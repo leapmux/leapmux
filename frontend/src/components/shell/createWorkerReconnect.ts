@@ -9,9 +9,11 @@ import { channelManager } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { isSshAuthRequired, isSshHostKeyError } from '~/components/workers/sshHostFormat'
 import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { storageAccountId } from '~/lib/browserStorage'
 import { formatErrorMessage } from '~/lib/errors'
 import { buildSshHostByWorkerId, managedSshHostKey, resolveGatewayName } from '~/lib/sshGateways'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 
 interface StreamRetries {
   isWaiting: (id: string) => boolean
@@ -107,6 +109,23 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
   ))
   const savedHostsByWorker = createMemo(() => buildSshHostByWorkerId(section.sshHosts()))
   const linkedHost = (id: string) => liveHostsByWorker().get(id) ?? savedHostsByWorker().get(id)
+
+  // A client can see a saved host before it ever reaches the SSH Worker.
+  // The gateway's host list disappears when the gateway goes offline.
+  createEffect(() => {
+    const scope = opts.workerTrustScope()
+    if (!scope.storageAccount || scope.storageAccount !== storageAccountId() || scope.signal.aborted)
+      return
+    const names = new Map<string, string>()
+    for (const [id, { host }] of liveHostsByWorker()) {
+      const name = host.config?.displayName.trim() || host.config?.target
+      if (name && presence().has(id))
+        names.set(id, name)
+    }
+    if (names.size)
+      workerInfoStore.cacheMissingNames(names)
+  })
+
   const refused = () => section.relayRefused() || !!channelManager.fatalCloseInfo()
   const [pendingRetries, setPendingRetries] = createSignal(new Map<string, PendingRetry>())
   let disposed = false

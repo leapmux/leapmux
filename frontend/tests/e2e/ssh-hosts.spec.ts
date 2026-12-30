@@ -33,7 +33,8 @@ import {
   systemOpenSshSupportsInteractiveAuth,
 } from './helpers/desktopSidecarFixture'
 import { holdWorkerReplies, requests } from './helpers/holdWorkerReplies'
-import { spawnRegisteredWorker, spawnWorkerProcess } from './helpers/nativeWorker'
+import { withExtraClients } from './helpers/multiClient'
+import { spawnRegisteredWorker, spawnWorkerProcess, withNativeWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
 import { retryUntilPass } from './helpers/retryUntilPass'
@@ -1257,6 +1258,54 @@ test.describe('SSH hosts (UI and CLI)', () => {
       rmSync(cli.path, { recursive: true, force: true })
     })
   })
+
+  for (const state of ['connected', 'disconnected'] as const) {
+    test(`keeps the SSH Worker name across gateway loss and reload when initially ${state}`, async ({ browser, page, server }) => {
+      const { agentEnv, binaryPath } = getGlobalState()
+      await withNativeWorker({ ...server, agentEnv }, {
+        workerName: 'Build gateway',
+        dataDirPrefix: 'ssh-name-gateway',
+        env: {
+          LEAPMUX_SSH_CONFIG: server.sshConfigPath,
+          LEAPMUX_SSH_KNOWN_HOSTS: server.knownHostsPath,
+          LEAPMUX_SSH_WORKER_BINARY: binaryPath,
+        },
+      }, async ({ workerId: gatewayId }, stopGateway) => {
+        await waitForWorkerSshEnabled(server.hubUrl, server.adminToken, gatewayId)
+        const section = await openWorkersSidebar(page, server.adminToken)
+        const name = 'Remote build box'
+        const connected = await connectSshHostViaDialog(page, section, server.alias, name, {
+          gatewayId,
+          expectHostKeyPrompt: true,
+          transport: 'SSH bridge',
+        })
+        const id = (await connected.getAttribute('data-worker-id'))!
+        const row = (workers: Locator) => workers.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(id)}"]:visible`)
+        if (state === 'disconnected') {
+          // The second client can learn the name only from the gateway's saved host.
+          await openSshRowMenu(section, name)
+          await connected.getByTestId('worker-menu-disconnect-ssh').click()
+          await expect(row(section).locator('[data-status="disconnected"]')).toBeVisible()
+          await expect.poll(async () => (await listWorkersViaAPI(server.hubUrl, server.adminToken)).find(w => w.id === id)?.online).toBe(false)
+        }
+
+        await withExtraClients(browser, server, 1, async ([other]) => {
+          const second = await openWorkersSidebar(other, server.adminToken)
+          await expect(row(second).getByTestId('worker-ssh-badge')).toBeVisible()
+          await expect(row(second).getByTestId('worker-name')).toHaveText(name)
+          await stopGateway()
+          for (const workers of [section, second]) {
+            await expect(row(workers).locator('[data-status="disconnected"]')).toBeVisible()
+            await expect(row(workers).getByTestId('worker-ssh-badge')).toHaveCount(0)
+            await expect(row(workers).getByTestId('worker-name')).toHaveText(name)
+          }
+          await other.reload()
+          await expandSidebarSection(second)
+          await expect(row(second).getByTestId('worker-name')).toHaveText(name)
+        })
+      })
+    })
+  }
 
   test('switches SSH gateways via DropdownMenu, re-discovers config hosts, and labels rows via gateway', async ({ page, server }, testInfo) => {
     const secondDir = createTestDirectory('leapmux-e2e-ssh-gw2-')

@@ -187,6 +187,8 @@ export interface WorkerInfoStore {
   fetchWorkerInfo: (workerId: string, opts?: { force?: boolean }) => Promise<WorkerInfo | null>
   /** Convenience: cached name, or empty string. */
   getName: (workerId: string) => string
+  /** Fill gaps in the display cache without treating a fallback as a rename. */
+  cacheMissingNames: (names: ReadonlyMap<string, string>) => void
   /** Convenience: cached homeDir, or empty string. */
   getHomeDir: (workerId: string) => string
   /** Convenience: cached OS, or undefined. */
@@ -297,12 +299,29 @@ function createWorkerInfoStoreInternal(opts?: {
 
   function recordCachedName(workerId: string, name: string): void {
     const trimmed = name.trim()
-    if (!workerId || !trimmed)
+    if (!isSafeRecordKey(workerId) || !trimmed)
       return
     const current = ownString(unwrap(namesByWorker), workerId)
     if (current === trimmed)
       return
     setNamesByWorker(workerId, trimmed)
+    persistStringRecord(KEY_WORKER_NAMES, unwrap(namesByWorker))
+  }
+
+  function cacheMissingNames(names: ReadonlyMap<string, string>): void {
+    // Leave the mutation epoch alone. A Worker reply already in flight
+    // should replace the fallback, even if it arrives in the same turn.
+    const cached = unwrap(namesByWorker)
+    const info = unwrap(infoByWorker)
+    const missing: Record<string, string> = {}
+    for (const [id, name] of names) {
+      const trimmed = name.trim()
+      if (trimmed && isSafeRecordKey(id) && !ownString(cached, id) && !(Object.hasOwn(info, id) && info[id]?.name))
+        missing[id] = trimmed
+    }
+    if (Object.keys(missing).length === 0)
+      return
+    setNamesByWorker(missing)
     persistStringRecord(KEY_WORKER_NAMES, unwrap(namesByWorker))
   }
 
@@ -833,6 +852,7 @@ function createWorkerInfoStoreInternal(opts?: {
   const store: WorkerInfoStore = {
     workerInfo,
     fetchWorkerInfo,
+    cacheMissingNames,
     getName(workerId: string): string {
       if (!isSafeRecordKey(workerId))
         return ''

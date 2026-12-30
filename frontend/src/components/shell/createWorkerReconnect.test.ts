@@ -6,7 +6,9 @@ import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SshErrorCode, SshHostSchema, SshHostState, SshTransportMode } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
 import { createWorkerReconnect } from './createWorkerReconnect'
 
@@ -135,6 +137,31 @@ function mount(initiallyRefused = false) {
 afterEach(() => vi.resetAllMocks())
 
 describe('createWorkerReconnect', () => {
+  it('remembers only the preferred SSH label of each registered Worker after its gateway leaves', () => {
+    setStorageAccountForTests('ssh-host-labels')
+    const s = mount()
+    try {
+      s.setScope({ ...account(), storageAccount: storageAccountId() })
+      const preferred = host(SshHostState.CONNECTED)
+      preferred.host.config!.displayName = 'Build box'
+      const unnamed = host(SshHostState.DISCONNECTED, 'gw', 'extra')
+      unnamed.host.id = 'unnamed'
+      const absent = host(SshHostState.CONNECTED, 'gw', 'absent')
+      absent.host.id = 'absent'
+      s.setHosts([host(SshHostState.DISCONNECTED, 'other'), preferred, unnamed, absent])
+      s.setWorkers([row('gw'), row('other'), row('w'), row('extra', false)])
+      s.setWorkers([row('gw', false), row('other', false), row('w', false), row('extra', false)])
+      s.setHosts([])
+      expect(s.controller.linkedHost('w')).toBeUndefined()
+      expect(workerInfoStore.getName('w')).toBe('Build box')
+      expect(workerInfoStore.getName('extra')).toBe('box')
+      expect(workerInfoStore.getName('absent')).toBe('')
+    }
+    finally {
+      s.dispose()
+    }
+  })
+
   it('blocks captured and current reconnects until the confirmed reset settles', async () => {
     const s = mount()
     const entry = host(SshHostState.CONNECTING)

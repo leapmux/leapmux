@@ -857,6 +857,52 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
   })
 
   describe('sync worker-name cache (KEY_WORKER_NAMES)', () => {
+    it('keeps fallback names across reloads without creating Worker info or replacing a reported name', async () => {
+      await inRoot(async () => {
+        setStorageAccountForTests('ssh-fallbacks')
+        const id = uniqueWorkerId()
+        const other = uniqueWorkerId()
+        const store = createWorkerInfoStore()
+        store.applyIdentity(other, 'Renamed Worker')
+        store.cacheMissingNames(new Map([
+          [id, '  Build box  '],
+          [other, 'Old SSH label'],
+          ['empty', '  '],
+          ['__proto__', 'Invalid'],
+        ]))
+        expect(localStorageGet(KEY_WORKER_NAMES)).toEqual({ [id]: 'Build box', [other]: 'Renamed Worker' })
+        const reloaded = createWorkerInfoStore()
+        expect(reloaded.getName(id)).toBe('Build box')
+        expect(reloaded.workerInfo(id)).toBeNull()
+        expect(await getWorkerInfo(id)).toBeNull()
+        setStorageAccountForTests('different-account')
+        expect(reloaded.getName(id)).toBe('')
+        setStorageAccountForTests('ssh-fallbacks')
+        expect(reloaded.getName(id)).toBe('Build box')
+        reloaded.pruneNames(new Set([other]))
+        expect(reloaded.getName(id)).toBe('')
+        expect(localStorageGet(KEY_WORKER_NAMES)).toEqual({ [other]: 'Renamed Worker' })
+      })
+    })
+
+    it('lets the Worker report its own name while the gateway supplies a fallback', async () => {
+      await inRoot(async () => {
+        setStorageAccountForTests('ssh-pending')
+        const id = uniqueWorkerId()
+        const store = createWorkerInfoStore()
+        const rpc = deferred<ReturnType<typeof makeRespFor>>()
+        mockGetWorkerSystemInfo.mockReturnValueOnce(rpc.promise)
+        const pending = store.fetchWorkerInfo(id, { force: true })
+        await vi.waitFor(() => expect(mockGetWorkerSystemInfo).toHaveBeenCalledOnce())
+        store.cacheMissingNames(new Map([[id, 'SSH alias']]))
+        expect(store.getName(id)).toBe('SSH alias')
+        rpc.resolve(makeRespFor(id, { name: 'Worker name' }))
+        await pending
+        expect(store.getName(id)).toBe('Worker name')
+        expect(localStorageGet(KEY_WORKER_NAMES)).toEqual({ [id]: 'Worker name' })
+      })
+    })
+
     it('serves cached worker names synchronously on frame 0 and isolates accounts', async () => {
       await createRoot(async (dispose) => {
         const id = uniqueWorkerId()
