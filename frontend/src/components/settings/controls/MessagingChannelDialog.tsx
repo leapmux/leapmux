@@ -162,7 +162,6 @@ export const MessagingChannelDialog: Component<MessagingChannelDialogProps> = (p
           automationFailures: automationFailures(),
           notifyCommands: notifyCommands(),
           turnErrors: turnErrors(),
-          includeCommandPreview: props.channel?.routing?.includeCommandPreview ?? false,
         },
       }
       if (props.channel) {

@@ -94,7 +94,6 @@ func newNotificationChannelCommand() *cobra.Command {
 				fs.Bool("automation-failures", true, "send alerts for Automation failures")
 				fs.Bool("notify", true, "send alerts for leapmux notify commands")
 				fs.Bool("turn-errors", true, "send alerts for agent turn errors")
-				fs.Bool("command-preview", false, "include command previews in prompt alerts")
 				addWorkerFlag(fs)
 				for _, name := range []string{"platform", "name", "target", "enabled", "preferred-worker"} {
 					cli.SetFlagGroup(fs, name, "Channel")
@@ -102,7 +101,7 @@ func newNotificationChannelCommand() *cobra.Command {
 				for _, name := range []string{"bot-token", "app-token", "allowed-user"} {
 					cli.SetFlagGroup(fs, name, "Credentials & Access")
 				}
-				for _, name := range []string{"prompts", "automation-failures", "notify", "turn-errors", "command-preview"} {
+				for _, name := range []string{"prompts", "automation-failures", "notify", "turn-errors"} {
 					cli.SetFlagGroup(fs, name, "Routing")
 				}
 			},
@@ -132,7 +131,6 @@ func newNotificationChannelCommand() *cobra.Command {
 				fs.Bool("automation-failures", true, "send alerts for Automation failures")
 				fs.Bool("notify", true, "send alerts for leapmux notify commands")
 				fs.Bool("turn-errors", true, "send alerts for agent turn errors")
-				fs.Bool("command-preview", false, "include command previews in prompt alerts")
 				addWorkerFlag(fs)
 				for _, name := range []string{"name", "target", "enabled", "preferred-worker"} {
 					cli.SetFlagGroup(fs, name, "Channel")
@@ -140,7 +138,7 @@ func newNotificationChannelCommand() *cobra.Command {
 				for _, name := range []string{"bot-token", "app-token", "allowed-user", "clear-allowed-users"} {
 					cli.SetFlagGroup(fs, name, "Credentials & Access")
 				}
-				for _, name := range []string{"prompts", "automation-failures", "notify", "turn-errors", "command-preview"} {
+				for _, name := range []string{"prompts", "automation-failures", "notify", "turn-errors"} {
 					cli.SetFlagGroup(fs, name, "Routing")
 				}
 			},
@@ -523,11 +521,10 @@ func runNotificationChannelList(inv *cli.Invocation) (any, error) {
 
 func applyMessagingRoutingFlags(inv *cli.Invocation, base *v1.MessagingChannelRouting, changedOnly bool) *v1.MessagingChannelRouting {
 	routing := &v1.MessagingChannelRouting{
-		AgentPrompts:          base.GetAgentPrompts(),
-		AutomationFailures:    base.GetAutomationFailures(),
-		NotifyCommands:        base.GetNotifyCommands(),
-		TurnErrors:            base.GetTurnErrors(),
-		IncludeCommandPreview: base.GetIncludeCommandPreview(),
+		AgentPrompts:       base.GetAgentPrompts(),
+		AutomationFailures: base.GetAutomationFailures(),
+		NotifyCommands:     base.GetNotifyCommands(),
+		TurnErrors:         base.GetTurnErrors(),
 	}
 	set := func(name string, dst *bool) {
 		if !changedOnly || inv.Changed(name) {
@@ -538,7 +535,6 @@ func applyMessagingRoutingFlags(inv *cli.Invocation, base *v1.MessagingChannelRo
 	set("automation-failures", &routing.AutomationFailures)
 	set("notify", &routing.NotifyCommands)
 	set("turn-errors", &routing.TurnErrors)
-	set("command-preview", &routing.IncludeCommandPreview)
 	return routing
 }
 

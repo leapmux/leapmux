@@ -1086,7 +1086,6 @@ leapmux notification channel create [flags]
 | `--automation-failures` | send alerts for Automation failures (default: true) |
 | `--notify` | send alerts for leapmux notify commands (default: true) |
 | `--turn-errors` | send alerts for agent turn errors (default: true) |
-| `--command-preview` | include command previews in prompt alerts |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -1134,7 +1133,6 @@ leapmux notification channel update <channel> [flags]
 | `--automation-failures` | send alerts for Automation failures (default: true) |
 | `--notify` | send alerts for leapmux notify commands (default: true) |
 | `--turn-errors` | send alerts for agent turn errors (default: true) |
-| `--command-preview` | include command previews in prompt alerts |
 
 _Common: `<channel>`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 

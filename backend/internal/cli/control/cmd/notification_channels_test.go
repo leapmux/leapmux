@@ -77,6 +77,12 @@ func TestNotificationCommandExposesPushAndChannelSubgroups(t *testing.T) {
 		cmd, _, findErr := ch.Find([]string{leaf})
 		require.NoError(t, findErr)
 		assert.Equal(t, leaf, cmd.Name())
+		if leaf == "create" || leaf == "update" {
+			assert.Nil(t, cmd.Flags().Lookup("command-preview"), "%s must not expose dead --command-preview flag", leaf)
+			for _, routingFlag := range []string{"prompts", "automation-failures", "notify", "turn-errors"} {
+				assert.NotNil(t, cmd.Flags().Lookup(routingFlag), "%s must expose --%s", leaf, routingFlag)
+			}
+		}
 	}
 }
 

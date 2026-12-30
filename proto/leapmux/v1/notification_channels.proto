@@ -90,7 +90,6 @@ message MessagingChannelRouting {
   bool automation_failures = 2;
   bool notify_commands = 3;
   bool turn_errors = 4;
-  bool include_command_preview = 5;
 }
 message MessagingChannelConfig {
   string id = 1;
