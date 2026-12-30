@@ -333,7 +333,7 @@ func (svc *Service) handleGlobFiles(parentCtx context.Context, _ channel.Caller,
 	truncated := false
 	walkErr := walkSearchDir(ctx, rootPath, false, excludeHidden, &truncated, func(_ string, slashRel string, d fs.DirEntry) error {
 		matched := matchFn(slashRel)
-		if !matched && !hasSlash {
+		if !matched && !hasSlash && !r.GetLiteral() {
 			matched = matchFn(d.Name())
 		}
 		if !matched {

@@ -136,7 +136,7 @@ import { canNotifyOnTabCompletion, canParentTab, getLayoutBridge, ordinaryTabRec
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from '~/lib/pageTitle'
-import { detectFlavor, isAbsolute, join } from '~/lib/paths'
+import { cleanPath, detectFlavor, isAbsolute, join, pathEq } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
@@ -4249,6 +4249,11 @@ export const AppShell: Component = () => {
     />
   )
 
+  const consumeDraftCommentJump = (nonce: number) => {
+    if (activeDraftCommentJump()?.nonce === nonce)
+      setActiveDraftCommentJump(undefined)
+  }
+
   const jumpToDraftComment = (entry: WorkspaceDraftComment) => {
     const workspaceId = workspace.activeWorkspaceId() ?? ''
     if (!workspaceId)
@@ -4260,7 +4265,34 @@ export const AppShell: Component = () => {
     const nonce = ++draftJumpNonce
 
     if (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') {
-      const workingDir = target.value.workingDir || comment.repoRoot || ''
+      const resolveWorkingDir = (): string => {
+        if (target.value.workingDir)
+          return target.value.workingDir
+        if (comment.repoRoot) {
+          const wsTabs = tabView.forWorkspace(workspaceId)
+          let fallbackWorktree: string | undefined
+          for (const tab of wsTabs) {
+            if (tab.workerId !== workerId)
+              continue
+            const candidateDir = tabGitToplevelForKey(tab, repoGitStore) || tab.workingDir || ''
+            if (!candidateDir)
+              continue
+            const candidateFlavor = detectFlavor(candidateDir)
+            const git = repoGitStore.get(repoKey(workerId, candidateDir))
+            const rootToCompare = git?.repoRoot || candidateDir
+            if (!pathEq(cleanPath(rootToCompare, candidateFlavor), cleanPath(comment.repoRoot, candidateFlavor), candidateFlavor))
+              continue
+            if (!comment.branchName || git?.branch === comment.branchName)
+              return candidateDir
+            fallbackWorktree ??= candidateDir
+          }
+          if (fallbackWorktree)
+            return fallbackWorktree
+        }
+        return comment.repoRoot || ''
+      }
+
+      const workingDir = resolveWorkingDir()
       const rawFilePath = target.value.filePath
       const flavor = detectFlavor(workingDir || rawFilePath)
       const absPath = isAbsolute(rawFilePath, flavor) || !workingDir
@@ -4270,7 +4302,10 @@ export const AppShell: Component = () => {
 
       if (target.case === 'fileDiff') {
         const rawBase = target.value.diffBase
-        const persistedBase: FileDiffBase = rawBase === 'head-vs-working' || rawBase === 'head-vs-staged' || rawBase === 'merge-base-vs-working'
+        const persistedBase: FileDiffBase = rawBase === 'head-vs-working'
+          || rawBase === 'head-vs-staged'
+          || rawBase === 'merge-base-vs-working'
+          || rawBase === 'merge-base-vs-head'
           ? rawBase
           : 'merge-base-vs-working'
         void tabOps.handleFileOpen(absPath, undefined, {
@@ -4284,12 +4319,21 @@ export const AppShell: Component = () => {
         })
       }
       else {
+        const refMode: 'merge-base' | 'head' | 'staged' | 'working' = target.case === 'fileLines'
+          ? target.value.diffBase === 'merge-base' || target.value.diffBase === 'base'
+            ? 'merge-base'
+            : target.value.diffBase === 'head'
+              ? 'head'
+              : target.value.diffBase === 'staged'
+                ? 'staged'
+                : 'working'
+          : 'working'
         void tabOps.handleFileOpen(absPath, undefined, {
           workerId,
           workingDir: workingDir || absPath,
           workspaceId,
           forceModes: {
-            fileViewMode: 'working',
+            fileViewMode: refMode,
           },
         })
       }
@@ -4312,13 +4356,30 @@ export const AppShell: Component = () => {
     if (target.case === 'chatMessage') {
       const agentId = target.value.agentId
       const agentTab = tabView.forWorkspace(workspaceId).find(t => t.type === TabType.AGENT && t.id === agentId)
-      if (agentTab) {
-        tabOps.handleTabSelect(agentTab)
-        setActiveDraftCommentJump({ workerId, comment, nonce })
-        void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId)
+      if (!agentTab) {
+        showWarnToast('The agent tab for this comment is no longer open.')
+        return
       }
+      tabOps.handleTabSelect(agentTab)
+      setActiveDraftCommentJump({ workerId, comment, nonce })
+      void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId).then((outcome) => {
+        if (outcome !== 'found')
+          consumeDraftCommentJump(nonce)
+      })
     }
   }
+
+  const DraftCommentsDrawerSlot = (slotProps: { open: boolean, mobile?: boolean }) => (
+    <DraftCommentsDrawer
+      open={slotProps.open}
+      workspaceId={workspace.activeWorkspaceId() ?? ''}
+      workspaceArchived={isActiveWorkspaceArchived()}
+      mobile={slotProps.mobile}
+      isAnchorMoved={entry => draftComments.isAnchorMoved(entry.comment.id)}
+      onClose={closeDraftsDrawer}
+      onJump={jumpToDraftComment}
+    />
+  )
 
   const MobileShellLayer = () => (
     <MobileLayout
@@ -4327,17 +4388,7 @@ export const AppShell: Component = () => {
       onSwipe={applyMobileSwipe}
       leftSidebarElement={createLeftSidebarElement(sidebarOpts())}
       rightSidebarElement={createRightSidebarElement(sidebarOpts())}
-      draftsDrawerElement={(
-        <DraftCommentsDrawer
-          open={mobileOverlay() === 'drafts'}
-          workspaceId={workspace.activeWorkspaceId() ?? ''}
-          workspaceArchived={isActiveWorkspaceArchived()}
-          mobile
-          isAnchorMoved={entry => draftComments.isAnchorMoved(entry.comment.id)}
-          onClose={closeDraftsDrawer}
-          onJump={jumpToDraftComment}
-        />
-      )}
+      draftsDrawerElement={<DraftCommentsDrawerSlot open={mobileOverlay() === 'drafts'} mobile />}
       tabBarElement={tileRenderer.tabBarElement()}
       setupInvitation={invitation}
       // Only while an overlay is not depending on the bar: a drawer and the
@@ -4534,14 +4585,7 @@ export const AppShell: Component = () => {
               <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
                 <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
                   <DesktopShellLayer />
-                  <DraftCommentsDrawer
-                    open={desktopDraftsOpen()}
-                    workspaceId={workspace.activeWorkspaceId() ?? ''}
-                    workspaceArchived={isActiveWorkspaceArchived()}
-                    isAnchorMoved={entry => draftComments.isAnchorMoved(entry.comment.id)}
-                    onClose={closeDraftsDrawer}
-                    onJump={jumpToDraftComment}
-                  />
+                  <DraftCommentsDrawerSlot open={desktopDraftsOpen()} />
                 </Show>
               </ContextSelectionComposer.Provider>
             </div>
@@ -4574,112 +4618,114 @@ export const AppShell: Component = () => {
           underneath (visibility:hidden) so list/layout work continues; it becomes
           visible the moment the fade starts.
         */}
-                <div class={styles.bootShellHost}>
-                  <div
-                    class={styles.bootShellContent}
-                    data-ready={shellChromeVisible()
-                      ? ''
-                      : undefined}
-                    aria-hidden={shellChromeVisible()
-                      ? undefined
-                      : true}
-                  >
-                    <ReviewMarksContext.Provider value={reviewMarks}>
-                      <DraftCommentsContext.Provider value={draftComments}>
-                        <FloatingCommentOverlayContext.Provider value={FloatingCommentOverlay}>
+                <ReviewMarksContext.Provider value={reviewMarks}>
+                  <DraftCommentsContext.Provider value={draftComments}>
+                    <FloatingCommentOverlayContext.Provider value={FloatingCommentOverlay}>
+                      <div class={styles.bootShellHost}>
+                        <div
+                          class={styles.bootShellContent}
+                          data-ready={shellChromeVisible()
+                            ? ''
+                            : undefined}
+                          aria-hidden={shellChromeVisible()
+                            ? undefined
+                            : true}
+                        >
                           <AgentTabHoverProvider repoGitStore={repoGitStore} sessionInfo={agentSessionStore.getInfo}>
                             <WorkspaceShellLayer />
                           </AgentTabHoverProvider>
-                        </FloatingCommentOverlayContext.Provider>
-                      </DraftCommentsContext.Provider>
-                    </ReviewMarksContext.Provider>
-                  </div>
+                        </div>
 
-                  {/*
+                        {/*
             Dialogs sit outside the visibility-hidden shell chrome so a CLI path
             prompt (or any other dialog) that opens during the boot hold stays
             visible and usable on top of the splash.
           */}
-                  <Show when={artifactLinkFailure()}>
-                    <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
-                      <section>
-                        <p>Check that the workspace and its Worker are available, then try again.</p>
-                      </section>
-                      <footer class={actionsFooter}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setArtifactLinkFailure(false)
-                            if (workspaceStore.state.error !== null)
-                              void loadWorkspaces()
-                            if (sectionStore.state.error !== null)
-                              void loadSections()
-                            if (workerSection.registry.error() !== null)
-                              void workerSection.refetchWorkers()
-                            setArtifactLinkAttempt(attempt => attempt + 1)
-                          }}
-                        >
-                          Retry
-                        </button>
-                      </footer>
-                    </Dialog>
-                  </Show>
-                  <tileRenderer.RecoveryDialog />
-                  <tileRenderer.StartupPromptDialog />
+                        <Show when={artifactLinkFailure()}>
+                          <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
+                            <section>
+                              <p>Check that the workspace and its Worker are available, then try again.</p>
+                            </section>
+                            <footer class={actionsFooter}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setArtifactLinkFailure(false)
+                                  if (workspaceStore.state.error !== null)
+                                    void loadWorkspaces()
+                                  if (sectionStore.state.error !== null)
+                                    void loadSections()
+                                  if (workerSection.registry.error() !== null)
+                                    void workerSection.refetchWorkers()
+                                  setArtifactLinkAttempt(attempt => attempt + 1)
+                                }}
+                              >
+                                Retry
+                              </button>
+                            </footer>
+                          </Dialog>
+                        </Show>
+                        <tileRenderer.RecoveryDialog />
+                        <tileRenderer.StartupPromptDialog />
 
-                  <AppShellDialogs
-                    isViewerWorkerOnline={id => workerOnline.isOnline(id) && isWorkerKnownOnline(workerSection.workers(), id)}
-                    creation={creation}
-                    dialogs={dialogs}
-                    onChildFileOpened={filesDrawer.afterOpen}
-                    // The dialog states a refusal in its own slot, in the provider's words, so this
-                    // path lets the rejection through rather than reporting it here.
-                    onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
-                    busyProbe={busyProbe}
-                    onUncertainDeletion={recoverBranchDeletion}
-                    onBranchChanged={(repo, newBranch) => handleBranchChanged(
-                      { repoGitStore, pins },
-                      repo,
-                      newBranch,
-                    )}
-                    activeWorkspace={activeWorkspace}
-                    isWorkspaceMutatable={isWorkspaceMutatableById}
-                    getCurrentTabContext={getCurrentTabContext}
-                    automationStart={getAutomationStart}
-                    tabOps={tabOps}
-                    layoutStore={layoutStore}
-                    repoGitStore={repoGitStore}
-                    tabView={tabView}
-                    onMoveTabParent={moveTabInSidebar}
-                    messageContext={tileRenderer.messageContext}
-                    onRevealArtifactOrigin={handleSidebarRevealArtifactOrigin}
-                    onActivateLocalLink={handleActivateLocalLink}
-                  />
+                        <AppShellDialogs
+                          isViewerWorkerOnline={id => workerOnline.isOnline(id) && isWorkerKnownOnline(workerSection.workers(), id)}
+                          creation={creation}
+                          dialogs={dialogs}
+                          onChildFileOpened={filesDrawer.afterOpen}
+                          // The dialog states a refusal in its own slot, in the provider's words, so this
+                          // path lets the rejection through rather than reporting it here.
+                          onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
+                          busyProbe={busyProbe}
+                          onUncertainDeletion={recoverBranchDeletion}
+                          onBranchChanged={(repo, newBranch) => handleBranchChanged(
+                            { repoGitStore, pins },
+                            repo,
+                            newBranch,
+                          )}
+                          activeWorkspace={activeWorkspace}
+                          isWorkspaceMutatable={isWorkspaceMutatableById}
+                          getCurrentTabContext={getCurrentTabContext}
+                          automationStart={getAutomationStart}
+                          tabOps={tabOps}
+                          layoutStore={layoutStore}
+                          repoGitStore={repoGitStore}
+                          tabView={tabView}
+                          onMoveTabParent={moveTabInSidebar}
+                          messageContext={tileRenderer.messageContext}
+                          onRevealArtifactOrigin={handleSidebarRevealArtifactOrigin}
+                          onActivateLocalLink={handleActivateLocalLink}
+                          draftCommentJump={activeDraftCommentJump()}
+                          onDraftCommentJumpConsumed={consumeDraftCommentJump}
+                        />
 
-                  <workerSection.Dialogs />
-                  <Show when={workerApprovalCode()} keyed>
-                    {code => (
-                      <ApproveWorkerDialog
-                        code={code}
-                        workers={workerSection.listedWorkers()}
-                        onClose={() => setSearchParams({ registerWorker: undefined }, { replace: true })}
-                      />
-                    )}
-                  </Show>
-                  <WorkerLifecycleDialog controller={workerLifecycle} />
+                        <workerSection.Dialogs />
+                        <Show when={workerApprovalCode()} keyed>
+                          {code => (
+                            <ApproveWorkerDialog
+                              code={code}
+                              workers={workerSection.listedWorkers()}
+                              onClose={() => setSearchParams({ registerWorker: undefined }, { replace: true })}
+                            />
+                          )}
+                        </Show>
+                        <WorkerLifecycleDialog controller={workerLifecycle} />
 
-                  <Show when={bootSplashMounted()}>
-                    <div
-                      class={styles.bootSplashOverlay}
-                      data-exiting={shellReady()
-                        ? ''
-                        : undefined}
-                      aria-hidden={shellReady() || undefined}
-                    >
-                      <BootSplash />
-                    </div>
-                  </Show>
-                </div>
+                        <Show when={bootSplashMounted()}>
+                          <div
+                            class={styles.bootSplashOverlay}
+                            data-exiting={shellReady()
+                              ? ''
+                              : undefined}
+                            aria-hidden={shellReady() || undefined}
+                          >
+                            <BootSplash />
+                          </div>
+                        </Show>
+                      </div>
+                    </FloatingCommentOverlayContext.Provider>
+                  </DraftCommentsContext.Provider>
+                </ReviewMarksContext.Provider>
               </UntrustedLinkConfirmProvider>
             </TabTunnelProvider>
           </TunnelProvider>

@@ -943,26 +943,27 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     observer?: PayloadOpenObserver,
     /** What the tab shows from now on. Absent keeps the present view. */
     modes?: ReturnType<typeof initialFileModes>,
-    forceModes?: ReturnType<typeof initialFileModes>,
+    /** When true, `modes` takes precedence over switching to `'working'` for `nextTarget`. */
+    force = false,
   ) {
     const archived = Boolean(tab.workspaceId && isWorkspaceArchived?.(tab.workspaceId))
-    const targetModes = forceModes ?? modes
-    if (forceModes) {
-      if (!archived && (tab.fileViewMode !== forceModes.fileViewMode || tab.fileDiffBase !== forceModes.fileDiffBase))
-        emitSetTabPresentation(TabType.FILE, tab.id, forceModes)
+    const forcedModes = force ? modes : undefined
+    if (forcedModes) {
+      if (!archived && (tab.fileViewMode !== forcedModes.fileViewMode || tab.fileDiffBase !== forcedModes.fileDiffBase))
+        emitSetTabPresentation(TabType.FILE, tab.id, forcedModes)
     }
     else if (nextTarget !== undefined && tab.fileViewMode && tab.fileViewMode !== 'working' && !archived) {
       emitSetTabPresentation(TabType.FILE, tab.id, { fileViewMode: 'working' })
     }
-    else if (targetModes && !archived && (tab.fileViewMode !== targetModes.fileViewMode || tab.fileDiffBase !== targetModes.fileDiffBase)) {
-      emitSetTabPresentation(TabType.FILE, tab.id, targetModes)
+    else if (modes && !archived && (tab.fileViewMode !== modes.fileViewMode || tab.fileDiffBase !== modes.fileDiffBase)) {
+      emitSetTabPresentation(TabType.FILE, tab.id, modes)
     }
     focusExistingTab(
       tab,
       nextTarget !== undefined
-        ? fileTargetMetadataPatch(nextTarget, tab.fileViewMode, archived, forceModes)
+        ? fileTargetMetadataPatch(nextTarget, tab.fileViewMode, archived, forcedModes)
         : archived
-          ? targetModes
+          ? modes
           : undefined,
     )
     observer?.onObserved?.(tab)
@@ -1051,7 +1052,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         (tab): tab is FileTab => tab.type === TabType.FILE && tab.filePath === path && tab.workerId === ctx.workerId,
       )
       if (existingTab)
-        return Promise.resolve(selectOpenFile(existingTab, nextTarget, observer, reopenModes, forceModes))
+        return Promise.resolve(selectOpenFile(existingTab, nextTarget, observer, reopenModes, forceModes !== undefined))
       if (tryOpenArchivedPreview(workspaceId, {
         kind: 'file',
         workerId: ctx.workerId,
@@ -1128,7 +1129,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
                 return normalizedFilePath(root || tab.workingDir) === checkoutKey
               })
               return existingTab
-                ? selectOpenFile(existingTab, nextTarget, observer, reopenModes, forceModes)
+                ? selectOpenFile(existingTab, nextTarget, observer, reopenModes, forceModes !== undefined)
                 : false
             },
           },

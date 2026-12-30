@@ -2,9 +2,10 @@ import type { Component } from 'solid-js'
 import type { FileReview } from './fileReview'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import { createMemo, Show, useContext } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
+import { getDraftSendDisabledReason, sendDraftsWithToast } from '~/components/review/draftCommentActions'
 import { TargetAgentPicker } from '~/components/review/TargetAgentPicker'
 import { pluralize } from '~/lib/plural'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -45,37 +46,27 @@ export const ReviewCommentsBar: Component<ReviewCommentsBarProps> = (props) => {
       : `${pluralize(unreviewedLines, 'unreviewed line')} across ${pluralize(files - viewed, 'file')}`
   }
 
-  const sendRefusal = createMemo<string | undefined>(() => {
-    if (props.workspaceArchived)
-      return 'Unarchive this workspace to send comments.'
-    if (!resolvedTarget())
-      return 'No writable agent in this workspace.'
-    if (offlineWorkers().length > 0) {
-      const names = offlineWorkers().map(w => w.workerName).join(', ')
-      return `${names} is offline.`
-    }
-    return undefined
-  })
+  const sendRefusal = createMemo<string | undefined>(() =>
+    getDraftSendDisabledReason({
+      workspaceArchived: props.workspaceArchived,
+      drafts: draftComments?.allDrafts() ?? [],
+      resolvedTarget: resolvedTarget(),
+      offlineWorkers: offlineWorkers(),
+    }),
+  )
 
   async function send() {
     const target = resolvedTarget()
     if (!draftComments || !target || sendRefusal() || draftComments.sending())
       return
-    try {
-      const count = await draftComments.sendDrafts(target)
-      if (count > 0)
-        showInfoToast(`Sent ${pluralize(count, 'draft comment')} to ${target.title}.`)
-    }
-    catch (error) {
-      showWarnToast('Cannot send draft comments', error)
-    }
+    await sendDraftsWithToast(draftComments, target)
   }
 
   return (
     <section class={styles.bar} aria-label="Draft review footer" data-testid="review-comments-bar">
       <div class={styles.footer}>
         <Show when={summaryText()}>
-          {text => <span class={styles.summary} data-testid="review-summary">{text()}</span>}
+          {text => <ClippedText text={text()} class={styles.summary} testId="review-summary" />}
         </Show>
         <div class={styles.controls}>
           <Show when={props.review?.state() === 'changed'}>

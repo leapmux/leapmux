@@ -8,7 +8,12 @@ import type { LineRange } from '~/lib/linkFragments'
 import type { PierreFileContents } from '~/lib/pierreSurface'
 import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, For, onCleanup, Show, untrack } from 'solid-js'
-import { insert } from 'solid-js/web'
+import {
+  PlainCodeAnnotationSlot,
+  sameSlotNames,
+  uniqueAnnotationSlotNames,
+  usePierreAnnotationSlots,
+} from '~/components/chat/pierreAnnotationSlots'
 import { stripAnsiPrefix } from '~/lib/ansiControls'
 import { joinClassNames } from '~/lib/classNames'
 import { guessLanguage } from '~/lib/languageMap'
@@ -26,7 +31,6 @@ import {
   codeViewLineNumber,
 } from '../markdownEditor/codeViewStyles.css'
 import {
-  plainCodeAnnotationRow,
   plainCodeExpandLine,
   plainCodeGrid,
   plainCodeGutterNumber,
@@ -177,39 +181,27 @@ export function mapLineRangeToPierreRows(
   return { start: startRow, end: endRow }
 }
 
-function sameSlotNames(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((name, idx) => name === b[idx])
-}
-
-function uniqueFileSlotNames(annotations: readonly LineAnnotation[] | undefined): string[] {
-  if (!annotations || annotations.length === 0)
-    return []
-  const seen = new Set<string>()
-  const names: string[] = []
-  for (const ann of annotations) {
-    const name = getLineAnnotationName(ann)
-    if (!seen.has(name)) {
-      seen.add(name)
-      names.push(name)
-    }
-  }
-  return names
-}
-
 function applyFileCommentedGutter(
   fileContainer: HTMLElement,
   shownLines: readonly NumberedFileLine[],
   commentedLines: ReadonlySet<number> | undefined,
-): void {
+  hadCommented: boolean,
+): boolean {
+  const hasCommented = Boolean(commentedLines && commentedLines.size > 0)
+  if (!hasCommented && !hadCommented)
+    return false
   const shadow = fileContainer.shadowRoot
   if (!shadow)
-    return
+    return hadCommented
+  if (!hasCommented && shadow.querySelector('[data-commented-line]') === null)
+    return false
   const numCols = shadow.querySelectorAll<HTMLElement>('[data-column-number]')
   for (let i = 0; i < numCols.length; i++) {
     const col = numCols[i]!
     const lineNum = shownLines[i]?.num ?? null
     setBooleanAttribute(col, 'data-commented-line', lineNum !== null && commentedLines?.has(lineNum) === true)
   }
+  return hasCommented
 }
 
 function PierreReadBody(props: {
@@ -236,29 +228,9 @@ function PierreReadBody(props: {
   untrack(() => props.onHostRef(host))
   onCleanup(() => props.onHostRef(undefined))
 
-  const slotNames = createMemo(() => uniqueFileSlotNames(props.lineAnnotations), [], { equals: sameSlotNames })
-  const annotationMarker = document.createComment('pierre-file-annotations')
-  host.appendChild(annotationMarker)
-  insert(host, () => (
-    <Show when={props.renderAnnotationSlot}>
-      {renderSlot => (
-        <For each={slotNames()}>
-          {slotName => (
-            <div
-              data-annotation-slot=""
-              data-inline-comment-overlay=""
-              data-selection-skip=""
-              data-no-tap-select=""
-              slot={slotName}
-              style={{ 'white-space': 'normal' }}
-            >
-              {renderSlot()(slotName)}
-            </div>
-          )}
-        </For>
-      )}
-    </Show>
-  ), annotationMarker)
+  const slotNames = createMemo(() => uniqueAnnotationSlotNames(props.lineAnnotations), [], { equals: sameSlotNames })
+  let hadCommentedGutter = false
+  usePierreAnnotationSlots(host, 'pierre-file-annotations', slotNames, () => props.renderAnnotationSlot)
 
   const metadataByCacheKey = new Map<string, ReadDomMetadata>()
   let lastReconciled: ({ key: string } & ReadDomMetadata) | null = null
@@ -327,7 +299,7 @@ function PierreReadBody(props: {
         : metadataByCacheKey.get(renderedKey)
       if (meta !== undefined) {
         reconcilePierreFileDom(fileContainer, meta.lines, meta.lineNumWidth, meta.outputPreview)
-        applyFileCommentedGutter(fileContainer, meta.lines, untrack(() => props.commentedLines))
+        hadCommentedGutter = applyFileCommentedGutter(fileContainer, meta.lines, untrack(() => props.commentedLines), hadCommentedGutter)
         lastReconciled = { key: renderedKey, ...meta }
         rememberMetadata(renderedKey, meta)
       }
@@ -342,7 +314,7 @@ function PierreReadBody(props: {
   })
 
   createEffect(() => {
-    applyFileCommentedGutter(host, props.lines, props.commentedLines)
+    hadCommentedGutter = applyFileCommentedGutter(host, props.lines, props.commentedLines, hadCommentedGutter)
   })
 
   // Keep programmatic line selection synchronized with Pierre's Shadow DOM.
@@ -406,7 +378,7 @@ function PlainReadBody(props: {
   commentedLines?: ReadonlySet<number> | undefined
   onGutterClick?: ((lineNum: number, shiftKey: boolean) => void) | undefined
 }): JSX.Element {
-  const slotNameSet = createMemo(() => new Set(uniqueFileSlotNames(props.lineAnnotations)))
+  const slotNameSet = createMemo(() => new Set(uniqueAnnotationSlotNames(props.lineAnnotations)))
   const rowCellsByLineNum = new Map<number, { gutter?: HTMLElement, content?: HTMLElement }>()
   let markedNodes: HTMLElement[] = []
 
@@ -545,17 +517,11 @@ function PlainReadBody(props: {
                     : null}
                 </div>
               </div>
-              <Show when={slotName && props.renderAnnotationSlot && slotNameSet().has(slotName)}>
-                <div
-                  class={plainCodeAnnotationRow}
-                  data-annotation-slot=""
-                  data-inline-comment-overlay=""
-                  data-selection-skip=""
-                  data-no-tap-select=""
-                >
-                  {props.renderAnnotationSlot!(slotName!)}
-                </div>
-              </Show>
+              <PlainCodeAnnotationSlot
+                slotName={slotName}
+                slotNames={slotNameSet()}
+                renderAnnotationSlot={props.renderAnnotationSlot}
+              />
             </>
           )
         }}

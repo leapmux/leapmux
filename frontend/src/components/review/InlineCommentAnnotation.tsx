@@ -7,20 +7,60 @@ import ChevronUp from 'lucide-solid/icons/chevron-up'
 import Paperclip from 'lucide-solid/icons/paperclip'
 import Pencil from 'lucide-solid/icons/pencil'
 import Trash from 'lucide-solid/icons/trash'
+import X from 'lucide-solid/icons/x'
 import { createEffect, createSignal, For, onCleanup, Show, useContext } from 'solid-js'
-import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { MarkdownText } from '~/components/chat/MarkdownText'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { showWarnToast } from '~/components/common/Toast'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { downloadDraftAttachment, previewDraftAttachment } from './draftCommentActions'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './InlineCommentAnnotation.css'
 
+interface LineSpan {
+  startLine: number
+  endLine: number
+}
+
 function formatLineSpan(start: number, end: number): string {
   return end > start ? `${start}–${end}` : `${start}`
+}
+
+function formatFileDiffLabel(
+  side: ReviewCommentSide,
+  oldSpan: LineSpan | undefined,
+  newSpan: LineSpan | undefined,
+): string {
+  if (side === ReviewCommentSide.OLD && oldSpan)
+    return `Old ${formatLineSpan(oldSpan.startLine, oldSpan.endLine)}`
+  if (side === ReviewCommentSide.BOTH && oldSpan && newSpan)
+    return `Old ${formatLineSpan(oldSpan.startLine, oldSpan.endLine)} · New ${formatLineSpan(newSpan.startLine, newSpan.endLine)}`
+  if (newSpan)
+    return `New ${formatLineSpan(newSpan.startLine, newSpan.endLine)}`
+  return 'Diff comment'
+}
+
+function formatFileLinesLabel(start: number, end: number): string {
+  return end > start ? `Lines ${start}–${end}` : `Line ${start}`
+}
+
+function formatFileQuoteLabel(span: LineSpan | undefined): string {
+  if (span && span.startLine >= 1)
+    return `Quote · ${formatFileLinesLabel(span.startLine, span.endLine)}`
+  return 'Quote'
+}
+
+function formatArtifactLabel(ordinal: number | bigint, elementLabel?: string): string {
+  const ver = `v${ordinal.toString()}`
+  return elementLabel ? `${ver} · ${elementLabel}` : ver
+}
+
+function formatChatMessageLabel(messageSeq: number | bigint): string {
+  return `Message #${messageSeq.toString()}`
 }
 
 /** Human-readable compact location badge for a persisted draft comment. */
@@ -31,29 +71,20 @@ export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
   switch (target.case) {
     case 'fileDiff': {
       const a = target.value
-      if (a.side === ReviewCommentSide.OLD)
-        return `Old ${formatLineSpan(a.oldStartLine, a.oldEndLine)}`
-      if (a.side === ReviewCommentSide.BOTH)
-        return `Old ${formatLineSpan(a.oldStartLine, a.oldEndLine)} · New ${formatLineSpan(a.newStartLine, a.newEndLine)}`
-      return `New ${formatLineSpan(a.newStartLine, a.newEndLine)}`
+      return formatFileDiffLabel(
+        a.side,
+        { startLine: a.oldStartLine, endLine: a.oldEndLine },
+        { startLine: a.newStartLine, endLine: a.newEndLine },
+      )
     }
-    case 'fileLines': {
-      const a = target.value
-      return a.endLine > a.startLine ? `Lines ${a.startLine}–${a.endLine}` : `Line ${a.startLine}`
-    }
-    case 'fileQuote': {
-      const a = target.value
-      if (a.startLine >= 1)
-        return a.endLine > a.startLine ? `Quote · Lines ${a.startLine}–${a.endLine}` : `Quote · Line ${a.startLine}`
-      return 'Quote'
-    }
-    case 'artifact': {
-      const a = target.value
-      const ver = `v${a.artifactOrdinal.toString()}`
-      return a.elementLabel ? `${ver} · ${a.elementLabel}` : ver
-    }
+    case 'fileLines':
+      return formatFileLinesLabel(target.value.startLine, target.value.endLine)
+    case 'fileQuote':
+      return formatFileQuoteLabel({ startLine: target.value.startLine, endLine: target.value.endLine })
+    case 'artifact':
+      return formatArtifactLabel(target.value.artifactOrdinal, target.value.elementLabel)
     case 'chatMessage':
-      return `Message #${target.value.messageSeq.toString()}`
+      return formatChatMessageLabel(target.value.messageSeq)
     default:
       return 'Comment'
   }
@@ -62,46 +93,17 @@ export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
 /** Human-readable compact location badge for a new-comment selection target. */
 export function formatTargetRangeLabel(target: SelectionCommentTarget): string {
   switch (target.kind) {
-    case 'file_diff': {
-      if (target.side === ReviewCommentSide.OLD && target.oldLines)
-        return `Old ${formatLineSpan(target.oldLines.startLine, target.oldLines.endLine)}`
-      if (target.side === ReviewCommentSide.BOTH && target.oldLines && target.newLines)
-        return `Old ${formatLineSpan(target.oldLines.startLine, target.oldLines.endLine)} · New ${formatLineSpan(target.newLines.startLine, target.newLines.endLine)}`
-      if (target.newLines)
-        return `New ${formatLineSpan(target.newLines.startLine, target.newLines.endLine)}`
-      return 'Diff comment'
-    }
+    case 'file_diff':
+      return formatFileDiffLabel(target.side, target.oldLines, target.newLines)
     case 'file_lines':
-      return target.lines.endLine > target.lines.startLine
-        ? `Lines ${target.lines.startLine}–${target.lines.endLine}`
-        : `Line ${target.lines.startLine}`
+      return formatFileLinesLabel(target.lines.startLine, target.lines.endLine)
     case 'file_quote':
-      if (target.lines) {
-        return target.lines.endLine > target.lines.startLine
-          ? `Quote · Lines ${target.lines.startLine}–${target.lines.endLine}`
-          : `Quote · Line ${target.lines.startLine}`
-      }
-      return 'Quote'
-    case 'artifact': {
-      const ver = `v${target.artifactOrdinal}`
-      return target.elementLabel ? `${ver} · ${target.elementLabel}` : ver
-    }
+      return formatFileQuoteLabel(target.lines)
+    case 'artifact':
+      return formatArtifactLabel(target.artifactOrdinal, target.elementLabel)
     case 'chat_message':
-      return `Message #${target.messageSeq}`
+      return formatChatMessageLabel(target.messageSeq)
   }
-}
-
-export function triggerAttachmentDownload(att: ReviewDraftAttachment): void {
-  const bytes = Uint8Array.from(att.data)
-  const blob = new Blob([bytes], { type: att.mimeType || 'application/octet-stream' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = att.filename || 'attachment'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
 export function InlineCommentAttachments(props: {
@@ -112,6 +114,7 @@ export function InlineCommentAttachments(props: {
   const draftComments = useContext(DraftCommentsContext)
   const [preview, setPreview] = createSignal<{ id: string, filename: string, url: string } | undefined>(undefined)
   const [loadingId, setLoadingId] = createSignal<string | undefined>(undefined)
+  let alive = true
 
   const clearPreview = () => {
     const current = preview()
@@ -120,7 +123,10 @@ export function InlineCommentAttachments(props: {
     setPreview(undefined)
   }
 
-  onCleanup(clearPreview)
+  onCleanup(() => {
+    alive = false
+    clearPreview()
+  })
 
   const handleOpenAttachment = async (att: ReviewDraftAttachment) => {
     if (!draftComments)
@@ -132,6 +138,8 @@ export function InlineCommentAttachments(props: {
     setLoadingId(att.id)
     try {
       const full = await draftComments.getAttachment(props.workerId, props.commentId, att.id)
+      if (!alive)
+        return
       if (!full) {
         showWarnToast('Attachment could not be loaded.')
         return
@@ -143,14 +151,16 @@ export function InlineCommentAttachments(props: {
         setPreview({ id: att.id, filename: full.filename, url })
       }
       else {
-        triggerAttachmentDownload(full)
+        await downloadDraftAttachment(full)
       }
     }
     catch {
-      showWarnToast('Failed to load attachment.')
+      if (alive)
+        showWarnToast('Failed to load attachment.')
     }
     finally {
-      setLoadingId(undefined)
+      if (alive)
+        setLoadingId(undefined)
     }
   }
 
@@ -167,7 +177,7 @@ export function InlineCommentAttachments(props: {
               onClick={() => void handleOpenAttachment(att)}
             >
               <Icon icon={Paperclip} size="xs" />
-              <span class={styles.attachmentChipName}>{att.filename}</span>
+              <ClippedText text={att.filename} class={styles.attachmentChipName} />
               <span class={styles.attachmentChipSize}>{formatBytes(Number(att.sizeBytes))}</span>
             </button>
           )}
@@ -189,6 +199,8 @@ export interface InlineCommentCardProps {
   comment: ReviewDraftComment
   highlighted?: boolean | undefined
   disabled?: boolean | undefined
+  /** When rendered inside a floating popover, replaces the Collapse action with a single Close action. */
+  onClose?: (() => void) | undefined
 }
 
 export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
@@ -219,37 +231,22 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
     }
   }
 
-  const handlePreviewExisting = async (att: ReviewDraftAttachment) => {
-    if (!draftComments)
-      return
-    const full = await draftComments.getAttachment(props.workerId, props.comment.id, att.id)
-    if (full)
-      triggerAttachmentDownload(full)
-  }
+  const handlePreviewExisting = (att: ReviewDraftAttachment) =>
+    previewDraftAttachment(draftComments, props.workerId, props.comment.id, att)
 
-  const handleEditSubmit = async (result: { body: string, newAttachments: FileAttachment[], keepAttachmentIds: string[] }) => {
+  const handleEditSubmit = async (result: { body: string, newAttachments: FileAttachment[], keepAttachmentIds: string[] }): Promise<boolean> => {
     if (!draftComments)
-      return
+      return false
     setBusy(true)
     setErrorText(undefined)
     try {
-      await draftComments.updateComment(props.workerId, {
-        comment: {
-          id: props.comment.id,
-          workspaceId: props.comment.workspaceId,
-          repoRoot: props.comment.repoRoot,
-          branchName: props.comment.branchName,
-          anchor: props.comment.anchor,
-          quotedHunk: props.comment.quotedHunk,
-          body: result.body,
-          attachments: toReviewDraftAttachments(result.newAttachments),
-        },
-        keepAttachmentIds: result.keepAttachmentIds,
-      })
+      await draftComments.editComment(props.workerId, props.comment, result)
       setEditing(false)
+      return true
     }
     catch (err) {
       setErrorText(err instanceof Error ? err.message : 'Failed to save comment.')
+      return false
     }
     finally {
       setBusy(false)
@@ -275,14 +272,16 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
           </Show>
         </div>
         <div class={styles.cardActions}>
-          <IconButton
-            icon={collapsed() ? ChevronDown : ChevronUp}
-            size="sm"
-            title={collapsed() ? 'Expand Comment' : 'Collapse Comment'}
-            aria-label={collapsed() ? 'Expand Comment' : 'Collapse Comment'}
-            data-testid="inline-comment-toggle-collapse"
-            onClick={() => setCollapsed(c => !c)}
-          />
+          <Show when={!props.onClose}>
+            <IconButton
+              icon={collapsed() ? ChevronDown : ChevronUp}
+              size="sm"
+              title={collapsed() ? 'Expand Comment' : 'Collapse Comment'}
+              aria-label={collapsed() ? 'Expand Comment' : 'Collapse Comment'}
+              data-testid="inline-comment-toggle-collapse"
+              onClick={() => setCollapsed(c => !c)}
+            />
+          </Show>
           <Show when={!props.disabled && !editing()}>
             <IconButton
               icon={Pencil}
@@ -307,6 +306,18 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
               state={busy() ? IconButtonState.Disabled : IconButtonState.Enabled}
               onClick={() => void handleDelete()}
             />
+          </Show>
+          <Show when={props.onClose}>
+            {close => (
+              <IconButton
+                icon={X}
+                size="sm"
+                title="Close Comment"
+                aria-label="Close Comment"
+                data-testid="floating-comment-close"
+                onClick={() => close()()}
+              />
+            )}
           </Show>
         </div>
       </div>
@@ -336,12 +347,12 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
             initialMarkdown={props.comment.body}
             existingAttachments={props.comment.attachments}
             submitting={busy()}
-            onPreviewExistingAttachment={att => void handlePreviewExisting(att)}
+            onPreviewExistingAttachment={att => handlePreviewExisting(att)}
             onCancel={() => {
               setEditing(false)
               setErrorText(undefined)
             }}
-            onSubmit={result => void handleEditSubmit(result)}
+            onSubmit={result => handleEditSubmit(result)}
           />
         </Show>
       </Show>
@@ -357,7 +368,7 @@ export interface InlineNewCommentCardProps {
   onAttachmentsChange: (attachments: FileAttachment[]) => void
   submitting?: boolean | undefined
   error?: string | undefined
-  onSubmit: (body: string, attachments: readonly FileAttachment[]) => void | Promise<void>
+  onSubmit: (body: string, attachments: readonly FileAttachment[]) => boolean | void | Promise<boolean | void>
   onCancel: () => void
 }
 

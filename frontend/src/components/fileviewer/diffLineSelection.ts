@@ -89,7 +89,7 @@ function rowIndex(rows: readonly DiffRow[], line: number, side: SelectedLineRang
     : rows.findIndex(row => row.kind !== 'deletion' && row.newLine === line)
 }
 
-function lineBounds(numbers: readonly (number | undefined)[]): LineRange | undefined {
+function lineSpan(numbers: readonly (number | undefined)[]): LineRange | undefined {
   let first: number | undefined
   let last: number | undefined
   for (const num of numbers) {
@@ -124,8 +124,8 @@ export function diffLineExcerpt(rows: readonly DiffRow[], range: SelectedLineRan
   const hasAddition = selected.some(row => row.kind === 'addition')
   if (hasDeletion && hasAddition) {
     const mark = { context: ' ', deletion: '-', addition: '+' } as const
-    const oldLines = lineBounds(selected.map(row => row.oldLine))
-    const newLines = lineBounds(selected.map(row => row.newLine))
+    const oldLines = lineSpan(selected.map(row => row.oldLine))
+    const newLines = lineSpan(selected.map(row => row.newLine))
     return {
       text: selected.map(row => `${mark[row.kind]}${row.text}`).join('\n'),
       language: 'diff',

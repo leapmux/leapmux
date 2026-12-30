@@ -1,4 +1,4 @@
-import type { DraftCommentsStore, TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -8,6 +8,7 @@ import { AgentActivityState, AgentProvider } from '~/generated/proto/leapmux/v1/
 import { ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { DraftCommentsDrawer } from './DraftCommentsDrawer'
 
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
@@ -117,29 +118,22 @@ function makeFakeStore(opts: {
     setList(prev => prev.filter(e => e.comment.id !== id))
   })
   const updateComment = vi.fn().mockResolvedValue(undefined)
-  const store = {
+  const editComment = vi.fn().mockResolvedValue(undefined)
+  const store = fakeDraftCommentsStore({
     allDrafts: list,
     draftCount: () => list().length,
-    draftsForFile: () => [],
-    draftsForArtifact: () => [],
-    draftsForChat: () => [],
     offlineDraftWorkers: () => opts.offline ?? [],
-    participatingWorkers: () => new Set(['w-1']),
-    getAttachment: vi.fn(),
-    addComment: vi.fn(),
     updateComment,
+    editComment,
     deleteComment,
     writableAgents: () => agents,
     selectedTargetAgentId: selectedId,
     setSelectedTargetAgentId: setSelectedId,
     resolvedTargetAgent: () => agents.find(a => a.agentId === selectedId()) ?? agents[0],
     unsupportedAttachmentsFor: () => opts.unsupported ?? [],
-    sending: () => false,
     sendDrafts,
-    refresh: vi.fn(),
-    clearAll: vi.fn(),
-  } as unknown as DraftCommentsStore
-  return { store, setList, sendDrafts, deleteComment, updateComment }
+  })
+  return { store, setList, sendDrafts, deleteComment, updateComment, editComment }
 }
 
 describe('DraftCommentsDrawer', () => {
@@ -190,7 +184,7 @@ describe('DraftCommentsDrawer', () => {
     // Send invokes store.sendDrafts with resolved target agent.
     fireEvent.click(screen.getByTestId('draft-drawer-send'))
     await waitFor(() => {
-      expect(sendDrafts).toHaveBeenCalledWith(AGENT, undefined)
+      expect(sendDrafts).toHaveBeenCalledExactlyOnceWith(AGENT)
     })
   })
 

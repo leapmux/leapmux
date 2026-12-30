@@ -70,16 +70,6 @@ const fileViews = [
 ] as const satisfies readonly { key: FileOpenSource, label: string }[]
 
 type FileView = (typeof fileViews)[number]['key']
-
-function normalizeChildFileView(openSource: FileOpenSource | 'changes' | undefined): FileView {
-  if (openSource === 'branch')
-    return 'branch'
-  if (openSource === 'staged')
-    return 'staged'
-  if (openSource === 'changed' || openSource === 'unstaged' || openSource === 'changes')
-    return 'changed'
-  return 'all'
-}
 export type PayloadOpenObserver = Pick<TabCreationOrigin, 'onParentInvalid' | 'onError' | 'onObserved' | 'viewIdentity' | 'parentTabId'>
 
 function createChildOpenDialog(options: {
@@ -184,7 +174,13 @@ export const OpenChildFileDialog: Component<{
     onError: setError,
   })
   const [path, setPath] = createSignal(untrack(() => props.path))
-  const [mode, setMode] = createSignal<FileView>(untrack(() => normalizeChildFileView(props.openSource)))
+  const [mode, setMode] = createSignal<FileView>(untrack(() => {
+    if (props.openSource === 'branch' || props.openSource === 'staged')
+      return props.openSource
+    if (props.openSource === 'changed' || props.openSource === 'unstaged')
+      return 'changed'
+    return 'all'
+  }))
   const flavor = createMemo(() => flavorFromOs(workerInfoStore.getOs(worker.workerId())))
   const base = () => worker.workerId() === props.workerId
     ? props.workingDir

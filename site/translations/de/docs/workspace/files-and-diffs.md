@@ -3,7 +3,7 @@ title: "Dateien und Diffs"
 description: "Sehen Sie Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie ihm Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 Der Abschnitt **Files** der rechten Seitenleiste zeigt den Ordner des aktiven Tabs auf dem Rechner, auf dem dieser Tab läuft. Verwenden Sie ihn, um zu sehen, was ein Agent geändert hat, um eine Datei zu lesen und um dem Agent Zeilen mit einem Kommentar zurückzusenden.
@@ -17,7 +17,7 @@ Sie können hier keine Datei bearbeiten. Bitten Sie einen Agent darum oder verwe
 3. Klicken Sie auf eine Datei. Sie öffnet sich in einem Tab als Diff zwischen dem letzten Commit (`HEAD`) und der Datei auf dem Datenträger.
 4. Klicken Sie auf **Split**, um die beiden Versionen nebeneinander zu sehen, oder auf **Unified**, um sie in einer Spalte zu sehen. **Preferences → Appearance → Diff view** legt das Layout der nächsten Diffs fest, die Sie öffnen.
 
-{{< screenshot src="file-browser-diff" alt="Der Abschnitt Files mit dem Filter Changed, der drei geänderte Dateien mit der Anzahl der hinzugefügten und gelöschten Zeilen auflistet. Daneben ist ein Diff von backoff.go geöffnet." caption="Der Filter Changes listet die Dateien auf, die vom letzten Commit abweichen. Ein Klick öffnet den Diff." >}}
+{{< screenshot src="file-browser-diff" alt="Der Abschnitt Files mit dem Filter Changes, der drei geänderte Dateien mit der Anzahl der hinzugefügten und gelöschten Zeilen auflistet. Daneben ist ein Diff von backoff.go geöffnet." caption="Der Filter Changes listet die Dateien auf, die vom letzten Commit abweichen. Ein Klick öffnet den Diff." >}}
 
 Der Diff folgt der Datei: Wenn der Agent die Datei noch einmal ändert, zeigt der geöffnete Tab die neue Version.
 
@@ -51,7 +51,7 @@ Wählen Sie **Branch**, wenn ein Agent seine Arbeit committet. Der Text über de
 
 Ihre Markierungen als angesehen gehören zum Branch, während Ihre Kommentarentwürfe im gesamten Workspace tabübergreifend erhalten bleiben – auch für Ordner außerhalb von Git und Checkouts ohne Branch (detached HEAD). Sie sehen beides auf jedem Gerät, und `leapmux git review` verwendet dieselben Branch-Kommentare und Markierungen. Eine Änderung auf einem anderen Gerät oder auf der Befehlszeile erscheint sofort. Das Markieren einer Datei als angesehen setzt weiterhin einen ausgecheckten Branch voraus, sodass **Mark Viewed** bei einem detached HEAD deaktiviert ist.
 
-{{< screenshot src="branch-review-comments" alt="Der Abschnitt Files mit dem Filter Branch, der 3 changed since main und 1 of 3 viewed anzeigt, neben einem Diff von backoff.go mit Mark Viewed, einem Kommentarentwurf zu den Zeilen 18–19 und der Schaltfläche Send 2 Review Comments." caption="Der Filter Branch listet jede auf dem Branch geänderte Datei auf, verfolgt Viewed-Markierungen und sammelt Kommentarentwürfe zum gemeinsamen Senden." >}}
+{{< screenshot src="branch-review-comments" alt="Der Abschnitt Files mit dem Filter Branch, der 3 changed since main und 1 of 3 viewed anzeigt, neben einem Diff von backoff.go mit Mark Viewed, einem Kommentarentwurf zu den Zeilen 18–19 und der Schaltfläche Send 2 Comments." caption="Der Filter Branch listet jede auf dem Branch geänderte Datei auf, verfolgt Viewed-Markierungen und sammelt Kommentarentwürfe zum gemeinsamen Senden." >}}
 
 ## Zeilen an einen Agent senden {#send-lines-to-an-agent}
 

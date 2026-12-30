@@ -31,6 +31,7 @@ import { SelectionCommentContext } from './selectionComment'
 import { onElementSelection } from './selectionIntent'
 import * as styles from './SelectionQuotePopover.css'
 import { boxesIntersect, placeSelectionToolbar, visibleBand } from './selectionToolbarPlacement'
+import { showWarnToast } from './Toast'
 
 type QuoteContext = ArtifactQuoteContext & { isCurrent: () => boolean }
 
@@ -615,7 +616,11 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
             quotedHunk,
           }
         }
-        if (commentTarget && commentContext?.()?.start(commentTarget))
+        if (!commentTarget) {
+          showWarnToast('Select lines to comment on them.')
+          return
+        }
+        if (commentContext?.()?.start(commentTarget))
           dismissLineSelection()
         return
       }
@@ -707,7 +712,10 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       else if (text !== null) {
         const ranges = text.ranges
         if (quoteContext?.artifactId && quoteContext?.revisionId) {
-          const snippet = extractQuoteContextFromRanges(ranges, wrapperRef)
+          const startNode = ranges[0]?.startContainer
+          const startEl = startNode instanceof Element ? startNode : startNode?.parentElement
+          const artifactContainer = startEl?.closest('[data-artifact-revision]') ?? wrapperRef
+          const snippet = extractQuoteContextFromRanges(ranges, artifactContainer)
           const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')
           commentTarget = {
             kind: 'artifact',
@@ -738,7 +746,15 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
               quotedHunk,
             }
           }
-          else if (!chatCtx && text.excerpt.length === 1 && text.excerpt[0]?.source && (text.excerpt[0].source.isDiff || text.excerpt[0].source.lines)) {
+          else if (chatCtx) {
+            showWarnToast('Wait for this message to finish before commenting on it.')
+            return
+          }
+          else if (text.excerpt.some(part => part.source?.isDiff) && text.excerpt.length > 1) {
+            showWarnToast('Select lines within a single diff hunk to comment.')
+            return
+          }
+          else if (text.excerpt.length === 1 && text.excerpt[0]?.source && (text.excerpt[0].source.isDiff || text.excerpt[0].source.lines)) {
             const src = text.excerpt[0].source
             const quotedHunk = src.rawText ?? text.excerpt[0].markdown
             if (src.isDiff || src.patch || src.oldLines || src.beforeChange) {
@@ -762,8 +778,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
                 quotedHunk,
               }
             }
+            else {
+              showWarnToast('Select lines to comment on them.')
+              return
+            }
           }
-          else if (!chatCtx) {
+          else {
             const snippet = extractQuoteContextFromRanges(ranges, wrapperRef)
             const mdLines = extractMarkdownSourceLines(ranges)
             const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')

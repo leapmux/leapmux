@@ -3,7 +3,7 @@ title: "Arquivos e diffs"
 description: "Veja o que um agente alterou, compare versões de um arquivo, envie linhas ao agente com um comentário e pré-visualize Markdown, imagens e HTML."
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 A seção **Files** da barra lateral direita mostra a pasta da aba ativa, na máquina em que essa aba roda. Use-a para ver o que um agente alterou, ler um arquivo e enviar linhas de volta ao agente com um comentário.
@@ -17,7 +17,7 @@ Não é possível editar um arquivo aqui. Peça a alteração a um agente ou use
 3. Clique em um arquivo. Ele é aberto em uma aba como um diff entre o último commit (`HEAD`) e o arquivo no disco.
 4. Para ver as duas versões lado a lado, clique em **Split**; para vê-las em uma única coluna, clique em **Unified**. **Preferences → Appearance → Diff view** define o layout dos próximos diffs que você abrir.
 
-{{< screenshot src="file-browser-diff" alt="Seção Files com o filtro Changed, que lista três arquivos alterados com o número de linhas adicionadas e excluídas. Um diff de backoff.go está aberto ao lado dela." caption="O filtro Changes lista os arquivos que diferem do último commit. Um clique abre o diff." >}}
+{{< screenshot src="file-browser-diff" alt="Seção Files com o filtro Changes, que lista três arquivos alterados com o número de linhas adicionadas e excluídas. Um diff de backoff.go está aberto ao lado dela." caption="O filtro Changes lista os arquivos que diferem do último commit. Um clique abre o diff." >}}
 
 O diff acompanha o arquivo: quando o agente altera o arquivo novamente, a aba aberta mostra a nova versão.
 
@@ -51,7 +51,7 @@ Escolha **Branch** quando um agente faz commit do próprio trabalho. O texto aci
 
 As suas marcações de arquivo visualizado pertencem ao branch, e os seus rascunhos de comentários ficam no escopo do workspace em todas as abas — incluindo pastas fora do Git e checkouts sem branch (detached HEAD). Você os vê em todos os dispositivos, e `leapmux git review` usa os mesmos comentários de branch e marcações. Uma alteração feita em outro dispositivo ou na linha de comando aparece imediatamente. Marcar um arquivo como visualizado ainda exige um branch ativo, portanto **Mark Viewed** fica desativado em detached HEAD.
 
-{{< screenshot src="branch-review-comments" alt="Seção Files com o filtro Branch mostrando 3 changed since main e 1 of 3 viewed, ao lado de um diff de backoff.go com Mark Viewed, um rascunho de comentário de revisão nas linhas 18-19 e o botão Send 2 Review Comments." caption="Branch lista todos os arquivos alterados no branch, acompanha as marcações Viewed e reúne rascunhos de comentários de revisão para enviar todos de uma vez." >}}
+{{< screenshot src="branch-review-comments" alt="Seção Files com o filtro Branch mostrando 3 changed since main e 1 of 3 viewed, ao lado de um diff de backoff.go com Mark Viewed, um rascunho de comentário de revisão nas linhas 18-19 e o botão Send 2 Comments." caption="Branch lista todos os arquivos alterados no branch, acompanha as marcações Viewed e reúne rascunhos de comentários de revisão para enviar todos de uma vez." >}}
 
 ## Enviar linhas a um agente {#send-lines-to-an-agent}
 

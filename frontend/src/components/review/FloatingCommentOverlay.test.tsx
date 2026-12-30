@@ -6,32 +6,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { FloatingCommentOverlay } from './FloatingCommentOverlay'
 
 function makeFakeStore(overrides: Partial<DraftCommentsStore> = {}): DraftCommentsStore {
-  return {
-    allDrafts: () => [],
-    draftCount: () => 0,
-    draftsForFile: () => [],
-    draftsForArtifact: () => [],
-    draftsForChat: () => [],
-    offlineDraftWorkers: () => [],
-    participatingWorkers: () => new Set(),
-    getAttachment: vi.fn(),
-    addComment: vi.fn(),
-    updateComment: vi.fn(),
-    deleteComment: vi.fn(),
-    writableAgents: () => [],
-    selectedTargetAgentId: () => undefined,
-    setSelectedTargetAgentId: vi.fn(),
-    resolvedTargetAgent: () => undefined,
-    unsupportedAttachmentsFor: () => [],
-    sending: () => false,
-    sendDrafts: vi.fn(),
-    refresh: vi.fn(),
-    clearAll: vi.fn(),
-    ...overrides,
-  } as unknown as DraftCommentsStore
+  return fakeDraftCommentsStore(overrides)
 }
 
 function makeQuoteComment(id = 'q-1', exact = 'target phrase') {

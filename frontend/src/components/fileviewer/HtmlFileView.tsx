@@ -16,11 +16,11 @@ import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
-import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import * as styles from './FileViewer.css'
+import { FileQuoteOverlay } from './fileViewerComments'
 import { TextFileView } from './TextFileView'
 
 /**
@@ -118,9 +118,6 @@ export function HtmlFileView(props: {
   const [anchorHandle, setAnchorHandle] = createSignal<HtmlPreviewAnchorHandle>(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
   const [previewContainerEl, setPreviewContainerEl] = createSignal<HTMLDivElement | undefined>(undefined)
   const [previewMountVersion, setPreviewMountVersion] = createSignal(0)
-  const quoteDrafts = createMemo(() =>
-    (props.draftComments ?? []).filter(c => c.anchor?.target.case === 'fileQuote'),
-  )
   const complete = () => props.bytes.length === props.totalSize
   const eligible = () => complete() && props.totalSize <= MAX_ARTIFACT_MARKUP_BYTES
   const openOffline = createMemo(() => {
@@ -277,21 +274,19 @@ export function HtmlFileView(props: {
               onOpenInOfflineBrowserTab={openOffline()}
             />
           </SelectionQuotePopover>
-          <Show when={quoteDrafts().length > 0 || props.pendingQuoteTarget !== undefined}>
-            <FloatingCommentOverlay
-              container={previewContainerEl}
-              workerId={() => props.workerId ?? ''}
-              comments={quoteDrafts}
-              contentVersion={previewMountVersion}
-              contentReady={() => previewMountVersion() > 0}
-              pendingTarget={() => props.pendingQuoteTarget}
-              onSavePending={props.onSaveQuoteComment}
-              onCancelPending={props.onCancelQuoteComment}
-              focusedCommentId={() => props.highlightedCommentId}
-              onFocusedCommentHandled={props.onHighlightedCommentHandled}
-              disabled={props.commentsDisabled}
-            />
-          </Show>
+          <FileQuoteOverlay
+            container={previewContainerEl}
+            workerId={props.workerId}
+            draftComments={props.draftComments}
+            contentVersion={previewMountVersion}
+            contentReady={() => previewMountVersion() > 0}
+            pendingQuoteTarget={props.pendingQuoteTarget}
+            onSaveQuoteComment={props.onSaveQuoteComment}
+            onCancelQuoteComment={props.onCancelQuoteComment}
+            highlightedCommentId={props.highlightedCommentId}
+            onHighlightedCommentHandled={props.onHighlightedCommentHandled}
+            commentsDisabled={props.commentsDisabled}
+          />
         </div>
       </Show>
     </div>

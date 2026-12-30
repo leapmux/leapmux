@@ -2,43 +2,38 @@ import { describe, expect, it } from 'vitest'
 import {
   buildMatchingAncestorPaths,
   filterFiles,
-  findSubstringSpans,
   splitHighlightSegments,
 } from './filesFilter'
 
-describe('findSubstringSpans', () => {
-  it('returns empty for an empty or whitespace-only query', () => {
-    expect(findSubstringSpans('src/session.go', '')).toEqual([])
-    expect(findSubstringSpans('src/session.go', '   ')).toEqual([])
+describe('splitHighlightSegments', () => {
+  it('returns a single unhighlighted segment for empty or whitespace-only queries', () => {
+    expect(splitHighlightSegments('src/session.go', '')).toEqual([
+      { text: 'src/session.go', matched: false },
+    ])
+    expect(splitHighlightSegments('src/session.go', '   ')).toEqual([
+      { text: 'src/session.go', matched: false },
+    ])
   })
 
-  it('finds case-insensitive non-overlapping matches', () => {
-    expect(findSubstringSpans('AuthService/auth.ts', 'AUTH')).toEqual([
-      { start: 0, end: 4 },
-      { start: 12, end: 16 },
+  it('splits case-insensitive non-overlapping matches in order', () => {
+    expect(splitHighlightSegments('AuthService/auth.ts', 'AUTH')).toEqual([
+      { text: 'Auth', matched: true },
+      { text: 'Service/', matched: false },
+      { text: 'auth', matched: true },
+      { text: '.ts', matched: false },
     ])
   })
 
   it('matches regex and glob metacharacters literally', () => {
-    expect(findSubstringSpans('routes/[id].tsx', '[id]')).toEqual([
-      { start: 7, end: 11 },
-    ])
-    expect(findSubstringSpans('a*b?c+d.ts', '*b?c+')).toEqual([
-      { start: 1, end: 6 },
-    ])
-  })
-
-  it('returns empty when the query does not match', () => {
-    expect(findSubstringSpans('src/app.ts', 'missing')).toEqual([])
-  })
-})
-
-describe('splitHighlightSegments', () => {
-  it('splits matched and unmatched spans in order', () => {
     expect(splitHighlightSegments('routes/[id].tsx', '[ID]')).toEqual([
       { text: 'routes/', matched: false },
       { text: '[id]', matched: true },
       { text: '.tsx', matched: false },
+    ])
+    expect(splitHighlightSegments('a*b?c+d.ts', '*b?c+')).toEqual([
+      { text: 'a', matched: false },
+      { text: '*b?c+', matched: true },
+      { text: 'd.ts', matched: false },
     ])
   })
 

@@ -3,10 +3,8 @@ package cmd
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -15,7 +13,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -23,7 +20,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/reviewmessage"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
@@ -1048,34 +1044,6 @@ func TestGitReviewSend_MultiChunkFailureDefersDeletionAndRetriesCleanly(t *testi
 	assert.Len(t, w.texts, 2, "chunk 1 was not duplicated on retry")
 	assert.Empty(t, w.comments)
 	assert.Empty(t, w.claims)
-}
-
-func TestReviewMessage_Conformance(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "review_message_conformance.json"))
-	require.NoError(t, err)
-	var corpus struct {
-		Cases []struct {
-			Name      string            `json:"name"`
-			PartIndex int               `json:"part_index"`
-			PartCount int               `json:"part_count"`
-			Comments  []json.RawMessage `json:"comments"`
-			Message   string            `json:"message"`
-		} `json:"cases"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &corpus))
-	require.NotEmpty(t, corpus.Cases)
-	for _, tc := range corpus.Cases {
-		comments := make([]*leapmuxv1.ReviewDraftComment, len(tc.Comments))
-		for i, comment := range tc.Comments {
-			comments[i] = &leapmuxv1.ReviewDraftComment{}
-			require.NoError(t, protojson.Unmarshal(comment, comments[i]), tc.Name)
-		}
-		first := comments[0].GetId()
-		got := reviewmessage.FormatMessage(comments, reviewmessage.Part{Index: tc.PartIndex, Count: tc.PartCount})
-		assert.Equal(t, tc.Message, got, tc.Name)
-		assert.Equal(t, first, comments[0].GetId(), "the message changes the order of a copy")
-	}
 }
 
 func TestWorkerPaths(t *testing.T) {

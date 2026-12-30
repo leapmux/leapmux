@@ -1,9 +1,10 @@
-import type { DraftCommentsStore, TargetAgentOption } from '~/stores/draftComments.store'
+import type { TargetAgentOption } from '~/stores/draftComments.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { AgentActivityState, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { openMenu } from '~/test-support/menu'
 import { TargetAgentPicker } from './TargetAgentPicker'
 
@@ -34,28 +35,13 @@ const AGENTS: TargetAgentOption[] = [
 
 function makeStore(agents: TargetAgentOption[], unsupported: string[] = []) {
   const [selectedId, setSelectedId] = createSignal<string | undefined>(undefined)
-  const store = {
-    allDrafts: () => [],
-    draftCount: () => 0,
-    draftsForFile: () => [],
-    draftsForArtifact: () => [],
-    draftsForChat: () => [],
-    offlineDraftWorkers: () => [],
-    participatingWorkers: () => new Set(),
-    getAttachment: vi.fn(),
-    addComment: vi.fn(),
-    updateComment: vi.fn(),
-    deleteComment: vi.fn(),
+  const store = fakeDraftCommentsStore({
     writableAgents: () => agents,
     selectedTargetAgentId: selectedId,
     setSelectedTargetAgentId: setSelectedId,
     resolvedTargetAgent: () => agents.find(a => a.agentId === selectedId()) ?? agents[0],
     unsupportedAttachmentsFor: () => unsupported,
-    sending: () => false,
-    sendDrafts: vi.fn(),
-    refresh: vi.fn(),
-    clearAll: vi.fn(),
-  } as unknown as DraftCommentsStore
+  })
   return { store, selectedId }
 }
 

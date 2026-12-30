@@ -618,9 +618,23 @@ function nearestElement(node: Node | null): Element | null {
   return node instanceof Element ? node : node.parentElement
 }
 
+function isSkippedElement(node: Node): boolean {
+  return node instanceof Element && node.matches(SKIPPED_SELECTION_SELECTOR)
+}
+
 function isSkippedNode(node: Node): boolean {
   const el = nearestElement(node)
   return Boolean(el?.closest(SKIPPED_SELECTION_SELECTOR))
+}
+
+function createVisibleTextWalker(doc: Document, root: Node): TreeWalker {
+  return doc.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return isSkippedNode(node)
+        ? NodeFilter.FILTER_SKIP
+        : NodeFilter.FILTER_ACCEPT
+    },
+  })
 }
 
 function extractRangeText(range: Range): string {
@@ -630,13 +644,7 @@ function extractRangeText(range: Range): string {
     return range.toString()
   const fragment = range.cloneContents()
   const doc = range.startContainer.ownerDocument ?? document
-  const walker = doc.createTreeWalker(fragment, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      return isSkippedNode(node)
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT
-    },
-  })
+  const walker = createVisibleTextWalker(doc, fragment)
   let out = ''
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
     out += node.textContent ?? ''
@@ -652,70 +660,114 @@ function walkRootForRange(boundaryNode: Node, fallbackContainer: Node): Node {
     : root
 }
 
-function extractPrefixForRange(range: Range, walkRoot: Node, maxContextChars: number): string {
-  if (maxContextChars <= 0)
-    return ''
-  const doc = walkRoot.ownerDocument ?? document
-  const walker = doc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      return isSkippedNode(node)
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT
-    },
-  })
-  let prefix = ''
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    const text = node.textContent ?? ''
-    if (!text)
-      continue
-    if (node === range.startContainer) {
-      prefix += text.slice(0, range.startOffset)
-      break
-    }
-    if (range.comparePoint(node, 0) < 0) {
-      prefix += text
-      if (prefix.length > maxContextChars * 2)
-        prefix = prefix.slice(-maxContextChars * 2)
+function rightmostNonSkippedLeaf(node: Node): Node {
+  let cur = node
+  while (cur.lastChild && !isSkippedElement(cur))
+    cur = cur.lastChild
+  return cur
+}
+
+function leftmostNonSkippedLeaf(node: Node): Node {
+  let cur = node
+  while (cur.firstChild && !isSkippedElement(cur))
+    cur = cur.firstChild
+  return cur
+}
+
+function previousVisibleTextNode(start: Node, root: Node): Text | null {
+  let node: Node | null = start
+  while (node && node !== root) {
+    if (node.previousSibling) {
+      node = node.previousSibling
+      if (isSkippedElement(node))
+        continue
+      node = rightmostNonSkippedLeaf(node)
+      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node))
+        return node as Text
     }
     else {
-      break
+      node = node.parentNode
     }
+  }
+  return null
+}
+
+function nextVisibleTextNode(start: Node, root: Node): Text | null {
+  let node: Node | null = start
+  while (node && node !== root) {
+    if (node.nextSibling) {
+      node = node.nextSibling
+      if (isSkippedElement(node))
+        continue
+      node = leftmostNonSkippedLeaf(node)
+      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node))
+        return node as Text
+    }
+    else {
+      node = node.parentNode
+    }
+  }
+  return null
+}
+
+function extractPrefixForRange(range: Range, walkRoot: Node, maxContextChars: number): string {
+  if (maxContextChars <= 0 || !walkRoot.contains(range.startContainer))
+    return ''
+  let prefix = ''
+  let cur: Node
+  if (range.startContainer.nodeType === Node.TEXT_NODE) {
+    if (!isSkippedNode(range.startContainer))
+      prefix = (range.startContainer.textContent ?? '').slice(0, range.startOffset)
+    cur = range.startContainer
+  }
+  else if (range.startOffset > 0 && range.startContainer.childNodes.length > 0) {
+    const prevChild = range.startContainer.childNodes[Math.min(range.startOffset - 1, range.startContainer.childNodes.length - 1)]!
+    cur = isSkippedElement(prevChild) ? prevChild : rightmostNonSkippedLeaf(prevChild)
+    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur))
+      prefix = cur.textContent ?? ''
+  }
+  else {
+    cur = range.startContainer
+  }
+  while (prefix.length < maxContextChars) {
+    const prev = previousVisibleTextNode(cur, walkRoot)
+    if (!prev)
+      break
+    cur = prev
+    const text = prev.textContent ?? ''
+    if (text)
+      prefix = text + prefix
   }
   return prefix.slice(-maxContextChars)
 }
 
 function extractSuffixForRange(range: Range, walkRoot: Node, maxContextChars: number): string {
-  if (maxContextChars <= 0)
+  if (maxContextChars <= 0 || !walkRoot.contains(range.endContainer))
     return ''
-  const doc = walkRoot.ownerDocument ?? document
-  const walker = doc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, {
-    acceptNode(node) {
-      return isSkippedNode(node)
-        ? NodeFilter.FILTER_REJECT
-        : NodeFilter.FILTER_ACCEPT
-    },
-  })
   let suffix = ''
-  let afterEnd = false
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    const text = node.textContent ?? ''
-    if (!text)
-      continue
-    if (!afterEnd) {
-      if (node === range.endContainer) {
-        suffix += text.slice(range.endOffset)
-        afterEnd = true
-      }
-      else if (range.comparePoint(node, 0) > 0) {
-        suffix += text
-        afterEnd = true
-      }
-    }
-    else {
-      suffix += text
-    }
-    if (afterEnd && suffix.length >= maxContextChars)
+  let cur: Node
+  if (range.endContainer.nodeType === Node.TEXT_NODE) {
+    if (!isSkippedNode(range.endContainer))
+      suffix = (range.endContainer.textContent ?? '').slice(range.endOffset)
+    cur = range.endContainer
+  }
+  else if (range.endOffset < range.endContainer.childNodes.length) {
+    const nextChild = range.endContainer.childNodes[range.endOffset]!
+    cur = isSkippedElement(nextChild) ? nextChild : leftmostNonSkippedLeaf(nextChild)
+    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur))
+      suffix = cur.textContent ?? ''
+  }
+  else {
+    cur = range.endContainer
+  }
+  while (suffix.length < maxContextChars) {
+    const next = nextVisibleTextNode(cur, walkRoot)
+    if (!next)
       break
+    cur = next
+    const text = next.textContent ?? ''
+    if (text)
+      suffix += text
   }
   return suffix.slice(0, maxContextChars)
 }

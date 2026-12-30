@@ -1,41 +1,31 @@
 import type { LineAnnotation } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
-import type { FileAttachment } from '~/components/chat/attachments'
+import type { InlineLinesComposerState } from './fileViewerComments'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
-import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import { getLineAnnotationName } from '@pierre/diffs'
-import { createEffect, createMemo, createSignal, on, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
-import { InlineCommentSlotGroup, InlineNewCommentCard } from '~/components/review/InlineCommentAnnotation'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
+import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { isCodeGutterEventPath } from './codeGutter'
 import * as styles from './FileViewer.css'
+import { renderInlineAnnotationSlot } from './fileViewerComments'
 
-export interface InlineLinesComposerState {
-  target: Extract<SelectionCommentTarget, { kind: 'file_lines' }>
-  value: string
-  onChange: (value: string) => void
-  attachments: FileAttachment[]
-  onAttachmentsChange: (attachments: FileAttachment[]) => void
-  submitting: boolean
-  error?: string | undefined
-  onSubmit: (body: string, attachments: readonly FileAttachment[]) => void | Promise<void>
-  onCancel: () => void
-}
+export type { InlineLinesComposerState } from './fileViewerComments'
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
 
@@ -283,18 +273,37 @@ export function TextFileView(props: {
 
     for (const comment of props.draftComments ?? []) {
       const target = comment.anchor?.target
-      if (target?.case !== 'fileLines')
+      let startLine: number
+      let endLine: number
+      if (target?.case === 'fileLines') {
+        startLine = target.value.startLine
+        endLine = target.value.endLine
+      }
+      else if (target?.case === 'fileDiff') {
+        const a = target.value
+        if (a.side === ReviewCommentSide.OLD) {
+          startLine = a.oldStartLine
+          endLine = a.oldEndLine
+        }
+        else {
+          startLine = a.newStartLine || a.oldStartLine
+          endLine = a.newEndLine || a.newStartLine || a.oldEndLine || a.oldStartLine
+        }
+      }
+      else {
         continue
-      const a = target.value
-      const anchorLine = a.endLine || a.startLine
+      }
+      const anchorLine = endLine || startLine
       if (anchorLine < 1)
         continue
       const slotName = registerSlot(anchorLine)
       const list = map.get(slotName) ?? []
       list.push(comment)
       map.set(slotName, list)
-      for (let l = a.startLine; l <= Math.max(a.startLine, a.endLine); l++)
-        commented.add(l)
+      if (startLine >= 1) {
+        for (let l = startLine; l <= Math.max(startLine, endLine); l++)
+          commented.add(l)
+      }
     }
 
     let composerSlot: string | undefined
@@ -308,31 +317,15 @@ export function TextFileView(props: {
     return { map, commented, annotations, composerSlot }
   })
 
-  const renderAnnotationSlot = (slotName: string): JSX.Element => (
-    <InlineCommentSlotGroup
-      workerId={props.workerId ?? ''}
-      comments={lineDraftsBySlot().map.get(slotName) ?? []}
-      highlightedCommentId={props.highlightedCommentId}
-      disabled={props.commentsDisabled}
-      composer={(
-        <Show when={lineDraftsBySlot().composerSlot === slotName ? props.activeComposer : undefined}>
-          {active => (
-            <InlineNewCommentCard
-              target={active().target}
-              value={active().value}
-              onChange={active().onChange}
-              attachments={active().attachments}
-              onAttachmentsChange={active().onAttachmentsChange}
-              submitting={active().submitting}
-              error={active().error}
-              onSubmit={active().onSubmit}
-              onCancel={active().onCancel}
-            />
-          )}
-        </Show>
-      )}
-    />
-  )
+  const renderAnnotationSlot = (slotName: string): JSX.Element => renderInlineAnnotationSlot({
+    slotName,
+    workerId: () => props.workerId,
+    comments: () => lineDraftsBySlot().map.get(slotName) ?? [],
+    highlightedCommentId: () => props.highlightedCommentId,
+    disabled: () => props.commentsDisabled,
+    activeComposer: () => props.activeComposer,
+    composerSlot: () => lineDraftsBySlot().composerSlot,
+  })
 
   return (
     <div

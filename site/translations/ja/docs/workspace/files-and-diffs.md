@@ -3,7 +3,7 @@ title: "ファイルと差分"
 description: "エージェントが変更した内容を確認したり、ファイルのバージョンを比較したり、行をコメント付きでエージェントに送ったりする方法を説明します。Markdown、画像、HTMLのプレビューも取り上げます。"
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 右サイドバーの**Files**セクションには、現在のタブのフォルダーが表示されます。これは、そのタブが動作しているマシンにあるフォルダーです。エージェントが変更した内容を確認したり、ファイルを読んだり、行をコメント付きでエージェントに送ったりするときに使います。
@@ -17,7 +17,7 @@ source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 3. ファイルをクリックします。最後のコミット（`HEAD`）とディスク上のファイルとの差分が、タブで開きます。
 4. **Split**をクリックすると2つのバージョンが左右に並び、**Unified**をクリックすると1列で表示されます。今後開く差分のレイアウトは、**Preferences → Appearance → Diff view**で設定します。
 
-{{< screenshot src="file-browser-diff" alt="Changedフィルターを適用したFilesセクション。変更された3つのファイルが、追加行数と削除行数とともに一覧表示され、その横でbackoff.goの差分が開いている画面" caption="Changesフィルターは、最後のコミットと異なるファイルを一覧表示します。クリックすると差分が開きます。" >}}
+{{< screenshot src="file-browser-diff" alt="Changesフィルターを適用したFilesセクション。変更された3つのファイルが、追加行数と削除行数とともに一覧表示され、その横でbackoff.goの差分が開いている画面" caption="Changesフィルターは、最後のコミットと異なるファイルを一覧表示します。クリックすると差分が開きます。" >}}
 
 差分はファイルの変更に追従します。エージェントがファイルをもう一度変更すると、開いているタブに新しいバージョンが表示されます。
 
@@ -51,7 +51,7 @@ source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 
 閲覧済みの印はブランチに属し、コメントの下書きはGit外のフォルダーやdetached HEADのチェックアウトを含め、すべてのタブにまたがってワークスペース単位で保持されます。どのデバイスにも同じものが表示され、`leapmux git review`も同じブランチのコメントと閲覧済みの印を使います。別のデバイスやコマンドラインでの変更は、すぐに表示されます。ファイルを閲覧済みにするにはチェックアウトされたブランチが必要なため、detached HEADの状態では**Mark Viewed**は無効になります。
 
-{{< screenshot src="branch-review-comments" alt="Branchフィルターを適用したFilesセクションに3 changed since mainと1 of 3 viewedが表示され、その横にMark Viewed、18〜19行目のレビューコメントの下書き、Send 2 Review Commentsボタンがあるbackoff.goの差分が開いている画面" caption="Branchでは、ブランチで変更されたすべてのファイルを一覧表示し、Viewedの印を記録し、レビューコメントの下書きをためてまとめて送信できます。" >}}
+{{< screenshot src="branch-review-comments" alt="Branchフィルターを適用したFilesセクションに3 changed since mainと1 of 3 viewedが表示され、その横にMark Viewed、18〜19行目のレビューコメントの下書き、Send 2 Commentsボタンがあるbackoff.goの差分が開いている画面" caption="Branchでは、ブランチで変更されたすべてのファイルを一覧表示し、Viewedの印を記録し、レビューコメントの下書きをためてまとめて送信できます。" >}}
 
 ## 行をエージェントに送る {#send-lines-to-an-agent}
 

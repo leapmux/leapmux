@@ -96,7 +96,7 @@ export const TargetAgentPicker: Component<TargetAgentPickerProps> = (props) => {
                     <ClippedText text={target().title} />
                   </span>
                   <Show when={target().branchLabel}>
-                    <span class={styles.triggerBranch}>{`· ${target().branchLabel}`}</span>
+                    {branch => <ClippedText text={`· ${branch()}`} class={styles.triggerBranch} />}
                   </Show>
                   <Show when={hasUnsupported()}>
                     <Tooltip text="Some attached files are not supported by this agent.">

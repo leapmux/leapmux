@@ -24,6 +24,8 @@ export interface ArtifactPreviewDialogProps {
   onClose: () => void
   onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
+  focusedDraftCommentId?: string | undefined
+  onFocusedDraftCommentHandled?: (() => void) | undefined
 }
 
 /**
@@ -85,6 +87,8 @@ export const ArtifactPreviewDialog: Component<ArtifactPreviewDialogProps> = (pro
         onRevisionMeta={meta => setTitle(meta.title || fallbackTitle)}
         onRevision={setAddress}
         backToMessage={revealMessage()}
+        focusedDraftCommentId={props.focusedDraftCommentId}
+        onFocusedDraftCommentHandled={props.onFocusedDraftCommentHandled}
       />
     )
   }

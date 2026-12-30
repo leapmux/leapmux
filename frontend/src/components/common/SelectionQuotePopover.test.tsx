@@ -18,8 +18,9 @@ import { PLATFORM_MENU_BAND_PX } from './selectionToolbarPlacement'
 // `~/lib/clipboard` announces a failed write itself. Mocked here so the copy
 // tests can assert that the user was told, and so the real helper does not
 // reach for a toast host that jsdom has not installed.
+const showWarnToast = vi.hoisted(() => vi.fn())
 const showWarnToastWithLoggedCause = vi.hoisted(() => vi.fn())
-vi.mock('~/components/common/Toast', () => ({ showWarnToastWithLoggedCause }))
+vi.mock('~/components/common/Toast', () => ({ showWarnToast, showWarnToastWithLoggedCause }))
 
 const originalGetSelection = window.getSelection
 

@@ -1,6 +1,6 @@
 import type { SelectionComment } from '~/components/common/selectionComment'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { DraftCommentsStore, WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
 import type { FileDiffBase, FileViewMode } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { sha256 } from '@noble/hashes/sha2.js'
@@ -17,7 +17,7 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip } from '~/test-support/clipStub'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
-import { fakeFileReview, reviewDraft } from '~/test-support/fileReview'
+import { fakeDraftCommentsStore, fakeFileReview, reviewDraft } from '~/test-support/fileReview'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { FileViewer } from './FileViewer'
 import '~/test-support/preloadPierreSurface'
@@ -133,28 +133,13 @@ function makeDraftCommentsStore(initial: WorkspaceDraftComment[] = []) {
     return created
   })
   const resolvedTargetAgent = vi.fn(() => undefined)
-  const store = {
+  const store = fakeDraftCommentsStore({
     allDrafts: drafts,
     draftCount: () => drafts().length,
     draftsForFile: () => drafts(),
-    draftsForArtifact: () => [],
-    draftsForChat: () => [],
-    offlineDraftWorkers: () => [],
-    participatingWorkers: () => new Set(['one']),
-    getAttachment: vi.fn(),
     addComment,
-    updateComment: vi.fn(),
-    deleteComment: vi.fn(),
-    writableAgents: () => [],
-    selectedTargetAgentId: () => undefined,
-    setSelectedTargetAgentId: vi.fn(),
     resolvedTargetAgent,
-    unsupportedAttachmentsFor: () => [],
-    sending: () => false,
-    sendDrafts: vi.fn(),
-    refresh: vi.fn(),
-    clearAll: vi.fn(),
-  } as unknown as DraftCommentsStore
+  })
   return { store, drafts, setDrafts, addComment, resolvedTargetAgent }
 }
 

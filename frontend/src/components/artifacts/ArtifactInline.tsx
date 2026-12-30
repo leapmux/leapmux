@@ -5,7 +5,7 @@ import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPub
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { create } from '@bufbuild/protobuf'
 import Globe from 'lucide-solid/icons/globe'
-import { batch, createEffect, createMemo, createRenderEffect, createSignal, onCleanup, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, useContext } from 'solid-js'
 import { MarkdownTocHost } from '~/components/chat/markdownToc/MarkdownTocHost'
 import { useRequestReadiness } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
@@ -20,6 +20,7 @@ import { clippedText } from '~/styles/shared.css'
 import { ArtifactActions } from './ArtifactActions'
 import { peekCachedArtifactBody } from './artifactData'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
+import { createArtifactOverlayReadiness } from './artifactDraftComments'
 import { artifactKindIcon } from './artifactKind'
 import {
   artifactCard,
@@ -177,29 +178,10 @@ export function ArtifactInline(props: {
   const browserHost = () => extractUrlHost(browserProvenance()?.sanitizedUrl) || 'Browser'
   const draftComments = useContext(DraftCommentsContext)
   const [cardEl, setCardEl] = createSignal<HTMLElement | undefined>(undefined)
-  const [overlayVersion, setOverlayVersion] = createSignal(0)
-  const [asyncContentReady, setAsyncContentReady] = createSignal(false)
-  createRenderEffect(() => {
-    const loaded = effectiveBody()
-    const docKind = document()?.kind
-    setAsyncContentReady(Boolean(loaded) && docKind !== 'markdown' && docKind !== 'html')
+  const overlayReadiness = createArtifactOverlayReadiness({
+    loaded: effectiveBody,
+    documentKind: () => document()?.kind,
   })
-  createEffect(() => {
-    void effectiveBody()
-    setOverlayVersion(v => v + 1)
-  })
-  const handleOverlayStaticMount = (region: HTMLElement | undefined) => {
-    batch(() => {
-      setAsyncContentReady(Boolean(region))
-      setOverlayVersion(v => v + 1)
-    })
-  }
-  const handleOverlayContentApplied = () => {
-    batch(() => {
-      setAsyncContentReady(true)
-      setOverlayVersion(v => v + 1)
-    })
-  }
   const inlineArtifactDrafts = createMemo(() => {
     const workerId = props.context?.workerId
     if (props.measure || !draftComments || !workerId)
@@ -342,8 +324,8 @@ export function ArtifactInline(props: {
                     : undefined}
                   premeasureMode={props.measure}
                   readiness={props.readiness}
-                  onStaticMount={handleOverlayStaticMount}
-                  onContentApplied={handleOverlayContentApplied}
+                  onStaticMount={overlayReadiness.onStaticMount}
+                  onContentApplied={overlayReadiness.onContentApplied}
                   inline
                 />
               )}
@@ -356,8 +338,8 @@ export function ArtifactInline(props: {
                   visible={visible()}
                   premeasureMode={props.measure}
                   readiness={props.readiness}
-                  onStaticMount={handleOverlayStaticMount}
-                  onContentApplied={handleOverlayContentApplied}
+                  onStaticMount={overlayReadiness.onStaticMount}
+                  onContentApplied={overlayReadiness.onContentApplied}
                   inline
                 />
               </MarkdownTocHost>
@@ -370,8 +352,8 @@ export function ArtifactInline(props: {
           container={cardEl}
           workerId={() => props.context?.workerId ?? ''}
           comments={inlineArtifactDrafts}
-          contentVersion={overlayVersion}
-          contentReady={() => Boolean(effectiveBody()) && asyncContentReady()}
+          contentVersion={overlayReadiness.overlayVersion}
+          contentReady={overlayReadiness.contentReady}
           disabled={props.context?.workspaceArchived}
         />
       </Show>

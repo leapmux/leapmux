@@ -3570,11 +3570,16 @@ describe('ArtifactTabView floating table of contents', () => {
       expect(screen.getByTestId('floating-comment-popover')).toBeInTheDocument()
       expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
 
-      // Closing composer and switching to Source view bumps contentVersion and keeps the quote resolved.
+      // Closing composer and switching to Source view unmounts the preview overlay so raw source never reports false "Anchor moved".
       fireEvent.click(screen.getByTestId('floating-comment-close'))
       fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
       await waitFor(() => {
         expect(view.container.querySelector('pre')).not.toBeNull()
+        expect(view.queryByTestId('floating-comment-rect')).toBeNull()
+      })
+      // Switching back to Preview remounts the overlay and resolves the quote anchor again.
+      fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+      await waitFor(() => {
         expect(view.getByTestId('floating-comment-rect')).toBeInTheDocument()
       })
       view.unmount()

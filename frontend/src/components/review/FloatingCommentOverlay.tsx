@@ -12,7 +12,7 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './FloatingCommentOverlay.css'
 import { formatTargetRangeLabel, InlineCommentCard } from './InlineCommentAnnotation'
-import { anchorFromDraftComment, resolveTextQuote } from './textQuoteMatcher'
+import { anchorFromDraftComment, createTextQuoteResolver, resolveTextQuote } from './textQuoteMatcher'
 
 const HIGHLIGHT_NAME = 'leapmux-draft-comment'
 
@@ -90,6 +90,8 @@ function clampPopoverPosition(anchor: DOMRect | null, width = 420, height = 280)
     top = anchor.top - height - 8
   if (top + height > vh - pad)
     top = Math.max(pad, vh - height - pad)
+  if (top < pad)
+    top = pad
   return { top: Math.round(top), left: Math.round(left) }
 }
 
@@ -145,10 +147,11 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
   const overlayKey = `floating-comment-overlay-${++nextOverlayKey}`
   const [measureTick, setMeasureTick] = createSignal(0)
   const [openCommentId, setOpenCommentId] = createSignal<string | undefined>(undefined)
+  const [highlightedCommentId, setHighlightedCommentId] = createSignal<string | undefined>(undefined)
   const [popoverCoords, setPopoverCoords] = createSignal<{ top: number, left: number }>({ top: 64, left: 64 })
   const [pendingSaving, setPendingSaving] = createSignal(false)
   const [pendingError, setPendingError] = createSignal<string | undefined>(undefined)
-  let popoverEl: HTMLDivElement | undefined
+  const [popoverEl, setPopoverEl] = createSignal<HTMLDivElement | undefined>(undefined)
 
   onCleanup(() => {
     activeHighlightGroups.delete(highlightKey)
@@ -186,13 +189,14 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     const scrollTop = el.scrollTop
     const scrollLeft = el.scrollLeft
     const cssHighlightSupported = supportsCssHighlights()
+    const resolveQuote = createTextQuoteResolver(el)
     const pins: ResolvedCommentPin[] = []
 
     for (let idx = 0; idx < list.length; idx++) {
       const comment = list[idx]!
       const quoteAnchor = anchorFromDraftComment(comment)
       const hasQuoteAnchor = hasLocatableQuoteAnchor(quoteAnchor)
-      const resolved = quoteAnchor ? resolveTextQuote(el, quoteAnchor) : null
+      const resolved = quoteAnchor ? resolveQuote(quoteAnchor) : null
       const rects = resolved?.rects ?? []
       const needsFallbackRects = resolved !== null
         && (!cssHighlightSupported || resolved.inShadowRoot || resolved.kind === 'element')
@@ -226,6 +230,20 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     return pins
   })
 
+  const pinIds = createMemo<string[]>((prev) => {
+    const next = resolvedPins().map(p => p.comment.id)
+    if (prev && prev.length === next.length && prev.every((id, idx) => id === next[idx]))
+      return prev
+    return next
+  })
+
+  const pinById = createMemo(() => {
+    const map = new Map<string, ResolvedCommentPin>()
+    for (const pin of resolvedPins())
+      map.set(pin.comment.id, pin)
+    return map
+  })
+
   // Keep `CSS.highlights` synchronized with Light-DOM Range highlights.
   createEffect(() => {
     const pins = resolvedPins()
@@ -250,6 +268,13 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     const id = openCommentId()
     if (id && !props.comments().some(c => c.id === id))
       setOpenCommentId(undefined)
+  })
+
+  // Clear local jump highlight once the highlighted comment closes or another comment opens.
+  createEffect(() => {
+    const highlightId = highlightedCommentId()
+    if (highlightId && openCommentId() !== highlightId)
+      setHighlightedCommentId(undefined)
   })
 
   // Report unresolved quote anchors to DraftCommentsStore once async content is ready.
@@ -281,11 +306,29 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     if (match.resolved === null && props.contentReady?.() === false)
       return
     const targetNode = match.resolved?.element ?? match.resolved?.ranges[0]?.startContainer.parentElement
-    targetNode?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-    const anchorRect = match.viewportAnchorRect ?? props.container()?.getBoundingClientRect() ?? null
-    setPopoverCoords(clampPopoverPosition(anchorRect))
+    targetNode?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
+    const postScrollRect = match.resolved?.element?.getBoundingClientRect()
+      ?? match.resolved?.ranges[0]?.getClientRects()[0]
+      ?? match.viewportAnchorRect
+      ?? props.container()?.getBoundingClientRect()
+      ?? null
+    setPopoverCoords(clampPopoverPosition(postScrollRect))
+    setHighlightedCommentId(focusId)
     setOpenCommentId(focusId)
     props.onFocusedCommentHandled?.()
+    if (typeof requestAnimationFrame === 'function' && targetNode) {
+      const rafId = requestAnimationFrame(() => {
+        if (openCommentId() !== focusId)
+          return
+        const settledRect = match.resolved?.element?.getBoundingClientRect()
+          ?? match.resolved?.ranges[0]?.getClientRects()[0]
+          ?? props.container()?.getBoundingClientRect()
+          ?? null
+        if (settledRect)
+          setPopoverCoords(clampPopoverPosition(settledRect))
+      })
+      onCleanup(() => cancelAnimationFrame(rafId))
+    }
   })
 
   // Position the popover when a new pending comment target arrives.
@@ -304,15 +347,21 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
 
   const openPin = createMemo(() => {
     const id = openCommentId()
-    return id ? resolvedPins().find(p => p.comment.id === id) : undefined
+    return id ? pinById().get(id) : undefined
   })
 
   const popoverVisible = () => Boolean(props.pendingTarget?.() || openPin())
 
+  // Clear stale popover DOM ref whenever the portal unmounts.
+  createEffect(() => {
+    if (!popoverVisible())
+      setPopoverEl(undefined)
+  })
+
   // Enter the browser top layer when supported so `overflow: clip` on cards never clips the popover.
   createEffect(() => {
     const visible = popoverVisible()
-    const el = popoverEl
+    const el = popoverEl()
     if (!el || !supportsTopLayerPopover())
       return
     if (visible) {
@@ -341,7 +390,8 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       return
     const handleMouseDown = (event: MouseEvent) => {
       const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target]
-      if (popoverEl && path.includes(popoverEl))
+      const currentPopoverEl = popoverEl()
+      if (currentPopoverEl && path.includes(currentPopoverEl))
         return
       for (const item of path) {
         if (item instanceof Element && item.getAttribute('data-testid') === 'floating-comment-pin')
@@ -371,18 +421,20 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     return ''
   })
 
-  const handlePendingSubmit = async (result: { body: string, newAttachments: readonly FileAttachment[] }) => {
+  const handlePendingSubmit = async (result: { body: string, newAttachments: readonly FileAttachment[] }): Promise<boolean> => {
     if (!props.onSavePending || pendingSaving())
-      return
+      return false
     setPendingSaving(true)
     setPendingError(undefined)
     try {
       const ok = await props.onSavePending(result.body, result.newAttachments)
       if (ok)
         props.onCancelPending?.()
+      return ok
     }
     catch (err) {
       setPendingError(err instanceof Error ? err.message : 'Failed to save comment.')
+      return false
     }
     finally {
       setPendingSaving(false)
@@ -391,7 +443,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
 
   return (
     <>
-      <Show when={resolvedPins().length > 0}>
+      <Show when={pinIds().length > 0}>
         <div
           class={styles.overlayLayer}
           data-inline-comment-overlay=""
@@ -399,55 +451,62 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
           data-no-tap-select=""
           data-testid="floating-comment-overlay-layer"
         >
-          <For each={resolvedPins()}>
-            {(pin, index) => (
-              <>
-                <For each={pin.fallbackRects}>
-                  {rect => (
-                    <div
-                      class={styles.highlightRect}
-                      data-testid="floating-comment-rect"
-                      aria-hidden="true"
-                      style={{
-                        top: `${rect.top}px`,
-                        left: `${rect.left}px`,
-                        width: `${rect.width}px`,
-                        height: `${rect.height}px`,
-                      }}
-                    />
+          <For each={pinIds()}>
+            {(commentId, index) => {
+              const pin = () => pinById().get(commentId)
+              return (
+                <Show when={pin()}>
+                  {currentPin => (
+                    <>
+                      <For each={currentPin().fallbackRects}>
+                        {rect => (
+                          <div
+                            class={styles.highlightRect}
+                            data-testid="floating-comment-rect"
+                            aria-hidden="true"
+                            style={{
+                              top: `${rect.top}px`,
+                              left: `${rect.left}px`,
+                              width: `${rect.width}px`,
+                              height: `${rect.height}px`,
+                            }}
+                          />
+                        )}
+                      </For>
+                      <Tooltip text={`View Comment ${index() + 1}`}>
+                        <button
+                          type="button"
+                          class={styles.pinButton}
+                          data-inline-comment-overlay=""
+                          data-selection-skip=""
+                          data-no-tap-select=""
+                          data-testid="floating-comment-pin"
+                          data-comment-id={commentId}
+                          aria-label={`Comment ${index() + 1}`}
+                          aria-expanded={openCommentId() === commentId}
+                          style={{
+                            top: `${currentPin().pinTop}px`,
+                            left: `${currentPin().pinLeft}px`,
+                          }}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            if (openCommentId() === commentId) {
+                              setOpenCommentId(undefined)
+                              return
+                            }
+                            const rect = event.currentTarget.getBoundingClientRect()
+                            setPopoverCoords(clampPopoverPosition(rect))
+                            setOpenCommentId(commentId)
+                          }}
+                        >
+                          {index() + 1}
+                        </button>
+                      </Tooltip>
+                    </>
                   )}
-                </For>
-                <Tooltip text={`View Comment ${index() + 1}`}>
-                  <button
-                    type="button"
-                    class={styles.pinButton}
-                    data-inline-comment-overlay=""
-                    data-selection-skip=""
-                    data-no-tap-select=""
-                    data-testid="floating-comment-pin"
-                    data-comment-id={pin.comment.id}
-                    aria-label={`Comment ${index() + 1}`}
-                    aria-expanded={openCommentId() === pin.comment.id}
-                    style={{
-                      top: `${pin.pinTop}px`,
-                      left: `${pin.pinLeft}px`,
-                    }}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      if (openCommentId() === pin.comment.id) {
-                        setOpenCommentId(undefined)
-                        return
-                      }
-                      const rect = event.currentTarget.getBoundingClientRect()
-                      setPopoverCoords(clampPopoverPosition(rect))
-                      setOpenCommentId(pin.comment.id)
-                    }}
-                  >
-                    {index() + 1}
-                  </button>
-                </Tooltip>
-              </>
-            )}
+                </Show>
+              )
+            }}
           </For>
         </div>
       </Show>
@@ -455,7 +514,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       <Show when={popoverVisible()}>
         <Portal>
           <div
-            ref={popoverEl}
+            ref={setPopoverEl}
             class={styles.popoverSurface}
             popover={supportsTopLayerPopover() ? 'manual' : undefined}
             data-inline-comment-overlay=""
@@ -474,25 +533,13 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
               fallback={(
                 <Show when={openPin()}>
                   {pin => (
-                    <>
-                      <div class={styles.popoverHeader}>
-                        <span class={styles.popoverTitle}>Draft Comment</span>
-                        <IconButton
-                          icon={X}
-                          size="sm"
-                          title="Close Comment"
-                          aria-label="Close Comment"
-                          data-testid="floating-comment-close"
-                          onClick={() => setOpenCommentId(undefined)}
-                        />
-                      </div>
-                      <InlineCommentCard
-                        workerId={props.workerId()}
-                        comment={pin().comment}
-                        highlighted={props.focusedCommentId?.() === pin().comment.id}
-                        disabled={props.disabled}
-                      />
-                    </>
+                    <InlineCommentCard
+                      workerId={props.workerId()}
+                      comment={pin().comment}
+                      highlighted={highlightedCommentId() === pin().comment.id}
+                      disabled={props.disabled}
+                      onClose={() => setOpenCommentId(undefined)}
+                    />
                   )}
                 </Show>
               )}
@@ -520,7 +567,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                     mode="create"
                     submitting={pendingSaving()}
                     onCancel={() => props.onCancelPending?.()}
-                    onSubmit={result => void handlePendingSubmit(result)}
+                    onSubmit={result => handlePendingSubmit(result)}
                   />
                 </>
               )}

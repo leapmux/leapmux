@@ -17,7 +17,6 @@ import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownT
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
-import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
 import {
@@ -37,6 +36,7 @@ import {
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import * as styles from './FileViewer.css'
+import { FileQuoteOverlay } from './fileViewerComments'
 import { resolveDisplayedLineRange, splitNumberedLines, TextFileView } from './TextFileView'
 
 type MarkdownSelectionOrigin = 'navigation' | 'gutter' | 'anchor' | null
@@ -523,9 +523,6 @@ export function MarkdownFileView(props: {
 
   const bindRenderedScrollRef = bindElementSignal(setRenderedScrollEl)
   const bindRenderedContentRef = bindElementSignal(setRenderedContentEl)
-  const quoteDrafts = createMemo(() =>
-    (props.draftComments ?? []).filter(c => c.anchor?.target.case === 'fileQuote'),
-  )
 
   const renderRenderedPane = (split: boolean): JSX.Element => (
     <>
@@ -551,21 +548,19 @@ export function MarkdownFileView(props: {
           >
             <MarkdownText text={text()} context={renderedContext} />
           </SelectionQuotePopover>
-          <Show when={quoteDrafts().length > 0 || props.pendingQuoteTarget !== undefined}>
-            <FloatingCommentOverlay
-              container={renderedContentEl}
-              workerId={() => props.workerId ?? ''}
-              comments={quoteDrafts}
-              contentVersion={renderedRevision}
-              contentReady={() => renderedRevision() > 0}
-              pendingTarget={() => props.pendingQuoteTarget}
-              onSavePending={props.onSaveQuoteComment}
-              onCancelPending={props.onCancelQuoteComment}
-              focusedCommentId={() => props.highlightedCommentId}
-              onFocusedCommentHandled={props.onHighlightedCommentHandled}
-              disabled={props.commentsDisabled}
-            />
-          </Show>
+          <FileQuoteOverlay
+            container={renderedContentEl}
+            workerId={props.workerId}
+            draftComments={props.draftComments}
+            contentVersion={renderedRevision}
+            contentReady={() => renderedRevision() > 0}
+            pendingQuoteTarget={props.pendingQuoteTarget}
+            onSaveQuoteComment={props.onSaveQuoteComment}
+            onCancelQuoteComment={props.onCancelQuoteComment}
+            highlightedCommentId={props.highlightedCommentId}
+            onHighlightedCommentHandled={props.onHighlightedCommentHandled}
+            commentsDisabled={props.commentsDisabled}
+          />
         </div>
       </div>
       <MarkdownToc

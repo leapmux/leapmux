@@ -87,5 +87,5 @@ export const discardBar = style({
 
 export const errorBanner = style({
   fontSize: 'var(--text-7)',
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
 })

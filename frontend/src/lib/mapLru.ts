@@ -101,6 +101,8 @@ export interface BudgetedLru<K, V> {
   set: (key: K, value: V) => void
   /** Remove `key` and subtract its cost from `totalCost`. Returns whether `key` existed. */
   delete: (key: K) => boolean
+  /** Remove every entry matching `predicate` and subtract its cost from `totalCost`. */
+  deleteWhere: (predicate: (key: K, value: V) => boolean) => void
   /** Drop every entry and reset `totalCost` to zero. */
   clear: () => void
   /** Current number of retained entries. */
@@ -159,6 +161,14 @@ export function createBudgetedLru<K, V>(opts: BudgetedLruOptions<K, V>): Budgete
       entries.delete(key)
       totalCost -= existing.cost
       return true
+    },
+    deleteWhere(predicate: (key: K, value: V) => boolean): void {
+      for (const [key, entry] of entries) {
+        if (predicate(key, entry.value)) {
+          entries.delete(key)
+          totalCost -= entry.cost
+        }
+      }
     },
     clear(): void {
       entries.clear()

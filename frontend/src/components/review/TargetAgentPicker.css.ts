@@ -25,9 +25,6 @@ export const triggerTitle = style({
 export const triggerBranch = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
   maxWidth: '90px',
 })
 
@@ -47,6 +44,6 @@ export const dotBusy = style({
 })
 
 export const warningIcon = style({
-  color: 'var(--warning)',
+  color: 'var(--warning-text)',
   flexShrink: 0,
 })

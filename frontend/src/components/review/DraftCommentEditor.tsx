@@ -17,11 +17,12 @@ import {
 import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
-import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { randomUUID } from '~/lib/idGenerator'
+import { utf8ByteLength } from '~/lib/validate'
+import { clippedText } from '~/styles/shared.css'
 import * as styles from './DraftCommentEditor.css'
 
 export interface DraftCommentSubmitPayload {
@@ -44,7 +45,7 @@ export interface DraftCommentEditorProps {
   keptAttachmentIds?: string[] | undefined
   onKeptAttachmentIdsChange?: ((next: string[]) => void) | undefined
   onPreviewExistingAttachment?: ((attachment: ReviewDraftAttachment) => void | Promise<void>) | undefined
-  onSubmit: (payload: DraftCommentSubmitPayload) => void | Promise<void>
+  onSubmit: (payload: DraftCommentSubmitPayload) => boolean | void | Promise<boolean | void>
   onCancel: () => void
   disabled?: boolean | undefined
   submitting?: boolean | undefined
@@ -55,8 +56,6 @@ export interface DraftCommentEditorProps {
   ariaLabel?: string | undefined
   autoFocus?: boolean | undefined
 }
-
-const utf8Encoder = new TextEncoder()
 
 export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) => {
   const readKey = `draft-comment:${randomUUID()}`
@@ -127,7 +126,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
     write: next => setAttachments(next),
     capabilities: () => ANY_FILE_ATTACHMENT_CAPABILITIES,
     providerLabel: () => 'This comment',
-    textBytes: () => utf8Encoder.encode(liveMarkdown()).byteLength,
+    textBytes: () => utf8ByteLength(liveMarkdown()),
   })
 
   const canSubmit = createMemo(() => {
@@ -149,12 +148,15 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
     setConfirmDiscard(false)
     setLocalSubmitting(true)
     try {
-      await props.onSubmit({
+      const result = await props.onSubmit({
         body,
         newAttachments: [...currentAttachments()],
         keepAttachmentIds: [...currentKeptIds()],
       })
-      return true
+      return result !== false
+    }
+    catch {
+      return false
     }
     finally {
       if (alive)
@@ -246,7 +248,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
           <For each={keptExistingAttachments()}>
             {att => (
               <div class={styles.existingAttachmentChip} data-testid="draft-comment-existing-attachment">
-                <Tooltip text="Preview Attachment">
+                <Tooltip text={`${att.filename} — Preview Attachment`}>
                   <button
                     type="button"
                     class={styles.existingAttachmentButton}
@@ -256,7 +258,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
                     <span class={styles.attachmentIcon}>
                       <Icon icon={isImageMimeType(att.mimeType) ? FileImageIcon : FileIcon} size="xs" />
                     </span>
-                    <ClippedText text={att.filename} />
+                    <span class={clippedText}>{att.filename}</span>
                   </button>
                 </Tooltip>
                 <Tooltip text="Remove Attachment" ariaLabel>

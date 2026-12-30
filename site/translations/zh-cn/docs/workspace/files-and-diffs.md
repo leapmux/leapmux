@@ -3,7 +3,7 @@ title: "文件与差异"
 description: "查看智能体更改了哪些内容，比较文件的不同版本，将代码行连同评论发回给智能体，并预览 Markdown、图片和 HTML。"
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 右侧边栏的 **Files** 分区显示当前标签页的文件夹，该文件夹位于运行此标签页的机器上。您可以在此查看智能体更改的内容、阅读文件，并将代码行连同评论发回给智能体。
@@ -17,7 +17,7 @@ source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 3. 点击文件。该文件会在标签页中以差异形式打开，比较上一次提交（`HEAD`）与磁盘上的文件。
 4. 点击 **Split** 可以并排查看两个版本，点击 **Unified** 可以在一栏中查看。**Preferences → Appearance → Diff view** 用于设置之后打开的差异所采用的布局。
 
-{{< screenshot src="file-browser-diff" alt="启用 Changed 筛选器的 Files 分区，列出三个已更改的文件及其添加和删除的行数。旁边打开了 backoff.go 的差异。" caption="Changes 筛选器列出与上一次提交不同的文件。点击即可打开差异。" >}}
+{{< screenshot src="file-browser-diff" alt="启用 Changes 筛选器的 Files 分区，列出三个已更改的文件及其添加和删除的行数。旁边打开了 backoff.go 的差异。" caption="Changes 筛选器列出与上一次提交不同的文件。点击即可打开差异。" >}}
 
 差异会随文件更新：当智能体再次更改文件时，已打开的标签页会显示新版本。
 
@@ -51,7 +51,7 @@ source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 
 您的已查看标记属于该分支，而评论草稿则跨工作空间的每个标签页保留，包括 Git 仓库之外的文件夹以及处于 detached HEAD 状态的 checkout。您可以在所有设备上看到它们，`leapmux git review` 使用的也是同一组分支评论和标记。在其他设备上或通过命令行进行的更改会立即显示。将文件标记为已查看仍然需要检出分支，因此处于 detached HEAD 状态时 **Mark Viewed** 处于禁用状态。
 
-{{< screenshot src="branch-review-comments" alt="启用 Branch 筛选器的 Files 分区，显示 3 changed since main 和 1 of 3 viewed，旁边是 backoff.go 的差异，其中包含 Mark Viewed、第 18 至 19 行的审查评论草稿，以及 Send 2 Review Comments 按钮" caption="Branch 会列出分支上每个发生更改的文件、跟踪 Viewed 标记，并将审查评论草稿暂存起来一并发送。" >}}
+{{< screenshot src="branch-review-comments" alt="启用 Branch 筛选器的 Files 分区，显示 3 changed since main 和 1 of 3 viewed，旁边是 backoff.go 的差异，其中包含 Mark Viewed、第 18 至 19 行的审查评论草稿，以及 Send 2 Comments 按钮" caption="Branch 会列出分支上每个发生更改的文件、跟踪 Viewed 标记，并将审查评论草稿暂存起来一并发送。" >}}
 
 ## 将代码行发送给智能体 {#send-lines-to-an-agent}
 

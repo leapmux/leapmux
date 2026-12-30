@@ -1,11 +1,11 @@
-import type { DraftCommentsStore, TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentActivityState, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred, settle } from '~/test-support/async'
-import { fakeFileReview, reviewDraft } from '~/test-support/fileReview'
+import { fakeDraftCommentsStore, fakeFileReview, reviewDraft } from '~/test-support/fileReview'
 import { ReviewCommentsBar } from './ReviewCommentsBar'
 
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
@@ -49,28 +49,18 @@ function makeDraftsStore(opts: {
   const [selectedId, setSelectedId] = createSignal<string | undefined>(undefined)
   const agents = opts.agents ?? [AGENT]
   const sendDrafts = vi.fn().mockResolvedValue(initialDrafts.length)
-  const store = {
+  const store = fakeDraftCommentsStore({
     allDrafts: drafts,
     draftCount: () => drafts().length,
     draftsForFile: () => drafts(),
-    draftsForArtifact: () => [],
-    draftsForChat: () => [],
     offlineDraftWorkers: () => opts.offline ?? [],
-    participatingWorkers: () => new Set(['w1']),
-    getAttachment: vi.fn(),
-    addComment: vi.fn(),
-    updateComment: vi.fn(),
-    deleteComment: vi.fn(),
     writableAgents: () => agents,
     selectedTargetAgentId: selectedId,
     setSelectedTargetAgentId: setSelectedId,
     resolvedTargetAgent: () => agents.find(a => a.agentId === selectedId()) ?? agents[0],
-    unsupportedAttachmentsFor: () => [],
     sending,
     sendDrafts,
-    refresh: vi.fn(),
-    clearAll: vi.fn(),
-  } as unknown as DraftCommentsStore
+  })
   return { store, setDrafts, setSending, sendDrafts }
 }
 

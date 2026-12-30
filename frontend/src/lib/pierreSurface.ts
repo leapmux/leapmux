@@ -159,9 +159,9 @@ interface PierreSurfaceAdapter<
     lineAnnotations: readonly TAnnotation[],
     forceRender: boolean,
   ) => boolean
-  areAnnotationsEqual: (
-    left: readonly TAnnotation[],
-    right: readonly TAnnotation[],
+  areAnnotationItemsEqual: (
+    left: TAnnotation,
+    right: TAnnotation,
   ) => boolean
   unsafeCSS: string
   isCacheConfirmed: (pool: WorkerPoolManager, target: TRequiredTarget, options: TOptions) => boolean
@@ -291,8 +291,10 @@ function createPierreSurface<
     const optionsChanged = !areOptionsEqual(instance.options, snapshot.options)
     if (optionsChanged)
       instance.setOptions(snapshot.options)
-    const annotationsChanged = !adapter.areAnnotationsEqual(renderedAnnotations, snapshot.lineAnnotations)
-    renderedAnnotations = snapshot.lineAnnotations
+    const nextAnnotations = snapshot.lineAnnotations
+    const annotationsChanged = renderedAnnotations.length !== nextAnnotations.length
+      || !renderedAnnotations.every((ann, i) => adapter.areAnnotationItemsEqual(ann, nextAnnotations[i]!))
+    renderedAnnotations = nextAnnotations
     adapter.renderTarget(instance, snapshot.container, snapshot.target, snapshot.lineAnnotations, forceRender || optionsChanged || annotationsChanged)
   }
 
@@ -461,9 +463,7 @@ export function createPierreFileSurface<LAnnotation = undefined, Caret = undefin
         lineAnnotations: [...lineAnnotations],
         forceRender,
       }),
-      areAnnotationsEqual: (left, right) => left.length === right.length && left.every((ann, i) =>
-        areLineAnnotationsEqual(ann, right[i]!),
-      ),
+      areAnnotationItemsEqual: areLineAnnotationsEqual,
       isCacheConfirmed: (pool, file, options) => {
         const cached = pool.getFileResultCache(file)
         return cached != null
@@ -509,9 +509,7 @@ export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefin
         lineAnnotations: [...lineAnnotations],
         forceRender,
       }),
-      areAnnotationsEqual: (left, right) => left.length === right.length && left.every((ann, i) =>
-        areDiffLineAnnotationsEqual(ann, right[i]!),
-      ),
+      areAnnotationItemsEqual: areDiffLineAnnotationsEqual,
       isCacheConfirmed: (pool, fileDiff, options) => {
         const cached = pool.getDiffResultCache(fileDiff)
         return cached != null

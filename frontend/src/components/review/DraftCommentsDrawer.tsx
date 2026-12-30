@@ -14,24 +14,27 @@ import Trash from 'lucide-solid/icons/trash'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
-import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { pluralize } from '~/lib/plural'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import {
+  getDraftSendDisabledReason,
+  previewDraftAttachment,
+  sendDraftsWithToast,
+} from './draftCommentActions'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './DraftCommentsDrawer.css'
 import {
   formatCommentRangeLabel,
   InlineCommentAttachments,
-  triggerAttachmentDownload,
 } from './InlineCommentAnnotation'
 import { TargetAgentPicker } from './TargetAgentPicker'
 
@@ -134,13 +137,14 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
     onCleanup(() => document.removeEventListener('keydown', handleKeyDown))
   })
 
-  const allDrafts = createMemo(() => draftComments?.allDrafts() ?? [])
+  const allDrafts = createMemo(() => (props.open ? (draftComments?.allDrafts() ?? []) : []))
 
   const categoryCounts = createMemo(() => {
+    const list = allDrafts()
     let files = 0
     let artifacts = 0
     let chat = 0
-    for (const entry of allDrafts()) {
+    for (const entry of list) {
       const cat = categoryOf(entry)
       if (cat === 'files')
         files++
@@ -149,11 +153,13 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
       else
         chat++
     }
-    return { all: allDrafts().length, files, artifacts, chat }
+    return { all: list.length, files, artifacts, chat }
   })
 
-  // Reset active filter to 'all' if the filtered category becomes empty.
+  // Reset active filter to 'all' if the filtered category becomes empty while open.
   createEffect(() => {
+    if (!props.open)
+      return
     const active = category()
     const counts = categoryCounts()
     if (active !== 'all' && counts[active] === 0)
@@ -161,6 +167,8 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
   })
 
   const filterOptions = createMemo<PillOptions<DraftSourceCategory> | undefined>(() => {
+    if (!props.open)
+      return undefined
     const counts = categoryCounts()
     const opts: PillOptionSpec<DraftSourceCategory>[] = [
       { key: 'all', label: `All (${counts.all})` },
@@ -175,13 +183,28 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
   })
 
   const filteredDrafts = createMemo(() => {
+    if (!props.open)
+      return []
     const active = category()
     if (active === 'all')
       return allDrafts()
     return allDrafts().filter(entry => categoryOf(entry) === active)
   })
 
+  // Clear inline edit state if the edited comment leaves the visible filtered list.
+  createEffect(() => {
+    if (!props.open)
+      return
+    const id = editingId()
+    if (id !== undefined && !filteredDrafts().some(entry => entry.comment.id === id)) {
+      setEditingId(undefined)
+      setEditError(undefined)
+    }
+  })
+
   const groupedDrafts = createMemo(() => {
+    if (!props.open)
+      return []
     const groups = new Map<string, { key: string, title: string, category: Exclude<DraftSourceCategory, 'all'>, items: WorkspaceDraftComment[] }>()
     for (const entry of filteredDrafts()) {
       const info = groupInfoOf(entry)
@@ -196,29 +219,26 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
     return [...groups.values()]
   })
 
-  const resolvedTarget = createMemo(() => draftComments?.resolvedTargetAgent())
-  const offlineWorkers = createMemo(() => draftComments?.offlineDraftWorkers() ?? [])
+  const resolvedTarget = createMemo(() => (props.open ? draftComments?.resolvedTargetAgent() : undefined))
+  const offlineWorkers = createMemo(() => (props.open ? (draftComments?.offlineDraftWorkers() ?? []) : []))
   const unsupportedWarnings = createMemo(() => {
+    if (!props.open)
+      return []
     const target = resolvedTarget()
     if (!draftComments || !target)
       return []
-    return draftComments.unsupportedAttachmentsFor(target, filteredDrafts())
+    return draftComments.unsupportedAttachmentsFor(target, category() === 'all' ? undefined : filteredDrafts())
   })
 
   const sendDisabledReason = createMemo<string | undefined>(() => {
-    if (props.workspaceArchived)
-      return 'Unarchive this workspace to send comments.'
-    if (filteredDrafts().length === 0)
-      return 'No draft comments to send.'
-    if (!resolvedTarget())
-      return 'No writable agent in this workspace.'
-    const offlineIds = new Set(offlineWorkers().map(w => w.workerId))
-    const blocked = filteredDrafts().find(entry => offlineIds.has(entry.workerId))
-    if (blocked) {
-      const info = offlineWorkers().find(w => w.workerId === blocked.workerId)
-      return `${info?.workerName || blocked.workerId} is offline.`
-    }
-    return undefined
+    if (!props.open)
+      return undefined
+    return getDraftSendDisabledReason({
+      workspaceArchived: props.workspaceArchived,
+      drafts: filteredDrafts(),
+      resolvedTarget: resolvedTarget(),
+      offlineWorkers: offlineWorkers(),
+    })
   })
 
   const handleDelete = async (entry: WorkspaceDraftComment) => {
@@ -238,13 +258,8 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
     }
   }
 
-  const handlePreviewExisting = async (entry: WorkspaceDraftComment, att: ReviewDraftAttachment) => {
-    if (!draftComments)
-      return
-    const full = await draftComments.getAttachment(entry.workerId, entry.comment.id, att.id)
-    if (full)
-      triggerAttachmentDownload(full)
-  }
+  const handlePreviewExisting = (entry: WorkspaceDraftComment, att: ReviewDraftAttachment) =>
+    previewDraftAttachment(draftComments, entry.workerId, entry.comment.id, att)
 
   const handleJump = (entry: WorkspaceDraftComment) => {
     props.onJump(entry)
@@ -259,44 +274,27 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
     const ids = category() === 'all'
       ? undefined
       : filteredDrafts().map(e => e.comment.id)
-    try {
-      const count = await draftComments.sendDrafts(target, ids)
-      if (count > 0)
-        showInfoToast(`Sent ${pluralize(count, 'draft comment')} to ${target.title}.`)
-      if (!pinned())
-        props.onClose()
-    }
-    catch (err) {
-      showWarnToast('Cannot send draft comments', err)
-    }
+    const count = await sendDraftsWithToast(draftComments, target, ids)
+    if (count !== undefined && !pinned())
+      props.onClose()
   }
 
   const handleEditSubmit = async (
     entry: WorkspaceDraftComment,
     result: { body: string, newAttachments: readonly FileAttachment[], keepAttachmentIds: string[] },
-  ) => {
+  ): Promise<boolean> => {
     if (!draftComments)
-      return
+      return false
     setBusyId(entry.comment.id)
     setEditError(undefined)
     try {
-      await draftComments.updateComment(entry.workerId, {
-        comment: {
-          id: entry.comment.id,
-          workspaceId: entry.comment.workspaceId,
-          repoRoot: entry.comment.repoRoot,
-          branchName: entry.comment.branchName,
-          anchor: entry.comment.anchor,
-          quotedHunk: entry.comment.quotedHunk,
-          body: result.body,
-          attachments: toReviewDraftAttachments(result.newAttachments),
-        },
-        keepAttachmentIds: result.keepAttachmentIds,
-      })
+      await draftComments.editComment(entry.workerId, entry.comment, result)
       setEditingId(undefined)
+      return true
     }
     catch (err) {
       setEditError(err instanceof Error ? err.message : 'Failed to save comment.')
+      return false
     }
     finally {
       setBusyId(undefined)
@@ -473,12 +471,12 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
                               initialMarkdown={entry.comment.body}
                               existingAttachments={entry.comment.attachments}
                               submitting={busyId() === entry.comment.id}
-                              onPreviewExistingAttachment={att => void handlePreviewExisting(entry, att)}
+                              onPreviewExistingAttachment={att => handlePreviewExisting(entry, att)}
                               onCancel={() => {
                                 setEditingId(undefined)
                                 setEditError(undefined)
                               }}
-                              onSubmit={result => void handleEditSubmit(entry, result)}
+                              onSubmit={result => handleEditSubmit(entry, result)}
                             />
                           </Show>
                         </article>
@@ -510,7 +508,7 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
           </Show>
           <div class={styles.footerControls}>
             <TargetAgentPicker
-              drafts={filteredDrafts()}
+              drafts={category() === 'all' ? undefined : filteredDrafts()}
               disabled={props.workspaceArchived || draftComments?.sending()}
               testId="draft-drawer-target-agent"
             />

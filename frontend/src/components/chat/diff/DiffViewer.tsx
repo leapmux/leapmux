@@ -9,7 +9,12 @@ import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { PierreDiffMetadata } from '~/lib/pierreSurface'
 import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, createSignal, For, on, Show, untrack } from 'solid-js'
-import { insert } from 'solid-js/web'
+import {
+  PlainCodeAnnotationSlot,
+  sameSlotNames,
+  uniqueAnnotationSlotNames,
+  usePierreAnnotationSlots,
+} from '~/components/chat/pierreAnnotationSlots'
 import { joinClassNames } from '~/lib/classNames'
 import { highlightsStatus } from '~/lib/highlightsEngine'
 import { guessLanguage } from '~/lib/languageMap'
@@ -20,7 +25,6 @@ import {
 import { pierreSurfaceLoadStatus, pierreSurfaceModule } from '~/lib/pierreSurfaceLoader'
 import { pluralize } from '~/lib/plural'
 import {
-  plainCodeAnnotationRow,
   plainCodeExpandLine,
   plainCodeGrid,
   plainCodeGutterNumber,
@@ -74,29 +78,19 @@ export interface DiffLineSelection {
   onSelectionEnd: (range: SelectedLineRange | null) => void
 }
 
-function sameSlotNames(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((name, idx) => name === b[idx])
-}
-
-function uniqueDiffSlotNames(annotations: readonly DiffLineAnnotation[] | undefined): string[] {
-  if (!annotations || annotations.length === 0)
-    return []
-  const seen = new Set<string>()
-  const names: string[] = []
-  for (const ann of annotations) {
-    const name = getLineAnnotationName(ann)
-    if (!seen.has(name)) {
-      seen.add(name)
-      names.push(name)
-    }
-  }
-  return names
-}
-
-function applyDiffCommentedGutter(container: HTMLElement, commentedKeys: ReadonlySet<string> | undefined): void {
+function applyDiffCommentedGutter(
+  container: HTMLElement,
+  commentedKeys: ReadonlySet<string> | undefined,
+  hadCommented: boolean,
+): boolean {
+  const hasCommented = Boolean(commentedKeys && commentedKeys.size > 0)
+  if (!hasCommented && !hadCommented)
+    return false
   const shadow = container.shadowRoot
   if (!shadow)
-    return
+    return hadCommented
+  if (!hasCommented && shadow.querySelector('[data-commented-line]') === null)
+    return false
   for (const cell of shadow.querySelectorAll<HTMLElement>('[data-column-number]')) {
     const num = cell.getAttribute('data-column-number')
     if (!num)
@@ -113,6 +107,7 @@ function applyDiffCommentedGutter(container: HTMLElement, commentedKeys: Readonl
       cell.removeAttribute('data-commented-line')
     }
   }
+  return hasCommented
 }
 
 function PierreDiffBody(props: {
@@ -130,33 +125,9 @@ function PierreDiffBody(props: {
   onInitialRenderSettled: () => void
 }): JSX.Element {
   const host = createPierrePrePaintHost(() => props.prePaint)
-  const slotNames = createMemo(() => uniqueDiffSlotNames(props.lineAnnotations), [], { equals: sameSlotNames })
-
-  // Mount direct Light-DOM slot elements onto `<diffs-container>` without `<Portal>`
-  // so Shadow DOM `<slot name={slotName}>` distributes them natively, and key by
-  // primitive `slotName` so sibling draft changes never remount an open editor.
-  const annotationMarker = document.createComment('pierre-diff-annotations')
-  host.appendChild(annotationMarker)
-  insert(host, () => (
-    <Show when={props.renderAnnotationSlot}>
-      {renderSlot => (
-        <For each={slotNames()}>
-          {slotName => (
-            <div
-              data-annotation-slot=""
-              data-inline-comment-overlay=""
-              data-selection-skip=""
-              data-no-tap-select=""
-              slot={slotName}
-              style={{ 'white-space': 'normal' }}
-            >
-              {renderSlot()(slotName)}
-            </div>
-          )}
-        </For>
-      )}
-    </Show>
-  ), annotationMarker)
+  const slotNames = createMemo(() => uniqueAnnotationSlotNames(props.lineAnnotations), [], { equals: sameSlotNames })
+  let hadCommentedGutter = false
+  usePierreAnnotationSlots(host, 'pierre-diff-annotations', slotNames, () => props.renderAnnotationSlot)
 
   // One callback for every read of the options, so that `areOptionsEqual` in `pierreSurface.ts` sees
   // the same options and starts no full render.
@@ -188,7 +159,7 @@ function PierreDiffBody(props: {
     paused: () => shouldPauseSyntaxHighlighting(props.context),
     selecting: () => props.context?.textSelectionActive?.() === true,
     onPostRender: (el, inst) => {
-      applyDiffCommentedGutter(el, untrack(() => props.commentedLineKeys))
+      hadCommentedGutter = applyDiffCommentedGutter(el, untrack(() => props.commentedLineKeys), hadCommentedGutter)
       props.onPainted(
         inst.renderedTarget()?.cacheKey,
         el.getAttribute('data-pierre-highlighted') === 'true',
@@ -197,7 +168,7 @@ function PierreDiffBody(props: {
   })
 
   createEffect(() => {
-    applyDiffCommentedGutter(host, props.commentedLineKeys)
+    hadCommentedGutter = applyDiffCommentedGutter(host, props.commentedLineKeys, hadCommentedGutter)
   })
 
   // Runs right after `createPierreDiffSurface`'s initial effect in the same
@@ -399,7 +370,7 @@ function PlainDiffBody(props: {
 }): JSX.Element {
   const showLineNumbers = () => props.showLineNumbers !== false
   const commentedKeys = () => props.commentedLineKeys
-  const slotNameSet = createMemo(() => new Set(uniqueDiffSlotNames(props.lineAnnotations)))
+  const slotNameSet = createMemo(() => new Set(uniqueAnnotationSlotNames(props.lineAnnotations)))
   const layout = createMemo(() => {
     const opts = { cutLongLines: props.cutLongLines }
     return props.fileDiff !== undefined
@@ -408,17 +379,11 @@ function PlainDiffBody(props: {
   })
 
   const renderPlainSlotAnnotation = (slotName: string | undefined) => (
-    <Show when={slotName && props.renderAnnotationSlot && slotNameSet().has(slotName)}>
-      <div
-        class={plainCodeAnnotationRow}
-        data-annotation-slot=""
-        data-inline-comment-overlay=""
-        data-selection-skip=""
-        data-no-tap-select=""
-      >
-        {props.renderAnnotationSlot!(slotName!)}
-      </div>
-    </Show>
+    <PlainCodeAnnotationSlot
+      slotName={slotName}
+      slotNames={slotNameSet()}
+      renderAnnotationSlot={props.renderAnnotationSlot}
+    />
   )
 
   return (

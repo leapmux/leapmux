@@ -35,7 +35,6 @@ export const commentCard = style({
   backgroundColor: 'var(--card)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
-  boxShadow: 'var(--shadow-small)',
   minWidth: 0,
 })
 
@@ -130,9 +129,6 @@ export const attachmentChip = style([
 ])
 
 export const attachmentChipName = style({
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
   minWidth: 0,
 })
 
@@ -162,6 +158,6 @@ export const previewImage = style({
 
 export const editorError = style({
   margin: 0,
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',
 })

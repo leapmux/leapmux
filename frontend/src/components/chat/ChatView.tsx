@@ -28,6 +28,7 @@ import type { AgentRestartAction, ArtifactViewMode } from '~/stores/tab.types'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
+import { toArtifactCommentInit } from '~/components/artifacts/artifactDraftComments'
 import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
 import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { Icon } from '~/components/common/Icon'
@@ -413,29 +414,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       })
       return true
     }
-    await draftComments.addComment(props.artifactWorkerId, {
-      comment: {
-        anchor: {
-          target: {
-            case: 'artifact',
-            value: {
-              artifactId: target.artifactId,
-              artifactRevisionId: target.artifactRevisionId,
-              artifactOrdinal: BigInt(target.artifactOrdinal),
-              artifactTitle: target.artifactTitle,
-              elementId: target.elementId ?? '',
-              elementLabel: target.elementLabel ?? '',
-              quoteExact: target.quoteExact,
-              quotePrefix: target.quotePrefix,
-              quoteSuffix: target.quoteSuffix,
-            },
-          },
-        },
-        quotedHunk: target.quotedHunk,
-        body,
-        attachments: protoAttachments,
-      },
-    })
+    await draftComments.addComment(props.artifactWorkerId, toArtifactCommentInit(target, body, attachments))
     return true
   }
 
@@ -2093,6 +2072,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                               container={rowEl}
                                               workerId={() => props.artifactWorkerId ?? ''}
                                               comments={rowDrafts}
+                                              contentVersion={() => props.messageContext?.contentVersion(rowId) ?? 0}
+                                              contentReady={() => readiness.measurable()}
                                               pendingTarget={rowPendingTarget}
                                               onSavePending={(body, attachments) => {
                                                 const target = rowPendingTarget()

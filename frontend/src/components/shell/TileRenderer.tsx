@@ -2982,11 +2982,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
     messageContext,
     revealArtifactOrigin: (workerId: string, agentId: string, seq: bigint, messageId: string, signal?: AbortSignal) =>
       runManagedArtifactReveal('', workerId, agentId, seq, messageId, signal),
-    jumpToAgentMessage: async (agentId: string, seq: bigint, messageId: string) => {
+    jumpToAgentMessage: async (agentId: string, seq: bigint, messageId: string, workerId?: string) => {
       const api = chatHandlers.get(agentId)?.api
-      if (!api?.jumpToMessage)
+      if (api?.jumpToMessage) {
+        const direct = await api.jumpToMessage(seq, messageId)
+        if (direct === 'found' || direct === 'interrupted')
+          return direct
+      }
+      const resolvedWorkerId = workerId || view.getAgentTab(agentId)?.workerId
+      if (!resolvedWorkerId)
         return 'missing' as const
-      return api.jumpToMessage(seq, messageId)
+      const revealed = await runManagedArtifactReveal('', resolvedWorkerId, agentId, seq, messageId)
+      return revealed ? ('found' as const) : ('missing' as const)
     },
     handleFileDrop,
     fileDropMode,

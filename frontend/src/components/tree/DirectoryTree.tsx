@@ -1282,19 +1282,40 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     }
   })
 
-  const isNodeExpanded = (path: string) => !!state.expandedPaths[path] || Boolean(props.autoExpandPaths?.has(path))
+  const [collapsedAutoPaths, setCollapsedAutoPaths] = createSignal<ReadonlySet<string>>(new Set())
+  createEffect(on(() => props.autoExpandPaths, () => {
+    setCollapsedAutoPaths(new Set<string>())
+  }))
+
+  const isNodeExpanded = (path: string) =>
+    !!state.expandedPaths[path]
+    || (Boolean(props.autoExpandPaths?.has(path)) && !collapsedAutoPaths().has(path))
+
   const setNodeExpanded = (path: string, expanded: boolean) => {
-    if (!!state.expandedPaths[path] === expanded)
+    if (isNodeExpanded(path) === expanded)
       return
-    setState(produce((s) => {
-      if (expanded) {
-        s.expandedPaths[path] = true
-      }
-      else {
-        delete s.expandedPaths[path]
-      }
-    }))
-    persistExpandedPaths(origin, rootPath())
+    const isAuto = Boolean(props.autoExpandPaths?.has(path))
+    if (isAuto) {
+      setCollapsedAutoPaths((prev) => {
+        const next = new Set(prev)
+        if (expanded)
+          next.delete(path)
+        else
+          next.add(path)
+        return next
+      })
+    }
+    if (!!state.expandedPaths[path] !== expanded) {
+      setState(produce((s) => {
+        if (expanded) {
+          s.expandedPaths[path] = true
+        }
+        else {
+          delete s.expandedPaths[path]
+        }
+      }))
+      persistExpandedPaths(origin, rootPath())
+    }
   }
 
   // Expose imperative handle via ref callback.
@@ -1305,8 +1326,8 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
       collapseAll: () => {
         cancelReveal?.()
         let changed = false
+        const rp = rootPath()
         setState(produce((s) => {
-          const rp = rootPath()
           for (const key of Object.keys(s.expandedPaths)) {
             if (key !== rp) {
               delete s.expandedPaths[key]
@@ -1314,6 +1335,14 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
             }
           }
         }))
+        if (props.autoExpandPaths && props.autoExpandPaths.size > 0) {
+          const next = new Set<string>()
+          for (const key of props.autoExpandPaths) {
+            if (key !== rp)
+              next.add(key)
+          }
+          setCollapsedAutoPaths(next)
+        }
         if (changed)
           persistExpandedPaths(origin, rootPath())
       },

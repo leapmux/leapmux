@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import { For, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
 import { nextRovingValue } from '~/lib/rovingFocus'
 import * as styles from './FilterTabBar.css'
@@ -46,13 +46,29 @@ export function FilterTabBar<K extends string>(props: FilterTabBarProps<K>): JSX
   // element refs: the tab that leaves the tab order must hand focus over.
   const tabEls = createKeyedElementRefs<K, HTMLButtonElement>()
 
+  // Key `<For>` by primitive tab keys so count/label refreshes update text in place
+  // without remounting `<button role="tab">` or dropping keyboard focus.
+  const tabKeys = createMemo<K[]>((prev) => {
+    const next = props.tabs.map(t => t.key)
+    if (prev && prev.length === next.length && prev.every((k, i) => k === next[i]))
+      return prev
+    return next
+  })
+
+  const tabByKey = createMemo(() => {
+    const map = new Map<K, FilterTab<K>>()
+    for (const tab of props.tabs)
+      map.set(tab.key, tab)
+    return map
+  })
+
   const selectTab = (key: K) => {
     props.onSelect(key)
     tabEls.get(key)?.focus()
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
-    const next = nextRovingValue(props.tabs.map(t => t.key), props.active, e)
+    const next = nextRovingValue(tabKeys(), props.active, e)
     if (next === undefined)
       return
     e.preventDefault()
@@ -67,35 +83,42 @@ export function FilterTabBar<K extends string>(props: FilterTabBarProps<K>): JSX
       data-testid={props.testId}
       onKeyDown={onKeyDown}
     >
-      <For each={props.tabs}>
-        {tab => (
-          <button
-            type="button"
-            class={styles.tabButton}
-            classList={{ [styles.tabButtonActive]: props.active === tab.key }}
-            role="tab"
-            aria-selected={props.active === tab.key}
-            aria-controls={props.panelId}
-            tabIndex={props.active === tab.key
-              ? 0
-              : -1}
-            ref={el => tabEls.register(tab.key, el)}
-            // `selectTab`, not `props.onSelect` alone: the roving tabindex moves
-            // to this tab, so focus has to move with it. WebKit does not focus a
-            // button on click, which would otherwise leave `tabIndex={0}` here
-            // while focus sits on `<body>` -- and the arrow keys, which the
-            // tablist handles, would then reach nothing after a mouse selection.
-            onClick={() => selectTab(tab.key)}
-            data-testid={props.tabTestId?.(tab.key)}
-          >
-            <span>{tab.label}</span>
-            <Show when={tab.count !== undefined}>
-              <span class={styles.tabCount} data-testid={props.tabTestId ? `${props.tabTestId(tab.key)}-count` : undefined}>
-                {tab.count}
-              </span>
+      <For each={tabKeys()}>
+        {(key) => {
+          const tab = () => tabByKey().get(key)
+          return (
+            <Show when={tab()}>
+              {current => (
+                <button
+                  type="button"
+                  class={styles.tabButton}
+                  classList={{ [styles.tabButtonActive]: props.active === key }}
+                  role="tab"
+                  aria-selected={props.active === key}
+                  aria-controls={props.panelId}
+                  tabIndex={props.active === key
+                    ? 0
+                    : -1}
+                  ref={el => tabEls.register(key, el)}
+                  // `selectTab`, not `props.onSelect` alone: the roving tabindex moves
+                  // to this tab, so focus has to move with it. WebKit does not focus a
+                  // button on click, which would otherwise leave `tabIndex={0}` here
+                  // while focus sits on `<body>` -- and the arrow keys, which the
+                  // tablist handles, would then reach nothing after a mouse selection.
+                  onClick={() => selectTab(key)}
+                  data-testid={props.tabTestId?.(key)}
+                >
+                  <span>{current().label}</span>
+                  <Show when={current().count !== undefined}>
+                    <span class={styles.tabCount} data-testid={props.tabTestId ? `${props.tabTestId(key)}-count` : undefined}>
+                      {current().count}
+                    </span>
+                  </Show>
+                </button>
+              )}
             </Show>
-          </button>
-        )}
+          )
+        }}
       </For>
     </div>
   )

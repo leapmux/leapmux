@@ -11,6 +11,8 @@ import type { ReviewChanged } from '~/generated/proto/leapmux/v1/worker_private_
 import type { AgentInputAttachment, SendAgentInputRequest } from '~/lib/sendAgentInput'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { ConnectError } from '@connectrpc/connect'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { workerGit } from '~/api/workerRpc'
@@ -32,6 +34,7 @@ import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
 import { createKeyedReload } from '~/lib/keyedReload'
 import { createLogger } from '~/lib/logger'
+import { createBudgetedLru } from '~/lib/mapLru'
 import { cleanPath, detectFlavor, isAbsolute, join, pathEq, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import {
   compareReviewComments,
@@ -40,12 +43,14 @@ import {
 } from '~/lib/reviewMessage'
 import { isRefusedInput, sendAgentInput } from '~/lib/sendAgentInput'
 import { sleep } from '~/lib/sleep'
+import { utf8ByteLength } from '~/lib/validate'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { isSteerableAgentTab } from '~/stores/tab.helpers'
 
 const log = createLogger('draftComments.store')
 
 const MAX_LOADS = 4
+const MAX_DELETE_RETRIES_PER_WORKER = 3
 const SEND_TIMEOUT_MS = 45_000
 const SEND_AGAIN_MS = [500, 2000]
 const ATTACHMENT_CACHE_MAX_ENTRIES = 32
@@ -72,6 +77,7 @@ export interface TargetAgentOption {
   agentProvider: AgentProvider
   branchLabel: string
   workingDir: string
+  gitToplevel?: string | undefined
   activityState: AgentActivityState | undefined
   isBusy: boolean
   capabilities: AttachmentCapabilities | undefined
@@ -88,9 +94,15 @@ export interface DraftCommentsStoreDeps {
   workerName?: (workerId: string) => string
   acceptsComposerText: (agentId: string) => boolean
   activityState?: (agentId: string) => AgentActivityState | undefined
-  checkoutOf: (source: { workerId?: string | undefined, workingDir?: string | undefined, filePath?: string | undefined }) => string
+  checkoutOf: (source: { workerId?: string | undefined, workingDir?: string | undefined, filePath?: string | undefined, gitToplevel?: string | undefined }) => string
   branchOf?: (workerId: string, workingDir: string) => string | undefined
   repoRootOf?: (workerId: string, workingDir: string) => string | undefined
+}
+
+export interface EditDraftCommentPatch {
+  body: string
+  attachments?: readonly NonNullable<MessageInitShape<typeof ReviewDraftCommentSchema>['attachments']>[number][] | undefined
+  keepAttachmentIds?: readonly string[] | undefined
 }
 
 interface PendingSentClaim {
@@ -105,35 +117,23 @@ interface AcquiredClaim extends PendingSentClaim {
   inputIds: readonly string[]
 }
 
-function bytesToHex(bytes: Uint8Array): string {
-  let out = ''
-  for (let i = 0; i < bytes.length; i++)
-    out += bytes[i]!.toString(16).padStart(2, '0')
-  return out
+function sha256Hex(data: Uint8Array): string {
+  return bytesToHex(sha256(data))
 }
 
-async function sha256Hex(data: Uint8Array): Promise<string> {
-  const copy = new Uint8Array(data.byteLength)
-  copy.set(data)
-  const digest = await crypto.subtle.digest('SHA-256', copy)
-  return bytesToHex(new Uint8Array(digest))
-}
-
-async function deriveId(domain: string, parts: readonly string[]): Promise<string> {
+function deriveId(domain: string, parts: readonly string[]): string {
   let payload = domain
   for (const part of parts) {
-    const byteLen = utf8Encoder.encode(part).byteLength
-    payload += `:${byteLen}:${part}`
+    payload += `:${utf8ByteLength(part)}:${part}`
   }
-  const hex = await sha256Hex(utf8Encoder.encode(payload))
-  return hex.slice(0, GENERATED_ID_LENGTH)
+  return sha256Hex(utf8Encoder.encode(payload)).slice(0, GENERATED_ID_LENGTH)
 }
 
 /**
  * Derives 3 deterministic 48-char input IDs for a multi-Worker chunk using
- * WebCrypto SHA-256 over `(agentId, message, attachment (filename, mimeType,
- * SHA-256(data)) tuples in exact canonical wire order)`, matching
- * `inputqueue/request_key.go` 1:1.
+ * SHA-256 (`@noble/hashes/sha2.js`, safe on non-HTTPS origins) over `(agentId,
+ * message, attachment (filename, mimeType, SHA-256(data)) tuples in canonical
+ * wire order)`.
  */
 export async function deriveMultiWorkerInputIds(
   agentId: string,
@@ -142,14 +142,14 @@ export async function deriveMultiWorkerInputIds(
 ): Promise<string[]> {
   const parts: string[] = [agentId, message, String(attachments.length)]
   for (const att of attachments) {
-    const dataHash = await sha256Hex(att.data ?? new Uint8Array())
+    const dataHash = sha256Hex(att.data ?? new Uint8Array())
     parts.push(att.filename ?? '', att.mimeType ?? '', dataHash)
   }
-  return Promise.all([
+  return [
     deriveId('leapmux review multi-worker message', [...parts, '1']),
     deriveId('leapmux review multi-worker message', [...parts, '2']),
     deriveId('leapmux review multi-worker message', [...parts, '3']),
-  ])
+  ]
 }
 
 function commentFileAnchor(comment: ReviewDraftComment): { filePath: string, workingDir: string } | undefined {
@@ -269,61 +269,40 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   /** Incremented on every workspace switch and account clear to discard stale RPC replies. */
   let workspaceGeneration = 0
   let lastWorkspaceId = untrack(deps.workspaceId)
+  let activeSend: { targetAgentId: string, promise: Promise<number> } | undefined
 
-  /** Bounded LRU cache for downloaded attachment bytes (`workerId:commentId:attachmentId`). */
-  const attachmentCache = new Map<string, ReviewDraftAttachment>()
-  let attachmentCacheBytes = 0
+  /** Capped LRU cache for downloaded attachment bytes (`workerId:commentId:attachmentId`). */
+  const attachmentCache = createBudgetedLru<string, ReviewDraftAttachment>({
+    maxEntries: ATTACHMENT_CACHE_MAX_ENTRIES,
+    maxCost: ATTACHMENT_CACHE_MAX_BYTES,
+    cost: (_key, att) => att.data.byteLength,
+  })
 
   /** Counts local mutations per Worker so older in-flight list replies do not overwrite them. */
   const localChanges = new Map<string, number>()
+  /** Caps automatic reload-triggered delete retries per Worker on persistent failure. */
+  const deleteRetries = new Map<string, number>()
+  /** Tracks Workers with an in-flight deleteSentForWorker call to avoid duplicate concurrent deletes. */
+  const activeDeletes = new Set<string>()
+  /** Suppresses immediate delete retry on the single reload spawned right after a delete failure. */
+  const skipDeleteRetryOnReload = new Set<string>()
+
+  function isCurrentGeneration(gen: number): boolean {
+    return gen === workspaceGeneration
+  }
 
   function clearAttachmentCache(commentId?: string): void {
     if (!commentId) {
       attachmentCache.clear()
-      attachmentCacheBytes = 0
       return
     }
-    for (const [key, att] of attachmentCache) {
-      if (key.includes(`:${commentId}:`)) {
-        attachmentCacheBytes -= att.data.byteLength
-        attachmentCache.delete(key)
-      }
-    }
+    attachmentCache.deleteWhere(key => key.includes(`:${commentId}:`))
   }
 
   function cacheAttachment(key: string, att: ReviewDraftAttachment): void {
-    if (attachmentCache.has(key)) {
-      const prev = attachmentCache.get(key)!
-      attachmentCacheBytes -= prev.data.byteLength
-      attachmentCache.delete(key)
-    }
-    const size = att.data.byteLength
-    if (size > ATTACHMENT_CACHE_MAX_BYTES)
+    if (att.data.byteLength > ATTACHMENT_CACHE_MAX_BYTES)
       return
-    while (
-      attachmentCache.size >= ATTACHMENT_CACHE_MAX_ENTRIES
-      || attachmentCacheBytes + size > ATTACHMENT_CACHE_MAX_BYTES
-    ) {
-      const oldestKey = attachmentCache.keys().next().value
-      if (oldestKey === undefined)
-        break
-      const oldest = attachmentCache.get(oldestKey)!
-      attachmentCacheBytes -= oldest.data.byteLength
-      attachmentCache.delete(oldestKey)
-    }
     attachmentCache.set(key, att)
-    attachmentCacheBytes += size
-  }
-
-  function clearAll(): void {
-    workspaceGeneration++
-    lastWorkspaceId = ''
-    localChanges.clear()
-    clearAttachmentCache()
-    setSelectedTargetAgentId(undefined)
-    setDraftsByWorker(reconcile({}))
-    setPendingSent(reconcile({}))
-    setOverlayAnchors(reconcile({}))
   }
 
   function reportOverlayAnchors(overlayKey: string, states: ReadonlyMap<string, boolean>): void {
@@ -354,8 +333,6 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     }
     return anyMoved
   }
-
-  onCleanup(onAccountDataDeleted(clearAll))
 
   const workspaceTabs = createMemo(() => {
     const wsId = deps.workspaceId()
@@ -388,17 +365,6 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     return map
   })
 
-  const participatingWorkers = createMemo(() => {
-    const ids = new Set<string>()
-    for (const workerId of checkoutPathsByWorker().keys())
-      ids.add(workerId)
-    for (const workerId of Object.keys(draftsByWorker)) {
-      if ((draftsByWorker[workerId]?.length ?? 0) > 0)
-        ids.add(workerId)
-    }
-    return ids
-  })
-
   const reload = createKeyedReload<string>(async (workerId, current) => {
     const wsId = untrack(deps.workspaceId)
     if (!wsId || !untrack(deps.onlineWorkerIds).has(workerId))
@@ -411,31 +377,47 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
         workspaceId: wsId,
         checkoutPaths: [...checkoutPaths],
       })
-      if (!current() || gen !== workspaceGeneration || (localChanges.get(workerId) ?? 0) !== before)
+      if (!current() || !isCurrentGeneration(gen) || (localChanges.get(workerId) ?? 0) !== before)
         return
       setDraftsByWorker(workerId, reconcile(resp.comments, { key: 'id' }))
 
-      // Reconcile pending sent deletions against what the Worker still holds.
+      // Reconcile pending sent deletions against what the Worker still holds for this workspace,
+      // keeping claims belonging to other workspaces intact so switching back never resurfaces them.
+      const skipRetry = skipDeleteRetryOnReload.delete(workerId)
       const present = new Set(resp.comments.map(c => c.id))
-      const remainingClaims = (pendingSent[workerId] ?? [])
-        .map(({ claimId, ids, expectedRevisions }) => {
-          const left = ids.filter(id => present.has(id))
-          return {
-            workerId,
-            claimId,
-            ids: left,
-            expectedRevisions: Object.fromEntries(left.filter(id => id in expectedRevisions).map(id => [id, expectedRevisions[id]!])),
-          }
-        })
-        .filter(entry => entry.ids.length > 0)
-      setPendingSent(workerId, remainingClaims)
-      if (remainingClaims.length > 0)
-        void deleteSentForWorker(workerId)
+      const existingClaims = pendingSent[workerId] ?? []
+      if (existingClaims.length > 0 && !skipRetry && !activeDeletes.has(workerId)) {
+        const hasPendingForPresent = existingClaims.some(entry => entry.ids.some(id => present.has(id)))
+        if (hasPendingForPresent && (deleteRetries.get(workerId) ?? 0) < MAX_DELETE_RETRIES_PER_WORKER) {
+          void deleteSentForWorker(workerId)
+        }
+      }
     }
     catch (error) {
       log.debug('cannot list workspace draft comments', { workerId, wsId, error })
     }
   }, MAX_LOADS)
+
+  function resetWorkspaceState(nextWorkspaceId: string, opts: { clearPendingSent: boolean }): void {
+    workspaceGeneration++
+    lastWorkspaceId = nextWorkspaceId
+    localChanges.clear()
+    deleteRetries.clear()
+    skipDeleteRetryOnReload.clear()
+    clearAttachmentCache()
+    setSelectedTargetAgentId(undefined)
+    reload.clear()
+    setDraftsByWorker(reconcile({}))
+    if (opts.clearPendingSent)
+      setPendingSent(reconcile({}))
+    setOverlayAnchors(reconcile({}))
+  }
+
+  function clearAll(): void {
+    resetWorkspaceState('', { clearPendingSent: true })
+  }
+
+  onCleanup(onAccountDataDeleted(clearAll))
 
   // Reload whenever active workspace, participating online workers, or checkout paths change.
   createEffect(() => {
@@ -444,21 +426,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     const pathsMap = checkoutPathsByWorker()
 
     if (wsId !== lastWorkspaceId) {
-      workspaceGeneration++
-      lastWorkspaceId = wsId
-      localChanges.clear()
-      clearAttachmentCache()
-      setSelectedTargetAgentId(undefined)
-      const prevWorkers = new Set([
-        ...Object.keys(draftsByWorker),
-        ...pathsMap.keys(),
-        ...online,
-      ])
-      for (const prevWorkerId of prevWorkers)
-        reload.drop(prevWorkerId)
-      setDraftsByWorker(reconcile({}))
-      setPendingSent(reconcile({}))
-      setOverlayAnchors(reconcile({}))
+      resetWorkspaceState(wsId, { clearPendingSent: false })
     }
     if (!wsId)
       return
@@ -490,10 +458,13 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
         return
     }
     else {
-      // Full reconnect/bootstrap refresh: also retry any pending sent deletions.
+      // Full reconnect/bootstrap refresh: reset retry cap and retry any pending sent deletions.
+      deleteRetries.delete(workerId)
+      skipDeleteRetryOnReload.delete(workerId)
       if ((pendingSent[workerId]?.length ?? 0) > 0)
         void deleteSentForWorker(workerId)
     }
+    skipDeleteRetryOnReload.delete(workerId)
     void reload.request(workerId)
   }
 
@@ -584,7 +555,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     const resp = await workerGit.getReviewDraftAttachment(workerId, { commentId, attachmentId })
     if (!resp.attachment)
       throw new Error('The attachment does not exist.')
-    if (gen === workspaceGeneration)
+    if (isCurrentGeneration(gen))
       cacheAttachment(cacheKey, resp.attachment)
     return resp.attachment
   }
@@ -593,29 +564,51 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     localChanges.set(workerId, (localChanges.get(workerId) ?? 0) + 1)
   }
 
+  async function saveComment(
+    workerId: string,
+    req: {
+      path?: string
+      comment: MessageInitShape<typeof ReviewDraftCommentSchema>
+      keepAttachmentIds?: readonly string[]
+      isUpdate: boolean
+    },
+  ): Promise<ReviewDraftComment> {
+    const gen = workspaceGeneration
+    const resp = await workerGit.saveReviewDraftComment(workerId, {
+      path: req.path ?? '',
+      comment: req.comment,
+      ...(req.keepAttachmentIds !== undefined ? { keepAttachmentIds: [...req.keepAttachmentIds] } : {}),
+    })
+    if (!resp.comment)
+      throw new Error(req.isUpdate ? 'The Worker returned no updated comment.' : 'The Worker returned no saved comment.')
+    const saved = resp.comment
+    if (isCurrentGeneration(gen)) {
+      if (req.isUpdate)
+        clearAttachmentCache(saved.id)
+      markLocalChange(workerId)
+      setDraftsByWorker(workerId, (current: readonly ReviewDraftComment[] = []) => (
+        current.some(c => c.id === saved.id)
+          ? current.map(c => c.id === saved.id ? saved : c)
+          : [...current, saved]
+      ))
+      void reload.request(workerId)
+    }
+    return saved
+  }
+
   async function addComment(
     workerId: string,
     req: { path?: string, comment: MessageInitShape<typeof ReviewDraftCommentSchema> },
   ): Promise<ReviewDraftComment> {
-    const gen = workspaceGeneration
     const wsId = deps.workspaceId()
-    const commentInit: MessageInitShape<typeof ReviewDraftCommentSchema> = {
-      ...req.comment,
-      workspaceId: req.comment.workspaceId ?? wsId,
-    }
-    const resp = await workerGit.saveReviewDraftComment(workerId, {
-      path: req.path ?? '',
-      comment: commentInit,
+    return saveComment(workerId, {
+      ...(req.path !== undefined ? { path: req.path } : {}),
+      comment: {
+        ...req.comment,
+        workspaceId: req.comment.workspaceId ?? wsId,
+      },
+      isUpdate: false,
     })
-    if (!resp.comment)
-      throw new Error('The Worker returned no saved comment.')
-    const created = resp.comment
-    if (gen === workspaceGeneration) {
-      markLocalChange(workerId)
-      setDraftsByWorker(workerId, (current = []) => [...current.filter(c => c.id !== created.id), created])
-      void reload.request(workerId)
-    }
-    return created
   }
 
   async function updateComment(
@@ -626,33 +619,43 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       keepAttachmentIds?: string[]
     },
   ): Promise<ReviewDraftComment> {
-    const gen = workspaceGeneration
-    const resp = await workerGit.saveReviewDraftComment(workerId, {
-      path: req.path ?? '',
+    return saveComment(workerId, {
+      ...(req.path !== undefined ? { path: req.path } : {}),
       comment: req.comment,
       keepAttachmentIds: req.keepAttachmentIds ?? [],
+      isUpdate: true,
     })
-    if (!resp.comment)
-      throw new Error('The Worker returned no updated comment.')
-    const updated = resp.comment
-    if (gen === workspaceGeneration) {
-      clearAttachmentCache(updated.id)
-      markLocalChange(workerId)
-      const replaceOrAppend = (current: readonly ReviewDraftComment[] = []) => (
-        current.some(c => c.id === updated.id)
-          ? current.map(c => c.id === updated.id ? updated : c)
-          : [...current, updated]
-      )
-      setDraftsByWorker(workerId, replaceOrAppend)
-      void reload.request(workerId)
-    }
-    return updated
+  }
+
+  async function editComment(
+    workerId: string,
+    existing: ReviewDraftComment,
+    patch: EditDraftCommentPatch,
+  ): Promise<ReviewDraftComment> {
+    const fallbackPath = existing.workspaceId
+      ? ''
+      : (existing.repoRoot || commentFileAnchor(existing)?.workingDir || '')
+    return saveComment(workerId, {
+      path: fallbackPath,
+      comment: {
+        id: existing.id,
+        workspaceId: existing.workspaceId,
+        repoRoot: existing.repoRoot,
+        branchName: existing.branchName,
+        anchor: existing.anchor,
+        quotedHunk: existing.quotedHunk,
+        body: patch.body,
+        attachments: patch.attachments ? [...patch.attachments] : [],
+      },
+      keepAttachmentIds: patch.keepAttachmentIds ?? [],
+      isUpdate: true,
+    })
   }
 
   async function deleteComment(workerId: string, id: string): Promise<void> {
     const gen = workspaceGeneration
     await workerGit.deleteReviewDraftComments(workerId, { ids: [id] })
-    if (gen === workspaceGeneration) {
+    if (isCurrentGeneration(gen)) {
       clearAttachmentCache(id)
       markLocalChange(workerId)
       setDraftsByWorker(workerId, (current = []) => current.filter(c => c.id !== id))
@@ -704,6 +707,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
         agentProvider: provider ?? 0,
         branchLabel,
         workingDir,
+        gitToplevel: tab.gitToplevel,
         activityState: activity,
         isBusy,
         capabilities: provider !== undefined ? providerFor(provider)?.configuration?.attachments : undefined,
@@ -712,7 +716,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     return out
   })
 
-  function resolvedTargetAgent(source?: { workerId?: string | undefined, workingDir?: string | undefined }): TargetAgentOption | undefined {
+  function resolvedTargetAgent(source?: { workerId?: string | undefined, workingDir?: string | undefined, gitToplevel?: string | undefined }): TargetAgentOption | undefined {
     const options = writableAgents()
     if (options.length === 0)
       return undefined
@@ -731,7 +735,14 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
         return activeMatch
     }
 
-    const refSource = source ?? (active ? { workerId: active.workerId, workingDir: active.workingDir } : undefined)
+    const refSource = source ?? (active
+      ? {
+          workerId: active.workerId,
+          workingDir: active.workingDir,
+          filePath: active.type === TabType.FILE ? active.filePath : undefined,
+          gitToplevel: active.gitToplevel,
+        }
+      : undefined)
     const refWorkerId = refSource?.workerId
     const refCheckout = refWorkerId ? deps.checkoutOf(refSource!) : ''
     if (refWorkerId && refCheckout) {
@@ -741,7 +752,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       const sameCheckoutVisible = options.find(opt =>
         visible.has(opt.agentId)
         && opt.workerId === refWorkerId
-        && pathEq(cleanPath(deps.checkoutOf({ workerId: opt.workerId, workingDir: opt.workingDir }), flavor), cleanRef, flavor),
+        && pathEq(cleanPath(deps.checkoutOf({ workerId: opt.workerId, workingDir: opt.workingDir, gitToplevel: opt.gitToplevel }), flavor), cleanRef, flavor),
       )
       if (sameCheckoutVisible)
         return sameCheckoutVisible
@@ -750,17 +761,35 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     return options[0]
   }
 
-  function unsupportedAttachmentsFor(
-    target: TargetAgentOption,
-    drafts: readonly WorkspaceDraftComment[] = allDrafts(),
-  ): string[] {
-    const warnings = new Set<string>()
+  function summarizeAttachmentDetails(drafts: readonly WorkspaceDraftComment[]) {
+    const unique = new Map<string, ReturnType<typeof inferAttachmentDetails>>()
     for (const { comment } of drafts) {
       for (const att of comment.attachments) {
-        const details = inferAttachmentDetails(att.filename, att.mimeType, att.data)
-        if (!isAttachmentSupported(details.kind, target.capabilities, details.mimeType)) {
-          warnings.add(describeUnsupportedAttachment(details.kind, target.title, target.capabilities))
-        }
+        const bytes = att.data.byteLength > 0 || att.sizeBytes === 0n ? att.data : undefined
+        const details = inferAttachmentDetails(att.filename, att.mimeType, bytes)
+        const key = `${details.kind}\0${details.mimeType}`
+        if (!unique.has(key))
+          unique.set(key, details)
+      }
+    }
+    return [...unique.values()]
+  }
+
+  const allDraftsAttachmentDetails = createMemo(() => summarizeAttachmentDetails(allDrafts()))
+
+  function unsupportedAttachmentsFor(
+    target: TargetAgentOption,
+    drafts?: readonly WorkspaceDraftComment[],
+  ): string[] {
+    const detailsList = drafts === undefined || drafts === allDrafts()
+      ? allDraftsAttachmentDetails()
+      : summarizeAttachmentDetails(drafts)
+    if (detailsList.length === 0)
+      return []
+    const warnings = new Set<string>()
+    for (const details of detailsList) {
+      if (!isAttachmentSupported(details.kind, target.capabilities, details.mimeType)) {
+        warnings.add(describeUnsupportedAttachment(details.kind, target.title, target.capabilities))
       }
     }
     return [...warnings]
@@ -771,33 +800,59 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   // ---------------------------------------------------------------------------
 
   async function deleteSentForWorker(workerId: string): Promise<boolean> {
-    const entries = pendingSent[workerId] ?? []
+    if (activeDeletes.has(workerId))
+      return false
+    const gen = workspaceGeneration
+    const entries = [...(pendingSent[workerId] ?? [])]
     if (entries.length === 0)
       return true
-    const results = await Promise.all(entries.map(async ({ claimId, ids, expectedRevisions }) => {
-      try {
-        await workerGit.deleteReviewDraftComments(workerId, {
-          ids: [...ids],
-          claimId,
-          ...(Object.keys(expectedRevisions).length > 0 ? { expectedRevisions: { ...expectedRevisions } } : {}),
-        })
-        for (const id of ids)
-          clearAttachmentCache(id)
-        markLocalChange(workerId)
-        setDraftsByWorker(workerId, (current = []) => current.filter(c => !ids.includes(c.id)))
+    activeDeletes.add(workerId)
+    try {
+      const succeededClaimIds = new Set<string>()
+      const results = await Promise.all(entries.map(async ({ claimId, ids, expectedRevisions }) => {
+        try {
+          await workerGit.deleteReviewDraftComments(workerId, {
+            ids: [...ids],
+            claimId,
+            ...(Object.keys(expectedRevisions).length > 0 ? { expectedRevisions: { ...expectedRevisions } } : {}),
+          })
+          succeededClaimIds.add(claimId)
+          for (const id of ids)
+            clearAttachmentCache(id)
+          if (isCurrentGeneration(gen)) {
+            markLocalChange(workerId)
+            setDraftsByWorker(workerId, (current = []) => current.filter(c => !ids.includes(c.id)))
+          }
+          return true
+        }
+        catch (error) {
+          log.warn('cannot delete sent draft comments', { workerId, error })
+          return false
+        }
+      }))
+
+      if (succeededClaimIds.size > 0) {
+        setPendingSent(workerId, (current = []) => current.filter(entry => !succeededClaimIds.has(entry.claimId)))
+      }
+      const allSucceeded = results.every(Boolean)
+      if (allSucceeded) {
+        deleteRetries.delete(workerId)
+        skipDeleteRetryOnReload.delete(workerId)
+        if (isCurrentGeneration(gen))
+          void reload.request(workerId)
         return true
       }
-      catch (error) {
-        log.warn('cannot delete sent draft comments', { workerId, error })
-        return false
+      const retries = (deleteRetries.get(workerId) ?? 0) + 1
+      deleteRetries.set(workerId, retries)
+      if (isCurrentGeneration(gen)) {
+        skipDeleteRetryOnReload.add(workerId)
+        void reload.request(workerId)
       }
-    }))
-    if (results.every(Boolean)) {
-      setPendingSent(workerId, [])
-      void reload.request(workerId)
-      return true
+      return false
     }
-    return false
+    finally {
+      activeDeletes.delete(workerId)
+    }
   }
 
   async function enqueueWithRetry(input: SendAgentInputRequest & { signal: AbortSignal }): Promise<boolean> {
@@ -845,15 +900,19 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     throw new Error('Somebody removed this message from the input queue of the agent.')
   }
 
-  async function sendDrafts(
+  function sendDrafts(
     target: Pick<TargetAgentOption, 'agentId' | 'workerId'>,
     ids?: readonly string[],
   ): Promise<number> {
     if (deps.isWorkspaceArchived())
-      throw new Error('Unarchive this workspace before sending draft comments.')
-    if (sending())
-      throw new Error('Draft comments are already being sent.')
+      return Promise.reject(new Error('Unarchive this workspace before sending draft comments.'))
+    if (activeSend) {
+      if (!ids && activeSend.targetAgentId === target.agentId)
+        return activeSend.promise
+      return Promise.reject(new Error('Draft comments are already being sent.'))
+    }
 
+    const gen = workspaceGeneration
     const wsId = deps.workspaceId()
     const currentDrafts = allDrafts()
     const idFilter = ids ? new Set(ids) : undefined
@@ -861,7 +920,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
       ? currentDrafts.filter(entry => idFilter.has(entry.comment.id))
       : currentDrafts
     if (selected.length === 0)
-      return 0
+      return Promise.resolve(0)
 
     // Refuse sending when any owning Worker of the selected drafts is offline.
     const online = deps.onlineWorkerIds()
@@ -871,7 +930,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
         offlineNames.add(deps.workerName?.(entry.workerId) || entry.workerId)
     }
     if (offlineNames.size > 0) {
-      throw new Error(`Cannot send draft comments while Worker is offline: ${[...offlineNames].join(', ')}.`)
+      return Promise.reject(new Error(`Cannot send draft comments while Worker is offline: ${[...offlineNames].join(', ')}.`))
     }
 
     const workerByCommentId = new Map<string, string>()
@@ -883,113 +942,144 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     const affectedWorkers = new Set<string>()
 
     setSending(true)
-    try {
-      const partCount = chunks.length
-      for (let i = 0; i < chunks.length; i++) {
-        const chunk = chunks[i]!
-        const part = partCount > 1 ? { index: i + 1, count: partCount } : undefined
-
-        // Group chunk comments by owning Worker.
-        const byWorker = new Map<string, string[]>()
-        for (const comment of chunk) {
-          const wId = workerByCommentId.get(comment.id)!
-          affectedWorkers.add(wId)
-          const list = byWorker.get(wId) ?? []
-          list.push(comment.id)
-          byWorker.set(wId, list)
+    const run = (async (): Promise<number> => {
+      try {
+        interface PreparedChunk {
+          message: string
+          attachments: AgentInputAttachment[]
+          inputIds: readonly string[]
         }
 
-        const chunkClaims: AcquiredClaim[] = []
-        for (const [wId, workerCommentIds] of byWorker.entries()) {
-          const checkoutPaths = checkoutPathsByWorker().get(wId) ?? []
-          const claimResp: ClaimReviewDraftCommentsResponse = await workerGit.claimReviewDraftComments(wId, {
-            workspaceId: wsId,
-            checkoutPaths: [...checkoutPaths],
-            ids: workerCommentIds,
-            agentId: target.agentId,
-            partIndex: part ? part.index : 0,
-            partCount: part ? part.count : 0,
-          })
-          const expectedRevisions = Object.fromEntries(claimResp.comments.map(c => [c.id, c.revision]))
-          const acquired: AcquiredClaim = {
-            workerId: wId,
-            claimId: claimResp.claimId,
-            ids: workerCommentIds,
-            expectedRevisions,
-            comments: claimResp.comments,
-            inputIds: claimResp.inputIds,
+        // Claim and validate every chunk upfront before delivering chunk 1 so a validation or
+        // concurrency failure on a later chunk aborts cleanly with zero partial deliveries.
+        const partCount = chunks.length
+        const preparedChunks: PreparedChunk[] = []
+        for (let i = 0; i < chunks.length; i++) {
+          const chunk = chunks[i]!
+          const part = partCount > 1 ? { index: i + 1, count: partCount } : undefined
+
+          const byWorker = new Map<string, string[]>()
+          for (const comment of chunk) {
+            const wId = workerByCommentId.get(comment.id)!
+            affectedWorkers.add(wId)
+            const list = byWorker.get(wId) ?? []
+            list.push(comment.id)
+            byWorker.set(wId, list)
           }
-          acquiredClaims.push(acquired)
-          chunkClaims.push(acquired)
-        }
 
-        // Assemble canonical chunk message & attachments in wire order.
-        const claimedSorted = chunkClaims
-          .flatMap(c => c.comments)
-          .toSorted(compareReviewComments)
-        const message = reviewMessage(claimedSorted, part)
-        const attachments: AgentInputAttachment[] = []
-        let totalAttachmentBytes = 0
-        for (const comment of claimedSorted) {
-          for (const att of comment.attachments) {
-            totalAttachmentBytes += att.data.byteLength
-            attachments.push({
-              filename: att.filename,
-              mimeType: att.mimeType,
-              data: att.data,
+          const claimSettled = await Promise.allSettled([...byWorker.entries()].map(async ([wId, workerCommentIds]) => {
+            const checkoutPaths = untrack(() => checkoutPathsByWorker().get(wId) ?? [])
+            const claimResp: ClaimReviewDraftCommentsResponse = await workerGit.claimReviewDraftComments(wId, {
+              workspaceId: wsId,
+              checkoutPaths: [...checkoutPaths],
+              ids: workerCommentIds,
+              agentId: target.agentId,
+              partIndex: part ? part.index : 0,
+              partCount: part ? part.count : 0,
             })
+            const expectedRevisions = Object.fromEntries(claimResp.comments.map(c => [c.id, c.revision]))
+            const acquired: AcquiredClaim = {
+              workerId: wId,
+              claimId: claimResp.claimId,
+              ids: workerCommentIds,
+              expectedRevisions,
+              comments: claimResp.comments,
+              inputIds: claimResp.inputIds,
+            }
+            return acquired
+          }))
+
+          const chunkClaims: AcquiredClaim[] = []
+          let firstClaimError: unknown
+          for (const res of claimSettled) {
+            if (res.status === 'fulfilled') {
+              acquiredClaims.push(res.value)
+              chunkClaims.push(res.value)
+            }
+            else if (firstClaimError === undefined) {
+              firstClaimError = res.reason
+            }
           }
+          if (firstClaimError !== undefined)
+            throw firstClaimError
+
+          const claimedSorted = chunkClaims
+            .flatMap(c => c.comments)
+            .toSorted(compareReviewComments)
+          const message = reviewMessage(claimedSorted, part)
+          const attachments: AgentInputAttachment[] = []
+          let totalAttachmentBytes = 0
+          for (const comment of claimedSorted) {
+            for (const att of comment.attachments) {
+              totalAttachmentBytes += att.data.byteLength
+              attachments.push({
+                filename: att.filename,
+                mimeType: att.mimeType,
+                data: att.data,
+              })
+            }
+          }
+
+          if (attachments.length > MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM) {
+            throw new Error(`Chunk exceeds the ${MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM} attachment limit.`)
+          }
+          if (utf8ByteLength(message) + totalAttachmentBytes > MAX_AGENT_INPUT_ITEM_BYTES) {
+            throw new Error('Chunk exceeds the 10 MiB input limit.')
+          }
+
+          const inputIds = chunkClaims.length === 1
+            ? chunkClaims[0]!.inputIds
+            : await deriveMultiWorkerInputIds(target.agentId, message, attachments)
+
+          preparedChunks.push({ message, attachments, inputIds })
         }
 
-        // Post-claim safety verification against agent input limits.
-        if (attachments.length > MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM) {
-          throw new Error(`Chunk exceeds the ${MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM} attachment limit.`)
-        }
-        if (utf8Encoder.encode(message).byteLength + totalAttachmentBytes > MAX_AGENT_INPUT_ITEM_BYTES) {
-          throw new Error('Chunk exceeds the 10 MiB input limit.')
+        // Deliver chunks sequentially in canonical part order.
+        for (const prepared of preparedChunks) {
+          await deliverChunk(target, prepared.message, prepared.attachments, prepared.inputIds)
         }
 
-        const inputIds = chunkClaims.length === 1
-          ? chunkClaims[0]!.inputIds
-          : await deriveMultiWorkerInputIds(target.agentId, message, attachments)
+        // Every chunk succeeded: record pendingSent (even across workspace switches) and delete on each owning Worker.
+        const claimsByWorker = new Map<string, PendingSentClaim[]>()
+        for (const claim of acquiredClaims) {
+          const list = claimsByWorker.get(claim.workerId) ?? []
+          list.push({
+            workerId: claim.workerId,
+            claimId: claim.claimId,
+            ids: claim.ids,
+            expectedRevisions: claim.expectedRevisions,
+          })
+          claimsByWorker.set(claim.workerId, list)
+        }
+        for (const [wId, list] of claimsByWorker.entries()) {
+          if (isCurrentGeneration(gen))
+            markLocalChange(wId)
+          setPendingSent(wId, (earlier = []) => [...earlier, ...list])
+        }
+        await Promise.all([...claimsByWorker.keys()].map(async (wId) => {
+          await deleteSentForWorker(wId)
+        }))
+        return selected.length
+      }
+      catch (error) {
+        await Promise.allSettled(acquiredClaims.map(claim =>
+          workerGit.releaseReviewDraftComments(claim.workerId, { claimId: claim.claimId })
+            .catch((releaseErr: unknown) => log.debug('cannot release draft comment claim', { workerId: claim.workerId, error: releaseErr })),
+        ))
+        if (isCurrentGeneration(gen)) {
+          for (const wId of affectedWorkers)
+            void reload.request(wId)
+        }
+        throw error
+      }
+      finally {
+        activeSend = undefined
+        setSending(false)
+      }
+    })()
 
-        await deliverChunk(target, message, attachments, inputIds)
-      }
-
-      // Every chunk succeeded: immediately hide sent drafts locally and delete on each owning Worker.
-      const claimsByWorker = new Map<string, PendingSentClaim[]>()
-      for (const claim of acquiredClaims) {
-        const list = claimsByWorker.get(claim.workerId) ?? []
-        list.push({
-          workerId: claim.workerId,
-          claimId: claim.claimId,
-          ids: claim.ids,
-          expectedRevisions: claim.expectedRevisions,
-        })
-        claimsByWorker.set(claim.workerId, list)
-      }
-      for (const [wId, list] of claimsByWorker.entries()) {
-        markLocalChange(wId)
-        setPendingSent(wId, (earlier = []) => [...earlier, ...list])
-      }
-      await Promise.all([...claimsByWorker.keys()].map(async (wId) => {
-        await deleteSentForWorker(wId)
-      }))
-      return selected.length
-    }
-    catch (error) {
-      // Release every acquired claim across all chunks so a retry reproduces identical splits cleanly.
-      await Promise.allSettled(acquiredClaims.map(claim =>
-        workerGit.releaseReviewDraftComments(claim.workerId, { claimId: claim.claimId })
-          .catch((releaseErr: unknown) => log.debug('cannot release draft comment claim', { workerId: claim.workerId, error: releaseErr })),
-      ))
-      for (const wId of affectedWorkers)
-        void reload.request(wId)
-      throw error
-    }
-    finally {
-      setSending(false)
-    }
+    activeSend = { targetAgentId: target.agentId, promise: run }
+    return run
   }
 
   return {
@@ -999,10 +1089,10 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     draftsForArtifact,
     draftsForChat,
     offlineDraftWorkers,
-    participatingWorkers,
     getAttachment,
     addComment,
     updateComment,
+    editComment,
     deleteComment,
     writableAgents,
     selectedTargetAgentId,

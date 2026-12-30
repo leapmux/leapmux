@@ -5,6 +5,7 @@ import {
 } from '~/generated/contracts/agent-input'
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatChatQuote, formatFileMention } from './quoteUtils'
+import { utf8ByteLength } from './validate'
 
 export interface ReviewMessagePart {
   index: number
@@ -20,18 +21,29 @@ export const WORST_CASE_REVIEW_PART: ReviewMessagePart = {
   count: 9999,
 }
 
-const utf8Encoder = new TextEncoder()
-
-function utf8ByteLength(text: string): number {
-  return utf8Encoder.encode(text).byteLength
-}
-
 function formatLineRange(start: number, end: number): string {
   return start === end ? `${start}` : `${start}-${end}`
 }
 
 function formatLineSpec(start: number, end: number): string {
   return start === end ? `line ${start}` : `lines ${start}-${end}`
+}
+
+function fileLinesVersionSuffix(diffBase: string): string {
+  switch (diffBase) {
+    case '':
+    case 'working':
+      return ''
+    case 'merge-base':
+    case 'base':
+      return '(base version)'
+    case 'head':
+      return '(HEAD version)'
+    case 'staged':
+      return '(staged version)'
+    default:
+      return `(${diffBase} version)`
+  }
 }
 
 /**
@@ -54,8 +66,11 @@ export function reviewCommentLines(comment: ReviewDraftComment): string {
           return formatLineSpec(a.newStartLine, a.newEndLine)
       }
     }
-    case 'fileLines':
-      return formatLineSpec(target.value.startLine, target.value.endLine)
+    case 'fileLines': {
+      const spec = formatLineSpec(target.value.startLine, target.value.endLine)
+      const suffix = fileLinesVersionSuffix(target.value.diffBase)
+      return suffix ? `${spec} ${suffix}` : spec
+    }
     case 'fileQuote': {
       const a = target.value
       if (a.startLine > 0)
@@ -76,19 +91,16 @@ export function reviewCommentLines(comment: ReviewDraftComment): string {
 }
 
 /** Full location header line for one comment inside a compiled review message. */
-export function reviewCommentLocation(comment: ReviewDraftComment): string {
+function reviewCommentLocation(comment: ReviewDraftComment): string {
   const target = comment.anchor?.target
   switch (target?.case) {
     case 'fileDiff':
-      return `${formatFileMention(target.value.filePath)}, ${reviewCommentLines(comment)}`
     case 'fileLines':
       return `${formatFileMention(target.value.filePath)}, ${reviewCommentLines(comment)}`
     case 'fileQuote': {
-      const a = target.value
-      const base = formatFileMention(a.filePath)
-      if (a.startLine > 0)
-        return `${base}, ${formatLineSpec(a.startLine, Math.max(a.startLine, a.endLine))}`
-      return base
+      const base = formatFileMention(target.value.filePath)
+      const lines = reviewCommentLines(comment)
+      return lines ? `${base}, ${lines}` : base
     }
     case 'artifact': {
       const a = target.value
@@ -103,15 +115,20 @@ export function reviewCommentLocation(comment: ReviewDraftComment): string {
 }
 
 /** By Unicode code point, as Go compares two strings with `strings.Compare`. */
-export function compareText(a: string, b: string): number {
+function compareText(a: string, b: string): number {
   if (a === b)
     return 0
-  const left = Array.from(a, char => char.codePointAt(0)!)
-  const right = Array.from(b, char => char.codePointAt(0)!)
-  const differs = left.findIndex((char, index) => char !== right[index])
-  return differs === -1
-    ? -1
-    : left[differs]! - (right[differs] ?? -1)
+  let i = 0
+  let j = 0
+  while (i < a.length && j < b.length) {
+    const ca = a.codePointAt(i)!
+    const cb = b.codePointAt(j)!
+    if (ca !== cb)
+      return ca - cb
+    i += ca > 0xFFFF ? 2 : 1
+    j += cb > 0xFFFF ? 2 : 1
+  }
+  return i < a.length ? 1 : -1
 }
 
 function compareBigInt(a: bigint, b: bigint): number {
@@ -212,6 +229,30 @@ function formatQuoteBlock(comment: ReviewDraftComment): string {
   return formatChatQuote(comment.quotedHunk).slice(0, -2)
 }
 
+function formatCommentBlock(comment: ReviewDraftComment): string {
+  const sections: string[] = []
+  const loc = reviewCommentLocation(comment)
+  if (loc)
+    sections.push(loc)
+  const quote = formatQuoteBlock(comment)
+  if (quote)
+    sections.push(quote)
+  sections.push(comment.body)
+  if (comment.attachments.length > 0) {
+    sections.push(`Attachments: ${comment.attachments.map(att => att.filename).join(', ')}`)
+  }
+  return sections.join('\n\n')
+}
+
+function messageHeader(branch: string | undefined, part?: ReviewMessagePart): string {
+  const baseHeader = branch
+    ? `Review comments on the branch ${branch}`
+    : 'Review comments'
+  return part && part.count > 1 && part.index >= 1
+    ? `${baseHeader} (part ${part.index}/${part.count}):`
+    : `${baseHeader}:`
+}
+
 /**
  * The message that sends draft comments to an agent. Go (`backend/internal/reviewmessage`)
  * builds the exact same text, and both pass `testdata/review_message_conformance.json`.
@@ -221,31 +262,12 @@ export function reviewMessage(
   part?: ReviewMessagePart,
 ): string {
   const sorted = comments.toSorted(compareReviewComments)
-  const branch = sharedBranchName(sorted)
-  const baseHeader = branch
-    ? `Review comments on the branch ${branch}`
-    : 'Review comments'
-  const header = part && part.count > 1 && part.index >= 1
-    ? `${baseHeader} (part ${part.index}/${part.count}):`
-    : `${baseHeader}:`
-
-  const parts = [header]
-  for (const comment of sorted) {
-    const loc = reviewCommentLocation(comment)
-    if (loc)
-      parts.push(loc)
-    const quote = formatQuoteBlock(comment)
-    if (quote)
-      parts.push(quote)
-    parts.push(comment.body)
-    if (comment.attachments.length > 0) {
-      parts.push(`Attachments: ${comment.attachments.map(att => att.filename).join(', ')}`)
-    }
-  }
+  const header = messageHeader(sharedBranchName(sorted), part)
+  const parts = [header, ...sorted.map(formatCommentBlock)]
   return parts.join('\n\n')
 }
 
-export function reviewCommentAttachmentBytes(comment: ReviewDraftComment): number {
+function reviewCommentAttachmentBytes(comment: ReviewDraftComment): number {
   let total = 0
   for (const att of comment.attachments) {
     total += att.data.byteLength > 0 ? att.data.byteLength : Number(att.sizeBytes)
@@ -266,15 +288,28 @@ export function partitionReviewCommentChunks(
     return []
   const sorted = comments.toSorted(compareReviewComments)
 
+  const blockBytes: number[] = []
+  const attCounts: number[] = []
+  const attBytes: number[] = []
   let totalAttCount = 0
   let totalAttBytes = 0
-  for (const comment of sorted) {
-    totalAttCount += comment.attachments.length
-    totalAttBytes += reviewCommentAttachmentBytes(comment)
+  let totalBodyBytes = 0
+  for (let i = 0; i < sorted.length; i++) {
+    const comment = sorted[i]!
+    const bytes = utf8ByteLength(formatCommentBlock(comment))
+    const count = comment.attachments.length
+    const aBytes = reviewCommentAttachmentBytes(comment)
+    blockBytes.push(bytes)
+    attCounts.push(count)
+    attBytes.push(aBytes)
+    totalAttCount += count
+    totalAttBytes += aBytes
+    totalBodyBytes += 2 + bytes
   }
+  const singleHeaderBytes = utf8ByteLength(messageHeader(sharedBranchName(sorted)))
   if (
     totalAttCount <= maxAttachments
-    && utf8ByteLength(reviewMessage(sorted)) + totalAttBytes <= maxBytes
+    && singleHeaderBytes + totalBodyBytes + totalAttBytes <= maxBytes
   ) {
     return [sorted]
   }
@@ -283,32 +318,47 @@ export function partitionReviewCommentChunks(
   let current: ReviewDraftComment[] = []
   let currentAttCount = 0
   let currentAttBytes = 0
+  let currentBodyBytes = 0
+  let chunkRepoRoot = ''
+  let chunkBranch = ''
+  let chunkSameBranch = false
 
-  for (const comment of sorted) {
-    const cAttCount = comment.attachments.length
-    const cAttBytes = reviewCommentAttachmentBytes(comment)
+  const startChunk = (i: number, comment: ReviewDraftComment) => {
+    current = [comment]
+    currentAttCount = attCounts[i]!
+    currentAttBytes = attBytes[i]!
+    currentBodyBytes = 2 + blockBytes[i]!
+    chunkRepoRoot = comment.repoRoot
+    chunkBranch = comment.branchName
+    chunkSameBranch = Boolean(chunkRepoRoot && chunkBranch)
+  }
+
+  for (let i = 0; i < sorted.length; i++) {
+    const comment = sorted[i]!
     if (current.length === 0) {
-      current = [comment]
-      currentAttCount = cAttCount
-      currentAttBytes = cAttBytes
+      startChunk(i, comment)
       continue
     }
-    const candidate = [...current, comment]
-    const candAttCount = currentAttCount + cAttCount
-    const candAttBytes = currentAttBytes + cAttBytes
+    const candAttCount = currentAttCount + attCounts[i]!
+    const candAttBytes = currentAttBytes + attBytes[i]!
+    const candBodyBytes = currentBodyBytes + 2 + blockBytes[i]!
+    const candSameBranch: boolean = chunkSameBranch
+      && comment.repoRoot === chunkRepoRoot
+      && comment.branchName === chunkBranch
+    const headerBytes = utf8ByteLength(messageHeader(candSameBranch ? chunkBranch : undefined, WORST_CASE_REVIEW_PART))
     if (
       candAttCount <= maxAttachments
-      && utf8ByteLength(reviewMessage(candidate, WORST_CASE_REVIEW_PART)) + candAttBytes <= maxBytes
+      && headerBytes + candBodyBytes + candAttBytes <= maxBytes
     ) {
-      current = candidate
+      current.push(comment)
       currentAttCount = candAttCount
       currentAttBytes = candAttBytes
+      currentBodyBytes = candBodyBytes
+      chunkSameBranch = candSameBranch
       continue
     }
     chunks.push(current)
-    current = [comment]
-    currentAttCount = cAttCount
-    currentAttBytes = cAttBytes
+    startChunk(i, comment)
   }
   if (current.length > 0)
     chunks.push(current)

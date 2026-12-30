@@ -1122,6 +1122,7 @@ func runGitReviewSend(inv *cli.Invocation) (any, error) {
 		type sentChunk struct {
 			claim *leapmuxv1.ClaimReviewDraftCommentsResponse
 			ids   []string
+			part  reviewmessage.Part
 		}
 		acquired := make([]sentChunk, 0, len(chunks))
 		releaseAll := func() {
@@ -1130,7 +1131,8 @@ func runGitReviewSend(inv *cli.Invocation) (any, error) {
 			}
 		}
 
-		sentInputIDs := make([]string, 0, len(chunks))
+		// Claim every chunk upfront so a validation or concurrency failure on a later chunk aborts
+		// cleanly before chunk 1 is delivered to the agent.
 		partCount := len(chunks)
 		for i, chunk := range chunks {
 			chunkIDs := make([]string, len(chunk))
@@ -1148,11 +1150,14 @@ func runGitReviewSend(inv *cli.Invocation) (any, error) {
 				releaseAll()
 				return err
 			}
-			acquired = append(acquired, sentChunk{claim: claim, ids: chunkIDs})
+			acquired = append(acquired, sentChunk{claim: claim, ids: chunkIDs, part: part})
+		}
 
-			message := reviewmessage.FormatMessage(claim.GetComments(), part)
-			attachments := reviewChunkAttachments(claim.GetComments())
-			inputID, err := r.s.sendReview(agent, claim.GetInputIds(), message, attachments)
+		sentInputIDs := make([]string, 0, len(acquired))
+		for _, sc := range acquired {
+			message := reviewmessage.FormatMessage(sc.claim.GetComments(), sc.part)
+			attachments := reviewChunkAttachments(sc.claim.GetComments())
+			inputID, err := r.s.sendReview(agent, sc.claim.GetInputIds(), message, attachments)
 			if err != nil {
 				releaseAll()
 				return err

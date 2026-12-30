@@ -280,11 +280,13 @@ function isUtf8Text(data: Uint8Array): boolean {
   }
 }
 
-export function inferAttachmentDetails(filename: string, mimeType: string, data: Uint8Array): AttachmentDetails {
+export function inferAttachmentDetails(filename: string, mimeType: string, data?: Uint8Array): AttachmentDetails {
   const normalizedMime = normalizeMimeType(mimeType)
   const inferredMime = inferredMimeTypeFromFilename(filename)
   let utf8: boolean | undefined
-  const isTextData = () => utf8 ??= isUtf8Text(data)
+  // When only metadata is available (`data === undefined`), avoid probing empty bytes as UTF-8
+  // so generic binary MIME types with unrecognized extensions stay classified as Binary.
+  const isTextData = () => utf8 ??= (data !== undefined && isUtf8Text(data))
   const effectiveMime = !GENERIC_BINARY_MIME_TYPES.has(normalizedMime)
     ? normalizedMime
     : (inferredMime || (isTextData()
@@ -300,7 +302,7 @@ export function inferAttachmentDetails(filename: string, mimeType: string, data:
   if (effectiveMime.startsWith('audio/'))
     return { kind: ATTACHMENT_MEDIA_KIND.Audio, mimeType: effectiveMime }
 
-  if (isTextualMimeType(effectiveMime) && isTextData())
+  if (isTextualMimeType(effectiveMime) && (data === undefined || isTextData()))
     return { kind: ATTACHMENT_MEDIA_KIND.Text, mimeType: effectiveMime }
 
   if (GENERIC_BINARY_MIME_TYPES.has(normalizedMime) && (!inferredMime || isTextualMimeType(inferredMime)) && isTextData())

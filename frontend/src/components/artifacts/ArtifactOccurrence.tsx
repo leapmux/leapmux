@@ -3,7 +3,7 @@ import type { ArtifactPromotion } from './ArtifactActions'
 import type { ArtifactRevisionCandidate } from './artifactDiscovery'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { MarkdownArtifactCandidate } from '~/lib/markdownSegments'
-import { createMemo, createSignal, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, Show, useContext } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { FloatingCommentOverlayContext } from '~/components/review/floatingCommentOverlayContext'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -267,6 +267,14 @@ export function ArtifactOccurrence(props: {
 
   const draftComments = useContext(DraftCommentsContext)
   const [wrapperEl, setWrapperEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const [overlayVersion, setOverlayVersion] = createSignal(0)
+  createEffect(() => {
+    void revision()
+    void localTable()
+    void props.displayHeld
+    setOverlayVersion(v => v + 1)
+  })
+  const occurrenceReady = () => !props.displayHeld && (delimitedKind() === undefined || localTable() !== undefined || address() !== undefined)
   const occurrenceDrafts = createMemo(() => {
     const workerId = props.context?.workerId
     const ref = revision()?.ref
@@ -343,6 +351,8 @@ export function ArtifactOccurrence(props: {
           container={wrapperEl}
           workerId={() => props.context?.workerId ?? ''}
           comments={occurrenceDrafts}
+          contentVersion={overlayVersion}
+          contentReady={occurrenceReady}
           disabled={props.context?.workspaceArchived}
         />
       </Show>

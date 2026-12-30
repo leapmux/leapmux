@@ -40,11 +40,13 @@ func TestReviewMessage_Conformance(t *testing.T) {
 				require.NoError(t, protojson.Unmarshal(rawComment, c))
 				comments[i] = c
 			}
+			first := comments[0].GetId()
 			got := reviewmessage.FormatMessage(comments, reviewmessage.Part{
 				Index: tc.PartIndex,
 				Count: tc.PartCount,
 			})
 			assert.Equal(t, tc.Message, got)
+			assert.Equal(t, first, comments[0].GetId(), "FormatMessage must not mutate the input slice order")
 		})
 	}
 }

@@ -1,6 +1,7 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { FileReview } from '~/components/fileviewer/fileReview'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import type { FileReviewState, ReviewSummary } from '~/stores/reviewMarks.store'
 import { create } from '@bufbuild/protobuf'
 import { createSignal } from 'solid-js'
@@ -63,4 +64,34 @@ export function fakeFileReview(init: {
     refresh: vi.fn(),
   } satisfies FileReview
   return { review, setState, setMarksSettled: setSettled }
+}
+
+/** Shared test stub for `DraftCommentsStore` so component tests override only the methods they exercise. */
+export function fakeDraftCommentsStore(overrides: Partial<DraftCommentsStore> = {}): DraftCommentsStore {
+  return {
+    allDrafts: () => [],
+    draftCount: () => 0,
+    draftsForFile: () => [],
+    draftsForArtifact: () => [],
+    draftsForChat: () => [],
+    offlineDraftWorkers: () => [],
+    getAttachment: vi.fn(),
+    addComment: vi.fn(),
+    updateComment: vi.fn(),
+    editComment: vi.fn(),
+    deleteComment: vi.fn(),
+    writableAgents: () => [],
+    selectedTargetAgentId: () => undefined,
+    setSelectedTargetAgentId: vi.fn(),
+    resolvedTargetAgent: () => undefined,
+    unsupportedAttachmentsFor: () => [],
+    sending: () => false,
+    sendDrafts: vi.fn(),
+    refresh: vi.fn(),
+    clearAll: vi.fn(),
+    reportOverlayAnchors: vi.fn(),
+    clearOverlayAnchors: vi.fn(),
+    isAnchorMoved: () => false,
+    ...overrides,
+  } as unknown as DraftCommentsStore
 }

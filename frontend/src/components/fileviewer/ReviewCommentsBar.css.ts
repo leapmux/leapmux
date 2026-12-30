@@ -21,9 +21,6 @@ export const summary = style({
   flex: 1,
   minWidth: 0,
   color: 'var(--muted-foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
 })
 
 export const controls = style({

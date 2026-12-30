@@ -1,5 +1,5 @@
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import { SKIPPED_SELECTION_SELECTOR } from '~/lib/shadowDomSelection'
+import { collectShadowRoots, SKIPPED_SELECTION_SELECTOR } from '~/lib/shadowDomSelection'
 
 export interface TextQuoteAnchor {
   quoteExact?: string | undefined
@@ -32,23 +32,7 @@ function escapeAttrValue(value: string): string {
 }
 
 function collectElementRoots(container: Element): (Element | ShadowRoot)[] {
-  const roots: (Element | ShadowRoot)[] = [container]
-  const queue: (Element | ShadowRoot)[] = [container]
-  while (queue.length > 0) {
-    const current = queue.shift()!
-    if (current instanceof Element && current.shadowRoot) {
-      roots.push(current.shadowRoot)
-      queue.push(current.shadowRoot)
-    }
-    const children = current.querySelectorAll('*')
-    for (const child of children) {
-      if (child.shadowRoot) {
-        roots.push(child.shadowRoot)
-        queue.push(child.shadowRoot)
-      }
-    }
-  }
-  return roots
+  return [container, ...collectShadowRoots(container)]
 }
 
 function isSkippedElement(el: Element): boolean {
@@ -227,113 +211,127 @@ function rectsFromElement(el: Element): DOMRect[] {
 }
 
 /**
+ * Builds a reusable per-pass quote resolver for `container` that lazily collects
+ * text segments and shadow roots at most once across all anchors resolved in
+ * the same layout pass (`O(N + C)` instead of `O(C * N)`).
+ */
+export function createTextQuoteResolver(container: Element): (anchor: TextQuoteAnchor) => ResolvedQuoteAnchor | null {
+  let cachedRoots: (Element | ShadowRoot)[] | undefined
+  let cachedText: { text: string, segments: TextSegment[] } | undefined
+  const getRoots = () => cachedRoots ??= collectElementRoots(container)
+  const getText = () => cachedText ??= collectTextSegments(container)
+
+  return (anchor: TextQuoteAnchor): ResolvedQuoteAnchor | null => {
+    // 1. Explicit artifact element ID.
+    if (anchor.elementId) {
+      const selector = `[data-artifact-element-id="${escapeAttrValue(anchor.elementId)}"]`
+      for (const root of getRoots()) {
+        const match = root.querySelector(selector)
+        if (match) {
+          return {
+            kind: 'element',
+            ranges: [],
+            element: match,
+            rects: rectsFromElement(match),
+            inShadowRoot: match.getRootNode() instanceof ShadowRoot,
+          }
+        }
+      }
+    }
+
+    // 2. Exact / normalized text quote disambiguated by prefix and suffix.
+    const exact = anchor.quoteExact
+    if (exact && exact.trim().length > 0) {
+      const { text, segments } = getText()
+      let candidates = findExactMatches(text, exact)
+      if (candidates.length === 0)
+        candidates = findNormalizedMatches(text, exact)
+      const best = pickBestMatch(text, candidates, anchor.quotePrefix, anchor.quoteSuffix)
+      if (best) {
+        const overlapping = segments.filter(seg => seg.end > best.start && seg.start < best.end)
+        if (overlapping.length > 0) {
+          const ranges: Range[] = []
+          const rects: DOMRect[] = []
+          let inShadowRoot = false
+          const doc = container.ownerDocument ?? document
+
+          let groupStart = 0
+          while (groupStart < overlapping.length) {
+            const groupRoot = overlapping[groupStart]!.root
+            if (groupRoot instanceof ShadowRoot)
+              inShadowRoot = true
+            let groupEnd = groupStart
+            while (groupEnd + 1 < overlapping.length && overlapping[groupEnd + 1]!.root === groupRoot)
+              groupEnd++
+
+            const firstSeg = overlapping[groupStart]!
+            const lastSeg = overlapping[groupEnd]!
+            const startOffset = Math.max(0, best.start - firstSeg.start)
+            const endOffset = Math.min(lastSeg.node.nodeValue?.length ?? 0, best.end - lastSeg.start)
+            try {
+              const range = doc.createRange()
+              range.setStart(firstSeg.node, startOffset)
+              range.setEnd(lastSeg.node, endOffset)
+              ranges.push(range)
+              rects.push(...rectsFromRange(range))
+            }
+            catch {
+              // Skip detached or unaddressable nodes cleanly.
+            }
+            groupStart = groupEnd + 1
+          }
+
+          if (ranges.length > 0) {
+            return {
+              kind: 'range',
+              ranges,
+              rects,
+              inShadowRoot,
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Markdown source line fallback.
+    if (anchor.startLine && anchor.startLine >= 1) {
+      const wantStart = anchor.startLine
+      const wantEnd = anchor.endLine && anchor.endLine >= wantStart ? anchor.endLine : wantStart
+      const matchedBlocks: Element[] = []
+      for (const root of getRoots()) {
+        for (const block of root.querySelectorAll('[data-md-line-start]')) {
+          const s = Number.parseInt(block.getAttribute('data-md-line-start') ?? '', 10)
+          const e = Number.parseInt(block.getAttribute('data-md-line-end') ?? '', 10)
+          if (!Number.isSafeInteger(s) || s < 1)
+            continue
+          const blockEnd = Number.isSafeInteger(e) && e >= s ? e : s
+          if (s <= wantEnd && blockEnd >= wantStart)
+            matchedBlocks.push(block)
+        }
+      }
+      if (matchedBlocks.length > 0) {
+        const rects = matchedBlocks.flatMap(rectsFromElement)
+        return {
+          kind: 'element',
+          ranges: [],
+          element: matchedBlocks[0],
+          rects,
+          inShadowRoot: matchedBlocks[0]!.getRootNode() instanceof ShadowRoot,
+        }
+      }
+    }
+
+    return null
+  }
+}
+
+/**
  * Resolve a draft comment's text quote, artifact element ID, or Markdown source
  * line anchor inside `container` (traversing Light DOM and open ShadowRoots)
  * without mutating any DOM nodes.
  */
 export function resolveTextQuote(container: Element, anchor: TextQuoteAnchor): ResolvedQuoteAnchor | null {
-  const roots = collectElementRoots(container)
-
-  // 1. Explicit artifact element ID.
-  if (anchor.elementId) {
-    const selector = `[data-artifact-element-id="${escapeAttrValue(anchor.elementId)}"]`
-    for (const root of roots) {
-      const match = root.querySelector(selector)
-      if (match) {
-        return {
-          kind: 'element',
-          ranges: [],
-          element: match,
-          rects: rectsFromElement(match),
-          inShadowRoot: match.getRootNode() instanceof ShadowRoot,
-        }
-      }
-    }
-  }
-
-  // 2. Exact / normalized text quote disambiguated by prefix and suffix.
-  const exact = anchor.quoteExact
-  if (exact && exact.trim().length > 0) {
-    const { text, segments } = collectTextSegments(container)
-    let candidates = findExactMatches(text, exact)
-    if (candidates.length === 0)
-      candidates = findNormalizedMatches(text, exact)
-    const best = pickBestMatch(text, candidates, anchor.quotePrefix, anchor.quoteSuffix)
-    if (best) {
-      const overlapping = segments.filter(seg => seg.end > best.start && seg.start < best.end)
-      if (overlapping.length > 0) {
-        const ranges: Range[] = []
-        const rects: DOMRect[] = []
-        let inShadowRoot = false
-        const doc = container.ownerDocument ?? document
-
-        let groupStart = 0
-        while (groupStart < overlapping.length) {
-          const groupRoot = overlapping[groupStart]!.root
-          if (groupRoot instanceof ShadowRoot)
-            inShadowRoot = true
-          let groupEnd = groupStart
-          while (groupEnd + 1 < overlapping.length && overlapping[groupEnd + 1]!.root === groupRoot)
-            groupEnd++
-
-          const firstSeg = overlapping[groupStart]!
-          const lastSeg = overlapping[groupEnd]!
-          const startOffset = Math.max(0, best.start - firstSeg.start)
-          const endOffset = Math.min(lastSeg.node.nodeValue?.length ?? 0, best.end - lastSeg.start)
-          try {
-            const range = doc.createRange()
-            range.setStart(firstSeg.node, startOffset)
-            range.setEnd(lastSeg.node, endOffset)
-            ranges.push(range)
-            rects.push(...rectsFromRange(range))
-          }
-          catch {
-            // Skip detached or unaddressable nodes cleanly.
-          }
-          groupStart = groupEnd + 1
-        }
-
-        if (ranges.length > 0) {
-          return {
-            kind: 'range',
-            ranges,
-            rects,
-            inShadowRoot,
-          }
-        }
-      }
-    }
-  }
-
-  // 3. Markdown source line fallback.
-  if (anchor.startLine && anchor.startLine >= 1) {
-    const wantStart = anchor.startLine
-    const wantEnd = anchor.endLine && anchor.endLine >= wantStart ? anchor.endLine : wantStart
-    const matchedBlocks: Element[] = []
-    for (const root of roots) {
-      for (const block of root.querySelectorAll('[data-md-line-start]')) {
-        const s = Number.parseInt(block.getAttribute('data-md-line-start') ?? '', 10)
-        const e = Number.parseInt(block.getAttribute('data-md-line-end') ?? '', 10)
-        if (!Number.isSafeInteger(s) || s < 1)
-          continue
-        const blockEnd = Number.isSafeInteger(e) && e >= s ? e : s
-        if (s <= wantEnd && blockEnd >= wantStart)
-          matchedBlocks.push(block)
-      }
-    }
-    if (matchedBlocks.length > 0) {
-      const rects = matchedBlocks.flatMap(rectsFromElement)
-      return {
-        kind: 'element',
-        ranges: [],
-        element: matchedBlocks[0],
-        rects,
-        inShadowRoot: matchedBlocks[0]!.getRootNode() instanceof ShadowRoot,
-      }
-    }
-  }
-
-  return null
+  return createTextQuoteResolver(container)(anchor)
 }
 
 /** Extract a `TextQuoteAnchor` from any floating-overlay `ReviewDraftComment` anchor. */

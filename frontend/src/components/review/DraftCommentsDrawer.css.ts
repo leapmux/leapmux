@@ -212,6 +212,6 @@ export const footerControls = style({
 
 export const errorText = style({
   margin: 0,
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',
 })

@@ -1,5 +1,6 @@
 import type { Component, JSX } from 'solid-js'
 import type { FileReview } from './fileReview'
+import type { InlineComposerState } from './fileViewerComments'
 import type { DiffSourceMode, GitVersionRead, ViewerSource } from './fileViewerSource'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
@@ -843,6 +844,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     setHighlightedCommentId(undefined)
   }, { defer: true }))
 
+  const supportsQuoteOverlay = createMemo(() => {
+    const role = presentation()
+    return role === 'render' || role === 'preview' || (role === 'split' && viewMode() === 'markdown')
+  })
+
   function startComment(target: SelectionCommentTarget): boolean {
     if (props.workspaceArchived) {
       showWarnToast('Unarchive this workspace to add comments.')
@@ -861,15 +867,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         showWarnToast('Select lines to comment on them.')
         return false
       }
-      setComposerBody('')
-      setComposerAttachments([])
       setComposerError(undefined)
       setActiveCommentTarget(target)
       return true
     }
     if (target.kind === 'file_lines') {
-      setComposerBody('')
-      setComposerAttachments([])
       setComposerError(undefined)
       // If a single-side line selection occurred while viewing a diff, keep full diff metadata.
       if (isDiffMode()) {
@@ -886,8 +888,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       return true
     }
     if (target.kind === 'file_quote') {
-      setComposerBody('')
-      setComposerAttachments([])
+      if (!supportsQuoteOverlay()) {
+        showWarnToast('Select lines to comment on this view.')
+        return false
+      }
       setComposerError(undefined)
       setActiveCommentTarget(target)
       return true
@@ -1039,48 +1043,38 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       .map(entry => entry.comment),
   )
 
-  const activeDiffComposer = createMemo(() => {
-    const initialTarget = activeCommentTarget()
-    if (!initialTarget || initialTarget.kind !== 'file_diff')
-      return undefined
-    return {
-      target: initialTarget,
-      value: composerBody(),
-      onChange: setComposerBody,
-      attachments: composerAttachments(),
-      onAttachmentsChange: setComposerAttachments,
-      submitting: composerSubmitting(),
-      error: composerError(),
-      onSubmit: (body: string, attachments: readonly FileAttachment[]) => {
-        void saveActiveComment(initialTarget, body, attachments)
-      },
-      onCancel: closeInlineComposer,
-    }
-  })
+  function createInlineComposer<K extends 'file_diff' | 'file_lines'>(kind: K) {
+    return createMemo((): InlineComposerState<Extract<SelectionCommentTarget, { kind: K }>> | undefined => {
+      const initialTarget = activeCommentTarget()
+      if (!initialTarget || initialTarget.kind !== kind)
+        return undefined
+      return {
+        target: initialTarget as Extract<SelectionCommentTarget, { kind: K }>,
+        value: composerBody,
+        onChange: setComposerBody,
+        attachments: composerAttachments,
+        onAttachmentsChange: setComposerAttachments,
+        submitting: composerSubmitting,
+        error: composerError,
+        onSubmit: (body: string, attachments: readonly FileAttachment[]) =>
+          saveActiveComment(initialTarget, body, attachments),
+        onCancel: closeInlineComposer,
+      }
+    })
+  }
 
-  const activeLinesComposer = createMemo(() => {
-    const initialTarget = activeCommentTarget()
-    if (!initialTarget || initialTarget.kind !== 'file_lines')
-      return undefined
-    return {
-      target: initialTarget,
-      value: composerBody(),
-      onChange: setComposerBody,
-      attachments: composerAttachments(),
-      onAttachmentsChange: setComposerAttachments,
-      submitting: composerSubmitting(),
-      error: composerError(),
-      onSubmit: (body: string, attachments: readonly FileAttachment[]) => {
-        void saveActiveComment(initialTarget, body, attachments)
-      },
-      onCancel: closeInlineComposer,
-    }
-  })
+  const activeDiffComposer = createInlineComposer('file_diff')
+  const activeLinesComposer = createInlineComposer('file_lines')
 
   const pendingQuoteTarget = createMemo(() => {
     const target = activeCommentTarget()
     return target?.kind === 'file_quote' ? target : undefined
   })
+
+  const handleSaveQuoteComment = (body: string, attachments: readonly FileAttachment[]): Promise<boolean> => {
+    const target = pendingQuoteTarget()
+    return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
+  }
 
   const [lastConsumedJumpNonce, setLastConsumedJumpNonce] = createSignal(0)
   let lastFallbackToastNonce: number | undefined
@@ -1091,9 +1085,21 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       : undefined
   })
 
-  // Handle imperative jump-to-comment intents from the Review Drawer, waiting for
-  // `marksSettled()` on `reviewed-vs-working` before choosing `sinceReviewChosen`
-  // or falling back to `'merge-base-vs-working'`.
+  const completeCommentJump = (
+    jump: NonNullable<FileViewerProps['draftCommentJump']>,
+    scrollCard: boolean,
+  ) => {
+    setHighlightedCommentId(jump.comment.id)
+    if (scrollCard) {
+      const card = contentRef?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(jump.comment.id)}"]`)
+      card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    }
+    setLastConsumedJumpNonce(jump.nonce)
+    props.onDraftCommentJumpConsumed?.(jump.nonce)
+  }
+
+  // Handle imperative jump-to-comment intents from the Review Drawer, restoring
+  // the matching sub-view/ref mode and waiting for readiness before scrolling.
   createEffect(() => {
     const jump = pendingDraftCommentJump()
     if (!jump)
@@ -1130,13 +1136,9 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         setSinceReviewChosen(false)
         return
       }
-      if (!shownDiff() || gitModePending())
+      if (!shownDiff() || gitModePending() || !diffReadiness.measurable())
         return
-      setHighlightedCommentId(jump.comment.id)
-      const card = contentRef?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(jump.comment.id)}"]`)
-      card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-      setLastConsumedJumpNonce(jump.nonce)
-      props.onDraftCommentJumpConsumed?.(jump.nonce)
+      completeCommentJump(jump, true)
       return
     }
     if (target.case === 'fileLines' || target.case === 'fileQuote') {
@@ -1144,13 +1146,36 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         setSinceReviewChosen(false)
         return
       }
-      if (loading() || !content())
+      const isRefReady = refVersion()?.version !== undefined && !gitModePending()
+      const isWorkingReady = isWorkingMode() && !loading() && content() !== null
+      if (!isWorkingReady && !isRefReady)
         return
-      setHighlightedCommentId(jump.comment.id)
-      const card = contentRef?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(jump.comment.id)}"]`)
-      card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
-      setLastConsumedJumpNonce(jump.nonce)
-      props.onDraftCommentJumpConsumed?.(jump.nonce)
+
+      if (target.case === 'fileLines') {
+        if (isHtmlExt(ext()) && presentation() === 'preview') {
+          setHtmlMode('source')
+          return
+        }
+        if ((viewMode() === 'markdown' || (viewMode() === 'image' && isSvgExt(ext()))) && displayMode() === 'render' && props.onDisplayModeChange) {
+          props.onDisplayModeChange('source')
+          return
+        }
+        if (!viewerReadiness.measurable())
+          return
+        completeCommentJump(jump, true)
+        return
+      }
+
+      // fileQuote: ensure rendered/preview sub-view is active so FloatingCommentOverlay mounts.
+      if (isHtmlExt(ext()) && htmlMode() === 'source') {
+        setHtmlMode('preview')
+        return
+      }
+      if (viewMode() === 'markdown' && displayMode() === 'source' && props.onDisplayModeChange) {
+        props.onDisplayModeChange('render')
+        return
+      }
+      completeCommentJump(jump, false)
     }
   })
 
@@ -1489,10 +1514,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                               draftComments={fileDrafts()}
                               activeLinesComposer={activeLinesComposer()}
                               pendingQuoteTarget={pendingQuoteTarget()}
-                              onSaveQuoteComment={(body, attachments) => {
-                                const target = pendingQuoteTarget()
-                                return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
-                              }}
+                              onSaveQuoteComment={handleSaveQuoteComment}
                               onCancelQuoteComment={closeInlineComposer}
                               highlightedCommentId={highlightedCommentId()}
                               onHighlightedCommentHandled={() => setHighlightedCommentId(undefined)}
@@ -1603,10 +1625,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             draftComments={fileDrafts()}
                             activeLinesComposer={activeLinesComposer()}
                             pendingQuoteTarget={pendingQuoteTarget()}
-                            onSaveQuoteComment={(body, attachments) => {
-                              const target = pendingQuoteTarget()
-                              return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
-                            }}
+                            onSaveQuoteComment={handleSaveQuoteComment}
                             onCancelQuoteComment={closeInlineComposer}
                             highlightedCommentId={highlightedCommentId()}
                             onHighlightedCommentHandled={() => setHighlightedCommentId(undefined)}
@@ -1632,10 +1651,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                           draftComments={fileDrafts()}
                           activeLinesComposer={activeLinesComposer()}
                           pendingQuoteTarget={pendingQuoteTarget()}
-                          onSaveQuoteComment={(body, attachments) => {
-                            const target = pendingQuoteTarget()
-                            return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
-                          }}
+                          onSaveQuoteComment={handleSaveQuoteComment}
                           onCancelQuoteComment={closeInlineComposer}
                           highlightedCommentId={highlightedCommentId()}
                           onHighlightedCommentHandled={() => setHighlightedCommentId(undefined)}

@@ -3,7 +3,7 @@ title: "Fichiers et diffs"
 description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes à l’agent avec un commentaire et prévisualisez Markdown, images et HTML."
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 La section **Files** de la barre latérale droite affiche le dossier de l’onglet actif, sur la machine où cet onglet s’exécute. Utilisez-la pour voir ce qu’un agent a modifié, pour lire un fichier et pour renvoyer des lignes à l’agent avec un commentaire.
@@ -17,7 +17,7 @@ Vous ne pouvez pas modifier de fichier ici. Demandez-le à un agent, ou utilisez
 3. Cliquez sur un fichier. Il s’ouvre dans un onglet sous forme de diff entre le dernier commit (`HEAD`) et le fichier sur le disque.
 4. Cliquez sur **Split** pour voir les deux versions côte à côte, ou sur **Unified** pour les voir dans une seule colonne. **Preferences → Appearance → Diff view** définit la présentation des prochains diffs que vous ouvrez.
 
-{{< screenshot src="file-browser-diff" alt="La section Files avec le filtre Changed, qui répertorie trois fichiers modifiés avec le nombre de lignes ajoutées et supprimées. Un diff de backoff.go est ouvert à côté." caption="Le filtre Changes répertorie les fichiers qui diffèrent du dernier commit. Un clic ouvre le diff." >}}
+{{< screenshot src="file-browser-diff" alt="La section Files avec le filtre Changes, qui répertorie trois fichiers modifiés avec le nombre de lignes ajoutées et supprimées. Un diff de backoff.go est ouvert à côté." caption="Le filtre Changes répertorie les fichiers qui diffèrent du dernier commit. Un clic ouvre le diff." >}}
 
 Le diff suit le fichier : lorsque l’agent modifie de nouveau le fichier, l’onglet ouvert affiche la nouvelle version.
 
@@ -51,7 +51,7 @@ Choisissez **Branch** lorsqu’un agent valide son travail dans des commits. Le 
 
 Vos marquages de fichiers vus appartiennent à la branche, et vos brouillons de commentaires restent liés à l’espace de travail dans tous les onglets — y compris dans les dossiers hors Git et les checkouts ayant une HEAD détachée. Vous les voyez sur tous vos appareils, et `leapmux git review` utilise les mêmes commentaires de branche et marquages. Une modification faite sur un autre appareil ou en ligne de commande s’affiche immédiatement. Marquer un fichier comme vu exige toujours une branche extraite : **Mark Viewed** reste donc désactivé lorsque la HEAD est détachée.
 
-{{< screenshot src="branch-review-comments" alt="La section Files avec le filtre Branch affichant 3 changed since main et 1 of 3 viewed, à côté d’un diff de backoff.go avec Mark Viewed, un brouillon de commentaire de relecture aux lignes 18-19 et le bouton Send 2 Review Comments." caption="Branch répertorie tous les fichiers modifiés sur la branche, suit les marques Viewed et met en attente les brouillons de commentaires de relecture pour les envoyer ensemble." >}}
+{{< screenshot src="branch-review-comments" alt="La section Files avec le filtre Branch affichant 3 changed since main et 1 of 3 viewed, à côté d’un diff de backoff.go avec Mark Viewed, un brouillon de commentaire de relecture aux lignes 18-19 et le bouton Send 2 Comments." caption="Branch répertorie tous les fichiers modifiés sur la branche, suit les marques Viewed et met en attente les brouillons de commentaires de relecture pour les envoyer ensemble." >}}
 
 ## Envoyer des lignes à un agent {#send-lines-to-an-agent}
 

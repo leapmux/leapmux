@@ -3,7 +3,7 @@ title: "파일과 diff"
 description: "에이전트가 바꾼 내용을 보고, 파일의 버전을 비교하고, 원하는 줄에 의견을 달아 에이전트에 보내고, Markdown, 이미지, HTML을 미리 봅니다."
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 오른쪽 사이드바의 **Files** 섹션에는 활성 탭의 폴더가 표시됩니다. 이 폴더는 그 탭이 실행되는 컴퓨터에 있습니다. 이 섹션에서 에이전트가 바꾼 내용을 보고, 파일을 읽고, 원하는 줄에 의견을 달아 에이전트에 보낼 수 있습니다.
@@ -17,7 +17,7 @@ source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 3. 파일을 클릭하세요. 마지막 커밋(`HEAD`)과 디스크에 있는 파일 사이의 diff가 탭에서 열립니다.
 4. 두 버전을 나란히 보려면 **Split**을, 한 열로 보려면 **Unified**를 클릭하세요. 앞으로 여는 diff의 레이아웃은 **Preferences → Appearance → Diff view**에서 정합니다.
 
-{{< screenshot src="file-browser-diff" alt="Changed 필터를 적용한 Files 섹션. 변경된 파일 세 개와 추가 및 삭제된 줄 수가 표시되어 있고, 옆에는 backoff.go의 diff가 열려 있습니다." caption="Changes 필터는 마지막 커밋과 다른 파일을 표시합니다. 파일을 클릭하면 diff가 열립니다." >}}
+{{< screenshot src="file-browser-diff" alt="Changes 필터를 적용한 Files 섹션. 변경된 파일 세 개와 추가 및 삭제된 줄 수가 표시되어 있고, 옆에는 backoff.go의 diff가 열려 있습니다." caption="Changes 필터는 마지막 커밋과 다른 파일을 표시합니다. 파일을 클릭하면 diff가 열립니다." >}}
 
 diff에는 파일의 최신 내용이 계속 반영됩니다. 에이전트가 파일을 다시 바꾸면 열려 있는 탭에 새 버전이 표시됩니다.
 
@@ -51,7 +51,7 @@ diff에는 파일의 최신 내용이 계속 반영됩니다. 에이전트가 �
 
 확인한 파일의 표시는 브랜치별로 저장되며, 의견 초안은 Git 외부의 폴더나 브랜치 없는 체크아웃(detached HEAD)을 포함해 모든 탭에 걸쳐 워크스페이스 단위로 유지됩니다. 모든 기기에서 볼 수 있으며, `leapmux git review`도 같은 브랜치 의견과 표시를 사용합니다. 다른 기기나 명령줄에서 변경한 내용은 바로 나타납니다. 파일을 확인한 것으로 표시하려면 체크아웃된 브랜치가 필요하므로, detached HEAD 상태에서는 **Mark Viewed**가 비활성화됩니다.
 
-{{< screenshot src="branch-review-comments" alt="Branch 필터를 적용한 Files 섹션. 3 changed since main과 1 of 3 viewed가 표시되어 있고, 옆에는 Mark Viewed, 18~19번째 줄의 의견 초안, Send 2 Review Comments 버튼이 있는 backoff.go의 diff가 열려 있습니다." caption="Branch 필터는 브랜치에서 변경된 모든 파일을 나열하고, Viewed 표시를 추적하며, 함께 보낼 의견 초안을 모아 둡니다." >}}
+{{< screenshot src="branch-review-comments" alt="Branch 필터를 적용한 Files 섹션. 3 changed since main과 1 of 3 viewed가 표시되어 있고, 옆에는 Mark Viewed, 18~19번째 줄의 의견 초안, Send 2 Comments 버튼이 있는 backoff.go의 diff가 열려 있습니다." caption="Branch 필터는 브랜치에서 변경된 모든 파일을 나열하고, Viewed 표시를 추적하며, 함께 보낼 의견 초안을 모아 둡니다." >}}
 
 ## 특정 줄을 에이전트에 보내기 {#send-lines-to-an-agent}
 

@@ -20,7 +20,7 @@ Choose Changes in the Files section, then Flat List, to see only the files that 
 3. Click a file. It opens in a tab as a diff between the last commit (`HEAD`) and the file on disk.
 4. Click **Split** to see the two versions side by side, or **Unified** to see them in one column. **Preferences → Appearance → Diff view** sets the layout of the next diffs that you open.
 
-{{< screenshot src="file-browser-diff" alt="The Files section with the Changed filter, which lists three changed files with the numbers of added and deleted lines. A diff of backoff.go is open beside it." caption="The Changes filter lists the files that differ from the last commit. A click opens the diff." >}}
+{{< screenshot src="file-browser-diff" alt="The Files section with the Changes filter, which lists three changed files with the numbers of added and deleted lines. A diff of backoff.go is open beside it." caption="The Changes filter lists the files that differ from the last commit. A click opens the diff." >}}
 
 The diff follows the file: when the agent changes the file again, the open tab shows the new version.
 
@@ -62,7 +62,7 @@ Choose **Branch** when an agent commits its work. The text above the list shows 
 
 Your viewed marks belong to the branch, and your draft comments stay scoped to the workspace across every tab — including folders outside Git and checkouts with a detached HEAD. You see them on every device, and `leapmux git review` uses the same branch comments and marks. A change on another device or on the command line shows immediately. Marking a file as viewed still requires a checked-out branch, so **Mark Viewed** is disabled on a detached HEAD.
 
-{{< screenshot src="branch-review-comments" alt="The Files section with the Branch filter showing 3 changed since main and 1 of 3 viewed, next to a diff of backoff.go with Mark Viewed, a draft review comment on lines 18-19, and the Send 2 Review Comments button." caption="Branch lists every file changed on the branch, tracks Viewed marks, and queues draft review comments to send together." >}}
+{{< screenshot src="branch-review-comments" alt="The Files section with the Branch filter showing 3 changed since main and 1 of 3 viewed, next to a diff of backoff.go with Mark Viewed, a draft review comment on lines 18-19, and the Send 2 Comments button." caption="Branch lists every file changed on the branch, tracks Viewed marks, and queues draft review comments to send together." >}}
 
 ## Send lines to an agent
 

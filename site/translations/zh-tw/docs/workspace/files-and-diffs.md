@@ -3,7 +3,7 @@ title: "檔案與差異"
 description: "查看代理程式變更的內容、比較檔案的各個版本、將特定行連同評論傳回給代理程式，以及預覽 Markdown、圖片與 HTML。"
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 右側邊欄的 **Files** 區段會顯示目前分頁的資料夾，該資料夾位於執行該分頁的機器上。您可以在此區段查看代理程式變更的內容、閱讀檔案，並將特定行連同評論傳回給代理程式。
@@ -17,7 +17,7 @@ source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 3. 按一下檔案。檔案會在分頁中開啟，顯示最後一個提交（`HEAD`）與磁碟上檔案之間的差異。
 4. 按一下 **Split** 可並排查看兩個版本，按一下 **Unified** 則可在單一欄中查看。**Preferences → Appearance → Diff view** 可設定之後開啟的差異所使用的版面配置。
 
-{{< screenshot src="file-browser-diff" alt="套用 Changed 篩選條件的 Files 區段，列出 3 個已變更的檔案，以及新增與刪除的行數。旁邊開啟了 backoff.go 的差異。" caption="Changes 篩選條件會列出與最後一個提交不同的檔案。按一下檔案即可開啟差異。" >}}
+{{< screenshot src="file-browser-diff" alt="套用 Changes 篩選條件的 Files 區段，列出 3 個已變更的檔案，以及新增與刪除的行數。旁邊開啟了 backoff.go 的差異。" caption="Changes 篩選條件會列出與最後一個提交不同的檔案。按一下檔案即可開啟差異。" >}}
 
 差異會隨著檔案更新：當代理程式再次變更檔案時，已開啟的分頁會顯示新版本。
 
@@ -51,7 +51,7 @@ source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 
 您的已檢視標記屬於分支，而評論草稿則跨工作空間的每個分頁保留，包括 Git 以外的資料夾與處於 detached HEAD 狀態的 checkout。您可以在每部裝置上看到這些標記與草稿，`leapmux git review` 使用的也是相同的分支評論與標記。在其他裝置上或命令列中所做的變更會立即顯示。將檔案標記為已檢視仍需要已簽出的分支，因此處於 detached HEAD 狀態時會停用 **Mark Viewed**。
 
-{{< screenshot src="branch-review-comments" alt="套用 Branch 篩選條件的 Files 區段，顯示 3 changed since main 與 1 of 3 viewed；旁邊開啟了 backoff.go 的差異，其中包含 Mark Viewed、第 18-19 行的審查評論草稿，以及 Send 2 Review Comments 按鈕。" caption="Branch 會列出分支上變更的每個檔案、追蹤 Viewed 標記，並暫存審查評論草稿以便一併傳送。" >}}
+{{< screenshot src="branch-review-comments" alt="套用 Branch 篩選條件的 Files 區段，顯示 3 changed since main 與 1 of 3 viewed；旁邊開啟了 backoff.go 的差異，其中包含 Mark Viewed、第 18-19 行的審查評論草稿，以及 Send 2 Comments 按鈕。" caption="Branch 會列出分支上變更的每個檔案、追蹤 Viewed 標記，並暫存審查評論草稿以便一併傳送。" >}}
 
 ## 將特定行傳送給代理程式 {#send-lines-to-an-agent}
 

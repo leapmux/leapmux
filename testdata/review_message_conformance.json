@@ -531,6 +531,63 @@
         }
       ],
       "message": "Review comments (part 1/2):\n\nFrom Reviewer (message #4)\n\nFollow up on this."
+    },
+    {
+      "name": "marks file_lines comments anchored to base, HEAD, or staged versions",
+      "comments": [
+        {
+          "id": "fl-base",
+          "workspace_id": "ws-1",
+          "repo_root": "/repo",
+          "branch_name": "feat/x",
+          "anchor": {
+            "file_lines": {
+              "file_path": "a.go",
+              "start_line": 4,
+              "end_line": 5,
+              "diff_base": "merge-base"
+            }
+          },
+          "quoted_hunk": "old1\nold2",
+          "body": "Restore this check.",
+          "created_at_ms": 1
+        },
+        {
+          "id": "fl-head",
+          "workspace_id": "ws-1",
+          "repo_root": "/repo",
+          "branch_name": "feat/x",
+          "anchor": {
+            "file_lines": {
+              "file_path": "b.go",
+              "start_line": 9,
+              "end_line": 9,
+              "diff_base": "head"
+            }
+          },
+          "quoted_hunk": "headLine()",
+          "body": "Check HEAD.",
+          "created_at_ms": 2
+        },
+        {
+          "id": "fl-staged",
+          "workspace_id": "ws-1",
+          "repo_root": "/repo",
+          "branch_name": "feat/x",
+          "anchor": {
+            "file_lines": {
+              "file_path": "c.go",
+              "start_line": 12,
+              "end_line": 12,
+              "diff_base": "staged"
+            }
+          },
+          "quoted_hunk": "stagedLine()",
+          "body": "Unstage debug log.",
+          "created_at_ms": 3
+        }
+      ],
+      "message": "Review comments on the branch feat/x:\n\n@a.go, lines 4-5 (base version)\n\n> old1\n> old2\n\nRestore this check.\n\n@b.go, line 9 (HEAD version)\n\n> headLine()\n\nCheck HEAD.\n\n@c.go, line 12 (staged version)\n\n> stagedLine()\n\nUnstage debug log."
     }
   ]
 }

@@ -159,7 +159,11 @@ func locationLine(comment *leapmuxv1.ReviewDraftComment) string {
 		}
 	case *leapmuxv1.ReviewCommentAnchor_FileLines:
 		a := target.FileLines
-		return fmt.Sprintf("@%s, %s", a.GetFilePath(), formatLineSpec(a.GetStartLine(), a.GetEndLine()))
+		base := fmt.Sprintf("@%s, %s", a.GetFilePath(), formatLineSpec(a.GetStartLine(), a.GetEndLine()))
+		if suffix := fileLinesVersionSuffix(a.GetDiffBase()); suffix != "" {
+			return base + " " + suffix
+		}
+		return base
 	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
 		a := target.FileQuote
 		if a.GetStartLine() > 0 {
@@ -185,6 +189,21 @@ func locationLine(comment *leapmuxv1.ReviewDraftComment) string {
 	}
 }
 
+func fileLinesVersionSuffix(diffBase string) string {
+	switch diffBase {
+	case "", "working":
+		return ""
+	case "merge-base", "base":
+		return "(base version)"
+	case "head":
+		return "(HEAD version)"
+	case "staged":
+		return "(staged version)"
+	default:
+		return "(" + diffBase + " version)"
+	}
+}
+
 func formatQuoteBlock(comment *leapmuxv1.ReviewDraftComment) string {
 	quoted := comment.GetQuotedHunk()
 	if quoted == "" {
@@ -196,37 +215,47 @@ func formatQuoteBlock(comment *leapmuxv1.ReviewDraftComment) string {
 	return "> " + strings.ReplaceAll(quoted, "\n", "\n> ")
 }
 
+func formatCommentBlock(comment *leapmuxv1.ReviewDraftComment) string {
+	var sections []string
+	if loc := locationLine(comment); loc != "" {
+		sections = append(sections, loc)
+	}
+	if quote := formatQuoteBlock(comment); quote != "" {
+		sections = append(sections, quote)
+	}
+	sections = append(sections, comment.GetBody())
+	if atts := comment.GetAttachments(); len(atts) > 0 {
+		names := make([]string, len(atts))
+		for i, att := range atts {
+			names[i] = att.GetFilename()
+		}
+		sections = append(sections, "Attachments: "+strings.Join(names, ", "))
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+func messageHeader(branch string, hasSharedBranch bool, part Part) string {
+	baseHeader := "Review comments"
+	if hasSharedBranch {
+		baseHeader = "Review comments on the branch " + branch
+	}
+	if part.Count > 1 && part.Index >= 1 {
+		return fmt.Sprintf("%s (part %d/%d):", baseHeader, part.Index, part.Count)
+	}
+	return baseHeader + ":"
+}
+
 // FormatMessage builds the compiled Markdown message for comments. When
 // part.Count > 1, the header includes " (part <Index>/<Count>)".
 func FormatMessage(comments []*leapmuxv1.ReviewDraftComment, part Part) string {
 	sorted := slices.Clone(comments)
 	SortComments(sorted)
 
-	baseHeader := "Review comments"
-	if branch, ok := sharedBranch(sorted); ok {
-		baseHeader = "Review comments on the branch " + branch
-	}
-	header := baseHeader + ":"
-	if part.Count > 1 && part.Index >= 1 {
-		header = fmt.Sprintf("%s (part %d/%d):", baseHeader, part.Index, part.Count)
-	}
-
-	parts := []string{header}
+	branch, hasShared := sharedBranch(sorted)
+	parts := make([]string, 0, len(sorted)+1)
+	parts = append(parts, messageHeader(branch, hasShared, part))
 	for _, comment := range sorted {
-		if loc := locationLine(comment); loc != "" {
-			parts = append(parts, loc)
-		}
-		if quote := formatQuoteBlock(comment); quote != "" {
-			parts = append(parts, quote)
-		}
-		parts = append(parts, comment.GetBody())
-		if atts := comment.GetAttachments(); len(atts) > 0 {
-			names := make([]string, len(atts))
-			for i, att := range atts {
-				names[i] = att.GetFilename()
-			}
-			parts = append(parts, "Attachments: "+strings.Join(names, ", "))
-		}
+		parts = append(parts, formatCommentBlock(comment))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -263,13 +292,24 @@ func PartitionChunksWithLimits(comments []*leapmuxv1.ReviewDraftComment, maxByte
 	sorted := slices.Clone(comments)
 	SortComments(sorted)
 
+	blockBytes := make([]int64, len(sorted))
+	attCounts := make([]int, len(sorted))
+	attBytes := make([]int64, len(sorted))
 	totalAttCount := 0
 	var totalAttBytes int64
-	for _, c := range sorted {
-		totalAttCount += len(c.GetAttachments())
-		totalAttBytes += AttachmentBytes(c)
+	var totalBodyBytes int64
+	for i, c := range sorted {
+		blockBytes[i] = int64(len(formatCommentBlock(c)))
+		attCounts[i] = len(c.GetAttachments())
+		attBytes[i] = AttachmentBytes(c)
+		totalAttCount += attCounts[i]
+		totalAttBytes += attBytes[i]
+		totalBodyBytes += 2 + blockBytes[i]
 	}
-	if totalAttCount <= maxAttachments && int64(len(FormatMessage(sorted, Part{})))+totalAttBytes <= int64(maxBytes) {
+
+	allBranch, allShared := sharedBranch(sorted)
+	singleHeaderBytes := int64(len(messageHeader(allBranch, allShared, Part{})))
+	if totalAttCount <= maxAttachments && singleHeaderBytes+totalBodyBytes+totalAttBytes <= int64(maxBytes) {
 		return [][]*leapmuxv1.ReviewDraftComment{sorted}
 	}
 
@@ -277,29 +317,40 @@ func PartitionChunksWithLimits(comments []*leapmuxv1.ReviewDraftComment, maxByte
 	var current []*leapmuxv1.ReviewDraftComment
 	currentAttCount := 0
 	var currentAttBytes int64
+	var currentBodyBytes int64
+	var chunkRepoRoot, chunkBranch string
+	chunkSameBranch := false
 
-	for _, c := range sorted {
-		cAttCount := len(c.GetAttachments())
-		cAttBytes := AttachmentBytes(c)
+	startChunk := func(i int, c *leapmuxv1.ReviewDraftComment) {
+		current = []*leapmuxv1.ReviewDraftComment{c}
+		currentAttCount = attCounts[i]
+		currentAttBytes = attBytes[i]
+		currentBodyBytes = 2 + blockBytes[i]
+		chunkRepoRoot = c.GetRepoRoot()
+		chunkBranch = c.GetBranchName()
+		chunkSameBranch = chunkRepoRoot != "" && chunkBranch != ""
+	}
+
+	for i, c := range sorted {
 		if len(current) == 0 {
-			current = []*leapmuxv1.ReviewDraftComment{c}
-			currentAttCount = cAttCount
-			currentAttBytes = cAttBytes
+			startChunk(i, c)
 			continue
 		}
-		candidate := append(slices.Clone(current), c)
-		candAttCount := currentAttCount + cAttCount
-		candAttBytes := currentAttBytes + cAttBytes
-		if candAttCount <= maxAttachments && int64(len(FormatMessage(candidate, WorstCasePart)))+candAttBytes <= int64(maxBytes) {
-			current = candidate
+		candAttCount := currentAttCount + attCounts[i]
+		candAttBytes := currentAttBytes + attBytes[i]
+		candBodyBytes := currentBodyBytes + 2 + blockBytes[i]
+		candSameBranch := chunkSameBranch && c.GetRepoRoot() == chunkRepoRoot && c.GetBranchName() == chunkBranch
+		headerBytes := int64(len(messageHeader(chunkBranch, candSameBranch, WorstCasePart)))
+		if candAttCount <= maxAttachments && headerBytes+candBodyBytes+candAttBytes <= int64(maxBytes) {
+			current = append(current, c)
 			currentAttCount = candAttCount
 			currentAttBytes = candAttBytes
+			currentBodyBytes = candBodyBytes
+			chunkSameBranch = candSameBranch
 			continue
 		}
 		chunks = append(chunks, current)
-		current = []*leapmuxv1.ReviewDraftComment{c}
-		currentAttCount = cAttCount
-		currentAttBytes = cAttBytes
+		startChunk(i, c)
 	}
 	if len(current) > 0 {
 		chunks = append(chunks, current)

@@ -2,49 +2,30 @@ import type { PathFlavor } from '~/lib/paths'
 import { join, sep, trimLastSegment } from '~/lib/paths'
 import { untrackedDirBasePath } from '~/stores/repoGit'
 
-export interface MatchSpan {
-  start: number
-  end: number
-}
-
 /**
- * Find every non-overlapping case-insensitive literal substring match of `query`
- * inside `text`. Treats regex and glob metacharacters (`[`, `]`, `*`, `?`, `+`)
- * as plain characters.
- */
-export function findSubstringSpans(text: string, query: string): MatchSpan[] {
-  const needle = query.trim().toLowerCase()
-  if (!needle)
-    return []
-  const haystack = text.toLowerCase()
-  const spans: MatchSpan[] = []
-  let from = 0
-  while (from <= haystack.length - needle.length) {
-    const idx = haystack.indexOf(needle, from)
-    if (idx < 0)
-      break
-    spans.push({ start: idx, end: idx + needle.length })
-    from = idx + needle.length
-  }
-  return spans
-}
-
-/**
- * Split `text` into alternating plain and matched segments for highlighting.
- * Returns a single unhighlighted segment when `query` is blank or absent.
+ * Split `text` into alternating plain and case-insensitive literal-matched
+ * segments for highlighting. Treats regex and glob metacharacters (`[`, `]`,
+ * `*`, `?`, `+`) as plain characters, and returns a single unhighlighted
+ * segment when `query` is blank or matches nothing.
  */
 export function splitHighlightSegments(text: string, query: string): { text: string, matched: boolean }[] {
-  const spans = findSubstringSpans(text, query)
-  if (spans.length === 0)
+  const needle = query.trim().toLowerCase()
+  if (!needle)
     return [{ text, matched: false }]
+  const haystack = text.toLowerCase()
   const segments: { text: string, matched: boolean }[] = []
   let cursor = 0
-  for (const span of spans) {
-    if (span.start > cursor)
-      segments.push({ text: text.slice(cursor, span.start), matched: false })
-    segments.push({ text: text.slice(span.start, span.end), matched: true })
-    cursor = span.end
+  while (cursor <= haystack.length - needle.length) {
+    const idx = haystack.indexOf(needle, cursor)
+    if (idx < 0)
+      break
+    if (idx > cursor)
+      segments.push({ text: text.slice(cursor, idx), matched: false })
+    segments.push({ text: text.slice(idx, idx + needle.length), matched: true })
+    cursor = idx + needle.length
   }
+  if (segments.length === 0)
+    return [{ text, matched: false }]
   if (cursor < text.length)
     segments.push({ text: text.slice(cursor), matched: false })
   return segments

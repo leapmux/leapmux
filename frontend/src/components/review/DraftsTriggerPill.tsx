@@ -19,9 +19,13 @@ export const DraftsTriggerPill: Component<DraftsTriggerPillProps> = (props) => {
   const label = () => (props.count > 0
     ? `Draft Comments (${props.count})`
     : 'Draft Comments')
-  const tip = () => (props.count > 0
-    ? `${pluralize(props.count, 'draft comment')} queued in this workspace`
-    : 'Open Draft Comments Drawer')
+  const tip = () => {
+    if (props.open)
+      return 'Close Draft Comments Drawer'
+    return props.count > 0
+      ? `${pluralize(props.count, 'draft comment')} queued in this workspace`
+      : 'Open Draft Comments Drawer'
+  }
 
   return (
     <Show when={props.count > 0 || props.open}>

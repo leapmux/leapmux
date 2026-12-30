@@ -3,7 +3,7 @@ title: "Archivos y diffs"
 description: "Vea qué cambió un agente, compare versiones de un archivo, envíe líneas al agente con un comentario y obtenga una vista previa de Markdown, imágenes y HTML."
 type: docs
 weight: 8
-source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
+source_blob: edd563265c1654d9ca25b4cef9c430975eaeff15
 ---
 
 La sección **Files** de la barra lateral derecha muestra la carpeta de la pestaña activa, en la máquina donde se ejecuta esa pestaña. Úsela para ver qué cambió un agente, leer un archivo y enviar líneas al agente con un comentario.
@@ -17,7 +17,7 @@ Aquí no puede editar un archivo. Pídaselo a un agente o use un editor en una [
 3. Haga clic en un archivo. Se abre en una pestaña como un diff entre el último commit (`HEAD`) y el archivo en el disco.
 4. Haga clic en **Split** para ver las dos versiones una junto a otra, o en **Unified** para verlas en una sola columna. **Preferences → Appearance → Diff view** define la presentación de los próximos diffs que abra.
 
-{{< screenshot src="file-browser-diff" alt="Sección Files con el filtro Changed, que enumera tres archivos modificados con el número de líneas añadidas y eliminadas. Junto a ella está abierto un diff de backoff.go." caption="El filtro Changes enumera los archivos que difieren del último commit. Un clic abre el diff." >}}
+{{< screenshot src="file-browser-diff" alt="Sección Files con el filtro Changes, que enumera tres archivos modificados con el número de líneas añadidas y eliminadas. Junto a ella está abierto un diff de backoff.go." caption="El filtro Changes enumera los archivos que difieren del último commit. Un clic abre el diff." >}}
 
 El diff sigue los cambios del archivo: cuando el agente vuelve a modificarlo, la pestaña abierta muestra la versión nueva.
 
@@ -51,7 +51,7 @@ Seleccione **Branch** cuando un agente confirma sus cambios con commits. El text
 
 Las marcas de archivo visto pertenecen a la rama, mientras que sus borradores de comentarios pertenecen al espacio de trabajo en todas las pestañas — incluidas las carpetas fuera de Git y los checkouts en detached HEAD. Los ve en todos sus dispositivos, y `leapmux git review` usa los mismos comentarios de rama y marcas. Los cambios hechos en otro dispositivo o en la línea de comandos aparecen de inmediato. Marcar un archivo como visto sigue necesitando una rama activa, por lo que **Mark Viewed** está desactivado en detached HEAD.
 
-{{< screenshot src="branch-review-comments" alt="Sección Files con el filtro Branch que muestra 3 changed since main y 1 of 3 viewed, junto a un diff de backoff.go con Mark Viewed, un borrador de comentario de revisión en las líneas 18-19 y el botón Send 2 Review Comments." caption="Branch enumera todos los archivos modificados en la rama, registra las marcas Viewed y agrupa los borradores de comentarios de revisión para enviarlos juntos." >}}
+{{< screenshot src="branch-review-comments" alt="Sección Files con el filtro Branch que muestra 3 changed since main y 1 of 3 viewed, junto a un diff de backoff.go con Mark Viewed, un borrador de comentario de revisión en las líneas 18-19 y el botón Send 2 Comments." caption="Branch enumera todos los archivos modificados en la rama, registra las marcas Viewed y agrupa los borradores de comentarios de revisión para enviarlos juntos." >}}
 
 ## Enviar líneas a un agente {#send-lines-to-an-agent}
 

@@ -102,6 +102,6 @@ export const popoverQuote = style({
 
 export const popoverError = style({
   margin: 0,
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',
 })

@@ -33,7 +33,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { DEFAULT_FILE_SORT_ORDER, makeFileComparator, parseFileSortOrder } from '~/lib/fileSort'
 import { join } from '~/lib/paths'
 import { shortcutHint } from '~/lib/shortcuts/display'
-import { byReviewRisk, compareReviewRisk, toFileOpenSource, toGitFilterTab } from '~/stores/repoGit'
+import { compareReviewRisk, toFileOpenSource, toGitFilterTab } from '~/stores/repoGit'
 import { isUntrackedDirEntry } from '~/stores/repoGit.store'
 import { ReviewMarksContext } from '~/stores/reviewMarks.store'
 import { warningText } from '~/styles/shared.css'
@@ -307,14 +307,24 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   const [sortOrder, setSortOrder] = createPersistedSignal(sortOrderStorageKey, parseFileSortOrder)
   const viewModeStorageKey = (): SyncLocalKey => `${PREFIX_FILES_VIEW_MODE}${props.workerId}:${props.workingDir}`
   const [viewMode, setViewMode] = createPersistedSignal(viewModeStorageKey, parseFilesViewMode)
+  // Transient tree override when a directory reveal arrives in flat-list mode so the
+  // user's persisted viewMode preference is never overwritten.
+  const [revealTreeOverride, setRevealTreeOverride] = createSignal(false)
+  const effectiveViewMode = (): FilesViewMode => (revealTreeOverride() ? 'tree' : viewMode())
+  const updateViewMode = (mode: FilesViewMode) => {
+    setRevealTreeOverride(false)
+    setViewMode(mode)
+  }
 
   let treeHandle: DirectoryTreeHandle | undefined
   let flatListHandle: FlatFileListHandle | undefined
   let panel: HTMLDivElement | undefined
 
-  const isBranchFilter = () => activeTab() === 'branch'
-  const isChangesFilter = () => activeTab() === 'changes'
-  const isFiltered = () => activeTab() !== 'all'
+  const isGitRepo = () => Boolean(props.gitStatusStore.focusedState()?.toplevel)
+  const effectiveActiveTab = (): PrimaryFilesTab => (isGitRepo() ? activeTab() : 'all')
+  const isBranchFilter = () => effectiveActiveTab() === 'branch'
+  const isChangesFilter = () => effectiveActiveTab() === 'changes'
+  const isFiltered = () => effectiveActiveTab() !== 'all'
   const allowReviewRisk = () => isBranchFilter()
 
   // Keep the user's persisted `'review-risk'` choice for Branch, while falling
@@ -337,8 +347,8 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   const effectiveChangesSubFilter = (): UncommittedSubFilter => (stagedFiles().length > 0
     ? changesSubFilter()
     : 'all')
-  const effectiveGitFilter = (): GitFilterTab => toGitFilterTab(activeTab(), effectiveChangesSubFilter())
-  const openSource = (): GitFilterTab => toFileOpenSource(activeTab(), effectiveChangesSubFilter())
+  const effectiveGitFilter = (): GitFilterTab => toGitFilterTab(effectiveActiveTab(), effectiveChangesSubFilter())
+  const openSource = (): GitFilterTab => toFileOpenSource(effectiveActiveTab(), effectiveChangesSubFilter())
 
   const filterTabs = createMemo<FilterTab<PrimaryFilesTab>[]>(() => [
     { key: 'all', label: 'All' },
@@ -352,14 +362,22 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
     { key: 'unstaged', label: `Unstaged ${unstagedFiles().length}` },
   ] as const)
 
+  const [allSearchNonce, setAllSearchNonce] = createSignal(0)
+  const trimmedQuery = () => searchQuery().trim()
+  const isAllSearchActive = () => effectiveActiveTab() === 'all' && trimmedQuery().length > 0
+
   // Expose imperative handle via ref callback.
   createEffect(() => {
     props.ref?.({
       collapseAll: () => treeHandle?.collapseAll(),
-      refresh: () => treeHandle?.refresh(),
+      refresh: () => {
+        treeHandle?.refresh()
+        if (isAllSearchActive())
+          setAllSearchNonce(n => n + 1)
+      },
       isFiltered,
-      viewMode,
-      setViewMode: mode => setViewMode(mode),
+      viewMode: effectiveViewMode,
+      setViewMode: updateViewMode,
       allowReviewRisk,
       effectiveSortOrder,
       showHiddenFiles,
@@ -373,7 +391,6 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   })
 
   const changedFiles = () => props.gitStatusStore.getChangedFiles(effectiveGitFilter())
-  const trimmedQuery = () => searchQuery().trim()
   const filteredChangedFiles = createMemo(() => filterFiles(changedFiles(), searchQuery()))
 
   const comparator = createMemo(() => makeFileComparator(effectiveSortOrder(), GIT_ENTRY_SORT_FIELDS))
@@ -386,13 +403,7 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   // array, so sorting in place would reorder the store itself behind the keyed
   // reconcile that writes it, and every other reader would see this view's
   // order.
-  const sortedChangedFiles = createMemo(() => {
-    const entries = filteredChangedFiles()
-    const order = effectiveSortOrder()
-    if (isBranchFilter() && order.key === 'review-risk' && order.direction === 'desc')
-      return entries.toSorted(byReviewRisk)
-    return entries.toSorted(comparator())
-  })
+  const sortedChangedFiles = createMemo(() => filteredChangedFiles().toSorted(comparator()))
 
   // Worker-backed filename search on the All tab (debounced, generation-guarded).
   const [allSearchPaths, setAllSearchPaths] = createSignal<string[]>([])
@@ -401,9 +412,8 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
   const [allSearchError, setAllSearchError] = createSignal('')
   let allSearchGeneration = 0
 
-  const isAllSearchActive = () => activeTab() === 'all' && trimmedQuery().length > 0
-
   createEffect(() => {
+    void allSearchNonce()
     const active = isAllSearchActive()
     const query = trimmedQuery()
     const workerId = props.workerId
@@ -551,7 +561,6 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
     return buildMatchingAncestorPaths(filteredChangedFiles().map(f => f.path), root, props.flavor)
   })
 
-  const isGitRepo = () => Boolean(props.gitStatusStore.focusedState()?.toplevel)
   const gitErrorHint = () => props.gitStatusStore.focusedState()?.errorHint || undefined
 
   // Spread-ready `isVisible`, read ONCE: the memo answers undefined while the
@@ -605,13 +614,13 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
         return
       if (untrack(searchQuery))
         setSearchQuery('')
-      if (untrack(() => isFiltered() && viewMode() === 'flat'))
-        setViewMode('tree')
+      if (untrack(() => isFiltered() && effectiveViewMode() === 'flat'))
+        setRevealTreeOverride(true)
     },
   ))
 
   const focusFirstResult = () => {
-    if (isAllSearchActive() || (isFiltered() && viewMode() === 'flat'))
+    if (isAllSearchActive() || (isFiltered() && effectiveViewMode() === 'flat'))
       flatListHandle?.focusFirstRow()
     else
       treeHandle?.focusFirstRow()
@@ -655,8 +664,11 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
         <div class={styles.filterBar}>
           <FilterTabBar
             tabs={filterTabs()}
-            active={activeTab()}
-            onSelect={setActiveTab}
+            active={effectiveActiveTab()}
+            onSelect={(tab) => {
+              setRevealTreeOverride(false)
+              setActiveTab(tab)
+            }}
             ariaLabel="Filter files"
             panelId={filterPanelId}
             testId="files-filter-tab-bar"
@@ -710,7 +722,7 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
               </Show>
               <Show when={(branch()?.files.length ?? 0) > 0}>
                 <div class={styles.branchProgress}>
-                  <span>{effectiveSortOrder().key === 'review-risk' ? 'Sorted by review risk' : ''}</span>
+                  <span>{effectiveSortOrder().key === 'review-risk' && effectiveViewMode() === 'flat' ? 'Sorted by review risk' : ''}</span>
                   <Show when={branchProgress()}>
                     {progress => <span data-testid="files-branch-viewed">{`${progress().viewed} of ${progress().files} viewed`}</span>}
                   </Show>
@@ -724,7 +736,7 @@ export const FilesSection: Component<FilesSectionProps> = (props) => {
           when={isAllSearchActive()}
           fallback={(
             <Show
-              when={isFiltered() && viewMode() === 'flat'}
+              when={isFiltered() && effectiveViewMode() === 'flat'}
               fallback={(
                 <div class={styles.treeContent}>
                   <Show when={treeRoot()}>

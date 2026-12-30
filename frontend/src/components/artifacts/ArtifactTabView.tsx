@@ -24,8 +24,7 @@ import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import Table from 'lucide-solid/icons/table'
-import { batch, createEffect, createMemo, createRenderEffect, createSignal, For, Match, onCleanup, Show, Switch, useContext } from 'solid-js'
-import { toReviewDraftAttachments } from '~/components/chat/attachments'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, useContext } from 'solid-js'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -52,6 +51,7 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { breakpoints } from '~/styles/tokens'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
+import { createArtifactOverlayReadiness, toArtifactCommentInit } from './artifactDraftComments'
 import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
 import { previewRegion } from './artifactHtmlPreview.css'
@@ -651,21 +651,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   )
   const draftComments = useContext(DraftCommentsContext)
   const [pendingCommentTarget, setPendingCommentTarget] = createSignal<Extract<SelectionCommentTarget, { kind: 'artifact' }> | undefined>(undefined)
-  const [overlayVersion, setOverlayVersion] = createSignal(0)
-  const [markdownApplied, setMarkdownApplied] = createSignal(false)
-  const markdownText = createMemo(() => {
-    const doc = document()
-    return doc?.kind === 'markdown' ? doc.value : undefined
-  })
-  createRenderEffect(() => {
-    void markdownText()
-    void view()
-    setMarkdownApplied(false)
-  })
-  createEffect(() => {
-    void displayedBody()
-    void view()
-    setOverlayVersion(v => v + 1)
+  const overlayReadiness = createArtifactOverlayReadiness({
+    loaded: displayedBody,
+    documentKind: () => document()?.kind,
+    resetKey: view,
+    onStaticRegion: setStaticRegion,
   })
   const artifactDrafts = createMemo(() => {
     const artId = revision()?.ref?.artifactId ?? props.address.ref?.artifactId
@@ -673,6 +663,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     if (!draftComments || !artId || !revId)
       return []
     return draftComments.draftsForArtifact(props.workerId, artId, revId).map(entry => entry.comment)
+  })
+  // Switch back to Preview when jumping to a draft comment from Source or Compare view.
+  createEffect(() => {
+    if (props.focusedDraftCommentId && view() !== 'preview')
+      setView('preview')
   })
   const selectionComment = createMemo((): SelectionComment | undefined => {
     if (!draftComments)
@@ -691,29 +686,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     const target = pendingCommentTarget()
     if (!draftComments || !target)
       return false
-    await draftComments.addComment(props.workerId, {
-      comment: {
-        anchor: {
-          target: {
-            case: 'artifact',
-            value: {
-              artifactId: target.artifactId,
-              artifactRevisionId: target.artifactRevisionId,
-              artifactOrdinal: BigInt(target.artifactOrdinal),
-              artifactTitle: target.artifactTitle,
-              elementId: target.elementId ?? '',
-              elementLabel: target.elementLabel ?? '',
-              quoteExact: target.quoteExact,
-              quotePrefix: target.quotePrefix,
-              quoteSuffix: target.quoteSuffix,
-            },
-          },
-        },
-        quotedHunk: target.quotedHunk,
-        body,
-        attachments: toReviewDraftAttachments(attachments),
-      },
-    })
+    await draftComments.addComment(props.workerId, toArtifactCommentInit(target, body, attachments))
     return true
   }
 
@@ -872,18 +845,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                           carouselTabActive={!embedded() && props.focused !== false}
                           dataOnly={view() === 'data'}
                           readiness={contentReadiness}
-                          onStaticMount={(region) => {
-                            batch(() => {
-                              setStaticRegion(region)
-                              setOverlayVersion(v => v + 1)
-                            })
-                          }}
-                          onContentApplied={() => {
-                            batch(() => {
-                              setMarkdownApplied(true)
-                              setOverlayVersion(v => v + 1)
-                            })
-                          }}
+                          onStaticMount={overlayReadiness.onStaticMount}
+                          onContentApplied={overlayReadiness.onContentApplied}
                           onFragmentNavigation={position.cancelRestore}
                           onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
                             ? openInOfflineBrowserTab
@@ -924,17 +887,13 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                   }}
                 </Match>
               </Switch>
-              <Show when={artifactDrafts().length > 0 || pendingCommentTarget() !== undefined}>
+              <Show when={view() === 'preview' && (artifactDrafts().length > 0 || pendingCommentTarget() !== undefined)}>
                 <FloatingCommentOverlay
                   container={bodyEl}
                   workerId={() => props.workerId}
                   comments={artifactDrafts}
-                  contentVersion={overlayVersion}
-                  contentReady={() => Boolean(displayedBody())
-                    && contentReadiness.measurable()
-                    && (view() !== 'preview'
-                      || ((document()?.kind !== 'markdown' || markdownApplied())
-                        && (document()?.kind !== 'html' || Boolean(staticRegion()))))}
+                  contentVersion={overlayReadiness.overlayVersion}
+                  contentReady={() => contentReadiness.measurable() && overlayReadiness.contentReady()}
                   pendingTarget={pendingCommentTarget}
                   onSavePending={handleSaveArtifactComment}
                   onCancelPending={() => setPendingCommentTarget(undefined)}

@@ -193,7 +193,6 @@ describe('createDraftCommentsStore', () => {
           { workerId: 'w1', id: 'd1' },
           { workerId: 'w2', id: 'd2' },
         ])
-        expect([...store.participatingWorkers()].toSorted()).toEqual(['w1', 'w2'])
 
         // Trigger a ws-1 reload on w1 whose reply is delayed until after switching to ws-2.
         store.refresh('w1')
