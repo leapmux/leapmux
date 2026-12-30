@@ -26,6 +26,7 @@ import {
   readFileAsAttachment,
   setAttachments,
   toProtoAttachments,
+  toReviewDraftAttachments,
   totalAttachmentSize,
   trackAttachmentRead,
 } from './attachments'
@@ -779,5 +780,23 @@ describe('native file MIME inference', () => {
 describe('independent audio attachment kind', () => {
   it('classifies audio independently from arbitrary binary data', () => {
     expect(inferAttachmentDetails('voice.wav', 'audio/wav', new Uint8Array([0, 1]))).toEqual({ kind: 'audio', mimeType: 'audio/wav' })
+  })
+})
+
+describe('toReviewDraftAttachments', () => {
+  it('converts FileAttachment items into ReviewDraftAttachment payloads with computed sizeBytes and no id', () => {
+    expect(toReviewDraftAttachments([])).toEqual([])
+    const att = testAttachment({
+      filename: 'spec.pdf',
+      mimeType: 'application/pdf',
+      data: new Uint8Array([37, 80, 68, 70]),
+    })
+    const result = toReviewDraftAttachments([att])
+    expect(result).toEqual([{
+      filename: 'spec.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 4n,
+      data: new Uint8Array([37, 80, 68, 70]),
+    }])
   })
 })

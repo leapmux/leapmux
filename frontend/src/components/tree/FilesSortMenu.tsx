@@ -16,6 +16,8 @@ import { menuSectionHeader } from '~/styles/shared.css'
 export interface FilesSortMenuProps {
   sortOrder: () => FileSortOrder
   onChange: (order: FileSortOrder) => void
+  /** When true, include the Branch-only Review Risk sort option. */
+  allowReviewRisk?: boolean | undefined
 }
 
 /**
@@ -23,6 +25,9 @@ export interface FilesSortMenuProps {
  * group in one popover.
  */
 export const FilesSortMenu: Component<FilesSortMenuProps> = (props) => {
+  const visibleSortKeys = () => props.allowReviewRisk
+    ? FILE_SORT_KEYS
+    : FILE_SORT_KEYS.filter(key => key !== 'review-risk')
   const setKey = (key: FileSortKey) => props.onChange({
     ...props.sortOrder(),
     key,
@@ -63,7 +68,7 @@ export const FilesSortMenu: Component<FilesSortMenuProps> = (props) => {
       <div role="menu" aria-label="Sort Files">
         <div role="group" aria-label="Sort By">
           <div class={menuSectionHeader} aria-hidden="true">Sort By</div>
-          <For each={FILE_SORT_KEYS}>
+          <For each={visibleSortKeys()}>
             {key => (
               <DropdownMenuCheckableItem
                 kind="radio"

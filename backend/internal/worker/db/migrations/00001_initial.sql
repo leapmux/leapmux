@@ -1650,21 +1650,55 @@ CREATE TABLE review_marks (
 
 -- Review comments that the user did not send to an agent yet.
 CREATE TABLE review_draft_comments (
-    id          TEXT PRIMARY KEY CHECK (id <> ''),
-    user_id     TEXT NOT NULL CHECK (user_id <> ''),
-    repo_root   TEXT NOT NULL CHECK (repo_root <> ''),
-    branch_name TEXT NOT NULL CHECK (branch_name <> ''),
-    file_path   TEXT NOT NULL CHECK (file_path <> ''),
-    start_line  INTEGER NOT NULL CHECK (typeof(start_line) = 'integer' AND start_line >= 1),
-    end_line    INTEGER NOT NULL CHECK (typeof(end_line) = 'integer' AND end_line >= start_line),
-    -- ReviewCommentSide ordinal (1..2).
-    side        INTEGER NOT NULL CHECK (typeof(side) = 'integer') CHECK (side BETWEEN 1 AND 2),
-    quoted_hunk TEXT NOT NULL DEFAULT '',
-    body        TEXT NOT NULL CHECK (body <> ''),
-    revision    INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
-    created_at  DATETIME NOT NULL
+    id                     TEXT PRIMARY KEY CHECK (id <> ''),
+    user_id                TEXT NOT NULL CHECK (user_id <> ''),
+    workspace_id           TEXT NOT NULL DEFAULT '',
+    repo_root              TEXT NOT NULL DEFAULT '',
+    branch_name            TEXT NOT NULL DEFAULT '',
+    -- ReviewCommentAnchorKind ordinal (1..5); pinned in enum_column_numbering_test.go.
+    anchor_kind            INTEGER NOT NULL CHECK (typeof(anchor_kind) = 'integer') CHECK (anchor_kind BETWEEN 1 AND 5),
+    file_path              TEXT NOT NULL DEFAULT '',
+    working_dir            TEXT NOT NULL DEFAULT '',
+    diff_base              TEXT NOT NULL DEFAULT '',
+    -- ReviewCommentSide ordinal (1..3 when anchor_kind = 1 FILE_DIFF, NULL otherwise); pinned in enum_column_numbering_test.go.
+    side                   INTEGER CHECK (side IS NULL OR typeof(side) = 'integer') CHECK (side BETWEEN 1 AND 3),
+    old_start_line         INTEGER NOT NULL DEFAULT 0 CHECK (typeof(old_start_line) = 'integer' AND old_start_line >= 0),
+    old_end_line           INTEGER NOT NULL DEFAULT 0 CHECK (typeof(old_end_line) = 'integer' AND ((old_start_line = 0 AND old_end_line = 0) OR (old_start_line >= 1 AND old_end_line >= old_start_line))),
+    new_start_line         INTEGER NOT NULL DEFAULT 0 CHECK (typeof(new_start_line) = 'integer' AND new_start_line >= 0),
+    new_end_line           INTEGER NOT NULL DEFAULT 0 CHECK (typeof(new_end_line) = 'integer' AND ((new_start_line = 0 AND new_end_line = 0) OR (new_start_line >= 1 AND new_end_line >= new_start_line))),
+    quote_exact            TEXT NOT NULL DEFAULT '',
+    quote_prefix           TEXT NOT NULL DEFAULT '',
+    quote_suffix           TEXT NOT NULL DEFAULT '',
+    artifact_id            TEXT NOT NULL DEFAULT '',
+    artifact_revision_id   TEXT NOT NULL DEFAULT '',
+    artifact_ordinal       INTEGER NOT NULL DEFAULT 0 CHECK (typeof(artifact_ordinal) = 'integer' AND artifact_ordinal >= 0),
+    artifact_title         TEXT NOT NULL DEFAULT '',
+    artifact_element_id    TEXT NOT NULL DEFAULT '',
+    artifact_element_label TEXT NOT NULL DEFAULT '',
+    chat_agent_id          TEXT NOT NULL DEFAULT '',
+    chat_agent_title       TEXT NOT NULL DEFAULT '',
+    chat_message_seq       INTEGER NOT NULL DEFAULT 0 CHECK (typeof(chat_message_seq) = 'integer' AND chat_message_seq >= 0),
+    chat_message_id        TEXT NOT NULL DEFAULT '',
+    quoted_hunk            TEXT NOT NULL DEFAULT '',
+    body                   TEXT NOT NULL CHECK (body <> ''),
+    revision               INTEGER NOT NULL DEFAULT 1 CHECK (typeof(revision) = 'integer' AND revision >= 1),
+    created_at             DATETIME NOT NULL,
+    CHECK ((anchor_kind = 1 AND side IS NOT NULL) OR (anchor_kind <> 1 AND side IS NULL)),
+    CHECK (workspace_id <> '' OR (repo_root <> '' AND branch_name <> ''))
 );
 CREATE INDEX idx_review_draft_comments_branch ON review_draft_comments(user_id, repo_root, branch_name, created_at);
+CREATE INDEX idx_review_draft_comments_workspace ON review_draft_comments(user_id, workspace_id, created_at);
+
+CREATE TABLE review_draft_comment_attachments (
+    id          TEXT PRIMARY KEY CHECK (id <> ''),
+    comment_id  TEXT NOT NULL REFERENCES review_draft_comments(id) ON DELETE CASCADE,
+    ordinal     INTEGER NOT NULL CHECK (typeof(ordinal) = 'integer' AND ordinal >= 0),
+    filename    TEXT NOT NULL CHECK (filename <> ''),
+    mime_type   TEXT NOT NULL CHECK (mime_type <> ''),
+    data        BLOB NOT NULL,
+    size_bytes  INTEGER NOT NULL CHECK (typeof(size_bytes) = 'integer' AND size_bytes >= 0)
+);
+CREATE INDEX idx_review_draft_comment_attachments_comment ON review_draft_comment_attachments(comment_id, ordinal);
 
 -- The Automations that this worker stores and runs. A registration for another user keeps
 -- the rows, so every reader filters by owner_user_id and hub_url.
@@ -2051,6 +2085,7 @@ DROP TABLE IF EXISTS automation_snoozes;
 DROP TABLE IF EXISTS automation_replaced_specs;
 DROP TABLE IF EXISTS automation_settings;
 DROP TABLE IF EXISTS automations;
+DROP TABLE IF EXISTS review_draft_comment_attachments;
 DROP TABLE IF EXISTS review_draft_comments;
 DROP TABLE IF EXISTS review_marks;
 DROP TABLE IF EXISTS tab_attention;

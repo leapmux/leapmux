@@ -88,6 +88,7 @@ describe('MobileLayout', () => {
     ['left', false, true],
     ['right', true, false],
     ['sheet', true, true],
+    ['drafts', true, true],
   ] as const)('makes each closed drawer inert while the overlay is %s', (overlay, left, right) => {
     renderMobile({ overlay })
     expect(findSidebarPanel('left').hasAttribute('inert')).toBe(left)
@@ -357,6 +358,9 @@ describe('nextOverlayForSwipe', () => {
     // The sheet covers the swipe region and closes through its own chip.
     ['sheet', 'left', 'sheet'],
     ['sheet', 'right', 'sheet'],
+    // The drafts drawer covers the swipe region and closes through its own control.
+    ['drafts', 'left', 'drafts'],
+    ['drafts', 'right', 'drafts'],
   ])('%s + a swipe %s leaves %s up', (current, direction, expected) => {
     expect(nextOverlayForSwipe(current, direction)).toBe(expected)
   })
@@ -470,6 +474,23 @@ describe('createMobileOverlayState', () => {
       expect(s.overlay()).toBe('sheet')
       s.openDrawer('right')
       expect(s.overlay()).toBe('right')
+      dispose()
+    })
+  })
+
+  it('excludes drafts overlay against left/right drawers and tab sheet', () => {
+    createRoot((dispose) => {
+      const s = createMobileOverlayState()
+      s.toggleDrafts()
+      expect(s.overlay()).toBe('drafts')
+      s.toggleDrawer('left')
+      expect(s.overlay()).toBe('left')
+      s.openDrafts()
+      expect(s.overlay()).toBe('drafts')
+      s.openDrafts()
+      expect(s.overlay()).toBe('drafts')
+      s.closeDrafts()
+      expect(s.overlay()).toBe('none')
       dispose()
     })
   })

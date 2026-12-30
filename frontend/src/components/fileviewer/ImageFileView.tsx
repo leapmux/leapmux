@@ -1,9 +1,11 @@
 import type { JSX } from 'solid-js'
+import type { InlineLinesComposerState } from './TextFileView'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { PanState } from '~/components/common/panZoomController'
 import type { ZoomMode } from '~/components/common/panZoomMath'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
 import { createEffect, createSignal, Match, Switch, untrack } from 'solid-js'
@@ -40,6 +42,11 @@ export function ImageFileView(props: {
   onRequestDisplayMode?: ((mode: FileDisplayMode) => void) | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
+  workerId?: string | undefined
+  draftComments?: readonly ReviewDraftComment[] | undefined
+  activeLinesComposer?: InlineLinesComposerState | undefined
+  highlightedCommentId?: string | undefined
+  commentsDisabled?: boolean | undefined
 }): JSX.Element {
   const isSvg = () => isSvgExtension(props.filePath)
   const { zoom, setZoom, panState } = untrack(() => props.imageViewport) ?? createImageViewport()
@@ -98,6 +105,11 @@ export function ImageFileView(props: {
         props.onNavigationConsumed?.(nonce)
       }}
       selectionDestination={props.selectionDestination}
+      workerId={props.workerId}
+      draftComments={props.draftComments}
+      activeComposer={props.activeLinesComposer}
+      highlightedCommentId={props.highlightedCommentId}
+      commentsDisabled={props.commentsDisabled}
     />
   )
 

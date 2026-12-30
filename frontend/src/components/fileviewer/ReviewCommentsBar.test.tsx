@@ -1,9 +1,9 @@
-import type { NewFileComment } from './fileReview'
-import type { AgentSelectionDestination } from '~/components/common/selectionDestination'
+import type { DraftCommentsStore, TargetAgentOption, WorkspaceDraftComment } from '~/stores/draftComments.store'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentActivityState, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred, settle } from '~/test-support/async'
 import { fakeFileReview, reviewDraft } from '~/test-support/fileReview'
 import { ReviewCommentsBar } from './ReviewCommentsBar'
@@ -11,37 +11,92 @@ import { ReviewCommentsBar } from './ReviewCommentsBar'
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
 vi.mock('~/components/common/Toast', () => toast)
 
-const AGENT: AgentSelectionDestination = {
+beforeAll(() => {
+  HTMLElement.prototype.showPopover = vi.fn()
+  HTMLElement.prototype.hidePopover = vi.fn()
+  HTMLElement.prototype.togglePopover = function (this: HTMLElement): boolean {
+    const event = new Event('toggle')
+    Object.defineProperty(event, 'newState', { value: 'open' })
+    this.dispatchEvent(event)
+    return true
+  }
+})
+
+const AGENT: TargetAgentOption = {
   agentId: 'agent-1',
   workerId: 'w1',
   title: 'Claude',
-  insert: () => true,
-  formatSourcePath: path => path,
+  agentProvider: AgentProvider.CLAUDE_CODE,
+  branchLabel: 'feat',
+  workingDir: '/repo',
+  activityState: AgentActivityState.IDLE,
+  isBusy: false,
+  capabilities: undefined,
 }
-const LINES: Omit<NewFileComment, 'body'> = { startLine: 3, endLine: 4, side: ReviewCommentSide.NEW, quotedHunk: 'a\nb' }
 
 beforeEach(() => {
   vi.clearAllMocks()
 })
 
-function renderBar(fake: ReturnType<typeof fakeFileReview>, destination: AgentSelectionDestination | undefined = AGENT) {
-  const [newComment, setNewComment] = createSignal<Omit<NewFileComment, 'body'>>()
-  const [sinceLastReview, setSinceLastReview] = createSignal(false)
-  render(() => (
-    <ReviewCommentsBar
-      review={fake.review}
-      destination={destination}
-      sinceLastReview={sinceLastReview()}
-      onSinceLastReviewChange={setSinceLastReview}
-      newComment={newComment()}
-      onNewCommentClose={() => setNewComment(undefined)}
-    />
-  ))
-  return { setNewComment, sinceLastReview }
+function makeDraftsStore(opts: {
+  drafts?: WorkspaceDraftComment[]
+  agents?: TargetAgentOption[]
+  offline?: { workerId: string, workerName: string, draftCount: number }[]
+} = {}) {
+  const initialDrafts = opts.drafts ?? []
+  const [drafts, setDrafts] = createSignal<WorkspaceDraftComment[]>(initialDrafts)
+  const [sending, setSending] = createSignal(false)
+  const [selectedId, setSelectedId] = createSignal<string | undefined>(undefined)
+  const agents = opts.agents ?? [AGENT]
+  const sendDrafts = vi.fn().mockResolvedValue(initialDrafts.length)
+  const store = {
+    allDrafts: drafts,
+    draftCount: () => drafts().length,
+    draftsForFile: () => drafts(),
+    draftsForArtifact: () => [],
+    draftsForChat: () => [],
+    offlineDraftWorkers: () => opts.offline ?? [],
+    participatingWorkers: () => new Set(['w1']),
+    getAttachment: vi.fn(),
+    addComment: vi.fn(),
+    updateComment: vi.fn(),
+    deleteComment: vi.fn(),
+    writableAgents: () => agents,
+    selectedTargetAgentId: selectedId,
+    setSelectedTargetAgentId: setSelectedId,
+    resolvedTargetAgent: () => agents.find(a => a.agentId === selectedId()) ?? agents[0],
+    unsupportedAttachmentsFor: () => [],
+    sending,
+    sendDrafts,
+    refresh: vi.fn(),
+    clearAll: vi.fn(),
+  } as unknown as DraftCommentsStore
+  return { store, setDrafts, setSending, sendDrafts }
 }
 
-const drafts = () => screen.queryAllByTestId('review-comment-draft')
-const input = () => screen.getByTestId<HTMLTextAreaElement>('review-comment-input')
+function renderBar(opts: {
+  fake?: ReturnType<typeof fakeFileReview> | undefined
+  draftsStore?: ReturnType<typeof makeDraftsStore>
+  onOpenDraftsDrawer?: () => void
+  workspaceArchived?: boolean
+} = {}) {
+  const [sinceLastReview, setSinceLastReview] = createSignal(false)
+  const draftsStore = opts.draftsStore ?? makeDraftsStore()
+  render(() => (
+    <DraftCommentsContext.Provider value={draftsStore.store}>
+      <ReviewCommentsBar
+        review={opts.fake?.review}
+        workerId="w1"
+        workingDir="/repo"
+        workspaceArchived={opts.workspaceArchived}
+        sinceLastReview={sinceLastReview()}
+        onSinceLastReviewChange={setSinceLastReview}
+        onOpenDraftsDrawer={opts.onOpenDraftsDrawer}
+      />
+    </DraftCommentsContext.Provider>
+  ))
+  return { sinceLastReview, draftsStore }
+}
 
 describe('ReviewCommentsBar', () => {
   it.each([
@@ -50,19 +105,19 @@ describe('ReviewCommentsBar', () => {
     [{ files: 2, viewed: 2, unreviewedLines: 0 }, 'You viewed every changed file.'],
     [{ files: 0, viewed: 0, unreviewedLines: 0 }, 'This branch changes no files.'],
   ])('says what is left of the review: %o', (summary, text) => {
-    renderBar(fakeFileReview({ summary }))
+    renderBar({ fake: fakeFileReview({ summary }) })
     expect(screen.getByTestId('review-summary')).toHaveTextContent(text)
     expect(screen.queryByTestId('review-send')).toBeNull()
   })
 
   it('says branch changes are unavailable when loading failed with zero files', () => {
-    renderBar(fakeFileReview({ summary: { files: 0, viewed: 0, unreviewedLines: 0 }, error: 'git failed' }))
+    renderBar({ fake: fakeFileReview({ summary: { files: 0, viewed: 0, unreviewedLines: 0 }, error: 'git failed' }) })
     expect(screen.getByTestId('review-summary')).toHaveTextContent('The changes of this branch are unavailable.')
   })
 
   it('offers what changed since the last review only for a file that changed after it', () => {
     const fake = fakeFileReview({ state: 'viewed' })
-    const bar = renderBar(fake)
+    const bar = renderBar({ fake })
     expect(screen.queryByTestId('review-since-last')).toBeNull()
     fake.setState('changed')
     fireEvent.click(screen.getByRole('button', { name: 'Since Last Review' }))
@@ -72,134 +127,83 @@ describe('ReviewCommentsBar', () => {
     expect(bar.sinceLastReview()).toBe(false)
   })
 
-  it('shows each draft on the file with its lines, and deletes only the chosen one', async () => {
-    const fake = fakeFileReview({ drafts: [
-      reviewDraft({ id: 'one', startLine: 218, endLine: 218, body: 'Why?' }),
-      reviewDraft({ id: 'two', startLine: 3, endLine: 4, side: ReviewCommentSide.OLD, body: 'Keep these.' }),
-    ] })
-    renderBar(fake)
-    expect(drafts()[0]).toHaveTextContent('Draft review comment · line 218')
-    expect(drafts()[1]).toHaveTextContent('Draft review comment · lines 3-4 (old version)')
-    expect(screen.getByTestId('review-comment-batch')).toHaveTextContent('2 queued in batch')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[1]!)
-    await settle()
-    expect(fake.review.deleteComment).toHaveBeenCalledExactlyOnceWith('two')
-    expect(drafts()).toHaveLength(1)
-    expect(drafts()[0]).toHaveTextContent('Why?')
-  })
-
-  it('keeps a draft whose deletion fails', async () => {
-    const fake = fakeFileReview({ drafts: [reviewDraft({ id: 'one' })] })
-    fake.review.deleteComment.mockRejectedValueOnce(new Error('offline'))
-    renderBar(fake)
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await settle()
-    expect(drafts()).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled()
-    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('Cannot delete the comment', expect.any(Error))
-  })
-
-  it('sends every draft of the branch in one message', async () => {
-    const fake = fakeFileReview({ drafts: [reviewDraft({ id: 'one' }), reviewDraft({ id: 'two' })] })
+  it('shows Drafts (N) drawer trigger, TargetAgentPicker, and sends all queued workspace drafts even without a Git review', async () => {
+    const onOpenDraftsDrawer = vi.fn()
+    const draftsStore = makeDraftsStore({
+      drafts: [
+        { workerId: 'w1', comment: reviewDraft({ id: 'one' }) },
+        { workerId: 'w1', comment: reviewDraft({ id: 'two' }) },
+      ],
+    })
     const answer = deferred<number>()
-    fake.review.send.mockReturnValueOnce(answer.promise)
-    renderBar(fake)
-    const button = screen.getByRole('button', { name: 'Send 2 Review Comments' })
-    fireEvent.click(button)
-    expect(button).toBeDisabled()
-    fireEvent.click(button)
-    expect(fake.review.send).toHaveBeenCalledExactlyOnceWith(AGENT)
-    fake.setDrafts([])
+    draftsStore.sendDrafts.mockImplementationOnce(async () => {
+      draftsStore.setSending(true)
+      try {
+        return await answer.promise
+      }
+      finally {
+        draftsStore.setSending(false)
+      }
+    })
+
+    // Works with review={undefined} (non-Git / detached HEAD).
+    renderBar({ fake: undefined, draftsStore, onOpenDraftsDrawer })
+    expect(screen.queryByTestId('review-summary')).toBeNull()
+
+    const drawerBtn = screen.getByTestId('review-open-drafts')
+    expect(drawerBtn).toHaveTextContent('Drafts (2)')
+    fireEvent.click(drawerBtn)
+    expect(onOpenDraftsDrawer).toHaveBeenCalledOnce()
+
+    expect(screen.getByTestId('review-target-agent-trigger')).toHaveTextContent('Claude')
+
+    const sendBtn = screen.getByRole('button', { name: 'Send 2 Comments' })
+    fireEvent.click(sendBtn)
+    expect(sendBtn).toBeDisabled()
+    expect(draftsStore.sendDrafts).toHaveBeenCalledExactlyOnceWith(AGENT)
+
+    draftsStore.setDrafts([])
     answer.resolve(2)
     await settle()
     expect(screen.queryByTestId('review-send')).toBeNull()
-    expect(toast.showInfoToast).toHaveBeenCalledExactlyOnceWith('Sent 2 review comments to Claude.')
+    expect(toast.showInfoToast).toHaveBeenCalledExactlyOnceWith('Sent 2 draft comments to Claude.')
   })
 
-  it('keeps the drafts when the send fails, and lets the user try again', async () => {
-    const fake = fakeFileReview({ drafts: [reviewDraft({ id: 'one' })] })
-    fake.review.send.mockRejectedValueOnce(new Error('offline'))
-    renderBar(fake)
-    fireEvent.click(screen.getByRole('button', { name: 'Send 1 Review Comment' }))
+  it('keeps drafts and shows warning toast when send fails', async () => {
+    const draftsStore = makeDraftsStore({
+      drafts: [{ workerId: 'w1', comment: reviewDraft({ id: 'one' }) }],
+    })
+    draftsStore.sendDrafts.mockRejectedValueOnce(new Error('offline'))
+    renderBar({ fake: fakeFileReview(), draftsStore })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send 1 Comment' }))
     await settle()
-    expect(drafts()).toHaveLength(1)
     expect(screen.getByTestId('review-send')).toBeEnabled()
-    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('Cannot send the review comments', expect.any(Error))
+    expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('Cannot send draft comments', expect.any(Error))
     expect(toast.showInfoToast).not.toHaveBeenCalled()
   })
 
-  it('cannot send without an agent', () => {
-    render(() => (
-      <ReviewCommentsBar
-        review={fakeFileReview({ drafts: [reviewDraft({ id: 'one' })] }).review}
-        destination={undefined}
-        sinceLastReview={false}
-        onSinceLastReviewChange={() => {}}
-        newComment={undefined}
-        onNewCommentClose={() => {}}
-      />
-    ))
+  it('cannot send without a writable agent or when a Worker holding drafts is offline', () => {
+    const noAgents = makeDraftsStore({
+      drafts: [{ workerId: 'w1', comment: reviewDraft({ id: 'one' }) }],
+      agents: [],
+    })
+    const first = renderBar({ fake: fakeFileReview(), draftsStore: noAgents })
     expect(screen.getByTestId('review-send')).toBeDisabled()
-    expect(screen.getByTestId('review-send')).toHaveAccessibleDescription('No agent in this workspace accepts messages.')
+    expect(screen.getByTestId('review-send')).toHaveAccessibleDescription('No writable agent in this workspace.')
+    void first
   })
 
-  it('states why the review is off on a detached HEAD', () => {
-    renderBar(fakeFileReview({ state: 'changed', drafts: [reviewDraft({ id: 'one' })], disabledReason: 'Check out a branch to review it.' }))
-    for (const control of ['review-send', 'review-since-last']) {
-      expect(screen.getByTestId(control)).toBeDisabled()
-      expect(screen.getByTestId(control)).toHaveAccessibleDescription('Check out a branch to review it.')
-    }
-  })
-
-  describe('a new comment', () => {
-    it('saves the text with its lines, and closes the form', async () => {
-      const fake = fakeFileReview()
-      const bar = renderBar(fake)
-      bar.setNewComment(LINES)
-      expect(screen.getByTestId('review-comment-form')).toHaveTextContent('New review comment · lines 3-4')
-      expect(input()).toHaveFocus()
-      expect(screen.getByRole('button', { name: 'Add Comment' })).toBeDisabled()
-      fireEvent.input(input(), { target: { value: '  Use a map.\n' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Add Comment' }))
-      await settle()
-      expect(fake.review.addComment).toHaveBeenCalledExactlyOnceWith({ ...LINES, body: 'Use a map.' })
-      expect(screen.queryByTestId('review-comment-form')).toBeNull()
-      expect(drafts()).toHaveLength(1)
-
-      // The next comment starts empty.
-      bar.setNewComment({ ...LINES, startLine: 1, endLine: 1 })
-      expect(input()).toHaveValue('')
+  it('disables Since Last Review on a detached HEAD while keeping Send Comments enabled', () => {
+    const draftsStore = makeDraftsStore({
+      drafts: [{ workerId: 'w1', comment: reviewDraft({ id: 'one' }) }],
     })
-
-    it('saves with Ctrl+Enter, and never an empty comment', async () => {
-      const fake = fakeFileReview()
-      renderBar(fake).setNewComment(LINES)
-      fireEvent.input(input(), { target: { value: '   ' } })
-      fireEvent.keyDown(input(), { key: 'Enter', ctrlKey: true })
-      fireEvent.input(input(), { target: { value: 'Why?' } })
-      fireEvent.keyDown(input(), { key: 'Enter' })
-      expect(fake.review.addComment).not.toHaveBeenCalled()
-      fireEvent.keyDown(input(), { key: 'Enter', ctrlKey: true })
-      await settle()
-      expect(fake.review.addComment).toHaveBeenCalledOnce()
+    renderBar({
+      fake: fakeFileReview({ state: 'changed', disabledReason: 'Check out a branch to review it.' }),
+      draftsStore,
     })
-
-    it('keeps the text when the save fails, and when the user selects other lines', async () => {
-      const fake = fakeFileReview()
-      fake.review.addComment.mockRejectedValueOnce(new Error('offline'))
-      const bar = renderBar(fake)
-      bar.setNewComment(LINES)
-      fireEvent.input(input(), { target: { value: 'Why?' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Add Comment' }))
-      await settle()
-      expect(input()).toHaveValue('Why?')
-      expect(toast.showWarnToast).toHaveBeenCalledExactlyOnceWith('Cannot save the comment', expect.any(Error))
-
-      bar.setNewComment({ ...LINES, startLine: 9, endLine: 9 })
-      expect(screen.getByTestId('review-comment-form')).toHaveTextContent('line 9')
-      expect(input()).toHaveValue('Why?')
-      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-      expect(screen.queryByTestId('review-comment-form')).toBeNull()
-    })
+    expect(screen.getByTestId('review-since-last')).toBeDisabled()
+    expect(screen.getByTestId('review-since-last')).toHaveAccessibleDescription('Check out a branch to review it.')
+    expect(screen.getByTestId('review-send')).toBeEnabled()
   })
 })

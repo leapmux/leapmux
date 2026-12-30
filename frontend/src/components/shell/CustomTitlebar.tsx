@@ -7,6 +7,7 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import { observeWindowMode, openWebInspector, quitApp, windowClose, windowExitFullscreen, windowMinimize, windowToggleMaximize } from '~/api/platformBridge'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { IconButton } from '~/components/common/IconButton'
+import { DraftsTriggerPill } from '~/components/review/DraftsTriggerPill'
 import { optionalProp } from '~/lib/optionalProp'
 import { pageTitle } from '~/lib/pageTitle'
 import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
@@ -34,6 +35,10 @@ interface WorkspaceCustomTitlebarProps {
   rightSidebarVisible: boolean
   /** Active tab's directory when its Worker is local. */
   localWorkingDir?: () => string | undefined
+  /** Number of draft comments queued in the active workspace. */
+  draftCount?: number | undefined
+  draftsDrawerOpen?: boolean | undefined
+  onToggleDraftsDrawer?: (() => void) | undefined
 }
 
 interface MinimalCustomTitlebarProps {
@@ -45,6 +50,15 @@ type CustomTitlebarProps = WorkspaceCustomTitlebarProps | MinimalCustomTitlebarP
 const WorkspaceActions: Component<WorkspaceCustomTitlebarProps> = props => (
   <>
     <OpenInAppButton localWorkingDir={() => props.localWorkingDir?.()} />
+
+    <Show when={props.onToggleDraftsDrawer}>
+      <DraftsTriggerPill
+        count={props.draftCount ?? 0}
+        open={props.draftsDrawerOpen === true}
+        onClick={() => props.onToggleDraftsDrawer?.()}
+        testId="titlebar-drafts-pill"
+      />
+    </Show>
 
     <IconButton
       icon={props.leftSidebarVisible ? PanelLeftFilled : PanelLeft}

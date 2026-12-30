@@ -2029,3 +2029,21 @@ func TestPrivateBatchSplitsControls(t *testing.T) {
 		assert.Equal(t, i == 0, p.MoreRequests)
 	}
 }
+
+func TestPrivateStateKey_ReviewChangedSeparatesWorkspaces(t *testing.T) {
+	t.Parallel()
+	k1, ok1 := classifyWorkerStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{WorkspaceId: "ws-1"},
+		},
+	})
+	k2, ok2 := classifyWorkerStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{WorkspaceId: "ws-2"},
+		},
+	})
+	require.True(t, ok1)
+	require.True(t, ok2)
+	assert.Equal(t, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, k1.domain)
+	assert.NotEqual(t, k1, k2, "distinct workspace-scoped ReviewChanged events must not coalesce")
+}

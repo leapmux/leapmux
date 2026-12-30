@@ -21,7 +21,7 @@ import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo, git } from './helpers/worktree'
 
 /** Select lines of the file on screen by a drag down the line numbers, and write a review comment on them. */
-async function commentOnLines(page: Page, from: number, to: number, text: string): Promise<void> {
+async function commentOnLines(page: Page, from: number, to: number, text: string, files?: Array<{ name: string, mimeType: string, buffer: Buffer }>): Promise<void> {
   const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
   const box = async (line: number) => {
     const number = viewer.locator(`[data-column-number="${line}"]`).filter({ visible: true }).first()
@@ -34,9 +34,16 @@ async function commentOnLines(page: Page, from: number, to: number, text: string
   await page.mouse.move(end.x + end.width / 2, end.y + end.height / 2, { steps: 10 })
   await page.mouse.up()
   await page.getByTestId('comment-selection-button').click()
-  await page.getByTestId('review-comment-input').fill(text)
-  await page.getByTestId('review-comment-save').click()
-  await expect(page.getByTestId('review-comment-form')).toHaveCount(0)
+  const form = page.locator('[data-testid="inline-comment-composer"]:visible [data-testid="draft-comment-editor-form"]')
+  await expect(form).toBeVisible()
+  const editor = form.locator('[contenteditable="true"]')
+  await expect(editor).toBeVisible()
+  await editor.locator(':scope > :first-child').click()
+  await editor.fill(text)
+  if (files && files.length > 0)
+    await form.getByTestId('draft-comment-file-input').setInputFiles(files)
+  await form.getByTestId('draft-comment-submit').click()
+  await expect(page.locator('[data-testid="inline-comment-composer"]:visible')).toHaveCount(0)
 }
 
 const palette = (page: Page) => page.getByTestId('command-palette')
@@ -73,6 +80,7 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   await expect(base).toHaveText('2 changed since main')
   const progress = page.getByTestId('files-branch-viewed')
   await expect(progress).toHaveText('0 of 2 viewed')
+  await page.getByTestId('files-view-mode-flat').click()
   const files = page.getByTestId('files-flat-list')
   await files.getByText('src/login.ts').click()
   await expect(page.locator('[data-testid="diff-mode-toolbar"]:visible')).toBeVisible()
@@ -81,11 +89,11 @@ test('reviews the commits of an agent against a base branch, and sends two comme
 
   await commentOnLines(page, 1, 2, modelScript.prompt('Why do we need both values?'))
   await commentOnLines(page, 2, 2, 'Name this constant.')
-  const drafts = page.locator('[data-testid="review-comment-draft"]:visible')
+  const drafts = page.locator('[data-testid="inline-comment-card"]:visible')
   await expect(drafts).toHaveCount(2)
-  await expect(page.locator('[data-testid="review-comment-batch"]:visible')).toHaveText('2 queued in batch')
+  await expect(page.locator('[data-testid="review-open-drafts"]:visible')).toContainText('Drafts (2)')
   await modelScript.queue({ text: 'I answer both comments.' })
-  await page.getByRole('button', { name: 'Send 2 Review Comments' }).click()
+  await page.getByRole('button', { name: 'Send 2 Comments' }).click()
   await modelScript.waitForSteps()
   await expect(drafts).toHaveCount(0)
   await tabById(page, agentId).click()
@@ -123,10 +131,11 @@ test('shows the review of another device and of the command line at once, and de
     await tabById(client, agentId).click()
     await client.getByTestId('files-filter-branch').click()
     await expect(client.getByTestId('files-branch-viewed')).toHaveText('0 of 2 viewed')
+    await client.getByTestId('files-view-mode-flat').click()
     await client.getByTestId('files-flat-list').getByText('src/login.ts').click()
     await expect(client.locator('[data-testid="review-mark-viewed"]:visible')).toBeVisible()
   }
-  const drafts = (client: Page) => client.locator('[data-testid="review-comment-draft"]:visible')
+  const drafts = (client: Page) => client.locator('[data-testid="inline-comment-card"]:visible')
 
   await openReview(page)
   await withExtraClients(browser, leapmuxServer, 1, async ([other]) => {
@@ -152,7 +161,7 @@ test('shows the review of another device and of the command line at once, and de
 
     // Both users click at the same moment. The agent gets one message.
     await modelScript.queue({ text: 'I answer both comments.' })
-    await Promise.all([page, other].map(client => client.getByRole('button', { name: 'Send 2 Review Comments' }).click()))
+    await Promise.all([page, other].map(client => client.getByRole('button', { name: 'Send 2 Comments' }).click()))
     await modelScript.waitForSteps()
     for (const client of [page, other])
       await expect(drafts(client)).toHaveCount(0)
@@ -172,6 +181,7 @@ test('keeps the first line of a reviewed file below the toolbar, in a narrow til
   await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
   await tabById(page, agentId).click()
   await page.getByTestId('files-filter-branch').click()
+  await page.getByTestId('files-view-mode-flat').click()
   await page.getByTestId('files-flat-list').getByText('src/login.ts').click()
 
   const bar = page.locator('[data-testid="file-viewer-top-bar"]:visible')
@@ -213,6 +223,7 @@ test('opens a tall diff at the top of the file, and in a short window at its fir
   await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
   await tabById(page, agentId).click()
   await page.getByTestId('files-filter-branch').click()
+  await page.getByTestId('files-view-mode-flat').click()
   await page.getByTestId('files-flat-list').getByText('tall.txt').click()
 
   const bar = page.locator('[data-testid="file-viewer-top-bar"]:visible')
@@ -296,6 +307,7 @@ test('closes the Files drawer of a phone when a file opens from it, and not befo
   await drawer.getByTestId('files-filter-branch').click()
   await expect(drawer.getByTestId('files-branch-viewed')).toHaveText('0 of 1 viewed')
   await expect(drawer, 'another tab of Files keeps the drawer').toBeInViewport()
+  await drawer.getByTestId('files-view-mode-flat').click()
   await drawer.getByTestId('files-flat-list').getByText('src/login.ts').click()
   await expectFile('login.ts')
 
@@ -728,9 +740,9 @@ test('says how much is unreviewed when three workspaces have changes, and leads 
   /** The changed files of a workspace show, and their list has the keyboard focus. */
   const expectReview = async (name: string, { id }: { id: string }) => {
     await expect(entries).toHaveCount(0)
-    const files = page.locator('[data-testid="files-flat-list"]:visible')
+    const files = page.locator('[data-testid="tree-root-node"]:visible')
     await expect(files).toBeInViewport()
-    await expect(files).toContainText(`${name}.txt`)
+    await expect(treeRow(page, `${name}.txt`)).toBeVisible()
     await expect(page.locator('[data-testid="files-filter-branch"]:visible')).toHaveAttribute('aria-selected', 'true')
     await expect(page.getByRole('tabpanel').filter({ has: files })).toBeFocused()
     await expect(workspaceRow(page, id)).toHaveAttribute('data-active', 'true')
@@ -760,6 +772,7 @@ test('says how much is unreviewed when three workspaces have changes, and leads 
     await page.keyboard.press('Tab')
     await expect(page.getByTestId('files-base-branch')).toBeFocused()
     await page.keyboard.press('Tab')
+    await page.keyboard.press('ArrowDown')
     await expect(page.getByRole('treeitem', { name: 'debt-three.txt' })).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByTestId('file-viewer-content').filter({ visible: true })).toContainText('a line')
@@ -949,8 +962,8 @@ test('fits the sidebar at its default width, and gives the title of a workspace 
 
     await openWorkspace(page, short)
     const filters = page.locator('[data-testid="files-filter-tab-bar"]:visible')
-    await expect(filters.getByTestId('files-filter-unstaged')).toBeVisible()
-    expect(await onOneLine(filters, '[role="tab"]')).toEqual({ parts: 5, lines: 1, inside: true })
+    await expect(filters.getByTestId('files-filter-changes')).toBeVisible()
+    expect(await onOneLine(filters, '[role="tab"]')).toEqual({ parts: 3, lines: 1, inside: true })
 
     // The button of the base branch, with a name that is longer than the row.
     git(repo, ['branch', 'feature/a-very-long-name-of-a-base-branch'])
@@ -1012,4 +1025,150 @@ test('draws the same border on each side of an alert, a toast, and the active ta
   const failure = await look(page.locator('output[data-variant="danger"]').filter({ hasText: 'The test refused this pin.' }))
   expect([information.borders, failure.borders]).toEqual([thin, thin])
   expect(failure.color).not.toBe(information.color)
+})
+
+test('manages universal draft comments with attachments across diff and chat from the Review Drawer on desktop and mobile', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+  const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+  const { workspaceId } = authenticatedEmptyWorkspace
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const repo = createGitRepo(dataDir, 'universal-drafts')
+  commitFile(repo, 'src/app.ts', 'export const a = 1\nexport const b = 2\nexport const c = 3\n', 'Initial app')
+  git(repo, ['checkout', '-b', 'feat-drafts'])
+  commitFile(repo, 'src/app.ts', 'export const a = 1\nexport const b = 20\nexport const c = 3\n', 'Update b')
+
+  const primaryAgentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo, { title: 'Primary Agent' })
+  const secondaryAgentId = await openAgentViaAPI(leapmuxServer, workspaceId, repo, { title: 'Target Reviewer' })
+  const terminalId = (await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', workerId, '--dir', repo, '--title', 'Build Shell']) as { id: string }).id
+  await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+
+  // Produce a real chat turn so we can anchor a comment on the chat transcript.
+  await tabById(page, primaryAgentId).click()
+  await sendScriptedMarkdownTurn(page, modelScript, {
+    prompt: 'Summarize the retry strategy.',
+    answer: 'The worker retries three times with exponential backoff.',
+  })
+
+  // 1. Open src/app.ts in Branch diff and select across deletion + addition (mixed BOTH hunk), attaching a PNG + PDF.
+  await page.getByTestId('files-filter-branch').click()
+  await page.getByTestId('files-view-mode-flat').click()
+  await page.getByTestId('files-flat-list').getByText('src/app.ts').click()
+  await expect(page.locator('[data-testid="diff-mode-toolbar"]:visible')).toBeVisible()
+
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8b0AAAAASUVORK5CYII=',
+    'base64',
+  )
+  const pdfBytes = Buffer.from('%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n', 'utf8')
+
+  const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+  await expect(viewer.locator('diffs-container[data-pierre-highlighted="true"]')).toBeVisible()
+  const lineTwoCells = viewer.locator('[data-column-number="2"]').filter({ visible: true })
+  await expect(lineTwoCells).toHaveCount(2)
+  await expect(lineTwoCells.nth(0)).toBeVisible()
+  await expect(lineTwoCells.nth(1)).toBeVisible()
+  await settleFrames(page)
+  let delBox: { x: number, y: number, width: number, height: number } | null = null
+  let addBox: { x: number, y: number, width: number, height: number } | null = null
+  await expect.poll(async () => {
+    ;[delBox, addBox] = await Promise.all([lineTwoCells.nth(0).boundingBox(), lineTwoCells.nth(1).boundingBox()])
+    return Boolean(delBox && addBox && delBox.height > 0 && addBox.height > 0)
+  }).toBe(true)
+  await page.mouse.move(delBox!.x + delBox!.width / 2, delBox!.y + delBox!.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(addBox!.x + addBox!.width / 2, addBox!.y + addBox!.height / 2, { steps: 10 })
+  await page.mouse.up()
+  await page.getByTestId('comment-selection-button').click()
+  const diffForm = page.locator('[data-testid="inline-comment-composer"]:visible [data-testid="draft-comment-editor-form"]')
+  await expect(diffForm).toBeVisible()
+  const diffEditor = diffForm.locator('[contenteditable="true"]')
+  await diffEditor.locator(':scope > :first-child').click()
+  await diffEditor.fill(modelScript.prompt('Why change b from 2 to 20?'))
+  await diffForm.getByTestId('draft-comment-file-input').setInputFiles([
+    { name: 'evidence.png', mimeType: 'image/png', buffer: pngBytes },
+    { name: 'spec.pdf', mimeType: 'application/pdf', buffer: pdfBytes },
+  ])
+  await diffForm.getByTestId('draft-comment-submit').click()
+  await expect(page.locator('[data-testid="inline-comment-card"]:visible')).toHaveCount(1)
+  await expect(page.locator('[data-testid="inline-comment-card"]:visible')).toContainText('evidence.png')
+
+  // 2. Add a comment on the Chat transcript in Primary Agent.
+  await tabById(page, primaryAgentId).click()
+  const assistantBubble = messageBubbles(page).filter({ hasText: 'exponential backoff' }).first()
+  await expect(assistantBubble).toBeVisible()
+  await assistantBubble.evaluate((el) => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+    let node = walker.nextNode()
+    while (node) {
+      const idx = (node.textContent ?? '').indexOf('exponential backoff')
+      if (idx >= 0) {
+        const range = document.createRange()
+        range.setStart(node, idx)
+        range.setEnd(node, idx + 'exponential backoff'.length)
+        const sel = window.getSelection()!
+        sel.removeAllRanges()
+        sel.addRange(range)
+        break
+      }
+      node = walker.nextNode()
+    }
+  })
+  const bubbleBox = (await assistantBubble.boundingBox())!
+  await page.mouse.up()
+  await assistantBubble.dispatchEvent('mouseup', { clientX: bubbleBox.x + 20, clientY: bubbleBox.y + 10 })
+  await page.getByTestId('comment-selection-button').click()
+  const chatForm = page.locator('[data-testid="floating-comment-popover"] [data-testid="draft-comment-editor-form"]')
+  await expect(chatForm).toBeVisible()
+  const chatEditor = chatForm.locator('[contenteditable="true"]')
+  await chatEditor.locator(':scope > :first-child').click()
+  await chatEditor.fill('Document the backoff ceiling.')
+  await chatForm.getByTestId('draft-comment-submit').click()
+  await expect(page.locator('[data-testid="floating-comment-pin"]:visible')).toHaveCount(1)
+
+  // 3. Switch to the Terminal tab — Drafts pill stays accessible and opens the Review Drawer.
+  await tabById(page, terminalId).click()
+  const titlebarPill = page.getByTestId('titlebar-drafts-pill')
+  await expect(titlebarPill).toContainText('2')
+  await titlebarPill.click()
+  const drawer = page.getByTestId('draft-comments-drawer')
+  await expect(drawer).toBeVisible()
+  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(2)
+
+  // Filter to Chat only, then back to All.
+  await drawer.getByRole('radio', { name: 'Chat (1)' }).click()
+  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(1)
+  await drawer.getByRole('radio', { name: 'All (2)' }).click()
+  await expect(drawer.getByTestId('draft-drawer-card')).toHaveCount(2)
+
+  // Pin drawer and Jump to the file diff comment -> keeps drawer open while opening src/app.ts.
+  await drawer.getByTestId('draft-drawer-pin').click()
+  await drawer.getByTestId('draft-drawer-jump').first().click()
+  await expect(drawer).toBeVisible()
+  await expect(page.locator('[data-testid="file-viewer-content"]:visible')).toBeVisible()
+  await drawer.getByTestId('draft-drawer-close').click()
+  await expect(drawer).toHaveCount(0)
+
+  // 4. Switch to mobile viewport (390x844), open full-height Review Drawer from TabBar, verify overlay exclusion, pick Target Reviewer, and send.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mobilePill = page.getByTestId('mobile-drafts-trigger-pill')
+  await expect(mobilePill).toBeVisible()
+  await expect(mobilePill).toContainText('2')
+  await mobilePill.click()
+  await expect(page.getByTestId('draft-comments-drawer')).toBeVisible()
+  await expect(page.getByTestId('mobile-drawer-right')).toHaveAttribute('inert')
+
+  // Select Target Reviewer in the drawer's TargetAgentPicker.
+  await page.getByTestId('draft-drawer-target-agent-trigger').click()
+  await page.getByTestId(`target-agent-option-${secondaryAgentId}`).click()
+
+  await modelScript.queue({ text: 'Reviewed both comments and attachments.' })
+  await page.getByTestId('draft-drawer-send').click()
+  await modelScript.waitForSteps()
+
+  await expect(page.getByTestId('mobile-drafts-trigger-pill')).toHaveCount(0)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await tabById(page, secondaryAgentId).click()
+  await waitForAgentIdle(page)
+  const sentBubble = messageBubbles(page).filter({ hasText: 'Why change b from 2 to 20?' })
+  await expect(sentBubble).toHaveCount(1)
+  await expect(sentBubble).toContainText('Document the backoff ceiling.')
 })

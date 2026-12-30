@@ -1,16 +1,22 @@
+import type { LineAnnotation } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
+import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
+import { InlineCommentSlotGroup, InlineNewCommentCard } from '~/components/review/InlineCommentAnnotation'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
@@ -18,6 +24,18 @@ import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/l
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { isCodeGutterEventPath } from './codeGutter'
 import * as styles from './FileViewer.css'
+
+export interface InlineLinesComposerState {
+  target: Extract<SelectionCommentTarget, { kind: 'file_lines' }>
+  value: string
+  onChange: (value: string) => void
+  attachments: FileAttachment[]
+  onAttachmentsChange: (attachments: FileAttachment[]) => void
+  submitting: boolean
+  error?: string | undefined
+  onSubmit: (body: string, attachments: readonly FileAttachment[]) => void | Promise<void>
+  onCancel: () => void
+}
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
 
@@ -99,6 +117,11 @@ export function TextFileView(props: {
   containerClass?: string | undefined
   containerRef?: ((el: HTMLDivElement) => void) | undefined
   onScroll?: ((event: Event) => void) | undefined
+  workerId?: string | undefined
+  draftComments?: readonly ReviewDraftComment[] | undefined
+  activeComposer?: InlineLinesComposerState | undefined
+  highlightedCommentId?: string | undefined
+  commentsDisabled?: boolean | undefined
 }): JSX.Element {
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
@@ -243,6 +266,74 @@ export function TextFileView(props: {
     props.onNavigationConsumed?.(target.nonce)
   })
 
+  const lineDraftsBySlot = createMemo(() => {
+    const map = new Map<string, ReviewDraftComment[]>()
+    const commented = new Set<number>()
+    const annotations: LineAnnotation[] = []
+    const seenSlots = new Set<string>()
+
+    const registerSlot = (lineNumber: number): string => {
+      const slotName = getLineAnnotationName({ lineNumber })
+      if (!seenSlots.has(slotName)) {
+        seenSlots.add(slotName)
+        annotations.push({ lineNumber })
+      }
+      return slotName
+    }
+
+    for (const comment of props.draftComments ?? []) {
+      const target = comment.anchor?.target
+      if (target?.case !== 'fileLines')
+        continue
+      const a = target.value
+      const anchorLine = a.endLine || a.startLine
+      if (anchorLine < 1)
+        continue
+      const slotName = registerSlot(anchorLine)
+      const list = map.get(slotName) ?? []
+      list.push(comment)
+      map.set(slotName, list)
+      for (let l = a.startLine; l <= Math.max(a.startLine, a.endLine); l++)
+        commented.add(l)
+    }
+
+    let composerSlot: string | undefined
+    const composer = props.activeComposer
+    if (composer) {
+      const lineNum = composer.target.lines.endLine || composer.target.lines.startLine
+      if (lineNum >= 1)
+        composerSlot = registerSlot(lineNum)
+    }
+
+    return { map, commented, annotations, composerSlot }
+  })
+
+  const renderAnnotationSlot = (slotName: string): JSX.Element => (
+    <InlineCommentSlotGroup
+      workerId={props.workerId ?? ''}
+      comments={lineDraftsBySlot().map.get(slotName) ?? []}
+      highlightedCommentId={props.highlightedCommentId}
+      disabled={props.commentsDisabled}
+      composer={
+        props.activeComposer && lineDraftsBySlot().composerSlot === slotName
+          ? (
+              <InlineNewCommentCard
+                target={props.activeComposer.target}
+                value={props.activeComposer.value}
+                onChange={props.activeComposer.onChange}
+                attachments={props.activeComposer.attachments}
+                onAttachmentsChange={props.activeComposer.onAttachmentsChange}
+                submitting={props.activeComposer.submitting}
+                error={props.activeComposer.error}
+                onSubmit={props.activeComposer.onSubmit}
+                onCancel={props.activeComposer.onCancel}
+              />
+            )
+          : undefined
+      }
+    />
+  )
+
   return (
     <div
       class={props.containerClass ?? styles.textViewContainer}
@@ -267,6 +358,9 @@ export function TextFileView(props: {
           selectedLines={effectiveSelectedLines()}
           selectableLines={true}
           onUserSelectLines={handleUserSelectLines}
+          lineAnnotations={lineDraftsBySlot().annotations}
+          renderAnnotationSlot={lineDraftsBySlot().annotations.length > 0 ? renderAnnotationSlot : undefined}
+          commentedLines={lineDraftsBySlot().commented}
           scrollToLine={effectiveScrollToLine()}
           onProgrammaticScroll={props.onProgrammaticScroll}
         />

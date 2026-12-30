@@ -1,19 +1,21 @@
 import type { Component, JSX } from 'solid-js'
-import type { FileReview, NewFileComment } from './fileReview'
+import type { FileReview } from './fileReview'
 import type { DiffSourceMode, GitVersionRead, ViewerSource } from './fileViewerSource'
 import type { UnsupportedReason } from './UnsupportedFileView'
 import type { ComparedVersions, ShownVersionDiff } from './versionDiff'
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { ComputedDiff } from '~/components/chat/diff/diffCompute'
-import type { SelectionComment } from '~/components/common/selectionComment'
+import type { SelectionComment, SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { AgentSelectionDestination } from '~/components/common/selectionDestination'
 import type { ScrollOffset, ViewerPosition } from '~/components/common/viewerPosition'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
-import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
-import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
 import { libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
@@ -21,6 +23,7 @@ import { artifactViewAddress } from '~/components/artifacts/artifactData'
 import { invalidateArtifactHistory, onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { previewRegion } from '~/components/artifacts/artifactHtmlPreview.css'
 import { ArtifactRevisionPicker } from '~/components/artifacts/ArtifactRevisionPicker'
+import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { queryDiffChangeElements } from '~/components/chat/diff'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -29,7 +32,7 @@ import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { createFileSaveActions } from '~/components/common/fileSaveActions'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { SelectionCommentContext } from '~/components/common/selectionComment'
-import { showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
@@ -47,9 +50,9 @@ import { formatBytes } from '~/lib/formatBytes'
 import { randomUUID } from '~/lib/idGenerator'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
-import { basename, detectFlavor, extname } from '~/lib/paths'
+import { basename, detectFlavor, extname, parentDirectory, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
-import { quotedLines } from '~/lib/reviewMessage'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import * as styles from './FileViewer.css'
 import { isDiffSourceMode, isRefMode, leftRefOf, showsWorkingFile, statWorkingFile } from './fileViewerSource'
@@ -205,6 +208,11 @@ interface FileViewerProps {
   workspaceArchived?: boolean | undefined
   onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
   onOpenInOfflineBrowserTab?: ((bytes: Uint8Array) => void) | undefined
+  /** Imperative jump to a specific draft comment in this file (from the Review Drawer). */
+  draftCommentJump?: { comment: ReviewDraftComment, nonce: number } | undefined
+  onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
+  onOpenDraftsDrawer?: (() => void) | undefined
+  draftsDrawerOpen?: boolean | undefined
 }
 
 export const FileViewer: Component<FileViewerProps> = (props) => {
@@ -282,7 +290,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       filePathValue(),
       changedSinceReview(),
     ] as const,
-    () => setSinceReviewChosen(false),
+    ([wId, path, changed], prev) => {
+      if (!prev || prev[0] !== wId || prev[1] !== path || (prev[2] && !changed))
+        setSinceReviewChosen(false)
+    },
     { defer: true },
   ))
   const sinceReview = createMemo(() => sinceReviewChosen() && changedSinceReview())
@@ -333,7 +344,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const {
     working,
     comparedWorking,
-    comparedLeft,
     content,
     totalSize,
     viewMode,
@@ -813,59 +823,330 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       ? Number(ref.selection.totalSize)
       : totalSize())
   })
-  const [newComment, setNewComment] = createSignal<Omit<NewFileComment, 'body'>>()
-  createComputed(on([workerIdValue, filePathValue], () => setNewComment(undefined), { defer: true }))
+  const draftComments = useContext(DraftCommentsContext)
+  const [activeCommentTarget, setActiveCommentTarget] = createSignal<SelectionCommentTarget | undefined>(undefined)
+  const [composerBody, setComposerBody] = createSignal('')
+  const [composerAttachments, setComposerAttachments] = createSignal<FileAttachment[]>([])
+  const [composerSubmitting, setComposerSubmitting] = createSignal(false)
+  const [composerError, setComposerError] = createSignal<string | undefined>(undefined)
+  const [highlightedCommentId, setHighlightedCommentId] = createSignal<string | undefined>(undefined)
 
-  /** The version that a comment can point at, among those that the current mode shows. */
-  function commentedVersion(beforeChange: boolean): { side: ReviewCommentSide, bytes: Uint8Array | null | undefined } | undefined {
-    const mode = diffSourceMode()
-    if (beforeChange || isRefMode(mode)) {
-      return leftRefOf(mode) === GitFileRef.MERGE_BASE
-        ? { side: ReviewCommentSide.OLD, bytes: isRefMode(mode)
-            ? refVersion()?.version?.bytes
-            : comparedLeft()?.bytes }
-        : undefined
-    }
-    return showsWorkingFile(mode)
-      ? { side: ReviewCommentSide.NEW, bytes: isWorkingMode()
-          ? content()
-          : comparedWorking()?.bytes }
-      : undefined
+  function closeInlineComposer() {
+    setActiveCommentTarget(undefined)
+    setComposerBody('')
+    setComposerAttachments([])
+    setComposerError(undefined)
   }
 
-  function startComment(lines: LineRange | undefined, beforeChange: boolean): boolean {
-    if (!lines) {
-      showWarnToast('Select lines of one version of the file to comment on them.')
+  createComputed(on([workerIdValue, filePathValue], () => {
+    closeInlineComposer()
+    setHighlightedCommentId(undefined)
+  }, { defer: true }))
+
+  function startComment(target: SelectionCommentTarget): boolean {
+    if (props.workspaceArchived) {
+      showWarnToast('Unarchive this workspace to add comments.')
       return false
     }
-    const version = commentedVersion(beforeChange)
-    if (!version) {
-      showWarnToast('A comment points at the working file or at the base. Select lines there.')
-      return false
+    if (target.kind === 'file_diff') {
+      if (target.side === ReviewCommentSide.OLD && !target.oldLines) {
+        showWarnToast('Select lines to comment on them.')
+        return false
+      }
+      if (target.side === ReviewCommentSide.NEW && !target.newLines) {
+        showWarnToast('Select lines to comment on them.')
+        return false
+      }
+      if (target.side === ReviewCommentSide.BOTH && (!target.oldLines || !target.newLines)) {
+        showWarnToast('Select lines to comment on them.')
+        return false
+      }
+      setComposerBody('')
+      setComposerAttachments([])
+      setComposerError(undefined)
+      setActiveCommentTarget(target)
+      return true
     }
-    const { startLine, endLine } = lines
-    const quotedHunk = version.bytes && quotedLines(version.bytes, startLine, endLine)
-    if (quotedHunk === undefined || quotedHunk === null) {
-      showWarnToast('The file no longer has these lines. Select them again.')
-      return false
+    if (target.kind === 'file_lines') {
+      setComposerBody('')
+      setComposerAttachments([])
+      setComposerError(undefined)
+      // If a single-side line selection occurred while viewing a diff, keep full diff metadata.
+      if (isDiffMode()) {
+        setActiveCommentTarget({
+          kind: 'file_diff',
+          side: ReviewCommentSide.NEW,
+          newLines: target.lines,
+          quotedHunk: target.quotedHunk,
+        })
+      }
+      else {
+        setActiveCommentTarget(target)
+      }
+      return true
     }
-    setNewComment({ startLine, endLine, side: version.side, quotedHunk })
-    return true
+    if (target.kind === 'file_quote') {
+      setComposerBody('')
+      setComposerAttachments([])
+      setComposerError(undefined)
+      setActiveCommentTarget(target)
+      return true
+    }
+    return false
   }
 
-  // Only a presentation of the source text has line numbers.
+  const currentFileAnchorPaths = () => {
+    const absPath = filePathValue()
+    const checkout = props.rootPath ?? props.selectionCheckout ?? ''
+    if (props.review && checkout) {
+      const rel = relativeUnder(absPath, checkout, flavor())
+      if (rel !== null) {
+        return {
+          repoPath: checkout,
+          filePath: toPosixSeparators(rel),
+          workingDir: checkout,
+        }
+      }
+    }
+    return {
+      repoPath: '',
+      filePath: absPath,
+      workingDir: checkout || parentDirectory(absPath, flavor()) || absPath,
+    }
+  }
+
+  const currentDiffBaseString = () => {
+    if (sinceReview())
+      return 'reviewed-vs-working'
+    if (isDiffMode())
+      return diffBase()
+    if (isWorkingMode())
+      return 'working'
+    return fileViewModeValue() ?? 'working'
+  }
+
+  async function saveActiveComment(
+    target: SelectionCommentTarget,
+    body: string,
+    attachments: readonly FileAttachment[],
+  ): Promise<boolean> {
+    if (!draftComments || composerSubmitting())
+      return false
+    const { repoPath, filePath: anchorFilePath, workingDir } = currentFileAnchorPaths()
+    const protoAttachments = toReviewDraftAttachments(attachments)
+    setComposerSubmitting(true)
+    setComposerError(undefined)
+    try {
+      if (target.kind === 'file_diff') {
+        await draftComments.addComment(workerIdValue(), {
+          path: repoPath,
+          comment: {
+            anchor: {
+              target: {
+                case: 'fileDiff',
+                value: {
+                  filePath: anchorFilePath,
+                  workingDir,
+                  diffBase: currentDiffBaseString(),
+                  side: target.side,
+                  oldStartLine: target.oldLines?.startLine ?? 0,
+                  oldEndLine: target.oldLines?.endLine ?? 0,
+                  newStartLine: target.newLines?.startLine ?? 0,
+                  newEndLine: target.newLines?.endLine ?? 0,
+                },
+              },
+            },
+            quotedHunk: target.quotedHunk,
+            body,
+            attachments: protoAttachments,
+          },
+        })
+      }
+      else if (target.kind === 'file_lines') {
+        await draftComments.addComment(workerIdValue(), {
+          path: repoPath,
+          comment: {
+            anchor: {
+              target: {
+                case: 'fileLines',
+                value: {
+                  filePath: anchorFilePath,
+                  workingDir,
+                  diffBase: currentDiffBaseString(),
+                  startLine: target.lines.startLine,
+                  endLine: target.lines.endLine,
+                },
+              },
+            },
+            quotedHunk: target.quotedHunk,
+            body,
+            attachments: protoAttachments,
+          },
+        })
+      }
+      else if (target.kind === 'file_quote') {
+        await draftComments.addComment(workerIdValue(), {
+          path: repoPath,
+          comment: {
+            anchor: {
+              target: {
+                case: 'fileQuote',
+                value: {
+                  filePath: anchorFilePath,
+                  workingDir,
+                  quoteExact: target.quoteExact,
+                  quotePrefix: target.quotePrefix,
+                  quoteSuffix: target.quoteSuffix,
+                  startLine: target.lines?.startLine ?? 0,
+                  endLine: target.lines?.endLine ?? 0,
+                },
+              },
+            },
+            quotedHunk: target.quotedHunk,
+            body,
+            attachments: protoAttachments,
+          },
+        })
+      }
+      else {
+        return false
+      }
+      closeInlineComposer()
+      return true
+    }
+    catch (err) {
+      setComposerError(err instanceof Error ? err.message : 'Failed to save comment.')
+      return false
+    }
+    finally {
+      setComposerSubmitting(false)
+    }
+  }
+
   const selectionComment = createMemo((): SelectionComment | undefined => {
     const role = presentation()
-    const { review } = props
-    return review && role && ['text', 'source', 'split', 'diff'].includes(role)
-      ? { disabledReason: review.disabledReason, start: startComment }
+    const allowed = role && ['text', 'source', 'split', 'diff', 'render', 'preview'].includes(role)
+    if (!allowed || (!draftComments && !props.review))
+      return undefined
+    return {
+      disabledReason: () => props.workspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
+      start: startComment,
+    }
+  })
+
+  const fileDrafts = createMemo(() =>
+    (draftComments?.draftsForFile(workerIdValue(), filePathValue(), props.selectionCheckout ?? props.rootPath) ?? [])
+      .map(entry => entry.comment),
+  )
+
+  const activeDiffComposer = createMemo(() => {
+    const initialTarget = activeCommentTarget()
+    if (!initialTarget || initialTarget.kind !== 'file_diff')
+      return undefined
+    return {
+      target: initialTarget,
+      value: composerBody(),
+      onChange: setComposerBody,
+      attachments: composerAttachments(),
+      onAttachmentsChange: setComposerAttachments,
+      submitting: composerSubmitting(),
+      error: composerError(),
+      onSubmit: (body: string, attachments: readonly FileAttachment[]) => {
+        void saveActiveComment(initialTarget, body, attachments)
+      },
+      onCancel: closeInlineComposer,
+    }
+  })
+
+  const activeLinesComposer = createMemo(() => {
+    const initialTarget = activeCommentTarget()
+    if (!initialTarget || initialTarget.kind !== 'file_lines')
+      return undefined
+    return {
+      target: initialTarget,
+      value: composerBody(),
+      onChange: setComposerBody,
+      attachments: composerAttachments(),
+      onAttachmentsChange: setComposerAttachments,
+      submitting: composerSubmitting(),
+      error: composerError(),
+      onSubmit: (body: string, attachments: readonly FileAttachment[]) => {
+        void saveActiveComment(initialTarget, body, attachments)
+      },
+      onCancel: closeInlineComposer,
+    }
+  })
+
+  const pendingQuoteTarget = createMemo(() => {
+    const target = activeCommentTarget()
+    return target?.kind === 'file_quote' ? target : undefined
+  })
+
+  const [lastConsumedJumpNonce, setLastConsumedJumpNonce] = createSignal(0)
+  const pendingDraftCommentJump = createMemo(() => {
+    const jump = props.draftCommentJump
+    return jump && jump.nonce > lastConsumedJumpNonce()
+      ? jump
       : undefined
   })
 
-  /** The review of the branch, while it has something to say about this file. */
-  const shownReview = createMemo(() => props.review && (props.review.change() || props.review.drafts().length > 0 || newComment())
-    ? props.review
-    : undefined)
+  // Handle imperative jump-to-comment intents from the Review Drawer, waiting for
+  // `marksSettled()` on `reviewed-vs-working` before choosing `sinceReviewChosen`
+  // or falling back to `'merge-base-vs-working'`.
+  createEffect(() => {
+    const jump = pendingDraftCommentJump()
+    if (!jump)
+      return
+    const target = jump.comment.anchor?.target
+    if (!target) {
+      setLastConsumedJumpNonce(jump.nonce)
+      props.onDraftCommentJumpConsumed?.(jump.nonce)
+      return
+    }
+    if (target.case === 'fileDiff') {
+      if (target.value.diffBase === 'reviewed-vs-working') {
+        const rev = props.review
+        if (rev && !rev.marksSettled())
+          return
+        if (rev?.state() === 'changed') {
+          if (!sinceReviewChosen()) {
+            setSinceReviewChosen(true)
+            return
+          }
+        }
+        else {
+          if (diffBase() !== 'merge-base-vs-working') {
+            props.onFileDiffBaseChange?.('merge-base-vs-working')
+          }
+          showInfoToast('This file has not changed since you last marked it viewed; showing branch diff instead.')
+        }
+      }
+      if (!shownDiff() || gitModePending())
+        return
+      setHighlightedCommentId(jump.comment.id)
+      const card = contentRef?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(jump.comment.id)}"]`)
+      card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      setLastConsumedJumpNonce(jump.nonce)
+      props.onDraftCommentJumpConsumed?.(jump.nonce)
+      return
+    }
+    if (target.case === 'fileLines' || target.case === 'fileQuote') {
+      if (loading() || !content())
+        return
+      setHighlightedCommentId(jump.comment.id)
+      const card = contentRef?.querySelector<HTMLElement>(`[data-comment-id="${CSS.escape(jump.comment.id)}"]`)
+      card?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+      setLastConsumedJumpNonce(jump.nonce)
+      props.onDraftCommentJumpConsumed?.(jump.nonce)
+    }
+  })
+
+  /** The slim review footer shows when Git branch review exists, file drafts exist, or workspace drafts exist. */
+  const showReviewFooter = createMemo(() =>
+    Boolean(props.review?.change())
+    || fileDrafts().length > 0
+    || (draftComments?.draftCount() ?? 0) > 0,
+  )
 
   /** The working file as the view shows it, on its own or beside a git version. */
   const shownWorking = () => isWorkingMode()
@@ -939,7 +1220,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     visible: contentVisible,
     measurable: () => diffReadiness.measurable() && viewerReadiness.measurable()
       && (presentation() !== 'preview' || !!staticRegion()),
-    navigating: () => isWorkingMode() && !!pendingNavigationTarget(),
+    navigating: () => (isWorkingMode() && !!pendingNavigationTarget()) || !!pendingDraftCommentJump(),
     resolvePanes: root => ({
       preview: root.querySelector<HTMLElement>(`.${previewRegion}`),
     }),
@@ -1168,6 +1449,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             totalSize={version().bytes.length}
                             visible={props.visible !== false}
                             selectionDestination={props.selectionDestination}
+                            workerId={workerIdValue()}
+                            draftComments={fileDrafts()}
+                            activeComposer={activeLinesComposer()}
+                            highlightedCommentId={highlightedCommentId()}
+                            commentsDisabled={props.workspaceArchived}
                           />
                         )}
                       >
@@ -1186,6 +1472,18 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                               onOpenInOfflineBrowserTab={openHtmlOffline()}
                               readiness={viewerReadiness}
                               selectionDestination={props.selectionDestination}
+                              workerId={workerIdValue()}
+                              draftComments={fileDrafts()}
+                              activeLinesComposer={activeLinesComposer()}
+                              pendingQuoteTarget={pendingQuoteTarget()}
+                              onSaveQuoteComment={(body, attachments) => {
+                                const target = pendingQuoteTarget()
+                                return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
+                              }}
+                              onCancelQuoteComment={closeInlineComposer}
+                              highlightedCommentId={highlightedCommentId()}
+                              onHighlightedCommentHandled={() => setHighlightedCommentId(undefined)}
+                              commentsDisabled={props.workspaceArchived}
                             />
                           )}
                         </Show>
@@ -1213,6 +1511,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                     readLimit={FILE_READ_LIMIT_BYTES}
                     readiness={diffReadiness}
                     selectionDestination={props.selectionDestination}
+                    workerId={workerIdValue()}
+                    draftComments={fileDrafts()}
+                    activeComposer={activeDiffComposer()}
+                    highlightedCommentId={highlightedCommentId()}
+                    commentsDisabled={props.workspaceArchived}
                   />
                 )}
               </Show>
@@ -1258,6 +1561,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                           navigationTarget={pendingNavigationTarget()}
                           onNavigationConsumed={handleNavigationConsumed}
                           selectionDestination={props.selectionDestination}
+                          workerId={workerIdValue()}
+                          draftComments={fileDrafts()}
+                          activeComposer={activeLinesComposer()}
+                          highlightedCommentId={highlightedCommentId()}
+                          commentsDisabled={props.workspaceArchived}
                         />
                       </Match>
                       <Match when={viewMode() === 'html' && content()} keyed>
@@ -1278,6 +1586,18 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             navigationTarget={pendingNavigationTarget()}
                             onNavigationConsumed={handleNavigationConsumed}
                             selectionDestination={props.selectionDestination}
+                            workerId={workerIdValue()}
+                            draftComments={fileDrafts()}
+                            activeLinesComposer={activeLinesComposer()}
+                            pendingQuoteTarget={pendingQuoteTarget()}
+                            onSaveQuoteComment={(body, attachments) => {
+                              const target = pendingQuoteTarget()
+                              return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
+                            }}
+                            onCancelQuoteComment={closeInlineComposer}
+                            highlightedCommentId={highlightedCommentId()}
+                            onHighlightedCommentHandled={() => setHighlightedCommentId(undefined)}
+                            commentsDisabled={props.workspaceArchived}
                           />
                         )}
                       </Match>
@@ -1295,6 +1615,18 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                           onRequestDisplayMode={props.onDisplayModeChange}
                           onNavigationConsumed={handleNavigationConsumed}
                           selectionDestination={props.selectionDestination}
+                          workerId={workerIdValue()}
+                          draftComments={fileDrafts()}
+                          activeLinesComposer={activeLinesComposer()}
+                          pendingQuoteTarget={pendingQuoteTarget()}
+                          onSaveQuoteComment={(body, attachments) => {
+                            const target = pendingQuoteTarget()
+                            return target ? saveActiveComment(target, body, attachments) : Promise.resolve(false)
+                          }}
+                          onCancelQuoteComment={closeInlineComposer}
+                          highlightedCommentId={highlightedCommentId()}
+                          onHighlightedCommentHandled={() => setHighlightedCommentId(undefined)}
+                          commentsDisabled={props.workspaceArchived}
                         />
                       </Match>
                       <Match when={viewMode() === 'image' && content()}>
@@ -1315,6 +1647,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                                 onRequestDisplayMode={props.onDisplayModeChange}
                                 onNavigationConsumed={handleNavigationConsumed}
                                 selectionDestination={props.selectionDestination}
+                                workerId={workerIdValue()}
+                                draftComments={fileDrafts()}
+                                activeLinesComposer={activeLinesComposer()}
+                                highlightedCommentId={highlightedCommentId()}
+                                commentsDisabled={props.workspaceArchived}
                               />
                             </imageActions.Provider>
                           )}
@@ -1365,17 +1702,17 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           </Show>
         </div>
       </SelectionCommentContext.Provider>
-      <Show when={shownReview()}>
-        {review => (
-          <ReviewCommentsBar
-            review={review()}
-            destination={props.selectionDestination}
-            sinceLastReview={sinceReview()}
-            onSinceLastReviewChange={setSinceReviewChosen}
-            newComment={newComment()}
-            onNewCommentClose={() => setNewComment(undefined)}
-          />
-        )}
+      <Show when={showReviewFooter()}>
+        <ReviewCommentsBar
+          review={props.review}
+          workerId={workerIdValue()}
+          workingDir={props.rootPath ?? props.selectionCheckout}
+          workspaceArchived={props.workspaceArchived}
+          sinceLastReview={sinceReview()}
+          onSinceLastReviewChange={setSinceReviewChosen}
+          onOpenDraftsDrawer={props.onOpenDraftsDrawer}
+          draftsDrawerOpen={props.draftsDrawerOpen}
+        />
       </Show>
       <Show when={revisionPickerOpen()}>
         <ArtifactRevisionPicker

@@ -1,20 +1,53 @@
-import type { SelectedLineRange } from '@pierre/diffs'
+import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { ShownVersionDiff } from './versionDiff'
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, createSignal, on, Show } from 'solid-js'
 import { DiffView } from '~/components/chat/diff'
 import { diffTruncationNotice } from '~/components/chat/diff/diffStyles.css'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
+import { InlineCommentSlotGroup, InlineNewCommentCard } from '~/components/review/InlineCommentAnnotation'
+import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { diffGutterCell, isCodeGutterEventPath } from './codeGutter'
 import { diffLineExcerpt, diffRows } from './diffLineSelection'
 import { equalVersionsNotice, versionDiffMounting } from './VersionDiffView.css'
+
+export interface InlineDiffComposerState {
+  target: Extract<SelectionCommentTarget, { kind: 'file_diff' }>
+  value: string
+  onChange: (value: string) => void
+  attachments: FileAttachment[]
+  onAttachmentsChange: (attachments: FileAttachment[]) => void
+  submitting: boolean
+  error?: string | undefined
+  onSubmit: (body: string, attachments: readonly FileAttachment[]) => void | Promise<void>
+  onCancel: () => void
+}
+
+function diffAnchorPosition(
+  side: ReviewCommentSide,
+  oldStart: number,
+  oldEnd: number,
+  newStart: number,
+  newEnd: number,
+): { side: 'deletions' | 'additions', lineNumber: number } | undefined {
+  if (side === ReviewCommentSide.OLD) {
+    const line = oldEnd || oldStart
+    return line >= 1 ? { side: 'deletions', lineNumber: line } : undefined
+  }
+  const line = newEnd || newStart || oldEnd || oldStart
+  return line >= 1 ? { side: 'additions', lineNumber: line } : undefined
+}
 
 /**
  * The diff of two versions of a file in the file viewer's diff mode.
@@ -43,6 +76,11 @@ export function VersionDiffView(props: {
   /** Where the diff reports that its initial paint is pending. */
   readiness: RenderReadinessScope
   selectionDestination?: SelectionDestination | undefined
+  workerId?: string | undefined
+  draftComments?: readonly ReviewDraftComment[] | undefined
+  activeComposer?: InlineDiffComposerState | undefined
+  highlightedCommentId?: string | undefined
+  commentsDisabled?: boolean | undefined
 }): JSX.Element {
   const readLimitNote = () => `It reads only the first ${formatBytes(props.readLimit)} of each version.`
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
@@ -66,6 +104,10 @@ export function VersionDiffView(props: {
     return {
       lines: staticExcerpt.lines,
       beforeChange: staticExcerpt.beforeChange,
+      isDiff: true,
+      patch: staticExcerpt.patch,
+      oldLines: staticExcerpt.oldLines,
+      newLines: staticExcerpt.newLines,
       getText: () => staticExcerpt.text,
       language: staticExcerpt.language,
       anchorRect: () => diffGutterCell(diffRoot, staticRange.end, endSide)?.getBoundingClientRect() ?? null,
@@ -73,6 +115,86 @@ export function VersionDiffView(props: {
       onClear: () => setSelectedLines(null),
     }
   })
+  const diffDraftsBySlot = createMemo(() => {
+    const map = new Map<string, ReviewDraftComment[]>()
+    const keys = new Set<string>()
+    const annotations: DiffLineAnnotation[] = []
+    const seenSlots = new Set<string>()
+
+    const registerSlot = (pos: { side: 'deletions' | 'additions', lineNumber: number }): string => {
+      const slotName = getLineAnnotationName(pos)
+      if (!seenSlots.has(slotName)) {
+        seenSlots.add(slotName)
+        annotations.push({ side: pos.side, lineNumber: pos.lineNumber })
+      }
+      return slotName
+    }
+
+    for (const comment of props.draftComments ?? []) {
+      const target = comment.anchor?.target
+      if (target?.case !== 'fileDiff')
+        continue
+      const a = target.value
+      const pos = diffAnchorPosition(a.side, a.oldStartLine, a.oldEndLine, a.newStartLine, a.newEndLine)
+      if (!pos)
+        continue
+      const slotName = registerSlot(pos)
+      const list = map.get(slotName) ?? []
+      list.push(comment)
+      map.set(slotName, list)
+      if (a.oldStartLine >= 1) {
+        for (let l = a.oldStartLine; l <= Math.max(a.oldStartLine, a.oldEndLine); l++)
+          keys.add(`deletions:${l}`)
+      }
+      if (a.newStartLine >= 1) {
+        for (let l = a.newStartLine; l <= Math.max(a.newStartLine, a.newEndLine); l++)
+          keys.add(`additions:${l}`)
+      }
+    }
+
+    let composerSlot: string | undefined
+    const composer = props.activeComposer
+    if (composer) {
+      const pos = diffAnchorPosition(
+        composer.target.side,
+        composer.target.oldLines?.startLine ?? 0,
+        composer.target.oldLines?.endLine ?? 0,
+        composer.target.newLines?.startLine ?? 0,
+        composer.target.newLines?.endLine ?? 0,
+      )
+      if (pos)
+        composerSlot = registerSlot(pos)
+    }
+
+    return { map, keys, annotations, composerSlot }
+  })
+
+  const renderAnnotationSlot = (slotName: string): JSX.Element => (
+    <InlineCommentSlotGroup
+      workerId={props.workerId ?? ''}
+      comments={diffDraftsBySlot().map.get(slotName) ?? []}
+      highlightedCommentId={props.highlightedCommentId}
+      disabled={props.commentsDisabled}
+      composer={
+        props.activeComposer && diffDraftsBySlot().composerSlot === slotName
+          ? (
+              <InlineNewCommentCard
+                target={props.activeComposer.target}
+                value={props.activeComposer.value}
+                onChange={props.activeComposer.onChange}
+                attachments={props.activeComposer.attachments}
+                onAttachmentsChange={props.activeComposer.onAttachmentsChange}
+                submitting={props.activeComposer.submitting}
+                error={props.activeComposer.error}
+                onSubmit={props.activeComposer.onSubmit}
+                onCancel={props.activeComposer.onCancel}
+              />
+            )
+          : undefined
+      }
+    />
+  )
+
   return (
     <Show
       when={props.shown.diff.hunks.length > 0}
@@ -109,6 +231,9 @@ export function VersionDiffView(props: {
               selected: selectedLines,
               onSelectionEnd: range => setSelectedLines(range),
             }}
+            lineAnnotations={diffDraftsBySlot().annotations}
+            renderAnnotationSlot={diffDraftsBySlot().annotations.length > 0 ? renderAnnotationSlot : undefined}
+            commentedLineKeys={diffDraftsBySlot().keys}
           />
         </SelectionQuotePopover>
         <Show when={props.shown.stopsAtCut}>

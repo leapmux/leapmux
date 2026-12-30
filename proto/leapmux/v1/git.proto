@@ -100,6 +100,10 @@ service WorkerGitService {
   rpc ListReviewDraftComments(ListReviewDraftCommentsRequest) returns (ListReviewDraftCommentsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
   }
+  // Fetch the raw bytes of one attachment on a user's draft comment. Refuses an agent.
+  rpc GetReviewDraftAttachment(GetReviewDraftAttachmentRequest) returns (GetReviewDraftAttachmentResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
   // Create or change a draft comment. Refuses an agent.
   rpc SaveReviewDraftComment(SaveReviewDraftCommentRequest) returns (SaveReviewDraftCommentResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_WRITE };
@@ -911,31 +915,117 @@ enum ReviewCommentSide {
   REVIEW_COMMENT_SIDE_UNSPECIFIED = 0;
   REVIEW_COMMENT_SIDE_OLD = 1;
   REVIEW_COMMENT_SIDE_NEW = 2;
+  REVIEW_COMMENT_SIDE_BOTH = 3; // Mixed diff range spanning deletions and additions.
+}
+
+message ReviewDraftAttachment {
+  string id = 1;        // Empty on create; Worker assigns on save.
+  string filename = 2;
+  string mime_type = 3;
+  bytes data = 4;       // Omitted on ListReviewDraftComments; populated on Save (new), GetReviewDraftAttachment, and ClaimReviewDraftComments.
+  int64 size_bytes = 5; // Authoritative byte size reported by the Worker.
+}
+
+message FileDiffAnchor {
+  // Checkout-relative when repo_root != "", or absolute on the Worker for non-Git files.
+  string file_path = 1;
+  string working_dir = 2;
+  string diff_base = 3; // e.g. "merge-base-vs-working", "head-vs-working", "head-vs-staged", "reviewed-vs-working".
+  ReviewCommentSide side = 4;
+  int32 old_start_line = 5; // >= 1 when side is OLD or BOTH; 0 when NEW.
+  int32 old_end_line = 6;   // >= old_start_line when old_start_line > 0.
+  int32 new_start_line = 7; // >= 1 when side is NEW or BOTH; 0 when OLD.
+  int32 new_end_line = 8;   // >= new_start_line when new_start_line > 0.
+}
+
+message FileLinesAnchor {
+  string file_path = 1;
+  string working_dir = 2;
+  string diff_base = 3; // e.g. "working", "head", "merge-base", "staged".
+  int32 start_line = 4; // >= 1.
+  int32 end_line = 5;   // >= start_line.
+}
+
+message FileQuoteAnchor {
+  string file_path = 1;
+  string working_dir = 2;
+  int32 start_line = 3; // Optional Markdown source start line (>= 1 when known, else 0).
+  int32 end_line = 4;   // >= start_line when start_line > 0.
+  string quote_exact = 5;
+  string quote_prefix = 6;
+  string quote_suffix = 7;
+}
+
+message ArtifactAnchor {
+  string artifact_id = 1;
+  string artifact_revision_id = 2;
+  int64 artifact_ordinal = 3;
+  string artifact_title = 4;
+  string element_id = 5;
+  string element_label = 6;
+  string quote_exact = 7;
+  string quote_prefix = 8;
+  string quote_suffix = 9;
+}
+
+message ChatMessageAnchor {
+  string agent_id = 1;
+  string agent_title = 2;
+  int64 message_seq = 3;
+  string message_id = 4;
+  string quote_exact = 5;
+  string quote_prefix = 6;
+  string quote_suffix = 7;
+}
+
+message ReviewCommentAnchor {
+  oneof target {
+    FileDiffAnchor file_diff = 1;
+    FileLinesAnchor file_lines = 2;
+    FileQuoteAnchor file_quote = 3;
+    ArtifactAnchor artifact = 4;
+    ChatMessageAnchor chat_message = 5;
+  }
 }
 
 message ReviewDraftComment {
   string id = 1; // Empty in a new comment. The Worker assigns it.
-  string file_path = 2; // Relative to the checkout root.
-  int32 start_line = 3;
-  int32 end_line = 4;
-  ReviewCommentSide side = 5;
+  string workspace_id = 2; // Owning workspace ID, or empty for CLI-only Git branch comments.
+  string repo_root = 3;    // Shared repo root when anchored to a Git branch; empty otherwise.
+  string branch_name = 4;  // Attached branch name when anchored to a Git branch; empty otherwise.
+  ReviewCommentAnchor anchor = 5;
   string quoted_hunk = 6;
   string body = 7;
-  int64 created_at_ms = 8;
-  int64 revision = 9; // Incremented on each edit; guards claimed deletion against concurrent edits.
+  repeated ReviewDraftAttachment attachments = 8;
+  int64 created_at_ms = 9;
+  int64 revision = 10; // Incremented on each edit; guards claimed deletion against concurrent edits.
 }
 
 message ListReviewDraftCommentsRequest {
-  string path = 1; // A directory inside the checkout.
+  string path = 1;         // Optional checkout directory (CLI / branch query).
+  string workspace_id = 2; // Optional workspace ID (user-only; returns workspace drafts unioned with CLI branch drafts matching checkout_paths).
+  repeated string checkout_paths = 3; // User-only; capped at contracts.MaxCheckoutRootPaths (64).
 }
 
 message ListReviewDraftCommentsResponse {
   repeated ReviewDraftComment comments = 1;
 }
 
+message GetReviewDraftAttachmentRequest {
+  string comment_id = 1;
+  string attachment_id = 2;
+}
+
+message GetReviewDraftAttachmentResponse {
+  ReviewDraftAttachment attachment = 1;
+}
+
 message SaveReviewDraftCommentRequest {
-  string path = 1; // A directory inside the checkout.
+  string path = 1; // Optional checkout directory (used on create of file anchors to stamp Git repo_root/branch_name).
   ReviewDraftComment comment = 2;
+  // When editing an existing comment, attachment IDs listed here retain their stored bytes on the Worker
+  // without re-uploading. New attachments arrive in comment.attachments with empty id and raw data.
+  repeated string keep_attachment_ids = 3;
 }
 
 message SaveReviewDraftCommentResponse {
@@ -943,24 +1033,27 @@ message SaveReviewDraftCommentResponse {
 }
 
 message ClaimReviewDraftCommentsRequest {
-  string path = 1; // A directory inside the checkout.
+  string path = 1;         // Optional checkout directory (CLI / branch-scoped send).
   // The comments that the user sees and sends. The Worker refuses the claim
   // when one of them is gone, or when another claim holds one of them.
   repeated string ids = 2;
   string agent_id = 3; // The agent that gets the message. It can run on another Worker.
+  string workspace_id = 4; // Optional workspace ID when claiming workspace-scoped or multi-source comments.
+  repeated string checkout_paths = 5; // Active checkout directories in workspace_id to also match CLI-created branch comments (capped at 64).
+  int32 part_index = 6;    // Optional 1-based chunk index when auto-chunked (0 for single-message send).
+  int32 part_count = 7;    // Optional total chunk count (>= 2 when auto-chunked; 0 for single-message send).
 }
 
 message ClaimReviewDraftCommentsResponse {
   // Deletes the comments after the send, or releases them. The claim also ends
   // by itself after a minute, because the client can disappear.
   string claim_id = 1;
-  string branch = 2;
-  repeated ReviewDraftComment comments = 3; // Their present text, for the message.
+  repeated ReviewDraftComment comments = 2; // Includes full attachment bytes after pre-lock size validation.
   // The input IDs for the message, in the order to try them. They depend on
   // the comments and the agent, so every device and each retry gets the same
   // ones. An agent takes an ID only once. So the next ID is only for a message
   // that somebody removed from the queue of the agent.
-  repeated string input_ids = 4;
+  repeated string input_ids = 3;
 }
 
 message ReleaseReviewDraftCommentsRequest {

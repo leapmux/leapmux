@@ -85,11 +85,10 @@ test.describe('Git File Status', () => {
     const tabBar = page.locator('[data-testid="files-filter-tab-bar"]')
     await expect(tabBar).toBeVisible()
 
-    // All 4 filter tabs should be present.
+    // All 3 streamlined filter tabs should be present.
     await expect(page.locator('[data-testid="files-filter-all"]')).toBeVisible()
-    await expect(page.locator('[data-testid="files-filter-changed"]')).toBeVisible()
-    await expect(page.locator('[data-testid="files-filter-staged"]')).toBeVisible()
-    await expect(page.locator('[data-testid="files-filter-unstaged"]')).toBeVisible()
+    await expect(page.locator('[data-testid="files-filter-branch"]')).toBeVisible()
+    await expect(page.locator('[data-testid="files-filter-changes"]')).toBeVisible()
   })
 
   test('browses and closes a file in a plain directory without git warnings', async ({ page, leapmuxServer }) => {
@@ -160,19 +159,20 @@ test.describe('Git File Status', () => {
       await expect(tab).toHaveAttribute('aria-selected', 'true')
     }
 
-    // Switch to "Changed" tab — should show only changed files.
-    await selectFilter('changed')
+    // Switch to "Changes" tab — should show only changed files.
+    await selectFilter('changes')
     await expect(treeRow(page, 'file_a.txt')).toBeVisible()
     await expect(treeRow(page, 'file_b.txt')).toBeVisible()
     await expect(treeRow(page, 'clean.txt')).not.toBeVisible()
 
-    // Switch to "Staged" tab — should show only file_a.
-    await selectFilter('staged')
+    // Switch to "Staged" sub-filter — should show only file_a.
+    const subFilter = page.locator('[data-testid="files-changes-subfilter"]')
+    await subFilter.getByRole('radio', { name: /^Staged\b/ }).click()
     await expect(treeRow(page, 'file_a.txt')).toBeVisible()
     await expect(treeRow(page, 'file_b.txt')).not.toBeVisible()
 
-    // Switch to "Unstaged" tab — should show only file_b.
-    await selectFilter('unstaged')
+    // Switch to "Unstaged" sub-filter — should show only file_b.
+    await subFilter.getByRole('radio', { name: /^Unstaged\b/ }).click()
     await expect(treeRow(page, 'file_b.txt')).toBeVisible()
     await expect(treeRow(page, 'file_a.txt')).not.toBeVisible()
   })
@@ -182,8 +182,8 @@ test.describe('Git File Status', () => {
 
     await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
 
-    // Switch to Changed tab to see status indicators.
-    await page.locator('[data-testid="files-filter-changed"]').click()
+    // Switch to Changes tab to see status indicators.
+    await page.locator('[data-testid="files-filter-changes"]').click()
 
     // Status indicators should be visible.
     await expect(page.locator('[data-testid="git-status-staged"]')).toBeVisible()
@@ -198,11 +198,11 @@ test.describe('Git File Status', () => {
 
     await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
 
-    // Switch to Changed tab and enable flat list for easier targeting.
-    await page.locator('[data-testid="files-filter-changed"]').click()
+    // Switch to Changes tab and enable flat list for easier targeting.
+    await page.locator('[data-testid="files-filter-changes"]').click()
     const treeFile = treeRow(page, 'untracked.txt')
     await expectSidebarBadgeOverlay(treeFile, treeFile.getByTestId('git-diff-stats'), treeFile.getByTestId('tree-context-button'))
-    await page.locator('[data-testid="files-flat-list-toggle"]').click()
+    await page.locator('[data-testid="files-view-mode-flat"]').click()
     await expect(page.locator('[data-testid="files-flat-list"]:visible')).toBeVisible()
 
     // The untracked file row should have a diff stats badge showing *1.
@@ -229,6 +229,7 @@ test.describe('Git File Status', () => {
 
     const section = sidebarSectionHeader(page, 'files')
     await section.getByTestId('files-filter-branch').click()
+    await section.getByTestId('files-view-mode-flat').click()
     const list = section.getByTestId('files-flat-list')
     const rows = list.getByRole('treeitem')
     await expect(rows).toHaveCount(40)
@@ -274,12 +275,12 @@ test.describe('Git File Status', () => {
 
     await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
 
-    // Switch to Changed tab.
-    await page.locator('[data-testid="files-filter-changed"]').click()
+    // Switch to Changes tab.
+    await page.locator('[data-testid="files-filter-changes"]').click()
     await expect(treeRow(page, 'file_a.txt')).toBeVisible()
 
-    // Click flat list toggle.
-    await page.locator('[data-testid="files-flat-list-toggle"]').click()
+    // Click Flat List in the segmented view-mode toggle.
+    await page.locator('[data-testid="files-view-mode-flat"]').click()
 
     // Flat list should be visible. Its rows are not tree rows, so the names are
     // read inside the list.
@@ -288,8 +289,8 @@ test.describe('Git File Status', () => {
     await expect(flatList.getByText('file_a.txt')).toBeVisible()
     await expect(flatList.getByText('file_b.txt')).toBeVisible()
 
-    // Toggle back.
-    await page.locator('[data-testid="files-flat-list-toggle"]').click()
+    // Toggle back to Tree View.
+    await page.locator('[data-testid="files-view-mode-tree"]').click()
 
     // Tree view should return (flat list hidden).
     await expect(flatList).not.toBeVisible()
@@ -302,8 +303,8 @@ test.describe('Git File Status', () => {
     // with the sort key ignored.
     await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
 
-    await page.locator('[data-testid="files-filter-changed"]').click()
-    await page.locator('[data-testid="files-flat-list-toggle"]').click()
+    await page.locator('[data-testid="files-filter-changes"]').click()
+    await page.locator('[data-testid="files-view-mode-flat"]').click()
     const rows = page.locator('[data-testid="files-flat-list"]:visible').locator(':scope > div')
     await expect(rows).toHaveCount(3)
 
@@ -367,8 +368,8 @@ test.describe('Git File Status', () => {
 
     await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
 
-    // Switch to Changed tab and click a file.
-    await page.locator('[data-testid="files-filter-changed"]').click()
+    // Switch to Changes tab and click a file.
+    await page.locator('[data-testid="files-filter-changes"]').click()
     const changedFile = treeRow(page, 'file_b.txt')
     await expect(changedFile).toBeVisible()
     await changedFile.click()
@@ -402,8 +403,9 @@ test.describe('Git File Status', () => {
 
     await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
 
-    // Switch to Staged tab and click file_a.
-    await page.locator('[data-testid="files-filter-staged"]').click()
+    // Switch to Changes tab, select Staged sub-filter, and click file_a.
+    await page.locator('[data-testid="files-filter-changes"]').click()
+    await page.locator('[data-testid="files-changes-subfilter"]').getByRole('radio', { name: /^Staged\b/ }).click()
     const stagedFile = treeRow(page, 'file_a.txt')
     await expect(stagedFile).toBeVisible()
     await stagedFile.click()
@@ -416,7 +418,7 @@ test.describe('Git File Status', () => {
     const dir = authenticatedWorkspace.workingDir!
     writeFileSync(join(dir, 'file_a.txt'), 'another working change\n')
     await refreshFilesGitStatus(page)
-    await page.locator('[data-testid="files-filter-changed"]').click()
+    await page.locator('[data-testid="files-filter-changes"]').click()
     await treeRow(page, 'file_a.txt').click()
 
     const tile = page.locator('[data-testid="tile"]').first()
@@ -432,7 +434,7 @@ test.describe('Git File Status', () => {
     await expect(saveArtifact).toBeVisible()
     await expect(actionsTrigger).toBeVisible()
     await expect(toolbar.getByRole('button', { name: 'vs Staged' })).toBeVisible()
-    await expect(toolbar.getByRole('button')).toHaveCount(6)
+    await expect(toolbar.getByRole('button')).toHaveCount(7)
     expect(await toolbar.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     const header = visibleOnly(tile.getByTestId('file-viewer-top-bar'))
     await expect(header.getByRole('heading')).toHaveText('file_a.txt')

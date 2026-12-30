@@ -76,10 +76,12 @@ test('reviews a branch, and shows each mark and comment in the app', async ({ pa
   await runCLI(cli, ['git', 'review', 'comment', 'delete', written[1]!.id, '--dir', repo, '--worker', workerId])
   expect((await comments()).map(comment => comment.path)).toEqual(['src/login.ts'])
 
+  await page.getByTestId('files-view-mode-flat').click()
   await page.getByTestId('files-flat-list').getByText('src/login.ts').click()
-  const draft = page.getByTestId('review-comment-draft').filter({ visible: true })
+  const draft = page.getByTestId('inline-comment-card').filter({ visible: true })
   await expect(draft).toHaveCount(1)
   await expect(draft).toContainText('Why does the verifier need this value?')
+  await expect(page.getByTestId('titlebar-drafts-pill')).toContainText('1')
 
   await modelScript.queue({ text: 'It is the answer to everything.' })
   const sent = await runCLI(cli, ['git', 'review', 'send', agentId, '--dir', repo, '--worker', workerId]) as { id: string, comments: number }
@@ -87,6 +89,7 @@ test('reviews a branch, and shows each mark and comment in the app', async ({ pa
   await modelScript.waitForSteps()
   expect(await comments()).toEqual([])
   await expect(draft).toHaveCount(0)
+  await expect(page.getByTestId('titlebar-drafts-pill')).toHaveCount(0)
   await tabById(page, agentId).click()
   await expect(messageBubbles(page).filter({ hasText: 'Review comments on the branch feature:' })).toContainText('Why does the verifier need this value?')
 })

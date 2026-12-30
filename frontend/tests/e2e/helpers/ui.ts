@@ -1992,9 +1992,12 @@ export function treeRowNames(page: Page): Locator {
   return page.locator(`[data-testid="tree-row"]${VISIBLE} [data-testid="tree-row-name"]`)
 }
 
-/** Select the `filter` tab of the file tree, open `fileName` from it, and wait for the diff mode toolbar of the file viewer. */
+/** Select the Changes tab (and optional Staged sub-filter) of the file tree, open `fileName` from it, and wait for the diff mode toolbar of the file viewer. */
 export async function openFileInDiffMode(page: Page, filter: 'changed' | 'staged', fileName: string): Promise<void> {
-  await page.locator(`[data-testid="files-filter-${filter}"]`).click()
+  await page.locator('[data-testid="files-filter-changes"]').click()
+  if (filter === 'staged') {
+    await page.locator('[data-testid="files-changes-subfilter"]').getByRole('radio', { name: /^Staged\b/ }).click()
+  }
   await treeRow(page, fileName).click()
   await expect(page.locator('[data-testid="diff-mode-toolbar"]')).toBeVisible()
 }

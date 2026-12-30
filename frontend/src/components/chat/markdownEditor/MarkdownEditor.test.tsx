@@ -1647,6 +1647,18 @@ describe('MarkdownEditor surface', () => {
     expect(container.querySelector('[data-testid="goal-footer-slot"]')).not.toBeNull()
   })
 
+  it('uses draft-comment markers and leaves Escape to the host on comment surface', async () => {
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor surface="comment" onSend={() => {}} />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(container.querySelector('.ProseMirror')).not.toBeNull())
+    expect(container.querySelector('[data-testid="draft-comment-box"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="draft-comment-editor"]')).not.toBeNull()
+    expect(container.querySelector('[data-chat-input]')).toBeNull()
+  })
+
   // The stylesheet reserves a left column for the `[+]` button. A box with no
   // `[+]` would otherwise start its text about 40px in, for a control that is
   // not there.

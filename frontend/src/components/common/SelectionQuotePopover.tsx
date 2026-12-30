@@ -1,13 +1,17 @@
 import type { JSX } from 'solid-js'
 import type { SelectionAction } from './SelectionActions'
+import type { SelectionCommentTarget } from './selectionComment'
 import type { SelectionDestination } from './selectionDestination'
 import type { ToolbarAnchor, ToolbarBox } from './selectionToolbarPlacement'
 import type { LineRange } from '~/lib/linkFragments'
 import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack, useContext } from 'solid-js'
+import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import {
   escapeMarkdownProse,
+  extractMarkdownSourceLines,
+  extractQuoteContextFromRanges,
   extractSelectionExcerpt,
   fenceCode,
   formatArtifactQuote,
@@ -59,7 +63,13 @@ export interface SelectedLineExcerpt {
   lines: LineRange | undefined
   /** Whether `lines` count the lines of the old version of a diff. */
   beforeChange?: boolean | undefined
-  /** Lazily produces the selected line text when Copy/Quote is invoked. */
+  /** True when originating from a diff view (including mixed OLD+NEW hunks). */
+  isDiff?: boolean | undefined
+  /** True when a diff selection spans both deletions and additions. */
+  patch?: boolean | undefined
+  oldLines?: LineRange | undefined
+  newLines?: LineRange | undefined
+  /** Lazily produces the selected line text when Copy/Quote/Comment is invoked. */
   getText: () => string
   language: string
   anchorRect: () => DOMRect | null
@@ -104,6 +114,69 @@ interface ToolbarTarget {
 
 /** What a placement of the toolbar reads from its target. */
 type ToolbarPlacementTarget = Pick<ToolbarTarget, 'anchor' | 'rects' | 'nativeSelection'>
+
+const INLINE_COMMENT_OVERLAY_ATTR = 'data-inline-comment-overlay'
+
+function nodeInInlineOverlay(node: Node | null | undefined): boolean {
+  for (let current: Node | null | undefined = node; current;) {
+    if (current instanceof Element && current.hasAttribute(INLINE_COMMENT_OVERLAY_ATTR))
+      return true
+    const parent: Node | null = current.parentNode
+    if (parent) {
+      current = parent
+    }
+    else if (current instanceof ShadowRoot) {
+      current = current.host
+    }
+    else {
+      break
+    }
+  }
+  return false
+}
+
+function eventInInlineOverlay(event: Event): boolean {
+  if (typeof event.composedPath === 'function') {
+    for (const item of event.composedPath()) {
+      if (item instanceof Element && item.hasAttribute(INLINE_COMMENT_OVERLAY_ATTR))
+        return true
+    }
+    return false
+  }
+  return event.target instanceof Node && nodeInInlineOverlay(event.target)
+}
+
+function findChatRowContext(ranges: readonly Range[], boundary: Element): { messageSeq: number, messageId: string, rowEl: Element } | { pending: true } | undefined {
+  const first = ranges[0]
+  if (!first)
+    return undefined
+  let current: Element | null = elementOf(first.startContainer)
+  while (current && current !== boundary) {
+    if (current.hasAttribute('data-seq')) {
+      const seq = Number.parseInt(current.getAttribute('data-seq') ?? '', 10)
+      if (Number.isSafeInteger(seq) && seq >= 1) {
+        return {
+          messageSeq: seq,
+          messageId: current.getAttribute('data-message-id') ?? '',
+          rowEl: current,
+        }
+      }
+      if (current.hasAttribute('data-chat-row-id'))
+        return { pending: true }
+    }
+    else if (current.hasAttribute('data-chat-row-id')) {
+      return { pending: true }
+    }
+    if (current.parentElement) {
+      current = current.parentElement
+    }
+    else {
+      const root = current.getRootNode()
+      current = root instanceof ShadowRoot ? root.host : null
+    }
+  }
+  return undefined
+}
 
 /** The element that holds `node`, or `node` itself when it is an element. */
 function elementOf(node: Node): Element | null {
@@ -222,8 +295,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       setSelectionActive(false)
       return null
     }
+    if (nodeInInlineOverlay(selection.anchorNode) || nodeInInlineOverlay(selection.focusNode)) {
+      setSelectionActive(false)
+      return null
+    }
     const resolved = resolveSelectionInContainer(selection, wrapperRef)
-    if (!resolvedSelectionHasText(selection, resolved)) {
+    if (!resolvedSelectionHasText(selection, resolved) || resolved.ranges.some(r => nodeInInlineOverlay(r.startContainer) || nodeInInlineOverlay(r.endContainer))) {
       setSelectionActive(false)
       return null
     }
@@ -241,6 +318,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       return null
     return {
       selection,
+      ranges: resolved.ranges,
       identity: textSelectionIdentity(selection, resolved.ranges),
       excerpt,
       quoteContext: props.resolveQuoteContext?.(resolved.ranges),
@@ -261,6 +339,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const handleMouseDown = (e: MouseEvent) => {
+    if (eventInInlineOverlay(e)) {
+      mouseDownPoint = undefined
+      if (untrack(activeSource) !== 'lines')
+        hidePopover()
+      return
+    }
     mouseDownPoint = { x: e.clientX, y: e.clientY }
     // Capture-phase document listener owns dismissal in `'lines'` mode so
     // Shadow DOM gutter Shift+clicks survive between pointerdown and pointerup.
@@ -508,7 +592,30 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         return
       }
       if (action === 'comment') {
-        if (commentContext?.()?.start(lineExcerpt.lines, lineExcerpt.beforeChange === true))
+        const quotedHunk = lineExcerpt.getText()
+        let commentTarget: SelectionCommentTarget | undefined
+        if (lineExcerpt.isDiff || lineExcerpt.patch || lineExcerpt.beforeChange || lineExcerpt.oldLines) {
+          const side = lineExcerpt.patch
+            ? ReviewCommentSide.BOTH
+            : lineExcerpt.beforeChange
+              ? ReviewCommentSide.OLD
+              : ReviewCommentSide.NEW
+          commentTarget = {
+            kind: 'file_diff',
+            side,
+            oldLines: lineExcerpt.oldLines ?? (side === ReviewCommentSide.OLD ? lineExcerpt.lines : undefined),
+            newLines: lineExcerpt.newLines ?? (side === ReviewCommentSide.NEW ? lineExcerpt.lines : undefined),
+            quotedHunk,
+          }
+        }
+        else if (lineExcerpt.lines) {
+          commentTarget = {
+            kind: 'file_lines',
+            lines: lineExcerpt.lines,
+            quotedHunk,
+          }
+        }
+        if (commentTarget && commentContext?.()?.start(commentTarget))
           dismissLineSelection()
         return
       }
@@ -578,11 +685,102 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         hidePopover()
     }
     if (action === 'comment') {
-      // A selection over prose, or over both versions of a diff, has no lines of one version.
-      const source = text?.excerpt.length === 1
-        ? text.excerpt[0]?.source
-        : undefined
-      if (commentContext?.()?.start(source?.lines, source?.beforeChange === true))
+      const commentHandler = commentContext?.()
+      if (!commentHandler)
+        return
+      let commentTarget: SelectionCommentTarget | undefined
+      if (element && quoteContext?.artifactId && quoteContext?.revisionId) {
+        commentTarget = {
+          kind: 'artifact',
+          artifactId: quoteContext.artifactId,
+          artifactRevisionId: quoteContext.revisionId,
+          artifactOrdinal: Number.parseInt(quoteContext.revision, 10) || 1,
+          artifactTitle: quoteContext.title,
+          elementId: quoteContext.elementId,
+          elementLabel: quoteContext.element,
+          quoteExact: element.excerpt,
+          quotePrefix: '',
+          quoteSuffix: '',
+          quotedHunk: element.excerpt,
+        }
+      }
+      else if (text !== null) {
+        const ranges = text.ranges
+        if (quoteContext?.artifactId && quoteContext?.revisionId) {
+          const snippet = extractQuoteContextFromRanges(ranges, wrapperRef)
+          const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')
+          commentTarget = {
+            kind: 'artifact',
+            artifactId: quoteContext.artifactId,
+            artifactRevisionId: quoteContext.revisionId,
+            artifactOrdinal: Number.parseInt(quoteContext.revision, 10) || 1,
+            artifactTitle: quoteContext.title,
+            elementId: quoteContext.elementId,
+            elementLabel: quoteContext.element,
+            quoteExact: snippet.exact || quotedHunk,
+            quotePrefix: snippet.prefix,
+            quoteSuffix: snippet.suffix,
+            quotedHunk,
+          }
+        }
+        else {
+          const chatCtx = findChatRowContext(ranges, wrapperRef)
+          if (chatCtx && 'messageSeq' in chatCtx) {
+            const snippet = extractQuoteContextFromRanges(ranges, chatCtx.rowEl)
+            const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')
+            commentTarget = {
+              kind: 'chat_message',
+              messageSeq: chatCtx.messageSeq,
+              messageId: chatCtx.messageId,
+              quoteExact: snippet.exact || quotedHunk,
+              quotePrefix: snippet.prefix,
+              quoteSuffix: snippet.suffix,
+              quotedHunk,
+            }
+          }
+          else if (!chatCtx && text.excerpt.length === 1 && text.excerpt[0]?.source && (text.excerpt[0].source.isDiff || text.excerpt[0].source.lines)) {
+            const src = text.excerpt[0].source
+            const quotedHunk = src.rawText ?? text.excerpt[0].markdown
+            if (src.isDiff || src.patch || src.oldLines || src.beforeChange) {
+              const side = src.patch
+                ? ReviewCommentSide.BOTH
+                : src.beforeChange
+                  ? ReviewCommentSide.OLD
+                  : ReviewCommentSide.NEW
+              commentTarget = {
+                kind: 'file_diff',
+                side,
+                oldLines: src.oldLines ?? (side === ReviewCommentSide.OLD ? src.lines : undefined),
+                newLines: src.newLines ?? (side === ReviewCommentSide.NEW ? src.lines : undefined),
+                quotedHunk,
+              }
+            }
+            else if (src.lines) {
+              commentTarget = {
+                kind: 'file_lines',
+                lines: src.lines,
+                quotedHunk,
+              }
+            }
+          }
+          else if (!chatCtx) {
+            const snippet = extractQuoteContextFromRanges(ranges, wrapperRef)
+            const mdLines = extractMarkdownSourceLines(ranges)
+            const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')
+            if (quotedHunk) {
+              commentTarget = {
+                kind: 'file_quote',
+                quoteExact: snippet.exact || quotedHunk,
+                quotePrefix: snippet.prefix,
+                quoteSuffix: snippet.suffix,
+                lines: mdLines,
+                quotedHunk,
+              }
+            }
+          }
+        }
+      }
+      if (commentTarget && commentHandler.start(commentTarget))
         finishAction()
       return
     }
@@ -641,7 +839,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented)
+    if (event.defaultPrevented || eventInInlineOverlay(event))
       return
     const target = event.target
     if (event.shiftKey && (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End')) {
@@ -702,7 +900,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     const handleMouseUp = (event: MouseEvent) => {
       const down = mouseDownPoint
       mouseDownPoint = undefined
-      if (!(event.target instanceof Node) || popoverRef?.contains(event.target))
+      if (!(event.target instanceof Node) || popoverRef?.contains(event.target) || eventInInlineOverlay(event))
         return
       const dragged = down !== undefined && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_DISTANCE_PX
       scheduleShowForSelection(dragged

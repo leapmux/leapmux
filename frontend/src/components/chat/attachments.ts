@@ -4,6 +4,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AttachmentCapabilities } from './providers/registry'
 import type { AttachmentKind } from '~/generated/contracts/attachment-media'
 import type { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
+import type { ReviewDraftAttachmentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { batch, createSignal } from 'solid-js'
 import { MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM, MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
 import { ATTACHMENT_MEDIA_AUDIO_MIME, ATTACHMENT_MEDIA_DOCUMENT_MIME, ATTACHMENT_MEDIA_IMAGE_MIME, ATTACHMENT_MEDIA_KIND } from '~/generated/contracts/attachment-media'
@@ -356,6 +357,15 @@ export function totalAttachmentSize(attachments: readonly FileAttachment[]): num
 /** Convert client file attachments to protobuf `Attachment` init shapes. */
 export function toProtoAttachments(attachments: readonly FileAttachment[]): MessageInitShape<typeof AttachmentSchema>[] {
   return attachments.map(({ filename, mimeType, data }) => ({ filename, mimeType, data }))
+}
+
+export function toReviewDraftAttachments(attachments: readonly FileAttachment[]): MessageInitShape<typeof ReviewDraftAttachmentSchema>[] {
+  return attachments.map(({ filename, mimeType, data, size }) => ({
+    filename,
+    mimeType,
+    data,
+    sizeBytes: BigInt(size),
+  }))
 }
 
 async function fileFromEntry(entry: FileSystemFileEntry): Promise<File> {

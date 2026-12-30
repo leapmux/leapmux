@@ -984,6 +984,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, dispatchPlain, svc.handleListReviewMarks)
 	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, dispatchTracked, svc.handleMarkFileReviewed)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, dispatchPlain, svc.handleListReviewDraftComments)
+	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, dispatchPlain, svc.handleGetReviewDraftAttachment)
 	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, dispatchTracked, svc.handleSaveReviewDraftComment)
 	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, dispatchTracked, svc.handleClaimReviewDraftComments)
 	registerUserOnly(d, leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, dispatchTracked, svc.handleReleaseReviewDraftComments)

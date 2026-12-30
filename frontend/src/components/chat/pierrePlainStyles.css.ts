@@ -47,6 +47,12 @@ export const plainCodeRow = style({
   display: 'contents',
 })
 
+export const plainCodeAnnotationRow = style({
+  gridColumn: '1 / -1',
+  whiteSpace: 'normal',
+  minWidth: 0,
+})
+
 /**
  * Shared gutter and content base rules kept as `StyleRule` objects rather than
  * compiled classes because vanilla-extract only guarantees rule order within a
@@ -70,6 +76,9 @@ export const plainCodeGutterCellRule: StyleRule = {
   selectors: {
     '&[data-selected-line]': {
       backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+    },
+    '&[data-commented-line]': {
+      backgroundColor: 'var(--primary-subtle)',
     },
     '[data-selectable-gutter] &:not([data-elision-row])': {
       cursor: 'pointer',

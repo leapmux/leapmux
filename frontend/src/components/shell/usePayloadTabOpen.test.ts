@@ -6,7 +6,7 @@ import { workerGit } from '~/api/workerRpc'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabArtifactViewMode, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { browserTabPayload } from '~/lib/tabPayload'
@@ -427,5 +427,65 @@ describe('handleFileOpen', () => {
       setStorageAccountForTests('test-account-default')
       lookup.mockRestore()
     }
+  }))
+
+  it('preserves forceModes diff view on already-open Working tabs and newly opened tabs without coercing to working', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId, rootTileId } = harness
+    const publisher = createCanonicalTabPublisher(harness)
+    const stores = createTestTabStores(workspaceId)
+    publisher.publish(TabType.FILE, 'file-1', {
+      workspaceId,
+      tileId: rootTileId,
+      workerId: 'w-1',
+      position: 'a',
+    })
+    stores.metadata.patch('file-1', {
+      filePath: '/repo/app.ts',
+      workingDir: '/repo',
+      fileViewMode: 'working',
+    })
+
+    const registerPayload = vi.fn(async () => true)
+    const payload = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({
+        workerId: 'w-1',
+        workingDir: '/repo',
+        homeDir: '/home/test',
+        gitToplevel: '/repo',
+      }),
+      diffView: () => 'unified',
+    })
+
+    const existingOk = await payload.handleFileOpen('/repo/app.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-staged' },
+    })
+    expect(existingOk).toBe(true)
+    expect(harness.submittedCommands.at(-1)?.kind).toEqual({
+      case: 'setTabPresentation',
+      value: expect.objectContaining({
+        fileViewMode: TabFileViewMode.UNIFIED_DIFF,
+        fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
+      }),
+    })
+
+    const newOk = await payload.handleFileOpen('/repo/other.ts', undefined, {
+      workerId: 'w-1',
+      workingDir: '/repo',
+      workspaceId,
+      forceModes: { fileViewMode: 'split-diff', fileDiffBase: 'merge-base-vs-working' },
+    })
+    expect(newOk).toBe(true)
+    expect(registerPayload).toHaveBeenCalledWith(expect.objectContaining({
+      presentation: expect.objectContaining({
+        fileViewMode: expect.any(Number),
+        fileDiffBase: expect.any(Number),
+      }),
+    }))
   }))
 })

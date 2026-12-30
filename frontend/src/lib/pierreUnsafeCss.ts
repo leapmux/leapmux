@@ -36,6 +36,14 @@ const PIERRE_SHARED_UNSAFE_CSS = `
 [data-expand-line] {
   border-radius: var(--radius-small);
 }
+
+[data-column-number][data-commented-line] {
+  background-color: var(--primary-subtle);
+}
+
+[data-line-annotation] {
+  white-space: normal;
+}
 `
 
 /** Shadow DOM overrides for `@pierre/diffs` `File` hosts (`ReadResultView`). */

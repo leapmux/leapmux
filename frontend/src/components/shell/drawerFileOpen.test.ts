@@ -8,6 +8,8 @@ function setup(start: MobileOverlay, mobile = true) {
   const state = createMobileOverlayState()
   if (start === 'sheet')
     state.toggleSheet()
+  else if (start === 'drafts')
+    state.openDrafts()
   else if (start !== 'none')
     state.openDrawer(start)
   const focusFile = vi.fn(() => expect(state.overlay(), 'a closed drawer gives the focus free').toBe('none'))

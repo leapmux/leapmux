@@ -5,15 +5,17 @@ import type { ArtifactPublicationRow } from '~/components/chat/model/artifactPub
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import { create } from '@bufbuild/protobuf'
 import Globe from 'lucide-solid/icons/globe'
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show, useContext } from 'solid-js'
 import { MarkdownTocHost } from '~/components/chat/markdownToc/MarkdownTocHost'
 import { useRequestReadiness } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
+import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { ArtifactAddressSchema, ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { extractUrlHost } from '~/lib/url'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { clippedText } from '~/styles/shared.css'
 import { ArtifactActions } from './ArtifactActions'
 import { peekCachedArtifactBody } from './artifactData'
@@ -173,12 +175,23 @@ export function ArtifactInline(props: {
     ? props.publication.provenance
     : undefined
   const browserHost = () => extractUrlHost(browserProvenance()?.sanitizedUrl) || 'Browser'
+  const draftComments = useContext(DraftCommentsContext)
+  const [cardEl, setCardEl] = createSignal<HTMLElement | undefined>(undefined)
+  const inlineArtifactDrafts = createMemo(() => {
+    const workerId = props.context?.workerId
+    if (props.measure || !draftComments || !workerId)
+      return []
+    return draftComments.draftsForArtifact(workerId, props.publication.artifactId, props.publication.revisionId)
+      .map(entry => entry.comment)
+  })
   const hasBody = () => effectiveBody() !== undefined || reservedHeight() !== undefined || hasDeterministicInlineStage()
 
   return (
     <section
+      ref={setCardEl}
       class={artifactCard}
       aria-label={props.publication.title}
+      data-artifact-id={props.publication.artifactId}
       data-artifact-revision={props.publication.revisionId}
       data-artifact-title={props.publication.title}
       data-artifact-ordinal={props.publication.ordinal}
@@ -324,6 +337,14 @@ export function ArtifactInline(props: {
             </Show>
           </div>
         )}
+      </Show>
+      <Show when={!props.measure && inlineArtifactDrafts().length > 0}>
+        <FloatingCommentOverlay
+          container={cardEl}
+          workerId={() => props.context?.workerId ?? ''}
+          comments={inlineArtifactDrafts}
+          disabled={props.context?.workspaceArchived}
+        />
       </Show>
     </section>
   )

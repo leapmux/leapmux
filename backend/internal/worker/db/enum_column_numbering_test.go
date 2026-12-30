@@ -113,7 +113,8 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"worker_settings.color", "UPDATE worker_settings SET color = ?", "SELECT typeof(color), color FROM worker_settings", 1, int64(leapmuxv1.WorkerColor_WORKER_COLOR_ROSE), nil, true},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
 		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
-		{"review_draft_comments.side", "UPDATE review_draft_comments SET side = ?", "SELECT typeof(side), side FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW), nil, false},
+		{"review_draft_comments.side", "UPDATE review_draft_comments SET side = ?1, anchor_kind = CASE WHEN ?1 IS NULL THEN 2 ELSE 1 END", "SELECT typeof(side), side FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_BOTH), nil, true},
+		{"review_draft_comments.anchor_kind", "UPDATE review_draft_comments SET anchor_kind = ?1, side = CASE WHEN ?1 = 1 THEN 1 ELSE NULL END", "SELECT typeof(anchor_kind), anchor_kind FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_CHAT_MESSAGE), nil, false},
 		{"usage_accounts.agent_provider", "UPDATE usage_accounts SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_accounts", 1, slices.Max(providers), providers, false},
 		{"usage_events.agent_provider", "UPDATE usage_events SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_events", 1, slices.Max(providers), providers, false},
 		{"usage_events.source_origin", "UPDATE usage_events SET source_origin = ?", "SELECT typeof(source_origin), source_origin FROM usage_events", 1, 2, nil, false},
@@ -169,7 +170,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO worker_settings (singleton, display_name, icon, color) VALUES (1, '', 'os:linux', 1)",
 		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO agent_memory_objects (agent_id, object_id, start_change_id) VALUES ('enum-owner', 'memory/enum', 'start')",
-		"INSERT INTO review_draft_comments (id, user_id, repo_root, branch_name, file_path, start_line, end_line, side, body, created_at) VALUES ('enum-draft', 'enum-user', '/repo', 'main', 'a.go', 1, 1, 1, 'body', '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO review_draft_comments (id, user_id, repo_root, branch_name, anchor_kind, file_path, side, new_start_line, new_end_line, body, created_at) VALUES ('enum-draft', 'enum-user', '/repo', 'main', 1, 'a.go', 2, 1, 1, 'body', '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO usage_accounts (id, agent_provider, identity_key) VALUES ('enum-usage-acct', 1, 'claude:enum')",
 		"INSERT INTO usage_events (id, agent_provider, dedup_key, source_origin, occurred_at, cost_source) VALUES ('enum-usage-evt', 1, 'enum-dedup', 1, '2026-01-01T00:00:00.000Z', 5)",
 		"INSERT INTO usage_hourly_rollups (utc_hour_bucket, agent_provider, source_origin, cost_source) VALUES ('2026-01-01T00:00:00Z', 1, 1, 5)",
@@ -683,9 +684,15 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "review_draft_comments.side",
-			check:        "CHECK (side BETWEEN 1 AND 2)",
-			lastAccepted: int32(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW),
+			check:        "CHECK (side BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_BOTH),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ReviewCommentSide_name),
+		},
+		{
+			column:       "review_draft_comments.anchor_kind",
+			check:        "CHECK (anchor_kind BETWEEN 1 AND 5)",
+			lastAccepted: int32(leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_CHAT_MESSAGE),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ReviewCommentAnchorKind_name),
 		},
 		{
 			column:       "usage_events.source_origin",
@@ -1278,4 +1285,69 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 	require.NoError(t, store.QueryRowContext(t.Context(),
 		"SELECT COUNT(*) FROM tab_locations WHERE tab_id = 'browser-tab'").Scan(&browserCount))
 	assert.Equal(t, 1, browserCount)
+}
+
+func TestReviewDraftCommentsSchemaConstraints(t *testing.T) {
+	t.Parallel()
+
+	store := integerEnumStore(t)
+
+	// Invalid scope: empty workspace_id and empty repo_root/branch_name.
+	_, err := store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comments (id, user_id, workspace_id, repo_root, branch_name, anchor_kind, body, created_at)
+		VALUES ('bad-scope', 'u1', '', '', '', 2, 'body', '2026-01-01T00:00:00.000Z')
+	`)
+	assert.ErrorContains(t, err, "CHECK constraint failed")
+
+	// FILE_DIFF requires non-null side.
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comments (id, user_id, workspace_id, anchor_kind, side, body, created_at)
+		VALUES ('diff-null-side', 'u1', 'ws-1', 1, NULL, 'body', '2026-01-01T00:00:00.000Z')
+	`)
+	assert.ErrorContains(t, err, "CHECK constraint failed")
+
+	// Non-FILE_DIFF requires NULL side.
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comments (id, user_id, workspace_id, anchor_kind, side, body, created_at)
+		VALUES ('lines-with-side', 'u1', 'ws-1', 2, 1, 'body', '2026-01-01T00:00:00.000Z')
+	`)
+	assert.ErrorContains(t, err, "CHECK constraint failed")
+
+	// Invalid paired line ranges: end < start or start = 0 with end > 0.
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comments (id, user_id, workspace_id, anchor_kind, old_start_line, old_end_line, body, created_at)
+		VALUES ('bad-old-range', 'u1', 'ws-1', 2, 5, 3, 'body', '2026-01-01T00:00:00.000Z')
+	`)
+	assert.ErrorContains(t, err, "CHECK constraint failed")
+
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comments (id, user_id, workspace_id, anchor_kind, new_start_line, new_end_line, body, created_at)
+		VALUES ('bad-new-zero', 'u1', 'ws-1', 2, 0, 2, 'body', '2026-01-01T00:00:00.000Z')
+	`)
+	assert.ErrorContains(t, err, "CHECK constraint failed")
+
+	// Valid workspace-scoped artifact comment + attachment cascade delete + empty filename rejection.
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comments (id, user_id, workspace_id, anchor_kind, artifact_id, artifact_revision_id, artifact_ordinal, artifact_title, body, created_at)
+		VALUES ('art-1', 'u1', 'ws-1', 4, 'a1', 'r1', 1, 'Plan', 'Looks good', '2026-01-01T00:00:00.000Z')
+	`)
+	require.NoError(t, err)
+
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comment_attachments (id, comment_id, ordinal, filename, mime_type, data, size_bytes)
+		VALUES ('att-bad', 'art-1', 0, '', 'image/png', X'01', 1)
+	`)
+	assert.ErrorContains(t, err, "CHECK constraint failed")
+
+	_, err = store.ExecContext(t.Context(), `
+		INSERT INTO review_draft_comment_attachments (id, comment_id, ordinal, filename, mime_type, data, size_bytes)
+		VALUES ('att-1', 'art-1', 0, 'shot.png', 'image/png', X'89504E47', 4)
+	`)
+	require.NoError(t, err)
+
+	_, err = store.ExecContext(t.Context(), `DELETE FROM review_draft_comments WHERE id = 'art-1'`)
+	require.NoError(t, err)
+	var attCount int
+	require.NoError(t, store.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM review_draft_comment_attachments WHERE comment_id = 'art-1'`).Scan(&attCount))
+	assert.Equal(t, 0, attCount, "deleting a draft comment must cascade-delete its attachments")
 }

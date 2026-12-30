@@ -1,13 +1,14 @@
 import type { JSX } from 'solid-js'
-import { For } from 'solid-js'
+import { For, Show } from 'solid-js'
 import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
 import { nextRovingValue } from '~/lib/rovingFocus'
 import * as styles from './FilterTabBar.css'
 
-/** One tab: the value it selects, and the text it shows. */
+/** One tab: the value it selects, the text it shows, and an optional live count. */
 export interface FilterTab<K extends string> {
   key: K
   label: string
+  count?: number | undefined
 }
 
 export interface FilterTabBarProps<K extends string> {
@@ -87,7 +88,12 @@ export function FilterTabBar<K extends string>(props: FilterTabBarProps<K>): JSX
             onClick={() => selectTab(tab.key)}
             data-testid={props.tabTestId?.(tab.key)}
           >
-            {tab.label}
+            <span>{tab.label}</span>
+            <Show when={tab.count !== undefined}>
+              <span class={styles.tabCount} data-testid={props.tabTestId ? `${props.tabTestId(tab.key)}-count` : undefined}>
+                {tab.count}
+              </span>
+            </Show>
           </button>
         )}
       </For>

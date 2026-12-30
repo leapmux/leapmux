@@ -3,7 +3,10 @@ import type { ArtifactPromotion } from './ArtifactActions'
 import type { ArtifactRevisionCandidate } from './artifactDiscovery'
 import type { ArtifactInlineContext } from './artifactInlineContext'
 import type { MarkdownArtifactCandidate } from '~/lib/markdownSegments'
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createMemo, createSignal, Show, useContext } from 'solid-js'
+import { Dynamic } from 'solid-js/web'
+import { FloatingCommentOverlayContext } from '~/components/review/floatingCommentOverlayContext'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { ArtifactActions } from './ArtifactActions'
 import { artifactViewAddress } from './artifactData'
 import { ArtifactDelimited, CopyDelimitedMarkdown } from './ArtifactDelimited'
@@ -39,6 +42,7 @@ export function ArtifactOccurrence(props: {
   renderHost?: ((artifactActions: JSX.Element, openInTab: () => (() => void) | undefined) => JSX.Element) | undefined
   children?: JSX.Element
 }): JSX.Element {
+  const OverlayComponent = useContext(FloatingCommentOverlayContext)
   const [saveError, setSaveError] = createSignal('')
   const locator = () => {
     const candidate = props.candidate
@@ -261,14 +265,30 @@ export function ArtifactOccurrence(props: {
     </Show>
   )
 
+  const draftComments = useContext(DraftCommentsContext)
+  const [wrapperEl, setWrapperEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const occurrenceDrafts = createMemo(() => {
+    const workerId = props.context?.workerId
+    const ref = revision()?.ref
+    if (props.measure || !draftComments || !workerId || !ref?.artifactId || !ref.revisionId)
+      return []
+    return draftComments.draftsForArtifact(workerId, ref.artifactId, ref.revisionId)
+      .map(entry => entry.comment)
+  })
+  const mountOverlay = () => !props.measure && revision() !== undefined && occurrenceDrafts().length > 0
+
   return (
     <div
+      ref={setWrapperEl}
       style={showFrame()
         ? undefined
-        : { display: 'contents' }}
+        : mountOverlay()
+          ? { position: 'relative' }
+          : { display: 'contents' }}
       class={showFrame()
         ? artifactOccurrenceFrame
         : undefined}
+      data-artifact-id={revision()?.ref?.artifactId}
       data-artifact-revision={revision()?.ref?.revisionId}
       data-artifact-title={revision()?.title || (locator() !== undefined
         ? title()
@@ -316,6 +336,15 @@ export function ArtifactOccurrence(props: {
             {renderActions()}
           </div>
         </Show>
+      </Show>
+      <Show when={mountOverlay() && OverlayComponent}>
+        <Dynamic
+          component={OverlayComponent}
+          container={wrapperEl}
+          workerId={() => props.context?.workerId ?? ''}
+          comments={occurrenceDrafts}
+          disabled={props.context?.workspaceArchived}
+        />
       </Show>
     </div>
   )

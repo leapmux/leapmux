@@ -3,7 +3,7 @@ title: "Eine Änderung prüfen und Kommentare senden"
 description: "Änderungen eines Agents auf einem Branch lesen, Zeilen kommentieren, alle Kommentare gesammelt senden, dann committen, pushen und einen Pull Request öffnen."
 type: docs
 weight: 2
-source_blob: 3c5174fe3a9a7c8a38e851c2b8af965d8686999b
+source_blob: 59cbc6f223d8c43c1861817ca817b2e9caadfc65
 ---
 
 Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen prüfen: Sie lesen den Diff, kommentieren Zeilen, prüfen die Korrektur und pushen das Ergebnis.
@@ -19,16 +19,16 @@ Diese Anleitung zeigt, wie Sie die Arbeit eines Agents wie die eines Kollegen pr
 1. Wählen Sie den Tab des Agents aus. Der Abschnitt **Files** auf der rechten Seite zeigt den Ordner dieses Agents. Wenn die rechte Seitenleiste ausgeblendet ist, drücken Sie `⇧⌘]` / `Ctrl+Shift+]`.
 2. Wählen Sie **Branch** aus. Die Liste zeigt jede Datei, die vom Basis-Branch abweicht, zum Beispiel von `main`. Dazu zählen die Commits des Branches, die nicht committeten Änderungen und die neuen Dateien.
 3. Klicken Sie auf eine Datei. Der Diff öffnet sich in einem Tab. Wenn Sie gleichzeitig den Chat sehen möchten, klicken Sie in der Tab-Leiste auf **Split Vertically**. Klicken Sie mit der rechten Maustaste auf den Datei-Tab, wählen Sie **Move to Tile** und dann die leere Kachel aus.
-4. Ziehen Sie mit der Maus über die Zeilennummern der Zeilen, die Sie besprechen möchten, und klicken Sie in der kleinen Symbolleiste auf **Comment**. Schreiben Sie Ihren Kommentar in das Feld unter der Datei und klicken Sie auf **Add Comment**. Ein Beispiel:
+4. Ziehen Sie mit der Maus über die Zeilennummern der Zeilen, die Sie besprechen möchten – auch über gelöschte und hinzugefügte Zeilen zusammen –, und klicken Sie in der kleinen Symbolleiste auf **Comment**. Schreiben Sie Ihren Kommentar in Markdown in die Inline-Karte, klicken Sie bei Bedarf auf **Attach File** und klicken Sie auf **Add Comment**. Ein Beispiel:
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   Der Kommentar ist ein Entwurf. Der Agent erhält ihn noch nicht.
+   Der Kommentar ist ein Entwurf. Der Agent erhält ihn noch nicht. Sie können auch Text in gerendertem Markdown, in einer HTML-Vorschau, in einem Artefakt oder in einer Chat-Nachricht markieren, um dort einen Kommentarentwurf hinzuzufügen.
 5. Wenn Sie die ganze Datei gelesen haben, schalten Sie über dem Diff **Mark Viewed** (als angesehen markieren) ein. Die Liste zeigt dann, wie viele Dateien Sie angesehen haben.
 6. Wiederholen Sie die Schritte 3 bis 5 für die anderen Dateien.
-7. Klicken Sie unter der Datei auf die Schaltfläche, die Ihre Entwürfe zählt, zum Beispiel **Send 3 Review Comments**. Der Agent erhält alle Kommentare in einer einzigen Nachricht, jeweils mit dem Pfad, den Zeilennummern und dem Code.
+7. Öffnen Sie **Drafts** in der Titelleiste oder unter einer Datei, um Ihre Entwürfe aus jedem Tab heraus anzusehen, zu bearbeiten oder direkt anzuspringen, wählen Sie den Empfänger im Menü **Target Agent** und klicken Sie auf die Senden-Schaltfläche (zum Beispiel **Send 3 Comments**). Der Agent erhält alle Kommentare in einer einzigen Nachricht, jeweils mit der Stelle, dem zitierten Ausschnitt und den Anhängen. Große Mengen an Kommentaren werden automatisch in geordnete Teile aufgeteilt.
 8. Beobachten Sie den Diff. Er folgt der Datei, sodass Sie die Korrektur sehen, sobald der Agent sie speichert.
 9. Wenn sich eine Datei ändert, nachdem Sie sie markiert haben, verliert sie in der Liste das Badge **Viewed**. Öffnen Sie die Datei noch einmal und klicken Sie darunter auf **Since Last Review**. Der Diff zeigt dann nur, was sich seit Ihrer Markierung geändert hat.
 10. Klicken Sie auf **New Terminal**, öffnen Sie das Terminal im selben Ordner und führen Sie die Prüfung Ihres Projekts aus, zum Beispiel `npm test`.

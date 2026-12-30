@@ -1,16 +1,20 @@
 import type {
+  DiffLineAnnotation,
   FileContents,
   FileDiffMetadata,
   FileDiffOptions,
   FileOptions,
   HighlighterTypes,
+  LineAnnotation,
   PostRenderPhase,
 } from '@pierre/diffs'
 import type { WorkerPoolManager } from '@pierre/diffs/worker'
 import type { Accessor } from 'solid-js'
 import {
+  areDiffLineAnnotationsEqual,
   areDiffRenderOptionsEqual,
   areFileRenderOptionsEqual,
+  areLineAnnotationsEqual,
   areOptionsEqual,
   areThemesEqual,
   File,
@@ -38,12 +42,13 @@ interface HighlightConfirmationKey {
   themeKey: string
 }
 
-interface RenderSnapshot<TTarget extends { cacheKey: string }, TOptions> {
+interface RenderSnapshot<TTarget extends { cacheKey: string }, TOptions, TAnnotation> {
   container: HTMLElement
   target: TTarget
   targetKey: string
   themeKey: string
   options: TOptions
+  lineAnnotations: readonly TAnnotation[]
 }
 
 class ManagedPierreFile<LAnnotation = undefined, Caret = undefined> extends File<LAnnotation, Caret> {
@@ -96,6 +101,7 @@ export interface PierreFileSurfaceParams<LAnnotation = undefined, Caret = undefi
   container: Accessor<HTMLElement | undefined>
   file: Accessor<PierreFileContents | undefined>
   options: Accessor<PierreFileSurfaceOptions<LAnnotation, Caret>>
+  lineAnnotations?: Accessor<readonly LineAnnotation<LAnnotation>[] | undefined>
   paused?: Accessor<boolean>
   selecting?: Accessor<boolean>
   onPostRender?: (
@@ -109,6 +115,7 @@ export interface PierreDiffSurfaceParams<LAnnotation = undefined, Caret = undefi
   container: Accessor<HTMLElement | undefined>
   fileDiff: Accessor<PierreDiffMetadata | undefined>
   options: Accessor<PierreDiffSurfaceOptions<LAnnotation, Caret>>
+  lineAnnotations?: Accessor<readonly DiffLineAnnotation<LAnnotation>[] | undefined>
   paused?: Accessor<boolean>
   selecting?: Accessor<boolean>
   onPostRender?: (
@@ -138,6 +145,7 @@ interface PierreSurfaceAdapter<
   TRequiredTarget extends TTarget & { cacheKey: string },
   TOptions extends { theme?: { light: string, dark: string } | string, themeType?: 'light' | 'dark' | 'system', unsafeCSS?: string },
   TInstance extends ManagedPierreInstance<TTarget, TOptions>,
+  TAnnotation,
 > {
   createInstance: (
     options: TOptions,
@@ -148,7 +156,12 @@ interface PierreSurfaceAdapter<
     instance: TInstance,
     fileContainer: HTMLElement,
     target: TRequiredTarget,
+    lineAnnotations: readonly TAnnotation[],
     forceRender: boolean,
+  ) => boolean
+  areAnnotationsEqual: (
+    left: readonly TAnnotation[],
+    right: readonly TAnnotation[],
   ) => boolean
   unsafeCSS: string
   isCacheConfirmed: (pool: WorkerPoolManager, target: TRequiredTarget, options: TOptions) => boolean
@@ -174,16 +187,18 @@ function createPierreSurface<
     onPostRender?: (fileContainer: HTMLElement, instance: TInstance, phase: PostRenderPhase) => void
   },
   TInstance extends ManagedPierreInstance<TTarget, TOptions>,
+  TAnnotation,
 >(
   params: {
     container: Accessor<HTMLElement | undefined>
     target: Accessor<TRequiredTarget | undefined>
     options: Accessor<TCallerOptions>
+    lineAnnotations?: Accessor<readonly TAnnotation[] | undefined> | undefined
     paused?: Accessor<boolean> | undefined
     selecting?: Accessor<boolean> | undefined
     onPostRender?: ((container: HTMLElement, instance: TInstance, phase: PierrePostRenderPhase) => void) | undefined
   },
-  adapter: PierreSurfaceAdapter<TTarget, TRequiredTarget, TOptions, TInstance>,
+  adapter: PierreSurfaceAdapter<TTarget, TRequiredTarget, TOptions, TInstance, TAnnotation>,
 ): PierreSurfaceHandle<TInstance> {
   let instance: TInstance | undefined
   let pool: WorkerPoolManager | undefined
@@ -192,7 +207,8 @@ function createPierreSurface<
   let pendingOwnerRender = false
   let lastConfirmedHighlighted: HighlightConfirmationKey | null = null
   let pendingConfirmedHighlighted: HighlightConfirmationKey | null = null
-  let snapshot: RenderSnapshot<TRequiredTarget, TOptions> | null = null
+  let snapshot: RenderSnapshot<TRequiredTarget, TOptions, TAnnotation> | null = null
+  let renderedAnnotations: readonly TAnnotation[] = []
 
   const isHeld = (): boolean => (params.paused?.() ?? false) || (params.selecting?.() ?? false)
 
@@ -205,10 +221,11 @@ function createPierreSurface<
     lastConfirmedHighlighted = null
     pendingConfirmedHighlighted = null
     snapshot = null
+    renderedAnnotations = []
     prevContainer?.removeAttribute('data-pierre-highlighted')
   }
 
-  function isLiveHighlighted(inst: TInstance, active: RenderSnapshot<TRequiredTarget, TOptions>): boolean {
+  function isLiveHighlighted(inst: TInstance, active: RenderSnapshot<TRequiredTarget, TOptions, TAnnotation>): boolean {
     if (pool === undefined)
       return false
     return pool.isWorkingPool()
@@ -267,13 +284,16 @@ function createPierreSurface<
     }
     if (instance === undefined) {
       instance = adapter.createInstance(snapshot.options, pool, requestOwnerRender)
-      adapter.renderTarget(instance, snapshot.container, snapshot.target, forceRender)
+      renderedAnnotations = snapshot.lineAnnotations
+      adapter.renderTarget(instance, snapshot.container, snapshot.target, snapshot.lineAnnotations, forceRender)
       return
     }
     const optionsChanged = !areOptionsEqual(instance.options, snapshot.options)
     if (optionsChanged)
       instance.setOptions(snapshot.options)
-    adapter.renderTarget(instance, snapshot.container, snapshot.target, forceRender || optionsChanged)
+    const annotationsChanged = !adapter.areAnnotationsEqual(renderedAnnotations, snapshot.lineAnnotations)
+    renderedAnnotations = snapshot.lineAnnotations
+    adapter.renderTarget(instance, snapshot.container, snapshot.target, snapshot.lineAnnotations, forceRender || optionsChanged || annotationsChanged)
   }
 
   function requestOwnerRender(): void {
@@ -305,6 +325,7 @@ function createPierreSurface<
     const fileContainer = params.container()
     const target = params.target()
     const callerOptions = params.options()
+    const lineAnnotations = params.lineAnnotations?.() ?? []
     void syntaxThemeGeneration()
 
     if (disposed || status !== 'ready' || fileContainer === undefined || target === undefined) {
@@ -345,6 +366,7 @@ function createPierreSurface<
       targetKey: nextTargetKey,
       themeKey: nextThemeKey,
       options: nextOptions,
+      lineAnnotations,
     }
 
     if (hasPainted && untrack(isHeld)) {
@@ -417,12 +439,14 @@ export function createPierreFileSurface<LAnnotation = undefined, Caret = undefin
     PierreFileContents,
     PierreFileSurfaceOptions<LAnnotation, Caret>,
     FileOptions<LAnnotation, Caret>,
-    ManagedPierreFile<LAnnotation, Caret>
+    ManagedPierreFile<LAnnotation, Caret>,
+    LineAnnotation<LAnnotation>
   >(
     {
       container: params.container,
       target: params.file,
       options: params.options,
+      lineAnnotations: params.lineAnnotations,
       paused: params.paused,
       selecting: params.selecting,
       onPostRender: params.onPostRender,
@@ -430,7 +454,16 @@ export function createPierreFileSurface<LAnnotation = undefined, Caret = undefin
     {
       unsafeCSS: PIERRE_FILE_UNSAFE_CSS,
       createInstance: (options, pool, requestOwnerRender) => new ManagedPierreFile(options, pool, requestOwnerRender),
-      renderTarget: (inst, fileContainer, file, forceRender) => inst.render({ file, fileContainer, forceRender }),
+      // Always pass an array (never `undefined`) so `@pierre/diffs` clears Shadow DOM slots when transitioning to empty.
+      renderTarget: (inst, fileContainer, file, lineAnnotations, forceRender) => inst.render({
+        file,
+        fileContainer,
+        lineAnnotations: [...lineAnnotations],
+        forceRender,
+      }),
+      areAnnotationsEqual: (left, right) => left.length === right.length && left.every((ann, i) =>
+        areLineAnnotationsEqual(ann, right[i]!),
+      ),
       isCacheConfirmed: (pool, file, options) => {
         const cached = pool.getFileResultCache(file)
         return cached != null
@@ -454,12 +487,14 @@ export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefin
     PierreDiffMetadata,
     PierreDiffSurfaceOptions<LAnnotation, Caret>,
     FileDiffOptions<LAnnotation, Caret>,
-    ManagedPierreDiff<LAnnotation, Caret>
+    ManagedPierreDiff<LAnnotation, Caret>,
+    DiffLineAnnotation<LAnnotation>
   >(
     {
       container: params.container,
       target: params.fileDiff,
       options: params.options,
+      lineAnnotations: params.lineAnnotations,
       paused: params.paused,
       selecting: params.selecting,
       onPostRender: params.onPostRender,
@@ -467,7 +502,16 @@ export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefin
     {
       unsafeCSS: PIERRE_DIFF_UNSAFE_CSS,
       createInstance: (options, pool, requestOwnerRender) => new ManagedPierreDiff(options, pool, requestOwnerRender),
-      renderTarget: (inst, fileContainer, fileDiff, forceRender) => inst.render({ fileDiff, fileContainer, forceRender }),
+      // Always pass an array (never `undefined`) so `@pierre/diffs` clears Shadow DOM slots when transitioning to empty.
+      renderTarget: (inst, fileContainer, fileDiff, lineAnnotations, forceRender) => inst.render({
+        fileDiff,
+        fileContainer,
+        lineAnnotations: [...lineAnnotations],
+        forceRender,
+      }),
+      areAnnotationsEqual: (left, right) => left.length === right.length && left.every((ann, i) =>
+        areDiffLineAnnotationsEqual(ann, right[i]!),
+      ),
       isCacheConfirmed: (pool, fileDiff, options) => {
         const cached = pool.getDiffResultCache(fileDiff)
         return cached != null

@@ -29,6 +29,7 @@ import type { BranchMenuActions, BranchRefActions } from '~/components/workspace
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactAddressSchema, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { ImperativeRef } from '~/lib/imperativeRef'
@@ -42,6 +43,7 @@ import type { BackgroundTaskItem, TabTaskScope } from '~/stores/chatBackgroundTa
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { createControlStore } from '~/stores/control.store'
+import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
@@ -177,6 +179,7 @@ interface TileRendererOpts {
     agentActivityStore: AgentActivityStore
     repoGitStore: ReturnType<typeof createRepoGitStore>
     reviewMarks: ReviewMarksStore
+    draftComments?: DraftCommentsStore | undefined
     workerOnline: WorkerOnlineStore
   }
   /**
@@ -241,7 +244,14 @@ interface TileRendererOpts {
     isMobileLayout: () => boolean
     /** The one owner of which mobile overlay (drawers, tab sheet) is up. */
     mobileOverlay: ReturnType<typeof createMobileOverlayState>
+    onOpenDraftsDrawer?: (() => void) | undefined
+    draftsDrawerOpen?: (() => boolean) | undefined
   }
+  /** Active jump-to-comment intent routed from the workspace Review Drawer. */
+  draftCommentJump?: {
+    active: () => { workerId: string, resolvedFilePath?: string | undefined, comment: ReviewDraftComment, nonce: number } | undefined
+    onConsumed: (nonce: number) => void
+  } | undefined
   /** Cross-component refs the renderer threads to its tab content. */
   refs: {
     focusEditorRef: ImperativeRef<EditorFocusRequest>
@@ -340,6 +350,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     agentActivityStore,
     repoGitStore,
     reviewMarks,
+    draftComments,
     workerOnline,
   } = opts.stores
   const drafts = layoutStore.drafts
@@ -1051,6 +1062,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 onToggleDrawer: mobileOverlay.toggleDrawer,
                 onToggleSheet: mobileOverlay.toggleSheet,
                 onCloseSheet: mobileOverlay.closeSheet,
+                draftCount: () => draftComments?.draftCount() ?? 0,
+                onToggleDrafts: mobileOverlay.toggleDrafts,
               },
             }
           : {})}
@@ -1773,6 +1786,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         messages={chatStore.getMessages(agentId)}
                         messageVersion={chatStore.getMessageVersion(agentId)}
                         tabActive={isPaneOnScreen(TabType.AGENT, agentId)}
+                        focusedDraftCommentId={(() => {
+                          const jump = opts.draftCommentJump?.active()
+                          const target = jump?.comment.anchor?.target
+                          return target?.case === 'chatMessage' && target.value.agentId === agentId
+                            ? jump!.comment.id
+                            : undefined
+                        })()}
+                        onFocusedDraftCommentHandled={() => {
+                          const jump = opts.draftCommentJump?.active()
+                          if (jump)
+                            opts.draftCommentJump?.onConsumed(jump.nonce)
+                        }}
                         workingDir={agent()?.workingDir}
                         homeDir={workerInfoStore.getHomeDir(agent()?.workerId ?? '')}
                         pagination={{
@@ -2021,6 +2046,20 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         else
                           emitSetTabPresentation(TabType.FILE, fileTabId, { fileDiffBase: base })
                       }}
+                      draftCommentJump={(() => {
+                        const jump = opts.draftCommentJump?.active()
+                        if (!jump || jump.workerId !== (ft()?.workerId ?? ''))
+                          return undefined
+                        if (jump.resolvedFilePath && jump.resolvedFilePath !== filePath())
+                          return undefined
+                        const target = jump.comment.anchor?.target
+                        if (target?.case !== 'fileDiff' && target?.case !== 'fileLines' && target?.case !== 'fileQuote')
+                          return undefined
+                        return { comment: jump.comment, nonce: jump.nonce }
+                      })()}
+                      onDraftCommentJumpConsumed={nonce => opts.draftCommentJump?.onConsumed(nonce)}
+                      onOpenDraftsDrawer={opts.chrome.onOpenDraftsDrawer}
+                      draftsDrawerOpen={opts.chrome.draftsDrawerOpen?.()}
                     />
                   </MarkdownLocalLinkProvider>
                 </div>
@@ -2131,6 +2170,21 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           }}
                           {...host.viewer}
                           closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
+                          focusedDraftCommentId={(() => {
+                            const jump = opts.draftCommentJump?.active()
+                            const target = jump?.comment.anchor?.target
+                            return target?.case === 'artifact'
+                              && jump?.workerId === (artifact()?.workerId ?? '')
+                              && target.value.artifactId === address().ref?.artifactId
+                              && target.value.artifactRevisionId === address().ref?.revisionId
+                              ? jump.comment.id
+                              : undefined
+                          })()}
+                          onFocusedDraftCommentHandled={() => {
+                            const jump = opts.draftCommentJump?.active()
+                            if (jump)
+                              opts.draftCommentJump?.onConsumed(jump.nonce)
+                          }}
                         />
                       </MarkdownLocalLinkProvider>
                     )}
@@ -2928,6 +2982,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
     messageContext,
     revealArtifactOrigin: (workerId: string, agentId: string, seq: bigint, messageId: string, signal?: AbortSignal) =>
       runManagedArtifactReveal('', workerId, agentId, seq, messageId, signal),
+    jumpToAgentMessage: async (agentId: string, seq: bigint, messageId: string) => {
+      const api = chatHandlers.get(agentId)?.api
+      if (!api?.jumpToMessage)
+        return 'missing' as const
+      return api.jumpToMessage(seq, messageId)
+    },
     handleFileDrop,
     fileDropMode,
     requestCloseFloatingWindow,

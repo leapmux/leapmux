@@ -229,3 +229,13 @@ enum AutomationWorkspaceState {
   // The workspace is gone, and the entry "Deleted Automation" waits for its Dismiss.
   AUTOMATION_WORKSPACE_STATE_DELETED = 4;
 }
+
+// ReviewCommentAnchorKind numbers review_draft_comments.anchor_kind in Worker SQLite.
+enum ReviewCommentAnchorKind {
+  REVIEW_COMMENT_ANCHOR_KIND_UNSPECIFIED = 0;
+  REVIEW_COMMENT_ANCHOR_KIND_FILE_DIFF = 1;
+  REVIEW_COMMENT_ANCHOR_KIND_FILE_LINES = 2;
+  REVIEW_COMMENT_ANCHOR_KIND_FILE_QUOTE = 3;
+  REVIEW_COMMENT_ANCHOR_KIND_ARTIFACT = 4;
+  REVIEW_COMMENT_ANCHOR_KIND_CHAT_MESSAGE = 5;
+}

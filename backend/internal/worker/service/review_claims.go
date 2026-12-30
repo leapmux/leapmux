@@ -1,14 +1,17 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
-	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 // reviewClaimDuration is longer than a send takes. When a client disappears during one, nobody
@@ -100,18 +103,111 @@ func (c *reviewClaims) release(claimID string) {
 }
 
 // reviewMessageInputIDs derives the input IDs for the message that holds the comments. The same
-// comments with the same text, for the same agent, always give the same IDs. So the queue of the
-// agent recognizes a message that another device or an earlier attempt already sent.
-func reviewMessageInputIDs(agentID, branch string, comments []db.ReviewDraftComment) []string {
-	parts := []string{agentID, branch}
-	for _, comment := range comments {
-		parts = append(parts, comment.ID, comment.FilePath,
-			strconv.FormatInt(comment.StartLine, 10), strconv.FormatInt(comment.EndLine, 10), comment.Side.String(),
-			comment.QuotedHunk, comment.Body)
+// comments with the same text, anchor, attachments, and chunk coordinates for the same agent always
+// give the same IDs. So the queue of the agent recognizes a message that another device or an
+// earlier attempt already sent, matching inputqueue's stored idempotency key 1:1.
+func reviewMessageInputIDs(agentID string, partIndex, partCount int, comments []*leapmuxv1.ReviewDraftComment) []string {
+	ordered := slices.Clone(comments)
+	slices.SortFunc(ordered, func(a, b *leapmuxv1.ReviewDraftComment) int {
+		return strings.Compare(a.GetId(), b.GetId())
+	})
+	parts := []string{
+		agentID,
+		strconv.Itoa(partIndex),
+		strconv.Itoa(partCount),
+	}
+	for _, comment := range ordered {
+		parts = append(parts,
+			comment.GetId(),
+			comment.GetRepoRoot(),
+			comment.GetBranchName(),
+		)
+		parts = appendAnchorInputIDParts(parts, comment.GetAnchor())
+		parts = append(parts,
+			comment.GetQuotedHunk(),
+			comment.GetBody(),
+			strconv.Itoa(len(comment.GetAttachments())),
+		)
+		for _, att := range comment.GetAttachments() {
+			sum := sha256.Sum256(att.GetData())
+			parts = append(parts,
+				att.GetFilename(),
+				att.GetMimeType(),
+				hex.EncodeToString(sum[:]),
+			)
+		}
 	}
 	inputIDs := make([]string, reviewInputIDs)
 	for i := range inputIDs {
 		inputIDs[i] = id.Derive("leapmux review message", append(slices.Clone(parts), strconv.Itoa(i+1))...)
 	}
 	return inputIDs
+}
+
+func appendAnchorInputIDParts(parts []string, anchor *leapmuxv1.ReviewCommentAnchor) []string {
+	switch target := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		a := target.FileDiff
+		return append(parts,
+			"file_diff",
+			a.GetFilePath(),
+			a.GetWorkingDir(),
+			a.GetDiffBase(),
+			a.GetSide().String(),
+			strconv.FormatInt(int64(a.GetOldStartLine()), 10),
+			strconv.FormatInt(int64(a.GetOldEndLine()), 10),
+			strconv.FormatInt(int64(a.GetNewStartLine()), 10),
+			strconv.FormatInt(int64(a.GetNewEndLine()), 10),
+		)
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		a := target.FileLines
+		return append(parts,
+			"file_lines",
+			a.GetFilePath(),
+			a.GetWorkingDir(),
+			a.GetDiffBase(),
+			strconv.FormatInt(int64(a.GetStartLine()), 10),
+			strconv.FormatInt(int64(a.GetEndLine()), 10),
+		)
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		a := target.FileQuote
+		return append(parts,
+			"file_quote",
+			a.GetFilePath(),
+			a.GetWorkingDir(),
+			strconv.FormatInt(int64(a.GetStartLine()), 10),
+			strconv.FormatInt(int64(a.GetEndLine()), 10),
+			a.GetQuoteExact(),
+			a.GetQuotePrefix(),
+			a.GetQuoteSuffix(),
+		)
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		a := target.Artifact
+		return append(parts,
+			"artifact",
+			a.GetArtifactId(),
+			a.GetArtifactRevisionId(),
+			strconv.FormatInt(int64(a.GetArtifactOrdinal()), 10),
+			a.GetArtifactTitle(),
+			a.GetElementId(),
+			a.GetElementLabel(),
+			a.GetQuoteExact(),
+			a.GetQuotePrefix(),
+			a.GetQuoteSuffix(),
+		)
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		a := target.ChatMessage
+		return append(parts,
+			"chat_message",
+			a.GetAgentId(),
+			a.GetAgentTitle(),
+			strconv.FormatInt(int64(a.GetMessageSeq()), 10),
+			a.GetMessageId(),
+			a.GetQuoteExact(),
+			a.GetQuotePrefix(),
+			a.GetQuoteSuffix(),
+		)
+	default:
+		return append(parts, "unknown")
+	}
 }

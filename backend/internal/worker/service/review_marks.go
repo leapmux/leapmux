@@ -11,20 +11,24 @@ import (
 	"strings"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/reviewmessage"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
-// The review state of a branch: the files that the user viewed, and the comments that the user
-// did not send yet. It belongs to a branch of a repository and not to a checkout, so it stays
-// when the user moves the worktree or checks the branch out again.
+// The review state of a branch or workspace: the files that the user viewed, and the universal
+// draft comments that the user did not send yet. Branch marks stay tied to a repository branch,
+// while draft comments can belong to a branch, a workspace, or both.
 
 const (
 	msgReviewDetachedHead = "Check out a branch to review it."
@@ -39,6 +43,20 @@ type reviewBranch struct {
 	// branch is empty while HEAD is detached.
 	branch string
 }
+
+// reviewScope identifies the branch and/or workspace scope for a ReviewChanged event.
+type reviewScope struct {
+	repoRoot    string
+	branch      string
+	workspaceID string
+}
+
+type reviewStatusError struct {
+	code    codes.Code
+	message string
+}
+
+func (e *reviewStatusError) Error() string { return e.message }
 
 func reviewBranchOf(ctx context.Context, dir string) (reviewBranch, error) {
 	info, err := queryGitPathInfo(ctx, dir)
@@ -64,10 +82,10 @@ func (svc *Service) reviewBranchAt(ctx context.Context, path string, sender chan
 	return at, true
 }
 
-// publishReviewChanged tells the open apps of the user that the review of a branch changed.
-func (svc *Service) publishReviewChanged(caller channel.Caller, at reviewBranch) {
+// publishReviewChanged tells the open apps of the user that the review of a branch or workspace changed.
+func (svc *Service) publishReviewChanged(caller channel.Caller, scope reviewScope) {
 	if svc.PrivateEvents != nil {
-		svc.PrivateEvents.PublishReviewChanged(caller.UserID, at.repoRoot, at.branch)
+		svc.PrivateEvents.PublishReviewChanged(caller.UserID, scope.repoRoot, scope.branch, scope.workspaceID)
 	}
 }
 
@@ -142,7 +160,7 @@ func (svc *Service) handleMarkFileReviewed(ctx context.Context, caller channel.C
 			sendInternalError(sender, "failed to remove the mark")
 			return
 		}
-		svc.publishReviewChanged(caller, at)
+		svc.publishReviewChanged(caller, reviewScope{repoRoot: at.repoRoot, branch: at.branch})
 		sendProtoResponse(sender, &leapmuxv1.MarkFileReviewedResponse{})
 		return
 	}
@@ -169,7 +187,7 @@ func (svc *Service) handleMarkFileReviewed(ctx context.Context, caller channel.C
 		sendInternalError(sender, "failed to store the mark")
 		return
 	}
-	svc.publishReviewChanged(caller, at)
+	svc.publishReviewChanged(caller, reviewScope{repoRoot: at.repoRoot, branch: at.branch})
 	sendProtoResponse(sender, &leapmuxv1.MarkFileReviewedResponse{Mark: reviewMarkProto(row)})
 }
 
@@ -196,18 +214,449 @@ func (svc *Service) reviewedBlobSpec(ctx context.Context, caller channel.Caller,
 	return mark.ReviewedBlobOid, nil
 }
 
-func reviewDraftProto(row db.ReviewDraftComment) *leapmuxv1.ReviewDraftComment {
+type reviewAnchorColumns struct {
+	anchorKind           leapmuxv1.ReviewCommentAnchorKind
+	filePath             string
+	workingDir           string
+	diffBase             string
+	side                 *leapmuxv1.ReviewCommentSide
+	oldStartLine         int64
+	oldEndLine           int64
+	newStartLine         int64
+	newEndLine           int64
+	quoteExact           string
+	quotePrefix          string
+	quoteSuffix          string
+	artifactID           string
+	artifactRevisionID   string
+	artifactOrdinal      int64
+	artifactTitle        string
+	artifactElementID    string
+	artifactElementLabel string
+	chatAgentID          string
+	chatAgentTitle       string
+	chatMessageSeq       int64
+	chatMessageID        string
+}
+
+func reviewAnchorColumnsOf(anchor *leapmuxv1.ReviewCommentAnchor) reviewAnchorColumns {
+	switch target := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		a := target.FileDiff
+		side := a.GetSide()
+		return reviewAnchorColumns{
+			anchorKind:   leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_DIFF,
+			filePath:     a.GetFilePath(),
+			workingDir:   a.GetWorkingDir(),
+			diffBase:     a.GetDiffBase(),
+			side:         &side,
+			oldStartLine: int64(a.GetOldStartLine()),
+			oldEndLine:   int64(a.GetOldEndLine()),
+			newStartLine: int64(a.GetNewStartLine()),
+			newEndLine:   int64(a.GetNewEndLine()),
+		}
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		a := target.FileLines
+		return reviewAnchorColumns{
+			anchorKind:   leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_LINES,
+			filePath:     a.GetFilePath(),
+			workingDir:   a.GetWorkingDir(),
+			diffBase:     a.GetDiffBase(),
+			newStartLine: int64(a.GetStartLine()),
+			newEndLine:   int64(a.GetEndLine()),
+		}
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		a := target.FileQuote
+		return reviewAnchorColumns{
+			anchorKind:   leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_QUOTE,
+			filePath:     a.GetFilePath(),
+			workingDir:   a.GetWorkingDir(),
+			newStartLine: int64(a.GetStartLine()),
+			newEndLine:   int64(a.GetEndLine()),
+			quoteExact:   a.GetQuoteExact(),
+			quotePrefix:  a.GetQuotePrefix(),
+			quoteSuffix:  a.GetQuoteSuffix(),
+		}
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		a := target.Artifact
+		return reviewAnchorColumns{
+			anchorKind:           leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_ARTIFACT,
+			artifactID:           a.GetArtifactId(),
+			artifactRevisionID:   a.GetArtifactRevisionId(),
+			artifactOrdinal:      int64(a.GetArtifactOrdinal()),
+			artifactTitle:        a.GetArtifactTitle(),
+			artifactElementID:    a.GetElementId(),
+			artifactElementLabel: a.GetElementLabel(),
+			quoteExact:           a.GetQuoteExact(),
+			quotePrefix:          a.GetQuotePrefix(),
+			quoteSuffix:          a.GetQuoteSuffix(),
+		}
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		a := target.ChatMessage
+		return reviewAnchorColumns{
+			anchorKind:     leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_CHAT_MESSAGE,
+			chatAgentID:    a.GetAgentId(),
+			chatAgentTitle: a.GetAgentTitle(),
+			chatMessageSeq: int64(a.GetMessageSeq()),
+			chatMessageID:  a.GetMessageId(),
+			quoteExact:     a.GetQuoteExact(),
+			quotePrefix:    a.GetQuotePrefix(),
+			quoteSuffix:    a.GetQuoteSuffix(),
+		}
+	default:
+		return reviewAnchorColumns{}
+	}
+}
+
+func reviewAnchorProto(row db.ReviewDraftComment) *leapmuxv1.ReviewCommentAnchor {
+	switch row.AnchorKind {
+	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_DIFF:
+		var side leapmuxv1.ReviewCommentSide
+		if row.Side != nil {
+			side = *row.Side
+		}
+		return &leapmuxv1.ReviewCommentAnchor{
+			Target: &leapmuxv1.ReviewCommentAnchor_FileDiff{
+				FileDiff: &leapmuxv1.FileDiffAnchor{
+					FilePath:     row.FilePath,
+					WorkingDir:   row.WorkingDir,
+					DiffBase:     row.DiffBase,
+					Side:         side,
+					OldStartLine: int32(row.OldStartLine),
+					OldEndLine:   int32(row.OldEndLine),
+					NewStartLine: int32(row.NewStartLine),
+					NewEndLine:   int32(row.NewEndLine),
+				},
+			},
+		}
+	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_LINES:
+		return &leapmuxv1.ReviewCommentAnchor{
+			Target: &leapmuxv1.ReviewCommentAnchor_FileLines{
+				FileLines: &leapmuxv1.FileLinesAnchor{
+					FilePath:   row.FilePath,
+					WorkingDir: row.WorkingDir,
+					DiffBase:   row.DiffBase,
+					StartLine:  int32(row.NewStartLine),
+					EndLine:    int32(row.NewEndLine),
+				},
+			},
+		}
+	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_QUOTE:
+		return &leapmuxv1.ReviewCommentAnchor{
+			Target: &leapmuxv1.ReviewCommentAnchor_FileQuote{
+				FileQuote: &leapmuxv1.FileQuoteAnchor{
+					FilePath:    row.FilePath,
+					WorkingDir:  row.WorkingDir,
+					StartLine:   int32(row.NewStartLine),
+					EndLine:     int32(row.NewEndLine),
+					QuoteExact:  row.QuoteExact,
+					QuotePrefix: row.QuotePrefix,
+					QuoteSuffix: row.QuoteSuffix,
+				},
+			},
+		}
+	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_ARTIFACT:
+		return &leapmuxv1.ReviewCommentAnchor{
+			Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+				Artifact: &leapmuxv1.ArtifactAnchor{
+					ArtifactId:         row.ArtifactID,
+					ArtifactRevisionId: row.ArtifactRevisionID,
+					ArtifactOrdinal:    row.ArtifactOrdinal,
+					ArtifactTitle:      row.ArtifactTitle,
+					ElementId:          row.ArtifactElementID,
+					ElementLabel:       row.ArtifactElementLabel,
+					QuoteExact:         row.QuoteExact,
+					QuotePrefix:        row.QuotePrefix,
+					QuoteSuffix:        row.QuoteSuffix,
+				},
+			},
+		}
+	case leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_CHAT_MESSAGE:
+		return &leapmuxv1.ReviewCommentAnchor{
+			Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+				ChatMessage: &leapmuxv1.ChatMessageAnchor{
+					AgentId:     row.ChatAgentID,
+					AgentTitle:  row.ChatAgentTitle,
+					MessageSeq:  row.ChatMessageSeq,
+					MessageId:   row.ChatMessageID,
+					QuoteExact:  row.QuoteExact,
+					QuotePrefix: row.QuotePrefix,
+					QuoteSuffix: row.QuoteSuffix,
+				},
+			},
+		}
+	default:
+		return nil
+	}
+}
+
+func reviewDraftAttachmentProto(row db.ReviewDraftCommentAttachment, includeData bool) *leapmuxv1.ReviewDraftAttachment {
+	out := &leapmuxv1.ReviewDraftAttachment{
+		Id:        row.ID,
+		Filename:  row.Filename,
+		MimeType:  row.MimeType,
+		SizeBytes: row.SizeBytes,
+	}
+	if includeData {
+		out.Data = row.Data
+	}
+	return out
+}
+
+func reviewDraftAttachmentMetaProto(row db.ListReviewDraftCommentAttachmentMetaByCommentIDsRow) *leapmuxv1.ReviewDraftAttachment {
+	return &leapmuxv1.ReviewDraftAttachment{
+		Id:        row.ID,
+		Filename:  row.Filename,
+		MimeType:  row.MimeType,
+		SizeBytes: row.SizeBytes,
+	}
+}
+
+func reviewDraftProto(row db.ReviewDraftComment, attachments []*leapmuxv1.ReviewDraftAttachment) *leapmuxv1.ReviewDraftComment {
 	return &leapmuxv1.ReviewDraftComment{
 		Id:          row.ID,
-		FilePath:    row.FilePath,
-		StartLine:   int32(row.StartLine),
-		EndLine:     int32(row.EndLine),
-		Side:        row.Side,
+		WorkspaceId: row.WorkspaceID,
+		RepoRoot:    row.RepoRoot,
+		BranchName:  row.BranchName,
+		Anchor:      reviewAnchorProto(row),
 		QuotedHunk:  row.QuotedHunk,
 		Body:        row.Body,
+		Attachments: attachments,
 		CreatedAtMs: row.CreatedAt.UnixMilli(),
 		Revision:    row.Revision,
 	}
+}
+
+func isFileAnchor(anchor *leapmuxv1.ReviewCommentAnchor) bool {
+	switch anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff,
+		*leapmuxv1.ReviewCommentAnchor_FileLines,
+		*leapmuxv1.ReviewCommentAnchor_FileQuote:
+		return true
+	default:
+		return false
+	}
+}
+
+func containsNull(values ...string) bool {
+	for _, value := range values {
+		if strings.ContainsRune(value, '\x00') {
+			return true
+		}
+	}
+	return false
+}
+
+func validateFileAnchorPaths(filePath, workingDir, repoRoot, homeDir string) *reviewStatusError {
+	if filePath == "" {
+		return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path is required"}
+	}
+	if repoRoot != "" {
+		if !filepath.IsLocal(filepath.FromSlash(filePath)) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path must be a path inside the checkout"}
+		}
+		return nil
+	}
+	if workingDir == "" {
+		return &reviewStatusError{code: codes.InvalidArgument, message: "comment working_dir is required for non-Git file comments"}
+	}
+	resolvedDir, err := validate.ResolveLiteralPath(workingDir, homeDir)
+	if err != nil {
+		return &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+	}
+	nativeFile := filepath.FromSlash(filePath)
+	if filepath.IsAbs(nativeFile) {
+		if _, err := validate.ResolveLiteralPath(nativeFile, homeDir); err != nil {
+			return &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+		}
+		return nil
+	}
+	if !filepath.IsLocal(nativeFile) {
+		return &reviewStatusError{code: codes.InvalidArgument, message: "comment file_path must stay inside working_dir"}
+	}
+	if _, err := validate.ResolveLiteralPath(filepath.Join(resolvedDir, nativeFile), homeDir); err != nil {
+		return &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+	}
+	return nil
+}
+
+func validateIncomingAttachments(attachments []*leapmuxv1.ReviewDraftAttachment) *reviewStatusError {
+	for _, att := range attachments {
+		if att == nil {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment is required"}
+		}
+		if att.GetId() != "" {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "new attachments must not set id"}
+		}
+		fn, mt := att.GetFilename(), att.GetMimeType()
+		if fn == "" || len(fn) > inputqueue.MaxAttachmentFilenameBytes || containsNull(fn) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment filename is invalid"}
+		}
+		if mt == "" || len(mt) > inputqueue.MaxAttachmentMIMETypeBytes || containsNull(mt) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment mime_type is invalid"}
+		}
+		if len(att.GetData()) == 0 && att.GetSizeBytes() > 0 {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "attachment data is required"}
+		}
+	}
+	return nil
+}
+
+// invalidReviewComment says why a comment cannot be stored, or nil when it can.
+func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment, repoRoot, homeDir string) *reviewStatusError {
+	if comment == nil {
+		return &reviewStatusError{code: codes.InvalidArgument, message: "comment is required"}
+	}
+	if strings.TrimSpace(comment.GetBody()) == "" {
+		return &reviewStatusError{code: codes.InvalidArgument, message: "a comment needs a text"}
+	}
+	if containsNull(comment.GetBody(), comment.GetQuotedHunk()) {
+		return &reviewStatusError{code: codes.InvalidArgument, message: "comment text contains a null character"}
+	}
+	if err := validateIncomingAttachments(comment.GetAttachments()); err != nil {
+		return err
+	}
+
+	switch target := comment.GetAnchor().GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		a := target.FileDiff
+		if a == nil {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_diff is required"}
+		}
+		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetDiffBase()) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+		}
+		if err := validateFileAnchorPaths(a.GetFilePath(), a.GetWorkingDir(), repoRoot, homeDir); err != nil {
+			return err
+		}
+		switch a.GetSide() {
+		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD:
+			if a.GetOldStartLine() < 1 || a.GetOldEndLine() < a.GetOldStartLine() || a.GetNewStartLine() != 0 || a.GetNewEndLine() != 0 {
+				return &reviewStatusError{code: codes.InvalidArgument, message: "OLD diff comments require old lines starting at 1 and zero new lines"}
+			}
+		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW:
+			if a.GetNewStartLine() < 1 || a.GetNewEndLine() < a.GetNewStartLine() || a.GetOldStartLine() != 0 || a.GetOldEndLine() != 0 {
+				return &reviewStatusError{code: codes.InvalidArgument, message: "NEW diff comments require new lines starting at 1 and zero old lines"}
+			}
+		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_BOTH:
+			if a.GetOldStartLine() < 1 || a.GetOldEndLine() < a.GetOldStartLine() || a.GetNewStartLine() < 1 || a.GetNewEndLine() < a.GetNewStartLine() {
+				return &reviewStatusError{code: codes.InvalidArgument, message: "BOTH diff comments require valid old and new line ranges"}
+			}
+		default:
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_diff.side must be OLD, NEW, or BOTH"}
+		}
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		a := target.FileLines
+		if a == nil {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_lines is required"}
+		}
+		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetDiffBase()) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+		}
+		if err := validateFileAnchorPaths(a.GetFilePath(), a.GetWorkingDir(), repoRoot, homeDir); err != nil {
+			return err
+		}
+		if a.GetStartLine() < 1 || a.GetEndLine() < a.GetStartLine() {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "the lines of a comment start at 1, and the last one is not before the first one"}
+		}
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		a := target.FileQuote
+		if a == nil {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_quote is required"}
+		}
+		if containsNull(a.GetFilePath(), a.GetWorkingDir(), a.GetQuoteExact(), a.GetQuotePrefix(), a.GetQuoteSuffix()) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+		}
+		if err := validateFileAnchorPaths(a.GetFilePath(), a.GetWorkingDir(), repoRoot, homeDir); err != nil {
+			return err
+		}
+		if a.GetQuoteExact() == "" {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.file_quote.quote_exact is required"}
+		}
+		validLines := (a.GetStartLine() == 0 && a.GetEndLine() == 0) || (a.GetStartLine() >= 1 && a.GetEndLine() >= a.GetStartLine())
+		if !validLines {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "optional file_quote lines must both be 0 or form a valid 1-based range"}
+		}
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		a := target.Artifact
+		if a == nil {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.artifact is required"}
+		}
+		if containsNull(a.GetArtifactId(), a.GetArtifactRevisionId(), a.GetArtifactTitle(), a.GetElementId(), a.GetElementLabel(), a.GetQuoteExact(), a.GetQuotePrefix(), a.GetQuoteSuffix()) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+		}
+		if a.GetArtifactId() == "" || a.GetArtifactRevisionId() == "" || a.GetArtifactTitle() == "" || a.GetArtifactOrdinal() < 1 {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "artifact anchor requires artifact_id, artifact_revision_id, artifact_title, and artifact_ordinal >= 1"}
+		}
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		a := target.ChatMessage
+		if a == nil {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor.chat_message is required"}
+		}
+		if containsNull(a.GetAgentId(), a.GetAgentTitle(), a.GetMessageId(), a.GetQuoteExact(), a.GetQuotePrefix(), a.GetQuoteSuffix()) {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "comment anchor contains a null character"}
+		}
+		if a.GetAgentId() == "" || a.GetAgentTitle() == "" || a.GetMessageSeq() < 1 {
+			return &reviewStatusError{code: codes.InvalidArgument, message: "chat_message anchor requires agent_id, agent_title, and message_seq >= 1"}
+		}
+	default:
+		return &reviewStatusError{code: codes.InvalidArgument, message: "comment.anchor is required"}
+	}
+	return nil
+}
+
+func (svc *Service) resolveCheckoutBranchesBestEffort(ctx context.Context, paths []string) ([]reviewBranch, *reviewStatusError) {
+	if len(paths) > contracts.MaxCheckoutRootPaths {
+		return nil, &reviewStatusError{
+			code:    codes.InvalidArgument,
+			message: fmt.Sprintf("checkout_paths accepts at most %d entries", contracts.MaxCheckoutRootPaths),
+		}
+	}
+	seenDirs := make(map[string]struct{}, len(paths))
+	seenBranches := make(map[reviewBranch]struct{})
+	var branches []reviewBranch
+	for _, rawPath := range paths {
+		if rawPath == "" {
+			continue
+		}
+		dir, err := validate.ResolveLiteralPath(rawPath, svc.HomeDir)
+		if err != nil {
+			return nil, &reviewStatusError{code: codes.PermissionDenied, message: "access denied"}
+		}
+		if _, dup := seenDirs[dir]; dup {
+			continue
+		}
+		seenDirs[dir] = struct{}{}
+		at, err := reviewBranchOf(ctx, dir)
+		if err != nil || at.branch == "" {
+			continue
+		}
+		if _, dup := seenBranches[at]; dup {
+			continue
+		}
+		seenBranches[at] = struct{}{}
+		branches = append(branches, at)
+	}
+	return branches, nil
+}
+
+func (svc *Service) loadAttachmentMetaByCommentIDs(ctx context.Context, rows []db.ReviewDraftComment) (map[string][]*leapmuxv1.ReviewDraftAttachment, error) {
+	out := make(map[string][]*leapmuxv1.ReviewDraftAttachment)
+	if len(rows) == 0 {
+		return out, nil
+	}
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	metaRows, err := svc.Queries.ListReviewDraftCommentAttachmentMetaByCommentIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, meta := range metaRows {
+		out[meta.CommentID] = append(out[meta.CommentID], reviewDraftAttachmentMetaProto(meta))
+	}
+	return out, nil
 }
 
 func (svc *Service) handleListReviewDraftComments(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListReviewDraftCommentsRequest, sender channel.ResponseWriter) {
@@ -216,42 +665,140 @@ func (svc *Service) handleListReviewDraftComments(ctx context.Context, caller ch
 		sendPermissionDenied(sender, "access denied")
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
-	defer cancel()
-	at, ok := svc.reviewBranchAt(ctx, r.GetPath(), sender)
-	if !ok {
+	if len(caller.Agents) > 0 && (r.GetWorkspaceId() != "" || len(r.GetCheckoutPaths()) > 0) {
+		sendPermissionDenied(sender, msgReviewWorkspaceByAgent)
 		return
 	}
-	rows, err := svc.Queries.ListReviewDraftComments(ctx, db.ListReviewDraftCommentsParams{
-		UserID: owner, RepoRoot: at.repoRoot, BranchName: at.branch,
-	})
+	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
+	defer cancel()
+
+	var rows []db.ReviewDraftComment
+	if r.GetWorkspaceId() != "" {
+		branches, statusErr := svc.resolveCheckoutBranchesBestEffort(ctx, r.GetCheckoutPaths())
+		if statusErr != nil {
+			_ = sender.SendError(int32(statusErr.code), statusErr.message)
+			return
+		}
+		wsRows, err := svc.Queries.ListReviewDraftCommentsByWorkspace(ctx, db.ListReviewDraftCommentsByWorkspaceParams{
+			UserID:      owner,
+			WorkspaceID: r.GetWorkspaceId(),
+		})
+		if err != nil {
+			slog.Error("failed to list workspace draft comments", "error", err)
+			sendInternalError(sender, "failed to list the draft comments")
+			return
+		}
+		seen := make(map[string]struct{}, len(wsRows))
+		for _, row := range wsRows {
+			seen[row.ID] = struct{}{}
+			rows = append(rows, row)
+		}
+		for _, at := range branches {
+			branchRows, err := svc.Queries.ListReviewDraftComments(ctx, db.ListReviewDraftCommentsParams{
+				UserID: owner, RepoRoot: at.repoRoot, BranchName: at.branch,
+			})
+			if err != nil {
+				slog.Error("failed to list branch draft comments for workspace", "error", err)
+				sendInternalError(sender, "failed to list the draft comments")
+				return
+			}
+			for _, row := range branchRows {
+				if row.WorkspaceID != "" {
+					continue
+				}
+				if _, dup := seen[row.ID]; dup {
+					continue
+				}
+				seen[row.ID] = struct{}{}
+				rows = append(rows, row)
+			}
+		}
+	} else {
+		at, ok := svc.reviewBranchAt(ctx, r.GetPath(), sender)
+		if !ok {
+			return
+		}
+		var err error
+		rows, err = svc.Queries.ListReviewDraftComments(ctx, db.ListReviewDraftCommentsParams{
+			UserID: owner, RepoRoot: at.repoRoot, BranchName: at.branch,
+		})
+		if err != nil {
+			slog.Error("failed to list the draft comments", "error", err)
+			sendInternalError(sender, "failed to list the draft comments")
+			return
+		}
+	}
+
+	attMeta, err := svc.loadAttachmentMetaByCommentIDs(ctx, rows)
 	if err != nil {
-		slog.Error("failed to list the draft comments", "error", err)
+		slog.Error("failed to load draft comment attachment metadata", "error", err)
 		sendInternalError(sender, "failed to list the draft comments")
 		return
 	}
 	response := &leapmuxv1.ListReviewDraftCommentsResponse{Comments: make([]*leapmuxv1.ReviewDraftComment, len(rows))}
 	for i, row := range rows {
-		response.Comments[i] = reviewDraftProto(row)
+		response.Comments[i] = reviewDraftProto(row, attMeta[row.ID])
 	}
 	sendProtoResponse(sender, response)
 }
 
-// invalidReviewComment says why a comment cannot be stored, or "" when it can.
-func invalidReviewComment(comment *leapmuxv1.ReviewDraftComment) string {
-	switch {
-	case comment == nil:
-		return "comment is required"
-	case !filepath.IsLocal(filepath.FromSlash(comment.GetFilePath())):
-		return "comment.file_path must be a path inside the checkout"
-	case comment.GetStartLine() < 1 || comment.GetEndLine() < comment.GetStartLine():
-		return "the lines of a comment start at 1, and the last one is not before the first one"
-	case comment.GetSide() != leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD && comment.GetSide() != leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW:
-		return "comment.side must be OLD or NEW"
-	case strings.TrimSpace(comment.GetBody()) == "":
-		return "a comment needs a text"
+func (svc *Service) handleGetReviewDraftAttachment(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetReviewDraftAttachmentRequest, sender channel.ResponseWriter) {
+	owner, ok := userid.OwnerFilter(caller.UserID)
+	if !ok {
+		sendPermissionDenied(sender, "access denied")
+		return
 	}
-	return ""
+	if r.GetCommentId() == "" || r.GetAttachmentId() == "" {
+		sendInvalidArgument(sender, "comment_id and attachment_id are required")
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
+	defer cancel()
+	if _, err := svc.Queries.GetReviewDraftCommentByID(ctx, db.GetReviewDraftCommentByIDParams{
+		ID:     r.GetCommentId(),
+		UserID: owner,
+	}); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			sendNotFoundError(sender, "The comment does not exist.")
+			return
+		}
+		slog.Error("failed to verify draft comment ownership", "error", err)
+		sendInternalError(sender, "failed to read the attachment")
+		return
+	}
+	att, err := svc.Queries.GetReviewDraftCommentAttachment(ctx, db.GetReviewDraftCommentAttachmentParams{
+		CommentID: r.GetCommentId(),
+		ID:        r.GetAttachmentId(),
+	})
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			sendNotFoundError(sender, "The attachment does not exist.")
+			return
+		}
+		slog.Error("failed to load draft comment attachment", "error", err)
+		sendInternalError(sender, "failed to read the attachment")
+		return
+	}
+	sendProtoResponse(sender, &leapmuxv1.GetReviewDraftAttachmentResponse{
+		Attachment: reviewDraftAttachmentProto(att, true),
+	})
+}
+
+func validateSingleCommentBudget(candidate *leapmuxv1.ReviewDraftComment, totalAttachments int, totalAttachmentBytes int64) *reviewStatusError {
+	if totalAttachments > contracts.MaxAgentInputAttachmentsPerItem {
+		return &reviewStatusError{
+			code:    codes.InvalidArgument,
+			message: fmt.Sprintf("a draft comment accepts at most %d attachments", contracts.MaxAgentInputAttachmentsPerItem),
+		}
+	}
+	compiledBytes := int64(len(reviewmessage.FormatMessage([]*leapmuxv1.ReviewDraftComment{candidate}, reviewmessage.WorstCasePart)))
+	if compiledBytes+totalAttachmentBytes > contracts.MaxAgentInputItemBytes {
+		return &reviewStatusError{
+			code:    codes.InvalidArgument,
+			message: fmt.Sprintf("the draft comment and its attachments exceed the %d-byte input limit", contracts.MaxAgentInputItemBytes),
+		}
+	}
+	return nil
 }
 
 func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller channel.Caller, r *leapmuxv1.SaveReviewDraftCommentRequest, sender channel.ResponseWriter) {
@@ -261,69 +808,347 @@ func (svc *Service) handleSaveReviewDraftComment(ctx context.Context, caller cha
 		return
 	}
 	comment := r.GetComment()
-	if reason := invalidReviewComment(comment); reason != "" {
-		sendInvalidArgument(sender, reason)
+	if comment == nil {
+		sendInvalidArgument(sender, "comment is required")
+		return
+	}
+	workspaceID := comment.GetWorkspaceId()
+	if containsNull(workspaceID, comment.GetId()) {
+		sendInvalidArgument(sender, "request contains a null character")
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 	defer cancel()
-	at, ok := svc.reviewBranchAt(ctx, r.GetPath(), sender)
-	if !ok {
-		return
-	}
-	if at.branch == "" {
-		sendFailedPrecondition(sender, msgReviewDetachedHead)
-		return
-	}
+
 	var row db.ReviewDraftComment
-	var err error
+	var resultMeta []*leapmuxv1.ReviewDraftAttachment
+
 	if comment.GetId() == "" {
-		row, err = svc.Queries.CreateReviewDraftComment(ctx, db.CreateReviewDraftCommentParams{
-			ID:         id.Generate(),
-			UserID:     owner,
-			RepoRoot:   at.repoRoot,
-			BranchName: at.branch,
-			FilePath:   comment.GetFilePath(),
-			StartLine:  int64(comment.GetStartLine()),
-			EndLine:    int64(comment.GetEndLine()),
-			Side:       comment.GetSide(),
-			QuotedHunk: comment.GetQuotedHunk(),
-			Body:       comment.GetBody(),
-			CreatedAt:  sqltime.NewSQLiteTime(svc.Clock.Now()),
+		var repoRoot, branchName string
+		if isFileAnchor(comment.GetAnchor()) {
+			if r.GetPath() != "" {
+				dir, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
+				if err != nil {
+					sendPermissionDenied(sender, "access denied")
+					return
+				}
+				at, err := reviewBranchOf(ctx, dir)
+				if err == nil && at.branch != "" {
+					repoRoot, branchName = at.repoRoot, at.branch
+				} else if workspaceID == "" {
+					if err == nil {
+						sendFailedPrecondition(sender, msgReviewDetachedHead)
+						return
+					}
+					sendInternalError(sender, err.Error())
+					return
+				}
+			} else if workspaceID == "" {
+				sendInvalidArgument(sender, "path or workspace_id is required")
+				return
+			}
+		} else {
+			if workspaceID == "" {
+				sendInvalidArgument(sender, "workspace_id is required for non-file draft comments")
+				return
+			}
+		}
+
+		if statusErr := invalidReviewComment(comment, repoRoot, svc.HomeDir); statusErr != nil {
+			_ = sender.SendError(int32(statusErr.code), statusErr.message)
+			return
+		}
+
+		incoming := comment.GetAttachments()
+		var incomingBytes int64
+		metaPreview := make([]*leapmuxv1.ReviewDraftAttachment, len(incoming))
+		for i, att := range incoming {
+			sz := int64(len(att.GetData()))
+			incomingBytes += sz
+			metaPreview[i] = &leapmuxv1.ReviewDraftAttachment{
+				Filename:  att.GetFilename(),
+				MimeType:  att.GetMimeType(),
+				SizeBytes: sz,
+			}
+		}
+		candidate := &leapmuxv1.ReviewDraftComment{
+			Id:          "candidate",
+			WorkspaceId: workspaceID,
+			RepoRoot:    repoRoot,
+			BranchName:  branchName,
+			Anchor:      comment.GetAnchor(),
+			QuotedHunk:  comment.GetQuotedHunk(),
+			Body:        comment.GetBody(),
+			Attachments: metaPreview,
+		}
+		if statusErr := validateSingleCommentBudget(candidate, len(incoming), incomingBytes); statusErr != nil {
+			_ = sender.SendError(int32(statusErr.code), statusErr.message)
+			return
+		}
+
+		cols := reviewAnchorColumnsOf(comment.GetAnchor())
+		tx, err := svc.DB.BeginTx(ctx, nil)
+		if err != nil {
+			slog.Error("failed to start transaction for draft comment", "error", err)
+			sendInternalError(sender, "failed to store the comment")
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		qtx := svc.Queries.WithTx(tx)
+
+		row, err = qtx.CreateReviewDraftComment(ctx, db.CreateReviewDraftCommentParams{
+			ID:                   id.Generate(),
+			UserID:               owner,
+			WorkspaceID:          workspaceID,
+			RepoRoot:             repoRoot,
+			BranchName:           branchName,
+			AnchorKind:           cols.anchorKind,
+			FilePath:             cols.filePath,
+			WorkingDir:           cols.workingDir,
+			DiffBase:             cols.diffBase,
+			Side:                 cols.side,
+			OldStartLine:         cols.oldStartLine,
+			OldEndLine:           cols.oldEndLine,
+			NewStartLine:         cols.newStartLine,
+			NewEndLine:           cols.newEndLine,
+			QuoteExact:           cols.quoteExact,
+			QuotePrefix:          cols.quotePrefix,
+			QuoteSuffix:          cols.quoteSuffix,
+			ArtifactID:           cols.artifactID,
+			ArtifactRevisionID:   cols.artifactRevisionID,
+			ArtifactOrdinal:      cols.artifactOrdinal,
+			ArtifactTitle:        cols.artifactTitle,
+			ArtifactElementID:    cols.artifactElementID,
+			ArtifactElementLabel: cols.artifactElementLabel,
+			ChatAgentID:          cols.chatAgentID,
+			ChatAgentTitle:       cols.chatAgentTitle,
+			ChatMessageSeq:       cols.chatMessageSeq,
+			ChatMessageID:        cols.chatMessageID,
+			QuotedHunk:           comment.GetQuotedHunk(),
+			Body:                 comment.GetBody(),
+			CreatedAt:            sqltime.NewSQLiteTime(svc.Clock.Now()),
 		})
-	} else {
-		// A change during a send would be lost, because the sender then deletes the comment.
-		err = svc.reviewClaims.change(svc.Clock.Now(), "", []string{comment.GetId()}, func() (err error) {
-			row, err = svc.Queries.UpdateReviewDraftComment(ctx, db.UpdateReviewDraftCommentParams{
-				ID:         comment.GetId(),
-				UserID:     owner,
-				RepoRoot:   at.repoRoot,
-				BranchName: at.branch,
-				FilePath:   comment.GetFilePath(),
-				StartLine:  int64(comment.GetStartLine()),
-				EndLine:    int64(comment.GetEndLine()),
-				Side:       comment.GetSide(),
-				QuotedHunk: comment.GetQuotedHunk(),
-				Body:       comment.GetBody(),
+		if err != nil {
+			slog.Error("failed to create a draft comment", "error", err)
+			sendInternalError(sender, "failed to store the comment")
+			return
+		}
+		resultMeta = make([]*leapmuxv1.ReviewDraftAttachment, 0, len(incoming))
+		for i, att := range incoming {
+			inserted, err := qtx.InsertReviewDraftCommentAttachment(ctx, db.InsertReviewDraftCommentAttachmentParams{
+				ID:        id.Generate(),
+				CommentID: row.ID,
+				Ordinal:   int64(i),
+				Filename:  att.GetFilename(),
+				MimeType:  att.GetMimeType(),
+				Data:      att.GetData(),
+				SizeBytes: int64(len(att.GetData())),
 			})
-			return err
+			if err != nil {
+				slog.Error("failed to store draft comment attachment", "error", err)
+				sendInternalError(sender, "failed to store the comment")
+				return
+			}
+			resultMeta = append(resultMeta, reviewDraftAttachmentProto(inserted, false))
+		}
+		if err := tx.Commit(); err != nil {
+			slog.Error("failed to commit draft comment", "error", err)
+			sendInternalError(sender, "failed to store the comment")
+			return
+		}
+	} else {
+		var cliBranch reviewBranch
+		var cliBranchScoped bool
+		if workspaceID == "" && r.GetPath() != "" {
+			var ok bool
+			cliBranch, ok = svc.reviewBranchAt(ctx, r.GetPath(), sender)
+			if !ok {
+				return
+			}
+			if cliBranch.branch == "" {
+				sendFailedPrecondition(sender, msgReviewDetachedHead)
+				return
+			}
+			cliBranchScoped = true
+		}
+
+		// A change during a send would be lost, because the sender then deletes the comment.
+		err := svc.reviewClaims.change(svc.Clock.Now(), "", []string{comment.GetId()}, func() error {
+			tx, err := svc.DB.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback() }()
+			qtx := svc.Queries.WithTx(tx)
+
+			existing, err := qtx.GetReviewDraftCommentByID(ctx, db.GetReviewDraftCommentByIDParams{
+				ID:     comment.GetId(),
+				UserID: owner,
+			})
+			if err != nil {
+				return err
+			}
+			if cliBranchScoped && (existing.RepoRoot != cliBranch.repoRoot || existing.BranchName != cliBranch.branch) {
+				return sql.ErrNoRows
+			}
+			if statusErr := invalidReviewComment(comment, existing.RepoRoot, svc.HomeDir); statusErr != nil {
+				return statusErr
+			}
+
+			existingAtts, err := qtx.ListReviewDraftCommentAttachments(ctx, existing.ID)
+			if err != nil {
+				return err
+			}
+			existingByID := make(map[string]db.ReviewDraftCommentAttachment, len(existingAtts))
+			for _, att := range existingAtts {
+				existingByID[att.ID] = att
+			}
+
+			keepSet := make(map[string]struct{}, len(r.GetKeepAttachmentIds()))
+			for _, keepID := range r.GetKeepAttachmentIds() {
+				if _, exists := existingByID[keepID]; !exists {
+					return &reviewStatusError{code: codes.InvalidArgument, message: "keep_attachment_ids contains an unknown attachment id"}
+				}
+				keepSet[keepID] = struct{}{}
+			}
+
+			var kept []db.ReviewDraftCommentAttachment
+			var removedIDs []string
+			var maxKeptOrdinal int64 = -1
+			var totalAttBytes int64
+			for _, att := range existingAtts {
+				if _, ok := keepSet[att.ID]; ok {
+					kept = append(kept, att)
+					if att.Ordinal > maxKeptOrdinal {
+						maxKeptOrdinal = att.Ordinal
+					}
+					totalAttBytes += att.SizeBytes
+				} else {
+					removedIDs = append(removedIDs, att.ID)
+				}
+			}
+
+			incoming := comment.GetAttachments()
+			metaPreview := make([]*leapmuxv1.ReviewDraftAttachment, 0, len(kept)+len(incoming))
+			for _, att := range kept {
+				metaPreview = append(metaPreview, reviewDraftAttachmentProto(att, false))
+			}
+			for _, att := range incoming {
+				sz := int64(len(att.GetData()))
+				totalAttBytes += sz
+				metaPreview = append(metaPreview, &leapmuxv1.ReviewDraftAttachment{
+					Filename:  att.GetFilename(),
+					MimeType:  att.GetMimeType(),
+					SizeBytes: sz,
+				})
+			}
+
+			candidate := &leapmuxv1.ReviewDraftComment{
+				Id:          existing.ID,
+				WorkspaceId: existing.WorkspaceID,
+				RepoRoot:    existing.RepoRoot,
+				BranchName:  existing.BranchName,
+				Anchor:      comment.GetAnchor(),
+				QuotedHunk:  comment.GetQuotedHunk(),
+				Body:        comment.GetBody(),
+				Attachments: metaPreview,
+			}
+			if statusErr := validateSingleCommentBudget(candidate, len(kept)+len(incoming), totalAttBytes); statusErr != nil {
+				return statusErr
+			}
+
+			if len(removedIDs) > 0 {
+				if err := qtx.DeleteReviewDraftCommentAttachmentsByIDs(ctx, db.DeleteReviewDraftCommentAttachmentsByIDsParams{
+					CommentID: existing.ID,
+					Ids:       removedIDs,
+				}); err != nil {
+					return err
+				}
+			}
+
+			nextOrdinal := int64(0)
+			if len(kept) > 0 {
+				nextOrdinal = maxKeptOrdinal + 1
+			}
+			resultMeta = make([]*leapmuxv1.ReviewDraftAttachment, 0, len(kept)+len(incoming))
+			for _, att := range kept {
+				resultMeta = append(resultMeta, reviewDraftAttachmentProto(att, false))
+			}
+			for i, att := range incoming {
+				inserted, err := qtx.InsertReviewDraftCommentAttachment(ctx, db.InsertReviewDraftCommentAttachmentParams{
+					ID:        id.Generate(),
+					CommentID: existing.ID,
+					Ordinal:   nextOrdinal + int64(i),
+					Filename:  att.GetFilename(),
+					MimeType:  att.GetMimeType(),
+					Data:      att.GetData(),
+					SizeBytes: int64(len(att.GetData())),
+				})
+				if err != nil {
+					return err
+				}
+				resultMeta = append(resultMeta, reviewDraftAttachmentProto(inserted, false))
+			}
+
+			cols := reviewAnchorColumnsOf(comment.GetAnchor())
+			row, err = qtx.UpdateReviewDraftCommentByID(ctx, db.UpdateReviewDraftCommentByIDParams{
+				AnchorKind:           cols.anchorKind,
+				FilePath:             cols.filePath,
+				WorkingDir:           cols.workingDir,
+				DiffBase:             cols.diffBase,
+				Side:                 cols.side,
+				OldStartLine:         cols.oldStartLine,
+				OldEndLine:           cols.oldEndLine,
+				NewStartLine:         cols.newStartLine,
+				NewEndLine:           cols.newEndLine,
+				QuoteExact:           cols.quoteExact,
+				QuotePrefix:          cols.quotePrefix,
+				QuoteSuffix:          cols.quoteSuffix,
+				ArtifactID:           cols.artifactID,
+				ArtifactRevisionID:   cols.artifactRevisionID,
+				ArtifactOrdinal:      cols.artifactOrdinal,
+				ArtifactTitle:        cols.artifactTitle,
+				ArtifactElementID:    cols.artifactElementID,
+				ArtifactElementLabel: cols.artifactElementLabel,
+				ChatAgentID:          cols.chatAgentID,
+				ChatAgentTitle:       cols.chatAgentTitle,
+				ChatMessageSeq:       cols.chatMessageSeq,
+				ChatMessageID:        cols.chatMessageID,
+				QuotedHunk:           comment.GetQuotedHunk(),
+				Body:                 comment.GetBody(),
+				ID:                   existing.ID,
+				UserID:               owner,
+			})
+			if err != nil {
+				return err
+			}
+			return tx.Commit()
 		})
+		if errors.Is(err, errReviewClaimed) {
+			_ = sender.SendError(int32(codes.Aborted), msgReviewClaimed)
+			return
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			sendNotFoundError(sender, "The comment does not exist.")
+			return
+		}
+		if statusErr, ok := errors.AsType[*reviewStatusError](err); ok {
+			_ = sender.SendError(int32(statusErr.code), statusErr.message)
+			return
+		}
+		if err != nil {
+			slog.Error("failed to store a draft comment", "error", err)
+			sendInternalError(sender, "failed to store the comment")
+			return
+		}
 	}
-	if errors.Is(err, errReviewClaimed) {
-		_ = sender.SendError(int32(codes.Aborted), msgReviewClaimed)
-		return
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		sendNotFoundError(sender, "The comment does not exist on this branch.")
-		return
-	}
-	if err != nil {
-		slog.Error("failed to store a draft comment", "error", err)
-		sendInternalError(sender, "failed to store the comment")
-		return
-	}
-	svc.publishReviewChanged(caller, at)
-	sendProtoResponse(sender, &leapmuxv1.SaveReviewDraftCommentResponse{Comment: reviewDraftProto(row)})
+
+	svc.publishReviewChanged(caller, reviewScope{
+		repoRoot:    row.RepoRoot,
+		branch:      row.BranchName,
+		workspaceID: row.WorkspaceID,
+	})
+	sendProtoResponse(sender, &leapmuxv1.SaveReviewDraftCommentResponse{Comment: reviewDraftProto(row, resultMeta)})
 }
 
 // handleClaimReviewDraftComments reserves the comments that the caller sends. Two devices can show
@@ -339,30 +1164,118 @@ func (svc *Service) handleClaimReviewDraftComments(ctx context.Context, caller c
 		sendInvalidArgument(sender, "ids and agent_id are required")
 		return
 	}
+	partIndex, partCount := int(r.GetPartIndex()), int(r.GetPartCount())
+	validPart := (partIndex == 0 && partCount == 0) || (partCount >= 2 && partIndex >= 1 && partIndex <= partCount)
+	if !validPart {
+		sendInvalidArgument(sender, "part_index and part_count must both be 0 or satisfy 1 <= part_index <= part_count with part_count >= 2")
+		return
+	}
 	ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 	defer cancel()
-	at, ok := svc.reviewBranchAt(ctx, r.GetPath(), sender)
-	if !ok {
-		return
+
+	workspaceID := r.GetWorkspaceId()
+	var cliBranch reviewBranch
+	allowedBranches := map[reviewBranch]struct{}{}
+	if workspaceID != "" {
+		branches, statusErr := svc.resolveCheckoutBranchesBestEffort(ctx, r.GetCheckoutPaths())
+		if statusErr != nil {
+			_ = sender.SendError(int32(statusErr.code), statusErr.message)
+			return
+		}
+		for _, at := range branches {
+			allowedBranches[at] = struct{}{}
+		}
+	} else {
+		var ok bool
+		cliBranch, ok = svc.reviewBranchAt(ctx, r.GetPath(), sender)
+		if !ok {
+			return
+		}
+		if cliBranch.branch == "" {
+			sendFailedPrecondition(sender, msgReviewDetachedHead)
+			return
+		}
 	}
-	if at.branch == "" {
-		sendFailedPrecondition(sender, msgReviewDetachedHead)
-		return
-	}
-	var comments []db.ReviewDraftComment
+
+	var response *leapmuxv1.ClaimReviewDraftCommentsResponse
 	claimID, err := svc.reviewClaims.take(svc.Clock.Now(), ids, func() error {
-		rows, err := svc.Queries.ListReviewDraftComments(ctx, db.ListReviewDraftCommentsParams{
-			UserID: owner, RepoRoot: at.repoRoot, BranchName: at.branch,
+		rows, err := svc.Queries.ListReviewDraftCommentsByIDs(ctx, db.ListReviewDraftCommentsByIDsParams{
+			UserID: owner,
+			Ids:    ids,
 		})
 		if err != nil {
 			return err
 		}
-		comments = slices.DeleteFunc(rows, func(row db.ReviewDraftComment) bool {
-			_, claimed := slices.BinarySearch(ids, row.ID)
-			return !claimed
-		})
-		if len(comments) != len(ids) {
+		if len(rows) != len(ids) {
 			return errReviewDraftsChanged
+		}
+		for _, row := range rows {
+			if workspaceID != "" {
+				if row.WorkspaceID == workspaceID {
+					continue
+				}
+				if row.WorkspaceID == "" {
+					if _, ok := allowedBranches[reviewBranch{repoRoot: row.RepoRoot, branch: row.BranchName}]; ok {
+						continue
+					}
+				}
+				return errReviewDraftsChanged
+			}
+			if row.RepoRoot != cliBranch.repoRoot || row.BranchName != cliBranch.branch {
+				return errReviewDraftsChanged
+			}
+		}
+
+		attRows, err := svc.Queries.ListReviewDraftCommentAttachmentsByCommentIDs(ctx, ids)
+		if err != nil {
+			return err
+		}
+		attsByComment := make(map[string][]*leapmuxv1.ReviewDraftAttachment, len(rows))
+		totalAttCount := 0
+		var totalAttBytes int64
+		for _, att := range attRows {
+			attsByComment[att.CommentID] = append(attsByComment[att.CommentID], reviewDraftAttachmentProto(att, true))
+			totalAttCount++
+			totalAttBytes += int64(len(att.Data))
+		}
+		if totalAttCount > contracts.MaxAgentInputAttachmentsPerItem {
+			return &reviewStatusError{
+				code:    codes.InvalidArgument,
+				message: fmt.Sprintf("claimed comments exceed the %d attachment limit; split into smaller chunks", contracts.MaxAgentInputAttachmentsPerItem),
+			}
+		}
+
+		protoComments := make([]*leapmuxv1.ReviewDraftComment, len(rows))
+		for i, row := range rows {
+			protoComments[i] = reviewDraftProto(row, attsByComment[row.ID])
+		}
+		compiledBytes := int64(len(reviewmessage.FormatMessage(protoComments, reviewmessage.Part{
+			Index: partIndex,
+			Count: partCount,
+		})))
+		if compiledBytes+totalAttBytes > contracts.MaxAgentInputItemBytes {
+			return &reviewStatusError{
+				code:    codes.InvalidArgument,
+				message: fmt.Sprintf("claimed comments exceed the %d-byte input limit; split into smaller chunks", contracts.MaxAgentInputItemBytes),
+			}
+		}
+
+		inputIDs := reviewMessageInputIDs(r.GetAgentId(), partIndex, partCount, protoComments)
+		prospective := &leapmuxv1.ClaimReviewDraftCommentsResponse{
+			ClaimId:  strings.Repeat("x", id.GeneratedLength),
+			Comments: protoComments,
+			InputIds: inputIDs,
+		}
+		if int64(proto.Size(prospective)) > svc.payloadBudget(sender) {
+			return &reviewStatusError{
+				code:    codes.InvalidArgument,
+				message: "claimed comments exceed the channel response payload budget; split into smaller chunks",
+			}
+		}
+
+		response = &leapmuxv1.ClaimReviewDraftCommentsResponse{
+			Comments: protoComments,
+			InputIds: inputIDs,
 		}
 		return nil
 	})
@@ -374,20 +1287,18 @@ func (svc *Service) handleClaimReviewDraftComments(ctx context.Context, caller c
 		_ = sender.SendError(int32(codes.Aborted), msgReviewDraftsGone)
 		return
 	case err != nil:
+		if statusErr, ok := errors.AsType[*reviewStatusError](err); ok {
+			_ = sender.SendError(int32(statusErr.code), statusErr.message)
+			return
+		}
 		slog.Error("failed to claim the draft comments", "error", err)
 		sendInternalError(sender, "failed to read the draft comments")
 		return
 	}
-	response := &leapmuxv1.ClaimReviewDraftCommentsResponse{
-		ClaimId:  claimID,
-		Branch:   at.branch,
-		Comments: make([]*leapmuxv1.ReviewDraftComment, len(comments)),
-		InputIds: reviewMessageInputIDs(r.GetAgentId(), at.branch, comments),
+	response.ClaimId = claimID
+	if err := sendProtoResponseErr(sender, response); errors.Is(err, channel.ErrMessageRejected) {
+		svc.reviewClaims.release(claimID)
 	}
-	for i, row := range comments {
-		response.Comments[i] = reviewDraftProto(row)
-	}
-	sendProtoResponse(sender, response)
 }
 
 func (svc *Service) handleReleaseReviewDraftComments(_ context.Context, _ channel.Caller, r *leapmuxv1.ReleaseReviewDraftCommentsRequest, sender channel.ResponseWriter) {
@@ -452,12 +1363,16 @@ func (svc *Service) handleDeleteReviewDraftComments(ctx context.Context, caller 
 	if r.GetClaimId() != "" {
 		svc.reviewClaims.release(r.GetClaimId())
 	}
-	branches := map[reviewBranch]bool{}
+	scopes := map[reviewScope]bool{}
 	for _, row := range deleted {
-		branches[reviewBranch{repoRoot: row.RepoRoot, branch: row.BranchName}] = true
+		scopes[reviewScope{
+			repoRoot:    row.RepoRoot,
+			branch:      row.BranchName,
+			workspaceID: row.WorkspaceID,
+		}] = true
 	}
-	for at := range branches {
-		svc.publishReviewChanged(caller, at)
+	for scope := range scopes {
+		svc.publishReviewChanged(caller, scope)
 	}
 	sendProtoResponse(sender, &leapmuxv1.DeleteReviewDraftCommentsResponse{})
 }

@@ -51,7 +51,8 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
     }
   }
   const label = elementLabel(exactElement)
-  const elementId = exactElement?.getAttribute('data-artifact-element-id')
+  const elementId = exactElement?.getAttribute('data-artifact-element-id') ?? undefined
+  const artifactId = scope.getAttribute('data-artifact-id') ?? undefined
   const rawOriginKind = scope.getAttribute('data-artifact-origin-kind')
   const rawOriginUrl = scope.getAttribute('data-artifact-origin-url')
   const originKind = rawOriginKind === 'browser'
@@ -63,7 +64,10 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
   return {
     title,
     revision,
+    ...(artifactId ? { artifactId } : {}),
+    revisionId: identity,
     element: label,
+    ...(elementId ? { elementId } : {}),
     ...(originKind
       ? { originKind }
       : {}),
@@ -78,7 +82,7 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
       && [...sourceNodes].every(node => node.isConnected && nearestContext(node, 'data-artifact-revision') === scope)
       && (exactElement === undefined || (exactElement.isConnected
         && nearestContext(exactElement, 'data-artifact-revision') === scope
-        && exactElement.getAttribute('data-artifact-element-id') === elementId
+        && (exactElement.getAttribute('data-artifact-element-id') ?? undefined) === elementId
         && elementLabel(exactElement) === label)),
   }
 }

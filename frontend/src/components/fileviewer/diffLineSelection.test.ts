@@ -97,6 +97,7 @@ describe('diffLineExcerpt', () => {
       language: 'go',
       lines: { startLine: 3, endLine: 5 },
       beforeChange: false,
+      newLines: { startLine: 3, endLine: 5 },
     })
   })
 
@@ -106,7 +107,7 @@ describe('diffLineExcerpt', () => {
     )
   })
 
-  it('quotes a range with a deleted and an added line as a diff that names no lines, as a text selection does', () => {
+  it('quotes a range with a deleted and an added line as a diff that preserves both old and new line ranges', () => {
     expect(diffLineExcerpt(rows, {
       start: 2,
       side: 'additions',
@@ -117,6 +118,9 @@ describe('diffLineExcerpt', () => {
       language: 'diff',
       lines: undefined,
       beforeChange: false,
+      patch: true,
+      oldLines: { startLine: 2, endLine: 3 },
+      newLines: { startLine: 2, endLine: 4 },
     })
   })
 
@@ -131,6 +135,9 @@ describe('diffLineExcerpt', () => {
       language: 'diff',
       lines: undefined,
       beforeChange: false,
+      patch: true,
+      oldLines: { startLine: 3, endLine: 3 },
+      newLines: { startLine: 3, endLine: 3 },
     })
   })
 
@@ -140,6 +147,7 @@ describe('diffLineExcerpt', () => {
       language: 'go',
       lines: { startLine: 4, endLine: 5 },
       beforeChange: true,
+      oldLines: { startLine: 4, endLine: 5 },
     })
   })
 
@@ -147,11 +155,13 @@ describe('diffLineExcerpt', () => {
     expect(diffLineExcerpt(rows, { start: 1, side: 'deletions', end: 2 }, 'go')).toMatchObject({
       lines: { startLine: 1, endLine: 2 },
       beforeChange: true,
+      oldLines: { startLine: 1, endLine: 2 },
     })
     expect(diffLineExcerpt(rows, { start: 1, side: 'additions', end: 2 }, 'go')).toMatchObject({
       text: 'one\ntwo',
       lines: { startLine: 1, endLine: 2 },
       beforeChange: false,
+      newLines: { startLine: 1, endLine: 2 },
     })
   })
 
@@ -162,6 +172,7 @@ describe('diffLineExcerpt', () => {
       language: 'go',
       lines: { startLine: 4, endLine: 6 },
       beforeChange: true,
+      oldLines: { startLine: 4, endLine: 6 },
     })
   })
 

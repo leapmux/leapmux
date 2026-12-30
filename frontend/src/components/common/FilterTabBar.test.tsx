@@ -156,4 +156,24 @@ describe('filter tab bar (FilterTabBar)', () => {
     fireEvent.click(getByTestId('task-filter-shell'))
     expect(onSelect).toHaveBeenCalledWith('shell')
   })
+
+  it('renders an inline count badge only when count is defined, including zero', () => {
+    const { getByTestId, queryByTestId } = render(() => (
+      <FilterTabBar
+        tabs={[
+          { key: 'all', label: 'All' },
+          { key: 'branch', label: 'Branch', count: 12 },
+          { key: 'changes', label: 'Changes', count: 0 },
+        ]}
+        active="all"
+        onSelect={() => {}}
+        ariaLabel="Filter files"
+        panelId="panel-counts"
+        tabTestId={key => `files-filter-${key}`}
+      />
+    ))
+    expect(queryByTestId('files-filter-all-count')).toBeNull()
+    expect(getByTestId('files-filter-branch-count')).toHaveTextContent('12')
+    expect(getByTestId('files-filter-changes-count')).toHaveTextContent('0')
+  })
 })

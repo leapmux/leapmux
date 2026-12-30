@@ -21,6 +21,7 @@ import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder
 import type { BranchRef, PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -33,9 +34,11 @@ import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
+import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
+import type { ArtifactViewMode, FileDiffBase, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
+import { create } from '@bufbuild/protobuf'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
@@ -52,6 +55,7 @@ import { automationState } from '~/components/automation/automationState'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { permissionDecision } from '~/components/chat/controls/controlDecision'
+import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -69,6 +73,9 @@ import { checkoutOf, repositoriesOf } from '~/components/memory/memoryRepositori
 import { openMemory, openNoticeReview, openQuestion, provideMemoryShell } from '~/components/memory/memoryShell'
 import { isRoleGone, roleMenuOf } from '~/components/memory/roleMenu'
 import { createWorkspaceMemory } from '~/components/memory/workspaceMemory'
+import { DraftCommentsDrawer } from '~/components/review/DraftCommentsDrawer'
+import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
+import { FloatingCommentOverlayContext } from '~/components/review/floatingCommentOverlayContext'
 import { DevtoolsInvitation } from '~/components/shell/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
@@ -80,7 +87,7 @@ import { buildAttentionQueue, isTabSnoozed, questionSnoozedUntil } from '~/compo
 import { createAttentionSettled } from '~/components/workspace/attentionSettled'
 import { automationDeadlines } from '~/components/workspace/automationAttention'
 import { openAutomationEntry } from '~/components/workspace/AutomationAttentionActions'
-import { checkoutKeyOfFolder } from '~/components/workspace/branchKeys'
+import { checkoutKeyOfFolder, tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { isWorkspaceExpanded, setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
 import { takesPermissionPreset } from '~/components/workspace/permissionAnswers'
 import { reviewDebt } from '~/components/workspace/reviewDebt'
@@ -96,6 +103,7 @@ import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
+import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -130,6 +138,7 @@ import { canNotifyOnTabCompletion, canParentTab, getLayoutBridge, ordinaryTabRec
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from '~/lib/pageTitle'
+import { detectFlavor, isAbsolute, join } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
@@ -161,6 +170,7 @@ import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutP
 import { createClosedTabsPersistence } from '~/stores/closedTabs.persistence'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createControlStore, requestInstanceId } from '~/stores/control.store'
+import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
@@ -939,6 +949,45 @@ export const AppShell: Component = () => {
   })
   onCleanup(() => turnEndRefresh.dispose())
 
+  const onlineWorkerIds = createMemo(() => {
+    const set = new Set<string>()
+    for (const worker of workerSection.workers()) {
+      if (workerOnlineState(workerSection.workers(), worker.id) === true)
+        set.add(worker.id)
+    }
+    return set
+  })
+  const draftComments = createDraftCommentsStore({
+    workspaceId: () => workspace.activeWorkspaceId() ?? '',
+    isWorkspaceArchived: () => {
+      const wsId = workspace.activeWorkspaceId()
+      return wsId ? isWorkspaceArchived(wsId) : false
+    },
+    tabs: () => tabView.all(),
+    activeTab,
+    visibleAgentIds,
+    onlineWorkerIds,
+    workerName: id => workerInfoStore.workerInfo(id)?.name || id,
+    acceptsComposerText: (agentId) => {
+      const request = controlStore.shownRequest(agentId)
+      const group = controlStore.shownQuestionGroup(agentId)
+      const currentPage = savedControlCurrentPage(request, group)
+      return controlAcceptsComposerText(request, group, currentPage)
+    },
+    activityState: agentId => agentActivityStore.publishedState(agentId),
+    checkoutOf: source => tabGitToplevelForKey(source, repoGitStore),
+    branchOf: (workerId, workingDir) => {
+      const key = repoKey(workerId, workingDir)
+      return repoGitStore.branches.get(key)?.branch || repoGitStore.get(key)?.branch || ''
+    },
+    repoRootOf: (workerId, workingDir) => {
+      const key = repoKey(workerId, workingDir)
+      return repoGitStore.branches.get(key)?.repoRoot || repoGitStore.get(key)?.repoRoot || ''
+    },
+  })
+  onCleanup(auth.onAccountEnd(draftComments.clearAll))
+  onCleanup(onStorageAccountChange(draftComments.clearAll))
+
   // One WatchWorkerPrivateEvents subscription per online Worker (plus any
   // Worker with placed tabs, pins, SSH gateways, or pending close waiters).
   // Drives workerOnline, workerInfoStore, Option 1b tabMetadata levels,
@@ -962,6 +1011,7 @@ export const AppShell: Component = () => {
     workerStreamStatus,
     repoGit: repoGitStore,
     reviewMarks,
+    draftComments,
     agentActivityStore,
     controlStore,
     sshGatewayWorkerIds,
@@ -3635,6 +3685,35 @@ export const AppShell: Component = () => {
     return warmWorkspacePool.visit(activeId)
   }, [], { equals: shallowEqualArrays })
 
+  const [desktopDraftsOpen, setDesktopDraftsOpen] = createSignal(false)
+  const draftsDrawerOpen = () => (isMobileLayout() ? mobileOverlay() === 'drafts' : desktopDraftsOpen())
+  const openDraftsDrawer = () => {
+    if (isMobileLayout())
+      mobileOverlayState.openDrafts()
+    else
+      setDesktopDraftsOpen(true)
+  }
+  const toggleDraftsDrawer = () => {
+    if (isMobileLayout())
+      mobileOverlayState.toggleDrafts()
+    else
+      setDesktopDraftsOpen(open => !open)
+  }
+  const closeDraftsDrawer = () => {
+    if (isMobileLayout())
+      mobileOverlayState.closeDrafts()
+    else
+      setDesktopDraftsOpen(false)
+  }
+
+  let draftJumpNonce = 0
+  const [activeDraftCommentJump, setActiveDraftCommentJump] = createSignal<{
+    workerId: string
+    resolvedFilePath?: string | undefined
+    comment: ReviewDraftComment
+    nonce: number
+  } | undefined>(undefined)
+
   const tileRenderer = createTileRenderer({
     visibleAgentIds,
     storageAccount: auth.storageAccount,
@@ -3652,6 +3731,7 @@ export const AppShell: Component = () => {
       agentActivityStore,
       repoGitStore,
       reviewMarks,
+      draftComments,
       workerOnline,
     },
     taskScope,
@@ -3694,6 +3774,15 @@ export const AppShell: Component = () => {
     chrome: {
       isMobileLayout,
       mobileOverlay: mobileOverlayState,
+      onOpenDraftsDrawer: openDraftsDrawer,
+      draftsDrawerOpen,
+    },
+    draftCommentJump: {
+      active: activeDraftCommentJump,
+      onConsumed: (nonce) => {
+        if (activeDraftCommentJump()?.nonce === nonce)
+          setActiveDraftCommentJump(undefined)
+      },
     },
     refs: { focusEditorRef, getScrollStateRef, forceScrollToBottomRef },
     floatingWindow: {
@@ -4161,6 +4250,82 @@ export const AppShell: Component = () => {
     />
   )
 
+  const jumpToDraftComment = (entry: WorkspaceDraftComment) => {
+    const workspaceId = workspace.activeWorkspaceId() ?? ''
+    if (!workspaceId)
+      return
+    const { workerId, comment } = entry
+    const target = comment.anchor?.target
+    if (!target)
+      return
+    const nonce = ++draftJumpNonce
+
+    if (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') {
+      const workingDir = target.value.workingDir || comment.repoRoot || ''
+      const rawFilePath = target.value.filePath
+      const flavor = detectFlavor(workingDir || rawFilePath)
+      const absPath = isAbsolute(rawFilePath, flavor) || !workingDir
+        ? rawFilePath
+        : join([workingDir, rawFilePath], flavor)
+      setActiveDraftCommentJump({ workerId, resolvedFilePath: absPath, comment, nonce })
+
+      if (target.case === 'fileDiff') {
+        const rawBase = target.value.diffBase
+        const persistedBase: FileDiffBase = rawBase === 'head-vs-working' || rawBase === 'head-vs-staged' || rawBase === 'merge-base-vs-working'
+          ? rawBase
+          : 'merge-base-vs-working'
+        void tabOps.handleFileOpen(absPath, undefined, {
+          workerId,
+          workingDir: workingDir || absPath,
+          workspaceId,
+          forceModes: {
+            fileViewMode: preferences.diffView() === 'split' ? 'split-diff' : 'unified-diff',
+            fileDiffBase: persistedBase,
+          },
+        })
+      }
+      else {
+        void tabOps.handleFileOpen(absPath, undefined, {
+          workerId,
+          workingDir: workingDir || absPath,
+          workspaceId,
+          forceModes: {
+            fileViewMode: 'working',
+          },
+        })
+      }
+      return
+    }
+
+    if (target.case === 'artifact') {
+      setActiveDraftCommentJump({ workerId, comment, nonce })
+      const tileId = layoutStore.focusedTileId() ?? ''
+      const address = create(ArtifactAddressSchema, {
+        ref: {
+          artifactId: target.value.artifactId,
+          revisionId: target.value.artifactRevisionId,
+        },
+      })
+      void tabOps.handleArtifactOpen(address, {
+        workerId,
+        workspaceId,
+        tileId,
+        title: target.value.artifactTitle,
+      })
+      return
+    }
+
+    if (target.case === 'chatMessage') {
+      const agentId = target.value.agentId
+      const agentTab = tabView.forWorkspace(workspaceId).find(t => t.type === TabType.AGENT && t.id === agentId)
+      if (agentTab) {
+        tabOps.handleTabSelect(agentTab)
+        setActiveDraftCommentJump({ workerId, comment, nonce })
+        void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId)
+      }
+    }
+  }
+
   const MobileShellLayer = () => (
     <MobileLayout
       overlay={mobileOverlay()}
@@ -4168,6 +4333,16 @@ export const AppShell: Component = () => {
       onSwipe={applyMobileSwipe}
       leftSidebarElement={createLeftSidebarElement(sidebarOpts())}
       rightSidebarElement={createRightSidebarElement(sidebarOpts())}
+      draftsDrawerElement={(
+        <DraftCommentsDrawer
+          open={mobileOverlay() === 'drafts'}
+          workspaceId={workspace.activeWorkspaceId() ?? ''}
+          workspaceArchived={isActiveWorkspaceArchived()}
+          mobile
+          onClose={closeDraftsDrawer}
+          onJump={jumpToDraftComment}
+        />
+      )}
       tabBarElement={tileRenderer.tabBarElement()}
       setupInvitation={invitation}
       // Only while an overlay is not depending on the bar: a drawer and the
@@ -4213,6 +4388,9 @@ export const AppShell: Component = () => {
         leftSidebarVisible={leftSidebarVisible()}
         rightSidebarVisible={rightSidebarVisible()}
         localWorkingDir={getLocalActiveWorkingDir}
+        draftCount={draftComments.draftCount()}
+        draftsDrawerOpen={draftsDrawerOpen()}
+        onToggleDraftsDrawer={toggleDraftsDrawer}
       />
       {invitation}
       <div class={titlebarStyles.titlebarContent}>
@@ -4361,6 +4539,13 @@ export const AppShell: Component = () => {
               <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
                 <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
                   <DesktopShellLayer />
+                  <DraftCommentsDrawer
+                    open={desktopDraftsOpen()}
+                    workspaceId={workspace.activeWorkspaceId() ?? ''}
+                    workspaceArchived={isActiveWorkspaceArchived()}
+                    onClose={closeDraftsDrawer}
+                    onJump={jumpToDraftComment}
+                  />
                 </Show>
               </ContextSelectionComposer.Provider>
             </div>
@@ -4404,9 +4589,13 @@ export const AppShell: Component = () => {
                       : true}
                   >
                     <ReviewMarksContext.Provider value={reviewMarks}>
-                      <AgentTabHoverProvider repoGitStore={repoGitStore} sessionInfo={agentSessionStore.getInfo}>
-                        <WorkspaceShellLayer />
-                      </AgentTabHoverProvider>
+                      <DraftCommentsContext.Provider value={draftComments}>
+                        <FloatingCommentOverlayContext.Provider value={FloatingCommentOverlay}>
+                          <AgentTabHoverProvider repoGitStore={repoGitStore} sessionInfo={agentSessionStore.getInfo}>
+                            <WorkspaceShellLayer />
+                          </AgentTabHoverProvider>
+                        </FloatingCommentOverlayContext.Provider>
+                      </DraftCommentsContext.Provider>
                     </ReviewMarksContext.Provider>
                   </div>
 

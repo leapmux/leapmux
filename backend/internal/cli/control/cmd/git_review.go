@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/reviewmessage"
 	"github.com/leapmux/leapmux/internal/util/unifieddiff"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/termsanitize"
@@ -119,7 +119,7 @@ after the next change, "git review status" shows the file as "changed", and
 				Flags: func(fs *pflag.FlagSet) {
 					workingDirFlags(fs)
 					fs.String("side", "new", `the version that has these lines: the working file ("new") or the merge base ("old")`)
-					cli.SetEnum(fs, "side", enumTokens(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_UNSPECIFIED)...)
+					cli.SetEnum(fs, "side", "old", "new")
 					addReviewBaseFlag(fs)
 				},
 				FlagComplete: baseFlag,
@@ -346,7 +346,7 @@ func (r *reviewCall) comments() ([]*leapmuxv1.ReviewDraftComment, error) {
 	if err := r.call(leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, &leapmuxv1.ListReviewDraftCommentsRequest{Path: r.dir}, &resp); err != nil {
 		return nil, err
 	}
-	sortReviewComments(resp.GetComments())
+	reviewmessage.SortComments(resp.GetComments())
 	return resp.GetComments(), nil
 }
 
@@ -360,10 +360,16 @@ func (r *reviewCall) deleteComments(claimID string, expectedRevisions map[string
 
 // claimComments reserves comments for one message to agentID, so no other device sends them also.
 // The Worker refuses an agent here, before anything leaves.
-func (r *reviewCall) claimComments(agentID string, ids []string) (*leapmuxv1.ClaimReviewDraftCommentsResponse, error) {
+func (r *reviewCall) claimComments(agentID string, ids []string, partIndex, partCount int32) (*leapmuxv1.ClaimReviewDraftCommentsResponse, error) {
 	claim := &leapmuxv1.ClaimReviewDraftCommentsResponse{}
 	err := r.write(leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure,
-		&leapmuxv1.ClaimReviewDraftCommentsRequest{Path: r.dir, Ids: ids, AgentId: agentID}, claim)
+		&leapmuxv1.ClaimReviewDraftCommentsRequest{
+			Path:      r.dir,
+			Ids:       ids,
+			AgentId:   agentID,
+			PartIndex: partIndex,
+			PartCount: partCount,
+		}, claim)
 	return claim, err
 }
 
@@ -822,9 +828,14 @@ func runGitReviewCommentCreate(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	side, err := parseEnumFlag[leapmuxv1.ReviewCommentSide]("side", stringFlag(inv, "side"))
-	if err != nil {
-		return nil, err
+	var side leapmuxv1.ReviewCommentSide
+	switch strings.ToLower(strings.TrimSpace(stringFlag(inv, "side"))) {
+	case "old":
+		side = leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD
+	case "new":
+		side = leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW
+	default:
+		return nil, cli.Usagef("--side must be one of old, new")
 	}
 	if side != leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD && inv.Changed("base") {
 		return nil, cli.Usagef("--base applies only with --side old")
@@ -857,10 +868,25 @@ func runGitReviewCommentCreate(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return err
 		}
+		diffAnchor := &leapmuxv1.FileDiffAnchor{
+			FilePath: file,
+			Side:     side,
+		}
+		if side == leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD {
+			diffAnchor.OldStartLine = first
+			diffAnchor.OldEndLine = last
+		} else {
+			diffAnchor.NewStartLine = first
+			diffAnchor.NewEndLine = last
+		}
 		return r.write(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
 			Path: r.dir,
 			Comment: &leapmuxv1.ReviewDraftComment{
-				FilePath: file, StartLine: first, EndLine: last, Side: side, QuotedHunk: quoted, Body: text,
+				Anchor: &leapmuxv1.ReviewCommentAnchor{
+					Target: &leapmuxv1.ReviewCommentAnchor_FileDiff{FileDiff: diffAnchor},
+				},
+				QuotedHunk: quoted,
+				Body:       text,
 			},
 		}, &saved)
 	})
@@ -887,19 +913,67 @@ type gitReviewComments struct {
 	Comments []gitReviewComment `json:"comments"`
 }
 
-func reviewLines(comment *leapmuxv1.ReviewDraftComment) string {
-	if comment.GetStartLine() == comment.GetEndLine() {
-		return strconv.Itoa(int(comment.GetStartLine()))
+func formatLineSpan(start, end int32) string {
+	if start == end {
+		return strconv.Itoa(int(start))
 	}
-	return fmt.Sprintf("%d-%d", comment.GetStartLine(), comment.GetEndLine())
+	return fmt.Sprintf("%d-%d", start, end)
+}
+
+func reviewCommentPath(comment *leapmuxv1.ReviewDraftComment) string {
+	switch target := comment.GetAnchor().GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		return target.FileDiff.GetFilePath()
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		return target.FileLines.GetFilePath()
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		return target.FileQuote.GetFilePath()
+	case *leapmuxv1.ReviewCommentAnchor_Artifact:
+		return fmt.Sprintf("%s v%d", target.Artifact.GetArtifactTitle(), target.Artifact.GetArtifactOrdinal())
+	case *leapmuxv1.ReviewCommentAnchor_ChatMessage:
+		return fmt.Sprintf("%s #%d", target.ChatMessage.GetAgentTitle(), target.ChatMessage.GetMessageSeq())
+	default:
+		return ""
+	}
+}
+
+func reviewLines(comment *leapmuxv1.ReviewDraftComment) string {
+	switch target := comment.GetAnchor().GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		a := target.FileDiff
+		switch a.GetSide() {
+		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD:
+			return formatLineSpan(a.GetOldStartLine(), a.GetOldEndLine())
+		case leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_BOTH:
+			return fmt.Sprintf("old %s, new %s", formatLineSpan(a.GetOldStartLine(), a.GetOldEndLine()), formatLineSpan(a.GetNewStartLine(), a.GetNewEndLine()))
+		default:
+			return formatLineSpan(a.GetNewStartLine(), a.GetNewEndLine())
+		}
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		return formatLineSpan(target.FileLines.GetStartLine(), target.FileLines.GetEndLine())
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		if target.FileQuote.GetStartLine() > 0 {
+			return formatLineSpan(target.FileQuote.GetStartLine(), max(target.FileQuote.GetStartLine(), target.FileQuote.GetEndLine()))
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func reviewCommentSide(comment *leapmuxv1.ReviewDraftComment) string {
+	if diff := comment.GetAnchor().GetFileDiff(); diff != nil {
+		return enumToken(diff.GetSide())
+	}
+	return ""
 }
 
 func gitReviewCommentOf(comment *leapmuxv1.ReviewDraftComment) gitReviewComment {
 	return gitReviewComment{
 		ID:        comment.GetId(),
-		Path:      comment.GetFilePath(),
+		Path:      reviewCommentPath(comment),
 		Lines:     reviewLines(comment),
-		Side:      enumToken(comment.GetSide()),
+		Side:      reviewCommentSide(comment),
 		Text:      comment.GetBody(),
 		Quoted:    comment.GetQuotedHunk(),
 		CreatedAt: formatUnixMillis(comment.GetCreatedAtMs()),
@@ -977,59 +1051,50 @@ func findReviewComment(comments []*leapmuxv1.ReviewDraftComment, handle string) 
 	}
 	e := cli.Newf(cli.CodeAmbiguousTarget, "%q matches %d comments", handle, len(matches)).WithHint("give more characters of the id")
 	for _, match := range matches {
-		e.Candidates = append(e.Candidates, cli.Candidate{ID: match.GetId(), Kind: "comment", Title: match.GetFilePath() + ":" + reviewLines(match)})
+		title := reviewCommentPath(match)
+		if lines := reviewLines(match); lines != "" {
+			title += ":" + lines
+		}
+		e.Candidates = append(e.Candidates, cli.Candidate{ID: match.GetId(), Kind: "comment", Title: title})
 	}
 	return nil, e
 }
 
-// sortReviewComments orders comments as the message of a review holds them: by path, then by
-// line. The time and the ID make the order the same in the app and on each run.
-func sortReviewComments(comments []*leapmuxv1.ReviewDraftComment) {
-	slices.SortFunc(comments, func(a, b *leapmuxv1.ReviewDraftComment) int {
-		return cmp.Or(
-			strings.Compare(a.GetFilePath(), b.GetFilePath()),
-			cmp.Compare(a.GetStartLine(), b.GetStartLine()),
-			cmp.Compare(a.GetEndLine(), b.GetEndLine()),
-			cmp.Compare(a.GetCreatedAtMs(), b.GetCreatedAtMs()),
-			strings.Compare(a.GetId(), b.GetId()),
-		)
-	})
-}
-
-// reviewMessage is the message that sends the comments of a review to an agent. The app builds
-// the same text (frontend/src/lib/reviewMessage.ts), and testdata/review_message_conformance.json
-// holds the cases of both.
-func reviewMessage(branch string, comments []*leapmuxv1.ReviewDraftComment) string {
-	comments = slices.Clone(comments)
-	sortReviewComments(comments)
-	parts := []string{"Review comments on the branch " + branch + ":"}
-	for _, comment := range comments {
-		where := "line "
-		if comment.GetStartLine() != comment.GetEndLine() {
-			where = "lines "
-		}
-		where += reviewLines(comment)
-		if comment.GetSide() == leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_OLD {
-			where += " (old version)"
-		}
-		parts = append(parts, "@"+comment.GetFilePath()+", "+where)
-		if quoted := comment.GetQuotedHunk(); quoted != "" {
-			parts = append(parts, "> "+strings.ReplaceAll(quoted, "\n", "\n> "))
-		}
-		parts = append(parts, comment.GetBody())
-	}
-	return strings.Join(parts, "\n\n")
-}
+// reviewPartitionChunks partitions comments into ordered send chunks. Tests may
+// replace this hook to exercise multi-chunk delivery with small payloads.
+var reviewPartitionChunks = reviewmessage.PartitionChunks
 
 // gitReviewSent is the result of `git review send`.
 type gitReviewSent struct {
 	// ID is the agent that got the message.
-	ID       string `json:"id"`
-	InputID  string `json:"input_id"`
-	Comments int    `json:"comments"`
+	ID       string   `json:"id"`
+	InputID  string   `json:"input_id"`
+	InputIDs []string `json:"input_ids,omitempty"`
+	Comments int      `json:"comments"`
 }
 
-func (r gitReviewSent) QuietLines() []string { return []string{r.InputID} }
+func (r gitReviewSent) QuietLines() []string {
+	if len(r.InputIDs) > 1 {
+		return r.InputIDs
+	}
+	return []string{r.InputID}
+}
+
+func reviewChunkAttachments(comments []*leapmuxv1.ReviewDraftComment) []*leapmuxv1.Attachment {
+	ordered := slices.Clone(comments)
+	reviewmessage.SortComments(ordered)
+	var out []*leapmuxv1.Attachment
+	for _, comment := range ordered {
+		for _, att := range comment.GetAttachments() {
+			out = append(out, &leapmuxv1.Attachment{
+				Filename: att.GetFilename(),
+				MimeType: att.GetMimeType(),
+				Data:     att.GetData(),
+			})
+		}
+	}
+	return out
+}
 
 func runGitReviewSend(inv *cli.Invocation) (any, error) {
 	var result gitReviewSent
@@ -1052,31 +1117,72 @@ func runGitReviewSend(inv *cli.Invocation) (any, error) {
 		if err := maybePreflightWorker(r.s.ctx, r.s.c, agent.WorkerID); err != nil {
 			return err
 		}
-		ids := make([]string, len(comments))
-		for i, comment := range comments {
-			ids[i] = comment.GetId()
+
+		chunks := reviewPartitionChunks(comments)
+		type sentChunk struct {
+			claim *leapmuxv1.ClaimReviewDraftCommentsResponse
+			ids   []string
 		}
-		claim, err := r.claimComments(agent.ID, ids)
-		if err != nil {
-			return err
-		}
-		inputID, err := r.s.sendReview(agent, claim.GetInputIds(), reviewMessage(claim.GetBranch(), claim.GetComments()))
-		if err != nil {
-			r.releaseComments(claim)
-			return err
-		}
-		expectedRevisions := make(map[string]int64, len(claim.GetComments()))
-		for _, c := range claim.GetComments() {
-			if rev := c.GetRevision(); rev > 0 {
-				expectedRevisions[c.GetId()] = rev
+		acquired := make([]sentChunk, 0, len(chunks))
+		releaseAll := func() {
+			for _, sc := range acquired {
+				r.releaseComments(sc.claim)
 			}
 		}
-		if err := r.deleteComments(claim.GetClaimId(), expectedRevisions, ids...); err != nil {
-			r.releaseComments(claim)
-			return cli.Newf(cli.FromError(err).Code, "The agent has the comments, but the drafts were not deleted.").
-				WithHint("leapmux git review comment delete %s", strings.Join(ids, " "))
+
+		sentInputIDs := make([]string, 0, len(chunks))
+		partCount := len(chunks)
+		for i, chunk := range chunks {
+			chunkIDs := make([]string, len(chunk))
+			for j, comment := range chunk {
+				chunkIDs[j] = comment.GetId()
+			}
+			var partIdx, partCnt int32
+			var part reviewmessage.Part
+			if partCount > 1 {
+				partIdx, partCnt = int32(i+1), int32(partCount)
+				part = reviewmessage.Part{Index: i + 1, Count: partCount}
+			}
+			claim, err := r.claimComments(agent.ID, chunkIDs, partIdx, partCnt)
+			if err != nil {
+				releaseAll()
+				return err
+			}
+			acquired = append(acquired, sentChunk{claim: claim, ids: chunkIDs})
+
+			message := reviewmessage.FormatMessage(claim.GetComments(), part)
+			attachments := reviewChunkAttachments(claim.GetComments())
+			inputID, err := r.s.sendReview(agent, claim.GetInputIds(), message, attachments)
+			if err != nil {
+				releaseAll()
+				return err
+			}
+			sentInputIDs = append(sentInputIDs, inputID)
 		}
-		result = gitReviewSent{ID: agent.ID, InputID: inputID, Comments: len(comments)}
+
+		// Defer deleting drafts until every chunk has been accepted into the agent's queue.
+		var remainingIDs []string
+		for i, sc := range acquired {
+			expectedRevisions := make(map[string]int64, len(sc.claim.GetComments()))
+			for _, c := range sc.claim.GetComments() {
+				if rev := c.GetRevision(); rev > 0 {
+					expectedRevisions[c.GetId()] = rev
+				}
+			}
+			if err := r.deleteComments(sc.claim.GetClaimId(), expectedRevisions, sc.ids...); err != nil {
+				for _, rest := range acquired[i:] {
+					r.releaseComments(rest.claim)
+					remainingIDs = append(remainingIDs, rest.ids...)
+				}
+				return cli.Newf(cli.FromError(err).Code, "The agent has the comments, but the drafts were not deleted.").
+					WithHint("leapmux git review comment delete %s", strings.Join(remainingIDs, " "))
+			}
+		}
+
+		result = gitReviewSent{ID: agent.ID, InputID: sentInputIDs[0], Comments: len(comments)}
+		if len(sentInputIDs) > 1 {
+			result.InputIDs = sentInputIDs
+		}
 		return nil
 	})
 	if err != nil {
@@ -1110,12 +1216,12 @@ func (e *lostReviewAnswerError) Unwrap() error { return e.error }
 // go out again, and a second run finds the message of the first one: the agent gets it once. The
 // next ID serves a message that somebody removed from the queue: the agent did not read it, and its
 // Worker accepts an ID once.
-func (s *session) sendReview(agent tabTarget, inputIDs []string, message string) (inputID string, err error) {
+func (s *session) sendReview(agent tabTarget, inputIDs []string, message string, attachments []*leapmuxv1.Attachment) (inputID string, err error) {
 	ctx, cancel := context.WithTimeout(s.ctx, reviewSendTimeout)
 	defer cancel()
 	err = errReviewLeftQueue
 	for _, inputID = range inputIDs {
-		if err = s.steerReview(ctx, agent, inputID, message); !errors.Is(err, errReviewLeftQueue) {
+		if err = s.steerReview(ctx, agent, inputID, message, attachments); !errors.Is(err, errReviewLeftQueue) {
 			break
 		}
 	}
@@ -1126,13 +1232,13 @@ func (s *session) sendReview(agent tabTarget, inputIDs []string, message string)
 	return inputID, err
 }
 
-func (s *session) steerReview(ctx context.Context, agent tabTarget, inputID, message string) error {
+func (s *session) steerReview(ctx context.Context, agent tabTarget, inputID, message string, attachments []*leapmuxv1.Attachment) error {
 	var lost error
 	for attempt := 0; ; attempt++ {
 		reached := false
 		err := withWorkerChannel(ctx, s.c, agent.WorkerID, func(w workerCall) error {
 			reached = true
-			return s.queueReview(ctx, w, agent.ID, inputID, message)
+			return s.queueReview(ctx, w, agent.ID, inputID, message, attachments)
 		})
 		if _, ok := errors.AsType[*lostReviewAnswerError](err); ok {
 			lost = err
@@ -1153,10 +1259,10 @@ func (s *session) steerReview(ctx context.Context, agent tabTarget, inputID, mes
 }
 
 // queueReview sends the message once. After an acknowledgment, the queue holds the message.
-func (s *session) queueReview(ctx context.Context, w workerCall, agentID, inputID, message string) error {
+func (s *session) queueReview(ctx context.Context, w workerCall, agentID, inputID, message string, attachments []*leapmuxv1.Attachment) error {
 	call := func(method string, in, out proto.Message) error { return w.Call(ctx, method, in, out) }
 	var ack leapmuxv1.EnqueueAgentInputResponse
-	if err := call(leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, userMessage{text: message}.request(agentID, inputID), &ack); err != nil {
+	if err := call(leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, userMessage{text: message, attachments: attachments}.request(agentID, inputID), &ack); err != nil {
 		if workerRefused(err) {
 			return err
 		}

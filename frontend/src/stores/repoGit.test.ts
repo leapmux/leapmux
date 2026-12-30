@@ -6,6 +6,7 @@ import { GetGitFileStatusResponseSchema, GitBranchChangeSchema } from '~/generat
 import {
   applyFullGitStatusUpsert,
   byReviewRisk,
+  compareReviewRisk,
   findCanonicalRepoKey,
   focusedRepoKeyFromTab,
   gitStatusProbePath,
@@ -18,6 +19,8 @@ import {
   protoToRepoGitPatch,
   repoGitView,
   repoKey,
+  toFileOpenSource,
+  toGitFilterTab,
   upsertRepoGitFromProtoStatus,
 } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -623,5 +626,33 @@ describe('byReviewRisk', () => {
 
   it('puts the file with more changed lines first in a group, and then the path', () => {
     expect(order([file('b.ts', 3, 3), file('a.ts', 1), file('c.ts', 0, 9), file('Z.ts', 1)])).toEqual(['c.ts', 'b.ts', 'Z.ts', 'a.ts'])
+  })
+
+  it('compares review risk without flipping ties so desc puts highest risk first', () => {
+    const schema = file('db/00001_initial.sql', 1)
+    const docs = file('README.md', 50)
+    const srcSmall = file('a.ts', 2)
+    const srcLarge = file('b.ts', 20)
+    const srcEqual = file('c.ts', 2)
+    expect(compareReviewRisk(schema, docs)).toBeGreaterThan(0)
+    expect(compareReviewRisk(docs, schema)).toBeLessThan(0)
+    expect(compareReviewRisk(srcLarge, srcSmall)).toBeGreaterThan(0)
+    expect(compareReviewRisk(srcSmall, srcEqual)).toBe(0)
+  })
+})
+
+describe('toGitFilterTab and toFileOpenSource', () => {
+  it('maps PrimaryFilesTab and UncommittedSubFilter cleanly', () => {
+    expect(toGitFilterTab('all')).toBe('all')
+    expect(toGitFilterTab('branch')).toBe('branch')
+    expect(toGitFilterTab('changes', 'all')).toBe('changed')
+    expect(toGitFilterTab('changes', 'staged')).toBe('staged')
+    expect(toGitFilterTab('changes', 'unstaged')).toBe('unstaged')
+
+    expect(toFileOpenSource('all')).toBe('all')
+    expect(toFileOpenSource('branch')).toBe('branch')
+    expect(toFileOpenSource('changes', 'all')).toBe('changed')
+    expect(toFileOpenSource('changes', 'staged')).toBe('staged')
+    expect(toFileOpenSource('changes', 'unstaged')).toBe('changed')
   })
 })

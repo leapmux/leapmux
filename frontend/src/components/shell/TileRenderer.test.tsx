@@ -5950,7 +5950,7 @@ describe('TileRenderer file review', () => {
     resetReviewBases()
     listGitBranchChanges.mockResolvedValue(create(ListGitBranchChangesResponseSchema, { branch: 'feat', baseRef: 'main', files: [{ path: 'docs/readme.md', blobOid: 'b1', linesAdded: 2 }] }))
     listReviewMarks.mockResolvedValue(create(ListReviewMarksResponseSchema))
-    listReviewDraftComments.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [{ id: 'c1', filePath: 'docs/readme.md' }, { id: 'c2', filePath: 'other.md' }] }))
+    listReviewDraftComments.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [] }))
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     createCanonicalTabPublisher(s.harness).publish(TabType.FILE, 'file-review', { workspaceId: s.workspaceId, tileId, workerId: 'worker-1', position: 'a' })
@@ -5970,10 +5970,9 @@ describe('TileRenderer file review', () => {
     const { viewer, repoGitStore } = await renderFile()
     expect(viewer.review).toBeUndefined()
     repoGitStore.branches.watch(new Set([CHECKOUT]))
-    await waitFor(() => expect(viewer.review?.drafts().map(({ id }) => id)).toEqual(['c1']))
+    await waitFor(() => expect(viewer.review?.marksSettled()).toBe(true))
     const review = viewer.review!
     expect(review.change()).toMatchObject({ path: 'docs/readme.md', blobOid: 'b1' })
-    expect(review.draftCount()).toBe(2)
     expect(review.state()).toBe('unviewed')
     expect(review.disabledReason()).toBeUndefined()
 
@@ -5995,7 +5994,7 @@ describe('TileRenderer file review', () => {
     const { viewer, repoGitStore } = await renderFile()
     listGitBranchChanges.mockRejectedValue(new ConnectError('This repository has no default base branch. Choose a base branch.', Code.FailedPrecondition))
     repoGitStore.branches.watch(new Set([CHECKOUT]))
-    await waitFor(() => expect(viewer.review?.draftCount()).toBe(2))
+    await waitFor(() => expect(viewer.review?.marksSettled()).toBe(true))
     expect(repoGitStore.branches.get(CHECKOUT)?.error).toBe('This repository has no default base branch. Choose a base branch.')
     expect(viewer.review!.disabledReason()).toBeUndefined()
 

@@ -1,10 +1,13 @@
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
-import type { TextSelectionOrigin } from './TextFileView'
+import type { InlineLinesComposerState, TextSelectionOrigin } from './TextFileView'
+import type { FileAttachment } from '~/components/chat/attachments'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
 import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
@@ -14,6 +17,7 @@ import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownT
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
+import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
 import {
@@ -56,6 +60,15 @@ export function MarkdownFileView(props: {
   onRequestDisplayMode?: ((mode: FileDisplayMode) => void) | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
+  workerId?: string | undefined
+  draftComments?: readonly ReviewDraftComment[] | undefined
+  activeLinesComposer?: InlineLinesComposerState | undefined
+  pendingQuoteTarget?: Extract<SelectionCommentTarget, { kind: 'file_quote' }> | undefined
+  onSaveQuoteComment?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
+  onCancelQuoteComment?: (() => void) | undefined
+  highlightedCommentId?: string | undefined
+  onHighlightedCommentHandled?: (() => void) | undefined
+  commentsDisabled?: boolean | undefined
 }): JSX.Element {
   const [renderedSelectionActive, setRenderedSelectionActive] = createSignal(false)
   const [selectedLines, setSelectedLines] = createSignal<LineRange | null>(null)
@@ -500,11 +513,19 @@ export function MarkdownFileView(props: {
         ? () => syncScroll(rightRef, untrack(renderedScrollEl))
         : undefined}
       selectionDestination={props.selectionDestination}
+      workerId={props.workerId}
+      draftComments={props.draftComments}
+      activeComposer={props.activeLinesComposer}
+      highlightedCommentId={props.highlightedCommentId}
+      commentsDisabled={props.commentsDisabled}
     />
   )
 
   const bindRenderedScrollRef = bindElementSignal(setRenderedScrollEl)
   const bindRenderedContentRef = bindElementSignal(setRenderedContentEl)
+  const quoteDrafts = createMemo(() =>
+    (props.draftComments ?? []).filter(c => c.anchor?.target.case === 'fileQuote'),
+  )
 
   const renderRenderedPane = (split: boolean): JSX.Element => (
     <>
@@ -521,7 +542,7 @@ export function MarkdownFileView(props: {
             syncScroll(event.currentTarget, rightRef)
         }}
       >
-        <div ref={bindRenderedContentRef}>
+        <div ref={bindRenderedContentRef} style={{ position: 'relative' }}>
           <SelectionQuotePopover
             active={props.visible !== false}
             destination={props.selectionDestination}
@@ -530,6 +551,20 @@ export function MarkdownFileView(props: {
           >
             <MarkdownText text={text()} context={renderedContext} />
           </SelectionQuotePopover>
+          <Show when={quoteDrafts().length > 0 || props.pendingQuoteTarget !== undefined}>
+            <FloatingCommentOverlay
+              container={renderedContentEl}
+              workerId={() => props.workerId ?? ''}
+              comments={quoteDrafts}
+              contentVersion={renderedRevision}
+              pendingTarget={() => props.pendingQuoteTarget}
+              onSavePending={props.onSaveQuoteComment}
+              onCancelPending={props.onCancelQuoteComment}
+              focusedCommentId={() => props.highlightedCommentId}
+              onFocusedCommentHandled={props.onHighlightedCommentHandled}
+              disabled={props.commentsDisabled}
+            />
+          </Show>
         </div>
       </div>
       <MarkdownToc

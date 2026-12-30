@@ -309,9 +309,19 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	require.NoError(t, queries.PutReviewMark(ctx, gendb.PutReviewMarkParams{
 		UserID: "user", RepoRoot: "/repo", BranchName: "main", FilePath: "a.go", ReviewedAt: sqltime.NewSQLiteTime(now),
 	}))
+	newSide := leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW
 	_, err = queries.CreateReviewDraftComment(ctx, gendb.CreateReviewDraftCommentParams{
-		ID: "draft", UserID: "user", RepoRoot: "/repo", BranchName: "main", FilePath: "a.go", StartLine: 1, EndLine: 1,
-		Side: leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, Body: "comment", CreatedAt: sqltime.NewSQLiteTime(now),
+		ID:           "draft",
+		UserID:       "user",
+		RepoRoot:     "/repo",
+		BranchName:   "main",
+		AnchorKind:   leapmuxv1.ReviewCommentAnchorKind_REVIEW_COMMENT_ANCHOR_KIND_FILE_DIFF,
+		FilePath:     "a.go",
+		Side:         &newSide,
+		NewStartLine: 1,
+		NewEndLine:   1,
+		Body:         "comment",
+		CreatedAt:    sqltime.NewSQLiteTime(now),
 	})
 	require.NoError(t, err)
 

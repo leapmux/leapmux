@@ -1,4 +1,5 @@
 import type { createRepoGitStore } from './repoGit.store'
+import type { FileOpenSource } from './tab.types'
 import type { GitFileStatusEntry, GitRepoStatus } from '~/generated/proto/leapmux/v1/common_pb'
 import type { GetGitFileStatusResponse, GitBranchChange } from '~/generated/proto/leapmux/v1/git_pb'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
@@ -101,6 +102,32 @@ export interface RepoGitView {
 }
 
 export type GitFilterTab = 'all' | 'branch' | 'changed' | 'staged' | 'unstaged'
+export type PrimaryFilesTab = 'all' | 'branch' | 'changes'
+export type UncommittedSubFilter = 'all' | 'staged' | 'unstaged'
+
+/** Map the 3-tab Files sidebar selection and Changes sub-filter onto the git status filter. */
+export function toGitFilterTab(tab: PrimaryFilesTab, subFilter: UncommittedSubFilter = 'all'): GitFilterTab {
+  if (tab === 'all')
+    return 'all'
+  if (tab === 'branch')
+    return 'branch'
+  if (subFilter === 'staged')
+    return 'staged'
+  if (subFilter === 'unstaged')
+    return 'unstaged'
+  return 'changed'
+}
+
+/** Map the 3-tab Files sidebar selection and Changes sub-filter onto `FileOpenSource`. */
+export function toFileOpenSource(tab: PrimaryFilesTab, subFilter: UncommittedSubFilter = 'all'): FileOpenSource {
+  if (tab === 'all')
+    return 'all'
+  if (tab === 'branch')
+    return 'branch'
+  return subFilter === 'staged'
+    ? 'staged'
+    : 'changed'
+}
 
 /**
  * What a reviewer reads first: a wrong schema or a wrong build damages more than one wrong source
@@ -119,8 +146,26 @@ function reviewGroup(path: string): number {
   return REVIEW_GROUPS.find(({ pattern }) => pattern.test(path))?.group ?? SOURCE_GROUP
 }
 
+/**
+ * Compare two files by review risk alone (positive when `a` has higher review risk than `b`,
+ * negative when `a` has lower risk, `0` when risk is tied). Matches `FileSortFields.compareReviewRisk`:
+ * under `direction: 'desc'` ("Highest risk first"), higher-risk files sort first.
+ */
+export function compareReviewRisk(
+  a: Pick<GitBranchChange, 'path' | 'linesAdded' | 'linesDeleted'>,
+  b: Pick<GitBranchChange, 'path' | 'linesAdded' | 'linesDeleted'>,
+): number {
+  const groupDiff = reviewGroup(b.path) - reviewGroup(a.path)
+  if (groupDiff !== 0)
+    return groupDiff
+  return (a.linesAdded + a.linesDeleted) - (b.linesAdded + b.linesDeleted)
+}
+
 /** Order the changed files of a branch for a review. In a group, more changed lines come first. */
-export function byReviewRisk(a: GitBranchChange, b: GitBranchChange): number {
+export function byReviewRisk(
+  a: Pick<GitBranchChange, 'path' | 'linesAdded' | 'linesDeleted'>,
+  b: Pick<GitBranchChange, 'path' | 'linesAdded' | 'linesDeleted'>,
+): number {
   return reviewGroup(a.path) - reviewGroup(b.path)
     || (b.linesAdded + b.linesDeleted) - (a.linesAdded + a.linesDeleted)
     || comparePaths(a.path, b.path)

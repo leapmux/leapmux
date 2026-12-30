@@ -1,0 +1,493 @@
+import type { Accessor, JSX } from 'solid-js'
+import type { ResolvedQuoteAnchor, TextQuoteAnchor } from './textQuoteMatcher'
+import type { FileAttachment } from '~/components/chat/attachments'
+import type { SelectionCommentTarget } from '~/components/common/selectionComment'
+import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import X from 'lucide-solid/icons/x'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { Portal } from 'solid-js/web'
+import { IconButton } from '~/components/common/IconButton'
+import { Tooltip } from '~/components/common/Tooltip'
+import { DraftCommentEditor } from './DraftCommentEditor'
+import * as styles from './FloatingCommentOverlay.css'
+import { formatTargetRangeLabel, InlineCommentCard } from './InlineCommentAnnotation'
+import { anchorFromDraftComment, resolveTextQuote } from './textQuoteMatcher'
+
+const HIGHLIGHT_NAME = 'leapmux-draft-comment'
+
+const activeHighlightGroups = new Map<symbol, Range[]>()
+
+function supportsCssHighlights(): boolean {
+  return typeof CSS !== 'undefined'
+    && 'highlights' in CSS
+    && CSS.highlights != null
+    && typeof Highlight !== 'undefined'
+}
+
+function supportsTopLayerPopover(): boolean {
+  return typeof HTMLElement !== 'undefined'
+    && typeof HTMLElement.prototype.showPopover === 'function'
+}
+
+function syncCssHighlights(): void {
+  if (!supportsCssHighlights())
+    return
+  const allRanges: Range[] = []
+  for (const ranges of activeHighlightGroups.values()) {
+    for (const r of ranges)
+      allRanges.push(r)
+  }
+  if (allRanges.length === 0) {
+    CSS.highlights.delete(HIGHLIGHT_NAME)
+  }
+  else {
+    CSS.highlights.set(HIGHLIGHT_NAME, new Highlight(...allRanges))
+  }
+}
+
+interface PositionedRect {
+  top: number
+  left: number
+  width: number
+  height: number
+}
+
+interface ResolvedCommentPin {
+  comment: ReviewDraftComment
+  resolved: ResolvedQuoteAnchor | null
+  fallbackRects: PositionedRect[]
+  pinTop: number
+  pinLeft: number
+  viewportAnchorRect: DOMRect | null
+}
+
+function clampPopoverPosition(anchor: DOMRect | null, width = 420, height = 280): { top: number, left: number } {
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+  const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+  const pad = 12
+  if (!anchor)
+    return { top: Math.max(pad, Math.round((vh - height) / 3)), left: Math.max(pad, Math.round((vw - width) / 2)) }
+  let left = anchor.left
+  if (left + width > vw - pad)
+    left = vw - width - pad
+  if (left < pad)
+    left = pad
+  let top = anchor.bottom + 8
+  if (top + height > vh - pad && anchor.top - height - 8 >= pad)
+    top = anchor.top - height - 8
+  if (top + height > vh - pad)
+    top = Math.max(pad, vh - height - pad)
+  return { top: Math.round(top), left: Math.round(left) }
+}
+
+function pendingTargetToQuoteAnchor(target: SelectionCommentTarget): TextQuoteAnchor | null {
+  switch (target.kind) {
+    case 'file_quote':
+      return {
+        quoteExact: target.quoteExact,
+        quotePrefix: target.quotePrefix,
+        quoteSuffix: target.quoteSuffix,
+        startLine: target.lines?.startLine,
+        endLine: target.lines?.endLine,
+      }
+    case 'artifact':
+      return {
+        elementId: target.elementId,
+        quoteExact: target.quoteExact,
+        quotePrefix: target.quotePrefix,
+        quoteSuffix: target.quoteSuffix,
+      }
+    case 'chat_message':
+      return {
+        quoteExact: target.quoteExact,
+        quotePrefix: target.quotePrefix,
+        quoteSuffix: target.quoteSuffix,
+      }
+    default:
+      return null
+  }
+}
+
+export interface FloatingCommentOverlayProps {
+  container: Accessor<HTMLElement | undefined>
+  workerId: Accessor<string>
+  comments: Accessor<readonly ReviewDraftComment[]>
+  /** Incrementing signal to re-resolve anchors after async renders or ShadowRoot remounts. */
+  contentVersion?: Accessor<number> | undefined
+  /** Active selection target for creating a new comment in a floating popover. */
+  pendingTarget?: Accessor<SelectionCommentTarget | undefined> | undefined
+  onSavePending?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
+  onCancelPending?: (() => void) | undefined
+  /** Comment ID to open and highlight when jumping from the Review Drawer. */
+  focusedCommentId?: Accessor<string | undefined> | undefined
+  onFocusedCommentHandled?: (() => void) | undefined
+  disabled?: boolean | undefined
+}
+
+export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.Element {
+  const highlightKey = Symbol('floating-comment-overlay')
+  const [measureTick, setMeasureTick] = createSignal(0)
+  const [openCommentId, setOpenCommentId] = createSignal<string | undefined>(undefined)
+  const [popoverCoords, setPopoverCoords] = createSignal<{ top: number, left: number }>({ top: 64, left: 64 })
+  const [pendingSaving, setPendingSaving] = createSignal(false)
+  const [pendingError, setPendingError] = createSignal<string | undefined>(undefined)
+  let popoverEl: HTMLDivElement | undefined
+
+  onCleanup(() => {
+    activeHighlightGroups.delete(highlightKey)
+    syncCssHighlights()
+  })
+
+  // Re-resolve when the host container resizes or the window resizes.
+  createEffect(() => {
+    const el = props.container()
+    if (!el)
+      return
+    const bump = () => setMeasureTick(t => t + 1)
+    let ro: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(bump)
+      ro.observe(el)
+    }
+    window.addEventListener('resize', bump)
+    onCleanup(() => {
+      ro?.disconnect()
+      window.removeEventListener('resize', bump)
+    })
+  })
+
+  const resolvedPins = createMemo<ResolvedCommentPin[]>(() => {
+    void measureTick()
+    void props.contentVersion?.()
+    const el = props.container()
+    const list = props.comments()
+    if (!el || list.length === 0)
+      return []
+
+    const containerRect = el.getBoundingClientRect()
+    const scrollTop = el.scrollTop
+    const scrollLeft = el.scrollLeft
+    const cssHighlightSupported = supportsCssHighlights()
+    const pins: ResolvedCommentPin[] = []
+
+    for (let idx = 0; idx < list.length; idx++) {
+      const comment = list[idx]!
+      const quoteAnchor = anchorFromDraftComment(comment)
+      const resolved = quoteAnchor ? resolveTextQuote(el, quoteAnchor) : null
+      const rects = resolved?.rects ?? []
+      const needsFallbackRects = resolved !== null
+        && (!cssHighlightSupported || resolved.inShadowRoot || resolved.kind === 'element')
+      const fallbackRects: PositionedRect[] = needsFallbackRects
+        ? rects.map(r => ({
+            top: r.top - containerRect.top + scrollTop,
+            left: r.left - containerRect.left + scrollLeft,
+            width: Math.max(r.width, 4),
+            height: Math.max(r.height, 14),
+          }))
+        : []
+
+      const firstRect = rects[0] ?? null
+      const pinTop = firstRect
+        ? Math.max(2, firstRect.top - containerRect.top + scrollTop - 4)
+        : 6 + idx * 24
+      const pinLeft = firstRect
+        ? Math.max(2, Math.min(Math.max(containerRect.width - 28, 2), firstRect.right - containerRect.left + scrollLeft + 4))
+        : Math.max(2, containerRect.width - 28)
+
+      pins.push({
+        comment,
+        resolved,
+        fallbackRects,
+        pinTop,
+        pinLeft,
+        viewportAnchorRect: firstRect,
+      })
+    }
+    return pins
+  })
+
+  // Keep `CSS.highlights` synchronized with Light-DOM Range highlights.
+  createEffect(() => {
+    const pins = resolvedPins()
+    if (!supportsCssHighlights())
+      return
+    const lightDomRanges: Range[] = []
+    for (const pin of pins) {
+      if (pin.resolved && pin.resolved.kind === 'range' && !pin.resolved.inShadowRoot) {
+        for (const r of pin.resolved.ranges)
+          lightDomRanges.push(r)
+      }
+    }
+    if (lightDomRanges.length > 0)
+      activeHighlightGroups.set(highlightKey, lightDomRanges)
+    else
+      activeHighlightGroups.delete(highlightKey)
+    syncCssHighlights()
+  })
+
+  // If the open comment was deleted, close the popover.
+  createEffect(() => {
+    const id = openCommentId()
+    if (id && !props.comments().some(c => c.id === id))
+      setOpenCommentId(undefined)
+  })
+
+  // Open & scroll to a comment when jumping from the Review Drawer.
+  createEffect(() => {
+    const focusId = props.focusedCommentId?.()
+    if (!focusId)
+      return
+    const match = resolvedPins().find(p => p.comment.id === focusId)
+    if (!match)
+      return
+    const targetNode = match.resolved?.element ?? match.resolved?.ranges[0]?.startContainer.parentElement
+    targetNode?.scrollIntoView?.({ block: 'center', behavior: 'smooth' })
+    const anchorRect = match.viewportAnchorRect ?? props.container()?.getBoundingClientRect() ?? null
+    setPopoverCoords(clampPopoverPosition(anchorRect))
+    setOpenCommentId(focusId)
+    props.onFocusedCommentHandled?.()
+  })
+
+  // Position the popover when a new pending comment target arrives.
+  createEffect(() => {
+    const pending = props.pendingTarget?.()
+    if (!pending)
+      return
+    setOpenCommentId(undefined)
+    setPendingError(undefined)
+    const el = props.container()
+    const anchor = el ? pendingTargetToQuoteAnchor(pending) : null
+    const resolved = el && anchor ? resolveTextQuote(el, anchor) : null
+    const anchorRect = resolved?.rects[0] ?? el?.getBoundingClientRect() ?? null
+    setPopoverCoords(clampPopoverPosition(anchorRect))
+  })
+
+  const openPin = createMemo(() => {
+    const id = openCommentId()
+    return id ? resolvedPins().find(p => p.comment.id === id) : undefined
+  })
+
+  const popoverVisible = () => Boolean(props.pendingTarget?.() || openPin())
+
+  // Enter the browser top layer when supported so `overflow: clip` on cards never clips the popover.
+  createEffect(() => {
+    const visible = popoverVisible()
+    const el = popoverEl
+    if (!el || !supportsTopLayerPopover())
+      return
+    if (visible) {
+      try {
+        if (!el.matches(':popover-open'))
+          el.showPopover()
+      }
+      catch {
+        // Fallback to fixed positioning if showPopover is unavailable in this environment.
+      }
+    }
+    else {
+      try {
+        if (el.matches(':popover-open'))
+          el.hidePopover()
+      }
+      catch {
+        // Ignore already-closed popover.
+      }
+    }
+  })
+
+  // Dismiss view-only popover on outside click or Escape.
+  createEffect(() => {
+    if (!openPin() || props.pendingTarget?.())
+      return
+    const handleMouseDown = (event: MouseEvent) => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : [event.target]
+      if (popoverEl && path.includes(popoverEl))
+        return
+      for (const item of path) {
+        if (item instanceof Element && item.getAttribute('data-testid') === 'floating-comment-pin')
+          return
+      }
+      setOpenCommentId(undefined)
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented)
+        return
+      setOpenCommentId(undefined)
+    }
+    document.addEventListener('mousedown', handleMouseDown, true)
+    document.addEventListener('keydown', handleKeyDown)
+    onCleanup(() => {
+      document.removeEventListener('mousedown', handleMouseDown, true)
+      document.removeEventListener('keydown', handleKeyDown)
+    })
+  })
+
+  const pendingQuotePreview = createMemo(() => {
+    const pending = props.pendingTarget?.()
+    if (!pending)
+      return ''
+    if (pending.kind === 'file_quote' || pending.kind === 'artifact' || pending.kind === 'chat_message')
+      return pending.quoteExact || pending.quotedHunk
+    return ''
+  })
+
+  const handlePendingSubmit = async (result: { body: string, newAttachments: readonly FileAttachment[] }) => {
+    if (!props.onSavePending || pendingSaving())
+      return
+    setPendingSaving(true)
+    setPendingError(undefined)
+    try {
+      const ok = await props.onSavePending(result.body, result.newAttachments)
+      if (ok)
+        props.onCancelPending?.()
+    }
+    catch (err) {
+      setPendingError(err instanceof Error ? err.message : 'Failed to save comment.')
+    }
+    finally {
+      setPendingSaving(false)
+    }
+  }
+
+  return (
+    <>
+      <Show when={resolvedPins().length > 0}>
+        <div
+          class={styles.overlayLayer}
+          data-inline-comment-overlay=""
+          data-selection-skip=""
+          data-no-tap-select=""
+          data-testid="floating-comment-overlay-layer"
+        >
+          <For each={resolvedPins()}>
+            {(pin, index) => (
+              <>
+                <For each={pin.fallbackRects}>
+                  {rect => (
+                    <div
+                      class={styles.highlightRect}
+                      data-testid="floating-comment-rect"
+                      aria-hidden="true"
+                      style={{
+                        top: `${rect.top}px`,
+                        left: `${rect.left}px`,
+                        width: `${rect.width}px`,
+                        height: `${rect.height}px`,
+                      }}
+                    />
+                  )}
+                </For>
+                <Tooltip text={`View Comment ${index() + 1}`}>
+                  <button
+                    type="button"
+                    class={styles.pinButton}
+                    data-inline-comment-overlay=""
+                    data-selection-skip=""
+                    data-no-tap-select=""
+                    data-testid="floating-comment-pin"
+                    data-comment-id={pin.comment.id}
+                    aria-label={`Comment ${index() + 1}`}
+                    aria-expanded={openCommentId() === pin.comment.id}
+                    style={{
+                      top: `${pin.pinTop}px`,
+                      left: `${pin.pinLeft}px`,
+                    }}
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      if (openCommentId() === pin.comment.id) {
+                        setOpenCommentId(undefined)
+                        return
+                      }
+                      const rect = event.currentTarget.getBoundingClientRect()
+                      setPopoverCoords(clampPopoverPosition(rect))
+                      setOpenCommentId(pin.comment.id)
+                    }}
+                  >
+                    {index() + 1}
+                  </button>
+                </Tooltip>
+              </>
+            )}
+          </For>
+        </div>
+      </Show>
+
+      <Show when={popoverVisible()}>
+        <Portal>
+          <div
+            ref={popoverEl}
+            class={styles.popoverSurface}
+            popover={supportsTopLayerPopover() ? 'manual' : undefined}
+            data-inline-comment-overlay=""
+            data-selection-skip=""
+            data-no-tap-select=""
+            data-testid="floating-comment-popover"
+            role="dialog"
+            aria-label={props.pendingTarget?.() ? 'New Draft Comment' : 'Draft Comment'}
+            style={{
+              top: `${popoverCoords().top}px`,
+              left: `${popoverCoords().left}px`,
+            }}
+          >
+            <Show
+              when={props.pendingTarget?.()}
+              fallback={(
+                <Show when={openPin()}>
+                  {pin => (
+                    <>
+                      <div class={styles.popoverHeader}>
+                        <span class={styles.popoverTitle}>Draft Comment</span>
+                        <IconButton
+                          icon={X}
+                          size="sm"
+                          title="Close Comment"
+                          aria-label="Close Comment"
+                          data-testid="floating-comment-close"
+                          onClick={() => setOpenCommentId(undefined)}
+                        />
+                      </div>
+                      <InlineCommentCard
+                        workerId={props.workerId()}
+                        comment={pin().comment}
+                        highlighted={props.focusedCommentId?.() === pin().comment.id}
+                        disabled={props.disabled}
+                      />
+                    </>
+                  )}
+                </Show>
+              )}
+            >
+              {pending => (
+                <>
+                  <div class={styles.popoverHeader}>
+                    <span class={styles.popoverTitle}>{formatTargetRangeLabel(pending())}</span>
+                    <IconButton
+                      icon={X}
+                      size="sm"
+                      title="Close Comment"
+                      aria-label="Close Comment"
+                      data-testid="floating-comment-close"
+                      onClick={() => props.onCancelPending?.()}
+                    />
+                  </div>
+                  <Show when={pendingQuotePreview()}>
+                    {quote => <blockquote class={styles.popoverQuote}>{quote()}</blockquote>}
+                  </Show>
+                  <Show when={pendingError()}>
+                    {msg => <p class={styles.popoverError} role="alert">{msg()}</p>}
+                  </Show>
+                  <DraftCommentEditor
+                    mode="create"
+                    submitting={pendingSaving()}
+                    onCancel={() => props.onCancelPending?.()}
+                    onSubmit={result => void handlePendingSubmit(result)}
+                  />
+                </>
+              )}
+            </Show>
+          </div>
+        </Portal>
+      </Show>
+    </>
+  )
+}

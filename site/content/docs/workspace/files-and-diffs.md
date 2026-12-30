@@ -12,15 +12,15 @@ You cannot edit a file here. Ask an agent, or use an editor in a [terminal tab](
 ## See what an agent changed
 
 {{< tip-of-the-day >}}
-Choose Changed in the Files section, then Flat List, to see only the files that an agent changed, without the folders.
+Choose Changes in the Files section, then Flat List, to see only the files that an agent changed, without the folders.
 {{< /tip-of-the-day >}}
 
 1. Select the tab of the agent. **Files** then shows the folder of that agent.
-2. Choose **Changed** at the top of the section. The list shows each file that differs from the last commit, and each new file.
+2. Choose **Changes** at the top of the section. The list shows each file that differs from the last commit, and each new file.
 3. Click a file. It opens in a tab as a diff between the last commit (`HEAD`) and the file on disk.
 4. Click **Split** to see the two versions side by side, or **Unified** to see them in one column. **Preferences → Appearance → Diff view** sets the layout of the next diffs that you open.
 
-{{< screenshot src="file-browser-diff" alt="The Files section with the Changed filter, which lists three changed files with the numbers of added and deleted lines. A diff of backoff.go is open beside it." caption="The Changed filter lists the files that differ from the last commit. A click opens the diff." >}}
+{{< screenshot src="file-browser-diff" alt="The Files section with the Changed filter, which lists three changed files with the numbers of added and deleted lines. A diff of backoff.go is open beside it." caption="The Changes filter lists the files that differ from the last commit. A click opens the diff." >}}
 
 The diff follows the file: when the agent changes the file again, the open tab shows the new version.
 
@@ -28,15 +28,15 @@ To review a change from start to end, including the commit, see [Review a Change
 
 ### Staged and unstaged changes
 
-The filter that you choose at the top of the section sets what a click opens:
+The filter that you choose at the top of the section sets what a click opens. **Branch** and **Changes** show live file counts:
 
 | Filter | Files in the list | A click opens |
 | --- | --- | --- |
 | **All** | Every file | The file as it is on disk |
 | **Branch** | Files that differ from the base branch: commits, changes without a commit, and new files | The version that the branch started from, compared with the file on disk |
-| **Changed** | Files with any change, and new files | `HEAD` compared with the file on disk |
-| **Staged** | Files with staged changes | `HEAD` compared with the staged copy |
-| **Unstaged** | Files with changes that are not staged | `HEAD` compared with the file on disk |
+| **Changes** | Files with uncommitted changes, and new files | `HEAD` compared with the file on disk |
+
+When the repository has staged changes, **Changes** shows **All**, **Staged**, and **Unstaged** buttons below the filter bar. Choosing **Staged** shows only staged files and opens `HEAD` compared with the staged copy; choosing **Unstaged** shows only unstaged files and opens `HEAD` compared with the file on disk.
 
 In the tab, **Base** shows the version that the branch started from, **HEAD** shows the last committed version, and **Working** shows the file on disk.
 
@@ -57,10 +57,10 @@ Choose Branch in the Files section to see the commits of an agent and its change
 Choose **Branch** when an agent commits its work. The text above the list shows the number of files and the base branch, such as **4 changed since main**. Click it to [choose another base branch](/docs/guides/review-a-change/#choose-the-base-branch).
 
 - **Mark Viewed** above a diff marks a file that you read. The mark holds for the content that the file has now. After the next change, the tab of the file says **Changed since last review**, and **Since Last Review** shows only that change.
-- The list shows each file with its path in the repository, without a folder tree, in an order for a review: first database schemas and API definitions, then build files and lock files, then source code, tests, and documents. **Tree View** shows the folders.
-- **Comment** in the toolbar of a selection writes a draft comment on the lines. The button below the file sends the drafts of all files in one message.
+- Both **Branch** and **Changes** start in **Tree View** and share the **Tree View** / **Flat List** toggle. In **Branch**, **Sort By → Review Risk** orders files for a review: first database schemas and API definitions, then build files and lock files, then source code, tests, and documents.
+- **Comment** in the toolbar of a selection writes a draft comment with Markdown and optional file attachments on diffs (including deleted and added lines together), source files, rendered Markdown, HTML previews, artifacts, or chat messages. Code and diff comments appear inline below the commented lines; comments on rendered prose, artifacts, and chat messages appear as highlights with a pin. Open **Drafts** in the title bar or below a file to filter, jump to, edit, or send your drafts to a chosen agent.
 
-Your marks and your drafts belong to the branch. You see them on every device, and `leapmux git review` uses the same ones. A change on another device or on the command line shows immediately. A review needs a branch, so you cannot mark a file or write a comment while the checkout has a detached HEAD.
+Your viewed marks belong to the branch, and your draft comments stay scoped to the workspace across every tab — including folders outside Git and checkouts with a detached HEAD. You see them on every device, and `leapmux git review` uses the same branch comments and marks. A change on another device or on the command line shows immediately. Marking a file as viewed still requires a checked-out branch, so **Mark Viewed** is disabled on a detached HEAD.
 
 {{< screenshot src="branch-review-comments" alt="The Files section with the Branch filter showing 3 changed since main and 1 of 3 viewed, next to a diff of backoff.go with Mark Viewed, a draft review comment on lines 18-19, and the Send 2 Review Comments button." caption="Branch lists every file changed on the branch, tracks Viewed marks, and queues draft review comments to send together." >}}
 
@@ -86,6 +86,8 @@ To refer to a whole file, open its **`⋯`** menu and choose **Mention in Chat**
 Refresh the Files section with [[cmd:app.refreshDirectoryTree]], and show or hide dotfiles with [[cmd:app.toggleHiddenFiles]].
 {{< /tip-of-the-day >}}
 
+Type in the search box above the file list to filter by file name or path in **All**, **Branch**, or **Changes**. Searching in **All** finds matching files inside unopened folders as well; press `Escape` to clear the filter.
+
 LeapMux reads the folder again each time an agent finishes a turn. To read it at another time, click **Refresh** (`⌘R` / `Ctrl+R`).
 
 The icons in the header of the section do the rest:
@@ -93,8 +95,8 @@ The icons in the header of the section do the rest:
 - **Locate Active File** shows the file of the active tab in the tree.
 - **Collapse All** closes all folders.
 - **Hide Hidden Files** and **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) hide and show files such as `.env`. LeapMux shows them by default.
-- **Sort By** orders the files by name, change date, size, or type.
-- **Flat List** and **Tree View** appear while a filter is active.
+- **Sort By** orders the files by name, change date, size, type, or (in **Branch**) **Review Risk**.
+- **Tree View** and **Flat List** switch the layout of **Branch** and **Changes** and remember your choice across both tabs.
 
 An agent can have [more than one folder](/docs/agents/start-an-agent/). A menu above the tree then chooses the folder that **Files** shows.
 

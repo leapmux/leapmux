@@ -3,6 +3,7 @@ import type { SelectedLineExcerpt } from './SelectionQuotePopover'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { deferred, flush } from '~/test-support/async'
 import { stubRect } from '~/test-support/clipStub'
 import { pointerEvent } from '~/test-support/pointer'
@@ -1552,23 +1553,54 @@ describe('selection quote popover', () => {
 
     it('starts a comment on the selected lines of a version, and then clears the selection', () => {
       const start = vi.fn(() => true)
-      const lines = excerpt({ beforeChange: true })
+      const lines = excerpt({ isDiff: true, beforeChange: true, oldLines: { startLine: 3, endLine: 4 } })
       fireEvent.click(renderWithComment({ disabledReason: () => undefined, start }, lines)!)
-      expect(start).toHaveBeenCalledExactlyOnceWith({ startLine: 3, endLine: 4 }, true)
+      expect(start).toHaveBeenCalledExactlyOnceWith({
+        kind: 'file_diff',
+        side: ReviewCommentSide.OLD,
+        oldLines: { startLine: 3, endLine: 4 },
+        newLines: undefined,
+        quotedHunk: 'a\nb',
+      })
       expect(lines.onClear).toHaveBeenCalledOnce()
       expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
     })
 
-    it('keeps the selection that the file refuses', () => {
-      const start = vi.fn(() => false)
-      const lines = excerpt({ lines: undefined })
+    it('starts a BOTH file_diff comment on a mixed diff gutter selection', () => {
+      const start = vi.fn(() => true)
+      const lines = excerpt({
+        lines: undefined,
+        isDiff: true,
+        patch: true,
+        oldLines: { startLine: 2, endLine: 3 },
+        newLines: { startLine: 2, endLine: 4 },
+        getText: () => '-old\n+new',
+      })
       fireEvent.click(renderWithComment({ disabledReason: () => undefined, start }, lines)!)
-      expect(start).toHaveBeenCalledExactlyOnceWith(undefined, false)
+      expect(start).toHaveBeenCalledExactlyOnceWith({
+        kind: 'file_diff',
+        side: ReviewCommentSide.BOTH,
+        oldLines: { startLine: 2, endLine: 3 },
+        newLines: { startLine: 2, endLine: 4 },
+        quotedHunk: '-old\n+new',
+      })
+      expect(lines.onClear).toHaveBeenCalledOnce()
+    })
+
+    it('keeps the selection when the comment handler refuses', () => {
+      const start = vi.fn(() => false)
+      const lines = excerpt({ lines: { startLine: 3, endLine: 4 } })
+      fireEvent.click(renderWithComment({ disabledReason: () => undefined, start }, lines)!)
+      expect(start).toHaveBeenCalledExactlyOnceWith({
+        kind: 'file_lines',
+        lines: { startLine: 3, endLine: 4 },
+        quotedHunk: 'a\nb',
+      })
       expect(lines.onClear).not.toHaveBeenCalled()
       expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
     })
 
-    it('takes the lines of a text selection in the source of a file', () => {
+    it('builds file_lines for source code and file_quote with markdown source lines for prose', () => {
       const start = vi.fn(() => true)
       vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
         frame(0)
@@ -1579,33 +1611,192 @@ describe('selection quote popover', () => {
       try {
         const { container } = render(() => (
           <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
-            <SelectionQuotePopover sourceFilePath="sample.ts">
+            <SelectionQuotePopover sourceFilePath="sample.md">
               <pre>
                 <span data-line-num="7">one</span>
                 <span data-line-num="8">two</span>
               </pre>
-              <p>prose</p>
+              <p data-md-line-start="12" data-md-line-end="13">prefix text target phrase suffix text</p>
             </SelectionQuotePopover>
           </SelectionCommentContext.Provider>
         ))
-        const select = (element: Element) => {
+        const select = (element: Element, startOffset?: number, endOffset?: number) => {
           const range = document.createRange()
-          range.selectNodeContents(element)
+          if (startOffset !== undefined && endOffset !== undefined && element.firstChild) {
+            range.setStart(element.firstChild, startOffset)
+            range.setEnd(element.firstChild, endOffset)
+          }
+          else {
+            range.selectNodeContents(element)
+          }
           mockSelection({
             isCollapsed: false,
             rangeCount: 1,
             getRangeAt: () => range,
-            toString: () => element.textContent ?? '',
+            toString: () => range.toString(),
             removeAllRanges: vi.fn(),
           })
           fireEvent.mouseUp(element)
         }
         select(container.querySelector('pre')!)
         fireEvent.click(screen.getByTestId('comment-selection-button'))
-        expect(start).toHaveBeenLastCalledWith({ startLine: 7, endLine: 8 }, false)
-        select(container.querySelector('p')!)
+        expect(start).toHaveBeenLastCalledWith({
+          kind: 'file_lines',
+          lines: { startLine: 7, endLine: 8 },
+          quotedHunk: 'onetwo',
+        })
+
+        const para = container.querySelector('p')!
+        select(para, 12, 25)
         fireEvent.click(screen.getByTestId('comment-selection-button'))
-        expect(start).toHaveBeenLastCalledWith(undefined, false)
+        expect(start).toHaveBeenLastCalledWith({
+          kind: 'file_quote',
+          quoteExact: 'target phrase',
+          quotePrefix: 'onetwoprefix text ',
+          quoteSuffix: ' suffix text',
+          lines: { startLine: 12, endLine: 13 },
+          quotedHunk: 'target phrase',
+        })
+      }
+      finally {
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
+    })
+
+    it('builds chat_message for committed chat rows, refuses pending rows, and prioritizes artifact over chat row', () => {
+      const start = vi.fn(() => true)
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        frame(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
+      try {
+        const resolveQuoteContext = (ranges: readonly Range[]) => {
+          const el = ranges[0]?.startContainer instanceof Element
+            ? ranges[0].startContainer
+            : ranges[0]?.startContainer.parentElement
+          const scope = el?.closest('[data-artifact-id]')
+          if (!scope)
+            return undefined
+          return {
+            title: 'Plan',
+            revision: '2',
+            artifactId: scope.getAttribute('data-artifact-id') ?? undefined,
+            revisionId: 'rev-2',
+            isCurrent: () => true,
+          }
+        }
+        const { container } = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover resolveQuoteContext={resolveQuoteContext}>
+              <div data-chat-row-id="row-1" data-seq="4" data-message-id="msg-4">
+                <p data-testid="committed-chat">Hello world response</p>
+                <div data-artifact-id="art-9">
+                  <span data-testid="inline-artifact">Artifact paragraph</span>
+                </div>
+              </div>
+              <div data-chat-row-id="pending-1">
+                <p data-testid="pending-chat">Still sending</p>
+              </div>
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+        const selectEl = (el: Element) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          mockSelection({
+            isCollapsed: false,
+            rangeCount: 1,
+            getRangeAt: () => range,
+            toString: () => range.toString(),
+            removeAllRanges: vi.fn(),
+          })
+          fireEvent.mouseUp(el)
+        }
+
+        // Committed chat row -> chat_message
+        selectEl(container.querySelector('[data-testid="committed-chat"]')!)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenLastCalledWith(expect.objectContaining({
+          kind: 'chat_message',
+          messageSeq: 4,
+          messageId: 'msg-4',
+          quoteExact: 'Hello world response',
+        }))
+
+        // Artifact inside chat row -> artifact takes precedence
+        selectEl(container.querySelector('[data-testid="inline-artifact"]')!)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenLastCalledWith(expect.objectContaining({
+          kind: 'artifact',
+          artifactId: 'art-9',
+          artifactRevisionId: 'rev-2',
+          artifactOrdinal: 2,
+          artifactTitle: 'Plan',
+          quoteExact: 'Artifact paragraph',
+        }))
+
+        // Pending chat row -> start is not called and popover stays intact
+        start.mockClear()
+        selectEl(container.querySelector('[data-testid="pending-chat"]')!)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).not.toHaveBeenCalled()
+      }
+      finally {
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
+    })
+
+    it('dismisses stale popover on mousedown inside data-inline-comment-overlay and suppresses mouseup/Shift+Arrow triggers inside it', () => {
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        frame(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
+      try {
+        const { container } = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start: vi.fn(() => true) })}>
+            <SelectionQuotePopover sourceFilePath="sample.ts">
+              <p data-testid="outer-code">outer text</p>
+              <div data-inline-comment-overlay="" data-selection-skip="" data-no-tap-select="">
+                <p data-testid="overlay-text">inside inline comment card</p>
+                <button type="button" data-testid="overlay-edit-btn">Edit</button>
+              </div>
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+        const selectEl = (el: Element) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          mockSelection({
+            isCollapsed: false,
+            rangeCount: 1,
+            getRangeAt: () => range,
+            toString: () => range.toString(),
+            removeAllRanges: vi.fn(),
+          })
+        }
+
+        // Open toolbar on outer code.
+        const outer = container.querySelector('[data-testid="outer-code"]')!
+        selectEl(outer)
+        fireEvent.mouseUp(outer)
+        expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+
+        // Mousedown on a button inside data-inline-comment-overlay dismisses the stale toolbar.
+        const overlayBtn = container.querySelector('[data-testid="overlay-edit-btn"]')!
+        fireEvent.mouseDown(overlayBtn)
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+
+        // Selecting text inside data-inline-comment-overlay does NOT open the parent toolbar on mouseup or Shift+ArrowRight.
+        const overlayText = container.querySelector('[data-testid="overlay-text"]')!
+        selectEl(overlayText)
+        fireEvent.mouseUp(overlayText)
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+        fireEvent.keyDown(overlayText, { key: 'ArrowRight', shiftKey: true })
+        expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
       }
       finally {
         Reflect.deleteProperty(Range.prototype, 'getClientRects')
@@ -1614,10 +1805,10 @@ describe('selection quote popover', () => {
 
     it('states why nobody can comment, and is absent without a review', () => {
       const start = vi.fn(() => true)
-      const button = renderWithComment({ disabledReason: () => 'Check out a branch to review it.', start }, excerpt())!
+      const button = renderWithComment({ disabledReason: () => 'Unarchive this workspace to add comments.', start }, excerpt())!
       expect(button).toBeDisabled()
       expect(button).toHaveAccessibleName('Comment')
-      expect(button).toHaveAccessibleDescription('Check out a branch to review it.')
+      expect(button).toHaveAccessibleDescription('Unarchive this workspace to add comments.')
       cleanup()
       expect(renderWithComment(undefined, excerpt())).toBeNull()
       expect(screen.getByTestId('quote-selection-button')).toBeInTheDocument()

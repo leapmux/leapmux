@@ -3,7 +3,7 @@ title: "文件与差异"
 description: "查看智能体更改了哪些内容，比较文件的不同版本，将代码行连同评论发回给智能体，并预览 Markdown、图片和 HTML。"
 type: docs
 weight: 8
-source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
+source_blob: ad4541990c662b9dbfa1718450bd51a54c62b4ff
 ---
 
 右侧边栏的 **Files** 分区显示当前标签页的文件夹，该文件夹位于运行此标签页的机器上。您可以在此查看智能体更改的内容、阅读文件，并将代码行连同评论发回给智能体。
@@ -13,11 +13,11 @@ source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
 ## 查看智能体更改的内容 {#see-what-an-agent-changed}
 
 1. 选择智能体的标签页。**Files** 随即显示该智能体的文件夹。
-2. 选择分区顶部的 **Changed**。列表会显示与上一次提交不同的每个文件，以及每个新文件。
+2. 选择分区顶部的 **Changes**。列表会显示与上一次提交不同的每个文件，以及每个新文件。
 3. 点击文件。该文件会在标签页中以差异形式打开，比较上一次提交（`HEAD`）与磁盘上的文件。
 4. 点击 **Split** 可以并排查看两个版本，点击 **Unified** 可以在一栏中查看。**Preferences → Appearance → Diff view** 用于设置之后打开的差异所采用的布局。
 
-{{< screenshot src="file-browser-diff" alt="启用 Changed 筛选器的 Files 分区，列出三个已更改的文件及其添加和删除的行数。旁边打开了 backoff.go 的差异。" caption="Changed 筛选器列出与上一次提交不同的文件。点击即可打开差异。" >}}
+{{< screenshot src="file-browser-diff" alt="启用 Changed 筛选器的 Files 分区，列出三个已更改的文件及其添加和删除的行数。旁边打开了 backoff.go 的差异。" caption="Changes 筛选器列出与上一次提交不同的文件。点击即可打开差异。" >}}
 
 差异会随文件更新：当智能体再次更改文件时，已打开的标签页会显示新版本。
 
@@ -25,15 +25,15 @@ source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
 
 ### 已暂存和未暂存的更改 {#staged-and-unstaged-changes}
 
-在分区顶部选择的筛选器决定点击文件时打开的内容：
+在分区顶部选择的筛选器决定点击文件时打开的内容。**Branch** 和 **Changes** 会实时显示文件数量：
 
 | 筛选器 | 列表中的文件 | 点击后打开 |
 | --- | --- | --- |
 | **All** | 所有文件 | 磁盘上的文件 |
 | **Branch** | 与基准分支不同的文件，涵盖提交、未提交的更改和新文件 | 该分支最初所基于的版本与磁盘上文件的比较 |
-| **Changed** | 有任何更改的文件，以及新文件 | `HEAD` 与磁盘上文件的比较 |
-| **Staged** | 有已暂存更改的文件 | `HEAD` 与暂存副本的比较 |
-| **Unstaged** | 有未暂存更改的文件 | `HEAD` 与磁盘上文件的比较 |
+| **Changes** | 有未提交更改的文件，以及新文件 | `HEAD` 与磁盘上文件的比较 |
+
+当仓库中有已暂存的更改时，**Changes** 会在筛选栏下方显示 **All**、**Staged** 和 **Unstaged** 按钮。选择 **Staged** 只显示已暂存文件，并打开 `HEAD` 与暂存副本的比较；选择 **Unstaged** 只显示未暂存文件，并打开 `HEAD` 与磁盘上文件的比较。
 
 在标签页中，**Base** 显示该分支最初所基于的版本，**HEAD** 显示上一次提交的版本，**Working** 显示磁盘上的文件。
 
@@ -46,10 +46,10 @@ source_blob: 61f03e7f7e8e13ea14387153bd5c478b182e7b40
 如果智能体会提交其工作成果，请选择 **Branch**。列表上方的文字显示文件数量和基准分支，例如 **4 changed since main**。点击该文字可以[选择其他基准分支](/docs/guides/review-a-change/#choose-the-base-branch)。
 
 - 差异上方的 **Mark Viewed** 用于标记您已读过的文件。该标记只对文件当前的内容有效。文件再次更改后，其标签页会显示 **Changed since last review**，点击 **Since Last Review** 则只显示这次更改。
-- 列表显示每个文件在仓库中的路径，不使用文件夹树，并按便于审查的顺序排列：首先是数据库 schema 和 API 定义，其次是构建文件和锁文件，最后是源代码、测试和文档。**Tree View** 会显示文件夹。
-- 选中代码行后，工具栏中的 **Comment** 用于为这些行编写评论草稿。文件下方的按钮会用一条消息发送所有文件的草稿。
+- **Branch** 和 **Changes** 默认均以 **Tree View** 打开，并共享 **Tree View** / **Flat List** 切换状态。在 **Branch** 中，**Sort By → Review Risk** 按便于审查的顺序排列文件：首先是数据库 schema 和 API 定义，其次是构建文件和锁文件，最后是源代码、测试和文档。
+- 选中内容后，工具栏中的 **Comment** 可用于编写带 Markdown 格式和可选文件附件的评论草稿，支持差异（可同时选中删除的行和新增的行）、源文件、渲染后的 Markdown、HTML 预览、artifact 或聊天消息。代码和差异中的评论会内联显示在对应代码行下方；渲染文本、artifact 和聊天消息中的评论会以高亮和图钉标记显示。在标题栏或文件下方打开 **Drafts**，即可筛选、跳转到对应位置、编辑草稿，或将草稿发送给选定的智能体。
 
-您的标记和草稿属于该分支。您可以在所有设备上看到它们，`leapmux git review` 使用的也是同一组标记和草稿。在其他设备上或通过命令行进行的更改会立即显示。审查需要有分支，因此当 checkout 处于 detached HEAD 状态（没有分支）时，无法标记文件或编写评论。
+您的已查看标记属于该分支，而评论草稿则跨工作空间的每个标签页保留，包括 Git 仓库之外的文件夹以及处于 detached HEAD 状态的 checkout。您可以在所有设备上看到它们，`leapmux git review` 使用的也是同一组分支评论和标记。在其他设备上或通过命令行进行的更改会立即显示。将文件标记为已查看仍然需要检出分支，因此处于 detached HEAD 状态时 **Mark Viewed** 处于禁用状态。
 
 {{< screenshot src="branch-review-comments" alt="启用 Branch 筛选器的 Files 分区，显示 3 changed since main 和 1 of 3 viewed，旁边是 backoff.go 的差异，其中包含 Mark Viewed、第 18 至 19 行的审查评论草稿，以及 Send 2 Review Comments 按钮" caption="Branch 会列出分支上每个发生更改的文件、跟踪 Viewed 标记，并将审查评论草稿暂存起来一并发送。" >}}
 
@@ -67,6 +67,8 @@ LeapMux 会选择显示在屏幕上并且在同一个 checkout（即仓库的同
 
 ## 查找文件 {#find-a-file}
 
+在文件列表上方的搜索框中输入文字，即可在 **All**、**Branch** 或 **Changes** 中按文件名或路径筛选。在 **All** 中搜索时，还会查找未展开文件夹中匹配的文件；按 `Escape` 可清除筛选条件。
+
 每当智能体完成一个轮次，LeapMux 都会重新读取该文件夹。如需在其他时间读取，请点击 **Refresh**（`⌘R` / `Ctrl+R`）。
 
 分区标题栏中的图标提供其他功能：
@@ -74,8 +76,8 @@ LeapMux 会选择显示在屏幕上并且在同一个 checkout（即仓库的同
 - **Locate Active File** 在目录树中显示当前标签页的文件。
 - **Collapse All** 折叠所有文件夹。
 - **Hide Hidden Files** 和 **Show Hidden Files**（`⇧⌘H` / `Ctrl+Shift+H`）隐藏和显示 `.env` 之类的文件。LeapMux 默认显示这些文件。
-- **Sort By** 按名称、修改日期、大小或类型对文件排序。
-- **Flat List** 和 **Tree View** 在启用筛选器时出现。
+- **Sort By** 按名称、修改日期、大小、类型或（在 **Branch** 中）**Review Risk** 对文件排序。
+- **Tree View** 和 **Flat List** 用于切换 **Branch** 和 **Changes** 的布局，并会在两个标签页之间记住您的选择。
 
 一个智能体可以有[多个文件夹](/docs/agents/start-an-agent/)。此时，可以通过目录树上方的菜单选择 **Files** 显示的文件夹。
 

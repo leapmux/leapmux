@@ -22,16 +22,16 @@ Choose Branch in the Files section, and write a comment on lines of several file
 1. Select the tab of the agent. The **Files** section on the right shows the folder of that agent. If the right sidebar is hidden, press `⇧⌘]` / `Ctrl+Shift+]`.
 2. Choose **Branch**. The list shows each file that differs from the base branch, such as `main`: the commits of the branch, the changes without a commit, and the new files.
 3. Click a file. Its diff opens in a tab. To see the chat at the same time, click **Split Vertically** on the tab bar. Right-click the file tab, choose **Move to Tile**, and select the empty tile.
-4. Drag down the line numbers of the lines that you want to discuss, and click **Comment** in the small toolbar. Write your comment below the file, and click **Add Comment**. For example:
+4. Drag down the line numbers of the lines that you want to discuss — including deleted and added lines together — and click **Comment** in the small toolbar. Write your comment in Markdown inside the inline card, optionally click **Attach File**, and click **Add Comment**. For example:
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-   The comment is a draft. The agent does not get it yet.
+   The comment is a draft. The agent does not get it yet. You can also select text in rendered Markdown, an HTML preview, an artifact, or a chat message to add a draft comment there.
 5. After you read the whole file, turn on **Mark Viewed** above the diff. The list then shows how many files you viewed.
 6. Repeat steps 3 to 5 for the other files.
-7. Click the button below the file that counts your drafts, such as **Send 3 Review Comments**. The agent gets one message with every comment, and each comment has its path, its line numbers, and its code.
+7. Open **Drafts** in the title bar or below a file to inspect, edit, or jump to your drafts from any tab, choose the recipient in the **Target Agent** menu, and click the send button (such as **Send 3 Comments**). The agent gets one message with every comment, each with its location, quoted excerpt, and attachments. Large batches split automatically into ordered parts.
 8. Watch the diff. It follows the file, so you see the correction as soon as the agent saves it.
 9. A file that changes after you marked it loses the badge **Viewed** in the list. Open it again, and click **Since Last Review** below the file. The diff then shows only what changed after your mark.
 10. Click **New Terminal**, open the terminal in the same folder, and run the check of your project, for example `npm test`.

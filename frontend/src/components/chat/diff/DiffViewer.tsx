@@ -1,4 +1,4 @@
-import type { SelectedLineRange } from '@pierre/diffs'
+import type { DiffLineAnnotation, SelectedLineRange } from '@pierre/diffs'
 import type { Accessor, JSX } from 'solid-js'
 import type { MarkdownRenderContext } from '../renderContext'
 import type { ComputedDiff, WholeReplacementReason } from './diffCompute'
@@ -7,7 +7,9 @@ import type { StructuredHunksToFileDiffParams } from './pierreDiffMetadata'
 import type { PlainDiffLineKind, PlainDiffSlot } from './plainDiffLayout'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { PierreDiffMetadata } from '~/lib/pierreSurface'
+import { getLineAnnotationName } from '@pierre/diffs'
 import { createEffect, createMemo, createSignal, For, on, Show, untrack } from 'solid-js'
+import { insert } from 'solid-js/web'
 import { joinClassNames } from '~/lib/classNames'
 import { highlightsStatus } from '~/lib/highlightsEngine'
 import { guessLanguage } from '~/lib/languageMap'
@@ -18,6 +20,7 @@ import {
 import { pierreSurfaceLoadStatus, pierreSurfaceModule } from '~/lib/pierreSurfaceLoader'
 import { pluralize } from '~/lib/plural'
 import {
+  plainCodeAnnotationRow,
   plainCodeExpandLine,
   plainCodeGrid,
   plainCodeGutterNumber,
@@ -71,6 +74,47 @@ export interface DiffLineSelection {
   onSelectionEnd: (range: SelectedLineRange | null) => void
 }
 
+function sameSlotNames(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((name, idx) => name === b[idx])
+}
+
+function uniqueDiffSlotNames(annotations: readonly DiffLineAnnotation[] | undefined): string[] {
+  if (!annotations || annotations.length === 0)
+    return []
+  const seen = new Set<string>()
+  const names: string[] = []
+  for (const ann of annotations) {
+    const name = getLineAnnotationName(ann)
+    if (!seen.has(name)) {
+      seen.add(name)
+      names.push(name)
+    }
+  }
+  return names
+}
+
+function applyDiffCommentedGutter(container: HTMLElement, commentedKeys: ReadonlySet<string> | undefined): void {
+  const shadow = container.shadowRoot
+  if (!shadow)
+    return
+  for (const cell of shadow.querySelectorAll<HTMLElement>('[data-column-number]')) {
+    const num = cell.getAttribute('data-column-number')
+    if (!num)
+      continue
+    const inDeletions = cell.closest('[data-deletions]') !== null
+    const lineType = cell.getAttribute('data-line-type')
+    const side = inDeletions || lineType === 'change-deletion' ? 'deletions' : 'additions'
+    const key = `${side}:${num}`
+    if (commentedKeys?.has(key)) {
+      if (!cell.hasAttribute('data-commented-line'))
+        cell.setAttribute('data-commented-line', '')
+    }
+    else if (cell.hasAttribute('data-commented-line')) {
+      cell.removeAttribute('data-commented-line')
+    }
+  }
+}
+
 function PierreDiffBody(props: {
   fileDiff: PierreDiffMetadata
   view: DiffViewPreference
@@ -78,11 +122,41 @@ function PierreDiffBody(props: {
   showFileHeader: boolean | undefined
   context: MarkdownRenderContext | undefined
   lineSelection: DiffLineSelection | undefined
+  lineAnnotations: readonly DiffLineAnnotation[] | undefined
+  renderAnnotationSlot: ((slotName: string) => JSX.Element) | undefined
+  commentedLineKeys: ReadonlySet<string> | undefined
   prePaint: boolean
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
   onInitialRenderSettled: () => void
 }): JSX.Element {
   const host = createPierrePrePaintHost(() => props.prePaint)
+  const slotNames = createMemo(() => uniqueDiffSlotNames(props.lineAnnotations), [], { equals: sameSlotNames })
+
+  // Mount direct Light-DOM slot elements onto `<diffs-container>` without `<Portal>`
+  // so Shadow DOM `<slot name={slotName}>` distributes them natively, and key by
+  // primitive `slotName` so sibling draft changes never remount an open editor.
+  const annotationMarker = document.createComment('pierre-diff-annotations')
+  host.appendChild(annotationMarker)
+  insert(host, () => (
+    <Show when={props.renderAnnotationSlot}>
+      {renderSlot => (
+        <For each={slotNames()}>
+          {slotName => (
+            <div
+              data-annotation-slot=""
+              data-inline-comment-overlay=""
+              data-selection-skip=""
+              data-no-tap-select=""
+              slot={slotName}
+              style={{ 'white-space': 'normal' }}
+            >
+              {renderSlot()(slotName)}
+            </div>
+          )}
+        </For>
+      )}
+    </Show>
+  ), annotationMarker)
 
   // One callback for every read of the options, so that `areOptionsEqual` in `pierreSurface.ts` sees
   // the same options and starts no full render.
@@ -92,6 +166,7 @@ function PierreDiffBody(props: {
   const surface = createPierreDiffSurface({
     container: () => host,
     fileDiff: () => props.fileDiff,
+    lineAnnotations: () => props.lineAnnotations,
     options: () => ({
       diffStyle: props.view,
       diffIndicators: 'bars',
@@ -112,10 +187,17 @@ function PierreDiffBody(props: {
     }),
     paused: () => shouldPauseSyntaxHighlighting(props.context),
     selecting: () => props.context?.textSelectionActive?.() === true,
-    onPostRender: (el, inst) => props.onPainted(
-      inst.renderedTarget()?.cacheKey,
-      el.getAttribute('data-pierre-highlighted') === 'true',
-    ),
+    onPostRender: (el, inst) => {
+      applyDiffCommentedGutter(el, untrack(() => props.commentedLineKeys))
+      props.onPainted(
+        inst.renderedTarget()?.cacheKey,
+        el.getAttribute('data-pierre-highlighted') === 'true',
+      )
+    },
+  })
+
+  createEffect(() => {
+    applyDiffCommentedGutter(host, props.commentedLineKeys)
   })
 
   // Runs right after `createPierreDiffSurface`'s initial effect in the same
@@ -195,6 +277,7 @@ function renderPlainDiffSlot(
   slot: PlainDiffSlot,
   showLineNumbers: () => boolean,
   side: 'unified' | 'left' | 'right',
+  commentedLineKeys?: () => ReadonlySet<string> | undefined,
 ): JSX.Element {
   const isLeft = side === 'left'
   const isRight = side === 'right'
@@ -234,6 +317,8 @@ function renderPlainDiffSlot(
   const changeAttr = slot.lineKind === 'context'
     ? undefined
     : slot.lineKind
+  const annotationSide = isLeft || slot.lineKind === 'deletion' ? 'deletions' : 'additions'
+  const isCommented = () => commentedLineKeys?.()?.has(`${annotationSide}:${slot.lineNumber}`) === true
 
   return (
     <>
@@ -242,6 +327,7 @@ function renderPlainDiffSlot(
             <div
               class={gutterClass(slot.lineKind, true, isRight)}
               data-gutter=""
+              data-commented-line={isCommented() ? '' : undefined}
             >
               <span class={plainCodeGutterNumber}>{slot.lineNumber}</span>
             </div>
@@ -307,14 +393,33 @@ function PlainDiffBody(props: {
   showLineNumbers: boolean | undefined
   showFileHeader: boolean | undefined
   cutLongLines: boolean
+  lineAnnotations: readonly DiffLineAnnotation[] | undefined
+  renderAnnotationSlot: ((slotName: string) => JSX.Element) | undefined
+  commentedLineKeys: ReadonlySet<string> | undefined
 }): JSX.Element {
   const showLineNumbers = () => props.showLineNumbers !== false
+  const commentedKeys = () => props.commentedLineKeys
+  const slotNameSet = createMemo(() => new Set(uniqueDiffSlotNames(props.lineAnnotations)))
   const layout = createMemo(() => {
     const opts = { cutLongLines: props.cutLongLines }
     return props.fileDiff !== undefined
       ? buildPlainDiffLayout(props.fileDiff, props.view, opts)
       : buildPlainDiffLayoutFromHunks(props.hunkParams, props.view, opts)
   })
+
+  const renderPlainSlotAnnotation = (slotName: string | undefined) => (
+    <Show when={slotName && props.renderAnnotationSlot && slotNameSet().has(slotName)}>
+      <div
+        class={plainCodeAnnotationRow}
+        data-annotation-slot=""
+        data-inline-comment-overlay=""
+        data-selection-skip=""
+        data-no-tap-select=""
+      >
+        {props.renderAnnotationSlot!(slotName!)}
+      </div>
+    </Show>
+  )
 
   return (
     <>
@@ -343,11 +448,26 @@ function PlainDiffBody(props: {
                 if (item.kind === 'separator')
                   return renderSeparatorItem(item)
                 if (item.slot.kind === 'no-newline')
-                  return renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')
+                  return renderPlainDiffSlot(item.slot, showLineNumbers, 'unified', commentedKeys)
+                const unifiedSide = item.slot.lineKind === 'deletion' ? 'deletions' : 'additions'
+                const slotLineNum = item.slot.kind === 'line' ? Number(item.slot.lineNumber) : Number.NaN
+                const slotName = Number.isFinite(slotLineNum)
+                  ? getLineAnnotationName({ side: unifiedSide, lineNumber: slotLineNum })
+                  : undefined
+                const altLineNum = item.slot.kind === 'line' && item.slot.lineKind === 'context' && item.slot.alternateLineNumber !== undefined
+                  ? Number(item.slot.alternateLineNumber)
+                  : Number.NaN
+                const altSlotName = Number.isFinite(altLineNum)
+                  ? getLineAnnotationName({ side: 'deletions', lineNumber: altLineNum })
+                  : undefined
                 return (
-                  <div class={plainCodeRow}>
-                    {renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')}
-                  </div>
+                  <>
+                    <div class={plainCodeRow}>
+                      {renderPlainDiffSlot(item.slot, showLineNumbers, 'unified', commentedKeys)}
+                    </div>
+                    {renderPlainSlotAnnotation(altSlotName)}
+                    {renderPlainSlotAnnotation(slotName)}
+                  </>
                 )
               }}
             </For>
@@ -367,16 +487,28 @@ function PlainDiffBody(props: {
                 if (item.left.kind !== 'line' && item.right.kind !== 'line') {
                   return (
                     <>
-                      {renderPlainDiffSlot(item.left, showLineNumbers, 'left')}
-                      {renderPlainDiffSlot(item.right, showLineNumbers, 'right')}
+                      {renderPlainDiffSlot(item.left, showLineNumbers, 'left', commentedKeys)}
+                      {renderPlainDiffSlot(item.right, showLineNumbers, 'right', commentedKeys)}
                     </>
                   )
                 }
+                const leftLineNum = item.left.kind === 'line' ? Number(item.left.lineNumber) : Number.NaN
+                const leftSlot = Number.isFinite(leftLineNum)
+                  ? getLineAnnotationName({ side: 'deletions', lineNumber: leftLineNum })
+                  : undefined
+                const rightLineNum = item.right.kind === 'line' ? Number(item.right.lineNumber) : Number.NaN
+                const rightSlot = Number.isFinite(rightLineNum)
+                  ? getLineAnnotationName({ side: 'additions', lineNumber: rightLineNum })
+                  : undefined
                 return (
-                  <div class={plainCodeRow} data-plain-split-row="">
-                    {renderPlainDiffSlot(item.left, showLineNumbers, 'left')}
-                    {renderPlainDiffSlot(item.right, showLineNumbers, 'right')}
-                  </div>
+                  <>
+                    <div class={plainCodeRow} data-plain-split-row="">
+                      {renderPlainDiffSlot(item.left, showLineNumbers, 'left', commentedKeys)}
+                      {renderPlainDiffSlot(item.right, showLineNumbers, 'right', commentedKeys)}
+                    </div>
+                    {renderPlainSlotAnnotation(leftSlot)}
+                    {renderPlainSlotAnnotation(rightSlot)}
+                  </>
                 )
               }}
             </For>
@@ -408,6 +540,9 @@ export function DiffView(props: {
   context?: MarkdownRenderContext
   /** Select whole lines by a drag down the line numbers (see DiffLineSelection). */
   lineSelection?: DiffLineSelection
+  lineAnnotations?: readonly DiffLineAnnotation[] | undefined
+  renderAnnotationSlot?: ((slotName: string) => JSX.Element) | undefined
+  commentedLineKeys?: ReadonlySet<string> | undefined
 }): JSX.Element {
   const hunks = createMemo(() => props.diff.hunks, undefined, { equals: sameHunks })
   const drawnLineLimit = createMemo(() => props.diff.drawnLineLimit)
@@ -535,6 +670,9 @@ export function DiffView(props: {
             showLineNumbers={props.showLineNumbers}
             showFileHeader={props.showFileHeader}
             cutLongLines={!pierre.unavailable()}
+            lineAnnotations={props.lineAnnotations}
+            renderAnnotationSlot={props.renderAnnotationSlot}
+            commentedLineKeys={props.commentedLineKeys}
           />
         </Show>
         <Show when={activePierreDiff()}>
@@ -546,6 +684,9 @@ export function DiffView(props: {
               showFileHeader={props.showFileHeader}
               context={props.context}
               lineSelection={props.lineSelection}
+              lineAnnotations={props.lineAnnotations}
+              renderAnnotationSlot={props.renderAnnotationSlot}
+              commentedLineKeys={props.commentedLineKeys}
               prePaint={!pierre.revealed()}
               onPainted={pierre.markPainted}
               onInitialRenderSettled={pierre.markInitialRenderSettled}

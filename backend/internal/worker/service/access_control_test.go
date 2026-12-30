@@ -816,9 +816,22 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, func() proto.Message {
 			return &leapmuxv1.ListReviewDraftCommentsRequest{Path: "/tmp"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure, func() proto.Message {
+			return &leapmuxv1.GetReviewDraftAttachmentRequest{CommentId: "draft-1", AttachmentId: "att-1"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, func() proto.Message {
 			return &leapmuxv1.SaveReviewDraftCommentRequest{Path: "/tmp", Comment: &leapmuxv1.ReviewDraftComment{
-				FilePath: "file", StartLine: 1, EndLine: 1, Side: leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, Body: "comment",
+				Anchor: &leapmuxv1.ReviewCommentAnchor{
+					Target: &leapmuxv1.ReviewCommentAnchor_FileDiff{
+						FileDiff: &leapmuxv1.FileDiffAnchor{
+							FilePath:     "file",
+							Side:         leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW,
+							NewStartLine: 1,
+							NewEndLine:   1,
+						},
+					},
+				},
+				Body: "comment",
 			}}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, func() proto.Message {

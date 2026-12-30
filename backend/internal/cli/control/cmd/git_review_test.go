@@ -21,6 +21,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/reviewmessage"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -63,18 +64,22 @@ type reviewWorker struct {
 	steerRemoves          bool
 	// steerState is the state that a steer leaves in the queue. UNSPECIFIED gives the message to the agent.
 	steerState leapmuxv1.AgentInputState
-	// inputErr refuses each input. loseInputAnswers is how many inputs the Worker stores and loses the
+	// inputErr refuses each input. failInputAt fails the Nth (1-based) enqueue call.
+	// loseInputAnswers is how many inputs the Worker stores and loses the
 	// answer of, and onInput runs before each input.
 	inputErr         codes.Code
+	failInputAt      int
+	inputAttempts    int
 	loseInputAnswers int
 	onInput          func()
 	// editsAfterList changes files after the next list of the branch.
 	editsAfterList map[string]string
 
-	calls    []string
-	marked   []*leapmuxv1.MarkFileReviewedRequest
-	baseRefs []string
-	texts    []string
+	calls           []string
+	marked          []*leapmuxv1.MarkFileReviewedRequest
+	baseRefs        []string
+	texts           []string
+	sentAttachments [][]*leapmuxv1.Attachment
 }
 
 func newReviewWorker() *reviewWorker {
@@ -242,6 +247,8 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 		}
 		comment := in.GetComment()
 		comment.Id = fmt.Sprintf("comment-%d", len(w.comments)+1)
+		comment.RepoRoot = w.root
+		comment.BranchName = branch
 		comment.CreatedAtMs = 1000
 		w.comments = append(w.comments, comment)
 		writeProtoResponse(rw, &leapmuxv1.SaveReviewDraftCommentResponse{Comment: comment})
@@ -251,11 +258,11 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 		if refused() || claimed("", in.GetIds()) {
 			return
 		}
-		resp := &leapmuxv1.ClaimReviewDraftCommentsResponse{ClaimId: id.Generate(), Branch: branch}
+		resp := &leapmuxv1.ClaimReviewDraftCommentsResponse{ClaimId: id.Generate()}
 		for _, comment := range in.GetIds() {
 			w.claims[comment] = resp.GetClaimId()
 		}
-		parts := []string{in.GetAgentId()}
+		parts := []string{in.GetAgentId(), fmt.Sprint(in.GetPartIndex()), fmt.Sprint(in.GetPartCount())}
 		for _, comment := range w.comments {
 			if slices.Contains(in.GetIds(), comment.GetId()) {
 				resp.Comments = append(resp.Comments, comment)
@@ -294,17 +301,19 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 		if w.onInput != nil {
 			w.onInput()
 		}
+		w.inputAttempts++
 		if _, done := w.accepted[inputID]; done {
 			writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{AcceptedSeq: 7})
 			return
 		}
-		if w.inputErr != codes.OK {
+		if w.inputErr != codes.OK && (w.failInputAt == 0 || w.inputAttempts == w.failInputAt) {
 			fail(w.inputErr, "the agent does not run")
 			return
 		}
 		if _, removed := w.gone[inputID]; !removed {
 			if _, waits := w.queue[inputID]; !waits {
 				w.texts = append(w.texts, in.GetText())
+				w.sentAttachments = append(w.sentAttachments, in.GetAttachments())
 			}
 			w.queue[inputID] = in.GetText()
 		}
@@ -499,7 +508,7 @@ func TestGitReview_AnAgentReadsButDoesNotChange(t *testing.T) {
 	w.callerIsAgent = true
 	w.working = map[string]string{"a.go": "a\n", "b.go": "b\n"}
 	w.marks = map[string]*string{"a.go": new("old\n")}
-	w.comments = []*leapmuxv1.ReviewDraftComment{{Id: "comment-1", FilePath: "a.go", StartLine: 1, EndLine: 1, Side: newSide, Body: "Why?"}}
+	w.comments = []*leapmuxv1.ReviewDraftComment{makeCLIDiffComment("comment-1", "a.go", 1, 1, newSide, "", "Why?")}
 	startReviewWorker(t, w)
 	for _, args := range [][]string{
 		{"mark", "a.go", "b.go"}, {"unmark", "a.go", "b.go"}, {"comment", "create", "a.go:1", "Why?"},
@@ -768,6 +777,7 @@ func TestGitReviewCommentCreate_Refusals(t *testing.T) {
 		{[]string{"a.go:2", "x"}, cli.CodeUsage, "a.go has 1 lines, so it has no line 2"},
 		{[]string{"a.go:1", "x", "--base", "main"}, cli.CodeUsage, "--base applies only with --side old"},
 		{[]string{"a.go:1", "x", "--side", "left"}, cli.CodeUsage, "--side must be one of old, new"},
+		{[]string{"a.go:1", "x", "--side", "both"}, cli.CodeUsage, "--side must be one of old, new"},
 		{[]string{"gone.go:1", "x"}, cli.CodeNotFound, "gone.go does not exist in the checkout"},
 		{[]string{"a.go:1", "x", "--side", "old"}, cli.CodeNotFound, "a.go does not exist in the merge base"},
 	} {
@@ -777,10 +787,28 @@ func TestGitReviewCommentCreate_Refusals(t *testing.T) {
 	assert.Empty(t, w.comments)
 }
 
+func makeCLIDiffComment(commentID, filePath string, start, end int32, side leapmuxv1.ReviewCommentSide, quoted, body string, atts ...*leapmuxv1.ReviewDraftAttachment) *leapmuxv1.ReviewDraftComment {
+	anchor := &leapmuxv1.FileDiffAnchor{FilePath: filePath, Side: side}
+	if side == oldSide {
+		anchor.OldStartLine, anchor.OldEndLine = start, end
+	} else {
+		anchor.NewStartLine, anchor.NewEndLine = start, end
+	}
+	return &leapmuxv1.ReviewDraftComment{
+		Id:          commentID,
+		RepoRoot:    "/repo",
+		BranchName:  "feat/pkce",
+		Anchor:      &leapmuxv1.ReviewCommentAnchor{Target: &leapmuxv1.ReviewCommentAnchor_FileDiff{FileDiff: anchor}},
+		QuotedHunk:  quoted,
+		Body:        body,
+		Attachments: atts,
+	}
+}
+
 func reviewComments() []*leapmuxv1.ReviewDraftComment {
 	return []*leapmuxv1.ReviewDraftComment{
-		{Id: "comment-1", FilePath: "b.go", StartLine: 1, EndLine: 1, Side: newSide, QuotedHunk: "b", Body: "Second."},
-		{Id: "comment-2", FilePath: "a.go", StartLine: 1, EndLine: 1, Side: newSide, QuotedHunk: "a", Body: "First."},
+		makeCLIDiffComment("comment-1", "b.go", 1, 1, newSide, "b", "Second."),
+		makeCLIDiffComment("comment-2", "a.go", 1, 1, newSide, "a", "First."),
 	}
 }
 
@@ -957,16 +985,82 @@ func TestGitReviewSend_SendsAChangedCommentAndARemovedMessageAgain(t *testing.T)
 	assert.Empty(t, w.comments)
 }
 
+func TestGitReviewSend_AutoChunksOversizedBatchAndForwardsAttachments(t *testing.T) {
+	origPartition := reviewPartitionChunks
+	reviewPartitionChunks = func(comments []*leapmuxv1.ReviewDraftComment) [][]*leapmuxv1.ReviewDraftComment {
+		return reviewmessage.PartitionChunksWithLimits(comments, 150, 10)
+	}
+	t.Cleanup(func() { reviewPartitionChunks = origPartition })
+
+	w := newReviewWorker()
+	w.comments = []*leapmuxv1.ReviewDraftComment{
+		makeCLIDiffComment("comment-1", "b.go", 1, 1, newSide, "b", "Second.", &leapmuxv1.ReviewDraftAttachment{
+			Id: "att-2", Filename: "b.txt", MimeType: "text/plain", Data: []byte("B-BYTES"), SizeBytes: 7,
+		}),
+		makeCLIDiffComment("comment-2", "a.go", 1, 1, newSide, "a", "First.", &leapmuxv1.ReviewDraftAttachment{
+			Id: "att-1", Filename: "a.txt", MimeType: "text/plain", Data: []byte("A-BYTES"), SizeBytes: 7,
+		}),
+	}
+	startReviewWorker(t, w)
+
+	data := runReview(t, "send", reviewAgent).Data(t)
+	assert.EqualValues(t, 2, data["comments"])
+	require.Len(t, w.texts, 2)
+	assert.Contains(t, w.texts[0], "Review comments on the branch feat/pkce (part 1/2):")
+	assert.Contains(t, w.texts[0], "Attachments: a.txt")
+	assert.Contains(t, w.texts[1], "Review comments on the branch feat/pkce (part 2/2):")
+	assert.Contains(t, w.texts[1], "Attachments: b.txt")
+	require.Len(t, w.sentAttachments, 2)
+	require.Len(t, w.sentAttachments[0], 1)
+	assert.Equal(t, []byte("A-BYTES"), w.sentAttachments[0][0].GetData())
+	require.Len(t, w.sentAttachments[1], 1)
+	assert.Equal(t, []byte("B-BYTES"), w.sentAttachments[1][0].GetData())
+	assert.Empty(t, w.comments)
+	assert.Empty(t, w.claims)
+}
+
+func TestGitReviewSend_MultiChunkFailureDefersDeletionAndRetriesCleanly(t *testing.T) {
+	origPartition := reviewPartitionChunks
+	reviewPartitionChunks = func(comments []*leapmuxv1.ReviewDraftComment) [][]*leapmuxv1.ReviewDraftComment {
+		return reviewmessage.PartitionChunksWithLimits(comments, 220, 10)
+	}
+	t.Cleanup(func() { reviewPartitionChunks = origPartition })
+
+	w := newReviewWorker()
+	w.comments = []*leapmuxv1.ReviewDraftComment{
+		makeCLIDiffComment("comment-1", "b.go", 1, 1, newSide, "b", strings.Repeat("second ", 20)),
+		makeCLIDiffComment("comment-2", "a.go", 1, 1, newSide, "a", strings.Repeat("first ", 20)),
+	}
+	w.inputErr = codes.FailedPrecondition
+	w.failInputAt = 2
+	startReviewWorker(t, w)
+
+	// Chunk 1 succeeds, chunk 2 fails: drafts stay untouched and all claims are released.
+	runReview(t, "send", reviewAgent).requireFailure(t, cli.CodeConflict)
+	assert.Len(t, w.comments, 2, "drafts stay until every chunk succeeds")
+	assert.Empty(t, w.claims, "all chunk claims are released on failure")
+	assert.Len(t, w.texts, 1, "chunk 1 arrived")
+
+	// Retry: chunk 1 deduplicates idempotently via its deterministic input_id, chunk 2 sends, both delete.
+	w.inputErr = codes.OK
+	w.failInputAt = 0
+	runReview(t, "send", reviewAgent).Data(t)
+	assert.Len(t, w.texts, 2, "chunk 1 was not duplicated on retry")
+	assert.Empty(t, w.comments)
+	assert.Empty(t, w.claims)
+}
+
 func TestReviewMessage_Conformance(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "review_message_conformance.json"))
 	require.NoError(t, err)
 	var corpus struct {
 		Cases []struct {
-			Name     string            `json:"name"`
-			Branch   string            `json:"branch"`
-			Comments []json.RawMessage `json:"comments"`
-			Message  string            `json:"message"`
+			Name      string            `json:"name"`
+			PartIndex int               `json:"part_index"`
+			PartCount int               `json:"part_count"`
+			Comments  []json.RawMessage `json:"comments"`
+			Message   string            `json:"message"`
 		} `json:"cases"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &corpus))
@@ -978,7 +1072,8 @@ func TestReviewMessage_Conformance(t *testing.T) {
 			require.NoError(t, protojson.Unmarshal(comment, comments[i]), tc.Name)
 		}
 		first := comments[0].GetId()
-		assert.Equal(t, tc.Message, reviewMessage(tc.Branch, comments), tc.Name)
+		got := reviewmessage.FormatMessage(comments, reviewmessage.Part{Index: tc.PartIndex, Count: tc.PartCount})
+		assert.Equal(t, tc.Message, got, tc.Name)
 		assert.Equal(t, first, comments[0].GetId(), "the message changes the order of a copy")
 	}
 }

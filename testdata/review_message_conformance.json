@@ -3,14 +3,19 @@
   "cases": [
     {
       "name": "quotes a range of lines with their indentation",
-      "branch": "feat/pkce",
       "comments": [
         {
           "id": "a",
-          "file_path": "backend/internal/hub/auth/delegation_worker_scope.go",
-          "start_line": 218,
-          "end_line": 219,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "feat/pkce",
+          "anchor": {
+            "file_diff": {
+              "file_path": "backend/internal/hub/auth/delegation_worker_scope.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 218,
+              "new_end_line": 219
+            }
+          },
           "quoted_hunk": "  if user.Credential.IsMinterOnly() {\n    return minterReachScope(minterID, false), nil",
           "body": "Add the same check to DelegationScopeCache.Resolve.",
           "created_at_ms": 1
@@ -20,14 +25,19 @@
     },
     {
       "name": "says line for one line",
-      "branch": "main",
       "comments": [
         {
           "id": "a",
-          "file_path": "main.go",
-          "start_line": 218,
-          "end_line": 218,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "main",
+          "anchor": {
+            "file_diff": {
+              "file_path": "main.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 218,
+              "new_end_line": 218
+            }
+          },
           "quoted_hunk": "x := 1",
           "body": "Why 1?",
           "created_at_ms": 1
@@ -37,24 +47,35 @@
     },
     {
       "name": "marks a comment on the old version",
-      "branch": "feat/pkce",
       "comments": [
         {
           "id": "a",
-          "file_path": "main.go",
-          "start_line": 3,
-          "end_line": 4,
-          "side": "REVIEW_COMMENT_SIDE_OLD",
+          "repo_root": "/repo",
+          "branch_name": "feat/pkce",
+          "anchor": {
+            "file_diff": {
+              "file_path": "main.go",
+              "side": "REVIEW_COMMENT_SIDE_OLD",
+              "old_start_line": 3,
+              "old_end_line": 4
+            }
+          },
           "quoted_hunk": "a\nb",
           "body": "Keep these.",
           "created_at_ms": 1
         },
         {
           "id": "b",
-          "file_path": "main.go",
-          "start_line": 9,
-          "end_line": 9,
-          "side": "REVIEW_COMMENT_SIDE_OLD",
+          "repo_root": "/repo",
+          "branch_name": "feat/pkce",
+          "anchor": {
+            "file_diff": {
+              "file_path": "main.go",
+              "side": "REVIEW_COMMENT_SIDE_OLD",
+              "old_start_line": 9,
+              "old_end_line": 9
+            }
+          },
           "quoted_hunk": "c",
           "body": "And this.",
           "created_at_ms": 1
@@ -64,34 +85,51 @@
     },
     {
       "name": "orders the comments by path and then by line, not by time",
-      "branch": "b",
       "comments": [
         {
           "id": "1",
-          "file_path": "b.go",
-          "start_line": 1,
-          "end_line": 1,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "b.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 1,
+              "new_end_line": 1
+            }
+          },
           "quoted_hunk": "b1",
           "body": "third",
           "created_at_ms": 1
         },
         {
           "id": "2",
-          "file_path": "a.go",
-          "start_line": 20,
-          "end_line": 20,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 20,
+              "new_end_line": 20
+            }
+          },
           "quoted_hunk": "a20",
           "body": "second",
           "created_at_ms": 2
         },
         {
           "id": "3",
-          "file_path": "a.go",
-          "start_line": 3,
-          "end_line": 3,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 3,
+              "new_end_line": 3
+            }
+          },
           "quoted_hunk": "a3",
           "body": "first",
           "created_at_ms": 3
@@ -101,54 +139,83 @@
     },
     {
       "name": "orders comments on the same start by the end, the time, and the ID",
-      "branch": "b",
       "comments": [
         {
           "id": "z",
-          "file_path": "a.go",
-          "start_line": 3,
-          "end_line": 3,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 3,
+              "new_end_line": 3
+            }
+          },
           "quoted_hunk": "q",
           "body": "fourth",
           "created_at_ms": 9
         },
         {
           "id": "y",
-          "file_path": "a.go",
-          "start_line": 3,
-          "end_line": 3,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 3,
+              "new_end_line": 3
+            }
+          },
           "quoted_hunk": "q",
           "body": "third",
           "created_at_ms": 9
         },
         {
           "id": "x",
-          "file_path": "a.go",
-          "start_line": 3,
-          "end_line": 5,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 3,
+              "new_end_line": 5
+            }
+          },
           "quoted_hunk": "q\nr\ns",
           "body": "fifth",
           "created_at_ms": 1
         },
         {
           "id": "w",
-          "file_path": "a.go",
-          "start_line": 3,
-          "end_line": 3,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 3,
+              "new_end_line": 3
+            }
+          },
           "quoted_hunk": "q",
           "body": "second",
           "created_at_ms": 8
         },
         {
           "id": "v",
-          "file_path": "a.go",
-          "start_line": 3,
-          "end_line": 3,
-          "side": "REVIEW_COMMENT_SIDE_OLD",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_OLD",
+              "old_start_line": 3,
+              "old_end_line": 3
+            }
+          },
           "quoted_hunk": "q",
           "body": "first",
           "created_at_ms": 7
@@ -158,24 +225,35 @@
     },
     {
       "name": "orders paths by their bytes, so a capital letter comes first",
-      "branch": "b",
       "comments": [
         {
           "id": "a",
-          "file_path": "a.go",
-          "start_line": 1,
-          "end_line": 1,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 1,
+              "new_end_line": 1
+            }
+          },
           "quoted_hunk": "q",
           "body": "second",
           "created_at_ms": 1
         },
         {
           "id": "b",
-          "file_path": "Z.go",
-          "start_line": 1,
-          "end_line": 1,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "Z.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 1,
+              "new_end_line": 1
+            }
+          },
           "quoted_hunk": "q",
           "body": "first",
           "created_at_ms": 1
@@ -185,14 +263,19 @@
     },
     {
       "name": "quotes an empty line between two lines",
-      "branch": "b",
       "comments": [
         {
           "id": "a",
-          "file_path": "a.go",
-          "start_line": 1,
-          "end_line": 3,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 1,
+              "new_end_line": 3
+            }
+          },
           "quoted_hunk": "one\n\n\tthree",
           "body": "Fix it.",
           "created_at_ms": 1
@@ -202,14 +285,19 @@
     },
     {
       "name": "leaves the quote out when the lines are empty",
-      "branch": "b",
       "comments": [
         {
           "id": "a",
-          "file_path": "a.go",
-          "start_line": 2,
-          "end_line": 2,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "b",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 2,
+              "new_end_line": 2
+            }
+          },
           "quoted_hunk": "",
           "body": "Remove this line.",
           "created_at_ms": 1
@@ -219,20 +307,230 @@
     },
     {
       "name": "keeps the lines of a comment and a path with spaces and other scripts",
-      "branch": "기능/로그인",
       "comments": [
         {
           "id": "a",
-          "file_path": "docs/사용 설명서.md",
-          "start_line": 1,
-          "end_line": 1,
-          "side": "REVIEW_COMMENT_SIDE_NEW",
+          "repo_root": "/repo",
+          "branch_name": "기능/로그인",
+          "anchor": {
+            "file_diff": {
+              "file_path": "docs/사용 설명서.md",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 1,
+              "new_end_line": 1
+            }
+          },
           "quoted_hunk": "# 제목",
           "body": "첫 줄\n\n- 둘째 줄",
           "created_at_ms": 1
         }
       ],
       "message": "Review comments on the branch 기능/로그인:\n\n@docs/사용 설명서.md, line 1\n\n> # 제목\n\n첫 줄\n\n- 둘째 줄"
+    },
+    {
+      "name": "formats a mixed diff selection spanning old and new lines",
+      "comments": [
+        {
+          "id": "both-1",
+          "repo_root": "/repo",
+          "branch_name": "feat/diff",
+          "anchor": {
+            "file_diff": {
+              "file_path": "src/retry.ts",
+              "side": "REVIEW_COMMENT_SIDE_BOTH",
+              "old_start_line": 10,
+              "old_end_line": 12,
+              "new_start_line": 10,
+              "new_end_line": 14
+            }
+          },
+          "quoted_hunk": "-const delay = base\n+const delay = base + jitter",
+          "body": "Keep the upper bound on jitter.",
+          "created_at_ms": 5
+        }
+      ],
+      "message": "Review comments on the branch feat/diff:\n\n@src/retry.ts, diff (old 10-12, new 10-14)\n\n> ```diff\n> -const delay = base\n> +const delay = base + jitter\n> ```\n\nKeep the upper bound on jitter."
+    },
+    {
+      "name": "formats non-Git file lines and rendered quotes with workspace header",
+      "comments": [
+        {
+          "id": "q-no-lines",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "file_quote": {
+              "file_path": "docs/guide.md",
+              "working_dir": "/scratch",
+              "quote_exact": "token refresh"
+            }
+          },
+          "quoted_hunk": "token refresh",
+          "body": "Clarify the expiry window.",
+          "created_at_ms": 20
+        },
+        {
+          "id": "q-with-lines",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "file_quote": {
+              "file_path": "docs/guide.md",
+              "working_dir": "/scratch",
+              "start_line": 14,
+              "end_line": 16,
+              "quote_exact": "Always retry once"
+            }
+          },
+          "quoted_hunk": "Always retry once",
+          "body": "Mention idempotency keys.",
+          "created_at_ms": 10
+        },
+        {
+          "id": "lines-1",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "file_lines": {
+              "file_path": "notes.txt",
+              "working_dir": "/scratch",
+              "start_line": 4,
+              "end_line": 4
+            }
+          },
+          "quoted_hunk": "TODO: check timeout",
+          "body": "Set this to 30s.",
+          "created_at_ms": 30
+        }
+      ],
+      "message": "Review comments:\n\n@docs/guide.md\n\n> token refresh\n\nClarify the expiry window.\n\n@docs/guide.md, lines 14-16\n\n> Always retry once\n\nMention idempotency keys.\n\n@notes.txt, line 4\n\n> TODO: check timeout\n\nSet this to 30s."
+    },
+    {
+      "name": "formats artifacts, chat messages, attachments, and groups by anchor kind",
+      "comments": [
+        {
+          "id": "chat-1",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "chat_message": {
+              "agent_id": "agent-1",
+              "agent_title": "Planner",
+              "message_seq": 12,
+              "message_id": "msg-12"
+            }
+          },
+          "quoted_hunk": "Skip the retry loop",
+          "body": "We still need bounded retries on 503.",
+          "created_at_ms": 1
+        },
+        {
+          "id": "art-2",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "artifact": {
+              "artifact_id": "art-b",
+              "artifact_revision_id": "rev-2",
+              "artifact_ordinal": 2,
+              "artifact_title": "Design Spec",
+              "element_id": "sec-auth",
+              "element_label": "Section 3: Auth"
+            }
+          },
+          "quoted_hunk": "Session cookie lasts 30 days",
+          "body": "Shorten this to 7 days.",
+          "attachments": [
+            {
+              "id": "att-1",
+              "filename": "mockup.png",
+              "mime_type": "image/png",
+              "size_bytes": 4096
+            },
+            {
+              "id": "att-2",
+              "filename": "notes.txt",
+              "mime_type": "text/plain",
+              "size_bytes": 128
+            }
+          ],
+          "created_at_ms": 2
+        },
+        {
+          "id": "art-1",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "artifact": {
+              "artifact_id": "art-a",
+              "artifact_revision_id": "rev-1",
+              "artifact_ordinal": 1,
+              "artifact_title": "Architecture"
+            }
+          },
+          "quoted_hunk": "",
+          "body": "Add the queue consumer box.",
+          "created_at_ms": 3
+        },
+        {
+          "id": "file-1",
+          "workspace_id": "ws-1",
+          "repo_root": "/repo",
+          "branch_name": "feat/x",
+          "anchor": {
+            "file_diff": {
+              "file_path": "api.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 7,
+              "new_end_line": 7
+            }
+          },
+          "quoted_hunk": "return nil",
+          "body": "Return the sentinel error.",
+          "created_at_ms": 4
+        }
+      ],
+      "message": "Review comments:\n\n@api.go, line 7\n\n> return nil\n\nReturn the sentinel error.\n\nAt Architecture v1\n\nAdd the queue consumer box.\n\nAt Design Spec v2, Section 3: Auth\n\n> Session cookie lasts 30 days\n\nShorten this to 7 days.\n\nAttachments: mockup.png, notes.txt\n\nFrom Planner (message #12)\n\n> Skip the retry loop\n\nWe still need bounded retries on 503."
+    },
+    {
+      "name": "formats multi-part chunk header on a single branch",
+      "part_index": 2,
+      "part_count": 3,
+      "comments": [
+        {
+          "id": "p-1",
+          "repo_root": "/repo",
+          "branch_name": "feat/chunk",
+          "anchor": {
+            "file_diff": {
+              "file_path": "a.go",
+              "side": "REVIEW_COMMENT_SIDE_NEW",
+              "new_start_line": 1,
+              "new_end_line": 1
+            }
+          },
+          "quoted_hunk": "x := 1",
+          "body": "Rename x.",
+          "created_at_ms": 1
+        }
+      ],
+      "message": "Review comments on the branch feat/chunk (part 2/3):\n\n@a.go, line 1\n\n> x := 1\n\nRename x."
+    },
+    {
+      "name": "formats multi-part chunk header across workspace sources",
+      "part_index": 1,
+      "part_count": 2,
+      "comments": [
+        {
+          "id": "p-2",
+          "workspace_id": "ws-1",
+          "anchor": {
+            "chat_message": {
+              "agent_id": "agent-1",
+              "agent_title": "Reviewer",
+              "message_seq": 4
+            }
+          },
+          "quoted_hunk": "",
+          "body": "Follow up on this.",
+          "created_at_ms": 1
+        }
+      ],
+      "message": "Review comments (part 1/2):\n\nFrom Reviewer (message #4)\n\nFollow up on this."
     }
   ]
 }

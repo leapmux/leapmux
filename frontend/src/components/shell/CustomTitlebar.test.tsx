@@ -391,3 +391,42 @@ describe('CustomTitlebar title text', () => {
     expect(titleEl.textContent).toBe(document.title)
   })
 })
+
+describe('CustomTitlebar drafts trigger pill', () => {
+  it('shows Drafts (N) before the sidebar toggles when count > 0 or open, and hides when count === 0 and closed', () => {
+    const onToggle = vi.fn()
+    const hidden = render(withPreferences(() => (
+      <CustomTitlebar
+        onToggleLeftSidebar={() => {}}
+        onToggleRightSidebar={() => {}}
+        leftSidebarVisible
+        rightSidebarVisible
+        draftCount={0}
+        draftsDrawerOpen={false}
+        onToggleDraftsDrawer={onToggle}
+      />
+    )))
+    expect(screen.queryByTestId('titlebar-drafts-pill')).toBeNull()
+    hidden.unmount()
+
+    const { container } = render(withPreferences(() => (
+      <CustomTitlebar
+        onToggleLeftSidebar={() => {}}
+        onToggleRightSidebar={() => {}}
+        leftSidebarVisible
+        rightSidebarVisible
+        draftCount={3}
+        draftsDrawerOpen={false}
+        onToggleDraftsDrawer={onToggle}
+      />
+    )))
+    const pill = screen.getByTestId('titlebar-drafts-pill')
+    expect(pill).toHaveTextContent('Drafts')
+    expect(screen.getByTestId('drafts-trigger-count')).toHaveTextContent('3')
+    const sidebarToggle = container.querySelector('button[aria-label^="Toggle Left Sidebar"]')!
+    expect(pill.compareDocumentPosition(sidebarToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+
+    fireEvent.click(pill)
+    expect(onToggle).toHaveBeenCalledOnce()
+  })
+})

@@ -33,6 +33,9 @@ export const tabBar = style({
 export const tabButton = style({
   'all': 'unset',
   'boxSizing': 'border-box',
+  'display': 'inline-flex',
+  'alignItems': 'center',
+  'gap': 'var(--space-1)',
   'cursor': 'pointer',
   'padding': '2px var(--space-2)',
   'borderRadius': 'var(--radius-pill)',
@@ -57,6 +60,13 @@ export const tabButton = style({
       fontSize: 'var(--text-section-header)',
     },
   },
+})
+
+export const tabCount = style({
+  fontSize: 'var(--text-section-header)',
+  color: 'var(--muted-foreground)',
+  fontWeight: 'var(--font-semibold)',
+  fontVariantNumeric: 'tabular-nums',
 })
 
 export const tabButtonActive = style({

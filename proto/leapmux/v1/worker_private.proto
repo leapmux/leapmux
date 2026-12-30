@@ -567,12 +567,13 @@ message GitRepoStateLevel {
   GitRepoStatus status = 2;
 }
 
-// ReviewChanged says that a review mark or a draft comment of a branch changed.
+// ReviewChanged says that a review mark or a draft comment changed.
 // It carries no data, so the client reads the review again. A bootstrap does
 // not replay it, so the client also reads the review after each bootstrap.
 message ReviewChanged {
   string repo_root = 1; // The shared repository root, not the checkout root.
   string branch = 2;
+  string workspace_id = 3; // Set for workspace-scoped draft comment changes.
 }
 
 message AgentInputQueueRevisionLevel {

@@ -32,6 +32,7 @@ import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabCon
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { TabTooltip } from '~/components/common/TabTooltip'
 import { Tooltip } from '~/components/common/Tooltip'
+import { DraftsTriggerPill } from '~/components/review/DraftsTriggerPill'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -107,6 +108,8 @@ interface TabBarMobileProps {
   onToggleDrawer: (side: 'left' | 'right') => void
   onToggleSheet: () => void
   onCloseSheet: () => void
+  draftCount?: () => number
+  onToggleDrafts?: () => void
 }
 
 interface TabBarProps {
@@ -1054,6 +1057,16 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   apply — this variant is visible on its own. */}
               <Show when={props.newTab.showAddButton}>
                 <CollapsedNewTabMenu wrapperClass={styles.mobileNewTab} />
+              </Show>
+
+              <Show when={mobile().onToggleDrafts}>
+                <DraftsTriggerPill
+                  compact
+                  count={mobile().draftCount?.() ?? 0}
+                  open={mobile().overlay() === 'drafts'}
+                  onClick={() => mobile().onToggleDrafts?.()}
+                  testId="mobile-drafts-trigger-pill"
+                />
               </Show>
 
               <IconButton

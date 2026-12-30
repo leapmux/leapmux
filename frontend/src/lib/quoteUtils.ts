@@ -14,24 +14,38 @@ import {
   SKIPPED_SELECTION_SELECTOR,
 } from './shadowDomSelection'
 
-interface SelectionPart {
+export interface SelectionPart {
   markdown: string
   source?: {
     filePath?: string | undefined
     previousFilePath?: string | undefined
     lines?: LineRange | undefined
     beforeChange?: boolean | undefined
+    isDiff?: boolean | undefined
+    patch?: boolean | undefined
+    oldLines?: LineRange | undefined
+    newLines?: LineRange | undefined
+    rawText?: string | undefined
   }
 }
 
-type SelectionExcerpt = readonly SelectionPart[]
+export type SelectionExcerpt = readonly SelectionPart[]
 
 export interface ArtifactQuoteContext {
   title: string
   revision: string
+  artifactId?: string | undefined
+  revisionId?: string | undefined
   element?: string | undefined
+  elementId?: string | undefined
   originKind?: 'browser' | undefined
   originUrl?: string | undefined
+}
+
+export interface QuoteContextSnippet {
+  exact: string
+  prefix: string
+  suffix: string
 }
 
 function escapeQuoteContext(value: string): string {
@@ -161,6 +175,11 @@ function codeParts(code: Element, ranges: readonly Range[]): SelectionPart[] {
         previousFilePath: run.patch ? previousPath : undefined,
         beforeChange: run.beforeChange,
         lines: run.lines,
+        isDiff: true,
+        patch: run.patch,
+        oldLines: run.oldLines,
+        newLines: run.newLines,
+        rawText: run.text,
       },
     }))
   }
@@ -171,7 +190,11 @@ function codeParts(code: Element, ranges: readonly Range[]): SelectionPart[] {
   return [
     {
       markdown: fenceCode(text, codeLanguage(code)),
-      source: { filePath, lines: lineRangeForRanges(ranges) ?? undefined },
+      source: {
+        filePath,
+        lines: lineRangeForRanges(ranges) ?? undefined,
+        rawText: text,
+      },
     },
   ]
 }
@@ -587,4 +610,124 @@ function resolveEndLine(range: Range): number | null {
       return num
   }
   return null
+}
+
+function nearestElement(node: Node | null): Element | null {
+  if (!node)
+    return null
+  return node instanceof Element ? node : node.parentElement
+}
+
+function isSkippedNode(node: Node): boolean {
+  const el = nearestElement(node)
+  return Boolean(el?.closest(SKIPPED_SELECTION_SELECTOR))
+}
+
+/**
+ * Extracts exact selected text plus up to `maxContextChars` (default 64) of surrounding prefix
+ * and suffix text within the same DOM root (Light DOM or open ShadowRoot), skipping
+ * `[data-selection-skip]` subtrees so floating comment pins never pollute quote anchors.
+ */
+export function extractQuoteContextFromRanges(
+  ranges: readonly Range[],
+  fallbackContainer: Node,
+  maxContextChars = 64,
+): QuoteContextSnippet {
+  const first = ranges[0]
+  const last = ranges.at(-1)
+  if (!first || !last)
+    return { exact: '', prefix: '', suffix: '' }
+
+  const exact = ranges.map(r => r.toString()).join('\n').trim()
+  const root = first.startContainer.getRootNode()
+  const walkRoot: Node = (isShadowRoot(root) ? root : fallbackContainer)
+
+  const doc = walkRoot.ownerDocument ?? document
+  const walker = doc.createTreeWalker(walkRoot, NodeFilter.SHOW_TEXT, {
+    acceptNode(node) {
+      return isSkippedNode(node) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT
+    },
+  })
+
+  let prefix = ''
+  let suffix = ''
+  let beforeStart = true
+  let afterEnd = false
+
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    const text = node.textContent ?? ''
+    if (!text)
+      continue
+
+    if (beforeStart) {
+      if (node === first.startContainer) {
+        prefix += text.slice(0, first.startOffset)
+        beforeStart = false
+      }
+      else {
+        const cmp = first.comparePoint(node, 0)
+        if (cmp < 0) {
+          prefix += text
+          if (prefix.length > maxContextChars * 2)
+            prefix = prefix.slice(-maxContextChars * 2)
+        }
+        else {
+          beforeStart = false
+        }
+      }
+    }
+
+    if (!afterEnd) {
+      if (node === last.endContainer) {
+        suffix += text.slice(last.endOffset)
+        afterEnd = true
+      }
+      else if (last.comparePoint(node, 0) > 0) {
+        suffix += text
+        afterEnd = true
+      }
+    }
+    else {
+      suffix += text
+      if (suffix.length >= maxContextChars)
+        break
+    }
+  }
+
+  return {
+    exact,
+    prefix: prefix.slice(-maxContextChars),
+    suffix: suffix.slice(0, maxContextChars),
+  }
+}
+
+/**
+ * Extracts optional 1-based Markdown source line numbers from `data-md-line-start` /
+ * `data-md-line-end` attributes around the selection ranges.
+ */
+export function extractMarkdownSourceLines(ranges: readonly Range[]): LineRange | undefined {
+  const first = ranges[0]
+  const last = ranges.at(-1)
+  if (!first || !last)
+    return undefined
+  const findStart = (node: Node): number | undefined => {
+    const el = nearestElement(node)?.closest('[data-md-line-start]')
+    const raw = el?.getAttribute('data-md-line-start')
+    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined
+  }
+  const findEnd = (node: Node): number | undefined => {
+    const el = nearestElement(node)?.closest('[data-md-line-end], [data-md-line-start]')
+    const raw = el?.getAttribute('data-md-line-end') ?? el?.getAttribute('data-md-line-start')
+    const parsed = raw ? Number.parseInt(raw, 10) : Number.NaN
+    return Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined
+  }
+  const start = findStart(first.startContainer)
+  const end = findEnd(last.endContainer) ?? start
+  if (start === undefined || end === undefined)
+    return undefined
+  return {
+    startLine: Math.min(start, end),
+    endLine: Math.max(start, end),
+  }
 }
