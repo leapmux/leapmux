@@ -78,9 +78,13 @@ type Session struct {
 
 	// proc runs the session while it is open; contextID is its browser
 	// context and holds this tab's pages.
-	proc      *browserProcess
-	contextID cdp.BrowserContextID
-	proxy     *EgressProxy
+	proc             *browserProcess
+	contextID        cdp.BrowserContextID
+	proxy            *EgressProxy
+	profileSlot      *profileProcessSlot
+	profileSessionID string
+	profileGrant     profileAccessGrant
+	boundAgentID     string
 	// route carries the proxy's connections through the network Worker of a
 	// routed session; nil for a session that dials from this Worker.
 	route *sessionRoute
@@ -133,7 +137,7 @@ func newSession(m *Manager, key SessionKey) *Session {
 		restartID = rand.Text()
 	}
 	controller := leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
-	if key.OwnerTabID != "" {
+	if key.OwnerTabID != "" && key.ProfileID == "" {
 		controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
 	}
 	url := key.URL
@@ -150,6 +154,7 @@ func newSession(m *Manager, key SessionKey) *Session {
 		status:          status,
 		restartID:       restartID,
 		controller:      controller,
+		boundAgentID:    key.BoundAgentID,
 		viewport:        &leapmuxv1.BrowserViewport{Width: defaultViewportWidth, Height: defaultViewportHeight, DeviceScaleFactor: 1},
 		pages:           map[string]*Page{},
 		subscribers:     map[chan struct{}]struct{}{},
@@ -190,7 +195,7 @@ func (s *Session) LifecycleSnapshot() (LifecycleSnapshot, error) {
 		return LifecycleSnapshot{}, errors.New("the browser session is changing")
 	}
 
-	live := s.proc != nil && s.contextID != "" && !ended(s.proc.exited)
+	live := s.proc != nil && (s.contextID != "" || s.profileSlot != nil) && !ended(s.proc.exited)
 	switch s.status {
 	case leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY:
 		if live {
@@ -317,12 +322,15 @@ func (s *Session) State() *leapmuxv1.BrowserState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state := &leapmuxv1.BrowserState{
-		TabId:         s.tabID,
-		Status:        s.status,
-		StatusMessage: s.statusMessageLocked(),
-		ActivePageId:  s.active,
-		Controller:    s.controller,
-		Viewport:      proto.CloneOf(s.viewport),
+		TabId:            s.tabID,
+		Status:           s.status,
+		StatusMessage:    s.statusMessageLocked(),
+		ActivePageId:     s.active,
+		Controller:       s.controller,
+		Viewport:         proto.CloneOf(s.viewport),
+		ProfileId:        s.key.ProfileID,
+		ProfileSessionId: s.profileSessionID,
+		BoundAgentId:     s.boundAgentID,
 	}
 	state.Pages = s.pageInfosLocked()
 	if active := s.selectablePageLocked(s.active); active != nil && active.dialog != nil {
@@ -586,6 +594,7 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	}
 	proxy := NewEgressProxy(dial, proxyOpts...)
 	var contextID cdp.BrowserContextID
+	var profileSlot *profileProcessSlot
 	var first *Page
 	var opening *pageOpening
 	defer func() {
@@ -605,23 +614,33 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 			}
 		}
 		s.mu.Unlock()
-		openResources{m: s.m, proc: proc, contextID: contextID, proxy: proxy, route: route}.release()
+		openResources{m: s.m, proc: proc, contextID: contextID, proxy: proxy, route: route, profileSlot: profileSlot}.release()
 	}()
-	if proc, err = s.m.process(ctx); err != nil {
-		return err
-	}
-	if err := s.checkOpening(ctx, flight, proc); err != nil {
-		return err
+	if s.key.ProfileID == "" {
+		if proc, err = s.m.process(ctx); err != nil {
+			return err
+		}
+		if err := s.checkOpening(ctx, flight, proc); err != nil {
+			return err
+		}
 	}
 	proxyURL, err := proxy.Listen()
 	if err != nil {
 		return err
 	}
-	if err := s.checkOpening(ctx, flight, proc); err != nil {
-		return err
-	}
-	if contextID, err = s.createBrowserContext(ctx, proc, proxyURL); err != nil {
-		return err
+	if s.key.ProfileID != "" {
+		profileSlot, err = s.m.startProfileProcess(ctx, s, proxyURL)
+		if err != nil {
+			return err
+		}
+		proc = profileSlot.proc
+	} else {
+		if err := s.checkOpening(ctx, flight, proc); err != nil {
+			return err
+		}
+		if contextID, err = s.createBrowserContext(ctx, proc, proxyURL); err != nil {
+			return err
+		}
 	}
 	if err := s.checkOpening(ctx, flight, proc); err != nil {
 		return err
@@ -664,6 +683,10 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 	refreshTitle := first.hasLoadedTitleStageLocked()
 	s.proc = proc
 	s.contextID = contextID
+	s.profileSlot = profileSlot
+	if profileSlot != nil {
+		s.profileSessionID = rand.Text()
+	}
 	s.proxy = proxy
 	s.route = route
 	s.routeError = nil
@@ -678,6 +701,13 @@ func (s *Session) open(ctx context.Context, flight *sessionOpen) (err error) {
 		}
 	}
 	s.mu.Unlock()
+	if profileSlot != nil {
+		s.m.mu.Lock()
+		if s.m.profileProcs[s.key.ProfileID] == profileSlot {
+			s.m.scheduleProfileIdleLocked(profileSlot)
+		}
+		s.m.mu.Unlock()
+	}
 	if refreshTitle {
 		first.scheduleTitleRefresh()
 	}
@@ -1105,9 +1135,14 @@ func (s *Session) detachForSuspension(proc *browserProcess, message string) func
 	}
 	s.status = leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
 	s.statusMessage = message
-	// The raw CDP clients' pages are gone; the endpoint stays, and a client
-	// that connects again finds the reopened pages.
-	disconnectCDP := s.disconnectCDPClientsLocked(cdpReasonBrowserStopped)
+	// Ephemeral endpoints survive a restart. A profile's endpoint belongs
+	// to the grant for the generation that just detached.
+	var disconnectCDP func()
+	if s.key.ProfileID != "" {
+		disconnectCDP = s.detachCDPLocked(cdpReasonBrowserStopped)
+	} else {
+		disconnectCDP = s.disconnectCDPClientsLocked(cdpReasonBrowserStopped)
+	}
 	s.suspensions++
 	s.mu.Unlock()
 	return func() {
@@ -1163,6 +1198,7 @@ type openResources struct {
 	contextID           cdp.BrowserContextID
 	proxy               *EgressProxy
 	route               *sessionRoute
+	profileSlot         *profileProcessSlot
 	// windowHold is the hold of a shown window; nil when none was shown.
 	windowHold func()
 }
@@ -1181,7 +1217,19 @@ func (s *Session) detachLocked() openResources {
 		s.reopenCancel()
 		s.reopenCancel = nil
 	}
-	held := openResources{m: s.m, proc: s.proc, contextID: s.contextID, proxy: s.proxy, route: s.route, windowHold: s.windowHold}
+	held := openResources{m: s.m, proc: s.proc, contextID: s.contextID, proxy: s.proxy, route: s.route, windowHold: s.windowHold, profileSlot: s.profileSlot}
+	if s.key.ProfileID != "" {
+		s.clearProfileGrantLocked()
+		s.profileSessionID = ""
+		s.profileSlot = nil
+		if s.controller != leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
+			s.controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
+			s.controllerRevision++
+			if s.agentCancel != nil {
+				s.agentCancel(errUserTookControl)
+			}
+		}
+	}
 	for _, page := range s.allPagesSortedLocked() {
 		held.stopPages = append(held.stopPages, page.retireLocked())
 	}
@@ -1220,7 +1268,9 @@ func (h openResources) releaseAt(deadline time.Time) {
 	for _, path := range h.unfinishedDownloads {
 		removeUnfinishedDownload(path)
 	}
-	if remaining := deadline.Sub(h.m.clock.Now()); h.proc != nil && h.contextID != "" && remaining > 0 {
+	if h.profileSlot != nil {
+		h.m.releaseProfileProcess(h.profileSlot, deadline)
+	} else if remaining := deadline.Sub(h.m.clock.Now()); h.proc != nil && h.contextID != "" && remaining > 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), remaining)
 		if err := h.proc.conn.Call(ctx, "", target.CommandDisposeBrowserContext, &target.DisposeBrowserContextParams{BrowserContextID: h.contextID}, nil); err != nil && !errors.Is(err, cdpconn.ErrClosed) {
 			slog.Debug("browser: dispose a browser context", "error", err)
@@ -1256,7 +1306,7 @@ func (s *Session) onTargetCreated(proc *browserProcess, info *target.Info) {
 		waitingFor = s.openFlight
 		contextID = waitingFor.contextID
 	}
-	if s.closed || (s.proc != proc && waitingFor == nil) || contextID == "" || contextID != info.BrowserContextID {
+	if s.closed || (s.proc != proc && waitingFor == nil) || s.key.ProfileID == "" && (contextID == "" || contextID != info.BrowserContextID) {
 		s.mu.Unlock()
 		return
 	}
@@ -1718,6 +1768,9 @@ func (s *Session) SetController(controller leapmuxv1.BrowserController) {
 // setControllerLocked changes the controller under mu and returns the work
 // that must finish after releasing mu.
 func (s *Session) setControllerLocked(controller leapmuxv1.BrowserController) func() {
+	if s.key.ProfileID != "" && s.profileGrant.ctx == nil {
+		controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER
+	}
 	previous := s.controller
 	s.controller = controller
 	if previous != controller {
@@ -1727,6 +1780,9 @@ func (s *Session) setControllerLocked(controller leapmuxv1.BrowserController) fu
 		// The agent's action in flight fails with "the user took control",
 		// before the new controller is published.
 		s.agentCancel(errUserTookControl)
+	}
+	if controller == leapmuxv1.BrowserController_BROWSER_CONTROLLER_USER {
+		s.clearProfileGrantLocked()
 	}
 	endedHandoffID := ""
 	closeCDP := func() {}

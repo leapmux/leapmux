@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
+source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -67,6 +67,8 @@ LeapMux는 직접 지정한 고정폭 글꼴 다음으로 내장된 **Hack NF** 
 | **Turn-end sound** | 계정 | **Ding dong** | 에이전트가 턴을 끝내거나, 응답을 기다리거나, 종료될 때 소리를 냅니다. |
 | **Turn-end volume** | 계정 | 100% | 그 소리의 크기를 정합니다. |
 | **Desktop notifications** | 이 기기 | 꺼짐 | 운영체제의 알림을 표시합니다. 이 설정을 켤 때 LeapMux가 권한을 요청합니다. |
+| **Web Push** | 이 기기(Worker별) | 꺼짐 | LeapMux가 닫혀 있는 동안 구독한 각 Worker에서 암호화된 브라우저 푸시 알림을 직접 보냅니다. |
+| **Messaging channels** | 계정 | 없음 | Slack, Discord, 또는 Telegram 봇을 연결해 알림을 받고, 시크릿을 요구하지 않는 승인 요청과 질문에 원격으로 응답합니다. |
 
 LeapMux가 매번 소리를 내는 것은 아닙니다.
 
@@ -79,7 +81,13 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 - 터미널 알림(OSC 9, 777 또는 99)은 그 터미널이 화면에 보이지 않고 알림 모드가 **Normal**일 때 운영체제 알림을 표시합니다. 터미널 벨은 표시하지 않습니다.
 - `leapmux notify` 명령은 LeapMux 창이 숨겨져 있는 동안 운영체제 알림을 표시하지만, 알림을 보낸 탭이 **Muted**이면 표시하지 않습니다.
 
-이 설정이 꺼져 있으면 LeapMux는 이런 메시지를 자체 창에 표시합니다. LeapMux는 푸시 알림을 보내지 않으므로, 휴대폰에서 LeapMux가 닫혀 있는 동안에는 아무것도 표시되지 않습니다.
+**Desktop notifications**가 꺼져 있으면 LeapMux는 이런 메시지를 자체 창에 표시합니다.
+
+특정 Worker에 대해 **Web Push**를 켜면, 해당 기기에서 LeapMux가 닫혀 있을 때도 승인 요청, 질문, 실패한 자동화, 턴 오류, 또는 `leapmux notify`가 발생할 때마다 그 Worker가 RFC 8291로 암호화된 푸시 알림을 브라우저의 푸시 서비스로 직접 보냅니다. 푸시 알림을 클릭하면 해당 LeapMux 탭으로 이동하거나 그 탭이 열립니다. **Preferences → Notifications**에서 Worker별로 구독하거나 구독을 해제할 수 있으며, `leapmux notification push list`, `test`, `remove`로 구독을 관리할 수 있습니다.
+
+**Messaging channels**를 사용하면 사용자의 Worker가 암호화된(sealed) 채널 설정을 계정 전체에서 공유합니다. **Add Channel…**\ 를 클릭해 Slack(`xoxb-`와 `xapp-` 토큰을 쓰는 Socket Mode), Discord(Gateway 봇 토큰), 또는 Telegram(롱폴링 봇 토큰과 채팅 ID)을 연결하고, 채널로 전달할 이벤트를 선택한 뒤, 승인 요청을 승인하거나 거부할 수 있는 플랫폼 사용자 ID 목록을 지정하세요. 채널마다 한 번에 온라인 상태인 Worker 하나만 활성 Hub 리스너 임대(lease)를 보유합니다. 선택 항목인 **Preferred listener Worker**가 온라인이면 그 Worker가 담당하고, 연결이 끊어지면 자동으로 다른 Worker로 전환됩니다. 시크릿을 요구하는 요청에는 승인이나 거부 버튼 없이 링크만 전송됩니다. 채널은 앱이나 `leapmux notification channel list`, `create`, `update`, `test`, `delete` 명령으로 관리하세요.
+
+{{< screenshot src="preferences-notifications" alt="Preferences의 Notifications 패널. Turn-end sound, Desktop notifications, Worker별 Web Push 구독, 계정 전체 Messaging channels가 표시되어 있습니다." caption="Worker별 Web Push 구독과 계정 전체 Slack, Discord, Telegram 메시징 채널을 설정할 수 있습니다." >}}
 
 ## 채팅과 컴포저(Chat & Composer) {#chat--composer}
 

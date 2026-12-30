@@ -59,9 +59,12 @@ type automationEvent struct {
 	Missed      string `json:"missed,omitempty"`
 	RandomDelay string `json:"random_delay,omitempty"`
 	// Check is the command of a check. Only Shell and Every belong to it also.
-	Check string `json:"check,omitempty"`
-	Shell string `json:"shell,omitempty"`
-	Every string `json:"every,omitempty"`
+	Check           string `json:"check,omitempty"`
+	Shell           string `json:"shell,omitempty"`
+	Every           string `json:"every,omitempty"`
+	Webhook         string `json:"webhook,omitempty"`
+	SignatureHeader string `json:"signature_header,omitempty"`
+	HasSecret       bool   `json:"has_secret,omitempty"`
 	// NextAt is the next start of a time, with its random delay, or the next look of a check.
 	NextAt      automationMoment `json:"next_at,omitzero"`
 	PausedSince automationMoment `json:"paused_since,omitzero"`
@@ -287,6 +290,9 @@ func automationEventsOf(level *leapmuxv1.Automation, spec *leapmuxv1.AutomationS
 				out.RandomDelay = config.FormatDuration(out.delay)
 			}
 			out.schedule = automation.ScheduleText(schedule.GetExpression())
+		} else if webhook := event.GetWebhook(); webhook != nil {
+			out.Webhook = automation.WebhookModeText(webhook.GetMode())
+			out.SignatureHeader = webhook.GetSignatureHeader()
 		} else {
 			check := event.GetCheck()
 			out.Check, out.Shell, out.interval = check.GetCommand(), check.GetShell(), time.Duration(check.GetIntervalSeconds())*time.Second
@@ -297,6 +303,7 @@ func automationEventsOf(level *leapmuxv1.Automation, spec *leapmuxv1.AutomationS
 			continue
 		}
 		state := level.GetEvents()[at]
+		out.HasSecret = state.GetWebhook().GetHasSecret()
 		out.NextAt, out.PausedSince = momentOf(state.GetNextDueAt(), out.Zone), momentOf(state.GetPausedSince(), "")
 		out.FailingSince, out.Failure = momentOf(state.GetFailingSince(), ""), state.GetFailure()
 	}
@@ -380,6 +387,15 @@ func (d *automationDetail) addContent(p *textPage) {
 }
 
 func (e *automationEvent) addTo(p *textPage, ref string) {
+	if e.Webhook != "" {
+		p.heading("Webhook %s: %s", e.ID, e.Title)
+		p.key(2, "mode", e.Webhook)
+		p.key(2, "signature header", e.SignatureHeader)
+		if e.HasSecret {
+			p.line(2, "A signing secret is configured.")
+		}
+		return
+	}
 	kind := "Check"
 	if e.Check == "" {
 		kind = "Time"

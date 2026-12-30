@@ -475,7 +475,14 @@ func (s *TabPayloadStore) getForCaller(ctx context.Context, caller channel.Calle
 	if !callerReadsTabType(caller, leapmuxv1.TabType(row.TabType)) {
 		return nil, ErrTabPayloadNotFound
 	}
-	return decodeStoredTabPayload(row.Payload, row.TabType)
+	payload, err := decodeStoredTabPayload(row.Payload, row.TabType)
+	if err != nil {
+		return nil, err
+	}
+	if !browserProfilePayloadVisible(caller, payload) {
+		return nil, ErrTabPayloadNotFound
+	}
+	return payload, nil
 }
 
 // TabTypeOf reports which kind of tab a stored payload belongs to, without

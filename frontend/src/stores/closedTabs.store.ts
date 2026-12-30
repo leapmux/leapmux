@@ -77,6 +77,7 @@ export type ClosedTabItem
     workingDir: string
     url: string
     networkWorkerId: string
+    profileId?: string
     parentTabId?: string | undefined
     tileId?: string | undefined
   }
@@ -307,6 +308,7 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
         workingDir: tab.workingDir ?? '',
         url: tab.url || 'about:blank',
         networkWorkerId,
+        ...(tab.profileId ? { profileId: tab.profileId } : {}),
         ...(parentTabId
           ? { parentTabId }
           : {}),

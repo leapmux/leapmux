@@ -950,7 +950,23 @@ CREATE INDEX idx_tab_replacements_owner_new ON tab_replacements(owner_user_id, n
 CREATE INDEX idx_tab_replacements_created ON tab_replacements(created_at);
 CREATE INDEX idx_tab_replacements_worker ON tab_replacements(worker_id);
 
+CREATE TABLE sealed_automation_events (
+  id VARCHAR(255) PRIMARY KEY CHECK (id <> ''),
+  owner_user_id VARCHAR(255) NOT NULL,
+  worker_id VARCHAR(255) NOT NULL,
+  automation_id VARCHAR(255) NOT NULL CHECK (automation_id <> ''),
+  event_id VARCHAR(255) NOT NULL CHECK (event_id <> ''),
+  sealed_payload MEDIUMBLOB NOT NULL CHECK (OCTET_LENGTH(sealed_payload) BETWEEN 1722 AND 262144),
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  expires_at DATETIME(3) NOT NULL,
+  FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
+  FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+CREATE INDEX idx_sealed_automation_events_worker_fifo ON sealed_automation_events(worker_id, created_at ASC, id ASC);
+CREATE INDEX idx_sealed_automation_events_expires ON sealed_automation_events(expires_at);
+
 -- +goose Down
+DROP TABLE IF EXISTS sealed_automation_events;
 DROP TABLE IF EXISTS tab_replacements;
 DROP TABLE IF EXISTS artifact_viewer_lifetimes;
 DROP TABLE IF EXISTS worker_tab_publications;

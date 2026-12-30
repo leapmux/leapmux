@@ -522,6 +522,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
               workingDir: item.workingDir,
               boundAgentId: '',
               networkWorkerId: item.networkWorkerId,
+              ...(item.profileId ? { profileId: item.profileId } : {}),
             }),
           },
         })

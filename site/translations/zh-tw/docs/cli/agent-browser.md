@@ -3,7 +3,7 @@ title: "讓代理程式使用瀏覽器"
 description: "使用 leapmux browser 命令，讓代理程式或指令碼開啟頁面、以文字讀取內容、按一下元素、輸入文字、檢查結果，並請您登入。"
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 透過 `leapmux browser`，代理程式或指令碼可以開啟網頁、讀取內容、操作頁面，並檢查結果。頁面會顯示在[瀏覽器分頁](/docs/workspace/browser/)中，使用者可以觀看。主要用途是讓代理程式檢查自己的工作：代理程式修改頁面後開啟該頁面，確認是否正常運作。
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **特定分頁：**\ 加上 `--tab <tab>`。`leapmux browser list` 會輸出您在該 Worker 上所有瀏覽器分頁的 ID。
 - **其他位置：**\ `open --tile <tile>` 會在指定的 tile 中建立分頁，`open --after <tab>` 會在指定的分頁之後建立分頁，而 `open --focus` 會切換至該分頁。
 - **其他機器：**\ `open --worker <worker>` 會在另一個 Worker 上執行瀏覽器。`open --network <worker>` 會讓瀏覽器留在原本的 Worker 上，但使用另一個 Worker 的網路，因此 `localhost` 是指那一台機器。
+- **持久性 profile：**\ `open --profile <profile>` 會使用該 Worker 上的具名 profile 開啟分頁，讓 cookie 與儲存空間資料在瀏覽器停止與重新啟動後仍會保留。請使用 `leapmux browser profile list`、`create`、`rename` 與 `delete` 管理 profile。每個 profile 一次只供一個分頁使用，而且對於使用 profile 的分頁，只有在使用者讓該分頁維持由代理程式控制期間，代理程式才能觀察或控制該分頁。
 - **關閉：**\ `leapmux browser close` 會關閉預設分頁。代理程式關閉時，分頁仍會保持開啟。
 
 ## 上傳與下載檔案 {#upload-and-download-files}

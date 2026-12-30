@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
+source_blob: 1ef00ec56471c83568833c817c66ba441beb8418
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -47,6 +47,7 @@ In dieser Tabelle steht „der Hub“ für alle, die seinen Arbeitsspeicher, sei
 | Dass ein Workspace einen angehefteten Ordner hat und auf welchem Worker | Den Pfad dieses Ordners |
 | Ihre Kontoeinstellungen und welcher Ihrer Clients aktiv ist | Ihren Tokenverbrauch und Ihre Kosten |
 | Wann ein Client den Hub auffordert, auf Ihren anderen Geräten eine Erinnerung an die Einrichtung zu schließen | Welche Dateien auf einem Worker repariert werden müssen |
+| Metadaten eingehender Webhooks (Ziel-Worker, Ereignis-ID, Zeitstempel und Größe des Chiffretexts) sowie welcher Worker eine Messaging-Listener-Lease hält | Nutzdaten von Sealed-Mailbox-Webhooks, den Text von Web-Push-Benachrichtigungen sowie Token, Ziele und Allowlists von Messaging-Kanälen |
 | Den Zeitpunkt und die Größe jeder verschlüsselten Nachricht | Den Inhalt verschlüsselter Nachrichten |
 
 ### Wie LeapMux die Titel von Workspaces schützt {#how-leapmux-protects-workspace-titles}
@@ -161,7 +162,8 @@ Schalten Sie das Gateway auf einem Worker, der sich mit keinem anderen Rechner v
   - Der Launcher zeigt die Berechtigungen vor dem Start an, und `leapmux role get` gibt sie aus. `leapmux agent open --role <role>` gibt seinen Hinweis erst aus, nachdem der Agent gestartet ist; Starts über `leapmux workspace apply`, einen Fork oder eine Automatisierung geben keinen Hinweis aus.
   - Ein Agent kann `.leapmux/conf/roles.yaml` schreiben und anschließend einen anderen Agent mit einer Rolle aus dieser Datei starten. Die Genehmigungsanfrage für diesen Befehl zeigt den Namen der Rolle, nicht deren Berechtigungen.
 - **Automatisierungen.** Die Ausgabe eines Prüfbefehls und der Text von **Run Now with Text…** erreichen den Agent als Daten gekennzeichnet. Diese Kennzeichnung schützt den Agent nicht vor einer Anweisung, die in nicht vertrauenswürdigem Text versteckt ist. Eine Prüfung darf daher keinen Text von Fremden ausgeben. Siehe [Prüfungen und Bedingungen](/docs/automations/checks/).
-- **Webseiten.** Ein Browser-Tab läuft auf dem Rechner des Workers und erreicht das Netzwerk dieses Rechners. Wenn Sie sich dort anmelden, kann ein Agent lesen, was Sie senden, auch [das Passwort](/docs/workspace/browser/#sign-in-for-an-agent).
+- **Webseiten und persistente Profile.** Ein Browser-Tab läuft auf dem Rechner des Workers und erreicht das Netzwerk dieses Rechners. Wenn Sie sich dort anmelden, kann ein Agent lesen, was Sie senden, auch [das Passwort](/docs/workspace/browser/#sign-in-for-an-agent). Ein Agent kann einen Browser-Tab mit einem persistenten Profil erst beobachten oder steuern, wenn Sie ihm die Kontrolle übergeben; nachdem Sie den Tab zurückgegeben haben, kann der Agent auf die Seiten und Cookies dieses Profils zugreifen, bis Sie die Kontrolle wieder übernehmen oder den Tab schließen.
+- **Externe Benachrichtigungsintegrationen.** Wenn Sie **Web Push** auf einem Gerät abonnieren, sendet jeder abonnierte Worker nach RFC 8291 verschlüsselte Push-Nutzdaten direkt an den Push-Endpunkt Ihres Browseranbieters; der Hub sieht den Text der Benachrichtigung nicht. Wenn Sie einen **Messaging channel** für Slack, Discord oder Telegram aktivieren, sendet der aktive Listener-Worker die konfigurierten Benachrichtigungstitel, Zusammenfassungen sowie Genehmigungsanfragen und Fragen, die kein Secret verlangen, direkt an diese externe Plattform, und nur Benutzer-IDs aus der Allowlist auf dieser Plattform können diese beantworten. Anfragen, die ein Secret verlangen, enthalten niemals Genehmigungsschaltflächen und senden nur einen Link.
 
 ## Verwandte Seiten {#related}
 

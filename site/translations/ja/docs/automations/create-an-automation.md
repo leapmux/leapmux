@@ -3,7 +3,7 @@ title: "オートメーションを作成する"
 description: "LeapMuxでオートメーションを作成します。スケジュールやチェック、ランダムな遅延、Only if条件、QuietとTell Meの設定、CLIからの実行方法を説明します。"
 type: docs
 weight: 1
-source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
+source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
 ---
 
 オートメーションは、スケジュールに従って、チェックコマンドが失敗したとき、または自分で手動実行したときに、いずれかのマシンでコーディングエージェントを起動します。このページでは、オートメーションの作成手順と各オプションの仕組みを説明します。
@@ -22,6 +22,7 @@ source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 3. **Starts on**の下で、1つ以上のイベントを追加します。
    - **Time:** `weekdays 09:00`や`0 */6 * * *`などのスケジュール、タイムゾーン、**Start**の遅延、マシンがオフだった場合の動作（**Missed**）を設定します。
    - **Check:** コマンドと実行間隔を設定します。詳しくは、「[チェックと条件](/docs/automations/checks/)」を参照してください。
+   - **Webhook:** 外部システムがLeapMuxに通知したときに実行を開始するHTTPSエンドポイントです。詳しくは、「[Webhookから起動する](#start-from-a-webhook)」を参照してください。
 4. **Each run starts**の下で、マシン、フォルダー、Gitモード、ロール、エージェント、権限を選択します。
    - **Create New Worktree**と**Create New Branch**では、**Branch prefix**（ブランチの接頭辞）を入力します。実行ごとに、この接頭辞で始まる一意のブランチが作成されます。
    - 新しいオートメーションは、新しいオートメーション用の[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)（エージェント、モデル、推論強度、権限）が初期値として選択されます。フォーム内で変更できます。
@@ -56,6 +57,23 @@ source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 - 条件は各実行の前に評価されるため、チェックイベントではチェック間隔ごとに実行されることがあります。
 - **Run Now**は条件を確認せず、そのまま実行を開始します。
 - エラーを隠さずに**Only if**コマンドを書く方法については、「[チェックと条件](/docs/automations/checks/)」を参照してください。
+
+## Webhookから起動する {#start-from-a-webhook}
+
+Webhookイベントは、外部のスクリプト、CIジョブ、またはサービスがHubにHTTPSリクエストを送ったときにオートメーションを起動します。次の2つのモードから選びます。
+
+| モード | 必要なスコープ | ボディ | オフラインのWorker |
+| --- | --- | --- | --- |
+| **Doorbell** | `automation:fire` | 空だけ | `503`を返す |
+| **Sealed Mailbox** | `automation:deposit` | エンドツーエンドで暗号化されたペイロード | Hub上で最大24時間キューに保持 |
+
+{{< screenshot src="automation-webhook" alt="オートメーションダイアログ。DoorbellモードとSealed MailboxモードのWebhookイベント、エンドポイントURL、署名シークレットの操作、レート制限を表示した画面" caption="Starts onの中で、DoorbellまたはSealed MailboxのWebhookイベントを設定します。" >}}
+
+- **Doorbell:** オンラインのWorkerを起こすための空の通知を送ります。`gh`や`git fetch`の実行など、オートメーション自身が最新の状態を読み取る場合に使ってください。
+- **Sealed Mailbox:** リクエストのボディとヘッダーをWorkerの公開鍵で暗号化してからHubに送ります。そのため、Hubには暗号文だけが保存され、Workerがオフラインの間はイベントがキューに保持されます。各Workerのメールボックスは、未処理のイベントを最大256件、または最大16 MiB保持できます。
+- **署名シークレット:** 各Webhookイベントでは、Worker上でHMAC-SHA256署名を検証できます。Workerは、このシークレットをオートメーションのYAMLとは別の場所に保存します。管理はフォームで行うか、`leapmux automation webhook secret set`、`rotate`、`clear`で行ってください。
+- **レート制限と重複排除:** イベントに**Max runs per hour**を設定し、再試行による重複実行を防ぐため送信元の配信IDヘッダーを送信してください。最近の配信履歴は、`leapmux automation webhook deliveries <automation>`で確認できます。
+- **スクリプトまたはリレーから起動する:** Doorbellの場合は`leapmux automation fire`を、ペイロードを暗号化して預ける場合は`leapmux automation fire --seal`を実行してください。外部のWebhook送信元のそばで`leapmux automation relay`を実行すると、イベントの検証、暗号化、転送を自動で行えます。Workerがオンラインの間に一度そのWorkerへ接続しておくと、CLIがWorkerの公開鍵をピン留めします。その後は、Workerがオフラインのときでもイベントを暗号化できます。
 
 ## QuietとTell Meを選ぶ {#choose-quiet-or-tell-me}
 

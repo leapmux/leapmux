@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/automation"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
 // turnEndLimit is how long a turn may still work after the interrupt at the end of its run.
@@ -158,6 +159,12 @@ func (r *runEnding) close() {
 	if !r.run.EndedAt.Valid {
 		e.endTidyRun(r.run.ID)
 		e.noticeRun(leapmuxv1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_RUN_ENDED, r.run.AutomationID, r.run.ID)
+		if r.end.status == runFailed {
+			e.svc.Notifications.Publish(notify.Event{
+				Kind: notify.AutomationFailure, Owner: e.svc.agentPublicationOwner(r.run.AgentID),
+				Title: "An Automation run failed", URL: notificationTabLink(r.run.AgentID), Tag: r.run.ID,
+			})
+		}
 	}
 	if !e.start(r.closePrograms) {
 		r.endStop() // The Worker stops, and with it every program.

@@ -861,3 +861,14 @@ export const promptInput = style({
   width: '100%',
   marginTop: 'var(--space-3)',
 })
+
+export const profileBadge = style({
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-pill)',
+  color: 'var(--muted-foreground)',
+  maxWidth: '12ch',
+  overflow: 'hidden',
+  padding: '2px 6px',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})

@@ -1,6 +1,25 @@
 import { style } from '@vanilla-extract/css'
 import { narrowLauncher } from '~/components/shell/TabLauncher.css'
 
+export const profileField = style({
+  display: 'grid',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const profileHeading = style({
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 'var(--space-1)',
+})
+
+export const profileHint = style({
+  margin: 0,
+  color: 'var(--muted-foreground)',
+})
+
 const ultraNarrowUrlRow = '(width < 380px)'
 
 export const urlRow = style({

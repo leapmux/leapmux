@@ -7,6 +7,10 @@
   "maxConfigurableMessageSizeBytes": 67108864,
   "maxIncompleteChunked": 4,
   "maxCheckoutRootPaths": 64,
+  "automationWebhookRoutes": {
+    "doorbell": "/api/v1/workers/{worker_id}/automations/{automation_id}/webhooks/{event_id}/fire",
+    "mailbox": "/api/v1/workers/{worker_id}/automations/{automation_id}/webhooks/{event_id}/events"
+  },
   "sessionKey": {
     "maxAgeMs": 3600000,
     "minRekeyIntervalMs": 3000000,

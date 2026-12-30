@@ -12,7 +12,7 @@ import { OPTION_ID_EFFORT, OPTION_ID_MODEL, OPTION_ID_PERMISSION_MODE } from '~/
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { AUTOMATION } from '~/generated/contracts/automations'
 import { AgentLaunchSchema, PermissionPresetKind, AgentProvider as Provider } from '~/generated/proto/leapmux/v1/agent_pb'
-import { AutomationConditionSchema, AutomationEventSchema, AutomationSpecSchema } from '~/generated/proto/leapmux/v1/automation_pb'
+import { AutomationConditionSchema, AutomationEventSchema, AutomationSpecSchema, AutomationWebhookMode } from '~/generated/proto/leapmux/v1/automation_pb'
 import { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { intentForSetup, setupForIntent } from '~/hooks/useGitModeState'
 import { buildSchedule, readSchedule, scheduleText } from '~/lib/automationSchedule'
@@ -53,12 +53,20 @@ export interface CheckDraft extends CommandDraft {
   intervalSeconds: number
 }
 
+export interface WebhookDraft {
+  kind: 'webhook'
+  mode: AutomationWebhookMode
+  signatureHeader: string
+  maxRunsPerHour: number
+  dedupWindowSeconds: number
+}
+
 export type EventDraft = {
   /** Identifies the event in the form: the ID of a stored one, or a new key. */
   key: string
   /** Empty for a time that has its schedule as the title. */
   title: string
-} & (TimeDraft | CheckDraft)
+} & (TimeDraft | CheckDraft | WebhookDraft)
 
 /** The choices of the launcher that an Automation keeps. */
 export interface LaunchDraft extends Pick<AgentDraftForm, 'additionalDirs' | 'git' | 'options' | 'prompt' | 'provider' | 'roleId' | 'startupOptions' | 'withoutWorkspaceMemory' | 'workerId' | 'workingDir'> {
@@ -118,6 +126,18 @@ export function newTime(): EventDraft {
 
 export function newCheck(): EventDraft {
   return { key: newKey(), title: '', kind: 'check', command: '', shell: '', intervalSeconds: AUTOMATION.check.defaultIntervalSeconds }
+}
+
+export function newWebhook(): EventDraft {
+  return {
+    key: newKey(),
+    title: '',
+    kind: 'webhook',
+    mode: AutomationWebhookMode.DOORBELL,
+    signatureHeader: '',
+    maxRunsPerHour: 0,
+    dedupWindowSeconds: 0,
+  }
 }
 
 // ---- The controls of a time ----
@@ -184,6 +204,10 @@ function draftOfEvent({ eventId, title, kind }: AutomationEvent): EventDraft | u
       }
     case 'check':
       return { key, title, kind: 'check', command: kind.value.command, shell: kind.value.shell, intervalSeconds: kind.value.intervalSeconds }
+    case 'webhook': {
+      const { mode, signatureHeader, maxRunsPerHour, dedupWindowSeconds } = kind.value
+      return { key, title, kind: 'webhook', mode, signatureHeader, maxRunsPerHour, dedupWindowSeconds }
+    }
     default:
       return undefined
   }
@@ -258,6 +282,11 @@ function eventOf(event: EventDraft, start: readonly EventDraft[], stored: readon
   if (event.kind === 'check') {
     const { command, shell, intervalSeconds } = event
     return create(AutomationEventSchema, { eventId, title, kind: { case: 'check', value: { command, shell, intervalSeconds } } })
+  }
+  if (event.kind === 'webhook') {
+    const { mode, maxRunsPerHour, dedupWindowSeconds } = event
+    const signatureHeader = mode === AutomationWebhookMode.MAILBOX ? event.signatureHeader.trim() : ''
+    return create(AutomationEventSchema, { eventId, title, kind: { case: 'webhook', value: { mode, signatureHeader, maxRunsPerHour, dedupWindowSeconds } } })
   }
   const { controls, zone, randomDelaySeconds, runAfterAbsence } = event
   // Another spelling of the same schedule must not look like a change, because the Worker then plans the time again.
@@ -380,7 +409,7 @@ export function startText(delaySeconds: number): string {
 
 /** The title of an event as the lists show it. Empty for a check without one, and for a time that is not complete. */
 export function eventTitle(event: EventDraft): string {
-  return event.title.trim() || (event.kind === 'time' ? scheduleText(expressionOf(event.controls)) : '')
+  return event.title.trim() || (event.kind === 'time' ? scheduleText(expressionOf(event.controls)) : event.kind === 'webhook' ? 'Webhook' : '')
 }
 
 /** The line that says what the runs do, such as "Stops after 2 hours · quiet at the end". */
@@ -435,7 +464,7 @@ export function limitFaults(spec: AutomationSpec): AutomationFault[] {
     if (kind.case === 'check')
       checkBytes(`${place}.check`, 'command', kind.value.command, AUTOMATION.check.commandMaxBytes)
     const characters = [...title].length
-    const shown = title || (kind.case === 'time' ? scheduleText(kind.value.expression) : '')
+    const shown = title || (kind.case === 'time' ? scheduleText(kind.value.expression) : kind.case === 'webhook' ? 'Webhook' : '')
     const identity = `${kind.case}:${shown}`
     if (characters > AUTOMATION.eventTitleMaxChars)
       add(`${place}.title`, `The title has ${characters} characters. Use at most ${AUTOMATION.eventTitleMaxChars}.`)

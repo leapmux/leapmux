@@ -500,6 +500,13 @@ func fullSpec() *leapmuxv1.AutomationSpec {
 	spec.NotifyWhenDone = true
 	spec.TidiesMemory = true
 	spec.Events[0].Title = "Every morning"
+	spec.Events = append(spec.Events, &leapmuxv1.AutomationEvent{
+		Title: "Deploy",
+		Kind: &leapmuxv1.AutomationEvent_Webhook{Webhook: &leapmuxv1.AutomationWebhook{
+			Mode:            leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX,
+			SignatureHeader: "X-Signature", MaxRunsPerHour: 5, DedupWindowSeconds: 900,
+		}},
+	})
 	return spec
 }
 
@@ -513,6 +520,8 @@ func TestFile_KnowsEachFieldOfASpec(t *testing.T) {
 		"its schedule":   func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[0].GetTime() },
 		"a check":        func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[1] },
 		"its command":    func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[1].GetCheck() },
+		"a webhook":      func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[2] },
+		"its settings":   func(s *leapmuxv1.AutomationSpec) proto.Message { return s.Events[2].GetWebhook() },
 		"the condition":  func(s *leapmuxv1.AutomationSpec) proto.Message { return s.OnlyIf },
 	}
 	for name, message := range messages {
@@ -533,7 +542,7 @@ func TestFile_KnowsEachFieldOfASpec(t *testing.T) {
 	}
 	roundTrip(t, fullSpec())
 	kinds := (&leapmuxv1.AutomationEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("kind").Fields()
-	assert.Equal(t, 2, kinds.Len(), "a new kind of event needs keys in the file")
+	assert.Equal(t, 3, kinds.Len(), "a new kind of event needs keys in the file")
 }
 
 func TestFile_AMachineAndARole(t *testing.T) {
@@ -575,4 +584,32 @@ func TestSpec_GivesACopy(t *testing.T) {
 	second, err := read.Spec(findRole)
 	require.NoError(t, err)
 	requireSame(t, documentedSpec(), second, documentedFile)
+}
+
+func TestWebhookEventYAMLRoundTrip(t *testing.T) {
+	t.Parallel()
+	const document = `name: Staging
+instruction: Inspect the event.
+events:
+  - title: Deploy
+    webhook:
+      mode: mailbox
+      signature_header: X-Hub-Signature-256
+      max_runs_per_hour: 3
+      dedup_window_seconds: 900
+  - title: Check now
+    webhook:
+      mode: doorbell
+`
+	spec := readSpec(t, document)
+	mailbox := spec.GetEvents()[0].GetWebhook()
+	require.Equal(t, leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX, mailbox.GetMode())
+	require.Equal(t, "X-Hub-Signature-256", mailbox.GetSignatureHeader())
+	require.EqualValues(t, 3, mailbox.GetMaxRunsPerHour())
+	require.EqualValues(t, 900, mailbox.GetDedupWindowSeconds())
+	require.Equal(t, leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_DOORBELL, spec.GetEvents()[1].GetWebhook().GetMode())
+	roundTrip(t, spec)
+
+	_, err := Read([]byte(strings.Replace(document, "mode: mailbox", "mode: doorbell", 1)))
+	require.ErrorContains(t, err, "Only a sealed mailbox can verify a signature")
 }

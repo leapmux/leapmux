@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -24,6 +25,51 @@ import (
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/internal/workerkeys/workerkeystest"
 )
+
+func TestMessagingChannelVersionSyncAndCopy(t *testing.T) {
+	t.Parallel()
+	l := newTestLab(t)
+	l.realSeal = true
+	machines := l.readyMachines(2)
+	writer, reader := machines[0], machines[1]
+	objectID := seal.MessagingChannelObjectPrefix + "channel-1"
+	config := &leapmuxv1.MessagingChannelConfig{
+		Id: "channel-1", Kind: leapmuxv1.MessagingChannelKind_MESSAGING_CHANNEL_KIND_SLACK,
+		DisplayName: "Alerts", BotToken: "fixture-bot-token", AppToken: "fixture-app-token",
+	}
+	channel := &leapmuxv1.StoredObject{
+		ObjectId: objectID, Body: &leapmuxv1.StoredObject_MessagingChannel{MessagingChannel: config},
+	}
+	changeID := writer.mustWrite(channel)
+	check := func(m *labMachine) {
+		t.Helper()
+		view, err := m.View(t.Context())
+		require.NoError(t, err)
+		version, ok := view.Object(objectID)
+		require.True(t, ok)
+		require.Equal(t, changeID, version.ChangeID)
+		require.EqualValues(t, 1, version.Object.GetRevision())
+		require.True(t, proto.Equal(config, version.Object.GetMessagingChannel()))
+	}
+	reader.mustPass()
+	check(reader)
+	copyReceiver := l.machine()
+	l.passAll()
+	check(copyReceiver)
+
+	for _, id := range []string{
+		seal.MessagingChannelObjectPrefix,
+		seal.MessagingChannelObjectPrefix + "nested/channel-1",
+		seal.MessagingChannelObjectPrefix + strings.Repeat("x", 65),
+		seal.MessagingChannelObjectPrefix + "different-channel",
+		seal.MemoryObjectPrefix + "channel-1",
+	} {
+		invalid := proto.CloneOf(channel)
+		invalid.ObjectId = id
+		_, err := writer.writeNow(l.id("invalid"), invalid)
+		require.Error(t, err)
+	}
+}
 
 // bench holds the databases of one group of tests: one of the Hub, and one for each machine.
 // Every lab takes a new user, so the labs of one group use the databases one after another.

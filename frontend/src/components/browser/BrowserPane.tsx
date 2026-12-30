@@ -24,6 +24,7 @@ import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { createLogger } from '~/lib/logger'
 import { extractUrlHost } from '~/lib/url'
 import { browserStore } from '~/stores/browser.store'
+import { browserProfilesStore } from '~/stores/browserProfiles.store'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { BrowserActivityPanel } from './BrowserActivityPanel'
@@ -80,6 +81,7 @@ export interface BrowserPaneProps {
   ownerTabId: string
   /** The agent bound to this tab; `''` for none. */
   boundAgentId: string
+  profileId?: string | undefined
   /**
    * The tab is on screen: the active tab of its tile, in the active workspace
    * (`isTabOnScreen`). Off-screen panes pause screencast delivery immediately
@@ -138,6 +140,10 @@ function sameDialog(a: BrowserDialogState | undefined, b: BrowserDialogState | u
  */
 export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   const state = () => browserStore.state(props.tabId)
+  const profileId = () => state()?.profileId || props.profileId
+  const profileName = () => browserProfilesStore.get(props.workerId).find(profile => profile.id === profileId())?.name || state()?.profileName
+  const profileBinding = () => state()?.boundAgentId || ''
+  const profileGeneration = () => state()?.profileSessionId || ''
   const controller = () => state()?.controller ?? BrowserController.UNSPECIFIED
   const userControls = () => controller() === BrowserController.USER && !props.archived
   const activePage = () => {
@@ -565,8 +571,17 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
   }
 
   const setControl = (next: BrowserController) => {
+    const profiledHandBack = next === BrowserController.AGENT && !!profileId()
+    const boundAgentId = profileBinding()
+    const generation = profileGeneration()
+    if (profiledHandBack && (!boundAgentId || !generation))
+      return
     setControlBusy(true)
-    void workerBrowser.setBrowserControl(props.workerId, { tabId: props.tabId, controller: next })
+    void workerBrowser.setBrowserControl(props.workerId, {
+      tabId: props.tabId,
+      controller: next,
+      ...(profiledHandBack ? { expectedBoundAgentId: boundAgentId, expectedProfileSessionId: generation } : {}),
+    })
       .catch((err: unknown) => showWarnToast(next === BrowserController.USER
         ? 'Cannot take control of the browser'
         : 'Cannot hand the browser back', err))
@@ -791,6 +806,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     <div ref={root} class={styles.pane} data-testid="browser-pane" data-browser-pane="" data-tab-id={props.tabId}>
       <BrowserToolbar
         state={state()}
+        profileName={profileId() ? profileName() || 'Persistent profile' : undefined}
         disabled={!userControls()}
         offline={props.offline}
         fitToPane={fitToPane()}
@@ -847,6 +863,8 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         windowShown={windowShown()}
         offline={props.offline}
         disabledReason={props.archived ? ARCHIVED_REASON : undefined}
+        handBackDisabledReason={profileId() && (!profileBinding() || !profileGeneration()) ? 'Bind an agent and open the browser before handing it back.' : undefined}
+        handBackTarget={profileId() && profileBinding() ? props.resolveTab(profileBinding())?.title || profileBinding() : undefined}
         busy={controlBusy()}
         onTakeControl={() => setControl(BrowserController.USER)}
         onHandBack={() => setControl(BrowserController.AGENT)}
@@ -920,6 +938,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
         <BrowserStatusView
           status={state()?.status}
           statusMessage={state()?.statusMessage ?? ''}
+          profileName={profileId() ? profileName() ?? '' : undefined}
           connection={browserStore.connection(props.tabId)}
           connectionError={browserStore.connectionError(props.tabId)}
           installCommand={props.workerId && state()?.status === BrowserSessionStatus.UNAVAILABLE

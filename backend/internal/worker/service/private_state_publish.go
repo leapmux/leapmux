@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -326,6 +327,7 @@ func (svc *Service) publishAgentControls(ctx context.Context, agentID string) {
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	if errors.Is(err, sql.ErrNoRows) || (err == nil && row.ClosedAt.Valid) {
 		svc.PrivateEvents.PublishAgentControls(owner, agentID, nil)
+		svc.Notifications.ObservePrompts(owner, agentID, "", "", nil)
 		return
 	}
 	if err != nil {
@@ -342,6 +344,7 @@ func (svc *Service) publishAgentControls(ctx context.Context, agentID string) {
 		return
 	}
 	svc.PrivateEvents.PublishAgentControls(owner, agentID, controls)
+	svc.Notifications.ObservePrompts(owner, agentID, cmp.Or(row.Title, "Agent needs a response"), notificationTabLink(agentID), controls)
 }
 
 // optionValuesForAgent returns the compact map of active option values for a
@@ -843,6 +846,10 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 		return caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
 	case automationsDomain:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ)
+	case browserProfilesDomain:
+		return caller.IsLiveDirectAccount() && caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_READ)
+	case notificationChannelsDomain:
+		return caller.IsLiveDirectAccount() && caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_ADMIN)
 	default:
 		return false
 	}
@@ -908,7 +915,11 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		if err != nil {
 			return false
 		}
-		return callerReadsTabType(caller, tabType)
+		return callerReadsTabType(caller, tabType) && browserProfilePayloadVisible(caller, v.TabPayloadRegistered.GetPayload())
+	case *leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged:
+		return privateDomainAllowed(caller, browserProfilesDomain)
+	case *leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged:
+		return privateDomainAllowed(caller, notificationChannelsDomain)
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
 		tabType := v.TabPayloadRevoked.GetTabType()
 		if tabcreation.IsArtifactViewerTabType(tabType) {
@@ -1310,8 +1321,18 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		res.payloadsIncomplete = payloads.incomplete
 		res.priorityPayloadPresent = payloads.priorityPresent
 		for _, u := range payloads.updates {
-			appendUpdate(u)
+			if browserProfilePayloadVisible(caller, u.GetTabPayloadRegistered().GetPayload()) {
+				appendUpdate(u)
+			}
 		}
+	}
+	if wantDomain(browserProfilesDomain) {
+		captureVersions(browserProfilesDomain)
+		appendUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{}}})
+	}
+	if wantDomain(notificationChannelsDomain) {
+		captureVersions(notificationChannelsDomain)
+		appendUpdate(&leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{}}})
 	}
 
 	// Tab statuses.

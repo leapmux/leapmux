@@ -19,6 +19,8 @@ func kindOf(event *leapmuxv1.AutomationEvent) string {
 		return "time"
 	case *leapmuxv1.AutomationEvent_Check:
 		return "check"
+	case *leapmuxv1.AutomationEvent_Webhook:
+		return "webhook"
 	}
 	return ""
 }

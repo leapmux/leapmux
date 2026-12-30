@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -59,6 +60,11 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		OldTabID:    id.Generate(),
 		NewTabID:    id.Generate(),
 		WorkerID:    worker.ID,
+	}))
+	require.NoError(t, testable.(*testableSQLiteStore).conn.q.InsertSealedAutomationEvent(ctx, gendb.InsertSealedAutomationEventParams{
+		ID: id.Generate(), OwnerUserID: user.ID, WorkerID: worker.ID,
+		AutomationID: id.Generate(), EventID: id.Generate(), SealedPayload: make([]byte, 1722),
+		CreatedAt: sqltime.NewSQLiteTime(now), ExpiresAt: sqltime.NewSQLiteTime(future),
 	}))
 
 	// delegation_tokens: expires_at on Create (created_at via its column

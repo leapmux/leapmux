@@ -280,6 +280,9 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 	}
 	err = op.persistLocked(&payloadCreationRuntime{}, func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
 		if browserPayload := stored.GetBrowser(); browserPayload != nil {
+			if err := reserveBrowserProfile(ctx, q, op.key().owner, op.key().tabID, browserPayload.GetProfileId()); err != nil {
+				return err
+			}
 			if err := svc.checkBrowserBinding(ctx, q, op.caller.UserID, "bound_agent_id", browserPayload.GetBoundAgentId()); err != nil {
 				return err
 			}
@@ -347,5 +350,8 @@ func (svc *Service) persistPayloadCreation(op *creationOperation, stored *leapmu
 		return err
 	}
 	svc.TabPayloads.publishRegistered(op.caller.UserID, op.key().tabID, stored)
+	if stored.GetBrowser().GetProfileId() != "" {
+		svc.publishBrowserProfilesChanged(op.caller.UserID)
+	}
 	return nil
 }

@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: d3aee2e4db2b8d9ea23490986e5ca158751fddb0
+source_blob: 1ef00ec56471c83568833c817c66ba441beb8418
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -47,6 +47,7 @@ Dans ce tableau, « le Hub » désigne toute personne qui peut lire sa mémoir
 | Le fait qu’un espace de travail possède un dossier épinglé, et sur quel Worker | Le chemin de ce dossier |
 | Les préférences de votre compte, et lequel de vos clients est actif | Votre consommation de tokens et vos coûts |
 | Le moment où un client demande au Hub de fermer un rappel d’installation sur vos autres appareils | Quels fichiers doivent être réparés sur un Worker |
+| Les métadonnées de réception des webhooks (Worker cible, ID d’événement, horodatage et taille du texte chiffré) et quel Worker détient un bail d’écoute de messagerie | Les charges utiles des webhooks Sealed Mailbox, le texte des notifications Web Push, ainsi que les jetons, les cibles et les listes d’autorisation des canaux de messagerie |
 | L’heure et la taille de chaque message chiffré | Le contenu des messages chiffrés |
 
 ### Comment LeapMux protège les titres des espaces de travail {#how-leapmux-protects-workspace-titles}
@@ -161,7 +162,8 @@ Sur un Worker qui ne se connecte à aucune autre machine, désactivez la passere
   - Le lanceur affiche les autorisations avant le démarrage, et `leapmux role get` les affiche aussi. `leapmux agent open --role <role>` n’affiche sa note qu’après le démarrage de l’agent ; les démarrages effectués depuis `leapmux workspace apply`, un fork ou une automatisation n’affichent aucune note.
   - Un agent peut écrire `.leapmux/conf/roles.yaml`, puis démarrer un autre agent avec un rôle issu de ce fichier. La demande d’approbation de cette commande affiche le nom du rôle, et non ses autorisations.
 - **Automatisations.** La sortie d’une commande de vérification et le texte de **Run Now with Text…** parviennent à l’agent marqués comme données. Cette marque ne protège pas l’agent contre une instruction dissimulée dans un texte non fiable : une vérification ne doit donc pas afficher de texte provenant d’inconnus. Consultez la page [Vérifications et conditions](/docs/automations/checks/).
-- **Pages web.** Un onglet de navigateur s’exécute sur la machine du Worker et a accès au réseau de cette machine. Lorsque vous vous y connectez à un compte, un agent peut lire ce que vous envoyez, y compris [le mot de passe](/docs/workspace/browser/#sign-in-for-an-agent).
+- **Pages web et profils persistants.** Un onglet de navigateur s’exécute sur la machine du Worker et a accès au réseau de cette machine. Lorsque vous vous y connectez à un compte, un agent peut lire ce que vous envoyez, y compris [le mot de passe](/docs/workspace/browser/#sign-in-for-an-agent). Un agent ne peut ni observer ni contrôler un onglet de navigateur qui utilise un profil persistant tant que vous ne lui en avez pas cédé le contrôle ; une fois que vous lui avez rendu l’onglet, l’agent peut accéder aux pages et aux cookies de ce profil jusqu’à ce que vous repreniez le contrôle ou fermiez l’onglet.
+- **Intégrations de notifications externes.** Lorsque vous abonnez un appareil à **Web Push**, chaque Worker abonné envoie directement au point de terminaison push du fournisseur de votre navigateur des charges utiles push chiffrées selon la norme RFC 8291 ; le Hub ne voit pas le texte de la notification. Lorsque vous activez un **Messaging channel** pour Slack, Discord ou Telegram, le Worker d’écoute actif envoie directement à cette plateforme externe les éléments configurés (titres d’alerte, résumés, ainsi que les demandes d’approbation et les questions ne portant pas sur un secret), et seuls les ID d’utilisateurs inscrits sur la liste d’autorisation de cette plateforme peuvent répondre à ces demandes et questions. Les demandes qui réclament un secret n’incluent jamais de boutons d’approbation et envoient uniquement un lien.
 
 ## Pages associées {#related}
 

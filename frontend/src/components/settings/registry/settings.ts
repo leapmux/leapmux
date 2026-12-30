@@ -436,6 +436,28 @@ export const browserSettings: BrowserSettingDecl[] = [
     },
     resetBrowser: prefs => prefs.setDesktopNotifications(false),
   },
+  {
+    id: 'notifications.webPush',
+    category: 'notifications',
+    label: 'Web Push (per Worker)',
+    help: 'Receive notifications from the selected Worker when LeapMux is closed.',
+    keywords: ['push', 'web push', 'vapid', 'browser', 'mobile', 'device', 'offline'],
+    scope: 'action',
+    control: { kind: 'custom', id: 'webPush' },
+    sentinel: 'nullable',
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
+    id: 'notifications.messagingChannels',
+    category: 'notifications',
+    label: 'Messaging channels (account-wide · E2EE synced)',
+    help: 'Shared across all your Workers via AccountStore. One online Worker holds the active listener and routes clicks to any Worker.',
+    keywords: ['slack', 'discord', 'telegram', 'bot', 'chat', 'channel', 'approve', 'remote'],
+    scope: 'action',
+    control: { kind: 'custom', id: 'messagingChannels' },
+    sentinel: 'nullable',
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
 
   // --- Chat ---
   {

@@ -970,6 +970,211 @@ leapmux notification clear 7fe1879a7fe1879a7fe1879a7fe1879a7fe1879a7fe1879a --wo
 leapmux notification clear --all --worker name:build-box
 ```
 
+### `leapmux notification push`
+
+List, test, and remove Web Push subscriptions on a Worker.
+
+#### `leapmux notification push list`
+
+List Web Push subscriptions registered on a Worker.
+
+_Aliases: `ls`._
+
+```text
+leapmux notification push list [flags]
+```
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux notification push list --worker name:mac-studio
+```
+
+#### `leapmux notification push test`
+
+Send a test Web Push alert to a registered subscription.
+
+_Mutates state._
+
+```text
+leapmux notification push test <subscription> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<subscription>` | The Web Push subscription ID, or a unique prefix of at least 4 characters. |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux notification push test sub-1234 --worker name:mac-studio
+```
+
+#### `leapmux notification push remove`
+
+Remove a Web Push subscription from a Worker.
+
+_Aliases: `rm`, `delete` · Mutates state._
+
+```text
+leapmux notification push remove <subscription> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<subscription>` | The Web Push subscription ID, or a unique prefix of at least 4 characters. |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux notification push remove sub-1234 --worker name:mac-studio
+```
+
+### `leapmux notification channel`
+
+Manage account-wide Slack, Discord, and Telegram notification channels.
+
+#### `leapmux notification channel list`
+
+List account-wide messaging notification channels.
+
+_Aliases: `ls`._
+
+```text
+leapmux notification channel list [flags]
+```
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux notification channel list
+```
+
+#### `leapmux notification channel create`
+
+Create an account-wide Slack, Discord, or Telegram notification channel.
+
+_Aliases: `new` · Mutates state._
+
+```text
+leapmux notification channel create [flags]
+```
+
+**Channel**
+
+| Flag | Description |
+|---|---|
+| `--platform string` | messaging platform: slack, discord, or telegram (required) |
+| `--name string` | display name for this channel (required) |
+| `--target string` | the Slack channel ID, Discord channel ID, or Telegram chat ID (required) |
+| `--preferred-worker string` | preferred online Worker to hold the inbound listener (default: automatic) |
+| `--enabled` | enable this channel immediately (default: true) |
+
+**Credentials &amp; Access**
+
+| Flag | Description |
+|---|---|
+| `--bot-token string` | bot token ("-" reads from standard input; required) |
+| `--app-token string` | the Slack app-level token xapp-... ("-" reads from standard input; required for Slack) |
+| `--allowed-user string` | external user ID allowed to answer prompts (repeatable or comma-separated) (repeatable) |
+
+**Routing**
+
+| Flag | Description |
+|---|---|
+| `--prompts` | send alerts for agent prompts and questions (default: true) |
+| `--automation-failures` | send alerts for Automation failures (default: true) |
+| `--notify` | send alerts for leapmux notify commands (default: true) |
+| `--turn-errors` | send alerts for agent turn errors (default: true) |
+| `--command-preview` | include command previews in prompt alerts |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+# Create a Telegram channel.
+leapmux notification channel create --platform telegram --name "Ops Bot" --target 84729103 --bot-token "$TELEGRAM_BOT_TOKEN" --allowed-user 42
+
+# Create a Slack Socket Mode channel.
+leapmux notification channel create --platform slack --name "#agent-alerts" --target C08AGENT --bot-token "$SLACK_BOT_TOKEN" --app-token "$SLACK_APP_TOKEN" --allowed-user U01TRUSTIN
+```
+
+#### `leapmux notification channel update`
+
+Update an account-wide messaging notification channel.
+
+_Mutates state._
+
+```text
+leapmux notification channel update <channel> [flags]
+```
+
+**Channel**
+
+| Flag | Description |
+|---|---|
+| `--name string` | new display name |
+| `--target string` | new target channel or chat ID |
+| `--preferred-worker string` | preferred online Worker ("auto" or "" clears preference) |
+| `--enabled` | enable or disable this channel (default: true) |
+
+**Credentials &amp; Access**
+
+| Flag | Description |
+|---|---|
+| `--bot-token string` | new bot token ("-" reads from standard input; omit to keep existing) |
+| `--app-token string` | new Slack app-level token ("-" reads from standard input; omit to keep existing) |
+| `--allowed-user string` | replace allowed external user IDs (repeatable or comma-separated) (repeatable) |
+| `--clear-allowed-users` | remove all allowed external user IDs (disables action buttons) |
+
+**Routing**
+
+| Flag | Description |
+|---|---|
+| `--prompts` | send alerts for agent prompts and questions (default: true) |
+| `--automation-failures` | send alerts for Automation failures (default: true) |
+| `--notify` | send alerts for leapmux notify commands (default: true) |
+| `--turn-errors` | send alerts for agent turn errors (default: true) |
+| `--command-preview` | include command previews in prompt alerts |
+
+_Common: `<channel>`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux notification channel update "#agent-alerts" --preferred-worker name:mac-studio
+leapmux notification channel update "Ops Bot" --enabled=false
+```
+
+#### `leapmux notification channel test`
+
+Send a test message to a messaging notification channel.
+
+_Mutates state._
+
+```text
+leapmux notification channel test <channel> [flags]
+```
+
+_Common: `<channel>`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux notification channel test "#agent-alerts"
+```
+
+#### `leapmux notification channel delete`
+
+Delete an account-wide messaging notification channel.
+
+_Aliases: `rm` · Mutates state._
+
+```text
+leapmux notification channel delete <channel> [flags]
+```
+
+_Common: `<channel>`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux notification channel delete "#agent-alerts"
+```
+
 ## Common arguments and flags
 
 Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
@@ -980,3 +1185,4 @@ Several commands on this page take these arguments and flags. The section of eac
 | `<host>` | SSH host ID, unique ID prefix, display name, or target |
 | `--trust-host-key` | trust an unknown host key on first contact (never bypasses a changed host key) |
 | `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `<channel>` | The channel ID, unique prefix, or display name. |

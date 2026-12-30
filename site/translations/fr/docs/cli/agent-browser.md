@@ -3,7 +3,7 @@ title: "Laisser un agent utiliser le navigateur"
 description: "Avec leapmux browser, un agent ou un script ouvre une page, la lit sous forme de texte, clique, écrit, vérifie le résultat et vous demande de vous connecter."
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 Avec `leapmux browser`, un agent ou un script ouvre une page web, la lit, l’utilise et vérifie le résultat. La page s’affiche dans un [onglet de navigateur](/docs/workspace/browser/) que l’utilisateur peut observer. Ces commandes servent principalement à un agent pour vérifier son propre travail : il modifie une page, l’ouvre et regarde si elle fonctionne.
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **Onglet précis :** ajoutez `--tab <tab>`. `leapmux browser list` affiche les ID de tous vos onglets de navigateur sur le Worker.
 - **Autre emplacement :** `open --tile <tile>` crée l’onglet dans une tuile, `open --after <tab>` le crée après un onglet, et `open --focus` le place au premier plan.
 - **Autre machine :** `open --worker <worker>` exécute le navigateur sur un autre Worker. `open --network <worker>` laisse le navigateur sur son Worker et utilise le réseau d’un autre Worker : `localhost` désigne alors cette autre machine.
+- **Profil persistant :** `open --profile <profile>` ouvre l’onglet avec un profil nommé sur ce Worker afin que les cookies et le stockage soient conservés après les arrêts et les redémarrages du navigateur. Gérez les profils avec `leapmux browser profile list`, `create`, `rename` et `delete`. Chaque profil ne sert qu’un seul onglet à la fois, et un agent ne peut observer ou contrôler un onglet utilisant un profil que tant que l’utilisateur le laisse sous le contrôle des agents.
 - **Fermeture :** `leapmux browser close` ferme l’onglet par défaut. Un onglet reste ouvert lorsque son agent est fermé.
 
 ## Téléverser et télécharger des fichiers {#upload-and-download-files}

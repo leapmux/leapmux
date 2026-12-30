@@ -3,7 +3,7 @@ title: "瀏覽器分頁"
 description: "在代理程式旁邊開啟實際運作的網頁，自行使用或觀看代理程式操作，針對頁面上的元素提問，並在代理程式需要時登入。"
 type: docs
 weight: 10
-source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
+source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
 ---
 
 **瀏覽器分頁**會在代理程式旁邊顯示實際運作的網頁。您與代理程式共用該頁面：一方控制，另一方觀看。瀏覽器在代理程式所在的機器上執行，因此 `localhost` 就是該機器。代理程式的開發伺服器不需要通道即可開啟，在遠端機器上也一樣。
@@ -31,7 +31,7 @@ source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 
 - **多個頁面：**\ 一個瀏覽器分頁最多可以包含 16 個頁面。開啟新視窗的連結會新增一個頁面。您可以在 **Pages** 選單中切換頁面，該選單會顯示目前的頁面，例如 `p1`。
 - **測試手機版面配置：**\ 開啟 **Viewport Size**，然後選擇 **390 × 844**。選擇 **Fit to Pane**，頁面就會重新隨 tile 的大小調整。
-- **同時使用兩個帳號：**\ 每個瀏覽器分頁都有自己的 Cookie。請在每個分頁中以不同的帳號登入。
+- **同時使用兩個帳號：**\ 每個臨時瀏覽器分頁都有自己的 Cookie。請在每個分頁中以不同的帳號登入，或使用下方說明的持久性 profile。
 - **檔案：**\ 當頁面要求檔案時，選擇 **From this device** 或 **From Artifacts** 中的檔案。一次最多可以提供 8 個檔案，合計最多 15 MiB。
 - **在手機上：**\ 點按文字欄位即可輸入。如果鍵盤沒有開啟，請點按 **Show Keyboard**。頁面不支援兩指縮放。**Select Element**、**Activity** 與 **Record** 位於 **More**（`⋯`）選單中。
 
@@ -110,6 +110,21 @@ source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 
 例如，如果建置伺服器無法執行瀏覽器，您可以在筆記型電腦上執行瀏覽器，並使用該建置伺服器的網路。若要在之後變更網路，請開啟新的分頁。
 
+## 使用 profile 保留登入狀態 {#keep-sign-ins-with-a-profile}
+
+瀏覽器分頁預設會以空白的 profile 啟動，並在瀏覽器停止時清除登入狀態。若要在閒置停止與機器重新啟動後保留 Cookie 與本機儲存空間，請選擇**持久性 profile**：
+
+1. 按一下 **New Browser**（`⇧⌘B` / `Ctrl+Shift+B`）開啟瀏覽器啟動器。
+2. 在 **Browser profile** 下方選擇現有的 profile，或按一下 **Manage Profiles…**\ 在該 Worker 上建立、重新命名或刪除 profile。
+3. 按一下 **Open**。
+
+{{< screenshot src="browser-profiles" alt="Manage Browser Profiles 對話方塊，顯示持久性 profile、閒置狀態以及 Rename 與 Delete 按鈕" caption="在該 Worker 上建立、重新命名或刪除持久性瀏覽器 profile。" >}}
+
+- **一次僅供一個分頁使用：**\ 每個 profile 在所屬的 Worker 上，同一時間只能屬於一個瀏覽器分頁。只有在沒有其他分頁使用該 profile 時，才可開啟。
+- **儲存在 Worker 上：**\ LeapMux 會將 profile 目錄保留在擁有該 profile 的 Worker 上。停止瀏覽器或重新啟動 Worker 都不會移除該 profile。
+- **刪除即可清除：**\ 在 **Manage Profiles…**\ 中按一下 **Delete**（或執行 `leapmux browser profile delete`），即可移除該 profile 及其已儲存的瀏覽器資料。當有分頁正在使用某個 profile 時，無法刪除該 profile。
+- **分頁標題列：**\ 使用持久性 profile 的分頁會在狀態列旁顯示 profile 名稱。
+
 ## 瀏覽器停止的時機 {#when-the-browser-stops}
 
 當您使用其他分頁、其他工作空間或其他裝置時，頁面會繼續執行。在下列情況下，頁面會停止：
@@ -118,7 +133,7 @@ source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 - **您封存了工作空間。**
 - **該機器上的 LeapMux 重新啟動。**
 
-當您再次開啟分頁，或按一下分頁中的 **Start Again** 時，LeapMux 會載入目前頁面的最後一個位址。分頁的其他頁面、登入狀態與未儲存的文字都會遺失。
+當您再次開啟分頁，或按一下分頁中的 **Start Again** 時，LeapMux 會載入目前頁面的最後一個位址。若是臨時分頁，其他頁面、登入狀態與未儲存的文字都會遺失。若是使用持久性 profile 的分頁，瀏覽器重新啟動時會恢復該分頁的 Cookie 與本機儲存空間。
 
 ## 如果發生問題 {#if-something-goes-wrong}
 

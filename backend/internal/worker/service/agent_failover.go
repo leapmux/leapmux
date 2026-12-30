@@ -674,6 +674,11 @@ func (svc *Service) transferFailoverState(ctx context.Context, row db.AgentFailo
 		return err
 	}
 	for tabID, payload := range updatedBrowsers {
+		if p := payload.GetBrowser(); p.GetProfileId() != "" {
+			if session := svc.registeredBrowserSession(owner, tabID); session != nil {
+				session.SetProfileBinding(p.GetBoundAgentId())
+			}
+		}
 		svc.TabPayloads.publishRegistered(owner, tabID, payload)
 	}
 	return nil

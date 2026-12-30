@@ -69,6 +69,8 @@ This table shows the text that a person reads when the app asks for access. Most
 | `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines. | `memory:read` |
 | `automation:read` | Read your Automations, their events and their runs. | `worker:read` |
 | `automation:write` | Create and change Automations. They start agents and run commands on your machines later, also when this app is not connected. | `automation:read`, `worker:exec` |
+| `automation:fire` | Start your automations through their Doorbell endpoints. | |
+| `automation:deposit` | Send sealed events to your automations. | |
 | `artifact:read` | Read your saved artifacts and their revision history. | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. | `worker:read` |

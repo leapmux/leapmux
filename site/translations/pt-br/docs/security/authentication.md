@@ -3,7 +3,7 @@ title: "Login e elevação"
 description: "Quem pode fazer login em um Hub do LeapMux, por que ele pede sua senha novamente, quais credenciais podem agir como você e quanto tempo cada uma dura."
 type: docs
 weight: 2
-source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
+source_blob: 15b66a04c1edbcd1b31623d9c00368a50625f69c
 ---
 
 Esta página responde a três perguntas: quem pode fazer login, por que o LeapMux às vezes pede sua senha novamente, e o que pode agir como você e por quanto tempo.
@@ -111,6 +111,8 @@ Um aplicativo com uma permissão `admin:` age em nome de um administrador, porta
 A sua senha não está nesta lista. Um aplicativo com a permissão `account:write` pode alterá-la se o registro dele permitir elevação e você confirmar no navegador. Quando você encerra o acesso do aplicativo, a nova senha permanece. Conceda `account:write` e elevação juntas somente a um aplicativo ao qual você confiaria a sua conta inteira.
 
 As permissões `memory:write` e `automation:write` exigem o mesmo cuidado. Um aplicativo com `memory:write` pode escrever as [instruções](/docs/workspace/shared-memory/) que os seus agentes seguem em todas as máquinas, e um aplicativo com `automation:write` pode programar [automações](/docs/automations/) que rodam comandos e iniciam agentes mesmo depois que o aplicativo se desconecta.
+
+Os endpoints de entrada de webhooks de automação aceitam apenas tokens Bearer OAuth com `automation:fire` (para endpoints Doorbell) ou `automation:deposit` (para endpoints Sealed Mailbox) e sempre recusam cookies de sessão de navegador. Gerenciar inscrições de Web Push e canais de mensagens em um Worker exige uma sessão direta do proprietário com `worker:admin`; agentes dentro de abas não podem criar, modificar nem excluir canais de notificação.
 
 Quando o Hub pode enviar e-mails e o seu endereço está verificado, ele envia uma mensagem a você sempre que um aplicativo recebe uma credencial para a sua conta e sempre que um Worker é registrado. Um Worker mantém o acesso quando você altera a sua senha; por isso, [cancele o registro](/docs/machines/workers/#remove-a-machine) de qualquer Worker que você não reconheça.
 

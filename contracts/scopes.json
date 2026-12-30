@@ -155,6 +155,16 @@
       "token": "automation:write",
       "description": "Create, change and run Automations. An Automation starts agents and runs check commands on a Worker later, also while the app is not connected.",
       "consentSentence": "Create and change Automations. They start agents and run commands on your machines later, also when this app is not connected."
+    },
+    "SCOPE_AUTOMATION_FIRE": {
+      "token": "automation:fire",
+      "description": "Send an external Doorbell event to an automation.",
+      "consentSentence": "Start your automations through their Doorbell endpoints."
+    },
+    "SCOPE_AUTOMATION_DEPOSIT": {
+      "token": "automation:deposit",
+      "description": "Queue a sealed external event for an automation.",
+      "consentSentence": "Send sealed events to your automations."
     }
   },
   "categories": [
@@ -199,7 +209,9 @@
       "label": "Automation",
       "scopes": [
         "SCOPE_AUTOMATION_READ",
-        "SCOPE_AUTOMATION_WRITE"
+        "SCOPE_AUTOMATION_WRITE",
+        "SCOPE_AUTOMATION_FIRE",
+        "SCOPE_AUTOMATION_DEPOSIT"
       ]
     },
     {

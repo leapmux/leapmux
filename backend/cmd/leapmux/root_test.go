@@ -302,7 +302,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  agent         Start, message, watch and configure coding agents\n" +
 	"  memory        Read and change the memory that your agents share\n" +
 	"  role          Give agents a role with its own instructions and memory\n" +
-	"  automation    Run agents at a time, or when a check finds a problem\n" +
+	"  automation    Run agents on a schedule, a failed check, or a webhook\n" +
 	"  artifact      Publish, download, and manage saved artifacts\n" +
 	"  terminal      Open, type into, read and resize terminals\n" +
 	"  browser       Open, read, and act on web pages in browser tabs that a Worker runs\n" +

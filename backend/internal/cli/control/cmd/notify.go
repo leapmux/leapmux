@@ -97,6 +97,8 @@ func newNotificationCommand() *cobra.Command {
 			Complete: completeNotifications,
 			Run:      runNotificationClear,
 		}),
+		newNotificationPushCommand(),
+		newNotificationChannelCommand(),
 	), "notif"), commandSshPolicy{ambientWorker: true})
 }
 

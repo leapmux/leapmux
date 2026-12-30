@@ -37,6 +37,10 @@ func (svc *Service) SetUpAccountStore(p AccountStoreParams) *accountstore.Store 
 	svc.AccountStore.Subscribe(func(level *leapmuxv1.AccountStoreLevel) {
 		if owner := svc.RegisteredBy(); !owner.IsZero() {
 			svc.PrivateEvents.PublishState(owner, accountStoreUpdate(level))
+			svc.publishNotificationChannelsChanged(owner)
+		}
+		if svc.Messaging != nil {
+			svc.Messaging.Wake()
 		}
 	})
 	return svc.AccountStore
@@ -135,6 +139,17 @@ func (accountKinds) DeletionsFor(ctx context.Context, view accountstore.View, wo
 
 func (accountKinds) ProjectLevel(view accountstore.View, level *leapmuxv1.AccountStoreLevel) {
 	level.LaunchDefaults, level.LaunchDefaultsChangeId = rawLaunchDefaultsIn(view)
+}
+
+// messagingChannelsIn projects live channels from one committed AccountStore view.
+func messagingChannelsIn(view accountstore.View) []accountstore.Version {
+	channels := view.Objects(seal.MessagingChannelObjectPrefix)
+	return slices.DeleteFunc(channels, func(version accountstore.Version) bool {
+		object := version.Object
+		channel := object.GetMessagingChannel()
+		return object.GetDeleted() || channel == nil ||
+			object.GetObjectId() != seal.MessagingChannelObjectPrefix+channel.GetId()
+	})
 }
 
 // versionsIn reads the versions of an object for the rules of the memory, memoized per call.

@@ -3,7 +3,7 @@ title: "Navigateur sur un Worker"
 description: "Préparez un Worker pour les onglets de navigateur : navigateur utilisé, besoins de chaque plateforme, accès réseau d’une page et limites à définir."
 type: docs
 weight: 8
-source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
+source_blob: ecab471f82766016e467c9932828294907c8de81
 ---
 
 Un [onglet de navigateur](/docs/workspace/browser/) a besoin d’un navigateur sur son Worker. Le Worker en télécharge un lorsque quelqu’un ouvre le premier onglet de navigateur : sous macOS et sous Windows (x64), vous n’avez donc rien à faire. Sous Linux, le navigateur nécessite aussi des bibliothèques système, et un conteneur nécessite une image avec un navigateur. Cette page indique comment préparer une telle machine, ce à quoi une page peut accéder et comment définir des limites.
@@ -110,9 +110,10 @@ Un utilisateur peut exécuter le navigateur sur un Worker et faire partir ses co
 
 ## Ce qu’un navigateur consomme {#what-a-browser-uses}
 
-Un seul navigateur sert tous les onglets de navigateur d’un Worker. Il démarre lorsque quelqu’un ouvre un onglet, et s’arrête après 15 minutes sans onglet utilisé. À titre indicatif, 16 onglets utilisent environ 1,3 Go de mémoire.
+Un seul navigateur partagé sert tous les onglets de navigateur éphémères d’un Worker. Chaque profil persistant actif exécute son propre processus Chromium isolé avec un répertoire `--user-data-dir` dédié sous le répertoire de données du Worker. Un processus de navigateur démarre lorsque quelqu’un ouvre un onglet, et s’arrête après 15 minutes sans onglet utilisé. À titre indicatif, 16 onglets utilisent environ 1,3 Go de mémoire.
 
 - **Nombre d’onglets :** le Worker autorise 16 onglets de navigateur. Il compte un onglet depuis sa première utilisation après le démarrage du Worker jusqu’à sa fermeture, même lorsque son navigateur s’est arrêté.
+- **Profils persistants :** les répertoires de profil se trouvent sous le répertoire de données du Worker et sont conservés après les arrêts pour inactivité du navigateur, les plantages et les redémarrages du Worker. LeapMux ne supprime un répertoire de profil que lorsque vous supprimez le profil. Les onglets utilisant un profil persistant conservent exactement les mêmes protections que les onglets éphémères en matière de réseau, de téléversement, de navigation et de partage du contrôle.
 - **Enregistrements d’onglets :** l’ensemble des enregistrements d’onglets d’un Worker occupe au maximum 500 Mo. Vous ne pouvez pas modifier cette limite.
 - **Fichiers d’un onglet :** les téléchargements et les enregistrements d’un onglet restent dans le répertoire de données du Worker jusqu’à la fermeture de l’onglet, même après un redémarrage.
 

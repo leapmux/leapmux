@@ -294,6 +294,7 @@ export interface BrowserMeta {
   browserBoundAgentId?: string | undefined
   /** The network Worker, or `''` for the Worker that runs the browser. */
   browserNetworkWorkerId?: string | undefined
+  browserProfileId?: string | undefined
   /** True when the browser tab runs in hermetic offline artifact preview mode. */
   browserOffline?: boolean | undefined
   /** Revision of the complete browser payload that populated these fields. */
@@ -405,6 +406,7 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
       shared.browserOwnerTabId = payload.ownerTabId
       shared.browserBoundAgentId = payload.boundAgentId
       shared.browserNetworkWorkerId = payload.networkWorkerId
+      shared.browserProfileId = payload.profileId
       assignDefined(shared, 'browserOffline', payload.offline || undefined)
       assignDefined(shared, 'browserPayloadRevision', payload.revision)
       return shared

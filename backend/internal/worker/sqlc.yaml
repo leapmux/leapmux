@@ -295,6 +295,14 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "AutomationRunStatus"
+          - column: "automation_webhook_deliveries.mode"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AutomationWebhookMode"
+          - column: "automation_webhook_deliveries.status"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AutomationWebhookDeliveryStatus"
           - column: "automation_runs.alert"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"

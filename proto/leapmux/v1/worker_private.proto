@@ -235,6 +235,8 @@ enum WorkerStateDomain {
   WORKER_STATE_DOMAIN_USAGE = 14;
   WORKER_STATE_DOMAIN_ACCOUNT_STORE = 15;
   WORKER_STATE_DOMAIN_AUTOMATIONS = 16;
+  WORKER_STATE_DOMAIN_BROWSER_PROFILES = 17;
+  WORKER_STATE_DOMAIN_NOTIFICATION_CHANNELS = 18;
 }
 
 // Empty domains subscribes to every domain allowed by the caller's scopes.
@@ -359,6 +361,8 @@ message WorkerStateUpdate {
     AutomationRemoved automation_removed = 24;
     // The runs of one Automation changed. Read them again.
     AutomationRunsChanged automation_runs_changed = 25;
+    BrowserProfilesChanged browser_profiles_changed = 26;
+    NotificationChannelsChanged notification_channels_changed = 27;
   }
 }
 
@@ -776,6 +780,7 @@ message BrowserTabPayload {
   // Initial HTML or SVG document staged into <DataDir>/browser/documents/<tab_id>/
   // on tab creation. Requires `offline == true`, `url == ""`, and `network_worker_id == ""`.
   BrowserArtifactDocument initial_document = 8;
+  string profile_id = 9;
 }
 
 // ArtifactTabDetails describes the revision that an ARTIFACT tab displays, so
@@ -1089,3 +1094,7 @@ message GetWorkerDigestResponse {
   repeated DigestAgentEntry agents = 12;
   repeated DigestAutomationEntry automation_runs = 13;
 }
+
+message BrowserProfilesChanged {}
+
+message NotificationChannelsChanged {}

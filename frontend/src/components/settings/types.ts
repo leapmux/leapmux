@@ -47,6 +47,8 @@ export const CUSTOM_EDITOR_IDS = [
   'memoryImport',
   'memoryMachines',
   'memoryEntries',
+  'webPush',
+  'messagingChannels',
 ] as const
 
 export type CustomEditorId = typeof CUSTOM_EDITOR_IDS[number]

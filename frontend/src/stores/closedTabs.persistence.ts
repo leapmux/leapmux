@@ -259,6 +259,7 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
       const label = optionalNonEmptyString(raw.label) ?? 'Browser'
       const url = optionalNonEmptyString(raw.url) ?? 'about:blank'
       const rawNetWorker = stringValue(raw.networkWorkerId)
+      const profileId = optionalNonEmptyString(raw.profileId)
       const networkWorkerId = rawNetWorker === workerId
         ? ''
         : rawNetWorker
@@ -272,6 +273,7 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
         workingDir: stringValue(raw.workingDir),
         url,
         networkWorkerId,
+        ...(profileId ? { profileId } : {}),
         ...(parentTabId !== undefined
           ? { parentTabId }
           : {}),

@@ -137,6 +137,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **A specific tab:** Add `--tab <tab>`. `leapmux browser list` prints the IDs of all your browser tabs on the Worker.
 - **Another place:** `open --tile <tile>` creates the tab in a tile, `open --after <tab>` creates it after a tab, and `open --focus` brings it to the front.
 - **Another machine:** `open --worker <worker>` runs the browser on another Worker. `open --network <worker>` keeps the browser on its Worker and uses the network of another one, so `localhost` is that machine.
+- **Persistent profile:** `open --profile <profile>` opens the tab with a named profile on that Worker so cookies and storage survive browser stops and restarts. Manage profiles with `leapmux browser profile list`, `create`, `rename`, and `delete`. Each profile serves one tab at a time, and an agent can observe or control a profiled tab only while the user leaves it in agent control.
 - **Close:** `leapmux browser close` closes the default tab. A tab stays open when its agent closes.
 
 ## Upload and download files

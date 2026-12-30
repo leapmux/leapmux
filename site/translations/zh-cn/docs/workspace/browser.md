@@ -3,7 +3,7 @@ title: "浏览器标签页"
 description: "在智能体旁边打开实时网页，自己操作或观看智能体操作，针对页面上的元素提问，并在智能体需要时登录。"
 type: docs
 weight: 10
-source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
+source_blob: 5b7fd4e13ed28adf3d39014a07fb8186b0dbc2cd
 ---
 
 **浏览器标签页**在智能体旁边显示实时网页。您和智能体共用该页面：一方控制，另一方观看。浏览器在智能体所在的机器上运行，因此 `localhost` 指的就是那台机器。即使在远程机器上，也无需隧道即可打开智能体的开发服务器。
@@ -31,7 +31,7 @@ source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 
 - **多个页面：**\ 一个浏览器标签页最多可以包含 16 个页面。打开新窗口的链接会添加一个页面。可以在 **Pages** 菜单中切换页面，该菜单会显示当前页面，例如 `p1`。
 - **测试手机布局：**\ 打开 **Viewport Size**，然后选择 **390 × 844**。选择 **Fit to Pane** 后，页面会重新跟随 tile 的大小。
-- **同时使用两个账户：**\ 每个浏览器标签页都有自己的 cookie。可以在每个标签页中使用不同的账户登录。
+- **同时使用两个账户：**\ 每个临时浏览器标签页都有自己的 cookie。可以在每个标签页中使用不同的账户登录，或使用下文介绍的持久化 profile。
 - **文件：**\ 当页面要求提供文件时，可以通过 **From this device** 或 **From Artifacts** 选择文件。一次最多可以提供 8 个文件，总大小不超过 15 MiB。
 - **在手机上：**\ 点按文本框即可输入。如果键盘没有打开，请点按 **Show Keyboard**。页面不支持双指缩放。**Select Element**、**Activity** 和 **Record** 位于 **More**（`⋯`）菜单中。
 
@@ -110,6 +110,21 @@ source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 
 例如，可以在笔记本电脑上运行浏览器，并访问某台无法运行浏览器的构建服务器的网络。如果以后要更改网络，请打开新的标签页。
 
+## 使用 profile 保留登录状态 {#keep-sign-ins-with-a-profile}
+
+默认情况下，浏览器标签页以空的 profile 启动，并在浏览器停止时清除登录状态。如需在浏览器空闲停止和机器重启后保留 cookie 和本地存储，请选择**持久化 profile**：
+
+1. 点击 **New Browser**（`⇧⌘B` / `Ctrl+Shift+B`）打开浏览器启动器。
+2. 在 **Browser profile** 下选择一个现有的 profile，或点击 **Manage Profiles…** 在该 Worker 上创建、重命名或删除 profile。
+3. 点击 **Open**。
+
+{{< screenshot src="browser-profiles" alt="Manage Browser Profiles 对话框，显示持久化 profile、空闲状态以及 Rename 和 Delete 按钮" caption="在该 Worker 上创建、重命名或删除持久化浏览器 profile。" >}}
+
+- **同一时间仅限一个标签页：**\ 每个 profile 同一时间只能供所属 Worker 上的一个浏览器标签页使用。只有在没有其他标签页使用该 profile 时才能打开它。
+- **存储在 Worker 上：**\ LeapMux 将 profile 目录保留在所属的 Worker 上。停止浏览器或重启 Worker 都不会删除该 profile。
+- **通过删除清除数据：**\ 在 **Manage Profiles…** 中点击 **Delete**（或运行 `leapmux browser profile delete`）即可移除该 profile 及其保存的浏览器数据。当有标签页正在使用某个 profile 时，无法将其删除。
+- **标签页顶栏：**\ 使用持久化 profile 的标签页会在状态栏旁边显示 profile 名称。
+
 ## 浏览器停止的情况 {#when-the-browser-stops}
 
 在您使用其他标签页、其他工作空间或其他设备时，页面会继续运行。它会在以下情况下停止：
@@ -118,7 +133,7 @@ source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 - **您归档了该工作空间。**
 - **LeapMux 在该机器上重新启动。**
 
-再次打开标签页，或者点击其中的 **Start Again** 时，LeapMux 会加载当前页面的最后一个地址。标签页中的其他页面、登录状态和未保存的文本都会丢失。
+再次打开标签页，或者点击其中的 **Start Again** 时，LeapMux 会加载当前页面的最后一个地址。对于临时标签页，其中的其他页面、登录状态和未保存的文本都会丢失。对于使用持久化 profile 的标签页，浏览器重新启动后，其 cookie 和本地存储会恢复。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 

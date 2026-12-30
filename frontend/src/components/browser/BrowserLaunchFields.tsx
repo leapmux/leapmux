@@ -3,7 +3,8 @@ import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { LaunchBinding } from '~/components/shell/useLauncher'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { Portal } from 'solid-js/web'
 import { LabeledField } from '~/components/common/LabeledField'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
@@ -12,9 +13,11 @@ import * as launcherStyles from '~/components/shell/TabLauncher.css'
 import { WorkerSetupFallback } from '~/components/shell/WorkerLaunchPanel'
 import * as setupStyles from '~/components/shell/WorkerLaunchPanel.css'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
+import { browserProfilesStore } from '~/stores/browserProfiles.store'
 import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './BrowserLaunchFields.css'
 import { browserUrlFromInput } from './browserUrl'
+import { ManageBrowserProfilesDialog } from './ManageBrowserProfilesDialog'
 
 /** The host, network and URL selected in the Browser launcher. */
 export interface NewBrowserTabChoice {
@@ -27,6 +30,7 @@ export interface NewBrowserTabChoice {
   networkWorkerId: string
   /** The URL that the tab opens; empty opens about:blank. */
   url: string
+  profileId?: string | undefined
 }
 
 export function browserEndpointIssue(workers: readonly Worker[], hostId: string, networkId: string) {
@@ -71,6 +75,29 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
   const { form, edit } = launch
   const urlErrorId = `new-browser-tab-url-error-${launch.draft.id}`
   const hostWorkerId = () => form.workerId
+  const [manageProfilesOn, setManageProfilesOn] = createSignal('')
+  const profiles = () => browserProfilesStore.get(hostWorkerId())
+  const profileId = () => form.profileId || ''
+  const profileOptions = createMemo((): SelectMenuOption[] => [
+    {
+      value: '',
+      label: 'Temporary session',
+    },
+    ...profiles().map(profile => ({
+      value: profile.id,
+      label: profile.name,
+      tag: profile.activeTabId ? 'In use' : 'Persistent',
+      disabled: !!profile.activeTabId,
+    })),
+  ])
+  createEffect(on(hostWorkerId, (workerId, previous) => {
+    if (previous !== undefined && workerId !== previous) {
+      edit({ profileId: '' }, false)
+      setManageProfilesOn('')
+    }
+    if (workerId)
+      void browserProfilesStore.refresh(workerId)
+  }))
   const networkWorkerId = () => form.networkWorkerId || form.workerId
   const workersLoaded = () => props.workersLoaded?.() ?? registry?.loaded() ?? false
   // The first host can come from the tab on screen. When that Worker is
@@ -139,6 +166,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
 
   const known = (id: string) => props.workers().some(w => w.id === id)
   const submitDisabled = () => props.blocked || !!browserEndpointIssue(props.workers(), hostWorkerId(), networkWorkerId()) || url() === null
+    || (profileId() !== '' && !profiles().some(profile => profile.id === profileId() && !profile.activeTabId))
 
   const triggerSubmit = () => {
     const target = url()
@@ -152,6 +180,7 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
         ? ''
         : network,
       url: target,
+      ...(profileId() ? { profileId: profileId() } : {}),
     })
   }
 
@@ -289,8 +318,31 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
               </p>
             </div>
           </Show>
+          <div class={styles.profileField}>
+            <div class={styles.profileHeading}>
+              <span>Browser profile</span>
+              <button type="button" class="ghost small" disabled={!known(hostWorkerId())} onClick={() => setManageProfilesOn(hostWorkerId())}>Manage Profiles…</button>
+            </div>
+            <SelectMenu
+              ariaLabel="Browser profile"
+              value={profileId()}
+              onChange={id => edit({ profileId: id })}
+              options={profileOptions()}
+              emptyLabel="No profiles available"
+              placeholder="Temporary session"
+              data-testid="new-browser-tab-profile"
+            />
+            <p class={styles.profileHint}>Persistent profiles keep cookies and sign-ins between restarts. Open each profile in one tab at a time.</p>
+          </div>
         </div>
       </form>
+      <Show when={manageProfilesOn()} keyed>
+        {workerId => (
+          <Portal>
+            <ManageBrowserProfilesDialog workerId={workerId} workerName={workerName(workerId)} onClose={() => setManageProfilesOn('')} />
+          </Portal>
+        )}
+      </Show>
     </Show>
   )
 }

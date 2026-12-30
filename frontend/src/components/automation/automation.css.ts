@@ -344,3 +344,24 @@ export const restValues = style({
 })
 globalStyle(`${restValues} dt`, { color: 'var(--muted-foreground)', fontWeight: 'var(--font-normal)' })
 globalStyle(`${restValues} dd`, { margin: 0, overflowWrap: 'anywhere' })
+
+export const webhookRow = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const webhookField = style({
+  display: 'grid',
+  gap: 'var(--space-1)',
+  flex: 1,
+  minWidth: '128px',
+})
+
+export const webhookEndpoint = style({
+  flex: 1,
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+})

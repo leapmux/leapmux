@@ -97,10 +97,12 @@ func RunDir(dataDir string) string {
 
 // processConfig is how one browser process starts.
 type processConfig struct {
-	exe       Executable
-	dataDir   string
-	noSandbox bool
-	clock     quartz.Clock
+	exe        Executable
+	dataDir    string
+	profileDir string
+	proxyURL   string
+	noSandbox  bool
+	clock      quartz.Clock
 	// startTimeout limits the wait for the first CDP answer.
 	startTimeout time.Duration
 	// windowed starts the browser without --headless, so each page has a
@@ -128,6 +130,8 @@ type browserProcess struct {
 	owner *procutil.ProcessOwner
 	// runDir is the temporary user data directory that the release removes.
 	runDir string
+	// profileDir is owned by the persistent profile and survives process release.
+	profileDir string
 	// refuse is the proxy listener that rejects traffic outside tab contexts.
 	refuse  net.Listener
 	stderr  *tailBuffer
@@ -172,9 +176,8 @@ func launchArgs(cfg processConfig, proxyServer, goos string) []string {
 		// search engine through PreconnectToSearch, which the planner's probe
 		// of 159 did not see; TestSessionSendsNoStrayTraffic guards the list.
 		"--disable-features="+disabledFeatures,
-		// The shared browser: everything outside a session's context (the
-		// default profile's network time, account listing, and Safe Browsing
-		// keys) goes to a proxy that refuses every connection.
+		// The shared browser has a refusing default proxy. A dedicated
+		// profile process uses its session's egress proxy in the default context.
 		"--proxy-server="+proxyServer,
 		// Use the proxy for loopback requests in the default browser context.
 		"--proxy-bypass-list=<-loopback>",
@@ -212,33 +215,23 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 	if cfg.startTimeout <= 0 {
 		cfg.startTimeout = defaultStartTimeout
 	}
-	browserDir := RunDir(cfg.dataDir)
-	// Publish the worker's runtime directory rather than browserDir itself, so
-	// atomicfile's directory-publication receipt lives in the runtime root and
-	// RunDir holds only per-process <random> directories that sweep removes.
-	if err := atomicfile.MkdirAllPrivate(filepath.Dir(browserDir)); err != nil {
-		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
-	}
-	if err := useronly.Mkdir(browserDir); err != nil && !errors.Is(err, os.ErrExist) {
-		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
-	}
-	if err := useronly.VerifyDirectory(browserDir); err != nil {
-		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
-	}
-	runDir := filepath.Join(browserDir, randomID())
-	if err := useronly.Mkdir(runDir); err != nil {
-		return nil, fmt.Errorf("create the browser's user data directory: %w", err)
-	}
-	refuse, err := newRefusingListener()
+	userDataDir, refusingProxy, err := prepareBrowserUserData(cfg)
 	if err != nil {
-		_ = os.RemoveAll(runDir)
 		return nil, err
 	}
-	undo := func() {
-		_ = refuse.Close()
-		_ = os.RemoveAll(runDir)
+	runDir := userDataDir
+	proxyServer := cfg.proxyURL
+	if refusingProxy != nil {
+		proxyServer = "socks5://" + refusingProxy.Addr().String()
+	} else {
+		runDir = ""
 	}
-	proxyServer := "socks5://" + refuse.Addr().String()
+	undo := func() {
+		if refusingProxy != nil {
+			_ = refusingProxy.Close()
+			_ = os.RemoveAll(runDir)
+		}
+	}
 	pipes, err := cdp.NewPipes()
 	if err != nil {
 		undo()
@@ -252,7 +245,7 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 		return nil, err
 	}
 	cmd.Args = append(cmd.Args, pipeArgs...)
-	cmd.Args = append(cmd.Args, userDataDirFlag+runDir)
+	cmd.Args = append(cmd.Args, userDataDirFlag+userDataDir)
 	cmd.Args = append(cmd.Args, launchArgs(cfg, proxyServer, runtime.GOOS)...)
 	cmd.Env = browserEnv()
 	tail := newTailBuffer(stderrTailBytes)
@@ -270,14 +263,15 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 	}
 	pipes.CloseChildEnds()
 	p := &browserProcess{
-		conn:     pipes.Conn(),
-		owner:    owner,
-		runDir:   runDir,
-		refuse:   refuse,
-		stderr:   tail,
-		clock:    cfg.clock,
-		windowed: cfg.windowed,
-		exited:   make(chan struct{}),
+		conn:       pipes.Conn(),
+		owner:      owner,
+		runDir:     runDir,
+		profileDir: cfg.profileDir,
+		refuse:     refusingProxy,
+		stderr:     tail,
+		clock:      cfg.clock,
+		windowed:   cfg.windowed,
+		exited:     make(chan struct{}),
 	}
 	go func() {
 		p.exitErr = owner.Wait()
@@ -307,6 +301,48 @@ func startBrowser(ctx context.Context, cfg processConfig) (*browserProcess, erro
 	}
 	p.version = version.Product
 	return p, nil
+}
+
+func prepareBrowserUserData(cfg processConfig) (string, net.Listener, error) {
+	if cfg.profileDir != "" {
+		if cfg.proxyURL == "" {
+			return "", nil, errors.New("a browser profile requires an egress proxy")
+		}
+		if err := atomicfile.MkdirAllPrivate(filepath.Dir(cfg.profileDir)); err != nil {
+			return "", nil, fmt.Errorf("create the browser profiles directory: %w", err)
+		}
+		if err := useronly.Mkdir(cfg.profileDir); err != nil && !errors.Is(err, os.ErrExist) {
+			return "", nil, fmt.Errorf("create the browser profile directory: %w", err)
+		}
+		if err := useronly.VerifyDirectory(cfg.profileDir); err != nil {
+			return "", nil, fmt.Errorf("check the browser profile directory: %w", err)
+		}
+		// Chromium acquires its singleton during startup. Only Chromium removes its lock.
+		return cfg.profileDir, nil, nil
+	}
+	browserDir := RunDir(cfg.dataDir)
+	// Publish the worker's runtime directory rather than browserDir itself, so
+	// atomicfile's directory-publication receipt lives in the runtime root and
+	// RunDir holds only per-process <random> directories that sweep removes.
+	if err := atomicfile.MkdirAllPrivate(filepath.Dir(browserDir)); err != nil {
+		return "", nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	if err := useronly.Mkdir(browserDir); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	if err := useronly.VerifyDirectory(browserDir); err != nil {
+		return "", nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	runDir := filepath.Join(browserDir, randomID())
+	if err := useronly.Mkdir(runDir); err != nil {
+		return "", nil, fmt.Errorf("create the browser's user data directory: %w", err)
+	}
+	refuse, err := newRefusingListener()
+	if err != nil {
+		_ = os.RemoveAll(runDir)
+		return "", nil, err
+	}
+	return runDir, refuse, nil
 }
 
 // errExitedBeforeAnswer is the cause of a start whose browser exited before

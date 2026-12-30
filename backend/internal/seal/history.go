@@ -36,11 +36,11 @@ func NextHistoryHash(previous HistoryHash, changeID string, committedAt time.Tim
 }
 
 const (
-	// WorkspaceObjectPrefix, MemoryObjectPrefix, and AgentsObjectPrefix start the ID of each object.
-	WorkspaceObjectPrefix  = "workspace/"
-	MemoryObjectPrefix     = "memory/"
-	AgentsObjectPrefix     = "agents/"
-	LaunchDefaultsObjectID = AgentsObjectPrefix + "launch-defaults"
+	WorkspaceObjectPrefix        = "workspace/"
+	MemoryObjectPrefix           = "memory/"
+	AgentsObjectPrefix           = "agents/"
+	LaunchDefaultsObjectID       = AgentsObjectPrefix + "launch-defaults"
+	MessagingChannelObjectPrefix = "notifications/channel/"
 
 	maxAccountIDLength = 64
 )
@@ -54,15 +54,15 @@ func ValidateChangeID(id string) error {
 	return nil
 }
 
-// ValidateObjectID checks the ID of an object: "workspace/", "memory/", or "agents/",
-// and then 1 to 64 letters, digits, and "-".
+// ValidateObjectID requires an object namespace and a suffix of 1 to 64 letters, digits, and "-".
 func ValidateObjectID(id string) error {
-	for _, prefix := range []string{WorkspaceObjectPrefix, MemoryObjectPrefix, AgentsObjectPrefix} {
+	prefixes := []string{WorkspaceObjectPrefix, MemoryObjectPrefix, AgentsObjectPrefix, MessagingChannelObjectPrefix}
+	for _, prefix := range prefixes {
 		if rest, ok := strings.CutPrefix(id, prefix); ok && validAccountID(rest, "-") {
 			return nil
 		}
 	}
-	return fmt.Errorf(`the ID of an object is %q, %q, or %q and 1 to %d letters, digits, and "-"`, WorkspaceObjectPrefix, MemoryObjectPrefix, AgentsObjectPrefix, maxAccountIDLength)
+	return fmt.Errorf(`an object ID starts with one of %q followed by 1 to %d letters, digits, and "-"`, prefixes, maxAccountIDLength)
 }
 
 func validAccountID(id, punctuation string) bool {

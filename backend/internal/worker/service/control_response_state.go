@@ -167,9 +167,18 @@ func (svc *Service) deliverControlAnswer(currentAgent db.Agent, requestID string
 	if decodedID := svc.Agents.Registry().Plugin(currentAgent.AgentProvider).ControlResponseRequestID(answer.content); decodedID != requestID {
 		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNSPECIFIED, "", invalidControlArgument(fmt.Sprintf("the answer addresses the request %q, not %q", decodedID, requestID))
 	}
-	state, errText := svc.reportControlResponseState(currentAgent, requestID, answer.claimToken, svc.processControlAnswer(currentAgent, answer))
+	err := svc.processControlAnswer(currentAgent, answer)
+	if refusal, ok := errors.AsType[controlAdmissionRefusal](err); ok {
+		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNSPECIFIED, "", refusal
+	}
+	state, errText := svc.reportControlResponseState(currentAgent, requestID, answer.claimToken, err)
 	return state, errText, nil
 }
+
+type controlAdmissionRefusal struct{ err error }
+
+func (e controlAdmissionRefusal) Error() string { return e.err.Error() }
+func (e controlAdmissionRefusal) Unwrap() error { return e.err }
 
 // reportControlResponseState reads the state of one request instance after
 // an operation on it, joins the operation's failure with a failure to read

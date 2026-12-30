@@ -36,6 +36,7 @@ func (s *Suite) Run(t *testing.T) {
 	t.Run("registrations", s.testRegistrations)
 	t.Run("workspaces", s.testWorkspaces)
 	t.Run("account_store", s.testAccountStore)
+	t.Run("Mailboxes", s.testMailboxes)
 	t.Run("layout", s.testLayout)
 	t.Run("tab_replacements", s.testTabReplacements)
 	t.Run("worker_tab_publications", s.testWorkerTabPublications)

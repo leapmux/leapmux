@@ -74,6 +74,9 @@ func runAt(ctx context.Context, st store.Store, now time.Time) {
 	step("expired tab replacements", func() (int64, error) {
 		return st.Layout().DeleteExpiredTabReplacements(ctx, now.Add(-tabReplacementRetention))
 	})
+	drainStep("expired sealed automation events", func() (int64, error) {
+		return st.AutomationMailbox().DeleteExpired(ctx, now, 256)
+	})
 	// Before the workspaces: a row of a deleted workspace stays while its title is not deleted.
 	drainStep("account stores", func() (int64, error) { return store.CleanAccountStores(ctx, st, now) })
 	drainStep("workspaces", func() (int64, error) { return cs.HardDeleteWorkspacesBefore(ctx, cutoff) })

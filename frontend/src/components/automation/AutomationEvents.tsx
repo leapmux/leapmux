@@ -15,6 +15,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
+import { PillGroup } from '~/components/common/PillGroup'
 import { textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
 import { AUTOMATION } from '~/generated/contracts/automations'
@@ -23,9 +24,12 @@ import * as styles from './automation.css'
 import { eventTitle, everyText } from './automationForm'
 import { CheckEventFields } from './CheckEventFields'
 import { TimeEventFields } from './TimeEventFields'
+import { WebhookEventFields } from './WebhookEventFields'
 
 /** What stands below the title of a closed event. */
 function summary(event: EventDraft): string {
+  if (event.kind === 'webhook')
+    return 'Webhook'
   return event.kind === 'check'
     ? `Check · ${everyText(event.intervalSeconds)}`
     : `Time · ${event.zone}`
@@ -41,6 +45,7 @@ export interface AutomationEventsProps {
   onTest: (check: Pick<AutomationCheck, 'command' | 'intervalSeconds' | 'shell'>, signal: AbortSignal) => Promise<AutomationCommandOutcome>
   /** The machine that runs the Automation. */
   workerId: string
+  automationId?: string | undefined
   onPreview: PreviewTime
   tidiesMemory?: boolean | undefined
   tidyStatus?: GetMemoryTidyStatusResponse | undefined
@@ -93,7 +98,29 @@ export const AutomationEvents: Component<AutomationEventsProps> = (props) => {
           {text => <div role="alert" tabIndex={-1} data-fault class={errorText}>{text()}</div>}
         </Show>
         <Show when={isOpen()} fallback={<p class={styles.note}>{summary(row.event)}</p>}>
+          <PillGroup<EventDraft['kind']>
+            label="Event type"
+            options={[
+              { key: 'time', label: 'Time' },
+              { key: 'check', label: 'Check' },
+              { key: 'webhook', label: 'Webhook' },
+            ]}
+            selectedKey={row.event.kind}
+            onSelect={kind => props.form.changeEventKind(key, kind)}
+            small
+          />
           <Switch>
+            <Match when={row.event.kind === 'webhook' && row.event}>
+              {event => (
+                <WebhookEventFields
+                  value={event()}
+                  workerId={props.workerId}
+                  automationId={props.automationId ?? ''}
+                  eventId={key}
+                  onChange={patch => props.form.editEvent(key, patch)}
+                />
+              )}
+            </Match>
             <Match when={row.event.kind === 'time' && row.event}>
               {event => (
                 <TimeEventFields
@@ -150,6 +177,9 @@ export const AutomationEvents: Component<AutomationEventsProps> = (props) => {
           <button type="button" role="menuitem" onClick={() => add('check')}>
             <Icon icon={Terminal} size="sm" />
             <DropdownMenuItemContent label="Check" detail="A command of yours" />
+          </button>
+          <button type="button" role="menuitem" onClick={() => add('webhook')}>
+            <DropdownMenuItemContent label="Webhook" detail="An external event" />
           </button>
         </DropdownMenu>
       </div>

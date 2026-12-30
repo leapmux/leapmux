@@ -139,6 +139,8 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		// writes both from ?1. A range refusal then cannot hide behind a tie refusal.
 		{"automation_runs.status", "UPDATE automation_runs SET status = ?1, ended_at = CASE WHEN ?1 IN (1, 2) THEN NULL ELSE '' END, released_at = CASE WHEN ?1 >= 7 THEN '' END, cleaned_at = CASE WHEN ?1 >= 7 THEN '' END, agent_id = CASE WHEN ?1 >= 7 THEN '' ELSE 'agent' END, input_id = CASE WHEN ?1 >= 7 THEN '' ELSE 'input' END", "SELECT typeof(status), status FROM automation_runs", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationRunStatus_name)), nil, false},
 		{"automation_runs.alert", fmt.Sprintf("UPDATE automation_runs SET alert = ?1, status = %d, ended_at = '2026-01-01T00:00:00.000Z'", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_FAILED), "SELECT typeof(alert), alert FROM automation_runs", int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED), int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT), nil, true},
+		{"automation_webhook_deliveries.mode", "UPDATE automation_webhook_deliveries SET mode = ?", "SELECT typeof(mode), mode FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookMode_name)), nil, false},
+		{"automation_webhook_deliveries.status", "UPDATE automation_webhook_deliveries SET status = ?", "SELECT typeof(status), status FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookDeliveryStatus_name)), nil, false},
 	}
 }
 
@@ -183,6 +185,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO usage_quota_refresh_state (agent_provider) VALUES (1)",
 		"INSERT INTO automations (id, owner_user_id, hub_url, workspace_id, workspace_state, spec, created_at, updated_at) VALUES ('enum-automation', 'enum-user', 'https://hub.example', 'enum-workspace', 1, X'', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO automation_runs (id, automation_id, event_id, status, title, agent_id, input_id, notify_when_done, started_at) VALUES ('enum-run', 'enum-automation', 'enum-event', 1, 'run', 'enum-run-agent', 'enum-run-input', 0, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO automation_webhook_deliveries (id, automation_id, event_id, mode, status) VALUES ('enum-delivery', 'enum-automation', 'enum-event', 1, 1)",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -770,6 +773,18 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationRunStatus_name),
 		},
 		{
+			column:       "automation_webhook_deliveries.mode",
+			check:        "CHECK (mode BETWEEN 1 AND 2)",
+			lastAccepted: int32(leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookMode_name),
+		},
+		{
+			column:       "automation_webhook_deliveries.status",
+			check:        "CHECK (status BETWEEN 1 AND 7)",
+			lastAccepted: int32(leapmuxv1.AutomationWebhookDeliveryStatus_AUTOMATION_WEBHOOK_DELIVERY_STATUS_SKIPPED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookDeliveryStatus_name),
+		},
+		{
 			column:       "automation_runs.alert",
 			check:        fmt.Sprintf("CHECK (alert BETWEEN %d AND %d)", leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED, leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT),
 			lastAccepted: int32(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT),
@@ -789,7 +804,7 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				require.True(t, found)
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
 				declarations = before + after
-			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") {
+			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") || c.column == "agent_todos.status" {
 				table, _, found := strings.Cut(c.column, ".")
 				require.True(t, found)
 				_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")

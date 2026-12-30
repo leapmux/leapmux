@@ -3,7 +3,7 @@ title: "Navegador em um Worker"
 description: "Prepare uma máquina para abas de navegador: o navegador que um Worker roda, o que cada plataforma e contêiner exige, o que uma página acessa e os limites."
 type: docs
 weight: 8
-source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
+source_blob: ecab471f82766016e467c9932828294907c8de81
 ---
 
 Uma [aba de navegador](/docs/workspace/browser/) precisa de um navegador no Worker dela. O Worker baixa um quando alguém abre a primeira aba de navegador; portanto, no macOS e no Windows (x64), você não precisa fazer nada. No Linux, o navegador também precisa de bibliotecas do sistema, e um contêiner precisa de uma imagem com um navegador. Esta página mostra como preparar uma máquina desse tipo, o que uma página pode acessar e como definir limites.
@@ -110,9 +110,10 @@ Um usuário pode rodar o navegador em um Worker e fazer com que as conexões par
 
 ## O que um navegador consome {#what-a-browser-uses}
 
-Um único navegador atende todas as abas de navegador de um Worker. Ele é iniciado quando alguém abre uma aba e é encerrado após 15 minutos sem uma aba em uso. Como valor aproximado, 16 abas usam cerca de 1,3 GB de memória.
+Um único navegador compartilhado atende todas as abas de navegador efêmeras de um Worker. Cada perfil persistente ativo roda o próprio processo isolado do Chromium com um `--user-data-dir` dedicado abaixo do diretório de dados do Worker. Um processo de navegador é iniciado quando alguém abre uma aba e é encerrado após 15 minutos sem uma aba em uso. Como valor aproximado, 16 abas usam cerca de 1,3 GB de memória.
 
 - **O número de abas:** O Worker permite 16 abas de navegador. Ele conta uma aba desde o primeiro uso dela após a inicialização do Worker até que a aba seja fechada, mesmo quando o navegador dela foi encerrado.
+- **Perfis persistentes:** Os diretórios de perfil ficam abaixo do diretório de dados do Worker e permanecem após encerramentos por inatividade do navegador, falhas inesperadas e reinicializações do Worker. O LeapMux exclui um diretório de perfil apenas quando você exclui o perfil. Abas com perfil persistente mantêm exatamente as mesmas proteções de rede, envio de arquivos, navegação e alternância de controle que as abas efêmeras.
 - **Gravações:** Todas as gravações de um Worker usam no máximo 500 MB. Não é possível alterar esse limite.
 - **Arquivos de uma aba:** Os downloads e as gravações de uma aba permanecem no diretório de dados do Worker até que a aba seja fechada, mesmo após uma reinicialização.
 

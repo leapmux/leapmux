@@ -8,6 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/net/http/httpguts"
+
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/launchspec"
@@ -128,8 +130,10 @@ func (c *checker) events(events []*leapmuxv1.AutomationEvent) {
 		case *leapmuxv1.AutomationEvent_Check:
 			c.command(field+".check", "The check", kind.Check.GetCommand())
 			c.duration(field+".every", interval, interval.of(uint64(kind.Check.GetIntervalSeconds())))
+		case *leapmuxv1.AutomationEvent_Webhook:
+			c.webhook(field+".webhook", kind.Webhook)
 		default:
-			c.add(field, "An event needs a time or a check.")
+			c.add(field, "An event needs a time, a check, or a webhook.")
 			continue
 		}
 		c.title(field+".title", event)
@@ -145,6 +149,20 @@ func (c *checker) events(events []*leapmuxv1.AutomationEvent) {
 			continue
 		}
 		first[self] = i
+	}
+}
+
+func (c *checker) webhook(field string, webhook *leapmuxv1.AutomationWebhook) {
+	mode := webhook.GetMode()
+	if automation.WebhookModeText(mode) == "" {
+		c.add(field+".mode", "Use doorbell or mailbox.")
+	}
+	if header := webhook.GetSignatureHeader(); header != "" {
+		if mode != leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX {
+			c.add(field+".signature_header", "Only a sealed mailbox can verify a signature.")
+		} else if len(header) > 128 || !httpguts.ValidHeaderFieldName(header) {
+			c.add(field+".signature_header", "Enter a valid HTTP header name with at most 128 characters.")
+		}
 	}
 }
 

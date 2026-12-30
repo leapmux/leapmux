@@ -327,11 +327,7 @@ func (s *Store) Resolve(ctx context.Context, workerID string, keys *leapmuxv1.Wo
 	if err := workerkeys.Validate(keys); err != nil {
 		return nil, err
 	}
-	presented := Entry{
-		P521PublicKey:   base64.StdEncoding.EncodeToString(keys.GetP521()),
-		MlkemPublicKey:  base64.StdEncoding.EncodeToString(keys.GetMlkem()),
-		SlhdsaPublicKey: base64.StdEncoding.EncodeToString(keys.GetSlhdsa()),
-	}
+	presented := entryForKeys(keys)
 	var commit func(context.Context) error
 	err := s.withState(ctx, func(state *onDiskFile) error {
 		existing := state.Pins[workerID]
@@ -354,6 +350,36 @@ func (s *Store) Resolve(ctx context.Context, workerID string, keys *leapmuxv1.Wo
 		return nil, err
 	}
 	return commit, nil
+}
+
+// RequireMatchingPin checks keys for an offline operation under the pin lock.
+// Only a completed online handshake can establish a new pin.
+func (s *Store) RequireMatchingPin(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) error {
+	if workerID == "" {
+		return errors.New("worker_id required")
+	}
+	if err := workerkeys.Validate(keys); err != nil {
+		return err
+	}
+	presented := entryForKeys(keys)
+	return s.withState(ctx, func(state *onDiskFile) error {
+		existing := state.Pins[workerID]
+		if existing == nil {
+			return fmt.Errorf("no pinned keys for Worker %s. Connect to the Worker once before sealing an offline webhook", workerID)
+		}
+		if !existing.matchesKeys(presented) {
+			return s.keyMismatchError(workerID, "", existing.fingerprint(), presented)
+		}
+		return nil
+	})
+}
+
+func entryForKeys(keys *leapmuxv1.WorkerPublicKeys) Entry {
+	return Entry{
+		P521PublicKey:   base64.StdEncoding.EncodeToString(keys.GetP521()),
+		MlkemPublicKey:  base64.StdEncoding.EncodeToString(keys.GetMlkem()),
+		SlhdsaPublicKey: base64.StdEncoding.EncodeToString(keys.GetSlhdsa()),
+	}
 }
 
 func (s *Store) keyMismatchError(workerID, detail, pinnedFingerprint string, presented Entry) error {

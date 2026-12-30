@@ -48,6 +48,18 @@ func (s *PinStore) Resolve(ctx context.Context, workerID string, keys *leapmuxv1
 	return s.inner.Resolve(ctx, workerID, keys)
 }
 
+func (s *PinStore) RequireMatchingPin(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) error {
+	return s.inner.RequireMatchingPin(ctx, workerID, keys)
+}
+
+func (c *HubClient) RequireMatchingWebhookPin(ctx context.Context, workerID string, keys *leapmuxv1.WorkerPublicKeys) error {
+	pins, err := c.pinStore()
+	if err != nil {
+		return err
+	}
+	return pins.RequireMatchingPin(ctx, workerID, keys)
+}
+
 // Remove clears a pin so the next OpenChannel records a new TOFU pin.
 // Idempotent.
 func (s *PinStore) Remove(ctx context.Context, workerID string) error {

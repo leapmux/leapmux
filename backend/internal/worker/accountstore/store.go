@@ -1067,7 +1067,7 @@ func prepare(st *state, built []*leapmuxv1.StoredObject) ([]*leapmuxv1.StoredObj
 	total := 0
 	for _, b := range built {
 		objectID := b.GetObjectId()
-		if err := seal.ValidateObjectID(objectID); err != nil {
+		if err := validateObject(b); err != nil {
 			return nil, err
 		}
 		if _, ok := seen[objectID]; ok {
@@ -1094,6 +1094,22 @@ func prepare(st *state, built []*leapmuxv1.StoredObject) ([]*leapmuxv1.StoredObj
 		return nil, ErrTooLarge
 	}
 	return objects, nil
+}
+
+func validateObject(object *leapmuxv1.StoredObject) error {
+	objectID := object.GetObjectId()
+	if err := seal.ValidateObjectID(objectID); err != nil {
+		return err
+	}
+	channelID, isChannel := strings.CutPrefix(objectID, seal.MessagingChannelObjectPrefix)
+	channel := object.GetMessagingChannel()
+	if isChannel && channel == nil && object.GetDeleted() && object.GetBody() == nil {
+		return nil
+	}
+	if isChannel != (channel != nil) || isChannel && channel.GetId() != channelID {
+		return errors.New("the messaging channel does not match its object ID")
+	}
+	return nil
 }
 
 func rowVersions(row outboxRow) []Version {

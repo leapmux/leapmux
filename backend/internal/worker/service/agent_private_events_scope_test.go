@@ -336,6 +336,12 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"automation_runs_changed": {Update: &leapmuxv1.WorkerStateUpdate_AutomationRunsChanged{
 			AutomationRunsChanged: &leapmuxv1.AutomationRunsChanged{AutomationId: "automation"},
 		}},
+		"browser_profiles_changed": {Update: &leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged{
+			BrowserProfilesChanged: &leapmuxv1.BrowserProfilesChanged{},
+		}},
+		"notification_channels_changed": {Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{
+			NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{},
+		}},
 	}
 	cmdFixtures := map[protoreflect.Name]*leapmuxv1.WorkerLiveCommand{
 		"quake_panel_command": {Command: &leapmuxv1.WorkerLiveCommand_QuakePanelCommand{

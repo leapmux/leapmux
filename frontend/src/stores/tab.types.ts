@@ -376,6 +376,7 @@ export interface BrowserTab extends BaseTab {
   boundAgentId?: string | undefined
   /** The network Worker, or empty or absent for the Worker that runs the browser. */
   networkWorkerId?: string | undefined
+  profileId?: string | undefined
   /** True when the tab runs in hermetic offline artifact preview mode. */
   offline?: boolean | undefined
 }

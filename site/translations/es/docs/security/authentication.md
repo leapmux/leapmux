@@ -3,7 +3,7 @@ title: "Inicio de sesión y elevación de privilegios"
 description: "Quién puede iniciar sesión en un Hub de LeapMux, por qué vuelve a pedirle la contraseña, qué credenciales pueden actuar en su nombre y cuánto dura cada una."
 type: docs
 weight: 2
-source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
+source_blob: 15b66a04c1edbcd1b31623d9c00368a50625f69c
 ---
 
 Esta página responde a tres preguntas: quién puede iniciar sesión, por qué LeapMux vuelve a pedirle la contraseña en ocasiones, y qué puede actuar en su nombre y durante cuánto tiempo.
@@ -111,6 +111,8 @@ Una aplicación con un permiso `admin:` actúa en nombre de un administrador, po
 Su contraseña no figura en esta lista. Una aplicación con el permiso `account:write` puede cambiarla si su registro permite la elevación y usted confirma en el navegador. Cuando usted revoca el acceso de la aplicación, la contraseña nueva se mantiene. Conceda `account:write` y la elevación a la vez solo a una aplicación a la que confiaría toda su cuenta.
 
 Los permisos `memory:write` y `automation:write` exigen la misma precaución. Una aplicación con `memory:write` puede escribir las [instrucciones](/docs/workspace/shared-memory/) que siguen los agentes de usted en todas las máquinas, y una aplicación con `automation:write` puede programar [automatizaciones](/docs/automations/) que ejecutan comandos e inician agentes incluso después de que la aplicación se desconecte.
+
+Los endpoints de entrada de webhooks de automatización aceptan solo tokens Bearer de OAuth con `automation:fire` (para endpoints Doorbell) o `automation:deposit` (para endpoints Sealed Mailbox) y rechazan siempre las cookies de sesión del navegador. Administrar las suscripciones de Web Push y los canales de mensajería en un Worker requiere una sesión directa del propietario con `worker:admin`; los agentes dentro de las pestañas no pueden crear, modificar ni eliminar canales de notificación.
 
 Cuando el Hub puede enviar correo electrónico y su dirección está verificada, el Hub le escribe cada vez que una aplicación obtiene una credencial para su cuenta y cada vez que se registra un Worker. Un Worker conserva su acceso cuando usted cambia la contraseña, así que [anule el registro](/docs/machines/workers/#remove-a-machine) de los Workers que no reconozca.
 

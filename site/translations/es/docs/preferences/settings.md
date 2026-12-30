@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
+source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -67,6 +67,8 @@ Después de sus fuentes monoespaciadas, LeapMux prueba su fuente incorporada **H
 | **Turn-end sound** | Cuenta | **Ding dong** | Reproduce un sonido cuando un agente termina un turno, espera su respuesta o finaliza su ejecución. |
 | **Turn-end volume** | Cuenta | 100 % | Define el volumen de ese sonido. |
 | **Desktop notifications** | Este dispositivo | Desactivado | Muestra notificaciones de su sistema operativo. LeapMux pide el permiso cuando activa este ajuste. |
+| **Web Push** | Este dispositivo (por Worker) | Desactivado | Envía notificaciones push cifradas del navegador directamente desde cada Worker suscrito mientras LeapMux está cerrado. |
+| **Messaging channels** | Cuenta | Ninguno | Conecta bots de Slack, Discord o Telegram para recibir alertas y responder de forma remota a solicitudes de aprobación y preguntas que no pidan un secreto. |
 
 LeapMux no siempre reproduce el sonido:
 
@@ -79,7 +81,13 @@ Con **Desktop notifications** activado, dos elementos muestran una notificación
 - Una alerta de terminal (OSC 9, 777 o 99) muestra una cuando esa terminal no está en pantalla y su modo de notificación es **Normal**. La campana de una terminal no muestra ninguna.
 - El comando `leapmux notify` muestra una mientras la ventana de LeapMux está oculta, a menos que la pestaña desde la que se envía esté en **Muted**.
 
-Con el ajuste desactivado, LeapMux muestra estos mensajes en su propia ventana. LeapMux no envía notificaciones push, por lo que un teléfono no muestra nada mientras LeapMux está cerrado en él.
+Con **Desktop notifications** desactivado, LeapMux muestra estos mensajes en su propia ventana.
+
+Con **Web Push** activado para un Worker, ese Worker envía notificaciones push cifradas según RFC 8291 directamente al servicio push de su navegador cada vez que hay una solicitud de aprobación o una pregunta, falla una automatización, se produce un error de turno o se ejecuta `leapmux notify`, incluso cuando LeapMux está cerrado en ese dispositivo. Hacer clic en una notificación push abre o pone en primer plano la pestaña exacta de LeapMux. Suscríbase o cancele la suscripción por Worker en **Preferences → Notifications**, o administre las suscripciones con `leapmux notification push list`, `test` y `remove`.
+
+Con **Messaging channels**, sus Workers comparten la configuración sellada de canales en toda su cuenta. Haga clic en **Add Channel…** para conectar Slack (Socket Mode con tokens `xoxb-` y `xapp-`), Discord (token de bot de Gateway) o Telegram (token de bot con long polling e ID de chat), elija qué eventos se envían al canal y enumere los ID de usuario de la plataforma autorizados para aprobar o denegar solicitudes de aprobación. Un solo Worker en línea mantiene la concesión de escucha activa del Hub para cada canal a la vez: usa su **Preferred listener Worker** opcional cuando está en línea y realiza la conmutación por error automáticamente cuando ese Worker se desconecta. Las solicitudes que piden un secreto envían solo un enlace, sin botones de aprobación ni denegación. Administre los canales en la aplicación o con `leapmux notification channel list`, `create`, `update`, `test` y `delete`.
+
+{{< screenshot src="preferences-notifications" alt="El panel Notifications de Preferences, que muestra Turn-end sound, Desktop notifications, las suscripciones de Web Push por Worker y Messaging channels para toda la cuenta" caption="Configure las suscripciones de Web Push por Worker y los canales de mensajería de Slack, Discord o Telegram para toda la cuenta." >}}
 
 ## Chat y composer (Chat & Composer) {#chat--composer}
 

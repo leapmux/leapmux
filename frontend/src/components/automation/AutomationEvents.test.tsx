@@ -21,11 +21,11 @@ afterEach(() => {
 })
 
 describe('AutomationEvents', () => {
-  it('offers two kinds of events, each with what it is', async () => {
+  it('offers time, check, and webhook events with their descriptions', async () => {
     await open([])
     fireEvent.click(screen.getByTestId('automation-add-event'))
     const items = within(screen.getByTestId('automation-add-event-menu')).getAllByRole('menuitem', { hidden: true })
-    expect(items.map(item => item.textContent)).toEqual(['TimeA day, a time, or cron', 'CheckA command of yours'])
+    expect(items.map(item => item.textContent)).toEqual(['TimeA day, a time, or cron', 'CheckA command of yours', 'WebhookAn external event'])
   })
 
   it('says that each event starts its own run, with more than one event only', async () => {

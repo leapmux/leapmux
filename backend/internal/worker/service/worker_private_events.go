@@ -344,6 +344,10 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: automationsDomain, entityKey: v.AutomationRemoved.GetAutomationId()}, true
 	case *leapmuxv1.WorkerStateUpdate_AutomationRunsChanged:
 		return privateStateKey{domain: automationsDomain, entityKey: "runs:" + v.AutomationRunsChanged.GetAutomationId()}, true
+	case *leapmuxv1.WorkerStateUpdate_BrowserProfilesChanged:
+		return privateStateKey{domain: browserProfilesDomain, entityKey: "profiles"}, true
+	case *leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged:
+		return privateStateKey{domain: notificationChannelsDomain, entityKey: "channels"}, true
 	default:
 		return privateStateKey{}, false
 	}

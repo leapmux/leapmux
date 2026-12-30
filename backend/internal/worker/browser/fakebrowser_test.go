@@ -106,7 +106,12 @@ func runFakeBrowserProcess(args []string) int {
 		}
 	}
 	var behavior fakeBehavior
-	if data, err := os.ReadFile(filepath.Join(filepath.Dir(filepath.Dir(userDataDir)), "fake-browser.json")); err == nil {
+	base := filepath.Dir(filepath.Dir(userDataDir))
+	behaviorPath := filepath.Join(base, "fake-browser.json")
+	if filepath.Base(base) == "browser" && filepath.Base(filepath.Dir(userDataDir)) == "profiles" {
+		behaviorPath = fakeBehaviorPath(filepath.Dir(base))
+	}
+	if data, err := os.ReadFile(behaviorPath); err == nil {
 		_ = json.Unmarshal(data, &behavior)
 	}
 	if behavior.Record != "" {

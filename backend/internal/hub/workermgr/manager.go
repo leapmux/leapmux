@@ -60,6 +60,7 @@ type Manager struct {
 	// must not. Immutable after New, so "is this registry gated?" is a fact
 	// about the value rather than a runtime state a later caller can change.
 	reachAuth ReachAuthorizer
+	messaging *messagingRegistry
 }
 
 // ReachAuthorizer answers "may this user reach this worker".
@@ -276,6 +277,10 @@ func (m *Manager) Register(c *Conn) (*Conn, error) {
 		}
 	}
 	m.conns[c.WorkerID] = c
+	m.publishMessagingMembershipLocked(c.owner)
+	if replaced != nil && replaced.owner != c.owner {
+		m.publishMessagingMembershipLocked(replaced.owner)
+	}
 	m.mu.Unlock()
 	if replaced != nil && replaced != c {
 		// Fence so a wedged predecessor cannot delay publication of the
@@ -316,6 +321,7 @@ func (m *Manager) Unregister(workerID string, conn *Conn) bool {
 		// account back a slot the replacement still occupies -- which is the cap
 		// leaking one slot per reconnect.
 		m.releaseOwnerLocked(conn.owner)
+		m.publishMessagingMembershipLocked(conn.owner)
 		removed = true
 	}
 	m.mu.Unlock()
@@ -393,8 +399,9 @@ func (m *Manager) OnlineForTrustedPath(workerID string) bool {
 func (m *Manager) MarkDeregistering(workerID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.conns[workerID] != nil {
+	if conn := m.conns[workerID]; conn != nil && !m.deregistering[workerID] {
 		m.deregistering[workerID] = true
+		m.publishMessagingMembershipLocked(conn.owner)
 	}
 }
 

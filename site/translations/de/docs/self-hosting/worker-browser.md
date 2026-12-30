@@ -3,7 +3,7 @@ title: "Browser auf einem Worker"
 description: "Bereiten Sie einen Worker für Browser-Tabs vor: welcher Browser läuft, was jede Plattform benötigt, was Seiten erreichen und welche Limits Sie setzen können."
 type: docs
 weight: 8
-source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
+source_blob: ecab471f82766016e467c9932828294907c8de81
 ---
 
 Ein [Browser-Tab](/docs/workspace/browser/) benötigt einen Browser auf seinem Worker. Der Worker lädt einen Browser herunter, wenn jemand den ersten Browser-Tab öffnet. Unter macOS und unter Windows (x64) müssen Sie deshalb nichts tun. Unter Linux benötigt der Browser außerdem Systembibliotheken, und ein Container benötigt ein Image mit einem Browser. Diese Seite zeigt, wie Sie einen solchen Rechner vorbereiten, was eine Seite erreichen kann und wie Sie Limits festlegen.
@@ -110,9 +110,10 @@ Ein Benutzer kann den Browser auf einem Worker ausführen und die Verbindungen d
 
 ## Was ein Browser verbraucht {#what-a-browser-uses}
 
-Ein einziger Browser bedient alle Browser-Tabs eines Workers. Er startet, wenn jemand einen Tab öffnet, und stoppt, wenn 15 Minuten lang kein Tab verwendet wird. Als grober Richtwert gilt: 16 Tabs verbrauchen etwa 1,3 GB Arbeitsspeicher.
+Ein gemeinsamer Browser bedient alle temporären Browser-Tabs eines Workers. Jedes aktive persistente Profil führt einen eigenen isolierten Chromium-Prozess mit separatem `--user-data-dir` unterhalb des Datenverzeichnisses des Workers aus. Ein Browserprozess startet, wenn jemand einen Tab öffnet, und stoppt, wenn 15 Minuten lang kein Tab verwendet wird. Als grober Richtwert gilt: 16 Tabs verbrauchen etwa 1,3 GB Arbeitsspeicher.
 
 - **Die Anzahl der Tabs:** Der Worker erlaubt 16 Browser-Tabs. Er zählt einen Tab ab dessen erster Verwendung nach dem Start des Workers, bis der Tab geschlossen wird, auch wenn dessen Browser gestoppt ist.
+- **Persistente Profile:** Profilverzeichnisse liegen unterhalb des Datenverzeichnisses des Workers und bleiben bei Inaktivitätsstopps des Browsers, Abstürzen und Neustarts des Workers erhalten. LeapMux löscht ein Profilverzeichnis nur, wenn Sie das Profil löschen. Tabs mit persistentem Profil behalten genau dieselben Schutzmechanismen für Netzwerk, Uploads, Navigation und die Übergabe der Steuerung wie temporäre Tabs.
 - **Aufzeichnungen:** Alle Aufzeichnungen eines Workers belegen höchstens 500 MB. Sie können dieses Limit nicht ändern.
 - **Dateien eines Tabs:** Die Downloads und die Aufzeichnungen eines Tabs bleiben im Datenverzeichnis des Workers, bis der Tab geschlossen wird, auch nach einem Neustart.
 

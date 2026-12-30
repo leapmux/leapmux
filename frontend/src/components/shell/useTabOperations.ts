@@ -1224,6 +1224,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           networkWorkerId: form.networkWorkerId === form.workerId
             ? ''
             : form.networkWorkerId,
+          ...(form.profileId ? { profileId: form.profileId } : {}),
         }),
       },
     })

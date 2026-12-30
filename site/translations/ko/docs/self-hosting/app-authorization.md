@@ -3,7 +3,7 @@ title: "앱 권한 부여"
 description: "LeapMux Hub에 접근 권한을 요청하는 앱을 등록하고, 요청할 수 있는 권한을 정하고, 앱을 보증하고, 더는 신뢰하지 않는 앱을 폐기하는 방법을 설명합니다."
 type: docs
 weight: 10
-source_blob: 49897020213d431e900d53e726ec2c906dbd6e65
+source_blob: 7de6a76f5d689bb3afe079594b7d54c37238f9eb
 ---
 
 이 페이지에서는 관리자가 Hub의 모든 사용자를 위한 앱을 등록하고, 제한하고, 폐기하는 방법을 설명합니다. 앱은 사용자가 허용한 뒤에 그 사용자의 계정을 사용하는 프로그램입니다. `leapmux` 명령과 LeapMux Desktop도 이 방식으로 작동합니다.
@@ -70,6 +70,8 @@ leapmux admin app register "Release board" \
 | `memory:write` | Change the shared memory of your agents, including the instructions that every agent follows on all your machines. (에이전트의 공유 메모리를 변경합니다. 사용자의 모든 컴퓨터에서 모든 에이전트가 따르는 지침도 포함됩니다.) | `memory:read` |
 | `automation:read` | Read your Automations, their events and their runs. (자동화, 이벤트, 실행을 읽습니다.) | `worker:read` |
 | `automation:write` | Create and change Automations. They start agents and run commands on your machines later, also when this app is not connected. (자동화를 만들고 변경합니다. 자동화는 이 앱이 연결되어 있지 않을 때도 나중에 컴퓨터에서 에이전트를 시작하고 명령을 실행합니다.) | `automation:read`, `worker:exec` |
+| `automation:fire` | Start your automations through their Doorbell endpoints. (Doorbell 엔드포인트를 통해 자동화를 시작합니다.) | |
+| `automation:deposit` | Send sealed events to your automations. (암호화된 이벤트를 자동화로 보냅니다.) | |
 | `artifact:read` | Read your saved artifacts and their revision history. (저장된 아티팩트와 그 버전 기록을 읽습니다.) | `worker:read` |
 | `artifact:write` | Publish, revise, link, hide, or restore your saved artifacts, and open or close artifact viewer tabs. (저장된 아티팩트를 게시, 수정, 연결하거나, 숨기거나 복원하고, 아티팩트를 보는 탭을 열거나 닫습니다.) | `artifact:read` |
 | `terminal:read` | Read the output of your terminal sessions. (터미널 세션의 출력을 읽습니다.) | `worker:read` |

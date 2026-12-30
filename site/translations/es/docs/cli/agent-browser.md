@@ -3,7 +3,7 @@ title: "Dejar que un agente use el navegador"
 description: "Con leapmux browser, un agente o un script abre una página, la lee como texto, hace clic, escribe, comprueba el resultado y le pide que inicie sesión."
 type: docs
 weight: 6
-source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
+source_blob: 36b18b02d62a70c9dbc461c2ebfdfc7c622f68c8
 ---
 
 Con `leapmux browser`, un agente o un script abre una página web, la lee, interactúa con ella y comprueba el resultado. La página aparece en una [pestaña de navegador](/docs/workspace/browser/) que el usuario puede observar. El uso principal es que el agente compruebe su propio trabajo: modifica una página, la abre y ve si funciona.
@@ -126,6 +126,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 - **Una pestaña concreta:** Añada `--tab <tab>`. `leapmux browser list` muestra los ID de todas las pestañas de navegador que usted tiene en el Worker.
 - **Otro lugar:** `open --tile <tile>` crea la pestaña en un tile, `open --after <tab>` la crea después de otra pestaña, y `open --focus` la pone en primer plano.
 - **Otra máquina:** `open --worker <worker>` ejecuta el navegador en otro Worker. `open --network <worker>` mantiene el navegador en su Worker y usa la red de otro, de modo que `localhost` es esa máquina.
+- **Perfil persistente:** `open --profile <profile>` abre la pestaña con un perfil con nombre en ese Worker para que las cookies y el almacenamiento se conserven cuando el navegador se detenga o se reinicie. Administre los perfiles con `leapmux browser profile list`, `create`, `rename` y `delete`. Cada perfil atiende una sola pestaña a la vez, y un agente puede observar o controlar una pestaña con perfil solo mientras el usuario la deje bajo el control de los agentes.
 - **Cerrar:** `leapmux browser close` cierra la pestaña predeterminada. Una pestaña permanece abierta cuando se cierra su agente.
 
 ## Subir y descargar archivos {#upload-and-download-files}

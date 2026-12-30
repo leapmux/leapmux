@@ -28,6 +28,11 @@ import (
 // credentials or single-use registration keys and therefore require no user
 // bearer token on the SSH stdio bridge.
 var workerAuthRoutes = map[string]struct{}{
+	leapmuxv1connect.WorkerConnectorServiceClaimSealedAutomationEventsProcedure:    {},
+	leapmuxv1connect.WorkerConnectorServiceAckSealedAutomationEventsProcedure:      {},
+	leapmuxv1connect.WorkerConnectorServiceRenewMessagingListenerProcedure:         {},
+	leapmuxv1connect.WorkerConnectorServiceReleaseMessagingListenerProcedure:       {},
+	leapmuxv1connect.WorkerConnectorServiceGetMessagingListenerProcedure:           {},
 	leapmuxv1connect.WorkerConnectorServiceRegisterProcedure:                       {},
 	leapmuxv1connect.WorkerConnectorServiceGetRegistrationChallengeProcedure:       {},
 	leapmuxv1connect.WorkerConnectorServiceRecoverRegistrationProcedure:            {},

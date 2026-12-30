@@ -639,6 +639,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           ownerTabId: m.browserOwnerTabId,
           boundAgentId: m.browserBoundAgentId,
           networkWorkerId: m.browserNetworkWorkerId,
+          profileId: m.browserProfileId,
           offline: m.browserOffline === true,
         } satisfies Complete<BrowserTab>
       case TabType.UNSPECIFIED:

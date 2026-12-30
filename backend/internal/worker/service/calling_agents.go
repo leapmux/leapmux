@@ -147,8 +147,23 @@ var userOnlyProcedures = map[string]string{
 	leapmuxv1connect.WorkerMemoryServiceListImportableMemoriesProcedure: memory.ErrOnlyUser.Text,
 	leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure:         memory.ErrOnlyUser.Text,
 
-	leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure:   msgAutomationNotice,
-	leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure: msgAutomationSettings,
+	leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure:                msgAutomationNotice,
+	leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure:              msgAutomationSettings,
+	leapmuxv1connect.WorkerAutomationServiceSetAutomationWebhookSecretProcedure:         "only the Worker owner can change a webhook signing secret",
+	leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure:                   browserProfileOwnerRequired,
+	leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure:                  browserProfileOwnerRequired,
+	leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure:                  browserProfileOwnerRequired,
+	leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:                  browserProfileOwnerRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceGetWebPushVapidKeyProcedure:        notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceSubscribeWebPushProcedure:          notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceListWebPushSubscriptionsProcedure:  notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceDeleteWebPushSubscriptionProcedure: notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceTestWebPushSubscriptionProcedure:   notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceListMessagingChannelsProcedure:     notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceCreateMessagingChannelProcedure:    notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure:    notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure:    notificationAdminRequired,
+	leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure:      notificationAdminRequired,
 }
 
 // agentRules states the rule of every other procedure that can change an agent, a terminal, the shared
@@ -231,6 +246,8 @@ var agentRules = map[string]agentRule{
 	leapmuxv1connect.WorkerAutomationServiceRunAutomationProcedure:         {callers: anyAgent},
 	leapmuxv1connect.WorkerAutomationServiceStopAutomationRunProcedure:     {callers: anyAgent},
 	leapmuxv1connect.WorkerAutomationServiceTestAutomationCommandProcedure: {callers: anyAgent},
+	// The handler refuses any agent or source-tab lineage and requires an authenticated listener Worker relay before decoding.
+	leapmuxv1connect.WorkerNotificationChannelServiceResolveMessagingActionProcedure: {callers: anyAgent},
 }
 
 // needsAgentRule reports whether a procedure that requires scope must stand in agentRules or in

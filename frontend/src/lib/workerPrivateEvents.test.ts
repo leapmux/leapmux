@@ -865,6 +865,30 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     stop()
   })
 
+  it('routes browserProfilesChanged and notificationChannelsChanged invalidations', async () => {
+    const onBrowserProfilesChanged = vi.fn()
+    const onNotificationChannelsChanged = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onBrowserProfilesChanged,
+      onNotificationChannelsChanged,
+    })
+    await completeBootstrap()
+
+    streams[0]!.emitMessage(stateUpdateEvent({
+      case: 'browserProfilesChanged',
+      value: {},
+    }, { rev: 7n, ackedClientSeq: 3n }))
+    streams[0]!.emitMessage(stateUpdateEvent({
+      case: 'notificationChannelsChanged',
+      value: {},
+    }, { rev: 8n, ackedClientSeq: 3n }))
+
+    expect(onBrowserProfilesChanged).toHaveBeenCalledExactlyOnceWith({ rev: 7n, ackedClientSeq: 3n })
+    expect(onNotificationChannelsChanged).toHaveBeenCalledExactlyOnceWith({ rev: 8n, ackedClientSeq: 3n })
+    stop()
+  })
+
   it('hands over an artifact payload with the details that the Worker sent beside it', async () => {
     const onTabPayloadRegistered = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onTabPayloadRegistered })

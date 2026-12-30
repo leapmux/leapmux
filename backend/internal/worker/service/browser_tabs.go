@@ -43,6 +43,8 @@ type browserManager interface {
 	// BrowserPIDs returns the PIDs of the running or stopping browser.
 	BrowserPIDs() []int
 	WaitReady(ctx context.Context) error
+	RemoveProfile(ctx context.Context, profileID string) error
+	WaitProfileInactive(ctx context.Context, profileID string) error
 	Shutdown(budget time.Duration)
 }
 
@@ -59,6 +61,9 @@ type browserLifecycle interface {
 	Watch(view browser.ViewSize) browserViewer
 	Controller() leapmuxv1.BrowserController
 	SetController(controller leapmuxv1.BrowserController)
+	ProfileAccess(workerID, agentID string) context.Context
+	GrantProfileAccess(generation, workerID, agentID string) error
+	SetProfileBinding(agentID string)
 }
 
 // browserInspector covers read-only and capture queries against a session's
@@ -153,7 +158,13 @@ func (a managerAdapter) Availability(ctx context.Context) browser.Availability {
 }
 func (a managerAdapter) BrowserPIDs() []int                  { return a.m.BrowserPIDs() }
 func (a managerAdapter) WaitReady(ctx context.Context) error { return a.m.WaitReady(ctx) }
-func (a managerAdapter) Shutdown(budget time.Duration)       { a.m.Shutdown(budget) }
+func (a managerAdapter) RemoveProfile(ctx context.Context, profileID string) error {
+	return a.m.RemoveProfile(ctx, profileID)
+}
+func (a managerAdapter) WaitProfileInactive(ctx context.Context, profileID string) error {
+	return a.m.WaitProfileInactive(ctx, profileID)
+}
+func (a managerAdapter) Shutdown(budget time.Duration) { a.m.Shutdown(budget) }
 
 // sessionAdapter makes *browser.Session a browserSession.
 type sessionAdapter struct{ *browser.Session }
@@ -283,6 +294,14 @@ func (svc *Service) authorizeBrowserPayloadGrants(caller channel.Caller, payload
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE) {
 		return browserRefusal(codes.PermissionDenied, "opening a browser tab needs the browser:write permission")
 	}
+	if profileID := browserPayload.GetProfileId(); profileID != "" {
+		if !tabcreation.ValidTabID(profileID) {
+			return browserRefusal(codes.InvalidArgument, "profile_id must be a valid profile ID")
+		}
+		if browserPayload.GetOffline() {
+			return browserRefusal(codes.InvalidArgument, "offline browser tabs cannot use a persistent profile")
+		}
+	}
 	if network := browserPayload.GetNetworkWorkerId(); network != "" {
 		if browserPayload.GetOffline() {
 			return browserRefusal(codes.InvalidArgument, "offline browser tabs cannot use network_worker_id")
@@ -318,6 +337,9 @@ func (svc *Service) authorizeBrowserPayload(caller channel.Caller, payload *leap
 	browserPayload := payload.GetBrowser()
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE) {
 		return browserRefusal(codes.PermissionDenied, "opening a browser tab needs the browser:write permission")
+	}
+	if browserPayload.GetProfileId() != "" && !svc.isBrowserProfileOwner(caller) {
+		return browserRefusal(codes.PermissionDenied, "opening a persistent browser profile requires a live direct account caller")
 	}
 	if browserPayload.GetBoundAgentId() != "" && !caller.IsDirectAccount() {
 		return browserRefusal(codes.PermissionDenied, "binding an agent requires a direct account caller")
@@ -484,6 +506,14 @@ func (svc *Service) checkBrowserCloseRow(caller channel.Caller, row db.WorkerTab
 	}
 	if !caller.Allows(leapmuxv1.Scope_SCOPE_BROWSER_WRITE) {
 		return browserRefusal(codes.PermissionDenied, "%s", authscope.NotGrantedDenial(leapmuxv1.Scope_SCOPE_BROWSER_WRITE))
+	}
+	payload, err := decodeTabPayload(row.Payload)
+	if err != nil {
+		return err
+	}
+	if p := payload.GetBrowser(); p.GetProfileId() != "" && !svc.isBrowserProfileOwner(caller) &&
+		svc.browserProfileAccess(caller, browserRow{row: row, payload: p}) == nil {
+		return errBrowserProfileAccess
 	}
 	if row.WorkspaceArchived {
 		return errBrowserArchived

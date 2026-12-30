@@ -79,6 +79,14 @@ func browserRequest(method, tabID string) proto.Message {
 		return &leapmuxv1.WaitForBrowserRequest{Target: target, Condition: &leapmuxv1.WaitForBrowserRequest_DelayMs{DelayMs: 1}}
 	case leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure:
 		return &leapmuxv1.ListBrowserTabsRequest{}
+	case leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure:
+		return &leapmuxv1.ListBrowserProfilesRequest{}
+	case leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure:
+		return &leapmuxv1.CreateBrowserProfileRequest{Name: "Profile"}
+	case leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure:
+		return &leapmuxv1.UpdateBrowserProfileRequest{ProfileId: "profile-1", Name: "Renamed"}
+	case leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:
+		return &leapmuxv1.DeleteBrowserProfileRequest{ProfileId: "profile-1"}
 	case leapmuxv1connect.WorkerBrowserServiceSetBrowserPickerProcedure:
 		return &leapmuxv1.SetBrowserPickerRequest{TabId: tabID, Active: true, ActivationId: "activation-1"}
 	case leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure:
@@ -218,6 +226,13 @@ func tabResolvingMethods(t *testing.T, svc *Service) []string {
 	}
 	var methods []string
 	for _, method := range registeredBrowserMethods(t, svc) {
+		switch method {
+		case leapmuxv1connect.WorkerBrowserServiceListBrowserProfilesProcedure,
+			leapmuxv1connect.WorkerBrowserServiceCreateBrowserProfileProcedure,
+			leapmuxv1connect.WorkerBrowserServiceUpdateBrowserProfileProcedure,
+			leapmuxv1connect.WorkerBrowserServiceDeleteBrowserProfileProcedure:
+			continue
+		}
 		if usersOnly[method] || method == leapmuxv1connect.WorkerBrowserServiceListBrowserTabsProcedure ||
 			method == leapmuxv1connect.WorkerBrowserServiceListBrowserDevServersProcedure ||
 			method == leapmuxv1connect.WorkerBrowserServiceCheckBrowserCloseProcedure {

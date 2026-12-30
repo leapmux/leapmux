@@ -1,4 +1,4 @@
-import type { AutomationDraft, AutomationFault, CheckDraft, EventDraft, LaunchDraft, ShownLaunch, TimeDraft } from './automationForm'
+import type { AutomationDraft, AutomationFault, CheckDraft, EventDraft, LaunchDraft, ShownLaunch, TimeDraft, WebhookDraft } from './automationForm'
 import type { GitPlace, StoredGitOptions } from '~/components/shell/GitOptions'
 import type { LaunchBinding } from '~/components/shell/useLauncher'
 import type { AutomationSpec } from '~/generated/proto/leapmux/v1/automation_pb'
@@ -9,11 +9,13 @@ import { createStore, produce, unwrap } from 'solid-js/store'
 import { PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
-import { faultSentence, isChanged, limitFaults, newCheck, newTime, specOf } from './automationForm'
+import { faultSentence, isChanged, limitFaults, newCheck, newTime, newWebhook, specOf } from './automationForm'
 
 type OwnFields = Pick<AutomationDraft, 'condition' | 'events' | 'name' | 'notifyWhenDone' | 'runLimitMs' | 'tidiesMemory'>
 /** The values of one event that a control changes. */
-export type EventPatch = Partial<Pick<TimeDraft, 'controls' | 'randomDelaySeconds' | 'runAfterAbsence' | 'zone'> & Pick<CheckDraft, 'command' | 'intervalSeconds' | 'shell'>> & { title?: string }
+export type EventPatch = Partial<Pick<TimeDraft, 'controls' | 'randomDelaySeconds' | 'runAfterAbsence' | 'zone'> & Pick<CheckDraft, 'command' | 'intervalSeconds' | 'shell'> & Omit<WebhookDraft, 'kind'>> & { title?: string }
+
+const draftForKind = { time: newTime, check: newCheck, webhook: newWebhook }
 
 /** The name of each value in the file, and so in a fault. */
 const FILE_KEYS: Record<keyof Required<EventPatch>, string> = {
@@ -25,6 +27,10 @@ const FILE_KEYS: Record<keyof Required<EventPatch>, string> = {
   command: 'check',
   shell: 'shell',
   intervalSeconds: 'every',
+  mode: 'webhook.mode',
+  signatureHeader: 'webhook.signature_header',
+  maxRunsPerHour: 'webhook.max_runs_per_hour',
+  dedupWindowSeconds: 'webhook.dedup_window_seconds',
 }
 const OWN_KEYS: Record<keyof OwnFields, readonly string[]> = {
   name: ['name'],
@@ -140,9 +146,13 @@ export function useAutomationForm(options: AutomationFormOptions) {
     clearRefused(field => Object.keys(patch).some(name => field === `${key}.${FILE_KEYS[name as keyof EventPatch]}`))
   })
   const addEvent = (kind: EventDraft['kind']): string => {
-    const event = kind === 'time' ? newTime() : newCheck()
+    const event = draftForKind[kind]()
     edit({ events: [...unwrap(state.events), event] })
     return event.key
+  }
+  const changeEventKind = (key: string, kind: EventDraft['kind']) => {
+    edit({ events: unwrap(state.events).map(event => event.key === key && event.kind !== kind ? { ...draftForKind[kind](), key, title: event.title } : event) })
+    clearRefused(field => field === key || field.startsWith(`${key}.`))
   }
   const removeEvent = (key: string) => batch(() => {
     setState(produce((fields) => {
@@ -175,6 +185,7 @@ export function useAutomationForm(options: AutomationFormOptions) {
     edit,
     editEvent,
     addEvent,
+    changeEventKind,
     removeEvent,
     limits,
     faults,

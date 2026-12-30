@@ -39,7 +39,10 @@ func newAutomationCommand() *cobra.Command {
 	familyFlag := func(fs *pflag.FlagSet) {
 		fs.Bool("family", false, "also each Automation that the runs of this one created, also through others, on every online machine")
 	}
-	cmd := cli.Group("automation", "Run agents at a time, or when a check finds a problem",
+	cmd := cli.Group("automation", "Run agents on a schedule, a failed check, or a webhook",
+		newAutomationWebhookCommand(),
+		newAutomationFireLeaf(),
+		newAutomationRelayLeaf(),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},

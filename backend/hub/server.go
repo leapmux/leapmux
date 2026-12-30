@@ -718,6 +718,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	layoutAuth := service.NewLayoutAuthChecker(st)
 	// wMgr is already built above, so the nudger can be constructed here and
 	// handed to the layout engine -- no post-construction injection.
+	wMgr.EnableMessagingListeners(hubClock)
 	reconcileNudger := service.NewReconcileNudger(wMgr, slog.Default())
 	layoutEngine := layout.NewEngine(st, broadcaster, layoutAuth,
 		layout.WithClock(func() time.Time { return hubClock.Now() }),
@@ -806,6 +807,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	mux.Handle(channelwire.WSRouteWorker, trackWebSocket(webSockets, service.NewWorkerStreamHandler(connectorSvc)))
 	mgmtSvc := service.NewWorkerManagementService(st, hasher, wMgr, workerEffects, mailSender, mailRenderer, setMgr, registrationApprovals)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, mgmtSvc)
+	mux.Handle(service.AutomationDoorbellRoute, connectorSvc.AutomationWebhookHandler(tokenValidator, reconcileNudger, false))
+	mux.Handle(service.AutomationMailboxRoute, connectorSvc.AutomationWebhookHandler(tokenValidator, reconcileNudger, true))
 
 	// Short-lived ceremony stores held in memory and swept periodically in Serve.
 	oauthStates := service.NewMemoryOAuthStateStore()

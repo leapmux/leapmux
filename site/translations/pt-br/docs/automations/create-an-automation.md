@@ -3,7 +3,7 @@ title: "Criar uma automação"
 description: "Crie uma automação no LeapMux: configure horários ou verificações, atraso aleatório, condição Only if, Quiet ou Tell Me e execução pela CLI."
 type: docs
 weight: 1
-source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
+source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
 ---
 
 Uma automação inicia um agente de programação em uma das suas máquinas em um horário programado, quando um comando de verificação falha ou quando você mesmo a inicia. Esta página mostra como criar uma automação e como as opções dela funcionam.
@@ -22,6 +22,7 @@ Você precisa de:
 3. Em **Starts on**, adicione um ou mais eventos:
    - **Time:** uma programação como `weekdays 09:00` ou `0 */6 * * *`, um fuso horário, um atraso em **Start** e o que fazer se a máquina estiver desligada (**Missed**).
    - **Check:** um comando e a frequência com que ele roda. Consulte [Verificações e condições](/docs/automations/checks/).
+   - **Webhook:** um endpoint HTTPS que inicia uma execução quando um sistema externo notifica o LeapMux. Consulte [Iniciar a partir de um webhook](#start-from-a-webhook).
 4. Em **Each run starts**, escolha a máquina, a pasta, o modo do Git, a função, o agente e as permissões.
    - Para **Create New Worktree** e **Create New Branch**, informe um **Branch prefix** (prefixo do branch). Cada execução cria um branch exclusivo que começa com esse prefixo.
    - Uma nova automação começa com os seus [padrões de inicialização](/docs/agents/permissions/#launch-defaults) para novas automações (agente, modelo, nível de esforço e permissões). Você pode alterá-los no formulário.
@@ -56,6 +57,23 @@ Em um evento de horário, **Start** define uma janela de atraso aleatório após
 - Uma condição roda antes de cada execução; por isso, para um evento de verificação, ela pode rodar a cada intervalo.
 - **Run Now** não consulta a condição. Essa opção inicia a execução diretamente.
 - A página [Verificações e condições](/docs/automations/checks/) mostra como escrever um comando **Only if** sem ocultar erros.
+
+## Iniciar a partir de um webhook {#start-from-a-webhook}
+
+Um evento de webhook inicia uma automação quando um script externo, um job de CI ou um serviço envia uma solicitação HTTPS ao Hub. Escolha um destes dois modos:
+
+| Modo | Escopo necessário | Corpo | Worker offline |
+| --- | --- | --- | --- |
+| **Doorbell** | `automation:fire` | Somente vazio | Retorna `503` |
+| **Sealed Mailbox** | `automation:deposit` | Payload com criptografia de ponta a ponta | Fica na fila do Hub por até 24 horas |
+
+{{< screenshot src="automation-webhook" alt="Caixa de diálogo da automação mostrando um evento Webhook com os modos Doorbell e Sealed Mailbox, URL do endpoint, controles de segredo de assinatura e limite de taxa" caption="Configure um evento de webhook Doorbell ou Sealed Mailbox em Starts on." >}}
+
+- **Doorbell:** Envia uma notificação vazia para acionar um Worker online. Use este modo quando a própria automação lê o estado mais recente (por exemplo, rodando `gh` ou `git fetch`).
+- **Sealed Mailbox:** Criptografa o corpo e os cabeçalhos da solicitação com a chave pública do Worker antes de enviá-los ao Hub; assim, o Hub armazena apenas o texto cifrado e coloca os eventos na fila enquanto o Worker está offline. A caixa de entrada de cada Worker comporta até 256 eventos pendentes ou 16 MiB.
+- **Segredo de assinatura:** Cada evento de webhook pode verificar uma assinatura HMAC-SHA256 no Worker. O Worker armazena o segredo fora do YAML da automação. Gerencie esse segredo no formulário ou com `leapmux automation webhook secret set`, `rotate` e `clear`.
+- **Limites de taxa e deduplicação:** Defina **Max runs per hour** no evento e envie um cabeçalho com o ID de entrega do emissor para evitar execuções duplicadas em novas tentativas. Inspecione entregas recentes com `leapmux automation webhook deliveries <automation>`.
+- **Disparar a partir de um script ou relay:** Rode `leapmux automation fire` para um Doorbell, `leapmux automation fire --seal` para criptografar e depositar um payload ou `leapmux automation relay` ao lado de um emissor externo de webhooks para verificar, selar e encaminhar eventos automaticamente. Conecte-se ao Worker uma vez enquanto ele estiver online para que a CLI fixe a chave pública do Worker; depois disso, você pode selar eventos mesmo enquanto o Worker estiver offline.
 
 ## Escolher Quiet ou Tell Me {#choose-quiet-or-tell-me}
 

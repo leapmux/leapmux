@@ -162,6 +162,7 @@ export interface BrowserDraftForm {
   checkoutPinId: string
   url: string
   networkWorkerId: string
+  profileId?: string
   error: string
 }
 

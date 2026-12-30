@@ -35,6 +35,11 @@ import (
 // This is the sibling of delegationProcedureScope; the two lists guard
 // opposite ends of the same interceptor.
 var publicProcedureRationale = map[string]string{
+	leapmuxv1connect.WorkerConnectorServiceClaimSealedAutomationEventsProcedure: "The Worker bearer reads unexpired sealed events from its own mailbox.",
+	leapmuxv1connect.WorkerConnectorServiceAckSealedAutomationEventsProcedure:   "The Worker bearer removes acknowledged events from its own mailbox.",
+	leapmuxv1connect.WorkerConnectorServiceRenewMessagingListenerProcedure:      "A Worker uses its bearer and current stream identity to acquire or renew an account listener lease.",
+	leapmuxv1connect.WorkerConnectorServiceReleaseMessagingListenerProcedure:    "A Worker uses its bearer and lease ID to release its own listener lease.",
+	leapmuxv1connect.WorkerConnectorServiceGetMessagingListenerProcedure:        "A Worker uses its bearer to read the current listener lease for a channel of its owner.",
 	// Unauthenticated by design: these are how a caller ACQUIRES a credential,
 	// so requiring one would be circular.
 	leapmuxv1connect.AuthServiceLoginProcedure:                           "credential-acquiring: verifies username/password itself",
@@ -318,6 +323,11 @@ func publicProceduresContainsConstant(constant string) bool {
 // constants; a service added here without an entry fails the test above, which
 // is the intended nudge.
 var knownProcedurePaths = map[string]string{
+	"WorkerConnectorServiceClaimSealedAutomationEventsProcedure":    leapmuxv1connect.WorkerConnectorServiceClaimSealedAutomationEventsProcedure,
+	"WorkerConnectorServiceAckSealedAutomationEventsProcedure":      leapmuxv1connect.WorkerConnectorServiceAckSealedAutomationEventsProcedure,
+	"WorkerConnectorServiceRenewMessagingListenerProcedure":         leapmuxv1connect.WorkerConnectorServiceRenewMessagingListenerProcedure,
+	"WorkerConnectorServiceReleaseMessagingListenerProcedure":       leapmuxv1connect.WorkerConnectorServiceReleaseMessagingListenerProcedure,
+	"WorkerConnectorServiceGetMessagingListenerProcedure":           leapmuxv1connect.WorkerConnectorServiceGetMessagingListenerProcedure,
 	"WorkerConnectorServicePublishTabProcedure":                     leapmuxv1connect.WorkerConnectorServicePublishTabProcedure,
 	"WorkerConnectorServiceReplacePublishedTabProcedure":            leapmuxv1connect.WorkerConnectorServiceReplacePublishedTabProcedure,
 	"WorkerConnectorServiceCancelTabPublicationProcedure":           leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure,

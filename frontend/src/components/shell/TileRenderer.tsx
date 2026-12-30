@@ -2371,6 +2371,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     networkWorkerId={networkWorkerId()}
                     ownerTabId={bt()?.ownerTabId ?? ''}
                     boundAgentId={bt()?.boundAgentId ?? ''}
+                    profileId={bt()?.profileId}
                     onScreen={browserOnScreen()}
                     archived={workspaceArchived()}
                     offline={bt()?.offline ?? false}

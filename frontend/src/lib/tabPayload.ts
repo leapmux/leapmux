@@ -58,6 +58,7 @@ export type TabPayloadView
       boundAgentId: string
       /** The network Worker, or empty to use the Worker that runs the browser. */
       networkWorkerId: string
+      profileId?: string
       /** When true, the tab previews a file or artifact with network access blocked. */
       offline?: boolean
       /** The Worker's revision. An optimistic creation has no revision yet. */
@@ -171,6 +172,7 @@ export function tabPayloadView(
       ownerTabId: kind.value.ownerTabId,
       boundAgentId: kind.value.boundAgentId,
       networkWorkerId: kind.value.networkWorkerId,
+      ...(kind.value.profileId ? { profileId: kind.value.profileId } : {}),
       ...(kind.value.offline
         ? { offline: true }
         : {}),
@@ -257,6 +259,7 @@ export function browserTabPayload(browser: {
    * network of the Worker that runs the browser. The Worker refuses its own id.
    */
   networkWorkerId: string
+  profileId?: string
   /** Hermetic offline mode (no external/LAN/loopback network access). */
   offline?: boolean
   /** Optional initial HTML or SVG document staged on tab creation. */
@@ -270,6 +273,7 @@ export function browserTabPayload(browser: {
         url: browser.url,
         boundAgentId: browser.boundAgentId,
         networkWorkerId: browser.networkWorkerId,
+        ...(browser.profileId ? { profileId: browser.profileId } : {}),
         ...(browser.offline
           ? { offline: true }
           : {}),

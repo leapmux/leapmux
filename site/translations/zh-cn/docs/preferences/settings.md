@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
+source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -67,6 +67,8 @@ LeapMux 会从列表中选用您的设备上已有的第一种字体。拖动字
 | **Turn-end sound** | 账户 | **Ding dong** | 当智能体完成轮次、等待您的回答或退出时播放提示音。 |
 | **Turn-end volume** | 账户 | 100% | 设置该提示音的音量。 |
 | **Desktop notifications** | 此设备 | 关闭 | 通过操作系统显示通知。开启时，LeapMux 会请求相应权限。 |
+| **Web Push** | 此设备（按 Worker） | 关闭 | 在 LeapMux 关闭时，直接从每个已订阅的 Worker 发送加密的浏览器推送通知。 |
+| **Messaging channels** | 账户 | 无 | 连接 Slack、Discord 或 Telegram 机器人，以远程接收提醒，并回应审批请求、回答问题（不涉及机密信息）。 |
 
 LeapMux 并非每次都会播放提示音：
 
@@ -79,7 +81,13 @@ LeapMux 并非每次都会播放提示音：
 - 当终端不在屏幕上且其通知模式为 **Normal** 时，终端提醒（OSC 9、777 或 99）会显示通知。终端响铃不会显示通知。
 - 当 LeapMux 窗口处于隐藏状态时，`leapmux notify` 命令会显示通知，除非发送该通知的标签页处于 **Muted** 模式。
 
-关闭该设置时，LeapMux 会在自己的窗口中显示这些消息。LeapMux 不发送推送通知，因此当手机上的 LeapMux 已关闭时，手机不会显示任何内容。
+关闭 **Desktop notifications** 时，LeapMux 会在自己的窗口中显示这些消息。
+
+为某个 Worker 开启 **Web Push** 后，每当出现审批请求、问题、自动化失败、轮次错误或 `leapmux notify` 通知时，即使该设备上的 LeapMux 已关闭，该 Worker 也会直接向您浏览器的推送服务发送采用 RFC 8291 加密的推送通知。点击推送通知会切换到或打开对应的 LeapMux 标签页。可以在 **Preferences → Notifications** 中按 Worker 订阅或取消订阅，或使用 `leapmux notification push list`、`test` 和 `remove` 查看、测试和移除订阅。
+
+使用 **Messaging channels** 时，您的 Worker 会在整个账户内共享加密封装的渠道配置。点击 **Add Channel…** 连接 Slack（使用 `xoxb-` 和 `xapp-` 令牌的 Socket Mode）、Discord（Gateway 机器人令牌）或 Telegram（长轮询机器人令牌和聊天 ID），选择要路由到该渠道的事件，并列出允许批准或拒绝审批请求的平台用户 ID。同一时间，每个渠道由一个在线的 Worker 持有 Hub 的活动监听租约；如果设置了可选的 **Preferred listener Worker** 且其在线，则优先使用该 Worker，并在其断开连接时自动故障转移。要求提供机密信息的请求只发送链接，不附带批准或拒绝按钮。可以在应用中管理渠道，或使用 `leapmux notification channel list`、`create`、`update`、`test` 和 `delete` 命令。
+
+{{< screenshot src="preferences-notifications" alt="Preferences 中的 Notifications 面板，显示 Turn-end sound、Desktop notifications、按 Worker 划分的 Web Push 订阅，以及面向整个账户的 Messaging channels" caption="配置按 Worker 划分的 Web Push 订阅，以及面向整个账户的 Slack、Discord 或 Telegram 消息渠道。" >}}
 
 ## 聊天与 composer（Chat & Composer） {#chat--composer}
 

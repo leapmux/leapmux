@@ -1141,7 +1141,7 @@ func TestPeriodicLoops_StopWaitsForThePassInProgress(t *testing.T) {
 func TestShutdown_WaitsForEveryLoop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		loops := newPeriodicLoops(t.Context())
-		ended := 0
+		var ended atomic.Int32
 		for i := range 3 {
 			loops.start("slow", func(ctx context.Context) <-chan struct{} {
 				done := make(chan struct{})
@@ -1149,13 +1149,13 @@ func TestShutdown_WaitsForEveryLoop(t *testing.T) {
 					defer close(done)
 					<-ctx.Done()
 					time.Sleep(time.Duration(i+1) * 100 * time.Millisecond)
-					ended++
+					ended.Add(1)
 				}()
 				return done
 			})
 		}
 		loops.stop(nil)
-		assert.Equal(t, 3, ended)
+		assert.Equal(t, int32(3), ended.Load())
 	})
 }
 

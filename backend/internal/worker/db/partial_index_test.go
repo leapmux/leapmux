@@ -462,6 +462,19 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
+			name:  "HasAutomationWebhookDeliveryKey",
+			index: "idx_automation_webhook_deliveries_dedup",
+			seek:  "SEARCH automation_webhook_deliveries USING INDEX idx_automation_webhook_deliveries_dedup (automation_id=? AND event_id=? AND delivery_key=?)",
+			run: func(t *testing.T) {
+				found, err := q.HasAutomationWebhookDeliveryKey(t.Context(), queries.HasAutomationWebhookDeliveryKeyParams{
+					AutomationID: "automation", EventID: "event", DeliveryKey: "delivery",
+					Since: sqltime.NewSQLiteTime(time.Unix(0, 0)), Started: leapmuxv1.AutomationWebhookDeliveryStatus_AUTOMATION_WEBHOOK_DELIVERY_STATUS_STARTED,
+				})
+				require.NoError(t, err)
+				assert.False(t, found)
+			},
+		},
+		{
 			name:  "GetRunOfTab",
 			index: "idx_automation_runs_agent",
 			seek:  "SEARCH automation_runs USING INDEX idx_automation_runs_agent (agent_id=?)",
@@ -743,7 +756,7 @@ func TestEveryQueryRepeatsThePartialIndexPredicateItNeeds(t *testing.T) {
 		}
 	}
 	require.NoError(t, errors.Join(rows.Err(), rows.Close()))
-	require.Len(t, terms, 9, "the schema declares inequality-family partial indexes on nine tables")
+	require.Len(t, terms, 10, "the schema declares inequality-family partial indexes on ten tables")
 
 	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))
 	require.NoError(t, err)

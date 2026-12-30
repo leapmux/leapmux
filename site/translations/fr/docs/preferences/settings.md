@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 034fbe944f6ec8e1f8e655f9d72ed8d87c68eebc
+source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -67,6 +67,8 @@ Après vos polices à chasse fixe, LeapMux essaie sa police intégrée **Hack NF
 | **Turn-end sound** | Compte | **Ding dong** | Joue un son lorsqu’un agent termine un tour, attend votre réponse ou s’arrête. |
 | **Turn-end volume** | Compte | 100 % | Définit le volume de ce son. |
 | **Desktop notifications** | Cet appareil | Désactivé | Affiche des notifications de votre système d’exploitation. LeapMux demande l’autorisation lorsque vous activez ce paramètre. |
+| **Web Push** | Cet appareil (par Worker) | Désactivé | Envoie des notifications push chiffrées vers le navigateur directement depuis chaque Worker abonné lorsque LeapMux est fermé. |
+| **Messaging channels** | Compte | Aucun | Connecte des bots Slack, Discord ou Telegram pour recevoir des alertes et répondre à distance aux demandes d’approbation et aux questions ne portant pas sur un secret. |
 
 LeapMux ne joue pas le son à chaque fois :
 
@@ -79,7 +81,13 @@ Lorsque **Desktop notifications** est activé, deux éléments affichent une not
 - Une alerte de terminal (OSC 9, 777 ou 99) en affiche une lorsque ce terminal n’est pas à l’écran et que son mode de notification est **Normal**. Le signal sonore d’un terminal n’en affiche pas.
 - La commande `leapmux notify` en affiche une lorsque la fenêtre de LeapMux est masquée, sauf si l’onglet qui envoie la notification est en mode **Muted**.
 
-Lorsque ce paramètre est désactivé, LeapMux affiche ces messages dans sa propre fenêtre. LeapMux n’envoie aucune notification push : un téléphone n’affiche donc rien tant que LeapMux y est fermé.
+Lorsque **Desktop notifications** est désactivé, LeapMux affiche ces messages dans sa propre fenêtre.
+
+Lorsque **Web Push** est activé pour un Worker, ce Worker envoie des notifications push chiffrées selon la norme RFC 8291 directement au service push de votre navigateur à chaque demande d’approbation, question, échec d’automatisation, erreur de tour ou appel à `leapmux notify`, même lorsque LeapMux est fermé sur cet appareil. Cliquer sur une notification push met au premier plan ou ouvre l’onglet LeapMux concerné. Abonnez-vous ou désabonnez-vous par Worker dans **Preferences → Notifications**, ou gérez les abonnements avec `leapmux notification push list`, `test` et `remove`.
+
+Avec **Messaging channels**, vos Workers partagent la configuration scellée des canaux sur l’ensemble de votre compte. Cliquez sur **Add Channel…** pour connecter Slack (Socket Mode avec les jetons `xoxb-` et `xapp-`), Discord (jeton de bot Gateway) ou Telegram (jeton de bot en long polling et ID de discussion), choisissez les événements transmis au canal et indiquez les ID d’utilisateurs de la plateforme autorisés à approuver ou refuser les demandes d’approbation. Pour chaque canal, un seul Worker en ligne à la fois détient le bail d’écoute actif du Hub : LeapMux utilise votre **Preferred listener Worker** facultatif lorsqu’il est en ligne et bascule automatiquement vers un autre Worker lorsque ce Worker se déconnecte. Les demandes qui réclament un secret envoient uniquement un lien, sans boutons d’approbation ni de refus. Gérez les canaux dans l’application ou avec `leapmux notification channel list`, `create`, `update`, `test` et `delete`.
+
+{{< screenshot src="preferences-notifications" alt="Le panneau Notifications dans Preferences affichant Turn-end sound, Desktop notifications, les abonnements Web Push par Worker et les Messaging channels à l’échelle du compte" caption="Configurez les abonnements Web Push par Worker et les canaux de messagerie Slack, Discord ou Telegram pour l’ensemble du compte." >}}
 
 ## Discussion et composer (Chat & Composer) {#chat--composer}
 

@@ -627,6 +627,10 @@ func (t automationTests) RenderText(w io.Writer) error {
 		if i > 0 {
 			p.b.WriteString("\n")
 		}
+		if test.Answer == "skipped" {
+			p.line(0, "%s", test.Failure)
+			continue
+		}
 		details := automation.DurationText((time.Duration(test.DurationMS) * time.Millisecond).Round(time.Millisecond))
 		if test.ExitCode != nil {
 			details = fmt.Sprintf("exit code %d, %s", *test.ExitCode, details)
@@ -693,7 +697,13 @@ func runAutomationTest(inv *cli.Invocation) (any, error) {
 			workerID, spec = found.machine.id, resp.GetSpec()
 		}
 		commands := automationCommandsOf(spec)
-		if len(commands) == 0 {
+		var skipped []automationTest
+		for _, event := range spec.GetEvents() {
+			if event.GetWebhook() != nil {
+				skipped = append(skipped, automationTest{Answer: "skipped", Failure: "webhook event (skipped by local test)"})
+			}
+		}
+		if len(commands) == 0 && len(skipped) == 0 {
 			return cli.Usagef("%s has no check and no condition, so there is no command to test.", spec.GetName())
 		}
 		result.Tests = make([]automationTest, len(commands))
@@ -713,7 +723,9 @@ func runAutomationTest(inv *cli.Invocation) (any, error) {
 				return err
 			})
 		}
-		return g.Wait()
+		err := g.Wait()
+		result.Tests = append(result.Tests, skipped...)
+		return err
 	})
 	if err != nil {
 		return nil, err

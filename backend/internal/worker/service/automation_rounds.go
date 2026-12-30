@@ -88,6 +88,7 @@ func (e *AutomationEngine) runLoop(ctx context.Context) {
 	var nextEvent, nextLook time.Time
 	for readsEvents := true; ; {
 		e.handleDue()
+		e.startDueWebhooks()
 		if readsEvents {
 			nextEvent = e.startDueRounds()
 		}
@@ -550,6 +551,7 @@ func (svc *Service) NoteHubConnection(connected bool) {
 		return
 	}
 	signal(svc.automations.eventsMoved)
+	svc.NoteAutomationNudge(nil)
 	svc.automations.cleanUpSoon()
 	svc.TriggerAutomationWorkspaces()
 }

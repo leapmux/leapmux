@@ -58,6 +58,8 @@ export interface BrowserControlBannerProps {
   windowShown?: boolean | undefined
   /** Why neither button can act, such as an archived workspace. Undefined while they can. */
   disabledReason: string | undefined
+  handBackDisabledReason?: string | undefined
+  handBackTarget?: string | undefined
   /** A control change is on its way: the button waits for it. */
   busy: boolean
   onTakeControl: () => void
@@ -75,6 +77,7 @@ export interface BrowserControlBannerProps {
 /** The banner's one button: Take Control or Hand Back. */
 const ControlButton: Component<{
   label: string
+  accessibleLabel?: string | undefined
   icon: LucideIcon
   testId: string
   disabledReason: string | undefined
@@ -89,6 +92,7 @@ const ControlButton: Component<{
       type="button"
       class={`outline small ${styles.labeledButton}`}
       data-testid={props.testId}
+      aria-label={props.accessibleLabel}
       disabled={props.disabledReason !== undefined || props.busy}
       onClick={() => props.onClick()}
       ref={el => props.buttonRef?.(el)}
@@ -178,7 +182,8 @@ export const BrowserControlBanner: Component<BrowserControlBannerProps> = (props
             testId={isAgent()
               ? 'browser-take-control'
               : 'browser-hand-back'}
-            disabledReason={props.disabledReason}
+            disabledReason={props.disabledReason ?? (isUser() ? props.handBackDisabledReason : undefined)}
+            accessibleLabel={isUser() && props.handBackTarget ? `Hand back to ${props.handBackTarget}` : undefined}
             busy={props.busy}
             onClick={() => (isAgent()
               ? props.onTakeControl()

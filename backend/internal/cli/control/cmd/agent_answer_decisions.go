@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/controlprompt"
 )
 
 // addPlanApprovalFlags registers the flags that an approval of a plan
@@ -62,28 +63,7 @@ func refusePermissions(prompt *leapmuxv1.ControlPrompt) error {
 }
 
 func decisionOf(kind any) *leapmuxv1.ControlDecision {
-	switch kind := kind.(type) {
-	case *leapmuxv1.PermissionDecision:
-		return &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Permission{Permission: kind}}
-	case *leapmuxv1.PlanDecision:
-		return &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Plan{Plan: kind}}
-	case *leapmuxv1.QuestionDecision:
-		return &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: kind}}
-	case *leapmuxv1.ElicitationDecision:
-		return &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Elicitation{Elicitation: kind}}
-	case *leapmuxv1.DialogDecision:
-		return &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Dialog{Dialog: kind}}
-	}
-	panic(fmt.Sprintf("cmd: no decision kind %T", kind))
-}
-
-// firstOptionOfKind returns the first option of kind, or nil.
-func firstOptionOfKind(options []*leapmuxv1.PermissionOption, kind leapmuxv1.PermissionOptionKind) *leapmuxv1.PermissionOption {
-	i := slices.IndexFunc(options, func(o *leapmuxv1.PermissionOption) bool { return o.GetKind() == kind })
-	if i < 0 {
-		return nil
-	}
-	return options[i]
+	return controlprompt.Decision(kind)
 }
 
 // answerHint is the hint that points at `agent answer --option`.
@@ -101,25 +81,23 @@ func approveDecision(prompt *leapmuxv1.ControlPrompt, settings planSettings) (*l
 	if err := refusePlanSettings(prompt, settings); err != nil {
 		return nil, err
 	}
+	decision, err := controlprompt.ApproveDecision(prompt)
+	if err == nil {
+		if plan := decision.GetPlan(); plan != nil {
+			plan.PermissionMode, plan.ClearContext = settings.permissionMode, settings.clearContext
+		}
+		return decision, nil
+	}
 	switch kind := prompt.GetKind().(type) {
 	case *leapmuxv1.ControlPrompt_Permission:
-		option := firstOptionOfKind(kind.Permission.GetOptions(), leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE)
-		if option == nil {
-			return nil, cli.Usagef("the request offers no one-time approval").WithHint(answerHint)
-		}
-		return decisionOf(&leapmuxv1.PermissionDecision{OptionId: option.GetOptionId()}), nil
-	case *leapmuxv1.ControlPrompt_Plan:
-		return decisionOf(&leapmuxv1.PlanDecision{Approve: true, PermissionMode: settings.permissionMode, ClearContext: settings.clearContext}), nil
+		return nil, cli.Usagef("the request offers no one-time approval").WithHint(answerHint)
 	case *leapmuxv1.ControlPrompt_Dialog:
 		if kind.Dialog.GetVariant() == leapmuxv1.DialogVariant_DIALOG_VARIANT_SECRET {
 			return nil, cli.Usagef("the dialog asks for a secret").
 				WithHint(`type it at the prompt of "leapmux agent answer <agent> <request>"`)
 		}
-		if variant := kind.Dialog.GetVariant(); variant != leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM && variant != leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED {
-			return nil, cli.Usagef("the dialog asks for text").
-				WithHint(`give it with "leapmux agent answer <agent> <request> <text>"`)
-		}
-		return decisionOf(&leapmuxv1.DialogDecision{Action: leapmuxv1.DialogAction_DIALOG_ACTION_CONFIRM}), nil
+		return nil, cli.Usagef("the dialog asks for text").
+			WithHint(`give it with "leapmux agent answer <agent> <request> <text>"`)
 	case *leapmuxv1.ControlPrompt_Elicitation:
 		return elicitationAccept(kind.Elicitation, nil, "", nil)
 	case *leapmuxv1.ControlPrompt_Question:
@@ -129,56 +107,39 @@ func approveDecision(prompt *leapmuxv1.ControlPrompt, settings planSettings) (*l
 	return nil, cli.Usagef("a %s request takes no approval", controlPromptKind(prompt))
 }
 
-// denyDecision is the decision of `agent deny`:
-//
-//   - A permission prompt: its first one-time refusal, with the reason.
-//   - A plan: the refusal, with what to change.
-//   - A question: the refusal to answer, with the reason.
-//   - An MCP elicitation: the decline.
-//   - A dialog: the refusal of a confirm dialog, or the cancel of another.
-//
-// The files at paths go with the reason of a permission prompt or a plan. An
-// MCP elicitation and a dialog take no reason.
 func denyDecision(prompt *leapmuxv1.ControlPrompt, message string, paths []string) (*leapmuxv1.ControlDecision, error) {
-	switch kind := prompt.GetKind().(type) {
-	case *leapmuxv1.ControlPrompt_Permission:
-		option := firstOptionOfKind(kind.Permission.GetOptions(), leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE)
-		if option == nil {
+	decision, err := controlprompt.DenyDecision(prompt)
+	switch prompt.GetKind().(type) {
+	case *leapmuxv1.ControlPrompt_Permission, *leapmuxv1.ControlPrompt_Plan:
+		if err != nil {
 			return nil, cli.Usagef("the request offers no one-time refusal").WithHint(answerHint)
 		}
 		attachments, err := readRefusalAttachments(message, paths)
 		if err != nil {
 			return nil, err
 		}
-		return decisionOf(&leapmuxv1.PermissionDecision{OptionId: option.GetOptionId(), Feedback: message, Attachments: attachments}), nil
-	case *leapmuxv1.ControlPrompt_Plan:
-		attachments, err := readRefusalAttachments(message, paths)
-		if err != nil {
-			return nil, err
+		if permission := decision.GetPermission(); permission != nil {
+			permission.Feedback, permission.Attachments = message, attachments
+		} else {
+			plan := decision.GetPlan()
+			plan.Feedback, plan.Attachments = message, attachments
 		}
-		return decisionOf(&leapmuxv1.PlanDecision{Feedback: message, Attachments: attachments}), nil
+		return decision, nil
 	}
 	if len(paths) > 0 {
 		return nil, cli.Usagef("the refusal of a %s takes no files, so --attach does not apply", controlPromptKind(prompt))
 	}
-	switch prompt.GetKind().(type) {
-	case *leapmuxv1.ControlPrompt_Question:
-		return decisionOf(&leapmuxv1.QuestionDecision{Cancelled: true, Feedback: message}), nil
+	if question := decision.GetQuestion(); question != nil {
+		question.Feedback = message
+		return decision, nil
 	}
 	if message != "" {
 		return nil, cli.Usagef("a %s takes no reason, so --message does not apply", controlPromptKind(prompt))
 	}
-	switch kind := prompt.GetKind().(type) {
-	case *leapmuxv1.ControlPrompt_Elicitation:
-		return decisionOf(&leapmuxv1.ElicitationDecision{Action: leapmuxv1.ElicitationAction_ELICITATION_ACTION_DECLINE}), nil
-	case *leapmuxv1.ControlPrompt_Dialog:
-		action := leapmuxv1.DialogAction_DIALOG_ACTION_CANCEL
-		if variant := kind.Dialog.GetVariant(); variant == leapmuxv1.DialogVariant_DIALOG_VARIANT_CONFIRM || variant == leapmuxv1.DialogVariant_DIALOG_VARIANT_UNSPECIFIED {
-			action = leapmuxv1.DialogAction_DIALOG_ACTION_REFUSE
-		}
-		return decisionOf(&leapmuxv1.DialogDecision{Action: action}), nil
+	if err != nil {
+		return nil, cli.Usagef("a %s request takes no refusal", controlPromptKind(prompt))
 	}
-	return nil, cli.Usagef("a %s request takes no refusal", controlPromptKind(prompt))
+	return decision, nil
 }
 
 // readRefusalAttachments reads the files that go with message, the reason of a
@@ -263,9 +224,12 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 		if err != nil {
 			return nil, err
 		}
-		return decisionOf(&leapmuxv1.PermissionDecision{
-			OptionId: p.Permission.GetOptions()[n-1].GetOptionId(), Feedback: spec.message, Attachments: attachments,
-		}), nil
+		decision, err := controlprompt.AnswerDecision(prompt, p.Permission.GetOptions()[n-1].GetOptionId())
+		if err != nil {
+			return nil, err
+		}
+		decision.GetPermission().Feedback, decision.GetPermission().Attachments = spec.message, attachments
+		return decision, nil
 	case *leapmuxv1.ControlPrompt_Plan:
 		if err := refuseTexts(spec, kind); err != nil {
 			return nil, err
@@ -283,10 +247,14 @@ func answerDecision(prompt *leapmuxv1.ControlPrompt, spec answerSpec) (*leapmuxv
 			return nil, err
 		}
 		choice := p.Plan.GetChoices()[n-1]
-		return decisionOf(&leapmuxv1.PlanDecision{
-			Approve: choice.GetEffect() == leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_APPROVE, ChoiceId: choice.GetId(), Feedback: spec.message, Attachments: attachments,
-			PermissionMode: spec.settings.permissionMode, ClearContext: spec.settings.clearContext,
-		}), nil
+		decision, err := controlprompt.AnswerDecision(prompt, choice.GetId())
+		if err != nil {
+			return nil, err
+		}
+		plan := decision.GetPlan()
+		plan.Feedback, plan.Attachments = spec.message, attachments
+		plan.PermissionMode, plan.ClearContext = spec.settings.permissionMode, spec.settings.clearContext
+		return decision, nil
 	case *leapmuxv1.ControlPrompt_Question:
 		questions := p.Question.GetQuestions()
 		answers, err := questionAnswers(questions, spec)

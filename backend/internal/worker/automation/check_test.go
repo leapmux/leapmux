@@ -222,7 +222,9 @@ func TestCheckRunner_NoControlContext(t *testing.T) {
 	t.Setenv("GIT_OPTIONAL_LOCKS", "1")
 	t.Setenv("LM_ORDINARY", "stays")
 	t.Setenv("HOME", t.TempDir())
-	dir := realPath(t, t.TempDir())
+	// The check must get this repository's LeapMux directory even when TMPDIR
+	// lies inside the developer's own worktree.
+	dir := realPath(t, testutil.NewGitRepo(t))
 	outcome, err := NewCheckRunner(quartz.NewReal()).Run(testutil.WallClockContext(t), &leapmuxv1.AutomationCheck{Shell: "/bin/sh", Command: "env > environment"}, dir)
 	require.NoError(t, err)
 	require.Empty(t, outcome.GetFailure())

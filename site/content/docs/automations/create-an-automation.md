@@ -21,6 +21,7 @@ You need:
 3. Under **Starts on**, add one or more events:
    - **Time:** a schedule such as `weekdays 09:00` or `0 */6 * * *`, a time zone, a **Start** delay, and what to do if the machine was off (**Missed**).
    - **Check:** a command and how often to run it. See [Checks and Conditions](/docs/automations/checks/).
+   - **Webhook:** an HTTPS endpoint that starts a run when an external system notifies LeapMux. See [Start from a webhook](#start-from-a-webhook).
 4. Under **Each run starts**, choose the machine, the folder, the Git mode, the role, the agent, and the permissions.
    - For **Create New Worktree** and **Create New Branch**, enter a **Branch prefix**. Each run creates a unique branch that starts with this prefix.
    - A new Automation starts with your [launch defaults](/docs/agents/permissions/#launch-defaults) for new Automations (agent, model, effort, and permissions). You can change them in the form.
@@ -55,6 +56,23 @@ In a time event, **Start** sets a random delay window after the scheduled time, 
 - A condition runs before each run, so for a check event it can run at each interval.
 - **Run Now** does not ask the condition. It starts the run directly.
 - [Checks and Conditions](/docs/automations/checks/) shows how to write an **Only if** command without hiding errors.
+
+## Start from a webhook
+
+A webhook event starts an Automation when an external script, CI job, or service sends an HTTPS request to the Hub. Choose one of two modes:
+
+| Mode | Scope required | Body | Offline Worker |
+| --- | --- | --- | --- |
+| **Doorbell** | `automation:fire` | Empty only | Returns `503` |
+| **Sealed Mailbox** | `automation:deposit` | End-to-end encrypted payload | Queued on the Hub for up to 24 hours |
+
+{{< screenshot src="automation-webhook" alt="The Automation dialog showing a Webhook event with Doorbell and Sealed Mailbox modes, endpoint URL, signing secret controls, and rate limit" caption="Configure a Doorbell or Sealed Mailbox webhook event inside Starts on." >}}
+
+- **Doorbell:** Sends an empty notification to wake an online Worker. Use it when the Automation reads the latest state itself (for example, running `gh` or `git fetch`).
+- **Sealed Mailbox:** Encrypts the request body and headers to the Worker's public key before sending them to the Hub, so the Hub stores only ciphertext and queues events while the Worker is offline. Each Worker mailbox holds up to 256 pending events or 16 MiB.
+- **Signing secret:** Each webhook event can verify an HMAC-SHA256 signature on the Worker. The Worker stores the secret outside the Automation YAML. Manage it in the form or with `leapmux automation webhook secret set`, `rotate`, and `clear`.
+- **Rate limits and deduplication:** Set **Max runs per hour** on the event, and send a producer delivery ID header to prevent duplicate runs on retries. Inspect recent deliveries with `leapmux automation webhook deliveries <automation>`.
+- **Trigger from a script or relay:** Run `leapmux automation fire` for a Doorbell, `leapmux automation fire --seal` to encrypt and deposit a payload, or `leapmux automation relay` beside an external webhook producer to verify, seal, and forward events automatically. Connect to the Worker once while it is online so the CLI pins its public key; you can then seal events even while the Worker is offline.
 
 ## Choose Quiet or Tell Me
 

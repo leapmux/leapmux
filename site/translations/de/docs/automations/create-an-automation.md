@@ -3,7 +3,7 @@ title: "Eine Automatisierung erstellen"
 description: "Eine Automatisierung in LeapMux erstellen: Zeitplan oder Prüfung, zufällige Verzögerung, Bedingung, Benachrichtigungen und Start über die CLI."
 type: docs
 weight: 1
-source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
+source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
 ---
 
 Eine Automatisierung startet einen Coding-Agent auf einem Ihrer Rechner nach einem Zeitplan, wenn ein Prüfbefehl fehlschlägt oder wenn Sie die Automatisierung selbst starten. Diese Seite zeigt, wie Sie eine Automatisierung erstellen und wie ihre Optionen funktionieren.
@@ -22,6 +22,7 @@ Sie benötigen:
 3. Fügen Sie unter **Starts on** ein oder mehrere Ereignisse hinzu:
    - **Time:** ein Zeitplan wie `weekdays 09:00` oder `0 */6 * * *`, eine Zeitzone, eine Verzögerung unter **Start** und das Verhalten, wenn der Rechner ausgeschaltet war (**Missed**).
    - **Check:** ein Befehl und das Intervall, in dem er läuft. Siehe [Prüfungen und Bedingungen](/docs/automations/checks/).
+   - **Webhook:** ein HTTPS-Endpunkt, der eine Ausführung startet, wenn ein externes System LeapMux benachrichtigt. Siehe [Über einen Webhook starten](#start-from-a-webhook).
 4. Wählen Sie unter **Each run starts** den Rechner, den Ordner, den Git-Modus, die Rolle, den Agent und die Berechtigungen aus.
    - Geben Sie für **Create New Worktree** und **Create New Branch** ein **Branch prefix** ein. Jede Ausführung erstellt einen eindeutigen Branch, der mit diesem Branch-Präfix beginnt.
    - Eine neue Automatisierung startet mit Ihren [Startstandards](/docs/agents/permissions/#launch-defaults) für neue Automatisierungen (Agent, Modell, Denkaufwand und Berechtigungen). Sie können diese im Formular ändern.
@@ -56,6 +57,23 @@ Bei einem Zeitereignis legt **Start** ein Zeitfenster für eine zufällige Verz�
 - Eine Bedingung läuft vor jeder Ausführung. Bei einem Prüfereignis kann sie also in jedem Intervall laufen.
 - **Run Now** fragt die Bedingung nicht ab, sondern startet die Ausführung direkt.
 - Die Seite [Prüfungen und Bedingungen](/docs/automations/checks/) zeigt, wie Sie einen **Only if**-Befehl schreiben, ohne Fehler zu verbergen.
+
+## Über einen Webhook starten {#start-from-a-webhook}
+
+Ein Webhook-Ereignis startet eine Automatisierung, wenn ein externes Skript, ein CI-Job oder ein Dienst eine HTTPS-Anfrage an den Hub sendet. Wählen Sie einen von zwei Modi:
+
+| Modus | Erforderliche Berechtigung | Body | Offline-Worker |
+| --- | --- | --- | --- |
+| **Doorbell** | `automation:fire` | Nur leer | Gibt `503` zurück |
+| **Sealed Mailbox** | `automation:deposit` | Ende-zu-Ende-verschlüsselte Nutzdaten | Bis zu 24 Stunden in der Warteschlange des Hubs |
+
+{{< screenshot src="automation-webhook" alt="Der Automatisierungsdialog mit einem Webhook-Ereignis, den Modi Doorbell und Sealed Mailbox, der Endpunkt-URL, den Steuerelementen für das Signatur-Secret und dem Ratenlimit" caption="Konfigurieren Sie ein Doorbell- oder Sealed-Mailbox-Webhook-Ereignis unter Starts on." >}}
+
+- **Doorbell:** Sendet eine leere Benachrichtigung, um einen Worker aufzuwecken, der online ist. Verwenden Sie diesen Modus, wenn die Automatisierung den aktuellen Zustand selbst liest (zum Beispiel mit `gh` oder `git fetch`).
+- **Sealed Mailbox:** Verschlüsselt den Body und die Header der Anfrage mit dem öffentlichen Schlüssel des Workers, bevor sie an den Hub gesendet werden. Der Hub speichert daher nur Chiffretext und reiht Ereignisse in eine Warteschlange ein, solange der Worker offline ist. Das Postfach jedes Workers fasst bis zu 256 ausstehende Ereignisse oder 16 MiB.
+- **Signatur-Secret:** Jedes Webhook-Ereignis kann eine HMAC-SHA256-Signatur auf dem Worker prüfen. Der Worker speichert das Secret außerhalb der YAML-Datei der Automatisierung. Verwalten Sie es im Formular oder mit `leapmux automation webhook secret set`, `rotate` und `clear`.
+- **Ratenlimits und Deduplizierung:** Legen Sie für das Ereignis **Max runs per hour** fest und senden Sie einen Header mit einer Zustellungs-ID des Absenders, um doppelte Ausführungen bei Wiederholungsversuchen zu verhindern. Prüfen Sie die letzten Zustellungen mit `leapmux automation webhook deliveries <automation>`.
+- **Über ein Skript oder ein Relay auslösen:** Führen Sie `leapmux automation fire` für eine Doorbell aus, `leapmux automation fire --seal` zum Verschlüsseln und Hinterlegen von Nutzdaten oder `leapmux automation relay` neben einem externen Webhook-Absender, um Ereignisse automatisch zu prüfen, zu verschlüsseln und weiterzuleiten. Verbinden Sie sich einmal mit dem Worker, während er online ist, damit die CLI seinen öffentlichen Schlüssel pinnt. Danach können Sie Ereignisse auch dann verschlüsseln, wenn der Worker offline ist.
 
 ## Quiet oder Tell Me wählen {#choose-quiet-or-tell-me}
 

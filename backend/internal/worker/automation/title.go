@@ -12,7 +12,21 @@ import (
 // EventTitle returns the title of an event as a person reads it. A time without a title of its own has its schedule as the
 // title, such as "Weekdays at 09:00".
 func EventTitle(event *leapmuxv1.AutomationEvent) string {
+	if webhook := event.GetWebhook(); webhook != nil {
+		return cmp.Or(event.GetTitle(), "Webhook")
+	}
 	return cmp.Or(event.GetTitle(), ScheduleText(event.GetTime().GetExpression()))
+}
+
+func WebhookModeText(mode leapmuxv1.AutomationWebhookMode) string {
+	switch mode {
+	case leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_DOORBELL:
+		return "doorbell"
+	case leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX:
+		return "mailbox"
+	default:
+		return ""
+	}
 }
 
 // ScheduleText returns what a person reads for a schedule, such as "Weekdays at 09:00". An expression that has neither form

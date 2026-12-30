@@ -3,7 +3,7 @@ title: "创建自动化"
 description: "在 LeapMux 中创建自动化：设置计划或检查、添加随机延迟或 Only if 条件、选择 Quiet 或 Tell Me，以及从命令行运行自动化。"
 type: docs
 weight: 1
-source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
+source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
 ---
 
 自动化可以在您的一台机器上按计划、在检查命令失败时，或由您手动启动编程智能体。本页介绍如何创建自动化，以及各项选项的作用。
@@ -22,6 +22,7 @@ source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 3. 在 **Starts on** 下方添加一个或多个事件：
    - **Time：**\ 定时计划（例如 `weekdays 09:00` 或 `0 */6 * * *`）、时区、**Start** 延迟，以及机器关机时的处理方式（**Missed**）。
    - **Check：**\ 检查命令及其运行频率。请参阅[检查与条件](/docs/automations/checks/)。
+   - **Webhook：**\ 一个 HTTPS 端点，在外部系统通知 LeapMux 时启动一次运行。请参阅[通过 webhook 启动](#start-from-a-webhook)。
 4. 在 **Each run starts** 下方选择机器、文件夹、Git 模式、角色、智能体和权限。
    - 对于 **Create New Worktree** 和 **Create New Branch**，请输入一个 **Branch prefix**。每次运行都会创建一个以此分支前缀开头的唯一分支。
    - 新建自动化默认使用您为新自动化设置的[启动默认值](/docs/agents/permissions/#launch-defaults)（智能体、模型、推理强度和权限）。您可以在表单中更改这些设置。
@@ -56,6 +57,23 @@ source_blob: 92031f02a7168732f433a5f9cba8e5bc69edb9fb
 - 条件在每次运行前执行，因此对于检查事件，它可能在每个检查间隔都执行。
 - **Run Now** 不会检查条件，而是直接启动运行。
 - [检查与条件](/docs/automations/checks/)说明了如何编写不会掩盖错误的 **Only if** 命令。
+
+## 通过 webhook 启动 {#start-from-a-webhook}
+
+当外部脚本、CI 作业或服务向 Hub 发送 HTTPS 请求时，webhook 事件会启动自动化。选择以下两种模式之一：
+
+| 模式 | 所需权限 | 请求正文 | Worker 离线时 |
+| --- | --- | --- | --- |
+| **Doorbell** | `automation:fire` | 仅限空正文 | 返回 `503` |
+| **Sealed Mailbox** | `automation:deposit` | 端到端加密的载荷 | 在 Hub 上排队，最多保留 24 小时 |
+
+{{< screenshot src="automation-webhook" alt="自动化对话框，显示一个 Webhook 事件，包含 Doorbell 和 Sealed Mailbox 模式、端点 URL、签名密钥控件以及速率限制" caption="在 Starts on 中配置 Doorbell 或 Sealed Mailbox 类型的 webhook 事件。" >}}
+
+- **Doorbell：**\ 发送一条空通知以唤醒在线的 Worker。适用于由自动化自行读取最新状态的情况（例如运行 `gh` 或 `git fetch`）。
+- **Sealed Mailbox：**\ 发送到 Hub 之前，使用 Worker 的公钥加密请求正文和标头，因此 Hub 只存储密文，并在 Worker 离线时将事件排队暂存。每个 Worker 的邮箱最多可存放 256 个待处理事件或 16 MiB 数据。
+- **签名密钥：**\ 每个 webhook 事件都可以在 Worker 上验证 HMAC-SHA256 签名。Worker 将该密钥存储在自动化 YAML 文件之外。可以在表单中管理该密钥，或使用 `leapmux automation webhook secret set`、`rotate` 和 `clear` 命令。
+- **速率限制与去重：**\ 在事件上设置 **Max runs per hour**，并发送由发送方提供的投递 ID 标头，以防止重试时重复触发运行。使用 `leapmux automation webhook deliveries <automation>` 可查看最近的投递记录。
+- **通过脚本或转发程序触发：**\ 运行 `leapmux automation fire` 触发 Doorbell，运行 `leapmux automation fire --seal` 加密并投递载荷，或在外部 webhook 发送方旁运行 `leapmux automation relay`，以自动验证、加密封装并转发事件。在 Worker 在线时先连接一次，以便 CLI 固定该 Worker 的公钥；此后即使该 Worker 离线，也可以加密封装事件。
 
 ## 选择 Quiet 或 Tell Me {#choose-quiet-or-tell-me}
 

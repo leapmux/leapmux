@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -232,11 +233,13 @@ func (plan controlResponsePlan) isPlanPrompt() bool {
 // The answer row stores the decision for the transcript, including when a
 // Worker restart interrupts recording (controlResponsePlanFromAnswer).
 type workerAnswer struct {
-	claimToken   string
-	content      []byte
-	planApproval *leapmuxv1.PlanApprovalSettings
-	followUp     agent.ControlFollowUp
-	decision     *leapmuxv1.ControlDecision
+	preclaimContext context.Context
+	admit           func() error
+	claimToken      string
+	content         []byte
+	planApproval    *leapmuxv1.PlanApprovalSettings
+	followUp        agent.ControlFollowUp
+	decision        *leapmuxv1.ControlDecision
 	// observedRequest binds an answer built from a prior read to that request.
 	observedRequest *controlResponseRequestMetadata
 	// nativeContent retains the submitted bytes for the record. Delivery uses content.
@@ -307,6 +310,11 @@ func encodeControlDecision(decision *leapmuxv1.ControlDecision) ([]byte, error) 
 func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) error {
 	agentID, content, claimToken, followUp := dbAgent.ID, chosen.content, chosen.claimToken, chosen.followUp
 	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
+	if chosen.preclaimContext != nil {
+		if err := context.Cause(chosen.preclaimContext); err != nil {
+			return controlAdmissionRefusal{err: err}
+		}
+	}
 	requestID := plugin.ControlResponseRequestID(content)
 	readAnswer := func() (db.ControlResponseAnswer, error) {
 		return svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
@@ -462,7 +470,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		ByLeapmux:            chosen.byLeapMux,
 		ClientID:             chosen.originClientID,
 		Prompt:               storedPrompt,
-	}, plan.needsTranscriptRow(), plan.requestMeta.SpanID)
+	}, plan.needsTranscriptRow(), plan.requestMeta.SpanID, chosen.admit)
 	if err != nil {
 		return fmt.Errorf("reserve the control response: %w", err)
 	}

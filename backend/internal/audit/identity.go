@@ -51,6 +51,15 @@ var identityComparisonSites = map[string]string{
 	// nobody or by someone else.
 	"internal/worker/service.(*browserTabState).beginFastInputUse": "TestBrowserInputRequiresMatchingOwner",
 	"internal/worker/service.browserSessionOwnedBy":                "TestBrowserSessionRequiresMatchingOwner",
+	// Persistent browser profile management requires a live direct owner matching the Worker's registered owner.
+	"internal/worker/service.(*Service).isBrowserProfileOwner": "TestBrowserProfileLifecycle",
+	// Webhook signing secret updates require the live direct owner matching the Worker's registered owner.
+	"internal/worker/service.(*Service).handleSetAutomationWebhookSecret": "TestAutomationWebhookRejectsForgedSignatureBeforeCondition",
+	// External notification dispatch and messaging listeners match the active owner with MatchesUser/Matches (zero rejects).
+	"internal/worker/notify.(*Dispatcher).run":                              "TestDispatcherSendsOnlyALinkForSecretPrompts",
+	"internal/worker/notify/messaging.(*Manager).reconcile":                 "TestMessagingCandidateAndActionRouting",
+	"internal/worker/service.(*Service).isNotificationAdmin":                "TestNotificationChannel_AccessControlEnforcesLiveDirectAdmin",
+	"internal/worker/service.(*Service).requireAuthenticatedListenerOrigin": "TestNotificationChannel_ResolveMessagingActionAuthorizationAndLeaseLock",
 	// ---- hub/service: grant polarity (false means "deny") ----
 
 	// Workspace access is owner-only, and this is the single door onto it.

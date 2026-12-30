@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
 const (
@@ -31,7 +32,6 @@ type recentNotifications struct {
 func (s *Service) publishNotification(owner userid.UserID, notice *leapmuxv1.UserNotification) {
 	history := &s.notifications
 	history.mu.Lock()
-	defer history.mu.Unlock()
 	if history.byOwner == nil {
 		history.byOwner = make(map[string][]*leapmuxv1.UserNotification)
 	}
@@ -43,6 +43,12 @@ func (s *Service) publishNotification(owner userid.UserID, notice *leapmuxv1.Use
 	}
 	history.byOwner[ownerID] = append(records, notice)
 	s.PrivateEvents.PublishUserNotification(owner, notice)
+	history.mu.Unlock()
+	tabID := notice.GetDestination().GetTab().GetTabId()
+	s.Notifications.Publish(notify.Event{
+		Kind: notify.Command, Owner: owner, Title: notice.GetTitle(), Body: notice.GetBody(),
+		URL: notificationTabLink(tabID), Tag: notice.GetId(),
+	})
 }
 
 func (s *Service) publishNotificationClear(owner userid.UserID, notice *leapmuxv1.UserNotification) {

@@ -31,6 +31,7 @@ type Store interface {
 	WorkspaceSections() WorkspaceSectionStore
 	WorkspaceSectionItems() WorkspaceSectionItemStore
 	AccountStore() AccountStoreRows
+	AutomationMailbox() AutomationMailboxStore
 	OAuthProviders() OAuthProviderStore
 	OAuthUserLinks() OAuthUserLinkStore
 	PasskeyCredentials() PasskeyCredentialStore

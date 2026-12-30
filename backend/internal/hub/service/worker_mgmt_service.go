@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/workerkeys"
 )
 
 const (
@@ -470,6 +471,22 @@ func (s *WorkerManagementService) GetWorker(
 	return &leapmuxv1.GetWorkerResponse{
 		Worker: s.workerToProto(worker),
 	}, nil
+}
+
+func (s *WorkerManagementService) GetWorkerPublicKeys(ctx context.Context, req *leapmuxv1.GetWorkerPublicKeysRequest) (*leapmuxv1.GetWorkerPublicKeysResponse, error) {
+	user, err := auth.MustGetUser(ctx)
+	if err != nil {
+		return nil, err
+	}
+	worker, err := s.store.Workers().GetOwned(ctx, store.GetOwnedWorkerParams{UserID: user.ID, WorkerID: req.GetWorkerId()})
+	if errors.Is(err, store.ErrNotFound) || err == nil && worker.DeletedAt != nil {
+		return nil, connect.Errorf(connect.CodeNotFound, "worker not found")
+	}
+	if err != nil {
+		return nil, wrappedConnectError(connect.CodeInternal, err)
+	}
+	keys := worker.PublicKeys.Proto()
+	return &leapmuxv1.GetWorkerPublicKeysResponse{WorkerId: worker.ID, Keys: keys, Fingerprint: workerkeys.Fingerprint(keys)}, nil
 }
 
 func (s *WorkerManagementService) DeregisterWorker(

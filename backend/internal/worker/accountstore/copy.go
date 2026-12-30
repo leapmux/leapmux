@@ -238,7 +238,7 @@ func (s *Store) readCopy(ctx context.Context, offer *leapmuxv1.AccountCopyOffer)
 func (c *fullCopy) add(page *leapmuxv1.AccountCopyPage) error {
 	for _, stored := range page.GetVersions() {
 		objectID := stored.GetObject().GetObjectId()
-		if err := seal.ValidateObjectID(objectID); err != nil {
+		if err := validateObject(stored.GetObject()); err != nil {
 			return err
 		}
 		if stored.GetChangeId() == "" || stored.GetObject().GetRevision() == 0 || !stored.GetChangedAt().AsTime().After(time.Unix(0, 0)) {

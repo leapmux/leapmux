@@ -29,6 +29,9 @@ import (
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
+	"github.com/leapmux/leapmux/internal/worker/notify"
+	"github.com/leapmux/leapmux/internal/worker/notify/messaging"
+	"github.com/leapmux/leapmux/internal/worker/notify/webpush"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
@@ -255,7 +258,14 @@ type Service struct {
 	// Browsers runs the Chromium behind the BROWSER tabs. Bootstrap sets it;
 	// nil in a Service that a test builds without one, where a close of a
 	// BROWSER tab releases nothing.
-	Browsers browserManager
+	Browsers            browserManager
+	Notifications       *notify.Dispatcher
+	WebPush             *webpush.Sender
+	Messaging           *messaging.Manager
+	MessagingHub        messaging.Hub
+	sendWebPushTestFn   func(context.Context, db.WebPushSubscription, webpush.Payload) error
+	sendMessagingTestFn func(context.Context, *leapmuxv1.MessagingChannelConfig) error
+	LocateBrowserAgent  func(context.Context, userid.UserID, string) (string, error)
 	// BrowserEgress is the one dial of every browser egress path: the same
 	// dialer that the browser manager's sessions use, and the dial of a
 	// browser_egress tunnel open, through which a routed browser session of a
@@ -1483,6 +1493,7 @@ func (svc *Service) getAgentByID(ctx context.Context, agentID string) (db.Agent,
 // stale row to clear at startup.
 func (svc *Service) RestoreState() {
 	ctx := bgCtx()
+	svc.recoverBrowserProfileDeletions(ctx)
 	if err := svc.Queries.RetireNativeInputsAfterRestart(ctx, db.RetireNativeInputsAfterRestartParams{
 		UnprovedOutcome: workerdb.OptionalStorageEnum(leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED),
 		UserSource:      leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
@@ -1891,6 +1902,16 @@ func (svc *Service) shutdown() {
 			slog.Warn("ssh supervisor shutdown did not finish within the shutdown budget", "error", err)
 		}
 		cancelSSHDrain()
+	}
+
+	// Stop the outbound notification dispatcher after background loops and agent/browser teardown.
+	if svc.Notifications != nil {
+		notifyDone := make(chan struct{})
+		go func() {
+			defer close(notifyDone)
+			svc.Notifications.Close()
+		}()
+		svc.ShutdownDeadline.Wait(notifyDone, "notification dispatcher did not drain before Worker shutdown")
 	}
 
 	// Signal private-event subscribers whose transport contexts remain live.
@@ -2467,6 +2488,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerSysInfoHandlers(ownerOnly, svc)
 	registerSshHostHandlers(ownerOnly, svc)
 	registerBrowserHandlers(ownerOnly, svc)
+	registerNotificationChannelHandlers(ownerOnly, svc)
 	tunnels := registerTunnelHandlers(ownerOnly, svc.BrowserEgress)
 	// Swap in the new manager and Stop the prior one it displaced. A
 	// re-registration (a future reconnect flow, or a test re-running RegisterAll

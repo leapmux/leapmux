@@ -216,15 +216,26 @@ func (e *AutomationEngine) applySpec(ctx context.Context, q *db.Queries, automat
 	rows := make(map[string]*db.AutomationEvent, len(stored))
 	for i := range stored {
 		rows[stored[i].EventID] = &stored[i]
-		if eventOf(after, stored[i].EventID) == nil {
+		next := eventOf(after, stored[i].EventID)
+		if next == nil || next.GetWebhook() != nil {
 			if err := q.DeleteAutomationEvent(ctx, db.DeleteAutomationEventParams{AutomationID: automationID, EventID: stored[i].EventID}); err != nil {
 				return fmt.Errorf("delete the state of an event: %w", err)
+			}
+		}
+	}
+	for _, event := range before.GetEvents() {
+		if signedWebhook(event.GetWebhook()) && !signedWebhook(eventOf(after, event.GetEventId()).GetWebhook()) {
+			if err := q.DeleteAutomationWebhookSecret(ctx, db.DeleteAutomationWebhookSecretParams{AutomationID: automationID, EventID: event.GetEventId()}); err != nil {
+				return fmt.Errorf("clear a removed webhook's signing secret: %w", err)
 			}
 		}
 	}
 	now := e.svc.Clock.Now()
 	movedFolder := before.GetLaunch().GetWorkingDir() != after.GetLaunch().GetWorkingDir() || before.GetLaunch().GetScratch() != after.GetLaunch().GetScratch()
 	for _, event := range after.GetEvents() {
+		if event.GetWebhook() != nil {
+			continue
+		}
 		row, old := rows[event.GetEventId()], eventOf(before, event.GetEventId())
 		if row == nil || old == nil || (old.GetCheck() == nil) != (event.GetCheck() == nil) {
 			row, old = &db.AutomationEvent{AutomationID: automationID, EventID: event.GetEventId()}, nil

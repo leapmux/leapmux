@@ -60,17 +60,26 @@ func (n *ReconcileNudger) NudgeAccountStore(workerID string) {
 	})
 }
 
-func (n *ReconcileNudger) send(workerID, kind string, message *leapmuxv1.ConnectResponse) {
+// NudgeAutomation reports whether the Worker's active stream accepted the event.
+func (n *ReconcileNudger) NudgeAutomation(workerID string, nudge *leapmuxv1.AutomationNudge) bool {
+	return n.send(workerID, "automation", &leapmuxv1.ConnectResponse{
+		Payload: &leapmuxv1.ConnectResponse_AutomationNudge{AutomationNudge: nudge},
+	})
+}
+
+func (n *ReconcileNudger) send(workerID, kind string, message *leapmuxv1.ConnectResponse) bool {
 	if n == nil || n.workers == nil || workerID == "" {
-		return
+		return false
 	}
 	conn := n.workers.ConnForTrustedPath(workerID)
 	if conn == nil {
-		return
+		return false
 	}
 	if err := conn.SendControl(message); err != nil {
 		// Debug, not Warn: a racing disconnect is the ordinary case here, and
 		// nothing is lost -- the worker converges regardless.
 		n.logger.Debug("nudge not delivered", "kind", kind, "worker_id", workerID, "error", err)
+		return false
 	}
+	return true
 }

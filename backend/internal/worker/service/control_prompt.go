@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -308,6 +309,10 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 
 // answerControlBy is answerControl. byLeapMux marks an answer that LeapMux gives in place of the user.
 func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest, byLeapMux bool) (*leapmuxv1.AnswerControlResponse, error) {
+	return svc.answerControlWithAdmission(bgCtx(), dbAgent, r, byLeapMux, nil)
+}
+
+func (svc *Service) answerControlWithAdmission(ctx context.Context, dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest, byLeapMux bool, admission func(context.Context) error) (*leapmuxv1.AnswerControlResponse, error) {
 	if r.GetRequestId() == "" {
 		return nil, invalidControlArgument("the control request ID is missing")
 	}
@@ -324,7 +329,7 @@ func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControl
 	if native != nil && len(native.GetContent()) == 0 {
 		return nil, invalidControlArgument("the native response is empty")
 	}
-	finish, err := svc.admitAgentMutation(bgCtx(), dbAgent)
+	finish, err := svc.admitAgentMutation(ctx, dbAgent)
 	if errors.Is(err, errAgentPublicationClosed) {
 		state, readErr := closedControlResponseState(bgCtx(), svc.Queries, dbAgent.ID, r.GetRequestId(), r.GetClaimToken())
 		if readErr != nil {
@@ -407,6 +412,10 @@ func (svc *Service) answerControlBy(dbAgent db.Agent, r *leapmuxv1.AnswerControl
 		return nil, agent.InvalidControlDecision("this prompt does not accept refusal attachments")
 	}
 	chosen.deliveryID, chosen.observedRequest, chosen.uploadBatch, chosen.byLeapMux = id.Generate(), &meta, uploadBatch, byLeapMux
+	if admission != nil {
+		chosen.preclaimContext = ctx
+		chosen.admit = func() error { return admission(ctx) }
+	}
 	state, errText, err := svc.deliverControlAnswer(dbAgent, row.RequestID, chosen)
 	if err != nil {
 		return nil, err

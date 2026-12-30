@@ -124,6 +124,11 @@ var workerReachSites = map[string]workerReachKind{
 	// discloses only the liveness of the caller's own worker, which ListWorkers
 	// already reports.
 	"internal/hub/service.(*WorkerManagementService).DeregisterWorker": reachStoreScoped,
+	// Messaging listener lease RPCs run on the authenticated Worker connector
+	// stream (never a user-supplied bare worker ID) and bind strictly to the
+	// authenticated Worker's own ID and owner.
+	"internal/hub/service.(*WorkerConnectorService).RenewMessagingListener": reachServerInitiated,
+	"internal/hub/service.(*WorkerConnectorService).GetMessagingListener":   reachServerInitiated,
 }
 
 // registryMethodKind names WHY one exported *workermgr.Manager method that
@@ -172,4 +177,7 @@ var registryMethodKinds = map[string]registryMethodKind{
 	"Unregister":               registryConnScoped,
 	"NotifyShutdownAndFence":   registryBroadcast,
 	"FenceAll":                 registryBroadcast,
+	"EnableMessagingListeners": registryBroadcast,
+	"RenewMessagingLease":      registryUnguardedByID,
+	"MessagingLease":           registryUnguardedByID,
 }

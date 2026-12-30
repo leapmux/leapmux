@@ -169,8 +169,14 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(21)
-    expect(customRows.filter(d => d.scope === 'action').map(d => d.id)).toEqual(['memory.import', 'memory.machines', 'memory.entries'])
+    expect(customRows).toHaveLength(23)
+    expect(customRows.filter(d => d.scope === 'action').map(d => d.id)).toEqual([
+      'notifications.webPush',
+      'notifications.messagingChannels',
+      'memory.import',
+      'memory.machines',
+      'memory.entries',
+    ])
     expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['agents.diagnostics', 'devtools.setup'])
     expect(descriptorsOf(prefs).filter(d => d.category === 'agents').map(d => d.id)).toEqual(['agents.launchDefaults', 'agents.diagnostics'])
     for (const decl of customRows)

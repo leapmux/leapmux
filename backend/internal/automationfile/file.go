@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/launchspec"
 	"github.com/leapmux/leapmux/internal/util/yamlfile"
+	"github.com/leapmux/leapmux/internal/worker/automation"
 )
 
 type text = yamlfile.Value[string]
@@ -43,16 +44,25 @@ type document struct {
 
 // event is a time or a check. Only the first four values belong to a time, and only the next three belong to a check.
 type event struct {
-	Time        text `yaml:"time,omitempty"`
-	Zone        text `yaml:"zone,omitempty"`
-	Missed      text `yaml:"missed,omitempty"`
-	RandomDelay text `yaml:"random_delay,omitempty"`
-	Check       text `yaml:"check,omitempty"`
-	Shell       text `yaml:"shell,omitempty"`
-	Every       text `yaml:"every,omitempty"`
-	Title       text `yaml:"title,omitempty"`
+	Time        text          `yaml:"time,omitempty"`
+	Zone        text          `yaml:"zone,omitempty"`
+	Missed      text          `yaml:"missed,omitempty"`
+	RandomDelay text          `yaml:"random_delay,omitempty"`
+	Check       text          `yaml:"check,omitempty"`
+	Shell       text          `yaml:"shell,omitempty"`
+	Every       text          `yaml:"every,omitempty"`
+	Title       text          `yaml:"title,omitempty"`
+	Webhook     *webhookEvent `yaml:"webhook,omitempty"`
 
 	line int
+}
+
+type webhookEvent struct {
+	Mode               text                   `yaml:"mode,omitempty"`
+	SignatureHeader    text                   `yaml:"signature_header,omitempty"`
+	MaxRunsPerHour     yamlfile.Value[uint32] `yaml:"max_runs_per_hour,omitempty"`
+	DedupWindowSeconds yamlfile.Value[uint32] `yaml:"dedup_window_seconds,omitempty"`
+	line               int
 }
 
 // The values of `missed`. The first one is the default.
@@ -90,12 +100,26 @@ func readEvent(o *yamlfile.Object) event {
 		Check: yamlfile.Take[string](o, "check"),
 		Title: yamlfile.Take[string](o, "title"),
 	}
+	if webhook := o.Object("webhook"); webhook != nil {
+		e.Webhook = &webhookEvent{
+			Mode:               yamlfile.Take[string](webhook, "mode"),
+			SignatureHeader:    yamlfile.Take[string](webhook, "signature_header"),
+			MaxRunsPerHour:     yamlfile.Take[uint32](webhook, "max_runs_per_hour"),
+			DedupWindowSeconds: yamlfile.Take[uint32](webhook, "dedup_window_seconds"),
+			line:               webhook.Line,
+		}
+	}
 	// A key of the other kind stays in the object, so the reader refuses it as an unknown one.
 	switch {
 	case e.Time.Set && !e.Check.Set:
 		o.Is("a time")
 	case e.Check.Set && !e.Time.Set:
 		o.Is("a check")
+	case e.Webhook != nil:
+		o.Is("a webhook")
+	}
+	if e.Webhook != nil {
+		return e
 	}
 	if e.Time.Set || !e.Check.Set {
 		e.Zone = yamlfile.Take[string](o, "zone")
@@ -120,6 +144,10 @@ func (d *document) lines() map[string]int {
 		field := eventField(i)
 		lines[field] = e.line
 		addLines(lines, field+".", reflect.ValueOf(e))
+		if e.Webhook != nil {
+			lines[field+".webhook"] = e.Webhook.line
+			addLines(lines, field+".webhook.", reflect.ValueOf(*e.Webhook))
+		}
 	}
 	return lines
 }
@@ -323,6 +351,20 @@ func (r *reader) spec(d *document) *leapmuxv1.AutomationSpec {
 func (r *reader) event(field string, e event) *leapmuxv1.AutomationEvent {
 	built := &leapmuxv1.AutomationEvent{Title: r.optional(e.Title, field+".title")}
 	switch {
+	case e.Webhook != nil && (e.Time.Set || e.Check.Set):
+		r.fail(field, yamlfile.Errorf(max(e.Webhook.line, e.Time.Line, e.Check.Line), "A webhook must be a separate event."))
+	case e.Webhook != nil:
+		var mode leapmuxv1.AutomationWebhookMode
+		switch e.Webhook.Mode.V {
+		case "doorbell":
+			mode = leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_DOORBELL
+		case "mailbox":
+			mode = leapmuxv1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX
+		}
+		built.Kind = &leapmuxv1.AutomationEvent_Webhook{Webhook: &leapmuxv1.AutomationWebhook{
+			Mode: mode, SignatureHeader: r.optional(e.Webhook.SignatureHeader, field+".webhook.signature_header"),
+			MaxRunsPerHour: e.Webhook.MaxRunsPerHour.V, DedupWindowSeconds: e.Webhook.DedupWindowSeconds.V,
+		}}
 	case e.Time.Set && e.Check.Set:
 		r.fail(field, yamlfile.Errorf(max(e.Time.Line, e.Check.Line), "An event has a time or a check, and not both. Write two events."))
 	case e.Time.Set:
@@ -378,6 +420,18 @@ func Write(spec *leapmuxv1.AutomationSpec, machine string, roleName func(id stri
 			written.Check = command(kind.Check.GetCommand())
 			written.Shell = stated(kind.Check.GetShell())
 			written.Every = interval.stated(uint64(kind.Check.GetIntervalSeconds()), contracts.AutomationCheckDefaultIntervalSeconds)
+		case *leapmuxv1.AutomationEvent_Webhook:
+			webhook := kind.Webhook
+			written.Webhook = &webhookEvent{
+				Mode:            yamlfile.Of(automation.WebhookModeText(webhook.GetMode())),
+				SignatureHeader: stated(webhook.GetSignatureHeader()),
+			}
+			if webhook.GetMaxRunsPerHour() != 0 {
+				written.Webhook.MaxRunsPerHour = yamlfile.Of(webhook.GetMaxRunsPerHour())
+			}
+			if webhook.GetDedupWindowSeconds() != 0 {
+				written.Webhook.DedupWindowSeconds = yamlfile.Of(webhook.GetDedupWindowSeconds())
+			}
 		}
 		d.Events = append(d.Events, written)
 	}

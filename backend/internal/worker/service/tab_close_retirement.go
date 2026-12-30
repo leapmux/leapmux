@@ -180,6 +180,7 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 			(retirement.PayloadRevoked || svc.ownsBrowserResources(ctx, owner, key.tabID)) {
 			svc.browserTabClosed(owner, key.tabID)
 		}
+		cleanupErr = errors.Join(cleanupErr, svc.releaseRetiredBrowserProfile(ctx, key.userID, key.tabID))
 	}
 	return cleanupErr
 }
@@ -203,6 +204,11 @@ func revokeTabPayloadRow(ctx context.Context, q *db.Queries, userID, tabID strin
 	}
 	if err != nil {
 		return unspecified, fmt.Errorf("delete worker tab payload: %w", err)
+	}
+	if leapmuxv1.TabType(kind) == leapmuxv1.TabType_TAB_TYPE_BROWSER {
+		if _, err := q.MarkBrowserProfileReleasing(ctx, db.MarkBrowserProfileReleasingParams{OwnerUserID: userID, TabID: tabID}); err != nil {
+			return unspecified, fmt.Errorf("mark the browser profile for release: %w", err)
+		}
 	}
 	return leapmuxv1.TabType(kind), nil
 }

@@ -866,7 +866,21 @@ CREATE INDEX idx_tab_replacements_owner_new ON tab_replacements(owner_user_id, n
 CREATE INDEX idx_tab_replacements_created ON tab_replacements(created_at);
 CREATE INDEX idx_tab_replacements_worker ON tab_replacements(worker_id);
 
+CREATE TABLE sealed_automation_events (
+  id TEXT COLLATE "C" PRIMARY KEY CHECK (id <> ''),
+  owner_user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  worker_id TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  automation_id TEXT COLLATE "C" NOT NULL CHECK (automation_id <> ''),
+  event_id TEXT COLLATE "C" NOT NULL CHECK (event_id <> ''),
+  sealed_payload BYTEA NOT NULL CHECK (OCTET_LENGTH(sealed_payload) BETWEEN 1722 AND 262144),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX idx_sealed_automation_events_worker_fifo ON sealed_automation_events(worker_id, created_at ASC, id ASC);
+CREATE INDEX idx_sealed_automation_events_expires ON sealed_automation_events(expires_at);
+
 -- +goose Down
+DROP TABLE IF EXISTS sealed_automation_events;
 DROP TABLE IF EXISTS tab_replacements;
 DROP TABLE IF EXISTS artifact_viewer_lifetimes;
 DROP TABLE IF EXISTS worker_tab_publications;

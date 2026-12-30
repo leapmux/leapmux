@@ -3,7 +3,7 @@ title: "登入與權限提升"
 description: "誰可以登入 LeapMux Hub、Hub 為何會再次要求輸入密碼、哪些認證資訊能以您的身分執行操作，以及每一種的有效期間。"
 type: docs
 weight: 2
-source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
+source_blob: 15b66a04c1edbcd1b31623d9c00368a50625f69c
 ---
 
 本頁回答 3 個問題：誰可以登入、LeapMux 為何有時會再次要求輸入密碼，以及哪些認證資訊能以您的身分執行操作、有效期間多長。
@@ -111,6 +111,8 @@ source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
 您的密碼不在此清單中。具備 `account:write` 權限的應用程式，如果其註冊設定允許權限提升，而且您在瀏覽器中確認，就可以變更密碼。即使您之後終止該應用程式的存取權，新密碼仍會保留。請只對您願意託付整個帳號的應用程式，同時授予 `account:write` 與權限提升。
 
 授予 `memory:write` 與 `automation:write` 權限時，也需要同樣謹慎。具備 `memory:write` 的應用程式可以撰寫[指示](/docs/workspace/shared-memory/)，而您每台機器上的代理程式都會遵循這些指示；具備 `automation:write` 的應用程式可以排程[自動化](/docs/automations/)，即使在應用程式中斷連線後仍會執行命令並啟動代理程式。
+
+自動化的 webhook 接收端點只接受具備 `automation:fire`（用於 Doorbell 端點）或 `automation:deposit`（用於 Sealed Mailbox 端點）權限的 OAuth Bearer 權杖，且一律拒絕瀏覽器工作階段 cookie。在 Worker 上管理 Web Push 訂閱與 Messaging channels，需要擁有者具備 `worker:admin` 權限的直接工作階段；分頁中的代理程式無法建立、修改或刪除通知頻道。
 
 如果 Hub 能夠傳送電子郵件，且您的地址已通過驗證，每當有應用程式取得您帳號的認證資訊，或有 Worker 註冊時，Hub 都會寄信通知您。變更密碼後，Worker 仍會保有存取權，因此請[取消註冊](/docs/machines/workers/#remove-a-machine)您不認得的 Worker。
 

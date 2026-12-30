@@ -3,7 +3,7 @@ title: "サインインと権限の昇格"
 description: "LeapMuxのHubにサインインできる人、パスワードの再入力を求める理由、ユーザーの権限で操作できる認証情報と、それぞれの有効期間を説明します。"
 type: docs
 weight: 2
-source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
+source_blob: 15b66a04c1edbcd1b31623d9c00368a50625f69c
 ---
 
 このページでは、次の3つの疑問に答えます。誰がサインインできるのか。LeapMuxがパスワードの再入力を求めることがあるのはなぜか。何が、どれだけの期間、ユーザーの権限で操作できるのか。
@@ -111,6 +111,8 @@ Distributedモードでは、LeapMux Desktopは本人確認のためにWebブラ
 パスワードは、この一覧に含まれていません。`account:write`の権限を持つアプリは、アプリの登録で権限の昇格が許可されていて、ユーザーがブラウザーで確認した場合に、パスワードを変更できます。その後にアプリのアクセス権を取り消しても、新しいパスワードはそのまま残ります。`account:write`と権限の昇格を両方とも許可するのは、アカウント全体を任せられるほど信頼できるアプリだけにしてください。
 
 `memory:write`と`automation:write`の権限にも、同じ注意が必要です。`memory:write`を持つアプリは、エージェントがすべてのマシンで従う[指示](/docs/workspace/shared-memory/)を書き込め、`automation:write`を持つアプリは、アプリが切断された後もコマンドを実行してエージェントを起動する[オートメーション](/docs/automations/)を予約できます。
+
+オートメーションのWebhook受信用エンドポイントが受け付けるのは、`automation:fire`（Doorbellエンドポイント用）または`automation:deposit`（Sealed Mailboxエンドポイント用）を持つOAuthのBearerトークンだけで、ブラウザーのセッションCookieは常に拒否します。Worker上でWeb Pushの購読とメッセージングチャンネルを管理するには、`worker:admin`を持つ所有者の直接セッションが必要です。タブ内のエージェントは、通知チャンネルを作成、変更、または削除できません。
 
 Hubがメールを送信でき、ユーザーのメールアドレスが確認済みの場合、アプリがアカウントの認証情報を取得するたびに、またWorkerが登録されるたびに、Hubがメールで通知します。パスワードを変更しても、Workerのアクセス権は残ります。そのため、心当たりのないWorkerは[登録を解除](/docs/machines/workers/#remove-a-machine)してください。
 

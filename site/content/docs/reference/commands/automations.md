@@ -13,7 +13,143 @@ These commands take the output flags of the [flags of every command](/docs/refer
 
 ## `leapmux automation`
 
-Run agents at a time, or when a check finds a problem.
+Run agents on a schedule, a failed check, or a webhook.
+
+### `leapmux automation webhook`
+
+Manage external Automation events.
+
+#### `leapmux automation webhook secret`
+
+Set, rotate, or clear a mailbox signing secret.
+
+##### `leapmux automation webhook secret set`
+
+Read the signing secret from standard input.
+
+_Mutates state._
+
+```text
+leapmux automation webhook secret set <automation> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact mailbox event ID |
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook secret set Deploy --event event-id
+```
+
+##### `leapmux automation webhook secret rotate`
+
+Generate a new signing secret and show it once.
+
+_Mutates state._
+
+```text
+leapmux automation webhook secret rotate <automation> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact mailbox event ID |
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook secret rotate Deploy --event event-id
+```
+
+##### `leapmux automation webhook secret clear`
+
+Clear the signing secret on the Worker.
+
+_Mutates state._
+
+```text
+leapmux automation webhook secret clear <automation> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact mailbox event ID |
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook secret clear Deploy --event event-id
+```
+
+#### `leapmux automation webhook deliveries`
+
+List the recorded webhook deliveries.
+
+```text
+leapmux automation webhook deliveries <automation> [flags]
+```
+
+_Common: `<automation>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation webhook deliveries Deploy
+```
+
+### `leapmux automation fire`
+
+Ring a Doorbell or send a sealed webhook event.
+
+_Mutates state._
+
+```text
+leapmux automation fire <automation> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<automation>` | An Automation selector, or its exact ID with `--seal`. |
+
+| Flag | Description |
+|---|---|
+| `--event string` | the exact webhook event ID |
+| `--seal` | seal the raw payload to the Worker's pinned keys and deposit it in its mailbox |
+| `--payload string` | read the raw body from this file, or - for standard input |
+| `--signature string` | the producer's signature header value |
+| `--delivery-id string` | the producer's delivery ID |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation fire Deploy
+leapmux automation fire automation-id --worker worker-id --event event-id --seal --payload event.json
+```
+
+### `leapmux automation relay`
+
+Accept webhook requests and deposit sealed events.
+
+_Mutates state._
+
+```text
+leapmux automation relay [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--automation string` | the exact Automation ID |
+| `--event string` | the exact sealed mailbox event ID |
+| `--listen string` | address for incoming webhook requests (default: 127.0.0.1:8877) |
+| `--signature-header string` | read the producer's signature from this header |
+| `--delivery-id-header string` | read the producer's delivery ID from this header (default: X-GitHub-Delivery) |
+| `--ingress-token-env string` | environment variable that holds the bearer required for incoming requests |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux automation relay --worker worker-id --automation automation-id --event event-id
+```
 
 ### `leapmux automation list`
 

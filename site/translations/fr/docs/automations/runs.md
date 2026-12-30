@@ -3,7 +3,7 @@ title: "Exécutions, nettoyage et modifications par les agents"
 description: "Exécutions d’automatisation : limites de durée, notifications, nettoyage des worktrees et branches, confiance et restauration des modifications d’un agent."
 type: docs
 weight: 3
-source_blob: 0e42cb1abb5f254029e31caa806af55ec8b13d9e
+source_blob: 960da7e3a1daa8ad05a47c902b0e0af1a2a3b884
 ---
 
 Chaque fois qu’une automatisation démarre, LeapMux ouvre une exécution dans l’espace de travail de cette automatisation. Cette page explique ce qui appartient à une exécution, comment le nettoyage traite ses fichiers et ses branches, comment fonctionnent les notifications et comment examiner ou annuler les modifications qu’un agent a apportées à une automatisation.
@@ -20,7 +20,7 @@ Si l’espace de travail ne contient aucun onglet, cliquez sur son nom pour voir
 
 {{< screenshot src="automation-runs" alt="La boîte de dialogue Automation Runs répertoriant les exécutions récentes avec leur état, la durée écoulée et les boutons pour ouvrir, arrêter, mettre en pause ou exécuter maintenant" caption="Consultez les exécutions récentes, mettez l’automatisation en pause ou reprenez-la, ou démarrez une exécution immédiatement." >}}
 
-Chaque ligne indique l’état de l’exécution, ce qui l’a démarrée, sa durée d’exécution et tout dossier ou branche que le nettoyage a conservé. Vous pouvez aussi lister et consulter les exécutions avec `leapmux automation runs <automation>`.
+Chaque ligne indique l’état de l’exécution, ce qui l’a démarrée (un calendrier, une vérification, un événement webhook ou un démarrage manuel), sa durée d’exécution et tout dossier ou branche que le nettoyage a conservé. Vous pouvez aussi lister et consulter les exécutions avec `leapmux automation runs <automation>`, et consulter les événements webhook acceptés, rejetés, dédupliqués ou bloqués par la limitation de débit avec `leapmux automation webhook deliveries <automation>`.
 
 ## Ce qui appartient à une exécution et quand elle se termine {#what-belongs-to-a-run-and-when-it-ends}
 

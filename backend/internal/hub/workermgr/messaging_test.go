@@ -1,0 +1,76 @@
+package workermgr
+
+import (
+	"testing"
+	"time"
+
+	"github.com/coder/quartz"
+	"github.com/stretchr/testify/require"
+
+	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+)
+
+func TestMessagingListenerLease(t *testing.T) {
+	t.Parallel()
+	const owner, channel = "owner", "channel"
+	clock := quartz.NewMock(t)
+	mgr := New(DenyAllReach())
+	mgr.EnableMessagingListeners(clock)
+	type worker struct {
+		conn       *Conn
+		pump       *SendPump
+		membership *v1.MessagingListenerAssignment
+	}
+	register := func(id, account string) *worker {
+		w := new(worker)
+		w.conn, w.pump = newOwnedTestConn(t, id, account, func(msg *v1.ConnectResponse) error {
+			if assignment := msg.GetMessagingListenerAssignment(); assignment != nil {
+				w.membership = assignment
+			}
+			return nil
+		}, nil)
+		_, err := mgr.Register(w.conn)
+		require.NoError(t, err)
+		require.NoError(t, w.pump.Drain())
+		return w
+	}
+	one := register("a", owner)
+	two := register("b", owner)
+	other := register("a-other", "other")
+	require.NoError(t, one.pump.Drain())
+	require.Equal(t, []string{"a", "b"}, one.membership.GetOnlineWorkerIds())
+	require.Equal(t, "a", two.membership.GetActiveWorkerId())
+	require.Equal(t, one.membership.GetGeneration(), two.membership.GetGeneration())
+	require.NotEqual(t, one.membership.GetConnectionId(), two.membership.GetConnectionId())
+	renew := func(w *worker, account, workerID, lease string, revision uint64) (MessagingLease, error) {
+		return mgr.RenewMessagingLease(account, workerID, channel, w.membership.GetConnectionId(), lease, revision, w.membership.GetGeneration())
+	}
+	_, err := renew(two, owner, "b", "", 1)
+	require.ErrorIs(t, err, ErrMessagingLeaseUnavailable)
+	clock.Advance(MessagingLeaseDuration).MustWait(t.Context())
+	first, err := renew(two, owner, "b", "", 1)
+	require.NoError(t, err) // b can be the preferred Worker.
+	_, err = renew(one, owner, "a", "", 1)
+	require.ErrorIs(t, err, ErrMessagingLeaseUnavailable)
+	_, err = renew(two, owner, "b", first.LeaseID, 2)
+	require.ErrorIs(t, err, ErrMessagingLeaseUnavailable)
+	_, err = renew(other, "other", "a-other", "", 1)
+	require.NoError(t, err)
+	mgr.ReleaseMessagingLease(owner, "a", channel, one.membership.GetConnectionId(), first.LeaseID)
+	_, active := mgr.MessagingLease(owner, channel)
+	require.True(t, active)
+	require.True(t, mgr.Unregister("b", two.conn))
+	require.NoError(t, one.pump.Drain())
+	_, active = mgr.MessagingLease(owner, channel)
+	require.False(t, active)
+	clock.Advance(MessagingLeaseDuration - time.Millisecond).MustWait(t.Context())
+	_, err = renew(one, owner, "a", "", 2)
+	require.ErrorIs(t, err, ErrMessagingLeaseUnavailable)
+	clock.Advance(time.Millisecond).MustWait(t.Context())
+	second, err := renew(one, owner, "a", "", 2)
+	require.NoError(t, err)
+	require.NotEqual(t, first.LeaseID, second.LeaseID)
+	mgr.ReleaseMessagingLease(owner, "a", channel, one.membership.GetConnectionId(), second.LeaseID)
+	_, active = mgr.MessagingLease(owner, channel)
+	require.False(t, active)
+}

@@ -46,7 +46,9 @@ func browserQuakeCaller() channel.Caller {
 
 // browserUserCaller is the direct account caller.
 func browserUserCaller() channel.Caller {
-	return channel.LocalAgentCaller(userid.MustNew("user-1"))
+	caller := channel.LocalAgentCaller(userid.MustNew("user-1"))
+	caller.ChannelLifetime = channel.NewChannelLifetime(context.Background())
+	return caller
 }
 
 func dispatchBrowserCaller(d testRPCDispatcher, caller channel.Caller, method string, req proto.Message, w *testResponseWriter) {
@@ -145,12 +147,19 @@ func TestRegisterBrowserPayload_Refusals(t *testing.T) {
 	readOnly, err := authscope.New(leapmuxv1.Scope_SCOPE_WORKER_READ, leapmuxv1.Scope_SCOPE_FILE_READ, leapmuxv1.Scope_SCOPE_BROWSER_READ)
 	require.NoError(t, err)
 	noTunnelDirect := channel.NewCaller(userid.MustNew("user-1"), mustScopes("browser:write workspace:write").Close())
+	noTunnelDirect.ChannelLifetime = channel.NewChannelLifetime(t.Context())
 	noTunnelAgent := channel.Caller{
 		UserID:      userid.MustNew("user-1"),
 		Scopes:      mustScopes("browser:write workspace:write").Close(),
 		Origin:      channel.CallerOriginLocalIPC,
 		SourceTabID: "agent-tab",
 	}
+	withProfile := func(payload *leapmuxv1.TabPayload) *leapmuxv1.TabPayload {
+		payload.GetBrowser().ProfileId = "profile-1"
+		return payload
+	}
+	offlineProfile := withProfile(browserTabPayload("", "", ""))
+	offlineProfile.GetBrowser().Offline = true
 	for _, tc := range []struct {
 		name     string
 		caller   channel.Caller
@@ -169,10 +178,20 @@ func TestRegisterBrowserPayload_Refusals(t *testing.T) {
 		{"an agent's initial binding", browserAgentCaller("agent-tab"), browserTabPayload("", "", "other-agent"), codes.PermissionDenied, "binding"},
 		{"a javascript URL", browserAgentCaller("agent-tab"), browserTabPayload("javascript:alert(1)", "", ""), codes.InvalidArgument, ""},
 		{"a network Worker that is this Worker", browserUserCaller(), routedBrowserPayload("worker-1"), codes.InvalidArgument, ""},
+		{"a profiled tab with a javascript URL", browserUserCaller(), withProfile(browserTabPayload("javascript:alert(1)", "", "")), codes.InvalidArgument, ""},
+		{"a profiled tab routed by a caller without tunnel:open", noTunnelDirect, withProfile(routedBrowserPayload("worker-2")), codes.PermissionDenied, "tunnel:open"},
+		{"a persistent profile in offline mode", browserUserCaller(), offlineProfile, codes.InvalidArgument, "offline"},
+		{"a persistent profile opened by an agent", browserAgentCaller("agent-tab"), withProfile(browserTabPayload("", "", "")), codes.PermissionDenied, "direct account caller"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			svc, d, _ := setupBrowserService(t)
+			if tc.payload.GetBrowser().GetProfileId() != "" {
+				_, err := svc.Queries.InsertBrowserProfile(t.Context(), db.InsertBrowserProfileParams{
+					ID: "profile-1", OwnerUserID: "user-1", Name: "Fixture",
+				})
+				require.NoError(t, err)
+			}
 			w := newTestWriter()
 			dispatchBrowserCaller(d, tc.caller, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, registerBrowserRequest("b-refused", tc.payload), w)
 			rejected := requireRejection(t, w, tc.code)
