@@ -14,7 +14,7 @@ test.describe('launcher and dialog on a phone', () => {
     await page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').click()
     await page.locator('[data-testid="sidebar-new-workspace"]:visible').click()
     const launcher = page.locator('[data-testid="tab-launcher"]:visible')
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
     // Clear the auto-suggested homeDir chip so the inline directory picker renders inside the launcher.
     await launcher.getByTestId('choose-primary').click()
     await launcher.getByRole('button', { name: 'Remove', exact: true }).click()

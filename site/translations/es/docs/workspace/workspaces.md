@@ -3,7 +3,7 @@ title: "Espacios de trabajo"
 description: "Cree espacios de trabajo, agrúpelos por repositorio, úselos en varios dispositivos, ancle carpetas y encuentre una pestaña en la barra lateral."
 type: docs
 weight: 1
-source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 Un **espacio de trabajo** contiene las pestañas de un trabajo concreto, como una funcionalidad nueva o la corrección de un error. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. Esta página muestra cómo crear un espacio de trabajo, cómo encontrar una pestaña en él y cómo mantener ordenada la barra lateral.
@@ -14,10 +14,10 @@ Usted ve un espacio de trabajo a la vez. Los agentes y las terminales de sus dem
 
 Un espacio de trabajo empieza con su primera pestaña. LeapMux crea el espacio de trabajo cuando se abre esa pestaña.
 
-1. Haga clic en **New Workspace** (**+**), junto a **Workspaces**, en la barra lateral izquierda, o presione `⌥⌘N` / `Ctrl+Alt+N`. El lanzador se abre bajo el encabezado **Start Working**. El lanzador es el formulario para abrir una pestaña.
+1. Haga clic en **New Workspace** (**+**), junto a **Workspaces**, en la barra lateral izquierda, o presione `⌥⌘N` / `Ctrl+Alt+N`. El lanzador se abre con un saludo encima del formulario. LeapMux elige un saludo al azar para cada borrador nuevo.
 2. Elija la máquina y la carpeta, y [abra la primera pestaña](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-launcher" alt="El lanzador bajo el encabezado Start Working, con los botones para la máquina, la carpeta y Scratch, un mensaje para el agente y una nota que indica que la primera pestaña se abre en un espacio de trabajo nuevo" caption="La primera pestaña se abre en un espacio de trabajo nuevo." >}}
+{{< screenshot src="workspace-launcher" alt="El lanzador con los botones para la máquina, la carpeta y Scratch, un mensaje para el agente y una nota que indica que la primera pestaña se abre en un espacio de trabajo nuevo" caption="La primera pestaña se abre en un espacio de trabajo nuevo." >}}
 
 El espacio de trabajo nuevo se abre, y la barra lateral muestra su título. LeapMux usa como título el primero de estos elementos que exista:
 

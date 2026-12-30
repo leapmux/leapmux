@@ -2821,7 +2821,7 @@ export async function openStartLauncher(page: Page): Promise<Locator> {
   }
   await button.click()
   const launcher = visibleLauncher(page)
-  await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+  await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
   return launcher
 }
 

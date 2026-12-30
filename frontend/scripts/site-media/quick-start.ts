@@ -183,7 +183,7 @@ export async function captureQuickStart(
   try {
     await page.goto('/', { waitUntil: 'domcontentloaded' })
     const launcher = visibleLauncher(page)
-    await launcher.getByRole('heading', { name: 'Start Working', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+    await launcher.getByTestId('launcher-new-workspace-note').waitFor({ state: 'visible', timeout: 30_000 })
     await setWorkingDir(page, repo)
     await fillAgentForm(page, launcher, explore)
     for (const theme of ['light', 'dark'] as const) {

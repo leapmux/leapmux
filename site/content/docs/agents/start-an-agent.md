@@ -60,7 +60,7 @@ You can change all of these later, except the agent itself. The role is in the m
 Turn on Keep Draft in the launcher to start several agents in the background, one after another, from the same folder and settings.
 {{< /tip-of-the-day >}}
 
-**Keep Draft** needs a workspace. The launcher that creates a workspace, with the heading **Start Working**, does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
+**Keep Draft** needs a workspace. The launcher that creates a workspace does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
 
 1. Select **Keep Draft** before you send.
 2. Type the first task, and click **Send**. The agent starts in a tab in the background. The launcher stays open with an empty message box, and it keeps the folder, the agent, and the settings.

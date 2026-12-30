@@ -3,7 +3,7 @@ title: "Espaces de travail"
 description: "Créez un espace de travail, trouvez un onglet dans la barre latérale, regroupez vos travaux par dépôt, épinglez un dossier et utilisez plusieurs appareils."
 type: docs
 weight: 1
-source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 Un **espace de travail** contient les onglets d’un même travail, comme une fonctionnalité ou la correction d’un bug. Ses onglets peuvent utiliser n’importe quel dossier, sur n’importe laquelle de vos machines. Cette page explique comment créer un espace de travail, comment y trouver un onglet et comment garder la barre latérale en ordre.
@@ -14,10 +14,10 @@ Vous consultez un seul espace de travail à la fois. Les agents et les terminaux
 
 Un espace de travail commence par son premier onglet. LeapMux crée l’espace de travail à l’ouverture de cet onglet.
 
-1. Cliquez sur **New Workspace** (**+**) à côté de **Workspaces** dans la barre latérale gauche, ou appuyez sur `⌥⌘N` / `Ctrl+Alt+N`. Le lanceur s’ouvre sous le titre **Start Working**. Le lanceur est le formulaire qui permet d’ouvrir un onglet.
+1. Cliquez sur **New Workspace** (**+**) à côté de **Workspaces** dans la barre latérale gauche, ou appuyez sur `⌥⌘N` / `Ctrl+Alt+N`. Le lanceur s’ouvre avec un message d’accueil au-dessus du formulaire. LeapMux choisit ce message au hasard pour chaque nouveau brouillon.
 2. Choisissez la machine et le dossier, puis [ouvrez le premier onglet](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-launcher" alt="Le lanceur sous le titre Start Working, avec les boutons pour la machine, le dossier et Scratch, un message pour l’agent et une note indiquant que le premier onglet s’ouvre dans un nouvel espace de travail" caption="Le premier onglet s’ouvre dans un nouvel espace de travail." >}}
+{{< screenshot src="workspace-launcher" alt="Le lanceur avec les boutons pour la machine, le dossier et Scratch, un message pour l’agent et une note indiquant que le premier onglet s’ouvre dans un nouvel espace de travail" caption="Le premier onglet s’ouvre dans un nouvel espace de travail." >}}
 
 Le nouvel espace de travail s’ouvre, et la barre latérale affiche son titre. Pour ce titre, LeapMux utilise le premier des éléments suivants qui existe :
 

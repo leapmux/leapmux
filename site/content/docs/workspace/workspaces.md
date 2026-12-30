@@ -17,10 +17,10 @@ Start a workspace in a repository that you already use: open the `⋯` menu of W
 
 You start a workspace with its first tab. LeapMux creates the workspace when that tab opens.
 
-1. Click **New Workspace** (**+**) beside **Workspaces** in the left sidebar, or press `⌥⌘N` / `Ctrl+Alt+N`. The launcher opens under the heading **Start Working**. The launcher is the form that opens a tab.
+1. Click **New Workspace** (**+**) beside **Workspaces** in the left sidebar, or press `⌥⌘N` / `Ctrl+Alt+N`. The launcher opens with a greeting above the form. Each new draft gets a random greeting.
 2. Choose the machine and the folder, and [open the first tab](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-launcher" alt="The launcher under the heading Start Working, with the buttons for the machine, the folder, and Scratch, a message for the agent, and a note that the first tab opens in a new workspace" caption="The first tab opens in a new workspace." >}}
+{{< screenshot src="workspace-launcher" alt="The launcher with the buttons for the machine, the folder, and Scratch, a message for the agent, and a note that the first tab opens in a new workspace" caption="The first tab opens in a new workspace." >}}
 
 The new workspace opens, and the sidebar shows its title. LeapMux takes the title from the first of these that exists:
 

@@ -35,6 +35,10 @@ for (const colorScheme of ['dark', 'light'] as const) {
     await expect(prompt).toBeVisible()
     await waitForWorker(page)
     await expect(page.getByTestId('draft-tab')).toHaveCount(0)
+    const greeting = launcher.getByTestId('draft-greeting')
+    await expect(greeting).toBeInViewport({ ratio: 1 })
+    const initialGreeting = await greeting.textContent()
+    await test.info().attach(`phone-greeting-${colorScheme}`, { body: await launcher.screenshot(), contentType: 'image/png' })
     const before = await prompt.elementHandle()
     await prompt.focus()
     await prompt.dispatchEvent('compositionstart', { data: 'ㅎ' })
@@ -42,6 +46,7 @@ for (const colorScheme of ['dark', 'light'] as const) {
     await prompt.press(`${PLATFORM_MOD}+Enter`)
     await prompt.dispatchEvent('compositionend', { data: '한국어' })
     await expect(prompt).toHaveText('한국어')
+    await expect(greeting).toHaveText(initialGreeting!)
     expect(await prompt.evaluate((current, previous) => current === previous, before)).toBe(true)
     await expect(page.getByTestId('tab')).toHaveCount(0)
     await expect(page.getByTestId('tab-chip-count')).toHaveText('1')
@@ -140,7 +145,7 @@ test('creates, navigates and discards with the keyboard and leaves the original 
   await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
   const launcher = visibleLauncher(page)
   const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')
-  await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+  await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
   await expect(prompt).toBeFocused()
   await page.keyboard.type('keep this for later')
   // The keyboard opens the workspace again, and the launcher keeps the text for the next start.
@@ -466,6 +471,11 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   await expect(tileLauncher).toHaveAttribute('data-full', 'false')
   await expect(tileLauncher.getByTestId('launcher-compact')).toBeVisible()
 
+  const compactGreeting = tileLauncher.getByTestId('draft-greeting')
+  await expect(compactGreeting).toBeInViewport({ ratio: 1 })
+  const greeting = await compactGreeting.textContent()
+  await test.info().attach('compact-greeting', { body: await tileLauncher.screenshot(), contentType: 'image/png' })
+
   // Compact launcher content stays vertically centered in the tile (no Oat tabpanel top-padding offset).
   const compactCenterDelta = await tileLauncher.evaluate((panel) => {
     const compact = panel.querySelector('[data-testid="launcher-compact"]')!
@@ -482,6 +492,7 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   const overlay = page.getByTestId('launcher-full-view')
   await expect(overlay).toHaveAttribute('data-launcher-overlay-open', 'true')
   await expect(overlay.getByRole('radio', { name: 'Terminal', exact: true })).toBeChecked()
+  await expect(overlay.getByTestId('draft-greeting')).toHaveText(greeting!)
 
   // Full view covers only the center area: the left sidebar remains visible and outside the overlay.
   const overlayBox = await overlay.boundingBox()

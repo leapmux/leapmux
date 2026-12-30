@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Workspaces erstellen, Tabs in der Seitenleiste finden, Workspaces nach Repository gruppieren, Ordner anheften und mehrere Geräte verwenden."
 type: docs
 weight: 1
-source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Seine Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie die Seitenleiste übersichtlich halten.
@@ -14,10 +14,10 @@ Sie sehen jeweils nur einen Workspace. Die Agents und Terminals Ihrer anderen Wo
 
 Ein Workspace beginnt mit seinem ersten Tab. LeapMux erstellt den Workspace, wenn sich dieser Tab öffnet.
 
-1. Klicken Sie in der linken Seitenleiste neben **Workspaces** auf **New Workspace** (**+**) oder drücken Sie `⌥⌘N` / `Ctrl+Alt+N`. Der Launcher öffnet sich unter der Überschrift **Start Working**. Der Launcher ist das Formular, mit dem Sie einen Tab öffnen.
+1. Klicken Sie in der linken Seitenleiste neben **Workspaces** auf **New Workspace** (**+**) oder drücken Sie `⌥⌘N` / `Ctrl+Alt+N`. Der Launcher öffnet sich mit einer Begrüßung über dem Formular. Für jeden neuen Entwurf wählt LeapMux die Begrüßung zufällig aus.
 2. Wählen Sie den Rechner und den Ordner aus und [öffnen Sie den ersten Tab](/docs/workspace/open-a-tab/).
 
-{{< screenshot src="workspace-launcher" alt="Der Launcher unter der Überschrift Start Working mit den Schaltflächen für den Rechner, den Ordner und Scratch, einer Nachricht für den Agent und dem Hinweis, dass sich der erste Tab in einem neuen Workspace öffnet" caption="Der erste Tab öffnet sich in einem neuen Workspace." >}}
+{{< screenshot src="workspace-launcher" alt="Der Launcher mit den Schaltflächen für den Rechner, den Ordner und Scratch, einer Nachricht für den Agent und dem Hinweis, dass sich der erste Tab in einem neuen Workspace öffnet" caption="Der erste Tab öffnet sich in einem neuen Workspace." >}}
 
 Der neue Workspace öffnet sich, und die Seitenleiste zeigt seinen Titel. Als Titel verwendet LeapMux die erste dieser Angaben, die vorhanden ist:
 

@@ -3,7 +3,7 @@ title: "快速入門"
 description: "安裝 LeapMux，約 5 分鐘即可讓兩個程式開發代理程式在各自的 git worktree 中並排執行，再審查變更並完成工作。"
 type: docs
 weight: 2
-source_blob: 6bf290ad3623c3f016cddb6615ac5ff72be9b481
+source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
 ---
 
 約 5 分鐘即可安裝 LeapMux，並在同一個儲存庫中並排執行兩個程式開發代理程式。接著審查變更並完成工作。每個代理程式都在自己的資料夾與分支中工作，因此不會覆寫彼此的檔案。
@@ -78,13 +78,13 @@ LeapMux Desktop 開啟時會顯示啟動畫面。請在該畫面上保持選取 
 {{< /tab >}}
 {{< /tabs >}}
 
-現在您會看到標題 **Start Working**，下方有一個表單。文件將此表單稱為啟動器。
+現在您會看到啟動器，也就是用來開啟分頁的表單。頂端的問候語可能與螢幕擷取畫面中顯示的不同。
 
 ### 啟動第一個代理程式 {#start-the-first-agent}
 
 在表單中，保持選取 **Agent**。訊息輸入框上方的一列指出代理程式的工作位置，下方的一列則指出您使用的代理程式。
 
-{{< screenshot src="quick-start-launcher" alt="標題為 Start Working 的表單：已選取儲存庫 payments-api，分支按鈕顯示 Create New Worktree，分支名稱為 explore，訊息輸入框中有要傳送給代理程式的訊息" caption="按一下 **Send** 之前的表單。" >}}
+{{< screenshot src="quick-start-launcher" alt="啟動器中已選取 payments-api 儲存庫，分支按鈕顯示 Create New Worktree，分支名稱為 explore，訊息輸入框中有要傳送給代理程式的訊息" caption="按一下 **Send** 之前的表單。" >}}
 
 1. 按一下訊息輸入框上方的資料夾按鈕。按鈕上會顯示家目錄的名稱。
 2. 按一下家目錄將其開啟，然後繼續前往您的儲存庫。您也可以在清單上方的輸入框中輸入路徑。然後按一下 **Use Folder**。此時會出現分支按鈕，例如 `main · Use Current State`。

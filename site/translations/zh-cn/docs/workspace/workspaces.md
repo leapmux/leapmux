@@ -3,7 +3,7 @@ title: "管理工作空间"
 description: "创建工作空间，在侧边栏中查找标签页，按仓库对工作空间分组，固定文件夹，并在多台设备上使用同一个工作空间。"
 type: docs
 weight: 1
-source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 一个**工作空间**包含一项工作的所有标签页，例如一项新功能或一次缺陷修复。其中的标签页可以使用您任意机器上的任意文件夹。本页介绍如何创建工作空间、如何在其中查找标签页，以及如何让侧边栏保持井然有序。
@@ -14,10 +14,10 @@ source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
 
 如需创建工作空间，只需打开其第一个标签页。该标签页打开时，LeapMux 会创建工作空间。
 
-1. 在左侧边栏中，点击 **Workspaces** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。启动器会打开，其标题为 **Start Working**。启动器是用于打开标签页的表单。
+1. 在左侧边栏中，点击 **Workspaces** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。启动器随即打开，表单上方会显示一句问候语。每次新建草稿时，LeapMux 都会随机选择一句问候语。
 2. 选择机器和文件夹，然后[打开第一个标签页](/docs/workspace/open-a-tab/)。
 
-{{< screenshot src="workspace-launcher" alt="标题为 Start Working 的启动器，其中有机器、文件夹和 Scratch 按钮、发给智能体的消息，以及一条提示，说明第一个标签页会在新的工作空间中打开" caption="第一个标签页会在新的工作空间中打开。" >}}
+{{< screenshot src="workspace-launcher" alt="启动器，其中有机器、文件夹和 Scratch 按钮、发给智能体的消息，以及一条提示，说明第一个标签页会在新的工作空间中打开" caption="第一个标签页会在新的工作空间中打开。" >}}
 
 新的工作空间随即打开，侧边栏会显示其标题。LeapMux 会按以下顺序查找，并使用找到的第一项作为标题：
 

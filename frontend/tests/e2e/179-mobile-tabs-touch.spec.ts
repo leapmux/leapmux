@@ -170,14 +170,15 @@ test.describe('mobile tab sheet (phone)', () => {
     await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
     await page.locator('[data-testid="workspace-new-workspace"]:visible').first().tap()
     const launcher = visibleLauncher(page)
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeInViewport()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
+    await expect(launcher.getByTestId('draft-greeting')).toBeInViewport()
     const start = launcher.getByTestId('launch-agent')
     await start.scrollIntoViewIfNeeded()
     await expect(start).toBeInViewport()
 
     await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
     await page.getByTestId('workspace-title').filter({ visible: true, hasText: 'Mobile inline launch' }).tap()
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeHidden()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeHidden()
     await expect(page.getByTestId('tab')).toHaveCount(0)
 
     const prompt = launcher.locator('[data-testid="launcher-editor"] .ProseMirror')

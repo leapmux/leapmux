@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
+source_blob: a09659aef02ec609ec1474e713d8f5e183f88fe5
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -53,7 +53,7 @@ source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 
 ## 從同一份草稿啟動多個代理程式 {#start-several-agents-from-one-draft}
 
-**Keep Draft** 需要有工作空間。用來建立工作空間的啟動器（標題為 **Start Working**）不會顯示此選項。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的啟動器也不會顯示。
+**Keep Draft** 需要有工作空間。用來建立工作空間的啟動器不會顯示此選項。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的啟動器也不會顯示。
 
 1. 傳送之前，選取 **Keep Draft**。
 2. 輸入第一項工作，然後按一下 **Send**。代理程式會在背景的分頁中啟動。啟動器會保持開啟，訊息輸入框會清空，資料夾、代理程式與設定則會保留。

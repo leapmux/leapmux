@@ -3,7 +3,7 @@ title: "Inicio rápido"
 description: "Instale LeapMux y ejecute en unos cinco minutos dos agentes en paralelo, cada uno en su worktree de Git. Después, revise un cambio y termine el trabajo."
 type: docs
 weight: 2
-source_blob: 6bf290ad3623c3f016cddb6615ac5ff72be9b481
+source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
 ---
 
 En unos cinco minutos, instalará LeapMux y ejecutará dos agentes de programación en paralelo en un mismo repositorio. Después, revisará un cambio y terminará el trabajo. Cada agente trabaja en su propia carpeta y en su propia rama, de modo que ninguno sobrescribe los archivos del otro.
@@ -78,13 +78,13 @@ En un servidor, es posible que `sudo` le pida su contraseña en el paso 4. Antes
 {{< /tab >}}
 {{< /tabs >}}
 
-Ahora aparece el encabezado **Start Working** con un formulario debajo. La documentación llama lanzador a este formulario.
+Ahora verá el lanzador, el formulario para abrir una pestaña. El saludo de la parte superior puede ser distinto del que aparece en la captura de pantalla.
 
 ### Iniciar el primer agente {#start-the-first-agent}
 
 En el formulario, deje seleccionada la opción **Agent**. La fila situada encima del campo de mensaje indica dónde trabaja el agente. La fila situada debajo indica qué agente usa.
 
-{{< screenshot src="quick-start-launcher" alt="El formulario con el encabezado Start Working: el repositorio payments-api está seleccionado, el botón de la rama muestra Create New Worktree, el nombre de la rama es explore y el campo de mensaje contiene el mensaje para el agente" caption="El formulario antes de hacer clic en **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="El lanzador con el repositorio payments-api seleccionado y un mensaje para el agente. El botón de la rama muestra Create New Worktree y el nombre de la rama es explore." caption="El formulario antes de hacer clic en **Send**." >}}
 
 1. Haga clic en el botón de carpeta situado encima del campo de mensaje. Muestra el nombre de su carpeta personal.
 2. Haga clic en su carpeta personal para abrirla y continúe hasta su repositorio. También puede escribir la ruta en el cuadro situado encima de la lista. Después, haga clic en **Use Folder**. Aparece un botón de rama, como `main · Use Current State`.

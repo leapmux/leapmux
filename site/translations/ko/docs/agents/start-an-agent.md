@@ -3,7 +3,7 @@ title: "에이전트 시작하기"
 description: "LeapMux에서 코딩 에이전트를 시작하는 방법을 설명합니다. 폴더, Git 워크트리, 모델, 권한을 선택하고 첫 메시지를 보냅니다. 여러 에이전트를 한꺼번에 시작할 수도 있습니다."
 type: docs
 weight: 1
-source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
+source_blob: a09659aef02ec609ec1474e713d8f5e183f88fe5
 ---
 
 원하는 폴더에서 코딩 에이전트를 시작하세요. 첫 메시지는 함께 보내도 되고, 보내지 않아도 됩니다.
@@ -53,7 +53,7 @@ source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 
 ## 초안 하나로 여러 에이전트 시작하기 {#start-several-agents-from-one-draft}
 
-**Keep Draft**를 사용하려면 워크스페이스가 필요합니다. 워크스페이스를 만드는 런처(제목이 **Start Working**인 런처)에는 이 항목이 표시되지 않습니다. [분기](/docs/agents/restart-and-fork/#fork-a-conversation)할 때의 런처에도 표시되지 않습니다.
+**Keep Draft**를 사용하려면 워크스페이스가 필요합니다. 워크스페이스를 만드는 런처에는 이 항목이 표시되지 않습니다. [분기](/docs/agents/restart-and-fork/#fork-a-conversation)할 때의 런처에도 표시되지 않습니다.
 
 1. 보내기 전에 **Keep Draft**를 선택하세요.
 2. 첫 번째 작업을 입력하고 **Send**를 클릭하세요. 에이전트가 백그라운드의 탭에서 시작됩니다. 런처는 메시지 입력란이 빈 채로 열려 있으며, 폴더, 에이전트, 설정을 유지합니다.

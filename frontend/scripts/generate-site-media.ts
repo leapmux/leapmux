@@ -778,7 +778,7 @@ async function captureDialogsAndMenus(
   else
     await newWsMenuItem.click()
   const startLauncher = visibleLauncher(page)
-  await startLauncher.getByRole('heading', { name: 'Start Working', exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
+  await startLauncher.getByTestId('launcher-new-workspace-note').waitFor({ state: 'visible', timeout: 10_000 })
   await startLauncher.getByTestId('git-mode-trigger').waitFor({ state: 'visible', timeout: 10_000 })
   await launcherPrompt(startLauncher).fill('Add a rate limit to the checkout endpoint and test the retry response.')
   await page.waitForTimeout(450)

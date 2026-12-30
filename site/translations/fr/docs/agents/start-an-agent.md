@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
+source_blob: a09659aef02ec609ec1474e713d8f5e183f88fe5
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -53,7 +53,7 @@ Vous pouvez modifier tous ces éléments plus tard, sauf l’agent lui-même. Le
 
 ## Démarrer plusieurs agents à partir d’un même brouillon {#start-several-agents-from-one-draft}
 
-**Keep Draft** nécessite un espace de travail. Le lanceur intitulé **Start Working**, qui crée un espace de travail, n’affiche pas cette option. Le lanceur d’un [fork](/docs/agents/restart-and-fork/#fork-a-conversation) ne l’affiche pas non plus.
+**Keep Draft** nécessite un espace de travail. Le lanceur d’un nouvel espace de travail n’affiche pas cette option. Le lanceur d’un [fork](/docs/agents/restart-and-fork/#fork-a-conversation) ne l’affiche pas non plus.
 
 1. Sélectionnez **Keep Draft** avant l’envoi.
 2. Saisissez la première tâche, puis cliquez sur **Send**. L’agent démarre dans un onglet en arrière-plan. Le lanceur reste ouvert avec une zone de saisie vide, et il conserve le dossier, l’agent et les paramètres.

@@ -24,6 +24,7 @@ import { accountStore } from '~/stores/accountStore.store'
 import { draftFormError, draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { srOnly } from '~/styles/shared.css'
 import { AgentLaunchFields } from './AgentLaunchFields'
+import { draftGreeting } from './draftGreeting'
 import { ForkLaunchFields } from './ForkLaunchFields'
 import { LauncherFooter } from './LauncherFooter'
 import { findFolderCancelButton, LAUNCH_MODE_ICONS, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './launcherHelpers'
@@ -94,7 +95,6 @@ export const TabLauncher: Component<{
   const showFullViewAction = createMemo(() => !isOverlay() && launcher.canExpand(draft) && viewportSize().width >= FULL_VIEW_MIN_VIEWPORT_WIDTH_PX)
   const showCompactQuickModes = createMemo(() =>
     tileSize().width >= 230 && tileSize().height >= 120 && modes.length > 1 && !isDraftDirty(draft) && draft.phase === 'editing')
-  const showCompactHeader = createMemo(() => tileSize().width >= 180 && tileSize().height >= 110)
   const compactModePills = createMemo(() => tileSize().width > 0 && tileSize().width <= 460)
   const modePillOptions = createMemo(() => {
     const mapped = modes.map(choice => ({
@@ -122,16 +122,15 @@ export const TabLauncher: Component<{
       : undefined
   }
   const isWelcomeScreen = () => !draft.workspaceId
-  const showVisibleHeading = () => isWelcomeScreen() || isOverlay()
-  const headingText = () => {
-    if (isWelcomeScreen())
-      return 'Start Working'
-    if (draft.origin.forkId)
-      return 'Fork Agent'
-    if (draft.origin.parentTabId)
-      return 'New Child Tab'
-    return 'New Tab'
-  }
+  const greeting = draftGreeting(draft.id)
+  const heading = (headingClass: string) => (
+    <h1 class={headingClass} data-testid="launcher-heading">
+      <Show when={draft.origin.forkId || draft.origin.parentTabId}>
+        <span class={css.draftContext}>{draft.origin.forkId ? 'Fork Agent' : 'New Child Tab'}</span>
+      </Show>
+      <span data-testid="draft-greeting">{greeting}</span>
+    </h1>
+  )
   const isTileDraft = () => !draft.implicit && !!draft.workspaceId
   const showTipOfTheDay = createMemo(() => isWelcomeScreen() || !(tileSize().height > 0 && tileSize().height < 520))
   const close = () => launcher.close(draft)
@@ -429,15 +428,7 @@ export const TabLauncher: Component<{
           when={!compactView()}
           fallback={(
             <div class={css.compactTile} data-testid="launcher-compact">
-              <Show when={showCompactHeader()}>
-                <div class={css.compactTileHeader}>
-                  <h1 class={css.compactTileTitle}>
-                    {isDraftDirty(draft)
-                      ? 'Local Draft'
-                      : 'New Tab'}
-                  </h1>
-                </div>
-              </Show>
+              {heading(css.compactTileTitle)}
               <Show when={draft.phase !== 'editing'}>
                 <p class={css.compactTileHint} role="status">{statusText()}</p>
               </Show>
@@ -499,16 +490,7 @@ export const TabLauncher: Component<{
           <>
             <div class={css.content}>
               <header class={css.header}>
-                <h1
-                  class={showVisibleHeading()
-                    ? (modes.length > 1
-                        ? css.headingRow
-                        : css.heading)
-                    : srOnly}
-                  data-testid="launcher-heading"
-                >
-                  {headingText()}
-                </h1>
+                {heading(modes.length > 1 ? css.headingRow : css.heading)}
                 <Show when={modes.length > 1}>
                   <PillGroup<LaunchMode>
                     label="Tab type"

@@ -83,7 +83,7 @@ test.describe('sidebar section menu', () => {
     }).toPass()
 
     const launcher = visibleLauncher(page)
-    await expect(launcher.getByRole('heading', { name: 'Start Working', exact: true })).toBeVisible()
+    await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
     await waitForWorker(page)
     await expectPrimaryDirectory(launcher, repo)
     await expect(launcher.getByTestId('git-mode-trigger')).toContainText('Use Current State')

@@ -3,7 +3,7 @@ title: "Início rápido"
 description: "Instale o LeapMux e rode dois agentes lado a lado, cada um na própria worktree, em cerca de cinco minutos. Depois, revise uma alteração e conclua o trabalho."
 type: docs
 weight: 2
-source_blob: 6bf290ad3623c3f016cddb6615ac5ff72be9b481
+source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
 ---
 
 Em cerca de cinco minutos, você instala o LeapMux e roda dois agentes de programação lado a lado em um mesmo repositório. Depois, você revisa uma alteração e conclui o trabalho. Cada agente trabalha na própria pasta e no próprio branch, portanto um não sobrescreve os arquivos do outro.
@@ -78,13 +78,13 @@ Em um servidor, o `sudo` pode pedir a sua senha na etapa 4. Antes da etapa 5, ro
 {{< /tab >}}
 {{< /tabs >}}
 
-Agora você vê o título **Start Working** com um formulário abaixo dele. A documentação chama esse formulário de launcher.
+Agora você vê o launcher, o formulário para abrir uma aba. A saudação no topo pode ser diferente da que aparece na captura de tela.
 
 ### Iniciar o primeiro agente {#start-the-first-agent}
 
 No formulário, mantenha **Agent** selecionado. A linha acima da caixa de mensagem indica onde o agente trabalha. A linha abaixo dela indica qual agente você usa.
 
-{{< screenshot src="quick-start-launcher" alt="Formulário com o título Start Working: o repositório payments-api está selecionado, o botão do branch mostra Create New Worktree, o nome do branch é explore, e a caixa de mensagem contém a mensagem para o agente" caption="O formulário antes de você clicar em **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="Launcher com o repositório payments-api selecionado, Create New Worktree no botão do branch, explore como nome do branch e uma mensagem para o agente" caption="O formulário antes de você clicar em **Send**." >}}
 
 1. Clique no botão de pasta acima da caixa de mensagem. Ele mostra o nome da sua pasta pessoal.
 2. Clique na sua pasta pessoal para abri-la e continue até o seu repositório. Você também pode digitar o caminho na caixa acima da lista. Depois, clique em **Use Folder**. Aparece um botão de branch, como `main · Use Current State`.

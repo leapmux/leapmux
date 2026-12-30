@@ -28,6 +28,7 @@ export const panel = style({
   paddingLeft: 'env(safe-area-inset-left, 0px)',
   paddingRight: 'env(safe-area-inset-right, 0px)',
   paddingBottom: safeAreaBottom,
+  scrollPaddingBottom: `calc(${safeAreaBottom} + var(--space-1))`,
   animation: 'none',
 })
 
@@ -94,6 +95,12 @@ export const heading = style({
   lineHeight: 1.25,
   letterSpacing: '-0.015em',
   color: 'var(--foreground)',
+})
+
+export const draftContext = style({
+  ...overlineProperties,
+  display: 'block',
+  marginBottom: 'var(--space-1)',
 })
 
 export const headingRow = style([
@@ -908,31 +915,24 @@ export const compactTile = style({
   display: 'flex',
   flexDirection: 'column',
   alignItems: 'center',
-  justifyContent: 'center',
+  justifyContent: 'safe center',
   flex: '1 1 auto',
   gap: 'var(--space-2)',
   padding: 'var(--space-2)',
   minWidth: 0,
   minHeight: 0,
-  overflow: 'hidden',
+  overflow: 'auto',
   textAlign: 'center',
-})
-
-export const compactTileHeader = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  gap: 'var(--space-1)',
-  minWidth: 0,
-  maxWidth: '100%',
 })
 
 export const compactTileTitle = style({
   margin: 0,
+  maxWidth: '100%',
   fontSize: 'var(--text-7)',
   fontWeight: 'var(--font-semibold)',
   color: 'var(--foreground)',
-  whiteSpace: 'nowrap',
+  lineHeight: 1.25,
+  textWrap: 'balance',
 })
 
 export const compactTileActions = style({

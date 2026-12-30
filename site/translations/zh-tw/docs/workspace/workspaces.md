@@ -3,7 +3,7 @@ title: "管理工作空間"
 description: "建立工作空間、從側邊欄尋找分頁、依儲存庫將工作空間分組、釘選資料夾，並在多部裝置上使用同一個工作空間。"
 type: docs
 weight: 1
-source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
+source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 ---
 
 **工作空間**包含一項工作的所有分頁，例如一項功能或一項錯誤修正。其中的分頁可以使用您任何一台機器上的任何資料夾。本頁說明如何建立工作空間、如何在其中尋找分頁，以及如何讓側邊欄保持整齊。
@@ -14,10 +14,10 @@ source_blob: deb226c60132acf9c4f857acdaab0a1c75759b7f
 
 工作空間從第一個分頁開始。該分頁開啟時，LeapMux 就會建立工作空間。
 
-1. 按一下左側邊欄中 **Workspaces** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。啟動器隨即在標題 **Start Working** 下開啟。啟動器是用來開啟分頁的表單。
+1. 按一下左側邊欄中 **Workspaces** 旁的 **New Workspace**（**+**），或按 `⌥⌘N` / `Ctrl+Alt+N`。啟動器隨即出現，表單上方會顯示問候語。每次建立新草稿時，LeapMux 都會隨機選擇一句問候語。
 2. 選擇機器與資料夾，然後[開啟第一個分頁](/docs/workspace/open-a-tab/)。
 
-{{< screenshot src="workspace-launcher" alt="標題 Start Working 下的啟動器，包含機器、資料夾與 Scratch 的按鈕、要傳送給代理程式的訊息，以及第一個分頁會在新工作空間中開啟的說明" caption="第一個分頁會在新的工作空間中開啟。" >}}
+{{< screenshot src="workspace-launcher" alt="啟動器，包含機器、資料夾與 Scratch 的按鈕、要傳送給代理程式的訊息，以及第一個分頁會在新工作空間中開啟的說明" caption="第一個分頁會在新的工作空間中開啟。" >}}
 
 新的工作空間隨即開啟，側邊欄會顯示其標題。LeapMux 會依下列順序，以第一個存在的項目作為標題：
 

@@ -3,7 +3,7 @@ title: "エージェントを起動する"
 description: "LeapMuxでコーディングエージェントを起動する方法を説明します。フォルダー、Gitのworktree、モデル、権限を選択し、最初のメッセージを送ります。複数のエージェントを一度に起動することもできます。"
 type: docs
 weight: 1
-source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
+source_blob: a09659aef02ec609ec1474e713d8f5e183f88fe5
 ---
 
 選択したフォルダーで、コーディングエージェントを起動します。最初のメッセージは、送っても送らなくてもかまいません。
@@ -53,7 +53,7 @@ source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 
 ## 1つの下書きから複数のエージェントを起動する {#start-several-agents-from-one-draft}
 
-**Keep Draft**を使用するには、ワークスペースが必要です。ワークスペースを作成するランチャー（**Start Working**という見出しがあるもの）には、表示されません。[フォーク](/docs/agents/restart-and-fork/#fork-a-conversation)のランチャーにも表示されません。
+**Keep Draft**を使用するには、ワークスペースが必要です。ワークスペースを作成するランチャーには表示されません。[フォーク](/docs/agents/restart-and-fork/#fork-a-conversation)のランチャーにも表示されません。
 
 1. 送信する前に**Keep Draft**を選択します。
 2. 最初のタスクを入力し、**Send**をクリックします。エージェントが、バックグラウンドのタブで起動します。ランチャーは、メッセージ入力欄が空の状態で開いたままになり、フォルダー、エージェント、設定を維持します。

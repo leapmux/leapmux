@@ -3,7 +3,7 @@ title: "Démarrage rapide"
 description: "Installez LeapMux et exécutez deux agents côte à côte dans leurs worktrees Git en cinq minutes environ. Puis relisez une modification et terminez le travail."
 type: docs
 weight: 2
-source_blob: 6bf290ad3623c3f016cddb6615ac5ff72be9b481
+source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
 ---
 
 En cinq minutes environ, vous installez LeapMux et exécutez deux agents de programmation côte à côte sur un même dépôt. Vous relisez ensuite une modification et terminez le travail. Chaque agent travaille dans son propre dossier et sur sa propre branche : aucun des deux agents n’écrase donc les fichiers de l’autre.
@@ -78,13 +78,13 @@ Sur un serveur, `sudo` peut demander votre mot de passe à l’étape 4. Avant l
 {{< /tab >}}
 {{< /tabs >}}
 
-Vous voyez maintenant le titre **Start Working**, avec un formulaire en dessous. La documentation appelle ce formulaire le lanceur.
+Vous voyez maintenant le lanceur, le formulaire qui permet d’ouvrir un onglet. Le message d’accueil au-dessus du formulaire peut différer de celui de la capture d’écran.
 
 ### Démarrer le premier agent {#start-the-first-agent}
 
 Dans le formulaire, laissez **Agent** sélectionné. La ligne située au-dessus de la zone de saisie indique où l’agent travaille. La ligne située en dessous indique quel agent vous utilisez.
 
-{{< screenshot src="quick-start-launcher" alt="Le formulaire avec le titre Start Working : le dépôt payments-api est sélectionné, le bouton de branche affiche Create New Worktree, le nom de la branche est explore, et la zone de saisie contient le message destiné à l’agent" caption="Le formulaire avant que vous ne cliquiez sur **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="Le lanceur avec le dépôt payments-api sélectionné, Create New Worktree sur le bouton de branche, explore comme nom de branche et un message destiné à l’agent" caption="Le formulaire avant que vous ne cliquiez sur **Send**." >}}
 
 1. Cliquez sur le bouton de dossier au-dessus de la zone de saisie. Il affiche le nom de votre dossier personnel.
 2. Cliquez sur votre dossier personnel pour l’ouvrir, puis continuez jusqu’à votre dépôt. Vous pouvez aussi saisir le chemin dans le champ situé au-dessus de la liste. Cliquez ensuite sur **Use Folder**. Un bouton de branche apparaît, par exemple `main · Use Current State`.

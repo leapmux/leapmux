@@ -8,6 +8,7 @@ import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
+import { draftGreetings } from './draftGreeting'
 import { useLauncher } from './useLauncher'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
 
@@ -78,7 +79,7 @@ describe('WorkspaceCenterFallback', () => {
 
     expect(screen.getByTestId('no-workspace-empty-state')).toBeInTheDocument()
     expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: 'Start Working' })).toBeInTheDocument()
+    expect(draftGreetings).toContain(screen.getByRole('heading', { level: 1 }).textContent)
     expect(screen.getByTestId('launcher-footer')).toBeInTheDocument()
     expect(screen.getByTestId('theme-chooser')).toBeInTheDocument()
     expect(screen.getByRole('radiogroup', { name: 'Theme mode' })).toBeInTheDocument()

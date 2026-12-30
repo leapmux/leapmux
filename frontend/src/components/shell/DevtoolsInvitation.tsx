@@ -356,25 +356,24 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
       : undefined
   }
 
+  const prompt = () => state().kind === 'prompt'
+  const canSetUp = () => target()?.route === 'desktop' && !target()?.repair
+
   return (
-    <Show when={active() && props.ready && (target() || state().kind !== 'prompt')}>
+    <Show when={active() && props.ready && (target() || !prompt())}>
       <aside class={styles.banner} aria-label="Developer tools invitation">
-        <div class={styles.content}>
-          <Icon icon={Terminal} size="xs" class={styles.icon} />
+        <div class={prompt() ? styles.prompt : styles.content}>
+          <Show when={!prompt()}><Icon icon={Terminal} size="xs" class={styles.icon} /></Show>
           <Switch>
-            <Match when={state().kind === 'prompt'}>
+            <Match when={prompt()}>
+              <span class={styles.promptLabel}>
+                <span class={styles.promptIcon}><Icon icon={Terminal} size="xs" class={styles.icon} /></span>
+                <span class={styles.copy}>{canSetUp() ? 'Use lmx and bundled skills outside LeapMux.' : 'Developer tools need setup or repair.'}</span>
+              </span>
               <Show
-                when={target()?.route === 'desktop' && !target()?.repair}
-                fallback={(
-                  <>
-                    <span class={styles.copy}>Developer tools need setup or repair.</span>
-                    <button type="button" class={styles.actionButton} onClick={review}>
-                      Review…
-                    </button>
-                  </>
-                )}
+                when={canSetUp()}
+                fallback={<button type="button" class={styles.actionButton} onClick={review}>Review…</button>}
               >
-                <span class={styles.copy}>Use lmx and bundled skills outside LeapMux.</span>
                 <button type="button" class={styles.actionButton} onClick={() => void runSetUp()}>
                   Set Up
                 </button>
@@ -417,7 +416,7 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
             </Match>
           </Switch>
         </div>
-        <Show when={state().kind === 'prompt'}>
+        <Show when={prompt()}>
           <DismissReminder scopeSignal={scopeSignal} />
         </Show>
       </aside>

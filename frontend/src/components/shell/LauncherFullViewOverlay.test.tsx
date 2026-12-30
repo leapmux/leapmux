@@ -7,6 +7,7 @@ import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
+import { draftGreeting } from './draftGreeting'
 import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
 import { useLauncher } from './useLauncher'
 
@@ -90,7 +91,7 @@ describe('LauncherFullViewOverlay', () => {
     launcher.expand(draft.id)
     const panel = screen.getByTestId('launcher-full-view')
     expect(panel).toHaveAttribute('data-launcher-overlay-open', 'true')
-    expect(screen.getByRole('heading', { level: 1, name: 'New Tab' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: draftGreeting(draft.id) })).toBeInTheDocument()
     expect(panel).not.toHaveAttribute('aria-hidden')
     expect(panel.hasAttribute('inert')).toBe(false)
 
