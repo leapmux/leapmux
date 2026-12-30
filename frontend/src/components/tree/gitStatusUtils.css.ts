@@ -1,5 +1,4 @@
 import { style } from '@vanilla-extract/css'
-import { flatListItem } from './FilesSection.css'
 import { node } from './sharedTree.css'
 
 export const diffStats = style({
@@ -15,21 +14,21 @@ export const diffStats = style({
 export const diffStatsAdded = style({
   color: 'var(--success-text)',
   selectors: {
-    [`:is(${node}, ${flatListItem}) &`]: { color: 'var(--sidebar-added)' },
+    [`${node} &`]: { color: 'var(--sidebar-added)' },
   },
 })
 
 export const diffStatsDeleted = style({
   color: 'var(--danger-text)',
   selectors: {
-    [`:is(${node}, ${flatListItem}) &`]: { color: 'var(--sidebar-deleted)' },
+    [`${node} &`]: { color: 'var(--sidebar-deleted)' },
   },
 })
 
 export const diffStatsUntracked = style({
   color: 'var(--warning-text)',
   selectors: {
-    [`:is(${node}, ${flatListItem}) &`]: { color: 'var(--sidebar-untracked)' },
+    [`${node} &`]: { color: 'var(--sidebar-untracked)' },
   },
 })
 

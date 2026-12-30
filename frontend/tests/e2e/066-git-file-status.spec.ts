@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import type { RpcMark } from './helpers/timingFixture'
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -14,9 +14,9 @@ import { settleFrames } from './helpers/frames'
 import { createTestDirectory } from './helpers/runDirectory'
 import { installRpcListeners } from './helpers/timingFixture'
 import { clearRecordedToasts, dangerToasts } from './helpers/toast'
-import { composerEditor, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, openFileInDiffMode, tabById, treeRow, visibleOnly, visibleText } from './helpers/ui'
+import { composerEditor, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, openFileInDiffMode, sidebarSectionHeader, tabById, treeRow, visibleOnly, visibleText } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
-import { commitFile, git, initGitRepo } from './helpers/worktree'
+import { commitFile, createGitRepo, git, initGitRepo } from './helpers/worktree'
 
 /**
  * Creates a temporary git repo with controlled file states for testing.
@@ -215,6 +215,58 @@ test.describe('Git File Status', () => {
 
     // It should also have the untracked status indicator.
     await expect(untrackedRow.locator('[data-testid="git-status-untracked"]')).toBeVisible()
+  })
+
+  test('aligns Branch badges with the floating menu in a scrolling file list', async ({ page, leapmuxServer }, testInfo) => {
+    const repo = createGitRepo(leapmuxServer.dataDir, 'branch-badges')
+    git(repo, ['checkout', '-b', 'feature'])
+    mkdirSync(join(repo, 'src'))
+    for (let i = 0; i < 40; i++)
+      writeFileSync(join(repo, 'src', `payment-reconciliation-${i}.ts`), 'export const amount = 1\n')
+    git(repo, ['add', 'src'])
+    git(repo, ['commit', '-m', 'Add payment files'])
+    await showWorkspaceWithAgents(page, leapmuxServer, 'Branch badges', { workingDir: repo })
+
+    const section = sidebarSectionHeader(page, 'files')
+    await section.getByTestId('files-filter-branch').click()
+    const list = section.getByTestId('files-flat-list')
+    const rows = list.getByRole('treeitem')
+    await expect(rows).toHaveCount(40)
+    const row = rows.first()
+    const menu = row.getByTestId('files-flat-list-menu')
+    const stats = row.getByTestId('git-diff-stats')
+    await page.mouse.move(0, 0)
+    await expect(stats).toBeVisible()
+    await expect.poll(() => list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    await testInfo.attach('branch-files', { body: await section.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+    await expectSidebarBadgeOverlay(row, stats, menu)
+    await expectSidebarBadgeAtRight(row, stats)
+    const layout = await list.evaluate((el: HTMLDivElement) => ({
+      right: el.getBoundingClientRect().right,
+      scrollbar: el.offsetWidth - el.clientWidth,
+      overflow: el.scrollWidth - el.clientWidth,
+    }))
+    expect(layout.overflow).toBe(0)
+    const rightGap = async (badge: Locator) => layout.right - await badge.evaluate(el => el.getBoundingClientRect().right)
+    expect(await rightGap(stats)).toBeCloseTo(8, 0)
+
+    await row.click()
+    await page.locator('[data-testid="review-mark-viewed"]:visible').check()
+    const viewed = list.getByTestId('files-viewed')
+    const viewedRow = rows.filter({ has: page.getByTestId('files-viewed') })
+    await expectSidebarBadgeOverlay(viewedRow, viewed, viewedRow.getByTestId('files-flat-list-menu'))
+    await expectSidebarBadgeAtRight(viewedRow, viewed)
+    expect(await rightGap(viewed)).toBeCloseTo(8, 0)
+
+    // On an overlay-scrollbar browser, reserve the space a classic scrollbar consumes.
+    if (layout.scrollbar === 0) {
+      await list.evaluate((el) => {
+        el.style.paddingRight = '8px'
+        el.style.setProperty('--sidebar-scrollbar-width', '8px')
+      })
+      expect(await rightGap(viewed)).toBeCloseTo(8, 0)
+      expect(await rightGap(list.getByTestId('git-diff-stats').first())).toBeCloseTo(8, 0)
+    }
   })
 
   test('flat list toggle in changed mode', async ({ page, authenticatedWorkspace }) => {

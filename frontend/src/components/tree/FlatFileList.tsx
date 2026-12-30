@@ -2,17 +2,19 @@ import type { Component } from 'solid-js'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { PathFlavor } from '~/lib/paths'
 import FileIcon from 'lucide-solid/icons/file'
-import { createMemo, createSelector, createSignal, Show } from 'solid-js'
+import { createMemo, createSelector, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { Icon } from '~/components/common/Icon'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { join } from '~/lib/paths'
+import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { fileEntryToDiffStats } from '~/stores/repoGit.store'
 import * as styles from './FilesSection.css'
 import { getGitFileIconClass, RowLabelWithStats, ViewedBadge, ViewedIcon } from './gitStatusUtils'
 import { flatEntryOpenTarget } from './gitVisibility'
-import { menuTrigger, sidebarActionsSticky } from './sidebarActions.css'
+import { nodeSelected } from './sharedTree.css'
+import { menuTrigger, sidebarActions } from './sidebarActions.css'
 
 export interface FlatFileListProps {
   entries: readonly GitFileStatusEntry[]
@@ -36,6 +38,9 @@ export interface FlatFileListProps {
  * does, and the menu key opens the menu of the row.
  */
 export const FlatFileList: Component<FlatFileListProps> = (props) => {
+  let listEl!: HTMLDivElement
+  onMount(() => onCleanup(observeScrollbarWidth(listEl)))
+
   // By path, because each change of a file makes new entries, and a new row would lose the focus.
   const { keys, byKey } = createKeyedRows(() => props.entries, entry => entry.path)
   const [focused, setFocused] = createSignal('')
@@ -75,7 +80,7 @@ export const FlatFileList: Component<FlatFileListProps> = (props) => {
   }
 
   return (
-    <div class={styles.flatList} role="tree" aria-label="Changed files" data-testid="files-flat-list" onKeyDown={onKeyDown}>
+    <div ref={listEl} class={styles.flatList} role="tree" aria-label="Changed files" data-testid="files-flat-list" onKeyDown={onKeyDown}>
       <KeyedFor each={keys()} lookup={key => byKey().get(key)}>
         {(entry, key) => {
           const [row, setRow] = createContextMenuAnchor()
@@ -85,7 +90,7 @@ export const FlatFileList: Component<FlatFileListProps> = (props) => {
             <div
               ref={setRow}
               class={styles.flatListItem}
-              classList={{ [styles.flatListItemActive]: isActive(key) }}
+              classList={{ [nodeSelected]: isActive(key) }}
               // The shared rules of the row actions read this marker.
               data-active={isActive(key)
                 ? 'true'
@@ -116,7 +121,7 @@ export const FlatFileList: Component<FlatFileListProps> = (props) => {
                 <RowLabelWithStats label={<span class={styles.viewedLabel}>{key}</span>} tooltipLabel={key} stats={undefined} />
                 <ViewedBadge />
               </Show>
-              <div class={sidebarActionsSticky}>
+              <div class={sidebarActions}>
                 <FileActionsMenu
                   contextMenuFor={row}
                   workerId={props.workerId}
