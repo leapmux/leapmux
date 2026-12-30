@@ -684,10 +684,6 @@ func (s *Suite) testLayout(t *testing.T) {
 		}
 
 		expectedInitial := []string{t3, t2, t1}
-		byTile, err := st.Layout().ListTabsByTile(ctx, uid, tileID)
-		require.NoError(t, err)
-		assert.Equal(t, expectedInitial, tabIDsOf(byTile))
-
 		byWS, err := st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
 		require.NoError(t, err)
 		assert.Equal(t, expectedInitial, tabIDsOf(byWS))
@@ -717,10 +713,6 @@ func (s *Suite) testLayout(t *testing.T) {
 		assert.Equal(t, uint64(11), got2.UpdatedRev)
 
 		expectedAfter := []string{t3, t1, t2}
-		byTile, err = st.Layout().ListTabsByTile(ctx, uid, tileID)
-		require.NoError(t, err)
-		assert.Equal(t, expectedAfter, tabIDsOf(byTile))
-
 		byWS, err = st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
 		require.NoError(t, err)
 		assert.Equal(t, expectedAfter, tabIDsOf(byWS))

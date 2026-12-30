@@ -1,8 +1,7 @@
 import type { Request } from '@playwright/test'
-import { Buffer } from 'node:buffer'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { create, fromBinary, fromJsonString, toBinary, toJsonString } from '@bufbuild/protobuf'
+import { create } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
@@ -17,6 +16,7 @@ import { deferred } from '../../src/test-support/async'
 import { test } from './fixtures'
 import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, loginViaAPI, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { decodeConnectMessage, encodeConnectMessage } from './helpers/connectCodec'
 import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
@@ -402,10 +402,7 @@ test('restores a draft and its selection when the Hub rejects a speculative spli
     if (!body)
       throw new Error('The split request has no command body.')
     const contentType = request.headers()['content-type'] ?? 'application/proto'
-    const json = contentType.includes('json')
-    const message = json
-      ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString('utf8'))
-      : fromBinary(ExecuteLayoutCommandsRequestSchema, body)
+    const message = decodeConnectMessage(ExecuteLayoutCommandsRequestSchema, body, contentType)
     blocked.resolve()
     await release.promise
     const response = create(ExecuteLayoutCommandsResponseSchema, {
@@ -421,9 +418,7 @@ test('restores a draft and its selection when the Hub rejects a speculative spli
     await route.fulfill({
       status: 200,
       contentType,
-      body: json
-        ? toJsonString(ExecuteLayoutCommandsResponseSchema, response)
-        : Buffer.from(toBinary(ExecuteLayoutCommandsResponseSchema, response)),
+      body: encodeConnectMessage(ExecuteLayoutCommandsResponseSchema, response, contentType),
     })
   }, { times: 1 })
   try {

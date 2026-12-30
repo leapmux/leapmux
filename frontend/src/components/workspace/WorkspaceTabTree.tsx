@@ -84,6 +84,7 @@ import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { FolderContextMenu } from './FolderContextMenu'
 import { CheckoutBranchMenu, DirectoryMenu, folderMenuActionsFor, newTabHere, NewTabHereButton, offlineReason, pinExplanation, retryPins, unpinLocation, usePlaceActions } from './placeMenus'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
+import { isReorderArrow } from './workspaceGroups'
 import { LEVEL_VAR } from './workspaceIndent'
 import { locationSortOrder } from './workspaceListState'
 import * as css from './workspaceTabTree.css'
@@ -1190,8 +1191,10 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     return keys
   })
   const boundary = createMemo(() => {
+    if (drag?.sourceWorkspaceId?.() !== props.workspaceId)
+      return
     const intent = drag?.intent?.()
-    if (!intent || (intent.kind !== 'insert' && intent.kind !== 'location') || drag?.sourceWorkspaceId?.() !== props.workspaceId)
+    if (!intent || (intent.kind !== 'insert' && intent.kind !== 'location'))
       return
     const tab = intent.kind === 'insert'
     const start = tab ? `tab:${intent.anchor}` : intent.anchor
@@ -1209,6 +1212,8 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       }
     }
     return { key: keys[index]!, depth, edge: intent.after ? 'after' as const : 'before' as const }
+  }, undefined, {
+    equals: (a, b) => a === b || (!!a && !!b && a.key === b.key && a.depth === b.depth && a.edge === b.edge),
   })
   let treeElement: HTMLDivElement | undefined
   const tabRow = (key: string) => treeElement?.querySelector<HTMLElement>(`[data-tab-key="${CSS.escape(key)}"]`)
@@ -1230,8 +1235,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
 
   function navigateTabTree(event: KeyboardEvent & { currentTarget: HTMLDivElement }) {
     const target = event.target
-    if (drag && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented
-      && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && target instanceof HTMLElement
+    if (drag && isReorderArrow(event) && target instanceof HTMLElement
       && target.matches('[data-disclosure], [data-tab-key], [data-place]')) {
       const row = target.closest<HTMLElement>('[data-tab-key], [data-place]')
       const key = row?.dataset.tabKey ?? row?.dataset.place

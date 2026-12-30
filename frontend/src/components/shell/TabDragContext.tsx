@@ -8,30 +8,16 @@ import { createStableContext } from '~/lib/createStableContext'
 import { clippedText } from '~/styles/shared.css'
 import { dragPreviewTooltip } from './AppShell.css'
 import { useOptionalSectionDrag } from './SectionDragContext'
-import { SIDEBAR_LOCATION_PREFIX, SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX, WORKSPACE_DROP_PREFIX } from './sectionDragUtils'
+import { parseSidebarDraggable, parseSidebarDropTarget } from './sectionDragUtils'
 import { resolveSidebarDropIntent } from './sidebarDropIntent'
 
 function parentDropTarget(id: string): { workspaceId: string, parentId: string } | null {
-  if (id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)) {
-    const rest = id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length)
-    const separator = rest.indexOf(':')
-    return {
-      workspaceId: separator > 0
-        ? rest.slice(0, separator)
-        : rest,
-      parentId: '',
-    }
-  }
-  if (!id.startsWith(SIDEBAR_PARENT_PREFIX))
+  const parsed = parseSidebarDropTarget(id)
+  if (!parsed || parsed.kind === 'workspace')
     return null
-  const value = id.slice(SIDEBAR_PARENT_PREFIX.length)
-  const separator = value.indexOf(':')
-  return separator > 0
-    ? {
-        workspaceId: value.slice(0, separator),
-        parentId: value.slice(separator + 1),
-      }
-    : null
+  return parsed.kind === 'location'
+    ? { workspaceId: parsed.workspaceId, parentId: '' }
+    : { workspaceId: parsed.workspaceId, parentId: parsed.parentId }
 }
 
 export function createEligibleParentDropId(
@@ -63,16 +49,10 @@ export function createEligibleParentDropId(
  * belongs to the second part. Answers null for an id this scheme did not build.
  */
 export function parseSidebarTabDragId(id: string): { workspaceId: string, tabKey: string } | null {
-  if (!id.startsWith(SIDEBAR_TAB_PREFIX))
-    return null
-  const rest = id.slice(SIDEBAR_TAB_PREFIX.length)
-  const colonIdx = rest.indexOf(':')
-  if (colonIdx < 0)
-    return null
-  return {
-    workspaceId: rest.slice(0, colonIdx),
-    tabKey: rest.slice(colonIdx + 1),
-  }
+  const parsed = parseSidebarDraggable(id)
+  return parsed?.kind === 'tab'
+    ? { workspaceId: parsed.workspaceId, tabKey: parsed.key }
+    : null
 }
 
 /**
@@ -133,17 +113,11 @@ export function useOptionalTabDrag(): TabDragState | undefined {
   return useContext(TabDragContext)
 }
 
-export function useTabDrag(): TabDragState {
-  const ctx = useContext(TabDragContext)
-  if (!ctx)
-    throw new Error('useTabDrag must be used within TabDragProvider')
-  return ctx
-}
-
 interface TabDragProviderProps {
   canTransfer?: (sourceWorkspaceId: string, tabKey: string, targetWorkspaceId?: string) => boolean
   onCrossWorkspaceMove?: (targetWorkspaceId: string, tabKey: string, sourceWorkspaceId: string) => void
   onReparent?: (workspaceId: string, tabKey: string, parentId: string) => void
+  hasReparentTarget?: (workspaceId: string, tabKey: string) => boolean
   createReparentEligibility?: (workspaceId: string, tabKey: string) => ((parentId: string) => boolean) | undefined
   getOrder: (workspaceId: string) => WorkspaceTabOrder
   archived: (workspaceId: string) => boolean
@@ -177,7 +151,11 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return false
     if (props.onCrossWorkspaceMove && props.canTransfer?.(workspaceId, key))
       return true
-    const check = props.onReparent && props.createReparentEligibility?.(workspaceId, key)
+    if (!props.onReparent)
+      return false
+    if (props.hasReparentTarget)
+      return props.hasReparentTarget(workspaceId, key)
+    const check = props.createReparentEligibility?.(workspaceId, key)
     if (!check)
       return false
     if (check(''))
@@ -200,14 +178,16 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     const target = targetRow()
     if (!source() || !target)
       return
-    const workspace = target.id.startsWith(WORKSPACE_DROP_PREFIX)
-    const place = target.id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
-    const endpoint = workspace ? { workspaceId: target.id.slice(WORKSPACE_DROP_PREFIX.length), parentId: '' } : parentDropTarget(target.id)
-    if (!endpoint)
+    const parsed = parseSidebarDropTarget(target.id)
+    if (!parsed)
       return
-    const { workspaceId, parentId } = endpoint
-    const anchor = place ? target.id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length + workspaceId.length + 1) : target.tabKey ?? ''
-    const kind = workspace ? 'workspace' as const : place ? 'location' as const : 'tab' as const
+    const { kind, workspaceId } = parsed
+    const parentId = parsed.kind === 'tab' ? parsed.parentId : ''
+    const anchor = parsed.kind === 'location'
+      ? parsed.anchor
+      : parsed.kind === 'tab'
+        ? target.tabKey ?? ''
+        : ''
     return untrack(() => ({
       kind,
       workspaceId,
@@ -287,13 +267,10 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   const section = props.sectionDrag
   /* oxlint-disable solid/reactivity -- the drag provider calls each handler at the gesture event */
   onCleanup(section.addExternalDragStartHandler(({ draggable }) => {
-    const id = String(draggable.id)
-    const location = id.startsWith(SIDEBAR_LOCATION_PREFIX)
-    const parsed = parseSidebarTabDragId(location ? SIDEBAR_TAB_PREFIX + id.slice(SIDEBAR_LOCATION_PREFIX.length) : id)
+    const parsed = parseSidebarDraggable(String(draggable.id))
     if (!parsed)
       return
-    const { workspaceId, tabKey: key } = parsed
-    const kind = location ? 'location' : 'tab'
+    const { kind, workspaceId, key } = parsed
     if (kind === 'tab' && !canStartTab(workspaceId, key))
       return
     setSource({ key, kind, workspaceId, archived: props.archived(workspaceId), membership: membership(workspaceId, kind, key) })
@@ -343,8 +320,9 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     workspaceDropId: () => {
       const action = intent()
       const id = hit()?.id
-      return (action?.kind === 'transfer' || action?.kind === 'detach') && id?.startsWith(WORKSPACE_DROP_PREFIX)
-        ? id.slice(WORKSPACE_DROP_PREFIX.length)
+      const parsed = id ? parseSidebarDropTarget(id) : null
+      return (action?.kind === 'transfer' || action?.kind === 'detach') && parsed?.kind === 'workspace'
+        ? parsed.workspaceId
         : undefined
     },
     canStartTab,

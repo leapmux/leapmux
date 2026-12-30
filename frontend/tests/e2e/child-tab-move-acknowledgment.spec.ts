@@ -1,7 +1,6 @@
 import type { Page, Route } from '@playwright/test'
 import type { LayoutCommandEnvelope } from '../../src/generated/proto/leapmux/v1/layout_pb'
-import { Buffer } from 'node:buffer'
-import { create, fromBinary, fromJsonString, toBinary, toJsonString } from '@bufbuild/protobuf'
+import { create } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { deferred } from '~/test-support/async'
 import {
@@ -13,6 +12,7 @@ import {
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { decodeConnectMessage, encodeConnectMessage } from './helpers/connectCodec'
 import { dragSidebarLeafTo } from './helpers/drag'
 import { openLocalDraft } from './helpers/localDraft'
 import { tabIdSelector } from './helpers/tabSelectors'
@@ -91,9 +91,7 @@ async function holdTabMove(
     const body = request.postDataBuffer()
     if (!body)
       throw new Error('The layout request has no body.')
-    const message = request.headers()['content-type']?.includes('json')
-      ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString('utf8'))
-      : fromBinary(ExecuteLayoutCommandsRequestSchema, new Uint8Array(body))
+    const message = decodeConnectMessage(ExecuteLayoutCommandsRequestSchema, body, request.headers()['content-type'])
     if (!message.commands.some(match)) {
       await route.continue()
       return
@@ -185,9 +183,7 @@ moveTest('reports no success when a repeated speculative reparent is refused', a
       await route.fulfill({
         status: 200,
         contentType,
-        body: contentType.includes('json')
-          ? toJsonString(ExecuteLayoutCommandsResponseSchema, response)
-          : Buffer.from(toBinary(ExecuteLayoutCommandsResponseSchema, response)),
+        body: encodeConnectMessage(ExecuteLayoutCommandsResponseSchema, response, contentType),
       })
     },
   )

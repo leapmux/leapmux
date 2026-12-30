@@ -1164,8 +1164,8 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		}
 		return nil, workspaceApplyPartialError(wsID, int(openedCount.Load()), len(tmpl.Tabs), fmt.Sprintf("tabs[%d] failed", failedIdx), err)
 	}
-	if err := pinTemplateTabs(lc, wsID, tmpl.Tabs, opened); err != nil {
-		return nil, workspaceApplyPartialError(wsID, len(opened), len(tmpl.Tabs), "the pin step failed", err)
+	if step, err := finalizeTemplateTabs(lc, wsID, tmpl.Tabs, opened); err != nil {
+		return nil, workspaceApplyPartialError(wsID, len(opened), len(tmpl.Tabs), step, err)
 	}
 
 	return workspaceApplyResult{
@@ -1179,18 +1179,20 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 
 // The Workers publish concurrently. Restore template order within each
 // partition only after all Workers finish, then check every opened tab.
-func pinTemplateTabs(lc *layoutCall, wsID string, tabs []templateTab, opened []openedTab) error {
+func finalizeTemplateTabs(lc *layoutCall, wsID string, tabs []templateTab, opened []openedTab) (string, error) {
 	if len(opened) == 0 {
-		return nil
+		return "", nil
 	}
 	multiple := slices.ContainsFunc(opened, func(row openedTab) bool { return row.WorkerID != opened[0].WorkerID })
+	hasPins := false
 	var commands []*leapmuxv1.LayoutCommand
 	for i, row := range opened {
 		kind, ok := resolve.ParseTabType(row.Type)
 		if !ok {
-			return fmt.Errorf("unknown tab type %q", row.Type)
+			return "the placement step failed", fmt.Errorf("unknown tab type %q", row.Type)
 		}
 		if tabs[i].Pinned {
+			hasPins = true
 			pin := cmdSetTabPinned(kind, row.ID, true)
 			pin.GetSetTabPinned().ExpectedWorkspaceId = &wsID
 			commands = append(commands, pin)
@@ -1203,19 +1205,23 @@ func pinTemplateTabs(lc *layoutCall, wsID string, tabs []templateTab, opened []o
 		}
 	}
 	if len(commands) > 0 {
+		step := "the reorder step failed"
+		if hasPins {
+			step = "the pin step failed"
+		}
 		results, err := lc.placementReceipts(commands)
 		if err != nil {
-			return err
+			return step, err
 		}
 		for _, result := range results {
 			if err := layoutCommandError(result); err != nil {
-				return cli.Wrap(cli.CodeConflict, err, "")
+				return step, cli.Wrap(cli.CodeConflict, err, "")
 			}
 		}
 	}
 	final, err := layoutBootstrap(lc.ctx, lc.c, []string{wsID})
 	if err != nil {
-		return err
+		return "the final layout check failed", err
 	}
 	last := make(map[bool]*leapmuxv1.LayoutTabRecord)
 	for i, row := range opened {
@@ -1223,13 +1229,13 @@ func pinTemplateTabs(lc *layoutCall, wsID string, tabs []templateTab, opened []o
 		if rec == nil || rec.WorkspaceId != wsID || rec.TileId != row.TileID || rec.WorkerId != row.WorkerID ||
 			resolve.TabTypeWireName(rec.GetTab().GetTabType()) != row.Type || rec.Pinned != tabs[i].Pinned || !lexorank.Valid(rec.Position) ||
 			final.State.Nodes[rec.TileId].GetKind() != leapmuxv1.NodeKind_NODE_KIND_LEAF || nodeWorkspaceFromState(final.State, rec.TileId) != wsID {
-			return cli.Newf(cli.CodeConflict, "tab %s is missing or its placement changed", row.ID)
+			return "the final placement check failed", cli.Newf(cli.CodeConflict, "tab %s is missing or its placement changed", row.ID)
 		}
 		if prev := last[rec.Pinned]; prev != nil && compareLayoutTabs(prev, rec) >= 0 {
-			return cli.Newf(cli.CodeConflict, "tab %s is out of template order", row.ID)
+			return "the final order check failed", cli.Newf(cli.CodeConflict, "tab %s is out of template order", row.ID)
 		}
 		last[rec.Pinned] = rec
 		opened[i].Position, opened[i].Pinned = rec.Position, rec.Pinned
 	}
-	return nil
+	return "", nil
 }

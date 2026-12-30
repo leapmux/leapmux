@@ -142,6 +142,8 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
     if (!forceReview && captured.tabs.length === 0) {
       if (captured.plan?.prepareClose && !await captured.plan.prepareClose())
         return false
+      if (!isCurrent())
+        return false
       const result = await commitTabTopology(deps, captured.topology, captured.tabs, captured.plan)
       if (result.status !== 'stale') {
         if (result.error)
@@ -317,6 +319,10 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             : NO_WORKTREE_CHOICE
           if (current.plan?.prepareClose && !await current.plan.prepareClose())
             return undefined
+          if (!isCurrent()) {
+            finish(false)
+            return undefined
+          }
           const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan, worktreeOf, {
             excludeTabIds: removedTabIds,
             showUndoToast: false,

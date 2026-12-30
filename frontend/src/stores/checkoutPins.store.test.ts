@@ -350,14 +350,14 @@ describe('checkoutPins', () => {
     const workerId = generateId()
     const pinId = generateId()
     addConfirmedPin(harness, workspaceId, pinId, workerId)
-    function response(state: CheckoutPinState, path = '/checkout', branchName = 'main') {
+    function response(state: CheckoutPinState, path = '/checkout', branchName = 'main', withGit = true) {
       return create(ResolveCheckoutPinsResponseSchema, {
         locations: [
           {
             pinId,
             state,
             path,
-            ...(state === CheckoutPinState.READY && { git: { repoRoot: path, repoLabel: 'checkout', branchName } }),
+            ...(state === CheckoutPinState.READY && withGit && { git: { repoRoot: path, repoLabel: 'checkout', branchName } }),
           },
         ],
       })
@@ -366,16 +366,14 @@ describe('checkoutPins', () => {
       .mockResolvedValueOnce(response(CheckoutPinState.READY))
       .mockRejectedValueOnce(new Error('transient rpc error'))
       .mockResolvedValueOnce(response(CheckoutPinState.UNKNOWN, ''))
-      .mockResolvedValueOnce(response(CheckoutPinState.READY))
-      .mockResolvedValueOnce(response(CheckoutPinState.READY))
+      .mockResolvedValueOnce(response(CheckoutPinState.READY, '/checkout', 'main', false))
+      .mockResolvedValueOnce(response(CheckoutPinState.READY, '/checkout', 'main', false))
       .mockResolvedValueOnce(response(CheckoutPinState.MISSING))
       .mockResolvedValueOnce(response(CheckoutPinState.READY, '/checkout', 'recovered'))
       .mockResolvedValueOnce(response(CheckoutPinState.INACCESSIBLE))
-    checkoutProbes(1)
     vi.mocked(workerGit.resolveCheckoutRoots)
       .mockRejectedValueOnce(new Error('git probe timed out'))
       .mockImplementationOnce(async (_, request) => discovery(request.workingDirs, GitCheckoutDiscovery.UNSPECIFIED))
-    checkoutProbes(1)
 
     const pins = createCheckoutPinsStore({
       online: () => true,
@@ -386,6 +384,7 @@ describe('checkoutPins', () => {
     })
     await settle()
     expect(pins.ready(pinId)).toBe(true)
+    expect(workerGit.resolveCheckoutRoots).not.toHaveBeenCalled()
 
     const expectedMeta = {
       workerId,
@@ -537,7 +536,6 @@ describe('pin inspection', () => {
       ],
     })
     vi.mocked(workerPrivate.resolveCheckoutPins).mockResolvedValueOnce(response).mockResolvedValueOnce(response)
-    checkoutProbes(2)
     vi.mocked(workerGit.getGitFileStatus)
       .mockResolvedValueOnce(create(GetGitFileStatusResponseSchema, {
         repoRoot: '/repo',
@@ -592,7 +590,6 @@ describe('pin inspection', () => {
             { pinId, state: CheckoutPinState.READY, path: '/repo', git: { branchName: 'dev' } },
           ],
         }))
-        checkoutProbes(1)
         const pins = createCheckoutPinsStore({
           online: () => true,
           visible,

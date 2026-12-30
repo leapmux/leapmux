@@ -39,7 +39,6 @@ import {
 import { basename } from '~/lib/paths'
 import { primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { generateId } from '~/lib/sync/id'
-import { SyncFlushRejectedError } from '~/lib/sync/syncEngine'
 import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
@@ -275,7 +274,7 @@ function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentReque
 }
 
 export function isDefinitiveTabCreationError(error: unknown): boolean {
-  if (error instanceof SyncFlushRejectedError || error instanceof LaunchFolderGoneError)
+  if (error instanceof LaunchFolderGoneError)
     return true
   if (error instanceof ChannelError && error.source === 'rpc') {
     return error.code === Code.Aborted

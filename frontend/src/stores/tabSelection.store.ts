@@ -318,18 +318,25 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
     retainOnly(liveWorkspaces: ReadonlySet<string>, liveTiles: ReadonlySet<string>) {
       const wsIds = Object.keys(state.activeByWorkspace).filter(id => !liveWorkspaces.has(id))
       const tIds = Object.keys(state.activeByTile).filter(id => !liveTiles.has(id))
-      if (wsIds.length === 0 && tIds.length === 0)
+      const hasStaleProjected = projected().some(entry => !liveWorkspaces.has(entry.workspaceId) || !liveTiles.has(entry.tileId))
+      if (wsIds.length === 0 && tIds.length === 0 && !hasStaleProjected)
         return
-      setState(produce((s) => {
-        for (const id of wsIds)
-          delete s.activeByWorkspace[id]
-        for (const id of tIds)
-          delete s.activeByTile[id]
-      }))
-      for (const id of wsIds)
-        markWorkspaceSelection(id, undefined)
-      for (const id of tIds)
-        markTileSelection(id, undefined)
+      batch(() => {
+        if (wsIds.length > 0 || tIds.length > 0) {
+          setState(produce((s) => {
+            for (const id of wsIds)
+              delete s.activeByWorkspace[id]
+            for (const id of tIds)
+              delete s.activeByTile[id]
+          }))
+          for (const id of wsIds)
+            markWorkspaceSelection(id, undefined)
+          for (const id of tIds)
+            markTileSelection(id, undefined)
+        }
+        if (hasStaleProjected)
+          setProjected(list => list.filter(entry => liveWorkspaces.has(entry.workspaceId) && liveTiles.has(entry.tileId)))
+      })
     },
 
     /**

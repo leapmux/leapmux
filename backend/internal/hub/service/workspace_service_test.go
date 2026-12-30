@@ -1829,7 +1829,7 @@ func TestWorkspaceService_MoveWorkspace_RelativeGuards(t *testing.T) {
 	assert.Equal(t, ack, actualAck)
 	select {
 	case note := <-notifications:
-		t.Fatalf("the refused move published %+v", note)
+		require.Failf(t, "the refused move published", "%+v", note)
 	default:
 	}
 }

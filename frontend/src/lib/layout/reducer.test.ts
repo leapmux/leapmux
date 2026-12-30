@@ -13,6 +13,7 @@ import {
   LayoutFloatingWindowRecordSchema,
   LayoutNodeRecordSchema,
   MakeGridCommandSchema,
+  MoveLocationCommandSchema,
   MoveTabCommandSchema,
   NodeKind,
   RemoveCheckoutPinCommandSchema,
@@ -1485,5 +1486,42 @@ describe('setTabPinned', () => {
     expect(migrated).not.toBe(state)
     expect(migrated.tabs['off-tile-native']?.tileId).toBe('rep-b')
     expect(migrated.tabs['off-tile-native']?.pinned).toBe(true)
+  })
+
+  it('rejects moveLocation without inventory when a saved rank worker has no root tabs or pins', () => {
+    const locA = new Uint8Array(32).fill(1)
+    const locB = new Uint8Array(32).fill(2)
+    const state: LayoutState = {
+      ...baseState(),
+      workspaces: {
+        ...baseState().workspaces,
+        'ws-1': {
+          workspaceId: 'ws-1',
+          rootNodeId: 'root-1',
+          pins: [],
+          locationsArranged: true,
+          locationRanks: [
+            { workerId: 'w-present', locationId: locA },
+            { workerId: 'w-absent', locationId: locB },
+          ],
+        },
+      },
+      tabs: {
+        't-1': makeLayoutTab({ tabId: 't-1', tileId: 'root-1', workerId: 'w-present', position: 'n' }),
+      },
+    }
+    const next = applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'moveLocation',
+        value: create(MoveLocationCommandSchema, {
+          workspaceId: 'ws-1',
+          locationId: locB,
+          anchorLocationId: locA,
+          after: false,
+          movableLocationIds: [locA, locB],
+        }),
+      },
+    }))
+    expect(next).toBe(state)
   })
 })

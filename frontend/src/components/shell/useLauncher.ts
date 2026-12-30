@@ -288,18 +288,27 @@ export function useLauncher(opts: LauncherOptions) {
       open()
       return true
     }
+    const generation = drafts.generation()
     const version = drafts.editVersion(draft.id)
     const choice = drafts.selectionRevision()
-    void proof.then((rev) => {
-      if (drafts.get(draft.id) === draft && drafts.effectiveTileId(draft) === tileId
-        && version === drafts.editVersion(draft.id) && choice === drafts.selectionRevision()
-        && !workspaceBlock(draft) && selectedParent(draft)?.id === parent?.id) {
-        open(rev)
-      }
-    }, () => {
-      if (drafts.get(draft.id) === draft)
+    const isCurrent = () => generation === drafts.generation()
+      && drafts.get(draft.id) === draft
+      && version === drafts.editVersion(draft.id)
+      && choice === drafts.selectionRevision()
+    const reviewDestination = () => {
+      if (isCurrent())
         drafts.update(draft.id, { review: 'The tile changed. Review the destination before launching.' })
-    })
+    }
+    void proof.then((rev) => {
+      if (!isCurrent())
+        return
+      if (drafts.effectiveTileId(draft) !== tileId) {
+        reviewDestination()
+        return
+      }
+      if (!workspaceBlock(draft) && selectedParent(draft)?.id === parent?.id)
+        open(rev)
+    }, reviewDestination)
     return true
   }
   function changeMode(draft: DraftTab, mode: LaunchMode): boolean {

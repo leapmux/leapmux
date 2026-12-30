@@ -1,9 +1,9 @@
 import type { createRepoGitStore } from './repoGit.store'
+import type { DiscoverCheckoutRoots } from '~/lib/checkoutDiscovery'
 import type { LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerPrivate } from '~/api/workerRpc'
-import { createCheckoutDiscovery } from '~/components/shell/fileTabCheckout'
 import { MAX_ARTIFACT_BATCH } from '~/generated/contracts/artifacts'
 import {
   AddCheckoutPinCommandSchema,
@@ -11,6 +11,7 @@ import {
   RemoveCheckoutPinCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { CheckoutPinState } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { createCheckoutDiscovery } from '~/lib/checkoutDiscovery'
 import { createStableContext } from '~/lib/createStableContext'
 import { getLayoutBridge } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
@@ -44,7 +45,7 @@ interface PinOptions {
   selectWorkspace?: (workspaceId: string) => void
   visible: (workspaceId: string) => boolean
   repoGit: ReturnType<typeof createRepoGitStore>
-  discoverCheckouts?: ReturnType<typeof createCheckoutDiscovery>['read']
+  discoverCheckouts?: DiscoverCheckoutRoots
   retryablePinEdits: () => readonly { idempotencyKey: string, workspaceId: string }[]
   retryPinEdit: (id: string) => Promise<LayoutCommandOutcome>
 }
@@ -259,9 +260,11 @@ export function createCheckoutPinsStore(opts: PinOptions) {
             const locations = new Map(response?.locations.map(loc => [loc.pinId, loc]))
             const paths = pinIds.flatMap((pinId) => {
               const loc = locations.get(pinId)
-              return current(pinId) && loc?.state === CheckoutPinState.READY && loc.path ? [loc.path] : []
+              return current(pinId) && loc?.state === CheckoutPinState.READY && loc.path && !loc.git ? [loc.path] : []
             })
-            const roots = await discover(workerId, paths, signal, fresh).catch(() => new Map<string, string>())
+            const roots = paths.length
+              ? await discover(workerId, paths, signal, fresh).catch(() => new Map<string, string>())
+              : new Map<string, string>()
             const rows = pinIds.map((pinId): ResolvedPin => {
               const loc = locations.get(pinId)
               const known = cache().get(pinId)
@@ -279,9 +282,9 @@ export function createCheckoutPinsStore(opts: PinOptions) {
                     : {}),
                 }
               }
-              const root = roots.get(path)
               const git = loc.git
-              if (root === undefined || (root && root !== path) || (!root && git)) {
+              const root = git ? path : roots.get(path)
+              if (root === undefined || (root && root !== path)) {
                 if (known?.workerId === workerId)
                   return { ...known, path, state: 'unknown' }
                 return { ...base, state: 'unknown' }

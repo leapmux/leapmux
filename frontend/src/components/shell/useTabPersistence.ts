@@ -13,7 +13,7 @@ import {
   STORAGE_DEDUP_REFRESH_INTERVAL_MS,
   storageAccountId,
 } from '~/lib/browserStorage'
-import { getLayoutBridge } from '~/lib/layout'
+import { commandTouchesWorkspacePlacement, getLayoutBridge } from '~/lib/layout'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenceKeys'
 
 /**
@@ -217,27 +217,8 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
       // A speculative move can change both the resolved selection and the
       // fallback focus. Wait for confirmed ownership before saving either.
       const bridge = getLayoutBridge()
-      const pendingPlacement = bridge?.steps().some(({ cmd }) => {
-        const { kind } = cmd
-        switch (kind.case) {
-          case 'moveTab':
-            return kind.value.sourceWorkspaceId === wsId || kind.value.targetWorkspaceId === wsId
-          case 'moveTabsAndClose':
-          case 'addFloatingWindow':
-          case 'rewriteWorkspaceLayout':
-            return kind.value.workspaceId === wsId
-          case 'closeFloatingWindow':
-            return bridge.confirmedState()?.floatingWindows[kind.value.windowId]?.workspaceId === wsId
-          case 'replaceGridWithLeaf':
-            return bridge.confirmedState()?.nodes[kind.value.gridNodeId]?.workspaceId === wsId
-          case 'splitTile':
-          case 'makeGrid':
-          case 'closeTile':
-            return bridge.confirmedState()?.nodes[kind.value.tileId]?.workspaceId === wsId
-          default:
-            return false
-        }
-      })
+      const confirmed = bridge?.confirmedState() ?? null
+      const pendingPlacement = bridge?.steps().some(({ cmd }) => commandTouchesWorkspacePlacement(cmd, wsId, confirmed))
       const run = pendingPlacement || selection.hasPendingSelection(wsId) ? null : prepareWrite(wsId)
       if (!run) {
         pendingSlots[slotIndex] = undefined

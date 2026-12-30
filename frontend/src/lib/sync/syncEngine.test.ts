@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { deferred } from '~/test-support/async'
 import { floorLaneClientSeq, getTabInstanceId, laneClientId, nextLaneClientSeq, resetTabInstanceIdForTest } from './clientId'
 import { cmpStr, generateId } from './id'
-import { createSyncEngine, SyncFlushRejectedError } from './syncEngine'
+import { createSyncEngine } from './syncEngine'
 
 interface CounterState {
   value: number
@@ -96,12 +96,10 @@ describe('createSyncEngine', () => {
     })
     const blocker = engine.enqueue({ type: 'label', label: 'held' })
     engine.flushNow()
-    const a = engine.commit({ type: 'add', delta: 1 }, { batchRelativeMoves: true })
-    let last = 0
-    const b = engine.commit({ type: 'add', delta: 2 }, { batchRelativeMoves: true, onAllocated: seq => last = seq })
-    const flushed = engine.flushThrough(last)
+    const a = engine.commit({ type: 'add', delta: 1 }, { batchable: true })
+    const b = engine.commit({ type: 'add', delta: 2 }, { batchable: true })
     first.resolve([{ kind: 'committed', value: undefined, ackedClientSeq: blocker }])
-    await expect(Promise.all([a, b, flushed])).resolves.toMatchObject([{ kind: 'committed' }, { kind: 'committed' }, undefined])
+    await expect(Promise.all([a, b])).resolves.toMatchObject([{ kind: 'committed' }, { kind: 'committed' }])
     expect(observer).toHaveBeenCalledTimes(3)
     await expect(engine.commit({ type: 'add', delta: 3 })).resolves.toMatchObject({ kind: 'committed' })
     expect(dispatch).toHaveBeenCalledTimes(3)
@@ -436,39 +434,6 @@ describe('createSyncEngine', () => {
     engine.dispose()
   })
 
-  it('resolves flushThrough on ack and rejects with SyncFlushRejectedError on command rejection', async () => {
-    let shouldReject = false
-    const engine = createSyncEngine<CounterState, CounterCmd>({
-      lane: 'layout',
-      initialState: { value: 0, label: '' },
-      reducer: reduceCounter,
-      send: async entries => entries.map(() =>
-        shouldReject
-          ? { kind: 'rejected' as const, reason: 'tile missing' }
-          : { kind: 'committed' as const, value: undefined },
-      ),
-    })
-
-    const seq1 = engine.enqueue({ type: 'add', delta: 1 })
-    const barrier1 = engine.flushThrough(seq1)
-    let resolved = false
-    void barrier1.then(() => {
-      resolved = true
-    })
-    await Promise.resolve()
-    expect(resolved).toBe(false)
-
-    engine.applyAuthoritative({ value: 1, label: '' }, seq1)
-    await barrier1
-    expect(resolved).toBe(true)
-
-    shouldReject = true
-    const seq2 = engine.enqueue({ type: 'add', delta: 2 })
-    await expect(engine.flushThrough(seq2)).rejects.toBeInstanceOf(SyncFlushRejectedError)
-
-    engine.dispose()
-  })
-
   it('re-queues unsettled idempotent commands when worker bootId changes', async () => {
     const dispatches: Array<{ seq: number, cmd: CounterCmd }> = []
     let holdFirst!: (outcomes: SyncDispatchOutcome[]) => void
@@ -517,7 +482,7 @@ describe('createSyncEngine', () => {
     engine.dispose()
   })
 
-  it('dispatches immediately on flushNow({ unload: true }) and clears state and waiters on reset', async () => {
+  it('dispatches immediately on flushNow({ unload: true }) and clears state on reset', async () => {
     const unloadFlags: boolean[] = []
     const engine = createSyncEngine<CounterState, CounterCmd>({
       lane: 'prefs',
@@ -529,14 +494,12 @@ describe('createSyncEngine', () => {
       },
     })
 
-    const seq = engine.enqueue({ type: 'add', delta: 4 })
+    engine.enqueue({ type: 'add', delta: 4 })
     engine.flushNow({ unload: true })
     await Promise.resolve()
     expect(unloadFlags).toEqual([true])
 
-    const barrier = engine.flushThrough(seq)
     engine.reset({ value: 0, label: 'empty' })
-    await expect(barrier).rejects.toBeInstanceOf(SyncFlushRejectedError)
     expect(engine.confirmed()).toEqual({ value: 0, label: 'empty' })
     expect(engine.speculative()).toEqual({ value: 0, label: 'empty' })
     expect(engine.pendingCount()).toBe(0)
@@ -567,19 +530,10 @@ describe('createSyncEngine', () => {
     expect(engine1.speculative().value).toBe(15)
     expect(engine1.pendingCount()).toBe(1)
 
-    // flushThrough must wait for seqAfterAck (>25), not resolve immediately at ack=25.
-    let barrierResolved = false
-    const barrier = engine1.flushThrough(seqAfterAck).then(() => {
-      barrierResolved = true
-    })
-    await Promise.resolve()
-    expect(barrierResolved).toBe(false)
-
     await vi.advanceTimersByTimeAsync(16)
     expect(sent1).toEqual([seqAfterAck])
     engine1.applyAuthoritative({ value: 15, label: 'server' }, seqAfterAck)
-    await barrier
-    expect(barrierResolved).toBe(true)
+    expect(engine1.pendingCount()).toBe(0)
     engine1.dispose()
 
     // Recreate a brand-new engine on the same lane + tabInstanceId (without page reload):
@@ -603,12 +557,14 @@ describe('createSyncEngine', () => {
     engine2.dispose()
   })
 
-  it('preserves monotonic clientSeq order on coalesced enqueue and rejects earlier flushThrough waiters', async () => {
+  it('preserves monotonic clientSeq order on coalesced enqueue', async () => {
     const sent: SyncCommandEnvelope<CounterCmd>[][] = []
+    const failures: Array<{ cmd: CounterCmd, kind: string }> = []
     const engine = createSyncEngine<CounterState, CounterCmd>({
       lane: 'layout',
       initialState: { value: 0, label: 'init' },
       reducer: reduceCounter,
+      onCommandFailure: (cmd, outcome) => failures.push({ cmd, kind: outcome.kind }),
       send: async (entries) => {
         sent.push([...entries])
         return entries.map(e =>
@@ -619,27 +575,30 @@ describe('createSyncEngine', () => {
       },
     })
 
-    const seq1 = engine.enqueue({ type: 'label', label: 'first' }, { coalesceKey: 'lbl' })
+    engine.enqueue({ type: 'label', label: 'first' }, { coalesceKey: 'lbl' })
     const seq2 = engine.enqueue({ type: 'add', delta: 5 })
     const seq3 = engine.enqueue({ type: 'label', label: 'final-fail' }, { coalesceKey: 'lbl' })
     expect(seq3).toBeGreaterThan(seq2)
 
-    const waiter1 = engine.flushThrough(seq1)
-    await expect(waiter1).rejects.toBeInstanceOf(SyncFlushRejectedError)
+    engine.flushNow()
+    await vi.runAllTimersAsync()
     expect(sent).toHaveLength(1)
     expect(sent[0]!.map(e => e.clientSeq)).toEqual([seq2, seq3])
+    expect(failures).toEqual([{ cmd: { type: 'label', label: 'final-fail' }, kind: 'rejected' }])
 
     engine.dispose()
   })
 
-  it('settles non-requeued promises, drops committed_awaiting_ack, and remaps flushWaiters on bootChanged', async () => {
+  it('settles non-requeued promises, drops committed_awaiting_ack, and re-dispatches queued entries on bootChanged', async () => {
     let callCount = 0
     let resolveInFlight!: (outcomes: SyncDispatchOutcome<string>[]) => void
     const dispatches: Array<{ seq: number, cmd: CounterCmd }> = []
+    const failures: CounterCmd[] = []
     const engine = createSyncEngine<CounterState, CounterCmd, string>({
       lane: 'worker-meta',
       initialState: { value: 0, label: 'init' },
       reducer: reduceCounter,
+      onCommandFailure: cmd => failures.push(cmd),
       send: (entries) => {
         callCount++
         for (const e of entries) dispatches.push({ seq: e.clientSeq, cmd: e.cmd })
@@ -663,15 +622,15 @@ describe('createSyncEngine', () => {
 
     // 2. Non-requeued submitConfirmed in flight must settle (not hang) on bootChanged.
     const submitPromise = engine.submitConfirmed({ type: 'label', label: 'confirm-only' })
-    // 3. Queued entry with flushThrough waiter must reject waiter if requeued send rejects.
-    const queuedSeq = engine.enqueue({ type: 'label', label: 'queued-after' })
-    const flushPromise = engine.flushThrough(queuedSeq)
+    // 3. Queued entry re-dispatches after boot change and reports failure if rejected.
+    engine.enqueue({ type: 'label', label: 'queued-after' })
 
     engine.applyAuthoritative({ value: 1, label: 'init' }, 0, { bootId: 'boot-2' })
 
     const settled = await submitPromise
     expect(settled.kind).toBe('unknown')
-    await expect(flushPromise).rejects.toBeInstanceOf(SyncFlushRejectedError)
+    await Promise.resolve()
+    expect(failures).toEqual([{ type: 'label', label: 'queued-after' }])
     // Only queued-after should have been re-dispatched after boot-2 (not the already-committed add).
     expect(dispatches.slice(2).map(d => d.cmd)).toEqual([
       { type: 'label', label: 'queued-after' },
@@ -714,14 +673,6 @@ describe('createSyncEngine', () => {
       engine.applyAuthoritative({ value: 105, label: '' }, seq)
       expect(engine.speculative().value).toBe(105)
       expect(engine.pendingCount()).toBe(0)
-      engine.dispose()
-    })
-
-    it('releases a waiter for the command at the reply', async () => {
-      const engine = counterEngine()
-      const released = engine.flushThrough(engine.enqueue({ type: 'add', delta: 5 }))
-      await vi.advanceTimersByTimeAsync(16)
-      await expect(released).resolves.toBeUndefined()
       engine.dispose()
     })
 
@@ -828,7 +779,6 @@ describe('createSyncEngine', () => {
     let last = 0
     const unsafe = engine.commit({ type: 'label', label: 'unsafe' }, { onAllocated: seq => last = seq })
     const third = engine.commit({ type: 'add', delta: 3 }, { onAllocated: seq => last = seq })
-    const flushed = engine.flushThrough(last)
     const original = send.mock.calls[0]![0]
     const firstSeq = original[0]!.clientSeq
     engine.flushNow({ unload: true })
@@ -845,7 +795,7 @@ describe('createSyncEngine', () => {
     expect(forwarded[1]).toEqual({ unload: false })
     expect(forwarded[0].map(entry => entry.cmd)).toEqual([{ type: 'label', label: 'unsafe' }, { type: 'add', delta: 3 }])
     replies[2]!.resolve(forwarded[0].map(() => ({ kind: 'committed', value: undefined, ackedClientSeq: last })))
-    await expect(Promise.all([unsafe, third, flushed])).resolves.toMatchObject([{ kind: 'committed' }, { kind: 'committed' }, undefined])
+    await expect(Promise.all([unsafe, third])).resolves.toMatchObject([{ kind: 'committed' }, { kind: 'committed' }])
     expect(send).toHaveBeenCalledTimes(4)
     engine.dispose()
   })
@@ -1078,6 +1028,105 @@ describe('createSyncEngine', () => {
     expect(engine.confirmed()).toEqual({ value: 11, label: 'init' })
     expect(engine.speculative()).toEqual({ value: 11, label: 'init' })
 
+    engine.dispose()
+  })
+
+  it('invokes onSettled when aborting via cancelDispatch, boot drop, reset, or dispose', async () => {
+    // 1. Early ack + reset (cancelDispatch)
+    const settledCancel: Array<{ key: string, kind: string }> = []
+    const reply1 = deferred<SyncDispatchOutcome[]>()
+    let sent1!: SyncCommandEnvelope<CounterCmd>
+    const engine1 = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      onSettled: (entry, outcome) => settledCancel.push({ key: entry.idempotencyKey, kind: outcome.kind }),
+      send: async (entries) => {
+        sent1 = entries[0]!
+        return reply1.promise
+      },
+    })
+    void engine1.submitConfirmed({ type: 'add', delta: 1 })
+    engine1.applyAuthoritative({ value: 1, label: '' }, sent1.clientSeq)
+    engine1.reset({ value: 0, label: '' })
+    expect(settledCancel).toEqual([{ key: sent1.idempotencyKey, kind: 'unknown' }])
+    engine1.dispose()
+
+    // 2. Dropped on boot change
+    const settledBoot: Array<{ key: string, kind: string }> = []
+    const reply2 = deferred<SyncDispatchOutcome[]>()
+    let sent2!: SyncCommandEnvelope<CounterCmd>
+    const engine2 = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      onSettled: (entry, outcome) => settledBoot.push({ key: entry.idempotencyKey, kind: outcome.kind }),
+      send: async (entries) => {
+        sent2 = entries[0]!
+        return reply2.promise
+      },
+    })
+    engine2.applyAuthoritative({ value: 0, label: '' }, 0, { bootId: 'boot-1' })
+    void engine2.submitConfirmed({ type: 'add', delta: 2 })
+    engine2.applyAuthoritative({ value: 0, label: '' }, 0, { bootId: 'boot-2' })
+    expect(settledBoot).toEqual([{ key: sent2.idempotencyKey, kind: 'unknown' }])
+    engine2.dispose()
+
+    // 3. Reset with queued entry
+    const settledReset: Array<{ key: string, kind: string }> = []
+    const engine3 = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      onSettled: (entry, outcome) => settledReset.push({ key: entry.idempotencyKey, kind: outcome.kind }),
+      send: async () => new Promise(() => {}),
+    })
+    let resetKey = ''
+    engine3.enqueue({ type: 'add', delta: 3 }, {
+      onAllocated: (_seq, key) => {
+        resetKey = key
+      },
+    })
+    engine3.reset({ value: 0, label: '' })
+    expect(settledReset).toEqual([{ key: resetKey, kind: 'unknown' }])
+    engine3.dispose()
+
+    // 4. Dispose with queued entry
+    const settledDispose: Array<{ key: string, kind: string }> = []
+    const engine4 = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      onSettled: (entry, outcome) => settledDispose.push({ key: entry.idempotencyKey, kind: outcome.kind }),
+      send: async () => new Promise(() => {}),
+    })
+    let disposeKey = ''
+    engine4.enqueue({ type: 'add', delta: 4 }, {
+      onAllocated: (_seq, key) => {
+        disposeKey = key
+      },
+    })
+    engine4.dispose()
+    expect(settledDispose).toEqual([{ key: disposeKey, kind: 'unknown' }])
+  })
+
+  it('retries unknown dispatch outcomes once even when applyBatch is configured', async () => {
+    let calls = 0
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      applyBatch: state => state,
+      send: async (entries) => {
+        calls++
+        if (calls === 1)
+          return entries.map(() => ({ kind: 'unknown' as const }))
+        return entries.map(e => ({ kind: 'committed' as const, value: undefined, ackedClientSeq: e.clientSeq }))
+      },
+    })
+    const outcome = await engine.commit({ type: 'add', delta: 1 }, { retryOnceOnUnknown: true })
+    expect(calls).toBe(2)
+    expect(outcome).toEqual({ kind: 'committed', value: undefined })
     engine.dispose()
   })
 })

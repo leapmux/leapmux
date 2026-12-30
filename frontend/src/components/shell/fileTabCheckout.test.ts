@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
+import { createCheckoutDiscovery, readCheckoutRoots } from '~/lib/checkoutDiscovery'
 import { deferred, settle } from '~/test-support/async'
-import { createCheckoutDiscovery, readCheckoutRoots } from './fileTabCheckout'
 
 const resolve = vi.hoisted(() => vi.fn())
 vi.mock('~/api/workerRpc', () => ({ workerGit: { resolveCheckoutRoots: resolve } }))

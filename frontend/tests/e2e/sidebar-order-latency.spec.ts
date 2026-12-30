@@ -1,5 +1,4 @@
 import type { Page, Request } from '@playwright/test'
-import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { WS_USER_EVENTS_ROUTE } from '~/generated/contracts/wire'
 import { deferred } from '~/test-support/async'
@@ -7,6 +6,7 @@ import { ExecuteLayoutCommandsRequestSchema } from '../../src/generated/proto/le
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, freshAdminSessionViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { decodeConnectMessage } from './helpers/connectCodec'
 import { boxCenter, mouseDragOnto, moveToTile, rowPoint } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -20,10 +20,7 @@ import { listTabsForWorkspace } from './helpers/workerTabs'
 const layoutEndpoint = '**/leapmux.v1.LayoutService/ExecuteLayoutCommands'
 
 function decodeWrite(request: Request) {
-  const body = request.postDataBuffer()!
-  return request.headers()['content-type']?.includes('json')
-    ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString())
-    : fromBinary(ExecuteLayoutCommandsRequestSchema, body)
+  return decodeConnectMessage(ExecuteLayoutCommandsRequestSchema, request.postDataBuffer()!, request.headers()['content-type'])
 }
 
 async function expectNoDiscovery(page: Page) {

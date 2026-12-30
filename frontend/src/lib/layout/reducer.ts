@@ -884,6 +884,48 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
   }
 }
 
+interface StructuralCloseTabPrep {
+  readonly subtreeTabs: LayoutTab[]
+  readonly tabs: Record<string, LayoutTab>
+}
+
+function prepareStructuralCloseTabs(
+  state: LayoutState,
+  workspaceId: string,
+  subtree: ReadonlySet<string>,
+  migrateTo: string,
+  allowSelfMigrate: boolean,
+  cmd: CloseTileCommand | ReplaceGridWithLeafCommand,
+): StructuralCloseTabPrep | undefined {
+  const subtreeTabs: LayoutTab[] = []
+  for (const t of Object.values(state.tabs)) {
+    if (subtree.has(t.tileId))
+      subtreeTabs.push(t)
+  }
+
+  const migrating = migrateTo !== ''
+  if (migrating) {
+    if (cmd.additionalCloseTabs.length > 0 || cmd.tabGuards.length > 0 || cmd.enforceExpectedPhysicalTabs || cmd.reparents.length > 0)
+      return undefined
+    if (!allowSelfMigrate) {
+      if (subtree.has(migrateTo))
+        return undefined
+      const destNode = state.nodes[migrateTo]
+      if (!destNode || destNode.kind !== NodeKind.LEAF || destNode.workspaceId !== workspaceId)
+        return undefined
+    }
+  }
+
+  const tabs: Record<string, LayoutTab> = { ...state.tabs }
+  if (!migrating) {
+    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd)
+    if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0 || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
+      return undefined
+  }
+
+  return { subtreeTabs, tabs }
+}
+
 function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState {
   const { tileId, recursive } = cmd
   if (!tileId)
@@ -904,34 +946,12 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
 
   const children = buildChildrenIndex(state.nodes)
   const subtree = collectSubtree(children, tileId)
-
-  const subtreeTabs: LayoutTab[] = []
-  for (const t of Object.values(state.tabs)) {
-    if (subtree.has(t.tileId))
-      subtreeTabs.push(t)
-  }
-
   const migrateTo = cmd.migrateTabsToTileId ?? ''
   const migrating = migrateTo !== ''
-
-  if (migrating) {
-    if (cmd.additionalCloseTabs.length > 0 || cmd.tabGuards.length > 0 || cmd.enforceExpectedPhysicalTabs || cmd.reparents.length > 0)
-      return state
-    if (!(isRoot && recursive && migrateTo === tileId)) {
-      if (subtree.has(migrateTo))
-        return state
-      const destNode = state.nodes[migrateTo]
-      if (!destNode || destNode.kind !== NodeKind.LEAF || destNode.workspaceId !== tile.workspaceId)
-        return state
-    }
-  }
-
-  const tabs: Record<string, LayoutTab> = { ...state.tabs }
-  if (!migrating) {
-    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd)
-    if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0 || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
-      return state
-  }
+  const prep = prepareStructuralCloseTabs(state, tile.workspaceId, subtree, migrateTo, isRoot && recursive && migrateTo === tileId, cmd)
+  if (!prep)
+    return state
+  const { subtreeTabs, tabs } = prep
 
   const nodes: Record<string, LayoutNode> = { ...state.nodes }
 
@@ -978,35 +998,13 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
 
   const children = buildChildrenIndex(state.nodes)
   const subtree = collectSubtree(children, gridNodeId)
-
-  const subtreeTabs: LayoutTab[] = []
-  for (const t of Object.values(state.tabs)) {
-    if (subtree.has(t.tileId))
-      subtreeTabs.push(t)
-  }
-
   const survivingLeafId = isRoot ? gridNodeId : replacementLeafId
   const migrateTo = cmd.migrateTabsToLeafId
   const migrating = migrateTo !== ''
-
-  if (migrating) {
-    if (cmd.additionalCloseTabs.length > 0 || cmd.tabGuards.length > 0 || cmd.enforceExpectedPhysicalTabs || cmd.reparents.length > 0)
-      return state
-    if (migrateTo !== survivingLeafId) {
-      if (subtree.has(migrateTo))
-        return state
-      const destNode = state.nodes[migrateTo]
-      if (!destNode || destNode.kind !== NodeKind.LEAF || destNode.workspaceId !== gridNode.workspaceId)
-        return state
-    }
-  }
-
-  const tabs: Record<string, LayoutTab> = { ...state.tabs }
-  if (!migrating) {
-    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd)
-    if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0 || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
-      return state
-  }
+  const prep = prepareStructuralCloseTabs(state, gridNode.workspaceId, subtree, migrateTo, migrateTo === survivingLeafId, cmd)
+  if (!prep)
+    return state
+  const { subtreeTabs, tabs } = prep
 
   const nodes: Record<string, LayoutNode> = { ...state.nodes }
   if (isRoot) {
@@ -1714,6 +1712,17 @@ function reduceMoveLocation(state: LayoutState, move: MoveLocationCommand) {
   const rows = cmd.inventory ? reconcileLocations(state, cmd.inventory) : [...ws.locationRanks]
   if (!rows || cmd.locationId.length !== 32 || cmd.anchorLocationId.length !== 32 || cmd.movableLocationIds.some(id => id.length !== 32))
     return state
+  if (!cmd.inventory) {
+    const activeWorkers = new Set<string>()
+    for (const tab of Object.values(state.tabs)) {
+      if (tab.workspaceId === ws.workspaceId && !tab.parentTabId)
+        activeWorkers.add(tab.workerId)
+    }
+    for (const pin of ws.pins)
+      activeWorkers.add(pin.workerId)
+    if (rows.some(rank => !activeWorkers.has(rank.workerId)))
+      return state
+  }
   const mask = new Set(cmd.movableLocationIds.map(locationKey))
   if (mask.size !== cmd.movableLocationIds.length)
     return state

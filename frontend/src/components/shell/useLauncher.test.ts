@@ -108,6 +108,7 @@ function setup(first: string, tile: string) {
   const creation = createTestTabCreation(stores)
   const focusTile = vi.fn((tileId: string, workspaceId?: string) => stores.layoutStore.setFocusedTile(tileId, workspaceId))
   const selectWorkspace = vi.fn()
+  const openChildFile = vi.fn()
   const launcher = useLauncher({
     metadata: stores.metadata,
     drafts,
@@ -123,7 +124,7 @@ function setup(first: string, tile: string) {
     pins,
     selectWorkspace,
     selectTab: vi.fn(),
-    openChildFile: vi.fn(),
+    openChildFile,
     browser,
     ensureWorkspace,
     onDraftClosed,
@@ -157,6 +158,7 @@ function setup(first: string, tile: string) {
     drafts,
     list,
     browser,
+    openChildFile,
     ensureWorkspace,
     setActiveWorkspace,
     onDraftClosed,
@@ -1779,5 +1781,38 @@ describe('launch eligibility', () => {
     expect(launcher.restoreSavedDraft(empty)).toBe(true)
     await settle()
     expect(pins.ready(pinId)).toBe(true)
+  }))
+
+  it('prompts for destination review when openFile placement resolves on a changed tile, and ignores stale rejection after edit', () => withLauncher(async ({ first, layout, drafts, launcher, openChildFile }) => {
+    const fileDraft = drafts.openDraft({
+      workspaceId: first,
+      tileId: layout.firstLeafIdFor(first)!,
+      workerId: 'host',
+      workingDir: '/repo',
+      mode: 'agent',
+      parentTabId: 'parent-1',
+    })
+    launcher.setSharedParent(fileDraft, { placement: 'top-level' })
+    // 1. Tile changed before proof resolved -> review prompt instead of silent drop.
+    const proof1 = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValueOnce(proof1.promise)
+    vi.spyOn(drafts, 'effectiveTileId').mockReturnValueOnce('predicted-tile')
+    expect(launcher.changeMode(fileDraft, 'file')).toBe(false)
+    proof1.resolve(12n)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(openChildFile).not.toHaveBeenCalled()
+    expect(fileDraft.review).toContain('Review the destination')
+
+    // 2. Draft edited before proof rejected -> stale rejection must not set review.
+    drafts.update(fileDraft.id, { review: '' })
+    const proof2 = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValueOnce(proof2.promise)
+    expect(launcher.changeMode(fileDraft, 'file')).toBe(false)
+    drafts.edit(fileDraft.id, { prompt: 'edited after file click' })
+    proof2.reject(new Error('old placement rejected'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(fileDraft.review).toBe('')
   }))
 })

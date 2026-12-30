@@ -352,7 +352,13 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 	if err != nil {
 		return result, err
 	}
-	result.rankPlacement, err = workspaceRankPlacement(tabs, rankIntent{insertion: placement.GetInsertion(), relativeID: placement.GetRelativeTabId(), creation: placement})
+	result.rankPlacement, err = workspaceRankPlacement(tabs, rankIntent{
+		insertion:         placement.GetInsertion(),
+		relativeID:        placement.GetRelativeTabId(),
+		creating:          true,
+		preferRelativeTab: placement.GetPreferRelativeTab(),
+		parentID:          placement.GetParentTabId(),
+	})
 	return result, err
 }
 

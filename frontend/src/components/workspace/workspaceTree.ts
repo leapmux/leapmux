@@ -5,7 +5,7 @@ import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab } from '~/stores/tab.types'
 import { createMemo, on, useContext } from 'solid-js'
-import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { shallowEqualArrays, shallowEqualArraysDeep } from '~/lib/shallowEqual'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -22,21 +22,6 @@ export interface WorkspaceTreeInputs {
   repoGitStore: ReturnType<typeof createRepoGitStore>
 }
 
-function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[]): boolean {
-  if (a.length !== b.length)
-    return false
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i]!
-    const y = b[i]!
-    if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state || x.mismatch !== y.mismatch
-      || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl || x.repositoryKey !== y.repositoryKey
-      || x.branchName !== y.branchName || x.isWorktree !== y.isWorktree || x.repoLabel !== y.repoLabel) {
-      return false
-    }
-  }
-  return true
-}
-
 /**
  * The places of one workspace. The row of the workspace, its menu, and its tab tree all read
  * this one memo, so they always agree on whether the workspace has one place or more.
@@ -49,7 +34,7 @@ export function createWorkspaceTree(props: WorkspaceTreeInputs): Accessor<TabTre
   const places = createMemo<readonly ResolvedPin[]>(
     () => props.pins?.() ?? pins?.forWorkspace(props.workspaceId) ?? [],
     [],
-    { equals: resolvedPinsEqual },
+    { equals: shallowEqualArraysDeep },
   )
 
   const tabsProjection = createMemo<readonly string[]>(

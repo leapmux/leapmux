@@ -2,7 +2,6 @@ import type { Locator, Page } from '@playwright/test'
 import type { UserSyncDelta } from '../../src/generated/proto/leapmux/v1/user_sync_pb'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { decodeLayoutRecords } from '~/lib/layout/layoutSync'
 import { deferred } from '~/test-support/async'
@@ -14,6 +13,7 @@ import { test } from './fixtures'
 import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI } from './helpers/api'
 import { changeAutomationStateViaAPI, getAutomationViaAPI, listAutomationRunsViaAPI, runAutomationViaAPI, saveAutomationViaAPI } from './helpers/automations'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { decodeConnectMessage } from './helpers/connectCodec'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, mouseDragOnto, moveToTile, rowPoint } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
@@ -48,9 +48,7 @@ async function observeArchiveTransport(page: Page, workspaceId: string) {
   let waiting: Array<() => void> | undefined
   page.on('request', (request) => {
     if (request.url().endsWith('.LayoutService/GetLayoutSnapshot')) {
-      const ids = request.headers()['content-type']?.includes('json')
-        ? (request.postDataJSON() as { workspaceIds?: string[] }).workspaceIds ?? []
-        : fromBinary(GetLayoutSnapshotRequestSchema, request.postDataBuffer()!).workspaceIds
+      const ids = decodeConnectMessage(GetLayoutSnapshotRequestSchema, request.postDataBuffer()!, request.headers()['content-type']).workspaceIds
       reads.push(ids)
     }
   })
@@ -375,9 +373,7 @@ test('refreshes only the opened archive on another device and keeps a late reply
       page.on('request', (req) => {
         if (!req.url().endsWith('.LayoutService/ExecuteLayoutCommands'))
           return
-        const batch = req.headers()['content-type']?.includes('json')
-          ? fromJsonString(ExecuteLayoutCommandsRequestSchema, req.postData()!)
-          : fromBinary(ExecuteLayoutCommandsRequestSchema, req.postDataBuffer()!)
+        const batch = decodeConnectMessage(ExecuteLayoutCommandsRequestSchema, req.postDataBuffer()!, req.headers()['content-type'])
         writes.push(batch.commands.map(command => command.command!.kind.case!))
       })
       const move = async (row: Locator, previous: string[], expected: string[], receiptFirst: boolean) => {

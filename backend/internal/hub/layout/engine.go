@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -720,7 +721,7 @@ func rejectedResult(env *leapmuxv1.LayoutCommandEnvelope, reason leapmuxv1.Layou
 // markArchivedLayouts invalidates only the loaded archives whose layout changed.
 // The user revision lock keeps membership stable until commit.
 func markArchivedLayouts(ctx context.Context, tx store.Store, owner userid.UserID, workspaces map[string]struct{}, rev uint64) error {
-	for ws := range workspaces {
+	for _, ws := range slices.Sorted(maps.Keys(workspaces)) {
 		archived, err := workspaceArchived(ctx, tx, owner, ws)
 		if err != nil {
 			return err

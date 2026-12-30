@@ -2270,7 +2270,7 @@ it.each(['desktop', 'mobile'] as const)('keeps real tabs outside drag registrati
   }
   render(() => (
     <PreferencesProvider>
-      <SectionDragProvider sections={() => []} activeWorkspaceId={() => 'ws-1'} onMoveSection={noop} onMoveSectionServer={noop}>
+      <SectionDragProvider sections={() => []} onMoveSection={noop} onMoveSectionServer={noop}>
         <TabBar
           {...defaultProps}
           tabs={tabs}

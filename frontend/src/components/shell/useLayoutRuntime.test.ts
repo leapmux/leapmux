@@ -15,7 +15,9 @@ import { SplitDirection, TabIdentSchema, TabType } from '~/generated/proto/leapm
 import {
   AddCheckoutPinCommandSchema,
   CheckoutPinRecordSchema,
+  CloseFloatingWindowCommandSchema,
   CloseTabsCommandSchema,
+  CloseTileCommandSchema,
   ExecuteLayoutCommandsRequestSchema,
   ExecuteLayoutCommandsResponseSchema,
   GetLayoutSnapshotResponseSchema,
@@ -31,10 +33,12 @@ import {
   LayoutTabRecordSchema,
   MoveLocationCommandSchema,
   NodeKind,
+  ReplaceGridWithLeafCommandSchema,
   SetLocationOrderCommandSchema,
   SetTabPinnedCommandSchema,
   SidebarLocationRankSchema,
   SplitTileCommandSchema,
+  TabCloseGuardSchema,
   UpdateFloatingWindowCommandSchema,
   UpdateSplitRatiosCommandSchema,
   WorkspaceLayoutSummarySchema,
@@ -714,11 +718,13 @@ describe('useLayoutRuntime', () => {
       const { requests, bridge, committed, push, setServer, reconnect } = controlledLayout()
       const snapshot = makeSnapshot({ rev: 10n })
       const locations = [1, 2, 3].map(id => ({ workerId: 'worker', locationId: new Uint8Array(32).fill(id) }))
+      const clear = scenario === 'arranged empty'
       snapshot.workspaces[0]!.locationsArranged = true
       snapshot.workspaces[0]!.locationRanks = create(WorkspaceLayoutSummarySchema, { locationRanks: locations }).locationRanks
+      if (!clear)
+        snapshot.workspaces[0]!.pins = [create(CheckoutPinRecordSchema, { pinId: 'pin-worker', workerId: 'worker' })]
       setServer(snapshot)
       push(10n)
-      const clear = scenario === 'arranged empty'
       const command = create(LayoutCommandSchema, {
         kind: clear
           ? { case: 'setLocationOrder', value: {
@@ -1520,7 +1526,7 @@ describe('useLayoutRuntime', () => {
     })
   })
 
-  it('tracks latestSeqForTile and clears it once authoritative snapshot confirms the tile', async () => {
+  it('tracks pending tile placement via awaitPlacement and clears it once authoritative snapshot confirms the tile', async () => {
     await createRoot(async (dispose) => {
       const [account] = createSignal(ACCOUNT)
       const executeLayoutCommands = vi.fn(async (req: ExecuteLayoutCommandsRequest): Promise<ExecuteLayoutCommandsResponse> =>
@@ -1532,7 +1538,11 @@ describe('useLayoutRuntime', () => {
             idempotencyKey: env.idempotencyKey,
             outcome: {
               case: 'committed',
-              value: create(LayoutCommandCommittedSchema, { rev: 2n }),
+              value: create(LayoutCommandCommittedSchema, {
+                rev: 2n,
+                previousLayoutRev: 1n,
+                effects: create(LayoutEffectsSchema, { destinationTileId: 'tile-a' }),
+              }),
             },
           })),
         }),
@@ -1552,7 +1562,7 @@ describe('useLayoutRuntime', () => {
       }))
 
       const bridge = getLayoutBridge()!
-      const seq = bridge.enqueue(create(LayoutCommandSchema, {
+      bridge.enqueue(create(LayoutCommandSchema, {
         kind: {
           case: 'splitTile',
           value: create(SplitTileCommandSchema, {
@@ -1563,21 +1573,10 @@ describe('useLayoutRuntime', () => {
           }),
         },
       }))
-      expect(bridge.latestSeqForTile('tile-b')).toBe(seq)
-
-      const waitBarrier = bridge.flushThrough(seq)
-      bridge.flushNow()
-      await flushMicrotasks()
-
-      runtime.applySyncDelta(create(UserSyncDeltaSchema, {
-        rev: 2n,
-        ackedClientSeqs: {
-          layout: BigInt(seq),
-        },
-        layout: makeSnapshot({ rev: 2n }),
-      }))
-      await waitBarrier
-      expect(bridge.latestSeqForTile('tile-b')).toBe(0)
+      const placement = bridge.awaitPlacement('ws-1', 'tile-b')
+      expect(placement).toBeDefined()
+      await expect(placement).resolves.toBe(2n)
+      expect(bridge.awaitPlacement('ws-1', 'tile-b')).toBeUndefined()
       dispose()
     })
   })
@@ -2079,19 +2078,20 @@ describe('useLayoutRuntime', () => {
         },
       })
       const commitP = bridge.commit(splitCmd)
-      const recordedSeq = bridge.latestSeqForTile('child-b')
-      expect(recordedSeq).toBeGreaterThan(50)
+      const placementP = bridge.awaitPlacement('ws-1', 'child-b')
+      expect(placementP).toBeDefined()
 
       let barrierResolved = false
-      const barrierP = bridge.flushThrough(recordedSeq).then(() => {
+      const barrierP = placementP!.then((rev) => {
         barrierResolved = true
+        return rev
       })
       await flushMicrotasks()
       expect(barrierResolved).toBe(false)
 
       const sentReq = executeLayoutCommands.mock.calls[0]![0]!
       const sentSeq = sentReq.commands[0]!.clientSeq
-      expect(Number(sentSeq)).toBe(recordedSeq)
+      expect(Number(sentSeq)).toBeGreaterThan(50)
 
       // Hub unary response carries ackedClientSeq (e.g. idempotency replay with no delta).
       resolveSplit(create(ExecuteLayoutCommandsResponseSchema, {
@@ -2109,7 +2109,7 @@ describe('useLayoutRuntime', () => {
         ],
       }))
       await commitP
-      await barrierP
+      await expect(barrierP).resolves.toBe(11n)
       expect(barrierResolved).toBe(true)
       const committed = runtime.confirmedLayoutState()!
       expect(committed.nodes['child-b']).toBeDefined()
@@ -2216,7 +2216,7 @@ describe('useLayoutRuntime', () => {
       })
       const outcome = await bridge.commit(badSplit)
       expect(outcome.kind).toBe('rejected')
-      expect(bridge.latestSeqForTile('bad-b')).toBe(0)
+      expect(bridge.awaitPlacement('ws-1', 'bad-b')).toBeUndefined()
 
       // Queued non-floating command flushes on window pagehide via unloadClient.
       bridge.enqueue(create(LayoutCommandSchema, {
@@ -2646,5 +2646,114 @@ describe('layout checkpoint authorization', () => {
       expect(runtime.layoutStream.beginAttempt().baseline).toBe(replacement)
       dispose()
     })
+  })
+})
+
+describe('useLayoutRuntime bridge enqueue and reload safety', () => {
+  it('forwards caller onAllocated callback from bridge.enqueue', () => {
+    createRoot((dispose) => {
+      const [account] = createSignal<StorageAccount | null>(ACCOUNT)
+      const runtime = useLayoutRuntime({
+        storageAccount: account,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+        client: { executeLayoutCommands: vi.fn(async () => new Promise(() => {})) } as never,
+      })
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+        userId: USER_ID,
+        rev: 1n,
+        layout: makeSnapshot({ rev: 1n }),
+      }))
+      const bridge = getLayoutBridge()!
+      const allocated = vi.fn()
+      const seq = bridge.enqueue(create(LayoutCommandSchema, {
+        kind: {
+          case: 'updateSplitRatios',
+          value: create(UpdateSplitRatiosCommandSchema, { nodeId: 'root-1', ratios: [0.5, 0.5] }),
+        },
+      }), { idempotencyKey: 'enq-key-1', onAllocated: allocated })
+      expect(allocated).toHaveBeenCalledExactlyOnceWith(seq, 'enq-key-1')
+      dispose()
+    })
+  })
+
+  it('refuses keepalive resend on pagehide for guarded setTabPinned and guarded close commands', async () => {
+    const guardedCommands = [
+      create(LayoutCommandSchema, {
+        kind: {
+          case: 'setTabPinned',
+          value: create(SetTabPinnedCommandSchema, {
+            tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'tab-1' }),
+            pinned: true,
+            expectedWorkspaceId: 'ws-1',
+          }),
+        },
+      }),
+      create(LayoutCommandSchema, {
+        kind: {
+          case: 'closeTile',
+          value: create(CloseTileCommandSchema, {
+            tileId: 'root-1',
+            enforceExpectedPhysicalTabs: true,
+          }),
+        },
+      }),
+      create(LayoutCommandSchema, {
+        kind: {
+          case: 'closeFloatingWindow',
+          value: create(CloseFloatingWindowCommandSchema, {
+            windowId: 'fw-1',
+            tabGuards: [create(TabCloseGuardSchema, { tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'tab-1' }) })],
+          }),
+        },
+      }),
+      create(LayoutCommandSchema, {
+        kind: {
+          case: 'replaceGridWithLeaf',
+          value: create(ReplaceGridWithLeafCommandSchema, {
+            gridNodeId: 'grid-1',
+            tabGuards: [create(TabCloseGuardSchema, { tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'tab-1' }) })],
+          }),
+        },
+      }),
+      create(LayoutCommandSchema, {
+        kind: {
+          case: 'closeTabs',
+          value: create(CloseTabsCommandSchema, {
+            tabs: [create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'tab-1' })],
+            guards: [create(TabCloseGuardSchema, { tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'tab-1' }) })],
+          }),
+        },
+      }),
+    ]
+
+    for (const cmd of guardedCommands) {
+      createRoot((dispose) => {
+        const unloadCalls: ExecuteLayoutCommandsRequest[] = []
+        const [account] = createSignal<StorageAccount | null>(ACCOUNT)
+        const runtime = useLayoutRuntime({
+          storageAccount: account,
+          onAccountEnd: () => () => {},
+          getWorkspaceId: () => 'ws-1',
+          client: { executeLayoutCommands: vi.fn(async () => new Promise(() => {})) } as never,
+          unloadClient: {
+            executeLayoutCommands: vi.fn(async (req: ExecuteLayoutCommandsRequest) => {
+              unloadCalls.push(req)
+              return create(ExecuteLayoutCommandsResponseSchema, { rev: 2n, ackedClientSeq: 0n, results: [] })
+            }),
+          } as never,
+        })
+        runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, {
+          userId: USER_ID,
+          rev: 1n,
+          layout: makeSnapshot({ rev: 1n }),
+        }))
+        const bridge = getLayoutBridge()!
+        bridge.enqueue(cmd)
+        window.dispatchEvent(new Event('pagehide'))
+        expect(unloadCalls, `expected ${cmd.kind.case} to skip keepalive unload`).toEqual([])
+        dispose()
+      })
+    }
   })
 })

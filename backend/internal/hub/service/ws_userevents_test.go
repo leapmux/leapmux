@@ -2213,9 +2213,9 @@ func TestUserEvents_LayoutSyncSerialization(t *testing.T) {
 					select {
 					case <-paused:
 					case readErr := <-read:
-						t.Fatalf("read ended before the pause: %v", readErr)
+						require.Failf(t, "read ended before the pause", "%v", readErr)
 					case <-ctx.Done():
-						t.Fatal(ctx.Err())
+						require.Failf(t, "context ended before the pause", "%v", ctx.Err())
 					}
 					written := make(chan error, 1)
 					go func() {
@@ -2233,7 +2233,7 @@ func TestUserEvents_LayoutSyncSerialization(t *testing.T) {
 							resume()
 							require.NoError(t, <-read)
 							require.NoError(t, writeErr)
-							t.Fatal("a change committed while the scoped snapshot was incomplete")
+							require.Fail(t, "a change committed while the scoped snapshot was incomplete")
 						default:
 						}
 						require.NoError(t, db.QueryRowContext(ctx, blocked).Scan(&waiting))
@@ -2546,7 +2546,7 @@ func TestUserEvents_ArchivedTabOrderSendsAnEmptyActivePatch(t *testing.T) {
 				return item
 			}
 		}
-		t.Fatal("archived workspace is missing from the section items")
+		require.Fail(t, "archived workspace is missing from the section items")
 		return nil
 	}
 	item := findItem(delta.GetSections().GetItems())

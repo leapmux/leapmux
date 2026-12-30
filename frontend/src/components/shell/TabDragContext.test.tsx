@@ -20,7 +20,6 @@ vi.mock('./SectionDragContext', () => ({
         externalStart = undefined
       }
     },
-    addExternalDragOverHandler: () => () => {},
     addExternalDragHandler: (fn: typeof externalEnd) => {
       externalEnd = fn
       return () => {

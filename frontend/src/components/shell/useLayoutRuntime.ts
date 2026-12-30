@@ -155,22 +155,55 @@ function orderWorkspace({ kind }: LayoutCommand) {
   return undefined
 }
 
-function safeOnReload(cmd: LayoutCommand) {
-  if (cmd.expectedLeaves.length || orderWorkspace(cmd))
+function safeOnReload(cmd: LayoutCommand): boolean {
+  if (cmd.expectedLeaves.length)
     return false
   const { kind } = cmd
   switch (kind.case) {
+    case 'reorderTabs':
+    case 'moveLocation':
+    case 'setLocationOrder':
     case 'moveTabsAndClose':
     case 'setTabParent':
     case 'moveTab':
+    case undefined:
       return false
     case 'addFloatingWindow':
-      return !kind.value.initialTab
+      return !kind.value.initialTab && !kind.value.sourceTileId
+    case 'setTabPinned':
+      return kind.value.expectedWorkspaceId === undefined
     case 'closeTile':
+      return kind.value.expectedWorkspaceId === undefined
+        && kind.value.tabGuards.length === 0
+        && !kind.value.enforceExpectedPhysicalTabs
+        && kind.value.additionalCloseTabs.length === 0
     case 'closeFloatingWindow':
       return kind.value.expectedWorkspaceId === undefined
-    default:
+        && kind.value.tabGuards.length === 0
+        && !kind.value.enforceExpectedPhysicalTabs
+        && kind.value.additionalCloseTabs.length === 0
+    case 'replaceGridWithLeaf':
+      return kind.value.tabGuards.length === 0
+        && !kind.value.enforceExpectedPhysicalTabs
+        && kind.value.additionalCloseTabs.length === 0
+    case 'closeTabs':
+      return kind.value.guards.length === 0
+    case 'splitTile':
+    case 'makeGrid':
+    case 'updateSplitRatios':
+    case 'updateGridRatios':
+    case 'rewriteWorkspaceLayout':
+    case 'updateFloatingWindow':
+    case 'setTabPresentation':
+    case 'addCheckoutPin':
+    case 'removeCheckoutPin':
+    case 'swapTiles':
+    case 'setTabAttentionMode':
       return true
+    default: {
+      const exhaustive: never = kind
+      return exhaustive
+    }
   }
 }
 
@@ -315,7 +348,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
 
   const [effectiveClientId, setEffectiveClientId] = createSignal('')
   const [pendingPins, setPendingPins] = createSignal<PendingPinCommand[]>([])
-  const tileCreationSeqs = new Map<string, number>()
   const inFlightPinRetries = new Map<string, Promise<LayoutCommandOutcome>>()
   let currentAccount: StorageAccount | null = null
   let disposed = false
@@ -334,38 +366,58 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   onCleanup(onStorageAccountChange(resetRecovery))
 
   const archive = opts.archive
-  const combine = (state: LayoutState | null) => withArchivedLayouts(state, opts.archivedLayouts?.() ?? [], archive?.archivedIds())
+  let cachedCombineLive: LayoutState | null | undefined
+  let cachedCombineArchived: readonly LayoutState[] | undefined
+  let cachedCombineIds: ReadonlySet<string> | undefined
+  let cachedCombineResult: LayoutState | null = null
+  const combine = (state: LayoutState | null) => {
+    const archived = opts.archivedLayouts?.() ?? []
+    const archivedIds = archive?.archivedIds()
+    if (Object.is(state, cachedCombineLive) && Object.is(archived, cachedCombineArchived) && Object.is(archivedIds, cachedCombineIds))
+      return cachedCombineResult
+    cachedCombineLive = state
+    cachedCombineArchived = archived
+    cachedCombineIds = archivedIds
+    cachedCombineResult = withArchivedLayouts(state, archived, archivedIds)
+    return cachedCombineResult
+  }
   let epoch = 0
   let refreshing = false
   const [archivePending, setArchivePending] = createSignal<ReadonlyMap<string, number>>(new Map())
-  const archiveScopes = new WeakMap<LayoutCommand, { workspaceId: string, lifetime: symbol }>()
+  interface CommandMeta {
+    archiveScope?: { workspaceId: string, lifetime: symbol }
+    dependencies?: PlacementProof[]
+    isolated?: boolean
+  }
+  const commandMeta = new Map<string, CommandMeta>()
   const awaitingCoverage = new Map<string, { rev: bigint, scope?: { workspaceId: string, lifetime: symbol } | undefined }>()
   const completions = new Map<string, (outcome: LayoutCommandOutcome) => void>()
   const deferredPlacements = new Map<string, { entry: SyncCommandEnvelope<LayoutCommand>, outcome: LayoutCommandOutcome }>()
   const proofsByProducer = new Map<string, PlacementProof[]>()
-  const dependencies = new WeakMap<LayoutCommand, PlacementProof[]>()
-  const isolated = new WeakMap<LayoutCommand, string>()
 
   const engine: SyncEngine<LayoutState | null, LayoutCommand, LayoutCommandCommitted, LayoutEffects | undefined> = createSyncEngine({
     lane: 'layout',
     initialState: null,
     reducer: applyLayoutCommand,
     combine,
-    project: (state, cmd) => {
-      if (!state || !hasCurrentDispatchScope(cmd))
+    project: (state, cmd, idempotencyKey) => {
+      if (!state || !hasCurrentDispatchScope(cmd, idempotencyKey))
         return { state, effect: undefined }
       const result = projectLayoutCommand(state, cmd)
       return { state: result.state, effect: result.effects }
     },
-    batchKey: cmd => isolated.get(cmd) ?? archiveScopes.get(cmd)?.workspaceId ?? '',
-    canResend: cmd => !dependencies.has(cmd) && safeOnReload(cmd),
-    retainOnAck: (cmd, key, settled) => {
+    batchKey: (_cmd, key) => {
+      const meta = commandMeta.get(key)
+      return meta?.isolated ? key : (meta?.archiveScope?.workspaceId ?? '')
+    },
+    canResend: (cmd, key) => !commandMeta.get(key)?.dependencies && safeOnReload(cmd),
+    retainOnAck: (_cmd, key, settled) => {
       if (settled || awaitingCoverage.has(key))
         return awaitingCoverage.has(key)
-      const scope = archiveScopes.get(cmd)
+      const scope = commandMeta.get(key)?.archiveScope
       return scope !== undefined && scope.lifetime === archive?.lifetime(scope.workspaceId)
     },
-    awaitingDependency: cmd => dependencies.get(cmd)?.some(proof => awaitingCoverage.has(proof.key)) ?? false,
+    awaitingDependency: (_cmd, key) => commandMeta.get(key)?.dependencies?.some(proof => awaitingCoverage.has(proof.key)) ?? false,
     prepare,
     applyBatch,
     onSettled: settle,
@@ -451,7 +503,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       return outcomes
     },
     onCommandFailure: (cmd, outcome) => {
-      clearFailedCreatedTiles(cmd)
       if (outcome.kind === 'rejected') {
         if (SILENT_NOT_FOUND_GESTURES.has(cmd.kind.case)
           && isLayoutRejectedPayload(outcome.reason)
@@ -473,9 +524,9 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     },
   })
 
-  function hasCurrentDispatchScope(cmd: LayoutCommand) {
+  function hasCurrentDispatchScope(cmd: LayoutCommand, idempotencyKey: string) {
     const workspaceId = orderWorkspace(cmd)
-    return !workspaceId || archiveScopes.get(cmd)?.lifetime === archive?.lifetime(workspaceId)
+    return !workspaceId || commandMeta.get(idempotencyKey)?.archiveScope?.lifetime === archive?.lifetime(workspaceId)
   }
 
   function reconcile(workspaceId?: string, minimumRevision = 0n) {
@@ -519,6 +570,9 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
         deferredPlacements.delete(key)
         settle(pending.entry, pending.outcome)
       }
+      else {
+        commandMeta.delete(key)
+      }
     }
     engine.flushNow()
   }
@@ -529,7 +583,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     outcomes: readonly SyncDispatchOutcome<LayoutCommandCommitted>[],
     eligible: boolean,
   ): LayoutState | null {
-    const scope = archiveScopes.get(entries[0]!.cmd)
+    const scope = commandMeta.get(entries[0]!.idempotencyKey)?.archiveScope
     const before = scope ? archive?.layout(scope.workspaceId) : live
     const changes = outcomes.flatMap((result, i) => result.kind === 'committed' ? [{ entry: entries[i]!, value: result.value }] : [])
     const first = changes[0]?.value
@@ -539,7 +593,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       for (const { entry, value } of uncovered) {
         const workspaceId = orderWorkspace(entry.cmd)
         const previous = workspaces.get(workspaceId) ?? 0n
-        const required = hasCurrentDispatchScope(entry.cmd) && value.rev > previous ? value.rev : previous
+        const required = hasCurrentDispatchScope(entry.cmd, entry.idempotencyKey) && value.rev > previous ? value.rev : previous
         workspaces.set(workspaceId, required)
       }
       for (const [workspaceId, required] of workspaces)
@@ -549,7 +603,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       refresh([])
       return live
     }
-    if (!before || changes.some(({ entry, value }) => !hasCurrentDispatchScope(entry.cmd)
+    if (!before || changes.some(({ entry, value }) => !hasCurrentDispatchScope(entry.cmd, entry.idempotencyKey)
       || Boolean(scope) !== (value.previousArchivedLayoutRev !== undefined))) {
       refresh(changes)
       return live
@@ -605,31 +659,26 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     return candidate
   }
 
-  function prepare(cmd: LayoutCommand) {
+  function prepare(cmd: LayoutCommand, idempotencyKey: string): { kind: 'ready', cmd: LayoutCommand } | { kind: 'reject', reason: unknown } {
     // Maintenance ahead of this move can satisfy its inventory. Decide once,
     // before dispatch, so an intervening push cannot change a retry.
     const { kind } = cmd
     if (kind.case === 'moveLocation' && kind.value.inventory) {
       const state = untrack(() => combine(engine.confirmed()))
       const move = state && locationMoveForState(state, kind.value)
-      if (move && move !== kind.value) {
-        const wire: LayoutCommand = { ...cmd, kind: { case: 'moveLocation', value: move } }
-        const scope = archiveScopes.get(cmd)
-        if (scope)
-          archiveScopes.set(wire, scope)
-        return wire
-      }
+      if (move && move !== kind.value)
+        return { kind: 'ready', cmd: { ...cmd, kind: { case: 'moveLocation', value: move } } }
     }
-    const captured = dependencies.get(cmd)
+    const captured = commandMeta.get(idempotencyKey)?.dependencies
     if (!captured)
-      return cmd
+      return { kind: 'ready', cmd }
     const copy = clone(LayoutCommandSchema, cmd)
     for (const proof of captured) {
       if (!proof.rev || !isCurrentLeaf(proof))
-        return undefined
+        return { kind: 'reject', reason: new Error('The destination tile changed. Try again.') }
       copy.expectedLeaves.push(create(ExpectedLayoutLeafSchema, { workspaceId: proof.workspaceId, tileId: proof.tileId, leafRev: proof.rev }))
     }
-    return copy
+    return { kind: 'ready', cmd: copy }
   }
 
   function isCurrentLeaf(proof: PlacementProof) {
@@ -659,23 +708,24 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   function allocate(cmd: LayoutCommand, seq: number, key: string, options?: LayoutCommitOptions) {
     const current = engine.speculative()
     const inputs = current ? [...new Set(placementInputs(cmd, current).filter(Boolean))] : []
+    const meta: CommandMeta = {}
     if (current && inputs.length) {
       const visible = visiblePlacementProofs(current)
       const captured = inputs.flatMap(id => visible.get(id) ?? [])
       if (captured.length)
-        dependencies.set(cmd, captured)
+        meta.dependencies = captured
     }
     const ws = orderWorkspace(cmd)
     const token = ws && archive?.lifetime(ws)
     if (ws && token) {
-      archiveScopes.set(cmd, { workspaceId: ws, lifetime: token })
+      meta.archiveScope = { workspaceId: ws, lifetime: token }
       setArchivePending(prev => new Map(prev).set(ws, (prev.get(ws) ?? 0) + 1))
     }
     if (options?.onSettled)
       completions.set(key, options.onSettled)
     const createdIds = extractCreatedTileIds(cmd)
     if (current && (inputs.length || createdIds.length)) {
-      isolated.set(cmd, key)
+      meta.isolated = true
       const predicted = projectLayoutCommand(current, cmd)
       const created = new Set(createdIds)
       const proofs: PlacementProof[] = []
@@ -698,19 +748,21 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
       if (proofs.length)
         proofsByProducer.set(key, proofs)
     }
-    recordCreatedTiles(cmd, seq)
+    if (meta.dependencies || meta.archiveScope || meta.isolated)
+      commandMeta.set(key, meta)
     options?.onAllocated?.(seq, key)
   }
 
   function settle(entry: SyncCommandEnvelope<LayoutCommand>, outcome: LayoutCommandOutcome) {
     const { cmd, idempotencyKey } = entry
+    const meta = commandMeta.get(idempotencyKey)
     // A receipt across a gap proves the write but cannot establish the
     // surviving destination until the matching graph arrives.
-    if (awaitingCoverage.has(idempotencyKey) && isolated.has(cmd)) {
+    if (awaitingCoverage.has(idempotencyKey) && meta?.isolated) {
       deferredPlacements.set(idempotencyKey, { entry, outcome })
       return
     }
-    const scope = archiveScopes.get(cmd)
+    const scope = meta?.archiveScope
     if (scope) {
       setArchivePending((prev) => {
         const next = new Map(prev)
@@ -733,9 +785,11 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     if (outcome.kind === 'rejected' && isLayoutRejectedPayload(outcome.reason) && outcome.reason.reason === LayoutCommandRejectionReason.ORDER_CHANGED) {
       const workspaceId = orderWorkspace(cmd)
       const confirmed = workspaceId && archive?.lifetime(workspaceId) ? archive.layout(workspaceId) : engine.confirmed()
-      if (!hasCurrentDispatchScope(cmd) || !confirmed || projectLayoutCommand(confirmed, cmd).accepted)
+      if (!hasCurrentDispatchScope(cmd, idempotencyKey) || !confirmed || projectLayoutCommand(confirmed, cmd).accepted)
         reconcile(workspaceId)
     }
+    if (!awaitingCoverage.has(idempotencyKey))
+      commandMeta.delete(idempotencyKey)
     notifyCompletion(idempotencyKey, outcome)
   }
 
@@ -781,39 +835,15 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     setAndPersistPendingPins(next)
   }
 
-  function recordCreatedTiles(cmd: LayoutCommand, seq: number): void {
-    if (seq <= 0)
-      return
-    for (const tileId of extractCreatedTileIds(cmd))
-      tileCreationSeqs.set(tileId, seq)
-  }
-
-  function clearFailedCreatedTiles(cmd: LayoutCommand, failedSeq?: number): void {
-    for (const tileId of extractCreatedTileIds(cmd)) {
-      const recorded = tileCreationSeqs.get(tileId)
-      if (recorded !== undefined && (failedSeq === undefined || recorded === failedSeq))
-        tileCreationSeqs.delete(tileId)
-    }
-  }
-
-  function pruneCreatedTiles(confirmed: LayoutState, ackedSeq: number): void {
-    for (const [tileId, seq] of tileCreationSeqs) {
-      if (seq <= ackedSeq || confirmed.nodes[tileId]?.kind === NodeKind.LEAF)
-        tileCreationSeqs.delete(tileId)
-    }
-  }
-
   async function runCommit(
     cmd: LayoutCommand,
     commitOpts?: LayoutCommitOptions,
     mode: 'commit' | 'submitConfirmed' = 'commit',
   ): Promise<LayoutCommandOutcome> {
-    let allocatedSeq = 0
     const lifetime = epoch
     const engineCommitOpts = {
       ...commitOpts,
       onAllocated: (seq: number, key: string) => {
-        allocatedSeq = seq
         allocate(cmd, seq, key, commitOpts)
       },
     }
@@ -823,9 +853,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     const outcome = await outcomePromise
     if (lifetime !== epoch)
       return { kind: 'unknown', idempotencyKey: outcome.kind === 'unknown' ? outcome.idempotencyKey : '' }
-    if (outcome.kind !== 'committed') {
-      clearFailedCreatedTiles(cmd, allocatedSeq)
-    }
     if (outcome.kind === 'unknown') {
       const pendingPin = pinCommandToPending(cmd, outcome.idempotencyKey)
       if (pendingPin)
@@ -915,16 +942,13 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     batch(() => {
       engine.applyAuthoritative(nextConfirmed, ackedClientSeq)
       releaseCovered(nextConfirmed.rev)
-      pruneCreatedTiles(nextConfirmed, ackedClientSeq)
       // Only the first matching bootstrap can restore a batch. Allocate
       // fresh sequences after applying the Hub watermark and before new work.
       if (fromBootstrap && !restored && currentAccount && currentAccount === storageAccountId()) {
         restored = true
         reloadCommands = readReloadCommands()
-        for (const [idempotencyKey, command] of reloadCommands) {
-          const seq = engine.enqueue(command, { idempotencyKey, optimistic: false })
-          recordCreatedTiles(command, seq)
-        }
+        for (const [idempotencyKey, command] of reloadCommands)
+          engine.enqueue(command, { idempotencyKey, optimistic: false })
         if (reloadCommands.size)
           engine.flushNow()
       }
@@ -939,6 +963,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
         proof.completion.resolve(undefined)
     }
     proofsByProducer.clear()
+    commandMeta.clear()
     setArchivePending(new Map())
     awaitingCoverage.clear()
     deferredPlacements.clear()
@@ -948,7 +973,6 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     checkpoints.reset()
     httpRevision = 0n
     resetRecovery()
-    tileCreationSeqs.clear()
     inFlightPinRetries.clear()
     setPendingPins([])
     setEffectiveClientId('')
@@ -975,23 +999,17 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     },
     speculativeState: engine.speculative,
     enqueue: (cmd: LayoutCommand, enqueueOpts?: EnqueueOptions) => {
-      return engine.enqueue(cmd, { ...enqueueOpts, onAllocated: (seq, key) => allocate(cmd, seq, key) })
+      return engine.enqueue(cmd, {
+        ...enqueueOpts,
+        onAllocated: (seq, key) => {
+          allocate(cmd, seq, key)
+          enqueueOpts?.onAllocated?.(seq, key)
+        },
+      })
     },
     commit: (cmd: LayoutCommand, commitOpts?: LayoutCommitOptions) => runCommit(cmd, commitOpts, 'commit'),
     submitConfirmed: (cmd: LayoutCommand, commitOpts?: LayoutCommitOptions) => runCommit(cmd, commitOpts, 'submitConfirmed'),
-    flushThrough: (clientSeq: number) => engine.flushThrough(clientSeq),
     flushNow: (flushOpts?: FlushNowOptions) => engine.flushNow(flushOpts),
-    latestSeqForTile: (tileId: string) => {
-      const recorded = tileCreationSeqs.get(tileId)
-      if (recorded !== undefined)
-        return recorded
-      const confirmed = engine.confirmed()
-      if (confirmed?.nodes[tileId]?.kind === NodeKind.LEAF)
-        return 0
-      if (engine.speculative()?.nodes[tileId]?.kind === NodeKind.LEAF)
-        return engine.latestPendingSeq()
-      return 0
-    },
   }
 
   createComputed(() => {

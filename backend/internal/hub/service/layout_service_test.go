@@ -522,7 +522,7 @@ func TestLayoutService_ArchivedOrderAuthorizationAndReplay(t *testing.T) {
 				t.Helper()
 				select {
 				case note := <-updates:
-					t.Fatalf("unexpected layout broadcast %+v", note)
+					require.Failf(t, "unexpected layout broadcast", "%+v", note)
 				default:
 				}
 			}
@@ -574,7 +574,7 @@ func TestLayoutService_ArchivedOrderAuthorizationAndReplay(t *testing.T) {
 				assert.Equal(t, committed.GetCommitted().Rev, note.Rev)
 				assert.NotZero(t, note.Domains&syncbus.DomainLayout)
 			default:
-				t.Fatal("the archive order change did not publish")
+				require.Fail(t, "the archive order change did not publish")
 			}
 			after := snapshot()
 			assert.Equal(t, wantTabs, store.MapSlice(after.Tabs, func(tab *leapmuxv1.LayoutTabRecord) string { return tab.GetTab().GetTabId() }))

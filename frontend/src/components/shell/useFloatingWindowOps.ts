@@ -14,7 +14,8 @@ import { useTileMove } from './useTileMove'
 /**
  * Wire up the four detach / attach / toggle / activate flows between
  * the main layout and floating-window stores. Each one mutates the
- * stores in lock-step (move the tab, focus the destination tile,
+ * stores in lock-step (move the tab, follow focus to the destination tile
+ * only when moving the active uncovered tab from the focused tile, and
  * clean up the source side) and benefits from a single colocated
  * implementation so the order of operations is obvious.
  *

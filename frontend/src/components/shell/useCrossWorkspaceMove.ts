@@ -6,6 +6,7 @@ import { batch } from 'solid-js'
 import { getLayoutBridge } from '~/lib/layout'
 import { commitMoveTab } from '~/stores/tabOps'
 import { buildSourceCleanup } from '~/stores/tileOps'
+import { cleanupDisposedSourceWindow } from './tileLifecycle'
 import { useTileMove } from './useTileMove'
 
 export interface UseCrossWorkspaceMoveArgs {
@@ -90,6 +91,7 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
           const row = confirmed.tabs[tab.id]
           const moved = row?.tabType === tab.type ? row : undefined
           settle?.(moved)
+          cleanupDisposedSourceWindow(layoutStore, cleanup, sourceTileId, tab.workspaceId, outcome.value.effects, confirmed)
           if (followFocus && moved?.workspaceId === targetWorkspaceId && moved.tileId === resolvedTargetTileId
             && layoutStore.focusedTileIdFor(targetWorkspaceId) === previousFocus) {
             focusTile(resolvedTargetTileId, targetWorkspaceId)

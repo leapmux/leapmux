@@ -965,9 +965,20 @@ func TestWorkspaceApplyPinsTabs(t *testing.T) {
 				input = "tabs: [{type: terminal, title: Plain}]"
 			}
 			out := runControlIn(t, input, append(args, "--json")...)
-			assert.Equal(t, cli.ExitCode(cli.CodeConflict), out.Code)
-			rows, err := f.store.Layout().ListTabsByTile(t.Context(), f.owner, "peer-root")
+			failure := out.requireFailure(t, cli.CodeConflict)
+			if phase == "unpinned" {
+				assert.NotContains(t, failure.Message, "the pin step failed")
+			}
+			peerNode, err := f.store.Layout().GetNode(t.Context(), f.owner, "peer-root")
 			require.NoError(t, err)
+			allRows, err := f.store.Layout().ListTabsByWorkspace(t.Context(), f.owner, peerNode.WorkspaceID)
+			require.NoError(t, err)
+			rows := allRows[:0]
+			for _, row := range allRows {
+				if row.TileID == "peer-root" {
+					rows = append(rows, row)
+				}
+			}
 			require.Len(t, rows, 1)
 			assert.Equal(t, phase == "after pin", rows[0].Pinned)
 			assert.Contains(t, titles, rows[0].TabID)
@@ -1215,7 +1226,8 @@ func TestWorkspaceApplyInterleavedWorkers(t *testing.T) {
 			}
 			require.Less(t, opened[1].Position, opened[0].Position)
 			template := []templateTab{{Pinned: pinned}, {Pinned: pinned}, {}}
-			require.NoError(t, pinTemplateTabs(call, f.workspaceID, template, opened))
+			step, err := finalizeTemplateTabs(call, f.workspaceID, template, opened)
+			require.NoError(t, err, step)
 			snapshot := indexLayoutSnapshot(f.snapshot(t))
 			for i, tab := range opened {
 				record := snapshot.Tabs[tab.ID]

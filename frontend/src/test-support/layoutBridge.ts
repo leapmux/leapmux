@@ -3,6 +3,7 @@ import type { LayoutCommand, LayoutEffects } from '~/generated/proto/leapmux/v1/
 import type { LayoutTabPlacement } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { HubUserId } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState } from '~/lib/layout'
+import type { EnqueueOptions } from '~/lib/sync/syncEngine'
 import { create } from '@bufbuild/protobuf'
 import { batch, createRoot, createSignal } from 'solid-js'
 import { SplitDirection } from '~/generated/proto/leapmux/v1/common_pb'
@@ -28,7 +29,9 @@ export { TEST_ACCOUNT, TEST_HUB, TEST_USER_ID }
 
 interface PendingEntry {
   readonly seq: number
+  readonly idempotencyKey: string
   readonly cmd: LayoutCommand
+  readonly optimistic: boolean
 }
 
 /**
@@ -49,8 +52,8 @@ export interface TestLayoutBridgeHandle {
   readonly flushNowCalls: number[]
   /** Optional override for `commit` and `submitConfirmed` outcomes. */
   onCommit?: ((cmd: LayoutCommand, opts?: LayoutCommitOptions) => LayoutCommandOutcome | Promise<LayoutCommandOutcome>) | undefined
-  /** Optional override for `flushThrough(seq)` (e.g. to test Worker `Open*` barrier). */
-  onFlushThrough?: ((clientSeq: number) => Promise<void>) | undefined
+  /** Optional override for `awaitPlacement(workspaceId, tileId)` (e.g. to test Worker `Open*` barrier). */
+  onAwaitPlacement?: ((workspaceId: string, tileId: string, seq: number) => Promise<bigint>) | undefined
   /** Mutates `confirmedState` (e.g. Hub publication or peer delta) and recomputes `speculativeState`. */
   mutateConfirmed: (mutator: (state: LayoutState) => LayoutState) => void
   /** Applies a peer command and validates any supplied effects. */
@@ -225,15 +228,20 @@ export function installTestLayoutBridge(opts?: {
 
   const recompute = () => {
     let next = confirmed
-    for (const entry of pending)
-      next = applyLayoutCommand(next, entry.cmd)
+    for (const entry of pending) {
+      if (entry.optimistic)
+        next = applyLayoutCommand(next, entry.cmd)
+    }
     speculative = next
     bumpVersion()
   }
 
-  const trackCreatedTiles = (cmd: LayoutCommand, seq: number) => {
+  const trackPlacementTiles = (before: LayoutState, cmd: LayoutCommand, seq: number) => {
     for (const tileId of extractCreatedTileIds(cmd))
       createdTileSeqs.set(tileId, seq)
+    const transition = projectLayoutCommand(before, cmd)
+    for (const promotion of transition.effects?.promotions ?? [])
+      createdTileSeqs.set(promotion.toTileId, seq)
   }
 
   const pruneCreatedTileSeqs = (ackedSeq: number) => {
@@ -265,7 +273,7 @@ export function installTestLayoutBridge(opts?: {
     submittedCommands,
     flushNowCalls,
     onCommit: undefined,
-    onFlushThrough: undefined,
+    onAwaitPlacement: undefined,
     mutateConfirmed(mutator) {
       confirmed = mutator(confirmed)
       recompute()
@@ -313,11 +321,12 @@ export function installTestLayoutBridge(opts?: {
     // A synchronous observer can install a newer graph during recompute.
     const previous = speculative
     const seq = ++nextSeq
-    opts?.onAllocated?.(seq, String(seq))
+    const idempotencyKey = opts?.idempotencyKey ?? String(seq)
+    opts?.onAllocated?.(seq, idempotencyKey)
     submittedCommands.push(cmd)
     if (optimistic) {
-      pending.push({ seq, cmd })
-      trackCreatedTiles(cmd, seq)
+      pending.push({ seq, idempotencyKey, cmd, optimistic: true })
+      trackPlacementTiles(previous, cmd, seq)
       recompute()
     }
     const receipt = handle.onCommit ? await handle.onCommit(cmd, opts) : undefined
@@ -368,42 +377,52 @@ export function installTestLayoutBridge(opts?: {
     steps: () => {
       version()
       let state = confirmed
-      return pending.map(({ seq, cmd }) => {
+      const result: Array<{ cmd: LayoutCommand, clientSeq: number, idempotencyKey: string, effect: LayoutEffects | undefined }> = []
+      for (const { seq, idempotencyKey, cmd, optimistic } of pending) {
+        if (!optimistic)
+          continue
         const transition = projectLayoutCommand(state, cmd)
         state = transition.state
-        return { cmd, clientSeq: seq, idempotencyKey: String(seq), effect: transition.effects }
-      })
+        result.push({ cmd, clientSeq: seq, idempotencyKey, effect: transition.effects })
+      }
+      return result
     },
     awaitPlacement: (workspaceId, tileId) => {
       const seq = createdTileSeqs.get(tileId)
       if (!seq)
         return undefined
-      return bridge.flushThrough(seq).then(() => {
+      const wait = handle.onAwaitPlacement
+        ? handle.onAwaitPlacement(workspaceId, tileId, seq)
+        : Promise.resolve().then(() => {
+            handle.ackPending(seq)
+            return BigInt(seq)
+          })
+      return wait.then((rev) => {
         if (speculative.nodes[tileId]?.workspaceId !== workspaceId)
           throw new Error('The tile is unavailable.')
-        return BigInt(seq)
+        return rev
       })
     },
-    enqueue: (cmd) => {
+    enqueue: (cmd, enqueueOpts?: EnqueueOptions) => {
+      const previous = speculative
       const seq = ++nextSeq
-      pending.push({ seq, cmd })
+      const idempotencyKey = enqueueOpts?.idempotencyKey ?? String(seq)
+      const optimistic = enqueueOpts?.optimistic ?? true
+      enqueueOpts?.onAllocated?.(seq, idempotencyKey)
+      pending.push({ seq, idempotencyKey, cmd, optimistic })
       submittedCommands.push(cmd)
-      trackCreatedTiles(cmd, seq)
-      speculative = applyLayoutCommand(speculative, cmd)
+      if (optimistic) {
+        trackPlacementTiles(previous, cmd, seq)
+        speculative = applyLayoutCommand(speculative, cmd)
+      }
       bumpVersion()
       return seq
     },
     commit: (cmd, opts) => submit(cmd, opts, true),
     submitConfirmed: (cmd, opts) => submit(cmd, opts, false),
-    flushThrough: async (clientSeq) => {
-      if (handle.onFlushThrough)
-        return handle.onFlushThrough(clientSeq)
-      handle.ackPending(clientSeq)
-    },
     flushNow: () => {
       flushNowCalls.push(pending.length)
     },
-    latestSeqForTile: tileId => createdTileSeqs.get(tileId) ?? 0,
   }
 
   ;(handle as { bridge: LayoutBridge }).bridge = bridge

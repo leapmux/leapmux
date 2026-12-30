@@ -68,7 +68,7 @@ import { REVIEW_DEBT_WORKSPACES } from './reviewDebt'
 import { ReviewDebtNotice } from './ReviewDebtNotice'
 import { TitlePlaceholder } from './TitlePlaceholder'
 import { WorkspaceContextMenu } from './WorkspaceContextMenu'
-import { groupWorkspaces } from './workspaceGroups'
+import { groupWorkspaces, isReorderArrow } from './workspaceGroups'
 import { workspaceLabel } from './workspaceLabel'
 import * as styles from './workspaceList.css'
 import {
@@ -439,8 +439,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   const renderRow = (id: string, grouped: () => boolean = () => false) => {
     const workspace = () => workspaceById().get(id)!
 
-    // The sidebar belongs to every workspace. Only drop targets inside
-    // a workspace layer carry workspaceId for the visibility check.
     function captureScope(): WorkspaceReorderScope {
       const pinned = !!workspace().pinned
       const peers = groupRowsOf(id) ?? props.workspaces.filter(row => row.pinned === pinned).map(row => row.id)
@@ -622,8 +620,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         : 'Empty'
     })
     const navigate = (e: KeyboardEvent) => {
-      if (!e.defaultPrevented && !e.isComposing && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey
-        && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      if (isReorderArrow(e)) {
         e.preventDefault()
         const scope = captureScope()
         const { peers } = scope

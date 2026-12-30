@@ -403,23 +403,6 @@ func (s *layoutStore) ListTabsByWorkspace(ctx context.Context, userID userid.Use
 	}), nil
 }
 
-func (s *layoutStore) ListTabsByTile(ctx context.Context, userID userid.UserID, tileID string) ([]store.LayoutTab, error) {
-	owner, ok := userid.OwnerFilter(userID)
-	if !ok || tileID == "" {
-		return nil, nil
-	}
-	rows, err := s.conn.q.ListLayoutTabsByTile(ctx, gendb.ListLayoutTabsByTileParams{
-		UserID: owner,
-		TileID: tileID,
-	})
-	if err != nil {
-		return nil, s.conn.queryError(err)
-	}
-	return store.MapSlice(rows, func(r gendb.ListLayoutTabsByTileRow) store.LayoutTab {
-		return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
-	}), nil
-}
-
 func (s *layoutStore) ListTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) ([]store.LayoutTab, error) {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok || len(tabIDs) == 0 {

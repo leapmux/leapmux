@@ -56,7 +56,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
 import { createReviewMarksStore } from '~/stores/reviewMarks.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { emitMoveTabToTile, emitSetTabPinned, setTabParent } from '~/stores/tabOps'
+import { commitMoveTab, commitTabParent, emitSetTabPinned } from '~/stores/tabOps'
 import { buildCloseTileCommand } from '~/stores/tileOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -1463,15 +1463,15 @@ describe('TileRenderer pane order', () => {
     s.selection.setActiveById(TabType.FILE, 'w1')
 
     // Move f1 out first (removing f1 from tile1's pool), then move f2 out so tile1 empties completely.
-    emitMoveTabToTile(TabType.FILE, 'f1', tile2)
+    void commitMoveTab({ type: TabType.FILE, id: 'f1' }, tile2)
     await waitFor(() => expect(s.view.forTile(tile1).map(t => t.id)).toEqual(['f2']))
-    emitMoveTabToTile(TabType.FILE, 'f2', tile2)
+    void commitMoveTab({ type: TabType.FILE, id: 'f2' }, tile2)
     await waitFor(() => expect(s.view.forTile(tile1)).toEqual([]))
 
     // Move both tabs back to tile1 with f1 active: f2 must NOT still be warm from before tile1 emptied.
     batch(() => {
-      emitMoveTabToTile(TabType.FILE, 'f1', tile1)
-      emitMoveTabToTile(TabType.FILE, 'f2', tile1)
+      void commitMoveTab({ type: TabType.FILE, id: 'f1' }, tile1)
+      void commitMoveTab({ type: TabType.FILE, id: 'f2' }, tile1)
       s.selection.setActiveById(TabType.FILE, 'f1')
     })
     await waitFor(() => expect(document.getElementById('panel-f1')).not.toBeNull())
@@ -4133,7 +4133,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
 
     if (change === 'placement') {
       const tab = s.view.getAgentTab('a1')!
-      expect(await setTabParent(tab, parent.id)).toBe(true)
+      expect((await commitTabParent(tab, parent.id)).kind).toBe('committed')
       expect(s.view.getAgentTab('a1')?.parentTabId).toBe(parent.id)
     }
     else {

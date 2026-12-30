@@ -2,11 +2,12 @@ import type { JsonValue } from '@bufbuild/protobuf'
 import type { Page, Request, TestInfo } from '@playwright/test'
 import type { AgentServer } from './api'
 import type { CLIConfigDir } from './cli'
-import { fromBinary, fromJson, fromJsonString } from '@bufbuild/protobuf'
+import { fromJson } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { ExecuteLayoutCommandsRequestSchema, ExecuteLayoutCommandsResponseSchema, GetLayoutSnapshotResponseSchema } from '../../../src/generated/proto/leapmux/v1/layout_pb'
 import { callHub } from './api'
 import { runCLI } from './cli'
+import { decodeConnectMessage } from './connectCodec'
 import { protocolSummary } from './protocolMetrics'
 import { sidebarLeafIds, workspaceChildren } from './ui'
 
@@ -107,9 +108,9 @@ export async function measureLocationMoves(page: Page, info: TestInfo, server: A
       expect(http.ok()).toBe(true)
       const body = http.request().postDataBuffer()!
       const data = await http.body()
-      const json = http.request().headers()['content-type']?.includes('json')
-      const request = json ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString()) : fromBinary(ExecuteLayoutCommandsRequestSchema, body)
-      const result = json ? fromJsonString(ExecuteLayoutCommandsResponseSchema, data.toString()) : fromBinary(ExecuteLayoutCommandsResponseSchema, data)
+      const contentType = http.request().headers()['content-type']
+      const request = decodeConnectMessage(ExecuteLayoutCommandsRequestSchema, body, contentType)
+      const result = decodeConnectMessage(ExecuteLayoutCommandsResponseSchema, data, http.headers()['content-type'] ?? contentType)
       expect(request.commands).toHaveLength(1)
       const envelope = request.commands[0]!
       const kind = envelope.command!.kind

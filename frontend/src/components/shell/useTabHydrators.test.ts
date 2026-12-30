@@ -36,7 +36,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-vi.mock('./fileTabCheckout', () => ({
+vi.mock('~/lib/checkoutDiscovery', () => ({
   readCheckoutRoots: (...args: unknown[]) => mockReadCheckoutRoots(...args),
 }))
 

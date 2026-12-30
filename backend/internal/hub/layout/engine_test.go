@@ -3538,11 +3538,15 @@ func TestEngine_TabPinning(t *testing.T) {
 
 	tabIDsOnTile := func(t *testing.T, f *layoutFixture, tileID string) []string {
 		t.Helper()
-		tabs, err := f.st.Layout().ListTabsByTile(ctx, f.owner, tileID)
+		node, err := f.st.Layout().GetNode(ctx, f.owner, tileID)
 		require.NoError(t, err)
-		out := make([]string, len(tabs))
-		for i, tab := range tabs {
-			out[i] = tab.TabID
+		tabs, err := f.st.Layout().ListTabsByWorkspace(ctx, f.owner, node.WorkspaceID)
+		require.NoError(t, err)
+		out := make([]string, 0, len(tabs))
+		for _, tab := range tabs {
+			if tab.TileID == tileID {
+				out = append(out, tab.TabID)
+			}
 		}
 		return out
 	}

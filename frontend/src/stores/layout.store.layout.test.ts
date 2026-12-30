@@ -5,7 +5,7 @@ import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layou
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { useLayoutFocusSweep } from '~/stores/layout.store'
-import { emitSplitTile } from '~/stores/layoutOps'
+import { emitSplitTile, submitLayout } from '~/stores/layoutOps'
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestLayoutStore, createTestTabStores } from '~/test-support/tabStores'
 import { buildCloseTileCommand } from './tileOps'
@@ -469,6 +469,19 @@ describe('submitLayout draft restoration', () => {
       const actual = kind === 'committed' ? split.childA : 'root-leaf'
       expect(draft.tileId).toBe(actual)
       expect(drafts.effectiveTileId(draft)).toBe(actual)
+    }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
+  })
+
+  it('invokes onSettled even when drafts or moves are absent for non-floating commands', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      const store = createTestLayoutStore()
+      const childB = store.splitTile('root-leaf', 'horizontal')!
+      harness.ackPending()
+      const settled: string[] = []
+      const closeCmd = buildCloseTileCommand(harness.speculativeState, childB)
+      submitLayout(harness.bridge, closeCmd, undefined, new Map(), outcome => settled.push(outcome.kind))
+      await Promise.resolve()
+      expect(settled).toEqual(['committed'])
     }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
   })
 })

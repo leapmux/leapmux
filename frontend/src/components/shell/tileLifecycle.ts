@@ -1,3 +1,5 @@
+import type { LayoutEffects, SourceCleanup } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutState } from '~/lib/layout'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { TabView } from '~/stores/tabView'
@@ -69,6 +71,25 @@ export function cleanupAfterWindowDisposal(
   const focusedId = layoutStore.focusedTileIdFor(workspaceId)
   if (focusedId !== null && idSet.has(focusedId))
     refocusToFirstMainTile(layoutStore, workspaceId)
+}
+
+/**
+ * Repair source-workspace focus after a committed move whose `SourceCleanup`
+ * closed an empty floating window.
+ */
+export function cleanupDisposedSourceWindow(
+  layoutStore: LayoutStore,
+  cleanup: SourceCleanup | undefined,
+  sourceTileId: string,
+  sourceWorkspaceId: string,
+  effects: LayoutEffects | undefined,
+  confirmed: LayoutState | null | undefined,
+): void {
+  if (cleanup?.source.case !== 'floatingWindowId')
+    return
+  const windowId = cleanup.source.value
+  if (effects?.removedWindowIds.includes(windowId) || !confirmed?.floatingWindows[windowId])
+    cleanupAfterWindowDisposal(layoutStore, [sourceTileId], sourceWorkspaceId)
 }
 
 // Only a confirmed empty sweep may repair the focus of its source workspace.

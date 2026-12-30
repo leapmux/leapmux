@@ -1,4 +1,5 @@
 export {
+  commandTouchesWorkspacePlacement,
   extractCreatedTileIds,
   getLayoutBridge,
   type LayoutBridge,

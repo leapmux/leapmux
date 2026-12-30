@@ -59,8 +59,8 @@ message LayoutTabRecord {
   string workspace_id = 2;
   string tile_id = 3;
   string worker_id = 4;
-  // Manual LexoRank within this workspace and pin state. Use letters from a to z,
-  // and never a as the last one. The Hub rejects a command with any other value.
+  // Manual LexoRank within this workspace and pin state, assigned by the Hub.
+  // Uses lowercase letters from a to z and never ends in a.
   string position = 5;
   string parent_tab_id = 6;
   uint64 parent_rev = 7;

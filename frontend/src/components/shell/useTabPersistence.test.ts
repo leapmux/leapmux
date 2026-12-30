@@ -23,7 +23,7 @@ import {
   TEST_HUB,
 } from '~/lib/browserStorage'
 import { setLayoutBridge } from '~/lib/layout'
-import { emitMoveTabToWorkspace, emitRemoveTab } from '~/stores/tabOps'
+import { commitMoveTab, emitRemoveTab } from '~/stores/tabOps'
 import { deferred, flush, inRoot } from '~/test-support/async'
 import { addTestTab, seedWorkspace, TEST_USER_ID, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
@@ -437,7 +437,7 @@ describe('useTabPersistence', () => {
       })
       selection.setActiveById(TabType.AGENT, 'stays')
       selection.setActiveById(TabType.AGENT, 'moves')
-      emitMoveTabToWorkspace(TabType.AGENT, 'moves', elsewhere)
+      void commitMoveTab({ type: TabType.AGENT, id: 'moves' }, elsewhere)
       harness.ackPending()
       expect(view.get(`${TabType.AGENT}:moves`)?.workspaceId, 'the tab really did move').toBe('other-ws')
       expect(selection.state.activeByWorkspace[WS], 'the pointer still names the departed tab')

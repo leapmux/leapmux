@@ -13,7 +13,7 @@ import { pointerEvent } from '~/test-support/pointer'
 
 import { createSidebarDroppable, SectionDragProvider } from './SectionDragContext'
 import { findTabDroppableUnderPointer, SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX, WORKSPACE_DROP_PREFIX } from './sectionDragUtils'
-import { TabDragProvider, useTabDrag } from './TabDragContext'
+import { TabDragProvider, useOptionalTabDrag } from './TabDragContext'
 
 async function setup(obstruction?: 'collapsed' | 'duplicate') {
   const [parentPinned, setParentPinned] = createSignal(false)
@@ -61,7 +61,7 @@ async function setup(obstruction?: 'collapsed' | 'duplicate') {
     )
   }
   function Rows() {
-    const drag = useTabDrag()
+    const drag = useOptionalTabDrag()!
     intent = drag.intent
     parentCue = drag.parentDropId
     const row = createGuardedSortableRow(sourceId, {}, 'y')
@@ -97,7 +97,7 @@ async function setup(obstruction?: 'collapsed' | 'duplicate') {
     return showParent() && y >= 30.6 && y < 58.6 ? visible.firstElementChild : scroller
   })
   render(() => (
-    <SectionDragProvider sections={() => []} activeWorkspaceId={() => 'active'} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
+    <SectionDragProvider sections={() => []} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
       <TabDragProvider
         archived={() => false}
         announce={announce}

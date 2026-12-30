@@ -6,23 +6,6 @@ import { generateId } from './id'
 
 export const DEFAULT_COALESCE_WINDOW_MS = 16
 
-/**
- * Typed error raised by `flushThrough(clientSeq)` when a command at or before
- * `clientSeq` is rejected by the authority, fails with an ambiguous transport
- * error, or is discarded by a `reset()`.
- */
-export class SyncFlushRejectedError extends Error {
-  readonly clientSeq: number
-  readonly reason: unknown
-
-  constructor(clientSeq: number, reason: unknown, message?: string) {
-    super(message ?? `Sync command ${clientSeq} did not commit`)
-    this.name = 'SyncFlushRejectedError'
-    this.clientSeq = clientSeq
-    this.reason = reason
-  }
-}
-
 export type CommitOutcome<R = void>
   = | { kind: 'committed', value: R }
     | { kind: 'rejected', reason: unknown }
@@ -47,16 +30,20 @@ export interface PendingStep<Cmd, Effect> {
   effect: Effect
 }
 
+export type PrepareCommandResult<Cmd>
+  = | { kind: 'ready', cmd: Cmd }
+    | { kind: 'reject', reason: unknown }
+
 export interface SyncEngineOptions<S, Cmd, R = void, Effect = never> {
-  project?: (before: S, cmd: Cmd) => { state: S, effect: Effect }
+  project?: (before: S, cmd: Cmd, idempotencyKey: string) => { state: S, effect: Effect }
   combine?: (state: S) => S
-  batchKey?: (cmd: Cmd) => string
-  canResend?: (cmd: Cmd) => boolean
+  batchKey?: (cmd: Cmd, idempotencyKey: string) => string
+  canResend?: (cmd: Cmd, idempotencyKey: string) => boolean
   retainOnAck?: (cmd: Cmd, key: string, settled: boolean) => boolean
   onSettled?: (entry: SyncCommandEnvelope<Cmd>, result: CommitOutcome<R>) => void
   applyBatch?: (state: S, entries: readonly SyncCommandEnvelope<Cmd>[], outcomes: readonly SyncDispatchOutcome<R>[], eligible: boolean) => S
-  awaitingDependency?: (cmd: Cmd) => boolean
-  prepare?: (cmd: Cmd) => Cmd | undefined
+  awaitingDependency?: (cmd: Cmd, idempotencyKey: string) => boolean
+  prepare?: (cmd: Cmd, idempotencyKey: string) => PrepareCommandResult<Cmd>
   lane: SyncLane
   /**
    * Optional sequence-counter scope key (defaults to `lane`). Use a per-Worker
@@ -124,7 +111,8 @@ export interface EnqueueOptions {
 
 export interface CommitOptions {
   retryOnceOnUnknown?: boolean
-  batchRelativeMoves?: boolean
+  /** Allow this commit to share an HTTP batch with adjacent compatible commits. */
+  batchable?: boolean
   idempotencyKey?: string
   requeueOnBootChange?: boolean
   /** Invoked synchronously with the allocated `clientSeq` before dispatch. */
@@ -148,11 +136,9 @@ export interface SyncEngine<S, Cmd, R = void, Effect = never> {
   readonly speculative: Accessor<S>
   readonly pendingCount: Accessor<number>
   readonly ackedClientSeq: Accessor<number>
-  readonly latestPendingSeq: () => number
   enqueue: (cmd: Cmd, opts?: EnqueueOptions) => number
   commit: (cmd: Cmd, opts?: CommitOptions) => Promise<CommitOutcome<R>>
   submitConfirmed: (cmd: Cmd, opts?: { idempotencyKey?: string, onAllocated?: (clientSeq: number, idempotencyKey: string) => void }) => Promise<CommitOutcome<R>>
-  flushThrough: (clientSeq: number) => Promise<void>
   flushNow: (opts?: FlushNowOptions) => void
   applyAuthoritative: (nextConfirmed: S, ackedClientSeq: number, opts?: ApplyAuthoritativeOptions) => void
   /**
@@ -171,24 +157,16 @@ export interface SyncEngine<S, Cmd, R = void, Effect = never> {
 
 interface PendingEntry<Cmd, R> {
   readonly clientSeq: number
-  /** Lowest clientSeq absorbed into this entry via coalescing, for flushThrough rejection. */
-  readonly minClientSeq: number
   readonly idempotencyKey: string
   readonly cmd: Cmd
   readonly coalesceKey?: string | undefined
   readonly optimistic: boolean
   readonly requeueOnBootChange: boolean
   readonly retryOnceOnUnknown?: boolean | undefined
-  readonly batchRelativeMoves?: boolean | undefined
+  readonly batchable?: boolean | undefined
   readonly historical?: boolean | undefined
   readonly status: 'queued' | 'in_flight' | 'committed_awaiting_ack'
   readonly resolveCommit?: ((outcome: CommitOutcome<R>) => void) | undefined
-}
-
-interface FlushWaiter {
-  targetSeq: number
-  resolve: () => void
-  reject: (err: SyncFlushRejectedError) => void
 }
 
 /**
@@ -281,7 +259,7 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
           continue
         if (options.project) {
           const { cmd, clientSeq, idempotencyKey } = entry
-          const projected = options.project(state, cmd)
+          const projected = options.project(state, cmd, idempotencyKey)
           state = projected.state
           transitions.push({ cmd, clientSeq, idempotencyKey, effect: projected.effect })
         }
@@ -314,7 +292,6 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
    */
   let includedSeq = 0
   let epoch = 0
-  let flushWaiters: FlushWaiter[] = []
 
   const getClientId = () => laneClientId(options.lane)
 
@@ -323,37 +300,6 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       clearTimeout(coalesceTimer)
       coalesceTimer = null
     }
-  }
-
-  const settleFlushWaiters = () => {
-    if (flushWaiters.length === 0)
-      return
-    const acked = ackedSeqSignal()
-    const remaining: FlushWaiter[] = []
-    for (const waiter of flushWaiters) {
-      if (acked >= waiter.targetSeq) {
-        waiter.resolve()
-      }
-      else {
-        remaining.push(waiter)
-      }
-    }
-    flushWaiters = remaining
-  }
-
-  const rejectFlushWaitersUpTo = (failedSeq: number, reason: unknown) => {
-    if (flushWaiters.length === 0)
-      return
-    const remaining: FlushWaiter[] = []
-    for (const waiter of flushWaiters) {
-      if (waiter.targetSeq >= failedSeq) {
-        waiter.reject(new SyncFlushRejectedError(failedSeq, reason))
-      }
-      else {
-        remaining.push(waiter)
-      }
-    }
-    flushWaiters = remaining
   }
 
   const safeInvoke = (fn: () => void) => {
@@ -387,7 +333,7 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       try {
         const res = await options.send(envelopes, { unload })
         const allUnknown = res.length > 0 && res.every(o => o.kind === 'unknown')
-        if (allUnknown && !options.applyBatch && attempt < maxRetries && epoch === dispatchEpoch) {
+        if (allUnknown && attempt < maxRetries && epoch === dispatchEpoch) {
           attempt++
           continue
         }
@@ -421,16 +367,14 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
         const unsent = pendingEntries().filter(e =>
           e.status === 'queued' || (e.status === 'in_flight' && !inFlightUnload))
         if (options.canResend) {
-          if (active.some(entry => !options.canResend!(entry.cmd)))
+          if (active.some(entry => !options.canResend!(entry.cmd, entry.idempotencyKey)))
             return
-          const stop = unsent.findIndex(entry => !options.canResend!(entry.cmd))
+          const stop = unsent.findIndex(entry => !options.canResend!(entry.cmd, entry.idempotencyKey))
           if (stop >= 0)
             unsent.length = stop
         }
-        if (options.lane === 'layout') {
-          for (const entry of unsent)
-            exposed.add(entry.idempotencyKey)
-        }
+        for (const entry of unsent)
+          exposed.add(entry.idempotencyKey)
         if (unsent.length > 0) {
           const cid = getClientId()
           const unloadEnvelopes: SyncCommandEnvelope<Cmd>[] = unsent.map(entry => ({
@@ -445,7 +389,7 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       return
     }
     const queued = pendingEntries().filter(e => e.status === 'queued')
-    if (queued.length === 0 || options.awaitingDependency?.(queued[0]!.cmd))
+    if (queued.length === 0 || options.awaitingDependency?.(queued[0]!.cmd, queued[0]!.idempotencyKey))
       return
 
     clearCoalesceTimer()
@@ -459,18 +403,20 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       const envelopes: SyncCommandEnvelope<Cmd>[] = []
       const inFlightSeqs = new Set<number>()
       const first = queued[0]!
-      const group = options.batchKey?.(first.cmd)
-      let invalid = false
+      const group = options.batchKey?.(first.cmd, first.idempotencyKey)
+      let rejectedReason: { reason: unknown } | null = null
       for (const entry of queued) {
-        if (entry !== first && (Boolean(entry.historical) !== Boolean(first.historical) || options.batchKey?.(entry.cmd) !== group
-          || Boolean(first.batchRelativeMoves) !== Boolean(entry.batchRelativeMoves)
-          || (!first.batchRelativeMoves && (entry.retryOnceOnUnknown || first.retryOnceOnUnknown)))) {
+        if (entry !== first && (Boolean(entry.historical) !== Boolean(first.historical) || options.batchKey?.(entry.cmd, entry.idempotencyKey) !== group
+          || Boolean(first.batchable) !== Boolean(entry.batchable)
+          || (!first.batchable && (entry.retryOnceOnUnknown || first.retryOnceOnUnknown)))) {
           break
         }
-        if (entry !== first && options.awaitingDependency?.(entry.cmd))
+        if (entry !== first && options.awaitingDependency?.(entry.cmd, entry.idempotencyKey))
           break
-        const wire = options.prepare ? options.prepare(entry.cmd) : entry.cmd
-        if (wire === undefined && batchEntries.length)
+        const prepared: PrepareCommandResult<Cmd> = options.prepare
+          ? options.prepare(entry.cmd, entry.idempotencyKey)
+          : { kind: 'ready', cmd: entry.cmd }
+        if (prepared.kind === 'reject' && batchEntries.length)
           break
         inFlightSeqs.add(entry.clientSeq)
         batchEntries.push(entry)
@@ -478,15 +424,15 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
           clientId,
           clientSeq: entry.clientSeq,
           idempotencyKey: entry.idempotencyKey,
-          cmd: wire ?? entry.cmd,
+          cmd: prepared.kind === 'ready' ? prepared.cmd : entry.cmd,
         })
-        if (wire === undefined) {
-          invalid = true
+        if (prepared.kind === 'reject') {
+          rejectedReason = { reason: prepared.reason }
           break
         }
       }
       active = batchEntries
-      if (options.canResend && batchEntries.some(entry => !options.canResend!(entry.cmd)))
+      if (options.canResend && batchEntries.some(entry => !options.canResend!(entry.cmd, entry.idempotencyKey)))
         unload = false
 
       setPendingEntries(prev => prev.map(e =>
@@ -495,8 +441,8 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
           : e,
       ))
 
-      const outcomes: readonly SyncDispatchOutcome<R>[] = invalid
-        ? [{ kind: 'rejected', reason: new Error('The destination tile changed. Try again.') }]
+      const outcomes: readonly SyncDispatchOutcome<R>[] = rejectedReason !== null
+        ? [{ kind: 'rejected', reason: rejectedReason.reason }]
         : await dispatchBatch(envelopes, batchEntries, unload, dispatchEpoch)
 
       // If reset(), dispose(), or bootChanged ran while this request was in flight, discard stale outcomes.
@@ -519,7 +465,6 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       const toRemove = new Set<number>()
       const committedSeqs = new Set<number>()
       const failuresToNotify: Array<{ entry: PendingEntry<Cmd, R>, outcome: CommitOutcome<R> }> = []
-      const flushRejects: Array<{ seq: number, reason: unknown }> = []
       const commitsToResolve: Array<{ entry: PendingEntry<Cmd, R>, outcome: CommitOutcome<R> }> = []
       let nextAuthoritative = authoritativeConfirmed()
       let authoritativeChanged = false
@@ -563,7 +508,6 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
           if (!entry.resolveCommit) {
             failuresToNotify.push({ entry, outcome: rejected })
           }
-          flushRejects.push({ seq: entry.minClientSeq, reason: outcome.reason })
         }
         else {
           // Transport / ambiguous failure: remove from the active FIFO lane and
@@ -579,7 +523,6 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
           if (!entry.resolveCommit) {
             failuresToNotify.push({ entry, outcome: unknown })
           }
-          flushRejects.push({ seq: entry.minClientSeq, reason: outcome.reason ?? new Error('Transport error') })
         }
       }
 
@@ -616,7 +559,7 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
         })
         for (const [index, item] of commitsToResolve.entries()) {
           exposed.delete(item.entry.idempotencyKey)
-          safeInvoke(() => options.onSettled?.({ ...envelopes[index]!, cmd: item.entry.cmd }, item.outcome))
+          safeInvoke(() => options.onSettled?.(envelopes[index]!, item.outcome))
         }
         active = []
       })
@@ -629,14 +572,10 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
           safeInvoke(() => options.onCommandFailure?.(item.entry.cmd, item.outcome as { kind: 'rejected', reason: unknown } | { kind: 'unknown', idempotencyKey: string, reason?: unknown }))
         }
       }
-      for (const rej of flushRejects) {
-        rejectFlushWaitersUpTo(rej.seq, rej.reason)
-      }
     }
     finally {
       if (epoch === dispatchEpoch) {
         inFlight = false
-        settleFlushWaiters()
         const nextUnload = pendingUnloadFlush
         pendingUnloadFlush = false
         if (pendingEntries().some(e => e.status === 'queued')) {
@@ -684,7 +623,6 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
             withoutExisting.push({
               ...existing,
               clientSeq: seq,
-              minClientSeq: Math.min(existing.minClientSeq, seq),
               idempotencyKey,
               cmd: mergedCmd,
               optimistic: opts?.optimistic ?? true,
@@ -698,7 +636,6 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
         ...prev,
         {
           clientSeq: seq,
-          minClientSeq: seq,
           idempotencyKey,
           cmd,
           coalesceKey,
@@ -730,13 +667,12 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
         ...prev,
         {
           clientSeq: seq,
-          minClientSeq: seq,
           idempotencyKey,
           cmd,
           optimistic,
           requeueOnBootChange,
           retryOnceOnUnknown: retryOnceOnUnknown || opts?.retryOnceOnUnknown,
-          batchRelativeMoves: opts?.batchRelativeMoves,
+          batchable: opts?.batchable,
           historical: opts?.idempotencyKey !== undefined,
           status: 'queued',
           resolveCommit: resolve,
@@ -769,32 +705,34 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
     return commitInternal(cmd, false, commitOpts, true)
   }
 
-  const flushThrough = (clientSeq: number): Promise<void> => {
-    if (clientSeq <= ackedSeqSignal()) {
-      return Promise.resolve()
-    }
-    return new Promise<void>((resolve, reject) => {
-      flushWaiters.push({ targetSeq: clientSeq, resolve, reject })
-      clearCoalesceTimer()
-      void drainQueue(false)
-    })
-  }
-
   const flushNow = (opts?: FlushNowOptions): void => {
     clearCoalesceTimer()
     void drainQueue(opts?.unload ?? false)
   }
 
+  const settleUnknownEntry = (entry: PendingEntry<Cmd, R>, reason?: Error) => {
+    const outcome: CommitOutcome<R> = reason !== undefined
+      ? { kind: 'unknown', idempotencyKey: entry.idempotencyKey, reason }
+      : { kind: 'unknown', idempotencyKey: entry.idempotencyKey }
+    const envelope: SyncCommandEnvelope<Cmd> = {
+      clientId: getClientId(),
+      clientSeq: entry.clientSeq,
+      idempotencyKey: entry.idempotencyKey,
+      cmd: entry.cmd,
+    }
+    safeInvoke(() => options.onSettled?.(envelope, outcome))
+    safeInvoke(() => entry.resolveCommit?.(outcome))
+  }
+
   // An early acknowledgment removes the optimistic row. Its original request
   // still owns the completion until the response arrives or the epoch ends.
-  function cancelDispatch() {
+  function cancelDispatch(reason?: Error) {
     const pending = new Set(pendingEntries().map(e => e.idempotencyKey))
-    for (const entry of active) {
-      if (!pending.has(entry.idempotencyKey))
-        entry.resolveCommit?.({ kind: 'unknown', idempotencyKey: entry.idempotencyKey })
-    }
+    const abandoned = active.filter(entry => !pending.has(entry.idempotencyKey))
     active = []
     exposed.clear()
+    for (const entry of abandoned)
+      settleUnknownEntry(entry, reason)
   }
 
   const reconcileAuthoritative = (
@@ -808,11 +746,11 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       lastBootId = incomingBootId
     }
 
+    const restartErr = bootChanged ? new Error('Sync authority restarted while command was in flight') : undefined
     if (bootChanged)
-      cancelDispatch()
+      cancelDispatch(restartErr)
     let shouldRedrain = false
     const droppedOnBoot: PendingEntry<Cmd, R>[] = []
-    const seqRemaps: Array<{ oldMin: number, oldMax: number, newSeq: number }> = []
 
     batch(() => {
       if (nextConfirmedUpdater !== null) {
@@ -835,11 +773,9 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
             if (entry.status === 'queued') {
               if (entry.clientSeq <= ackedClientSeq) {
                 const newSeq = allocClientSeq()
-                seqRemaps.push({ oldMin: entry.minClientSeq, oldMax: entry.clientSeq, newSeq })
                 next.push({
                   ...entry,
                   clientSeq: newSeq,
-                  minClientSeq: newSeq,
                 })
               }
               else {
@@ -849,11 +785,9 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
             }
             else if (entry.requeueOnBootChange) {
               const newSeq = allocClientSeq()
-              seqRemaps.push({ oldMin: entry.minClientSeq, oldMax: entry.clientSeq, newSeq })
               next.push({
                 ...entry,
                 clientSeq: newSeq,
-                minClientSeq: newSeq,
                 status: 'queued',
               })
               shouldRedrain = true
@@ -880,32 +814,9 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       pendingUnloadFlush = false
       clearCoalesceTimer()
 
-      // Remap flushWaiters targeting renumbered entries so they track the new seq.
-      if (seqRemaps.length > 0 && flushWaiters.length > 0) {
-        for (const waiter of flushWaiters) {
-          for (const remap of seqRemaps) {
-            if (waiter.targetSeq >= remap.oldMin && waiter.targetSeq <= remap.oldMax) {
-              waiter.targetSeq = remap.newSeq
-              break
-            }
-          }
-        }
-      }
-
-      if (droppedOnBoot.length > 0) {
-        const restartErr = new Error('Sync authority restarted while command was in flight')
-        for (const entry of droppedOnBoot) {
-          safeInvoke(() => entry.resolveCommit?.({
-            kind: 'unknown',
-            idempotencyKey: entry.idempotencyKey,
-            reason: restartErr,
-          }))
-          rejectFlushWaitersUpTo(entry.minClientSeq, restartErr)
-        }
-      }
+      for (const entry of droppedOnBoot)
+        settleUnknownEntry(entry, restartErr)
     }
-
-    settleFlushWaiters()
 
     if (shouldRedrain && !inFlight) {
       void drainQueue(false)
@@ -935,36 +846,23 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
     reconcileAuthoritative(null, ackedClientSeq, opts)
   }
 
-  const settleAllOnAbort = (reason: Error, message: string) => {
-    const oldEntries = pendingEntries()
-    const oldWaiters = flushWaiters
-    flushWaiters = []
-    for (const entry of oldEntries) {
-      if (entry.status !== 'committed_awaiting_ack') {
-        safeInvoke(() => entry.resolveCommit?.({
-          kind: 'unknown',
-          idempotencyKey: entry.idempotencyKey,
-          reason,
-        }))
-      }
-    }
-    for (const waiter of oldWaiters) {
-      waiter.reject(new SyncFlushRejectedError(waiter.targetSeq, reason, message))
+  const settleAllOnAbort = (entries: readonly PendingEntry<Cmd, R>[], reason: Error) => {
+    for (const entry of entries) {
+      if (entry.status !== 'committed_awaiting_ack')
+        settleUnknownEntry(entry, reason)
     }
   }
 
   const reset = (emptyState: S): void => {
-    cancelDispatch()
+    const resetErr = new Error('SyncEngine reset')
+    cancelDispatch(resetErr)
     epoch++
     inFlight = false
     pendingUnloadFlush = false
     lastBootId = null
     clearCoalesceTimer()
 
-    const resetErr = new Error('SyncEngine reset')
     const oldEntries = pendingEntries()
-    const oldWaiters = flushWaiters
-    flushWaiters = []
 
     batch(() => {
       setAuthoritativeConfirmed(() => emptyState)
@@ -973,36 +871,19 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
       includedSeq = 0
     })
 
-    for (const entry of oldEntries) {
-      if (entry.status !== 'committed_awaiting_ack') {
-        safeInvoke(() => entry.resolveCommit?.({
-          kind: 'unknown',
-          idempotencyKey: entry.idempotencyKey,
-          reason: resetErr,
-        }))
-      }
-    }
-    for (const waiter of oldWaiters) {
-      waiter.reject(new SyncFlushRejectedError(waiter.targetSeq, resetErr, 'SyncEngine reset'))
-    }
+    settleAllOnAbort(oldEntries, resetErr)
   }
 
   const dispose = (): void => {
-    cancelDispatch()
+    const disposeErr = new Error('SyncEngine disposed')
+    cancelDispatch(disposeErr)
     epoch++
     inFlight = false
     pendingUnloadFlush = false
     clearCoalesceTimer()
-    settleAllOnAbort(new Error('SyncEngine disposed'), 'SyncEngine disposed')
+    settleAllOnAbort(pendingEntries(), disposeErr)
     disposeRoot?.()
     disposeRoot = null
-  }
-
-  const latestPendingSeq = (): number => {
-    const entries = pendingEntries()
-    return entries.length > 0
-      ? entries[entries.length - 1]!.clientSeq
-      : 0
   }
 
   return {
@@ -1014,11 +895,9 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
     speculative,
     pendingCount: () => pendingEntries().length,
     ackedClientSeq: ackedSeqSignal,
-    latestPendingSeq,
     enqueue,
     commit,
     submitConfirmed,
-    flushThrough,
     flushNow,
     applyAuthoritative,
     updateAuthoritative,

@@ -1,15 +1,16 @@
 import type { Accessor } from 'solid-js'
 import type { ResolvedPin } from './checkoutPins.store'
 import type { SidebarLocation, TabTree } from '~/components/workspace/workspaceTabTree.model'
-import type { LayoutLocation, LayoutState } from '~/lib/layout/state'
+import type { DiscoverCheckoutRoots } from '~/lib/checkoutDiscovery'
+import type { LayoutLocation, LayoutState, LayoutTab } from '~/lib/layout/state'
 import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerPrivate } from '~/api/workerRpc'
-import { readCheckoutRoots } from '~/components/shell/fileTabCheckout'
 import { effectiveTabDirectory } from '~/components/workspace/workspaceTabTree.model'
 import { MAX_ARTIFACT_BATCH } from '~/generated/contracts/artifacts'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandSchema, MoveLocationCommandSchema, SetLocationOrderCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { readCheckoutRoots } from '~/lib/checkoutDiscovery'
 import { getLayoutBridge } from '~/lib/layout'
 import { locationKey } from '~/lib/layout/state'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
@@ -27,7 +28,7 @@ export interface LocationSources {
   setRoot: (id: string, root: string) => void
   refreshPins: (ids: string[], fresh?: boolean) => Promise<void>
   discoveryGeneration?: (workerId: string) => number
-  discoverCheckouts?: (workerId: string, paths: Iterable<string>, signal: AbortSignal, fresh?: boolean) => Promise<Map<string, string>>
+  discoverCheckouts?: DiscoverCheckoutRoots
 }
 
 function pathOf(place: SidebarLocation) {
@@ -69,9 +70,15 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
       && (place.nodes.length > 0 || !!place.pinIds?.some(id => classified.has(id))))
   })
   const saved = () => confirmed()?.workspaces[workspaceId]?.locationRanks ?? []
-  const roots = createMemo(() => {
+  const roots = createMemo<readonly LayoutTab[]>(() => {
     const state = confirmed()
     return state ? candidateRoots(state, workspaceId) : []
+  }, [], {
+    equals: (a, b) => a.length === b.length && a.every((row, i) => {
+      const other = b[i]!
+      return row.tabId === other.tabId && row.tileId === other.tileId && row.workerId === other.workerId
+        && row.tabType === other.tabType && row.parentTabId === other.parentTabId && row.parentRev === other.parentRev
+    }),
   })
   const stable = createMemo(() => {
     const bridge = getLayoutBridge()

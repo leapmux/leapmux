@@ -28,6 +28,7 @@ import {
   projectLayoutCommand,
 } from '~/lib/layout'
 import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
+import { submitLayout } from './layoutOps'
 
 import {
   encodeArtifactViewMode,
@@ -71,7 +72,7 @@ function makeMoveTabCommand(state: LayoutState | null | undefined, tabType: TabT
 }
 
 const arrangementOptions = { reportRejection: true, requeueOnBootChange: false, retryOnceOnUnknown: true }
-const relativeOptions = { ...arrangementOptions, batchRelativeMoves: true }
+const relativeOptions = { ...arrangementOptions, batchable: true }
 
 function unavailable(): LayoutCommandOutcome {
   return { kind: 'rejected', reason: new Error('The layout changed. Try moving the row again.') }
@@ -281,19 +282,10 @@ export function emitSetTabPinned(type: TabType, id: string, pinned: boolean): nu
   }))
 }
 
-export function emitMoveTabToTile(type: TabType, id: string, tileId: string): number {
-  const bridge = getLayoutBridge()
-  const state = bridge?.speculativeState()
-  const cmd = makeMoveTabCommand(state, type, id, tileId)
-  if (!bridge || !cmd || state?.tabs[id]?.workspaceId !== state?.nodes[tileId]?.workspaceId)
-    return 0
-  return bridge.enqueue(cmd)
-}
-
 export function submitMoveTabsAndClose(
   cmd: LayoutCommand,
   drafts?: DraftTabStore,
-  committed?: (destination: string) => void,
+  committed?: (destination: string, promotions: ReadonlyMap<string, string>) => void,
 ) {
   const bridge = getLayoutBridge()
   const state = bridge?.speculativeState()
@@ -307,18 +299,17 @@ export function submitMoveTabsAndClose(
   const moves = new Map(effects.promotions.map(p => [p.fromTileId, p.toTileId]))
   for (const { tileId } of kind.value.leaves)
     moves.set(tileId, destination)
-  const settle = (outcome: LayoutCommandOutcome) => {
+  submitLayout(bridge, cmd, drafts, moves, (outcome) => {
     if (outcome.kind !== 'committed' || getLayoutBridge() !== bridge)
       return
     const actual = outcome.value.effects
     if (!actual?.destinationTileId)
       return
-    for (const p of actual.promotions)
-      drafts?.remapConfirmed(p.fromTileId, p.toTileId)
-    committed?.(actual.destinationTileId)
-  }
-  const options = drafts?.bindPlacement(moves, settle) ?? { ...arrangementOptions, onSettled: settle }
-  batch(() => void bridge.commit(cmd, options))
+    committed?.(
+      actual.destinationTileId,
+      new Map(actual.promotions.map(p => [p.fromTileId, p.toTileId])),
+    )
+  })
   return destination
 }
 
@@ -432,29 +423,6 @@ export function useConfirmedAttentionPromotionAck(opts: ConfirmedAttentionPromot
   })
 }
 
-export function emitMoveTabToWorkspace(
-  type: TabType,
-  id: string,
-  tileId: string,
-  onDetachedLinks?: (count: number) => void,
-  opts: MoveOptions = {},
-): number {
-  const bridge = getLayoutBridge()
-  const cmd = makeMoveTabCommand(bridge?.speculativeState(), type, id, tileId, opts)
-  if (!bridge || !cmd)
-    return 0
-  if (!onDetachedLinks && !opts.cleanup)
-    return bridge.enqueue(cmd)
-  let sequence = 0
-  void bridge.commit(cmd, { ...arrangementOptions, onAllocated: (seq) => {
-    sequence = seq
-  } }).then((result) => {
-    if (result.kind === 'committed' && getLayoutBridge() === bridge)
-      onDetachedLinks?.(result.value.detachedLinkCount)
-  })
-  return sequence
-}
-
 export async function commitMoveTab(tab: Pick<Tab, 'type' | 'id'>, tileId: string, opts: MoveOptions & Pick<LayoutCommitOptions, 'onAllocated' | 'onSettled' | 'reportRejection'> = {}): Promise<LayoutCommandOutcome> {
   const bridge = getLayoutBridge()
   const cmd = makeMoveTabCommand(bridge?.speculativeState(), tab.type, tab.id, tileId, opts)
@@ -489,8 +457,4 @@ export async function commitTabParent(tab: Tab, parentId: string, expected?: Exp
   } })
   const result = await bridge.commit(command, { ...arrangementOptions, reportRejection: !expected })
   return getLayoutBridge() === bridge ? result : unavailable()
-}
-
-export async function setTabParent(tab: Tab, parentId: string): Promise<boolean> {
-  return (await commitTabParent(tab, parentId)).kind === 'committed'
 }

@@ -244,11 +244,12 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
       ? 'This tab is closing'
       : undefined
   }
+  const hasDestinationItems = () => !props.isClosing && destinations().length > 0
   const hasPrimaryItems = () => Boolean(
     props.onTogglePin
     || props.onRename
     || props.onLocate
-    || props.destinations
+    || hasDestinationItems()
     || props.pop
     || props.onNewWithSameSettings
     || props.onOpenChild
@@ -260,7 +261,9 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onJumpToSourceAgent
     || props.onSetAttentionMode,
   )
-  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
+  const hasAnyItem = () => hasPrimaryItems()
+    || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
+    || (!props.isClosing && (props.destinations?.().length ?? 0) > 0)
 
   return (
     <Show when={hasAnyItem()}>

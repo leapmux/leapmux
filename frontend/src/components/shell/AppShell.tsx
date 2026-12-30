@@ -119,13 +119,14 @@ import { effectiveTabAttentionMode, isTabAttentionSuppressed } from '~/lib/atten
 import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } from '~/lib/bootSplashTheme'
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { createBrowserTabIdentity } from '~/lib/browserTabIdentity'
+import { createCheckoutDiscovery } from '~/lib/checkoutDiscovery'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { readWorkerKeyPin } from '~/lib/keyPinStore'
-import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from '~/lib/layout'
+import { canNotifyOnTabCompletion, canParentTab, getLayoutBridge, ordinaryTabRecord, tabParentEligibility, tabWorkspaces } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from '~/lib/pageTitle'
@@ -177,7 +178,7 @@ import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel
 import { tabScratchId } from '~/stores/tab.types'
 import { attentionTabKindFromProto, createTabAttentionAckStore } from '~/stores/tabAttentionAck.store'
 import { createTabMetadataStore, tabPayloadMetadata, useMetadataSweep } from '~/stores/tabMetadata.store'
-import { emitSetTabAttentionMode, hasLiveTabRecord, promoteTabToNormalWithAck, setTabParent, submitTabOrder, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
+import { commitTabParent, emitSetTabAttentionMode, hasLiveTabRecord, promoteTabToNormalWithAck, submitTabOrder, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
@@ -201,7 +202,6 @@ import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
 import { DesktopLayout } from './DesktopLayout'
 import { createDrawerFileOpen } from './drawerFileOpen'
-import { createCheckoutDiscovery } from './fileTabCheckout'
 import { followActiveTabSelection } from './fileTreeSelection'
 import { FloatingWindowLayer } from './FloatingWindowLayer'
 import { GridPopoverHostProvider } from './GridPopoverHost'
@@ -3320,7 +3320,7 @@ export const AppShell: Component = () => {
   const moveTabInSidebar = async (tab: Tab, parentId: string) => {
     if (!isWorkspaceMutatableById(tab.workspaceId))
       return false
-    if (!await setTabParent(tab, parentId))
+    if ((await commitTabParent(tab, parentId)).kind !== 'committed')
       return false
     const parent = parentId
       ? tabView.forWorkspace(tab.workspaceId).find(tab => tab.id === parentId)
@@ -4261,6 +4261,23 @@ export const AppShell: Component = () => {
     </div>
   )
 
+  const reparentTargetSummary = createMemo(() => {
+    const state = layoutState()
+    if (!state)
+      return null
+    const workspaceOf = tabWorkspaces(state)
+    const eligibleRootCountByWorkspace = new Map<string, number>()
+    for (const row of Object.values(state.tabs)) {
+      if (row.parentTabId || !canParentTab(row))
+        continue
+      const ws = workspaceOf(row.tileId)
+      if (!ws)
+        continue
+      eligibleRootCountByWorkspace.set(ws, (eligibleRootCountByWorkspace.get(ws) ?? 0) + 1)
+    }
+    return { state, workspaceOf, eligibleRootCountByWorkspace }
+  })
+
   const WorkspaceShellLayer = () => (
     <GridPopoverHostProvider>
       <div class={styles.workspaceShell}>
@@ -4270,7 +4287,6 @@ export const AppShell: Component = () => {
               layout. */}
         <SectionDragProvider
           sections={() => sectionStore.state.sections}
-          activeWorkspaceId={workspace.activeWorkspaceId}
           onMoveSection={handleMoveSection}
           onMoveSectionServer={handleMoveSectionServer}
         >
@@ -4304,6 +4320,21 @@ export const AppShell: Component = () => {
             canTransfer={(source, key, target) => target === undefined
               ? liveWorkspaces().some(ws => canTransferTab(ws.id, key, source))
               : canTransferTab(target, key, source)}
+            hasReparentTarget={(workspaceId, key) => {
+              const tab = tabView.get(key)
+              const summary = reparentTargetSummary()
+              if (!tab || !summary || !isWorkspaceMutatableById(workspaceId) || tab.workspaceId !== workspaceId)
+                return false
+              const row = summary.state.tabs[tab.id]
+              if (!ordinaryTabRecord(row))
+                return false
+              if (tab.parentTabId)
+                return true
+              if (summary.workspaceOf(row.tileId) !== workspaceId)
+                return false
+              const rootCount = summary.eligibleRootCountByWorkspace.get(workspaceId) ?? 0
+              return rootCount > (canParentTab(row) ? 1 : 0)
+            }}
             createReparentEligibility={(workspaceId, key) => {
               const tab = tabView.get(key)
               const state = layoutState()

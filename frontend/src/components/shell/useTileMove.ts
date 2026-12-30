@@ -10,7 +10,7 @@ import { getLayoutBridge } from '~/lib/layout'
 import { tabKey } from '~/stores/tab.helpers'
 import { commitMoveTab } from '~/stores/tabOps'
 import { buildSourceCleanup } from '~/stores/tileOps'
-import { focusTile } from './tileLifecycle'
+import { cleanupDisposedSourceWindow, focusTile } from './tileLifecycle'
 
 export interface UseTileMoveArgs {
   drafts?: DraftTabStore | undefined
@@ -59,7 +59,13 @@ export function useTileMove({ view, selection, layoutStore, floatingWindowStore,
         targetWorkspaceId: tab.workspaceId,
         cleanup,
       }).then((result) => {
-        if (result.kind === 'committed' || getLayoutBridge() !== bridge || view.get(tabKey(tab))?.tileId !== source)
+        if (getLayoutBridge() !== bridge)
+          return
+        if (result.kind === 'committed') {
+          cleanupDisposedSourceWindow(layoutStore, cleanup, source, tab.workspaceId, result.value.effects, bridge.confirmedState())
+          return
+        }
+        if (view.get(tabKey(tab))?.tileId !== source)
           return
         if (selection.state.activeByTile[destination] === tabKey(tab))
           selection.restore(tab.workspaceId, null, { [destination]: previous })

@@ -20,8 +20,6 @@ const bridge = vi.hoisted(() => ({
   workspaceId: () => 'workspace',
   steps: () => [],
   awaitPlacement: vi.fn<() => Promise<bigint> | undefined>(),
-  latestSeqForTile: () => 0,
-  flushThrough: vi.fn(),
 }))
 vi.mock('~/lib/layout', () => ({ getLayoutBridge: () => bridge }))
 

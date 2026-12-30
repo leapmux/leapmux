@@ -430,7 +430,6 @@ type LayoutStore interface {
 	// Tabs (all SELECTs LEFT JOIN native_agent_tab_lineages on (user_id, tab_id))
 	ListTabsByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]LayoutTab, error)
 	ListTabsByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) ([]LayoutTab, error)
-	ListTabsByTile(ctx context.Context, userID userid.UserID, tileID string) ([]LayoutTab, error)
 	ListTabsByIDs(ctx context.Context, userID userid.UserID, tabIDs []string) ([]LayoutTab, error)
 	ListTabsByParentIDs(ctx context.Context, userID userid.UserID, parentTabIDs []string) ([]LayoutTab, error)
 	ListTabsByIDPrefix(ctx context.Context, p ListLayoutTabsByIDPrefixParams) ([]LayoutTab, error)

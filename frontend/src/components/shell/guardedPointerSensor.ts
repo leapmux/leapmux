@@ -1,4 +1,4 @@
-import type { Id } from '@thisbeyond/solid-dnd'
+import type { DragEvent, Id } from '@thisbeyond/solid-dnd'
 import type { EdgeScroller } from '~/lib/dragAutoScroll'
 import { useDragDropContext } from '@thisbeyond/solid-dnd'
 import { batch, createSignal, onCleanup, onMount } from 'solid-js'
@@ -27,6 +27,33 @@ export const ACTIVATION_DELAY_MS = 250
 const SENSOR_ID = 'pointer-sensor'
 /** The transformer that adds the auto-scroll back to the dragged row's offset. */
 const AUTO_SCROLL_TRANSFORMER_ID = 'pointer-sensor-auto-scroll'
+
+/**
+ * Suppresses drop acceptance in a `DragDropProvider`'s `onDragEnd` after
+ * `GuardedPointerSensor` cancels a drag via `pointercancel` or `Escape`.
+ *
+ * `@thisbeyond/solid-dnd`'s `dragEnd()` cannot clear the active droppable
+ * before firing `onDragEnd`, so providers pair `GuardedPointerSensor`'s
+ * `onCancel` with this guard to discard cancelled drops.
+ */
+export function createDragCancelGuard() {
+  let cancelled = false
+  return {
+    onDragStart: () => {
+      cancelled = false
+    },
+    onCancel: () => {
+      cancelled = true
+    },
+    onDragEnd: (handler: (event: DragEvent) => void) => (event: DragEvent) => {
+      const wasCancelled = cancelled
+      cancelled = false
+      if (wasCancelled)
+        return
+      handler(event)
+    },
+  }
+}
 
 /**
  * Presses that start inside embedded UI belong to that UI, not to a drag:
@@ -152,8 +179,7 @@ export function GuardedPointerSensor(props: { onCancel?: () => void, onPointer?:
     document.addEventListener('pointermove', onPointerMove)
     document.addEventListener('pointerup', onPointerUp)
     document.addEventListener('pointercancel', onPointerCancel)
-    if (props.onCancel)
-      document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
 
     activationDraggableId = draggableId
     pressTarget = target

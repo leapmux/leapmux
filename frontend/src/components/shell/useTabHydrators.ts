@@ -9,12 +9,12 @@ import { MAX_CHECKOUT_ROOT_PATHS } from '~/generated/contracts/wire'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { resolveSettingsTabFields } from '~/hooks/agentEvents'
 import { storageAccountUserId } from '~/lib/browserStorage'
+import { readCheckoutRoots } from '~/lib/checkoutDiscovery'
 import { createExponentialBackoff } from '~/lib/retry'
 import { sameKeys } from '~/lib/sameKeys'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { tabKey } from '~/stores/tab.helpers'
 import { watchTabWrites } from '~/stores/tabMetadata.store'
-import { readCheckoutRoots } from './fileTabCheckout'
 
 /** No axis is in flight. Shared so the common case allocates nothing. */
 const EMPTY_PENDING_AXES: ReadonlySet<string> = new Set()

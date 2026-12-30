@@ -24,22 +24,29 @@ export function submitLayout(
   onSettled?: (outcome: LayoutCommandOutcome) => void,
 ): void {
   if (!drafts || !moves.size) {
-    if (cmd.kind.case === 'addFloatingWindow')
-      void bridge.commit(cmd, { reportRejection: true, retryOnceOnUnknown: true, requeueOnBootChange: false, ...(onSettled && { onSettled }) })
-    else
+    if (onSettled || cmd.kind.case === 'addFloatingWindow') {
+      void bridge.commit(cmd, {
+        reportRejection: true,
+        retryOnceOnUnknown: true,
+        requeueOnBootChange: false,
+        ...(onSettled && { onSettled }),
+      })
+    }
+    else {
       bridge.enqueue(cmd)
+    }
     return
   }
   const generation = drafts.generation()
   const options = drafts.bindPlacement(moves, (outcome, effects) => {
+    if (drafts.generation() === generation && outcome.kind === 'committed') {
+      const actual = (cmd.kind.case === 'closeTile' || cmd.kind.case === 'addFloatingWindow' || cmd.kind.case === 'moveTabsAndClose') && effects
+        ? effects.promotions.map(p => [p.fromTileId, p.toTileId] as const)
+        : moves
+      for (const [from, to] of actual)
+        drafts.remapConfirmed(from, to)
+    }
     onSettled?.(outcome)
-    if (drafts.generation() !== generation || outcome.kind !== 'committed')
-      return
-    const actual = (cmd.kind.case === 'closeTile' || cmd.kind.case === 'addFloatingWindow') && effects
-      ? effects.promotions.map(p => [p.fromTileId, p.toTileId] as const)
-      : moves
-    for (const [from, to] of actual)
-      drafts.remapConfirmed(from, to)
   })
   batch(() => void bridge.commit(cmd, options))
 }

@@ -75,11 +75,11 @@ func Validate(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType) error {
 			return errors.New("first and last insertion cannot specify a reference tab")
 		}
 	case leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER:
-		if placement.GetPreferRelativeTab() && placement.GetRelativeTabId() == creation.GetTabId() {
-			return errors.New("a new tab cannot prefer itself as a neighbor")
-		}
 		if placement.GetRelativeTabId() == "" {
 			return errors.New("before and after insertion require a reference tab")
+		}
+		if placement.GetRelativeTabId() == creation.GetTabId() {
+			return errors.New("a new tab cannot use itself as a neighbor")
 		}
 	default:
 		return errors.New("a valid tab insertion is required")

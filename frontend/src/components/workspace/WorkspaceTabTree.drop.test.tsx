@@ -101,7 +101,7 @@ function renderArrangement(tabs: Tab[], archived = false, canDetach = false) {
       resolvePendingReason: pending,
     })
     return (
-      <SectionDragProvider sections={() => []} activeWorkspaceId={() => workspaceId} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
+      <SectionDragProvider sections={() => []} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
         <TabDragProvider
           archived={() => archived}
           getOrder={() => order}
@@ -229,7 +229,7 @@ it.each(['before', 'parent', 'after'] as const)('renders the real %s cue on the 
       repoGitStore,
     })
     return (
-      <SectionDragProvider sections={() => []} activeWorkspaceId={() => workspaceId} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
+      <SectionDragProvider sections={() => []} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
         <TabDragProvider
           archived={() => false}
           getOrder={() => ordered}
@@ -320,7 +320,7 @@ it('retains the dragged directory while the row window scrolls and releases it o
     const order = createWorkspaceTabOrder({ workspaceId, tabs, repoGitStore })
     order.locations = { identity: () => undefined, movable: () => true, order: () => new Map(), move: vi.fn() }
     return (
-      <SectionDragProvider sections={() => []} activeWorkspaceId={() => workspaceId} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
+      <SectionDragProvider sections={() => []} onMoveSection={() => {}} onMoveSectionServer={() => {}}>
         <TabDragProvider getOrder={() => order} archived={() => false} announce={vi.fn()} onReorder={onReorder}>
           <TestWorkspaceTabTree
             tabs={tabs}

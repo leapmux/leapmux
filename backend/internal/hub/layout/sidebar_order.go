@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"slices"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -53,11 +54,13 @@ func matchesHierarchy(row store.LayoutTab, children []store.LayoutTab, expected 
 // A workspace has one sequence per pin state. Only the client knows which
 // siblings share a private location inside that sequence.
 type rankIntent struct {
-	movingID   string
-	pinned     bool
-	insertion  pb.TabInsertion
-	relativeID string
-	creation   *pb.TabPlacement
+	movingID          string
+	pinned            bool
+	insertion         pb.TabInsertion
+	relativeID        string
+	creating          bool
+	preferRelativeTab bool
+	parentID          string
 }
 
 type rankPlacement struct {
@@ -102,8 +105,8 @@ func workspaceRankPlacement(tabs []store.LayoutTab, intent rankIntent) (rankPlac
 		i := slices.IndexFunc(peers, matches)
 		after := intent.insertion == pb.TabInsertion_TAB_INSERTION_AFTER
 		switch {
-		case intent.creation.GetPreferRelativeTab() && (i < 0 || peers[i].ParentTabID != intent.creation.ParentTabId):
-			// A vanished launcher cannot cancel a new tab. Append instead.
+		case intent.creating && intent.preferRelativeTab && (i < 0 || peers[i].ParentTabID != intent.parentID):
+			// A vanished or pinned launcher cannot cancel a new tab. Append instead.
 		case i >= 0:
 			index = i
 			if after {
@@ -111,7 +114,7 @@ func workspaceRankPlacement(tabs []store.LayoutTab, intent rankIntent) (rankPlac
 			}
 		case len(other) == 0:
 			return rankPlacement{}, errInvalidPlacement
-		case intent.creation != nil:
+		case intent.creating:
 			if !slices.ContainsFunc(other, matches) {
 				return rankPlacement{}, errInvalidPlacement
 			}
@@ -408,7 +411,8 @@ func (c *batchExecContext) writeLocations(ctx context.Context, wsID string, inv 
 			counts[row.WorkerId] = 0
 		}
 	}
-	for worker, n := range counts {
+	for _, worker := range slices.Sorted(maps.Keys(counts)) {
+		n := counts[worker]
 		retired, err := c.isWorkerRetired(ctx, worker)
 		if err != nil {
 			return cmdOutcome{}, err

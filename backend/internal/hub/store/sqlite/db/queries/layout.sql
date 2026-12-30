@@ -154,15 +154,6 @@ WHERE t.user_id = sqlc.arg(user_id)
   AND t.workspace_id = sqlc.arg(workspace_id)
 ORDER BY t.tile_id, t.pinned DESC, t.position, t.tab_id;
 
--- name: ListLayoutTabsByTile :many
-SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
-FROM layout_tabs t
-LEFT JOIN native_agent_tab_lineages l
-  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
-WHERE t.user_id = sqlc.arg(user_id)
-  AND t.tile_id = sqlc.arg(tile_id)
-ORDER BY t.pinned DESC, t.position, t.tab_id;
-
 -- name: ListLayoutTabsByIDs :many
 SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
 FROM layout_tabs t

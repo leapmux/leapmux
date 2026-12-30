@@ -17,7 +17,6 @@ import { ChannelError } from '~/lib/channelError'
 import { getLayoutBridge } from '~/lib/layout'
 import { getCachedSettingsLabel } from '~/lib/settingsLabelCache'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
-import { SyncFlushRejectedError } from '~/lib/sync/syncEngine'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -1732,7 +1731,6 @@ describe('draft creation', () => {
     expect(isDefinitiveTabCreationError(new ConnectError('not found', Code.NotFound))).toBe(true)
     expect(isDefinitiveTabCreationError(new ConnectError('denied', Code.PermissionDenied))).toBe(true)
     expect(isDefinitiveTabCreationError(new ConnectError('unavailable', Code.Unavailable))).toBe(false)
-    expect(isDefinitiveTabCreationError(new SyncFlushRejectedError(1, new Error('rejected')))).toBe(true)
   })
 
   it('syncs floatingWindowStore focus when a created tab activates on a floating tile', async () => {
@@ -2008,18 +2006,19 @@ describe('draft creation', () => {
 })
 
 describe('useTabCreation Worker Open* tile barrier', () => {
-  it.each(['agent', 'terminal', 'file'] as const)('awaits bridge.flushThrough(latestSeqForTile) before dispatching %s RPC', async (kind) => {
+  it.each(['agent', 'terminal', 'file'] as const)('awaits bridge.awaitPlacement before dispatching %s RPC', async (kind) => {
     const s = setup()
     const newTileId = s.layoutStore.splitTile(s.harness.rootTileId, 'horizontal')!
-    const expectedSeq = s.harness.bridge.latestSeqForTile(newTileId)
-    expect(expectedSeq).toBeGreaterThan(0)
 
     const barrier = deferred<void>()
-    const flushedSeqs: number[] = []
-    s.harness.onFlushThrough = async (seq) => {
-      flushedSeqs.push(seq)
+    const awaitedTiles: string[] = []
+    let expectedRev = 0n
+    s.harness.onAwaitPlacement = async (_wsId, tileId, seq) => {
+      awaitedTiles.push(tileId)
+      expectedRev = BigInt(seq)
       await barrier.promise
       s.harness.ackPending(seq)
+      return expectedRev
     }
 
     const rpcReply = deferred<unknown>()
@@ -2028,7 +2027,7 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     const opening = openKind(s, kind, { tileId: newTileId })
     await settle()
 
-    expect(flushedSeqs).toEqual([expectedSeq])
+    expect(awaitedTiles).toEqual([newTileId])
     expect(mockFor(kind)).not.toHaveBeenCalled()
 
     barrier.resolve()
@@ -2037,7 +2036,7 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(mockFor(kind)).toHaveBeenCalledOnce()
     const creation = sentCreation(kind)
     expect(creation.placement?.destination).toMatchObject({ case: 'tileId', value: newTileId })
-    expect(creation.placement?.expectedLeafRev).toBe(BigInt(expectedSeq))
+    expect(creation.placement?.expectedLeafRev).toBe(expectedRev)
     if (kind === 'agent') {
       rpcReply.resolve(s.agentReply(sentAgent(), true))
     }
@@ -2050,28 +2049,26 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(await opening).toBe(true)
   })
 
-  it('skips flushThrough when the target tile is already confirmed', async () => {
+  it('skips awaitPlacement when the target tile is already confirmed', async () => {
     const s = setup()
-    const onFlushThrough = vi.fn(async () => {})
-    s.harness.onFlushThrough = onFlushThrough
-    expect(s.harness.bridge.latestSeqForTile(s.harness.rootTileId)).toBe(0)
+    const onAwaitPlacement = vi.fn(async () => 1n)
+    s.harness.onAwaitPlacement = onAwaitPlacement
+    expect(s.harness.bridge.awaitPlacement(s.harness.workspaceId, s.harness.rootTileId)).toBeUndefined()
 
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await openKind(s, 'agent')).toBe(true)
-    expect(onFlushThrough).not.toHaveBeenCalled()
+    expect(onAwaitPlacement).not.toHaveBeenCalled()
     expect(sentCreation('agent').placement?.expectedLeafRev).toBeUndefined()
     expect(mockOpenAgent).toHaveBeenCalledOnce()
   })
 
-  it('retires the attempt cleanly when flushThrough rejects with SyncFlushRejectedError', async () => {
+  it('retires the attempt cleanly when awaitPlacement rejects', async () => {
     const s = setup()
     const newTileId = s.layoutStore.splitTile(s.harness.rootTileId, 'horizontal')!
-    const expectedSeq = s.harness.bridge.latestSeqForTile(newTileId)
-    expect(expectedSeq).toBeGreaterThan(0)
 
-    const flushError = new SyncFlushRejectedError(expectedSeq, new Error('split tile rejected'))
-    s.harness.onFlushThrough = async () => {
-      throw flushError
+    const placementError = new Error('The destination tile changed. Review it before launching.')
+    s.harness.onAwaitPlacement = async () => {
+      throw placementError
     }
 
     const dialog = {}
@@ -2083,12 +2080,12 @@ describe('useTabCreation Worker Open* tile barrier', () => {
       request: { ...s.request, title: 'first-attempt' },
     })).toBe(false)
     expect(mockOpenAgent).not.toHaveBeenCalled()
-    expect(s.onError).toHaveBeenCalledExactlyOnceWith(flushError)
+    expect(s.onError).toHaveBeenCalledExactlyOnceWith(placementError)
 
-    // Because SyncFlushRejectedError is definitive, retrying in the same dialog
+    // Because placement failure retires the attempt, retrying in the same dialog
     // allocates a fresh attempt and sends the updated request rather than
     // replaying the rejected one.
-    s.harness.onFlushThrough = undefined
+    s.harness.onAwaitPlacement = undefined
     s.harness.ackPending()
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await s.coordinator.openAgent({

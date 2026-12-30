@@ -7,13 +7,13 @@ import * as styles from './DraftLauncherLayer.css'
 
 interface Slot {
   element: HTMLElement
-  tileId: string
+  tileId: Accessor<string>
   activate: () => void
   render: (element: Accessor<HTMLElement>) => JSX.Element
 }
 
 const slotsContext = createStableContext<{
-  register: (id: string, slot: Slot) => void
+  register: (id: string, slot: Slot) => () => void
   invalidateGeometry: () => void
 }>('shell/DraftLauncherLayer')
 
@@ -28,21 +28,35 @@ export function useDraftLauncherGeometry(...tracks: Accessor<unknown>[]) {
   }
 }
 
-export function DraftLauncherSlot(props: Omit<Slot, 'element'> & { draft: DraftTab }) {
+export function DraftLauncherSlot(props: {
+  draft: DraftTab
+  tileId: string
+  activate: () => void
+  render: (element: Accessor<HTMLElement>) => JSX.Element
+}) {
   const layer = useContext(slotsContext)
   if (!layer)
     throw new Error('A draft launcher needs a layout root.')
+  const [element, setElement] = createSignal<HTMLElement>()
+  createEffect(() => {
+    const el = element()
+    const id = props.draft.id
+    if (!el)
+      return
+    const unregister = layer.register(id, {
+      element: el,
+      tileId: () => props.tileId,
+      activate: () => props.activate(),
+      render: props.render,
+    })
+    onCleanup(unregister)
+  })
   return (
     <div
       class={styles.slot}
       data-launcher-slot={props.draft.id}
       data-launcher-tile-id={props.tileId}
-      ref={element => layer.register(props.draft.id, {
-        element,
-        tileId: props.tileId,
-        activate: props.activate,
-        render: props.render,
-      })}
+      ref={setElement}
     />
   )
 }
@@ -63,12 +77,12 @@ export function DraftLauncherLayer(props: { children: JSX.Element }) {
   function register(id: string, slot: Slot) {
     registered.set(id, slot)
     invalidate(value => value + 1)
-    onCleanup(() => {
+    return () => {
       if (registered.get(id) === slot) {
         registered.delete(id)
         invalidate(value => value + 1)
       }
-    })
+    }
   }
 
   function render(id: string) {
@@ -95,15 +109,33 @@ export function DraftLauncherLayer(props: { children: JSX.Element }) {
     })
     createEffect(() => {
       const target = slot().element
+      let rafId: number | null = null
+      const scheduleMeasure = () => {
+        if (rafId !== null)
+          return
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          measure()
+        })
+      }
+      const onScroll = (event: Event) => {
+        const scroller = event.target
+        if (scroller === document || scroller === window || (scroller instanceof Node && (scroller.contains(target) || scroller.contains(layer))))
+          scheduleMeasure()
+      }
       const observer = createRafResizeObserver(measure)
       observer?.observe(target)
       observer?.observe(layer)
-      window.addEventListener('scroll', measure, true)
-      window.addEventListener('resize', measure)
+      window.addEventListener('scroll', onScroll, true)
+      window.addEventListener('resize', scheduleMeasure)
       onCleanup(() => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId)
+          rafId = null
+        }
         observer?.disconnect()
-        window.removeEventListener('scroll', measure, true)
-        window.removeEventListener('resize', measure)
+        window.removeEventListener('scroll', onScroll, true)
+        window.removeEventListener('resize', scheduleMeasure)
       })
     })
     const draw = untrack(slot).render
@@ -112,7 +144,7 @@ export function DraftLauncherLayer(props: { children: JSX.Element }) {
         class={styles.host}
         ref={host}
         data-draft-id={id}
-        data-launcher-tile-id={slot().tileId}
+        data-launcher-tile-id={slot().tileId()}
         onPointerDown={() => slot().activate()}
         onFocusIn={() => slot().activate()}
       >

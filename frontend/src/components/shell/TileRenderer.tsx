@@ -768,7 +768,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const proceed = (discard: boolean) => {
       if (!isOriginalContext())
         return
-      const settleDrafts = (scope: DraftScope, discard: boolean, promoted?: Map<string, string>, survivingTileId?: string) => {
+      const settleDrafts = (scope: DraftScope, discard: boolean, promoted?: ReadonlyMap<string, string>, survivingTileId?: string) => {
         if (!drafts || generation !== drafts.generation())
           return
         for (const [from, to] of promoted ?? [])
@@ -847,7 +847,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             prepareClose: () => new Promise<boolean>(resolve => confirmDrafts(() => resolve(true), () => resolve(false))),
             deferDraftRelocation: () => disposition && drafts?.deferRelocation(disposition.scope.map(entry => entry.draft)),
           }
-          const settleReviewedDrafts = (promoted?: Map<string, string>, survivingTileId?: string) => {
+          const settleReviewedDrafts = (promoted?: ReadonlyMap<string, string>, survivingTileId?: string) => {
             if (disposition)
               settleDrafts(disposition.scope, disposition.discard, promoted, survivingTileId)
           }
@@ -867,6 +867,23 @@ export function createTileRenderer(opts: TileRendererOpts) {
               .map(tab => ({ tabType: tab.tabType, tabId: tab.tabId })),
             reparents,
           })
+          const ownerWindowId = getWindowIdForTile(root)
+          const closedTileIds = ownerWindowId
+            ? new Set(tileIds)
+            : undefined
+          const repairClosedTileFocus = (actual: ReadonlyMap<string, string>) => {
+            const focused = layoutStore.focusedTileIdFor(workspaceId)
+            const remappedFocus = focused ? actual.get(focused) : undefined
+            if (remappedFocus) {
+              layoutStore.setFocusedTile(remappedFocus, workspaceId)
+            }
+            else if (focused && ownerWindowId && closedTileIds?.has(focused)) {
+              const replacementTileId = floatingWindowStore?.getWindow(ownerWindowId)?.focusedTileId
+                ?? layoutStore.firstLeafIdFor(workspaceId)
+              if (replacementTileId)
+                layoutStore.setFocusedTile(replacementTileId, workspaceId)
+            }
+          }
           const target = kind === 'window'
             ? layoutStore.firstLeafIdFor(workspaceId)
             : kind === 'tile' ? findHeirForTile(id, workspaceId) : undefined
@@ -878,10 +895,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
               .map(tile => selection.activeTabForTile(tile))
               .find(Boolean)
             batch(() => {
-              const destination = submitMoveTabsAndClose(command, drafts, (actual) => {
-                settleReviewedDrafts(undefined, actual)
+              const destination = submitMoveTabsAndClose(command, drafts, (actual, actualPromotions) => {
+                settleReviewedDrafts(actualPromotions, actual)
                 if (kind === 'window')
                   cleanupAfterWindowDisposal(layoutStore, tileIds, workspaceId)
+                else if (kind === 'tile')
+                  repairClosedTileFocus(actualPromotions)
               })
               if (!destination) {
                 showWarnToast('The layout changed. Review the tabs again.')
@@ -921,10 +940,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
           }
           const promoted = new Map<string, string>()
           const emptyLeaf = kind === 'tile' && !physicalTabs.length && !drafts?.hasLiveDraftsOnTile(root)
-          const ownerWindowId = getWindowIdForTile(root)
-          const closedTileIds = ownerWindowId
-            ? new Set(tileIds)
-            : undefined
           return {
             physicalTabs,
             onMove,
@@ -941,17 +956,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             },
             onCommitted: (actual = promoted) => {
               settleReviewedDrafts(actual, undefined)
-              const focused = layoutStore.focusedTileIdFor(workspaceId)
-              const remappedFocus = focused ? actual.get(focused) : undefined
-              if (remappedFocus) {
-                layoutStore.setFocusedTile(remappedFocus, workspaceId)
-              }
-              else if (focused && ownerWindowId && closedTileIds?.has(focused)) {
-                const replacementTileId = floatingWindowStore?.getWindow(ownerWindowId)?.focusedTileId
-                  ?? layoutStore.firstLeafIdFor(workspaceId)
-                if (replacementTileId)
-                  layoutStore.setFocusedTile(replacementTileId, workspaceId)
-              }
+              repairClosedTileFocus(actual)
             },
           }
         },

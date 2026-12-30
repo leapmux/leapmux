@@ -57,6 +57,12 @@ func TestValidate(t *testing.T) {
 			require.Error(t, Validate(c, leapmuxv1.TabType_TAB_TYPE_FILE))
 		})
 	}
+	for _, insertion := range []leapmuxv1.TabInsertion{leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER} {
+		self := validCreation()
+		self.Placement.Insertion = insertion
+		self.Placement.RelativeTabId = self.TabId
+		require.Error(t, Validate(self, leapmuxv1.TabType_TAB_TYPE_FILE))
+	}
 	for _, insertion := range []leapmuxv1.TabInsertion{leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, leapmuxv1.TabInsertion_TAB_INSERTION_LAST, leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER} {
 		c := validCreation()
 		c.Placement.Insertion = insertion

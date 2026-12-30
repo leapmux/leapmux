@@ -532,4 +532,21 @@ describe('TabContextMenu', () => {
     // The menu blocks Close from `pinned`, so a surface without the pin action passes it also.
     expect(sharedTabMenuActions(nativeTab, undefined, false)).toEqual({ pinned: true })
   })
+
+  it('omits a leading divider before Close when destinations resolves empty or the tab is closing', () => {
+    const { container: emptyDest, unmount: u1 } = render(() => (
+      <TabContextMenu destinations={() => []} onClose={() => {}} />
+    ))
+    expect(emptyDest.querySelectorAll('hr')).toHaveLength(0)
+    u1()
+
+    const { container: closingDest } = render(() => (
+      <TabContextMenu
+        isClosing
+        destinations={() => [{ tileId: 't-2', label: 'Tile 2', detail: '', move: () => {} }]}
+        onClose={() => {}}
+      />
+    ))
+    expect(closingDest.querySelectorAll('hr')).toHaveLength(0)
+  })
 })

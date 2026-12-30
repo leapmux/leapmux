@@ -717,6 +717,25 @@ describe('useCrossWorkspaceMove', () => {
       dispose()
     })
   })
+
+  it('repairs source workspace focus when moving the last tab closes its floating window', async () => {
+    await createRoot(async (dispose) => {
+      const h = setup()
+      const created = h.floatingWindowStore.addWindow()!
+      h.harness.ackPending()
+      h.add(TabType.AGENT, 'float-last', created.tileId)
+      h.layoutStore.setFocusedTile(created.tileId, ACTIVE_WS)
+      expect(h.layoutStore.focusedTileIdFor(ACTIVE_WS)).toBe(created.tileId)
+
+      h.move(TARGET_WS, key(TabType.AGENT, 'float-last'))
+      await flush()
+      await flush()
+
+      expect(h.floatingWindowStore.getWindow(created.windowId)).toBeNull()
+      expect(h.layoutStore.focusedTileIdFor(ACTIVE_WS)).toBe(ACTIVE_TILE)
+      dispose()
+    })
+  })
 })
 
 describe('sidebar tab drag ID parsing', () => {

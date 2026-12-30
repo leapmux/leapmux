@@ -5,7 +5,7 @@ import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 import { motion } from '~/styles/tokens'
 import { inputOrEditableHosts, popoverHost } from '~/test-support/embeddedUi'
 import { pointerEvent } from '~/test-support/pointer'
-import { ACTIVATION_DELAY_MS, ACTIVATION_DISTANCE_PX, GuardedPointerSensor } from './guardedPointerSensor'
+import { ACTIVATION_DELAY_MS, ACTIVATION_DISTANCE_PX, createDragCancelGuard, GuardedPointerSensor } from './guardedPointerSensor'
 
 describe('guardedPointerSensor', () => {
   beforeEach(() => {
@@ -52,7 +52,10 @@ describe('guardedPointerSensor', () => {
     }
 
     render(() => (
-      <DragDropProvider onDragStart={({ draggable }) => { activeId = String(draggable.id) }}>
+      <DragDropProvider
+        onDragStart={({ draggable }) => { activeId = String(draggable.id) }}
+        onDragEnd={() => { activeId = null }}
+      >
         <GuardedPointerSensor />
         <Row />
       </DragDropProvider>
@@ -481,5 +484,64 @@ describe('guardedPointerSensor', () => {
     }))
 
     expect(activeDraggableId()).toBe('row-1')
+  })
+
+  it('cancels an active drag on Escape even when onCancel is omitted', () => {
+    const { rowEl, activeDraggableId } = renderProbe()
+    rowEl.dispatchEvent(pointerEvent('pointerdown', { x: 50, y: 50, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 70, pointerType: 'mouse' }))
+    expect(activeDraggableId()).toBe('row-1')
+
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    document.dispatchEvent(esc)
+    expect(esc.defaultPrevented).toBe(true)
+    expect(activeDraggableId()).toBeNull()
+  })
+
+  it.each(['pointercancel', 'Escape'] as const)('suppresses drop acceptance via createDragCancelGuard on %s', (kind) => {
+    const cancelGuard = createDragCancelGuard()
+    const accepted = vi.fn()
+    let rowEl!: HTMLDivElement
+
+    function DragScene() {
+      const draggable = createDraggable('row-1')
+      const droppable = createDroppable('target-1')
+      return (
+        <div>
+          <div
+            ref={(el) => {
+              rowEl = el
+              el.getBoundingClientRect = () => new DOMRect(0, 0, 100, 20)
+              draggable(el)
+            }}
+          />
+          <div
+            ref={(el) => {
+              el.getBoundingClientRect = () => new DOMRect(0, 20, 100, 20)
+              droppable(el)
+            }}
+          />
+        </div>
+      )
+    }
+
+    render(() => (
+      <DragDropProvider
+        collisionDetector={closestCenter}
+        onDragStart={cancelGuard.onDragStart}
+        onDragEnd={cancelGuard.onDragEnd(accepted)}
+      >
+        <GuardedPointerSensor onCancel={cancelGuard.onCancel} />
+        <DragScene />
+      </DragDropProvider>
+    ))
+
+    rowEl.dispatchEvent(pointerEvent('pointerdown', { x: 50, y: 10, pointerType: 'mouse' }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 30, pointerType: 'mouse' }))
+    if (kind === 'pointercancel')
+      document.dispatchEvent(pointerEvent('pointercancel', { x: 50, y: 30, pointerType: 'mouse' }))
+    else
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }))
+    expect(accepted).not.toHaveBeenCalled()
   })
 })

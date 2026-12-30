@@ -273,7 +273,10 @@ func TestRunTileClose_RecursiveOnRootKeepsRootAndFlipsToLeaf(t *testing.T) {
 }
 
 func TestMigrateTabs_PreservesWorkspacePositions(t *testing.T) {
+	t.Parallel()
+
 	t.Run("non-collapsing leaf close", func(t *testing.T) {
+		t.Parallel()
 		state := newStateBuilder().
 			workspace("ws-1", "root").
 			splitNode("root", "", "").
@@ -296,6 +299,7 @@ func TestMigrateTabs_PreservesWorkspacePositions(t *testing.T) {
 	})
 
 	t.Run("recursive subtree close", func(t *testing.T) {
+		t.Parallel()
 		state := newStateBuilder().
 			workspace("ws-1", "root").
 			splitNode("root", "", "").

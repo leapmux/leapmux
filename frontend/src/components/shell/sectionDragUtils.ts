@@ -13,6 +13,56 @@ export const SIDEBAR_LOCATION_PREFIX = 'sidebar-location:'
 /** Prefix for the droppable of a workspace row. */
 export const WORKSPACE_DROP_PREFIX = 'workspace-drop:'
 
+export type SidebarDraggableId
+  = | { kind: 'tab', workspaceId: string, key: string }
+    | { kind: 'location', workspaceId: string, key: string }
+
+export type SidebarDropTargetId
+  = | { kind: 'workspace', workspaceId: string }
+    | { kind: 'location', workspaceId: string, anchor: string }
+    | { kind: 'tab', workspaceId: string, parentId: string }
+
+function splitPrefixPair(id: string, prefix: string): { first: string, rest: string } | null {
+  if (!id.startsWith(prefix))
+    return null
+  const value = id.slice(prefix.length)
+  const colonIdx = value.indexOf(':')
+  if (colonIdx < 0)
+    return null
+  return {
+    first: value.slice(0, colonIdx),
+    rest: value.slice(colonIdx + 1),
+  }
+}
+
+export function parseSidebarDraggable(id: string): SidebarDraggableId | null {
+  const tab = splitPrefixPair(id, SIDEBAR_TAB_PREFIX)
+  if (tab)
+    return { kind: 'tab', workspaceId: tab.first, key: tab.rest }
+  const location = splitPrefixPair(id, SIDEBAR_LOCATION_PREFIX)
+  if (location)
+    return { kind: 'location', workspaceId: location.first, key: location.rest }
+  return null
+}
+
+export function parseSidebarDropTarget(id: string): SidebarDropTargetId | null {
+  if (id.startsWith(WORKSPACE_DROP_PREFIX))
+    return { kind: 'workspace', workspaceId: id.slice(WORKSPACE_DROP_PREFIX.length) }
+  if (id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)) {
+    const rest = id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length)
+    const separator = rest.indexOf(':')
+    return {
+      kind: 'location',
+      workspaceId: separator > 0 ? rest.slice(0, separator) : rest,
+      anchor: separator > 0 ? rest.slice(separator + 1) : '',
+    }
+  }
+  const parent = splitPrefixPair(id, SIDEBAR_PARENT_PREFIX)
+  if (parent && parent.first.length > 0)
+    return { kind: 'tab', workspaceId: parent.first, parentId: parent.rest }
+  return null
+}
+
 /** Horizontal tolerance so the indicator still activates over the resize handle. */
 export const X_TOLERANCE = 4
 
@@ -54,20 +104,35 @@ export function findTabDroppableUnderPointer<Drop extends SidebarDroppable>(
 ): { target: Drop, id: string, rect: DOMRect } | undefined {
   if (!painted || painted.closest('[hidden], [inert]'))
     return
-  const rows = new Map<Element, Drop>(droppables.map(d => [d.node, d]))
-  for (let node: Element | null = painted; node; node = node.parentElement) {
-    const target = rows.get(node)
-    const id = target?.data.sidebarTarget
-    if (!target || !id)
+  // Map only the painted element's ancestor chain (typically ~10 nodes) instead
+  // of allocating a Map across every registered droppable on each pointer move.
+  const ancestorDepth = new Map<Element, number>()
+  let depth = 0
+  for (let node: Element | null = painted; node; node = node.parentElement)
+    ancestorDepth.set(node, depth++)
+
+  let best: Drop | undefined
+  let bestId = ''
+  let bestDepth = Infinity
+  for (const d of droppables) {
+    const id = d.data.sidebarTarget
+    if (!id)
       continue
-    // A visible grip or decorative icon can itself be aria-hidden.
-    if (node.closest('[aria-hidden="true"]'))
-      return undefined
-    const rect = node.getBoundingClientRect()
-    if (pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom)
-      return { target, id, rect }
-    return undefined
+    const nodeDepth = ancestorDepth.get(d.node)
+    if (nodeDepth !== undefined && nodeDepth < bestDepth) {
+      bestDepth = nodeDepth
+      best = d
+      bestId = id
+    }
   }
+  if (!best)
+    return undefined
+  // A visible grip or decorative icon can itself be aria-hidden.
+  if (best.node.closest('[aria-hidden="true"]'))
+    return undefined
+  const rect = best.node.getBoundingClientRect()
+  if (pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom)
+    return { target: best, id: bestId, rect }
   return undefined
 }
 

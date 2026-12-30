@@ -136,13 +136,19 @@ func (c *batchExecContext) removeEmptyNodes(ctx context.Context, plan *structura
 	return nil
 }
 
-func (c *batchExecContext) finishRemoval(ctx context.Context, plan *structuralRemoval, tabs []store.LayoutTab, target string, out cmdOutcome) (cmdOutcome, error) {
+func (c *batchExecContext) finishRemoval(ctx context.Context, plan *structuralRemoval, out cmdOutcome) (cmdOutcome, error) {
+	return c.finishRemovalWithMigration(ctx, plan, nil, "", out)
+}
+
+func (c *batchExecContext) finishRemovalWithMigration(ctx context.Context, plan *structuralRemoval, tabs []store.LayoutTab, target string, out cmdOutcome) (cmdOutcome, error) {
 	effects := out.effects
 	if effects == nil {
 		effects = &pb.LayoutEffects{}
 		out.effects = effects
 	}
-	effects.DestinationTileId = target
+	if target != "" {
+		effects.DestinationTileId = target
+	}
 	// Create a grid replacement before repointing its tabs. For a split,
 	// repoint the sibling separately so it retains its original ranks.
 	if plan.leaf != nil {
@@ -158,17 +164,42 @@ func (c *batchExecContext) finishRemoval(ctx context.Context, plan *structuralRe
 				return cmdOutcome{}, err
 			}
 			effects.Promotions = []*pb.TilePromotion{{FromTileId: plan.promoted, ToTileId: leaf.NodeID}}
-			if target == plan.promoted {
+			if effects.DestinationTileId == plan.promoted {
 				effects.DestinationTileId = leaf.NodeID
 			}
 		}
 	}
 	if target != "" {
-		if err := c.migrateTabsOntoTile(ctx, plan.workspaceID, effects.DestinationTileId, tabs); err != nil {
-			return cmdOutcome{}, err
+		fromTileIDs := distinctSourceTiles(tabs, effects.DestinationTileId)
+		if len(fromTileIDs) > 0 {
+			if err := c.tx.Layout().RepointTabsTileBulk(ctx, store.RepointTabsTileBulkParams{
+				UserID: c.input.Owner, FromTileIDs: fromTileIDs, ToWorkspaceID: plan.workspaceID, ToTileID: effects.DestinationTileId, UpdatedRev: c.newRev,
+			}); err != nil {
+				return cmdOutcome{}, err
+			}
 		}
 	}
 	return out, c.removeEmptyNodes(ctx, plan, effects)
+}
+
+func distinctSourceTiles(tabs []store.LayoutTab, destTileID string) []string {
+	if len(tabs) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(tabs))
+	out := make([]string, 0, len(tabs))
+	for _, row := range tabs {
+		if row.TileID == destTileID {
+			continue
+		}
+		if _, ok := seen[row.TileID]; ok {
+			continue
+		}
+		seen[row.TileID] = struct{}{}
+		out = append(out, row.TileID)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func matchesReview(sub structuralSubtreeSnapshot, leaves []*pb.ReviewedLeaf) bool {
@@ -263,5 +294,5 @@ func (c *batchExecContext) execMoveTabsAndClose(ctx context.Context, cmd *pb.Mov
 			plan = removeTile(sub, node)
 		}
 	}
-	return c.finishRemoval(ctx, plan, sub.subtreeTabs, target, cmdOutcome{})
+	return c.finishRemovalWithMigration(ctx, plan, sub.subtreeTabs, target, cmdOutcome{})
 }

@@ -9,7 +9,7 @@ import { locationSortOrder } from './workspaceListState'
 import { orderLocations } from './workspaceTabTree.model'
 import { createWorkspaceTree } from './workspaceTree'
 
-export interface RowMembership {
+interface RowMembership {
   parent: string | undefined
   place: string
   siblings: readonly string[]
@@ -18,7 +18,7 @@ export interface RowMembership {
 }
 
 /** Traverse every sibling list before the renderer folds or windows any rows. */
-export function indexWorkspaceTabs(tree: TabTree) {
+function indexWorkspaceTabs(tree: TabTree) {
   const rows = new Map<string, RowMembership>()
   const pinned = new Map<string, string[]>()
   const others = new Map<string, string[]>()

@@ -11,7 +11,7 @@ import { createFloatingWindowStore, createKeyedOverrides, MIN_WINDOW_DIMENSION }
 import { deferred } from '~/test-support/async'
 import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestFloatingWindowStore, createTestLayoutStore, projectionMemo } from '~/test-support/tabStores'
-import { emitMoveTabToTile } from './tabOps'
+import { commitMoveTab } from './tabOps'
 
 function moveFloatingWindowWorkspace(windowId: string, workspaceId: string) {
   const bridge = getLayoutBridge()!
@@ -1226,7 +1226,7 @@ describe('cross-workspace floating tile lookups', () => {
       store.bringToFront(source.windowId)
       const order = () => store.state.windows.map(w => w.id)
       expect(order()).toEqual([peer.windowId, source.windowId])
-      emitMoveTabToTile(TabType.AGENT, 'moving', 'main')
+      await commitMoveTab({ type: TabType.AGENT, id: 'moving' }, 'main')
       harness.ackPending()
       expect(harness.confirmedState.tabs.moving?.tileId).toBe('main')
       layout.setFocusedTile(source.tileId)

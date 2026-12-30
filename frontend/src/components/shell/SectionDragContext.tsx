@@ -45,8 +45,6 @@ interface SectionDragState {
   addExternalDragHandler: (handler: DragEventHandler) => () => void
   /** Add an external drag start handler. Returns a dispose function. */
   addExternalDragStartHandler: (handler: DragEventHandler) => () => void
-  /** Add an external drag over handler. Returns a dispose function. */
-  addExternalDragOverHandler: (handler: DragEventHandler) => () => void
   /** Add an external drag overlay renderer. Returns a dispose function. */
   addExternalOverlayRenderer: (renderer: ExternalOverlayRenderer) => () => void
 }
@@ -68,8 +66,6 @@ export function useOptionalSectionDrag(): SectionDragState | undefined {
 interface SectionDragProviderProps {
   /** All sections (both sidebars), sorted by position within each sidebar. */
   sections: () => Section[]
-  /** Active workspace ID used to ignore droppables belonging to hidden warm workspace layers. */
-  activeWorkspaceId: Accessor<string | null | undefined>
   /** Optimistic UI update for moving a section. */
   onMoveSection: (sectionId: string, sidebar: Sidebar, position: string) => void
   /** Persist the move to the server. */
@@ -93,7 +89,6 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   })
   const externalHandlers: DragEventHandler[] = []
   const externalStartHandlers: DragEventHandler[] = []
-  const externalOverHandlers: DragEventHandler[] = []
   const externalRenderers: ExternalOverlayRenderer[] = []
 
   function addToArray<T>(arr: T[], item: T): () => void {
@@ -112,9 +107,17 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   // and for proximity-based indicator visibility.
   let lastPointerX: number | null = null
   let lastPointerY: number | null = null
-  const [hit, setHit] = createSignal<SidebarHit>()
+  const [hit, setHit] = createSignal<SidebarHit | undefined>(undefined, {
+    equals: (a, b) => a === b || (!!a && !!b
+      && a.id === b.id
+      && a.fraction === b.fraction
+      && a.tabKey === b.tabKey
+      && a.label === b.label
+      && a.replaced === b.replaced),
+  })
   const [pointerInScroller, setPointerInScroller] = createSignal(false)
   let anchor: { x: number, y: number, scroller: HTMLElement | undefined, scrollTop: number, registration: string, hit: SidebarHit } | undefined
+  let scrollerCache = new WeakMap<Element, HTMLElement | undefined>()
   let dragCancelled = false
 
   // The current droppable target (set by handleDragOver).
@@ -135,13 +138,6 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
    */
   const collisionDetector: CollisionDetector = (draggable, droppables, context) => {
     const dragId = String(draggable?.id ?? '')
-    const activeWsId = props.activeWorkspaceId()
-    // Ignore droppables belonging to hidden warm workspace layers uniformly across
-    // all drag kinds (section, workspace, and tab drags).
-    const visibleDroppables = droppables.filter((d) => {
-      const dropWsId = d.data?.workspaceId
-      return typeof dropWsId !== 'string' || dropWsId === activeWsId
-    })
 
     if (dragId.startsWith(SECTION_DRAG_PREFIX)) {
       // Prefer the actual cursor position. Fall back to element top-center
@@ -152,11 +148,11 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
             x: draggable.transformed.center.x,
             y: draggable.transformed.center.y - (draggable.layout.height / 2),
           }
-      return findClosestSectionDroppable(dragId, visibleDroppables, ref)
+      return findClosestSectionDroppable(dragId, droppables, ref)
     }
 
     if (dragId.startsWith('ws-')) {
-      const filtered = visibleDroppables.filter((d) => {
+      const filtered = droppables.filter((d) => {
         const id = String(d.id)
         return id.startsWith('ws-') || id.startsWith('section-')
       })
@@ -169,7 +165,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     const painted = document.elementFromPoint(pointer.x, pointer.y)
     const scrollerAtPointer = painted?.closest('[data-sidebar-scroller]')
     setPointerInScroller(!!scrollerAtPointer && !scrollerAtPointer.closest('[hidden], [inert], [aria-hidden="true"]'))
-    const match = findTabDroppableUnderPointer(visibleDroppables, pointer, painted)
+    const match = findTabDroppableUnderPointer(droppables, pointer, painted)
     const samePoint = anchor?.x === pointer.x && anchor.y === pointer.y
       && anchor.scrollTop === (anchor.scroller?.scrollTop ?? 0)
     if (!match) {
@@ -182,7 +178,11 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     }
     const { target, id, rect } = match
     const registration = String(target.id)
-    const scroller = scrollableAncestor(target.node)
+    let scroller = scrollerCache.get(target.node)
+    if (!scrollerCache.has(target.node)) {
+      scroller = scrollableAncestor(target.node)
+      scrollerCache.set(target.node, scroller)
+    }
     const current = {
       id,
       fraction: (pointer.y - rect.top) / rect.height,
@@ -267,6 +267,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     lastPointerX = null
     lastPointerY = null
     anchor = undefined
+    scrollerCache = new WeakMap()
     currentDropTarget = null
     setHit(undefined)
     setPointerInScroller(false)
@@ -276,10 +277,6 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     if (!draggable || !droppable) {
       currentDropTarget = null
       setDropIndicator(null)
-      if (draggable && !String(draggable.id).startsWith(SECTION_DRAG_PREFIX)) {
-        for (const handler of externalOverHandlers)
-          handler({ draggable, droppable: droppable ?? null })
-      }
       return
     }
 
@@ -289,8 +286,6 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     if (!dragId.startsWith(SECTION_DRAG_PREFIX)) {
       currentDropTarget = null
       setDropIndicator(null)
-      for (const handler of externalOverHandlers)
-        handler({ draggable, droppable })
       return
     }
 
@@ -474,7 +469,6 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     dropIndicator,
     addExternalDragHandler: h => addToArray(externalHandlers, h),
     addExternalDragStartHandler: h => addToArray(externalStartHandlers, h),
-    addExternalDragOverHandler: h => addToArray(externalOverHandlers, h),
     addExternalOverlayRenderer: r => addToArray(externalRenderers, r),
   }
 
