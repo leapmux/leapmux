@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -149,7 +150,7 @@ func TestInsertAt(t *testing.T) {
 func TestInsertAtConformance(t *testing.T) {
 	t.Parallel()
 
-	data, err := os.ReadFile("../../../../testdata/lexorank_insert_at.json")
+	data, err := os.ReadFile(testutil.RepoPath(t, "testdata", "lexorank_insert_at.json"))
 	require.NoError(t, err)
 	var cases []struct {
 		Name      string
