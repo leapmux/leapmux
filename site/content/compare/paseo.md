@@ -27,7 +27,7 @@ Neither tool sends usage reports.
 - You want remote access with nothing to host. Paseo runs a relay that needs no account.
 - You want teammates to see and use the same workspaces. LeapMux workspaces are always private.
 - You want an editor, comments on diffs, and pull requests in the same window as the agent.
-- You want agents that start from GitHub, Linear, Slack, Discord, or a schedule, or you want plugins or a TypeScript SDK.
+- You want agents that start from GitHub, Linear, Slack, or Discord, or you want plugins or a TypeScript SDK. LeapMux has scheduled and check-driven [Automations](/docs/automations/) on your machines, but no webhooks or chat integrations.
 - You want a new worktree to run a setup script, or to receive ignored files such as `.env`. LeapMux creates the worktree from Git only.
 - You need an open-source license. Paseo uses the Apache 2.0 license, and LeapMux is [source-available](/docs/reference/legal/).
 

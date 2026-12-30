@@ -168,6 +168,8 @@ type notificationPreparation struct {
 	state    agent.NotificationReductionState
 	tail     []db.Message
 	landmark leapmuxv1.LandmarkKind
+	// endsCompaction: see notificationReductionResult.
+	endsCompaction bool
 }
 
 // notificationStoreInput holds what one notification write stores.
@@ -341,6 +343,7 @@ func (h *OutputHandler) prepareNotification(agentID string, provider leapmuxv1.A
 	prepared.wrapper.Messages = reduced.messages
 	prepared.state = reduced.state
 	prepared.landmark = notificationLandmarkKind(parent, content, reduced.completedCompaction, reduced.hasAgentError)
+	prepared.endsCompaction = reduced.endsCompaction
 	return prepared, nil
 }
 
@@ -433,6 +436,11 @@ func (h *OutputHandler) writeNotificationLocked(agentID string, provider leapmux
 	})
 	if err != nil || write.reference == nil {
 		return notificationWrite{}, err
+	}
+	if prepared.endsCompaction {
+		if err := h.forgetMemoryBlocks(ctx, queries, agentID, content.AgentSessionID, provider); err != nil {
+			return notificationWrite{}, err
+		}
 	}
 	if _, err := connection.ExecContext(ctx, "COMMIT"); err != nil {
 		return notificationWrite{}, err

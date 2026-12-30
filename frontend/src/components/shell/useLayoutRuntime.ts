@@ -9,7 +9,7 @@ import type { LayoutCheckpointAttempt } from '~/lib/layout/layoutCheckpoint'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { EnqueueOptions, FlushNowOptions, SyncDispatchOutcome } from '~/lib/sync/syncEngine'
 import { create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
-import { batch, createComputed, createSignal, onCleanup, untrack } from 'solid-js'
+import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { layoutClient, layoutUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
@@ -42,6 +42,7 @@ import {
   extractCreatedTileIds,
   layoutStateFromSnapshot,
   setLayoutBridge,
+  withArchivedLayouts,
 } from '~/lib/layout'
 import { createLayoutCheckpointStream } from '~/lib/layout/layoutCheckpoint'
 import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
@@ -75,6 +76,8 @@ export interface UseLayoutRuntimeOpts {
   onAccountEnd: (listener: (account: StorageAccount) => void) => () => void
   getWorkspaceId: () => string | null
   canWriteWorkspace?: (workspaceId: string) => boolean
+  /** The layouts of the archived workspaces that the user opened, which the Hub does not push. */
+  archivedLayouts?: () => readonly LayoutState[]
   /** Optional overrides for tests. */
   client?: typeof layoutClient
   unloadClient?: typeof layoutClient
@@ -84,7 +87,10 @@ export interface LayoutRuntime {
   retryablePinEdits: () => readonly RetryablePinEdit[]
   retryPinEdit: (idempotencyKey: string) => Promise<LayoutCommandOutcome>
   recordUnknownPinCommand: (entry: PendingPinCommand) => void
+  /** The layout of the active workspaces, and of the archived ones that the user opened. */
   layoutState: () => LayoutState | null
+  /** The layout that the Hub pushes, with the pending edits. It holds the active workspaces only. */
+  liveLayoutState: () => LayoutState | null
   confirmedLayoutState: () => LayoutState | null
   projection: () => Projection | null
   layoutStream: {
@@ -385,7 +391,8 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     },
   })
 
-  const projection = createLayoutProjectionMemo(engine.speculative)
+  const layoutState = createMemo(() => withArchivedLayouts(engine.speculative(), opts.archivedLayouts?.() ?? []))
+  const projection = createLayoutProjectionMemo(layoutState)
 
   function setAndPersistPendingPins(next: PendingPinCommand[]): void {
     setPendingPins(next)
@@ -662,7 +669,8 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     retryablePinEdits,
     retryPinEdit: (idempotencyKey: string) => retryPendingPin(idempotencyKey, { background: false }),
     recordUnknownPinCommand,
-    layoutState: engine.speculative,
+    layoutState,
+    liveLayoutState: engine.speculative,
     confirmedLayoutState: engine.confirmed,
     layoutStream: {
       beginAttempt: () => checkpoints.beginAttempt(currentAccount),

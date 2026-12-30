@@ -3,7 +3,7 @@ title: "용어집"
 description: "LeapMux와 문서에서 쓰는 용어의 의미를 에이전트(agent)부터 워크트리(worktree)까지 설명합니다. 항목마다 짧은 정의와, 그 용어를 설명하는 페이지의 링크가 있습니다."
 type: docs
 weight: 6
-source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
+source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
 ---
 
 이 페이지에서는 LeapMux와 문서에서 쓰는 용어를 정의합니다. 항목마다 자세한 내용을 다루는 페이지의 링크가 있습니다.
@@ -12,7 +12,7 @@ source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 
 ### Active client(활성 클라이언트) {#active-client}
 
-모든 기기를 통틀어 마지막으로 사용한 창 또는 브라우저 탭 하나입니다. 에이전트가 턴을 마치면 활성 클라이언트에서만 소리가 납니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)를 참고하세요.
+모든 기기를 통틀어 마지막으로 사용한 창 또는 브라우저 탭 하나입니다. 에이전트가 턴을 마치면 활성 클라이언트에서만 소리가 납니다. [턴이 끝나면 소리로 알림 받기](/docs/workspace/attention/#hear-when-a-turn-ends)를 참고하세요.
 
 ### Agent(에이전트) {#agent}
 
@@ -42,7 +42,15 @@ Hub에서 [앱](#app)을 설명하는 항목입니다. 앱의 이름, 앱에 허
 
 한 번의 테스트 실행에서 나온 스크린샷과 보고서처럼 서로 관련된 [아티팩트](#artifact)를 모아 둔 폴더입니다. 안에 하위 그룹을 둘 수 있으며, 그룹 안의 각 아티팩트는 자체 버전을 유지합니다. [아티팩트 그룹](/docs/workspace/artifact-groups/)을 참고하세요.
 
+### Automation(자동화) {#automation}
+
+일정에 따라 또는 검사 명령이 실패할 때 코딩 에이전트를 시작하는 Worker의 반복 작업입니다. 각 자동화는 자체 워크스페이스를 가지며 실행 목록을 유지합니다. [자동화](/docs/automations/)를 참고하세요.
+
 ## B {#b}
+
+### Branch prefix(브랜치 접두사) {#branch-prefix}
+
+**Create New Worktree**나 **Create New Branch**를 사용할 때 [자동화](#automation)가 실행마다 생성하는 브랜치 이름의 고정된 시작 부분입니다(예: `automation/ci`). [자동화 만들기](/docs/automations/create-an-automation/)를 참고하세요.
 
 ### Browser tab(브라우저 탭) {#browser-tab}
 
@@ -65,6 +73,10 @@ Git 저장소의 작업 사본이 있는 디렉터리입니다. `git clone`으�
 ### Composer(컴포저) {#composer}
 
 채팅 아래에 있는 메시지 입력란입니다. **+** 메뉴, **Send** 버튼, 상태 표시줄이 있습니다. [에이전트와 채팅하기](/docs/agents/chat/)를 참고하세요.
+
+### Condition(조건) {#condition}
+
+일정이나 검사로 시작되는 각 실행 직전에 실행되는 [자동화](#automation)의 선택적 **Only if** 셸 명령입니다. 종료 코드 `0`은 실행을 허용하고, `1`은 건너뛰며, `2` 이상은 오류입니다. [검사와 조건](/docs/automations/checks/)을 참고하세요.
 
 ### Connected app(연결된 앱) {#connected-app}
 
@@ -102,6 +114,10 @@ Worker의 탭에서 `leapmux` 명령이 로그인 없이 작동하게 하는 자
 
 앱에서 Worker까지 적용되는 암호화입니다. 그래서 둘 사이에 있는 Hub는 채팅, 터미널, 파일을 읽을 수 없습니다. 양자 컴퓨터의 공격에도 견디는 알고리즘을 사용합니다. [신뢰 모델](/docs/security/trust-model/)을 참고하세요.
 
+### Event(이벤트) {#event}
+
+[자동화](#automation)의 [실행](#run)을 시작하는 **Starts on** 아래의 일정이나 검사 명령입니다. 자동화 하나에 있는 여러 이벤트는 OR로 동작합니다. [자동화 만들기](/docs/automations/create-an-automation/)를 참고하세요.
+
 ## F {#f}
 
 ### Floating window(플로팅 창) {#floating-window}
@@ -130,7 +146,7 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 
 ### Hub {#hub}
 
-브라우저와 Worker를 연결하는 서버입니다. 계정, 워크스페이스, 레이아웃을 보관하지만, 채팅이나 파일은 보관하지 않습니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
+브라우저와 Worker를 연결하는 서버입니다. 계정, 워크스페이스, 레이아웃을 보관합니다. 채팅, 파일, 워크스페이스의 제목, 공유 메모리는 Hub에 암호화된 형태로만 보입니다. [LeapMux의 작동 방식](/docs/getting-started/how-it-works/)을 참고하세요.
 
 ## I {#i}
 
@@ -143,6 +159,10 @@ LeapMux에서 눈에 보이는 부분입니다. 브라우저에 열린 웹 페�
 ### Landmark(주요 지점) {#landmark}
 
 자신이 보낸 메시지, 오류, 턴의 끝처럼 채팅에서 바로 이동할 수 있는 위치입니다. [긴 채팅에서 원하는 위치 찾기](/docs/agents/transcript-navigation/)를 참고하세요.
+
+### Launch defaults(시작 기본값) {#launch-defaults}
+
+새 에이전트 탭, 다른 에이전트가 연 에이전트, 새 자동화에 대해 **Preferences → Agents**에서 정하는 계정 전체의 시작 에이전트, 모델, 추론 강도, 권한 설정입니다. [시작 기본값](/docs/agents/permissions/#launch-defaults)을 참고하세요.
 
 ### Launcher(런처) {#launcher}
 
@@ -182,7 +202,7 @@ macOS, Windows, Linux용 앱입니다. 사용자의 컴퓨터에서 모든 구�
 
 ### Pin(고정) {#pin}
 
-무언가를 제자리에 유지하는 표시입니다. 고정한 탭은 목록 맨 앞에 유지되며, 고정을 해제하기 전에는 닫을 수 없습니다. [탭](/docs/workspace/tabs/#pin-a-tab)을 참고하세요. 고정한 체크아웃은 마지막 탭을 닫은 뒤에도 사이드바에 남습니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)를 참고하세요. 고정된 키는 기기가 신뢰하는 Worker의 키입니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
+무언가를 제자리에 유지하는 표시입니다. 고정한 탭은 목록 맨 앞에 유지되며, 고정을 해제하기 전에는 닫을 수 없습니다. [탭](/docs/workspace/tabs/#pin-a-tab)을 참고하세요. 고정한 워크스페이스는 다른 워크스페이스보다 위에 표시됩니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)를 참고하세요. 고정한 체크아웃은 마지막 탭을 닫은 뒤에도 사이드바에 남습니다. [워크스페이스 관리하기](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)를 참고하세요. 고정된 키는 기기가 신뢰하는 Worker의 키입니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
 
 ### Primary folder(주 폴더) {#primary-folder}
 
@@ -204,15 +224,27 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 
 ## R {#r}
 
+### Random delay(무작위 지연) {#random-delay}
+
+[자동화](#automation) 이벤트의 예정 시각 이후에 LeapMux가 실행마다 무작위 시작 시점을 고르는 선택적 구간입니다. [Start(무작위 지연)로 실행 시점 분산하기](/docs/automations/create-an-automation/#spread-runs-with-start-random-delay)를 참고하세요.
+
 ### Registration key(등록 키) {#registration-key}
 
 브라우저에서 승인하지 않고도 컴퓨터 한 대를 Hub에 등록할 수 있게 하는 키입니다. 스크립트에서 사용합니다. 한 번만 쓸 수 있으며, {{< duration registration-key-ttl >}} 동안 유효합니다. [스크립트로 등록하기](/docs/self-hosting/managing-workers/#register-from-a-script)를 참고하세요.
+
+### Role(역할) {#role}
+
+"Reviewer"처럼 에이전트를 위해 계정이나 저장소 안의 `.leapmux/conf/roles.yaml`에 정의하는 업무입니다. 지침, 선택적인 **When to use it** 설명, 순서가 정해진 에이전트 목록(프로그램, 모델, 추론 강도, 권한, 옵션, 컴퓨터, 운영체제)이 들어 있습니다. 계정 역할에는 역할 적용 범위의 공유 메모리도 있지만, 저장소 역할에는 없습니다. [에이전트에 역할 맡기기](/docs/workspace/shared-memory/#give-an-agent-a-role)를 참고하세요.
+
+### Run(실행) {#run}
+
+[자동화](#automation)의 한 번의 실행입니다. 주 에이전트 탭, 같은 Worker에서 연 모든 하위 탭, 그리고 생성한 임시 워크트리나 스크래치 폴더를 포함합니다. [실행, 정리, 에이전트의 변경 사항](/docs/automations/runs/)을 참고하세요.
 
 ## S {#s}
 
 ### Scratch folder(스크래치 폴더) {#scratch-folder}
 
-저장소 밖에서 실험할 수 있도록 LeapMux가 만드는 새 폴더입니다. 폴더의 파일은 탭을 닫은 뒤에도 컴퓨터에 남으며, LeapMux가 이 파일을 삭제하는 경우는 없습니다. [에이전트 시작하기](/docs/agents/start-an-agent/#work-without-a-project)를 참고하세요.
+저장소 밖에서 실험할 수 있도록 LeapMux가 만드는 새 폴더입니다. 탭을 닫아도 폴더의 파일은 컴퓨터에 남으며, 사용자가 폴더를 삭제하도록 선택한 경우에만 삭제됩니다. [에이전트 시작하기](/docs/agents/start-an-agent/#work-without-a-project)를 참고하세요.
 
 ### Scroll rail(스크롤 레일) {#scroll-rail}
 
@@ -227,6 +259,10 @@ Claude Code나 Codex 같은 에이전트의 종류입니다. 로그인 제공자
 에이전트와 나눈 대화를 저장한 것입니다. 에이전트가 있는 컴퓨터에 남아 있으며, 다시 시작한 뒤에도 이어 갈 수 있습니다. [다시 시작, 재개, 분기](/docs/agents/restart-and-fork/)를 참고하세요.
 
 계정에서 세션은 브라우저 하나의 로그인, 또는 컴퓨터 한 대에 있는 LeapMux Desktop의 로그인을 뜻합니다. [다른 기기 로그아웃하기](/docs/preferences/account/#sign-out-another-device)를 참고하세요.
+
+### Shared memory(공유 메모리) {#shared-memory}
+
+개발사에 관계없이 사용자의 모든 에이전트가 읽는 정보와 지침입니다. 정보 하나를 항목이라고 합니다. 메모리 전체가 사용자의 컴퓨터마다 저장됩니다. [공유 메모리와 역할](/docs/workspace/shared-memory/)을 참고하세요.
 
 ### Snapshot(스냅샷) {#snapshot}
 
@@ -284,9 +320,13 @@ LeapMux Desktop의 첫 화면입니다. 여기에서 **Solo** 또는 **Distribut
 
 컴퓨터에서 에이전트와 터미널을 실행하는 프로그램입니다. 채팅을 보관하고, 그 컴퓨터의 파일을 읽습니다. [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)를 참고하세요.
 
+### Working folder(작업 폴더) {#working-folder}
+
+에이전트나 터미널이 작업하는 폴더입니다. 탭마다 따로 정해지므로, 워크스페이스 하나에서 여러 폴더를 사용할 수 있습니다. [탭 열기](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)를 참고하세요.
+
 ### Workspace(워크스페이스) {#workspace}
 
-이름과 자체 레이아웃이 있는 탭의 모음입니다. 워크스페이스는 로그인한 모든 기기에서 똑같이 보입니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
+한 가지 작업에 쓰는 탭의 모음으로, 자체 제목과 레이아웃이 있습니다. 탭에서는 사용자의 어느 컴퓨터에 있는 폴더든 사용할 수 있습니다. 제목은 사용자의 Worker에 저장되며, Hub는 제목을 읽을 수 없습니다. 워크스페이스는 로그인한 모든 기기에서 똑같이 보입니다. [워크스페이스 관리하기](/docs/workspace/workspaces/)를 참고하세요.
 
 ### Worktree(워크트리) {#worktree}
 

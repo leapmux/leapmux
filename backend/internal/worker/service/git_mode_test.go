@@ -550,9 +550,11 @@ func TestOpenAgent_CreateWorktree_EndToEnd(t *testing.T) {
 	repoDir := initRepo(t)
 	branch := "feature/e2e-worktree"
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		GitSetup:      createWorktreeSetup(branch, ""),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			GitSetup:      createWorktreeSetup(branch, ""),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Len(t, w.responses, 1)
@@ -587,9 +589,11 @@ func TestOpenAgent_CreateBranch_EndToEnd(t *testing.T) {
 	repoDir := initRepo(t)
 	branch := "feature/e2e-branch"
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		GitSetup:      createBranchSetup(branch, ""),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			GitSetup:      createBranchSetup(branch, ""),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	require.Eventually(t, func() bool {
@@ -773,9 +777,11 @@ func TestOpenAgentRefusesAGitSetupWithNoMode(t *testing.T) {
 	repoDir := initRepo(t)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		GitSetup:      &leapmuxv1.GitSetup{},
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			GitSetup:      &leapmuxv1.GitSetup{},
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 
 	requireInvalidArgument(t, w)

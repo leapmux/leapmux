@@ -6,10 +6,11 @@ SELECT selected_worktree_identity FROM tab_creations WHERE user_id = ? AND worke
 
 -- name: InsertTabCreation :exec
 INSERT INTO tab_creations(user_id, worker_id, tab_id, tab_type, request_hash, request_payload,
-    publication_payload, runtime_payload, selected_worktree_identity, publication_result, state)
-VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    publication_payload, runtime_payload, selected_worktree_identity, created_scratch_id, publication_result, state)
+VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: ListPendingTabCreations :many
+-- A rejected creation is pending until its tab is gone and its scratch folder is decided.
 SELECT * FROM tab_creations
 WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
     AND state IN (
@@ -20,7 +21,7 @@ WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
         sqlc.arg(rejected_state)
     )
     AND (state <> sqlc.arg(canceled_state) OR cancel_progress_payload IS NOT NULL)
-    AND (state <> sqlc.arg(rejected_state) OR teardown_pending)
+    AND (state <> sqlc.arg(rejected_state) OR teardown_pending OR created_scratch_id <> '')
 ORDER BY created_at, tab_id;
 
 -- name: CommitTabCreation :execrows
@@ -38,6 +39,11 @@ UPDATE tab_creations SET state = ?, failure_message = ?, publication_result = ?,
     teardown_payload = (SELECT p.payload FROM worker_tab_payloads p
         WHERE p.user_id = tab_creations.user_id AND p.tab_id = tab_creations.tab_id AND p.tab_type = tab_creations.tab_type)
 WHERE tab_creations.user_id = ? AND tab_creations.worker_id = ? AND tab_creations.tab_id = ? AND tab_creations.state = ? AND NOT tab_creations.teardown_pending;
+
+-- name: ForgetCreatedScratch :exec
+-- The Worker decided about the scratch folder of a rejected creation, so no later pass looks at it.
+UPDATE tab_creations SET created_scratch_id = ''
+WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 
 -- name: RequestTabCreationCancel :execrows
 UPDATE tab_creations SET state = ?, cancel_action = ?, cancel_mode = ?, cancel_admitted = ?,

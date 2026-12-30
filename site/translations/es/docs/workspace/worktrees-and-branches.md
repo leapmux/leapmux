@@ -2,8 +2,8 @@
 title: "Worktrees y ramas"
 description: "Asigne a cada agente su propio worktree de Git, prepárelo, cambie de rama o cree una, confirme los cambios y envíelos al repositorio remoto."
 type: docs
-weight: 5
-source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
+weight: 6
+source_blob: f5c95fe26b11ecc63e531e559457159f073246e5
 ---
 
 Dos agentes que trabajan en la misma carpeta se sobrescriben los archivos entre sí. Esta página muestra cómo asignar a cada agente su propio worktree de Git, cómo cambiar de rama y cómo enviar el trabajo al repositorio remoto. Cuando el trabajo esté terminado, consulte [Cerrar y eliminar worktrees](/docs/workspace/close-and-delete-worktrees/).
@@ -71,7 +71,7 @@ Puede cambiar la rama de una carpeta mientras sus pestañas están abiertas.
 2. Seleccione **Switch to Branch…**, **Create New Branch…** o **Create New Worktree…**.
 3. Seleccione la rama y haga clic en **Apply**.
 
-{{< screenshot src="branch-context-menu" alt="Menú de un checkout en la barra lateral con New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Delete Worktree y listas de agentes y shells" caption="El menú de un checkout en la barra lateral izquierda." >}}
+{{< screenshot src="branch-context-menu" alt="Menú de un checkout en la barra lateral con New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Move Checkout to New Workspace, Archive Checkout Tabs, Delete Worktree y listas de agentes y shells" caption="El menú de un checkout en la barra lateral izquierda." >}}
 
 Confirme sus cambios antes de cambiar a otra rama. Si no lo hace, Git rechaza el cambio de rama o traslada los cambios a la otra rama.
 

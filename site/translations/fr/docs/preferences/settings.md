@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
+source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -34,7 +34,7 @@ Vous pouvez aussi donner à un paramètre du compte une autre valeur sur un seul
 
 Le paramètre affiche alors **Overridden on this device**. Pour utiliser de nouveau la valeur de votre compte, cliquez sur **Reset** sous le paramètre.
 
-Les catégories **Account**, **Apps** et **Keyboard Shortcuts** s’appliquent toujours à l’ensemble du compte. Vous ne pouvez pas leur donner une autre valeur sur un seul appareil.
+Les catégories **Account**, **Apps**, **Agents**, **Memory** et **Keyboard Shortcuts** s’appliquent toujours à l’ensemble du compte. Vous ne pouvez pas leur donner une autre valeur sur un seul appareil.
 
 Lorsque vous supprimez les données de site d’un navigateur, vous supprimez aussi les valeurs de cet appareil. Les valeurs de votre compte sont conservées.
 
@@ -50,6 +50,7 @@ Lorsque vous supprimez les données de site d’un navigateur, vous supprimez au
 | **Terminal theme** | Compte | **Default (Dimidium)**, **Dark** | Définit les couleurs des terminaux. **Match UI** suit le thème de l’application. |
 | **Syntax theme** | Compte | **Match UI** | Définit les couleurs du code dans les discussions, les diffs et les fichiers. |
 | **Diff view** | Compte | **Unified** | Affiche un diff sur une colonne (**Unified**) ou sur deux colonnes (**Side by side**), dans une discussion et dans un onglet de fichier que vous ouvrez. Un onglet de fichier déjà ouvert conserve sa présentation. |
+| **Compact indentation** | Compte | Désactivé | Réduit de 16 à 8 pixels le retrait de chaque niveau des arborescences dans les barres latérales, afin de laisser plus de place aux longs titres. |
 | **Custom UI fonts** | Compte | Désactivé | Utilise vos propres polices pour l’application. |
 | **UI font stack** | Compte | Vide | Répertorie ces polices. Ce paramètre apparaît lorsque **Custom UI fonts** est activé. |
 | **Custom monospace fonts** | Compte | Désactivé | Utilise vos propres polices pour les terminaux et le code. |
@@ -101,9 +102,23 @@ Vous pouvez aussi modifier ces paramètres là où vous les utilisez :
 
 ## Agents {#agents}
 
-Cette catégorie vérifie si chaque agent de programmation peut démarrer sur chacune de vos machines (**Agents on your Workers**).
+Cette catégorie définit l’agent, le modèle, le niveau d’effort et les autorisations par défaut pour les nouveaux agents, et vérifie si chaque agent de programmation peut démarrer sur vos machines.
 
-{{< screenshot src="preferences-agents" alt="Le panneau Agents dans Preferences affichant une machine en ligne avec Claude Code prêt, Codex déconnecté avec son indication et ses détails dépliés, une liste Not installed et une machine hors ligne" caption="Dépliez une machine en ligne pour vérifier ses agents installés et voir ce qui bloque l’un d’eux." >}}
+{{< screenshot src="preferences-agents" alt="Le panneau Agents dans Preferences affichant Launch defaults en haut avec les lignes New agent tabs, Agents that an agent opens et New automations, suivies de Agents on your Workers avec une machine en ligne et une machine hors ligne" caption="Définissez les paramètres par défaut au démarrage en haut, puis dépliez une machine en ligne ci-dessous pour vérifier ses agents installés." >}}
+
+### Paramètres par défaut au démarrage {#launch-defaults}
+
+**Launch defaults** définit l’agent, le modèle, le niveau d’effort et les autorisations de démarrage pour les nouveaux agents sur toutes vos machines. Vos machines conservent ces valeurs dans le stockage partagé du compte : l’une d’elles doit donc être en ligne pour que vous puissiez les modifier. Consultez la section [Paramètres par défaut au démarrage](/docs/agents/permissions/#launch-defaults).
+
+| Paramètre | Valeur par défaut | Effet |
+| --- | --- | --- |
+| **New agent tabs** | Autorisations **Smart** | Définit l’agent, le modèle, le niveau d’effort et les autorisations par défaut pour les agents que vous ouvrez depuis le lanceur ou avec `leapmux agent open`. |
+| **Agents that an agent opens** | Autorisations **Smart** | Définit les paramètres par défaut pour les agents enfants et les relecteurs qu’un autre agent ouvre. |
+| **New automations** | Autorisations **Smart** | Préremplit l’agent, le modèle, le niveau d’effort et les autorisations dans le formulaire **New Automation**. Les automatisations existantes ne changent pas. |
+
+Chaque ligne propose un sélecteur facultatif d’agent et de modèle, un bouton facultatif de niveau d’effort (activé une fois un agent choisi), ainsi que les autorisations **Agent’s Default**, **Smart** ou **Bypass**. Lorsque deux machines ou plus sont en ligne, **Models from** vous permet de consulter les modèles d’une autre machine. Les programmes qui n’ont pas de mode **Smart** démarrent dans leur propre mode par défaut lorsque **Smart** est sélectionné.
+
+### Agents sur vos Workers {#agents-on-your-workers}
 
 - Dépliez une machine en ligne pour vérifier ses agents installés, ou cliquez sur **Check All** pour vérifier toutes les machines en ligne.
 - Chaque ligne d’agent affiche son état de disponibilité, sa version, son alias de shell ou les chemins des exécutables, son état d’authentification, les variables d’environnement pertinentes, les modèles disponibles et une indication lorsqu’un élément bloque l’agent.
@@ -111,6 +126,16 @@ Cette catégorie vérifie si chaque agent de programmation peut démarrer sur ch
 
 Une vérification démarre le programme de chaque agent puis l’arrête sans envoyer de message à un modèle. Une vérification de Hermes peut démarrer sa passerelle, qui reste ensuite en cours d’exécution.
 
+## Mémoire (Memory) {#memory}
+
+Ces paramètres contrôlent la [mémoire partagée](/docs/workspace/shared-memory/) de vos agents. Vos machines les conservent : l’une d’elles doit donc être en ligne pour que vous puissiez les modifier. Ils s’appliquent à l’ensemble du compte.
+
+| Paramètre | Valeur par défaut | Effet |
+| --- | --- | --- |
+| **Shared memory** | Désactivé | Donne une même mémoire aux agents dans LeapMux. Claude Code, Codex et Muse Code démarrent alors dans LeapMux sans leur propre mémoire. |
+| **Their own memories** | | Importe les notes que les programmes des agents conservent sur vos machines, ou un fichier exporté. |
+| **Where LeapMux keeps it** | | Affiche chaque machine, et indique si sa copie est à jour. |
+| **Entries** | | Ouvre la mémoire. |
 ## Outils de développement (Developer Tools) {#developer-tools}
 
 Cette catégorie installe deux éléments sur chacune de vos machines :

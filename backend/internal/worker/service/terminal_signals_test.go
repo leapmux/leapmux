@@ -215,7 +215,10 @@ func TestTerminalOutput_TitleChangedBroadcastWithoutClobberingRename(t *testing.
 
 	titles := terminalTitlesBroadcast(t, svc, rec, terminalID)
 	require.NotEmpty(t, titles)
-	assert.Equal(t, "new-pty-title", titles[len(titles)-1],
+	// Assert membership rather than the last element: Windows ConPTY emits the
+	// shell executable path (cmd.exe) asynchronously on startup, which can arrive
+	// after the injected OSC title.
+	assert.Contains(t, titles, "new-pty-title",
 		"OSC title must broadcast a TerminalStateLevel pty_title so the live UI overlays it as ptyTitle")
 
 	// The OSC title must NOT write Meta.Title — that field is owned by the

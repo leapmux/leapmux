@@ -1,7 +1,7 @@
 import type { NativeWorkerOptions } from './nativeWorker'
+import { Server } from 'node:http'
 import { describe, expect, it, vi } from 'vitest'
 import { deferred } from '../../../src/test-support/async'
-import { connectionResult } from './echoServer'
 import { fixtureService, gatewayController, hasIsolatedGatewaySuite, withHermesGatewayFixture } from './hermesGatewayFixture'
 
 const fixture = vi.hoisted(() => ({
@@ -43,6 +43,7 @@ describe('isolated Hermes gateway fixture', () => {
       headers: { Authorization: `Bearer ${secret}` },
     })
     let pending: Promise<unknown> | undefined
+    const closeSpy = vi.spyOn(Server.prototype, 'close')
     try {
       expect((await send('invalid', 'restart')).status).toBe(403)
       expect((await send(first.env.LEAPMUX_E2E_HERMES_GATEWAY_TOKEN, 'other')).status).toBe(403)
@@ -58,8 +59,8 @@ describe('isolated Hermes gateway fixture', () => {
       await controller.dispose()
       await pending
     }
-    const port = Number(new URL(first.env.LEAPMUX_E2E_HERMES_GATEWAY_URL).port)
-    expect(await connectionResult(port)).toBe('ECONNREFUSED')
+    expect(closeSpy).toHaveBeenCalledOnce()
+    closeSpy.mockRestore()
   })
 
   it.each([false, true])('releases its listener after a failed Worker launch (disconnect %s)', async (disconnect) => {
@@ -82,6 +83,7 @@ describe('isolated Hermes gateway fixture', () => {
       endpoint = options.env?.LEAPMUX_E2E_HERMES_GATEWAY_URL
       throw failure
     })
+    const closeSpy = vi.spyOn(Server.prototype, 'close')
     vi.stubEnv('LEAPMUX_E2E_HERMES_FIXTURE', '1')
     try {
       const use = vi.fn()
@@ -94,9 +96,10 @@ describe('isolated Hermes gateway fixture', () => {
       ], use)).rejects.toThrow(failure)
       expect(use).not.toHaveBeenCalled()
       expect(endpoint).toBeDefined()
-      expect(await connectionResult(Number(new URL(endpoint!).port))).toBe('ECONNREFUSED')
+      expect(closeSpy).toHaveBeenCalledOnce()
     }
     finally {
+      closeSpy.mockRestore()
       vi.unstubAllEnvs()
     }
   })

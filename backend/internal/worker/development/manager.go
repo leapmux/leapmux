@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/trackedproc"
 )
 
 const lease = time.Minute
@@ -65,9 +66,9 @@ type Manager struct {
 	ready          map[string]bool
 	staging        map[string]bool
 	sweep          *quartz.Timer
-	// startCommand is startTrackedCommand in production. A test replaces it to
+	// startCommand is trackedproc.Start in production. A test replaces it to
 	// act immediately before or after the spawn.
-	startCommand func(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error)
+	startCommand func(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedproc.Command, error)
 	// beforeOwnerCancel, wrapStdin, and finalFrameTimeout are per-Manager test
 	// hooks that avoid mutating package-level state or cmd.Cancel after Start.
 	beforeOwnerCancel func(cmd *exec.Cmd)
@@ -81,7 +82,7 @@ func New(dataDir, home string, clock quartz.Clock) *Manager {
 		root: dataDir, home: home, clock: clock, ctx: ctx, cancel: cancel,
 		sessions: map[string]*session{}, running: map[string]context.CancelFunc{},
 		imports: make(map[string]*packImport), pendingResults: make(map[string]*pb.VerifyIntegrationResponse), ready: map[string]bool{}, staging: map[string]bool{},
-		startCommand: startTrackedCommand,
+		startCommand: trackedproc.Start,
 	}
 	m.scheduleSweep()
 	return m

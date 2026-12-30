@@ -14,6 +14,7 @@ describe('ControlDecisionFooter', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         positiveAction={{
           label: 'Allow',
@@ -70,6 +71,7 @@ describe('ControlDecisionFooter', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         positiveAction={{
           label: 'Approve',
@@ -95,6 +97,7 @@ describe('ControlDecisionFooter', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         negativeAction={{
           label: 'Deny',
@@ -126,11 +129,41 @@ describe('ControlDecisionFooter', () => {
     expect(document.activeElement).toBe(input)
   })
 
+  it('shows the circle in Send Feedback, and in no button for a decision of the menu', () => {
+    const [pending, setPending] = createSignal(false)
+    const [typed, setTyped] = createSignal(true)
+    const send = vi.fn(() => {
+      setPending(true)
+    })
+    render(() => (
+      <ControlDecisionFooter
+        hasEditorContent={typed()}
+        answerPending={pending()}
+        onSendFeedback={send}
+        negativeAction={{ label: 'Deny', testId: 'deny', onSelect: vi.fn() }}
+        positiveAction={{ label: 'Allow', testId: 'allow', onSelect: vi.fn() }}
+        additionalActions={() => [{ label: 'Reject Always', testId: 'reject-always', onSelect: send }]}
+      />
+    ))
+    const row = screen.getByTestId('control-footer')
+    const names = () => [...row.querySelectorAll('button[data-testid="deny"], button[data-testid="allow"]')].map(button => button.getAttribute('aria-label') ?? button.textContent)
+    fireEvent.click(screen.getByRole('button', { name: 'Send Feedback' }))
+    expect(names()).toEqual(['Sending your answer…'])
+
+    setPending(false)
+    setTyped(false)
+    expect(names()).toEqual(['Deny', 'Allow'])
+    fireEvent.click(screen.getByTestId('reject-always'))
+    expect(send).toHaveBeenCalledTimes(2)
+    expect(names()).toEqual(['Deny', 'Allow'])
+  })
+
   it('keeps primary decisions compact and puts additional decisions in the menu', () => {
     // Switches, pill groups, and decision buttons use the same compact size.
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         negativeAction={{
           label: 'Deny',
@@ -167,6 +200,7 @@ describe('ControlDecisionFooter', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent
+        answerPending={false}
         onSendFeedback={vi.fn()}
         negativeAction={{
           label: 'Deny',
@@ -190,6 +224,7 @@ describe('ControlDecisionFooter', () => {
       render(() => (
         <ControlDecisionFooter
           hasEditorContent={false}
+          answerPending={false}
           onSendFeedback={vi.fn()}
           negativeAction={{
             label: 'Deny',
@@ -229,6 +264,7 @@ describe('ControlDecisionFooter', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         negativeAction={{
           label: 'Deny',
@@ -261,6 +297,7 @@ describe('ControlDecisionFooter', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         negativeAction={{
           label: 'Deny',
@@ -315,6 +352,7 @@ describe('ControlDecisionFooter action descriptions', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         positiveAction={{
           label: 'Approve',
@@ -396,6 +434,7 @@ describe('ControlDecisionFooter destructive extras', () => {
     render(() => (
       <ControlDecisionFooter
         hasEditorContent={false}
+        answerPending={false}
         onSendFeedback={vi.fn()}
         positiveAction={{
           label: 'Allow',

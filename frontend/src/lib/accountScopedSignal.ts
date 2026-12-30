@@ -6,6 +6,7 @@ import {
   localStorageSet,
   onStorageAccountChange,
   onStorageChanged,
+  STORAGE_DEDUP_REFRESH_INTERVAL_MS,
   storedKeyFor,
 } from '~/lib/browserStorage'
 
@@ -57,15 +58,21 @@ export interface AccountScopedSignal<T> {
  *  - A re-read when the account namespace moves or a peer tab commits to the
  *    backing key, because the mirror belongs to the account and tab state can
  *    change remotely.
+ *  - A new expiration for the stored row while the signal is in use. The signal
+ *    keeps its value in memory, so without this a page that stays open for
+ *    weeks would let the row expire, and the next page would not have it.
  */
 export function createAccountScopedSignal<T>(
   defaultValue: T,
   persist?: AccountScopedPersistence<T>,
 ): AccountScopedSignal<T> {
   let seeded = false
+  /** When the signal last read the stored row. */
+  let readAt = 0
   const [value, setValue] = createSignal<T>(defaultValue)
 
   function readFromStorage(): T {
+    readAt = Date.now()
     return persist
       ? persist.decode(localStorageGet(persist.storageKey))
       : defaultValue
@@ -77,6 +84,14 @@ export function createAccountScopedSignal<T>(
     seeded = true
     if (persist)
       setValue(() => readFromStorage())
+  }
+
+  /** A read of the row renews its expiration. This one takes no value from it. */
+  function renewExpiration(): void {
+    if (!persist || !hasStorageAccount() || Date.now() - readAt < STORAGE_DEDUP_REFRESH_INTERVAL_MS)
+      return
+    readAt = Date.now()
+    localStorageGet(persist.storageKey)
   }
 
   // The namespace moved, so the mirror belongs to the account that left.
@@ -115,6 +130,7 @@ export function createAccountScopedSignal<T>(
   return {
     get: () => {
       ensureSeeded()
+      renewExpiration()
       return value()
     },
     set: (next) => {

@@ -1,3 +1,4 @@
+import type { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { createActiveClientStore } from '~/lib/presence/activeClient'
 import { monotonicNow } from '~/lib/monotonicNow'
 
@@ -28,8 +29,8 @@ import { monotonicNow } from '~/lib/monotonicNow'
  *
  * Completion sounds follow the unified `TabAttentionMode` policy (`canNotify`):
  * ordinary tabs in `NORMAL` mode (top-level or child) ring when they settle,
- * while `DELEGATED`, `MUTED`, native subagents, and unresolved tabs do not
- * consume the cooldown. Delegated fail-open escalations call `playAlertSound`
+ * while `DELEGATED`, `MUTED`, native subagents, unresolved tabs, and the end of
+ * a turn or of the program of a quiet agent do not consume the cooldown. Delegated fail-open escalations call `playAlertSound`
  * directly to share the closing, presence, leader, cooldown, and sound checks.
  *
  * `isAgentClosing` is late-bound (the caller initializes it after
@@ -52,13 +53,13 @@ export interface UseAgentSettledOpts {
   isDocumentFocused?: () => boolean
   ownClientId: () => string
   isAgentClosing: (agentId: string) => boolean
-  /** Whether this tab's attention policy allows a turn-end completion sound. */
-  canNotify: (agentId: string) => boolean
+  /** Whether this tab may ring for a settle with this cause. */
+  canNotify: (agentId: string, cause: AgentSettleCause) => boolean
 }
 
 export interface AgentSettledSoundHandlers {
   /** Handles an agent busy -> idle settle event, checking `canNotify` and `numToolUses`. */
-  onAgentSettled: (agentId: string, numToolUses?: number) => void
+  onAgentSettled: (agentId: string, cause: AgentSettleCause, numToolUses?: number) => void
   /** Plays the doorbell alert directly (e.g. delegated Tier-1 fail-open) with shared closing/presence/leader/cooldown checks. */
   playAlertSound: (agentId: string) => void
 }
@@ -125,13 +126,13 @@ export function useAgentSettled(
     }
   }
 
-  const onAgentSettled = (agentId: string, numToolUses?: number) => {
+  const onAgentSettled = (agentId: string, cause: AgentSettleCause, numToolUses?: number) => {
     if (opts.isAgentClosing(agentId))
       return
     // Check attention-policy eligibility BEFORE the cooldown so a delegated,
-    // muted, native-subagent, or unresolved tab cannot silence the user's own
+    // muted, native-subagent, quiet, or unresolved tab cannot silence the user's own
     // tabs within the same minute.
-    if (!opts.canNotify(agentId))
+    if (!opts.canNotify(agentId, cause))
       return
     // Skip the audible notification for a trivial single-exchange turn.
     // UNDEFINED is not zero here: a settle that no turn end caused (a permission

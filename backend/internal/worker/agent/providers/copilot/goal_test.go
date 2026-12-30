@@ -209,7 +209,7 @@ func TestNativeCopilotReleasesItsEventSubscriptions(t *testing.T) {
 	}
 	require.Zero(t, interests(t))
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, len(copilotEventInterests), interests(t),
 		"a session replacement releases the subscriptions of the session it replaced")

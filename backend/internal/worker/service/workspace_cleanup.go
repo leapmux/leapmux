@@ -5,7 +5,6 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
@@ -27,33 +26,7 @@ func registerCleanupHandlers(d ownerOnlyRegistrar, svc *Service) {
 func handleCleanupWorkspace(svc *Service) func(_ context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
 	return func(ctx context.Context, caller channel.Caller, r *leapmuxv1.CleanupWorkspaceRequest, sender channel.ResponseWriter) {
 		response := &leapmuxv1.CleanupWorkspaceResponse{}
-		eligible := make([]*leapmuxv1.TabIdent, 0, len(r.GetTabs()))
-		for _, tab := range r.GetTabs() {
-			tabID := tab.GetTabId()
-			if tabID == "" {
-				continue
-			}
-			if tabcreation.IsArtifactViewerTabType(tab.GetTabType()) {
-				// Inventory and workspace cleanup provide no artifact close proof.
-				continue
-			}
-			if tab.GetTabType() == leapmuxv1.TabType_TAB_TYPE_AGENT {
-				agent, err := svc.Queries.GetAgentLifecycleMeta(ctx, tabID)
-				if err == nil && agent.ParentAgentID.Valid {
-					continue
-				}
-			}
-			eligible = append(eligible, tab)
-		}
-		for i, result := range svc.closeRetiredTabs(ctx, caller.UserID.String(), eligible) {
-			switch result.GetTeardownState() {
-			case teardownConfirmed:
-			case teardownFailed:
-				response.FailedTabs = append(response.FailedTabs, eligible[i])
-			default:
-				response.PendingTabs = append(response.PendingTabs, eligible[i])
-			}
-		}
+		response.FailedTabs, response.PendingTabs = svc.closeTabsOfDeletedWorkspace(ctx, caller.UserID, r.GetTabs())
 		sendProtoResponse(sender, response)
 	}
 }

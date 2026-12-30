@@ -67,6 +67,8 @@ func run(ctx context.Context, st store.Store) {
 	drainStep("expired checkout pin reservations", func() (int64, error) {
 		return cs.ExpirePinReservations(ctx, now.UnixMilli())
 	})
+	// Before the workspaces: a row of a deleted workspace stays while its title is not deleted.
+	drainStep("account stores", func() (int64, error) { return store.CleanAccountStores(ctx, st, now) })
 	drainStep("workspaces", func() (int64, error) { return cs.HardDeleteWorkspacesBefore(ctx, cutoff) })
 	drainStep("workers", func() (int64, error) { return cs.HardDeleteWorkersBefore(ctx, cutoff) })
 	drainStep("expired registration keys", func() (int64, error) { return cs.HardDeleteExpiredRegistrationKeysBefore(ctx, cutoff) })

@@ -93,7 +93,6 @@ func newLayoutFixtureAt(t *testing.T, dbPath string, auth layout.AuthChecker, op
 		require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 			ID:          ws.id,
 			OwnerUserID: owner,
-			Title:       ws.title,
 			RootNodeID:  ws.root,
 		}))
 		require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
@@ -1631,18 +1630,7 @@ func TestEngine_PublicationAndInventory(t *testing.T) {
 // identity.
 func (f *layoutFixture) publishReceiptTab(t *testing.T, workerID, tabID string) (*leapmuxv1.TabPublication, *leapmuxv1.TabIdent) {
 	t.Helper()
-	publication := &leapmuxv1.TabPublication{
-		TabType:             leapmuxv1.TabType_TAB_TYPE_AGENT,
-		InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
-		Creation: &leapmuxv1.TabCreation{
-			TabId: tabID,
-			Placement: &leapmuxv1.TabPlacement{
-				WorkspaceId: f.ws1,
-				Destination: &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}},
-				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
-			},
-		},
-	}
+	publication := agentPublication(f.ws1, tabID)
 	response, err := f.engine.PublishTab(t.Context(), f.owner, workerID, publication, nil)
 	require.NoError(t, err)
 	require.NotNil(t, response.GetPublished(), response)
@@ -1711,6 +1699,24 @@ func TestEngine_AClosedTabNudgesItsWorker(t *testing.T) {
 	require.NotNil(t, closeTabs(1, first, second).GetCommitted(), "precondition: the receipt answers the repeated command")
 	require.NotNil(t, closeTabs(2, &leapmuxv1.TabIdent{TabType: elsewhere.GetTabType(), TabId: "missing"}))
 	assert.Len(t, nudges.workers, 1, "a command that closes nothing sends no nudge")
+}
+
+// The Worker gives an agent the shared memory of its workspace, and a move has no call to it.
+func TestEngine_ATabThatMovesToAnotherWorkspaceNudgesItsWorker(t *testing.T) {
+	t.Parallel()
+	nudges := &nudgeRecorder{}
+	f := newLayoutFixtureAt(t, ":memory:", nil, layout.WithReconcileNudger(nudges))
+	_, tab := f.publishReceiptTab(t, f.worker1, "moved")
+	move := func(seq uint64, target, position string) {
+		response := f.exec(t, "client", env(seq, fmt.Sprintf("move-%d", seq), &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: target, Position: position}},
+		}))
+		require.NotNil(t, response.GetResults()[0].GetCommitted(), response.GetResults()[0])
+	}
+	move(1, f.ws1Root, "z")
+	assert.Empty(t, nudges.workers, "a move inside a workspace changes nothing for the Worker")
+	move(2, f.ws2Root, "m")
+	assert.Equal(t, []string{f.worker1}, nudges.workers)
 }
 
 // The receipt of a closed tab is the only retirement proof of its Worker, and it
@@ -1977,16 +1983,45 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 		assert.Equal(t, &unified, view)
 		assert.Equal(t, &working, base)
 
-		// An unknown ordinal changes nothing.
-		rejected := set("four:layout", "base-3", &leapmuxv1.SetTabPresentationCommand{
-			FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD.Enum(),
-			FileDiffBase: leapmuxv1.TabFileDiffBase(3).Enum(),
-		}).GetRejected()
-		require.NotNil(t, rejected)
-		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, rejected.GetReason())
-		view, base = stored()
-		assert.Equal(t, &unified, view)
-		assert.Equal(t, &working, base)
+		// The first unknown ordinal of each register changes nothing, also not the other register.
+		for key, cmd := range map[string]*leapmuxv1.SetTabPresentationCommand{
+			"base-3": {
+				FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD.Enum(),
+				FileDiffBase: leapmuxv1.TabFileDiffBase(5).Enum(),
+			},
+			"view-3": {
+				FileViewMode: leapmuxv1.TabFileViewMode(7).Enum(),
+				FileDiffBase: leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED.Enum(),
+			},
+		} {
+			rejected := set(key+":layout", key, cmd).GetRejected()
+			require.NotNil(t, rejected, key)
+			assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, rejected.GetReason(), key)
+			view, base = stored()
+			assert.Equal(t, &unified, view, key)
+			assert.Equal(t, &working, base, key)
+		}
+
+		// Every declared value round-trips.
+		for ordinal := range leapmuxv1.TabFileDiffBase_name {
+			if ordinal == 0 {
+				continue
+			}
+			want := leapmuxv1.TabFileDiffBase(ordinal)
+			require.NotNil(t, set(fmt.Sprintf("diff-%d:layout", ordinal), "each-"+want.String(), &leapmuxv1.SetTabPresentationCommand{FileDiffBase: &want}).GetCommitted(), want)
+			_, base = stored()
+			assert.Equal(t, &want, base)
+		}
+		for ordinal := range leapmuxv1.TabFileViewMode_name {
+			if ordinal == 0 {
+				continue
+			}
+			want := leapmuxv1.TabFileViewMode(ordinal)
+			require.NotNil(t, set(fmt.Sprintf("view-%d:layout", ordinal), "each-"+want.String(), &leapmuxv1.SetTabPresentationCommand{FileViewMode: &want}).GetCommitted(), want)
+			view, _ = stored()
+			assert.Equal(t, &want, view)
+		}
+		require.NotNil(t, set("restore:layout", "restore", &leapmuxv1.SetTabPresentationCommand{FileViewMode: &unified}).GetCommitted())
 
 		// UNSPECIFIED clears the register.
 		require.NotNil(t, set("five:layout", "base-4", &leapmuxv1.SetTabPresentationCommand{
@@ -2123,7 +2158,6 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 			ID:          ws.id,
 			OwnerUserID: owner,
-			Title:       ws.title,
 			RootNodeID:  ws.root,
 		}))
 		require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{

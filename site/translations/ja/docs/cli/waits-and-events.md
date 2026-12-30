@@ -3,7 +3,7 @@ title: "エージェント、ターミナル、イベントを待つ"
 description: "エージェントが返信した、質問した、または作業を終えたとき、ターミナルのコマンドが終了したとき、ワークスペースで何らかのイベントが発生したときに、スクリプトを続行する方法を説明します。"
 type: docs
 weight: 3
-source_blob: 748a8927cd7303861fa8c3d1a0b1e8b4170de755
+source_blob: 8622f0938ff66466b64e8bdd07483af1af3f67f7
 ---
 
 スクリプトでは、エージェントの返信、ビルドの終了、質問などを待つ場面がよくあります。このページのコマンドを使うと、`sleep`のループなしで待てます。何かが起きると、LeapMuxがコマンドに知らせるためです。
@@ -151,8 +151,8 @@ leapmux terminal wait "$T" --change --after-offset "$OFFSET" --timeout 30s
 leapmux events --kind agent.turn_end,agent.request
 ```
 
-- `--kind`は、イベントの名前、または`agent`や`terminal`などのグループで、イベントを選択します。すべてのイベントの一覧は、[`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events)にあります。
-- `--workspace`または`--tab`は、イベントを1つのワークスペースまたは1つのタブに限定します。
+- `--kind`は、イベントの名前、または`agent`、`terminal`、`automation`（`automation.created`、`automation.run_started`、`automation.run_ended`、`automation.check_failed`、`automation.condition_failed`）などのグループで、イベントを選択します。すべてのイベントの一覧は、[`leapmux events`](/docs/reference/commands/workers-and-events/#leapmux-events)にあります。
+- `--workspace`は、イベントを1つのワークスペースに限定します。アーカイブしたワークスペースも指定できます。`--tab`は、イベントを1つのタブに限定します。
 - `--limit 1`は、`--kind`で選択した最初のイベントの後にコマンドを終了します。`--timeout`は、指定した時間が過ぎるとコマンドを終了します。
 - `--json`は、イベントごとに1行のJSONを出力します。フィールドは、`.data.kind`、`.data.tab_id`、`.data.summary`のように`.data`の中にあります。
 - `stream.ready`や`stream.gap`のような名前のイベントは、接続自体の状態を報告します。`--kind`を指定すると、これらは標準エラーに出力されるため、スクリプトは選択したイベントだけを読み取れます。

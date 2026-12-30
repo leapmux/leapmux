@@ -78,6 +78,35 @@ func TestALateCallStatesNoApprovalThatItCannotTellApart(t *testing.T) {
 	}
 }
 
+// An approval that states the ID of its call needs no search: it attaches to that call alone, also
+// while another call of the tool runs.
+func TestAnApprovalStatesTheIDOfItsCall(t *testing.T) {
+	t.Parallel()
+	const other = `{"type":"tool_execution_start","toolCallId":"call_9","toolName":"bash","args":{"command":"echo other"}}`
+	approval := func(callID string) string {
+		return fmt.Sprintf(`{"type":"extension_ui_request","id":"a1","method":"select","title":"Allow tool: bash\nCommand: x","options":["Approve","Deny"],"toolCallId":%q}`, callID)
+	}
+	for name, frames := range map[string][]string{
+		"two calls run":          {other, frameApprovedBashStart, approval("call_4")},
+		"the call starts later":  {other, approval("call_4"), frameApprovedBashStart},
+		"two approvals are open": {frameApprovalDialog, approval("call_4"), other, frameApprovedBashStart},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			r.emit(frames...)
+			spans := map[string]string{}
+			for _, control := range r.sink.PublishedControls() {
+				spans[control.RequestID] = control.SpanID
+			}
+			assert.Equal(t, "call_4", spans["a1"])
+		})
+	}
+	r := newRig(t)
+	r.emit(other, `{"type":"tool_execution_start","toolCallId":"call_4","toolName":"read","args":{}}`, approval("call_4"))
+	assert.Empty(t, r.sink.LastPublishedControl().SpanID, "the call belongs to another tool")
+}
+
 // Only an approval that omp still waits on, and that the reader has not
 // answered, is published again when its call starts.
 func TestAnApprovalThatOmpNoLongerWaitsOnIsNotPublishedAgain(t *testing.T) {

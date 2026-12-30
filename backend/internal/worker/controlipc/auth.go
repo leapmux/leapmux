@@ -44,7 +44,9 @@ type TokenInfo struct {
 	// could not address it.
 	TerminalID string
 	// Agents are the agents that the process acts for; see channel.Caller.Agents.
-	Agents            []channel.CallingAgent
+	Agents []channel.CallingAgent
+	// Run is set for a shell whose run stands in no tab row of this Worker, or when a sibling Worker stated it; see service.TerminalSpawnInfo.Run.
+	Run               *leapmuxv1.CallingRun
 	TabType           leapmuxv1.TabType // Determines which inner-RPC the CLI uses to derive working_dir / etc.
 	ControlLaunchID   string            // Set for local agent and workspace terminal IPC resources (empty for quake terminals).
 	IssuedAt          time.Time

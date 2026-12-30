@@ -365,7 +365,7 @@ func TestACPRegistryPublicationBufferedFailedClearReleasesItsSessionLease(t *tes
 	}
 	// The replay happens in newSessionLocked's error defer, before ClearContext releases sessionMu.
 	// Its queue must publish only after ClearContext releases the complete replacement lease.
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.ErrorContains(t, err, "Session creation refused.")
 	assert.Empty(t, duringDispatch, "ordinary replay persistence must not invoke registry observers under source locks")
 	require.True(t, observerUnlocked, "buffered replay must not publish an observer through the failed clear's session lease")

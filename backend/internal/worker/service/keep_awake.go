@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"slices"
 	"sync"
 )
 
@@ -41,17 +42,38 @@ func (svc *Service) anyAgentWorks(ctx context.Context) bool {
 // from a root that only waits for the child, so the whole tree then keeps the
 // computer awake only through what it writes.
 func (h *OutputHandler) childAwaitsUser(rootAgentID string) bool {
+	return len(h.childrenAwaitingUser(rootAgentID)) > 0
+}
+
+// childrenAwaitingUser lists the subagents of this root that wait for an answer.
+func (h *OutputHandler) childrenAwaitingUser(rootAgentID string) []string {
 	children, ok := h.treeChildren.Load(rootAgentID)
 	if !ok {
-		return false
+		return nil
 	}
-	awaits := false
-	children.(*sync.Map).Range(func(_, entry any) bool {
-		st := entry.(*agentActivity)
-		st.mu.Lock()
-		awaits = len(st.pendingControl) > 0
-		st.mu.Unlock()
-		return !awaits
+	var waiting []string
+	children.(*sync.Map).Range(func(childID, entry any) bool {
+		if entry.(*agentActivity).awaitsUser() {
+			waiting = append(waiting, childID.(string))
+		}
+		return true
 	})
-	return awaits
+	slices.Sort(waiting)
+	return waiting
+}
+
+// agentsAwaitingUser lists the agent rootAgentID and its subagents that wait for an answer.
+func (h *OutputHandler) agentsAwaitingUser(rootAgentID string) []string {
+	waiting := h.childrenAwaitingUser(rootAgentID)
+	if root, ok := h.activity.Load(rootAgentID); ok && root.(*agentActivity).awaitsUser() {
+		waiting = append([]string{rootAgentID}, waiting...)
+	}
+	return waiting
+}
+
+// awaitsUser reports whether the agent of this entry has an open prompt.
+func (st *agentActivity) awaitsUser() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return len(st.pendingControl) > 0
 }

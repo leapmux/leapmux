@@ -449,6 +449,8 @@ export function createTabView(opts: CreateTabViewOpts) {
     const attentionOccurredAtMs = m.attentionOccurredAtMs !== undefined && m.attentionOccurredAtMs > 0n
       ? m.attentionOccurredAtMs
       : undefined
+    const attentionSnoozedUntilMs = m.attentionSnoozedUntilMs || undefined
+    const attentionSnoozedByAgent = m.attentionSnoozedByAgent || undefined
     const pendingAck = r.workerId
       ? (opts.pendingAckSeq?.(r.workerId, r.tabType, r.tabId) ?? 0)
       : 0
@@ -483,6 +485,8 @@ export function createTabView(opts: CreateTabViewOpts) {
       attentionKind,
       attentionExitCode,
       attentionOccurredAtMs,
+      attentionSnoozedUntilMs,
+      attentionSnoozedByAgent,
       workingDir: m.workingDir,
       createdAt: m.createdAt,
       gitToplevel: m.checkoutRoot ?? m.gitToplevel,
@@ -513,6 +517,9 @@ export function createTabView(opts: CreateTabViewOpts) {
           acceptsInterrupt: m.acceptsInterrupt,
           supportsFork: m.supportsFork,
           supportsAgentRestart: m.supportsAgentRestart,
+          roleId: m.roleId,
+          withoutWorkspaceMemory: m.withoutWorkspaceMemory,
+          quietTurnEnd: m.quietTurnEnd,
           queuedInputDispatch: m.queuedInputDispatch,
           rootAgentId: m.rootAgentId,
           readSeq: m.readSeq,
@@ -525,6 +532,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.TERMINAL,
           status: m.terminalStatus,
           shellStartDir: m.shellStartDir,
+          scratchId: m.scratchId,
           shell: m.shell,
           screen: m.screen,
           cols: m.cols,
@@ -609,6 +617,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           initialFileViewMode: syncedFileViewMode,
           initialFileDiffBase: syncedFileDiffBase,
           fileOpenSource: m.fileOpenSource,
+          fileBaseRef: m.fileBaseRef,
         } satisfies Complete<FileTab>
       }
       case TabType.BROWSER:

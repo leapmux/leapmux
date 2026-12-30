@@ -11,6 +11,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/spantrack"
 )
 
 // The opaque ID lets a review distinguish two adoptions of the same session.
@@ -74,6 +75,8 @@ type transcriptOwner struct {
 	passthroughLines string
 	span             agent.SpanInfo
 	tracker          *SpanTracker
+	// call is the tool call that the row of span opens, or nil (trackCalls).
+	call *spantrack.Call
 	// beforeSessionInfoAdmission controls the cache/admission lock boundary in tests.
 	beforeSessionInfoAdmission func()
 }
@@ -425,7 +428,7 @@ func (sink *agentOutputSink) captureMessageUnderMutation(content agent.MessageCo
 		content.Publication = &transcriptPublication{owner: owner}
 		return content
 	}
-	content.Publication = &transcriptPublication{owner: owner.withSpanSnapshot(owner.tracker, span)}
+	content.Publication = &transcriptPublication{owner: owner.withSpanSnapshot(owner.tracker, span).trackCalls()}
 	return content
 }
 
@@ -443,8 +446,50 @@ func (owner *transcriptOwner) withSpanSnapshot(tracker spanSnapshotter, span age
 	} else {
 		_, next.passthroughLines, _ = tracker.Snapshot("", "", false)
 	}
-	next.span = span
+	next.span, next.call = span, nil
 	return &next
+}
+
+// trackCalls tells the tracker which tool calls the row of the owner opens and ends, and returns the owner. It runs
+// when the provider hands over the row, not when the database stores it. A row can wait in the output queue, and the
+// program can ask about a new call meanwhile. The row of an earlier call with the same ID must not count then.
+//
+// persistMessageRow records the row of the opened call.
+func (owner *transcriptOwner) trackCalls() *transcriptOwner {
+	span := owner.span
+	// The row carries the ID of one call only, so no row states a further call that it opens.
+	for _, open := range span.ExtraOpens {
+		owner.beginCall(open.SpanID)
+	}
+	switch {
+	case span.Closing:
+		owner.tracker.EndCall(span.SpanID)
+	case span.Opening, span.NoSpan: // A spawn opens a call without a span.
+		owner.call = owner.beginCall(span.SpanID)
+	}
+	for _, id := range span.ExtraCloses {
+		owner.tracker.EndCall(id)
+	}
+	return owner
+}
+
+// beginCall tells the tracker and the requests of the agent that wait for the user that a tool call starts.
+func (owner *transcriptOwner) beginCall(callID string) *spantrack.Call {
+	call := owner.tracker.BeginCall(callID)
+	// A late row of a process that is gone says nothing about the requests of its successor.
+	handler, agentID := owner.sink.h, owner.sink.agentID
+	if handler.runningCall(agentID, callID) != call || !handler.controls.beginCall(agentID, callID, call) {
+		return call
+	}
+	// A request lost the call that its prompt states, so it needs a new claim. That must not wait for the row, which can
+	// stay in the output queue. The provider can hold a lock here, so the publication runs outside of this call.
+	if finish := handler.beginActivityRefresh(owner.sink.rootAgentID); finish != nil {
+		go func() {
+			defer finish()
+			handler.renewLostRequests(agentID)
+		}()
+	}
+	return call
 }
 
 func (owner *transcriptOwner) rootProgressOpen() bool {

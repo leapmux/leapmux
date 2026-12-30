@@ -40,6 +40,7 @@ describe('TroubleshootingDialog', () => {
     render(() => <TroubleshootingDialog onClose={onClose} />)
 
     expect(screen.getByText('Local browser storage')).toBeInTheDocument()
+    expect(screen.getAllByRole('listitem').map(item => item.textContent), 'the Hub has no title, so one that no Worker has is lost').toContain('Titles of new workspaces that no Worker has yet')
     const checkbox = screen.getByTestId<HTMLInputElement>('troubleshooting-include-trust')
     expect(checkbox.checked).toBe(false)
 

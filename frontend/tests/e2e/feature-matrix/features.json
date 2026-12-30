@@ -162,6 +162,13 @@
       "group": "context"
     },
     {
+      "id": "shared-memory",
+      "label": "Shared memory",
+      "description": "The agent gets the facts and the instructions of the shared memory, and later their changes, without a command. The chat never shows this text.",
+      "showInMatrix": true,
+      "group": "context"
+    },
+    {
       "id": "model",
       "label": "Model",
       "description": "The user can select a model in LeapMux, and the provider uses that selection in a native model request.",
@@ -396,8 +403,8 @@
     },
     {
       "id": "workspace-trust",
-      "label": "Workspace trust",
-      "description": "A native workspace trust request prevents project configuration from loading until the user allows it. Denial keeps the configuration unloaded.",
+      "label": "Folder trust",
+      "description": "A native request to trust the working folder prevents project configuration from loading until the user allows it. Denial keeps the configuration unloaded.",
       "showInMatrix": false
     },
     {

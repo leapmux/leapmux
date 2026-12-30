@@ -21,6 +21,14 @@ codexTest('discovers permission presets and prefers smart before opening an agen
       }),
     ]),
   })
+  await runCLI(cli, [
+    'agent',
+    'permissions',
+    '--worker',
+    leapmuxServer.workerId,
+    '--new-tabs',
+    'smart',
+  ])
   const opened = await runCLI(cli, [
     'agent',
     'open',
@@ -32,8 +40,6 @@ codexTest('discovers permission presets and prefers smart before opening an agen
     'codex',
     '--dir',
     workingDir,
-    '--prefer-permissions',
-    'smart',
   ]) as { id: string }
   await tabById(page, opened.id).click()
   await waitForSettingsHydrated(page, 'permissionMode')

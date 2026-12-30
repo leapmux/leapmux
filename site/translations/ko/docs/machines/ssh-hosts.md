@@ -3,7 +3,7 @@ title: "SSH로 컴퓨터 추가하기"
 description: "ssh로 접속할 수 있는 Linux 또는 Mac 컴퓨터에서 에이전트와 터미널을 실행합니다. LeapMux가 프로그램을 그 컴퓨터에 직접 복사하므로 미리 설치할 것이 없습니다."
 type: docs
 weight: 3
-source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
+source_blob: 6a61665159b802cc2b7229b8beb7938cf0502cb6
 ---
 
 `ssh`로 접속할 수 있는 컴퓨터를 연결하고, 그곳에서 에이전트와 터미널을 실행하는 방법입니다. LeapMux가 프로그램을 그 컴퓨터에 직접 복사하므로, 미리 LeapMux를 설치할 필요가 없습니다.
@@ -58,7 +58,7 @@ LeapMux는 내 컴퓨터의 `ssh` 명령, `~/.ssh/config` 파일, SSH 키를 사
 SSH에 비밀번호, 암호 문구(passphrase), 일회용 코드, 보안 키 터치가 필요하면 LeapMux Desktop이 사용자에게 묻습니다. 이 기능을 쓰려면 내 컴퓨터에 OpenSSH 8.5 이상이 있어야 합니다. 비밀번호나 암호 문구를 LeapMux가 얼마나 오래 보관할지는 직접 선택합니다.
 
 - **Use once:** LeapMux가 즉시 지웁니다.
-- 암호 문구는 **Until LeapMux quits**, 비밀번호는 **This session**: LeapMux가 메모리에 보관합니다. 기본 설정에서는 12시간이 지나거나, 4시간 동안 사용하지 않으면 지웁니다.
+- 암호 문구는 **Until LeapMux quits**, 비밀번호는 **This session**: LeapMux가 시스템 메모리에 보관합니다. 기본 설정에서는 12시간이 지나거나, 4시간 동안 사용하지 않으면 지웁니다.
 - **운영체제의 비밀번호 저장소**(예: macOS 키체인): 삭제할 때까지 보관합니다. 비밀번호를 삭제하려면 컴퓨터의 메뉴에서 **Forget Saved Password**를 선택하세요. 이렇게 해도 저장된 암호 문구는 삭제되지 않습니다. 암호 문구를 삭제하려면 비밀번호 저장소를 열고, `LeapMux SSH Credentials` 항목 중 계정이 `key-v1`으로 시작하는 항목을 제거하세요.
 
 LeapMux는 일회용 코드나 PIN을 저장하는 선택지를 전혀 제공하지 않습니다. 12시간과 4시간이라는 보관 시간을 바꾸거나 LeapMux가 아예 묻지 않게 하려면 [**Preferences → Desktop → Interactive SSH authentication**](/docs/preferences/settings/#choose-how-long-leapmux-keeps-an-ssh-key-unlocked)을 여세요.
@@ -92,6 +92,8 @@ LeapMux는 시스템이나 비밀번호 관리자의 SSH 에이전트도 사용�
 
 {{< callout type="warning" >}}
 **Remove SSH Host…**\ 는 연결된 컴퓨터의 에이전트와 터미널을 종료합니다. 에이전트와 터미널이 계속 실행되게 두려면 대화 상자에서 **Deregister linked LeapMux Worker**의 선택을 해제하세요. 컴퓨터가 연결되어 있지 않으면 에이전트가 보이지 않는 곳에서 계속 실행됩니다. 이 에이전트를 종료하려면 **Stop remote Worker daemon**을 선택하세요.
+
+이 컴퓨터가 사용자의 유일한 컴퓨터라면, 제거할 때 [워크스페이스 제목과 공유 메모리](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)도 잃게 됩니다.
 {{< /callout >}}
 
 ## 컴퓨터의 LeapMux 업데이트하기 {#update-leapmux-on-the-machine}

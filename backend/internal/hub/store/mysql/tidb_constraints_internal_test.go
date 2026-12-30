@@ -173,7 +173,7 @@ func TestEnforceTiDBConstraintsStopsWhenTheVersionIsUnreadable(t *testing.T) {
 
 	assert.Empty(t, s.statements, "an unknown server must receive no SET GLOBAL")
 	assert.Contains(t, log.messagesAt(slog.LevelWarn),
-		"could not read the database server version, so the TiDB constraint check did not run")
+		"could not read the database server version, so the TiDB constraint check did not run, and the transactions use the isolation level of MySQL")
 }
 
 func TestTiDBVariableIsOn(t *testing.T) {
@@ -184,5 +184,26 @@ func TestTiDBVariableIsOn(t *testing.T) {
 	}
 	for _, value := range []string{"OFF", "off", "0", "", "2"} {
 		assert.False(t, tidbVariableIsOn(value), "%q does not mean enforced", value)
+	}
+}
+
+// The caller gives the transactions of TiDB another isolation level, and the ones of MySQL
+// keep theirs. A failed privilege does not change which server it is.
+func TestEnforceTiDBConstraintsRecognizesTheServer(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		server scriptedTiDBServer
+		want   bool
+	}{
+		"TiDB":                     {scriptedTiDBServer{version: "8.0.11-TiDB-v8.1.0"}, true},
+		"TiDB without a privilege": {scriptedTiDBServer{version: "8.0.11-TiDB-v8.1.0", setErr: errors.New("access denied")}, true},
+		"MySQL":                    {scriptedTiDBServer{version: "8.0.36"}, false},
+		"an unknown server":        {scriptedTiDBServer{versionErr: errors.New("connection lost")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tc.want, enforceTiDBConstraintsOn(context.Background(), slog.New(&capturedLog{}), tc.server.server()))
+		})
 	}
 }

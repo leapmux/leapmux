@@ -233,6 +233,9 @@ func (svc *Service) buildAgentControlsFromPreloaded(
 		out = append(out, assembleAgentControlRequest(svc.Output.queries, plugin, agentID, provider, row.controlRequest(), row.ClaimToken, state, origin, capInlinePayload))
 	}
 	for _, answer := range awaitingAnswers {
+		if answer.ByLeapmux {
+			continue
+		}
 		key := controlRequestInstance{RequestID: answer.RequestID, ClaimToken: answer.ClaimToken}
 		if _, exists := seen[key]; exists {
 			continue
@@ -252,7 +255,8 @@ func (svc *Service) buildAgentControlsFromPreloaded(
 // buildAgentControlsList builds the active control list for one agent by
 // merging live pending requests (blocking in-memory + SQLite control_requests)
 // with unfinalized DELIVERED rows from control_response_answers. Gone PENDING
-// or UNCERTAIN answer rows are never resurrected.
+// or UNCERTAIN answer rows are never resurrected. An answer of LeapMux
+// itself is no request of the user, so it stays out of the list.
 func (svc *Service) buildAgentControlsList(
 	ctx context.Context,
 	agentID string,
@@ -282,6 +286,9 @@ func (svc *Service) buildAgentControlsList(
 		return out, err
 	}
 	for _, answer := range answers {
+		if answer.ByLeapmux {
+			continue
+		}
 		key := controlRequestInstance{RequestID: answer.RequestID, ClaimToken: answer.ClaimToken}
 		if _, exists := seen[key]; exists {
 			continue
@@ -372,9 +379,9 @@ func (svc *Service) agentStateLevel(
 	rootIDCache map[string]string,
 	todoCounts map[string]todoCountSummary,
 ) *leapmuxv1.AgentStateLevel {
-	return svc.agentStateLevelWithTurns(ctx, a, agentLevelInputs{
+	return svc.agentStateLevelWithFacts(ctx, a, agentLevelInputs{
 		rootCache: rootCache, rootIDCache: rootIDCache, todoCounts: todoCounts,
-		ended: svc.sessionTurnEnds(ctx, []db.Agent{*a}),
+		facts: svc.readAgentFacts(ctx, []db.Agent{*a}),
 	}, nil)
 }
 
@@ -384,11 +391,11 @@ type agentLevelInputs struct {
 	rootCache   map[string]*db.Agent
 	rootIDCache map[string]string
 	todoCounts  map[string]todoCountSummary
-	ended       map[string]bool
+	facts       agentFacts
 	presets     map[leapmuxv1.AgentProvider][]*leapmuxv1.PermissionPreset
 }
 
-func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, inputs agentLevelInputs, projection *privateActivityProjection) *leapmuxv1.AgentStateLevel {
+func (svc *Service) agentStateLevelWithFacts(ctx context.Context, a *db.Agent, inputs agentLevelInputs, projection *privateActivityProjection) *leapmuxv1.AgentStateLevel {
 	var rootAgentID string
 	var acceptsMessages, acceptsInterrupt bool
 	if a.ParentAgentID.Valid {
@@ -502,8 +509,11 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, i
 		RootAgentId:            rootAgentID,
 		QueuedInputDispatch:    svc.queuedInputDispatch(a, live.running),
 		ForkedFromAgentId:      a.ForkedFromAgentID,
-		SupportsFork:           svc.forkCapabilities(a, inputs.ended).UnavailableReason == "",
+		SupportsFork:           svc.forkCapabilities(a, inputs.facts.turnEnds).UnavailableReason == "",
 		SupportsAgentRestart:   svc.supportsAgentRestart(a),
+		RoleId:                 a.RoleID,
+		WithoutWorkspaceMemory: a.WithoutWorkspaceMemory,
+		QuietTurnEnd:           inputs.facts.quiet[a.ID],
 		ResumeHandle:           a.ResumeHandle,
 		PermissionPresets:      catalog,
 		ScratchId:              scratchID,
@@ -635,6 +645,7 @@ func (svc *Service) terminalStateLevel(rec *terminalRecord, generation uint64) *
 		Progress:          liveSig.progress,
 		Generation:        generation,
 		WorkspaceArchived: rec.WorkspaceArchived,
+		ScratchId:         rec.ScratchID,
 	}
 }
 
@@ -795,7 +806,8 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_SSH_HOSTS,
-		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO:
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO,
+		leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ)
@@ -803,6 +815,8 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
+	case automationsDomain:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ)
 	default:
 		return false
 	}
@@ -860,6 +874,9 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		return callerReadsTabType(caller, tabType)
 	case *leapmuxv1.WorkerStateUpdate_GitRepo:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ)
+	case *leapmuxv1.WorkerStateUpdate_ReviewChanged:
+		// The review is the work of the user, so it wakes no agent.
+		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ) && len(caller.Agents) == 0
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
 		tabType, err := tabPayloadType(v.TabPayloadRegistered.GetPayload())
 		if err != nil {
@@ -881,7 +898,8 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		return caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
-	case *leapmuxv1.WorkerStateUpdate_SshHostsChanged:
+	case *leapmuxv1.WorkerStateUpdate_SshHostsChanged,
+		*leapmuxv1.WorkerStateUpdate_AccountStore:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	case *leapmuxv1.WorkerStateUpdate_UserNotificationCleared:
 		return notificationDestinationVisible(caller, v.UserNotificationCleared.GetDestination())
@@ -892,6 +910,10 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 	case *leapmuxv1.WorkerStateUpdate_UsageQuota,
 		*leapmuxv1.WorkerStateUpdate_UsageLiveActivity:
 		return caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
+	case *leapmuxv1.WorkerStateUpdate_Automation,
+		*leapmuxv1.WorkerStateUpdate_AutomationRemoved,
+		*leapmuxv1.WorkerStateUpdate_AutomationRunsChanged:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ)
 	default:
 		return false
 	}
@@ -920,6 +942,8 @@ func liveCommandVisible(caller channel.Caller, c *leapmuxv1.WorkerLiveCommand) b
 				callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 		}
 		return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	case *leapmuxv1.WorkerLiveCommand_AutomationNotice:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_AUTOMATION_READ)
 	default:
 		return false
 	}
@@ -982,6 +1006,20 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_WORKER_INFO)
 		name, icon, color := svc.Identity()
 		appendUpdate(workerIdentityStateUpdate(name, icon, color))
+	}
+	if svc.AccountStore != nil && wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE) {
+		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE)
+		appendUpdate(accountStoreUpdate(svc.AccountStore.Level(ctx)))
+	}
+	if wantDomain(automationsDomain) && svc.Queries != nil {
+		captureVersions(automationsDomain)
+		levels, err := svc.automations.levelsForSnapshot(ctx)
+		if err != nil {
+			return failSnapshot("list the Automations", err)
+		}
+		for _, level := range levels {
+			appendUpdate(automationUpdate(level))
+		}
 	}
 
 	// Determine open agent and terminal IDs once if any of AGENTS / CONTROLS /
@@ -1059,14 +1097,14 @@ func (svc *Service) buildPrivateEventsSnapshot(
 
 		inputs := agentLevelInputs{
 			rootCache: rootCache, rootIDCache: rootIDCache, todoCounts: todoCounts,
-			ended: svc.sessionTurnEnds(ctx, openAgents), presets: opts.presets,
+			facts: svc.readAgentFacts(ctx, openAgents), presets: opts.presets,
 		}
 		var coldGitDirs []string
 		for i := range openAgents {
 			if err := ctx.Err(); err != nil {
 				return failSnapshot("build agent levels", err)
 			}
-			level := svc.agentStateLevelWithTurns(ctx, &openAgents[i], inputs, projection)
+			level := svc.agentStateLevelWithFacts(ctx, &openAgents[i], inputs, projection)
 			appendUpdate(&leapmuxv1.WorkerStateUpdate{
 				Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level},
 			})
@@ -1333,8 +1371,8 @@ func (svc *Service) readPrivatePriority(ctx context.Context, caller channel.Call
 			if err != nil {
 				return nil
 			}
-			level := svc.agentStateLevelWithTurns(ctx, &rows[0], agentLevelInputs{
-				rootCache: cache, rootIDCache: roots, ended: svc.sessionTurnEnds(ctx, rows), presets: opts.presets,
+			level := svc.agentStateLevelWithFacts(ctx, &rows[0], agentLevelInputs{
+				rootCache: cache, rootIDCache: roots, facts: svc.readAgentFacts(ctx, rows), presets: opts.presets,
 			}, projection)
 			return &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_AgentState{AgentState: level}}
 		}

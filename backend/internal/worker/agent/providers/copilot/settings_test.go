@@ -219,7 +219,7 @@ func TestNativeCopilotExternalLevelWithoutAChoiceIsObserved(t *testing.T) {
 func TestNativeCopilotContextClearWithoutAChoiceStoresNothing(t *testing.T) {
 	a, requests, sink := startEffortCopilot(t, agent.Options{Options: optionmap.Map{agent.OptionIDModel: "probe-model"}},
 		"LEAPMUX_TEST_COPILOT_DEFAULT_EFFORT=medium")
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Empty(t, surfacedEffort(a))
 	assert.Equal(t, "medium", observedEffort(a))
@@ -444,7 +444,7 @@ func TestNativeCopilotRefusedAutoStaysUnresolved(t *testing.T) {
 // on it again.
 func TestNativeCopilotContextClearStatesAutoAgain(t *testing.T) {
 	a, requests, _ := startEffortCopilot(t, agent.Options{Options: optionmap.Map{agent.OptionIDModel: "probe-model", agent.OptionIDEffort: agent.EffortAuto}})
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, agent.EffortAuto, surfacedEffort(a))
 	switches := copilotRequestsNamed(t, requests, "session.model.switchTo")
@@ -546,9 +546,9 @@ func TestNativeCopilotFleetIsALocalSetting(t *testing.T) {
 		assert.Equal(t, "true", provider.SettingsSnapshot().SurfacedOptions[copilotOptionFleet], "a refused value keeps the current one")
 	}
 
-	clearer, ok := provider.(interface{ ClearContext() (string, error) })
+	clearer, ok := provider.(interface{ ClearContext(string) (string, error) })
 	require.True(t, ok)
-	_, err = clearer.ClearContext()
+	_, err = clearer.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "true", provider.SettingsSnapshot().SurfacedOptions[copilotOptionFleet], "a replaced session keeps Fleet")
 

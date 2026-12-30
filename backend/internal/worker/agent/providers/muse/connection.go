@@ -34,6 +34,9 @@ func prepareConnection(ctx context.Context, opts agent.Options, registration age
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	pinned := []string{"MUSE_NO_AUTO_UPDATE=1"}
+	if opts.SharedMemory {
+		pinned = append(pinned, ownMemoryOff)
+	}
 	prepared, err := launch.Wrap(ctx, shellwrap.WrapSpec{
 		Shell: opts.Shell, LoginShell: opts.LoginShell, Launch: spec,
 		BaseArgs: args, WorkingDir: opts.WorkingDir, SetEnv: pinned, Environment: env,

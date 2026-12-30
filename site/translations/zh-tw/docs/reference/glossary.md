@@ -3,7 +3,7 @@ title: "詞彙表"
 description: "LeapMux 及其文件中各個術語的意義，從 agent 到 worktree。每個詞條都有簡短的定義，以及說明頁面的連結。"
 type: docs
 weight: 6
-source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
+source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
 ---
 
 本頁定義 LeapMux 及其文件使用的術語。每個詞條都連結至提供詳細說明的頁面。
@@ -12,7 +12,7 @@ source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 
 ### Active client（使用中的用戶端） {#active-client}
 
-您在所有裝置中最後使用的那一個視窗或網頁瀏覽器分頁。代理程式完成回合時，只有使用中的用戶端會播放音效。請參閱[管理工作空間](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
+您在所有裝置中最後使用的那一個視窗或網頁瀏覽器分頁。代理程式完成回合時，只有使用中的用戶端會播放音效。請參閱[回合結束時播放音效](/docs/workspace/attention/#hear-when-a-turn-ends)。
 
 ### Agent（代理程式） {#agent}
 
@@ -42,7 +42,15 @@ Hub 上描述[應用程式](#app)的項目：應用程式的名稱、可以返�
 
 存放相關 [artifact](#artifact) 的資料夾，例如一次測試執行的螢幕擷取畫面與報告。群組中可以包含子群組，其中的每個 artifact 都會保留各自的版本。請參閱 [Artifact 群組](/docs/workspace/artifact-groups/)。
 
+### Automation（自動化） {#automation}
+
+在您的其中一台 Worker 上定期執行的任務，會依排程或在檢查命令失敗時啟動程式開發代理程式。每個自動化都有專屬的工作空間，並會保留其執行清單。請參閱[自動化](/docs/automations/)。
+
 ## B {#b}
+
+### Branch prefix（分支前綴） {#branch-prefix}
+
+使用 **Create New Worktree** 或 **Create New Branch** 時，[自動化](#automation)為每次執行產生的分支名稱的固定開頭，例如 `automation/ci`。請參閱[建立自動化](/docs/automations/create-an-automation/)。
 
 ### Browser tab（瀏覽器分頁） {#browser-tab}
 
@@ -65,6 +73,10 @@ Hub 上描述[應用程式](#app)的項目：應用程式的名稱、可以返�
 ### Composer {#composer}
 
 聊天下方的訊息輸入框，包含 **+** 選單、**Send** 按鈕與狀態列。請參閱[與代理程式聊天](/docs/agents/chat/)。
+
+### Condition（條件） {#condition}
+
+[自動化](#automation)上選用的 **Only if** shell 命令，會在每次排程執行或檢查觸發的執行之前執行。結束代碼為 `0` 時允許執行，為 `1` 時略過執行，為 `2` 以上則視為錯誤。請參閱[檢查與條件](/docs/automations/checks/)。
 
 ### Connected app（已連結的應用程式） {#connected-app}
 
@@ -102,6 +114,10 @@ Hub 用來顯示[應用程式](#app)所要求權限的頁面，其中有 **Deny*
 
 從您的應用程式到 Worker 的加密，因此兩者之間的 Hub 無法讀取您的聊天內容、終端機與檔案。所使用的演算法也能抵禦量子電腦。請參閱[信任模型](/docs/security/trust-model/)。
 
+### Event（事件） {#event}
+
+**Starts on** 下方的排程或檢查命令，用來啟動[自動化](#automation)的一次[執行](#run)。同一個自動化上的多個事件屬於 OR 關係。請參閱[建立自動化](/docs/automations/create-an-automation/)。
+
 ## F {#f}
 
 ### Floating window（浮動視窗） {#floating-window}
@@ -130,7 +146,7 @@ LeapMux 中您看得到的部分，也就是瀏覽器中的網頁，或 LeapMux 
 
 ### Hub {#hub}
 
-將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、工作空間與版面配置，但不儲存您的聊天內容或檔案。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
+將瀏覽器與 Worker 連接起來的伺服器。Hub 儲存帳號、工作空間與版面配置。對於您的聊天內容、檔案、工作空間標題與共享記憶，Hub 只能看到加密後的形式。請參閱 [LeapMux 的運作方式](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -143,6 +159,10 @@ LeapMux 中您看得到的部分，也就是瀏覽器中的網頁，或 LeapMux 
 ### Landmark（標記點） {#landmark}
 
 聊天中可以直接跳至的位置，例如您的某則訊息、錯誤或回合的結尾。請參閱[在較長的聊天中尋找特定位置](/docs/agents/transcript-navigation/)。
+
+### Launch defaults（啟動預設值） {#launch-defaults}
+
+在 **Preferences → Agents** 中適用於整個帳號的初始代理程式、模型、推理強度與權限設定，涵蓋新的代理程式分頁、由其他代理程式開啟的代理程式，以及新的自動化。請參閱[啟動預設值](/docs/agents/permissions/#launch-defaults)。
 
 ### Launcher（啟動器） {#launcher}
 
@@ -182,7 +202,7 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ### Pin（釘選） {#pin}
 
-讓項目保持在原處的標記。釘選的分頁會保留在清單最前面，取消釘選之前無法關閉。請參閱[分頁](/docs/workspace/tabs/#pin-a-tab)。釘選的 checkout 在其最後一個分頁關閉後，仍會保留在側邊欄中。請參閱[管理工作空間](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。釘選的金鑰是您的裝置所信任的 Worker 金鑰。請參閱[您的機器（Worker）](/docs/machines/workers/)。
+讓項目保持在原處的標記。釘選的分頁會保留在清單最前面，取消釘選之前無法關閉。請參閱[分頁](/docs/workspace/tabs/#pin-a-tab)。釘選的工作空間會顯示在其他工作空間的上方。請參閱[管理工作空間](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)。釘選的 checkout 在其最後一個分頁關閉後，仍會保留在側邊欄中。請參閱[管理工作空間](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。釘選的金鑰是您的裝置所信任的 Worker 金鑰。請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
 ### Primary folder（主要資料夾） {#primary-folder}
 
@@ -204,15 +224,27 @@ LeapMux 的命令列。您在應用程式中執行的操作，都可以透過此
 
 ## R {#r}
 
+### Random delay（隨機延遲） {#random-delay}
+
+[自動化](#automation)事件的排程時間之後的選用時間範圍，LeapMux 會在該範圍內為每次執行隨機挑選啟動時刻。請參閱[透過 Start（隨機延遲）分散執行時間](/docs/automations/create-an-automation/#spread-runs-with-start-random-delay)。
+
 ### Registration key（註冊金鑰） {#registration-key}
 
 允許一台機器不經瀏覽器核准就加入 Hub 的金鑰。此金鑰供指令碼使用，只能使用一次，有效期間為 {{< duration registration-key-ttl >}}。請參閱[透過指令碼註冊](/docs/self-hosting/managing-workers/#register-from-a-script)。
+
+### Role（角色） {#role}
+
+您在帳號或儲存庫內的 `.leapmux/conf/roles.yaml` 中為代理程式定義的職務，例如「Reviewer」（審查者）。角色包含指示、選用的 **When to use it** 說明，以及依序排列的代理程式清單（程式、模型、推理強度、權限、選項、機器與作業系統）。帳號角色也具有角色層級的共享記憶；儲存庫角色則沒有。請參閱[為代理程式指定角色](/docs/workspace/shared-memory/#give-an-agent-a-role)。
+
+### Run（執行） {#run}
+
+[自動化](#automation)的一次運作，包含其主要的代理程式分頁、在同一個 Worker 上開啟的所有子分頁，以及所建立的臨時 worktree 或 Scratch 資料夾。請參閱[執行、清理與代理程式的變更](/docs/automations/runs/)。
 
 ## S {#s}
 
 ### Scratch folder（Scratch 資料夾） {#scratch-folder}
 
-LeapMux 建立的新資料夾，供您在儲存庫之外進行實驗。關閉分頁後，其中的檔案仍會留在機器上，LeapMux 絕不會刪除這些檔案。請參閱[啟動代理程式](/docs/agents/start-an-agent/#work-without-a-project)。
+LeapMux 建立的新資料夾，供您在儲存庫之外進行實驗。關閉分頁後，其中的檔案仍會留在機器上，直到您選擇刪除該資料夾為止。請參閱[啟動代理程式](/docs/agents/start-an-agent/#work-without-a-project)。
 
 ### Scroll rail（捲動軌道） {#scroll-rail}
 
@@ -227,6 +259,10 @@ LeapMux 建立的新資料夾，供您在儲存庫之外進行實驗。關閉分
 代理程式已儲存的對話。工作階段會留在代理程式所在的機器上，您可以在重新啟動後繼續該對話。請參閱[重新啟動、繼續與分叉](/docs/agents/restart-and-fork/)。
 
 對您的帳號而言，工作階段是指一個瀏覽器的登入狀態，或 LeapMux Desktop 在一台電腦上的登入狀態。請參閱[登出其他裝置](/docs/preferences/account/#sign-out-another-device)。
+
+### Shared memory（共享記憶） {#shared-memory}
+
+您的所有代理程式都會讀取的事實與指示，不論代理程式來自哪家廠商。一個條目就是一項事實。您的每台機器都會保存完整的共享記憶。請參閱[共享記憶與角色](/docs/workspace/shared-memory/)。
 
 ### Snapshot（快照） {#snapshot}
 
@@ -284,9 +320,13 @@ LeapMux Desktop 的第一個畫面，您可以在其中選取 **Solo** 或 **Dis
 
 在機器上執行代理程式與終端機的程式。Worker 會保存聊天內容，並讀取該機器上的檔案。請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
+### Working folder（工作資料夾） {#working-folder}
+
+代理程式或終端機工作時所在的資料夾。每個分頁都有自己的工作資料夾，因此一個工作空間可以使用許多工作資料夾。請參閱[開啟分頁](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
+
 ### Workspace（工作空間） {#workspace}
 
-由一組分頁組成，具有自己的名稱與版面配置。在您登入的每部裝置上，您的工作空間看起來都相同。請參閱[管理工作空間](/docs/workspace/workspaces/)。
+用於一項工作的一組分頁，有自己的標題與版面配置。其中的分頁可以使用您任何一台機器上的任何資料夾。標題由您的 Worker 保存，Hub 無法讀取。在您登入的每部裝置上，您的工作空間看起來都相同。請參閱[管理工作空間](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

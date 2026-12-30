@@ -1,10 +1,16 @@
+import type { NotificationToastContent } from '~/components/common/Toast'
+import type { UseWorkspaceOperationsProps } from '~/components/shell/useWorkspaceOperations'
+import type { CheckoutPlace } from '~/components/workspace/workspaceTabTree.model'
 import type { Section, SectionItem } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { Tab } from '~/stores/tab.types'
+import type { RenameResult, WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
+import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { provideAutomationShell } from '~/components/automation/automationShell'
 import { useWorkspaceOperations } from '~/components/shell/useWorkspaceOperations'
 import {
   resetWorkspaceListStateForTests,
@@ -12,15 +18,20 @@ import {
   setWorkspaceSortOrder,
   toggleSectionFilter,
 } from '~/components/workspace/workspaceListState'
+import { AutomationChangeKind } from '~/generated/proto/leapmux/v1/automation_pb'
 import { TabType, WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { CleanupWorkspaceResponseSchema } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { DeleteWorkspaceResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_WORKSPACE_MRU, localStorageClearForTests, localStorageSet, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { laneClientId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { createSectionStore } from '~/stores/section.store'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred, settle } from '~/test-support/async'
+import { automationSpec } from '~/test-support/automationForm'
 import { TEST_USER_ID } from '~/test-support/testAccount'
+import { fakeWorkspaceTitles, setFakeTitle, titledWorkspace } from '~/test-support/workspaceTitles'
 import { readWorkspaceMru } from './workspaceSwitcher'
 
 interface TabRefLike { tabType: TabType, tabId: string }
@@ -41,24 +52,19 @@ interface DeleteWorkspaceRequestLike {
   clientSeq?: bigint
 }
 
-interface RenameWorkspaceRequestLike {
-  workspaceId: string
-  title: string
-  clientId?: string
-  clientSeq?: bigint
-}
-
 const mockDeleteWorkspace = vi.fn<(req: DeleteWorkspaceRequestLike) => Promise<{ workerTabs: WorkerTabsLike[] }>>()
-const mockRenameWorkspace = vi.fn<(req: RenameWorkspaceRequestLike) => Promise<unknown>>()
+const mockSetWorkspacePinned = vi.fn<(req: { workspaceId: string, pinned: boolean }) => Promise<unknown>>()
 const mockCleanupWorkspace = vi.fn<(workerId: string, req: { tabs: TabRefLike[] }) => Promise<unknown>>()
 const mockMoveWorkspace = vi.fn<(req: MoveWorkspaceRequestLike) => Promise<unknown>>()
+const mockDeleteScratchFolder = vi.fn<(workerId: string, req: { scratchId: string }) => Promise<unknown>>()
 const mockShowWarnToast = vi.fn()
+const mockShowWarningNotificationToast = vi.fn<(content: NotificationToastContent, err?: unknown) => void>()
 const mockShowStickyWarnToast = vi.fn()
 
 vi.mock('~/api/clients', () => ({
   workspaceClient: {
     deleteWorkspace: async (req: DeleteWorkspaceRequestLike) => create(DeleteWorkspaceResponseSchema, await mockDeleteWorkspace(req)),
-    renameWorkspace: (...args: unknown[]) => mockRenameWorkspace(...args as [RenameWorkspaceRequestLike]),
+    setWorkspacePinned: (...args: unknown[]) => mockSetWorkspacePinned(...args as [{ workspaceId: string, pinned: boolean }]),
     // Stubbed, and its ABSENCE used to hide a bug: `moveWorkspace` threw on
     // `undefined.moveWorkspace`, the hook's own catch swallowed it into a
     // toast, and every test that moved a workspace passed for the wrong
@@ -67,7 +73,18 @@ vi.mock('~/api/clients', () => ({
   },
 }))
 
+const mockCopyText = vi.hoisted(() => vi.fn())
+vi.mock('~/lib/clipboard', async importOriginal => ({
+  ...await importOriginal<typeof import('~/lib/clipboard')>(),
+  copyTextToClipboard: mockCopyText,
+}))
+
+const automationRpc = vi.hoisted(() => ({ changeAutomationState: vi.fn(), getAutomation: vi.fn(), saveAutomation: vi.fn() }))
 vi.mock('~/api/workerRpc', () => ({
+  workerAutomation: automationRpc,
+  workerPrivate: {
+    deleteScratchFolder: (...args: unknown[]) => mockDeleteScratchFolder(...args as [string, { scratchId: string }]),
+  },
   workerTab: {
     cleanupWorkspace: (...args: unknown[]) =>
       mockCleanupWorkspace(...args as [string, { tabs: TabRefLike[] }]),
@@ -76,11 +93,16 @@ vi.mock('~/api/workerRpc', () => ({
 
 vi.mock('~/components/common/Toast', () => ({
   showWarnToast: (...args: unknown[]) => mockShowWarnToast(...args),
+  showWarnToastWithLoggedCause: (...args: unknown[]) => mockShowWarnToast(...args),
+  showWarningNotificationToast: (...args: unknown[]) => mockShowWarningNotificationToast(...args as [NotificationToastContent, unknown]),
   showStickyWarnToast: (...args: unknown[]) => mockShowStickyWarnToast(...args),
 }))
 
 interface HarnessOpts {
+  onConfirmDelete?: UseWorkspaceOperationsProps['onConfirmDelete']
+  titles?: WorkspaceTitlesStore
   onDeleteWorkspace?: (deletedId: string) => void
+  isWorkerOnline?: (workerId: string) => boolean
 }
 
 /**
@@ -96,6 +118,8 @@ function harness(opts: HarnessOpts = {}) {
   return createRoot(dispose => ({
     dispose,
     ops: useWorkspaceOperations({
+      isWorkerOnline: opts.isWorkerOnline ?? (() => true),
+      titles: opts.titles ?? fakeWorkspaceTitles(),
       workspaces: () => [] as Workspace[],
       activeWorkspaceId: () => null,
       sectionStore: createSectionStore(),
@@ -105,6 +129,9 @@ function harness(opts: HarnessOpts = {}) {
       onDeleteWorkspace: opts.onDeleteWorkspace ?? (() => {}),
       getTabMru: () => undefined,
       getMruVersion: () => 0,
+      ...(opts.onConfirmDelete !== undefined
+        ? { onConfirmDelete: opts.onConfirmDelete }
+        : {}),
     }),
   }))
 }
@@ -320,6 +347,8 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          isWorkerOnline: () => true,
+          titles: fakeWorkspaceTitles(),
           workspaces: () => [
             ws('ws-1'),
             ws('ws-2'),
@@ -367,6 +396,8 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          isWorkerOnline: () => true,
+          titles: fakeWorkspaceTitles(),
           workspaces: () => [
             ws('ws-1'),
             ws('ws-2'),
@@ -399,7 +430,7 @@ describe('useWorkspaceOperations deleteWorkspace', () => {
 // ---------------------------------------------------------------------------
 
 function ws(id: string): Workspace {
-  return { id, title: id } as Workspace
+  return titledWorkspace(id, id)
 }
 
 function section(id: string, sectionType: SectionType): Section {
@@ -420,6 +451,8 @@ function groupsFor(workspaces: Workspace[], sections: Section[], items: SectionI
     sectionStore.setSections(sections)
     sectionStore.setItems(items)
     const ops = useWorkspaceOperations({
+      isWorkerOnline: () => true,
+      titles: fakeWorkspaceTitles(),
       workspaces: () => workspaces,
       activeWorkspaceId: () => null,
       sectionStore,
@@ -558,35 +591,37 @@ describe('useWorkspaceOperations buildSectionGroups', () => {
 /**
  * `renameWorkspace` sends the CLEANED title, not the raw one.
  *
- * The hub applies `validate.SanitizeName` to whatever arrives, so a raw send
- * left the sidebar showing one name while the hub stored another until the
- * next refresh overwrote it. The gap widened when the rule started to FOLD: a
- * plain double space is a far more common typo than a control character was.
+ * The Worker applies `validate.SanitizeName` to whatever arrives, so a raw send
+ * would compare as a change although the title stays the same.
  */
 describe('useWorkspaceOperations renameWorkspace', () => {
+  const rename = vi.fn<WorkspaceTitlesStore['rename']>()
+  const titles = () => fakeWorkspaceTitles({ rename })
   beforeEach(() => {
-    mockRenameWorkspace.mockReset()
-    mockRenameWorkspace.mockResolvedValue({})
+    rename.mockReset()
+    rename.mockResolvedValue({ kind: 'renamed' })
     mockShowWarnToast.mockReset()
   })
 
   it('tracks loading per workspace while a rename request is in flight', async () => {
-    const held = deferred<unknown>()
-    mockRenameWorkspace.mockReturnValueOnce(held.promise)
-    const h = harness()
+    const held = deferred<RenameResult>()
+    rename.mockReturnValueOnce(held.promise)
+    const h = harness({ titles: titles() })
+    titledWorkspace('a', 'Old A')
     const pending = h.ops.renameWorkspace('a', 'First')
     expect(h.ops.isWorkspaceLoading('a')).toBe(true)
     expect(h.ops.isWorkspaceLoading('b')).toBe(false)
-    held.resolve({})
+    held.resolve({ kind: 'renamed' })
     await pending
-    expect(mockRenameWorkspace).toHaveBeenCalledTimes(1)
+    expect(rename).toHaveBeenCalledTimes(1)
     expect(h.ops.isWorkspaceLoading('a')).toBe(false)
     h.dispose()
   })
 
-  async function rename(typed: string) {
-    const h = harness()
+  async function type(typed: string) {
+    const h = harness({ titles: titles() })
     try {
+      titledWorkspace('ws-1', 'Old')
       await h.ops.renameWorkspace('ws-1', typed)
     }
     finally {
@@ -603,18 +638,55 @@ describe('useWorkspaceOperations renameWorkspace', () => {
     ['an invisible format character', 'Auth\u200Bfix', 'Authfix'],
     ['a control character', 'Auth\u0000fix', 'Authfix'],
   ])('sends the cleaned title when the input carries %s', async (_label, typed, stored) => {
-    await rename(typed)
-    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-1', title: stored }))
+    await type(typed)
+    expect(rename).toHaveBeenCalledExactlyOnceWith('ws-1', stored, 'change-of-Old')
   })
 
-  // The punctuation the rule now KEEPS must reach the hub untouched, so the
+  // The punctuation the rule now KEEPS must reach the Worker untouched, so the
   // clean does not become a second, stricter character ban on this side.
   it('sends visible punctuation unchanged', async () => {
-    await rename('100% of $HOME "quoted"')
-    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({
-      workspaceId: 'ws-1',
-      title: '100% of $HOME "quoted"',
-    }))
+    await type('100% of $HOME "quoted"')
+    expect(rename.mock.lastCall![1]).toBe('100% of $HOME "quoted"')
+  })
+
+  it('sends nothing for the same title', async () => {
+    await type(' Old ')
+    expect(rename).not.toHaveBeenCalled()
+  })
+
+  // The title can change while the editor is open, and the user did not see the new one.
+  it('states the title that the user saw when the editor opened', async () => {
+    const h = harness({ titles: titles() })
+    titledWorkspace('ws-1', 'Old')
+    setFakeTitle('ws-1', { kind: 'known', title: 'Release 1.5', changeId: 'other' })
+    await h.ops.renameWorkspace('ws-1', 'New', { title: 'Old', changeId: 'change-of-Old' })
+    expect(rename).toHaveBeenCalledExactlyOnceWith('ws-1', 'New', 'change-of-Old')
+    h.dispose()
+  })
+
+  it('gives a title to a workspace that has none', async () => {
+    const h = harness({ titles: titles() })
+    titledWorkspace('ws-1')
+    setFakeTitle('ws-1', { kind: 'known', title: '', changeId: '' })
+    await h.ops.renameWorkspace('ws-1', 'New')
+    expect(rename).toHaveBeenCalledExactlyOnceWith('ws-1', 'New', '')
+    h.dispose()
+  })
+
+  it.each([
+    ['shows the title of the other device', 'Release 1.5', ['Another device renamed this workspace to "Release 1.5".']],
+    ['says nothing when the other device chose the same title', 'New', undefined],
+  ])('after an earlier rename %s', async (_label, other, toast) => {
+    rename.mockResolvedValue({ kind: 'conflict', title: { kind: 'known', title: other, changeId: 'x' } })
+    await type('New')
+    expect(mockShowWarnToast.mock.lastCall).toEqual(toast)
+  })
+
+  it('says so when the rename fails', async () => {
+    const failure = new Error('offline')
+    rename.mockRejectedValue(failure)
+    await type('New')
+    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to rename workspace', failure)
   })
 
   // A title that cleans to nothing is not a rename. It takes the same answer
@@ -624,8 +696,94 @@ describe('useWorkspaceOperations renameWorkspace', () => {
     ['only whitespace', '   '],
     ['only invisible characters', '\u200B\uFEFF\u00AD'],
   ])('sends nothing for %s', async (_label, typed) => {
-    await rename(typed)
-    expect(mockRenameWorkspace).not.toHaveBeenCalled()
+    await type(typed)
+    expect(rename).not.toHaveBeenCalled()
+  })
+})
+
+describe('useWorkspaceOperations deleteWorkspace with a scratch folder', () => {
+  const folder = (workerId: string, scratchId = 's1') => ({ workerId, scratchId, path: `/data/scratch/${scratchId}` })
+  const workerTabs = ['w1', 'w2'].map(workerId => ({ workerId, tabs: [{ tabType: TabType.TERMINAL, tabId: `t-${workerId}` }] }))
+  const choose = (...scratchFolders: ReturnType<typeof folder>[]) => harness({ onConfirmDelete: async () => ({ scratchFolders }) })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDeleteWorkspace.mockResolvedValue({ workerTabs })
+    mockCleanupWorkspace.mockResolvedValue(create(CleanupWorkspaceResponseSchema))
+    mockDeleteScratchFolder.mockResolvedValue({})
+  })
+
+  it('deletes only the chosen folder, after the cleanup of its Worker', async () => {
+    const cleanup = deferred<unknown>()
+    mockCleanupWorkspace.mockImplementation(workerId => workerId === 'w1'
+      ? cleanup.promise
+      : Promise.resolve(create(CleanupWorkspaceResponseSchema)))
+    const h = choose(folder('w1'))
+    const deleting = h.ops.deleteWorkspace('ws-1')
+    await settle()
+    expect(mockDeleteScratchFolder).not.toHaveBeenCalled()
+    cleanup.resolve(create(CleanupWorkspaceResponseSchema))
+    await deleting
+    expect(mockDeleteScratchFolder).toHaveBeenCalledOnce()
+    expect(mockDeleteScratchFolder.mock.calls[0]!.slice(0, 2)).toEqual(['w1', { scratchId: 's1' }])
+    expect(mockShowWarningNotificationToast).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('deletes no folder that the user did not choose, and nothing after a cancel', async () => {
+    const kept = choose()
+    await kept.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteScratchFolder).not.toHaveBeenCalled()
+    kept.dispose()
+
+    mockDeleteWorkspace.mockClear()
+    const cancelled = harness({ onConfirmDelete: async () => undefined })
+    await cancelled.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteWorkspace).not.toHaveBeenCalled()
+    cancelled.dispose()
+  })
+
+  it('deletes no folder when the Hub refuses to delete the workspace', async () => {
+    mockDeleteWorkspace.mockRejectedValue(new Error('refused'))
+    const h = choose(folder('w1'))
+    await h.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteScratchFolder).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it.each([
+    ['the Worker refuses', () => mockDeleteScratchFolder.mockRejectedValue(new Error('a tab uses this folder')), 1, 'a tab uses this folder'],
+    ['the cleanup of its Worker fails', () => mockCleanupWorkspace.mockRejectedValue(new Error('channel closed')), 0, 'channel closed'],
+  ])('says that the folder stays when %s, and offers its path', async (_label, fail, requests, reason) => {
+    fail()
+    const onDeleteWorkspace = vi.fn()
+    const h = harness({ onDeleteWorkspace, onConfirmDelete: async () => ({ scratchFolders: [folder('w1')] }) })
+    await h.ops.deleteWorkspace('ws-1')
+    expect(mockDeleteScratchFolder).toHaveBeenCalledTimes(requests)
+    expect(mockShowWarningNotificationToast).toHaveBeenCalledOnce()
+    const [content] = mockShowWarningNotificationToast.mock.calls[0]!
+    expect(content.title).toBe('The scratch folder was not deleted.')
+    expect(content.body).toContain(reason)
+    expect(content.body).toContain('/data/scratch/s1')
+    expect(content.destination?.label).toBe('Copy Path')
+    content.destination!.run()
+    expect(mockCopyText).toHaveBeenCalledExactlyOnceWith('/data/scratch/s1')
+    // The workspace is gone in any case.
+    expect(onDeleteWorkspace).toHaveBeenCalledExactlyOnceWith('ws-1')
+    h.dispose()
+  })
+
+  it('does not delay the list by a Worker that waits for a stopping tab', async () => {
+    const waiting = deferred<unknown>()
+    mockDeleteScratchFolder.mockReturnValue(waiting.promise)
+    const onDeleteWorkspace = vi.fn()
+    const h = harness({ onDeleteWorkspace, onConfirmDelete: async () => ({ scratchFolders: [folder('w1')] }) })
+    const deleting = h.ops.deleteWorkspace('ws-1')
+    await settle()
+    expect(onDeleteWorkspace).toHaveBeenCalledOnce()
+    waiting.resolve({})
+    await deleting
+    h.dispose()
   })
 })
 
@@ -640,10 +798,15 @@ describe('useWorkspaceOperations renameWorkspace', () => {
 function bulkHarness(archivedIds: readonly string[], opts: {
   onConfirmArchive?: (workspaceId: string) => Promise<boolean>
   onConfirmEmptyArchive?: (count: number) => Promise<boolean>
-  onConfirmDelete?: (workspaceId: string) => Promise<boolean>
+  onConfirmDelete?: UseWorkspaceOperationsProps['onConfirmDelete']
   onRefreshWorkspaces?: () => void
   loadSections?: () => Promise<void>
   onPostArchiveWorkspace?: (workspaceId: string) => void
+  onConfirmArchiveCheckout?: () => Promise<boolean>
+  moveCheckout?: UseWorkspaceOperationsProps['moveCheckout']
+  titles?: WorkspaceTitlesStore
+  isWorkerOnline?: (workerId: string) => boolean
+  onDeleteWorkspace?: (deletedId: string) => void
 } = {}) {
   const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
   const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
@@ -652,16 +815,24 @@ function bulkHarness(archivedIds: readonly string[], opts: {
     sectionStore.setSections([inProgress, archived])
     sectionStore.setItems(archivedIds.map((id, i) => item(id, 's-archived', `p${i}`)))
     const ops = useWorkspaceOperations({
+      isWorkerOnline: opts.isWorkerOnline ?? (() => true),
+      titles: opts.titles ?? fakeWorkspaceTitles(),
       workspaces: () => archivedIds.map(ws),
       activeWorkspaceId: () => null,
       sectionStore,
       loadSections: opts.loadSections ?? (async () => {}),
       onSelectWorkspace: () => {},
       onRefreshWorkspaces: opts.onRefreshWorkspaces ?? (() => {}),
-      onDeleteWorkspace: () => {},
+      onDeleteWorkspace: opts.onDeleteWorkspace ?? (() => {}),
       getTabMru: () => undefined,
       getMruVersion: () => 0,
       // The optional callbacks stay omitted when the harness passed none.
+      ...(opts.onConfirmArchiveCheckout !== undefined
+        ? { onConfirmArchiveCheckout: opts.onConfirmArchiveCheckout }
+        : {}),
+      ...(opts.moveCheckout !== undefined
+        ? { moveCheckout: opts.moveCheckout }
+        : {}),
       ...(opts.onConfirmDelete !== undefined
         ? { onConfirmDelete: opts.onConfirmDelete }
         : {}),
@@ -1224,7 +1395,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
     // a single-slot dialog state, so N concurrent opens drop N-1 resolvers and
     // those awaits never settle.
     const onConfirmEmptyArchive = vi.fn(async () => true)
-    const onConfirmDelete = vi.fn(async () => true)
+    const onConfirmDelete = vi.fn(async () => ({ scratchFolders: [] }))
     const h = bulkHarness(['w1', 'w2', 'w3'], { onConfirmEmptyArchive, onConfirmDelete })
 
     await h.ops.emptyArchive()
@@ -1346,7 +1517,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
   it('still refreshes once for a single delete', async () => {
     const onRefreshWorkspaces = vi.fn()
     const h = bulkHarness(['w1'], {
-      onConfirmDelete: async () => true,
+      onConfirmDelete: async () => ({ scratchFolders: [] }),
       onRefreshWorkspaces,
     })
 
@@ -1399,6 +1570,8 @@ describe('useWorkspaceOperations emptyArchive', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          isWorkerOnline: () => true,
+          titles: fakeWorkspaceTitles(),
           workspaces: () => [
             ws('ws-1'),
             ws('arch-1'),
@@ -1448,6 +1621,8 @@ describe('useWorkspaceOperations emptyArchive', () => {
       return {
         dispose,
         ops: useWorkspaceOperations({
+          isWorkerOnline: () => true,
+          titles: fakeWorkspaceTitles(),
           workspaces: () => [
             ws('ws-1'),
             ws('arch-2'),
@@ -1483,12 +1658,10 @@ describe('useWorkspaceOperations emptyArchive', () => {
 
 function viewOrder(
   titles: readonly string[],
-  opts: { mru?: Record<string, number> } = {},
+  opts: { mru?: Record<string, number>, names?: Record<string, string[]> } = {},
 ): { ids: () => string[], dispose: () => void } {
   const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
-  const workspaces = titles.map((title, i) => create(WorkspaceSchema, {
-    id: `w${i}`,
-    title,
+  const workspaces = titles.map((title, i) => titledWorkspace(`w${i}`, title, {
     createdAt: timestampFromMs(Date.UTC(2026, i, 1)),
   }))
   return createRoot((dispose) => {
@@ -1496,6 +1669,8 @@ function viewOrder(
     sectionStore.setSections([inProgress])
     sectionStore.setItems(workspaces.map((w, i) => item(w.id, 's-progress', `p${i}`)))
     const ops = useWorkspaceOperations({
+      isWorkerOnline: () => true,
+      titles: fakeWorkspaceTitles(),
       workspaces: () => workspaces,
       activeWorkspaceId: () => null,
       sectionStore,
@@ -1503,6 +1678,7 @@ function viewOrder(
       onSelectWorkspace: () => {},
       onRefreshWorkspaces: () => {},
       onDeleteWorkspace: () => {},
+      searchableNames: id => opts.names?.[id] ?? [],
       getTabsForWorkspace: (wsId: string) => {
         const mru = opts.mru?.[wsId]
         return mru === undefined
@@ -1566,6 +1742,8 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
         ])
         let mruVersionReads = 0
         const ops = useWorkspaceOperations({
+          isWorkerOnline: () => true,
+          titles: fakeWorkspaceTitles(),
           workspaces: () => workspaces,
           activeWorkspaceId: () => null,
           sectionStore,
@@ -1612,6 +1790,8 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
         let mruW1 = 5
         const [mruVersion, setMruVersion] = createSignal(0)
         const ops = useWorkspaceOperations({
+          isWorkerOnline: () => true,
+          titles: fakeWorkspaceTitles(),
           workspaces: () => workspaces,
           activeWorkspaceId: () => null,
           sectionStore,
@@ -1656,6 +1836,14 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
     v.dispose()
   })
 
+  it('finds a workspace by the name of its repository also', () => {
+    const v = viewOrder(['gentle-amber-fox', 'Bold Blue Bear'], { names: { w1: ['payments-api'] } })
+    toggleSectionFilter('s-progress')
+    setSectionFilterQuery('s-progress', 'payments')
+    expect(v.ids()).toEqual(['w1'])
+    v.dispose()
+  })
+
   it('ignores a filter aimed at a DIFFERENT section', () => {
     const v = viewOrder(['gentle-amber-fox', 'Bold Blue Bear'])
     toggleSectionFilter('s-other')
@@ -1680,32 +1868,175 @@ describe('useWorkspaceOperations getWorkspacesForGroup', () => {
   })
 })
 
-// ----- Archived workspaces refuse a rename -----
-//
-// The hub answers `RenameWorkspace` on an archived workspace with
-// FailedPrecondition, and a row can be dragged onto Archived while its inline
-// input is open -- so `renameWorkspace` enforces the guard before sending.
-
-describe('useWorkspaceOperations archived rename guard', () => {
+describe('useWorkspaceOperations pinned workspaces', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockRenameWorkspace.mockResolvedValue({})
+    mockSetWorkspacePinned.mockResolvedValue({})
+    localStorageClearForTests()
+    setStorageAccountForTests('u-1')
+    resetWorkspaceListStateForTests()
+  })
+
+  it('puts the pinned rows first in every order, and never in the archive', () => {
+    const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
+    const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
+    const rows = ['d', 'c', 'b', 'a'].map(id => titledWorkspace(id, id, { pinned: id === 'c' || id === 'a' }))
+    createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      sectionStore.setSections([inProgress, archived])
+      const ops = useWorkspaceOperations({
+        isWorkerOnline: () => true,
+        titles: fakeWorkspaceTitles(),
+        workspaces: () => rows,
+        activeWorkspaceId: () => null,
+        sectionStore,
+        loadSections: async () => {},
+        onSelectWorkspace: () => {},
+        onRefreshWorkspaces: () => {},
+        onDeleteWorkspace: () => {},
+        getTabMru: () => undefined,
+        getMruVersion: () => 0,
+      })
+      const order = (id: string) => {
+        sectionStore.setItems(rows.map((row, i) => item(row.id, id, `p${i}`)))
+        return ops.getWorkspacesForGroup(id, ops.buildSectionGroups([inProgress, archived])).map(w => w.id)
+      }
+      expect(order('s-progress')).toEqual(['c', 'a', 'd', 'b'])
+      setWorkspaceSortOrder({ key: 'name', direction: 'asc' })
+      expect(order('s-progress')).toEqual(['a', 'c', 'b', 'd'])
+      expect(order('s-archived')).toEqual(['a', 'b', 'c', 'd'])
+      dispose()
+    })
+  })
+
+  it('asks the Hub, shows that the row is busy, and reports a refusal', async () => {
+    const h = harness()
+    const held = deferred<unknown>()
+    mockSetWorkspacePinned.mockReturnValueOnce(held.promise)
+    const pinning = h.ops.setWorkspacePinned('ws-1', true)
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(true)
+    held.resolve({})
+    await pinning
+    expect(mockSetWorkspacePinned).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: 'ws-1', pinned: true }))
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(false)
+    expect(mockShowWarnToast).not.toHaveBeenCalled()
+
+    const refusal = new Error('refused')
+    mockSetWorkspacePinned.mockRejectedValueOnce(refusal)
+    await h.ops.setWorkspacePinned('ws-1', false)
+    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to unpin workspace', refusal)
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(false)
+    h.dispose()
+  })
+})
+
+describe('useWorkspaceOperations checkout tabs', () => {
+  const place = { kind: 'checkout', key: 'k', gitToplevel: '/repo' } as CheckoutPlace
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockMoveWorkspace.mockResolvedValue({})
+  })
+
+  it('moves the tabs without a question, and archives nothing', async () => {
+    const moveCheckout = vi.fn(async () => 'ws-new')
+    const onConfirmArchiveCheckout = vi.fn(async () => true)
+    const h = bulkHarness([], { moveCheckout, onConfirmArchiveCheckout })
+    await h.ops.moveCheckoutTabs('ws-1', place)
+    expect(moveCheckout).toHaveBeenCalledExactlyOnceWith('ws-1', place, 'open')
+    expect(onConfirmArchiveCheckout).not.toHaveBeenCalled()
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    expect(h.ops.isWorkspaceLoading('ws-1')).toBe(false)
+    h.dispose()
+  })
+
+  it('archives the new workspace after its own question, and asks no second one', async () => {
+    const onConfirmArchive = vi.fn(async () => true)
+    const h = bulkHarness([], { moveCheckout: async () => 'ws-new', onConfirmArchiveCheckout: async () => true, onConfirmArchive })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      workspaceId: 'ws-new',
+      sectionId: 's-archived',
+      expectedArchiveState: WorkspaceArchiveState.ACTIVE,
+    }))
+    expect(onConfirmArchive).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('does nothing after a cancelled question', async () => {
+    const moveCheckout = vi.fn(async () => 'ws-new')
+    const h = bulkHarness([], { moveCheckout, onConfirmArchiveCheckout: async () => false })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(moveCheckout).not.toHaveBeenCalled()
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('moves nothing when the account changed during the question', async () => {
+    const moveCheckout = vi.fn(async () => 'ws-new')
+    const h = bulkHarness([], {
+      moveCheckout,
+      onConfirmArchiveCheckout: async () => {
+        h.sectionStore.reset()
+        return true
+      },
+    })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(moveCheckout).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('archives nothing when a tab stayed', async () => {
+    const h = bulkHarness([], { moveCheckout: async () => undefined, onConfirmArchiveCheckout: async () => true })
+    await h.ops.archiveCheckoutTabs('ws-1', place)
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+})
+
+// ----- Archived workspaces refuse a rename -----
+//
+// A Worker does not know the archive, so it accepts the title of an archived
+// workspace. Only this guard refuses it, and a row can be dragged onto Archived
+// while its inline input is open -- so `renameWorkspace` enforces the guard
+// before sending.
+
+describe('useWorkspaceOperations archived rename guard', () => {
+  const rename = vi.fn<WorkspaceTitlesStore['rename']>()
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    rename.mockResolvedValue({ kind: 'renamed' })
   })
 
   it('renames a workspace that is not archived', async () => {
-    const h = bulkHarness([])
+    const h = bulkHarness([], { titles: fakeWorkspaceTitles({ rename }) })
     h.sectionStore.setItems([
       item('ws-live', 's-progress', 'p0'),
     ])
+    titledWorkspace('ws-live', 'Live')
     await h.ops.renameWorkspace('ws-live', 'Live Renamed')
-    expect(mockRenameWorkspace).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'ws-live', title: 'Live Renamed' }))
+    expect(rename).toHaveBeenCalledExactlyOnceWith('ws-live', 'Live Renamed', 'change-of-Live')
     h.dispose()
   })
 
   it('sends no rename when the workspace is archived', async () => {
-    const h = bulkHarness(['ws-archived'])
+    const h = bulkHarness(['ws-archived'], { titles: fakeWorkspaceTitles({ rename }) })
+    titledWorkspace('ws-archived', 'Archived')
     await h.ops.renameWorkspace('ws-archived', 'a new name')
-    expect(mockRenameWorkspace).not.toHaveBeenCalled()
+    expect(rename).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('refuses while no machine is online', async () => {
+    const [reason, setReason] = createSignal<string | undefined>('No machine is online.')
+    const h = harness({ titles: fakeWorkspaceTitles({ rename, renameBlockedReason: reason }) })
+    titledWorkspace('ws-live', 'Live')
+    await h.ops.renameWorkspace('ws-live', 'New')
+    expect(rename).not.toHaveBeenCalled()
+    setReason(undefined)
+    await h.ops.renameWorkspace('ws-live', 'New')
+    expect(rename).toHaveBeenCalledTimes(1)
     h.dispose()
   })
 })
@@ -1726,7 +2057,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     resetWorkspaceListStateForTests()
   })
 
-  function dragHarness(loadSections: () => Promise<void> = async () => {}) {
+  function dragHarness(loadSections: () => Promise<void> = async () => {}, pinned: readonly string[] = []) {
     const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
     const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
     return createRoot((dispose) => {
@@ -1745,7 +2076,9 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
         item('e', 's-archived', 'b'),
       ])
       const ops = useWorkspaceOperations({
-        workspaces: () => ['a', 'b', 'c', 'd', 'e'].map(ws),
+        isWorkerOnline: () => true,
+        titles: fakeWorkspaceTitles(),
+        workspaces: () => ['a', 'b', 'c', 'd', 'e'].map(id => titledWorkspace(id, id, { pinned: pinned.includes(id) })),
         activeWorkspaceId: () => null,
         sectionStore,
         loadSections,
@@ -1760,11 +2093,11 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
   }
 
   /** One row dropped onto another, as solid-dnd reports it. */
-  function drop(h: ReturnType<typeof dragHarness>, from: string, fromSection: string, onto: string, ontoSection: string) {
+  function drop(h: ReturnType<typeof dragHarness>, from: string, fromSection: string, onto: string, ontoSection: string, groupRows?: readonly string[]) {
     h.ops.handleWorkspaceDragEnd({
       draggable: {
         id: `ws-${from}`,
-        data: { sectionId: fromSection },
+        data: { sectionId: fromSection, groupRows: () => groupRows },
       },
       droppable: {
         id: `ws-${onto}`,
@@ -1772,6 +2105,47 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       },
     } as never)
   }
+
+  it('reorders inside one group, and ignores a drop on a row of the other group', async () => {
+    const h = dragHarness(undefined, ['a'])
+    drop(h, 'a', 's-progress', 'b', 's-progress')
+    drop(h, 'b', 's-progress', 'a', 's-progress')
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    drop(h, 'b', 's-progress', 'c', 's-progress')
+    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
+    // The archive has no groups.
+    drop(h, 'a', 's-progress', 'd', 's-archived')
+    await settle()
+    expect(mockMoveWorkspace).toHaveBeenCalledTimes(2)
+    h.dispose()
+  })
+
+  // The list is a, b, c, and "a" and "c" are in one group of the sidebar.
+  it.each<[string, string, string, string[], object | undefined]>([
+    ['down, directly after its target', 'a', 'c', ['a', 'c'], { anchorWorkspaceId: 'c', afterAnchor: true }],
+    ['to the top of the group, before its first other row', 'c', 'a', ['a', 'c'], { anchorWorkspaceId: 'a', afterAnchor: false }],
+    ['onto a row of another group', 'c', 'b', ['a', 'c'], undefined],
+  ])('moves a row of a repository %s', async (_, from, onto, group, anchor) => {
+    const h = dragHarness()
+    drop(h, from, 's-progress', onto, 's-progress', group)
+    await settle()
+    if (anchor)
+      expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workspaceId: from, ...anchor }))
+    else
+      expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('puts a row of a repository directly after the row above it, and not before its target', async () => {
+    const h = dragHarness()
+    h.sectionStore.setItems([item('a', 's-progress', 'a'), item('b', 's-progress', 'b'), item('c', 's-progress', 'c'), item('d', 's-progress', 'd')])
+    // "b" belongs to another group, and it stands between "a" and "c".
+    drop(h, 'd', 's-progress', 'c', 's-progress', ['a', 'c', 'd'])
+    expect(h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces.slice(0, 4).map(row => row.id)).toEqual(['a', 'd', 'b', 'c'])
+    expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ anchorWorkspaceId: 'a', afterAnchor: true }))
+    await settle()
+    h.dispose()
+  })
 
   it('ignores a drag failure after reset and releases the original loading count', async () => {
     const held = deferred<unknown>()
@@ -1979,7 +2353,6 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
 describe('useWorkspaceOperations sync client identity', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mockRenameWorkspace.mockResolvedValue({})
     mockMoveWorkspace.mockResolvedValue({})
     mockDeleteWorkspace.mockResolvedValue({ workerTabs: [] })
     mockCleanupWorkspace.mockResolvedValue(create(CleanupWorkspaceResponseSchema))
@@ -1992,28 +2365,158 @@ describe('useWorkspaceOperations sync client identity', () => {
 
     const h = bulkHarness([])
     try {
-      await h.ops.renameWorkspace('w1', 'Renamed')
-
       await h.ops.archiveWorkspace('w1')
       await h.ops.deleteWorkspace('w1')
 
-      const renameReq = mockRenameWorkspace.mock.calls[0]?.[0]
       const moveReq = mockMoveWorkspace.mock.calls[0]?.[0]
       const deleteReq = mockDeleteWorkspace.mock.calls[0]?.[0]
 
-      expect(renameReq?.clientId).toBe(expectedClientId)
       expect(moveReq?.clientId).toBe(expectedClientId)
       expect(deleteReq?.clientId).toBe(expectedClientId)
 
-      expect(typeof renameReq?.clientSeq).toBe('bigint')
       expect(typeof moveReq?.clientSeq).toBe('bigint')
       expect(typeof deleteReq?.clientSeq).toBe('bigint')
-      expect(renameReq!.clientSeq!).toBeGreaterThan(0n)
-      expect(moveReq!.clientSeq!).toBeGreaterThan(renameReq!.clientSeq!)
+      expect(moveReq!.clientSeq!).toBeGreaterThan(0n)
       expect(deleteReq!.clientSeq!).toBeGreaterThan(moveReq!.clientSeq!)
     }
     finally {
       h.dispose()
     }
+  })
+})
+
+describe('useWorkspaceOperations with the workspace of an Automation', () => {
+  /** Each workspace whose ID starts with "a" belongs to an Automation. The machine stands after the dash. */
+  const automationTitles = (overrides: Partial<WorkspaceTitlesStore> = {}) => fakeWorkspaceTitles({
+    titleOf: ({ id }) => ({ kind: 'known', title: `Name of ${id}`, changeId: 'c' }),
+    automationOf: ({ id }) => id.startsWith('a') ? { automationId: `automation-${id}`, workerId: id.split('-')[1]! } : undefined,
+    ...overrides,
+  })
+  const deletions = () => automationRpc.changeAutomationState.mock.calls.map(([workerId, request]) => [workerId, request])
+  const warnings = () => mockShowWarnToast.mock.calls.map(([message]) => message as string)
+  const present = (name: string, revision = 7n) => ({ automation: { automationId: 'automation-a-mini', revision }, spec: automationSpec({ name }) })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    automationRpc.changeAutomationState.mockResolvedValue({ keptFolders: [] })
+    automationRpc.saveAutomation.mockResolvedValue({ faults: [] })
+    for (const id of ['mini', 'build'])
+      workerInfoStore.applyIdentity(id, { name: id === 'mini' ? 'mac-mini' : 'build-server' })
+  })
+
+  it('empties the archive through each machine, and says which Automations stay', async () => {
+    const onDeleteWorkspace = vi.fn()
+    const h = bulkHarness(['u1', 'a-mini', 'u2', 'a-build'], { titles: automationTitles(), isWorkerOnline: id => id === 'mini', onDeleteWorkspace })
+    await h.ops.emptyArchive()
+    expect(mockDeleteWorkspace.mock.calls.map(([request]) => request.workspaceId)).toEqual(['u1', 'u2'])
+    // Without its family and without its scratch folders.
+    expect(deletions()).toEqual([['mini', { automationId: 'automation-a-mini', kind: AutomationChangeKind.DELETE, family: false, deleteScratch: false }]])
+    expect(warnings()).toEqual(['1 Automation stays in the archive, because build-server is offline.'])
+    expect(onDeleteWorkspace.mock.calls).toEqual([['u1'], ['a-mini'], ['u2']])
+    h.dispose()
+  })
+
+  it('names each offline machine one time', async () => {
+    const h = bulkHarness(['a-mini', 'a-build', 'a2-build'], { titles: automationTitles(), isWorkerOnline: () => false })
+    await h.ops.emptyArchive()
+    expect(warnings()).toEqual(['3 Automations stay in the archive, because mac-mini and build-server are offline.'])
+    expect(deletions()).toEqual([])
+    h.dispose()
+  })
+
+  it('goes on after an Automation that its machine does not delete', async () => {
+    automationRpc.changeAutomationState.mockRejectedValue(new ChannelError('rpc', 'The disk is full.', { code: Code.Internal }))
+    const h = bulkHarness(['a-mini', 'u1'], { titles: automationTitles() })
+    await h.ops.emptyArchive()
+    expect(warnings()).toEqual(['LeapMux could not delete “Name of a-mini”. The disk is full.'])
+    expect(mockDeleteWorkspace).toHaveBeenCalledOnce()
+    expect(h.ops.isWorkspaceLoading('a-mini')).toBe(false)
+    h.dispose()
+  })
+
+  it('asks the dialog of an Automation, and never deletes its workspace at the Hub alone', async () => {
+    const deleteAutomation = vi.fn(async () => true)
+    const onConfirmDelete = vi.fn(async () => ({ scratchFolders: [] }))
+    const h = harness({ titles: automationTitles(), onConfirmDelete })
+    createRoot((dispose) => {
+      provideAutomationShell({ deleteAutomation, openRun: () => {}, openWorkspace: () => {} })
+      onTestFinished(dispose)
+    })
+    await h.ops.deleteWorkspace('a-mini')
+    expect(deleteAutomation).toHaveBeenCalledExactlyOnceWith({ automationId: 'automation-a-mini', workerId: 'mini', workspaceId: 'a-mini', name: 'Name of a-mini' })
+    expect([onConfirmDelete, mockDeleteWorkspace].map(call => call.mock.calls)).toEqual([[], []])
+    h.dispose()
+  })
+
+  describe('rename', () => {
+    const rename = async (typed: string, options: HarnessOpts = {}) => {
+      const renameTitle = vi.fn(async () => ({ kind: 'renamed' as const }))
+      const h = harness({ titles: automationTitles({ rename: renameTitle }), ...options })
+      ws('a-mini')
+      await h.ops.renameWorkspace('a-mini', typed)
+      expect(renameTitle, 'only the machine changes the title of such a workspace').not.toHaveBeenCalled()
+      h.dispose()
+    }
+
+    it('saves the Automation with the new name and the revision', async () => {
+      automationRpc.getAutomation.mockResolvedValue(present('Name of a-mini'))
+      await rename('New name')
+      expect(automationRpc.saveAutomation).toHaveBeenCalledExactlyOnceWith('mini', { automationId: 'automation-a-mini', expectedRevision: 7n, spec: expect.objectContaining({ name: 'New name' }) })
+      expect(warnings()).toEqual([])
+    })
+
+    it('says which name another device gave it', async () => {
+      automationRpc.getAutomation.mockResolvedValue(present('Theirs'))
+      await rename('New name')
+      expect(automationRpc.saveAutomation).not.toHaveBeenCalled()
+      expect(warnings()).toEqual(['Another device renamed this Automation to "Theirs".'])
+    })
+
+    it('is off with its reason while the machine is offline', async () => {
+      const h = harness({ titles: automationTitles(), isWorkerOnline: () => false })
+      expect(h.ops.renameBlockedReason(ws('a-mini'))).toBe('mac-mini is offline.')
+      expect(h.ops.renameBlockedReason(ws('u1'))).toBeUndefined()
+      await h.ops.renameWorkspace('a-mini', 'New name')
+      expect(automationRpc.getAutomation).not.toHaveBeenCalled()
+      h.dispose()
+    })
+  })
+
+  it('blocks deleting an Automation workspace when forAutomation is set even if automationOf is unknown offline', async () => {
+    const onConfirmDelete = vi.fn()
+    const autoWs = create(WorkspaceSchema, { id: 'auto-offline', forAutomation: true })
+    const h = createRoot((dispose) => {
+      const sectionStore = createSectionStore()
+      const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
+      sectionStore.setSections([section('s-progress', SectionType.WORKSPACES_IN_PROGRESS), archived])
+      sectionStore.setItems([item('auto-offline', 's-archived', 'p0')])
+      const ops = useWorkspaceOperations({
+        isWorkerOnline: () => false,
+        titles: fakeWorkspaceTitles(),
+        workspaces: () => [autoWs],
+        activeWorkspaceId: () => null,
+        sectionStore,
+        loadSections: async () => {},
+        onSelectWorkspace: () => {},
+        onRefreshWorkspaces: () => {},
+        onDeleteWorkspace: () => {},
+        onConfirmDelete,
+        onConfirmEmptyArchive: async () => true,
+        getTabMru: () => undefined,
+        getMruVersion: () => 0,
+      })
+      return { dispose, ops }
+    })
+
+    await h.ops.deleteWorkspace('auto-offline')
+    expect(onConfirmDelete).not.toHaveBeenCalled()
+    expect(mockDeleteWorkspace).not.toHaveBeenCalled()
+    expect(warnings()).toEqual(['LeapMux cannot delete this Automation while its machine is offline.'])
+
+    mockShowWarnToast.mockClear()
+    await h.ops.emptyArchive()
+    expect(mockDeleteWorkspace).not.toHaveBeenCalled()
+    expect(warnings()).toEqual(['1 Automation stays in the archive, because its machine is offline.'])
+    h.dispose()
   })
 })

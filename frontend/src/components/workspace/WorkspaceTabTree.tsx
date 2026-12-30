@@ -1,27 +1,23 @@
 import type { Accessor, Component, JSX } from 'solid-js'
-import type { BranchRefActions } from './branchActions'
-import type { NewTabActions, WorkspaceStartActions } from './workspaceStartActions'
 import type {
   CheckoutDescriptor,
   CheckoutPlace,
   ChildContext,
-  DirectoryDescriptor,
   DirectoryPlace,
   PendingPlace,
-  PendingReason,
   PlaceGroup,
   ScratchPlace,
   TabNode,
+  TabTree,
   UnavailablePinPlace,
   ViewersPlace,
-  WorkerProjectionEntry,
 } from './workspaceTabTree.model'
 import type { DropdownTriggerProps } from '~/components/common/DropdownMenu'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { InlineRenameSession, StartInlineRenameOptions } from '~/lib/inlineRenameSession'
 import type { TabTapController } from '~/lib/tabDoubleTap'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
-import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
+import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { DiffStats } from '~/stores/repoGit'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab, TabItemOps, TerminalDisplayStatus } from '~/stores/tab.types'
@@ -30,7 +26,6 @@ import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Loader from 'lucide-solid/icons/loader'
 import PanelTop from 'lucide-solid/icons/panel-top'
-import Plus from 'lucide-solid/icons/plus'
 import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import WifiOff from 'lucide-solid/icons/wifi-off'
@@ -51,7 +46,6 @@ import { tabAttentionModeAttr, TabAttentionModeIndicator } from '~/components/co
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { TabTooltip } from '~/components/common/TabTooltip'
-import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
@@ -66,14 +60,12 @@ import { createGuardedDraggableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyLookup, KeyedFor } from '~/lib/keyedRows'
 import { createRowWindow, ROW_WINDOW_THRESHOLD, RowGap } from '~/lib/rowWindow'
-import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { isCoarsePointerDevice } from '~/lib/softKeyboard'
 import { bindTabRowTapHandlers, createTabTapController } from '~/lib/tabDoubleTap'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
-import { diffStatsFromRepo, hasDiffStats, repoKey } from '~/stores/repoGit'
+import { diffStatsFromRepo, hasDiffStats } from '~/stores/repoGit'
 import { canCloseTab, canRenameTab, isSubagentTab, isTabWorking, tabDetails, tabDisplayLabel, tabKey, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { isImageTab } from '~/stores/tab.types'
-import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { DiffStatsBadge, RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
@@ -86,25 +78,21 @@ import {
   sidebarActions,
   sidebarActionsCluster,
 } from '../tree/sidebarActions.css'
-import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
-import { BranchContextMenu } from './BranchContextMenu'
-import { repoOriginUrlFromKey } from './branchKeys'
+import { WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { FolderContextMenu } from './FolderContextMenu'
+import { CheckoutBranchMenu, DirectoryMenu, folderMenuActionsFor, newTabHere, NewTabHereButton, offlineReason, pinExplanation, retryPins, unpinLocation, usePlaceActions } from './placeMenus'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
-import { bindNewTabActions } from './workspaceStartActions'
+import { LEVEL_VAR } from './workspaceIndent'
 import * as css from './workspaceTabTree.css'
 import {
   anyTabHasNotification,
-  buildBranchRef,
-  buildTree,
   checkoutBranchText,
+  checkoutPlaceStats,
   checkoutQualifierText,
   childContextFor,
+  directoryTooltipText,
   flattenTabNodes,
-  isPendingCandidateTab,
   NO_BRANCH_LABEL,
-  tabBuildKey,
-  workerProjectionsEqual,
 } from './workspaceTabTree.model'
 import {
   isWorkspaceTreeRowCollapsed,
@@ -131,43 +119,12 @@ export const RolledUpNotificationDot: Component<{
   )
 }
 
-function workerOfflineReason(
-  isOnline: ((workerId: string) => boolean) | undefined,
-  workerId: string,
-  reason: string,
-): string | undefined {
-  if (!isOnline || isOnline(workerId))
-    return undefined
-  return reason
-}
-
-function folderMenuActionsFor(
-  workspaceId: string,
-  workerId: string,
-  dir: string,
-  startActions: WorkspaceStartActions | undefined,
-  checkoutPinId?: string,
-): NewTabActions | undefined {
-  if (!startActions || !workerId || !dir)
-    return undefined
-  return bindNewTabActions(startActions, () => ({
-    workspaceId,
-    workerId,
-    checkoutPinId,
-    workingDir: dir,
-  }))
-}
-
-function directoryTooltipText(dir: DirectoryDescriptor, multiWorker: boolean): string {
-  const workerName = dir.workerLabel || (multiWorker && dir.workerId
-    ? workerInfoStore.getName(dir.workerId) || dir.workerId
-    : '')
-  return workerName
-    ? `${dir.dir} (${workerName})`
-    : dir.dir
-}
-
-const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor, stats?: DiffStats | undefined }> = (props) => {
+export const CheckoutTooltipRows: Component<{
+  checkout: CheckoutDescriptor
+  stats?: DiffStats | undefined
+  /** The tooltip shows the branch already, as the title of a workspace. */
+  hideBranch?: boolean
+}> = (props) => {
   const stats = () => props.stats ?? diffStatsFromRepo(props.checkout)
   const flavorProps = () => {
     const f = props.checkout.flavor
@@ -179,6 +136,7 @@ const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor, stats?: Dif
     <WorkingTreeRows
       isWorktree={props.checkout.isWorktree}
       name={props.checkout.branchName ?? NO_BRANCH_LABEL}
+      hideName={props.hideBranch}
       directory={props.checkout.gitToplevel}
       homeDir={props.checkout.homeDir}
       {...flavorProps()}
@@ -189,180 +147,10 @@ const CheckoutTooltipRows: Component<{ checkout: CheckoutDescriptor, stats?: Dif
   )
 }
 
-async function unpinLocation(pins: CheckoutPinsStore, workspaceId: string, ids: readonly string[]) {
-  const accountCurrent = pins.captureAccount()
-  try {
-    await pins.removePins(workspaceId, ids)
-    if (!accountCurrent())
-      return
-    document.querySelector<HTMLElement>(`[data-testid="workspace-item-${CSS.escape(workspaceId)}"] [data-testid="workspace-title"]`)?.closest('button')?.focus()
-  }
-  catch (error) {
-    if (accountCurrent())
-      showWarnToast('Could not unpin', error)
-  }
-}
-
-function pinExplanation(pin: ResolvedPin): string {
-  switch (pin.state) {
-    case 'replaced': {
-      const reason = pin.mismatch || 'The folder or its Git metadata no longer matches this pin.'
-      return `${reason} Restore the original folder or unpin and pin the current folder again.`
-    }
-    case 'missing':
-      return 'The Worker cannot find the pinned folder. Restore it at the saved path, then retry.'
-    case 'inaccessible':
-      return 'The Worker cannot inspect this folder. Check its permissions and Git metadata, then retry.'
-    case 'offline':
-      return 'The Worker is offline. Reconnect it to verify this pin.'
-    case 'unknown':
-      return 'The Worker could not verify this pin. Check the connection and retry.'
-    case 'loading':
-      return 'The Worker is checking this pin.'
-    case 'ready':
-      return ''
-  }
-}
-
-async function retryPins(pins: CheckoutPinsStore, workspaceId: string, ids: string[]) {
-  const accountCurrent = pins.captureAccount()
-  await pins.resolvePins(ids)
-  if (!accountCurrent())
-    return
-  const requested = new Set(ids)
-  const unresolved = pins.forWorkspace(workspaceId).find(pin => requested.has(pin.pinId) && pin.state !== 'ready')
-  if (unresolved)
-    showWarnToast(pinExplanation(unresolved))
-}
-
-const LocationItems: Component<{
-  workerId: string
-  path: string
-  pinIds?: string[] | undefined
-  checkout?: boolean
-  disabledReason?: string | undefined
-  actions?: NewTabActions | undefined
-}> = (props) => {
-  const pins = useContext(CheckoutPinsContext)
-  const sel = useRowSelection()
-  const identity = () => props.pinIds?.[0]
-  const needsPinRetry = () => {
-    const ids = props.pinIds
-    return !!ids?.length && !props.disabledReason && typeof pins?.ready === 'function' && !ids.some(id => pins.ready(id))
-  }
-  const change = async () => {
-    if (!pins)
-      return
-    const workspace = sel.workspaceId()
-    const ids = props.pinIds
-    if (ids?.length) {
-      await unpinLocation(pins, workspace, ids)
-      return
-    }
-    if (props.disabledReason)
-      return
-    const accountCurrent = pins.captureAccount()
-    try {
-      const result = await pins.preparePin(workspace, props.workerId, props.path)
-      if (accountCurrent() && result.kind === 'unknown')
-        showWarnToast('The Hub did not confirm the pin. Use Retry Pin Change in the workspace.')
-    }
-    catch (error) {
-      if (accountCurrent())
-        showWarnToast('Could not change the pin', error)
-    }
-  }
-  return (
-    <Show when={pins && !sel.archived()}>
-      <Show when={props.actions}>
-        {actions => <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => actions().onNewAgentAdvanced()}>New Tab Here</DisabledReasonMenuItem>}
-      </Show>
-      <Show when={identity() && props.checkout}>
-        <DisabledReasonMenuItem reason={props.disabledReason} onClick={() => pins?.inspectPin(sel.workspaceId(), identity()!)}>Inspect Changes</DisabledReasonMenuItem>
-      </Show>
-      <Show when={needsPinRetry()}>
-        <button type="button" role="menuitem" onClick={() => pins && props.pinIds && void retryPins(pins, sel.workspaceId(), props.pinIds)}>Retry</button>
-      </Show>
-      <DisabledReasonMenuItem
-        reason={identity()
-          ? undefined
-          : props.disabledReason}
-        onClick={() => void change()}
-      >
-        {identity()
-          ? 'Unpin'
-          : props.checkout ? 'Pin Checkout' : 'Pin Folder'}
-      </DisabledReasonMenuItem>
-      <hr />
-    </Show>
-  )
-}
-
-const CheckoutBranchMenu: Component<{
-  checkout: CheckoutDescriptor
-  branchActions: BranchRefActions
-  contextMenuFor?: () => HTMLElement | undefined
-  trigger?: (props: DropdownTriggerProps) => JSX.Element
-}> = (props) => {
-  const sel = useRowSelection()
-  const actions = useBranchActions()
-  const disabledReason = () => workerOfflineReason(
-    actions.isWorkerKnownOnline,
-    props.checkout.workerId,
-    WORKER_OFFLINE_BRANCH_REASON,
-  )
-  const newTabActions = () => {
-    const startActions = actions.startActions
-    if (!startActions)
-      return undefined
-    // oxlint-disable-next-line solid/reactivity -- click-time target read for this checkout row
-    return bindNewTabActions(startActions, () => ({
-      workspaceId: sel.workspaceId(),
-      workerId: props.checkout.workerId,
-      workingDir: props.checkout.gitToplevel,
-      checkoutPinId: props.checkout.pinIds?.[0],
-    }))
-  }
-  return (
-    <BranchContextMenu
-      locationItems={<LocationItems checkout workerId={props.checkout.workerId} path={props.checkout.gitToplevel} pinIds={props.checkout.pinIds} actions={newTabActions()} disabledReason={disabledReason()} />}
-      {...(props.contextMenuFor !== undefined
-        ? { contextMenuFor: props.contextMenuFor }
-        : {})}
-      {...(props.trigger !== undefined
-        ? { trigger: props.trigger }
-        : {})}
-      isWorktree={props.checkout.isWorktree}
-      workerId={props.checkout.workerId}
-      branchName={props.checkout.branchName ?? undefined}
-      checkoutPath={props.checkout.gitToplevel}
-      repository={() => ({
-        workerId: props.checkout.workerId,
-        gitToplevel: props.checkout.gitToplevel,
-        originUrl: repoOriginUrlFromKey(props.checkout.repoKey),
-        isLocal: sel.isLocalWorker(props.checkout.workerId),
-      })}
-      {...(disabledReason() !== undefined
-        ? {
-            disabledReason: disabledReason()!,
-          }
-        : {})}
-      {...(props.checkout.branchName === null
-        ? { branchMutationDisabledReason: 'This repository has no commits yet' }
-        : {})}
-      actions={bindBranchActions(
-        props.branchActions,
-        () => buildBranchRef(sel.workspaceId(), props.checkout, sel.allLiveTabs(), sel.repoGitStore),
-      )}
-      newTabActions={newTabActions()}
-    />
-  )
-}
-
 // The tab already shows its Worker. Only the checkout or folder icon belongs here.
 const ChildContextButton: Component<{ context: ChildContext }> = (props) => {
   const sel = useRowSelection()
-  const actions = useBranchActions()
+  const actions = usePlaceActions()
   const trigger = (menu?: DropdownTriggerProps) => (
     <Tooltip
       contentFactory={() => props.context.kind === 'checkout'
@@ -416,7 +204,7 @@ const ChildContextButton: Component<{ context: ChildContext }> = (props) => {
         : undefined}
       >
         {(dir) => {
-          const disabledReason = () => workerOfflineReason(
+          const disabledReason = () => offlineReason(
             actions.isWorkerKnownOnline,
             dir().workerId,
             WORKER_OFFLINE_NEW_TAB_REASON,
@@ -431,7 +219,7 @@ const ChildContextButton: Component<{ context: ChildContext }> = (props) => {
             <FolderContextMenu
               workerId={dir().workerId}
               dir={dir().dir}
-              isLocal={sel.isLocalWorker(dir().workerId)}
+              isLocal={actions.isLocalWorker(dir().workerId)}
               archived={sel.archived()}
               disabledReason={disabledReason()}
               actions={folderActions()}
@@ -524,7 +312,7 @@ const TabLeaf: Component<{
         [rowWithRestingAction]: hasNotificationDot(),
       }}
       style={{
-        'padding-left': `${4 + props.depth * 16}px`,
+        [LEVEL_VAR]: String(props.depth),
         ...dragRow.style(),
       }}
       role="group"
@@ -574,7 +362,7 @@ const TabLeaf: Component<{
         : tabDisplayLabel(props.tab)}
       aria-description={details().description}
     >
-      <Show when={props.onToggleChildren} fallback={<div class={css.disclosureSlot} />}>
+      <Show when={props.onToggleChildren}>
         {toggle => (
           <button
             type="button"
@@ -648,7 +436,8 @@ const TabLeaf: Component<{
         <TabStatusBadge details={details()} layout="sidebar" disableTooltip={!!bindHover} />
       </div>
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
-      <div class={sidebarActions}>
+      {/* A double click on the row renames the tab, and one on a button is only two clicks on it. */}
+      <div class={sidebarActions} onDblClick={e => e.stopPropagation()}>
         <Show when={canCloseLeaf()}>
           <IconButton
             icon={X}
@@ -720,7 +509,6 @@ interface RowSelectionContextValue {
   isCollapsed: (key: string) => boolean
   toggleCollapsed: (key: string) => void
   setCollapsedMany: (keys: readonly string[], collapsed: boolean) => void
-  isLocalWorker: (workerId: string) => boolean
   isWorkerStreamOnline: (workerId: string) => boolean
   liveTab: (key: string) => Tab | undefined
   liveTabs: (tabs: readonly Tab[]) => Tab[]
@@ -731,15 +519,8 @@ interface RowEditingContextValue {
   startEditing: (tab: Tab, opts?: StartInlineRenameOptions) => void
 }
 
-interface BranchActionsContextValue {
-  branchActions?: BranchRefActions | undefined
-  startActions?: WorkspaceStartActions | undefined
-  isWorkerKnownOnline?: ((workerId: string) => boolean) | undefined
-}
-
 const RowSelectionContext = createStableContext<RowSelectionContextValue>('workspace/WorkspaceTabTree#rowSelection')
 const RowEditingContext = createStableContext<RowEditingContextValue>('workspace/WorkspaceTabTree#rowEditing')
-const BranchActionsContext = createStableContext<BranchActionsContextValue>('workspace/WorkspaceTabTree#branchActions', {})
 
 function useRowSelection(): RowSelectionContextValue {
   const ctx = useContext(RowSelectionContext)
@@ -753,10 +534,6 @@ function useRowEditing(): RowEditingContextValue {
   if (!ctx)
     throw new Error('RowEditingContext used outside WorkspaceTabTree')
   return ctx
-}
-
-function useBranchActions(): BranchActionsContextValue {
-  return useContext(BranchActionsContext)!
 }
 
 // --- TabLeafSlot ---
@@ -848,7 +625,7 @@ const PlaceRowShell: Component<{
     })
   }
   const containsCurrent = () => sel.currentAncestor() === props.place.key
-  const actions = useBranchActions()
+  const actions = usePlaceActions()
   const location = () => {
     const place = props.place
     return place.kind === 'checkout' || place.kind === 'directory' || place.kind === 'unavailable'
@@ -903,7 +680,7 @@ const PlaceRowShell: Component<{
           ? 'true'
           : undefined}
       >
-        <Show when={expandable()} fallback={<span class={css.disclosureSlot} />}>
+        <Show when={expandable()}>
           <button
             type="button"
             class={css.childDisclosure}
@@ -943,18 +720,7 @@ const PlaceRowShell: Component<{
           <div class={hasStart() ? sidebarActionsCluster : sidebarActions}>
             <Show when={hasStart() && props.start}>
               {start => (
-                <IconButton
-                  icon={Plus}
-                  size="md"
-                  class={primaryAction}
-                  title="New Tab Here"
-                  aria-label="New Tab Here"
-                  onPointerDown={e => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    start()()
-                  }}
-                />
+                <NewTabHereButton start={start()} />
               )}
             </Show>
             <Show when={rowActions() !== undefined || hasRolledUpNotification()}>
@@ -974,31 +740,16 @@ const PlaceRowShell: Component<{
 
 const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) => {
   const sel = useRowSelection()
-  const actions = useBranchActions()
+  const actions = usePlaceActions()
   const [rowEl, setRowEl] = createContextMenuAnchor()
-  const stats = createMemo(() => {
-    const place = props.place()
-    if (place.nodes.length)
-      return diffStatsFromRepo(place)
-    const repo = sel.repoGitStore.peek(repoKey(place.workerId, place.gitToplevel))
-    return repo?.gitStatusSeen && !repo.errorHint
-      ? diffStatsFromRepo(repo)
-      : undefined
-  })
+  const stats = createMemo(() => checkoutPlaceStats(props.place(), sel.repoGitStore))
 
   const tooltip = () => <CheckoutTooltipRows checkout={props.place()} stats={stats()} />
 
   return (
     <PlaceRowShell
       place={props.place()}
-      start={actions.startActions
-        ? () => actions.startActions?.onNewAgentAt({
-            workspaceId: sel.workspaceId(),
-            workerId: props.place().workerId,
-            workingDir: props.place().gitToplevel,
-            checkoutPinId: props.place().pinIds?.[0],
-          })
-        : undefined}
+      start={newTabHere(actions, props.place())}
       testId="tab-tree-branch-group"
       onRowEl={setRowEl}
       icon={(
@@ -1046,6 +797,7 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
             <CheckoutBranchMenu
               checkout={props.place()}
               branchActions={branchActions()}
+              tabActions={actions.checkoutTabActions?.(props.place())}
               contextMenuFor={rowEl}
             />
           )}
@@ -1055,28 +807,18 @@ const CheckoutPlaceRow: Component<{ place: Accessor<CheckoutPlace> }> = (props) 
   )
 }
 
-const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props) => {
-  const sel = useRowSelection()
-  const actions = useBranchActions()
+/** A folder without a repository. A scratch folder is one also. */
+const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace | ScratchPlace> }> = (props) => {
+  const actions = usePlaceActions()
   const [rowEl, setRowEl] = createContextMenuAnchor()
-  const menuDisabledReason = createMemo(() => workerOfflineReason(
-    actions.isWorkerKnownOnline,
-    props.place().workerId,
-    WORKER_OFFLINE_NEW_TAB_REASON,
-  ))
-  const folderActions = () => folderMenuActionsFor(
-    sel.workspaceId(),
-    props.place().workerId,
-    props.place().dir,
-    actions.startActions,
-    props.place().pinIds?.[0],
-  )
 
   return (
     <PlaceRowShell
       place={props.place()}
-      start={folderActions()?.onNewAgentAdvanced}
-      testId="tab-tree-directory-group"
+      start={newTabHere(actions, props.place())}
+      testId={props.place().kind === 'scratch'
+        ? 'tab-tree-scratch-group'
+        : 'tab-tree-directory-group'}
       onRowEl={setRowEl}
       icon={(
         <CheckoutRefIcons
@@ -1095,16 +837,7 @@ const DirectoryPlaceRow: Component<{ place: Accessor<DirectoryPlace> }> = (props
         />
       )}
       actions={(
-        <FolderContextMenu
-          locationItems={<LocationItems workerId={props.place().workerId} path={props.place().dir} pinIds={props.place().pinIds} actions={folderActions()} disabledReason={menuDisabledReason()} />}
-          contextMenuFor={rowEl}
-          workerId={props.place().workerId}
-          dir={props.place().dir}
-          isLocal={sel.isLocalWorker(props.place().workerId)}
-          archived={sel.archived()}
-          disabledReason={menuDisabledReason()}
-          actions={folderActions()}
-        />
+        <DirectoryMenu place={props.place()} contextMenuFor={rowEl} />
       )}
     />
   )
@@ -1313,132 +1046,32 @@ export function isTreeArrow(event: KeyboardEvent) {
 
 // --- Public API ---
 
+/** The tabs of one workspace. The menus of its places read the `PlaceActionsContext` of the caller. */
 export interface WorkspaceTabTreeProps {
   scroller?: Accessor<HTMLElement | undefined> | undefined
   largeSection?: boolean
+  /** The places of `tabs`, from `createWorkspaceTree`. */
+  tree: TabTree
   tabs: Tab[]
+  /** The row of the workspace shows the only place, so its tabs need no row of their own place. */
+  merged?: boolean | undefined
   activeTabKey: string | null
   onTabClick: (type: TabType, id: string) => void
   tabItemOps?: TabItemOps
   archived?: boolean
   workspaceId: string
-  tileOrder?: readonly string[]
   workerInfoFn?: (id: string) => WorkerInfo | null
-  isWorkerKnownOnline?: (workerId: string) => boolean
-  resolvePendingReason?: (workerId: string) => PendingReason
   pendingActions?: PendingPlaceActions
-  branchActions?: BranchRefActions
-  startActions?: WorkspaceStartActions
-  isLocalWorkerFn: (workerId: string) => boolean
   isWorkerStreamOnline: (workerId: string) => boolean
   repoGitStore: ReturnType<typeof createRepoGitStore>
-}
-
-function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[]): boolean {
-  if (a.length !== b.length)
-    return false
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i]!
-    const y = b[i]!
-    if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state || x.mismatch !== y.mismatch
-      || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl
-      || x.branchName !== y.branchName || x.isWorktree !== y.isWorktree || x.repoLabel !== y.repoLabel) {
-      return false
-    }
-  }
-  return true
 }
 
 export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
   const pins = useContext(CheckoutPinsContext)
-  const places = createMemo<readonly ResolvedPin[]>(
-    () => pins?.forWorkspace(props.workspaceId) ?? [],
-    [],
-    { equals: resolvedPinsEqual },
-  )
-
-  const tabsProjection = createMemo<readonly string[]>(
-    () => props.tabs.map(t => tabBuildKey(t, props.repoGitStore)),
-    [],
-    { equals: shallowEqualArrays },
-  )
-  const tileOrderProjection = createMemo<readonly string[]>(
-    () => props.tileOrder ?? [],
-    [],
-    { equals: shallowEqualArrays },
-  )
-  const workersProjection = createMemo<readonly WorkerProjectionEntry[]>(
-    () => {
-      const fn = props.workerInfoFn
-      if (!fn)
-        return []
-      const ids = new Set(places().map(p => p.workerId))
-      for (const t of props.tabs) {
-        if (t.workerId)
-          ids.add(t.workerId)
-      }
-      return [...ids].sort().map(id => ({
-        id,
-        info: fn(id),
-        cachedName: fn === workerInfoStore.workerInfo
-          ? (workerInfoStore.getName(id) || undefined)
-          : undefined,
-      }))
-    },
-    [],
-    { equals: workerProjectionsEqual },
-  )
-  const effectiveResolvePendingReason = (): ((workerId: string) => PendingReason) | undefined => {
-    if (props.resolvePendingReason)
-      return props.resolvePendingReason
-    const onlineFn = props.isWorkerKnownOnline
-    if (!onlineFn)
-      return undefined
-    return (workerId: string): PendingReason => (onlineFn(workerId)
-      ? 'loading'
-      : 'offline')
-  }
-  const onlineProjection = createMemo<readonly string[]>(
-    () => {
-      const reasonFn = effectiveResolvePendingReason()
-      if (!reasonFn)
-        return []
-      const ids = new Set<string>()
-      for (const t of props.tabs) {
-        if (t.workerId && isPendingCandidateTab(t))
-          ids.add(t.workerId)
-      }
-      if (ids.size === 0)
-        return []
-      return [...ids].sort().map(id => `${id}:${reasonFn(id)}`)
-    },
-    [],
-    { equals: shallowEqualArrays },
-  )
-  const tree = createMemo(
-    on(
-      () => [
-        tabsProjection(),
-        tileOrderProjection(),
-        workersProjection(),
-        onlineProjection(),
-        places(),
-      ] as const,
-      () => buildTree(
-        props.tabs,
-        props.repoGitStore,
-        props.tileOrder,
-        props.workerInfoFn,
-        effectiveResolvePendingReason(),
-        places(),
-      ),
-    ),
-  )
-
   const placeByKey = createKeyLookup<PlaceGroup>(
-    () => tree().places,
+    () => props.tree.places,
     p => p.key,
   )
   const tabByKey = createKeyLookup(() => props.tabs, tabKey)
@@ -1475,9 +1108,10 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   const windowed = createMemo(() => !!props.scroller && (props.largeSection ?? props.tabs.length > ROW_WINDOW_THRESHOLD))
   const displayLocations = createMemo(() => {
     const byKey = new Map<string, { node: TabNode, parent: string | undefined, placeKey: string, depth: number }>()
-    for (const place of tree().places) {
+    const rootDepth = props.merged ? 0 : 1
+    for (const place of props.tree.places) {
       const stack: { node: TabNode, parent: string | undefined, depth: number }[]
-        = place.nodes.map(node => ({ node, parent: undefined, depth: 1 }))
+        = place.nodes.map(node => ({ node, parent: undefined, depth: rootDepth }))
       while (stack.length) {
         const entry = stack.pop()!
         const key = tabKey(entry.node.tab)
@@ -1533,6 +1167,9 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     else if (!right && location) {
       if (location.parent)
         focusTab(location.parent)
+      else if (props.merged)
+        // The row of the workspace is the parent, and the section moves the focus there.
+        return
       else
         focusGroup(location.placeKey)
     }
@@ -1553,7 +1190,8 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     const keys: string[] = []
     for (let parent = location.parent; parent; parent = locations.get(parent)?.parent)
       keys.push(`tab:${parent}`)
-    keys.push(location.placeKey)
+    if (!props.merged)
+      keys.push(location.placeKey)
     return keys.reverse()
   }
 
@@ -1612,7 +1250,6 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     isCollapsed,
     toggleCollapsed,
     setCollapsedMany,
-    isLocalWorker: workerId => props.isLocalWorkerFn(workerId),
     isWorkerStreamOnline: workerId => props.isWorkerStreamOnline(workerId),
     liveTab: key => tabByKey().get(key),
     liveTabs: tabs => tabs
@@ -1623,33 +1260,13 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     session: renameSession,
     startEditing,
   }
-  const actions: BranchActionsContextValue = {
-    get branchActions() {
-      return props.branchActions
-    },
-    get startActions() {
-      return props.startActions
-    },
-    get isWorkerKnownOnline() {
-      return props.isWorkerKnownOnline
-    },
-  }
-
   const Place = (place: Accessor<PlaceGroup>) => (
     <Switch>
       <Match when={place().kind === 'checkout'}>
         <CheckoutPlaceRow place={place as Accessor<CheckoutPlace>} />
       </Match>
-      <Match when={place().kind === 'directory'}>
-        <DirectoryPlaceRow place={place as Accessor<DirectoryPlace>} />
-      </Match>
-      <Match when={place().kind === 'scratch'}>
-        <PlaceRowShell
-          place={place()}
-          testId="tab-tree-scratch-group"
-          icon={<CheckoutRefIcons kind="folder" workerId={(place() as ScratchPlace).workerId} size="sm" />}
-          label={<span class={css.tabLabel}>{place().displayLabel}</span>}
-        />
+      <Match when={place().kind === 'directory' || place().kind === 'scratch'}>
+        <DirectoryPlaceRow place={place as Accessor<DirectoryPlace | ScratchPlace>} />
       </Match>
       <Match when={place().kind === 'unavailable' && pins}>
         {pinStore => <UnavailablePinRow place={place as Accessor<UnavailablePinPlace>} pins={pinStore()} />}
@@ -1668,9 +1285,11 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
 
   const visibleKeys = createMemo(() => {
     const keys: string[] = []
-    for (const place of tree().places) {
-      keys.push(place.key)
-      if (windowed() && isCollapsed(place.key))
+    const places = props.merged ? props.tree.places.slice(0, 1) : props.tree.places
+    for (const place of places) {
+      if (!props.merged)
+        keys.push(place.key)
+      if (!props.merged && windowed() && isCollapsed(place.key))
         continue
       const stack = place.nodes.slice().reverse()
       while (stack.length) {
@@ -1738,7 +1357,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       const folded = ancestors(id).find(isCollapsed)
       if (folded?.startsWith('tab:'))
         focusTab(folded.slice(4))
-      else if (folded)
+      else if (folded && !props.merged)
         focusGroup(folded)
     })
     const location = () => displayLocations().get(id)
@@ -1755,7 +1374,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
       <Show when={selection.liveTab(id)}>
         {tab => (
           <WorkerDisplayScope workerId={parentWorker()}>
-            <TabLeafSlot tab={tab()} depth={location()?.depth ?? 1} childNodes={location()?.node.children ?? []} />
+            <TabLeafSlot tab={tab()} depth={location()?.depth ?? (props.merged ? 0 : 1)} childNodes={location()?.node.children ?? []} />
           </WorkerDisplayScope>
         )}
       </Show>
@@ -1765,46 +1384,44 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
   return (
     <RowSelectionContext.Provider value={selection}>
       <RowEditingContext.Provider value={editing}>
-        <BranchActionsContext.Provider value={actions}>
-          <div
-            ref={treeElement}
-            class={css.treeWrapper}
-            data-testid="workspace-tab-tree"
-            onKeyDown={navigateTabTree}
-            onFocusIn={(event) => {
-              const row = event.target.closest<HTMLElement>('[data-place], [data-tab-key]')
-              if (row)
-                setFocusKey(row.dataset.place ?? `tab:${row.dataset.tabKey}`)
-            }}
-          >
-            <KeyedFor each={[...mounted().keys()]} lookup={key => mounted().get(key)}>
-              {(group, placeKey) => (
-                <>
-                  <Show when={group().header}>
-                    <RowGap height={rows.before(placeKey)} />
-                    <Show when={placeByKey().get(placeKey)}>{Place}</Show>
-                  </Show>
-                  <Show when={group().tabs.length > 0}>
-                    <div class={shared.childrenWrapper} classList={{ [shared.childrenWrapperExpanded]: !isCollapsed(placeKey) }}>
-                      <div class={shared.childrenInner}>
-                        <For each={group().tabs}>
-                          {key => (
-                            // Keep the gap on a stable node. Inserting a sibling
-                            // before a retained row can detach its focused control.
-                            <div style={{ 'padding-top': `${rows.before(key)}px`, 'overflow-anchor': 'none' }}>
-                              {renderTab(key)}
-                            </div>
-                          )}
-                        </For>
-                      </div>
+        <div
+          ref={treeElement}
+          class={css.treeWrapper}
+          data-testid="workspace-tab-tree"
+          onKeyDown={navigateTabTree}
+          onFocusIn={(event) => {
+            const row = event.target.closest<HTMLElement>('[data-place], [data-tab-key]')
+            if (row)
+              setFocusKey(row.dataset.place ?? `tab:${row.dataset.tabKey}`)
+          }}
+        >
+          <KeyedFor each={[...mounted().keys()]} lookup={key => mounted().get(key)}>
+            {(group, placeKey) => (
+              <>
+                <Show when={group().header}>
+                  <RowGap height={rows.before(placeKey)} />
+                  <Show when={placeByKey().get(placeKey)}>{Place}</Show>
+                </Show>
+                <Show when={group().tabs.length > 0}>
+                  <div class={shared.childrenWrapper} classList={{ [shared.childrenWrapperExpanded]: props.merged || !isCollapsed(placeKey) }}>
+                    <div class={shared.childrenInner}>
+                      <For each={group().tabs}>
+                        {key => (
+                          // Keep the gap on a stable node. Inserting a sibling
+                          // before a retained row can detach its focused control.
+                          <div style={{ 'padding-top': `${rows.before(key)}px`, 'overflow-anchor': 'none' }}>
+                            {renderTab(key)}
+                          </div>
+                        )}
+                      </For>
                     </div>
-                  </Show>
-                </>
-              )}
-            </KeyedFor>
-            <RowGap height={rows.after()} />
-          </div>
-        </BranchActionsContext.Provider>
+                  </div>
+                </Show>
+              </>
+            )}
+          </KeyedFor>
+          <RowGap height={rows.after()} />
+        </div>
       </RowEditingContext.Provider>
     </RowSelectionContext.Provider>
   )

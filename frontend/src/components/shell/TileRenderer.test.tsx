@@ -1,16 +1,21 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { Launcher } from './useLauncher'
 import type { StructuralClose } from './useTabOperations'
 import type { FileDropMode } from '~/components/chat/ChatDropZone'
 import type { ChatScrollApi } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
+import type { GetGitFileStatusResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { ControlRequest } from '~/stores/control.store'
 import type { DraftTab, DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
+import type { RepoKey } from '~/stores/repoGit'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { DragDropProvider } from '@thisbeyond/solid-dnd'
 import { batch, createEffect, createRoot, createSignal, For, mergeProps, Show } from 'solid-js'
@@ -22,7 +27,8 @@ import { createAgentComposerActionStateStore } from '~/components/chat/agentComp
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, ControlResponseState, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactKind, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitFileStatusCode, GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, ListReviewDraftCommentsResponseSchema, ListReviewMarksResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { createVisibleTileSelection } from '~/hooks/watchPlan'
@@ -40,9 +46,12 @@ import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
+import { endFocusRequest, requestPromptFocus } from '~/stores/focusRequest.store'
 import { getAllTileIds } from '~/stores/layout.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { resetReviewBases, reviewBaseOf, reviewBases, setReviewBase } from '~/stores/reviewBases'
+import { createReviewMarksStore } from '~/stores/reviewMarks.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { emitMoveTabToTile, emitSetTabPinned, setTabParent } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
@@ -291,6 +300,13 @@ const renameAgent = vi.hoisted(() => vi.fn(async () => ({})))
 const getAgentMessages = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ messages: import('~/generated/proto/leapmux/v1/agent_pb').AgentChatMessage[], servedLookups: number }>>(async () => ({ messages: [], servedLookups: 0 })))
 const getAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({ seq: 0n, readAt: '' })))
 const advanceAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({})))
+const { getGitFileStatus, listGitBranchChanges, listReviewMarks, listReviewDraftComments } = vi.hoisted(() => ({
+  // No answer, as from a Worker that is still busy, until a test gives one.
+  getGitFileStatus: vi.fn((_workerId: string, _request: { path: string }) => new Promise<GetGitFileStatusResponse>(() => {})),
+  listGitBranchChanges: vi.fn(),
+  listReviewMarks: vi.fn(),
+  listReviewDraftComments: vi.fn(),
+}))
 const renameTerminal = vi.hoisted(() => vi.fn(async () => ({})))
 const enqueueAgentInput = vi.hoisted(() => vi.fn(async () => ({ snapshot: undefined })))
 const advanceAgentInputQueue = vi.hoisted(() => vi.fn(async (): Promise<{ snapshot: AgentInputQueueSnapshot | undefined }> => ({ snapshot: undefined })))
@@ -317,6 +333,13 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     workerTerminal: {
       ...actual.workerTerminal,
       renameTerminal,
+    },
+    workerGit: {
+      ...actual.workerGit,
+      getGitFileStatus,
+      listGitBranchChanges,
+      listReviewMarks,
+      listReviewDraftComments,
     },
     workerAgentInput: {
       ...actual.workerAgentInput,
@@ -460,6 +483,7 @@ interface RenderRendererOptions {
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
   return render(() => {
+    const repoGitStore = options.repoGitStore ?? createRepoGitStore()
     const queues = options.agentInputQueueStore ?? createAgentInputQueueStore()
     const signal = new AbortController().signal
     const workerName = (id: string) => id
@@ -511,7 +535,8 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         agentActivityStore: createAgentActivityStore(),
         layoutStore: s.layoutStore,
         agentSessionStore: createAgentSessionStore(),
-        repoGitStore: options.repoGitStore ?? createRepoGitStore(),
+        repoGitStore,
+        reviewMarks: createReviewMarksStore(repoGitStore),
         workerOnline: options.workerOnline ?? createWorkerOnlineStore(),
       },
       // The shell builds this once and shares it with the close guard, so the
@@ -4924,6 +4949,10 @@ describe('timeline, read position, and focus handlers (U12)', () => {
     })
 
     expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+    requestPromptFocus(editorPanelState.props!.agentId)
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+    endFocusRequest()
+    expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
     expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
     outlineOpen = true
     expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
@@ -5517,6 +5546,215 @@ describe('browser and artifact integration wiring', () => {
         targetTabId: 'art-1',
       }),
     )
+  })
+})
+
+describe('TileRenderer file review', () => {
+  const CHECKOUT = repoKey('worker-1', '/repo')
+
+  /** The checkout of another tile. */
+  const OTHER = repoKey('worker-1', '/other')
+
+  type StatusFile = MessageInitShape<typeof GitFileStatusEntrySchema>
+
+  afterEach(() => {
+    getGitFileStatus.mockReset()
+  })
+
+  /** The Worker answers the Git status of `/repo` with these files, and that of `/other` with none. */
+  function answerStatus(...files: StatusFile[]) {
+    getGitFileStatus.mockImplementation(async (_workerId, { path }) => create(GetGitFileStatusResponseSchema, {
+      repoRoot: path,
+      status: { toplevel: path, branch: 'feat' },
+      files: path === '/repo'
+        ? files
+        : [],
+    }))
+  }
+
+  async function renderFile(options: Pick<RenderRendererOptions, 'isActiveWorkspaceArchived' | 'workerOnline'> & { focused?: RepoKey } = {}) {
+    resetReviewBases()
+    listGitBranchChanges.mockResolvedValue(create(ListGitBranchChangesResponseSchema, { branch: 'feat', baseRef: 'main', files: [{ path: 'docs/readme.md', blobOid: 'b1', linesAdded: 2 }] }))
+    listReviewMarks.mockResolvedValue(create(ListReviewMarksResponseSchema))
+    listReviewDraftComments.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [{ id: 'c1', filePath: 'docs/readme.md' }, { id: 'c2', filePath: 'other.md' }] }))
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    createCanonicalTabPublisher(s.harness).publish(TabType.FILE, 'file-review', { workspaceId: s.workspaceId, tileId, workerId: 'worker-1', position: 'a' })
+    s.metadata.patch('file-review', { title: 'readme.md', filePath: '/repo/docs/readme.md', workingDir: '/repo', gitToplevel: '/repo', fileBaseRef: 'refs/heads/opened' })
+    s.selection.setActiveById(TabType.FILE, 'file-review')
+    const repoGitStore = createRepoGitStore()
+    repoGitStore.upsert(CHECKOUT, { workerId: 'worker-1', toplevel: '/repo', repoRoot: '/repo' })
+    // The app gives the focus to a checkout before it draws a tile, and loads the status of that checkout.
+    repoGitStore.setFocusedKey(options.focused ?? CHECKOUT)
+    renderRenderer(s, tileId, { repoGitStore, ...options })
+    await screen.findByTestId('file-viewer')
+    const viewer = fileViewerState.props!
+    return { viewer, repoGitStore }
+  }
+
+  it('gives the viewer the review of its file, once the branch is known', async () => {
+    const { viewer, repoGitStore } = await renderFile()
+    expect(viewer.review).toBeUndefined()
+    repoGitStore.branches.watch(new Set([CHECKOUT]))
+    await waitFor(() => expect(viewer.review?.drafts().map(({ id }) => id)).toEqual(['c1']))
+    const review = viewer.review!
+    expect(review.change()).toMatchObject({ path: 'docs/readme.md', blobOid: 'b1' })
+    expect(review.draftCount()).toBe(2)
+    expect(review.state()).toBe('unviewed')
+    expect(review.disabledReason()).toBeUndefined()
+
+    // An event of the files loads the branch again, and the viewer keeps its review.
+    await repoGitStore.branches.load(CHECKOUT)
+    expect(viewer.review).toBe(review)
+    review.refresh()
+    await waitFor(() => expect(listGitBranchChanges).toHaveBeenCalledTimes(3))
+  })
+
+  it('turns the review off on a detached HEAD', async () => {
+    const { viewer, repoGitStore } = await renderFile()
+    listGitBranchChanges.mockResolvedValue(create(ListGitBranchChangesResponseSchema, { baseRef: 'main' }))
+    repoGitStore.branches.watch(new Set([CHECKOUT]))
+    await waitFor(() => expect(viewer.review?.disabledReason()).toBe('Check out a branch to review it.'))
+  })
+
+  it('keeps the review on while nobody knows the branch, because its list failed', async () => {
+    const { viewer, repoGitStore } = await renderFile()
+    listGitBranchChanges.mockRejectedValue(new ConnectError('This repository has no default base branch. Choose a base branch.', Code.FailedPrecondition))
+    repoGitStore.branches.watch(new Set([CHECKOUT]))
+    await waitFor(() => expect(viewer.review?.draftCount()).toBe(2))
+    expect(repoGitStore.branches.get(CHECKOUT)?.error).toBe('This repository has no default base branch. Choose a base branch.')
+    expect(viewer.review!.disabledReason()).toBeUndefined()
+
+    // An answer decides, until a later list fails: the user can have a branch by then.
+    listGitBranchChanges.mockResolvedValue(create(ListGitBranchChangesResponseSchema, { baseRef: 'main' }))
+    await repoGitStore.branches.load(CHECKOUT)
+    expect(viewer.review!.disabledReason()).toBe('Check out a branch to review it.')
+    listGitBranchChanges.mockRejectedValue(new ConnectError('This branch and main have no common history.', Code.FailedPrecondition))
+    await repoGitStore.branches.load(CHECKOUT)
+    expect(viewer.review!.disabledReason()).toBeUndefined()
+  })
+
+  const README_BOTH: StatusFile = { path: 'docs/readme.md', stagedStatus: GitFileStatusCode.MODIFIED, unstagedStatus: GitFileStatusCode.MODIFIED }
+
+  it('gives the viewer the status of the checkout of its file, whichever checkout has the focus', async () => {
+    answerStatus(README_BOTH)
+    const { viewer, repoGitStore } = await renderFile()
+    await repoGitStore.refresh('worker-1', '/repo')
+    expect(viewer.gitFileStatus).toMatchObject(README_BOTH)
+    expect(viewer.hasStagedAndUnstaged).toBe(true)
+
+    await repoGitStore.refresh('worker-1', '/other')
+    repoGitStore.setFocusedKey(OTHER)
+    expect(viewer.gitFileStatus).toMatchObject(README_BOTH)
+    expect(viewer.hasStagedAndUnstaged).toBe(true)
+
+    // Another Worker can have a checkout at the same path.
+    const elsewhere = repoKey('worker-2', '/repo')
+    repoGitStore.upsert(elsewhere, { workerId: 'worker-2', toplevel: '/repo', files: [] })
+    repoGitStore.setFocusedKey(elsewhere)
+    expect(viewer.gitFileStatus).toMatchObject(README_BOTH)
+  })
+
+  it('tells a file without a change from a status that nobody knows yet', async () => {
+    answerStatus({ path: 'other.md', unstagedStatus: GitFileStatusCode.MODIFIED })
+    const { viewer, repoGitStore } = await renderFile()
+    expect(viewer.gitFileStatus).toBeUndefined()
+    expect(viewer.hasStagedAndUnstaged).toBe(false)
+    // An event of the Worker states the branch, and no files.
+    repoGitStore.applyWorkerGitRepo('worker-1', '/repo', create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'feat', modified: true }))
+    expect(viewer.gitFileStatus).toBeUndefined()
+    expect(getGitFileStatus, 'the app loads the status of the checkout with the focus').not.toHaveBeenCalled()
+
+    await repoGitStore.refresh('worker-1', '/repo')
+    expect(viewer.gitFileStatus).toBeNull()
+  })
+
+  it('loads the status of a shown file once, when its checkout has no focus and nobody asked before', async () => {
+    answerStatus(README_BOTH)
+    const { viewer, repoGitStore } = await renderFile({ focused: OTHER })
+    await waitFor(() => expect(viewer.gitFileStatus).toMatchObject(README_BOTH))
+    expect(getGitFileStatus).toHaveBeenCalledExactlyOnceWith('worker-1', { path: '/repo' })
+    expect(repoGitStore.focusedKey()).toBe(OTHER)
+
+    repoGitStore.setFocusedKey(CHECKOUT)
+    repoGitStore.setFocusedKey(OTHER)
+    expect(getGitFileStatus).toHaveBeenCalledOnce()
+  })
+
+  // An event of the Worker carries no files, and the app loads them again only for the checkout with the focus.
+  it('loads the status of a shown file again after a commit and after an edit in its checkout without the focus', async () => {
+    const event = (modified: boolean) => create(GitRepoStatusSchema, { toplevel: '/repo', branch: 'feat', modified })
+    answerStatus(README_BOTH)
+    const { viewer, repoGitStore } = await renderFile({ focused: OTHER })
+    await waitFor(() => expect(viewer.gitFileStatus).toMatchObject(README_BOTH))
+
+    answerStatus()
+    repoGitStore.applyWorkerGitRepo('worker-1', '/repo', event(false))
+    // The last status stays until the answer arrives, so the base of the diff changes only once.
+    expect(viewer.gitFileStatus).toMatchObject(README_BOTH)
+    await waitFor(() => expect(viewer.gitFileStatus).toBeNull())
+    expect(getGitFileStatus).toHaveBeenCalledTimes(2)
+
+    answerStatus(README_BOTH)
+    repoGitStore.applyWorkerGitRepo('worker-1', '/repo', event(true))
+    await waitFor(() => expect(viewer.gitFileStatus).toMatchObject(README_BOTH))
+    expect(getGitFileStatus).toHaveBeenCalledTimes(3)
+    expect(repoGitStore.focusedKey()).toBe(OTHER)
+  })
+
+  it('waits for an offline Worker before it asks for the status', async () => {
+    answerStatus(README_BOTH)
+    const workerOnline = createWorkerOnlineStore()
+    workerOnline.setOnline('worker-1', false)
+    const { viewer } = await renderFile({ focused: OTHER, workerOnline })
+    expect(getGitFileStatus).not.toHaveBeenCalled()
+    workerOnline.setOnline('worker-1', true)
+    await waitFor(() => expect(viewer.gitFileStatus).toMatchObject(README_BOTH))
+  })
+
+  it('asks once for a status that fails, and again when the focus moves', async () => {
+    getGitFileStatus.mockRejectedValue(new Error('the channel closed'))
+    const { viewer, repoGitStore } = await renderFile({ focused: OTHER })
+    await waitFor(() => expect(getGitFileStatus).toHaveBeenCalledOnce())
+    await settle()
+    expect(repoGitStore.loading()).toBe(false)
+    expect(getGitFileStatus).toHaveBeenCalledOnce()
+    expect(viewer.gitFileStatus).toBeUndefined()
+    answerStatus()
+    repoGitStore.setFocusedKey(repoKey('worker-1', '/third'))
+    await waitFor(() => expect(viewer.gitFileStatus).toBeNull())
+    expect(getGitFileStatus).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the base that the tab was opened with only until this browser has a choice, also the default', async () => {
+    const { viewer } = await renderFile()
+    expect(viewer.baseRef).toBe('refs/heads/opened')
+    setReviewBase(CHECKOUT, 'refs/heads/release/1.4')
+    expect(viewer.baseRef).toBe('refs/heads/release/1.4')
+    setReviewBase(CHECKOUT, '')
+    expect(viewer.baseRef).toBeUndefined()
+  })
+
+  it('uses the default base once the base of its opening is gone, and keeps following the choice', async () => {
+    const { viewer } = await renderFile()
+    expect(viewer.baseRef).toBe('refs/heads/opened')
+    viewer.onBaseGone!('refs/heads/opened')
+    expect(viewer.baseRef).toBeUndefined()
+    // The file tab changes no choice, because the other views of the checkout did not fail.
+    expect(reviewBaseOf(CHECKOUT)).toBe('')
+    expect(reviewBases()).toEqual({})
+    setReviewBase(CHECKOUT, 'refs/heads/release/1.4')
+    expect(viewer.baseRef).toBe('refs/heads/release/1.4')
+    // `branchChanges` checks a choice, which can be gone for this file only for a moment.
+    viewer.onBaseGone!('refs/heads/release/1.4')
+    expect(viewer.baseRef).toBe('refs/heads/release/1.4')
+  })
+
+  it('offers no review in an archived workspace', async () => {
+    const { viewer, repoGitStore } = await renderFile({ isActiveWorkspaceArchived: () => true })
+    repoGitStore.branches.watch(new Set([CHECKOUT]))
+    await waitFor(() => expect(repoGitStore.branches.get(CHECKOUT)).toBeDefined())
+    expect(viewer.review).toBeUndefined()
   })
 })
 

@@ -3,7 +3,7 @@ title: "并行运行智能体"
 description: "将一项任务分配给两个智能体，为每个智能体提供单独的 Git worktree，回答它们的问题，审查两份结果，将其合并，最后进行清理。"
 type: docs
 weight: 1
-source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
+source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
 ---
 
 本指南介绍如何将一项任务分配给两个同时工作的智能体。每个智能体都有自己的 Git worktree，即一个拥有自己分支的单独文件夹，因此智能体不会覆盖彼此的文件。
@@ -63,7 +63,11 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-新的智能体会作为子标签页显示在协调智能体下方。协调智能体会回答它们的常规问题，审查它们的更改，并在执行有风险的操作之前询问您。
+新的智能体会作为子标签页显示在协调智能体下方。协调智能体会回答它们的常规问题，审查它们的更改，并在执行有风险的操作之前询问您。如果您定义了一个包含多个智能体的[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，也可以使用该角色让多个智能体共同对比方案：
+
+```text
+/leapmux-council --role Architect Compare Redis and in-memory storage for the login rate limit.
+```
 
 {{< video-clip src="agent-team" alt="一个智能体将自己的 tile 拆分为网格，并启动三个智能体作为子标签页，每个智能体都在自己的 Git worktree 中工作。这些子标签页显示在侧边栏中该智能体的下方。它们各自编辑一个文件，然后由第一个智能体报告它们的结果。" caption="一个智能体启动另外三个智能体，等待它们完成，然后报告结果。" >}}
 
@@ -74,13 +78,13 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 启动两个智能体，并保留它们的 ID：
 
 ```sh
-A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
+A=$(leapmux agent open --provider claude --worktree rate-limit --base main -q \
   --message "Add a rate limit to the login endpoint in src/, with tests. Install the dependencies first, run npm test, and commit.")
-B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main --prefer-permissions smart -q \
+B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -q \
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-`--prefer-permissions smart` 会减少提问的次数。详情请参阅[权限与审批](/docs/agents/permissions/)。
+每个智能体会使用您的[启动默认值](/docs/agents/permissions/#launch-defaults)（默认为 **Smart** 权限）启动，从而减少提问的次数。详情请参阅[权限与审批](/docs/agents/permissions/)。
 
 一直等到每个智能体都完成工作或需要您回答：
 

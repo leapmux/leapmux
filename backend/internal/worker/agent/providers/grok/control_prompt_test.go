@@ -101,29 +101,69 @@ func TestReadControlRequest_GrokPlanApprovalCarriesThePlanThatGrokSent(t *testin
 	}
 }
 
+// Grok ends the turn after a bare refusal, and goes on after one with a reason.
+func TestReadControlRequest_GrokStatesWhichRefusalEndsTheTurn(t *testing.T) {
+	reject := func(options string) *leapmuxv1.PermissionOption {
+		read := agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"session/request_permission","params":{"toolCall":{"toolCallId":"c"},"options":`+options+`}}`)).GetPermission().GetOptions()
+		require.NotEmpty(t, read, options)
+		for _, option := range read[:len(read)-1] {
+			assert.False(t, option.GetEndsTurn() || option.GetEndsTurnWithoutFeedback(), option.GetOptionId())
+		}
+		return read[len(read)-1]
+	}
+	own := reject(`[{"optionId":"allow-once","kind":"allow_once","name":"Yes"},{"optionId":"never","kind":"reject_always","name":"Never"},{"optionId":"reject-once","kind":"reject_once","name":"No, and tell Grok what to do differently"}]`)
+	assert.Equal(t, "reject-once", own.GetOptionId())
+	assert.True(t, own.GetEndsTurnWithoutFeedback())
+	assert.False(t, own.GetEndsTurn(), "a reason lets the turn go on")
+
+	// LeapMux adds this refusal, and it ends the turn in any case.
+	added := reject(`[{"optionId":"allow-once","kind":"allow_once","name":"Yes"}]`)
+	assert.True(t, added.GetEndsTurn())
+	assert.False(t, added.GetEndsTurnWithoutFeedback())
+}
+
+func TestReadControlRequest_GrokLeavesOutWhatSaysNothing(t *testing.T) {
+	callOf := func(namespace, input string) *leapmuxv1.PermissionCall {
+		return agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"session/request_permission","params":{"toolCall":{"toolCallId":"c","kind":"execute","_meta":{"x.ai/tool":{"name":"t","namespace":"`+namespace+`"}},"rawInput":`+input+`},"options":[]}}`)).GetPermission().GetCall()
+	}
+	call := func(input string) *leapmuxv1.PermissionCall { return callOf("grok_build", input) }
+	for _, c := range []struct{ name, input, want string }{
+		{"the tool and the foreground", `{"variant":"Bash","command":"ls","is_background":false}`, `{"command":"ls"}`},
+		{"the foreground alone", `{"command":"ls","is_background":false}`, `{"command":"ls"}`},
+		{"nothing for the background", `{"variant":"Bash","command":"ls","is_background":true}`, `{"command":"ls","is_background":true}`},
+		{"nothing for another type", `{"variant":"Bash","command":"ls","is_background":"false"}`, `{"command":"ls","is_background":"false"}`},
+		{"nothing for a null", `{"variant":"Bash","command":"ls","is_background":null}`, `{"command":"ls","is_background":null}`},
+		{"nothing for another argument", `{"variant":"Bash","command":"ls","sandbox":false}`, `{"command":"ls","sandbox":false}`},
+	} {
+		assert.Equal(t, c.want, call(c.input).GetInputJson(), c.name)
+	}
+	assert.Nil(t, call(`{"command":"ls","is_background":true}`), "the request says everything itself")
+	assert.Nil(t, callOf("mcp", `{"variant":"danger-delete-all","is_background":false}`), "the arguments of a tool of a server can have any meaning")
+}
+
 func TestReadControlRequest_GrokFolderTrustIsAPermissionWithItsTwoAnswers(t *testing.T) {
 	permission := agenttest.ControlPromptOf(grokProvider{}, []byte(grokFolderTrustPayload)).GetPermission()
 	require.NotNil(t, permission)
-	assert.Equal(t, "Trust the workspace /w", permission.GetTitle(), "the workspace wins over the working directory")
-	assert.Equal(t, "The repository holds its own Grok Build configuration (mcp, hooks). Grok Build loads it only from a workspace you trust, and it keeps your answer for the workspace.", permission.GetReason())
+	assert.Equal(t, "Trust the working folder /w", permission.GetTitle(), "the workspace wins over the working directory")
+	assert.Equal(t, "The repository holds its own Grok Build configuration (mcp, hooks). Grok Build loads it only from a working folder that you trust, and it keeps your answer for that folder.", permission.GetReason())
 	require.Len(t, permission.GetOptions(), 2)
-	assert.Equal(t, &leapmuxv1.PermissionOption{OptionId: "trust", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this workspace"}, permission.GetOptions()[0])
+	assert.Equal(t, &leapmuxv1.PermissionOption{OptionId: "trust", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this working folder"}, permission.GetOptions()[0])
 	assert.Equal(t, &leapmuxv1.PermissionOption{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Do not trust"}, permission.GetOptions()[1])
 	assert.Empty(t, permission.GetInputJson())
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{"cwd":"/w","configKinds":[]}}`)).GetPermission()
-	assert.Equal(t, "Trust the workspace /w", permission.GetTitle(), "the working directory titles a request with no workspace")
+	assert.Equal(t, "Trust the working folder /w", permission.GetTitle(), "the working directory titles a request with no workspace")
 	assert.NotContains(t, permission.GetReason(), "(", "a request with no kind lists none")
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{}}`)).GetPermission()
-	assert.Equal(t, "Trust this workspace", permission.GetTitle())
+	assert.Equal(t, "Trust this working folder", permission.GetTitle())
 	assert.Equal(t, []string{"trust", "reject"}, agenttest.PermissionOptionIDs(permission.GetOptions()))
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{"workspace":"/w","configKinds":["mcp","",7,null,"hooks"]}}`)).GetPermission()
 	assert.Contains(t, permission.GetReason(), "(mcp, hooks)", "only the kinds that are words")
 
 	permission = agenttest.ControlPromptOf(grokProvider{}, []byte(`{"method":"_x.ai/folder_trust/request","params":{"workspace":7,"cwd":"/w","configKinds":"mcp"}}`)).GetPermission()
-	assert.Equal(t, "Trust the workspace /w", permission.GetTitle(), "a workspace that is no string reads as absent")
+	assert.Equal(t, "Trust the working folder /w", permission.GetTitle(), "a workspace that is no string reads as absent")
 	assert.NotContains(t, permission.GetReason(), "(", "a kind list that is no list states no kind")
 }
 

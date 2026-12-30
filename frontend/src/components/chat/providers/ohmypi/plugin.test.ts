@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { OH_MY_PI_MODE, OH_MY_PI_OPTION } from '~/generated/contracts/ohmypi-protocol'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { providerRow, providerToolCall } from '~/test-support/toolCallFixture'
 import { providerFor } from '../registry'
@@ -44,8 +45,20 @@ describe('ohmypi plugin', () => {
     })
   })
 
-  it('labels the settings trigger with the approval mode', () => {
-    expect(plugin.configuration?.triggerModeGroupKey).toBe('permissionMode')
+  it('reads the mode chip and plan toggle from the Mode axis, not Approval Mode', () => {
+    expect(plugin.configuration?.triggerModeGroupKey).toBe(OH_MY_PI_OPTION.Mode)
+    expect(plugin.configuration?.planMode).toMatchObject({
+      groupKey: OH_MY_PI_OPTION.Mode,
+      planValue: OH_MY_PI_MODE.Plan,
+      defaultValue: OH_MY_PI_MODE.Default,
+    })
+    expect(plugin.configuration?.planMode?.currentMode({
+      optionValues: { [OH_MY_PI_OPTION.Mode]: OH_MY_PI_MODE.Plan },
+    })).toBe(OH_MY_PI_MODE.Plan)
+    expect(plugin.configuration?.planMode?.currentMode({
+      optionValues: { [OH_MY_PI_OPTION.Mode]: '' },
+    })).toBe(OH_MY_PI_MODE.Default)
+    expect(plugin.configuration?.planMode?.currentMode({})).toBe(OH_MY_PI_MODE.Default)
   })
 
   it('states the session as a file', () => {

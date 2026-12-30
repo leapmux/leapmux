@@ -3,10 +3,10 @@ title: "Agent Skills"
 description: "让编程智能体学会使用 LeapMux：将任务拆分给多个智能体、听取其他智能体的意见、移交工作，以及发布 artifact。本页还介绍技能的安装与更新。"
 type: docs
 weight: 7
-source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
+source_blob: d6d0dac99165d79bbb48d8f359411fbd9b918248
 ---
 
-借助 Agent Skills，一个智能体可以在 LeapMux 中完成您手动进行的操作：启动其他智能体、等待它们、回答它们的问题，并合并它们的工作成果。技能是包含指令的文本文件，编程智能体会在需要时读取它。LeapMux 包含七个技能。
+借助 Agent Skills，一个智能体可以在 LeapMux 中完成您手动进行的操作：启动其他智能体、等待它们、回答它们的问题，并合并它们的工作成果。技能是包含指令的文本文件，编程智能体会在需要时读取它。LeapMux 包含八个技能。
 
 ## 可以提出的请求 {#what-you-can-ask-for}
 
@@ -15,18 +15,20 @@ source_blob: 9557fd6e853dc9199b66bd61cc207aa344d45967
 | 目的 | 发送的消息 | 执行过程 |
 | --- | --- | --- |
 | 更快地完成大型任务 | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 每个智能体都有自己的 worktree，并在子标签页中打开。您的智能体会审查并测试合并后的结果。 |
-| 听取另一个智能体的意见 | `/leapmux-review Review the change on this branch against main` | 由不同模型厂商的一个或多个智能体查看更改（传入 `--reviewers 2` 或 `--provider` 可打开多个）。您的智能体会汇总并核实报告的每个问题。 |
-| 解决疑难问题 | `/leapmux-council --provider codex --provider claude Why does this test fail only on Linux?` | 两个或多个智能体（您指定的提供方，或不同厂商的候选智能体）同时分析该问题。您的智能体会对照代码比较它们的回答。 |
+| 听取另一个智能体的意见 | `/leapmux-review --role Reviewer Review the change on this branch against main` | 由来自某个[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)或不同模型厂商的一个或多个智能体查看更改（可传入 `--role <role>`、`--reviewers 2` 或 `--provider`）。您的智能体会汇总并核实报告的每个问题。 |
+| 解决疑难问题 | `/leapmux-council --role Architect Why does this test fail only on Linux?` | 两个或多个智能体（您指定的提供方、某个角色中不超过 `--members <n>` 个的全部就绪智能体，或不同厂商的候选智能体）同时分析该问题。您的智能体会对照代码比较它们的回答。 |
 | 换用另一个智能体继续工作 | `/leapmux-handoff --provider codex Finish the tests` | 打开一个新的智能体，并附上工作摘要；您的智能体随即停止。 |
 | 保存计划、报告或界面原型 | `/leapmux-artifacts Write a migration plan` | 结果以带有版本记录的 [artifact](/docs/workspace/artifacts/) 形式打开。 |
+| 按计划或在检查失败时运行任务 | `/leapmux-automations Fix CI when main breaks` | 您的智能体会编写一个 YAML 自动化，测试其检查命令，并将其保存到 Worker 上。 |
 | 了解 LeapMux 的功能或修复问题 | `/leapmux-help Why is my machine offline?` | 您的智能体会阅读本文档，并进行不更改任何内容的检查。 |
 
 多个智能体协作时，每个智能体都可以在[自己的标签页标题旁显示状态](/docs/cli/inside-a-tab/#tell-the-user-what-happens)，说明自己正在做什么。内置技能会在每个轮次结束时清除这些临时状态。负责协调的智能体在标签页上显示的计数只反映当前阶段的进度。例如，`2/3 reviews` 表示三个审查智能体中已有两个提交了报告。负责协调的智能体还需要核实报告中指出的问题。
 
-第七个技能 `leapmux` 说明 `leapmux` 命令的用法。其他技能都会用到它。当您提出其他请求时，例如“打开终端并启动开发服务器”，智能体也会读取它。
+第八个技能 `leapmux` 说明 `leapmux` 命令的用法。其他技能都会用到它。当您提出其他请求时，例如“打开终端并启动开发服务器”，智能体也会读取它。
 
 - 如果您的智能体无法识别以 `/` 开头的消息，请使用普通的语句：“使用 leapmux-delegate 技能拆分这个任务。”
-- 由技能启动的智能体会使用 **Smart permissions**，前提是其提供方支持该预设。详细说明请参阅[权限与审批](/docs/agents/permissions/)。
+- 由技能启动的智能体会遵循您为 **Agents that an agent opens** 设置的[启动默认值](/docs/agents/permissions/#launch-defaults)（默认为 **Smart** 权限），除非所选角色或明确指定的参数另行设置了它们。
+- 当您既未指定 `--provider` 也未指定 `--role` 时，`/leapmux-review` 和 `/leapmux-council` 会先检查您各个角色的 **When to use it** 说明，然后才会回退到不同厂商的候选智能体。
 - 这些技能使用 `leapmux` 命令。它们在 LeapMux Desktop 的 `.AppImage` 中无法使用，因为其中不包含该命令。
 
 [并行运行智能体](/docs/guides/parallel-agents/)和[听取另一个智能体的意见](/docs/guides/second-opinion-review/)提供了完整的示例。
@@ -99,8 +101,9 @@ leapmux skill install --all --worker name:build-box --auto-sync
 
 | 技能 | 该技能的其他页面 |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [选择智能体](/skills/leapmux/references/choose-agents.md)、[标签页状态](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[命令详情](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [选择智能体](/skills/leapmux/references/choose-agents.md)、[标签页状态](/skills/leapmux/references/tab-status.md)、[Worktree](/skills/leapmux/references/worktree-coordination.md)、[合并成果的检查](/skills/leapmux/references/integration-verification.md)、[远程命令](/skills/leapmux/references/remote-execution.md)、[浏览器命令](/skills/leapmux/references/browser.md)、[共享记忆](/skills/leapmux/references/memory.md)、[命令详情](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [格式与限制](/skills/leapmux-artifacts/references/artifact-authoring.md) |
+| [`leapmux-automations`](/skills/leapmux-automations/SKILL.md) | [检查命令与完整文件](/skills/leapmux-automations/references/checks.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [审查的 schema](/skills/leapmux-review/references/review-schemas.md) |
 | [`leapmux-council`](/skills/leapmux-council/SKILL.md) | [交叉质询](/skills/leapmux-council/references/cross-examination.md) |

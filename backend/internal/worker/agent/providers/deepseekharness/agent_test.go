@@ -634,13 +634,13 @@ func TestSendInputClearsOptimisticTurnOnRefusalAndUnstartedFailure(t *testing.T)
 		a := newOfflineAgent(t, sink)
 		a.rpc = remoteRPC{endpoint: endpoint}
 
-		_, err = a.SendInput("first prompt", nil)
+		_, err = a.SendInput(agent.Input{Text: "first prompt"})
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain, "explicit accepted=false is a definite refusal")
 		assert.False(t, a.active, "definite refusal must clear optimistic active state")
 		assert.Equal(t, []bool{true, false}, sink.TurnActiveCalls)
 
-		_, err = a.SendInput("second prompt", nil)
+		_, err = a.SendInput(agent.Input{Text: "second prompt"})
 		require.NoError(t, err, "next prompt must not fail with ErrAgentBusy")
 		assert.Equal(t, int32(2), calls.Load())
 	})
@@ -673,11 +673,11 @@ func TestSendInputClearsOptimisticTurnOnRefusalAndUnstartedFailure(t *testing.T)
 		a := newOfflineAgent(t, sink)
 		a.rpc = remoteRPC{endpoint: endpoint}
 
-		_, err = a.SendInput("lost response", nil)
+		_, err = a.SendInput(agent.Input{Text: "lost response"})
 		require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.False(t, a.active, "unstarted turn after transport failure must clear optimistic active state")
 
-		_, err = a.SendInput("retry prompt", nil)
+		_, err = a.SendInput(agent.Input{Text: "retry prompt"})
 		require.NoError(t, err, "agent must not remain stuck busy after unstarted transport failure")
 		assert.Equal(t, int32(2), calls.Load())
 	})
@@ -701,7 +701,7 @@ func TestSendInputClearsOptimisticTurnOnRefusalAndUnstartedFailure(t *testing.T)
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := a.SendInput("started before 502", nil)
+			_, err := a.SendInput(agent.Input{Text: "started before 502"})
 			done <- err
 		}()
 		<-entered
@@ -727,7 +727,7 @@ func TestSendInputClearsOptimisticTurnOnRefusalAndUnstartedFailure(t *testing.T)
 		a := newOfflineAgent(t, sink)
 		a.rpc = remoteRPC{endpoint: endpoint}
 
-		_, err = a.SendInput("bad prompt", nil)
+		_, err = a.SendInput(agent.Input{Text: "bad prompt"})
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.False(t, a.active)
@@ -869,11 +869,11 @@ func TestSendInputClearsOptimisticTurnOnRefusalAndUnstartedFailure(t *testing.T)
 		a := newOfflineAgent(t, sink)
 		a.rpc = remoteRPC{endpoint: endpoint}
 
-		_, err = a.SendInput("timeout prompt", nil)
+		_, err = a.SendInput(agent.Input{Text: "timeout prompt"})
 		require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.False(t, a.active)
 
-		_, err = a.SendInput("refused prompt", nil)
+		_, err = a.SendInput(agent.Input{Text: "refused prompt"})
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.False(t, a.active)
@@ -917,7 +917,7 @@ func TestSendInputClearsOptimisticTurnOnRefusalAndUnstartedFailure(t *testing.T)
 
 				done := make(chan error, 1)
 				go func() {
-					_, err := a.SendInput("with upload", file)
+					_, err := a.SendInput(agent.Input{Text: "with upload", Attachments: file})
 					done <- err
 				}()
 				<-entered

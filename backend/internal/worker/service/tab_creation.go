@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/internal/util/userid"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -132,8 +134,10 @@ type creationOperation struct {
 	hash            []byte
 	record          *db.TabCreation
 	runtime         creationRuntime
-	admission       *creationStartupAdmission
-	persisted       bool
+	// scratch is the scratch folder that this creation made, or nil.
+	scratch   *scratchAllocation
+	admission *creationStartupAdmission
+	persisted bool
 }
 
 func (op *creationOperation) key() creationKey {
@@ -271,10 +275,23 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	if err := write(c.ctx, q, tx); err != nil {
 		return err
 	}
+	if err := refuseTabOfEndedRun(c.ctx, q, op.caller, op.key().tabID); err != nil {
+		return err
+	}
+	createdScratchID := ""
+	if op.scratch != nil {
+		if err := q.InsertScratchFolder(c.ctx, op.scratch.row); err != nil {
+			return err
+		}
+		createdScratchID = op.scratch.row.ScratchID
+	}
+	if err := op.addFolderToRun(c.ctx, q, runtime); err != nil {
+		return err
+	}
 	if err := q.InsertTabCreation(c.ctx, db.InsertTabCreationParams{
 		UserID: op.key().owner, WorkerID: svc.WorkerID, TabID: op.key().tabID, TabType: int64(op.publication.GetTabType()),
 		RequestHash: op.hash, RequestPayload: request, PublicationPayload: publication, RuntimePayload: envelope,
-		SelectedWorktreeIdentity: selectedWorktree, PublicationResult: []byte{}, State: creationPending,
+		SelectedWorktreeIdentity: selectedWorktree, CreatedScratchID: createdScratchID, PublicationResult: []byte{}, State: creationPending,
 	}); err != nil {
 		return err
 	}
@@ -290,6 +307,19 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	op.persisted = true
 	op.runtime = runtime
 	return nil
+}
+
+// refusedPublication returns the refusal that a permanent error of PublishTab means, and nil for every other error.
+// The Hub gives the same error to each repetition. The refusal has the form of an answer, because
+// closeRetiredTabWithCaller accepts a rejected creation only with a stored receipt.
+func refusedPublication(err error) *leapmuxv1.PublishTabResponse {
+	status, ok := errors.AsType[*connect.Error](err)
+	if !ok || status.Code() != connect.CodeInvalidArgument && status.Code() != connect.CodeFailedPrecondition {
+		return nil
+	}
+	return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{
+		Rejected: &leapmuxv1.RejectedTabPublication{Message: status.Message()},
+	}}
 }
 
 func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
@@ -344,6 +374,9 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 		attempt, cancel := context.WithTimeout(c.ctx, timeout)
 		response, publishErr := svc.PublishTab(attempt, op.publication)
 		cancel()
+		if refusal := refusedPublication(publishErr); refusal != nil {
+			response, publishErr = refusal, nil
+		}
 		var hosted *leapmuxv1.ResolveTabPublicationResponse
 		// Exclude the artifact viewer tabs, because they use atomic
 		// pin retirement without a ResolveTabPublication confirmation step.
@@ -375,8 +408,10 @@ func (op *creationOperation) publish() (*leapmuxv1.PublishedTab, error) {
 					if changed == 0 {
 						return nil, &creationAbortedError{message: "tab creation was canceled"}
 					}
-					// The exact rejected receipt fences this attempt. Independent
-					// recovery joins startup after this flight releases its claim.
+					// The saved refusal fences this attempt on the Worker. The Hub keeps
+					// none for an archived or a missing workspace, and none for a permanent
+					// error. Independent recovery joins startup after this flight releases
+					// its claim.
 					svc.TriggerTabCreationRecovery()
 					return nil, &creationAbortedError{message: message}
 				}
@@ -583,7 +618,10 @@ func (svc *Service) replyCommittedCreation(op *creationOperation, sender channel
 			sendInternalError(sender, err.Error())
 			return
 		}
-		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished()})
+		sendProtoResponse(sender, &leapmuxv1.OpenTerminalResponse{
+			TerminalId: row.ID, Title: row.Title, Publication: result.GetPublished(),
+			ScratchId: row.ScratchID, WorkingDir: row.WorkingDir,
+		})
 	case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACT_GROUP, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
 		if _, err := svc.TabPayloads.Get(op.coordinator.ctx, op.key().owner, op.key().tabID); err != nil {
 			if errors.Is(err, ErrTabPayloadNotFound) {

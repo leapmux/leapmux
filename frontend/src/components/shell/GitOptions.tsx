@@ -1,4 +1,4 @@
-import type { Accessor, Component } from 'solid-js'
+import type { Accessor, Component, JSX } from 'solid-js'
 import type { PillOptionSpec } from '~/components/common/pillOptions'
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
@@ -18,6 +18,7 @@ import { WorktreeSelect } from '~/components/shell/WorktreeSelect'
 import { BranchSelect, createCheckoutSelection, partitionBranches, remoteCheckoutChoices } from '~/components/workspace/BranchSelect'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { dirtyWarningCopy, GIT_MODE_LABELS, GitMode } from '~/hooks/useGitModeState'
+import { branchRef, checkoutLabel } from '~/lib/gitRefs'
 import { createLogger } from '~/lib/logger'
 import { detectFlavor, join, parentDirectory, tildify } from '~/lib/paths'
 import { validateBranchName } from '~/lib/validate'
@@ -29,7 +30,41 @@ import { useActionRef } from './launcherHelpers'
 
 const log = createLogger('GitOptions')
 
-interface GitOptionsProps {
+/** The field for the start of a branch name, in the place of the one for a whole name. The host completes the name. */
+export interface BranchPrefixField {
+  /** What the field holds until the user edits it. */
+  suggestion: Accessor<string>
+  /** Why a prefix gives no valid branch name, or `undefined`. */
+  fault: (prefix: string) => string | undefined
+  /** Why the Worker refused the present prefix. The user can still try it again. */
+  refusal: Accessor<string | undefined>
+  /** The line below the field while the prefix has no fault. */
+  example: (prefix: string) => JSX.Element
+}
+
+/** The folder that a choice belongs to. */
+export interface GitPlace {
+  workerId: string
+  path: string
+}
+
+/** What a host adds that stores the choice, and that does not use it at once. */
+export interface StoredGitOptions {
+  /**
+   * The choice that the host has for the selected folder, read when this component starts and after each change of the
+   * folder. It goes out as it is until the user changes something. Without one, the folder starts with `defaultMode`.
+   */
+  storedChoice?: ((place: GitPlace) => GitModeIntent | undefined) | undefined
+  /** The mode of a folder without a stored choice. */
+  defaultMode?: GitMode | undefined
+  /** The user made a choice for this folder. It runs directly after `onGitModeChange` with the same intent. */
+  onChoice?: ((intent: GitModeIntent, place: GitPlace) => void) | undefined
+  branchPrefix?: BranchPrefixField | undefined
+  /** False for a host with warnings of its own, because the ones here are about a start at this moment. */
+  showWarnings?: boolean | undefined
+}
+
+interface GitOptionsProps extends StoredGitOptions {
   workerId: string
   selectedPath: string
   homeDir?: string
@@ -132,8 +167,21 @@ type WorkingTreeState
     | { kind: 'known', isDirty: boolean }
     | { kind: 'unavailable' }
 
+/** The branch and the base of a choice that creates a branch. */
+function branchOf(choice: GitModeIntent | undefined): { name: string, base: string } | undefined {
+  switch (choice?.mode) {
+    case GitMode.CreateBranch:
+      return { name: choice.createBranch, base: choice.createBranchBase }
+    case GitMode.CreateWorktree:
+      return { name: choice.worktreeBranch, base: choice.worktreeBaseBranch }
+    default:
+      return undefined
+  }
+}
+
 export const GitOptions: Component<GitOptionsProps> = (props) => {
   const branchNameErrorId = createUniqueId()
+  const warns = (mode: GitMode) => props.showWarnings !== false && dirtyWarningCopy(mode) !== null
   // `?? DEFAULT_GIT_MODES` only triggers on null/undefined, not on an
   // empty array — but an empty array is the more dangerous shape: it
   // would yield `enabledModeList()[0] === undefined` below and the
@@ -154,6 +202,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // Current when enabled, else the first enabled mode (e.g.
   // ChangeBranchDialog excludes Current and defaults to SwitchBranch).
   const defaultMode = (): GitMode => {
+    if (props.defaultMode !== undefined && enabledModes().has(props.defaultMode))
+      return props.defaultMode
     if (enabledModes().has(GitMode.Current))
       return GitMode.Current
     // Unreachable — enabledModeList() never yields an empty array (see the
@@ -181,8 +231,19 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     enabledModes().has(mode)
       ? mode
       : defaultMode()
-  const [rawMode, setRawMode] = createSignal<GitMode>(untrack(() => props.gitMode()))
+  const place = (): GitPlace => ({ workerId: props.workerId, path: props.selectedPath })
+  const readStored = () => untrack(() => props.storedChoice?.(place()))
+  // The choice of the host, until the user changes something.
+  const [stored, setStored] = createSignal(readStored())
+  const [rawMode, setRawMode] = createSignal<GitMode>(untrack(() => stored()?.mode ?? props.defaultMode ?? props.gitMode()))
   const activeMode = createMemo(() => clampMode(rawMode()))
+  // Each change by the user goes through this function, so a stored choice never goes out beside a changed field.
+  let chosen = false
+  const choose = (change: () => void) => batch(() => {
+    chosen = true
+    setStored(undefined)
+    change()
+  })
   const [resetGeneration, setResetGeneration] = createSignal(0)
 
   // Branch-name UX. CreateBranch and CreateWorktree are mutually
@@ -194,7 +255,14 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // leaves the field empty and surfaces the existing "must not be empty"
   // validation — matching the NewWorkspace title field, rather than
   // silently snapping back to a stored slug.
-  const [branchName, setBranchName] = createSignal(generateSlug(3, { format: 'kebab' }))
+  //
+  // A branch prefix has no random name. It follows the suggestion of the host
+  // while this signal is undefined.
+  const startName = () => (untrack(() => props.branchPrefix)
+    ? undefined
+    : generateSlug(3, { format: 'kebab' }))
+  const [ownName, setBranchName] = createSignal<string | undefined>(untrack(() => branchOf(stored())?.name) ?? startName())
+  const branchName = () => ownName() ?? props.branchPrefix?.suggestion() ?? ''
 
   // Branch list for switch-branch and base branch selector. Either driven
   // by the internal `ListGitBranches` fetcher OR seeded from the parent's
@@ -205,13 +273,19 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   const [branchListFailed, setBranchListFailed] = createSignal(false)
   // Base branch picker. Shared between CreateBranch and CreateWorktree
   // for the same reason as branchName above.
-  const [explicitBase, setExplicitBase] = createSignal<string>()
+  const [explicitBase, setExplicitBase] = createSignal<string | undefined>(untrack(() => branchOf(stored())?.base))
   const [listedAttachedBranch, setListedAttachedBranch] = createSignal<string | null>(null)
 
   // Worktree list for use-worktree mode. The main working tree is
   // filtered out below, so every stored entry is a linked worktree.
   const [worktrees, setWorktrees] = createSignal<{ path: string, branch: string }[]>([])
   const [selectedWorktreePath, setSelectedWorktreePath] = createSignal('')
+  const worktreePathShown = () => {
+    const choice = stored()
+    if (choice?.mode !== GitMode.UseWorktree)
+      return selectedWorktreePath()
+    return choice.useWorktreePath || (worktrees().find(({ branch }) => branch === choice.useWorktreeBranch)?.path ?? choice.useWorktreeBranch ?? '')
+  }
   const [workingTreeState, setWorkingTreeState] = createSignal<WorkingTreeState>({ kind: 'unrequested' })
 
   // Creation bases and collision checks keep the last successful inventory.
@@ -229,6 +303,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   const branchExists = (name: string) => branchIndex().localNames.has(name)
 
   const branchError = createMemo(() => {
+    if (props.branchPrefix)
+      return props.branchPrefix.fault(branchName()) ?? null
     const formatErr = validateBranchName(branchName())
     if (formatErr)
       return formatErr
@@ -303,9 +379,15 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // base retains its namespace even after it disappears from the list.
   const selectedBaseBranch = createMemo(() => {
     const attached = attachedBranch()
-    return explicitBase() ?? (branchIndex().localNames.has(attached)
+    const local = branchIndex().localNames.has(attached)
       ? `refs/heads/${attached}`
-      : '')
+      : ''
+    if (!props.branchPrefix)
+      return explicitBase() ?? local
+    // A stored choice starts later, when the local branch can be old. So it starts from the remote one, which the
+    // Worker can fetch.
+    const remotes = branchIndex().remote.filter(branch => branch.checkoutBranch === attached)
+    return explicitBase() ?? (remotes.length === 1 ? branchRef(remotes[0]!) : local)
   })
 
   const worktreeFetcher = createGuardedFetch<{ wid: string, path: string }, Awaited<ReturnType<typeof workerGit.listGitWorktrees>>>({
@@ -342,6 +424,17 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // The emit effect builds the active mode's intent here after a radio
   // change, a field edit or a reset of the worker or path.
   const intentFor = (mode: GitMode): GitModeIntent => {
+    const choice = stored()
+    if (choice?.mode === mode) {
+      switch (choice.mode) {
+        case GitMode.CreateBranch:
+          return { ...choice, createBranchError: branchError() }
+        case GitMode.CreateWorktree:
+          return { ...choice, worktreeBranchError: branchError() }
+        default:
+          return choice
+      }
+    }
     switch (mode) {
       case GitMode.Current:
         return { mode }
@@ -382,7 +475,12 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // no reset -- which also stops a narrowing from discarding the branch list,
   // the worktrees and all three selections along with a still-valid pick.
   createEffect(on(() => [props.workerId, props.selectedPath] as const, () => {
+    const choice = readStored()
     batch(() => {
+      chosen = false
+      setStored(choice)
+      if (props.branchPrefix)
+        setBranchName(branchOf(choice)?.name)
       void branchFetcher.run(null)
       void worktreeFetcher.run(null)
       void workingTreeFetcher.run(null)
@@ -391,10 +489,10 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       setWorktrees([])
       setBranchListFailed(false)
       checkoutSelection.select('')
-      setExplicitBase(undefined)
+      setExplicitBase(branchOf(choice)?.base)
       setListedAttachedBranch(null)
       setSelectedWorktreePath('')
-      setRawMode(defaultMode())
+      setRawMode(choice?.mode ?? defaultMode())
       setResetGeneration(generation => generation + 1)
     })
   }, { defer: true }))
@@ -408,7 +506,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
 
   const refetchForMode = async (mode: GitMode) => {
     const tasks: Promise<unknown>[] = []
-    if (dirtyWarningCopy(mode) !== null)
+    if (warns(mode))
       tasks.push(fetchWorkingTree())
     else
       setWorkingTreeState({ kind: 'unrequested' })
@@ -448,7 +546,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   ] as const, ([ready, mode]) => {
     if (!ready)
       return
-    if (dirtyWarningCopy(mode) !== null && workingTreeState().kind !== 'known' && !workingTreeFetcher.loading())
+    if (warns(mode) && workingTreeState().kind !== 'known' && !workingTreeFetcher.loading())
       void fetchWorkingTree()
     if (modeNeedsBranches(mode) && !props.preloadedBranches && branches().length === 0)
       void fetchBranches()
@@ -478,14 +576,17 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // lands. Dedup lives at the parent's signal (its `equals: shallowEqual`
   // skips notification for identity-equal intents) so no-op recomputes
   // here cost only one object allocation, not a downstream cascade.
-  createEffect(() => props.onGitModeChange(intentFor(activeMode())))
+  createEffect(() => {
+    const intent = intentFor(activeMode())
+    props.onGitModeChange(intent)
+    if (chosen)
+      props.onChoice?.(intent, untrack(place))
+  })
 
-  const randomizeBranch = () => {
-    setBranchName(generateSlug(3, { format: 'kebab' }))
-  }
+  const randomizeBranch = () => choose(() => setBranchName(generateSlug(3, { format: 'kebab' })))
 
   const renderDirtyWarning = (mode: GitMode) => (
-    <>
+    <Show when={warns(mode)}>
       <Show when={(() => {
         const state = workingTreeState()
         return state.kind === 'known' && state.isDirty
@@ -500,7 +601,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
           <button type="button" class="outline small" onClick={fetchWorkingTree} disabled={workingTreeFetcher.loading()}>Retry</button>
         </div>
       </Show>
-    </>
+    </Show>
   )
 
   const pickerGroups = () => activeMode() === GitMode.SwitchBranch
@@ -510,6 +611,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     value: () => string
     onChange: (v: string) => void
     showCurrent?: boolean
+    placeholder?: string | undefined
   }) => (
     <BranchSelect
       {...(activeMode() === GitMode.SwitchBranch
@@ -517,6 +619,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
         : { baseLocalNames: branchIndex().localNames })}
       value={selectProps.value()}
       onChange={selectProps.onChange}
+      placeholder={selectProps.placeholder}
       local={pickerGroups().local}
       remote={pickerGroups().remote}
       loading={branchesLoading()}
@@ -535,33 +638,45 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   // pair of fields under the same branchName()/branchError()/
   // selectedBaseBranch() signals — the only thing that varies is the
   // optional worktree-path preview the caller slots in below.
+  const branchLabel = () => props.branchPrefix
+    ? 'Branch prefix'
+    : 'Branch name'
+  const shownBranchError = () => branchError() ?? props.branchPrefix?.refusal() ?? null
   const renderBranchNameAndBase = () => (
     <div class={styles.branchFieldsGrid}>
       <LabeledField
-        label="Branch name"
-        actions={<RefreshButton onClick={randomizeBranch} title="Generate Random Name" />}
-        error={branchError()}
+        label={branchLabel()}
+        actions={!props.branchPrefix && <RefreshButton onClick={randomizeBranch} title="Generate Random Name" />}
+        error={shownBranchError()}
         errorId={branchNameErrorId}
       >
         <input
           type="text"
-          aria-label="Branch name"
-          aria-invalid={branchError()
+          aria-label={branchLabel()}
+          aria-invalid={shownBranchError()
             ? 'true'
             : undefined}
-          aria-describedby={branchError()
+          aria-describedby={shownBranchError()
             ? branchNameErrorId
             : undefined}
           value={branchName()}
-          onInput={e => setBranchName(e.currentTarget.value)}
+          onInput={(e) => {
+            const name = e.currentTarget.value
+            choose(() => setBranchName(name))
+          }}
           placeholder="feature-branch"
         />
+        <Show when={!shownBranchError() && props.branchPrefix}>
+          {prefix => <div class={styles.branchExample}>{prefix().example(branchName())}</div>}
+        </Show>
       </LabeledField>
       <LabeledField label="Base branch">
         {renderBranchSelect({
           value: selectedBaseBranch,
-          onChange: setExplicitBase,
+          onChange: base => choose(() => setExplicitBase(base)),
           showCurrent: true,
+          // A stored choice without a base uses the branch that the folder has at that moment.
+          placeholder: props.branchPrefix && 'Current branch',
         })}
       </LabeledField>
     </div>
@@ -600,13 +715,13 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       options={modeMenuOptions()}
       emptyLabel="No git modes"
       filter={false}
-      customized={activeMode() !== GitMode.Current}
+      customized={activeMode() !== defaultMode()}
       triggerTestId="git-mode-trigger"
       data-testid="git-mode-menu"
       triggerTooltip={branchDisplay()
         ? `${branchDisplay()} · ${GIT_MODE_LABELS[activeMode()]}`
         : GIT_MODE_LABELS[activeMode()]}
-      onChange={mode => setRawMode(Number(mode) as GitMode)}
+      onChange={mode => choose(() => setRawMode(Number(mode) as GitMode))}
       onClose={props.onClose}
       triggerContent={() => (
         <>
@@ -632,20 +747,31 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     />
   )
 
+  const renderCheckoutSelect = () => renderBranchSelect({
+    value: () => {
+      const choice = stored()
+      return choice?.mode === GitMode.SwitchBranch
+        ? checkoutLabel(choice.checkoutBranch)
+        : checkoutSelection.value()
+    },
+    onChange: name => choose(() => checkoutSelection.select(name)),
+    // Label the current branch with `(current)` so the user
+    // can see which one is the no-op pick — paired with the
+    // checkoutBranchNoopNotice + disabled Apply below.
+    showCurrent: true,
+  })
+
   const renderActiveSubContent = () => (
     <Switch>
       <Match when={activeMode() === GitMode.SwitchBranch}>
         <div class={styles.subContentInline}>
           {renderDirtyWarning(GitMode.SwitchBranch)}
-          {renderBranchSelect({
-            value: checkoutSelection.value,
-            onChange: checkoutSelection.select,
-            // Label the current branch with `(current)` so the user
-            // can see which one is the no-op pick — paired with the
-            // checkoutBranchNoopNotice + disabled Apply below.
-            showCurrent: true,
-          })}
-          <Show when={checkoutBranchNoopNotice()}>
+          <Show when={props.branchPrefix} fallback={renderCheckoutSelect()}>
+            <div class={styles.branchFieldAlone}>
+              <LabeledField label="Branch">{renderCheckoutSelect()}</LabeledField>
+            </div>
+          </Show>
+          <Show when={props.showWarnings !== false && checkoutBranchNoopNotice()}>
             <div class={warningText}>{checkoutBranchNoopNotice()}</div>
           </Show>
         </div>
@@ -660,7 +786,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
         <div class={styles.subContentInline}>
           {renderDirtyWarning(GitMode.CreateWorktree)}
           {renderBranchNameAndBase()}
-          <Show when={worktreePath()}>
+          <Show when={!props.branchPrefix && worktreePath()}>
             <div class={pathPreview}>
               <span class={pathPreviewLabel}>Worktree path:</span>
               <PathTail
@@ -677,8 +803,8 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
       <Match when={activeMode() === GitMode.UseWorktree}>
         <div class={styles.subContentInline}>
           <WorktreeSelect
-            value={selectedWorktreePath()}
-            onChange={setSelectedWorktreePath}
+            value={worktreePathShown()}
+            onChange={path => choose(() => setSelectedWorktreePath(path))}
             worktrees={worktrees()}
             loading={worktreesLoading()}
             {...(props.homeDir !== undefined
@@ -718,7 +844,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
               small
               options={options()}
               selectedKey={activeMode()}
-              onSelect={mode => setRawMode(mode)}
+              onSelect={mode => choose(() => setRawMode(mode))}
             />
           )}
         </Show>

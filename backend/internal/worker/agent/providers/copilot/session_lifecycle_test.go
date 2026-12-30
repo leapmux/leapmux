@@ -112,7 +112,7 @@ func TestNativeCopilotSessionLifecycle(t *testing.T) {
 	require.Len(t, sink.Messages(), before)
 	require.False(t, a.PublishTurnActive().Active)
 	oldID := a.currentNativeSessionID()
-	newID, err := a.ClearContext()
+	newID, err := a.ClearContext("")
 	require.NoError(t, err)
 	require.NotEqual(t, oldID, newID)
 	require.Equal(t, "plan", a.SettingsSnapshot().SurfacedOptions[copilotOptionSessionMode])
@@ -285,7 +285,7 @@ func TestNativeCopilotKeepsAssistedApprovalAfterAContextClear(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { provider.Stop(); _ = provider.Wait() })
 	a := provider.(*Agent)
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.NoError(t, err)
 	require.Equal(t, "assisted", a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
 	var created int
@@ -352,7 +352,7 @@ func TestNativeCopilotClearContextFailureRestoresThePreviousSession(t *testing.T
 			t.Cleanup(func() { provider.Stop(); _ = provider.Wait() })
 			a := provider.(*Agent)
 			oldID := sink.LastSessionID()
-			newID, err := a.ClearContext()
+			newID, err := a.ClearContext("")
 			require.Error(t, err)
 			require.Empty(t, newID)
 			require.Equal(t, oldID, sink.LastSessionID(), "a failed replacement must retain the persisted session identity")
@@ -613,7 +613,7 @@ func TestNativeCopilotClearContextFallsBackToManualWhenTheReplacementRefusesTheD
 	require.Equal(t, contracts.CopilotPermissionModeAssisted, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode],
 		"the first session accepts the default")
 
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.NoError(t, err, "a refused default must not fail the context clear")
 
 	require.False(t, a.IsStopped())
@@ -749,7 +749,7 @@ func TestNativeCopilotDoesNotFallBackWhenTheRuntimeAcceptsTheDefaultPermissionMo
 			require.Equal(t, contracts.CopilotPermissionModeAssisted, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
 			require.Equal(t, []string{contracts.CopilotPermissionModeAssisted}, recordedPermissionModes(t, requestsPath))
 
-			_, err = a.ClearContext()
+			_, err = a.ClearContext("")
 			require.NoError(t, err)
 			require.Equal(t, contracts.CopilotPermissionModeAssisted, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
 			require.Equal(t, []string{contracts.CopilotPermissionModeAssisted, contracts.CopilotPermissionModeAssisted},
@@ -771,7 +771,7 @@ func TestNativeCopilotClearContextRestoresTheSafeModeThatReplacedARefusedDefault
 	t.Cleanup(func() { provider.Stop(); _ = provider.Wait() })
 	a := provider.(*Agent)
 
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.NoError(t, err)
 
 	require.Equal(t, contracts.CopilotPermissionModeManual, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
@@ -815,7 +815,7 @@ func TestNativeCopilotClearContextStillFailsWhenTheReplacementRefusesAPermission
 				require.Equal(t, agent.OptionSettlementConfirmed, changed.Settlements[agent.OptionIDPermissionMode].State)
 			}
 
-			newID, err := a.ClearContext()
+			newID, err := a.ClearContext("")
 			require.ErrorContains(t, err, "the Copilot runtime did not restore the permissionMode setting")
 			require.Empty(t, newID)
 			require.NotContains(t, recordedPermissionModes(t, requestsPath), contracts.CopilotPermissionModeManual)

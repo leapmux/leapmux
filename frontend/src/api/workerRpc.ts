@@ -21,11 +21,13 @@ import { apiLoadingTimeoutMs, channelTransport } from '~/api/transport'
 import { WS_CHANNEL_ROUTE, WS_SUBPROTOCOL_CHANNEL_RELAY } from '~/generated/contracts/wire'
 import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { WorkerAutomationService } from '~/generated/proto/leapmux/v1/automation_pb'
 import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WorkerDevelopmentService } from '~/generated/proto/leapmux/v1/development_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
+import { WorkerMemoryService } from '~/generated/proto/leapmux/v1/memory_pb'
 import { SshHostService } from '~/generated/proto/leapmux/v1/ssh_pb'
 import { WorkerTerminalService } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
@@ -443,6 +445,17 @@ export const workerAgentInput = createWorkerServiceClient(WorkerAgentInputServic
  */
 export const workerBrowser = createWorkerServiceClient(WorkerBrowserService)
 
+/**
+ * The Automations that a Worker stores and runs. Only this Worker has them, so each call goes to the machine
+ * of the Automation.
+ *
+ * - `saveAutomation` and `restoreAutomation` succeed also when the values have a fault. They saved nothing then,
+ *   and `faults` has each one with its field.
+ * - `changeAutomationState` with DELETE, `testAutomationCommand`, and `retryAutomationEvent` answer when the
+ *   work is done, which can take more than a minute.
+ */
+export const workerAutomation = createWorkerServiceClient(WorkerAutomationService)
+
 /** Run commands, transfer files, and compare or verify worktrees on a Worker. */
 export const workerDevelopment = createWorkerServiceClient(WorkerDevelopmentService)
 
@@ -458,6 +471,9 @@ export const workerFile = createWorkerServiceClient(WorkerFileService)
 
 /** Git state and branch operations on the worker. */
 export const workerGit = createWorkerServiceClient(WorkerGitService)
+
+/** The shared memory. Every Worker of the user has all of it. */
+export const workerMemory = createWorkerServiceClient(WorkerMemoryService)
 
 /** Tab payloads, which only the E2EE channel carries: the hub never sees a path. */
 export const workerPrivate = createWorkerServiceClient(WorkerPrivateService)

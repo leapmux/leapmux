@@ -16,12 +16,13 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 )
 
 func TestArtifactRouterRefusesUnverifiedTabOnEveryRelayPath(t *testing.T) {
 	t.Parallel()
 	sibling := &fakeCrossWorker{}
-	router := &controlipc.Router{WorkerID: "local", UserID: userid.MustNew("owner"), CrossWorker: sibling}
+	router := &controlipc.Router{WorkerID: "local", UserID: userid.MustNew("owner"), CrossWorker: sibling, CallSource: controlipctest.SourceOfToken}
 	info := controlipc.TokenInfo{TabID: "tab", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
 	method := "worker." + leapmuxv1connect.WorkerArtifactServiceListArtifactsProcedure
 	reply, err := router.CallInner(t.Context(), info, method, nil, "sibling")
@@ -48,7 +49,7 @@ func TestArtifactRouterSendsTrustedLaunchOnlyToLocalDispatch(t *testing.T) {
 	local := &fakeLocalDispatcher{respPayload: []byte{1}}
 	sibling := &fakeCrossWorker{}
 	router := &controlipc.Router{
-		WorkerID: "local", UserID: owner, LocalDispatcher: local, CrossWorker: sibling,
+		WorkerID: "local", UserID: owner, LocalDispatcher: local, CallSource: controlipctest.SourceOfToken, CrossWorker: sibling,
 		Streams:              &fakeStreams{},
 		ArtifactRelayRefusal: func(context.Context, channel.Caller) *channelwire.RPCError { return nil },
 	}
@@ -104,7 +105,7 @@ func TestRouterRefusesCrossWorkerGroupPublicationAndStaging(t *testing.T) {
 	local := &fakeLocalDispatcher{respPayload: []byte{1}}
 	sibling := &fakeCrossWorker{}
 	router := &controlipc.Router{
-		WorkerID: "local", UserID: owner, LocalDispatcher: local, CrossWorker: sibling, Streams: &fakeStreams{},
+		WorkerID: "local", UserID: owner, LocalDispatcher: local, CallSource: controlipctest.SourceOfToken, CrossWorker: sibling, Streams: &fakeStreams{},
 		ArtifactRelayRefusal: func(context.Context, channel.Caller) *channelwire.RPCError { return nil },
 	}
 	token := controlipc.TokenInfo{

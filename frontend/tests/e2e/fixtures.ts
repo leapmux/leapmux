@@ -17,8 +17,10 @@ import {
   resetHubSettingsViaAPI,
   TEST_ADMIN_PASSWORD,
 } from './helpers/api'
+import { deleteAllAutomationsViaAPI } from './helpers/automations'
 import { finishCleanup } from './helpers/cleanup'
 import { closeAllUserEventsSubscriptions } from './helpers/layoutSync'
+import { resetMemoryViaAPI } from './helpers/memory'
 import { readMockModelDiagnostics } from './helpers/mockModelScenario'
 import { modelScriptFixtures } from './helpers/modelScriptFixture'
 import { getGlobalState } from './helpers/server'
@@ -367,16 +369,19 @@ export const test = base.extend<
   // session then fails. So the reset elevates the session again, also when no setting needs a reset.
   // Each workspace fixture depends on this reset, so the reset cannot remove
   // a workspace that the current test creates.
-  // Restore the shared window first. The three cleanup operations are then
+  // Restore the shared window first. The four cleanup operations are then
   // independent and report every failure together.
   hubStateReset: [
     async ({ leapmuxServer }, use) => {
       const { hubUrl, adminToken, baselineHubSettings } = leapmuxServer
       await elevateSessionViaAPI(hubUrl, adminToken, TEST_ADMIN_PASSWORD)
+      // Delete every Automation of the suite Worker first so its schedules and checks stop before workspace removal.
+      await deleteAllAutomationsViaAPI(leapmuxServer)
       await finishCleanup([
         deleteAllWorkspacesViaAPI(hubUrl, adminToken),
         resetAllUserSettingsViaAPI(hubUrl, adminToken),
         resetHubSettingsViaAPI(hubUrl, adminToken, { baseline: baselineHubSettings, password: TEST_ADMIN_PASSWORD }),
+        resetMemoryViaAPI(leapmuxServer),
       ])
       await use()
     },

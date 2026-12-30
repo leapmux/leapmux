@@ -3,7 +3,7 @@ title: "通过 SSH 添加机器"
 description: "在可以通过 ssh 访问的 Linux 或 Mac 机器上运行智能体和终端。LeapMux 会将自身复制到该机器，因此无需事先在机器上安装任何软件。"
 type: docs
 weight: 3
-source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
+source_blob: 6a61665159b802cc2b7229b8beb7938cf0502cb6
 ---
 
 连接可以通过 `ssh` 访问的机器，并在其上运行智能体和终端。无需事先在该机器上安装 LeapMux，因为 LeapMux 会将自身复制到该机器。
@@ -92,6 +92,8 @@ LeapMux 还会使用系统或密码管理器的 SSH agent。[信任模型](/docs
 
 {{< callout type="warning" >}}
 **Remove SSH Host…** 会终止已连接机器上的智能体和终端。如需保留它们，请在对话框中取消选中 **Deregister linked LeapMux Worker**。如果机器未连接，其智能体会继续在您看不到的地方运行。请选中 **Stop remote Worker daemon** 以终止它们。
+
+如果这是您唯一的机器，移除它还会导致[工作空间标题和共享记忆](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)丢失。
 {{< /callout >}}
 
 ## 更新机器上的 LeapMux {#update-leapmux-on-the-machine}

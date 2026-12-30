@@ -45,7 +45,6 @@ globalStyle(
 export const errorBanner = style({
   padding: 'var(--space-2) var(--space-3)',
   borderBottom: '1px solid var(--border)',
-  borderInlineStart: '3px solid var(--danger)',
   backgroundColor: 'var(--lm-danger-subtle)',
   color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',

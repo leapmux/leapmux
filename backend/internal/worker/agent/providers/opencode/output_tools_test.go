@@ -80,6 +80,50 @@ func TestOpenCodeToolProgressEnrichesTheRetainedOpening(t *testing.T) {
 	assert.Positive(t, rows[0].SupplementalRevision)
 }
 
+// The row keeps the first call of the tool. A second call under the same ID must reach the Worker also, because a
+// permission states only that ID.
+func TestOpenCodeToolCalledAgainRevisesTheOpening(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, second string
+		revises      bool
+	}{
+		{"another command", `{"command":"rm -rf build"}`, true},
+		{"an additional argument", `{"command":"ls","timeout":5}`, true},
+		{"the same call", `{ "command": "ls" }`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.Sink{}
+			sink.UpdateSessionID("ses_1")
+			tools := newOpenCodeToolStreams("ses_1", agent.NewProviderServices(sink))
+			observe := func(event openCodeEvent) agent.MessageContent {
+				_, err := tools.observe(event)
+				require.NoError(t, err)
+				rows := sink.Messages()
+				if len(rows) == 0 {
+					return agent.MessageContent{}
+				}
+				require.Len(t, rows, 1)
+				return agent.MessageContent{Original: rows[0].Content, Supplemental: rows[0].SupplementalContent}
+			}
+			called := func(input string) openCodeEvent {
+				return openCodeSessionEventForTest(t, "tool.called", `"assistantMessageID":"msg_1","id":"call_1","input":`+input+`,"executed":false`)
+			}
+			observe(openCodeSessionEventForTest(t, "tool.input.started", `"assistantMessageID":"msg_1","id":"call_1","name":"shell"`))
+			first := observe(called(`{"command":"ls"}`))
+			second := observe(called(tc.second))
+			assert.Equal(t, tc.revises, opencodeProvider{}.RevisesCall(first, second))
+			assert.Equal(t, string(first.Original), string(second.Original), "the row keeps the first call")
+			if !tc.revises {
+				assert.Zero(t, sink.Messages()[0].SupplementalRevision)
+			}
+			progress := observe(openCodeSessionEventForTest(t, "tool.progress", `"assistantMessageID":"msg_1","id":"call_1","metadata":{"output":"x"}`))
+			assert.False(t, opencodeProvider{}.RevisesCall(second, progress), "progress is no call")
+		})
+	}
+}
+
 func TestOpenCodeToolRecoveryAndLiveResultDeduplicate(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.Sink{}

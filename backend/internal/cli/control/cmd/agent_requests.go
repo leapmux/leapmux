@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -91,8 +92,12 @@ type permissionView struct {
 	Command          string `json:"command,omitempty"`
 	WorkingDirectory string `json:"working_directory,omitempty"`
 	// Input is the call's arguments.
-	Input   json.RawMessage        `json:"input,omitempty"`
-	Options []permissionOptionView `json:"options"`
+	Input json.RawMessage `json:"input,omitempty"`
+	// Incomplete says that LeapMux does not know every argument of the call.
+	Incomplete bool `json:"incomplete,omitempty"`
+	// FileChanges is absent for a call that changes no file.
+	FileChanges *fileChangesView       `json:"file_changes,omitempty"`
+	Options     []permissionOptionView `json:"options"`
 }
 
 // permissionOptionView is one answer to a permission prompt. `agent answer
@@ -110,11 +115,15 @@ type permissionOptionView struct {
 	Scope string `json:"scope,omitempty"`
 	// ScopeLabel is the provider's own word for the scope, such as Codex's
 	// "Command rule" or "Host rule". It tells apart two remembered answers of
-	// one scope that keep different rules.
+	// one scope that keep different rules. At an "allow_once" that lasts longer
+	// than its request, it says for how long, such as "this turn".
 	ScopeLabel string `json:"scope_label,omitempty"`
 	// EndsTurn reports a refusal that also ends the agent's turn, rather than
 	// refusing only this call.
 	EndsTurn bool `json:"ends_turn,omitempty"`
+	// EndsTurnWithoutMessage reports a refusal that ends the agent's turn only
+	// without a reason. `agent deny --message` lets the turn go on.
+	EndsTurnWithoutMessage bool `json:"ends_turn_without_message,omitempty"`
 }
 
 // planView asks to approve a plan.
@@ -292,20 +301,23 @@ func permissionViewOf(p *leapmuxv1.PermissionPrompt) *permissionView {
 		Title:            p.GetTitle(),
 		Reason:           p.GetReason(),
 		Text:             p.GetText(),
-		Command:          p.GetCommand(),
+		Command:          cmp.Or(p.GetCall().GetCommand(), p.GetCommand()),
 		WorkingDirectory: p.GetWorkingDirectory(),
-		Input:            jsonText(p.GetInputJson()),
+		Input:            jsonText(cmp.Or(p.GetCall().GetInputJson(), p.GetInputJson())),
+		Incomplete:       p.GetCall().GetIncomplete(),
+		FileChanges:      fileChangesViewOf(p.GetFileChanges()),
 		Options:          make([]permissionOptionView, 0, len(p.GetOptions())),
 	}
 	for i, option := range p.GetOptions() {
 		view.Options = append(view.Options, permissionOptionView{
-			N:          i + 1,
-			ID:         option.GetOptionId(),
-			Kind:       permissionOptionKindToken(option.GetKind()),
-			Name:       option.GetName(),
-			Scope:      enumToken(option.GetScope()),
-			ScopeLabel: option.GetScopeLabel(),
-			EndsTurn:   option.GetEndsTurn(),
+			N:                      i + 1,
+			ID:                     option.GetOptionId(),
+			Kind:                   permissionOptionKindToken(option.GetKind()),
+			Name:                   option.GetName(),
+			Scope:                  enumToken(option.GetScope()),
+			ScopeLabel:             option.GetScopeLabel(),
+			EndsTurn:               option.GetEndsTurn(),
+			EndsTurnWithoutMessage: option.GetEndsTurnWithoutFeedback(),
 		})
 	}
 	return view
@@ -544,13 +556,20 @@ func requestTargets(s *session, inputs []string) ([]tabTarget, error) {
 // prints, each failure is a notice, and the exit status is the first
 // failure's, so a script never reads a partial list as a complete one.
 func reportControlRequests(p *cli.Printer, result controlRequestList, failures []error, agents int) (any, error) {
+	if len(failures) == 0 && len(result.Requests) == 0 && p.Format == cli.FormatText {
+		_ = p.Notice("no agent waits for an answer")
+	}
+	return reportPartial(p, result, failures, agents)
+}
+
+// reportPartial ends a command that acted on several targets, of which some failed. When every
+// target failed, the first failure is the result. Otherwise the result prints, each failure is a
+// notice, and the exit status is the one of the first failure.
+func reportPartial(p *cli.Printer, result any, failures []error, targets int) (any, error) {
 	if len(failures) == 0 {
-		if len(result.Requests) == 0 && p.Format == cli.FormatText {
-			_ = p.Notice("no agent waits for an answer")
-		}
 		return result, nil
 	}
-	if len(failures) == agents {
+	if len(failures) == targets {
 		return nil, failures[0]
 	}
 	if err := p.Result(result); err != nil {
@@ -560,6 +579,17 @@ func reportControlRequests(p *cli.Printer, result controlRequestList, failures [
 		_ = p.Notice("%s", cli.FromError(failure).Message)
 	}
 	return nil, &cli.ExitStatus{Code: cli.FromError(failures[0]).ExitCode()}
+}
+
+// reportEach is reportPartial for targets that the command line gives one by one. It prints every
+// failure, also when every target failed.
+func reportEach(p *cli.Printer, result any, failures []error, targets int) (any, error) {
+	if len(failures) > 1 && len(failures) == targets {
+		for _, failure := range failures[1:] {
+			_ = p.Notice("%s", cli.FromError(failure).Message)
+		}
+	}
+	return reportPartial(p, result, failures, targets)
 }
 
 // listedRequests is what one agent's listing gave: its projected requests, or

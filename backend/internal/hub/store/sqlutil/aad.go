@@ -7,7 +7,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/keystore"
 )
 
-// Persistent table AAD constructors (15 tables, 33 columns).
+// Persistent table AAD constructors (13 tables, 31 columns).
 
 // LayoutEventHeadCursorKeyAAD returns the AAD for layout_event_heads.cursor_key.
 func LayoutEventHeadCursorKeyAAD(userID string) []byte {
@@ -42,16 +42,6 @@ func UserSessionUserAgentAAD(sessionID string) []byte {
 // UserSessionIPAddressAAD returns the AAD for user_sessions.ip_address.
 func UserSessionIPAddressAAD(sessionID string) []byte {
 	return keystore.ColumnAAD("user_sessions", "ip_address", sessionID)
-}
-
-// WorkspaceTitleAAD returns the AAD for workspaces.title.
-func WorkspaceTitleAAD(workspaceID string) []byte {
-	return keystore.ColumnAAD("workspaces", "title", workspaceID)
-}
-
-// WorkspaceCreationTitleAAD binds the original title to its workspace.
-func WorkspaceCreationTitleAAD(workspaceID string) []byte {
-	return keystore.ColumnAAD("workspace_creation_requests", "original_title", workspaceID)
 }
 
 // WorkspaceSectionNameAAD returns the AAD for workspace_sections.name.

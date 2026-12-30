@@ -1,6 +1,12 @@
+import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { createEmptyWorkspaceViaUI, openAppAs } from './helpers/ui'
+import { createEmptyWorkspace, openAppAs } from './helpers/ui'
+
+/** Open the folder picker. Its button exists only after the launcher found the folder of the Worker. */
+async function openFolderPicker(page: Page): Promise<void> {
+  await page.getByRole('button', { name: /^Folder: / }).click()
+}
 
 /**
  * The directory picker is rooted at the FILESYSTEM ROOT, not the home
@@ -17,9 +23,9 @@ import { createEmptyWorkspaceViaUI, openAppAs } from './helpers/ui'
 test.describe('Directory picker root', () => {
   test('roots the tree at the filesystem root', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await createEmptyWorkspaceViaUI(page)
+    await createEmptyWorkspace(page)
 
-    await page.getByTestId('choose-primary').click()
+    await openFolderPicker(page)
     const rootNode = page.locator('[data-testid="tree-root-node"]:visible')
     await expect(rootNode).toBeVisible()
     await expect(rootNode.locator('[data-testid="tree-row-name"]')).toHaveText('/')
@@ -27,9 +33,9 @@ test.describe('Directory picker root', () => {
 
   test('can browse to a directory outside the home directory', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await createEmptyWorkspaceViaUI(page)
+    await createEmptyWorkspace(page)
 
-    await page.getByTestId('choose-primary').click()
+    await openFolderPicker(page)
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
 
     // `/tmp` exists on every POSIX host the suite runs on and is never under
@@ -57,10 +63,10 @@ test.describe('Directory picker root', () => {
 
   test('reveals the home directory without a click when no folder is selected', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await createEmptyWorkspaceViaUI(page)
+    await createEmptyWorkspace(page)
 
     // Clear the auto-suggested homeDir chip so the inline picker opens with no selection.
-    await page.getByTestId('choose-primary').click()
+    await openFolderPicker(page)
     await page.getByRole('button', { name: 'Remove', exact: true }).click()
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
 
@@ -81,10 +87,10 @@ test.describe('Directory picker root', () => {
 
   test('the home button selects the home directory', async ({ page, leapmuxServer }) => {
     await openAppAs(page, leapmuxServer.adminToken)
-    await createEmptyWorkspaceViaUI(page)
+    await createEmptyWorkspace(page)
 
     // Clear the auto-suggested homeDir chip so the picker opens unarmed.
-    await page.getByTestId('choose-primary').click()
+    await openFolderPicker(page)
     await page.getByRole('button', { name: 'Remove', exact: true }).click()
     await expect(page.locator('[data-testid="tree-root-node"]:visible')).toBeVisible()
     await expect(page.locator('[data-testid="tree-row"][data-active="true"]:visible')).toHaveCount(0)

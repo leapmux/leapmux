@@ -3,7 +3,7 @@ title: "账户与已连接的应用"
 description: "登录 LeapMux、添加通行密钥、更改密码或电子邮件地址、恢复无法登录的账户，以及控制哪些应用可以使用您的账户。"
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 本页介绍如何登录、如何保护和恢复您的账户，以及如何控制可以使用该账户的应用。
@@ -20,7 +20,7 @@ source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 
 Hub 是将您的浏览器与您的机器连接起来的服务器。
 
-在 Solo 模式下，**Preferences → Account** 只显示 **Password** 和 **Sessions**。本页中关于电子邮件、通行密钥和恢复的部分适用于团队使用的 Hub。如果忘记了 `solo` 账户的密码，请参阅[恢复访问权限](/docs/self-hosting/recover/)。
+在 Solo 模式下，**Preferences → Account** 只显示 **Password** 和 **Sessions**。本页中关于电子邮件、通行密钥和恢复账户的部分适用于团队使用的 Hub。如果忘记了 `solo` 账户的密码，请参阅[恢复访问权限](/docs/self-hosting/recover/)。
 
 ## 登录 {#sign-in}
 
@@ -128,6 +128,7 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 | `terminal:write` | 打开终端并运行任何命令。它包括 `terminal:read` 和 `worker:exec`。 |
 | `worker:exec` | 无需终端即可运行任何程序。 |
 | `agent:write` | 向您的智能体发送提示词，并回应其审批请求。智能体随后可以为该应用运行命令。 |
+| `automation:write` | 创建和更改[自动化](/docs/automations/)，使其稍后启动智能体和运行命令，即使该应用未连接时也是如此。它包括 `automation:read` 和 `worker:exec`。 |
 | `file:write` | 创建和替换文件。它包括 `file:read`。 |
 | `browser:write` | 在您的浏览器标签页中执行操作，并接管这些标签页。 |
 | `tunnel:open` | 访问您的机器所在网络中的任何服务。 |

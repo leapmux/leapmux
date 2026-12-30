@@ -7,7 +7,7 @@ weight: 6
 
 This guide creates a GitHub Actions job that uses one of your own machines. The job builds and tests a commit there, and then an agent reviews the change. The job fails when the tests fail or when the agent finds a serious bug.
 
-You can use the same commands in every other CI system.
+You can use the same commands in every other CI system. If you only want an agent to run on a schedule or when a check command fails on your own machine, use an [Automation](/docs/automations/) instead of an external CI runner.
 
 ## Before you begin
 

@@ -16,6 +16,8 @@
     "toolNames",
     "todoStatuses",
     "approvalModes",
+    "options",
+    "modes",
     "dialogResponse",
     "approvalDialog",
     "frameFields",
@@ -165,6 +167,12 @@
       "$ref": "#/$defs/table"
     },
     "approvalModes": {
+      "$ref": "#/$defs/table"
+    },
+    "options": {
+      "$ref": "#/$defs/table"
+    },
+    "modes": {
       "$ref": "#/$defs/table"
     },
     "dialogResponse": {

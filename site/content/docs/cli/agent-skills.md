@@ -5,7 +5,7 @@ type: docs
 weight: 7
 ---
 
-With the Agent Skills, one agent can do in LeapMux what you do by hand: start other agents, wait for them, answer their questions, and combine their work. A skill is a text file with instructions that a coding agent reads when it needs them. LeapMux contains seven of them.
+With the Agent Skills, one agent can do in LeapMux what you do by hand: start other agents, wait for them, answer their questions, and combine their work. A skill is a text file with instructions that a coding agent reads when it needs them. LeapMux contains eight of them.
 
 ## What you can ask for
 
@@ -18,18 +18,20 @@ Hand your task to an agent of another company with `/leapmux-handoff`. The new a
 | I want to | Say this | What happens |
 | --- | --- | --- |
 | Finish a large task faster | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | Each agent gets its own worktree and opens as a child tab. Your agent reviews and tests the combined result. |
-| Get a second opinion | `/leapmux-review Review the change on this branch against main` | One or more agents from contrasting model vendors read the change (pass `--reviewers 2` or `--provider` to open several). Your agent merges and checks each reported problem. |
-| Decide a difficult question | `/leapmux-council --provider codex --provider claude Why does this test fail only on Linux?` | Two or more agents (the providers you state, or contrasting candidates) look at the question at the same time. Your agent compares their answers with the code. |
+| Get a second opinion | `/leapmux-review --role Reviewer Review the change on this branch against main` | One or more agents read the change from a [role](/docs/workspace/shared-memory/#give-an-agent-a-role) or from contrasting model vendors (pass `--role <role>`, `--reviewers 2`, or `--provider`). Your agent merges and checks each reported problem. |
+| Decide a difficult question | `/leapmux-council --role Architect Why does this test fail only on Linux?` | Two or more agents (the providers you state, every ready agent of a role up to `--members <n>`, or contrasting candidates) look at the question at the same time. Your agent compares their answers with the code. |
 | Continue with another agent | `/leapmux-handoff --provider codex Finish the tests` | A new agent opens with a summary of the work, and your agent stops. |
 | Keep a plan, a report, or a mockup | `/leapmux-artifacts Write a migration plan` | The result opens as an [artifact](/docs/workspace/artifacts/) with versions. |
+| Run work on a schedule or when a check fails | `/leapmux-automations Fix CI when main breaks` | Your agent writes a YAML Automation, tests its check command, and saves it on the Worker. |
 | Learn or repair something in LeapMux | `/leapmux-help Why is my machine offline?` | Your agent reads these docs and makes checks that change nothing. |
 
 When agents work together, each can show its activity in the [status beside its tab title](/docs/cli/inside-a-tab/#tell-the-user-what-happens). The built-in skills clear these temporary updates at the end of each turn. A count on the coordinating agent's tab covers only the current phase. For example, `2/3 reviews` means that two reviewers have submitted reports. The coordinating agent still needs to check the findings.
 
-The seventh skill, `leapmux`, explains the `leapmux` command. The others use it, and an agent also reads it when you ask for something else, such as "Open a terminal and start the dev server".
+The eighth skill, `leapmux`, explains the `leapmux` command. The others use it, and an agent also reads it when you ask for something else, such as "Open a terminal and start the dev server".
 
 - If your agent does not know a message that starts with `/`, use normal words: "Use the leapmux-delegate skill to split this task."
-- The agents that a skill starts have **Smart permissions** when their provider offers it. [Permissions and Approvals](/docs/agents/permissions/) explains it.
+- The agents that a skill starts follow your [launch defaults](/docs/agents/permissions/#launch-defaults) for **Agents that an agent opens** (**Smart** permissions by default), unless a chosen role or explicit flag sets them.
+- When you state neither `--provider` nor `--role`, `/leapmux-review` and `/leapmux-council` check the **When to use it** text of your roles before falling back to contrasting candidates.
 - The skills use the `leapmux` command. They do not work in the `.AppImage` of LeapMux Desktop, which does not contain it.
 
 [Run Agents in Parallel](/docs/guides/parallel-agents/) and [Get a Second Opinion](/docs/guides/second-opinion-review/) show complete examples.
@@ -102,8 +104,9 @@ You can edit the installed files. LeapMux does not replace a file that you chang
 
 | Skill | More pages of the skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Choosing agents](/skills/leapmux/references/choose-agents.md), [Tab status](/skills/leapmux/references/tab-status.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [command details](/skills/leapmux/references/command-details.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Choosing agents](/skills/leapmux/references/choose-agents.md), [Tab status](/skills/leapmux/references/tab-status.md), [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [shared memory](/skills/leapmux/references/memory.md), [command details](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats and limits](/skills/leapmux-artifacts/references/artifact-authoring.md) |
+| [`leapmux-automations`](/skills/leapmux-automations/SKILL.md) | [Check commands and complete files](/skills/leapmux-automations/references/checks.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schemas for a review](/skills/leapmux-review/references/review-schemas.md) |
 | [`leapmux-council`](/skills/leapmux-council/SKILL.md) | [Cross-examination](/skills/leapmux-council/references/cross-examination.md) |

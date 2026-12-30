@@ -4,8 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 // Folder trust.
@@ -18,10 +22,19 @@ import (
 // adds the folder to Copilot's list and reloads the session's MCP servers, so they
 // load without a restart. Instructions, custom agents and skills load either way,
 // as in Copilot's own policy, so the question names the MCP servers alone.
+//
+// Copilot keeps one entry for a repository: addTrusted stores the main checkout,
+// also for a linked worktree or a subfolder, and an entry trusts each linked
+// worktree of its repository (checked with 1.0.129).
 
 // copilotTrustedConfiguration is what Copilot's folder trust controls, as the
 // question states it.
 var copilotTrustedConfiguration = []string{"MCP servers"}
+
+// copilotProjectMCPFiles state the MCP servers of a project. Copilot reads them in
+// each folder from the working directory up to the top of the repository. Its
+// mcp.discover lists no server of an untrusted folder, so LeapMux looks for the files.
+var copilotProjectMCPFiles = []string{".mcp.json", filepath.Join(".github", "mcp.json")}
 
 // copilotWorkspaceTrustHost is Copilot's own trusted-folder list. The caller
 // holds sessionMu for reading.
@@ -42,6 +55,50 @@ func (h copilotWorkspaceTrustHost) WorkspaceTrusted() (bool, error) {
 		return false, fmt.Errorf("copilot answered the folder trust without a verdict")
 	}
 	return *answer.Trusted, nil
+}
+
+// ListsWorkspace returns false. A new worktree of a trusted repository is trusted
+// already, so WorkspaceTrusted answers for a run, and no entry is left to prove more.
+func (copilotWorkspaceTrustHost) ListsWorkspace(string) (bool, error) { return false, nil }
+
+// WorkspaceConfiguration returns the MCP servers when a file of the project states
+// some.
+func (h copilotWorkspaceTrustHost) WorkspaceConfiguration() []string {
+	if !copilotProjectStatesMCPServers(h.a.opts.WorkingDir) {
+		return nil
+	}
+	return copilotTrustedConfiguration
+}
+
+// copilotProjectStatesMCPServers reports whether Copilot finds an MCP file for the
+// working directory. Outside a repository, only the directory itself counts.
+func copilotProjectStatesMCPServers(workingDir string) bool {
+	if strings.TrimSpace(workingDir) == "" {
+		return false
+	}
+	folder, err := filepath.Abs(workingDir)
+	if err != nil {
+		folder = filepath.Clean(workingDir)
+	}
+	top, ok := repopaths.GitToplevel(folder)
+	if !ok {
+		top = folder
+	}
+	for {
+		for _, name := range copilotProjectMCPFiles {
+			if _, err := os.Stat(filepath.Join(folder, name)); err == nil {
+				return true
+			}
+		}
+		if folder == top {
+			return false
+		}
+		parent := filepath.Dir(folder)
+		if parent == folder {
+			return false
+		}
+		folder = parent
+	}
 }
 
 // TrustWorkspace adds the working directory to Copilot's trusted folders, loads

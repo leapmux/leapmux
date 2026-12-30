@@ -248,6 +248,16 @@ func TestReadSession(t *testing.T) {
 			title:   "",
 		},
 		{
+			name:    "a first message with the shared memory",
+			records: []string{sessionHeader("s", cwd), userMessage("<leapmux-memory>\n" + strings.Repeat("x", 40_000) + "\n</leapmux-memory>\n\nFix the build")},
+			title:   "Fix the build",
+		},
+		{
+			name:    "a first message that is longer than the head",
+			records: []string{sessionHeader("s", cwd), userMessage(strings.Repeat("x", 100_000))},
+			title:   "",
+		},
+		{
 			name:    "an empty session is skipped",
 			records: []string{sessionHeader("s", cwd)},
 			skipped: true,
@@ -309,6 +319,26 @@ func TestReadSession(t *testing.T) {
 		path := writeSession(t, t.TempDir(), "s", time.Now(), sessionHeader("s", "/private/work/project"), userMessage("Prompt"))
 		_, ok := readSession(entryFor(t, path), "/work/project", "/private/work/project")
 		assert.True(t, ok)
+	})
+
+	t.Run("a recorded cwd that passes through a symbolic link matches", func(t *testing.T) {
+		root := canonicalPath(t.TempDir())
+		realDir := filepath.Join(root, "real")
+		require.NoError(t, os.Mkdir(realDir, 0o755))
+		link := filepath.Join(root, "link")
+		if err := os.Symlink(realDir, link); err != nil {
+			t.Skipf("this system refuses a symbolic link: %v", err)
+		}
+		path := writeSession(t, t.TempDir(), "s", time.Now(), sessionHeader("s", link), userMessage("Prompt"))
+		_, ok := readSession(entryFor(t, path), realDir, realDir)
+		assert.True(t, ok)
+	})
+
+	t.Run("a header without a cwd matches no directory", func(t *testing.T) {
+		processDir := canonicalPath(".")
+		path := writeSession(t, t.TempDir(), "s", time.Now(), sessionHeader("s", ""), userMessage("Prompt"))
+		_, ok := readSession(entryFor(t, path), processDir, processDir)
+		assert.False(t, ok)
 	})
 }
 

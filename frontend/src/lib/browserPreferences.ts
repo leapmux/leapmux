@@ -76,6 +76,8 @@ export interface BrowserPreferences {
    */
   syntaxTheme?: StoredThemeDocument
   diffView?: string
+  /** Device override of the account's compact indentation. */
+  compactIndentation?: boolean
   turnEndSound?: string
   turnEndSoundVolume?: number
   /**
@@ -174,6 +176,10 @@ export interface BrowserPreferences {
    * An explicit empty array overrides the account list to empty.
    */
   trustedLinkDomains?: string[]
+  /**
+   * Whether two quick taps of Shift open the command palette. Default on.
+   */
+  doubleTapShiftCommandPalette?: boolean
   /**
    * Whether the ambient Usage quota strip is shown in the left sidebar footer.
    * Default on.

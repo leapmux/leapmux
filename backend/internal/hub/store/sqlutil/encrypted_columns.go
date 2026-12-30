@@ -45,7 +45,7 @@ type EncryptedTableSpec struct {
 	Columns    []EncryptedColumnSpec
 }
 
-// PersistentEncryptedTables lists the 15 persistent tables (33 columns) whose
+// PersistentEncryptedTables lists the 13 persistent tables (31 columns) whose
 // rows survive restarts and are covered by CountKeyVersionRefs and ReencryptAll.
 var PersistentEncryptedTables = []EncryptedTableSpec{
 	{
@@ -91,24 +91,6 @@ var PersistentEncryptedTables = []EncryptedTableSpec{
 		Columns: []EncryptedColumnSpec{
 			{Name: "user_agent", AADFunc: func(k []any) []byte { return UserSessionUserAgentAAD(k[0].(string)) }},
 			{Name: "ip_address", AADFunc: func(k []any) []byte { return UserSessionIPAddressAAD(k[0].(string)) }},
-		},
-	},
-	{
-		Table:      "workspaces",
-		Label:      "workspaces",
-		PrimaryKey: []KeyColumnSpec{{Name: "id", Kind: KeyKindString}},
-		AADColumns: []KeyColumnSpec{{Name: "id", Kind: KeyKindString}},
-		Columns: []EncryptedColumnSpec{
-			{Name: "title", AADFunc: func(k []any) []byte { return WorkspaceTitleAAD(k[0].(string)) }},
-		},
-	},
-	{
-		Table:      "workspace_creation_requests",
-		Label:      "workspace creation requests",
-		PrimaryKey: []KeyColumnSpec{{Name: "owner_user_id", Kind: KeyKindString}, {Name: "request_id", Kind: KeyKindString}},
-		AADColumns: []KeyColumnSpec{{Name: "workspace_id", Kind: KeyKindString}},
-		Columns: []EncryptedColumnSpec{
-			{Name: "original_title", AADFunc: func(k []any) []byte { return WorkspaceCreationTitleAAD(k[0].(string)) }},
 		},
 	},
 	{

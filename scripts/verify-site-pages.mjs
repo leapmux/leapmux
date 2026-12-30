@@ -81,6 +81,7 @@ const REQUIRED_LLMS_FULL_HEADINGS = [
 const ARTIFACT_GUIDE = 'docs/workspace/artifacts/index.md'
 const ARTIFACT_COMMANDS = 'docs/reference/commands/artifacts/index.md'
 const ARTIFACT_SKILL_REFERENCE = 'skills/leapmux-artifacts/references/artifact-authoring.md'
+const AUTOMATION_SKILL_REFERENCE = 'skills/leapmux-automations/references/checks.md'
 
 const REQUIRED_CONFIG_SECTIONS = [
   'hub-configuration',
@@ -531,6 +532,24 @@ export function docImageSizeErrors(html, rel) {
   })
 }
 
+/** Return whether `html` contains a `<link>` or `<script>` tag pointing at `cdn.jsdelivr.net`. */
+function hasExternalCdnAssetTag(html) {
+  for (const tag of html.match(/<(?:link|script)\b[^>]*>/gi) ?? []) {
+    const match = /\s(?:href|src)=(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i.exec(tag)
+    const raw = match?.[1] ?? match?.[2] ?? match?.[3]
+    if (!raw || !raw.startsWith('https://'))
+      continue
+    try {
+      if (new URL(raw).hostname === 'cdn.jsdelivr.net')
+        return true
+    }
+    catch {
+      // Malformed URLs are ignored here; DOM verification checks valid tags.
+    }
+  }
+  return false
+}
+
 /**
  * Verify every built page (widget scripts, CDN integrity, copy button names, unrendered backticks, image sizes), the
  * Markdown companions, llms.txt, llms-full.txt, config-reference.json, OG metadata, _headers, and Pagefind output.
@@ -557,7 +576,7 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
     errors.push(...unrenderedBoldErrors(html, rel))
     errors.push(...englishThemeTextErrors(html, rel))
     // Each page whose theme partial loads an asset from the CDN.
-    if (html.includes('https://cdn.jsdelivr.net/'))
+    if (hasExternalCdnAssetTag(html))
       errors.push(...externalCdnIntegrityErrors(html, rel))
     if (elementWithClass('copy-prompt-btn').test(html))
       errors.push(...copyButtonNameErrors(html, rel))
@@ -674,6 +693,11 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
     const file = resolve(publicDir, path)
     if (!existsSync(file) || !readFileSync(file, 'utf8').includes('leapmux artifact publish'))
       errors.push(`${path}: missing artifact publish command`)
+  }
+  {
+    const file = resolve(publicDir, AUTOMATION_SKILL_REFERENCE)
+    if (!existsSync(file) || !readFileSync(file, 'utf8').includes('exit 126'))
+      errors.push(`${AUTOMATION_SKILL_REFERENCE}: missing automation checks reference`)
   }
 
   const llmsFullPath = resolve(publicDir, 'llms-full.txt')

@@ -224,11 +224,13 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
 
         {/* Both panels stay mounted and slide by transform, so an E2E spec
             cannot ask whether they are "visible" — a closed drawer is, off to
-            the side. `toBeInViewport` against these two is the oracle. */}
+            the side. `toBeInViewport` against these two is the oracle. A closed
+            drawer is inert, so `Tab` and a screen reader do not enter it. */}
         <div
           ref={leftDrawerEl}
           class={styles.mobileSidebar}
           classList={{ [styles.mobileSidebarOpen]: props.overlay === 'left' }}
+          inert={props.overlay !== 'left'}
           data-testid="mobile-drawer-left"
         >
           {props.leftSidebarElement}
@@ -238,6 +240,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
           ref={rightDrawerEl}
           class={`${styles.mobileSidebar} ${styles.mobileSidebarRight}`}
           classList={{ [styles.mobileSidebarOpen]: props.overlay === 'right' }}
+          inert={props.overlay !== 'right'}
           data-testid="mobile-drawer-right"
         >
           {props.rightSidebarElement}

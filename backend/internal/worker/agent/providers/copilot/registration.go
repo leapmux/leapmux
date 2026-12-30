@@ -71,6 +71,7 @@ var copilotLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.Age
 // before any of its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:              agent.MemorySupport{StartText: agent.MemoryStartNative},
 		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,

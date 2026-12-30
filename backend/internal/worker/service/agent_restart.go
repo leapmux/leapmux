@@ -358,6 +358,10 @@ func sendRestartError(sender channel.ResponseWriter, err error) {
 	if sendReplacementError(sender, err) {
 		return
 	}
+	if status, ok := errors.AsType[*rpcStatusError](err); ok {
+		sendStatusError(sender, status)
+		return
+	}
 	switch {
 	case errors.Is(err, errAgentNotHosted), errors.Is(err, inputqueue.ErrManagerStopped), errors.Is(err, errRestartActivity), errors.Is(err, inputqueue.ErrConflict), errors.Is(err, inputqueue.ErrPlannedRestart), isLaunchInterruptedError(err), errors.Is(err, errNativeSessionAlreadyOpen), errors.Is(err, errResumeChanged):
 		sendFailedPrecondition(sender, err.Error())
@@ -444,7 +448,14 @@ func (svc *Service) handleRestartAgent(ctx context.Context, caller channel.Calle
 		sendInvalidArgument(sender, "the restart approval is incomplete or inconsistent")
 		return
 	}
-	reply, err := svc.restartAgentForRegistration(ctx, r, restartRegistration{caller.UserID, svc.WorkerID})
+	// While an old program of the run stops, a new one could not start beside it.
+	if err := svc.awaitStopOfRun(ctx, r.AgentId); err != nil {
+		sendRestartError(sender, err)
+		return
+	}
+	reply, err := svc.restartAgentForRegistration(ctx, r, restartRegistration{caller.UserID, svc.WorkerID}, func() error {
+		return svc.continueRunForRestart(bgCtx(), caller, r.AgentId)
+	})
 	if err != nil {
 		sendRestartError(sender, err)
 		return
@@ -644,10 +655,12 @@ func (op *manualRestart) admitRestartSession(ctx context.Context, current *resta
 }
 
 func (svc *Service) restartAgent(ctx context.Context, r *leapmuxv1.RestartAgentRequest) (*leapmuxv1.RestartAgentResponse, error) {
-	return svc.restartAgentForRegistration(ctx, r, restartRegistration{svc.RegisteredBy(), svc.WorkerID})
+	return svc.restartAgentForRegistration(ctx, r, restartRegistration{svc.RegisteredBy(), svc.WorkerID}, func() error { return nil })
 }
 
-func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv1.RestartAgentRequest, registration restartRegistration) (reply *leapmuxv1.RestartAgentResponse, err error) {
+// restartAgentForRegistration calls continueRun after every check passed, and before it stops the old program.
+// An error of it ends the restart, and nothing changed.
+func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv1.RestartAgentRequest, registration restartRegistration, continueRun func() error) (reply *leapmuxv1.RestartAgentResponse, err error) {
 	id := r.AgentId
 	unlock, ok := svc.Agents.TryLockAgent(id)
 	if !ok {
@@ -761,6 +774,9 @@ func (svc *Service) restartAgentForRegistration(ctx context.Context, r *leapmuxv
 	if err != nil || challenge != nil {
 		return challenge, err
 	}
+	if err = continueRun(); err != nil {
+		return nil, err
+	}
 	label := agentStartupLabel("Restarting", row.AgentProvider)
 	svc.AgentStartup.setMessage(id, label)
 	svc.broadcastAgentStarting(&row, label, nil, nil)
@@ -788,7 +804,7 @@ func (op *manualRestart) launch() (db.Agent, error) {
 	id := old.row.ID
 	lock := svc.Output.transcriptMutationMutex(id)
 	lock.RLock()
-	row, err := svc.readOpenAgentForLaunch(id)
+	row, err := svc.readAgentForStart(id)
 	same := sameRestartSession(old.row, row) && (old.sink == nil || old.sink.currentMessageSessionFact().sameLifetime(old.session))
 	lock.RUnlock()
 	if err != nil {
@@ -974,6 +990,8 @@ func (op *manualRestart) persistFailure(diagnostic string) error {
 		return errAgentClosedDuringLaunch
 	case op.claim.archiveStopped:
 		return errAgentArchivedDuringLaunch
+	case op.claim.runEnded:
+		return errRunMayNotStart
 	case op.claim.shutdownStopped || startup.promptsClosed || svc.shuttingDown.Load():
 		return errWorkerShuttingDown
 	case startup.inflight[op.claim.id] != op.claim:

@@ -451,7 +451,6 @@ func TestSectionService_ListSectionsReportsAMovedWorkspace(t *testing.T) {
 	err := env.store.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
-		Title:       "test workspace",
 		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)
@@ -495,7 +494,6 @@ func TestSectionService_IsWorkspaceInArchivedSection(t *testing.T) {
 	err := env.store.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(env.userID),
-		Title:       "test workspace",
 		RootNodeID:  id.Generate(),
 	})
 	require.NoError(t, err)

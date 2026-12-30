@@ -181,7 +181,9 @@ describe('openAgentViaAPI', () => {
     expect(callWorker.mock.calls[0]?.[1]).toBe(WorkerAgentService.method.openAgent)
     const requestInit = callWorker.mock.calls[0]?.[2] as Parameters<typeof create<typeof OpenAgentRequestSchema>>[1]
     expect(requestInit).toMatchObject({
-      workingDir: '/project',
+      launch: {
+        workingDir: '/project',
+      },
       sessionSource: {
         case: 'resumeSessionId',
         value: 'native-conversation-42',
@@ -207,9 +209,11 @@ describe('openAgentViaAPI', () => {
     expect(callWorker).toHaveBeenCalledTimes(1)
     const requestInit = callWorker.mock.calls[0]?.[2] as Parameters<typeof create<typeof OpenAgentRequestSchema>>[1]
     expect(requestInit).toMatchObject({
+      launch: {
+        workingDir: '/project',
+        agentProvider: AgentProvider.CODEX,
+      },
       creation: { tabId: 'explicit-fork-tab' },
-      workingDir: '/project',
-      agentProvider: AgentProvider.CODEX,
       title: 'Forked',
       sessionSource: {
         case: 'forkSource',
@@ -249,13 +253,13 @@ describe('openAgentViaAPI', () => {
       },
     }
     await expect(openAgentViaAPI(server(), 'workspace', '/project', { gitSetup })).rejects.toBe(stopped)
-    expect(callWorker.mock.calls[0]?.[2]).toMatchObject({ gitSetup })
+    expect(callWorker.mock.calls[0]?.[2]).toMatchObject({ launch: { gitSetup } })
   })
 
   it('sends no git setup when none is stated, so the Worker uses the directory as it is', async () => {
     const stopped = stopWorkerRequest()
     await expect(openAgentViaAPI(server(), 'workspace', '/project')).rejects.toBe(stopped)
-    expect(callWorker.mock.calls[0]?.[2]).not.toHaveProperty('gitSetup')
+    expect(callWorker.mock.calls[0]?.[2]).not.toHaveProperty('launch.gitSetup')
   })
 
   it('keeps session creation when no session source is supplied', async () => {
@@ -272,9 +276,11 @@ describe('openAgentViaAPI', () => {
       optionValues: { effort: 'high' },
     })).rejects.toBe(stopped)
     expect(callWorker.mock.calls[0]?.[2]).toMatchObject({
-      workingDir: '/project',
-      agentProvider: AgentProvider.CODEX,
-      options: { effort: 'high', model: 'gpt-mock' },
+      launch: {
+        workingDir: '/project',
+        agentProvider: AgentProvider.CODEX,
+        options: { effort: 'high', model: 'gpt-mock' },
+      },
     })
   })
 
@@ -282,9 +288,9 @@ describe('openAgentViaAPI', () => {
     const stopped = stopWorkerRequest()
     await expect(openAgentViaAPI(server(), 'workspace')).rejects.toBe(stopped)
     const request = callWorker.mock.calls[0]?.[2]
-    expect(request).toMatchObject({ workingDir: '' })
-    expect(request).not.toHaveProperty('options')
-    expect(request).not.toHaveProperty('agentProvider')
+    expect(request).toMatchObject({ launch: { workingDir: '' } })
+    expect(request).not.toHaveProperty('launch.options')
+    expect(request).not.toHaveProperty('launch.agentProvider')
     expect(request).not.toHaveProperty('title')
   })
 
@@ -475,14 +481,24 @@ describe('workspace deletion cleanup', () => {
 })
 
 describe('deleteAllWorkspacesViaAPI', () => {
-  /** Answer ListWorkspaces with `ids`, and answer each DeleteWorkspace with the status that `statuses` gives its ID. */
-  function workspaceResponses(ids: string[], statuses: Record<string, number> = {}) {
+  /** Answer the two lists, the archived one in pages, and answer each DeleteWorkspace with the status that `statuses` gives its ID. */
+  function workspaceResponses(ids: string[], statuses: Record<string, number> = {}, archived: string[][] = []) {
     const deleted: string[] = []
     const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       if (url.endsWith('/ListWorkspaces')) {
         return Response.json({
           workspaces: ids.map(id => ({ id })),
+        })
+      }
+      if (url.endsWith('/ListArchivedWorkspaces')) {
+        const { page } = JSON.parse(String(init?.body)) as { page: { cursor: string } }
+        const at = Number(page.cursor || 0)
+        return Response.json({
+          workspaces: archived[at]?.map(id => ({ id })),
+          page: at + 1 < archived.length
+            ? { nextCursor: String(at + 1) }
+            : {},
         })
       }
       if (url.endsWith('/DeleteWorkspace')) {
@@ -505,10 +521,16 @@ describe('deleteAllWorkspacesViaAPI', () => {
     expect(deleted.toSorted()).toEqual(['ws-1', 'ws-2', 'ws-3'])
   })
 
-  it('sends no delete for an account with no workspace', async () => {
-    const { fetch } = workspaceResponses([])
+  it('deletes the archived workspaces of every page also', async () => {
+    const { deleted } = workspaceResponses(['ws-1'], {}, [['old-1', 'old-2'], ['old-3']])
     await deleteAllWorkspacesViaAPI(hubUrl, 'session')
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(deleted.toSorted()).toEqual(['old-1', 'old-2', 'old-3', 'ws-1'])
+  })
+
+  it('sends no delete for an account with no workspace', async () => {
+    const { deleted } = workspaceResponses([])
+    await deleteAllWorkspacesViaAPI(hubUrl, 'session')
+    expect(deleted).toEqual([])
   })
 
   it('tries every delete when one fails, and reports each failure with its cause', async () => {

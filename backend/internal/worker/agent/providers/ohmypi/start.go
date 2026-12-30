@@ -49,6 +49,17 @@ func launchApprovalMode(opts agent.Options) string {
 	return Registration().PermissionDefaults.Fallback
 }
 
+// launchMode validates the requested Mode axis value before starting a process.
+func launchMode(opts agent.Options) (string, error) {
+	mode := opts.Options[contracts.OhMyPiOptionMode]
+	switch mode {
+	case "", contracts.OhMyPiModeDefault, contracts.OhMyPiModePlan:
+		return mode, nil
+	default:
+		return "", fmt.Errorf("unsupported Oh My Pi mode %q", mode)
+	}
+}
+
 // launchOutputStyle validates the native personality choice before starting a process.
 func launchOutputStyle(opts agent.Options) (string, error) {
 	style := opts.Options[OptionOutputStyle]
@@ -151,6 +162,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 
 func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices, clock quartz.Clock) (agent.Agent, error) {
 	outputStyle, err := launchOutputStyle(opts)
+	if err != nil {
+		return nil, err
+	}
+	requestedMode, err := launchMode(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -259,6 +274,14 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 			}
 		}
 	}
+	if err == nil && requestedMode != "" {
+		a.Mu.Lock()
+		current := a.modeValueLocked()
+		a.Mu.Unlock()
+		if requestedMode != current {
+			err = a.applyPlanMode(requestedMode, opts.EffectiveStartupTimeout())
+		}
+	}
 	a.sessionMu.Unlock()
 	if err != nil {
 		a.resumeFrames.Discard()
@@ -275,6 +298,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	}
 	a.sink.BroadcastStatusActive(sessionID)
 	a.resumeFrames.Release()
+	a.clearSuppressedPlanCommandOutput()
 	a.startupSnapshot.Store(false)
 	a.refreshSessionStatsAsync()
 	return a, nil

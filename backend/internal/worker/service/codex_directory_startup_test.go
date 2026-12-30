@@ -50,8 +50,8 @@ func TestCodexDirectoryResumeRefusalDoesNotDispatchInitialInput(t *testing.T) {
 			statusRec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 			method, payload := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, primary)
 			req := payload.(*leapmuxv1.OpenAgentRequest)
-			req.AgentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
-			req.AdditionalDirs = []string{extra}
+			req.Launch.AgentProvider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+			req.Launch.AdditionalDirs = []string{extra}
 			req.SessionSource = &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "stored-thread"}
 			req.InitialMessage = new("This prompt must never reach Codex")
 			writer := newTestWriter()
@@ -73,7 +73,7 @@ func TestCodexDirectoryResumeRefusalDoesNotDispatchInitialInput(t *testing.T) {
 			status, detail, _, ok := svc.AgentStartup.status(agentID)
 			require.True(t, ok)
 			require.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED, status)
-			require.Contains(t, detail, "workspace roots")
+			require.Contains(t, detail, "different working folders")
 			var publishedStatuses []leapmuxv1.AgentStatus
 			require.Eventually(t, func() bool {
 				publishedStatuses = nil

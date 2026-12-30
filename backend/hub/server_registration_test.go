@@ -216,7 +216,8 @@ func TestRetireLocalWorkerDeletesOnlyAnAutoRegisteredWorker(t *testing.T) {
 		credentials, err := server.RegisterWorker(ctx, owner.ID, workerkeystest.Keys(0x31))
 		require.NoError(t, err)
 
-		require.NoError(t, server.RetireLocalWorker(ctx, credentials.WorkerID))
+		storetest.SeedAccountChange(t, st, owner.ID, credentials.WorkerID, "workspace/a", time.Now())
+		require.NoError(t, server.RetireLocalWorker(ctx, credentials.WorkerID), "the launcher removes an unusable Worker without a question, also the only copy")
 		_, err = st.Workers().GetByID(ctx, credentials.WorkerID)
 		assert.ErrorIs(t, err, store.ErrNotFound, "the row must be gone")
 		assert.Equal(t, []string{owner.ID}, *owners, "the effects run for the worker's owner")

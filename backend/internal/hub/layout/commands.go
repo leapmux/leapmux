@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/lexorank"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 type cmdOutcome struct {
@@ -21,8 +22,9 @@ type cmdOutcome struct {
 	rejectedMessage          string
 	closedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
 	facts                    []*leapmuxv1.LayoutEventFact
-	// closedTabs holds every tab that the command closed. Its Workers get a nudge.
-	closedTabs           []store.LayoutTab
+	// nudgedTabs holds every tab that the command closed, or moved to another workspace. Its
+	// Workers get a nudge.
+	nudgedTabs           []store.LayoutTab
 	lostWorkerClosedTabs []store.LayoutTab
 }
 
@@ -356,16 +358,24 @@ func (c *batchExecContext) lockAndCacheWorkspace(ctx context.Context, wsID strin
 	}
 	c.lockedWorkspaces[wsID] = ws
 	if ws != nil && ws.DeletedAt == nil && c.input.Owner.Matches(ws.OwnerUserID) {
-		archived, err := c.tx.WorkspaceSectionItems().IsInArchivedSection(ctx, store.IsWorkspaceInArchivedSectionParams{
-			UserID:      c.input.Owner,
-			WorkspaceID: wsID,
-		})
+		archived, err := workspaceArchived(ctx, c.tx, c.input.Owner, wsID)
 		if err != nil {
-			return nil, fmt.Errorf("check workspace archived %s: %w", wsID, err)
+			return nil, err
 		}
 		c.archivedWS[wsID] = archived
 	}
 	return ws, nil
+}
+
+// workspaceArchived reads the archive state of a workspace of owner.
+func workspaceArchived(ctx context.Context, tx store.Store, owner userid.UserID, workspaceID string) (bool, error) {
+	archived, err := tx.WorkspaceSectionItems().IsInArchivedSection(ctx, store.IsWorkspaceInArchivedSectionParams{
+		UserID: owner, WorkspaceID: workspaceID,
+	})
+	if err != nil {
+		return false, fmt.Errorf("check workspace archived %s: %w", workspaceID, err)
+	}
+	return archived, nil
 }
 
 func (c *batchExecContext) lockWorkspacesSorted(ctx context.Context, wsIDs []string) error {
@@ -1118,6 +1128,7 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		after.TileID = targetTileID
 		after.Position = pos
 		outcome.facts = []*leapmuxv1.LayoutEventFact{TabMovedFact(*tabRow, after)}
+		outcome.nudgedTabs = []store.LayoutTab{after}
 	}
 	return outcome, nil
 }
@@ -1589,7 +1600,7 @@ func (c *batchExecContext) validateTabClose(ctx context.Context, spec tabCloseSp
 		}
 	}
 
-	blockers, err := c.pinnedCloseBlockers(ctx, closedTabs)
+	blockers, err := pinnedCloseBlockers(ctx, c.tx, owner, closedTabs)
 	if err != nil {
 		return nil, 0, "", err
 	}
@@ -1773,7 +1784,7 @@ func (c *batchExecContext) validateTabClose(ctx context.Context, spec tabCloseSp
 // closedTabs would remove: a closed tab itself, or a live native view of a closed
 // agent. The Worker retires such a view with its root agent, also on another tile
 // or in another workspace.
-func (c *batchExecContext) pinnedCloseBlockers(ctx context.Context, closedTabs []store.LayoutTab) ([]string, error) {
+func pinnedCloseBlockers(ctx context.Context, tx store.Store, owner userid.UserID, closedTabs []store.LayoutTab) ([]string, error) {
 	blocked := make(map[string]struct{})
 	rootsByWorker := make(map[string][]string)
 	for _, t := range closedTabs {
@@ -1785,7 +1796,7 @@ func (c *batchExecContext) pinnedCloseBlockers(ctx context.Context, closedTabs [
 		}
 	}
 	for workerID, rootIDs := range rootsByWorker {
-		views, err := c.tx.Layout().ListNativeViewsByRoots(ctx, c.input.Owner, workerID, rootIDs)
+		views, err := tx.Layout().ListNativeViewsByRoots(ctx, owner, workerID, rootIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -1940,7 +1951,7 @@ func (c *batchExecContext) applyValidatedTabCloseOutcome(ctx context.Context, v 
 	return cmdOutcome{
 		closedArtifactPlacements: closedArtifacts,
 		facts:                    facts,
-		closedTabs:               v.closedTabs,
+		nudgedTabs:               v.closedTabs,
 		lostWorkerClosedTabs:     v.lostWorkerClosedTabs,
 	}, nil
 }

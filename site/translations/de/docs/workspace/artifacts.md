@@ -2,8 +2,8 @@
 title: "Artefakte"
 description: "Behalten Sie Pläne, Diagramme, Berichte, Tabellen und Bilder von Agents: Versionen vergleichen, zitieren, exportieren oder eigene Dateien veröffentlichen."
 type: docs
-weight: 10
-source_blob: fbaa360c4cfa8bb5c1158d24cc935b50662d37be
+weight: 11
+source_blob: c52db540b15c652774445af678147f019c817ba1
 ---
 
 Ein **Artefakt** ist ein Ergebnis, das Sie aufbewahren, zum Beispiel ein Plan, ein Diagramm, eine Tabelle, ein Bericht oder ein Screenshot. Es öffnet sich in einem eigenen Tab und bewahrt jede Version auf. Sie finden es auch nach einem langen Chat wieder oder nachdem sich die Datei auf dem Datenträger geändert hat.

@@ -2,8 +2,8 @@
 title: "Onglets de navigateur"
 description: "Ouvrez une page web à côté de vos agents, utilisez-la ou regardez un agent le faire, posez une question sur un élément et authentifiez-vous pour un agent."
 type: docs
-weight: 9
-source_blob: 98df807f401d5841c66f708d970679b044b53505
+weight: 10
+source_blob: 76aa7b7d2e5528f9c4136dcbf6aac759a2c67e73
 ---
 
 Un **onglet de navigateur** affiche une page web en direct à côté de vos agents. Vous et vos agents partagez la page : l’un la contrôle, l’autre observe. Le navigateur s’exécute sur la machine de votre agent : `localhost` désigne donc cette machine. Le serveur de développement d’un agent s’ouvre sans tunnel, même sur une machine distante.

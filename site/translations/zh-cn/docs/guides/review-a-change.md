@@ -1,37 +1,47 @@
 ---
 title: "审查更改并发送评论"
-description: "查看智能体更改的差异，将单行连同评论发回，看着智能体完成修改，然后提交、推送并创建拉取请求。"
+description: "查看智能体在分支上所做的更改，对单行代码发表评论，用一条消息发送所有评论，然后提交、推送并创建拉取请求。"
 type: docs
 weight: 2
-source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
+source_blob: 58ee48b97c1760c0676cbc6d7cc28d49961152bf
 ---
 
 本指南介绍如何像审查同事的工作一样审查智能体的工作：查看差异，对代码行发表评论，检查修改，并推送结果。
 
-{{< video-clip src="review-and-fix" alt="更改的差异显示在聊天旁边。审查者沿三行代码的行号向下拖动，将这些行连同说明引用到智能体的 composer 中，智能体随后更正比较逻辑，差异也随文件更新。" caption="沿行号向下拖动，将这些行连同说明一起引用，然后看着差异随修改更新。" >}}
+{{< video-clip src="review-and-fix" alt="更改的差异显示在聊天旁边。审查者沿三行代码的行号向下拖动，将这些行连同说明引用到智能体的 composer 中，智能体随后更正比较逻辑，差异也随文件更新。" caption="只有一条评论时的简便方式：将代码行引用到消息中，然后看着差异随修改更新。" >}}
 
 ## 开始之前 {#before-you-begin}
 
-- 智能体更改了 Git 仓库中的文件，并且已完成其轮次。
-- 该更改尚未提交。LeapMux 将文件与上一次提交进行比较，因此已提交的更改不会显示差异。对于这种情况，请参阅[智能体已经提交](#the-agent-already-committed)。
+- 智能体更改了 Git 仓库某个分支上的文件，并且已完成其轮次。无论智能体是否已提交该更改，都可以进行审查。
 
 ## 在应用中审查更改 {#review-the-change-in-the-app}
 
 1. 选择智能体的标签页。右侧的 **Files** 分区显示该智能体的文件夹。如果右侧边栏已隐藏，按 `⇧⌘]` / `Ctrl+Shift+]`。
-2. 选择 **Changed**。列表会显示每个已更改的文件和每个新文件。
+2. 选择 **Branch**。列表会显示与基准分支（例如 `main`）不同的每个文件，涵盖该分支的提交、未提交的更改和新文件。
 3. 点击一个文件。其差异会在标签页中打开。如需同时查看聊天，点击标签栏上的 **Split Vertically**，然后将该文件的标签页拖到新 tile 的标签栏上。
-4. 沿要讨论的代码旁的行号向下拖动，然后点击 **Quote**。路径、行号和代码会进入 composer，即智能体的消息输入框。
-5. 在引用的行下方写下您的评论，例如：
+4. 沿要讨论的代码旁的行号向下拖动，然后点击小工具栏中的 **Comment**。在文件下方写下您的评论，然后点击 **Add Comment**。例如：
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-6. 对其他行重复第 3 步至第 5 步。然后点击 **Send**。
-7. 留意差异的变化。差异会随文件更新，因此智能体保存修改后，您会立即看到。
-8. 点击 **New Terminal**，在同一个文件夹中打开终端，然后运行您的项目的检查命令，例如 `npm test`。
+   此时，评论只是草稿，智能体尚未收到。
+5. 读完整个文件后，开启差异上方的 **Mark Viewed**。列表随后会显示您已查看的文件数量。
+6. 对其他文件重复第 3 步至第 5 步。
+7. 点击文件下方显示草稿数量的按钮，例如 **Send 3 Review Comments**。智能体会收到一条包含所有评论的消息，每条评论都附有路径、行号和代码。
+8. 留意差异的变化。差异会随文件更新，因此智能体保存修改后，您会立即看到。
+9. 如果文件在您标记之后发生更改，列表中该文件的 **Viewed** 徽标会消失。再次打开该文件，然后点击文件下方的 **Since Last Review**。差异随后只显示您标记之后的更改。
+10. 点击 **New Terminal**，在同一个文件夹中打开终端，然后运行您的项目的检查命令，例如 `npm test`。
 
-重复以上步骤，直到您认可该更改。
+重复以上步骤，直到您认可该更改。如果希望改为将代码行放入您自己编写的一条消息中发送，请点击 **Quote**，而不是 **Comment**。具体方法请参阅[文件与差异](/docs/workspace/files-and-diffs/#send-lines-to-an-agent)。
+
+当有三个或更多工作空间等待您审查时，左侧边栏会显示一条提示，例如 **127 unreviewed lines in 4 workspaces**。点击该提示可以查看每个工作空间中尚未审查的行数，选择一个工作空间即可在 **Branch** 中打开其已更改文件的列表。请参阅[查看尚未审查的内容](/docs/workspace/attention/#see-what-you-did-not-review)。
+
+## 选择基准分支 {#choose-the-base-branch}
+
+LeapMux 将分支与它从基准分支分出时的提交进行比较。因此，他人之后在 `main` 上所做的更改不会显示。
+
+基准分支是 `origin` 的默认分支。如果没有远程仓库，则为 `main` 或 `master`。如需选择其他分支，请点击列表上方的文字（例如 **4 changed since main**），然后选择分支。LeapMux 会在此设备上为该 checkout 保留您的选择。
 
 ## 提交、推送并创建拉取请求 {#commit-push-and-open-a-pull-request}
 
@@ -49,29 +59,32 @@ gh pr create --fill
 
 关闭 worktree 的最后一个标签页时，LeapMux 会询问如何处理文件夹和分支。[关闭与删除 worktree](/docs/workspace/close-and-delete-worktrees/) 说明了每个选项。
 
-## 智能体已经提交 {#the-agent-already-committed}
-
-此时，**Changed** 列表是空的。在智能体的文件夹中打开一个终端标签页，然后将分支与 `main` 进行比较：
-
-```sh
-leapmux git diff --base main
-```
-
-输出中还包含未提交的更改。发送评论时，请附上路径和行号。如需在 **Changed** 列表中看到下一项更改，请告诉智能体在您审查之前不要提交。
-
 ## 从命令行操作 {#from-the-command-line}
 
-在智能体的文件夹中打开 LeapMux 的终端标签页。查看差异，并列出您的智能体：
+在智能体的文件夹中打开 LeapMux 的终端标签页。列出该分支更改的文件，并查看差异。`--base` 用于选择基准分支：
 
 ```sh
+leapmux git review status --base main
 leapmux git diff --base main
-leapmux agent list
 ```
 
-发送评论。将 `rate-limit` 替换为您的智能体的标题。使用 `--wait` 时，命令会在智能体完成后输出回答：
+对某个文件的第 12 至 14 行发表评论，并将另一个文件标记为已查看。应用和命令行显示相同的评论和标记：
 
 ```sh
-leapmux agent send title:rate-limit "In src/login.js, use a comparison in constant time, and add a test." --wait
+leapmux git review comment create src/login.js:12-14 "Use a comparison in constant time, and add a test."
+leapmux git review mark src/session.js
+```
+
+发送所有评论。将 `rate-limit` 替换为您的智能体的标题：
+
+```sh
+leapmux git review send title:rate-limit
+```
+
+如果文件在您标记之后发生更改，以下命令只显示标记之后的更改：
+
+```sh
+leapmux git review diff
 ```
 
 检查结果，提交更改，然后推送分支：
@@ -86,4 +99,5 @@ leapmux git push
 
 - [听取另一个智能体的意见](/docs/guides/second-opinion-review/)：在您审查之前，先让另一个智能体审查更改。
 - [文件与差异](/docs/workspace/files-and-diffs/)：了解已暂存的更改、拆分视图和其他文件类型。
+- [Git 命令](/docs/reference/commands/git-and-files/#leapmux-git-review)：查看 `leapmux git review` 的所有选项。
 - [合并前验证并行工作](/docs/guides/verify-parallel-work/)：将多个智能体的更改放在一起检查。

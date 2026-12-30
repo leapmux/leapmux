@@ -45,6 +45,9 @@ func (s *WorkerConnectorService) PublishTab(ctx context.Context, request *leapmu
 	}
 	reach := s.publicationReach(publisher.owner, publication.GetInitiatingWorkerId(), publication.GetDirectClient() != nil)
 	response, err := publisher.engine.PublishTab(ctx, publisher.owner, publisher.workerID, publication, reach)
+	if errors.Is(err, layout.ErrTabPublicationConflict) {
+		return nil, wrappedConnectError(connect.CodeFailedPrecondition, err)
+	}
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
@@ -60,7 +63,7 @@ func (s *WorkerConnectorService) CancelTabPublication(ctx context.Context, reque
 	}
 	mode := request.GetMode()
 	if mode < leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_UNPUBLISHED_ONLY ||
-		mode > leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE {
+		mode > leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_CLOSED_BY_WORKER {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "tab cancellation requires a valid mode")
 	}
 	outcome, err := publisher.engine.CancelTabPublication(ctx, publisher.owner, publisher.workerID, publication, mode)

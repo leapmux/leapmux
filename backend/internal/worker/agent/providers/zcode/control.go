@@ -1186,6 +1186,7 @@ func (a *Agent) publishZCodeControlInstanceNow(requestID string, record *pending
 func (a *Agent) publishZCodeControlInstanceToSink(requestID string, record *pendingControl) {
 	a.Mu.Lock()
 	current := a.pendingControls[requestID] == record && a.zcodeControlLifetimeCurrentLocked(record) && record.prepared
+	automaticFailed := record.automaticFailed
 	a.Mu.Unlock()
 	if !current {
 		return
@@ -1193,6 +1194,7 @@ func (a *Agent) publishZCodeControlInstanceToSink(requestID string, record *pend
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: record.ownerSessionID, NativeTurnID: record.nativeTurnID,
 		RequestID: requestID, InstanceID: record.instanceID, Payload: record.payload, SpanID: record.spanID,
+		AutomaticAnswerFailed: automaticFailed,
 	})
 	a.Mu.Lock()
 	current = a.pendingControls[requestID] == record && a.zcodeControlLifetimeCurrentLocked(record)

@@ -14,14 +14,16 @@ import { clearScheduleDraft, getScheduleDraft, setScheduleDraft } from '~/compon
 import { approvePlanDecision, permissionDecision } from '~/components/chat/controls/controlDecision'
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useAgentOperations } from '~/components/shell/useAgentOperations'
+import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { ControlDecisionSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlGroupResponseSchema, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlGroupResponseSchema, AnswerControlResponseSchema, ControlResponseState, DefaultPermission, LaunchDefaultSchema, LaunchDefaultsSchema, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { AgentStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { KEY_MRU_AGENT_PROVIDERS, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
 import { getTabInstanceId } from '~/lib/sync/clientId'
+import { accountStore } from '~/stores/accountStore.store'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createControlStore } from '~/stores/control.store'
@@ -46,6 +48,7 @@ const mockInterruptAgent = vi.fn()
 const mockUpdateAgentSettings = vi.fn()
 const mockListAvailableProviders = vi.fn<typeof workerAgent.listAvailableProviders>().mockResolvedValue(availableProvidersResponse([]))
 const mockShowWarnToast = vi.fn()
+const mockShowInfoToast = vi.fn()
 const mockUpdateAgentGoal = vi.fn()
 const mockApproveAutoReviewDenial = vi.fn()
 const mockRespondAgentStartupPrompt = vi.fn()
@@ -99,6 +102,7 @@ vi.mock('~/components/common/Toast', async () => {
   const { isDisconnectError } = await import('~/api/workerErrors')
   return {
     showWarnToast: (...args: unknown[]) => mockShowWarnToast(...args),
+    showInfoToast: (...args: unknown[]) => mockShowInfoToast(...args),
     showWarnToastUnlessDisconnected: (message: string, err: unknown) => {
       if (!isDisconnectError(err))
         mockShowWarnToast(message, err)
@@ -167,6 +171,7 @@ function setup(
   } as any
   const agentActivityStore = createAgentActivityStore()
   const releaseAgentComposerActionState = vi.fn()
+  const forceScrollToBottom = vi.fn()
   const ops = useAgentOperations({
     agentSessionStore,
     agentInputQueueStore,
@@ -191,6 +196,7 @@ function setup(
     isWorkerAvailableForLaunch: () => true,
     openAgentDraft: vi.fn(),
     setNewAgentLoadingProvider: vi.fn(),
+    forceScrollToBottom,
     releaseAgentComposerActionState,
     onDirectInput,
   })
@@ -204,6 +210,7 @@ function setup(
     agentInputQueueStore,
     agentActivityStore,
     releaseAgentComposerActionState,
+    forceScrollToBottom,
     repoGitStore,
     ops,
     /** Place an agent on the seeded root tile — the only tile that exists. */
@@ -262,8 +269,10 @@ describe('useAgentOperations', () => {
           await ops.handleOpenAgent()
 
           expect(mockOpenAgent).toHaveBeenCalledWith('w-1', expect.objectContaining({
-            agentProvider: AgentProvider.CODEX,
-            workingDir: '/tmp',
+            launch: expect.objectContaining({
+              agentProvider: AgentProvider.CODEX,
+              workingDir: '/tmp',
+            }),
           }), expect.objectContaining({
             signal: expect.any(AbortSignal),
           }))
@@ -292,7 +301,9 @@ describe('useAgentOperations', () => {
           await ops.handleOpenAgent(AgentProvider.CLAUDE_CODE, { workerId: 'w-2', workingDir: '/other/worktree' })
 
           expect(mockOpenAgent).toHaveBeenCalledWith('w-2', expect.objectContaining({
-            workingDir: '/other/worktree',
+            launch: expect.objectContaining({
+              workingDir: '/other/worktree',
+            }),
           }), expect.objectContaining({
             signal: expect.any(AbortSignal),
           }))
@@ -318,7 +329,9 @@ describe('useAgentOperations', () => {
           await ops.handleOpenAgent(undefined, { workerId: 'w-2', workingDir: '/other/repo' })
 
           expect(mockOpenAgent).toHaveBeenCalledWith('w-2', expect.objectContaining({
-            agentProvider: AgentProvider.CODEX,
+            launch: expect.objectContaining({
+              agentProvider: AgentProvider.CODEX,
+            }),
           }), expect.anything())
         }
         finally {
@@ -339,7 +352,7 @@ describe('useAgentOperations', () => {
           await flush()
           await ops.handleOpenAgent(AgentProvider.CLAUDE_CODE)
 
-          expect(mockOpenAgent).toHaveBeenCalledWith('w-1', expect.objectContaining({ workingDir: '/tmp' }), expect.objectContaining({
+          expect(mockOpenAgent).toHaveBeenCalledWith('w-1', expect.objectContaining({ launch: expect.objectContaining({ workingDir: '/tmp' }) }), expect.objectContaining({
             signal: expect.any(AbortSignal),
           }))
         }
@@ -482,7 +495,9 @@ describe('useAgentOperations', () => {
           await ops.handleOpenAgent()
 
           expect(mockOpenAgent).toHaveBeenCalledWith('w-1', expect.objectContaining({
-            agentProvider: AgentProvider.CODEX,
+            launch: expect.objectContaining({
+              agentProvider: AgentProvider.CODEX,
+            }),
           }), expect.objectContaining({
             signal: expect.any(AbortSignal),
           }))
@@ -788,8 +803,7 @@ describe('useAgentOperations', () => {
           expect(mockOpenAgent).toHaveBeenCalledOnce()
           expect(opened).toBe(mockOpenAgent.mock.calls[0]?.[1].creation.tabId)
           expect(mockOpenAgent.mock.calls[0]?.[1]).toMatchObject({
-            agentProvider: AgentProvider.CODEX,
-            workingDir: '/tmp',
+            launch: { agentProvider: AgentProvider.CODEX, workingDir: '/tmp' },
             sessionSource: {
               case: 'resumeSessionId',
               value: 'sess-42',
@@ -893,6 +907,26 @@ describe('useAgentOperations', () => {
         }
       })
     })
+  })
+
+  describe('handleAgentRoleChange', () => {
+    it('sends only the role, and says when the agent gets it', () => createRoot(async (dispose) => {
+      const { ops, add } = setup()
+      add({ id: 'a-1', workerId: 'w-1', title: 'Token rotation' })
+      mockUpdateAgentSettings.mockReset()
+      await ops.handleAgentRoleChange('a-1', 'on-call')
+      expect(mockUpdateAgentSettings).toHaveBeenLastCalledWith('w-1', { agentId: 'a-1', settings: { roleId: 'on-call' } })
+      expect(mockShowInfoToast).toHaveBeenLastCalledWith('Token rotation gets the role with its next input.')
+      await ops.handleAgentRoleChange('a-1', '')
+      expect(mockUpdateAgentSettings).toHaveBeenLastCalledWith('w-1', { agentId: 'a-1', settings: { roleId: '' } })
+      expect(mockShowInfoToast).toHaveBeenLastCalledWith('Token rotation works without a role from its next input on.')
+      mockUpdateAgentSettings.mockRejectedValueOnce(new Error('This role does not exist.'))
+      await ops.handleAgentRoleChange('a-1', 'gone')
+      expect(mockShowWarnToast).toHaveBeenLastCalledWith('Failed to change the role', expect.any(Error))
+      await ops.handleAgentRoleChange('unknown', 'on-call')
+      expect(mockUpdateAgentSettings).toHaveBeenCalledTimes(3)
+      dispose()
+    }))
   })
 
   describe('handleAgentSettingChange', () => {
@@ -1092,10 +1126,10 @@ describe('useAgentOperations', () => {
           expect(chatStore.forgetAgent).toHaveBeenCalledWith('a-1')
           expect(agentInputQueueStore.clearAgent).toHaveBeenCalledWith('a-1')
           expect(releaseAgentComposerActionState).toHaveBeenCalledWith('a-1')
-          // RPC was dispatched with KEEP as the default worktree action.
+          // Without a choice, the RPC says that nobody asked the user.
           expect(mockCloseTab).toHaveBeenCalledWith('w-1', {
             tab: { tabType: TabType.AGENT, tabId: 'a-1' },
-            worktreeAction: WorktreeAction.KEEP,
+            worktreeAction: WorktreeAction.UNSPECIFIED,
             closeId: expect.any(String),
           })
         }
@@ -1777,7 +1811,7 @@ describe('useAgentOperations', () => {
           const { ops } = setup()
           vi.mocked(workerAgent.recordControlResponse).mockClear()
           const decision = approvePlanDecision({ permissionMode: '', clearContext: false })
-          await expect(ops.handleControlAnswer(request('plan', 'claim'), { kind: 'decision', decision })).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(request('plan', 'claim'), { kind: 'decision', decision })).resolves.toBe('answered')
           expect(workerAgent.answerControl).toHaveBeenCalledWith(expect.any(String), {
             agentId: 'a1',
             requestId: 'plan',
@@ -1787,6 +1821,24 @@ describe('useAgentOperations', () => {
           })
           expect(vi.mocked(workerAgent.answerControl).mock.calls[0]?.[1]).not.toHaveProperty('clientSeq')
           expect(workerAgent.recordControlResponse).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('scrolls the open chat for its own answer, and leaves it alone for one from the sidebar', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore, forceScrollToBottom } = setup()
+          const pending = request('r1', 'claim')
+          controlStore.addRequest('a1', pending)
+          await expect(ops.handleControlAnswer(pending, allow, { scrollActiveChat: false })).resolves.toBe('answered')
+          expect(controlStore.getRequests('a1')).toEqual([])
+          expect(forceScrollToBottom).not.toHaveBeenCalled()
+          await ops.handleControlAnswer(request('r2'), allow)
+          expect(forceScrollToBottom).toHaveBeenCalledOnce()
         }
         finally {
           dispose()
@@ -1806,7 +1858,7 @@ describe('useAgentOperations', () => {
           }))
           await expect(ops.handleControlAnswer(pending, allow)).rejects.toThrow('Could not save the answer: storage unavailable')
           expect(controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.DELIVERED)
-          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe('answered')
           expect(workerAgent.recordControlResponse).toHaveBeenLastCalledWith(expect.any(String), {
             agentId: 'a1',
             requestId: 'r1',
@@ -1827,7 +1879,7 @@ describe('useAgentOperations', () => {
           const pending = request('r1', 'claim')
           controlStore.addRequest('a1', pending)
           vi.mocked(workerAgent.recordControlResponse).mockResolvedValueOnce(create(RecordControlResponseResponseSchema, { state: ControlResponseState.READY }))
-          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe(false)
+          await expect(ops.handleControlAnswer(pending, record)).resolves.toBe('failed')
           expect(controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.READY)
         }
         finally {
@@ -1843,8 +1895,31 @@ describe('useAgentOperations', () => {
           const pending = request('r1', 'claim')
           controlStore.addRequest('a1', pending)
           vi.mocked(workerAgent.answerControl).mockResolvedValueOnce(create(AnswerControlResponseSchema, { state: ControlResponseState.CANCELED }))
-          await expect(ops.handleControlAnswer(pending, allow)).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(pending, allow)).resolves.toBe('answered-before')
           expect(controlStore.getRequests('a1')).toEqual([])
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    // The state alone does not say whose answer it is: the Worker completes the request with the
+    // answer of the other device, which can be a denial.
+    it.each([
+      [ControlResponseState.COMPLETED, 'answered-before', 0],
+      // The other answer can still fail, and the reader can then answer.
+      [ControlResponseState.PENDING, 'failed', 1],
+      [ControlResponseState.UNCERTAIN, 'failed', 1],
+    ] as const)('does not take the answer of somebody else in the state %s for its own', async (state, result, open) => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore } = setup()
+          const pending = request('r1', 'claim')
+          controlStore.addRequest('a1', pending)
+          vi.mocked(workerAgent.answerControl).mockResolvedValueOnce(create(AnswerControlResponseSchema, { state, answeredBefore: true }))
+          await expect(ops.handleControlAnswer(pending, allow)).resolves.toBe(result)
+          expect(controlStore.getRequests('a1')).toHaveLength(open)
         }
         finally {
           dispose()
@@ -1864,7 +1939,7 @@ describe('useAgentOperations', () => {
           controlStore.addRequest('a1', replaced)
           controlStore.addRequest('a1', request('r1', 'claim-2'))
           vi.mocked(workerAgent.answerControl).mockResolvedValueOnce(create(AnswerControlResponseSchema, { state: ControlResponseState.CANCELED }))
-          await expect(ops.handleControlAnswer(replaced, allow)).resolves.toBe(true)
+          await expect(ops.handleControlAnswer(replaced, allow)).resolves.toBe('answered-before')
           expect(controlStore.getRequests('a1').map(r => r.claimToken)).toEqual(['claim-2'])
         }
         finally {
@@ -2046,7 +2121,7 @@ describe('useAgentOperations', () => {
           await expect(ops.handleControlAnswerGroup([
             { request: q1, decision },
             { request: q2, decision },
-          ])).resolves.toBe(true)
+          ])).resolves.toBe('answered')
 
           expect(workerAgent.answerControlGroup).toHaveBeenCalledWith(
             expect.any(String),
@@ -2092,6 +2167,26 @@ describe('useAgentOperations', () => {
           vi.mocked(workerAgent.answerControlGroup).mockRejectedValueOnce(failure)
           await expect(ops.handleControlAnswerGroup(questions.map(question => ({ request: question, decision })))).rejects.toBe(failure)
           expect(controlStore.getRequests('a1').map(item => item.responseState)).toEqual([state, state])
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('removes a group that somebody else answered, and does not take the answer for its own', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore } = setup()
+          const questions = [pendingQuestion('q1', 'tok-1'), pendingQuestion('q2', 'tok-2')]
+          for (const question of questions)
+            controlStore.addRequest('a1', question)
+          vi.mocked(workerAgent.answerControlGroup).mockResolvedValueOnce(create(AnswerControlGroupResponseSchema, {
+            state: ControlResponseState.COMPLETED,
+            answeredBefore: true,
+          }))
+          await expect(ops.handleControlAnswerGroup(questions.map(request => ({ request, decision })))).resolves.toBe('answered-before')
+          expect(controlStore.getRequests('a1')).toEqual([])
         }
         finally {
           dispose()
@@ -2408,7 +2503,7 @@ describe('useAgentOperations', () => {
           expect(onDirectInput.mock.calls[0]?.[0]?.id).toBe('agent-target')
 
           // Empty group is a no-op and must not invoke onDirectInput.
-          expect(await ops.handleControlAnswerGroup([])).toBe(false)
+          expect(await ops.handleControlAnswerGroup([])).toBe('failed')
           expect(onDirectInput).toHaveBeenCalledTimes(1)
 
           // Single-entry group delegates to handleControlAnswer once (no double notification).
@@ -2452,6 +2547,61 @@ describe('useAgentOperations', () => {
           expect(onDirectInput).toHaveBeenCalledTimes(6)
         }
         finally {
+          dispose()
+        }
+      })
+    })
+  })
+
+  describe('quick-launch provider resolution with account launch defaults', () => {
+    it('prefers installed new_tabs.provider over active tab and MRU, and falls back when absent', async () => {
+      accountStore.clear()
+      mockListAvailableProviders.mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]))
+      mockOpenAgent.mockResolvedValue({ agent: create(AgentInfoSchema, { id: 'a-new' }) })
+      localStorageSet(KEY_MRU_AGENT_PROVIDERS, [AgentProvider.CLAUDE_CODE])
+
+      accountStore.applyLevel('w-1', create(AccountStoreLevelSchema, {
+        status: AccountStoreStatus.READY,
+        position: 1n,
+        launchDefaults: create(LaunchDefaultsSchema, {
+          newTabs: create(LaunchDefaultSchema, {
+            provider: AgentProvider.CODEX,
+            permission: DefaultPermission.SMART,
+          }),
+        }),
+      }))
+
+      await createRoot(async (dispose) => {
+        try {
+          const ctx = setup('ws-1')
+          addAgent(ctx, 'tile-1', { id: 'active-agent', workerId: 'w-1', workingDir: '/repo', agentProvider: AgentProvider.CLAUDE_CODE })
+          await flush()
+
+          await ctx.ops.handleOpenAgent()
+          expect(mockOpenAgent).toHaveBeenCalledWith('w-1', expect.objectContaining({
+            launch: expect.objectContaining({ agentProvider: AgentProvider.CODEX }),
+          }), expect.anything())
+
+          // When default provider is not installed, falls back to active tab / MRU.
+          ctx.selection.setActiveById(TabType.AGENT, 'active-agent')
+          localStorageSet(KEY_MRU_AGENT_PROVIDERS, [AgentProvider.CLAUDE_CODE])
+          accountStore.applyLevel('w-1', create(AccountStoreLevelSchema, {
+            status: AccountStoreStatus.READY,
+            position: 2n,
+            launchDefaults: create(LaunchDefaultsSchema, {
+              newTabs: create(LaunchDefaultSchema, {
+                provider: AgentProvider.OPENCODE,
+                permission: DefaultPermission.SMART,
+              }),
+            }),
+          }))
+          await ctx.ops.handleOpenAgent()
+          expect(mockOpenAgent).toHaveBeenLastCalledWith('w-1', expect.objectContaining({
+            launch: expect.objectContaining({ agentProvider: AgentProvider.CLAUDE_CODE }),
+          }), expect.anything())
+        }
+        finally {
+          accountStore.clear()
           dispose()
         }
       })

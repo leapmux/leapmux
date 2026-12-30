@@ -103,6 +103,8 @@ Choose the action in the menu of the machine:
 
 {{< callout type="warning" >}}
 **Remove SSH Host…** ends the agents and terminals on a connected machine. To keep them, clear **Deregister linked LeapMux Worker** in the dialog. If the machine is not connected, its agents keep running where you cannot see them. Select **Stop remote Worker daemon** to end them.
+
+When this is your only machine, its removal also loses [your workspace titles and the shared memory](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles).
 {{< /callout >}}
 
 ## Update LeapMux on the machine

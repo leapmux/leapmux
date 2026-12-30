@@ -45,7 +45,7 @@ func TestAgentOpenOverIPC_ARetryWithTheRequestIDRepeatsTheFirstRequest(t *testin
 			require.Len(t, calls, 2)
 			firstOpen, retriedOpen := calls[0].in.(*leapmuxv1.OpenAgentRequest), calls[1].in.(*leapmuxv1.OpenAgentRequest)
 			assert.Equal(t, wantTab, firstOpen.GetCreation().GetTabId())
-			require.Equal(t, []string{"/one,two", "/three four "}, firstOpen.GetAdditionalDirs())
+			require.Equal(t, []string{"/one,two", "/three four "}, firstOpen.GetLaunch().GetAdditionalDirs())
 			assert.True(t, proto.Equal(firstOpen, retriedOpen), "the retry repeats the creation exactly:\nfirst %v\nretry %v", firstOpen, retriedOpen)
 			require.NotNil(t, firstOpen.InitialMessage)
 			assert.Equal(t, "Review the diff", firstOpen.GetInitialMessage())
@@ -70,7 +70,7 @@ func TestAgentOpenPreservesUnicodeCheckout(t *testing.T) {
 		"--worker", "worker-A", "--dir", "/src/app", "--checkout", branch).Data(t)
 	calls := worker.recorded()
 	require.Len(t, calls, 1)
-	assert.Equal(t, branch, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetGitSetup().GetCheckoutBranch())
+	assert.Equal(t, branch, calls[0].in.(*leapmuxv1.OpenAgentRequest).GetLaunch().GetGitSetup().GetCheckoutBranch())
 }
 
 func TestAgentOpenDirectories(t *testing.T) {
@@ -83,8 +83,8 @@ func TestAgentOpenDirectories(t *testing.T) {
 	runControl(t, "agent", "open", "--scratch", "--provider", "claude", "--workspace", "ws-1", "--worker", "worker-A").Data(t)
 	require.Len(t, worker.recorded(), 1)
 	req := worker.recorded()[0].in.(*leapmuxv1.OpenAgentRequest)
-	require.True(t, req.GetScratch())
-	require.Empty(t, req.GetWorkingDir())
+	require.True(t, req.GetLaunch().GetScratch())
+	require.Empty(t, req.GetLaunch().GetWorkingDir())
 }
 
 func TestAgentOpenRejectsAnExplicitlyBlankMessage(t *testing.T) {
@@ -232,4 +232,198 @@ func TestAgentOpenReportsDirectoryStartupRefusalWithoutWait(t *testing.T) {
 	assert.Zero(t, worker.inputCalls.Load())
 	require.Len(t, worker.recorded(), 1)
 	assert.Nil(t, worker.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).InitialMessage)
+}
+
+type launchDefaultsOpenDispatcher struct {
+	*creationPublicationDispatcher
+	providers         []*leapmuxv1.AvailableAgentProvider
+	defaults          *leapmuxv1.LaunchDefaults
+	roles             []*leapmuxv1.MemoryRoleView
+	callerIsAgent     bool
+	failAccountStore  bool
+	accountStoreCalls atomic.Int32
+	providerCalls     atomic.Int32
+}
+
+func (d *launchDefaultsOpenDispatcher) DispatchWith(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure:
+		d.providerCalls.Add(1)
+		writeProtoResponse(w, &leapmuxv1.ListAvailableProvidersResponse{Providers: d.providers})
+	case leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure:
+		d.accountStoreCalls.Add(1)
+		if d.failAccountStore {
+			_ = w.SendError(int32(codes.Unavailable), "account store unavailable")
+			return
+		}
+		writeProtoResponse(w, &leapmuxv1.GetAccountStoreResponse{
+			Level: &leapmuxv1.AccountStoreLevel{
+				Status:         leapmuxv1.AccountStoreStatus_ACCOUNT_STORE_STATUS_READY,
+				LaunchDefaults: proto.CloneOf(d.defaults),
+			},
+			CallerIsAgent: d.callerIsAgent,
+		})
+	case leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure:
+		writeProtoResponse(w, &leapmuxv1.ListMemoryRolesResponse{Roles: d.roles})
+	default:
+		d.creationPublicationDispatcher.DispatchWith(ctx, caller, req, w)
+	}
+}
+
+func TestAgentOpen_ResolvesLaunchDefaultProvider(t *testing.T) {
+	both := []*leapmuxv1.AvailableAgentProvider{
+		{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, SupportsAdditionalDirs: true},
+		{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, SupportsAdditionalDirs: true},
+	}
+	claudeOnly := []*leapmuxv1.AvailableAgentProvider{
+		{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, SupportsAdditionalDirs: true},
+	}
+	defaults := &leapmuxv1.LaunchDefaults{
+		NewTabs:        &leapmuxv1.LaunchDefault{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, Permission: leapmuxv1.DefaultPermission_DEFAULT_PERMISSION_SMART},
+		OpenedByAgents: &leapmuxv1.LaunchDefault{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, Permission: leapmuxv1.DefaultPermission_DEFAULT_PERMISSION_SMART},
+		NewAutomations: &leapmuxv1.LaunchDefault{Permission: leapmuxv1.DefaultPermission_DEFAULT_PERMISSION_SMART},
+	}
+
+	openWith := func(t *testing.T, disp *launchDefaultsOpenDispatcher, extra ...string) *leapmuxv1.OpenAgentRequest {
+		t.Helper()
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp)
+		args := append([]string{"agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app"}, extra...)
+		runControl(t, args...).Data(t)
+		calls := disp.recorded()
+		require.Len(t, calls, 1)
+		return calls[0].in.(*leapmuxv1.OpenAgentRequest)
+	}
+
+	t.Run("agent tab prefers opened_by_agents over parent provider when installed", func(t *testing.T) {
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: both, defaults: defaults}
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp)
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "agent")
+		t.Setenv("LEAPMUX_CONTROL_AGENT_PROVIDER", "claude-code")
+		runControl(t, "agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app").Data(t)
+		require.Len(t, disp.recorded(), 1)
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, disp.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).GetLaunch().GetAgentProvider())
+		assert.EqualValues(t, 1, disp.providerCalls.Load())
+	})
+
+	t.Run("agent tab falls back to parent provider when opened_by_agents provider is absent", func(t *testing.T) {
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: claudeOnly, defaults: defaults}
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp)
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "agent")
+		t.Setenv("LEAPMUX_CONTROL_AGENT_PROVIDER", "claude-code")
+		runControl(t, "agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app").Data(t)
+		require.Len(t, disp.recorded(), 1)
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, disp.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).GetLaunch().GetAgentProvider())
+	})
+
+	t.Run("human terminal tab uses new_tabs and explicit env beats new_tabs", func(t *testing.T) {
+		terminalDefaults := &leapmuxv1.LaunchDefaults{
+			NewTabs:        &leapmuxv1.LaunchDefault{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, Permission: leapmuxv1.DefaultPermission_DEFAULT_PERMISSION_SMART},
+			OpenedByAgents: &leapmuxv1.LaunchDefault{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Permission: leapmuxv1.DefaultPermission_DEFAULT_PERMISSION_SMART},
+		}
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: both, defaults: terminalDefaults}
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp)
+		t.Setenv("LEAPMUX_CONTROL_TAB_ID", "t1")
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "terminal")
+		runControl(t, "agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app").Data(t)
+		require.Len(t, disp.recorded(), 1)
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, disp.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).GetLaunch().GetAgentProvider())
+
+		// Exported LEAPMUX_CONTROL_AGENT_PROVIDER in a terminal tab beats new_tabs.
+		disp2 := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: both, defaults: terminalDefaults}
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp2)
+		t.Setenv("LEAPMUX_CONTROL_TAB_ID", "t1")
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "terminal")
+		t.Setenv("LEAPMUX_CONTROL_AGENT_PROVIDER", "claude-code")
+		runControl(t, "agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app").Data(t)
+		require.Len(t, disp2.recorded(), 1)
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, disp2.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).GetLaunch().GetAgentProvider())
+	})
+
+	t.Run("resume skips launch default provider", func(t *testing.T) {
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: claudeOnly, defaults: defaults}
+		req := openWith(t, disp, "--resume", "sess-1")
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, req.GetLaunch().GetAgentProvider())
+		assert.Zero(t, disp.accountStoreCalls.Load(), "resume must not consult GetAccountStore")
+	})
+
+	t.Run("GetAccountStore error degrades gracefully", func(t *testing.T) {
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: claudeOnly, defaults: defaults, failAccountStore: true}
+		req := openWith(t, disp)
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, req.GetLaunch().GetAgentProvider())
+		assert.EqualValues(t, 1, disp.accountStoreCalls.Load())
+	})
+
+	t.Run("explicit provider, role provider, and --add-dir work with resolved provider", func(t *testing.T) {
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: both, defaults: defaults}
+		req := openWith(t, disp, "--add-dir", "/extra")
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, req.GetLaunch().GetAgentProvider())
+		assert.Equal(t, []string{"/extra"}, req.GetLaunch().GetAdditionalDirs())
+		assert.EqualValues(t, 1, disp.providerCalls.Load(), "providers list must be fetched at most once")
+
+		dispExplicit := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: both, defaults: defaults}
+		reqExplicit := openWith(t, dispExplicit, "--provider", "claude")
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, reqExplicit.GetLaunch().GetAgentProvider())
+		assert.Zero(t, dispExplicit.accountStoreCalls.Load())
+
+		dispRole := &launchDefaultsOpenDispatcher{
+			creationPublicationDispatcher: &creationPublicationDispatcher{},
+			providers:                     both,
+			defaults:                      defaults,
+			roles: []*leapmuxv1.MemoryRoleView{{
+				RoleId: "reviewer",
+				Role: &leapmuxv1.MemoryRole{
+					Name:   "Reviewer",
+					Agents: []*leapmuxv1.RoleAgent{{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}},
+				},
+			}},
+		}
+		reqRole := openWith(t, dispRole, "--role", "Reviewer")
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED, reqRole.GetLaunch().GetAgentProvider(), "role picks its own provider on Worker")
+		assert.Equal(t, "reviewer", reqRole.GetLaunch().GetRoleId())
+		assert.Zero(t, dispRole.providerCalls.Load(), "role with provider must not list providers or resolve launch default provider")
+	})
+
+	t.Run("agent-opened terminal tab uses opened_by_agents via CallerIsAgent", func(t *testing.T) {
+		splitDefaults := &leapmuxv1.LaunchDefaults{
+			NewTabs:        &leapmuxv1.LaunchDefault{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, Permission: leapmuxv1.DefaultPermission_DEFAULT_PERMISSION_SMART},
+			OpenedByAgents: &leapmuxv1.LaunchDefault{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, Permission: leapmuxv1.DefaultPermission_DEFAULT_PERMISSION_BYPASS},
+		}
+		disp := &launchDefaultsOpenDispatcher{
+			creationPublicationDispatcher: &creationPublicationDispatcher{},
+			providers:                     both,
+			defaults:                      splitDefaults,
+			callerIsAgent:                 true,
+		}
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp)
+		t.Setenv("LEAPMUX_CONTROL_TAB_ID", "t-agent-term")
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "terminal")
+		runControl(t, "agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app").Data(t)
+		require.Len(t, disp.recorded(), 1)
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, disp.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).GetLaunch().GetAgentProvider())
+	})
+
+	t.Run("explicit empty --provider suppresses env and launch defaults", func(t *testing.T) {
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: claudeOnly, defaults: defaults}
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp)
+		t.Setenv("LEAPMUX_CONTROL_AGENT_PROVIDER", "codex")
+		runControl(t, "agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app", "--provider", "").Data(t)
+		require.Len(t, disp.recorded(), 1)
+		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, disp.recorded()[0].in.(*leapmuxv1.OpenAgentRequest).GetLaunch().GetAgentProvider())
+		assert.Zero(t, disp.accountStoreCalls.Load())
+	})
+
+	t.Run("zero installed providers lists once and skips GetAccountStore", func(t *testing.T) {
+		disp := &launchDefaultsOpenDispatcher{creationPublicationDispatcher: &creationPublicationDispatcher{}, providers: nil, defaults: defaults}
+		state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st
+		startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A"), layout: state}, disp)
+		runControl(t, "agent", "open", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", "/src/app").requireFailure(t, cli.CodeConflict)
+		assert.EqualValues(t, 1, disp.providerCalls.Load(), "zero providers must not invoke ListAvailableProviders twice")
+		assert.Zero(t, disp.accountStoreCalls.Load(), "zero providers must skip GetAccountStore")
+	})
 }

@@ -201,20 +201,22 @@ describe('listTerminalsViaAPI', () => {
       { tabType: 'TAB_TYPE_TERMINAL', tabId: 't-2' },
     ], () => ({
       terminals: [
-        { terminalId: 't-1', title: 'Build', status: TerminalStatus.READY },
-        { terminalId: 't-2', title: 'Done', status: TerminalStatus.EXITED },
+        { terminalId: 't-1', title: 'Build', workingDir: '/repo', status: TerminalStatus.READY },
+        { terminalId: 't-2', title: 'Done', workingDir: '/tmp', status: TerminalStatus.EXITED },
       ],
     }))
     await expect(listTerminalsViaAPI(server.hubUrl, server.adminToken, server.workerId, 'ws')).resolves.toEqual([
       {
         id: 't-1',
         title: 'Build',
+        workingDir: '/repo',
         status: TerminalStatus.READY,
         exited: false,
       },
       {
         id: 't-2',
         title: 'Done',
+        workingDir: '/tmp',
         status: TerminalStatus.EXITED,
         exited: true,
       },
@@ -235,13 +237,14 @@ describe('listTerminalsViaAPI', () => {
       { tabType: 'TAB_TYPE_TERMINAL', tabId: 't-1' },
     ], () => ({
       terminals: [
-        { terminalId: 't-1', title: 'Terminal', status },
+        { terminalId: 't-1', title: 'Terminal', workingDir: '/repo', status },
       ],
     }))
     await expect(listTerminalsViaAPI(server.hubUrl, server.adminToken, server.workerId, 'ws')).resolves.toEqual([
       {
         id: 't-1',
         title: 'Terminal',
+        workingDir: '/repo',
         status,
         exited,
       },

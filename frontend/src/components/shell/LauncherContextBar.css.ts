@@ -74,6 +74,19 @@ export const chipIconAddon = style([
   },
 ])
 
+/**
+ * The folder menu beside the selected Scratch chip. The two chips look like one. The menu stands before Scratch in the
+ * document, because it is the chip of the folder in the other state, so `order` puts it to the right.
+ */
+export const chipScratchMenu = style([
+  chipIconAddon,
+  {
+    order: 1,
+    borderColor: 'color-mix(in oklab, var(--primary) 45%, var(--border))',
+    backgroundColor: 'color-mix(in oklab, var(--primary) 9%, var(--card))',
+  },
+])
+
 export const chipIcon = triggerIcon
 
 export const chipLabel = clippedText

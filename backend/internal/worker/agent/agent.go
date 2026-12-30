@@ -200,6 +200,9 @@ type NativeInputReceipt struct {
 	InputID   string
 	// TurnID binds the input during acceptance when dispatch already identifies its turn.
 	TurnID string
+	// WithoutMemory says that the program did not get Input.Memory: the retry of an uncertain
+	// delivery had to repeat the bytes of the first one. The Worker then records no block.
+	WithoutMemory bool
 }
 
 // NativeReplyTurn describes a completed native turn in its canonical order.
@@ -334,7 +337,8 @@ type TranscriptServices interface {
 	// PersistWorkerNotification stores a captured worker envelope with its worker-specific reduction semantics.
 	PersistWorkerNotification(content MessageContent) (bool, error)
 	// CaptureMessage freezes the native session and live owner before a delayed write.
-	// A supplied publication keeps its original owner.
+	// A supplied publication keeps its original owner. From now on, a control request about a
+	// tool call that the span opens or ends no longer reads the row of an earlier call with its ID.
 	CaptureMessage(content MessageContent, span SpanInfo) MessageContent
 	// TranscriptScopeFor plans independent span geometry under the capture's original authority.
 	// When the capture still owns the sink's live SpanTracker, the scope starts seeded with a
@@ -535,12 +539,17 @@ type ControlRequest struct {
 	// changes its payload, session, or blocking behavior.
 	InstanceID string
 	Payload    []byte
-	SourceSeq  int64
+	// SourceSeq is the sequence of the transcript row that the request came from, or 0 for none.
+	// While the call of SpanID runs, the Worker uses the row that opened this call instead.
+	SourceSeq int64
 	// SpanID identifies the open tool span that owns this control request, or
 	// "" when the request has no active tool span on the publishing sink.
 	SpanID string
 	// NonBlocking marks a request that the agent does not wait for.
 	NonBlocking bool
+	// AutomaticAnswerFailed marks a request that the provider answered by itself, as in its Bypass
+	// mode, without a confirmed result. The Worker then never answers it in place of the user.
+	AutomaticAnswerFailed bool
 	// Plan is the whole text of the plan that the request asks to approve, for a
 	// provider whose payload states no plan text (PlanPrompt.Text). It stays blank
 	// when the provider could not get that text. See RequestedPlan.
@@ -552,6 +561,10 @@ type ControlServices interface {
 	// PublishControlRequest stores the request before it broadcasts the request.
 	// Storage failure leaves the pending state unchanged and returns an error.
 	// Repeated announcements of the same request instance keep its claim token.
+	// The Worker gives the request a new token when it is about another tool call,
+	// when another call takes the ID of its call, or when a change of its transcript
+	// row alters what the user sees. The instance ID of the provider stays the same
+	// then.
 	PublishControlRequest(request ControlRequest) error
 	CancelControlRequest(requestID string)
 	CancelControlRequestInstance(requestID, instanceID string)
@@ -566,6 +579,20 @@ type SessionServices interface {
 	// The broadcast then identifies the same session as the child's rows.
 	MessageSessionID() string
 	UpdateSessionID(sessionID string)
+	// NoteEarlierCompaction reports a compaction that no row of the transcript shows, because it ran
+	// while the agent had no process. The conversation lost the shared memory, so the next input
+	// states it again. A repeated call only repeats this.
+	NoteEarlierCompaction()
+	// NoteMemoryBlocksLost reports that nobody knows any more which blocks of the shared memory the
+	// conversation has, such as after the provider removed a turn from the history. So the next
+	// input states everything again. A repeated call only repeats this.
+	NoteMemoryBlocksLost()
+	// NoteUntrustedFolder reports that the agent works without a part of the project, because its
+	// program does not trust the folder path and nobody was asked (Options.RunTrust). configuration
+	// lists what does not load, each one in words that fit into "the ... of the project", such as
+	// "MCP servers". A provider calls it only for a folder that holds such a part. A repeated call
+	// only repeats this.
+	NoteUntrustedFolder(path string, configuration []string)
 	// UpdateSessionHandle updates the mutable resume handle (for example, a
 	// relocated Pi or Oh My Pi session file path) without changing the immutable
 	// agent_session_id, starting a new lifetime, invalidating in-flight
@@ -1228,8 +1255,8 @@ type RawInput struct {
 	// frame of SendAgentRawMessage. The zero value delivers no stop.
 	Stop StopContext
 	// ControlInstanceID identifies the control request instance that the frame
-	// answers: the claim token that the Worker stored for the request, which is
-	// ControlRequest.InstanceID when the provider stated one. Only the Worker's
+	// answers: ControlRequest.InstanceID, or the first claim token that the
+	// Worker stored when the provider stated none. Only the Worker's
 	// delivery of an answer states it, and every other frame leaves it empty.
 	//
 	// A provider can replace a waiting request with another instance under the
@@ -1241,6 +1268,17 @@ type RawInput struct {
 	// that answer cannot prove which instance it is for
 	// (ControlInstanceRefusal).
 	ControlInstanceID string
+}
+
+// Input is what LeapMux sends to an agent as one message.
+type Input struct {
+	// Text is what the user, another agent, or LeapMux wrote.
+	Text string
+	// Memory is the block of the shared memory that goes before the text, or empty. The transcript
+	// and the title of a session never show it.
+	Memory string
+	// Attachments are the files of the message.
+	Attachments []*leapmuxv1.Attachment
 }
 
 // Agent is the interface that all coding agent providers must implement.
@@ -1269,11 +1307,11 @@ type Agent interface {
 	// provider's own error notification -- not by holding this call open.
 	// The returned receipt carries the provider identity needed to follow the
 	// input through its own turn, or a zero value when the provider assigns none.
-	SendInput(content string, attachments []*leapmuxv1.Attachment) (NativeInputReceipt, error)
+	SendInput(input Input) (NativeInputReceipt, error)
 	// SendInputForSession validates the supplied session while constructing its native request.
 	// It rejects empty and replaced session IDs without sending input, and returns
 	// the native receipt when the provider supplies one.
-	SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (NativeInputReceipt, error)
+	SendInputForSession(sessionID string, input Input) (NativeInputReceipt, error)
 	// PublishTurnActive republishes this provider's turn flag through its sink.
 	// It re-reads the flag, so a caller states nothing. The return value is the
 	// turn kind that it published, or UNSPECIFIED when it cannot classify it.
@@ -1314,8 +1352,10 @@ type Agent interface {
 	// confirmed values from values that need a restart or a later acknowledgement.
 	UpdateSettings(options optionmap.Map) SettingsApplyResult
 	// ClearContext starts a fresh thread or session on the running process.
+	// memoryStartText is the MemoryStartText of the new session (see Options). A
+	// failed clear leaves the session before in place, with its own start text.
 	// Only ErrContextClearUnsupported permits a restart. Cancellation and failures preserve their errors.
-	ClearContext() (sessionID string, err error)
+	ClearContext(memoryStartText string) (sessionID string, err error)
 	// Interrupt aborts the agent's current turn using the provider-
 	// specific signal (SIGINT, JSON-RPC stop, control payload, etc.).
 	// Returns nil on success or if the agent is not currently in a turn;
@@ -1401,14 +1441,20 @@ type SteerRequest struct {
 	// AttemptID is set when the queue waits for an echo. A new dispatch of the
 	// same input gets a new ID, so a late native report cannot resolve it.
 	AttemptID string
-	// Content is the text that the model reads. The Worker builds it from the
-	// item: a control reply holds the words that state what it answers, and
-	// every other input holds the text as its writer wrote it, a message from
-	// another agent included.
+	// Content is the text of the item. The Worker builds it: a control reply holds
+	// the words that state what it answers, and every other input holds the text as
+	// its writer wrote it, a message from another agent included.
 	Content string
+	// Memory is the block of the shared memory that goes before the text, or empty.
+	Memory string
 	// Attachments are the files of the item, after the provider's attachment
 	// policy normalized them.
 	Attachments []*leapmuxv1.Attachment
+}
+
+// Input returns what the model reads.
+func (r SteerRequest) Input() Input {
+	return Input{Text: r.Content, Memory: r.Memory, Attachments: r.Attachments}
 }
 
 // validate refuses a request that states no queue item. A provider that

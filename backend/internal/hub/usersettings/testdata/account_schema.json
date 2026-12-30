@@ -85,6 +85,17 @@
     ]
   },
   {
+    "key": "compact_indentation",
+    "category": "appearance",
+    "title": "Compact indentation",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
     "key": "turn_end_sound",
     "category": "notifications",
     "title": "Turn-end sound",

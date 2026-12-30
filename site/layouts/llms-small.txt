@@ -1,6 +1,6 @@
 {{- /*
   Compact LLM index (/llms-small.txt) covering the core LeapMux documentation
-  pages, the onboarding /agent-guide.md, and the seven curated Agent Skills.
+  pages, the onboarding /agent-guide.md, and the eight curated Agent Skills.
   Uses site.GetPage so page titles, descriptions, and Markdown URLs stay synced
   with the documentation tree and broken paths fail the Hugo build.
 */ -}}
@@ -16,9 +16,10 @@ This is the compact index. For the full documentation tree, see [`/llms.txt`]({{
 {{- /* Each entry is a section of the manual and the pages of that section that an agent needs most. */ -}}
 {{- range slice
   (dict "section" "getting-started" "pages" (slice "introduction" "quick-start" "installation" "how-it-works" "choose-a-setup" "migrating"))
-  (dict "section" "guides" "pages" (slice "parallel-agents" "second-opinion-review" "verify-parallel-work" "run-in-ci" "host-a-hub"))
+  (dict "section" "guides" "pages" (slice "parallel-agents" "second-opinion-review" "verify-parallel-work" "automations-and-roles" "run-in-ci" "host-a-hub"))
   (dict "section" "agents" "pages" (slice "start-an-agent" "chat" "input-queue" "permissions" "restart-and-fork" "usage"))
-  (dict "section" "workspace" "pages" (slice "workspaces" "tabs" "layout" "files-and-diffs" "worktrees-and-branches" "close-and-delete-worktrees" "terminals" "browser" "artifacts"))
+  (dict "section" "workspace" "pages" (slice "workspaces" "archive-and-delete" "tabs" "attention" "shared-memory" "layout" "files-and-diffs" "worktrees-and-branches" "close-and-delete-worktrees" "terminals" "browser" "artifacts"))
+  (dict "section" "automations" "pages" (slice "create-an-automation" "checks" "runs"))
   (dict "section" "machines" "pages" (slice "keep-agents-running" "workers" "ssh-hosts" "ssh-options" "outbound-worker" "phone-and-other-devices" "tunnels"))
   (dict "section" "preferences" "pages" (slice "settings" "keyboard-shortcuts" "account"))
   (dict "section" "cli" "pages" (slice "cli-guide" "waits-and-events" "remote-commands" "inside-a-tab" "agent-browser" "agent-skills" "developer-tools"))

@@ -3,6 +3,7 @@ import type { AgentProvider, AvailableAgentProvider, AvailableOptionGroup, Permi
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useMruProviders } from '~/hooks/useMruProviders'
+import { resolveInstalledDefaultProvider } from '~/lib/launchDefaults'
 
 interface ProviderPreLaunchCatalog {
   optionGroups: AvailableOptionGroup[]
@@ -15,20 +16,40 @@ const emptyCatalogRecords: readonly AvailableAgentProvider[] = []
 /** Select a provider from the worker's latest list. */
 export function useAgentProviderSelection(
   availableProviders: Accessor<readonly AgentProvider[] | undefined>,
+  defaultProvider?: Accessor<AgentProvider | undefined>,
 ) {
   const available = createMemo(() => availableProviders() ?? emptyProviders)
   const { mruProviders, recordProviderUse } = useMruProviders(available, 1)
-  const [preferredProvider, setAgentProvider] = createSignal<AgentProvider>()
+  const [explicitProvider, setExplicitProvider] = createSignal<AgentProvider>()
+  const [settledProvider, setSettledProvider] = createSignal<AgentProvider>()
+  const setAgentProvider = (provider: AgentProvider | undefined) => {
+    setExplicitProvider(provider)
+    if (provider === undefined)
+      setSettledProvider(undefined)
+  }
+  const resolvedDefault = createMemo(() => resolveInstalledDefaultProvider(defaultProvider?.(), available()))
   const agentProvider = createMemo(() => {
-    const preferred = preferredProvider()
-    return preferred !== undefined && available().includes(preferred)
-      ? preferred
-      : mruProviders()[0]
+    const explicit = explicitProvider()
+    if (explicit !== undefined && available().includes(explicit))
+      return explicit
+    const configured = resolvedDefault()
+    if (configured !== undefined)
+      return configured
+    const settled = settledProvider()
+    if (settled !== undefined && available().includes(settled))
+      return settled
+    return mruProviders()[0]
   })
 
   createEffect(() => {
-    if (availableProviders() !== undefined)
-      setAgentProvider(agentProvider())
+    const providers = availableProviders()
+    if (providers === undefined)
+      return
+    const explicit = explicitProvider()
+    if (explicit !== undefined && !providers.includes(explicit))
+      setExplicitProvider(undefined)
+    if (explicitProvider() === undefined && resolvedDefault() === undefined)
+      setSettledProvider(agentProvider())
   })
 
   return {
@@ -41,9 +62,13 @@ export function useAgentProviderSelection(
 }
 
 /** Use one worker's discovery result for both the picker and form submission. */
-export function useWorkerAgentProviderSelection(workerId: Accessor<string>, enabled?: Accessor<boolean>) {
+export function useWorkerAgentProviderSelection(
+  workerId: Accessor<string>,
+  enabled?: Accessor<boolean>,
+  defaultProvider?: Accessor<AgentProvider | undefined>,
+) {
   const availability = useAvailableProviders(workerId, enabled)
-  const selection = useAgentProviderSelection(availability.providers)
+  const selection = useAgentProviderSelection(availability.providers, defaultProvider)
   const findRecord = (provider: AgentProvider | undefined) => provider === undefined
     ? undefined
     : availability.records()?.find(r => r.provider === provider)

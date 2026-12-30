@@ -3,7 +3,7 @@ import type { Keybinding, UserKeybindingOverride } from './types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerCommand, resetCommands } from './commands'
 import { resetContext, setContext } from './context'
-import { activateBindings, getBindingsForCommand, groupBindings, keyPressMatches, mergeKeybindings, resolve, slotKeybindings, suspendBindings, unbindAll, withCommandKeys } from './keybindings'
+import { activateBindings, getBindingsForCommand, groupBindings, isCommandAvailable, keyPressMatches, mergeKeybindings, resolve, slotKeybindings, suspendBindings, unbindAll, withCommandKeys } from './keybindings'
 
 afterEach(() => {
   resetContext()
@@ -868,6 +868,26 @@ describe('activateBindings (IME composition)', () => {
         args: undefined,
       },
     ])
+  })
+})
+
+describe('isCommandAvailable', () => {
+  afterEach(() => {
+    unbindAll()
+    resetContext()
+  })
+
+  it('asks the condition of each key, and accepts a command without a key', () => {
+    activateBindings([
+      { key: '$mod+k', command: 'a', when: 'terminalFocused' },
+      { key: '$mod+j', command: 'a', when: 'dialogOpen' },
+      { key: '$mod+l', command: 'b' },
+    ], 'workspace')
+    expect(isCommandAvailable('a')).toBe(false)
+    setContext('dialogOpen', true)
+    expect(isCommandAvailable('a')).toBe(true)
+    expect(isCommandAvailable('b')).toBe(true)
+    expect(isCommandAvailable('without a key')).toBe(true)
   })
 })
 

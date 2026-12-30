@@ -1,13 +1,13 @@
 ---
 title: "密码学"
-description: "面向审查人员介绍应用与 Worker 之间的协议：后量子 Noise_NK 握手及其算法、密钥更换、限制和密钥格式。"
+description: "面向审查人员介绍应用与 Worker 之间的后量子 Noise_NK 握手、其算法和限制，以及更改在传输途中的加密。"
 type: docs
 weight: 5
 llms_full: false
-source_blob: 3856924334d956547be99a2195612644de140caa
+source_blob: 6b1abdf4c0a0e7c087d3628473d34a0cde602129
 ---
 
-本页定义客户端与 Worker 之间的加密通道，供审查该协议的人员参考。如需了解该通道在实际使用中保护哪些内容，请先阅读[信任模型](/docs/security/trust-model/)。
+本页定义客户端与 Worker 之间的加密通道，以及 [Worker 之间传递的更改](#a-change-on-its-way)的加密方式，供审查该协议的人员参考。如需了解该通道在实际使用中保护哪些内容，请先阅读[信任模型](/docs/security/trust-model/)。
 
 客户端可以是浏览器、LeapMux Desktop、`leapmux` 命令或另一个 Worker。客户端是发起方，Worker 是响应方。
 
@@ -101,6 +101,29 @@ Hub 会读取每个帧的两个部分：通道 ID，以及一个标志位，用�
 
 在使用期间、通道空闲时以及电脑唤醒后，客户端都会检查密钥的存续时间。凭据失效时，仍会[关闭通道](/docs/security/end-access/)。
 
+## 传输途中的更改 {#a-change-on-its-way}
+
+用户的每个 Worker 都保存工作空间的标题和[共享记忆](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。更改其中任一内容的 Worker 会加密该更改，Hub 会存储加密后的更改，直到其他每个 Worker 都已读取，通常最多存储 {{< duration account-store-retention >}}。这些 Worker 之间没有通道，因此这种加密采用单独的格式。它由两部分组成：
+
+- **`LMXC`** 包含一项更改，或者包含完整副本中的一页，供正在等待副本的 Worker 使用。
+- **`LMXS`** 包含供某一个 Worker 使用的 `LMXC` 密钥。写入更改的 Worker 会为该用户的每个 Worker 各生成一份。
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| 头部 | `LMXC` 和版本号 1 | `LMXS`、版本号 1、一个临时 P-521 密钥，以及一个 ML-KEM-1024 密文 |
+| 加密 | ChaCha20-Poly1305，使用 32 字节的随机密钥，每个密钥加密一项更改或一份副本 | ChaCha20-Poly1305，使用由 HKDF（BLAKE2b）从 P-521 共享秘密和 ML-KEM 共享秘密派生的密钥 |
+| Nonce | 8 个零字节和页码。更改的页码为 0。 | 12 个零字节，因为每个密钥只加密一段文本 |
+| 关联数据 | 头部、用户 ID、用途、更改或副本的 ID，以及页码 | 头部、接收方公钥的 SHA-256 摘要、接收方的 Worker ID、用途，以及更改或副本的 ID |
+| 大小 | 从 1 KiB 到 2 MiB 的 2 的幂中，能够容纳内容的最小值。其余部分用零填充。 | 始终为 1,754 字节 |
+
+用途为 `account-change` 或 `account-copy`，因此副本中的一页绝不会被当作更改来解密。从 `LMXC` 的大小中，Hub 只能得知它属于哪个大小档位。
+
+与通道相比，这种加密提供的保护较弱，体现在以下三个方面：
+
+- **首次接触时没有任何证明。**\ Worker 首次接触另一个 Worker 时，会直接接受 Hub 公布的密钥。而客户端在打开通道时，至少会收到密钥所有者的签名，以及对其 Ping 的响应。
+- **没有前向保密性。**\ 如果有人保存了流量或 Hub 的备份，之后又获得了某个 Worker 的 `credentials.json` 文件，就可以读取为该 Worker 加密的每项更改和每份副本。
+- **无法证明更改由哪个 Worker 写入。**\ 如果有人持有某个 Worker 的 Hub 凭据，但没有其私钥，就可以执行以下操作：获取加密的更改及其 ID（但无法获取其内容），写入任何 Worker 都无法解密的更改，发送任何 Worker 都无法使用的副本，以及迫使各个 Worker 重新建立更改的顺序。
+
 ## Worker 的密钥 {#the-keys-of-a-worker}
 
 `leapmux daemon worker register` 会在 Worker 所在的机器上创建三个静态密钥对。LeapMux 不会将私钥发送到其他机器。私钥以未加密的形式保存在 [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker) 中。
@@ -113,6 +136,7 @@ Hub 会将公钥与 Worker ID 永久绑定，并拒绝使用其他密钥的连�
 - 替换 Worker 的当前连接，从而使 Worker 离线。
 - 取消注册该 Worker。
 - 读取该 Worker 的标签页 ID，并移除这些标签页。
+- 干扰该用户[传输途中的更改](#a-change-on-its-way)。
 
 如果注册过程中断，Worker 可以稍后完成注册。为此，它必须使用私钥对质询（challenge）进行签名，然后会获得新的 Hub 凭据。
 
@@ -136,7 +160,7 @@ Hub 会将公钥与 Worker ID 永久绑定，并拒绝使用其他密钥的连�
 | --- | --- | --- |
 | 浏览器和 LeapMux Desktop | 浏览器数据库 `leapmux-trust`，每个账户相互独立。条目在 1 年未使用后失效。 | 应用会显示两个密钥并询问您。 |
 | `leapmux` 命令 | 该命令状态目录中的 `pins.json`，每个 Hub 一个 | 命令会停止并输出新的摘要。 |
-| 连接到另一个 Worker 的 Worker | 该 Worker 状态目录中的 `cross-worker-pins.json` | 连接会失败，并给出新的摘要。 |
+| 连接到另一个 Worker 或向其发送更改的 Worker | 该 Worker 状态目录中的 `cross-worker-pins.json` | 连接会失败，并给出新的摘要。另一个 Worker 不会收到更改。 |
 
 桌面应用的隧道使用应用保存的密钥。隧道会一直使用启动时的密钥，如果 Hub 公布了其他密钥，隧道就会停止。
 

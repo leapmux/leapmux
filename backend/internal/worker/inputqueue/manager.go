@@ -529,19 +529,21 @@ func (m *Manager) Enqueue(ctx context.Context, input NewItem) (Snapshot, error) 
 	return m.EnqueueWithMutation(ctx, input, nil)
 }
 
-// StageInitialMessage writes the first input for a root agent created in tx.
+// StageInitialMessage writes the first input for a root agent created in tx. Its
+// kind is USER_MESSAGE, or AUTOMATION for the instruction of an Automation.
 // The new agent is private to tx, so the queue needs no coordinator lock or
 // publication. When inputID is blank, a fresh ID is generated; otherwise the
 // caller-supplied ID is validated and stored verbatim. The caller wakes the
 // queue after it records the startup outcome.
-func (m *Manager) StageInitialMessage(ctx context.Context, tx *sql.Tx, agentID, inputID, text string, attachments []Attachment, sender *AgentSender) error {
+func (m *Manager) StageInitialMessage(ctx context.Context, tx *sql.Tx, agentID, inputID string, kind leapmuxv1.AgentInputKind, text string, attachments []Attachment, sender *AgentSender) error {
 	itemID := strings.TrimSpace(inputID)
 	if itemID == "" {
 		itemID = id.Generate()
 	}
 	prepared, err := m.store.prepareNewItemForEnqueue(NewItem{
-		ID: itemID, AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
-		Sender: sender, Text: text, Attachments: attachments, ReclassifyOnEdit: true,
+		ID: itemID, AgentID: agentID, Kind: kind,
+		Sender: sender, Text: text, Attachments: attachments,
+		ReclassifyOnEdit: kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
 	})
 	if err != nil {
 		return err
@@ -553,9 +555,10 @@ func (m *Manager) StageInitialMessage(ctx context.Context, tx *sql.Tx, agentID, 
 // EnqueueReportingAdded is Enqueue that also reports whether this call added the
 // item. A repeat of an item that the queue holds, or that it already delivered,
 // adds nothing and reports false. A caller that must act once for each item acts
-// only on true.
-func (m *Manager) EnqueueReportingAdded(ctx context.Context, input NewItem) (Snapshot, bool, error) {
-	snapshot, receipt, err := m.EnqueueWithReceipt(ctx, input)
+// only on true. apply, when it is not nil, runs in the same transaction, also for
+// a repeat.
+func (m *Manager) EnqueueReportingAdded(ctx context.Context, input NewItem, apply func(*sql.Tx) error) (Snapshot, bool, error) {
+	snapshot, receipt, err := m.enqueue(ctx, input, effectOf(apply))
 	return snapshot, receipt.Added, err
 }
 
@@ -568,11 +571,11 @@ func (m *Manager) EnqueueWithReceipt(ctx context.Context, input NewItem) (Snapsh
 // EnqueueWithMutation commits the queued input and related database changes together.
 // The callback must not commit the transaction or perform provider I/O.
 func (m *Manager) EnqueueWithMutation(ctx context.Context, input NewItem, apply func(*sql.Tx) error) (Snapshot, error) {
-	snapshot, _, err := m.enqueue(ctx, input, apply)
+	snapshot, _, err := m.enqueue(ctx, input, effectOf(apply))
 	return snapshot, err
 }
 
-func (m *Manager) enqueue(ctx context.Context, input NewItem, apply func(*sql.Tx) error) (Snapshot, EnqueueReceipt, error) {
+func (m *Manager) enqueue(ctx context.Context, input NewItem, apply enqueueEffect) (Snapshot, EnqueueReceipt, error) {
 	// Prepare and hash once outside the coordinator lock: classification
 	// rewrites slash commands and agent-sent messages into their stored kind,
 	// and hashing attachments reads up to MaxItemBytes.
@@ -636,21 +639,37 @@ func (m *Manager) HoldForkSource(ctx context.Context, agentID string) (func(), e
 }
 
 func (m *Manager) Snapshot(ctx context.Context, agentID string) (Snapshot, error) {
+	snapshot, _, err := m.SnapshotWithRestart(ctx, agentID)
+	return snapshot, err
+}
+
+// SnapshotWithRestart is Snapshot, and it also reports whether LeapMux replaces the program of the agent now. Both
+// come from one moment. A restart pauses the queue with the reason of a stopped agent, so a reader of the reason
+// alone would take each restart for a failure.
+func (m *Manager) SnapshotWithRestart(ctx context.Context, agentID string) (snapshot Snapshot, restarting bool, err error) {
 	if !m.beginActivity() {
-		return Snapshot{}, ErrManagerStopped
+		return Snapshot{}, false, ErrManagerStopped
 	}
 	defer m.endActivity()
 	c := m.coordinator(agentID)
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	snapshot, err := m.store.Snapshot(ctx, agentID)
+	snapshot, err = m.store.Snapshot(ctx, agentID)
 	if err == nil {
 		c.applyForkHold(snapshot)
 		// A plain read is an arm point too: time moved since the last one, so
 		// a deadline may have come due while its timer still waits.
 		m.rearmMaturityLocked(c, snapshot)
 	}
-	return snapshot, err
+	return snapshot, c.restart != nil, err
+}
+
+// SnapshotIn is Snapshot in the transaction of the caller, so it also has the
+// changes of this transaction, such as the ones of EndAgentWork. It takes no
+// lock of the queue. The members that only the memory knows are empty: who edits
+// an item, and whether the turn accepts a steer.
+func (m *Manager) SnapshotIn(ctx context.Context, tx *sql.Tx, agentID string) (Snapshot, error) {
+	return snapshotTx(ctx, tx, agentID, m.store.now(), nil, m.store.currentCreationScope())
 }
 
 // GetItem returns a snapshot and the full un-truncated text of inputID from
@@ -1520,8 +1539,9 @@ func (m *Manager) Advance(ctx context.Context, agentID string, hasRecovery func(
 
 // resumeBeforeAdvance resumes a paused queue before an advance steers or
 // preempts, because neither goes through a pause. It leaves alone a queue that
-// login recovery or a planned restart holds, and a queue whose dispatch is in
-// flight, where the advance does nothing at all. It reports whether it resumed.
+// login recovery, a planned restart, or the end of an Automation run holds, and a
+// queue whose dispatch is in flight, where the advance does nothing at all. It
+// reports whether it resumed.
 func (m *Manager) resumeBeforeAdvance(ctx context.Context, agentID string, c *coordinator, recoveryRequired bool) (bool, error) {
 	if recoveryRequired {
 		return false, nil
@@ -1532,7 +1552,9 @@ func (m *Manager) resumeBeforeAdvance(ctx context.Context, agentID string, c *co
 		return false, nil
 	}
 	snapshot, err := m.store.Snapshot(ctx, agentID)
-	if err != nil || !snapshot.Paused || snapshot.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY || hasDispatchingItem(snapshot) {
+	if err != nil || !snapshot.Paused || hasDispatchingItem(snapshot) ||
+		snapshot.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY ||
+		snapshot.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_RUN_ENDED {
 		c.mu.Unlock()
 		return false, err
 	}

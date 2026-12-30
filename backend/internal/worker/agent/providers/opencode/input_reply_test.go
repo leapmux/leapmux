@@ -42,7 +42,7 @@ func openCodeInputReplyFixture(t *testing.T, messages func(query url.Values, inp
 		}
 	})
 	a, sink := assemblyAgent(t, rpc)
-	receipt, err := a.SendInput("ordinary prompt", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
 	require.Equal(t, "ses_1", receipt.SessionID)
 	require.Equal(t, submitted.Load(), receipt.InputID)
@@ -245,11 +245,11 @@ func TestOpenCodeSendAndSteerInputForSessionReturnReceipts(t *testing.T) {
 	})
 	a, sink := assemblyAgent(t, rpc)
 
-	badSend, err := a.SendInputForSession("ses_wrong", "rejected", nil)
+	badSend, err := a.SendInputForSession("ses_wrong", agent.Input{Text: "rejected"})
 	require.ErrorIs(t, err, agent.ErrInputSessionChanged)
 	assert.Empty(t, badSend)
 
-	lead, err := a.SendInputForSession("ses_1", "session lead", nil)
+	lead, err := a.SendInputForSession("ses_1", agent.Input{Text: "session lead"})
 	require.NoError(t, err)
 	require.Equal(t, "ses_1", lead.SessionID)
 	require.NotEmpty(t, lead.InputID)
@@ -296,7 +296,7 @@ func TestOpenCodeSteerInputReturnsEmptyReceiptAndAllowsEmptyAttemptID(t *testing
 		}
 	})
 	a, _ := assemblyAgent(t, rpc)
-	_, err := a.SendInput("lead", nil)
+	_, err := a.SendInput(agent.Input{Text: "lead"})
 	require.NoError(t, err)
 
 	// SteerRowAtEcho() is true, so SteerInput and SteerInputForSession must return an empty receipt.
@@ -392,7 +392,7 @@ func TestOpenCodeInputReplyRetainedOutputForgetsInputAndFinishesExecution(t *tes
 	a.root.sink = agent.NewOrderedProviderServices(&agent.OutputQueue{}, agent.NewProviderServices(failingSink))
 	a.root.text.sink = a.root.sink
 
-	_, err := a.SendInput("prompt", nil)
+	_, err := a.SendInput(agent.Input{Text: "prompt"})
 	require.NoError(t, err)
 
 	// Force OutputQueue into backed-up state so subsequent writes return *PendingOutputError.
@@ -449,7 +449,7 @@ func TestOpenCodeTurnEndBehindAHeldWriteStillEndsTheTurn(t *testing.T) {
 	a, _ := assemblyAgent(t, rpc)
 	a.root.sink = agent.NewOrderedProviderServices(&agent.OutputQueue{}, agent.NewProviderServices(heldSink))
 	a.root.text.sink = a.root.sink
-	_, err := a.SendInput("prompt", nil)
+	_, err := a.SendInput(agent.Input{Text: "prompt"})
 	require.NoError(t, err)
 	heldSink.failing.Store(true)
 	err = a.root.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(heldSink.held), AgentSessionID: "ses_1"}, agent.SpanInfo{})
@@ -660,7 +660,7 @@ func TestOpenCodeInputReplyListsQueuedTextWhileTheStoreFails(t *testing.T) {
 	a, _ := assemblyAgent(t, rpc)
 	a.root.sink = agent.NewOrderedProviderServices(&agent.OutputQueue{}, agent.NewProviderServices(failingSink))
 	a.root.text.sink = a.root.sink
-	_, err := a.SendInput("prompt", nil)
+	_, err := a.SendInput(agent.Input{Text: "prompt"})
 	require.NoError(t, err)
 
 	// The store fails a write and its first retry. The reply then writes

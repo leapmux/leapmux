@@ -261,8 +261,8 @@ func (a *Agent) applyPiSessionIdentityLocked(sessionID, sessionFile string) piSe
 
 // SendInput starts a regular Pi prompt. SteerInput sends explicit guidance
 // with streamingBehavior:"steer" during an active turn.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(nil, content, attachments, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputForSession(nil, providerkit.JoinMemory(input), input.Attachments, nil)
 }
 
 // Agent steers. Manager.SupportsSteering answers false, with no build error, for a
@@ -282,7 +282,7 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 func (a *Agent) SupportsSteering() bool { return true }
 
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	_, err := a.sendInputForSession(nil, request.Content, request.Attachments, &request)
+	_, err := a.sendInputForSession(nil, providerkit.JoinMemory(request.Input()), request.Attachments, &request)
 	return agent.NativeInputReceipt{}, err
 }
 
@@ -560,7 +560,7 @@ func (a *Agent) handlePiPromptFailure(err error) {
 // The new session takes its model and its thinking level from the Pi settings, as a
 // new process does, so the selected model and level are stated again before that read
 // (see restateSelection), and each axis that still differs afterwards is published.
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(string) (string, error) {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
 	end := a.beginSettingsChange()
@@ -672,6 +672,6 @@ func (a *Agent) restateSelection(selected piSettingsValues) {
 	}
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(&sessionID, content, attachments, nil)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputForSession(&sessionID, providerkit.JoinMemory(input), input.Attachments, nil)
 }

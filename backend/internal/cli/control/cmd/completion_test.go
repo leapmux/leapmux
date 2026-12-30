@@ -41,7 +41,9 @@ func TestControlCompletionCompletesScopeFlagValues(t *testing.T) {
 	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
 	assert.Contains(t, out.Stdout, "ws-1\tFirst\n")
 	assert.NotContains(t, out.Stdout, "self\n")
-	assert.Equal(t, []string{leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure}, hub.called())
+	assert.ElementsMatch(t, []string{
+		leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure,
+	}, hub.called())
 }
 
 func TestControlCompletionCompletesDeclaredFlagEnums(t *testing.T) {
@@ -665,8 +667,9 @@ func TestShortestUniquePrefixes_AndCompletionIDToken(t *testing.T) {
 	// End-to-end check on completeTargetsWithOptions with a typed prefix longer than 8 chars.
 	hub := &recordingHub{
 		workspaces: []*leapmuxv1.Workspace{
-			{Id: fullID, Title: "Main"},
+			{Id: fullID},
 		},
+		titles: map[string]string{fullID: "Main"},
 	}
 	startSpawnIPC(t, hub, parentCompletionDispatcher{})
 	out := runTree(t, NewCommand(), "", "__complete", "workspace", "get", "0123456789ab")
@@ -736,22 +739,21 @@ func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
 		assert.Contains(t, out.Stdout, cli.ShortID(workerID)+"\tBox\n")
 	})
 
-	t.Run("falls back when signed metadata reaches the deadline", func(t *testing.T) {
-		workerID := fullTestID("worker-alpha")
-		entered := make(chan struct{}, 1)
-		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
-		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{holdUntilCancel: true, entered: entered})
+	// fallsBack completes the ID and the prefix of a name while the Worker holds back its answer. At
+	// the deadline, the shell still gets the ID, and it never gets the name.
+	fallsBack := func(t *testing.T, entered <-chan struct{}, hubURL, noun, id, namePrefix, name string) {
+		t.Helper()
 		for _, test := range []struct {
 			word     string
 			want     string
 			unwanted string
 		}{
-			{word: "worker", want: cli.ShortID(workerID) + "\n", unwanted: "\t"},
-			{word: "name:", unwanted: "worker-alpha"},
+			{word: id[:3], want: cli.ShortID(id) + "\n", unwanted: "\t"},
+			{word: namePrefix, unwanted: name},
 		} {
 			done := make(chan cliOutcome, 1)
 			go func() {
-				done <- runTree(t, NewCommand(), "", "__complete", "worker", "get", "--hub", harness.url, test.word) //nolint:testifylint // Only a setup command reaches the assertion of runTree.
+				done <- runTree(t, NewCommand(), "", "__complete", noun, "get", "--hub", hubURL, test.word) //nolint:testifylint // Only a setup command reaches the assertion of runTree.
 			}()
 			ctx := testutil.DeadlineContext(t)
 			select {
@@ -766,11 +768,35 @@ func TestControlCompletionShellEntrypointUsesItsBudget(t *testing.T) {
 			default:
 			}
 			clock.Advance(time.Nanosecond).MustWait(ctx)
-			out := <-done
+			out := receive(t, ctx, done)
 			require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
 			assert.Contains(t, out.Stdout, test.want)
 			assert.NotContains(t, out.Stdout, test.unwanted)
 		}
+	}
+
+	t.Run("falls back when signed metadata reaches the deadline", func(t *testing.T) {
+		workerID := fullTestID("worker-alpha")
+		entered := make(chan struct{}, 1)
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{{Id: workerID, Online: true}}}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{holdUntilCancel: true, entered: entered})
+		fallsBack(t, entered, harness.url, "worker", workerID, "name:", "Box")
+	})
+
+	t.Run("shows the IDs of the workspaces when the titles reach the deadline", func(t *testing.T) {
+		workspaceID := fullTestID("ws-alpha")
+		entered := make(chan struct{}, 1)
+		harness := startHubChannelHarness(t, &recordingHub{
+			workers:    onlineWorkers("worker-A"),
+			workspaces: []*leapmuxv1.Workspace{{Id: workspaceID, CreatedBy: hubChannelUser}},
+			titles:     map[string]string{workspaceID: "Alpha"},
+		}, nil)
+		harness.titles.before = func(ctx context.Context, _ string) *titleFailure {
+			entered <- struct{}{}
+			<-ctx.Done()
+			return &titleFailure{code: codes.Canceled}
+		}
+		fallsBack(t, entered, harness.url, "workspace", workspaceID, "title:", "Alpha")
 	})
 }
 
@@ -886,6 +912,24 @@ func TestControlCompletion_SkipsUnrelatedWorkersBeforeE2EEFetch(t *testing.T) {
 		assert.Contains(t, out, "title:Title tab-beta-1\t"+cli.ShortID("tab-beta-1")+"\n")
 		assert.NotContains(t, out, "title:Title tab-alpha-1")
 		assert.NotContains(t, out, "self\n")
+	})
+
+	t.Run("workspaces filter by ID prefix before the titles", func(t *testing.T) {
+		hub := &recordingHub{
+			workers:    []*leapmuxv1.Worker{{Id: "worker-alpha", Online: true}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-one"}, {Id: "ws-two"}},
+			titles:     map[string]string{"ws-one": "One"},
+		}
+		harness := startHubChannelHarness(t, hub, targetMetadataDispatcher{})
+
+		assert.Empty(t, strings.TrimSpace(completeSignedMetadata(t, harness.url, resolve.KindWorkspace, "zzz-none", true)))
+		assert.Zero(t, harness.channelOpens())
+
+		out := completeSignedMetadata(t, harness.url, resolve.KindWorkspace, "ws-", true)
+		assert.Contains(t, out, "ws-one\tOne\n")
+		assert.Contains(t, out, "ws-two\n", "a workspace without a title completes by its ID")
+		assert.Equal(t, 1, harness.channelOpens())
+		assert.Contains(t, completeSignedMetadata(t, harness.url, resolve.KindWorkspace, "title:", true), "title:One\t")
 	})
 
 	t.Run("workers filter by ID prefix before WorkerNames", func(t *testing.T) {

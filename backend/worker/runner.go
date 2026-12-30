@@ -557,8 +557,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	}()
 
 	// The connection transitions reach the launcher before the stream
-	// loop takes over.
+	// loop takes over. The Automations start runs only while the Worker is
+	// connected.
 	client.OnConnectionState = func(connected bool, err error) {
+		wiring.Service.NoteHubConnection(connected)
 		if cfg.OnConnectionState != nil {
 			cfg.OnConnectionState(ConnectionState{Connected: connected, HubURL: hubEndpoint.URL(), Err: err})
 		}

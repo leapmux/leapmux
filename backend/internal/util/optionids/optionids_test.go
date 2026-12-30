@@ -35,6 +35,11 @@ func TestPermissionPresetName(t *testing.T) {
 	assert.Equal(t, "bypass", PermissionPresetName(leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS))
 }
 
+func TestPermissionPresetTitle(t *testing.T) {
+	assert.Equal(t, "Smart", PermissionPresetTitle(leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_SMART))
+	assert.Equal(t, "Bypass", PermissionPresetTitle(leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_BYPASS))
+}
+
 func TestPermissionPresetNames(t *testing.T) {
 	assert.Equal(t, []string{"smart", "bypass"}, PermissionPresetNames(), "the words follow the enum, without unspecified")
 }

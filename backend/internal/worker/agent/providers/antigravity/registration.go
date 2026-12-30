@@ -21,6 +21,8 @@ func swarmGroup(enabled bool) *leapmuxv1.AvailableOptionGroup {
 
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:        agent.MemorySupport{StartText: agent.MemoryStartNative},
+		OwnMemory:     agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:          agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
 		Directories:   agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,

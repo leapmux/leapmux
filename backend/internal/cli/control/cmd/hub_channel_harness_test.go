@@ -22,8 +22,15 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/sections"
+	"github.com/leapmux/leapmux/internal/hub/service"
+	"github.com/leapmux/leapmux/internal/hub/store"
+	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
@@ -53,14 +60,29 @@ type hubChannelHarness struct {
 
 	url string
 
-	hub        *recordingHub
+	hub *recordingHub
+	// titles is the Worker's side of the workspace titles. It starts with the ones of hub.
+	titles     *fakeTitles
 	key        *noiseutil.CompositeKeypair
 	keys       *leapmuxv1.WorkerPublicKeys
 	dispatcher *channel.Dispatcher
+	// perWorker answers the calls to one Worker in place of dispatcher.
+	perWorker map[string]controlipc.LocalDispatcher
+	// offline has the Workers to which the Hub opens no channel.
+	offline map[string]bool
 	// ctx ends with the test, and it ends every relay goroutine.
 	ctx              context.Context
 	opens            atomic.Int32
 	relayFromWorkerA atomic.Bool
+	// granted is the grant of the credential. The hub and the worker refuse every call that it does
+	// not reach, as the real ones do. startHubChannelHarness sets the grant of the control CLI,
+	// which limits nothing.
+	granted authscope.ScopeSet
+
+	// onDeregister answers DeregisterWorker.
+	onDeregister func(*leapmuxv1.DeregisterWorkerRequest) (*leapmuxv1.DeregisterWorkerResponse, error)
+	// onOpenChannel runs at the start of OpenChannel when set.
+	onOpenChannel func(context.Context) error
 
 	mu sync.Mutex
 	// relays maps a channel id to the socket that carries its frames. The hub
@@ -68,6 +90,8 @@ type hubChannelHarness struct {
 	relays   map[string]*websocket.Conn
 	workers  map[string]*channel.Manager
 	channels map[string]*channel.Manager
+	// opened holds the Worker of each channel, in the order of the opens.
+	opened []string
 	// dials holds the target of each tunnel connection that a client asked the
 	// worker for, in order.
 	dials []harnessTunnelDial
@@ -130,18 +154,26 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 	key, keys := sharedHarnessCompositeKeypair(t)
 
 	h := &hubChannelHarness{
-		hub: hub, key: key, keys: keys, dispatcher: harnessDispatcher(disp), ctx: t.Context(),
+		hub: hub, titles: newFakeTitles(hub.workerTitles()), key: key, keys: keys, dispatcher: harnessDispatcher(disp), ctx: t.Context(), granted: authscope.UnscopedGrant(),
 		relays: map[string]*websocket.Conn{}, workers: map[string]*channel.Manager{}, channels: map[string]*channel.Manager{},
 	}
 	h.dispatcher.Handle(leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, channel.Registration{}, h.refuseTunnelDial)
+	for _, procedure := range titleProcedures {
+		h.dispatcher.Handle(procedure, channel.Registration{}, granted(procedure, h.titles.DispatchWith))
+	}
 	t.Cleanup(h.closeWorkers)
 
-	connectServer := connect.NewServer()
+	connectServer := connect.NewServer(h.refuseUngranted)
 	leapmuxv1connect.RegisterChannelServiceHandler(connectServer, h)
-	leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, h)
+	if hub.account != nil {
+		leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, service.NewWorkspaceService(hub.account, nil))
+		leapmuxv1connect.RegisterSectionServiceHandler(connectServer, service.NewSectionService(hub.account))
+	} else {
+		leapmuxv1connect.RegisterWorkspaceServiceHandler(connectServer, h)
+		leapmuxv1connect.RegisterSectionServiceHandler(connectServer, h)
+	}
 	leapmuxv1connect.RegisterLayoutServiceHandler(connectServer, h)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(connectServer, h)
-	leapmuxv1connect.RegisterSectionServiceHandler(connectServer, h)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
 	mux.HandleFunc(contracts.WSRouteChannel, h.relayFrames)
@@ -165,13 +197,48 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 // the test's dispatcher. channel.Dispatcher matches a method exactly and has no
 // catch-all, so a new procedure under test goes here.
 var harnessWorkerProcedures = []string{
+	leapmuxv1connect.WorkerGitServiceGetGitInfoProcedure,
 	leapmuxv1connect.WorkerDevelopmentServiceCompareWorktreesProcedure,
 	leapmuxv1connect.WorkerDevelopmentServiceUploadFilesProcedure,
+	leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure,
 	leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure,
 	leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure,
 	leapmuxv1connect.WorkerAgentInputServiceDeleteQueuedAgentInputProcedure,
+	leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure,
+	leapmuxv1connect.WorkerPrivateServiceSetLaunchDefaultsProcedure,
+	leapmuxv1connect.WorkerMemoryServiceGetMemoryStateProcedure,
+	leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure,
+	leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure,
+	leapmuxv1connect.WorkerMemoryServiceListMemoryRequestsProcedure,
+	leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure,
+	leapmuxv1connect.WorkerMemoryServiceListMemoryNoticesProcedure,
+	leapmuxv1connect.WorkerMemoryServiceGetMemoryNoticeProcedure,
+	leapmuxv1connect.WorkerMemoryServiceListMemoryNoticeVersionsProcedure,
+	leapmuxv1connect.WorkerMemoryServiceSetMemoryNoticeProcedure,
+	leapmuxv1connect.WorkerMemoryServiceRestoreMemoryRoleProcedure,
+	leapmuxv1connect.WorkerMemoryServiceRestoreMemoryNoticeTargetProcedure,
+	leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure,
+	leapmuxv1connect.WorkerMemoryServiceGetMemoryIncorporationPromptProcedure,
+	leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure,
+	leapmuxv1connect.WorkerMemoryServiceSaveMemoryRoleProcedure,
+	leapmuxv1connect.WorkerMemoryServiceDeleteMemoryRoleProcedure,
+	leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure,
+	leapmuxv1connect.WorkerMemoryServiceSetMemorySettingsProcedure,
+	leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure,
+	leapmuxv1connect.WorkerMemoryServiceSnoozeMemoryRequestProcedure,
+	leapmuxv1connect.WorkerMemoryServiceLinkMemoryRepositoriesProcedure,
+	leapmuxv1connect.WorkerMemoryServiceUnlinkMemoryRepositoryProcedure,
+	leapmuxv1connect.WorkerMemoryServiceListMemoryProgramsProcedure,
+	leapmuxv1connect.WorkerMemoryServiceListImportableMemoriesProcedure,
+	leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure,
+	leapmuxv1connect.WorkerMemoryServiceNextMemoryTidyPageProcedure,
+	leapmuxv1connect.WorkerMemoryServiceCheckMemoryEntryProcedure,
+	leapmuxv1connect.WorkerMemoryServiceGetMemoryTidyStatusProcedure,
 	leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 	leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure,
+	leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure,
+	leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure,
+	leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure,
 	leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
 	leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure,
 	leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure,
@@ -180,6 +247,7 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
 	leapmuxv1connect.WorkerAgentServiceDiagnoseAgentProviderProcedure,
 	leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure,
+	leapmuxv1connect.WorkerFileServiceStatFileProcedure,
 	leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure,
 	leapmuxv1connect.WorkerGitServiceRemoveGitWorktreeProcedure,
 	leapmuxv1connect.WorkerGitServiceRemoveReviewedWorktreeProcedure,
@@ -193,6 +261,7 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure,
 	leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure,
 	leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure,
+	leapmuxv1connect.SshHostServiceListSshHostsProcedure,
 }
 
 // harnessDispatcher answers the Ping that tunnel.OpenChannel sends to verify a
@@ -204,8 +273,11 @@ func harnessDispatcher(disp controlipc.LocalDispatcher) *channel.Dispatcher {
 		func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 			_ = w.SendResponse(channelwire.NewPayloadResponse(nil))
 		})
-	for _, procedure := range harnessWorkerProcedures {
-		dispatcher.Handle(procedure, channel.Registration{}, disp.DispatchWith)
+	if disp == nil {
+		return dispatcher
+	}
+	for _, procedure := range slices.Concat(harnessWorkerProcedures, automationProcedures()) {
+		dispatcher.Handle(procedure, channel.Registration{}, granted(procedure, disp.DispatchWith))
 	}
 	// A close waits for its outcome on the Worker's private events, so the
 	// harness forwards that stream too. Without it, a close under the harness
@@ -215,10 +287,59 @@ func harnessDispatcher(disp controlipc.LocalDispatcher) *channel.Dispatcher {
 	return dispatcher
 }
 
+// scopeOf returns the scope that the protocol declares for procedure.
+func scopeOf(procedure string) leapmuxv1.Scope {
+	method, _ := rpcaccess.Lookup(procedure)
+	return method.Access.GetScope()
+}
+
+// granted refuses a call that the grant of its caller does not reach, as the registrar of the worker
+// does.
+func granted(procedure string, handle channel.HandlerFunc) channel.HandlerFunc {
+	return func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		if scope := scopeOf(procedure); !caller.Allows(scope) {
+			_ = w.SendError(int32(codes.PermissionDenied), authscope.NotGrantedDenial(scope))
+			return
+		}
+		handle(ctx, caller, req, w)
+	}
+}
+
+// refuseUngranted is granted for the hub.
+func (h *hubChannelHarness) refuseUngranted(next connect.ServerFunc) connect.ServerFunc {
+	return func(ctx context.Context, spec connect.Spec, stream connect.ServerStream) error {
+		if scope := scopeOf(spec.Procedure); !h.granted.IsUnscoped() && !h.granted.Allows(scope) {
+			return connect.NewError(connect.CodePermissionDenied, authscope.NotGrantedDenial(scope))
+		}
+		ctx = auth.WithUser(ctx, &auth.UserInfo{ID: userid.MustNew(hubChannelUser)})
+		return next(ctx, spec, stream)
+	}
+}
+
 // channelOpens returns how many channels the hub opened, each of which is one
 // Noise handshake.
 func (h *hubChannelHarness) channelOpens() int {
 	return int(h.opens.Load())
+}
+
+// openedWorkers returns the Worker of each channel that the Hub opened.
+func (h *hubChannelHarness) openedWorkers() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.opened)
+}
+
+// startAccountHub starts a Hub with real workspaces and sections, and signs this computer in there.
+// The Workers worker-A and worker-B are online, and both give the same titles.
+func startAccountHub(t *testing.T) *hubChannelHarness {
+	t.Helper()
+	isolateCLIEnv(t)
+	st := hubtestutil.OpenTestStore(t)
+	require.NoError(t, st.Users().Create(t.Context(), store.CreateUserParams{ID: hubChannelUser, Username: "alice", FirstCredentialExempt: true}))
+	require.NoError(t, sections.InitDefaults(t.Context(), st, userid.MustNew(hubChannelUser)))
+	h := startHubChannelHarness(t, &recordingHub{account: st, workers: onlineWorkers("worker-A", "worker-B")}, nil)
+	t.Setenv("LEAPMUX_HUB", h.url)
+	return h
 }
 
 // refuseTunnelDial records the target of an OpenTunnelConn request, and
@@ -279,7 +400,14 @@ func (h *hubChannelHarness) managerForWorker(workerID string) *channel.Manager {
 		return manager
 	}
 	manager := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, h.sendToClient, h.trySendToClient, 0, 0)
-	manager.SetDispatcher(h.dispatcher)
+	dispatcher := h.dispatcher
+	if own := h.perWorker[workerID]; own != nil {
+		dispatcher = harnessDispatcher(own)
+		for _, procedure := range titleProcedures {
+			dispatcher.Handle(procedure, channel.Registration{}, granted(procedure, h.titles.DispatchWith))
+		}
+	}
+	manager.SetDispatcher(dispatcher)
 	h.workers[workerID] = manager
 	return manager
 }
@@ -358,9 +486,20 @@ func (h *hubChannelHarness) GetWorkerHandshakeParams(context.Context, *leapmuxv1
 	}, nil
 }
 
-func (h *hubChannelHarness) OpenChannel(_ context.Context, req *leapmuxv1.OpenChannelRequest) (*leapmuxv1.OpenChannelResponse, error) {
+func (h *hubChannelHarness) OpenChannel(ctx context.Context, req *leapmuxv1.OpenChannelRequest) (*leapmuxv1.OpenChannelResponse, error) {
+	if h.onOpenChannel != nil {
+		if err := h.onOpenChannel(ctx); err != nil {
+			return nil, err
+		}
+	}
+	if h.offline[req.GetWorkerId()] {
+		return nil, connect.NewError(connect.CodeUnavailable, "the Worker is offline")
+	}
 	channelID := "channel-" + strconv.Itoa(int(h.opens.Add(1)))
 	manager := h.managerForWorker(req.GetWorkerId())
+	h.mu.Lock()
+	h.opened = append(h.opened, req.GetWorkerId())
+	h.mu.Unlock()
 	var relayWorkerID string
 	if h.relayFromWorkerA.Load() {
 		relayWorkerID = "worker-A"
@@ -371,7 +510,7 @@ func (h *hubChannelHarness) OpenChannel(_ context.Context, req *leapmuxv1.OpenCh
 		HandshakePayload: req.GetHandshakePayload(),
 		MaxMessageSize:   uint64(contracts.MaxMessageSize),
 		RelayWorkerId:    relayWorkerID,
-		GrantedScopes:    []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_ALL},
+		GrantedScopes:    authscope.ScopesToWire(h.granted),
 	})
 	if reason := opened.GetError(); reason != "" {
 		return nil, connect.NewError(connect.CodeInternal, reason)
@@ -400,6 +539,14 @@ func (h *hubChannelHarness) CloseChannel(_ context.Context, req *leapmuxv1.Close
 
 func (h *hubChannelHarness) GetWorkspace(ctx context.Context, req *leapmuxv1.GetWorkspaceRequest) (*leapmuxv1.GetWorkspaceResponse, error) {
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure, req, &leapmuxv1.GetWorkspaceResponse{})
+}
+
+func (h *hubChannelHarness) CreateWorkspace(ctx context.Context, req *leapmuxv1.CreateWorkspaceRequest) (*leapmuxv1.CreateWorkspaceResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure, req, &leapmuxv1.CreateWorkspaceResponse{})
+}
+
+func (h *hubChannelHarness) MoveWorkspace(ctx context.Context, req *leapmuxv1.MoveWorkspaceRequest) (*leapmuxv1.MoveWorkspaceResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure, req, &leapmuxv1.MoveWorkspaceResponse{})
 }
 
 func (h *hubChannelHarness) DeleteWorkspace(ctx context.Context, req *leapmuxv1.DeleteWorkspaceRequest) (*leapmuxv1.DeleteWorkspaceResponse, error) {
@@ -448,12 +595,20 @@ func (h *hubChannelHarness) ListWorkspaces(ctx context.Context, req *leapmuxv1.L
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, req, &leapmuxv1.ListWorkspacesResponse{})
 }
 
+func (h *hubChannelHarness) ListArchivedWorkspaces(ctx context.Context, req *leapmuxv1.ListArchivedWorkspacesRequest) (*leapmuxv1.ListArchivedWorkspacesResponse, error) {
+	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure, req, &leapmuxv1.ListArchivedWorkspacesResponse{})
+}
+
 func (h *hubChannelHarness) ListTabs(ctx context.Context, req *leapmuxv1.ListTabsRequest) (*leapmuxv1.ListTabsResponse, error) {
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkspaceServiceListTabsProcedure, req, &leapmuxv1.ListTabsResponse{})
 }
 
 func (h *hubChannelHarness) ListWorkers(ctx context.Context, req *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
 	return answerFromRecordingHub(ctx, h.hub, leapmuxv1connect.WorkerManagementServiceListWorkersProcedure, req, &leapmuxv1.ListWorkersResponse{})
+}
+
+func (h *hubChannelHarness) DeregisterWorker(_ context.Context, req *leapmuxv1.DeregisterWorkerRequest) (*leapmuxv1.DeregisterWorkerResponse, error) {
+	return h.onDeregister(req)
 }
 
 func (h *hubChannelHarness) ListSections(ctx context.Context, req *leapmuxv1.ListSectionsRequest) (*leapmuxv1.ListSectionsResponse, error) {

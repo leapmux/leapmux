@@ -179,11 +179,12 @@ func (*restartChildQueueAgent) ChildSteerPolicy() agent.SteerPolicy {
 	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
 }
 
-func (a *restartChildQueueAgent) SendInput(text string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *restartChildQueueAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	text, attachments := input.Text, input.Attachments
 	if a.send != nil {
 		a.send(text)
 	}
-	return a.recoveryAgent.SendInput(text, attachments)
+	return a.recoveryAgent.SendInput(agent.Input{Text: text, Attachments: attachments})
 }
 
 func (a *restartChildQueueAgent) SendChildInput(key string, input agent.ChildInput) (agent.ChildInputResult, error) {

@@ -115,7 +115,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		}
 		blocks = append(blocks, providerkit.BuildInlineTextAttachmentBlock(attachment))
 	}
-	text := zcodeJoinPrompt(images.Text(request.Content), blocks)
+	text := zcodeJoinPrompt(images.Text(providerkit.AppendMemory(request.Input())), blocks)
 	if len(text) > zcodeSteerInputMaxBytes {
 		return agent.NativeInputReceipt{}, fmt.Errorf("%w: the input is %d bytes, and ZCode steers at most %d, so it goes in the next turn",
 			agent.ErrSteeringUnsupported, len(text), zcodeSteerInputMaxBytes)

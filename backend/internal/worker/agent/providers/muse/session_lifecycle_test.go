@@ -87,7 +87,7 @@ func TestMuseContextClearRetiresEveryDescendantAndKeepsReceivedEvidence(t *testi
 		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	}})
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	for depth := 1; depth <= 3; depth++ {
 		id, key := fmt.Sprintf("child-%d", depth), fmt.Sprintf("key-%d", depth)
@@ -130,7 +130,7 @@ func TestMuseClearContextRefusesABusyNativeSessionBeforeWriting(t *testing.T) {
 		writes++
 		return agenttest.RPCReply{}
 	}})
-	id, err := a.ClearContext()
+	id, err := a.ClearContext("")
 	require.ErrorIs(t, err, agent.ErrAgentBusy)
 	assert.Empty(t, id)
 	assert.Zero(t, writes)
@@ -147,7 +147,7 @@ func TestMuseClearContextPreservesTheOldSessionWhenNativeStartFails(t *testing.T
 		require.Equal(t, methodSessionStart, method)
 		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"The native start failed"}`)}
 	}})
-	id, err := a.ClearContext()
+	id, err := a.ClearContext("")
 	require.ErrorContains(t, err, "The native start failed")
 	assert.Empty(t, id)
 	assert.Equal(t, "session", a.sessionID)
@@ -178,7 +178,7 @@ func TestMuseClearContextRetiresTheOldSessionAndBothNativeSubscriptions(t *testi
 		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	}})
-	id, err := a.ClearContext()
+	id, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "replacement", id)
 	assert.Equal(t, []string{"replacement"}, sink.SessionIDs())
@@ -199,7 +199,7 @@ func TestMuseClearContextKeepsTheCommittedReplacementAfterCleanupRefusal(t *test
 		}
 		return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"The old native subscription is unavailable"}`)}
 	}})
-	id, err := a.ClearContext()
+	id, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "replacement", id)
 	assert.Equal(t, "replacement", a.sessionID)
@@ -262,7 +262,7 @@ func TestMuseClearContextClearsTheGoal(t *testing.T) {
 				}
 				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 			}})
-			id, err := a.ClearContext()
+			id, err := a.ClearContext("")
 			require.NoError(t, err)
 			assert.Equal(t, replacement, id)
 			if replacement == "session" {
@@ -283,7 +283,7 @@ func TestMuseClearContextEndsTheOldLiveCompaction(t *testing.T) {
 		}
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	}})
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{contracts.SessionInfoKeyCompaction: nil}, sink.LastSessionInfo())
 	assert.Empty(t, a.sessions["session"].compactionLive)
@@ -554,7 +554,7 @@ func TestMuseClearContextKeepsTheRunningModelAndApprovalMode(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 	}})
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 
 	require.NoError(t, err)
 	require.NotNil(t, start)
@@ -600,7 +600,7 @@ func TestMuseClearContextStatesTheHeldEffortAgain(t *testing.T) {
 				return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
 			}})
 
-			id, err := a.ClearContext()
+			id, err := a.ClearContext("")
 
 			require.NoError(t, err)
 			assert.Equal(t, "replacement", id)

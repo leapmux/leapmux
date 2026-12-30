@@ -2,20 +2,22 @@
 name: leapmux-council
 description: Convene two or more contrasting read-only LeapMux agents in parallel for deep root-cause analysis or architecture planning with shared snapshot evidence, with optional anonymous cross-examination before reconciling their analyses against the code. Use when stuck, looping, or facing a high-stakes design decision. Do not use for routine single-reviewer checks (use `leapmux-review`) or parallel code implementation (use `leapmux-delegate`).
 user-invocable: true
-argument-hint: "[--provider <provider>]... [--model <model>] [--effort <effort>] [--members <n>] <problem statement or architectural question>"
+argument-hint: "[--role <role>] [--provider <provider>]... [--model <model>] [--effort <effort>] [--members <n>] <problem statement or architectural question>"
 ---
 
 # LeapMux Council
 
 Ask two or more agents the same open question at the same time — a council answers an open question, while **leapmux-review** checks a design, plan, or diff that already exists. The members do not see each other's answers. Then compare their answers with the code, and decide.
 
-Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, and requests.
+Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, permissions, and requests.
 
 Run `leapmux guide tab-status` and follow its rules for temporary updates. Use `--key leapmux-council` for status updates on your tab. Keep identities and conclusions out of every status.
 
 ## 1. Choose the members
 
-Open two members by default, or N when the user passes `--members <n>` or lists several providers. Follow `leapmux skill show leapmux --reference choose-agents` to check readiness with `leapmux doctor --provider <name> --worker <worker> --json`, inspect models, pick contrasting vendors, and select the highest effort.
+Open two members by default, or N when the user passes `--members <n>` or lists several providers. Follow `leapmux skill show leapmux --reference choose-agents` to choose a role or providers (priority: stated providers, stated `--role <role>`, role matching `"When to use it"`, then contrasting candidates), check readiness with `leapmux doctor --provider <name> --worker <worker> --json`, inspect models, pick contrasting vendors, and select the highest effort.
+
+- **Using a role:** open all ready agents of the role (capped by `--members <n>` when given) in the role's order, without vendor-contrast overrides. Report any agents left out and why. With fewer than two ready agents, stop and ask the user.
 
 ## 2. Write one brief for all members
 
@@ -41,19 +43,39 @@ If you work on something else while the council runs, start the request watcher 
 
 Always open each member as a child tab by passing `--child`, because `leapmux agent open` opens at the top level by default. From a shell outside LeapMux, pass `--parent id:<coordinator>` in its place. Use the same flag for each further member and each fallback replacement.
 
+Pass no permission. LeapMux uses the preference of the user. Use `--permissions bypass` only when the user asks for it.
+
 ```sh
 C1=$(leapmux agent open --child \
-  --provider "$PROVIDER_A" --prefer-permissions smart \
+  --provider "$PROVIDER_A" \
   --title council-1 \
   --file "$LEAPMUX_DIR/tmp/council-brief.md" -q)
 C2=$(leapmux agent open --child \
-  --provider "$PROVIDER_B" --prefer-permissions smart \
+  --provider "$PROVIDER_B" \
   --title council-2 \
   --file "$LEAPMUX_DIR/tmp/council-brief.md" -q)
 leapmux agent wait "$C1" "$C2" --any --timeout 20m --json
 ```
 
-For more than two members, open `council-3` and so on using the same command form (with `--model` and `--effort` when chosen), and pass every open member ID to `leapmux agent wait ... --any`. Label them `Member A`, `Member B`, `Member C`, and so on during comparison and cross-examination.
+For more than two members, open `council-3` and so on using the same command form (with `--model` and `--effort` when chosen), and pass every open member ID to `leapmux agent wait ... --any`.
+
+When opening members from a role, pass `--worker self` so each member reads this checkout (a role that allows only another machine then fails with its reason) and open all ready agents of the role (capped by `--members <n>` when given) using each agent's `number` from `leapmux role get "$ROLE" --json`:
+
+```sh
+C1=$(leapmux agent open --child \
+  --worker self \
+  --role "$ROLE" --role-agent "$AGENT_1" \
+  --title council-1 \
+  --file "$LEAPMUX_DIR/tmp/council-brief.md" -q)
+C2=$(leapmux agent open --child \
+  --worker self \
+  --role "$ROLE" --role-agent "$AGENT_2" \
+  --title council-2 \
+  --file "$LEAPMUX_DIR/tmp/council-brief.md" -q)
+leapmux agent wait "$C1" "$C2" --any --timeout 20m --json
+```
+
+Label them `Member A`, `Member B`, `Member C`, and so on during comparison and cross-examination.
 
 Look at `reason` in each row with `reached: true`:
 

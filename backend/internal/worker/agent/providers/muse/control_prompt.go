@@ -2,6 +2,7 @@ package muse
 
 import (
 	"encoding/json"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -22,6 +23,12 @@ func museMethodParams(payload []byte) (string, map[string]json.RawMessage, bool)
 	}
 	return method, params, true
 }
+
+// museParamProtectedWrite is the member of an approval that marks a write to a protected file.
+const museParamProtectedWrite = "protectedWrite"
+
+// museSubjectShell is the kind of the subject of an approval to run a shell command.
+const museSubjectShell = "shell"
 
 // isMuseApprovalMethod reports whether method asks for an approval.
 func isMuseApprovalMethod(method string) bool {
@@ -61,10 +68,60 @@ func (museProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 			}}}
 		}
 	}
-	if permission, _, ok := museApprovalPrompt(method, params); ok {
+	if permission, _, ok := museApprovalPrompt(input.Payload); ok {
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 	}
 	return agent.UnrecognizedControlPrompt()
+}
+
+// ShellCommandOf returns the command of an approval of the shell. Muse asks about each stage of a
+// command, so an approval with several stages does not cover the whole command. It also marks the
+// approvals that its reviewer left to a person, and those that write a protected file.
+func (museProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	method, params, ok := museMethodParams(input.Payload)
+	if !ok || !isMuseApprovalMethod(method) || providerkit.StatesValue(params["judgeEscalated"]) || providerkit.StatesValue(params[museParamProtectedWrite]) {
+		return "", false
+	}
+	subject := providerkit.RawFields(params["subject"])
+	if providerkit.ObjectString(subject, "kind") != museSubjectShell {
+		return "", false
+	}
+	stages, _ := providerkit.RawArray(subject["stages"])
+	if len(stages) > 1 {
+		return "", false
+	}
+	for _, stage := range stages {
+		if total, ok := providerkit.RawInt64(providerkit.RawFields(stage)["totalStages"]); !ok || total != 1 {
+			return "", false
+		}
+	}
+	for name, value := range subject {
+		if providerkit.StatesValue(value) && name != "kind" && name != "command" && name != "stages" {
+			return "", false
+		}
+	}
+	command, ok := providerkit.RawString(subject["command"])
+	if !ok || command == "" {
+		return "", false
+	}
+	// The arguments of the call can state more than the subject.
+	if providerkit.StatesValue(params["rawArgs"]) {
+		if own, ok := providerkit.ShellCommandOfCall(museArguments(params)); !ok || own != command {
+			return "", false
+		}
+	}
+	return command, true
+}
+
+// museArguments returns the arguments of the call of an approval, or nil for none. Muse sends them as JSON text.
+func museArguments(params map[string]json.RawMessage) json.RawMessage {
+	if text, isText := providerkit.RawString(params["rawArgs"]); isText {
+		return json.RawMessage(text)
+	}
+	if !providerkit.RawPresent(params["rawArgs"]) {
+		return nil
+	}
+	return params["rawArgs"]
 }
 
 // museQuestionPrompts reads the questions of a user-input request, or nil
@@ -173,8 +230,9 @@ func museChoiceScope(scope string) (mapped leapmuxv1.PermissionScope, known bool
 // decision, for the session or in the workspace, is an always option with
 // that scope. It reports false for another method, and for a choice list
 // that is invalid or that holds a choice of an unknown decision or scope.
-func museApprovalPrompt(method string, params map[string]json.RawMessage) (*leapmuxv1.PermissionPrompt, []nativeApprovalChoice, bool) {
-	if !isMuseApprovalMethod(method) {
+func museApprovalPrompt(payload []byte) (*leapmuxv1.PermissionPrompt, []nativeApprovalChoice, bool) {
+	method, params, ok := museMethodParams(payload)
+	if !ok || !isMuseApprovalMethod(method) {
 		return nil, nil, false
 	}
 	choices, ok := readApprovalChoices(params["availableChoices"])
@@ -207,8 +265,128 @@ func museApprovalPrompt(method string, params map[string]json.RawMessage) (*leap
 	if title == "" {
 		title = providerkit.ObjectString(subject, "toolName")
 	}
-	// reviewerReason states why the model of the :auto-review profile escalated the approval.
-	return &leapmuxv1.PermissionPrompt{Title: title, Reason: providerkit.ObjectString(params, "reviewerReason"), Command: providerkit.ObjectString(subject, "command"), Options: options}, choices, true
+	prompt := &leapmuxv1.PermissionPrompt{
+		// reviewerReason states why the model of the :auto-review profile escalated the approval.
+		Title: title, Reason: providerkit.ObjectString(params, "reviewerReason"), Command: providerkit.ObjectString(subject, "command"), Options: options,
+	}
+	prompt.FileChanges, prompt.Call = museApprovedCall(title, providerkit.RawFields(payload)["params"])
+	return prompt, choices, true
+}
+
+// museApprovedCall returns what an approval lets the call of tool do: the changes of files, and the call for a view
+// without the chat. raw holds the params of the approval. The model writes the arguments of the call, so they never
+// replace what the approval itself says (providerkit.PermissionInput).
+func museApprovedCall(tool string, raw json.RawMessage) (*leapmuxv1.RequestedFileChanges, *leapmuxv1.PermissionCall) {
+	params := providerkit.RawFields(raw)
+	subject, arguments := providerkit.RawFields(params["subject"]), museArguments(params)
+	changes := museFileChanges(tool, arguments, subject)
+	// The changes show their file themselves. A read shows only its file. The file of another tool, such as of a command,
+	// stands in the subject beside the arguments.
+	var shownAccess string
+	file := &providerkit.OrderedObject{}
+	if changes != nil {
+		shownAccess = museAccessWrite
+	} else if path := providerkit.ObjectString(subject, "path"); path != "" && slices.Contains(museFileTools.Reads, tool) && providerkit.ObjectString(subject, "kind") == museSubjectFile {
+		shownAccess = museAccessRead
+		file.Set("path", providerkit.JSONText(path))
+	}
+	other := museOtherMembers(tool, raw, shownAccess)
+	providerkit.AddToFileChanges(changes, &providerkit.OrderedObject{}, other)
+	input := providerkit.ArgumentsJSON(providerkit.PermissionInput(file, arguments, other))
+	isIncomplete := providerkit.ObjectString(subject, "command") == "" && len(arguments) == 0 && len(file.Keys()) == 0
+	return changes, providerkit.PermissionCall("", input, isIncomplete)
+}
+
+// The kinds of the subject of an approval, beside museSubjectShell.
+const (
+	// museSubjectFile is one file.
+	museSubjectFile = "fileAccess"
+	// museSubjectTool is a tool of no other kind, such as one of a server. The subject says only its name.
+	museSubjectTool = "tool"
+)
+
+// The access to a file that an approval allows.
+const (
+	museAccessRead  = "read"
+	museAccessWrite = "write"
+)
+
+// museKnownParams are the members of an approval that its prompt does not repeat.
+var museKnownParams = []string{
+	// The title, the arguments, and the options of the prompt.
+	"toolName", "rawArgs", "availableChoices",
+	// The reason of the prompt. The review model gives it when it leaves the approval to a person.
+	"reviewerReason", "judgeEscalated",
+	// What the approval belongs to. An approval of a subagent shows in the tab of the subagent.
+	"sessionId", "approvalId", "turnId", "taskId", "itemId", "toolCallId", "viewCursor", "sourceRange", "currentRequirementId", "subagentOrigin",
+}
+
+// museOtherMembers returns what an approval says beside its tool, its command, its file, and its options: what else its
+// subject says, such as the host that the call may reach, and the other members of the approval. shownAccess is the
+// access to its file that the prompt shows, or "" when the prompt does not show the file.
+func museOtherMembers(tool string, params json.RawMessage, shownAccess string) *providerkit.OrderedObject {
+	members := providerkit.OtherMembers(params, museKnownParams...)
+	subject := providerkit.OtherMembers(members.Get("subject"))
+	text := func(name string) string {
+		value, _ := providerkit.RawString(subject.Get(name))
+		return value
+	}
+	kind := text("kind")
+	if text("toolName") == tool {
+		subject.Delete("toolName")
+	}
+	// The command of the prompt, and the folder of the agent.
+	subject.Delete("command", "workspaceRoot")
+	if !providerkit.StatesValue(members.Get(museParamProtectedWrite)) {
+		members.Delete(museParamProtectedWrite)
+	}
+	switch kind {
+	case museSubjectShell:
+		// The stages repeat the parts of the command.
+		subject.Delete("kind", "stages")
+	case museSubjectTool:
+		subject.Delete("kind")
+	case museSubjectFile:
+		if shownAccess == "" {
+			break
+		}
+		if text("access") == shownAccess {
+			subject.Delete("access")
+		}
+		// Muse asks because it protects this file.
+		subject.Delete("kind", "path")
+		members.Delete(museParamProtectedWrite)
+	}
+	if _, isObject := providerkit.RawObject(members.Get("subject")); isObject {
+		members.Delete("subject")
+	}
+	other := &providerkit.OrderedObject{}
+	if len(subject.Keys()) > 0 {
+		other.Set("subject", subject.Encode())
+	}
+	if len(members.Keys()) > 0 {
+		other.Set("approval", members.Encode())
+	}
+	return other
+}
+
+// museFileTools are the tools that work with files.
+var museFileTools = providerkit.FileTools{Reads: []string{"read_file", "search"}, Changes: []string{"write_file", "edit_file"}}
+
+// museFileChanges returns what an approval allows to change in files, or nil for an approval that changes none. The
+// subject states only the path. The arguments of the call have the texts, as JSON text. A tool that changes files does so
+// with each access that the subject states.
+func museFileChanges(tool string, arguments json.RawMessage, subject map[string]json.RawMessage) *leapmuxv1.RequestedFileChanges {
+	kind := providerkit.ObjectString(subject, "kind")
+	isRead := kind == museSubjectFile && providerkit.ObjectString(subject, "access") == museAccessRead && !slices.Contains(museFileTools.Changes, tool)
+	if kind == museSubjectShell || providerkit.ObjectString(subject, "command") != "" || isRead {
+		return nil
+	}
+	requested := museFileTools.ChangesOf(tool, arguments)
+	if path := providerkit.ObjectString(subject, "path"); kind == museSubjectFile && path != "" {
+		return providerkit.FileChangesAt(path, requested, arguments)
+	}
+	return requested
 }
 
 // AnswerControlRequest builds Muse's answer as a JSON-RPC result, which
@@ -242,8 +420,7 @@ func musePermissionAnswer(input agent.ControlAnswerInput) (agent.ControlAnswer, 
 	if err != nil {
 		return agent.ControlAnswer{}, err
 	}
-	method, params, _ := museMethodParams(input.Request.Payload)
-	_, choices, native := museApprovalPrompt(method, params)
+	_, choices, native := museApprovalPrompt(input.Request.Payload)
 	if !native {
 		return agent.ControlAnswer{}, agent.InvalidControlDecision("Muse states no approval that this answers")
 	}

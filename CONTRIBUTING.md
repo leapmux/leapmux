@@ -36,6 +36,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
 - [Backend Conventions (Go & SQL)](#backend-conventions-go--sql)
   - [Database & `sqlc` Rules](#database--sqlc-rules)
   - [Enum Columns Store Proto Enum Ordinals](#enum-columns-store-proto-enum-ordinals)
+  - [Add a Hub Service or a Scope](#add-a-hub-service-or-a-scope)
   - [Agent Providers](#agent-providers)
   - [Backend Provider Package Roles](#backend-provider-package-roles)
   - [Failure Handling & Git Operations](#failure-handling--git-operations)
@@ -50,6 +51,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
   - [Frontend Testing Conventions (Vitest)](#frontend-testing-conventions-vitest)
   - [End-to-End Testing (Playwright)](#end-to-end-testing-playwright)
   - [Coding Agent Feature Matrix](#coding-agent-feature-matrix)
+  - [Measuring the Texts for Agents](#measuring-the-texts-for-agents)
 - [Documentation](#documentation)
   - [What to Update with a Change](#what-to-update-with-a-change)
   - [Add or Change a Page](#add-or-change-a-page)
@@ -205,8 +207,8 @@ leapmux daemon worker start
 ### Protocols & Cryptography
 
 - **Frontend↔Hub:** ConnectRPC (`LayoutService`, `WorkspaceService`, `SectionService`, `UserService`, `WorkerManagementService`) and `/ws/userevents` (`UserSyncBootstrap` / `UserSyncDelta` backed by normalized Hub SQL layout tables).
-- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content. Worker private state (tab titles, attention, controls, git status, notifications) flows over `WatchWorkerPrivateEvents`, while `WatchEvents` carries full content streams.
-- **Worker↔Hub:** ConnectRPC for registration and one WebSocket for the Worker stream.
+- **Frontend↔Worker:** Signed hybrid `Noise_NK` handshake over an end-to-end encrypted WebSocket relayed by the Hub. The Hub routes traffic and cannot read Frontend↔Worker content. Worker private state (tab titles, attention, controls, git status, notifications, and `AccountStoreLevel` signals) flows over `WatchWorkerPrivateEvents`, workspace titles and shared memory are fetched via account-store RPCs (`ListWorkspaceInfo`, `ListMemory`), and `WatchEvents` carries full content streams.
+- **Worker↔Hub:** ConnectRPC for registration and one WebSocket for the Worker stream. The account store also uses these calls: each Worker of a user holds the workspace titles and the shared memory, and the Hub only orders the sealed changes and passes them on (`backend/internal/worker/accountstore`, `backend/internal/seal`).
 
 The Worker's `--encryption-mode` defaults to `post-quantum`, the only supported mode:
 
@@ -535,8 +537,8 @@ Regular build targets do not run this task. It fails if any dependency lacks a l
 
 ### Database & `sqlc` Rules
 
-- **Edit `00001_initial.sql` in place** across SQLite, PostgreSQL, and MySQL (see [Pre-Release Schema and Protobuf Rules](#pre-release-schema-and-protobuf-rules)).
-- **Keep every `sqlc` input strictly ASCII.** Both `queries/*.sql` and `migrations/*.sql` under `backend/internal/hub/store/{sqlite,postgres,mysql}/db/` and `backend/internal/worker/db/` must contain only ASCII bytes. A non-ASCII character (such as an em dash `—` or smart quote inside a comment) makes `sqlc` fail with a misleading `mismatched input 'SELECr'` error at the wrong line. Use `--` and ASCII punctuation. `TestSQLCInputsAreASCII` enforces this.
+- **Edit `00001_initial.sql` in place:** the three files of the Hub (SQLite, PostgreSQL, and MySQL), and the one of the Worker (see [Pre-Release Schema and Protobuf Rules](#pre-release-schema-and-protobuf-rules)).
+- **Keep every `sqlc` input strictly ASCII.** Both `queries/*.sql` and `migrations/*.sql` under `backend/internal/hub/store/{sqlite,postgres,mysql}/db/` and `backend/internal/worker/db/` must contain only ASCII bytes. A non-ASCII character (such as an em dash `—` or smart quote inside a comment) makes `sqlc` fail with a misleading `mismatched input 'SELECr'` error at the wrong line. Use `--` and ASCII punctuation. `TestSQLCInputsAreASCII` in `backend/internal/hub/store` checks the files of the Hub and of the Worker.
 
 ### Enum Columns Store Proto Enum Ordinals
 
@@ -551,6 +553,33 @@ Follow these five rules:
 3. **Bind the ordinal as a query parameter** from the Go constant so renumbering propagates automatically. Write a numeric literal only where a bound parameter cannot work: in schema definitions or SQLite partial-index predicates (SQLite matches those syntactically, making a bound `?` ineligible for the index). Pin every such literal in `enum_column_numbering_test.go` (`hub/store` and `worker/db`) and cite the guard in a schema comment.
 4. **Define a Go domain type over the proto enum** (`type Status leapmuxv1.BackgroundTaskStatus`) — not an `iota`, not a type alias — so ordinals stay unified, conversions are casts, and the domain type keeps its own methods.
 5. **Keep wire payload vocabularies separate from storage.** Notification and RPC string formatters (`bgtask.StatusWire`, `agent.GoalStatusWire`, `oauth.ProviderTypeWire`, `store.AppRegistrationSourceWire`) state that they are not the storage format. Add an inverse parser only when a caller reads those strings inward.
+
+### Add a Hub Service or a Scope
+
+The compiler finds few of these places. Tests find most of the others.
+
+A new service or method of the Hub:
+
+| Place | What it needs |
+| --- | --- |
+| `proto/leapmux/v1/<service>.proto` | The method with its access options (`access.proto`): the scope, or that it is public |
+| `backend/hub/server.go` | The registration of the handler |
+| `backend/internal/hubrpc/methods.go` | An entry in `Registry` when the CLI or a tab calls the method |
+| `backend/internal/hub/auth/delegation_procedures_test.go` | The reason when a tab of a Worker may call the method |
+| `backend/internal/hub/captcha/protected_procedures_test.go` | The reason when a public method needs no captcha |
+| `backend/internal/audit/identity.go` | For a call of a Worker: how the handler checks its owner |
+| `backend/internal/rpcaccess/rpcaccess.go` | `MetadataOnlyLogging`, when a request or an answer can hold private text. A test finds a missing entry only for the calls of the shared memory and of the workspace titles. |
+| `frontend/src/api/clients.ts` | The client, when the app calls the service |
+
+A new scope:
+
+| Place | What it needs |
+| --- | --- |
+| `proto/leapmux/v1/scope.proto` | The value of `Scope` |
+| `contracts/scopes.json` | The token, the two texts, one category, and the scopes that it includes |
+| `backend/internal/authscope/authscope.go` | `delegationCeiling`, when a tab of a Worker gets the scope. `ScopeSet` has room for the numbers up to 63. |
+| `backend/internal/hub/oauthapp/builtin.go` | `ControlCLIScopes`, when the `leapmux` command asks for it |
+| `site/content/docs/self-hosting/app-authorization.md` | Its row in the table of the permissions. `scripts/scope-docs.test.mjs` compares the table with the contract. |
 
 ### Agent Providers
 
@@ -681,20 +710,22 @@ Design rules:
 - **Right-align all sidebar badges.** Keep pins, check marks, and other label icons beside the label with the same gap whether or not the row has actions. Group badges at the right edge with `var(--space-1)` between them. Use `rowBadges` from `~/components/tree/sharedTree.css` for a group in a tree row. Reserve space for persistent controls and notification dots. Float hover and focus controls over the badges. Keep both positions fixed and the badges at full opacity. Let long labels truncate before they displace a badge.
 - **Color, contrast, and teal restraint:**
   - Use `IconButton` for neutral icon controls. Custom controls can reuse `iconButtonHover` from `~/styles/tokens`. It tints the background with `--hover-veil` and keeps the glyph and focus ring at full opacity. When actions float over text, use `floatingActionSurface` with the underlying row color so the text stays distinct from the icons.
-  - Reserve `--primary` / `--lm-theme-primary` for primary actions, active navigation/tab indicators, focus rings, links, and transient menu/picker hover highlights. Keep passive metadata (date pills, step numbers, pre-release badges, secondary tags) neutral on `--muted` or `--card` with `--muted-foreground`.
+  - Reserve `--primary` / `--lm-theme-primary` for primary actions, active navigation, focus rings, links, and transient menu/picker hover highlights. Keep passive metadata (date pills, step numbers, pre-release badges, secondary tags) neutral on `--muted` or `--card` with `--muted-foreground`.
   - Plain `<button>` inherits Oat's solid `--primary` fill. Never leave a Cancel button, secondary action, or dropdown trigger unstyled: give Cancel and secondary buttons `class="outline"` (plus `data-variant="danger"` when opening a destructive confirmation), and compose `fieldTrigger` (plus `fieldTriggerChevron` from `~/styles/shared.css`) on form-field dropdown triggers.
+  - **Order of buttons:** The main action of a row of buttons is the last one, and the row is aligned to the right. Use `actionsFooter` for the row. An action that is no answer to the question of the row, such as **Snooze** beside **Deny** and **Allow**, can stand at the left end. The order in the DOM is the visual order, so `Tab` follows it.
   - **Toast actions (`Toast.tsx`):** Render toast action buttons as `class="outline small"` inside a full-width, right-aligned `.toast-actions` footer row (matching `actionsFooter`). Keep toast buttons neutral (`outline`) rather than solid `--primary` so peripheral notifications do not pull focus from the active pane or clash with `danger` toast accents. Truncate long action labels to one line with an ellipsis inside the toast card and pair them with `<Tooltip showWhen="clipped">` so the full label remains readable on hover or focus.
-  - **No one-side borders; prefer inset rounded pill rows.** Do not use a one-side border or inset accent bar (`border-left`, `border-inline-start`, `box-shadow: inset Npx 0 0 …`) to mark selected, active, or highlighted list, sidebar, or table rows. Give menu, picker, sidebar, tree, and nav rows `5px` inset rounded pill geometry (`--radius-pill`, `--overlay-inset` horizontal clearance). Transient menus and pickers invert hovered/focused/highlighted items to `--primary` / `--primary-foreground` (and `--danger` / `--danger-foreground` on danger items); persistent navigation uses neutral fills. Sidebar and tree rows use the opaque surfaces from `sidebarPalette.ts`. Contrast against `--card` increases from `--sidebar-hover` to `--sidebar-selected` to `--sidebar-selected-hover`. Keep the keyboard focus outline independent of selection. In the workspace list, align workspace and checkout chevrons and indent each tab level by 16 CSS px.
+  - **No one-side borders; prefer inset rounded pill rows.** Never mark a row, a tab, a block, or a box with a bar on one side: not a selected, active, or highlighted one, and not an alert, a callout, a notice, or a toast. This holds for a border (`border-left`, `border-inline-start`, `border-bottom`), for an inset shadow (`box-shadow: inset Npx 0 0 …`), and for a bar that a `::before` or an `::after` draws. Use a fill and a text color. The one marker that stays is the change bar of a diff, at the start of an added or a removed line. Every other line on one side stays only where it marks nothing: a divider between two areas, a blockquote, the lines that connect the steps of a chat, the grid of a table, and the text cursor. Give menu, picker, sidebar, tree, and nav rows `5px` inset rounded pill geometry (`--radius-pill`, `--overlay-inset` horizontal clearance). Transient menus and pickers invert hovered/focused/highlighted items to `--primary` / `--primary-foreground` (and `--danger` / `--danger-foreground` on danger items); persistent navigation uses neutral fills. Sidebar and tree rows use the opaque surfaces from `sidebarPalette.ts`. Contrast against `--card` increases from `--sidebar-hover` to `--sidebar-selected` to `--sidebar-selected-hover`. Keep the keyboard focus outline independent of selection. In the workspace list, align workspace and checkout chevrons and indent each tab level by 16 CSS px.
   - Use derived OKLab tokens (`--primary-hover`, `--warning-text`, `--success-text`, `--danger-text`) for hover fills and semantic text; raw `--warning` / `--success` / `--danger` fail light-mode text contrast. Never use a surface token (`--background`, `--card`, `--muted`, `--accent`, `--secondary`, `--faint`) as a text `color`.
-  - Style alerts (`[role="alert"]`, `.lm-callout`, `.hextra-alert`) with a `1px` neutral border, a `3px` semantic inline-start bar, a subtle semantic surface, and WCAG AA semantic text/icon tokens.
+  - Style alerts (`[role="alert"]`, `.lm-callout`, `.hextra-alert`) with the same `1px` neutral border on each side, a subtle semantic surface, and WCAG AA semantic text/icon tokens. Oat gives alerts and toasts a bar at the start, and `global.css.ts` removes it.
   - Intentional exceptions: brand mark artwork (`BootSplashIcon`, favicon, app icon) keeps `#0D9488`, and website `.lm-phone-frame` mockups keep device chassis colors.
 - **Typography, font smoothing, copy, and icons:** Keep Oat's `-webkit-font-smoothing: antialiased` on the app's `body`. The Hugo site and `NOTICE.html` use the design token for font smoothing (`auto`). Use `--text-chrome` (`13px`) with `--tracking-chrome` (`-0.006em`) for menus (`23px` compact rows, `1.25` line-height; `36px` / `--text-6` on coarse pointers), pickers, and sidebar/tree rows, and keep trailing menu shortcuts at `--text-chrome` (inverting with the row on hover). Use `overlineProperties` (`~/styles/shared.css`) for non-uppercase semibold section labels (`--text-section-header` = `11px`, `0em` tracking, `--muted-foreground`). See [Capitalization and ellipses](#capitalization-and-ellipses) for UI text examples. Keep settings row headings (`SettingRow`) at `--text-6` (`16px`), and use `lucide-solid` icons instead of raw emoji in UI controls.
 - **Website (`site/`) conventions:** Use `--lm-theme-*`, `--lm-radius-*`, `--lm-shadow-*`, and `--lm-duration-*` in page stylesheets, `mermaid-card.css`, and `panzoom-dialog.css` instead of hardcoded hexes or cool Tailwind slate grays. Keep Hextra's `.dark` gray ramp mapped to warm stone tokens (`50–950`, including `500`), keep `site/layouts/_shortcodes/callout.html` free of Tailwind `hx:bg-*-100` classes, and match or exceed Hextra's unlayered selector specificity when overriding `.hextra-code-block`, `.hextra-alert[data-alert]`, or `.hextra-scrollbar` in `site/assets/css/custom.css`. After visible UI changes, regenerate affected docs media serially with `task generate-site-media` (or `task generate-site-media -- <targets>`), then run `task site`.
 - **Guards:**
+  - `frontend/src/test-support/noOneSidedBorders.test.ts` (a border, an inset shadow, or a drawn bar of 2px or more on one side, and Oat's bars on alerts and toasts)
   - `frontend/src/test-support/noUndefinedCssVars.test.ts` (undefined `var(--*)` reads and surface-as-text `color`)
   - `frontend/src/styles/themes/themes.test.ts` (OKLab derived contrast across all 31 variants, Default card-surface AA, scrollbar alpha parity)
   - `backend/internal/hub/service/oauth_page_css_internal_test.go` (OAuth token resolution)
-  - `scripts/verify-site.mjs` (`verify-site-theme.mjs`: site palette, design tokens, `.dark` gray ramp, zero Tailwind callout classes)
+  - `scripts/verify-site.mjs` (`verify-site-theme.mjs`: site palette, design tokens, `.dark` gray ramp, zero Tailwind callout classes, and tabs with a fill and without a bar on one side)
 
 #### Capitalization and ellipses
 
@@ -918,6 +949,10 @@ Rules:
 - Mark a browser entry passed only after its complete spec passes; unsupported features still require native refusal or limitation assertions.
 - Run `task test-scripts` to verify matrix scripts and `task site` to regenerate the published feature matrix.
 - Run `task test-provider-upgrades` after a provider upgrade. Pass provider IDs after `--` to check selected installations. The task compares each installed version with the dated evidence and runs the affected browser specs. Review the mechanism and negative case before recording the new version and date. A short native retry of an HTTP 429 does not prove a scheduled continuation at the quota reset.
+
+### Measuring the Texts for Agents
+
+The shared memory tells each agent when to save a fact and when to look for one (`backend/internal/memory/text.go`). After a change of these texts, run `task measure-memory-texts`. It gives the invented situations of `testdata/memory_text_situations.json` to real agent programs, with a stand-in for `leapmux`, and prints how many results are right. Without `--yes`, it only shows the number of the sessions and the estimated cost. All runs together stop after 250 sessions or 5 USD. Change this with `-- --max-sessions <number> --max-cost <usd>`. The same command with a higher limit continues the run. To start again, delete the folder that the tool prints. It costs money and quota, so no CI job and no other task runs it.
 
 ---
 

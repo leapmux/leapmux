@@ -722,6 +722,7 @@ const DATA_TEXT = [
     new Set([
       'does',
       'more',
+      'smart',
       'starts_in',
       'text',
       'title',

@@ -90,30 +90,6 @@
         ],
         "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
       },
-      "ReadFile": {
-        "sides": [
-          "go"
-        ],
-        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
-      },
-      "WriteFile": {
-        "sides": [
-          "go"
-        ],
-        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
-      },
-      "Patch": {
-        "sides": [
-          "go"
-        ],
-        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
-      },
-      "SearchFiles": {
-        "sides": [
-          "go"
-        ],
-        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
-      },
       "WebSearch": {
         "sides": [
           "go"
@@ -150,12 +126,6 @@
         ],
         "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
       },
-      "VisionAnalyze": {
-        "sides": [
-          "go"
-        ],
-        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
-      },
       "ImageGenerate": {
         "sides": [
           "go"
@@ -163,18 +133,6 @@
         "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
       },
       "SkillsList": {
-        "sides": [
-          "go"
-        ],
-        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
-      },
-      "SkillView": {
-        "sides": [
-          "go"
-        ],
-        "why": "The Worker stores the native frame whole, and only the browser picks a renderer from this word."
-      },
-      "SkillManage": {
         "sides": [
           "go"
         ],

@@ -2,8 +2,8 @@
 title: "Artifact 分组"
 description: "将智能体生成的相关屏幕截图、报告和表格保存在同一个分组中。可以在画廊中逐项浏览、将其下载为 ZIP 文件，以及发布文件夹。"
 type: docs
-weight: 11
-source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
+weight: 12
+source_blob: 09abc3f0854b61418b5707f74590221388b9e049
 ---
 
 **artifact 分组**是由相关 [artifact](/docs/workspace/artifacts/) 组成的文件夹，例如一次测试运行的屏幕截图和报告。它可以包含子分组，其中的每个 artifact 都会保留各自的版本。

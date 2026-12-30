@@ -243,7 +243,7 @@ func (p *devinPeer) compaction(status string) {
 // prompt sends one message of the user and returns the request of its turn.
 func (p *devinPeer) prompt(content string) peerRequest {
 	p.t.Helper()
-	_, err := p.agent.SendInput(content, nil)
+	_, err := p.agent.SendInput(agent.Input{Text: content})
 	require.NoError(p.t, err)
 	return p.await(acp.MethodSessionPrompt)
 }

@@ -280,7 +280,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 	t.Run("agent open and fork include frozen placement, schema-retries, fresh, and prompt", func(t *testing.T) {
 		openInv := captureTestInvocation(t, "open [prompt]", func(fs *pflag.FlagSet) {
 			for _, name := range []string{
-				"provider", "model", "effort", "permission-mode", "permissions", "prefer-permissions", "title",
+				"provider", "model", "effort", "permission-mode", "permissions", "title",
 				"message", "resume", "dir", "worktree", "use-worktree",
 				"checkout", "new-branch", "base", "workspace", "tile", "worker",
 				"before", "after", "parent",
@@ -441,6 +441,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
 				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
 				"provider":           "emitted from the frozen resolved provider",
+				roleFlag:             "emitted from the frozen resolved role",
 				"workspace":          "emitted from the frozen resolved placement",
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",
@@ -455,6 +456,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 			},
 			build: func(inv *cli.Invocation) string {
 				return formatAgentOpenRetryCmd(inv, "req-open", &launchReplayPlacement{
+					roleID:    "role-1",
 					placement: placement{WorkspaceID: "ws-1", WorkerID: "worker-1", TileID: "tile-1", AttentionMode: leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL},
 					dir:       "/repo", additionalDirs: inv.StringArray("add-dir"), provider: "claude",
 					hash: "hash-open",
@@ -471,6 +473,7 @@ func TestRetryCommandBuilders_CoverEveryCommandFlag(t *testing.T) {
 				"file":               "non-replayable input rejected by agentLaunchCanReplay",
 				"attach":             "non-replayable input rejected by agentLaunchCanReplay",
 				outputSchemaFlag:     "non-replayable input rejected by agentLaunchCanReplay",
+				roleFlag:             "emitted from the frozen resolved role",
 				"workspace":          "emitted from the frozen resolved placement",
 				"worker":             "emitted from the frozen resolved placement",
 				"tile":               "emitted from the frozen resolved placement",
@@ -596,7 +599,9 @@ func TestAgentLaunchReceipt_FreezeOfATemporaryHubGivesNoCommand(t *testing.T) {
 	request := &leapmuxv1.OpenAgentRequest{Creation: &leapmuxv1.TabCreation{
 		TabId:     "attempt-1",
 		Placement: &leapmuxv1.TabPlacement{WorkspaceId: "ws-1", Destination: &leapmuxv1.TabPlacement_TileId{TileId: "root-1"}},
-	}}
+	},
+		Launch: &leapmuxv1.AgentLaunch{},
+	}
 	flags := &agentLaunchFlags{requestID: "request-1"}
 	temporary := func() agentLaunchReceipt {
 		return newAgentLaunchReceipt(&session{c: &control.HubClient{HubURL: "unix:/tmp/expired.sock"}, ephemeral: true})
@@ -791,7 +796,9 @@ func waitedLaunch(t *testing.T, s *session, inv *cli.Invocation, flags *agentLau
 	require.NoError(t, receipt.freeze(inv, &leapmuxv1.OpenAgentRequest{Creation: &leapmuxv1.TabCreation{
 		TabId:     agentID,
 		Placement: &leapmuxv1.TabPlacement{WorkspaceId: p.WorkspaceID, ParentTabId: parentID, Destination: &leapmuxv1.TabPlacement_TileId{TileId: p.TileID}},
-	}}, p, flags, ""))
+	},
+		Launch: &leapmuxv1.AgentLaunch{},
+	}, p, flags, ""))
 	_, err := finishAgentLaunch(inv, s, p, &openAgentResult{
 		Agent: &leapmuxv1.AgentInfo{Id: agentID, WorkerId: "worker-A"}, TileID: p.TileID, Position: "a1",
 	}, flags, agentLaunchMeta{verb: "opened", receipt: receipt})
@@ -1627,7 +1634,7 @@ func TestLaunchReceipt_ReplaysAnEmptyDirectoryFromInsideATab(t *testing.T) {
 	require.NotNil(t, failure.Receipt)
 	opens, _ := worker.recorded()
 	require.Len(t, opens, 1)
-	require.Empty(t, opens[0].GetWorkingDir())
+	require.Empty(t, opens[0].GetLaunch().GetWorkingDir())
 
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 	t.Setenv(controlenv.WorkingDirVariable, "/ambient")

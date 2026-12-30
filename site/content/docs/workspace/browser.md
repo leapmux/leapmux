@@ -2,7 +2,7 @@
 title: "Browser Tabs"
 description: "Open a live web page beside your agents, use it yourself or watch an agent use it, ask about an element on the page, and sign in when an agent needs it."
 type: docs
-weight: 9
+weight: 10
 ---
 
 A **browser tab** shows a live web page beside your agents. You and your agents share the page: one side controls it, and the other side watches. The browser runs on the machine of your agent, so `localhost` is that machine. The dev server of an agent opens without a tunnel, also on a remote machine.

@@ -7,7 +7,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clearAttachments, draftAttachmentKey, getAttachments } from '~/components/chat/attachments'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, RoleAgentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -59,6 +59,7 @@ function createHarness(overrides?: {
   projected?: (wsId: string) => boolean
   workerOnline?: (workerId: string) => boolean | undefined
   supportsAdditionalDirsOnResume?: (workerId: string, provider: AgentProvider) => boolean
+  hasRepositoryRole?: (workerId: string, workingDir: string, roleId: string) => Promise<boolean>
 }) {
   const closedTabs = createClosedTabStore()
   const drafts = createDraftTabStore()
@@ -172,6 +173,8 @@ function createHarness(overrides?: {
       supportsAdditionalDirsOnResume: (w, p) => (overrides?.supportsAdditionalDirsOnResume
         ? overrides.supportsAdditionalDirsOnResume(w, p)
         : false),
+      isRoleGone: roleId => roleId === 'gone',
+      ...(overrides?.hasRepositoryRole ? { hasRepositoryRole: overrides.hasRepositoryRole } : {}),
       openSubagentDeps,
       onAccountEnd: (fn) => {
         endAccountCb = fn
@@ -317,11 +320,11 @@ describe('useClosedTabReopen', () => {
     ], { showUndoToast: false })
     expect(await h.reopener.reopenLast()).toBe(true)
     const call1 = h.openAgent.mock.calls[0]![0]
-    expect('scratch' in call1.request).toBe(false)
-    expect(call1.request.workingDir).toBe('/tmp/scratch-1')
+    expect(call1.request.launch).not.toHaveProperty('scratch')
+    expect(call1.request.launch?.workingDir).toBe('/tmp/scratch-1')
     expect(call1.request.sessionSource).toEqual({ case: 'resumeSessionId', value: 'sess-1' })
-    expect(call1.request.options).toEqual({ model: 'default-model' })
-    expect(call1.request.additionalDirs).toBeUndefined()
+    expect(call1.request.launch?.options).toEqual({ model: 'default-model' })
+    expect(call1.request.launch?.additionalDirs).toBeUndefined()
 
     // Provider DOES support additionalDirs on resume and explicit options preserved.
     allowAdditional = true
@@ -341,8 +344,8 @@ describe('useClosedTabReopen', () => {
     ], { showUndoToast: false })
     expect(await h.reopener.reopenLast()).toBe(true)
     const call2 = h.openAgent.mock.calls[1]![0]
-    expect(call2.request.options).toEqual({ model: 'gpt-5' })
-    expect(call2.request.additionalDirs).toEqual(['/extra-1'])
+    expect(call2.request.launch?.options).toEqual({ model: 'gpt-5' })
+    expect(call2.request.launch?.additionalDirs).toEqual(['/extra-1'])
 
     // Sessionless retained Scratch agent (has workingDir).
     h.reopener.recordClosedItems('ws-1', [
@@ -360,7 +363,7 @@ describe('useClosedTabReopen', () => {
     expect(await h.reopener.reopenLast()).toBe(true)
     const retainedDraft = h.drafts.all().at(-1)!
     expect(retainedDraft.forms.agent.workingDir).toBe('/tmp/scratch-retained')
-    expect(retainedDraft.forms.agent.scratch).toBe(false)
+    expect(retainedDraft.scratch).toBe(false)
     expect(retainedDraft.forms.agent.directoryChoice).toBe('retained')
     expect(retainedDraft.forms.agent.additionalDirs).toEqual([])
     expect(retainedDraft.forms.agent.lastProvider).toBe(AgentProvider.CLAUDE_CODE)
@@ -383,9 +386,50 @@ describe('useClosedTabReopen', () => {
     expect(await h.reopener.reopenLast()).toBe(true)
     const freshDraft = h.drafts.all().at(-1)!
     expect(freshDraft.forms.agent.workingDir).toBe('')
-    expect(freshDraft.forms.agent.scratch).toBe(true)
+    expect(freshDraft.scratch).toBe(true)
     expect(freshDraft.forms.agent.directoryChoice).toBe('selected')
     expect(freshDraft.forms.agent.lastProvider).toBe(AgentProvider.CODEX)
+    h.dispose()
+  })
+
+  it('opens an agent again with its role, and without one that somebody deleted', async () => {
+    const h = createHarness()
+    h.openAgent.mockResolvedValue(true)
+    const item = { kind: 'agent', originalTabId: 'a-1', label: 'Agent', workerId: 'w-1', workingDir: '/repo', agentProvider: AgentProvider.CODEX, title: 'Agent' } as const
+    h.reopener.recordClosedItems('ws-1', [{ ...item, resumeSessionId: 's1', roleId: 'on-call', withoutWorkspaceMemory: true }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.openAgent.mock.calls[0]![0].request).toMatchObject({ launch: { roleId: 'on-call', withoutWorkspaceMemory: true }, roleAgent: create(RoleAgentSchema) })
+    h.reopener.recordClosedItems('ws-1', [{ ...item, resumeSessionId: 's1', roleId: 'gone' }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.openAgent.mock.calls[1]![0].request.launch).not.toHaveProperty('roleId')
+    expect(h.openAgent.mock.calls[1]![0].request.launch).not.toHaveProperty('withoutWorkspaceMemory')
+    // Without a session, the launcher opens with both.
+    h.reopener.recordClosedItems('ws-1', [{ ...item, roleId: 'on-call', withoutWorkspaceMemory: true }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.drafts.all().at(-1)!.forms.agent).toMatchObject({ roleId: 'on-call', withoutWorkspaceMemory: true })
+    h.dispose()
+  })
+
+  it('checks repository roles against the folder before reopening and sends an empty role_agent', async () => {
+    const present = new Set(['repository:Release notes'])
+    const h = createHarness({
+      hasRepositoryRole: async (_workerId, _workingDir, roleId) => present.has(roleId),
+    })
+    h.openAgent.mockResolvedValue(true)
+    const item = { kind: 'agent', originalTabId: 'a-repo', label: 'Notes', workerId: 'w-1', workingDir: '/repo/payments-api', agentProvider: AgentProvider.CODEX, title: 'Notes', resumeSessionId: 's-repo' } as const
+
+    h.reopener.recordClosedItems('ws-1', [{ ...item, roleId: 'repository:Release notes' }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.openAgent.mock.calls[0]![0].request).toMatchObject({
+      launch: { roleId: 'repository:Release notes' },
+      roleAgent: create(RoleAgentSchema),
+    })
+
+    present.clear()
+    h.reopener.recordClosedItems('ws-1', [{ ...item, originalTabId: 'a-repo-2', roleId: 'repository:Release notes' }], { showUndoToast: false })
+    await h.reopener.reopenLast()
+    expect(h.openAgent.mock.calls[1]![0].request.launch).not.toHaveProperty('roleId')
+    expect(h.openAgent.mock.calls[1]![0].request).not.toHaveProperty('roleAgent')
     h.dispose()
   })
 
@@ -539,6 +583,7 @@ describe('useClosedTabReopen', () => {
         fileDiffBase: 'head-vs-working',
         displayMode: 'split',
         fileOpenSource: 'changed',
+        fileBaseRef: 'refs/heads/release/1.4',
       },
     ], { showUndoToast: false })
     expect(await h.reopener.reopenLast()).toBe(true)
@@ -548,6 +593,12 @@ describe('useClosedTabReopen', () => {
         fileViewMode: TabFileViewMode.UNIFIED_DIFF,
         fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
         displayMode: TabDisplayMode.SPLIT,
+      },
+      request: {
+        payload: {
+          workingDir: '/repo',
+          kind: { case: 'file', value: { filePath: '/repo/README.md', baseRef: 'refs/heads/release/1.4' } },
+        },
       },
     })
 

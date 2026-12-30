@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -266,6 +268,18 @@ func testViewerCreationRecovers(t *testing.T, kind viewerTestKind, published boo
 
 func TestArtifactViewerCreationRejectsAndRetiresOnlyUnpublishedPin(t *testing.T) {
 	t.Parallel()
+	t.Run("rejected", func(t *testing.T) {
+		t.Parallel()
+		testViewerCreationRefused(t, refusedByHub("The workspace is archived."), nil)
+	})
+	t.Run("permanent error", func(t *testing.T) {
+		t.Parallel()
+		testViewerCreationRefused(t, nil, connect.NewError(connect.CodeFailedPrecondition, "the tab ID belongs to a different publication"))
+	})
+}
+
+func testViewerCreationRefused(t *testing.T, refusal *leapmuxv1.PublishTabResponse, failure error) {
+	t.Helper()
 	svc, dispatcher, publisher, _ := artifactPublicationFixture(t)
 	owner := artifactTestCaller(t, svc)
 	var publication leapmuxv1.ArtifactRevisionView
@@ -278,9 +292,7 @@ func TestArtifactViewerCreationRejectsAndRetiresOnlyUnpublishedPin(t *testing.T)
 	method := leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure
 	callArtifactRPC(t, dispatcher, owner, method, artifactViewerCreation(creationIntent(publishedID), address), &leapmuxv1.RegisterTabPayloadResponse{})
 	svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
-		return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{
-			Rejected: &leapmuxv1.RejectedTabPublication{Message: "The workspace is archived."},
-		}}, nil
+		return refusal, failure
 	}
 	request := artifactViewerCreation(creationIntent(rejectedID), address)
 	for range 2 {

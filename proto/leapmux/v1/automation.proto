@@ -1,0 +1,486 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "google/protobuf/timestamp.proto";
+import "leapmux/v1/access.proto";
+import "leapmux/v1/agent.proto";
+
+message AutomationSchedule {
+  string expression = 1; // "weekdays 09:00", "mon,thu 14:00", "daily 02:30", or five fields of cron.
+  string time_zone = 2;  // Such as "Asia/Seoul".
+  bool run_after_absence = 3; // Run once when the machine was off at the time.
+  // Each run starts up to this much later, with a new random delay. Whole minutes, at most one hour.
+  uint32 random_delay_seconds = 4;
+}
+
+// A command that finds a problem. The exit code 0 says that there is none, and 1 to 125 says that there is
+// one. Every other end says that the command could not look.
+message AutomationCheck {
+  string shell = 1;
+  string command = 2;
+  uint32 interval_seconds = 3;
+}
+
+// A command that decides directly before each run that a time or a check would start. The exit code 0
+// starts the run, and 1 does not. This is the opposite of a check.
+message AutomationCondition {
+  string shell = 1;
+  string command = 2;
+}
+
+// AutomationEvent is one thing that starts a run: a time, or a problem that a command finds. Several
+// events of one Automation mean "or".
+message AutomationEvent {
+  string event_id = 1; // The Worker creates it.
+  // A check needs one. For a time, empty means its text, such as "Weekdays at 09:00".
+  string title = 2;
+  oneof kind {
+    AutomationSchedule time = 3;
+    AutomationCheck check = 4;
+  }
+}
+
+message AutomationSpec {
+  string name = 1; // Also the title of its workspace.
+  // The branch of git_setup is the branch prefix. Each run adds the date and the time. The
+  // permission mode is always set: a save without one takes the mode of the role, else the preference
+  // of the user for new Automations.
+  AgentLaunch launch = 2;
+  string instruction = 3; // Never empty.
+  repeated AutomationEvent events = 4;
+  uint64 run_limit_ms = 5; // A run ends after this much work.
+  // A finished run tells the user, as each other agent does. False: it is quiet.
+  bool notify_when_done = 6;
+  AutomationCondition only_if = 7; // Absent: no question before a run.
+  bool tidies_memory = 8;          // True: it tidies up the shared memory (Section 3.35).
+}
+
+enum AutomationPauseReason {
+  AUTOMATION_PAUSE_REASON_UNSPECIFIED = 0;
+  AUTOMATION_PAUSE_REASON_USER = 1;
+  AUTOMATION_PAUSE_REASON_AGENT = 2;
+  AUTOMATION_PAUSE_REASON_WORKSPACE_ARCHIVED = 3;
+  // The user deleted the workspace while this Worker was offline, or the Hub returned
+  // from a backup. A resume creates a new workspace.
+  AUTOMATION_PAUSE_REASON_WORKSPACE_DELETED = 4;
+  AUTOMATION_PAUSE_REASON_ROLE_DELETED = 5;
+  AUTOMATION_PAUSE_REASON_RUNS_FAILED = 6;
+}
+
+enum AutomationChangeKind {
+  AUTOMATION_CHANGE_KIND_UNSPECIFIED = 0;
+  AUTOMATION_CHANGE_KIND_PAUSE = 1;
+  AUTOMATION_CHANGE_KIND_RESUME = 2;
+  AUTOMATION_CHANGE_KIND_DELETE = 3;
+}
+
+// One difference between two versions of an Automation, complete. An empty value means that this version has
+// no such value.
+message AutomationDifference {
+  string label = 1; // Such as "Check: The disk is more than 90 % full".
+  string old_value = 2;
+  string new_value = 3;
+  // The values are a command, a path, or a branch, so the dialog shows them in the font of code.
+  bool is_code = 4;
+}
+
+message AutomationCheckState {
+  string command_start = 1; // At most 1,024 bytes.
+  uint32 command_bytes = 2; // Of the whole command. More than command_start has: Review….
+  uint32 interval_seconds = 3;
+}
+
+// What LeapMux knows about one event now. Every text that comes from a command or from Git is valid UTF-8
+// without control characters except line breaks and tabs (Section 3.22).
+message AutomationEventState {
+  string event_id = 1;
+  string title = 2;
+  oneof kind {
+    AutomationSchedule time = 3;
+    AutomationCheckState check = 4;
+  }
+  // When it is due next. For a time, this is its start, with the random delay. For a check, it is its
+  // next look.
+  //
+  // A new stream and a later change send it, and a look that changed nothing else sends nothing. So once this
+  // moment is over, the next look of a check is this moment plus whole intervals.
+  //
+  // Absent when nothing brings the event up now: the Automation is paused, or a run holds the check back.
+  google.protobuf.Timestamp next_due_at = 5;
+  google.protobuf.Timestamp paused_since = 6; // 3 runs did not solve the problem.
+  google.protobuf.Timestamp failing_since = 7; // The check itself failed 3 times in a row or more.
+  string failure = 8; // The last lines of the output, or the reason.
+}
+
+enum AutomationNews {
+  AUTOMATION_NEWS_UNSPECIFIED = 0; // Nothing, or the user dismissed it.
+  AUTOMATION_NEWS_CREATED = 1;     // An agent created it.
+  AUTOMATION_NEWS_CHANGED = 2;     // An agent changed, paused, or resumed it.
+  // An agent deleted it. Nothing of it works any more, and Dismiss removes it.
+  AUTOMATION_NEWS_DELETED = 3;
+}
+
+// One change by an agent since the user last dismissed the news.
+message AutomationEarlierVersion {
+  uint32 number = 1; // 1 is the oldest one.
+  google.protobuf.Timestamp replaced_at = 2;
+  AgentActor replaced_by = 3;
+  // What this change replaced, complete. A pause, a resume, a deletion, and a restore after a deletion give
+  // "State", such as "Paused" and "Active". In this order: the commands, the permission mode, the agent, the
+  // instruction, the events, the state, the rest.
+  repeated AutomationDifference differences = 4;
+}
+
+// AutomationAncestor is an Automation whose run created this one, directly or through others.
+message AutomationAncestor {
+  string automation_id = 1;
+  string name = 2; // At that moment.
+}
+
+message AutomationConditionState {
+  string command_start = 1; // As in AutomationCheckState.
+  uint32 command_bytes = 2;
+  // Present while the condition fails and the user did not dismiss it.
+  google.protobuf.Timestamp failing_since = 3;
+  string failure = 4;      // The last lines of the output, or the reason.
+  string event_title = 5;  // Of the newest event whose run it stopped.
+  uint32 stopped_events = 6; // Try Again handles all of them.
+}
+
+// One entry of Needs Attention that the user hides for some time.
+message AutomationSnooze {
+  // "check/<event_id>" for a check that fails, "problem/<event_id>" for a paused event, "run/<run_id>",
+  // "condition", "paused", or "news".
+  string entry = 1;
+  google.protobuf.Timestamp until = 2;
+}
+
+// Why the user should look at a run.
+enum AutomationRunAlertKind {
+  AUTOMATION_RUN_ALERT_KIND_UNSPECIFIED = 0;
+  // No agent works, and one of them asks the user something.
+  AUTOMATION_RUN_ALERT_KIND_WAITS_FOR_USER = 1;
+  AUTOMATION_RUN_ALERT_KIND_FAILED = 2; // It failed, or it was interrupted.
+  AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT = 3;
+  // The user wrote to this run, it did not end, and it holds back a time or a check.
+  AUTOMATION_RUN_ALERT_KIND_BLOCKS = 4;
+}
+
+message AutomationRunAlert {
+  string run_id = 1;
+  string title = 2;
+  AutomationRunAlertKind kind = 3;
+  // With WAITS_FOR_USER: the agents and the subagents on this Worker with an open question, also
+  // with one at the start of their program. Otherwise the own agent of the run.
+  repeated string agent_ids = 4;
+  // With BLOCKS: since the first event that it held back. The entry shows after an hour, and the
+  // row of the Automation says "Blocked" at once.
+  google.protobuf.Timestamp since = 5;
+  string text = 6; // With FAILED: the reason.
+}
+
+// Automation is what the lists and Needs Attention show. The instruction and the options
+// are only in GetAutomationResponse, because this message goes to every device at each change.
+message Automation {
+  string automation_id = 1;
+  string workspace_id = 2;
+  // Each save, each pause, each resume, each restore, and a deletion increase it.
+  uint64 revision = 3;
+  string name = 4;
+  AgentProvider agent_provider = 5;
+  PermissionPresetKind permission_preset = 6;
+  string permission_mode = 7;
+  string repository_key = 8; // Of the folder. Empty without one.
+  AgentActor created_by = 9; // Absent: the user.
+  repeated AutomationAncestor ancestors = 10; // The nearest one last.
+  AutomationPauseReason pause_reason = 11; // UNSPECIFIED: it is active.
+  repeated AutomationEventState events = 12;
+  uint32 working_runs = 13;
+  AutomationNews news = 14;
+  AgentActor news_by = 15; // With news.
+  repeated AutomationSnooze snoozes = 16;
+  google.protobuf.Timestamp created_at = 17;
+  google.protobuf.Timestamp updated_at = 18;
+  // Each run that waits or blocks, and the newest 50 whose failure or time limit still stands, the newest
+  // first.
+  repeated AutomationRunAlert run_alerts = 19;
+  uint32 earlier_versions = 20; // Changes by agents since the last Dismiss.
+  uint32 runs = 21;             // With AUTOMATION_NEWS_DELETED: how many runs it had.
+  AutomationConditionState condition = 22; // Absent without a condition.
+  bool tidies_memory = 23;                 // True: it tidies up the shared memory.
+}
+
+enum AutomationRunStatus {
+  AUTOMATION_RUN_STATUS_UNSPECIFIED = 0;
+  AUTOMATION_RUN_STATUS_STARTING = 1;
+  AUTOMATION_RUN_STATUS_WORKING = 2;
+  AUTOMATION_RUN_STATUS_FINISHED = 3;
+  AUTOMATION_RUN_STATUS_STOPPED = 4;
+  AUTOMATION_RUN_STATUS_FAILED = 5;
+  AUTOMATION_RUN_STATUS_INTERRUPTED = 6;
+  // Each value below is a line of the list that says why an event started no run.
+  AUTOMATION_RUN_STATUS_SKIPPED = 7; // A time while a run was in the way.
+  AUTOMATION_RUN_STATUS_MISSED = 8;  // A time while the machine was off.
+  AUTOMATION_RUN_STATUS_CONDITION_NOT_MET = 9;
+  AUTOMATION_RUN_STATUS_CONDITION_FAILED = 10;
+  AUTOMATION_RUN_STATUS_TOO_FEW_CHANGES = 11; // A time of an Automation with tidies_memory.
+}
+
+// A worktree or a scratch folder of a run that the cleanup did not delete.
+message AutomationRunFolder {
+  string path = 1;
+  string reason = 2; // Such as "2 changed files", or a standalone failure sentence when deletion_failed is true.
+  bool scratch = 3;  // Otherwise it is a worktree.
+  string agent_title = 4; // Of an agent or a terminal that the run opened. Empty: the own agent.
+  bool deletion_failed = 5; // True when reason reports a failed deletion rather than why the worktree stays.
+}
+
+// One line of the list of the runs: a run, or an event that started none.
+message AutomationRun {
+  string run_id = 1;
+  string automation_id = 2;
+  string event_id = 3; // Empty: by hand.
+  AutomationRunStatus status = 4;
+  string agent_id = 5; // Empty after the cleanup, and in a line without a run.
+  string branch = 6;
+  string title = 7; // Of its event.
+  // What started it.
+  google.protobuf.Timestamp planned_at = 8; // With a time.
+  optional int32 exit_code = 9;             // With a check.
+  string text = 10; // The output of the check, or the text of Run Now. With CONDITION_FAILED: empty.
+  string last_reply = 11; // Of the last turn.
+  string failure = 12; // Why it failed. With CONDITION_FAILED: the last lines of the condition.
+  bool waits_for_user = 13; // With STARTING or WORKING.
+  int32 added_lines = 14;
+  int32 deleted_lines = 15;
+  // A line without a run starts with the first question or decision, and ended_at is the last one.
+  google.protobuf.Timestamp started_at = 16;
+  google.protobuf.Timestamp ended_at = 17;
+  // The time limit. Absent while the run waits for the user, after its programs closed, and
+  // after an input of the user.
+  google.protobuf.Timestamp deadline = 18;
+  repeated AutomationRunFolder kept_folders = 19;
+  bool program_open = 20; // After the end: an agent of the run can still wake up.
+  bool user_wrote = 21;   // No time limit and no cleanup.
+  // What was different, such as "It worked without the MCP servers of the project, because GitHub Copilot
+  // does not trust ~/src/payments-api.", or why a time was skipped.
+  string notice = 22;
+}
+
+message ListAutomationsRequest {}
+// Also the ones with AUTOMATION_NEWS_DELETED. A client shows these only in Needs Attention and with
+// `automation list --deleted`.
+message ListAutomationsResponse { repeated Automation automations = 1; }
+
+message GetAutomationRequest { string automation_id = 1; }
+message GetAutomationResponse {
+  Automation automation = 1;
+  AutomationSpec spec = 2;
+  string file = 3; // The file of `leapmux automation apply`, as YAML.
+  // The newest first: the newest 19, and always number 1. Automation.earlier_versions counts all of them.
+  repeated AutomationEarlierVersion earlier_versions = 4;
+  uint32 scratch_folders = 5; // Of its runs that still exist. The dialog of a deletion asks about them.
+  // Net differences from version 1 to the present version when earlier_versions > 1. For a deleted
+  // Automation, this compares version 1 to the last version before the deletion.
+  repeated AutomationDifference total_differences = 6;
+}
+
+message ListAutomationVersionsRequest {
+  string automation_id = 1;
+  // Return versions with number < before_version. 0 starts from the newest version.
+  uint32 before_version = 2;
+  uint32 page_size = 3; // 0 means 20. A page has at most 100.
+}
+message ListAutomationVersionsResponse {
+  repeated AutomationEarlierVersion versions = 1; // The newest first.
+  bool has_more = 2;
+}
+
+message SaveAutomationRequest {
+  // Chosen by the caller for a new one. A repeated creation with the same ID and the same
+  // spec returns the first result.
+  string automation_id = 1;
+  // 0 creates it. Otherwise, the revision that the caller read. Aborted means that it is another one now.
+  uint64 expected_revision = 2;
+  AutomationSpec spec = 3;
+}
+// One fault of a save.
+message AutomationFault {
+  string field = 1; // Its place in the file, such as "name" or "events[0].every". Empty: the whole Automation.
+  string text = 2;
+}
+message SaveAutomationResponse {
+  Automation automation = 1; // Absent with faults.
+  repeated AutomationFault faults = 2; // Not empty: nothing was saved. All of them, in the order of the file.
+}
+
+// Gives back an earlier version with its state, also of an Automation with AUTOMATION_NEWS_DELETED.
+message RestoreAutomationRequest {
+  string automation_id = 1;
+  uint32 version = 2; // AutomationEarlierVersion.number. 0 means 1.
+  uint64 expected_revision = 3; // As in SaveAutomationRequest.
+}
+message RestoreAutomationResponse {
+  Automation automation = 1; // Absent with faults.
+  repeated AutomationFault faults = 2; // Not empty: nothing changed.
+}
+
+// The next start of a schedule that is not saved yet, for the form and for a dry run.
+message PreviewAutomationTimeRequest { AutomationSchedule time = 1; }
+message PreviewAutomationTimeResponse {
+  google.protobuf.Timestamp planned_at = 1;
+  // The end of its range. It equals planned_at without a random delay, and it always comes before the next
+  // planned time.
+  google.protobuf.Timestamp latest_at = 2;
+  string fault = 3; // Why the schedule is wrong. The two times are absent then.
+}
+
+message ChangeAutomationStateRequest {
+  string automation_id = 1;
+  AutomationChangeKind kind = 2; // PAUSE, RESUME, or DELETE.
+  // Also each Automation of this Worker that has automation_id among its ancestors. The
+  // Worker need not store automation_id itself, so a client asks each online Worker.
+  bool family = 3;
+  // With DELETE: also the scratch folders of the runs of automation_id, with every file in them. The
+  // ones of the family stay. An agent gets PermissionDenied, as for DeleteScratchFolder.
+  bool delete_scratch = 4;
+}
+message ChangeAutomationStateResponse {
+  uint32 changed = 1;
+  uint32 others_go_on = 2; // Members of the family on this Worker that did not change.
+  repeated AutomationRunFolder kept_folders = 3; // With delete_scratch: the ones that stay, and why.
+}
+
+message RunAutomationRequest {
+  string automation_id = 1;
+  // Chosen by the caller. It becomes the ID of the new run, or the input ID of the message, so a repeated
+  // call starts nothing twice.
+  string request_id = 2;
+  // Data for the agent, not an instruction. Without a text, the call is refused while a run by hand works.
+  // With one, the text goes to the agent of this run as a message of the caller.
+  string text = 3;
+}
+message RunAutomationResponse { AutomationRun run = 1; } // The new run, or the one that got the message.
+
+message StopAutomationRunRequest { string run_id = 1; }
+message StopAutomationRunResponse { AutomationRun run = 1; }
+
+// Handle an event at once: Resume of a paused event, and Try Again of a check or of the condition. The
+// answer comes when the round ended.
+message RetryAutomationEventRequest {
+  string automation_id = 1;
+  string event_id = 2; // Empty: each event whose run the failed condition stopped.
+}
+message RetryAutomationEventResponse {}
+
+message ListAutomationRunsRequest {
+  string automation_id = 1;
+  string before_run_id = 2;
+  uint32 page_size = 3; // 0 means 50. A page has at most 200.
+}
+message ListAutomationRunsResponse {
+  repeated AutomationRun runs = 1; // The newest first.
+  bool has_more = 2;
+}
+
+enum AutomationAnswer {
+  AUTOMATION_ANSWER_UNSPECIFIED = 0; // The command gave no answer. The failure says why.
+  AUTOMATION_ANSWER_NO_RUN = 1;      // A check without a problem, or a condition that is not met.
+  AUTOMATION_ANSWER_RUN = 2;         // A check that found a problem, or a condition that is met.
+}
+// How a check or a condition ended.
+message AutomationCommandOutcome {
+  AutomationAnswer answer = 1;
+  optional int32 exit_code = 2;
+  bool timed_out = 3;
+  string failure = 4; // Empty with an answer.
+  string output = 5;  // The last lines. The agent of a run gets the ones of a check.
+  uint32 duration_ms = 6;
+}
+// Runs one command as the engine does, and changes nothing.
+message TestAutomationCommandRequest {
+  oneof command {
+    AutomationCheck check = 1;
+    AutomationCondition only_if = 2;
+  }
+  AgentLaunch launch = 3; // For the folder.
+}
+message TestAutomationCommandResponse { AutomationCommandOutcome outcome = 1; }
+
+message SetAutomationNoticeRequest {
+  string automation_id = 1;
+  oneof change {
+    // "news", "condition", "run/<run_id>" for the alert of one run that failed or reached its limit, as
+    // Open sends it, or "runs/<run_id>" for this one and the ones of all runs that ended before it, as
+    // Dismiss sends it. A newer one stays.
+    string dismiss = 2;
+    AutomationSnooze snooze = 3; // An absent time ends it.
+  }
+  // Of Automation.revision that the entry showed. A later news stays, and the answer is Aborted. The
+  // entry of a run does not need it.
+  uint64 expected_revision = 4;
+}
+message SetAutomationNoticeResponse {}
+
+message GetAutomationSettingsRequest {}
+message AutomationSettings { uint32 keep_runs = 1; } // 0 keeps every run.
+message GetAutomationSettingsResponse { AutomationSettings settings = 1; }
+message SetAutomationSettingsRequest {
+  AutomationSettings settings = 1;
+  bool dry_run = 2; // Only count.
+}
+// How many runs the setting deletes now. After a save without a connection to the Hub, it is 0, because only
+// the Hub knows the pinned tabs, and the cleanup waits for it. A dry run fails then.
+message SetAutomationSettingsResponse { uint32 deleted_runs = 1; }
+
+// WorkerAutomationService manages the Automations that this Worker stores and runs.
+service WorkerAutomationService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc ListAutomations(ListAutomationsRequest) returns (ListAutomationsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+  rpc GetAutomation(GetAutomationRequest) returns (GetAutomationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+  rpc ListAutomationVersions(ListAutomationVersionsRequest) returns (ListAutomationVersionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+  rpc ListAutomationRuns(ListAutomationRunsRequest) returns (ListAutomationRunsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+  rpc GetAutomationSettings(GetAutomationSettingsRequest) returns (GetAutomationSettingsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+  rpc PreviewAutomationTime(PreviewAutomationTimeRequest) returns (PreviewAutomationTimeResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+  // Each change by an agent sets the news.
+  rpc SaveAutomation(SaveAutomationRequest) returns (SaveAutomationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc ChangeAutomationState(ChangeAutomationStateRequest) returns (ChangeAutomationStateResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc RestoreAutomation(RestoreAutomationRequest) returns (RestoreAutomationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc RunAutomation(RunAutomationRequest) returns (RunAutomationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc StopAutomationRun(StopAutomationRunRequest) returns (StopAutomationRunResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc TestAutomationCommand(TestAutomationCommandRequest) returns (TestAutomationCommandResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc RetryAutomationEvent(RetryAutomationEventRequest) returns (RetryAutomationEventResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  // Every call below refuses an agent.
+  rpc SetAutomationNotice(SetAutomationNoticeRequest) returns (SetAutomationNoticeResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+  rpc SetAutomationSettings(SetAutomationSettingsRequest) returns (SetAutomationSettingsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_WRITE };
+  }
+}

@@ -144,11 +144,7 @@ func ReadPermissionPrompt(input agent.ControlRequestInput) *leapmuxv1.Permission
 	}
 	toolCall := compact
 	if compact != nil {
-		if row, ok := input.SpanRequest(permissionToolSpanID(input.Payload)); ok {
-			if request, ok := providerkit.RawObject(row.Original); ok {
-				toolCall = resolveToolCall(compact, request)
-			}
-		}
+		toolCall = permissionToolCall(input, compact)
 	}
 	kind, _ := providerkit.RawString(toolCall["kind"])
 	title, _ := providerkit.RawString(toolCall["title"])
@@ -164,7 +160,161 @@ func ReadPermissionPrompt(input agent.ControlRequestInput) *leapmuxv1.Permission
 			permission.Command, _ = providerkit.RawString(rawInput["command"])
 		}
 	}
+	if permission.GetInputJson() == "" {
+		permission.Call = &leapmuxv1.PermissionCall{Incomplete: true}
+	}
+	permission.FileChanges = requestedFileChanges(kind, toolCall)
 	return permission
+}
+
+// requestedFileChanges returns what a tool call asks to change in files, or nil for a call that changes none. The kind
+// of the call says what it does. The protocol has a content block for a difference, and the arguments belong to the
+// runtime.
+//
+// A difference block counts for every kind. The locations of a call that reads, or that runs a command, are no changes.
+func requestedFileChanges(kind string, toolCall map[string]json.RawMessage) *leapmuxv1.RequestedFileChanges {
+	arguments := toolCall[contracts.ACPSupplementRequestRawInput]
+	requested := fileChangesOfKind(kind, arguments)
+	if blocks := differenceBlocks(toolCall["content"]); len(blocks) > 0 {
+		requested = withDifferenceBlocks(requested, blocks, arguments)
+	}
+	if changesNoFile(kind) {
+		return requested
+	}
+	return providerkit.FileChangesWithFiles(requested, locationsOf(toolCall["locations"]), arguments)
+}
+
+// changesNoFile reports whether the calls of a kind only read something, or run a command.
+func changesNoFile(kind string) bool {
+	switch kind {
+	case contracts.ACPToolKindRead, contracts.ACPToolKindSearch, contracts.ACPToolKindFetch, contracts.ACPToolKindThink, contracts.ACPToolKindExecute:
+		return true
+	default:
+		return false
+	}
+}
+
+// fileChangesOfKind returns the changes that the arguments of a call state, or nil for none.
+func fileChangesOfKind(kind string, arguments json.RawMessage) *leapmuxv1.RequestedFileChanges {
+	switch {
+	case changesNoFile(kind):
+		return nil
+	case kind == contracts.ACPToolKindEdit || kind == contracts.ACPToolKindWrite:
+		return providerkit.FileChangesOfArguments(arguments)
+	case kind == toolKindDelete:
+		return providerkit.FileDeletionOfArguments(arguments)
+	case kind == toolKindMove:
+		return providerkit.FileMoveOfArguments(arguments)
+	default:
+		return providerkit.FileChangesOfUnknownTool(arguments)
+	}
+}
+
+// locationsOf reads the files that a call is about: `[{path, line}]`.
+func locationsOf(locations json.RawMessage) []string {
+	elements, _ := providerkit.RawArray(locations)
+	files := make([]string, 0, len(elements))
+	for _, element := range elements {
+		files = append(files, providerkit.StringField(element, "path"))
+	}
+	return files
+}
+
+// The kinds of the protocol that no other reader needs.
+const (
+	toolKindDelete = "delete"
+	toolKindMove   = "move"
+)
+
+// differenceBlocks returns the difference blocks of a tool call: `{type: "diff", path, oldText, newText}`.
+func differenceBlocks(content json.RawMessage) []json.RawMessage {
+	blocks, _ := providerkit.RawArray(content)
+	return slices.DeleteFunc(blocks, func(block json.RawMessage) bool {
+		return providerkit.StringField(block, contracts.ACPContentBlockType) != "diff"
+	})
+}
+
+// withDifferenceBlocks returns the changes of a call with its difference blocks. requested has the changes that the
+// arguments state, or it is nil. A block that says more than its change stays visible as it is.
+func withDifferenceBlocks(requested *leapmuxv1.RequestedFileChanges, blocks []json.RawMessage, arguments json.RawMessage) *leapmuxv1.RequestedFileChanges {
+	content := providerkit.JSONText(blocks)
+	differences, isComplete := providerkit.ListedChanges(content, differenceOf)
+	if slices.ContainsFunc(differences, func(difference *leapmuxv1.RequestedFileChange) bool { return difference.GetPath() == "" }) {
+		// The other blocks alone would look complete.
+		differences, isComplete = nil, false
+	}
+	switch {
+	case requested.GetPatch() != "":
+		// A patch states every file. The blocks can leave out a deletion and the target of a move, as the ones of Devin do.
+		isComplete = isComplete && !slices.ContainsFunc(differences, func(difference *leapmuxv1.RequestedFileChange) bool {
+			return !providerkit.ShowsFile(requested, difference.GetPath())
+		})
+	case slices.ContainsFunc(requested.GetChanges(), isDeletionOrMove):
+		// No block says that a file goes away or that it moves, so the change of the arguments stays.
+		isComplete = false
+	case len(differences) > 0 || requested == nil:
+		requested = providerkit.FileChangesWithDifferences(requested, differences, arguments)
+	}
+	if !isComplete {
+		providerkit.AddOtherArgument(requested, "content", content)
+	}
+	return requested
+}
+
+func isDeletionOrMove(change *leapmuxv1.RequestedFileChange) bool {
+	switch change.GetOperation() {
+	case leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_DELETE, leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_MOVE:
+		return true
+	default:
+		return false
+	}
+}
+
+// differenceOf reads one difference block. The old text is absent for a new file, and nothing proves that each runtime
+// leaves it out only then, so such a block counts as a write.
+func differenceOf(block *providerkit.OrderedObject) *leapmuxv1.RequestedFileChange {
+	// The protocol keeps _meta for the data of a program, and no other program may rely on it. Devin counts the lines there.
+	block.Delete(contracts.ACPContentBlockType, "_meta")
+	path, _ := block.TakeString("path")
+	change := &leapmuxv1.RequestedFileChange{Path: path, Operation: leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_EDIT}
+	after, hasAfter := block.TakeString("newText")
+	if !hasAfter {
+		// An absent text is not an empty one, so the change then states none, and the old text stays in the block.
+		return change
+	}
+	if before, exists := block.TakeString("oldText"); exists {
+		change.Text = &leapmuxv1.RequestedFileChange_Replacement{Replacement: &leapmuxv1.TextReplacement{Before: before, After: after}}
+	} else {
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_WRITE
+		change.Text = &leapmuxv1.RequestedFileChange_Whole{Whole: after}
+	}
+	return change
+}
+
+// PermissionShellCommand returns the command of a permission to run a shell command, for a provider
+// that implements agent.Provider.ShellCommandOf with it. The base answers false for every request,
+// because the protocol does not say what else a runtime puts into its arguments.
+func PermissionShellCommand(input agent.ControlRequestInput) (string, bool) {
+	method, _ := ReadControlRequestEnvelope(input.Payload)
+	compact := PermissionToolCall(input.Payload)
+	if method != MethodSessionRequestPermission || compact == nil {
+		return "", false
+	}
+	toolCall := permissionToolCall(input, compact)
+	if kind, _ := providerkit.RawString(toolCall["kind"]); kind != contracts.ACPToolKindExecute {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(toolCall[contracts.ACPSupplementRequestRawInput])
+}
+
+// permissionToolCall merges the compact tool call of a permission with the row of that call.
+func permissionToolCall(input agent.ControlRequestInput, compact map[string]json.RawMessage) map[string]json.RawMessage {
+	if row, ok := input.SpanRequest(permissionToolSpanID(input.Payload)); ok {
+		if request, ok := providerkit.RawObject(row.Original); ok {
+			return resolveToolCall(compact, request)
+		}
+	}
+	return compact
 }
 
 // WithRefusal completes a runtime's option list so that a client can always

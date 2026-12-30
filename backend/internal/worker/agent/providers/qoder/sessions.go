@@ -168,7 +168,7 @@ func readQoderSession(entry sessionstore.Entry, workingDir string) (agent.Stored
 	}
 	return agent.StoredSession{
 		Handle:    strings.TrimSuffix(entry.Name, ".jsonl"),
-		Title:     sessionstore.TrimTitle(title.best(firstPrompt.result())),
+		Title:     title.best(firstPrompt.result()),
 		UpdatedAt: entry.ModTime,
 	}, true
 }
@@ -198,7 +198,7 @@ func (c *qoderTitleCandidates) take(rec qoderTranscriptRecord) {
 // 1.1.65): the title the user set, then the title the model wrote, then the
 // last prompt, then the first user message.
 func (c qoderTitleCandidates) best(firstPrompt string) string {
-	return sessionstore.FirstNonBlank(c.custom, c.ai, c.lastPrompt, firstPrompt)
+	return sessionstore.Title(c.custom, c.ai, c.lastPrompt, firstPrompt)
 }
 
 // qoderFirstPrompt finds the first user message of a session the way Qoder's

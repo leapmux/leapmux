@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -411,11 +412,15 @@ func checkCloseBeforePush(s *session, got tabTarget, topology tabCloseTopology) 
 	if err := checkNoPinnedTabs(complete.State, topology.all()); err != nil {
 		return err
 	}
-	sections, err := s.loadArchivedSectionIndex()
+	sections, err := s.listSections()
 	if err != nil {
+		// A narrow credential can close a tab without a look at the sections.
+		if connect.CodeOf(err) == connect.CodePermissionDenied {
+			return nil
+		}
 		return err
 	}
-	if sections.isArchived(got.WorkspaceID) {
+	if indexSections(sections).isArchived(got.WorkspaceID) {
 		return cli.Newf(cli.CodeConflict, "workspace %s is archived; unarchive it first", got.WorkspaceID)
 	}
 	return nil
@@ -582,11 +587,11 @@ func closeTabOnWorker(s *session, w workerCall, lc *layoutCall, got tabTarget, t
 		return nil, err
 	}
 
-	// Worker-side teardown always passes WORKTREE_ACTION_KEEP. Reviewed worktree
+	// Worker-side teardown never passes WORKTREE_ACTION_REMOVE. Reviewed worktree
 	// deletion runs afterwards through WorkerGitService.RemoveReviewedWorktree
 	// using the checkout review's removal_selection_id so tracked and untracked
 	// linked worktrees share one verification path.
-	closeResp, closeErr := dispatchWorkerClose(ctx, callWorker, newCloseOutcomeWatch(lc.c, w), got.WorkerID, got.ID, tt, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP)
+	closeResp, closeErr := dispatchWorkerClose(ctx, callWorker, newCloseOutcomeWatch(lc.c, w), got.WorkerID, got.ID, tt, wt.answer())
 	// The Worker retires any late native views. Report its result alongside the
 	// native views already closed by the acknowledged layout batch.
 	subagents := slices.Clone(closeResp.GetDescendantAgentIds())
@@ -740,6 +745,16 @@ const (
 	closeWorktreePush        tabCloseWorktree = "push"
 	closeWorktreeDiscard     tabCloseWorktree = "discard"
 )
+
+// answer is what the close tells the Worker about the worktree. keep and push
+// both leave it in place because the user said so. discard deletes it after the
+// close, and the Worker can still refuse that, so the close carries no answer.
+func (w tabCloseWorktree) answer() leapmuxv1.WorktreeAction {
+	if w == closeWorktreeKeep || w == closeWorktreePush {
+		return leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP
+	}
+	return leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED
+}
 
 var tabCloseWorktreeMap = map[string]tabCloseWorktree{
 	"keep":    closeWorktreeKeep,

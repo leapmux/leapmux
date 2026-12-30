@@ -49,7 +49,8 @@ func TestRegistry_KnowsEverySupportedMethod(t *testing.T) {
 		leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure,
 		leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure,
 		leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure,
-		leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure,
+		leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure,
+		leapmuxv1connect.WorkspaceServiceSetWorkspacePinnedProcedure,
 		leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure,
 		leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure,
 		// SectionService surface.

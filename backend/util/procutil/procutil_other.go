@@ -39,3 +39,11 @@ func DetachFromTerminal(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Foreground = false
 	cmd.SysProcAttr.Setctty = false
 }
+
+// KillProcessGroup sends SIGKILL to the process group with leader pid.
+// Use only for processes started in their own session or process group (such as via DetachFromTerminal).
+func KillProcessGroup(pid int) {
+	if pid > 0 {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+}

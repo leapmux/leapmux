@@ -92,7 +92,7 @@ func testScratchWindowsHandoffFailure(t *testing.T, level, failure string) {
 		return os.Mkdir(to, 0700)
 	}}
 
-	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Scratch: true, Creation: creationIntent("windows-scratch-failure")}, writer)
+	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Launch: &pb.AgentLaunch{Scratch: true}, Creation: creationIntent("windows-scratch-failure")}, writer)
 	require.Len(t, writer.rejections(), 1)
 	require.Equal(t, pb.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED, writer.rejections()[0].reason)
 	require.Zero(t, countAgentRows(t, svc))

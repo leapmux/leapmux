@@ -2,8 +2,10 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -12,9 +14,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/util/pathutil"
 
 	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -103,6 +108,7 @@ func TestTabCreation_PreservesEveryResourceWhilePublicationWaits(t *testing.T) {
 				row, err := svc.Queries.GetAgentByID(t.Context(), "pending")
 				require.NoError(t, err)
 				assert.False(t, row.ClosedAt.Valid)
+				assert.Equal(t, "workspace", row.WorkspaceID, "a new agent knows the workspace of its placement")
 			case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 				row, err := svc.Queries.GetTerminal(t.Context(), "pending")
 				require.NoError(t, err)
@@ -147,8 +153,11 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 	}
 	workingDir := t.TempDir()
 	request := &leapmuxv1.OpenAgentRequest{
-		Creation: creationIntent(generated), WorkingDir: workingDir,
-		AdditionalDirs: []string{pathutil.Canonicalize(t.TempDir()), pathutil.Canonicalize(t.TempDir())}, InitialMessage: new("Inspect both folders"),
+		Creation: creationIntent(generated),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:     workingDir,
+			AdditionalDirs: []string{pathutil.Canonicalize(t.TempDir()), pathutil.Canonicalize(t.TempDir())},
+		}, InitialMessage: new("Inspect both folders"),
 	}
 	first := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, request, first)
@@ -181,7 +190,7 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 	require.NoError(t, err)
 	assert.Equal(t, []string{generated}, storedAgentIDs, "the repeated dispatch stores no second agent")
 	altered := proto.CloneOf(request)
-	altered.AdditionalDirs[0], altered.AdditionalDirs[1] = altered.AdditionalDirs[1], altered.AdditionalDirs[0]
+	altered.Launch.AdditionalDirs[0], altered.Launch.AdditionalDirs[1] = altered.Launch.AdditionalDirs[1], altered.Launch.AdditionalDirs[0]
 	alteredWriter := newTestWriter()
 	dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, altered, alteredWriter)
 	rejection := requireRejection(t, alteredWriter, codes.FailedPrecondition)
@@ -193,7 +202,7 @@ func TestTabCreation_ReplaysASharedRequestOnceAndRejectsAnAlteredRequest(t *test
 	require.NoError(t, err)
 	require.Len(t, queue.Items, 1)
 	assert.Equal(t, request.GetInitialMessage(), queue.Items[0].TextPreview)
-	assert.Equal(t, request.AdditionalDirs, secondResult.GetAgent().GetAdditionalDirs())
+	assert.Equal(t, request.Launch.AdditionalDirs, secondResult.GetAgent().GetAdditionalDirs())
 }
 
 func TestTabCreation_PreservesTerminalResizeAcrossPublication(t *testing.T) {
@@ -246,7 +255,7 @@ func TestTabCreation_PreservesTerminalResizeAcrossPublication(t *testing.T) {
 
 func testProcessCreation(kind leapmuxv1.TabType, id, workingDir string) (string, proto.Message) {
 	if kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
-		return leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent(id), WorkingDir: workingDir}
+		return leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent(id), Launch: &leapmuxv1.AgentLaunch{WorkingDir: workingDir}}
 	}
 	return leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creationIntent(id)}, WorkingDir: workingDir, Cols: 80, Rows: 25}
 }
@@ -640,4 +649,472 @@ func TestTabCreationInterruptedWaiterPreservesUncertainResult(t *testing.T) {
 	dispatchWithContext(dispatcher, ctx, method, request, retry)
 	requireNoRejection(t, retry)
 	require.Equal(t, 1, countAgentRows(t, svc))
+}
+
+// awaitCreationRecovery waits until the recovery of the creations has no work left.
+func awaitCreationRecovery(t *testing.T, svc *Service) {
+	t.Helper()
+	testutil.RequireEventually(t, func() bool {
+		svc.creations.mu.Lock()
+		defer svc.creations.mu.Unlock()
+		return !svc.creations.recoveryRunning
+	}, "the recovery of the creations did not finish")
+}
+
+func refusedByHub(message string) *leapmuxv1.PublishTabResponse {
+	return &leapmuxv1.PublishTabResponse{Outcome: &leapmuxv1.PublishTabResponse_Rejected{Rejected: &leapmuxv1.RejectedTabPublication{
+		Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, Message: message,
+	}}}
+}
+
+// scratchCreationRequest opens a tab that starts in a new scratch folder.
+func scratchCreationRequest(kind leapmuxv1.TabType, intent *leapmuxv1.TabCreation) (string, proto.Message) {
+	if kind == leapmuxv1.TabType_TAB_TYPE_AGENT {
+		return leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: intent, Launch: &leapmuxv1.AgentLaunch{Scratch: true}}
+	}
+	return leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: intent}, Scratch: true}
+}
+
+// scratchFolders returns the path of each scratch folder that the Worker lists, by its ID.
+func scratchFolders(t *testing.T, svc *Service) map[string]string {
+	t.Helper()
+	base, err := svc.scratchBase()
+	require.NoError(t, err)
+	rows, err := svc.Queries.ListScratchFolders(t.Context(), db.ListScratchFoldersParams{OwnerUserID: svc.RegisteredBy().String(), PageSize: 10})
+	require.NoError(t, err)
+	folders := make(map[string]string, len(rows))
+	for _, row := range rows {
+		folders[row.ScratchID] = filepath.Join(base, row.ScratchID)
+	}
+	return folders
+}
+
+func TestScratch_ARefusedCreationRemovesItsFolder(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
+		t.Run(kind.String(), func(t *testing.T) {
+			t.Parallel()
+			svc, dispatcher, _ := setupTestService(t)
+			defer drainAllInFlight(svc)
+			starts := failCreationProcessStarts(svc)
+			var pending map[string]string
+			svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+				pending = scratchFolders(t, svc)
+				return refusedByHub("The workspace is archived. Unarchive it first."), nil
+			}
+			method, request := scratchCreationRequest(kind, creationIntent("refused"))
+			writer := newTestWriter()
+			dispatch(dispatcher, method, request, writer)
+			require.Contains(t, requireRejection(t, writer, codes.Aborted).message, "The workspace is archived.")
+			awaitCreationRecovery(t, svc)
+
+			require.Len(t, pending, 1, "the folder exists before the Hub answers")
+			for _, folder := range pending {
+				assert.NoDirExists(t, folder)
+			}
+			assert.Empty(t, scratchFolders(t, svc), "the user finds no folder of a tab that never opened")
+			assert.Zero(t, starts.Load())
+			row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: "refused"})
+			require.NoError(t, err)
+			assert.Equal(t, creationRejected, row.State)
+			assert.False(t, row.TeardownPending)
+		})
+	}
+}
+
+// requireRefusalSettled checks that the recovery has no work left for a refused creation.
+func requireRefusalSettled(t *testing.T, svc *Service, tabID string) {
+	t.Helper()
+	row, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: svc.RegisteredBy().String(), WorkerID: svc.WorkerID, TabID: tabID})
+	require.NoError(t, err)
+	assert.Equal(t, creationRejected, row.State)
+	assert.False(t, row.TeardownPending)
+	assert.Empty(t, row.CreatedScratchID)
+	present, err := tabResourcePresent(t.Context(), svc.Queries, svc.RegisteredBy(), leapmuxv1.TabType(row.TabType), tabID)
+	require.NoError(t, err)
+	assert.False(t, present, "the refused tab is closed")
+}
+
+func TestScratch_ARefusedCreationKeepsAFolderInUse(t *testing.T) {
+	t.Parallel()
+	for name, use := range map[string]func(t *testing.T, svc *Service, folder string){
+		"a file": func(t *testing.T, _ *Service, folder string) {
+			require.NoError(t, os.WriteFile(filepath.Join(folder, ".hidden"), nil, 0o600))
+		},
+		"an empty subfolder": func(t *testing.T, _ *Service, folder string) {
+			require.NoError(t, os.Mkdir(filepath.Join(folder, "notes"), 0o700))
+		},
+		"another tab": func(t *testing.T, svc *Service, folder string) { createTerminalForPath(t, svc, "other", folder) },
+		"another folder in its place": func(t *testing.T, _ *Service, folder string) {
+			require.NoError(t, os.Rename(folder, folder+"-moved"))
+			require.NoError(t, os.Mkdir(folder, 0o700))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc, dispatcher, _ := setupTestService(t)
+			defer drainAllInFlight(svc)
+			failCreationProcessStarts(svc)
+			svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+				return refusedByHub("refused"), nil
+			}
+			// Hold refusal recovery until dispatch returns and releases its
+			// launch directory guards; Windows refuses os.Rename on a folder
+			// that still has an open os.OpenRoot handle.
+			holdRecovery := true
+			svc.creations.mu.Lock()
+			svc.creations.recoveryRunning = true
+			svc.creations.mu.Unlock()
+			releaseRecovery := func() {
+				if !holdRecovery {
+					return
+				}
+				holdRecovery = false
+				svc.creations.mu.Lock()
+				svc.creations.recoveryRunning = false
+				svc.creations.recoveryAgain = false
+				svc.creations.mu.Unlock()
+			}
+			defer releaseRecovery()
+
+			method, request := scratchCreationRequest(leapmuxv1.TabType_TAB_TYPE_AGENT, creationIntent("refused"))
+			writer := newTestWriter()
+			dispatch(dispatcher, method, request, writer)
+			requireRejection(t, writer, codes.Aborted)
+
+			folders := scratchFolders(t, svc)
+			require.Len(t, folders, 1)
+			for _, folder := range folders {
+				use(t, svc, folder)
+			}
+			releaseRecovery()
+			svc.TriggerTabCreationRecovery()
+			awaitCreationRecovery(t, svc)
+
+			for _, folder := range folders {
+				assert.DirExists(t, folder)
+			}
+			assert.Equal(t, folders, scratchFolders(t, svc), "the user still finds the folder")
+			requireRefusalSettled(t, svc, "refused")
+		})
+	}
+}
+
+// The folder of an earlier tab does not belong to the refused creation, also not while it is empty.
+func TestScratch_ARefusedCreationKeepsTheFolderOfAnEarlierTab(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL} {
+		svc, dispatcher, _ := setupTestService(t)
+		failCreationProcessStarts(svc)
+		scratchID, path := newScratchFolder(t, svc)
+		svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+			return refusedByHub("refused"), nil
+		}
+		method, request := creationRequestForTest(t, kind, "refused", path)
+		writer := newTestWriter()
+		dispatch(dispatcher, method, request, writer)
+		requireRejection(t, writer, codes.Aborted)
+		awaitCreationRecovery(t, svc)
+		assert.DirExists(t, path, kind.String())
+		assert.Equal(t, map[string]string{scratchID: path}, scratchFolders(t, svc), kind.String())
+		requireRefusalSettled(t, svc, "refused")
+		drainAllInFlight(svc)
+	}
+}
+
+// The Worker can stop between each two steps after the refusal. The next start does the open steps.
+func TestScratch_ARefusedFolderGoesAfterARestart(t *testing.T) {
+	t.Parallel()
+	const tabID = "refused"
+	for name, stop := range map[string]struct {
+		// trigger makes the step fail before which the Worker stops.
+		trigger string
+		reached func(svc *Service, creation db.TabCreation, folder string) bool
+	}{
+		"before the refusal is stored": {
+			trigger: fmt.Sprintf(`CREATE TRIGGER fault BEFORE UPDATE OF state ON tab_creations WHEN NEW.state = %d BEGIN SELECT RAISE(ABORT, 'fault'); END`, creationRejected),
+			reached: func(_ *Service, creation db.TabCreation, _ string) bool {
+				return creation.State == creationPending
+			},
+		},
+		"before the tab is closed": {
+			trigger: `CREATE TRIGGER fault BEFORE UPDATE OF teardown_pending ON tab_creations WHEN NOT NEW.teardown_pending BEGIN SELECT RAISE(ABORT, 'fault'); END`,
+			reached: func(_ *Service, creation db.TabCreation, _ string) bool { return creation.TeardownPending },
+		},
+		"before the row of the folder goes": {
+			trigger: `CREATE TRIGGER fault BEFORE DELETE ON scratch_folders BEGIN SELECT RAISE(ABORT, 'fault'); END`,
+			reached: func(_ *Service, _ db.TabCreation, folder string) bool {
+				_, err := os.Lstat(folder)
+				return errors.Is(err, os.ErrNotExist)
+			},
+		},
+		"before the creation forgets the folder": {
+			trigger: `CREATE TRIGGER fault BEFORE UPDATE OF created_scratch_id ON tab_creations BEGIN SELECT RAISE(ABORT, 'fault'); END`,
+			reached: func(svc *Service, creation db.TabCreation, _ string) bool {
+				_, err := svc.Queries.GetScratchFolder(bgCtx(), db.GetScratchFolderParams{OwnerUserID: creation.UserID, ScratchID: creation.CreatedScratchID})
+				return errors.Is(err, sql.ErrNoRows)
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := creationOutcomeContext(t)
+			hub := newRecoveryPublicationHub(t)
+			directory := t.TempDir()
+			path := filepath.Join(directory, "worker.db")
+			oldDatabase := openRecoveryDatabase(t, path)
+			_, err := oldDatabase.ExecContext(ctx, stop.trigger)
+			require.NoError(t, err)
+			cfg := hub.config(oldDatabase, directory)
+			refused := make(chan struct{}, 64)
+			cfg.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+				refused <- struct{}{}
+				return refusedByHub("The workspace is archived. Unarchive it first."), nil
+			}
+			old, dispatcher := newRecoveryService(t, cfg)
+			method, request := scratchCreationRequest(leapmuxv1.TabType_TAB_TYPE_AGENT, hub.intent(tabID))
+			var waiting sync.WaitGroup
+			waiting.Go(func() { dispatchRecoveryRequest(ctx, old, dispatcher, method, request, newTestWriter()) })
+			select {
+			case <-refused:
+			case <-ctx.Done():
+				t.Fatal("the creation did not ask the Hub")
+			}
+			key := db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: tabID}
+			var folder string
+			testutil.RequireEventually(t, func() bool {
+				creation, err := old.Queries.GetTabCreation(ctx, key)
+				if err != nil || creation.CreatedScratchID == "" {
+					return false
+				}
+				base, err := old.scratchBase()
+				folder = filepath.Join(base, creation.CreatedScratchID)
+				return err == nil && stop.reached(old, creation, folder)
+			}, "the Worker did not reach the step")
+			old.Shutdown()
+			waiting.Wait()
+			require.NoError(t, oldDatabase.Close())
+
+			database := openRecoveryDatabase(t, path)
+			_, err = database.ExecContext(ctx, "DROP TRIGGER fault")
+			require.NoError(t, err)
+			cfg = hub.config(database, directory)
+			cfg.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+				return refusedByHub("The workspace is archived. Unarchive it first."), nil
+			}
+			fresh, _ := newRecoveryService(t, cfg)
+			starts := failCreationProcessStarts(fresh)
+			fresh.TriggerTabCreationRecovery()
+			awaitCreationRecovery(t, fresh)
+			assert.NoDirExists(t, folder)
+			assert.Empty(t, scratchFolders(t, fresh))
+			assert.Zero(t, starts.Load())
+			requireRefusalSettled(t, fresh, tabID)
+		})
+	}
+}
+
+// The Hub keeps no receipt for an archived workspace. When the Worker stops before it stored the refusal, and the
+// workspace returns, the tab opens after all. So its folder must exist until the refusal is stored.
+func TestScratch_AForgottenRefusalKeepsTheFolderOfTheTab(t *testing.T) {
+	t.Parallel()
+	ctx := creationOutcomeContext(t)
+	hub := newRecoveryPublicationHub(t)
+	directory := t.TempDir()
+	path := filepath.Join(directory, "worker.db")
+	oldDatabase := openRecoveryDatabase(t, path)
+	_, err := oldDatabase.ExecContext(ctx, fmt.Sprintf(`CREATE TRIGGER fault BEFORE UPDATE OF state ON tab_creations WHEN NEW.state = %d BEGIN SELECT RAISE(ABORT, 'fault'); END`, creationRejected))
+	require.NoError(t, err)
+	cfg := hub.config(oldDatabase, directory)
+	refused := make(chan struct{}, 64)
+	cfg.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		refused <- struct{}{}
+		return refusedByHub("The workspace is archived. Unarchive it first."), nil
+	}
+	old, dispatcher := newRecoveryService(t, cfg)
+	method, request := scratchCreationRequest(leapmuxv1.TabType_TAB_TYPE_AGENT, hub.intent("returned"))
+	var waiting sync.WaitGroup
+	waiting.Go(func() { dispatchRecoveryRequest(ctx, old, dispatcher, method, request, newTestWriter()) })
+	// The second question proves that the Worker failed to store the first refusal.
+	for range 2 {
+		select {
+		case <-refused:
+		case <-ctx.Done():
+			t.Fatal("the creation did not ask the Hub")
+		}
+	}
+	old.Shutdown()
+	waiting.Wait()
+	require.NoError(t, oldDatabase.Close())
+
+	database := openRecoveryDatabase(t, path)
+	_, err = database.ExecContext(ctx, "DROP TRIGGER fault")
+	require.NoError(t, err)
+	fresh, _ := newRecoveryService(t, hub.config(database, directory))
+	started := make(chan agent.Options, 1)
+	fresh.startAgentFn = func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+		started <- opts
+		return nil, errors.New("the test provider fails startup")
+	}
+	require.NoError(t, fresh.ResolvePendingTabCreations(ctx))
+	fresh.AgentStartup.WaitForInFlight()
+	select {
+	case opts := <-started:
+		assert.DirExists(t, opts.WorkingDir)
+		assert.Equal(t, map[string]string{opts.ScratchID: opts.WorkingDir}, scratchFolders(t, fresh))
+	default:
+		t.Fatal("the tab did not start")
+	}
+}
+
+// A repetition gets the same answer from the Hub. So the creation ends with a permanent error, its tab goes,
+// and the recovery reaches the creations behind it.
+func TestPublish_EndsForAPermanentError(t *testing.T) {
+	t.Parallel()
+	const refusedID, nextID = "a-refused", "b-next"
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE} {
+		for _, code := range []connect.Code{connect.CodeFailedPrecondition, connect.CodeInvalidArgument} {
+			t.Run(kind.String()+"/"+code.String(), func(t *testing.T) {
+				t.Parallel()
+				ctx := creationOutcomeContext(t)
+				hub := newRecoveryPublicationHub(t)
+				directory := t.TempDir()
+				path := filepath.Join(directory, "worker.db")
+
+				// The Worker stops while both creations wait for a Hub that does not answer.
+				oldDatabase := openRecoveryDatabase(t, path)
+				cfg := hub.config(oldDatabase, directory)
+				asked := make(chan string, 64)
+				cfg.PublishTab = func(_ context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+					asked <- request.GetCreation().GetTabId()
+					return nil, connect.NewError(connect.CodeUnavailable, "the Hub is offline")
+				}
+				old, oldDispatcher := newRecoveryService(t, cfg)
+				var waiting sync.WaitGroup
+				for _, tabID := range []string{refusedID, nextID} {
+					method, request := recoveryCreationRequest(t, kind, hub.intent(tabID), directory)
+					waiting.Go(func() { dispatchRecoveryRequest(ctx, old, oldDispatcher, method, request, newTestWriter()) })
+					for id := ""; id != tabID; {
+						select {
+						case id = <-asked:
+						case <-ctx.Done():
+							t.Fatal("the creation did not ask the Hub")
+						}
+					}
+				}
+				old.Shutdown()
+				waiting.Wait()
+				require.NoError(t, oldDatabase.Close())
+
+				// Another request took the ID at the Hub in the meantime.
+				other := &leapmuxv1.TabPublication{Creation: hub.intent(refusedID), TabType: kind,
+					InitiatingAuthority: &leapmuxv1.TabPublication_InitiatingWorkerId{InitiatingWorkerId: hub.workerID}}
+				taken, err := hub.engine.PublishTab(ctx, hub.owner, hub.workerID, other, nil)
+				require.NoError(t, err)
+				require.NotNil(t, taken.GetPublished())
+
+				cfg = hub.config(openRecoveryDatabase(t, path), directory)
+				var refusals atomic.Int32
+				repeated := make(chan struct{}, 64)
+				var text string
+				cfg.PublishTab = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+					response, err := hub.engine.PublishTab(ctx, hub.owner, hub.workerID, request, nil)
+					if errors.Is(err, layout.ErrTabPublicationConflict) {
+						if refusals.Add(1) > 1 {
+							repeated <- struct{}{}
+						}
+						text = err.Error()
+						return nil, connect.NewError(code, err.Error())
+					}
+					return response, err
+				}
+				fresh, dispatcher := newRecoveryService(t, cfg)
+				starts := failCreationProcessStarts(fresh)
+				resolved := make(chan error, 1)
+				go func() { resolved <- fresh.ResolvePendingTabCreations(ctx) }()
+				select {
+				case err := <-resolved:
+					require.NoError(t, err)
+				case <-repeated:
+					t.Fatal("the Worker repeats a publication that the Hub refuses for good")
+				case <-ctx.Done():
+					t.Fatal("the recovery did not end")
+				}
+				awaitCreationRecovery(t, fresh)
+				fresh.AgentStartup.WaitForInFlight()
+				fresh.TerminalStartup.WaitForInFlight()
+
+				creation := func(tabID string) db.TabCreation {
+					row, err := fresh.Queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: hub.owner.String(), WorkerID: hub.workerID, TabID: tabID})
+					require.NoError(t, err)
+					return row
+				}
+				refused := creation(refusedID)
+				assert.EqualValues(t, 1, refusals.Load())
+				assert.Equal(t, creationRejected, refused.State)
+				assert.False(t, refused.TeardownPending, "the teardown of the refused tab ends")
+				assert.Contains(t, refused.FailureMessage, text, "the user reads the text of the Hub")
+				var receipt leapmuxv1.PublishTabResponse
+				require.NoError(t, proto.Unmarshal(refused.PublicationResult, &receipt))
+				assert.Equal(t, text, receipt.GetRejected().GetMessage())
+				present, err := tabResourcePresent(ctx, fresh.Queries, hub.owner, kind, refusedID)
+				require.NoError(t, err)
+				assert.False(t, present)
+				assert.Contains(t, hub.tabs(t), refusedID, "the tab of the other request stays")
+
+				assert.Equal(t, creationCommitted, creation(nextID).State, "the creation behind the refused one continues")
+				if kind != leapmuxv1.TabType_TAB_TYPE_FILE {
+					assert.EqualValues(t, 1, starts.Load())
+				}
+				method, request := recoveryCreationRequest(t, kind, hub.intent(refusedID), directory)
+				writer := newTestWriter()
+				dispatchRecoveryRequest(ctx, fresh, dispatcher, method, request, writer)
+				assert.Contains(t, requireRejection(t, writer, codes.Aborted).message, text)
+			})
+		}
+	}
+}
+
+// Every other error can pass, so the creation asks again. An error of the confirmation says nothing about the
+// publication that the Hub accepted before.
+func TestPublish_RepeatsEveryOtherError(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	svc, dispatcher, _ := setupTestService(t, withClock(clock))
+	trap, stop := testutil.NewTimerTraps(t, clock, tabCreationRetryTimerTag)
+	ctx := creationOutcomeContext(t)
+	passing := []error{errors.New("no connection"), context.DeadlineExceeded}
+	for code := connect.CodeCanceled; code <= connect.CodeUnauthenticated; code++ {
+		if code != connect.CodeInvalidArgument && code != connect.CodeFailedPrecondition {
+			passing = append(passing, connect.NewError(code, "this can pass"))
+		}
+	}
+	unconfirmed := []error{connect.NewError(connect.CodeFailedPrecondition, "unconfirmed"), connect.NewError(connect.CodeInvalidArgument, "unconfirmed")}
+	var publications, confirmations atomic.Int32
+	svc.PublishTab = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		if attempt := int(publications.Add(1)); attempt <= len(passing) {
+			return nil, passing[attempt-1]
+		}
+		return fixturePublishTab(ctx, request)
+	}
+	svc.ResolveTabPublication = func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
+		if attempt := int(confirmations.Add(1)); attempt <= len(unconfirmed) {
+			return nil, unconfirmed[attempt-1]
+		}
+		return fixtureResolveTabPublication(ctx, request)
+	}
+	method, request := creationRequestForTest(t, leapmuxv1.TabType_TAB_TYPE_FILE, "patient", t.TempDir())
+	writer, done := newTestWriter(), make(chan struct{})
+	go func() { defer close(done); dispatchWithContext(dispatcher, ctx, method, request, writer) }()
+	for range len(passing) + len(unconfirmed) {
+		require.Equal(t, time.Second, testutil.WaitForTimer(t, ctx, trap))
+		testutil.AdvanceAndAwaitStop(t, ctx, clock, time.Second, stop)
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("the creation did not finish")
+	}
+	requireNoRejection(t, writer)
+	assert.EqualValues(t, len(passing)+len(unconfirmed)+1, publications.Load())
 }

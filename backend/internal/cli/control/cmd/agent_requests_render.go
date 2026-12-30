@@ -24,7 +24,9 @@ func (l controlRequestList) RenderText(w io.Writer) error {
 		}
 		row.writeText(&buf)
 	}
-	_, err := io.WriteString(w, termsanitize.Text(buf.String()))
+	// The reader approves what stands here, and termsanitize drops a hidden character without a word. So each one gets
+	// its sign first, in every field.
+	_, err := io.WriteString(w, termsanitize.Text(visibleText(buf.String())))
 	return err
 }
 
@@ -64,14 +66,25 @@ func (r controlRequestRow) writeText(w *bytes.Buffer) {
 }
 
 func (p *permissionView) writeText(w *bytes.Buffer) {
+	input := string(p.Input)
+	if p.FileChanges != nil {
+		// The changes show each argument once.
+		input = ""
+	}
 	writeFields(w, "  ", []textField{
 		{"title", p.Title},
 		{"reason", p.Reason},
 		{"text", p.Text},
-		{"command", p.Command},
-		{"working directory", p.WorkingDirectory},
-		{"input", string(p.Input)},
+		{"command", visibleCode(p.Command)},
+		{"working directory", visibleCode(p.WorkingDirectory)},
+		{"input", visibleCode(input)},
 	})
+	if p.FileChanges != nil {
+		p.FileChanges.writeText(w)
+	}
+	if p.Incomplete {
+		w.WriteString("  LeapMux does not know every argument of this call.\n")
+	}
 	w.WriteString("  options:\n")
 	rows := make([][]string, 0, len(p.Options))
 	for _, option := range p.Options {
@@ -81,6 +94,9 @@ func (p *permissionView) writeText(w *bytes.Buffer) {
 		}
 		if option.EndsTurn {
 			kind += " (ends the turn)"
+		}
+		if option.EndsTurnWithoutMessage {
+			kind += " (ends the turn without a message)"
 		}
 		rows = append(rows, []string{fmt.Sprint(option.N), kind, option.Name})
 	}
@@ -104,7 +120,8 @@ func (o permissionOptionView) scopeText() string {
 func (p *planView) writeText(w *bytes.Buffer) {
 	if p.Text != "" {
 		w.WriteString("  plan:\n")
-		writeIndented(w, "    ", p.Text)
+		// A plan is Markdown, and no shell runs it. So a line end of Windows is an ordinary one here.
+		writeIndented(w, "    ", strings.ReplaceAll(p.Text, "\r\n", "\n"))
 	}
 	if len(p.Permissions) > 0 {
 		w.WriteString("  permissions:\n")
@@ -132,7 +149,7 @@ func (q questionView) writeText(w *bytes.Buffer) {
 	if q.Header != "" {
 		heading = q.Header + ": " + heading
 	}
-	fmt.Fprintf(w, "  question %d: %s\n", q.N, oneLine(heading))
+	fmt.Fprintf(w, "  question %d: %s\n", q.N, visibleLine(heading))
 	writeFields(w, "    ", []textField{
 		{"context", markdownPlainText(q.Context)},
 		{"answer", q.answerRule()},
@@ -216,8 +233,8 @@ func (e *elicitationView) writeText(w *bytes.Buffer) {
 		{"title", e.Title},
 		{"description", markdownPlainText(e.Description)},
 		{"message", markdownPlainText(e.Message)},
-		{"url", e.URL},
-		{"arguments", string(e.Arguments)},
+		{"url", visibleCode(e.URL)},
+		{"arguments", visibleCode(string(e.Arguments))},
 		{"argument notice", e.ArgumentNotice},
 	})
 	var rows [][]string
@@ -343,13 +360,13 @@ func formatRows(indent string, rows [][]string) []string {
 			if i >= len(widths) {
 				widths = append(widths, 0)
 			}
-			widths[i] = max(widths[i], uniseg.StringWidth(oneLine(cell)))
+			widths[i] = max(widths[i], uniseg.StringWidth(visibleLine(cell)))
 		}
 	}
 	lines := make([]string, 0, len(rows))
 	for _, row := range rows {
 		last := len(row)
-		for last > 0 && oneLine(row[last-1]) == "" {
+		for last > 0 && visibleLine(row[last-1]) == "" {
 			last--
 		}
 		var line strings.Builder
@@ -360,7 +377,7 @@ func formatRows(indent string, rows [][]string) []string {
 			if widths[i] == 0 {
 				continue
 			}
-			cell = oneLine(cell)
+			cell = visibleLine(cell)
 			line.WriteString(strings.Repeat(" ", padding))
 			line.WriteString(cell)
 			padding = widths[i] - uniseg.StringWidth(cell) + 2

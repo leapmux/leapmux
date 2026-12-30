@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -59,6 +60,11 @@ type Client struct {
 	// orphan reconciler now, because the Hub closed or moved a tab this worker
 	// hosts. The notification is unsolicited.
 	OnReconcileNudge func()
+
+	// OnAccountStoreNudge is called when this worker must ask for the account store of its
+	// owner. The notification is unsolicited, and it must not block, because it runs on the
+	// receiving goroutine of every channel.
+	OnAccountStoreNudge func()
 
 	// OnTabSyncResponse is called when the Hub replies to the connect-time
 	// WorkerTabInventory. The reply is deliberately empty: it only signals that
@@ -409,6 +415,13 @@ func (c *Client) ListOwnedTabsForWorker(ctx context.Context) (*leapmuxv1.ListOwn
 	return resp, nil
 }
 
+// Connected reports whether a stream to the Hub is open now. The end of a connection that
+// just broke can take some seconds, so a call to the Hub can still fail.
+func (c *Client) Connected() bool {
+	w := c.currentWriter()
+	return w != nil && !w.IsClosed()
+}
+
 // Connect establishes the bidirectional streaming connection to the Hub.
 func (c *Client) Connect(ctx context.Context, authToken string) error {
 	c.registrationMu.Lock()
@@ -573,6 +586,11 @@ func (c *Client) handleStreamMessage(msg *leapmuxv1.ConnectResponse, openExecuto
 	case *leapmuxv1.ConnectResponse_ReconcileNudge:
 		if c.OnReconcileNudge != nil {
 			c.OnReconcileNudge()
+		}
+
+	case *leapmuxv1.ConnectResponse_AccountStoreNudge:
+		if c.OnAccountStoreNudge != nil {
+			c.OnAccountStoreNudge()
 		}
 
 	case *leapmuxv1.ConnectResponse_WorkerTabInventoryResp:
@@ -947,6 +965,49 @@ func (c *Client) ResolveTabPublication(ctx context.Context, token string, reques
 		return nil, err
 	}
 	return c.connector.ResolveTabPublication(ctx, &leapmuxv1.ResolveTabPublicationRequest{Publication: request})
+}
+
+// CreateAutomationWorkspace creates the workspace of an Automation. A repeated call changes nothing. The Hub answers
+// AlreadyExists for a workspace that the user deleted.
+func (c *Client) CreateAutomationWorkspace(ctx context.Context, token, workspaceID string) error {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return err
+	}
+	_, err = c.connector.CreateAutomationWorkspace(ctx, &leapmuxv1.CreateAutomationWorkspaceRequest{WorkspaceId: workspaceID})
+	return err
+}
+
+// DeleteAutomationWorkspace deletes the workspace of an Automation with all of its tabs. The Hub answers NotFound for a
+// workspace that is gone already.
+func (c *Client) DeleteAutomationWorkspace(ctx context.Context, token, workspaceID string) error {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return err
+	}
+	_, err = c.connector.DeleteAutomationWorkspace(ctx, &leapmuxv1.DeleteAutomationWorkspaceRequest{WorkspaceId: workspaceID})
+	return err
+}
+
+// automationWorkspacesPerCall is how many workspaces the Hub takes in one ListAutomationWorkspaces.
+const automationWorkspacesPerCall = 1000
+
+// ListAutomationWorkspaces returns those of the given workspaces that exist, with their archive state and their pinned
+// tabs. It takes any number of them.
+func (c *Client) ListAutomationWorkspaces(ctx context.Context, token string, workspaceIDs []string) ([]*leapmuxv1.AutomationWorkspace, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	var workspaces []*leapmuxv1.AutomationWorkspace
+	for part := range slices.Chunk(workspaceIDs, automationWorkspacesPerCall) {
+		response, err := c.connector.ListAutomationWorkspaces(ctx, &leapmuxv1.ListAutomationWorkspacesRequest{WorkspaceIds: part})
+		if err != nil {
+			return nil, err
+		}
+		workspaces = append(workspaces, response.GetWorkspaces()...)
+	}
+	return workspaces, nil
 }
 
 // CheckNotificationWorkspace verifies a destination under this Worker's owner.

@@ -137,7 +137,7 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		const branch = "topic\u00a0"
 		runControl(t, "agent", "fork", srcID, "--new-branch", branch, "--base", "origin/"+branch, "--no-focus").Data(t)
 		require.Len(t, captured, 1)
-		creation := captured[0].GetGitSetup().GetCreateBranch()
+		creation := captured[0].GetLaunch().GetGitSetup().GetCreateBranch()
 		assert.Equal(t, branch, creation.GetName())
 		assert.Equal(t, "origin/"+branch, creation.GetBaseBranch())
 	})
@@ -149,10 +149,10 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		runControl(t, "agent", "fork", srcID, "--add-dir", "/other", "--no-focus").Data(t)
 		runControl(t, "agent", "fork", srcID, "--fresh", "--worker", "worker-B", "--scratch", "--no-focus").Data(t)
 		require.Len(t, captured, 2)
-		require.Equal(t, []string{"/other"}, captured[0].GetAdditionalDirs())
-		require.Empty(t, captured[1].GetAdditionalDirs())
-		require.Empty(t, captured[1].GetWorkingDir())
-		require.True(t, captured[1].GetScratch())
+		require.Equal(t, []string{"/other"}, captured[0].GetLaunch().GetAdditionalDirs())
+		require.Empty(t, captured[1].GetLaunch().GetAdditionalDirs())
+		require.Empty(t, captured[1].GetLaunch().GetWorkingDir())
+		require.True(t, captured[1].GetLaunch().GetScratch())
 	})
 
 	t.Run("use-worktree path clears inherited source WorkingDir", func(t *testing.T) {
@@ -160,8 +160,8 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		makeEnv(t, &captured)
 		_ = runControl(t, "agent", "fork", srcID, "--use-worktree", "path:/wt/existing", "--no-focus").Data(t)
 		require.Len(t, captured, 1)
-		assert.Equal(t, "", captured[0].GetWorkingDir())
-		assert.Equal(t, "/wt/existing", captured[0].GetGitSetup().GetUseWorktree().GetPath())
+		assert.Equal(t, "", captured[0].GetLaunch().GetWorkingDir())
+		assert.Equal(t, "/wt/existing", captured[0].GetLaunch().GetGitSetup().GetUseWorktree().GetPath())
 	})
 
 	t.Run("use-worktree branch on same worker defaults to source WorkingDir", func(t *testing.T) {
@@ -169,8 +169,8 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		makeEnv(t, &captured)
 		_ = runControl(t, "agent", "fork", srcID, "--use-worktree", "branch:feat-1", "--no-focus").Data(t)
 		require.Len(t, captured, 1)
-		assert.Equal(t, "/repo/source", captured[0].GetWorkingDir())
-		assert.Equal(t, "feat-1", captured[0].GetGitSetup().GetUseWorktree().GetBranch())
+		assert.Equal(t, "/repo/source", captured[0].GetLaunch().GetWorkingDir())
+		assert.Equal(t, "feat-1", captured[0].GetLaunch().GetGitSetup().GetUseWorktree().GetBranch())
 	})
 
 	t.Run("use-worktree with whitespace-only --dir fails with usage error", func(t *testing.T) {
@@ -256,7 +256,7 @@ func TestAgentFork_HistoryForkFreshAndPositionalPrompt(t *testing.T) {
 		runControl(t, "agent", "fork", srcID, "--dir", "/repo/source/", "--no-focus").Data(t)
 		runControl(t, "agent", "fork", srcID, "--use-worktree", "path:/repo/source", "--no-focus").Data(t)
 		require.Len(t, captured, 2)
-		assert.Equal(t, "/repo/source", captured[1].GetGitSetup().GetUseWorktree().GetPath())
+		assert.Equal(t, "/repo/source", captured[1].GetLaunch().GetGitSetup().GetUseWorktree().GetPath())
 	})
 	t.Run("history cannot create a worktree on a restricted provider", func(t *testing.T) {
 		var captured []*leapmuxv1.OpenAgentRequest
@@ -378,8 +378,8 @@ func TestAgentFork_RejectsMismatchedWorkspaceAndTile(t *testing.T) {
 			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 				return &leapmuxv1.ListWorkspacesResponse{
 					Workspaces: []*leapmuxv1.Workspace{
-						{Id: ws1, Title: "WS 1"},
-						{Id: ws2, Title: "WS 2"},
+						{Id: ws1},
+						{Id: ws2},
 					},
 				}, nil
 			case leapmuxv1connect.WorkspaceServiceLocateTileProcedure:
@@ -846,9 +846,9 @@ func TestAgentFork_PlacementOverridesAndAmbientIsolation(t *testing.T) {
 				case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 					return &leapmuxv1.ListWorkspacesResponse{
 						Workspaces: []*leapmuxv1.Workspace{
-							{Id: wsSrc, Title: "Src"},
-							{Id: wsOther, Title: "Other"},
-							{Id: wsRef, Title: "Ref"},
+							{Id: wsSrc},
+							{Id: wsOther},
+							{Id: wsRef},
 						},
 					}, nil
 				case leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:

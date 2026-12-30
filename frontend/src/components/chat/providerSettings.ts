@@ -1,4 +1,4 @@
-import type { AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentInfo, AvailableOptionGroup, PermissionPreset } from '~/generated/proto/leapmux/v1/agent_pb'
 // The proto enum shares its name with this module's string kind, `PermissionPresetKind` below.
 import { PermissionPresetKind as ProtoPermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import { shallowEqual } from '~/lib/shallowEqual'
@@ -101,9 +101,9 @@ export type PermissionPresetController = ProviderPermissionPresets & {
    * The preset the session already has on, or `undefined` when neither is on.
    *
    * A control request's pill group opens on this, so an Allow keeps the session
-   * where the user put it instead of changing it. Only the composer knows it,
-   * because it needs the live catalog AND the confirmed values, and a control
-   * request's props carry neither.
+   * where the user put it instead of changing it. The caller computes it from
+   * the live catalog and confirmed values (both the composer and the Needs
+   * Attention queue), because a control request's props carry neither.
    */
   active?: PermissionPresetKind
 }
@@ -188,4 +188,37 @@ export function usablePresets(
       usable[kind] = preset
   }
   return usable
+}
+
+/**
+ * The presets that an answer to a prompt of `agent` can select, or `undefined` without one.
+ *
+ * The composer and the sidebar both build their controller here, so an approval offers the same
+ * presets in both places. The Worker publishes the presets of the provider with the agent. A preset
+ * counts only when the live catalog has every option that it sets, as {@link usablePresets} says,
+ * so an agent whose catalog has not arrived yet has none.
+ *
+ * A subagent has no `apply`, because the Worker refuses each change of its settings. An approval of
+ * its plan still offers the presets, because that answer carries the mode itself.
+ */
+export function permissionPresetController(
+  agent: Pick<AgentInfo, 'optionGroups' | 'parentAgentId' | 'permissionPresets'> | undefined,
+  apply: ProviderSettingChangeHandler | undefined,
+): PermissionPresetController | undefined {
+  if (!agent)
+    return undefined
+  const usable = usablePresets(permissionPresetsFromProto(agent.permissionPresets), agent.optionGroups)
+  if (Object.keys(usable).length === 0)
+    return undefined
+  // The groups of an agent hold the confirmed values, with the changes on their way on top.
+  const active = activePermissionPreset(usable, agent.optionGroups, undefined)
+  return {
+    ...usable,
+    ...(apply !== undefined && !agent.parentAgentId
+      ? { apply }
+      : {}),
+    ...(active !== undefined
+      ? { active }
+      : {}),
+  }
 }

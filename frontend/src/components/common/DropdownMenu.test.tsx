@@ -431,6 +431,52 @@ describe('DropdownMenu nested-submenu dismiss', () => {
   })
 })
 
+describe('DropdownMenu activation inside a nested menu', () => {
+  function renderNested(role: 'menuitem' | 'menuitemradio', outer: { as?: 'card', dismissOnClick?: boolean } = {}) {
+    render(() => (
+      <DropdownMenu
+        id="outer-menu"
+        data-testid="outer-popover"
+        {...outer}
+        trigger={triggerProps => <button data-testid="outer-trigger" {...triggerProps}>Open</button>}
+      >
+        <DropdownMenu
+          id="middle-menu"
+          data-testid="middle-popover"
+          trigger={triggerProps => <button data-testid="middle-trigger" {...triggerProps}>More</button>}
+        >
+          <DropdownMenu
+            id="inner-menu"
+            data-testid="inner-popover"
+            trigger={triggerProps => <button data-testid="inner-trigger" {...triggerProps}>Even more</button>}
+          >
+            <button role={role} data-testid="inner-item">Item</button>
+          </DropdownMenu>
+        </DropdownMenu>
+      </DropdownMenu>
+    ))
+    for (const level of ['outer', 'middle', 'inner'])
+      fireEvent.click(screen.getByTestId(`${level}-trigger`))
+    fireEvent.click(screen.getByTestId('inner-item'))
+    return ['outer', 'middle', 'inner'].filter(level => screen.getByTestId(`${level}-popover`).matches(':popover-open'))
+  }
+
+  it('closes every level after a command', () => {
+    expect(renderNested('menuitem')).toEqual([])
+  })
+
+  it('keeps the enclosing menus after a choice, so the user can change another setting', () => {
+    expect(renderNested('menuitemradio')).toEqual(['outer', 'middle'])
+  })
+
+  it.each([
+    ['a card', { as: 'card' }],
+    ['a menu that stays open after a click', { dismissOnClick: false }],
+  ] as const)('leaves %s open that holds the menus', (_label, outer) => {
+    expect(renderNested('menuitem', outer)).toEqual(['outer'])
+  })
+})
+
 describe('DropdownMenu content-click dismiss', () => {
   it('does not dismiss a div popover on a click inside its content', async () => {
     // A `div` popover is a panel of content. Dismissing on a click would make
@@ -925,6 +971,48 @@ describe('DropdownMenu opening position', () => {
     for (const frame of frames.splice(0))
       frame(0)
     expect(popover.style.top).not.toBe(firstPass)
+  })
+
+  // The chevron of a split button opens the menu, and the menu lines up with the whole button.
+  it.each([
+    ['start', undefined, '100px'],
+    ['end', { align: 'end' }, '140px'],
+  ] as const)('opens at the %s edge of its anchor, and its trigger stays the button', (_, placement, left) => {
+    let split: HTMLElement | undefined
+    render(() => (
+      <div ref={(el) => { split = el }} data-testid="split" role="group" aria-label="Allow">
+        <button type="button">Allow</button>
+        <DropdownMenu
+          data-testid="split-popover"
+          anchorRef={() => split}
+          placement={placement}
+          trigger={p => <button {...p} type="button">More</button>}
+        >
+          <button role="menuitem">Item</button>
+        </DropdownMenu>
+      </div>
+    ))
+    const group = screen.getByTestId('split')
+    const trigger = screen.getByRole('button', { name: 'More' })
+    const popover = screen.getByTestId('split-popover')
+    stubRect(group, { top: 100, bottom: 124, left: 100, right: 200, width: 100, height: 24 })
+    stubRect(trigger, { top: 100, bottom: 124, left: 180, right: 200, width: 20, height: 24 })
+    stubRect(popover, { width: 60, height: 80 })
+
+    fireEvent.click(trigger)
+    expect(popover.style.left).toBe(left)
+    expect(popover.style.top).toBe('124px')
+    expect(trigger).toHaveAttribute('data-dropdown-trigger')
+    expect(trigger).toHaveAttribute('aria-expanded', 'true')
+    expect(group).not.toHaveAttribute('aria-expanded')
+
+    const item = screen.getByRole('menuitem', { name: 'Item', hidden: true })
+    item.focus()
+    fireEvent.keyDown(item, { key: 'Escape' })
+    expect(popover.matches(':popover-open')).toBe(false)
+    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(group).not.toHaveAttribute('aria-expanded')
+    expect(trigger).toHaveFocus()
   })
 })
 
@@ -1447,7 +1535,7 @@ describe('DropdownMenu visualViewport repositioning', () => {
       <DropdownMenu
         data-testid="point-menu"
         open={open}
-        anchorRef={() => ({ top: 200, bottom: 224, left: 40 })}
+        anchorRef={() => ({ top: 200, bottom: 224, left: 40, right: 40 })}
         onToggle={isOpen => setOpen(isOpen)}
       >
         <button role="menuitem">Delete</button>

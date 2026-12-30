@@ -30,48 +30,21 @@ import { openSettingsAt } from './helpers/ui'
  */
 
 /**
- * Open New Workspace.
+ * Open the standard dialog that adds an SSH host, from the section Workers of the sidebar.
  *
- * A LOCAL copy, not `helpers/ui`'s. It differs on three things this spec
- * is about, and folding it in would leak all of them into 070-073:
- *   - a THIRD branch for the desktop drawer, which the shared helper has no
- *     concept of;
- *   - raw `isVisible().catch()` rather than the helper's `expectAnyVisible`,
- *     because on this band a control can report visible while still translated
- *     off-screen;
- *   - a looser heading match plus the Close-button assertion, which is the
- *     geometry this file measures.
- *
- * On the phone band the control lives behind the workspaces drawer — always
- * open the drawer first (same as 180-dialog-mobile-scroll).
- *
- * "New Workspace..." is an ITEM of the section header menu now, so every
- * branch opens the menu first. A closed `popover="auto"` is `display: none`,
- * which is why the availability probes read the TRIGGER.
+ * On the phone band the sidebar is a drawer, which is closed at first (same as 180-dialog-mobile-scroll).
  */
-async function openNewWorkspaceDialog(page: import('@playwright/test').Page) {
-  const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
-  const newWorkspaceItem = page.locator('[data-testid="sidebar-new-workspace"]:visible')
+async function openStandardDialog(page: import('@playwright/test').Page) {
+  const connect = page.locator('[data-testid="sidebar-connect-ssh"]:visible').first()
   const toggle = page.getByRole('button', { name: 'Toggle Workspaces' })
   const phoneBand = (page.viewportSize()?.width ?? 0) < 640
-
-  if (phoneBand) {
+  // On the band between the phone and the desktop, a control can report visible while it is still
+  // translated off-screen, so the probe takes the state as it is and does not wait.
+  if (phoneBand || !await connect.isVisible())
     await toggle.click()
-    await sectionMenu.click()
-    await newWorkspaceItem.click()
-  }
-  else if (await sectionMenu.isVisible().catch(() => false)) {
-    await sectionMenu.click()
-    await newWorkspaceItem.click()
-  }
-  else {
-    await toggle.click()
-    await sectionMenu.click()
-    await newWorkspaceItem.click()
-  }
-
-  await expect(page.getByRole('heading', { name: /New Workspace/, level: 2 })).toBeVisible()
-  await expect(page.locator('dialog[open]').getByRole('button', { name: 'Close' })).toBeVisible()
+  await connect.click()
+  await expect(page.getByTestId('ssh-host-dialog')).toBeVisible()
+  await expect(page.locator('dialog[open] button[aria-label="Close"]')).toBeVisible()
 }
 
 async function readDialogGeometry(page: import('@playwright/test').Page) {
@@ -147,7 +120,7 @@ test.describe('dialog safe-area geometry (portrait)', () => {
   }) => {
     void authenticatedWorkspace
     await applySimulatedSafeArea(page, IPHONE_PORTRAIT)
-    await openNewWorkspaceDialog(page)
+    await openStandardDialog(page)
 
     const geometry = await readDialogGeometry(page)
     expect(geometry, 'open dialog + close button').not.toBeNull()
@@ -194,7 +167,7 @@ test.describe('dialog safe-area geometry (landscape notch)', () => {
   }) => {
     void authenticatedWorkspace
     await applySimulatedSafeArea(page, IPHONE_LANDSCAPE_NOTCH_RIGHT)
-    await openNewWorkspaceDialog(page)
+    await openStandardDialog(page)
 
     const geometry = await readDialogGeometry(page)
     expect(geometry, 'open dialog + close button').not.toBeNull()
@@ -246,7 +219,7 @@ test.describe('dialog design max-width (zero safe-area insets)', () => {
   }) => {
     void authenticatedWorkspace
     await applySimulatedSafeArea(page, ZERO_INSETS)
-    await openNewWorkspaceDialog(page)
+    await openStandardDialog(page)
 
     const geometry = await readDialogGeometry(page)
     expect(geometry, 'open dialog + close button').not.toBeNull()

@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ type controlResponseRequestMetadata struct {
 	Payload        json.RawMessage
 	Loaded         bool
 	Exists         bool
+	InstanceID     string // blockingControlRecord.InstanceID, or "" for an answer that the Worker delivered already
 	ClaimToken     string
 	SourceSeq      int64
 	SpanID         string
@@ -62,6 +64,8 @@ type controlResponsePlan struct {
 	// above read the provider's own allow-or-deny envelope instead, which a
 	// provider's answer can lack.
 	controlDecision *leapmuxv1.ControlDecision
+	// byLeapMux marks an answer that LeapMux gave in place of the user.
+	byLeapMux bool
 }
 
 // encodePlanApprovalSettings fills settingsJSON from settings. Call it once,
@@ -120,6 +124,7 @@ func storedControlRequestMetadata(request storedControlRequest) controlResponseR
 	return completeControlRequestMetadata(controlResponseRequestMetadata{
 		RequestID:      request.RequestID,
 		Payload:        request.Payload,
+		InstanceID:     request.InstanceID,
 		ClaimToken:     request.ClaimToken,
 		AgentSessionID: request.AgentSessionID,
 		SourceSeq:      request.SourceSeq,
@@ -239,11 +244,17 @@ type workerAnswer struct {
 	// Only delivery uses the live answer to a secret prompt. The record always
 	// uses content, which redactWorkerAnswer builds from the redacted decision.
 	secretDelivery []byte
-	// originClientID identifies the submitting client for active-in-RAM PENDING tracking.
+	// originClientID identifies the submitting client, or is empty for one that states no ID. It tags the
+	// answer while it is PENDING, and the stored answer keeps it (isStoredAnswer).
 	originClientID string
 	// uploadBatch holds planned control-attachment files to write right before
 	// claiming the answer and roll back if claiming or definite delivery fails.
 	uploadBatch uploads.Batch
+	// deliveryID is the ID that the delivery of this answer gets, so that the caller can recognize it.
+	// Empty lets processControlAnswer choose one.
+	deliveryID string
+	// byLeapMux marks an answer that LeapMux gives in place of the user (automatic_answer.go).
+	byLeapMux bool
 }
 
 // redactWorkerAnswer prepares chosen for a prompt that asks for a secret. The
@@ -414,6 +425,14 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 	if err != nil {
 		return err
 	}
+	var storedPrompt []byte
+	if plan.needsTranscriptRow() {
+		if prompt := controlRequestPrompt(svc.Queries, plugin, agentID, plan.requestMeta.controlRequest()); prompt != nil {
+			if storedPrompt, err = proto.Marshal(prompt); err != nil {
+				return fmt.Errorf("encode the control prompt: %w", err)
+			}
+		}
+	}
 	discardUploads, err := writeControlUploads(chosen.uploadBatch, "agent_id", agentID, "request_id", requestID)
 	if err != nil {
 		return err
@@ -425,7 +444,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		}
 	}()
 
-	candidateDeliveryID := id.Generate()
+	candidateDeliveryID := cmp.Or(chosen.deliveryID, id.Generate())
 	unregisterDelivery := svc.registerActiveControlDelivery(candidateDeliveryID, chosen.originClientID)
 	defer unregisterDelivery()
 
@@ -440,6 +459,9 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		AgentSessionID:       plan.requestMeta.AgentSessionID,
 		InputID:              controlResponseQueueID(agentID, plan),
 		Decision:             storedDecision,
+		ByLeapmux:            chosen.byLeapMux,
+		ClientID:             chosen.originClientID,
+		Prompt:               storedPrompt,
 	}, plan.needsTranscriptRow(), plan.requestMeta.SpanID)
 	if err != nil {
 		return fmt.Errorf("reserve the control response: %w", err)
@@ -470,6 +492,8 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		return svc.executeControlResponse(agentID, dbAgent, plan)
 	}); err != nil {
 		keepUploads = errors.Is(err, agent.ErrDeliveryUncertain)
+		// The request waits again. It can have lost its call while the answer was on its way.
+		svc.Output.renewLostRequests(agentID)
 		return err
 	}
 	answer, err := readAnswer()
@@ -660,7 +684,8 @@ func (plan controlResponsePlan) transcriptControlDecision() *leapmuxv1.ControlDe
 // so do the prompt that the request showed and the decision that answered it:
 // the row's display reads the answer's words from the two, so the browser
 // reads no provider's request or answer format. A nil prompt states none, and
-// an answer that the Worker recorded without a decision states none.
+// an answer that the Worker recorded without a decision states none. An answer that LeapMux gave
+// states that too, so that no reader takes it for a decision of the user.
 func controlResponseMessageContent(plan controlResponsePlan, prompt *leapmuxv1.ControlPrompt) (agent.MessageContent, error) {
 	fields := map[string]any{
 		contracts.MessageMetadataFieldControlRequestID:         plan.requestMeta.RequestID,
@@ -679,6 +704,9 @@ func controlResponseMessageContent(plan controlResponsePlan, prompt *leapmuxv1.C
 			return agent.MessageContent{}, fmt.Errorf("encode the control decision: %w", err)
 		}
 		fields[contracts.MessageMetadataFieldControlDecision] = json.RawMessage(encoded)
+	}
+	if plan.byLeapMux {
+		fields[contracts.MessageMetadataFieldControlDecisionSource] = contracts.ControlDecisionSourceLeapMux
 	}
 	if plan.settings != nil && len(plan.settingsJSON) == 0 {
 		// The plan carries settings that nothing encoded, so this row would drop

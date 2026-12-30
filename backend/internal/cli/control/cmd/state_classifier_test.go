@@ -28,6 +28,7 @@ func TestLeapmuxStateClassifier_MapsAllKnownTokens(t *testing.T) {
 		{"running", cli.StateToneGreen},
 		{"completed", cli.StateToneGreen},
 		{"succeeded", cli.StateToneGreen},
+		{"finished", cli.StateToneGreen},
 		{"working", cli.StateToneYellow},
 		{"starting", cli.StateToneYellow},
 		{"pending", cli.StateToneYellow},
@@ -122,6 +123,7 @@ func TestDestructiveLeaves_MarkedConsistently(t *testing.T) {
 	root := NewCommand()
 	paths := [][]string{
 		{"agent", "clear"},
+		{"automation", "delete"},
 		{"git", "branch", "delete"},
 		{"notification", "clear"},
 		{"tab", "status", "clear"},

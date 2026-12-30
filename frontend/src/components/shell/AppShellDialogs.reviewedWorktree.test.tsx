@@ -10,7 +10,7 @@ import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
-import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
+import { NO_WORKTREE_CHOICE } from '~/components/shell/closeTabOnWorker'
 import { useTabOperations } from '~/components/shell/useTabOperations'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, InspectTabsCloseResponseSchema, ReviewedWorktreeRemovalOutcome, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
@@ -87,9 +87,9 @@ vi.mock('~/components/terminal/TerminalView', () => ({
 
 function makeDialogs(): AppShellDialogStates {
   return {
-    newWorkspace: createDialogState(),
     confirmDeleteWs: createDialogState(),
     confirmArchiveWs: createDialogState(),
+    confirmArchiveCheckout: createDialogState(),
     confirmEmptyArchive: createDialogState(),
     confirmLink: createDialogState(),
     lastTabConfirm: createUpdatableDialogState(),
@@ -329,7 +329,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
         ],
       ])
       expect(mounted.commit).toHaveBeenCalledOnce()
-      expect(mounted.handleAgentClose).toHaveBeenCalledExactlyOnceWith(TAB_ID, KEEP_WORKTREE, 'w-1')
+      expect(mounted.handleAgentClose).toHaveBeenCalledExactlyOnceWith(TAB_ID, NO_WORKTREE_CHOICE, 'w-1')
       expect(mockRemoveReviewedWorktree).toHaveBeenCalledExactlyOnceWith('w-1', {
         path: CHECKOUT,
         removalSelectionId: 'original-selection',

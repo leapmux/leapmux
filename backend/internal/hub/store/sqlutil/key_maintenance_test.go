@@ -142,13 +142,12 @@ func TestReencryptAllMultiPageKeysetPagination(t *testing.T) {
 
 	const rowCount = 250 // > reencryptPageSize (200) to exercise multi-page keyset pagination.
 
-	// 1) Single string PK: workspaces
+	// 1) Single string PK: users
 	for i := range rowCount {
-		wsID := fmt.Sprintf("ws-%04d", i)
-		rootID := fmt.Sprintf("root-%04d", i)
-		titleCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("title-%04d", i)), WorkspaceTitleAAD(wsID))
+		userID := fmt.Sprintf("user-%04d", i)
+		hashCt, err := ksV1.Encrypt([]byte(fmt.Sprintf("hash-%04d", i)), UserPasswordHashAAD(userID))
 		require.NoError(t, err)
-		_, err = db.ExecContext(ctx, `INSERT INTO workspaces (id, owner_user_id, title, root_node_id) VALUES (?, 'owner-1', ?, ?)`, wsID, titleCt, rootID)
+		_, err = db.ExecContext(ctx, `INSERT INTO users (id, username, password_hash) VALUES (?, ?, ?)`, userID, userID, hashCt)
 		require.NoError(t, err)
 	}
 
@@ -195,12 +194,12 @@ func TestReencryptAllMultiPageKeysetPagination(t *testing.T) {
 
 	// Spot-check first, page-boundary, and last rows decrypt cleanly under v2-only.
 	for _, idx := range []int{0, 199, 200, 249} {
-		wsID := fmt.Sprintf("ws-%04d", idx)
+		userID := fmt.Sprintf("user-%04d", idx)
 		var ct []byte
-		require.NoError(t, db.QueryRowContext(ctx, `SELECT title FROM workspaces WHERE id = ?`, wsID).Scan(&ct))
-		plain, err := ksV2.Decrypt(ct, WorkspaceTitleAAD(wsID))
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT password_hash FROM users WHERE id = ?`, userID).Scan(&ct))
+		plain, err := ksV2.Decrypt(ct, UserPasswordHashAAD(userID))
 		require.NoError(t, err)
-		assert.Equal(t, fmt.Sprintf("title-%04d", idx), string(plain))
+		assert.Equal(t, fmt.Sprintf("hash-%04d", idx), string(plain))
 
 		key := fmt.Sprintf("idem-%04d", idx)
 		var rCt []byte

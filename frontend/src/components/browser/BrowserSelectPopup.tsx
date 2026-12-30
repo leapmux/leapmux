@@ -25,6 +25,7 @@ export function popoverAnchorForPageRect(
     return undefined
   return {
     left: paneOnScreen.left + box.x,
+    right: paneOnScreen.left + box.x + box.width,
     top: paneOnScreen.top + box.y,
     bottom: paneOnScreen.top + box.y + box.height,
   }

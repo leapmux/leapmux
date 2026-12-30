@@ -13,6 +13,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/inputwait"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -154,7 +155,12 @@ func wrapRetryReceipt(err error, stage retryStage, r retryReceipt) error {
 	if _, ok := errors.AsType[*cli.ExitStatus](err); ok {
 		return err
 	}
-	code := cli.FromError(err).Code
+	failure := cli.FromError(err)
+	code := failure.Code
+	if stage == retryStageDuringSend && failure.Message == inputwait.RunEndedText {
+		// The Worker queued nothing, and no retry and no other request ID helps.
+		return err
+	}
 	if code == cli.CodeConflict && stage == retryStageDuringSend {
 		if r.Explicit {
 			return withRequestIDHint(err, r.RequestID)
@@ -244,6 +250,7 @@ type launchReplayPlacement struct {
 	dir            string
 	provider       string
 	hash           string
+	roleID         string
 }
 
 type agentLaunchReceipt struct {
@@ -392,10 +399,11 @@ func (r *agentLaunchReceipt) freeze(inv *cli.Invocation, request *leapmuxv1.Open
 			return r.withStatusHint(cli.Newf(cli.CodeConflict, "the launch inputs differ from the original attempt"), creation.GetTabId())
 		}
 		p.TileID = creation.GetPlacement().GetTileId()
+		launch := request.GetLaunch()
 		frozen := &launchReplayPlacement{
-			placement: p, sourceID: sourceID, dir: request.GetWorkingDir(),
-			scratch: request.GetScratch(), additionalDirs: slices.Clone(request.GetAdditionalDirs()),
-			provider: agentlabels.CLIAlias(request.GetAgentProvider()), hash: encodedHash,
+			placement: p, sourceID: sourceID, dir: launch.GetWorkingDir(),
+			scratch: launch.GetScratch(), additionalDirs: slices.Clone(launch.GetAdditionalDirs()),
+			provider: agentlabels.CLIAlias(launch.GetAgentProvider()), hash: encodedHash, roleID: launch.GetRoleId(),
 		}
 		if sourceID == "" {
 			r.retryCommand = r.routeCommand(formatAgentOpenRetryCmd(inv, flags.requestID, frozen))
@@ -461,13 +469,23 @@ func appendSharedOpenRetryFlags(inv *cli.Invocation, parts []string, stringFlags
 		parts = append(parts, "--dir=")
 	}
 	parts = append(parts, "--"+launchReplayHashFlag, frozen.hash)
+	if inv.Changed(roleFlag) {
+		role := noRole
+		if frozen.roleID != "" {
+			role = "id:" + frozen.roleID
+		}
+		parts = append(parts, "--"+roleFlag, shellquote.ForOS(runtime.GOOS).Arg(role))
+	}
 	for _, opt := range inv.StringArray("option") {
 		parts = append(parts, "--option", shellquote.ForOS(runtime.GOOS).Arg(opt))
 	}
-	for _, boolName := range []string{"first", "last", "focus", "no-focus", "wait", "all"} {
+	for _, boolName := range []string{"first", "last", "focus", "no-focus", "wait", "all", noWorkspaceMemoryFlag} {
 		if inv.Changed(boolName) && boolFlag(inv, boolName) {
 			parts = append(parts, "--"+boolName)
 		}
+	}
+	if inv.Changed(noWorkspaceMemoryFlag) && !boolFlag(inv, noWorkspaceMemoryFlag) {
+		parts = append(parts, "--"+noWorkspaceMemoryFlag+"=false") // Only this flag has a default that is not false.
 	}
 	return appendWaitRetryFlags(inv, parts, false)
 }
@@ -485,11 +503,11 @@ func appendRetryPositionalPrompt(inv *cli.Invocation, parts []string) []string {
 
 func formatAgentOpenRetryCmd(inv *cli.Invocation, requestID string, frozen *launchReplayPlacement) string {
 	parts := []string{"leapmux", "agent", "open"}
-	if frozen != nil && frozen.provider != "" {
+	if frozen != nil && frozen.provider != "" && (inv == nil || !inv.Changed(roleAgentFlag)) {
 		parts = append(parts, "--provider", shellquote.ForOS(runtime.GOOS).Arg(frozen.provider))
 	}
 	parts = appendSharedOpenRetryFlags(inv, parts, []string{
-		"model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "title",
+		"model", "effort", "permission-mode", permissionsFlag, roleAgentFlag, "title",
 		"message", "resume", "worktree", "use-worktree",
 		"checkout", "new-branch", "base",
 	}, frozen)

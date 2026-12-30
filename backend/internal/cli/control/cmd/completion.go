@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/locallisten"
@@ -73,7 +74,7 @@ func completeHubFlag(cmd *cobra.Command, _ []string, word string) ([]string, cob
 
 func completeProviderFlag(_ *cobra.Command, _ []string, word string) ([]string, cobra.ShellCompDirective) {
 	var matches []string
-	for _, alias := range allProviderAliases() {
+	for _, alias := range agentlabels.AllAliases() {
 		if strings.HasPrefix(alias, word) {
 			matches = append(matches, formatCompletionCandidate(alias, ""))
 		}
@@ -386,10 +387,10 @@ func completionGitDir(cmd *cobra.Command, c control.Peer, workerID string) strin
 	if err != nil || intent.isSSH() {
 		return ""
 	}
-	if dir := tabWorkingDirForWorker(workerID, intent.isExplicit()); dir != "" {
-		return dir
-	}
 	if isLocalCompletionWorker(cmd, c, workerID) {
+		if dir := tabWorkingDirForWorker(workerID, intent.isExplicit()); dir != "" {
+			return dir
+		}
 		if cwd, err := os.Getwd(); err == nil {
 			return cwd
 		}
@@ -784,13 +785,20 @@ func completeTargetMetadata(ctx context.Context, c control.Peer, kind resolve.Ki
 			break
 		}
 		ids := make([]string, 0, len(workspaces))
+		wantTitles := toComplete == "" || strings.HasPrefix("title:", toComplete) || strings.HasPrefix(toComplete, "title:")
 		for _, w := range workspaces {
 			ids = append(ids, w.GetId())
+			wantTitles = wantTitles || strings.HasPrefix(w.GetId(), toComplete)
 		}
 		prefixes := shortestUniquePrefixes(ids)
+		// The IDs also complete when no machine gives the titles in time.
+		var titles map[string]string
+		if wantTitles && len(workspaces) > 0 {
+			titles = listing.WorkspaceTitles(ctx).ByID
+		}
 		for _, w := range workspaces {
-			addID(w.GetId(), prefixes[w.GetId()], w.GetTitle())
-			addPrefixed(w.GetId(), "title:", w.GetTitle())
+			addID(w.GetId(), prefixes[w.GetId()], titles[w.GetId()])
+			addPrefixed(w.GetId(), "title:", titles[w.GetId()])
 		}
 	case kind == resolve.KindTile:
 		tiles, err := listing.Tiles(ctx)

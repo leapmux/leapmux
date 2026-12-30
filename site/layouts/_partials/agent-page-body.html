@@ -27,8 +27,10 @@
 {{- $facts := index (partialCached "site-data.html" "agent_notes" "agent_notes") $provider.id | default dict -}}
 {{- $start := index (partialCached "agent-start-modes.html" "modes") $provider.id -}}
 {{- $startText := partial "t.html" (dict "text" "{agent} has no permission mode." "values" $values) -}}
-{{- with $start.mode -}}
-  {{- $startText = partial "t.html" (dict "text" "A new agent starts in {mode}." "values" (dict "mode" .)) -}}
+{{- if and $start.smart $start.mode -}}
+  {{- $startText = partial "t.html" (dict "text" "With **Smart**, a new agent starts in {smart}; its own default is {mode}." "values" (dict "smart" $start.smart "mode" $start.mode)) -}}
+{{- else if $start.mode -}}
+  {{- $startText = partial "t.html" (dict "text" "A new agent starts in {mode}." "values" (dict "mode" $start.mode)) -}}
 {{- end -}}
 {{- $permissions := printf "%s %s" $startText $start.behavior -}}
 {{- with strings.TrimSpace $facts.permissions.more -}}

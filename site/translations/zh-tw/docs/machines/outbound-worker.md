@@ -3,7 +3,7 @@ title: "新增無法透過 SSH 存取的機器"
 description: "在位於防火牆後方的機器、Windows 機器或全天候運作的伺服器上執行代理程式：向您的 Hub 註冊機器，並在該機器上啟動 LeapMux。"
 type: docs
 weight: 5
-source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
+source_blob: 33109230b5b24f4e5ce2c64132cc4b5665a398ac
 ---
 
 您可以新增無法使用 `ssh` 連線的機器，例如辦公室的工作站或 Windows 電腦。您需要在該機器上安裝 LeapMux，然後由機器自行連線至您的 Hub。您不需要在該機器上開放任何連接埠。
@@ -103,6 +103,8 @@ LeapMux 中的對話方塊現在會顯示「gpu-box is online」。按一下 **C
 {{% /steps %}}
 
 發生網路故障或重新啟動之後，機器會自動重新連線。
+
+新的機器會從您的另一台機器取得[您的工作空間標題與共享記憶](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)。請讓其中一台原有的機器保持在線上，直到 **Preferences → Memory** 將新的機器顯示為 **Up to date**（已是最新狀態）為止。
 
 ## 從命令列操作 {#from-the-command-line}
 

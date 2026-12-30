@@ -1,21 +1,6 @@
 -- name: CreateWorkspace :exec
-INSERT INTO workspaces (id, owner_user_id, title, root_node_id)
-VALUES (?, ?, ?, ?);
-
--- name: ClaimWorkspaceCreation :exec
-INSERT INTO workspace_creation_keys (owner_user_id, request_id)
-VALUES (?, ?);
-
--- name: SaveWorkspaceCreation :exec
-INSERT INTO workspace_creation_requests (owner_user_id, request_id, workspace_id, section_id, original_title)
+INSERT INTO workspaces (id, owner_user_id, pinned, for_automation, root_node_id)
 VALUES (?, ?, ?, ?, ?);
-
--- name: HasWorkspaceCreationKey :one
-SELECT EXISTS (SELECT 1 FROM workspace_creation_keys WHERE owner_user_id = ? AND request_id = ?);
-
--- name: WorkspaceCreation :one
-SELECT workspace_id, section_id, original_title FROM workspace_creation_requests
-WHERE owner_user_id = ? AND request_id = ?;
 
 -- name: ReservePin :exec
 INSERT INTO checkout_pin_reservations (owner_user_id, worker_id, pin_id, expires_ms)
@@ -65,8 +50,43 @@ WHERE w.deleted_at IS NULL
   AND w.owner_user_id = sqlc.arg(user_id)
 ORDER BY w.created_at DESC, w.id DESC;
 
--- name: RenameWorkspace :execresult
-UPDATE workspaces SET title = ? WHERE id = ? AND owner_user_id = ?;
+-- name: ListActiveWorkspaces :many
+-- Every live workspace that no archived section holds. An empty id_hi sets no upper
+-- limit, so one query serves the whole list and an ID prefix.
+SELECT w.* FROM workspaces w
+WHERE w.deleted_at IS NULL
+  AND w.owner_user_id = sqlc.arg(user_id)
+  AND w.id >= sqlc.arg(id_lo)
+  AND (CAST(sqlc.arg(id_hi) AS TEXT) = '' OR w.id < CAST(sqlc.arg(id_hi) AS TEXT))
+  AND NOT EXISTS (
+    SELECT 1 FROM workspace_section_items wsi
+    JOIN workspace_sections ws ON ws.id = wsi.section_id
+    WHERE wsi.workspace_id = w.id AND ws.section_type = sqlc.arg(archived_section_type)
+  )
+ORDER BY w.created_at DESC, w.id DESC;
+
+-- name: ListArchivedWorkspaces :many
+-- One page of the archived workspaces, in the order of the sidebar. The cursor is the
+-- position and the ID of the last row of the previous page, and both are empty for
+-- the first page.
+SELECT sqlc.embed(w), wsi.position AS section_position
+FROM workspace_section_items wsi
+JOIN workspace_sections ws ON ws.id = wsi.section_id
+JOIN workspaces w ON w.id = wsi.workspace_id
+WHERE wsi.user_id = sqlc.arg(user_id)
+  AND w.owner_user_id = sqlc.arg(user_id)
+  AND w.deleted_at IS NULL
+  AND ws.section_type = sqlc.arg(archived_section_type)
+  AND w.id >= sqlc.arg(id_lo)
+  AND (CAST(sqlc.arg(id_hi) AS TEXT) = '' OR w.id < CAST(sqlc.arg(id_hi) AS TEXT))
+  AND (wsi.position > sqlc.arg(cursor_position)
+       OR (wsi.position = sqlc.arg(cursor_position) AND wsi.workspace_id > sqlc.arg(cursor_id)))
+ORDER BY wsi.position, wsi.workspace_id
+LIMIT sqlc.arg(limit);
+
+-- name: SetWorkspacePinned :execresult
+UPDATE workspaces SET pinned = sqlc.arg(pinned)
+WHERE id = sqlc.arg(id) AND owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: SoftDeleteWorkspace :execresult
 -- The deleted_at IS NULL guard makes a concurrent delete racing this one match zero
@@ -80,10 +100,13 @@ UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE id = sqlc.arg(id) AND own
 UPDATE workspaces SET deleted_at = sqlc.arg(now) WHERE owner_user_id = sqlc.arg(owner_user_id) AND deleted_at IS NULL;
 
 -- name: HardDeleteWorkspacesBefore :execresult
+-- The row of a deleted workspace stays while its title in the account store is not deleted,
+-- because SyncAccountStore reads from it which titles the Workers must delete.
 -- Raw compare: deleted_at (canonical on every write) against the SQLiteTime
 -- cutoff (same canonical layout). Sargable for idx_workspaces_deleted_at
 -- (SEARCH deleted_at<?, not SCAN-with-residual under datetime()).
-DELETE FROM workspaces WHERE rowid IN (SELECT w.rowid FROM workspaces w WHERE w.deleted_at IS NOT NULL AND w.deleted_at < sqlc.arg(cutoff) LIMIT 1000);
+DELETE FROM workspaces WHERE rowid IN (SELECT w.rowid FROM workspaces w WHERE w.deleted_at IS NOT NULL AND w.deleted_at < sqlc.arg(cutoff)
+  AND NOT EXISTS (SELECT 1 FROM account_store_revisions r WHERE r.user_id = w.owner_user_id AND r.object_id = 'workspace/' || w.id AND r.deleted = 0) LIMIT 1000);
 
 -- name: ListAccessibleWorkspacesByIDExact :many
 SELECT w.* FROM workspaces w

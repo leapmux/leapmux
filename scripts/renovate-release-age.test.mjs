@@ -107,7 +107,7 @@ describe('isPublishedBy', () => {
 
 describe('the release-age policy under Node', () => {
   it('computes the same age', () => {
-    const source = `const {releaseAgeMs}=await import(${JSON.stringify(new URL('./renovate-release-age.mjs', import.meta.url).href)}); console.log(releaseAgeMs({minimumReleaseAge:'4 days',minimumReleaseAgeBuffer:'2 hours'}))`
+    const source = `const {releaseAgeMs}=await import(${JSON.stringify(new URL('./renovate-release-age.mjs', import.meta.url).href)}); console.log(String(releaseAgeMs({minimumReleaseAge:'4 days',minimumReleaseAgeBuffer:'2 hours'})))`
     const result = spawnSync('node', ['--input-type=module', '-e', source], { encoding: 'utf8' })
     expect(result.status, result.stderr).toBe(0)
     expect(Number(result.stdout)).toBe(345600000 + 7200000)

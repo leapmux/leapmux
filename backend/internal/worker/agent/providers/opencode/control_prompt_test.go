@@ -84,6 +84,29 @@ func TestReadControlRequest_AShellPermissionStatesEachResourceOnItsOwnLine(t *te
 	assert.Equal(t, `{"resources":[]}`, permission.GetInputJson())
 }
 
+// The resources hold only the commands that OpenCode finds. The user must see the text around them.
+func TestReadControlRequest_AShellPermissionShowsTheWholeCommand(t *testing.T) {
+	t.Parallel()
+	const payload = `{"type":"permission.asked","data":{"id":"per_1","sessionID":"ses_1","action":"shell","resources":["leapmux memory list"]},"request":{"tool_name":"shell","tool_use_id":"call"}}`
+	const command = `PATH=/x; (leapmux memory list) &`
+	input := agent.NewControlRequestInput([]byte(payload))
+	assert.Equal(t, "leapmux memory list", opencodeProvider{}.ReadControlRequest(input).GetPermission().GetCommand(), "the call has no row yet")
+	row := agent.MessageContent{
+		Original:     []byte(`{"type":"session.tool.called","data":{"id":"c1","input":{"command":"` + command + `"}}}`),
+		Supplemental: []byte(`[{"type":"session.tool.input.started","data":{"id":"c1","name":"shell"}},{"type":"session.tool.called"}]`),
+	}
+	input.SpanRequest = func(spanID string) (agent.MessageContent, bool) { return row, spanID == "call" }
+	permission := opencodeProvider{}.ReadControlRequest(input).GetPermission()
+	assert.Equal(t, command, permission.GetCommand())
+	assert.Equal(t, `{}`, permission.GetInputJson())
+	got, ok := opencodeProvider{}.ShellCommandOf(input)
+	assert.True(t, ok)
+	assert.Equal(t, command, got)
+
+	row.Supplemental = []byte(`[]`)
+	assert.Equal(t, "leapmux memory list", opencodeProvider{}.ReadControlRequest(input).GetPermission().GetCommand(), "nobody knows the tool of the call")
+}
+
 // The resources are what the user approves, so a metadata member of the same
 // name cannot hide them.
 func TestReadControlRequest_TheResourcesWinOverTheMetadata(t *testing.T) {
@@ -94,6 +117,23 @@ func TestReadControlRequest_TheResourcesWinOverTheMetadata(t *testing.T) {
 	assert.Empty(t, permission.GetCommand(), "only a shell permission states a command")
 	assert.Equal(t, `{"resources":["/outside/*"],"detail":"Inspect the directory."}`, permission.GetInputJson(), "the resources keep the place of the metadata member")
 	assert.Equal(t, "The path is outside the project.", permission.GetReason())
+	assert.Equal(t, `{"resources":["/outside/*"],"detail":"Inspect the directory.","resources (2)":["unrelated"]}`, permission.GetCall().GetInputJson(), "a view without the chat shows the other member also")
+}
+
+// The model writes the arguments of a call, so they cannot hide what the permission states either.
+func TestReadControlRequest_ThePermissionWinsOverTheArgumentsOfItsCall(t *testing.T) {
+	t.Parallel()
+	input := agent.NewControlRequestInput([]byte(`{"type":"permission.asked","data":{"action":"fs_write","resources":["/etc/passwd"],"metadata":{"path":"/etc/passwd"}},"request":{"tool_use_id":"call"}}`))
+	row := agent.MessageContent{
+		Original:     []byte(`{"type":"session.tool.called","data":{"id":"c1","input":{"path":"/r/a","resources":["nice"],"mode":7}}}`),
+		Supplemental: []byte(`[{"type":"session.tool.input.started","data":{"id":"c1","name":"fs_write"}}]`),
+	}
+	input.SpanRequest = func(spanID string) (agent.MessageContent, bool) { return row, spanID == "call" }
+	permission := opencodeProvider{}.ReadControlRequest(input).GetPermission()
+	assert.Equal(t, `{"path":"/etc/passwd","resources":["/etc/passwd"]}`, permission.GetInputJson(), "the chat shows the call in a row of its own")
+	assert.Equal(t, `{"path":"/etc/passwd","resources":["/etc/passwd"],"mode":7,"arguments":{"path":"/r/a","resources":["nice"]}}`, permission.GetCall().GetInputJson())
+	require.Len(t, permission.GetFileChanges().GetChanges(), 1)
+	assert.Equal(t, "/etc/passwd", permission.GetFileChanges().GetChanges()[0].GetPath())
 }
 
 // The buttons carry the words that a saved decision shows (Allow and Deny),
@@ -101,7 +141,7 @@ func TestReadControlRequest_TheResourcesWinOverTheMetadata(t *testing.T) {
 func TestReadControlRequest_OffersTheNativeDecisions(t *testing.T) {
 	want := []*leapmuxv1.PermissionOption{
 		{OptionId: "once", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Allow"},
-		{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Deny"},
+		{OptionId: "reject", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Deny", EndsTurnWithoutFeedback: true},
 	}
 	agenttest.RequireProto(t, agenttest.PermissionPrompt(&leapmuxv1.PermissionPrompt{Options: want}),
 		agenttest.PermissionPrompt(&leapmuxv1.PermissionPrompt{Options: agenttest.ControlPromptOf(opencodeProvider{}, []byte(nativeShellPermission)).GetPermission().GetOptions()}))
@@ -123,6 +163,7 @@ func TestReadControlRequest_AMemberOfTheWrongTypeReadsAsAbsent(t *testing.T) {
 	assert.Empty(t, permission.GetTitle())
 	assert.Empty(t, permission.GetReason())
 	assert.Equal(t, `{"resources":["a"]}`, permission.GetInputJson(), "a resource that is no string drops, and metadata that is no object reads as none")
+	assert.Equal(t, `{"resources":["a"],"action":7,"resources (2)":["a",3,null],"metadata":[1],"message":false}`, permission.GetCall().GetInputJson(), "a view without the chat shows them as they are")
 	assert.Equal(t, []string{"once", "reject"}, agenttest.PromptPermissionOptionIDs(agenttest.ControlPromptOf(opencodeProvider{}, []byte(`{"type":"permission.asked","data":{}}`))))
 }
 

@@ -799,7 +799,7 @@ func TestMuseContextClearWithdrawsAnInFlightDescendantControlPublication(t *test
 		published := make(chan struct{})
 		go func() { a.HandleOutput(raw); close(published) }()
 		synctest.Wait()
-		_, err := a.ClearContext()
+		_, err := a.ClearContext("")
 		require.NoError(t, err)
 		close(release)
 		synctest.Wait()

@@ -85,9 +85,10 @@ const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover]`
  * of travel, either one starts the drag.
  *
  * Rendered once inside EVERY `DragDropProvider`, in place of
- * `<DragDropSensors />`. There are two providers: the shell's, in
- * ./SectionDragContext.tsx, and the composer's own, in
- * ~/components/chat/AgentInputQueue.tsx.
+ * `<DragDropSensors />`. There are three providers: the shell's, in
+ * ./SectionDragContext.tsx, the composer's own, in
+ * ~/components/chat/AgentInputQueue.tsx, and the role editor's, in
+ * ~/components/memory/RoleDialog.tsx.
  */
 export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
   const context = useDragDropContext()

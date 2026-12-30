@@ -3,7 +3,7 @@ title: "Reiniciar, reanudar y bifurcar"
 description: "Reinicie un agente tras una actualización o un nuevo inicio de sesión, reanude una sesión, bifurque una conversación y repare un agente que no se inicia."
 type: docs
 weight: 5
-source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
+source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
 ---
 
 Esta página explica cómo cargar una versión nueva de un agente, cómo continuar una conversación anterior y cómo probar un segundo enfoque a partir de la misma conversación.
@@ -15,7 +15,7 @@ Esta página explica cómo cargar una versión nueva de un agente, cómo continu
 | Probar otro enfoque y conservar el primero | [Bifurcar](#fork-a-conversation) | Una pestaña nueva con una copia de la conversación |
 | Olvidar la conversación y empezar de nuevo | Enviar `/clear` | La misma pestaña con un contexto vacío |
 
-LeapMux también reanuda los agentes automáticamente. Cuando vuelve a iniciarse después de una parada, cada pestaña de agente muestra su chat, y el agente continúa su conversación con el siguiente mensaje que usted envíe. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) explica qué hace que se detenga un agente.
+LeapMux también reanuda los agentes automáticamente. Cuando vuelve a iniciarse después de una parada, cada pestaña de agente muestra su chat, y el agente continúa su conversación con el siguiente mensaje que usted envíe — excepto el agente de una [ejecución de una automatización](/docs/automations/runs/) terminada, que LeapMux no reanuda automáticamente. La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) explica qué hace que se detenga un agente.
 
 ## Reiniciar un agente {#restart-an-agent}
 
@@ -75,7 +75,7 @@ Una bifurcación abre un segundo agente que conoce la misma conversación. A par
 4. Para dar a la bifurcación sus propios archivos, haga clic en el botón que muestra el modo de Git y seleccione **Create New Worktree**.
 5. Escriba el primer mensaje y envíelo.
 
-La bifurcación conserva el contexto del agente y puede usar la caché de prompts del servicio de su modelo. No incluye las carpetas que usted añadió al primer agente. Añádalas de nuevo en el lanzador.
+La bifurcación conserva el contexto y el [rol](/docs/workspace/shared-memory/#give-an-agent-a-role) del agente, y puede usar la caché de prompts del servicio de su modelo. No incluye las carpetas que usted añadió al primer agente. Añádalas de nuevo en el lanzador.
 
 Algunos agentes pueden copiar una conversación solo en la misma carpeta. El lanzador lo indica cuando usted elige otra carpeta o un worktree nuevo. Para empezar allí, seleccione **Settings only**.
 

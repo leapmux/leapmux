@@ -7,13 +7,16 @@ import type { NotificationDestination, TabAttentionState, TerminalSignalEvent } 
 import type { AgentSettledEventDetail } from '~/lib/agentSettledEvent'
 import type { LayoutState } from '~/lib/layout'
 import type { WorkerMetaAuthoritativePatch, WorkerMetaState, WorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
+import type { AccountStoreStore } from '~/stores/accountStore.store'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
+import type { AutomationsStore } from '~/stores/automations.store'
 import type { createChatStore } from '~/stores/chat.store'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { createControlStore } from '~/stores/control.store'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { RepoGitStore } from '~/stores/repoGit'
+import type { ReviewMarksStore } from '~/stores/reviewMarks.store'
 import type { SshHostsStore } from '~/stores/sshHosts.store'
 import type { Tab } from '~/stores/tab.types'
 import type { ConfirmedAttentionSeq } from '~/stores/tabAttentionAck.store'
@@ -38,6 +41,7 @@ import { createTerminalWatchInterest } from '~/hooks/terminalEvents'
 import { AGENT_SETTLED_EVENT } from '~/lib/agentSettledEvent'
 import { storageAccountUserId } from '~/lib/browserStorage'
 import { isKeyPinRejectedError } from '~/lib/channelError'
+import { createLogger } from '~/lib/logger'
 import { sameKeys } from '~/lib/sameKeys'
 import { deliverTabCloseOutcome, pendingTabCloseWorkers } from '~/lib/tabCloseOutcomes'
 import { tabPayloadTypeForView } from '~/lib/tabPayload'
@@ -46,6 +50,8 @@ import { onlineWorkerIdSet } from '~/lib/workerLiveness'
 import { workerMetaSync } from '~/lib/workerMetaSync'
 import { openWorkerPrivateEventStream } from '~/lib/workerPrivateEvents'
 import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
+import { accountStore } from '~/stores/accountStore.store'
+import { automationsStore, newFailedRunAgent } from '~/stores/automations.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { attentionStorageTabKey, attentionTabKindFromProto } from '~/stores/tabAttentionAck.store'
 import { tabAttentionKey, tabPayloadMetadata } from '~/stores/tabMetadata.store'
@@ -87,7 +93,7 @@ function settledActivityState(level: { publishedActivityState: AgentActivityStat
  * names, Option 1b `tabMetadata` levels (`AgentStateLevel`,
  * `TerminalStateLevel`, `TabAttentionState`, `AgentInputQueueRevisionLevel`),
  * `agentActivityStore`, `controlStore`, `repoGitStore`, `tabStatuses`,
- * `tabTunnels`, `sshHosts`, and cross-device notifications.
+ * `tabTunnels`, `sshHosts`, `automationsStore`, and cross-device notifications.
  */
 export interface UseWorkerPrivateStreamsOpts {
   activeTab?: () => Tab | null
@@ -114,6 +120,8 @@ export interface UseWorkerPrivateStreamsOpts {
   workerStreamStatus?: WorkerStreamStatusStore
   /** Repo-keyed git store receiving pushed `GitRepoStateLevel` updates and reconnect pin releases. */
   repoGit?: Pick<RepoGitStore, 'applyWorkerGitRepo' | 'releaseBranchPinsForWorker'>
+  /** The reviews of the followed checkouts. A bootstrap reads them again, because it replays no signal. */
+  reviewMarks?: Pick<ReviewMarksStore, 'refresh'>
   /** Published agent activity store updated from `AgentStateLevel.publishedActivityState`. */
   agentActivityStore?: AgentActivityStore
   /** Control request store reconciled from `AgentControlsState`. */
@@ -126,10 +134,19 @@ export interface UseWorkerPrivateStreamsOpts {
   sshHosts?: Pick<SshHostsStore, 'setGatewayHosts' | 'removeGateway'>
   /** Optional Usage store receiving pushed quota/live-activity updates and offline transitions (defaults to shared `usageStore`). */
   usageStore?: Pick<UsageStore, 'applyQuotaState' | 'applyLiveActivity' | 'markWorkerOffline'>
+  /** Where the account store of each online Worker stands (defaults to the shared `accountStore`). */
+  accountStore?: Pick<AccountStoreStore, 'applyLevel' | 'forgetWorker'>
+  /** The Automations of each Worker (defaults to the shared `automationsStore`). */
+  automations?: AutomationsStore
   /** Active optimistic settings axes per agent so incoming AgentStateLevel does not overwrite in-flight edits. */
   settingsPendingAxes?: (agentId: string) => ReadonlySet<string>
   /** Triggered on post-bootstrap `AgentStateLevel` when `next.settleSeq > prev.settleSeq`. */
-  onAgentSettled?: (agentId: string, numToolUses?: number) => void
+  onAgentSettled?: (agentId: string, cause: AgentSettleCause, numToolUses?: number) => void
+  /**
+   * Triggered on a level of an Automation with a run that failed or reached its time limit just now. The attention mode of
+   * its tab does not matter. The first state of a stream triggers nothing.
+   */
+  onAutomationRunFailed?: (agentId: string) => void
   /** Triggered on live `AgentTurnEndEvent` (wired to active-workspace `turnEndRefresh`). */
   onAgentTurnEnd?: (workerId: string, agentId: string) => void
   /** Triggered on live `AgentInputReplyEvent`. */
@@ -158,6 +175,13 @@ export interface UseWorkerPrivateStreamsOpts {
    */
   revealTab: (tab: Tab) => void
   revealWorkspace: (workspaceId: string) => void
+  /**
+   * Load an archived workspace, because the Hub sends none to this client. It does nothing for a
+   * workspace that is not in the archive.
+   */
+  loadArchivedWorkspace?: (workspaceId: string) => Promise<void>
+  /** The same for the archived workspace that holds a tab. */
+  loadArchivedWorkspaceOfTab?: (tabId: string) => Promise<void>
 }
 
 export interface WorkerBootstrapAttentionSnapshot {
@@ -217,12 +241,16 @@ interface PrivateStreamEntry {
   settleSeqByAgent: Map<string, bigint>
 }
 
+const log = createLogger('useWorkerPrivateStreams')
+
 const PRE_BOOTSTRAP_DISCONNECT_THRESHOLD = 2
 
 export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   const { isWaiting, setWaiting } = createWorkerRetryWaits()
   const metaSync = opts.metaSync ?? workerMetaSync
   const usage = opts.usageStore ?? usageStore
+  const accounts = opts.accountStore ?? accountStore
+  const automations = opts.automations ?? automationsStore
 
   const terminalWatch = createTerminalWatchInterest(opts)
   const privateStreams = new Map<string, PrivateStreamEntry>()
@@ -254,6 +282,26 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   let prevTabs: LayoutState['tabs'] | undefined
   let prevOwnerTenant: string | undefined
   const retiredTabIds = new Set<string>()
+  /** The number of the newest reveal command or opened notification, over every Worker. */
+  let lastOpening = 0
+
+  /**
+   * Open a tab or a workspace that this client holds. `open` answers whether it does. A workspace
+   * of the archive arrives only when the client asks for it, so `load` does that first. A later
+   * opening wins over one that still loads.
+   */
+  function openOrLoad(isCurrent: () => boolean, open: () => boolean, load: () => Promise<void> | undefined) {
+    const opening = ++lastOpening
+    if (open())
+      return
+    load()?.then(
+      () => {
+        if (isCurrent() && opening === lastOpening)
+          open()
+      },
+      (err: unknown) => log.warn('Failed to load an archived workspace to open', { err }),
+    )
+  }
 
   function publishControls(workerId: string, agentId: string, requests: readonly AgentControlRequest[]) {
     if (opts.onAgentControls)
@@ -343,9 +391,19 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       opts.onWorkerOnlineChange?.(workerId, online)
   }
 
+  /** Nobody can ask this Worker now, and nothing that it said before is certain any more. */
+  const markLevelsOffline = (workerId: string) => {
+    usage.markWorkerOffline(workerId)
+    accounts.forgetWorker(workerId)
+    automations.markOffline(workerId)
+  }
+
   const closeAllStreams = () => {
-    for (const entry of privateStreams.values())
+    for (const [workerId, entry] of privateStreams) {
       entry.close()
+      accounts.forgetWorker(workerId)
+      automations.markOffline(workerId)
+    }
     privateStreams.clear()
     controlOwners.clear()
     terminalWatch.clear()
@@ -382,6 +440,9 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
       ? new Set(onlineWorkerIdSet(list))
       : new Set()
   }, new Set(), { equals: sameKeys })
+
+  // The list has every Worker of the account, also one that is offline.
+  createEffect(() => automations.keepWorkers(new Set((opts.workers?.() ?? []).map(({ id }) => id))))
 
   // Compared on the Set's members, not on a sorted joined string: the join paid
   // an O(n log n) sort plus a string allocation per tick, and a separator that
@@ -493,7 +554,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         setWorkerStreamStatus(workerId, undefined)
         setPersistentDisconnect(workerId, undefined)
         metaSync.resetWorker(workerId)
-        usage.markWorkerOffline(workerId)
+        markLevelsOffline(workerId)
       }
     }
 
@@ -579,9 +640,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             run: () => {
               if (!isCurrent())
                 return
-              const current = findTab()
-              if (current)
-                opts.revealTab(current)
+              openOrLoad(isCurrent, () => {
+                const current = findTab()
+                if (current)
+                  opts.revealTab(current)
+                return current !== undefined
+              }, () => opts.loadArchivedWorkspaceOfTab?.(target.value.tabId))
             },
           }
         }
@@ -591,8 +655,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             run: () => {
               if (!isCurrent())
                 return
-              if (opts.state()?.workspaces[target.value])
-                opts.revealWorkspace(target.value)
+              openOrLoad(isCurrent, () => {
+                const held = opts.state()?.workspaces[target.value] !== undefined
+                if (held)
+                  opts.revealWorkspace(target.value)
+                return held
+              }, () => opts.loadArchivedWorkspace?.(target.value))
             },
           }
         }
@@ -706,6 +774,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           batch(() => {
             setPersistentDisconnect(workerId, false)
             markWorkerOnline(workerId, true)
+            automations.completeList(workerId)
 
             if (fullSnapshot && !evt.payloadsIncomplete)
               opts.metadata.reconcilePayloads(workerId, seenPayloads, opts.state()!.tabs)
@@ -738,6 +807,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           }
           for (const terminalId of streamEntry.seenTerminalIds)
             openTabKeys.add(attentionStorageTabKey('terminal', terminalId))
+          opts.reviewMarks?.refresh(workerId)
           opts.onWorkerBootstrapComplete?.(workerId, evt.workerBootId, {
             openTabKeys,
             confirmedAttention: new Map(streamEntry.seenAttentionByStorageKey),
@@ -838,7 +908,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           if (!streamEntry.bootstrapping) {
             const baseline = prevSettleSeq ?? 0n
             if (level.settleSeq > baseline) {
-              opts.onAgentSettled?.(level.agentId, level.lastSettleToolUses)
+              opts.onAgentSettled?.(level.agentId, level.lastSettleCause, level.lastSettleToolUses)
               if (typeof window !== 'undefined') {
                 const detail: AgentSettledEventDetail = {
                   agentId: level.agentId,
@@ -958,6 +1028,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             return
           opts.repoGit?.applyWorkerGitRepo(workerId, evt.toplevel, evt.status)
         },
+        onReviewChanged: (evt) => {
+          if (isCurrent())
+            opts.reviewMarks?.refresh(workerId, evt)
+        },
         onAgentInputQueueRevision: (evt) => {
           if (!acceptsWorkerTabState(evt.agentId, TabTypeEnum.AGENT))
             return
@@ -971,6 +1045,29 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         onUsageLiveActivity: (evt) => {
           if (isCurrent())
             usage.applyLiveActivity(workerId, evt)
+        },
+        onAccountStore: (evt) => {
+          if (isCurrent())
+            accounts.applyLevel(workerId, evt)
+        },
+        onAutomation: (evt) => {
+          if (!isCurrent())
+            return
+          const before = untrack(() => automations.find(evt.automationId))
+          automations.applyLevel(workerId, evt)
+          const agentId = streamEntry.bootstrapping
+            ? undefined
+            : newFailedRunAgent(before?.automation, evt)
+          if (agentId !== undefined)
+            opts.onAutomationRunFailed?.(agentId)
+        },
+        onAutomationRemoved: (automationId) => {
+          if (isCurrent())
+            automations.remove(workerId, automationId)
+        },
+        onAutomationRunsChanged: (automationId) => {
+          if (isCurrent())
+            automations.runsChanged(workerId, automationId)
         },
         onAgentTurnEnd: (evt) => {
           if (!isCurrent())
@@ -1004,6 +1101,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             streamEntry.bootstrapTerminalTitles.clear()
             streamEntry.seenControlAgentIds.clear()
             opts.tabTunnels.forgetWorker(workerId)
+            automations.beginList(workerId)
             opts.pins?.reconnectWorker(workerId)
             if (untrack(() => readWorkerStreamStatus(workerId)) !== 'stalled')
               setWorkerStreamStatus(workerId, 'connecting')
@@ -1030,7 +1128,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               setWorkerStreamStatus(workerId, 'disconnected')
             opts.pins?.disconnectWorker(workerId)
             markWorkerOnline(workerId, false)
-            usage.markWorkerOffline(workerId)
+            markLevelsOffline(workerId)
           }
         },
         onConnectError: (err) => {
@@ -1049,7 +1147,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               }
             }
             markWorkerOnline(workerId, false)
-            usage.markWorkerOffline(workerId)
+            markLevelsOffline(workerId)
           }
         },
         onFatalExit: () => {
@@ -1063,7 +1161,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           privateStreams.delete(workerId)
           forgetWorkerState(workerId)
           setWorkerStreamStatus(workerId, 'disconnected')
-          usage.markWorkerOffline(workerId)
+          markLevelsOffline(workerId)
         },
         onTabTunnelsChanged: (sessions) => {
           // The stream's Worker is the host of each session. The event does
@@ -1122,9 +1220,12 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           // A tab this client does not know is not an error: the command
           // reaches every window of the account, and this one may not have
           // received the tab yet.
-          const tab = placedTabOnWorker(opts.view, workerId, evt.tabId)
-          if (tab)
-            opts.revealTab(tab)
+          openOrLoad(isCurrent, () => {
+            const tab = placedTabOnWorker(opts.view, workerId, evt.tabId)
+            if (tab)
+              opts.revealTab(tab)
+            return tab !== undefined
+          }, () => opts.loadArchivedWorkspaceOfTab?.(evt.tabId))
         },
         onTabPayloadRevoked: (evt) => {
           if (!isCurrent())

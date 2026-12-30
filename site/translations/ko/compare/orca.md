@@ -2,7 +2,7 @@
 title: "LeapMux와 Orca"
 description: "코딩 에이전트를 병렬로 실행하는 오픈 소스 데스크톱 앱인 Orca와 LeapMux를 비교합니다. 원격 컴퓨터, 에이전트, 릴레이, 각 도구가 더 적합한 경우를 설명합니다."
 weight: 2
-source_blob: d5ae464054c2f4102e58e12b2a9b2465575626a7
+source_blob: d7e9bab88d689f649e172200c66b512462d342c6
 ---
 
 Orca는 여러 코딩 에이전트를 나란히 실행하는 오픈 소스 데스크톱 앱이며, 에이전트마다 Git 워크트리를 따로 둡니다. LeapMux도 같은 일을 합니다. 가장 큰 차이는 릴레이입니다. LeapMux에서는 사용자가 릴레이를 직접 호스팅하며, 이 릴레이를 통해 데스크톱 앱이나 어떤 브라우저에서든 NAT 뒤에 있는 컴퓨터에 연결할 수 있습니다.
@@ -25,7 +25,7 @@ LeapMux는 에이전트와 컴퓨터에 더 집중합니다. 컴퓨터 한 대�
 
 - 더 많은 에이전트가 필요한 경우. Orca는 에이전트 42종을 설정해 주며, 그중 20종에는 구조화된 채팅을 제공합니다. LeapMux는 에이전트 {{< agent-provider-count >}}종을 지원합니다.
 - 푸시 알림과 받아쓰기 기능을 갖춘 iOS와 Android 앱이 필요한 경우. Orca의 휴대폰 앱은 베타 버전입니다. LeapMux에는 휴대폰 앱이 없으며, 휴대폰 브라우저에서 사용할 수 있습니다.
-- Slack, Discord, Telegram, GitHub, Linear, 웹훅에서 작업을 받거나 정해진 일정에 따라 작업을 실행하는 봇이 필요한 경우.
+- Slack, Discord, Telegram, GitHub, Linear나 웹훅에서 작업을 받는 봇이 필요한 경우. LeapMux에는 일정이나 검사로 실행되는 [자동화](/docs/automations/)는 있지만, 채팅 연동이나 웹훅은 없습니다.
 - 편집기, diff의 줄에 다는 메모, 풀 리퀘스트, 플러그인을 같은 앱에서 쓰고 싶은 경우.
 - 새 워크트리를 만들 때 설정 스크립트를 실행하거나, `.env`처럼 Git이 무시하는 파일을 새 워크트리에 넣어야 하는 경우. LeapMux는 Git에 있는 내용만으로 워크트리를 만듭니다.
 - 오픈 소스 라이선스가 필요한 경우. Orca는 MIT 라이선스를 사용하고, LeapMux는 [소스 공개(source-available)](/docs/reference/legal/) 소프트웨어입니다.

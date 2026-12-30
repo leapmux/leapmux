@@ -55,3 +55,19 @@ export const separator = style({
   backgroundColor: 'var(--border)',
   flexShrink: 0,
 })
+
+export const markViewed = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  boxSizing: 'border-box',
+  height: floatingToolbarButtonSize,
+  margin: 0,
+  paddingInline: 'var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  fontSize: 'var(--text-8)',
+  whiteSpace: 'nowrap',
+  cursor: 'pointer',
+})

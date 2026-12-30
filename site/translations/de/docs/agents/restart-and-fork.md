@@ -3,7 +3,7 @@ title: "Neu starten, fortsetzen und forken"
 description: "Einen Agent nach einer Aktualisierung oder neuen Anmeldung neu starten, eine alte Sitzung fortsetzen, eine Unterhaltung forken und Startprobleme beheben."
 type: docs
 weight: 5
-source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
+source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
 ---
 
 Diese Seite zeigt, wie Sie eine neue Version eines Agents laden, wie Sie eine alte Unterhaltung fortsetzen und wie Sie ausgehend von derselben Unterhaltung eine zweite Richtung ausprobieren.
@@ -15,7 +15,7 @@ Diese Seite zeigt, wie Sie eine neue Version eines Agents laden, wie Sie eine al
 | Eine andere Richtung ausprobieren und die erste behalten | [Forken](#fork-a-conversation) | Ein neuer Tab mit einer Kopie der Unterhaltung |
 | Die bisherige Unterhaltung verwerfen und neu beginnen | Senden Sie `/clear` | Derselbe Tab mit einem leeren Kontext |
 
-LeapMux setzt die Sitzungen von Agents auch von selbst fort. Wenn es nach einem Stopp wieder startet, zeigt jeder Agent-Tab seinen Chat, und der Agent setzt seine Unterhaltung mit Ihrer nächsten Nachricht fort. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) erklärt, was einen Agent stoppt.
+LeapMux setzt die Sitzungen von Agents auch von selbst fort. Wenn es nach einem Stopp wieder startet, zeigt jeder Agent-Tab seinen Chat, und der Agent setzt seine Unterhaltung mit Ihrer nächsten Nachricht fort – mit Ausnahme des Agents einer beendeten [Automatisierungsausführung](/docs/automations/runs/), den LeapMux nicht automatisch fortsetzt. Die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/) erklärt, was einen Agent stoppt.
 
 ## Einen Agent neu starten {#restart-an-agent}
 
@@ -75,7 +75,7 @@ Ein Fork öffnet einen zweiten Agent, der dieselbe Unterhaltung kennt. Danach si
 4. Um dem Fork eigene Dateien zu geben, klicken Sie auf die Schaltfläche mit dem Git-Modus und wählen Sie **Create New Worktree** aus.
 5. Geben Sie die erste Nachricht ein und senden Sie sie.
 
-Der Fork behält den Kontext des Agents und kann den Prompt-Cache von dessen Modelldienst nutzen. Die Ordner, die Sie dem ersten Agent hinzugefügt haben, übernimmt er nicht. Fügen Sie diese Ordner im Launcher noch einmal hinzu.
+Der Fork behält den Kontext und die [Rolle](/docs/workspace/shared-memory/#give-an-agent-a-role) des Agents und kann den Prompt-Cache von dessen Modelldienst nutzen. Die Ordner, die Sie dem ersten Agent hinzugefügt haben, übernimmt er nicht. Fügen Sie diese Ordner im Launcher noch einmal hinzu.
 
 Einige Agents können eine Unterhaltung nur in denselben Ordner kopieren. Der Launcher weist darauf hin, wenn Sie einen anderen Ordner oder einen neuen Worktree auswählen. Um dort zu starten, wählen Sie **Settings only** aus.
 

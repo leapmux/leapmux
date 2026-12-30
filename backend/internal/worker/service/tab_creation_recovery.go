@@ -131,6 +131,11 @@ func (svc *Service) resumeTabCreation(ctx context.Context, row db.TabCreation) e
 		}
 		return ctx.Err()
 	}
+	// Nothing of a run that may not start a program happens at the Hub or in Git either. The creation keeps
+	// its state, and the other ones continue. TriggerTabCreationRecovery starts it when the run allows it.
+	if may, err := svc.mayStartProgram(ctx, row.TabID); err != nil || !may {
+		return err
+	}
 	inputs, err := decodeCreationRecoveryInputs(row.RuntimePayload)
 	if err != nil {
 		return err
@@ -352,6 +357,12 @@ func (svc *Service) awaitCreationStartup(ctx context.Context, kind leapmuxv1.Tab
 			checkpoint = svc.TerminalStartup.creationCheckpointDone(tabID)
 		default:
 			return errors.New("this tab kind has no process startup")
+		}
+		// A creation that may not start has no end to wait for.
+		if row.State != creationCommitted {
+			if err := svc.checkProgramStart(ctx, tabID); err != nil {
+				return err
+			}
 		}
 		if checkpoint != nil {
 			select {

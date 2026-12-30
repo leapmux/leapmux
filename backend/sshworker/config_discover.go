@@ -16,6 +16,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/util/sshbinary"
 )
 
 const (
@@ -50,7 +51,7 @@ var (
 // DetectSSH locates the local OpenSSH client binary and returns its path,
 // first-line version banner, and availability.
 func DetectSSH(ctx context.Context) (sshBin, sshVersion string, available bool) {
-	bin := ResolveSSHBinary()
+	bin := sshbinary.Resolve()
 	if bin == "" {
 		return "", "", false
 	}
@@ -197,7 +198,7 @@ func DiscoverSSHConfigHosts(ctx context.Context, sshConfigPath string) (*leapmux
 					if resolved, gErr := runner.ResolveSSHConfig(ctx, &leapmuxv1.SshHostConfig{Target: alias}); gErr == nil {
 						entry.Hostname = resolved["hostname"]
 						entry.User = resolved["user"]
-						if p, pErr := strconv.Atoi(resolved["port"]); pErr == nil && p > 0 {
+						if p, pErr := strconv.ParseInt(resolved["port"], 10, 32); pErr == nil && p > 0 && p <= 65535 {
 							entry.Port = int32(p)
 						}
 						if pj := resolved["proxyjump"]; pj != "" && !strings.EqualFold(pj, "none") {

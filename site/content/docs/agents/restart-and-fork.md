@@ -14,7 +14,7 @@ This page shows how to load a new version of an agent, how to continue an old co
 | Try another direction and keep the first one | [Fork](#fork-a-conversation) | A new tab with a copy of the conversation |
 | Forget the conversation and start again | Send `/clear` | The same tab with an empty context |
 
-LeapMux also resumes agents by itself. When it starts again after a stop, each agent tab shows its chat, and the agent continues its conversation with your next message. [What Stops and What Keeps Running](/docs/machines/keep-agents-running/) explains what stops an agent.
+LeapMux also resumes agents by itself. When it starts again after a stop, each agent tab shows its chat, and the agent continues its conversation with your next message — except for the agent of an ended [Automation run](/docs/automations/runs/), which LeapMux does not resume automatically. [What Stops and What Keeps Running](/docs/machines/keep-agents-running/) explains what stops an agent.
 
 ## Restart an agent
 
@@ -86,7 +86,7 @@ A fork opens a second agent that knows the same conversation. After that, the tw
 4. To give the fork its own files, click the button with the Git mode, and choose **Create New Worktree**.
 5. Type the first message, and send it.
 
-The fork keeps the context of the agent and can use the prompt cache of its model service. It does not take over the folders that you added to the first agent. Add them again in the launcher.
+The fork keeps the context and the [role](/docs/workspace/shared-memory/#give-an-agent-a-role) of the agent, and it can use the prompt cache of its model service. It does not take over the folders that you added to the first agent. Add them again in the launcher.
 
 Some agents can copy a conversation only into the same folder. The launcher says so when you choose another folder or a new worktree. To start there, choose **Settings only**.
 

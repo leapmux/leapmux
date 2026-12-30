@@ -1,15 +1,16 @@
 import type { Accessor } from 'solid-js'
 import type { BrowserAgentDirectory } from './BrowserBindMenu'
-import type { SendPickResult } from './browserPick'
 import type { PickSend } from './BrowserPickPopover'
 import type { BrowserPick, BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { SendAgentInputResult } from '~/lib/sendAgentInput'
 import { createEffect, createSignal, on, onCleanup, onMount } from 'solid-js'
 import { workerBrowser } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { randomUUID } from '~/lib/idGenerator'
+import { sendAgentInput } from '~/lib/sendAgentInput'
 import { registerBrowserPane } from '~/stores/focusedBrowserPane.store'
-import { formatPickMessage, pickAttachments, sendPick } from './browserPick'
+import { formatPickMessage, pickAttachments } from './browserPick'
 
 /** A pick that the popover shows, and the page that it was made on. */
 export interface OpenPick {
@@ -45,7 +46,7 @@ export interface BrowserPickerController {
 /**
  * Owns a Browser pane's element picker lifecycle (`SetBrowserPicker`),
  * capture-phase Escape cancellation, focused-pane shortcut registration, and
- * pick popover state + delivery (`sendPick`).
+ * pick popover state + delivery (`sendAgentInput`).
  */
 export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerController {
   const [pickerBusy, setPickerBusy] = createSignal(false)
@@ -279,7 +280,7 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
    * queue, and the popover stays open for another try.
    */
   const sendOpenPick = async (pick: BrowserPick, send: PickSend): Promise<void> => {
-    let result: SendPickResult
+    let result: SendAgentInputResult
     try {
       const agent = opts.agents().agents().find(candidate => candidate.id === send.agentId)
       if (!agent)
@@ -296,7 +297,7 @@ export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerCo
           inputId: randomUUID(),
         }
       }
-      result = await sendPick({
+      result = await sendAgentInput({
         agentId: send.agentId,
         workerId: agent.workerId || workerId,
         message: formatPickMessage(pick, send.note),

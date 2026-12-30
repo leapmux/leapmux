@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
+import { recordActionRow } from '../helpers/actionRow'
 import { attachFile, attachmentPills, writeAttachmentFixture } from '../helpers/attachments'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { expectActionRowAtComposerEdge, inNarrowComposer } from '../helpers/composerLayout'
@@ -16,7 +17,7 @@ import { nativeToolResult } from '../helpers/nativeToolResult'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
-import { answerControl, chatScrollContainer, chooseSettingsOption, controlButton, expectNoControlBanner, savedControlAnswer, sendMessage, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { answerControl, chatScrollContainer, chooseSettingsOption, controlButton, expectNoControlBanner, savedControlAnswer, sendMessage, stableBox, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 for (const decision of ['allow', 'deny'] as const) {
   claudeTest(`returns the actual native ${decision} decision before a protected file changes`, async ({ native }) => {
@@ -222,4 +223,27 @@ claudeTest('refuses a permission prompt with an attached file and delivers its s
   const result = nativeToolResult(await native.modelScript.requestAt(start + 1), callId)
   expectStagedUpload(result, source)
   await expectAnswerRowNamesFile(native.page, 'Sent feedback:', 'perm-evidence.txt')
+})
+
+claudeTest('moves no button of a permission prompt on a phone while the answer goes out', async ({ native }) => {
+  const { page } = native
+  await chooseSettingsOption(page, 'permissionMode-default')
+  await waitForSettingsIdle(page)
+  const file = join(createTestDirectory('claude-native-row-'), 'row.txt')
+  await native.modelScript.fallback({ text: 'The command ended.' })
+  await native.modelScript.queue({ toolCalls: [bashToolCall(native.provider, 'native-row', `printf row > ${quotePosixShellArgument(file)}`)] })
+  await sendMessage(page, native.modelScript.prompt('Write the file.'))
+  await waitForControlBanner(page)
+  await page.setViewportSize({ width: 390, height: 780 })
+  await stableBox(controlButton(page, 'allow'))
+
+  const record = await recordActionRow(page)
+  await controlButton(page, 'allow').click()
+  await expectNoControlBanner(page)
+  const { places, busyNames } = await record()
+  expect(busyNames).toEqual(['Sending your answer…'])
+  expect(Object.keys(places)).toEqual(expect.arrayContaining(['control-allow-btn', 'control-deny-btn']))
+  for (const [button, seen] of Object.entries(places))
+    expect(seen, button).toHaveLength(1)
+  await expect.poll(() => existsSync(file)).toBe(true)
 })

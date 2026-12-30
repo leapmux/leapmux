@@ -50,13 +50,14 @@ func newNativeRestartProbeAgent(id string) *nativeRestartProbeAgent {
 
 func (a *nativeRestartProbeAgent) AgentID() string { return a.id }
 
-func (a *nativeRestartProbeAgent) SendInput(content string, _ []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (a *nativeRestartProbeAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	content := input.Text
 	a.sent <- content
 	return agent.NativeInputReceipt{}, nil
 }
 
-func (a *nativeRestartProbeAgent) SendInputForSession(_ string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.SendInput(content, attachments)
+func (a *nativeRestartProbeAgent) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.SendInput(agent.Input{Text: input.Text, Attachments: input.Attachments})
 }
 
 func (a *nativeRestartProbeAgent) Stop() { a.stopOnce.Do(func() { close(a.stopped) }) }
@@ -115,7 +116,7 @@ func prepareNativeTurnRestart(t *testing.T) (*Service, *nativeRestartProbeAgent,
 		ID: "queued-next", AgentID: id,
 		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
 		Text: "Present the revised plan.",
-	})
+	}, nil)
 	require.NoError(t, err)
 	require.True(t, added)
 	return svc, old, id

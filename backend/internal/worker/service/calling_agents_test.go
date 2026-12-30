@@ -369,6 +369,98 @@ func TestAgentRulesRefuseTheTargetItself(t *testing.T) {
 	}
 }
 
+// The refusal comes before the handler reads the request, so an empty request is enough.
+func TestAnAgentCannotCallTheProceduresOfTheUser(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	require.NotEmpty(t, userOnlyProcedures)
+	for procedure, refusal := range userOnlyProcedures {
+		assert.NotEmpty(t, refusal, procedure)
+		for _, caller := range []channel.Caller{
+			agentTabCaller("agent-1"),
+			tabCaller("terminal-of-an-agent", codexAgent("agent-2")),
+		} {
+			errs := callAs(t, d, caller, procedure, &leapmuxv1.MarkFileReviewedRequest{})
+			if assert.Len(t, errs, 1, procedure) {
+				assert.Equal(t, codePermissionDenied, errs[0].code, procedure)
+				assert.Equal(t, refusal, errs[0].message, procedure)
+			}
+		}
+	}
+	// A terminal of the user acts for no agent, so its call reaches the handler.
+	for procedure, refusal := range userOnlyProcedures {
+		for _, err := range callAs(t, d, tabCaller("terminal-of-user"), procedure, &leapmuxv1.MarkFileReviewedRequest{}) {
+			assert.NotEqual(t, refusal, err.message, procedure)
+		}
+	}
+}
+
+func TestMemoryNotices_UserOnlyDecisionsStayRefused(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+
+	userOnlyMemory := []string{
+		leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure,
+		leapmuxv1connect.WorkerMemoryServiceSnoozeMemoryRequestProcedure,
+		leapmuxv1connect.WorkerMemoryServiceSetMemoryNoticeProcedure,
+		leapmuxv1connect.WorkerMemoryServiceMarkMemorySeenProcedure,
+		leapmuxv1connect.WorkerMemoryServiceLinkMemoryRepositoriesProcedure,
+		leapmuxv1connect.WorkerMemoryServiceUnlinkMemoryRepositoryProcedure,
+		leapmuxv1connect.WorkerMemoryServiceListMemoryProgramsProcedure,
+		leapmuxv1connect.WorkerMemoryServiceListImportableMemoriesProcedure,
+		leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure,
+	}
+	for _, procedure := range userOnlyMemory {
+		assert.Contains(t, userOnlyProcedures, procedure)
+		for _, caller := range []channel.Caller{
+			agentTabCaller("agent-1"),
+			tabCaller("terminal-of-an-agent", codexAgent("agent-2")),
+		} {
+			errs := callAs(t, d, caller, procedure, &leapmuxv1.MarkFileReviewedRequest{})
+			if assert.Len(t, errs, 1, procedure) {
+				assert.Equal(t, codePermissionDenied, errs[0].code, procedure)
+			}
+		}
+	}
+
+	agentMemoryRPCs := []string{
+		leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure,
+		leapmuxv1connect.WorkerMemoryServiceSetMemorySettingsProcedure,
+		leapmuxv1connect.WorkerMemoryServiceSaveMemoryRoleProcedure,
+		leapmuxv1connect.WorkerMemoryServiceDeleteMemoryRoleProcedure,
+		leapmuxv1connect.WorkerMemoryServiceRestoreMemoryRoleProcedure,
+		leapmuxv1connect.WorkerMemoryServiceRestoreMemoryNoticeTargetProcedure,
+		leapmuxv1connect.WorkerPrivateServiceSetLaunchDefaultsProcedure,
+	}
+	for _, procedure := range agentMemoryRPCs {
+		assert.NotContains(t, userOnlyProcedures, procedure)
+		rule, ok := agentRules[procedure]
+		require.True(t, ok, procedure)
+		assert.Equal(t, anyAgent, rule.callers, procedure)
+	}
+}
+
+// An agent can also mute its own tab, which hides more than a snooze or a dismissal. So no rule stands here.
+func TestAnAgentCanHideItsOwnTab(t *testing.T) {
+	t.Parallel()
+	for name, caller := range map[string]channel.Caller{
+		"its own tab": agentTabCaller("agent-1"), "the tab of the agent that opened it": tabCaller("agent-3", codexAgent("agent-3"), claudeAgent("agent-1")),
+		"the tab of another agent": agentTabCaller("agent-2"), "the user in a terminal": tabCaller("terminal-of-user"),
+	} {
+		for procedure, request := range map[string]proto.Message{
+			leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure: &leapmuxv1.SnoozeTabAttentionRequest{Tab: agentTabIdent("agent-1"), ThroughSeq: 1, SnoozedUntilMs: time.Now().Add(time.Hour).UnixMilli()},
+			leapmuxv1connect.WorkerPrivateServiceAckTabAttentionProcedure:    &leapmuxv1.AckTabAttentionRequest{Tab: agentTabIdent("agent-1"), ThroughSeq: 1},
+		} {
+			svc, d, _ := setupTestService(t)
+			require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+				ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			}))
+			svc.RecordTabAttention(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, "agent-1", leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
+			assert.Empty(t, callAs(t, d, caller, procedure, request), "%s: %s", name, procedure)
+		}
+	}
+}
+
 func TestIsProviderCommand(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
@@ -387,10 +479,12 @@ type spawnRecorder struct {
 	mu        sync.Mutex
 	agents    map[string][]channel.CallingAgent
 	terminals map[string][]channel.CallingAgent
+	// runs has the run in the token of a terminal.
+	runs map[string]*leapmuxv1.CallingRun
 }
 
 func newSpawnRecorder() *spawnRecorder {
-	return &spawnRecorder{agents: map[string][]channel.CallingAgent{}, terminals: map[string][]channel.CallingAgent{}}
+	return &spawnRecorder{agents: map[string][]channel.CallingAgent{}, terminals: map[string][]channel.CallingAgent{}, runs: map[string]*leapmuxv1.CallingRun{}}
 }
 
 func (r *spawnRecorder) AgentSpawning(info AgentSpawnInfo) ([]string, func(), error) {
@@ -403,7 +497,7 @@ func (r *spawnRecorder) AgentSpawning(info AgentSpawnInfo) ([]string, func(), er
 func (r *spawnRecorder) TerminalSpawning(info TerminalSpawnInfo) ([]string, func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.terminals[info.TabID] = info.Agents
+	r.terminals[info.TabID], r.runs[info.TabID] = info.Agents, info.Run
 	return nil, func() {}, nil
 }
 
@@ -421,7 +515,9 @@ func TestTheControlTokenStatesTheAgentsThatOpenedTheTab(t *testing.T) {
 	openers := []channel.CallingAgent{claudeAgent("nearest"), codexAgent("farther")}
 
 	opened := decodeOpenAgentResponse(t, openAgentAs(t, d, tabCaller("nearest", openers...), &leapmuxv1.OpenAgentRequest{
-		WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: dir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		},
 	})).GetAgent()
 	assert.Equal(t, "nearest", opened.GetSpawnedByAgentId())
 

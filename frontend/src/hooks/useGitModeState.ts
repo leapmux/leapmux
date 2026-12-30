@@ -1,5 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import type { GitSetup, GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { createMemo, createSignal } from 'solid-js'
 import { shallowEqual } from '~/lib/shallowEqual'
 
@@ -189,7 +189,8 @@ export type GitModeIntent
     | { mode: GitMode.SwitchBranch, checkoutBranch: string, checkoutBranchError: string | null }
     | { mode: GitMode.CreateBranch, createBranch: string, createBranchError: string | null, createBranchBase: string }
     | { mode: GitMode.CreateWorktree, worktreeBranch: string, worktreeBranchError: string | null, worktreeBaseBranch: string }
-    | { mode: GitMode.UseWorktree, useWorktreePath: string }
+    /** `useWorktreeBranch` is for a stored choice of a worktree by its branch. The user selects a path. */
+    | { mode: GitMode.UseWorktree, useWorktreePath: string, useWorktreeBranch?: string }
 
 /**
  * Modes accepted by the ChangeBranchDialog. Defined here rather than at
@@ -268,9 +269,46 @@ export function setupForUseWorktree(
     mode: {
       case: 'useWorktree',
       value: {
-        selector: { case: 'path', value: intent.useWorktreePath },
+        selector: intent.useWorktreeBranch
+          ? { case: 'branch', value: intent.useWorktreeBranch }
+          : { case: 'path', value: intent.useWorktreePath },
       },
     },
+  }
+}
+
+/** The `git_setup` for any intent. The current state needs none, and the Worker then uses the folder as it is. */
+export function setupForIntent(intent: GitModeIntent): GitSetupInit | undefined {
+  switch (intent.mode) {
+    case GitMode.Current:
+      return undefined
+    case GitMode.SwitchBranch:
+      return setupForCheckoutBranch(intent)
+    case GitMode.CreateBranch:
+      return setupForCreateBranch(intent)
+    case GitMode.CreateWorktree:
+      return setupForCreateWorktree(intent)
+    case GitMode.UseWorktree:
+      return setupForUseWorktree(intent)
+  }
+}
+
+/** The intent that stands for a stored `git_setup`. An absent one, or one without a mode, is the current state. */
+export function intentForSetup(setup: GitSetup | undefined): GitModeIntent {
+  const mode = setup?.mode
+  switch (mode?.case) {
+    case 'checkoutBranch':
+      return { mode: GitMode.SwitchBranch, checkoutBranch: mode.value, checkoutBranchError: null }
+    case 'createBranch':
+      return { mode: GitMode.CreateBranch, createBranch: mode.value.name, createBranchError: null, createBranchBase: mode.value.baseBranch }
+    case 'createWorktree':
+      return { mode: GitMode.CreateWorktree, worktreeBranch: mode.value.branch, worktreeBranchError: null, worktreeBaseBranch: mode.value.baseBranch }
+    case 'useWorktree':
+      return mode.value.selector.case === 'branch'
+        ? { mode: GitMode.UseWorktree, useWorktreePath: '', useWorktreeBranch: mode.value.selector.value }
+        : { mode: GitMode.UseWorktree, useWorktreePath: mode.value.selector.value ?? '' }
+    default:
+      return { mode: GitMode.Current }
   }
 }
 
@@ -302,27 +340,8 @@ export function useGitModeState(initial: GitModeIntent = { mode: GitMode.Current
   const gitMode = createMemo(() => currentIntent().mode)
   const handleGitModeChange = (next: GitModeIntent) => setIntent(next)
 
-  // Project the active GitModeIntent onto the `git_setup` that openAgent /
-  // openTerminal / NewWorkspaceDialog's openAgent send. The per-mode helpers
-  // above build each case; this delegator is for callers that don't switch on
-  // mode and just want "whatever's currently selected". Current returns
-  // undefined, which leaves `git_setup` absent: the worker then uses the
-  // directory as it is.
-  const toGitSetup = (): GitSetupInit | undefined => {
-    const i = currentIntent()
-    switch (i.mode) {
-      case GitMode.Current:
-        return undefined
-      case GitMode.SwitchBranch:
-        return setupForCheckoutBranch(i)
-      case GitMode.CreateBranch:
-        return setupForCreateBranch(i)
-      case GitMode.CreateWorktree:
-        return setupForCreateWorktree(i)
-      case GitMode.UseWorktree:
-        return setupForUseWorktree(i)
-    }
-  }
+  /** The `git_setup` that openAgent and openTerminal send for the present choice. */
+  const toGitSetup = (): GitSetupInit | undefined => setupForIntent(currentIntent())
 
   return {
     gitMode,

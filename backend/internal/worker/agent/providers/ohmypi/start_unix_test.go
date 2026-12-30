@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
@@ -169,6 +170,7 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 		}
 	}
 	thinking := fakeOmpLaunchThinking(scenario, args)
+	planEnabled := false
 	write(frameReady)
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 64*1024), 4<<20)
@@ -177,6 +179,7 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 			ID      string `json:"id"`
 			Type    string `json:"type"`
 			Enabled bool   `json:"enabled"`
+			Message string `json:"message"`
 		}
 		if json.Unmarshal(scanner.Bytes(), &command) != nil || command.ID == "" {
 			continue
@@ -184,7 +187,21 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 		if scenario == ompScenarioResumeMismatch && (command.Type == CommandGetSessionStats || command.Type == CommandSetFastMode) {
 			_ = os.WriteFile(filepath.Join(recordDir, "unexpected-refresh"), []byte(command.Type), 0o600)
 		}
-		for _, frame := range fakeOmpReply(scenario, thinking, command.ID, command.Type, command.Enabled) {
+		if command.Type == CommandPrompt && (command.Message == planCommandOn || command.Message == planCommandOff) {
+			planEnabled = command.Message == planCommandOn
+			outText := planCommandOutOff
+			if planEnabled {
+				outText = planCommandOutOn
+			}
+			write(fmt.Sprintf(`{"type":"command_output","text":%q}`, outText))
+			resp, _ := json.Marshal(map[string]any{
+				"type": "response", "id": command.ID, "command": command.Type, "success": true,
+				"data": map[string]any{"agentInvoked": false},
+			})
+			write(string(resp))
+			continue
+		}
+		for _, frame := range fakeOmpReply(scenario, thinking, planEnabled, command.ID, command.Type, command.Enabled) {
 			if i := slices.Index(args, "--resume"); (scenario == ompScenarioGoal || scenario == ompScenarioResumeMismatch) && i >= 0 && i+1 < len(args) {
 				frame = strings.ReplaceAll(frame, fakeOmpSessionFile, args[i+1])
 			}
@@ -222,7 +239,7 @@ func fakeOmpLaunchThinking(scenario string, args []string) fakeOmpThinking {
 
 // fakeOmpReply returns the frames that the fake writes for one command, in
 // order.
-func fakeOmpReply(scenario string, thinking fakeOmpThinking, id, command string, enabled bool) []string {
+func fakeOmpReply(scenario string, thinking fakeOmpThinking, planEnabled bool, id, command string, enabled bool) []string {
 	response := func(data string) string {
 		frame := map[string]any{"type": "response", "id": id, "command": command, "success": true}
 		if data != "" {
@@ -235,9 +252,11 @@ func fakeOmpReply(scenario string, thinking fakeOmpThinking, id, command string,
 	case CommandSetFastMode:
 		return []string{response(fmt.Sprintf(`{"enabled":%t,"active":%t}`, enabled, enabled))}
 	case CommandGetState:
-		state := response(`{"model":{"id":"mock-model","provider":"mock"},` +
-			`"thinkingLevel":"` + thinking.level + `","configuredThinkingLevel":"` + thinking.configured + `",` +
-			`"sessionId":"` + fakeOmpSessionID + `","sessionFile":"` + fakeOmpSessionFile + `"}`)
+		state := response(fmt.Sprintf(`{"model":{"id":"mock-model","provider":"mock"},`+
+			`"thinkingLevel":%q,"configuredThinkingLevel":%q,`+
+			`"planModeEnabled":%t,`+
+			`"sessionId":%q,"sessionFile":%q}`,
+			thinking.level, thinking.configured, planEnabled, fakeOmpSessionID, fakeOmpSessionFile))
 		if scenario == ompScenarioResumeMismatch {
 			state = strings.Replace(state, `"sessionId":"`+fakeOmpSessionID+`"`, `"sessionId":"foreign"`, 1)
 		}
@@ -493,6 +512,27 @@ func TestStartLaunchesWithTheOptionsAndTheResumeHandle(t *testing.T) {
 	groups := a.OptionGroups()
 	assert.Equal(t, "high", groupByID(groups, agent.OptionIDEffort).GetCurrentValue(), "omp runs the level that the launch states")
 	assert.Equal(t, "always-ask", groupByID(groups, agent.OptionIDPermissionMode).GetCurrentValue())
+	assert.Equal(t, contracts.OhMyPiModeDefault, groupByID(groups, contracts.OhMyPiOptionMode).GetCurrentValue())
+}
+
+func TestStartAppliesInitialPlanModeWithoutDuplicateOutput(t *testing.T) {
+	installFakeOmp(t, ompScenarioServe)
+	opts := ompStartOptions(t)
+	opts.Options = optionmap.Map{
+		contracts.OhMyPiOptionMode: contracts.OhMyPiModePlan,
+	}
+
+	a, sink := startFakeOmp(t, opts)
+	assert.Equal(t, contracts.OhMyPiModePlan, groupByID(a.OptionGroups(), contracts.OhMyPiOptionMode).GetCurrentValue())
+	assert.Equal(t, contracts.OhMyPiModePlan, a.SettingsSnapshot().ConfirmedOptions()[contracts.OhMyPiOptionMode])
+	assert.Empty(t, sink.PersistedNotifications(), "startup plan-mode entry suppresses redundant command_output")
+}
+
+func TestStartRejectsInvalidPlanMode(t *testing.T) {
+	opts := ompStartOptions(t)
+	opts.Options = optionmap.Map{contracts.OhMyPiOptionMode: "invalid"}
+	_, err := Start(t.Context(), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	require.ErrorContains(t, err, "unsupported Oh My Pi mode")
 }
 
 func TestStartRefusesAnInvalidResumeHandle(t *testing.T) {

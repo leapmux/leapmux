@@ -130,3 +130,44 @@ func TestCopilotSessionFailureIncludesTheFinalNativeDiagnostic(t *testing.T) {
 		t.Fatal("Copilot did not return its session initialization error")
 	}
 }
+
+// The runtime stores no system message, so every open of a session states the text of this session,
+// also the one that restores the previous session after a failed clear.
+func TestCopilotEachSessionKeepsItsStartText(t *testing.T) {
+	for _, tc := range []struct {
+		failure string
+		// want has the method and the text of each open.
+		want [][2]string
+	}{
+		{want: [][2]string{{"session.create", "old"}, {"session.create", "new"}}},
+		{failure: "create", want: [][2]string{{"session.create", "old"}, {"session.create", "new"}, {"session.resume", "old"}}},
+	} {
+		t.Run("failure "+tc.failure, func(t *testing.T) {
+			requestsPath := filepath.Join(t.TempDir(), "requests.jsonl")
+			agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+				Binary: "copilot", HelperRun: "TestHelperCopilotNativeConnection",
+				WantEnv: "LEAPMUX_TEST_COPILOT_NATIVE",
+				Env:     []string{"LEAPMUX_TEST_COPILOT_SESSION_REQUESTS=" + requestsPath, "LEAPMUX_TEST_COPILOT_REPLACEMENT_FAILURE=" + tc.failure},
+			})
+			provider, err := startNativeCopilot(t.Context(), agent.Options{
+				AgentID: "native-memory", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), APITimeout: time.Second, MemoryStartText: "old",
+			}, agenttest.Nop())
+			require.NoError(t, err)
+			t.Cleanup(func() { provider.Stop(); _ = provider.Wait() })
+			_, err = provider.ClearContext("new")
+			assert.Equal(t, tc.failure == "", err == nil, "%v", err)
+
+			var opens [][2]string
+			for _, request := range readRecordedCopilotRequests(t, requestsPath) {
+				if message, ok := request.Params["systemMessage"].(map[string]any); ok {
+					opens = append(opens, [2]string{request.Method, message["content"].(string)})
+				}
+			}
+			assert.Equal(t, tc.want, opens)
+			a := provider.(*Agent)
+			a.sessionMu.Lock()
+			defer a.sessionMu.Unlock()
+			assert.Equal(t, tc.want[len(tc.want)-1][1], a.sessionLaunchOptions().MemoryStartText, "a later open of the session")
+		})
+	}
+}

@@ -1,7 +1,7 @@
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetDesktopBridgeStateForTests, resetPlatformRuntimeState } from '~/api/platformBridge'
-import { formatPageTitle, pageTitle, resetPageTitleForTests, setDashboardTitle, setPageTitle, setWorkspaceTitle } from './pageTitle'
+import { formatPageTitle, pageTitle, resetPageTitleForTests, setDashboardTitle, setPageTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from './pageTitle'
 
 const ORIGINAL_TITLE = document.title
 
@@ -54,6 +54,33 @@ describe('pageTitle', () => {
     finally {
       Object.defineProperty(navigator, 'userAgent', { value: originalUserAgent, configurable: true })
     }
+  })
+})
+
+describe('setPendingWorkspaceTitle', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('says that the title loads only after a wait that a reload does not reach', () => {
+    setPendingWorkspaceTitle('Loading title…', 'zsh')
+    expect(document.title).toBe('zsh – LeapMux Web')
+    vi.advanceTimersByTime(299)
+    expect(document.title).toBe('zsh – LeapMux Web')
+    vi.advanceTimersByTime(1)
+    expect(document.title).toBe('zsh · Loading title… – LeapMux Web')
+  })
+
+  it('leaves a title alone that arrived during the wait', () => {
+    const stop = setPendingWorkspaceTitle('Loading title…')
+    expect(document.title).toBe('LeapMux Web')
+    stop()
+    setWorkspaceTitle('Auth PKCE')
+    vi.advanceTimersByTime(1000)
+    expect(document.title).toBe('Auth PKCE – LeapMux Web')
   })
 })
 

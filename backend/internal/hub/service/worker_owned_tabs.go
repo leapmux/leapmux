@@ -18,7 +18,7 @@ import (
 
 // ListOwnedTabsForWorker resolves the calling worker via its bearer token and
 // returns every live layout_tabs row hosted by that worker together with each
-// workspace's derived archive state.
+// workspace and its derived archive state.
 func (s *WorkerConnectorService) ListOwnedTabsForWorker(
 	ctx context.Context,
 	req *leapmuxv1.ListOwnedTabsForWorkerRequest,
@@ -36,6 +36,7 @@ func (s *WorkerConnectorService) ListOwnedTabsForWorker(
 		out = append(out, &leapmuxv1.WorkerTabState{
 			Tab:          &leapmuxv1.TabIdent{TabType: r.TabType, TabId: r.TabID},
 			ArchiveState: r.ArchiveState,
+			WorkspaceId:  r.WorkspaceID,
 		})
 	}
 	return &leapmuxv1.ListOwnedTabsForWorkerResponse{

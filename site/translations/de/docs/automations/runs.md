@@ -1,0 +1,75 @@
+---
+title: "Ausführungen, Bereinigung und Änderungen durch Agents"
+description: "Ausführungen von Automatisierungen: Zeitlimits, Benachrichtigungen, Bereinigung von Worktrees und Branches, Ordnervertrauen und Wiederherstellung."
+type: docs
+weight: 3
+source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+---
+
+Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung im Workspace der Automatisierung. Diese Seite erklärt, was zu einer Ausführung gehört, wie die Bereinigung mit ihren Dateien und Branches umgeht, wie Benachrichtigungen funktionieren und wie Sie Änderungen prüfen oder rückgängig machen, die ein Agent an einer Automatisierung vorgenommen hat.
+
+## Ausführungen prüfen {#inspect-runs}
+
+In der linken Seitenleiste hat jede Automatisierung eine eigene Workspace-Zeile. Öffnen Sie das Menü **`⋯`** des Workspaces und wählen Sie **Show Runs…** (oder klicken Sie auf einer Automatisierungskarte unter [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) auf **Show Runs**), um den Dialog mit den Ausführungen zu öffnen.
+
+{{< screenshot src="automations-in-the-sidebar" alt="Die linke Seitenleiste mit der Workspace-Zeile einer Automatisierung, den Tabs ihrer Ausführungen und einer Hinweiskarte der Automatisierung unter Workspaces" caption="Jede Automatisierung hat ihren eigenen Workspace in der Seitenleiste und Hinweise unter Workspaces." >}}
+
+{{< screenshot src="automation-runs" alt="Dialog Automation Runs mit einer Liste der letzten Ausführungen samt Status, Laufzeit und Schaltflächen zum Öffnen, Stoppen, Anhalten oder sofortigen Starten" caption="Prüfen Sie die letzten Ausführungen, halten Sie die Automatisierung an, setzen Sie diese fort oder starten Sie sofort eine Ausführung." >}}
+
+Jede Zeile zeigt den Status der Ausführung, den Auslöser, die Laufzeit sowie alle Ordner und Branches, die die Bereinigung behalten hat. Sie können Ausführungen auch mit `leapmux automation runs <automation>` auflisten und prüfen.
+
+## Was zu einer Ausführung gehört und wann sie endet {#what-belongs-to-a-run-and-when-it-ends}
+
+Zu einer Ausführung gehören ihr Haupt-Agent-Tab und jeder Agent- oder Terminal-Tab, den dieser auf demselben Worker öffnet – direkt oder über einen weiteren untergeordneten Tab. Ein Agent, den eine Ausführung auf einem anderen Rechner öffnet, läuft eigenständig und gehört nicht zur Ausführung.
+
+- **Zeitlimit:** **A run stops after** begrenzt, wie lange eine Ausführung arbeitet. Der Timer pausiert, während die Ausführung auf Ihre Antwort auf eine Genehmigungsanfrage oder eine Frage wartet. Wenn Sie die Warteschlange des Agents manuell anhalten, läuft der Timer weiter.
+- **Nach dem Ende einer Ausführung:** Eine beendete Ausführung hält das Programm ihres Agents bis zum Ablauf des Zeitlimits geöffnet, damit Sie den Zustand prüfen oder weiterarbeiten können. Nach Ablauf des Zeitlimits stoppt LeapMux das Programm.
+- **Wecker innerhalb einer Ausführung:** Wenn ein Agent eine Folgeaktion über einen eigenen eingebauten Wecker oder ein Sleep im Hintergrund plant, läuft dieser Wecker im Prozess des Agents und geht verloren, sobald die Ausführung am Zeitlimit stoppt. Verwenden Sie stattdessen `leapmux agent send <agent> "<message>" --at <time>`: LeapMux speichert geplante Nachrichten in der Warteschlange und wertet eine ausstehende geplante Nachricht als aktive Arbeit der Ausführung.
+- **Eine Ausführung übernehmen:** Wenn Sie dem Agent einer Ausführung eine Nachricht senden, beendet LeapMux das Zeitlimit der Ausführung und schließt diese Ausführung von der automatischen Bereinigung aus. Wenn Sie eine noch laufende Ausführung fortsetzen, hält sie neue Ausführungen derselben Automatisierung zurück, bis sie beendet ist.
+- **Nachrichten von einem anderen Agent:** Eine Nachricht, die ein anderer Agent an eine beendete Ausführung sendet, wartet in der Warteschlange, bis Sie die Ausführung selbst fortsetzen, denn nur Sie können eine beendete Ausführung fortsetzen.
+- **Einen Tab anheften:** Wenn Sie für den Tab einer Ausführung **Pin Tab** wählen, bleibt diese Ausführung von der automatischen Bereinigung ausgeschlossen.
+
+## Benachrichtigungen und Aufmerksamkeit {#notifications-and-attention}
+
+Unter [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) gilt:
+
+- Eine Frage, eine Genehmigungsanfrage, eine fehlgeschlagene Ausführung und eine Ausführung, die ihr Zeitlimit erreicht, erreichen Sie unabhängig davon, ob die Automatisierung auf **Quiet** oder **Tell Me** steht.
+- Eine Ausführung, die auf Ihre Antwort wartet, erscheint auch dann in **Tabs That Need You**, wenn ihr Tab stummgeschaltet ist.
+- Eine fehlgeschlagene Ausführung erscheint beim eigenen Eintrag der Automatisierung, nicht beim Tab der Ausführung. Dieser Eintrag verschwindet nur, wenn Sie die Ausführung über den Eintrag öffnen, den Eintrag verwerfen, eine Nachricht senden, um die Ausführung fortzusetzen, den Tab der Ausführung schließen oder die Automatisierung löschen.
+- Drei fehlgeschlagene Ausführungen in Folge halten die Automatisierung an, und drei ungelöste Ausführungen in Folge halten ein Prüfereignis an.
+- Drei Prüffehler in Folge zeigen eine Benachrichtigung unter **Tabs That Need You** an, während die Prüfung ihr Intervall beibehält. Ein **Only if**-Fehler zeigt sofort eine Benachrichtigung an, ohne die Automatisierung anzuhalten.
+
+## Bereinigung alter Ausführungen {#cleanup-of-old-runs}
+
+Jeder Worker hat eine Aufbewahrungseinstellung, die festlegt, wie viele beendete Ausführungen pro Automatisierung erhalten bleiben. Öffnen Sie das Menü **`⋯`** eines Rechners unter **Workers** und wählen Sie **Automation Runs…**, um **Keep a number** oder **Keep all** festzulegen.
+
+Wenn die Bereinigung eine alte Ausführung entfernt, schließt sie die Tabs der Ausführung und löscht die Ordner, die die Ausführung erstellt hat, nach folgenden Regeln:
+
+- **Nicht committete Änderungen und eindeutige Commits bleiben erhalten:** Die Bereinigung behält einen Worktree, wenn er geänderte oder neue verfolgte Dateien, nicht verfolgte Dateien oder Commits enthält, die in keinem anderen lokalen Branch, Tag oder Remote-Tracking-Branch vorkommen. Der Dialog mit den Ausführungen zeigt, warum der Ordner erhalten blieb.
+- **Von Git ignorierte Dateien werden mit dem Worktree gelöscht:** Die Bereinigung löscht ignorierte Dateien zusammen mit einem sauberen Worktree ohne Rückfrage, einschließlich Plänen und Ledgern in `.leapmux`. Auch ein Git-Klon innerhalb eines ignorierten Ordners wird mitsamt seinen Commits gelöscht.
+- **Branches:** Bei **Create New Worktree** löscht die Bereinigung den Branch der Ausführung, sofern dadurch keine eindeutigen Commits verloren gehen. Bei **Create New Branch** wendet die Bereinigung dieselbe Regel an und löscht den Branch der Ausführung, sobald der Checkout nicht mehr auf diesem Branch steht und keine eindeutigen Commits verloren gehen.
+- **Scratch-Ordner:** Die Bereinigung löscht einen von der Ausführung erstellten Scratch-Ordner, es sei denn, Sie haben die Ausführung übernommen, ihren Tab angeheftet oder beim Schließen des letzten Tabs **Keep** gewählt.
+- **Ordner, die nicht zur Ausführung gehören:** Die Bereinigung löscht nie den Haupt-Checkout, einen Ordner, den ein Agent lediglich ausgewählt hat, oder einen Worktree, den ein Agent direkt mit `git worktree add` oder `leapmux worktree create` erstellt hat.
+
+## Ordnervertrauen für eine Ausführung {#folder-trust-for-a-run}
+
+Einige Agents (GitHub Copilot, Hermes, Grok Build und ZCode) fragen bei jedem neuen Ordner, ob Sie ihm vertrauen, bevor sie Projekt-MCP-Server, Skills oder Hooks laden. Da jede Ausführung einen neuen Worktree oder Scratch-Ordner erstellt, hält LeapMux eine Ausführung nie für diese Frage an:
+
+- Ist der Ordner der Ausführung ein Worktree eines Repositorys, dessen oberstem Ordner Sie in diesem Agent-Programm bereits vertraut haben, vertraut LeapMux dem neuen Worktree in diesem Programm automatisch.
+- Andernfalls – auch bei **Scratch**-Ordnern oder wenn nur einem Unterordner vertraut wurde – vertraut LeapMux dem neuen Ordner nicht. Die Ausführung läuft ohne die Projektbestandteile weiter, die Vertrauen erfordern, und die Liste der Ausführungen zeigt einen Hinweis mit dem Ordner, dem Sie einmal in einem normalen Tab vertrauen können.
+- Durch das Vertrauen in den Worktree einer Ausführung wird ein Eintrag zur eigenen Vertrauensliste dieses Agent-Programms hinzugefügt. Die Bereinigung entfernt den Eintrag, wenn das Programm das Entfernen unterstützt; andernfalls bleibt der Eintrag anschließend in der Konfigurationsliste dieses Programms stehen.
+
+## Wenn ein Agent eine Automatisierung ändert {#when-an-agent-changes-an-automation}
+
+Ein Agent in einem Tab kann jede Automatisierung auf Ihren Workern sofort erstellen, bearbeiten, anhalten oder löschen – auch Automatisierungen, die Sie selbst erstellt haben.
+
+- Jede Änderung durch einen Agent erscheint in **Tabs That Need You** als **New Automation**, **Changed Automation** oder **Deleted Automation**.
+- Klicken Sie auf **Review…** (oder auf **Restore…**, wenn eine gelöschte Automatisierung mehrere Versionen hatte), um jedes geänderte Feld zu sehen – einschließlich **Changes since version 1** und **Load Earlier Versions**, wenn ein Agent eine Automatisierung mehrfach bearbeitet hat.
+- Klicken Sie auf **Restore** – oder führen Sie `leapmux automation restore <automation>` aus –, um eine frühere Version oder eine gelöschte Automatisierung wiederherzustellen.
+- Klicken Sie auf **Dismiss**, um den aktuellen Zustand zu übernehmen. Damit schließen Sie den Hinweis und löschen die gespeicherten früheren Versionen dieser Änderung.
+
+## Verwandte Seiten {#related}
+
+- [Eine Automatisierung erstellen](/docs/automations/create-an-automation/): Zeitpläne, Prüfungen und Ausführungsoptionen konfigurieren.
+- [Worktrees schließen und löschen](/docs/workspace/close-and-delete-worktrees/): wie sich das manuelle Löschen von Worktrees von der Bereinigung von Automatisierungen unterscheidet.
+- [Vertrauensmodell](/docs/security/trust-model/): was Agents mit Automatisierungen tun dürfen und was nicht.

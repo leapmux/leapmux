@@ -75,7 +75,6 @@ p:last-child { margin-bottom: 0; }
 .muted { color: var(--muted-foreground); }
 .alert {
   border: 1px solid var(--border);
-  border-left: 3px solid var(--danger);
   background: var(--danger-subtle);
   color: var(--danger-text);
   padding: 8px 12px;

@@ -11,13 +11,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
 import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
-import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
+import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, DefaultPermission, LaunchDefaultSchema, LaunchDefaultsSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, PermissionPresetKind, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { ChannelError } from '~/lib/channelError'
 import { formatShortcut } from '~/lib/shortcuts/display'
+import { accountStore } from '~/stores/accountStore.store'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { deserializeDraftTabs, serializeDraftTabs } from '~/stores/draftTabs.persistence'
@@ -455,6 +457,207 @@ describe('launcher lifetime', () => {
         placement: { parentTabId: '' },
       },
     })
+  }))
+
+  it('ignores account launch defaults on a fork draft', () => withTestLayoutBridge(async () => {
+    accountStore.applyLevel('host', create(AccountStoreLevelSchema, {
+      status: AccountStoreStatus.READY,
+      launchDefaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, {
+          provider: AgentProvider.CLAUDE_CODE,
+          model: 'opus',
+          effort: 'high',
+          permission: DefaultPermission.BYPASS,
+        }),
+      }),
+    }))
+    try {
+      const source = {
+        id: 'source-agent-fork',
+        type: TabType.AGENT,
+        workspaceId: 'ws-test',
+        parentTabId: '',
+        workerId: 'host',
+        title: 'Source agent',
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        agentStatus: AgentStatus.ACTIVE,
+        workingDir: '/repo',
+      } as const
+      const effortGroup = create(AvailableOptionGroupSchema, {
+        id: 'effort',
+        label: 'Effort',
+        mutable: true,
+        currentValue: 'medium',
+        defaultValue: 'medium',
+        options: [
+          create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+          create(AvailableOptionSchema, { id: 'high', name: 'High' }),
+        ],
+      })
+      using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+      using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          create(AvailableAgentProviderSchema, {
+            provider: AgentProvider.CLAUDE_CODE,
+            optionGroups: [
+              create(AvailableOptionGroupSchema, {
+                id: 'model',
+                label: 'Model',
+                mutable: true,
+                currentValue: 'sonnet',
+                defaultValue: 'sonnet',
+                options: [
+                  create(AvailableOptionSchema, { id: 'sonnet', name: 'Sonnet', subGroups: [effortGroup] }),
+                  create(AvailableOptionSchema, { id: 'opus', name: 'Opus', subGroups: [effortGroup] }),
+                ],
+              }),
+              effortGroup,
+              create(AvailableOptionGroupSchema, {
+                id: 'permissionMode',
+                label: 'Mode',
+                mutable: true,
+                currentValue: 'default',
+                defaultValue: 'default',
+                options: [
+                  create(AvailableOptionSchema, { id: 'default', name: 'Default' }),
+                  create(AvailableOptionSchema, { id: 'bypass', name: 'Bypass' }),
+                ],
+              }),
+            ],
+            permissionPresets: [{ kind: PermissionPresetKind.BYPASS, options: { permissionMode: 'bypass' } }],
+          }),
+          create(AvailableAgentProviderSchema, { provider: AgentProvider.CODEX }),
+        ],
+      }))
+      using _source = vi.spyOn(workerAgent, 'listAgents').mockResolvedValue(create(ListAgentsResponseSchema, {
+        agents: [{
+          id: source.id,
+          workerId: source.workerId,
+          agentProvider: source.agentProvider,
+          status: source.agentStatus,
+          activityState: AgentActivityState.IDLE,
+          supportsFork: true,
+        }],
+      }))
+      using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
+      setup('agent', true, [source], undefined, true, { forkId: source.id })
+      await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+      expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Sonnet')
+      expect(screen.getByTestId('launcher-model-picker-trigger')).not.toHaveTextContent('Opus')
+      expect(screen.getByTestId('launcher-effort-trigger')).toHaveTextContent('Medium')
+      expect(screen.getByTestId('launcher-effort-trigger')).not.toHaveTextContent('High')
+      expect(screen.getByTestId('launcher-mode-trigger')).toHaveTextContent('Default')
+      expect(screen.getByTestId('launcher-mode-trigger')).not.toHaveTextContent('Bypass')
+      fireEvent.click(screen.getByTestId('launch-agent'))
+      await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+      expect(openAgent.mock.calls[0]?.[1]?.launch?.agentProvider).toBe(AgentProvider.CLAUDE_CODE)
+      expect(openAgent.mock.calls[0]?.[1]?.launch?.options).toEqual({})
+    }
+    finally {
+      accountStore.clear()
+    }
+  }))
+
+  it('omits launch defaults while resuming a session in TabLauncher', () => withTestLayoutBridge(async () => {
+    accountStore.applyLevel('host', create(AccountStoreLevelSchema, {
+      status: AccountStoreStatus.READY,
+      position: 1n,
+      launchDefaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, {
+          provider: AgentProvider.CLAUDE_CODE,
+          model: 'opus',
+          effort: 'high',
+          permission: DefaultPermission.BYPASS,
+        }),
+      }),
+    }))
+    try {
+      const effortGroup = create(AvailableOptionGroupSchema, {
+        id: 'effort',
+        label: 'Effort',
+        mutable: true,
+        currentValue: 'medium',
+        defaultValue: 'medium',
+        options: [
+          create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+          create(AvailableOptionSchema, { id: 'high', name: 'High' }),
+        ],
+      })
+      using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+      using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(create(ListAvailableProvidersResponseSchema, {
+        providers: [
+          create(AvailableAgentProviderSchema, {
+            provider: AgentProvider.CLAUDE_CODE,
+            optionGroups: [
+              create(AvailableOptionGroupSchema, {
+                id: 'model',
+                label: 'Model',
+                mutable: true,
+                currentValue: 'sonnet',
+                defaultValue: 'sonnet',
+                options: [
+                  create(AvailableOptionSchema, { id: 'sonnet', name: 'Sonnet', subGroups: [effortGroup] }),
+                  create(AvailableOptionSchema, { id: 'opus', name: 'Opus', subGroups: [effortGroup] }),
+                ],
+              }),
+              effortGroup,
+              create(AvailableOptionGroupSchema, {
+                id: 'permissionMode',
+                label: 'Mode',
+                mutable: true,
+                currentValue: 'default',
+                defaultValue: 'default',
+                options: [
+                  create(AvailableOptionSchema, { id: 'default', name: 'Default' }),
+                  create(AvailableOptionSchema, { id: 'bypass', name: 'Bypass' }),
+                ],
+              }),
+            ],
+            permissionPresets: [{ kind: PermissionPresetKind.BYPASS, options: { permissionMode: 'bypass' } }],
+          }),
+        ],
+      }))
+      const { draft, drafts } = setup('agent')
+      drafts.edit(draft.id, { workingDir: '/repo', directoryChoice: 'selected', resume: 'sess-resume-1' })
+      await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+      expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Sonnet')
+      expect(screen.getByTestId('launcher-model-picker-trigger')).not.toHaveTextContent('Opus')
+      expect(screen.getByTestId('launcher-effort-trigger')).toHaveTextContent('Medium')
+      expect(screen.getByTestId('launcher-mode-trigger')).toHaveTextContent('Default')
+    }
+    finally {
+      accountStore.clear()
+    }
+  }))
+
+  it('starts an agent in a scratch folder that the user chose in the mode Terminal', () => withTestLayoutBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(create(ListAvailableProvidersResponseSchema, {
+      providers: [create(AvailableAgentProviderSchema, {
+        provider: AgentProvider.CLAUDE_CODE,
+        supportsAdditionalDirs: true,
+        supportsAdditionalDirsOnResume: true,
+      })],
+    }))
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({ shells: ['/bin/sh'], defaultShell: '/bin/sh' } as never)
+    using openAgent = vi.spyOn(workerAgent, 'openAgent').mockRejectedValue(new Error('captured'))
+    const { draft, drafts } = setup('agent')
+    drafts.edit(draft.id, { workingDir: '/checkout', directoryChoice: 'selected', additionalDirs: ['/srv/lib'], resume: 'session-1' })
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
+    await settle()
+    fireEvent.click(screen.getByTestId('launcher-scratch'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Agent' }))
+    await settle()
+    expect(screen.getByTestId('launcher-scratch')).toHaveAttribute('aria-pressed', 'true')
+
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(openAgent).toHaveBeenCalledOnce())
+    const request = openAgent.mock.calls[0]![1]
+    expect(request.launch).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
+    expect(request.sessionSource?.case).toBeUndefined()
+    expect(request.launch?.gitSetup).toBeUndefined()
   }))
 
   it('keeps an explicit same-host route and raw URL across mode changes', () => withTestLayoutBridge(async () => {
@@ -1703,6 +1906,8 @@ describe('launcher lifetime', () => {
     const inlineHeading = screen.getByTestId('launcher-heading')
     expect(inlineHeading).toHaveTextContent('New Tab')
     expect(inlineHeading).toHaveClass(srOnly)
+    // A tab in an open workspace creates no workspace.
+    expect(screen.queryByTestId('launcher-new-workspace-note')).toBeNull()
 
     // Expanding into full-view overlay reveals the contextual heading, and collapsing restores srOnly.
     launcher.expand(draft.id)
@@ -1753,7 +1958,7 @@ describe('launcher lifetime', () => {
     expect(forkHeading).not.toHaveClass(srOnly)
     cleanup()
 
-    // No-workspace welcome screen shows "Start a Workspace" visibly.
+    // No-workspace welcome screen shows "Start Working" visibly.
     const stores = createTestTabStores('ws-welcome')
     const repoGitStore = createRepoGitStore()
     const drafts = createDraftTabStore()
@@ -1790,7 +1995,10 @@ describe('launcher lifetime', () => {
       />
     )))
     const welcomeHeading = screen.getByTestId('launcher-heading')
-    expect(welcomeHeading).toHaveTextContent('Start a Workspace')
+    expect(welcomeHeading).toHaveTextContent('Start Working')
+    expect(screen.getByTestId('launcher-new-workspace-note')).toHaveTextContent(
+      'Opens in a new workspace. It can use any folder or machine. Only your devices and Workers can read its title.',
+    )
     expect(welcomeHeading).toHaveClass(launcherCss.headingRow)
     expect(welcomeHeading).not.toHaveClass(srOnly)
   }))

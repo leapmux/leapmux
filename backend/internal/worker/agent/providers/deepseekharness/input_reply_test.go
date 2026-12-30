@@ -73,7 +73,7 @@ func TestHarnessExactReplyCompletesBeforePromptAcknowledgement(t *testing.T) {
 			}
 			done := make(chan result, 1)
 			go func() {
-				receipt, err := a.SendInput("Check the result.", nil)
+				receipt, err := a.SendInput(agent.Input{Text: "Check the result."})
 				done <- result{receipt, err}
 			}()
 			var requestID string
@@ -580,7 +580,7 @@ func TestHarnessSendInputForSessionReturnsReceiptAndTracksReply(t *testing.T) {
 	defer endpoint.Close()
 	a.rpc = remoteRPC{endpoint: endpoint, timeout: 30 * time.Second}
 
-	receipt, err := a.SendInputForSession("native-root", "Check the result.", nil)
+	receipt, err := a.SendInputForSession("native-root", agent.Input{Text: "Check the result."})
 	require.NoError(t, err)
 	reqMu.Lock()
 	gotRequestID := requestID

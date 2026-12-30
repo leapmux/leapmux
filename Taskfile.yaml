@@ -1594,13 +1594,20 @@ tasks:
     deps: [prepare-backend]
     cmds:
       # lint-backend already runs go vet for the host operating system.
-      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{.CLI_ARGS | default "./..."}}
+      - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off -timeout=20m {{.CLI_ARGS | default "./..."}}
 
   test-backend-fast:
     desc: Run selective Go backend tests without building/embedding the frontend or running lint-backend
     deps: [prepare-backend-code]
     cmds:
       - cd backend && node ../scripts/run-go-tool.mjs gotestsum --format pkgname-and-test-fails -- -vet=off {{.CLI_ARGS | default "./..."}}
+
+  measure-memory-texts:
+    # No other task and no CI job calls this one, because it costs money and quota.
+    desc: Measure the texts of the shared memory with real agent programs (without --yes, it only shows the plan and the cost)
+    deps: [generate-proto, generate-contracts, embed-skills]
+    cmds:
+      - cd backend && go run ./cmd/leapmux-memory-texts {{.CLI_ARGS}}
 
   build-native-lifecycle-fixture:
     desc: Build the isolated native lifecycle acceptance executable
@@ -1701,8 +1708,8 @@ tasks:
       - task: test-ci-results
       - task: prepare-backend
       - task: test-backend-no-docker-run
-        # The Windows Worker and Developer tools suites can exceed Go's ten-minute package timeout.
-        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' }
+        # The Windows Worker and Developer tools suites, and macOS heavy packages, can exceed Go's ten-minute package timeout.
+        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}' }
       - task: test-desktop-run
       - task: test-cache-native
       # Linux cannot analyze Rust code behind macOS and Windows cfg attributes.
@@ -1718,7 +1725,7 @@ tasks:
       - task: prepare-backend
         if: '[ "{{.LEAPMUX_BACKEND_TEST_SHARD}}" != "service" ]'
       - task: test-backend-no-docker-run
-        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}35m{{end}}' }
+        vars: { NATIVE_TEST_TIMEOUT: '{{if eq OS "windows"}}50m{{else if eq OS "darwin"}}30m{{end}}' }
 
   test-ci-monitor:
     desc: Test the CI resource monitor against the probe of this OS

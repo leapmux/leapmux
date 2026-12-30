@@ -2,7 +2,7 @@
 title: "LeapMuxとOrca"
 description: "コーディングエージェントを並列で実行するオープンソースのデスクトップアプリOrcaと、LeapMuxを比較します。リモートマシン、エージェント、中継サーバー、それぞれが適している場合を説明します。"
 weight: 2
-source_blob: d5ae464054c2f4102e58e12b2a9b2465575626a7
+source_blob: d7e9bab88d689f649e172200c66b512462d342c6
 ---
 
 Orcaは、複数のコーディングエージェントを、それぞれ専用のGit worktreeで並べて実行する、オープンソースのデスクトップアプリです。LeapMuxも同じ役割を果たします。主な違いは中継サーバーです。LeapMuxでは中継サーバーを自分で運用し、その中継サーバーが、NATの内側にあるマシンをデスクトップアプリや任意のブラウザーにつなぎます。
@@ -25,7 +25,7 @@ LeapMuxは、エージェントとマシンに近い部分に重点を置いて�
 
 - より多くのエージェントを使いたい場合。Orcaは42種類のエージェントをセットアップでき、そのうち20種類には構造化されたチャットがあります。LeapMuxは{{< agent-provider-count >}}種類のエージェントに対応しています。
 - プッシュ通知と音声入力に対応した、iOSアプリとAndroidアプリを使いたい場合。Orcaのアプリはベータ版です。LeapMuxにはスマートフォン向けのアプリがなく、スマートフォンのブラウザーで動作します。
-- Slack、Discord、Telegram、GitHub、Linear、Webhookから、またはスケジュールに従ってジョブを受け付けるボットを使いたい場合。
+- Slack、Discord、Telegram、GitHub、Linear、またはWebhookからジョブを受け付けるボットを使いたい場合。LeapMuxにはスケジュール実行とチェック連動の[オートメーション](/docs/automations/)がありますが、チャット連携やWebhookはありません。
 - エディター、差分の行へのメモ、プルリクエスト、またはプラグインを、同じアプリで使いたい場合。
 - 新しいworktreeでセットアップスクリプトを実行したい場合や、`.env`など、Gitが無視するファイルを新しいworktreeに取り込みたい場合。LeapMuxは、Gitの内容だけからworktreeを作成します。
 - オープンソースライセンスが必要な場合。OrcaはMITライセンスを採用しています。LeapMuxは[ソースアベイラブル（source-available）](/docs/reference/legal/)です。

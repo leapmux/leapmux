@@ -27,8 +27,9 @@ import (
 
 // codexSessionsSQL selects the resumable threads of one working directory.
 //
-// `archived = 0` drops what the user put away. Codex has no parent column: a
-// sub-thread is not a row here, so nothing else needs excluding.
+// `archived = 0` drops what the user put away. Codex has no parent column, but the source of a
+// subagent is an object with the member `subagent`, and the source of a thread of the user is a
+// plain word.
 // `idx_threads_updated_at` serves the ordering.
 const codexSessionsSQL = `
 SELECT id,
@@ -37,6 +38,7 @@ SELECT id,
 FROM threads
 WHERE cwd = ?
   AND COALESCE(archived, 0) = 0
+  AND CASE WHEN json_valid(source) THEN json_type(source, '$.subagent') END IS NULL
 ORDER BY 3 DESC
 LIMIT ?`
 

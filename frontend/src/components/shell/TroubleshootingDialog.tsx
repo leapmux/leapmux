@@ -64,6 +64,7 @@ export const TroubleshootingDialog: Component<TroubleshootingDialogProps> = (pro
           <ul>
             <li>Unsent and scheduled drafts, and draft tabs</li>
             <li>Closed-tab history and unconfirmed actions</li>
+            <li>Titles of new workspaces that no Worker has yet</li>
             <li>Device preferences, sidebar layout, and usage links</li>
           </ul>
           <div class={styles.option}>

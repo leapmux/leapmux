@@ -32,16 +32,14 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.(*layoutCheckpoints).lookup":            "TestLayoutCheckpointRequiresOwner",
 	"internal/worker/service.(PrivateSubscribeOptions).canResume": "TestPrivateCheckpointRequiresOwner",
 	"internal/worker/service.(*privateCheckpoints).claim":         "TestPrivateCheckpointRequiresOwner",
-
-	"internal/hub/service.(*WorkspaceService).RenameWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
-	"internal/hub/service.(*WorkspaceService).MoveWorkspace":   "TestWorkspaceMutationRefusesZeroOwner",
-	"internal/hub/service.(*WorkspaceService).replayCreation":  "TestWorkspaceMutationRefusesZeroOwner",
-	"internal/worker/service.(*Service).prepareCheckoutPin":    "TestPrivateLocationRefusesZeroOwner",
-	"internal/worker/service.(*Service).ReconcileCheckoutPins": "TestPrivateLocationRefusesZeroOwner",
+	"internal/worker/service.(*Service).prepareCheckoutPin":       "TestPrivateLocationRefusesZeroOwner",
+	"internal/worker/service.(*Service).ReconcileCheckoutPins":    "TestPrivateLocationRefusesZeroOwner",
 	// Scratch creation checks the registered owner before creating any files.
 	"internal/worker/service.(*Service).createScratchWithHooks": "TestScratchCreationRefusesZeroAndForeignOwners",
 	// Recovery accepts only a nonzero row owner matching the delivered Worker identity.
 	"internal/worker/service.(*Service).resumeTabCreation": "TestCreationRecovery_RejectsZeroAndForeignStoredOwners",
+	// The account store shows and sends only the objects of the present owner.
+	"internal/worker/accountstore.sameOwner": "TestStore_BeforeItKnowsItsOwner",
 	// Browser call cancellation requires a matching, nonzero owner.
 	"internal/worker/service.(*browserTabState).cancelUses": "TestBrowserCancellationRequiresMatchingOwner",
 	// The interactive-input fast path validates the cached row owner before it
@@ -61,9 +59,12 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.issuedByAnotherPerson": "TestIssuedByAnotherPerson_BlankIdKeepsTheAlarm",
 	// The package's other resource-ownership predicate.
 	"internal/hub/service.requireOwnedSection": "TestMoveSectionDeniesZeroCallerOnBlankOwnedSection",
-	// Deletion locks the workspace row for the artifact viewer revocation and
-	// checks its owner inside that lock, so it does not use the loader above.
-	"internal/hub/service.(*WorkspaceService).DeleteWorkspace": "TestDeleteWorkspaceRefusesZeroAndForeignCallers",
+	// Every change of a workspace locks its row and checks the owner inside that lock,
+	// so it does not use the loader above. TestDeleteWorkspaceRefusesZeroAndForeignCallers
+	// pins the same denial for the deletion.
+	"internal/hub/service.lockOwnedWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
+	// A repeated create returns the workspace of the first call only to its owner.
+	"internal/hub/service.(*WorkspaceService).createdWorkspace": "TestWorkspaceMutationRefusesZeroOwner",
 	// Decides whether a request may see one registered app. A PRIVATE app is
 	// visible to its owner alone, so a zero caller must resolve none: an
 	// unauthenticated stage (the device-code first hop) reaches hub-wide apps
@@ -92,6 +93,9 @@ var identityComparisonSites = map[string]string{
 	// Admission locks the key's preflight owner, then checks the consumed key
 	// still belongs to that owner. A blank or changed creator must not pass.
 	"internal/hub/service.(*WorkerConnectorService).Register": "TestRegisterRefusesAConsumedKeyWithAnotherCreator",
+	// Decides whether a Worker may delete a workspace, or read its state. The token of the
+	// Worker gives the owner.
+	"internal/hub/service.isAutomationWorkspaceOf": "TestIsAutomationWorkspaceOf_RefusesABlankIdentity",
 	// In-memory device authorization and WebAuthn ceremony invalidation/eviction paths.
 	"internal/hub/service.(*invalidationGuard).matches":                                             "TestMemoryDeviceAuthorizationStore_TwoPhaseInvalidateAndDelete",
 	"internal/hub/service.(*MemoryDeviceAuthorizationStore).CommitInvalidate":                       "TestMemoryDeviceAuthorizationStore_TwoPhaseInvalidateAndDelete",
@@ -189,6 +193,8 @@ var identityComparisonSites = map[string]string{
 	"internal/worker/service.callerIsWorkerOwner":              "TestOwnerGateRefusesEmptyIdentities",
 	"internal/worker/service.(*Service).agentLaunchStatus":     "TestAgentLaunchStatusUsesTheExactAdmittedTypeAndWorker",
 	"internal/worker/service.(*Service).inspectCloseCheckouts": "TestInspectTabsCloseRespectsOwnerAndFileReferencesInPrimaryCheckout",
+	// The cleanup of old runs closes the files and the pages of the present owner only.
+	"internal/worker/service.(*AutomationEngine).viewsOfFolder": "TestAutomationCleanup_TheViewsOfAnotherOwner",
 	// A reviewed Git selection grants one destructive action, so it must refuse
 	// a zero identity on either side: an unnamed caller must not consume a
 	// stored selection, and a selection that was stored for no owner must

@@ -7,6 +7,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // acpToolRequestContent records the last published request for conditional updates.
@@ -38,6 +39,15 @@ func (b *Base) notePermissionToolCall(params json.RawMessage) {
 	b.withOpenToolConversation(request.SessionID, toolCallID, func(c *conversation) {
 		c.notePermissionToolCall(toolCallID, request.ToolCall)
 	})
+}
+
+// RevisesCall reports whether the row of a call got another kind, or another value of an argument. The adapter folds a
+// second `tool_call` with the ID of an open call into the row of that call (enrichToolRequest).
+func (Provider) RevisesCall(before, after agent.MessageContent) bool {
+	first, second := providerkit.RawFields(ResolveMessageContent(before)), providerkit.RawFields(ResolveMessageContent(after))
+	kind := first[contracts.ACPSupplementRequestKind]
+	return providerkit.StatesValue(kind) && !agent.JSONCanonicalEqual(kind, second[contracts.ACPSupplementRequestKind]) ||
+		providerkit.ChangesArguments(first[contracts.ACPSupplementRequestRawInput], second[contracts.ACPSupplementRequestRawInput])
 }
 
 // revisedToolRequestSupplement folds the request fields of one update into the

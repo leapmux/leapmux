@@ -22,7 +22,7 @@ func TestLockArtifactViewerWorkspacesRefusesZeroAndForeignOwners(t *testing.T) {
 	require.NoError(t, st.Migrator().Migrate(ctx))
 	owner := userid.MustNew(storetest.SeedUser(t, st, "viewer-lock-owner").ID)
 	stranger := userid.MustNew(storetest.SeedUser(t, st, "viewer-lock-stranger").ID)
-	workspace := storetest.SeedWorkspace(t, st, owner.String(), "Owned")
+	workspace := storetest.SeedWorkspace(t, st, owner.String())
 
 	lock := func(caller userid.UserID) (map[string]*store.Workspace, error) {
 		var locked map[string]*store.Workspace

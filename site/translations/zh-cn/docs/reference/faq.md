@@ -3,7 +3,7 @@ title: "常见问题"
 description: "关于 LeapMux 常见问题的简短解答：费用、订阅、遥测数据、支持的电脑和智能体、worktree、手机、其他机器以及数据。"
 type: docs
 weight: 5
-source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
+source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
 ---
 
 本页简要解答常见问题。每个解答都链接到包含详细信息的页面。
@@ -86,7 +86,7 @@ LeapMux Desktop 不会自动更新。请直接安装新版本以覆盖旧版本�
 
 ### 如何将对更改的评论发送给智能体？ {#how-do-i-send-comments-on-a-change-to-the-agent}
 
-打开差异，选中相应的行，将其引用到消息中并附上说明。具体步骤请参阅[审查更改并发送评论](/docs/guides/review-a-change/)。
+打开差异，选中相应的行，点击 **Comment**，然后写下您的评论。只需点击一个按钮，即可将所有评论发送给智能体。具体步骤请参阅[审查更改并发送评论](/docs/guides/review-a-change/)。
 
 ### 如何向智能体指出有问题的按钮？ {#how-do-i-show-the-agent-a-broken-button}
 
@@ -98,7 +98,7 @@ LeapMux 没有拉取请求功能。请让智能体创建，或在终端标签页
 
 ### 如何知道智能体需要我处理？ {#how-do-i-know-that-an-agent-needs-me}
 
-左侧边栏会列出每个等待您处理的标签页，按 `⇧⌘A` / `Ctrl+Shift+A` 可以跳转到下一个。当智能体完成工作或向您提问时，LeapMux 还会播放提示音。它不会向手机发送推送消息。请参阅[管理工作空间](/docs/workspace/workspaces/#see-which-tabs-need-you)。
+左侧边栏会列出每个等待您处理的标签页，按 `⇧⌘A` / `Ctrl+Shift+A` 可以跳转到下一个。当智能体完成工作或向您提问时，LeapMux 还会播放提示音。它不会向手机发送推送消息。请参阅[需要您处理的标签页](/docs/workspace/attention/)。
 
 ### 如何移除占满磁盘的旧 worktree？ {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

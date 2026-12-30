@@ -3,7 +3,7 @@ title: "听取另一个智能体的意见"
 description: "在合并更改之前，让另一家公司的智能体进行审查：可以在应用中操作，使用 /leapmux-review 技能，或通过脚本获取经过检查的回复。"
 type: docs
 weight: 4
-source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
+source_blob: 5a52a44534999d542fad4486db3787be3dd329cf
 ---
 
 智能体审查自己的更改时，往往会再次漏掉同一个错误。本指南介绍如何让第二个智能体使用另一家公司的模型查看更改，并报告其中的问题。
@@ -47,6 +47,12 @@ source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+如需使用定义了您首选审查智能体和指令的[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，请传入 `--role <role>`（可搭配 `--reviewers <n>` 限制从该角色中打开的就绪智能体数量）：
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## 通过脚本操作 {#from-a-script}
 
 脚本需要的是自己能够读取的回复。使用 `--output-schema` 时，LeapMux 会根据 JSON Schema 检查回复。如果回复不匹配，LeapMux 会再次询问智能体，最多两次。
@@ -87,7 +93,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-该命令会输出 JSON 格式的回复，退出码为 `0`。如果等待超时、审查智能体正在等待您的审批，或者没有符合 schema 的回复，则退出码为 `6`。在这种情况下，请查看审查智能体需要什么：
+该命令会输出 JSON 格式的回复，退出码为 `0`。不指定 `--provider`、`--model`、`--effort` 或 `--permissions` 时，`leapmux agent open` 会使用您的[启动默认值](/docs/agents/permissions/#launch-defaults)。如果等待超时、审查智能体正在等待您的审批，或者没有符合 schema 的回复，则退出码为 `6`。在这种情况下，请查看审查智能体需要什么：
 
 ```sh
 leapmux agent requests title:change-review

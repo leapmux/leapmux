@@ -40,7 +40,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
 	}
 	var content strings.Builder
-	content.WriteString(request.Content)
+	content.WriteString(providerkit.JoinMemory(request.Input()))
 	for _, attachment := range agent.ClassifyAttachments(request.Attachments) {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
 			return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported

@@ -43,7 +43,8 @@ func (startup worktreeRollbackStartup) preservesArtifact() bool {
 		return false
 	}
 	_, closeRaced := startup.registry.dispositionOf(startup.entry)
-	return closeRaced || ((startup.registry.archiveStopped(startup.entry) || startup.registry.shutdownStopped(startup.entry)) && startup.registry.phase0Complete(startup.entry))
+	stopped := startup.registry.archiveStopped(startup.entry) || startup.registry.runEnded(startup.entry) || startup.registry.shutdownStopped(startup.entry)
+	return closeRaced || stopped && startup.registry.phase0Complete(startup.entry)
 }
 
 type rollbackBranch struct {

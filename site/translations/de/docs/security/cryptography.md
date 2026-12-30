@@ -1,13 +1,13 @@
 ---
 title: "Kryptografie"
-description: "Das Protokoll zwischen der App und einem Worker für Prüfer: der Post-Quanten-Handshake Noise_NK, Algorithmen, Schlüsselwechsel, Grenzwerte und Formate."
+description: "Für Prüfer: der Post-Quanten-Handshake Noise_NK zwischen App und Worker, Algorithmen, Grenzwerte und die Verschlüsselung übertragener Änderungen."
 type: docs
 weight: 5
 llms_full: false
-source_blob: 3856924334d956547be99a2195612644de140caa
+source_blob: 6b1abdf4c0a0e7c087d3628473d34a0cde602129
 ---
 
-Diese Seite spezifiziert den verschlüsselten Kanal zwischen einem Client und einem Worker. Sie richtet sich an Personen, die das Protokoll prüfen. Wenn Sie wissen möchten, was der Kanal in der Praxis schützt, lesen Sie zuerst die Seite [Vertrauensmodell](/docs/security/trust-model/).
+Diese Seite spezifiziert den verschlüsselten Kanal zwischen einem Client und einem Worker sowie die Verschlüsselung der [Änderungen, die ein Worker an die anderen sendet](#a-change-on-its-way). Sie richtet sich an Personen, die das Protokoll prüfen. Wenn Sie wissen möchten, was der Kanal in der Praxis schützt, lesen Sie zuerst die Seite [Vertrauensmodell](/docs/security/trust-model/).
 
 Ein Client ist ein Browser, LeapMux Desktop, der Befehl `leapmux` oder ein anderer Worker. Der Client ist der Initiator, und der Worker ist der Responder.
 
@@ -101,6 +101,29 @@ Der Client ersetzt den Schlüssel, ohne den Kanal zu schließen. Chats, Terminal
 
 Ein Client prüft das Alter des Schlüssels während der Nutzung, während der Kanal inaktiv ist und nachdem der Computer aus dem Ruhezustand erwacht ist. Unabhängig vom Schlüsselwechsel [schließt sich der Kanal](/docs/security/end-access/), wenn die Zugangsdaten ihre Gültigkeit verlieren.
 
+## Änderungen auf dem Weg zu anderen Workern {#a-change-on-its-way}
+
+Jeder Worker eines Benutzers speichert die Titel der Workspaces und das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). Wenn ein Worker einen Titel oder das Gedächtnis ändert, verschlüsselt er die Änderung, und der Hub speichert sie, bis jeder andere Worker sie gelesen hat, normalerweise aber höchstens {{< duration account-store-retention >}} lang. Zwischen diesen Workern besteht kein Kanal. Diese Verschlüsselung hat deshalb ein eigenes Format, das aus zwei Teilen besteht:
+
+- **`LMXC`** enthält die Änderung oder eine Seite einer vollständigen Kopie für einen Worker, der auf eine solche Kopie wartet.
+- **`LMXS`** enthält den Schlüssel eines `LMXC` für einen einzelnen Worker. Der schreibende Worker erstellt für jeden Worker des Benutzers ein eigenes.
+
+| | `LMXC` | `LMXS` |
+| --- | --- | --- |
+| Header | `LMXC` und die Version 1 | `LMXS`, die Version 1, ein ephemerer P-521-Schlüssel und ein ML-KEM-1024-Chiffrat |
+| Verschlüsselung | ChaCha20-Poly1305 mit einem zufälligen Schlüssel von 32 Byte, der eine einzige Änderung oder eine einzige Kopie verschlüsselt | ChaCha20-Poly1305 mit einem Schlüssel, den HKDF (BLAKE2b) aus dem P-521-Secret und dem ML-KEM-Secret ableitet |
+| Nonce | 8 Nullbytes und die Nummer der Seite. Bei einer Änderung ist diese Nummer 0. | 12 Nullbytes, weil jeder Schlüssel nur einen einzigen Text verschlüsselt |
+| Zusätzliche authentifizierte Daten (Associated Data) | Der Header, die Benutzer-ID, der Zweck, die ID der Änderung oder der Kopie und die Nummer der Seite | Der Header, der SHA-256-Digest der öffentlichen Schlüssel des Empfängers, dessen Worker-ID, der Zweck und die ID der Änderung oder der Kopie |
+| Größe | Die kleinste passende Zweierpotenz von 1 KiB bis 2 MiB. Nullen füllen den Rest. | Immer 1.754 Byte |
+
+Der Zweck ist `account-change` oder `account-copy`. Eine Seite einer Kopie lässt sich daher nie als Änderung entschlüsseln. Die Größe eines `LMXC` verrät dem Hub nur eine Größenklasse.
+
+Diese Verschlüsselung bietet in drei Punkten weniger Schutz als der Kanal:
+
+- **Beim ersten Kontakt gibt es keinen Nachweis.** Ein Worker akzeptiert den Schlüssel eines anderen Workers beim ersten Kontakt so, wie der Hub ihn bekannt gibt. Ein Client, der einen Kanal öffnet, erhält vom Besitzer des Schlüssels immerhin eine Signatur und eine Antwort auf seinen Ping.
+- **Es gibt keine Forward Secrecy.** Wer den Datenverkehr oder eine Sicherung des Hubs aufbewahrt und später die Datei `credentials.json` eines Workers erhält, kann jede Änderung und jede Kopie lesen, die für diesen Worker verschlüsselt wurde.
+- **Nichts beweist, welcher Worker eine Änderung geschrieben hat.** Wer die Hub-Zugangsdaten eines Workers hat, aber nicht dessen private Schlüssel, kann die verschlüsselten Änderungen und deren IDs abrufen, aber nicht deren Inhalt lesen. Außerdem kann ein solcher Angreifer Änderungen schreiben, die kein Worker entschlüsseln kann, Kopien senden, die kein Worker verwenden kann, und die Worker zwingen, die Reihenfolge der Änderungen neu aufzubauen.
+
 ## Die Schlüssel eines Workers {#the-keys-of-a-worker}
 
 `leapmux daemon worker register` erstellt die drei statischen Schlüsselpaare auf dem Rechner des Workers. LeapMux sendet die privaten Schlüssel nicht an einen anderen Rechner. Sie liegen unverschlüsselt in [`credentials.json`](/docs/security/encryption-and-data/#on-a-worker).
@@ -113,6 +136,7 @@ Gestohlene Hub-Zugangsdaten eines Workers reichen ohne die privaten Schlüssel n
 - Die aktive Verbindung des Workers ersetzen. Dadurch geht der Worker offline.
 - Den Worker abmelden.
 - Die IDs der Tabs des Workers lesen und diese Tabs entfernen.
+- Die [Übertragung der Änderungen](#a-change-on-its-way) zwischen den Workern des Benutzers stören.
 
 Wenn eine Registrierung abbricht, kann der Worker sie später abschließen. Dafür muss er eine Challenge mit seinem privaten Schlüssel signieren. Danach erhält er neue Hub-Zugangsdaten.
 
@@ -136,7 +160,7 @@ Ein Client vertraut den Schlüsseln eines Workers beim ersten Kontakt, nachdem d
 | --- | --- | --- |
 | Browser und LeapMux Desktop | Die Browserdatenbank `leapmux-trust`, getrennt für jedes Konto. Die Einträge verfallen nach einem Jahr ohne Nutzung. | Die App zeigt beide Schlüssel an und fragt nach Ihrer Entscheidung. |
 | Befehl `leapmux` | `pins.json`, eine Datei für jeden Hub, im Statusverzeichnis des Befehls | Der Befehl bricht ab und gibt den neuen Digest aus. |
-| Ein Worker, der sich mit einem anderen Worker verbindet | `cross-worker-pins.json` im Statusverzeichnis des Workers | Die Verbindung schlägt fehl, und der neue Digest wird angegeben. |
+| Ein Worker, der sich mit einem anderen Worker verbindet oder ihm eine Änderung sendet | `cross-worker-pins.json` im Statusverzeichnis des Workers | Die Verbindung schlägt fehl, und der neue Digest wird angegeben. Der andere Worker erhält keine Änderung. |
 
 Ein Desktop-Tunnel verwendet die Schlüssel der App. Er behält den Schlüssel, mit dem er gestartet ist, und stoppt, wenn der Hub einen anderen bekannt gibt.
 

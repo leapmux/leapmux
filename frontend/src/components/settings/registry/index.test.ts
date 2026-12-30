@@ -11,6 +11,7 @@ import { accountWireDescriptors, goldenAccountSchema } from '~/test-support/acco
 import { makeFakePrefs } from '~/test-support/preferencesFake'
 import { CUSTOM_EDITORS } from '../controls/customEditors'
 import { CATEGORY_IDS } from '../protoRegistry'
+import { buildSearchIndex, matchSettings } from '../search'
 import { ADMIN_ROWS } from './admin'
 import { CUSTOM_EDITOR_OWNS_ITS_VALUE } from './bindings'
 import { CLAIMED_PROTO_KEYS, createBrowserRows } from './index'
@@ -79,6 +80,14 @@ function bindingsOf(
  * button silently read "Open In…", the keyboard shortcut silently opened some
  * other application, and no surface said the stored value matched nothing.
  */
+describe('the compact indentation', () => {
+  it.each(['tree', 'indent', 'sidebar', 'files'])('is found with %s', (query) => {
+    const { label, help = '', keywords = [] } = browserSettings.find(({ id }) => id === 'appearance.compactIndentation')!
+    const index = buildSearchIndex([{ groupTitle: 'Appearance', navId: 'appearance', label, help, keywords }])
+    expect(matchSettings(index, query, ['appearance'])).toHaveLength(1)
+  })
+})
+
 describe('files.preferredExternalApp binding', () => {
   function bindPreferredApp() {
     const fake = makeFakePrefs()
@@ -160,8 +169,10 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(16)
+    expect(customRows).toHaveLength(21)
+    expect(customRows.filter(d => d.scope === 'action').map(d => d.id)).toEqual(['memory.import', 'memory.machines', 'memory.entries'])
     expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['agents.diagnostics', 'devtools.setup'])
+    expect(descriptorsOf(prefs).filter(d => d.category === 'agents').map(d => d.id)).toEqual(['agents.launchDefaults', 'agents.diagnostics'])
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)
   })
@@ -211,7 +222,7 @@ describe('browserSettings registry', () => {
   })
 
   // The Account section on a solo hub holds TWO rows, whatever the account's
-  // password says.
+  // password says: the password and the sessions.
   //
   // Their four neighbours stay hidden, because solo refuses the RPCs behind
   // them. ChangePassword is reachable there -- the password is what lets the
@@ -659,6 +670,7 @@ describe('buildBrowserReset', () => {
     expect(fake.dual.theme.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.terminalTheme.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.diffView.setBrowser).toHaveBeenCalledWith(null)
+    expect(fake.dual.compactIndentation.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.turnEndSound.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.turnEndSoundVolume.setBrowser).toHaveBeenCalledWith(null)
     expect(fake.dual.debugLogging.setBrowser).toHaveBeenCalledWith(null)
@@ -681,6 +693,7 @@ describe('buildBrowserReset', () => {
     for (const action of buildBrowserReset(fake as unknown as PreferencesState))
       action.reset()
     expect(fake.setRevealAfterDownload).toHaveBeenCalledWith(true)
+    expect(fake.setDoubleTapShiftCommandPalette).toHaveBeenCalledWith(true)
   })
 
   it('resets default-off tiers to false (delete the opt-in key)', () => {

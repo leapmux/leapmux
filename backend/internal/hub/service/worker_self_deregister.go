@@ -36,7 +36,7 @@ import (
 // narrower lookup here cannot widen anything else.
 func (s *WorkerConnectorService) DeregisterSelf(
 	ctx context.Context,
-	_ *leapmuxv1.DeregisterSelfRequest,
+	req *leapmuxv1.DeregisterSelfRequest,
 ) (*leapmuxv1.DeregisterSelfResponse, error) {
 	info := serverCallInfo(ctx)
 	token, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
@@ -98,6 +98,9 @@ func (s *WorkerConnectorService) DeregisterSelf(
 			if fresh.AutoRegistered {
 				return connect.Errorf(connect.CodeFailedPrecondition,
 					"the bundled local worker cannot deregister itself; use its own launcher")
+			}
+			if err := refuseLastAccountCopy(ctx, tx, owner, fresh.ID, s.clock.Now(), req.GetAcceptLastCopy()); err != nil {
+				return err
 			}
 			if err := tx.Workers().MarkDeleted(ctx, fresh.ID); err != nil {
 				return err

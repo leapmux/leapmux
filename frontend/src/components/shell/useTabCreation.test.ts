@@ -117,7 +117,7 @@ function setup(
       retryKey: 'test-action',
       onError,
     }
-    const request = { workingDir: '/repo', agentProvider: AgentProvider.CLAUDE_CODE }
+    const request = { launch: { workingDir: '/repo', agentProvider: AgentProvider.CLAUDE_CODE } }
     function agentReply(req: OpenAgentRequest, publish = false) {
       const id = req.creation!.tabId
       const placement = req.creation!.placement!
@@ -132,8 +132,9 @@ function setup(
         agent: create(AgentInfoSchema, {
           id,
           workerId: 'worker',
-          workingDir: req.workingDir,
-          agentProvider: req.agentProvider,
+          // A copy of the settings has no launch.
+          workingDir: req.launch?.workingDir ?? '/repo',
+          agentProvider: req.launch?.agentProvider ?? AgentProvider.CLAUDE_CODE,
         }),
         publication: publish
           ? publisher.publish(TabType.AGENT, id, at)
@@ -585,7 +586,7 @@ describe('useTabCreation retry identity', () => {
       ...s.origin,
       request: {
         ...s.request,
-        options: { z: 'last', a: 'first' },
+        launch: { ...s.request.launch, options: { z: 'last', a: 'first' } },
       },
     }
     expect(await s.coordinator.openAgent(input)).toBe(false)
@@ -595,7 +596,7 @@ describe('useTabCreation retry identity', () => {
       ...input,
       request: {
         ...input.request,
-        options: { a: 'first', z: 'last' },
+        launch: { ...input.request.launch, options: { a: 'first', z: 'last' } },
       },
     })).toBe(true)
     const second = sentAgent(1)
@@ -615,13 +616,13 @@ describe('useTabCreation retry identity', () => {
       ...s.origin,
       request: {
         ...s.request,
-        options: { model: 'original' },
+        launch: { ...s.request.launch, options: { model: 'original' } },
       },
     }
     const result = s.coordinator.openAgent(input)
-    input.request.options.model = 'changed'
+    input.request.launch.options.model = 'changed'
     await settle()
-    expect(sentAgent().options.model).toBe('original')
+    expect(sentAgent().launch?.options.model).toBe('original')
     held.reject(new ChannelError('transport', 'unknown outcome'))
     expect(await result).toBe(false)
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
@@ -1263,13 +1264,15 @@ describe('useTabCreation captured placement', () => {
     const viewIdentity = () => dialog
     const open = (name: string) => {
       const request = {
-        ...s.request,
-        gitSetup: create(GitSetupSchema, {
-          mode: {
-            case: 'createBranch',
-            value: { name },
-          },
-        }),
+        launch: {
+          ...s.request.launch,
+          gitSetup: create(GitSetupSchema, {
+            mode: {
+              case: 'createBranch',
+              value: { name },
+            },
+          }),
+        },
       }
       const input = { ...s.origin, request, viewIdentity }
       return s.coordinator.openAgent(input)
@@ -1281,7 +1284,7 @@ describe('useTabCreation captured placement', () => {
     expect(await open('available')).toBe(true)
 
     expect(sentAgent(1).creation?.tabId).not.toBe(sentAgent(0).creation?.tabId)
-    expect(sentAgent(1).gitSetup?.mode).toMatchObject({
+    expect(sentAgent(1).launch?.gitSetup?.mode).toMatchObject({
       case: 'createBranch',
       value: { name: 'available' },
     })
@@ -1688,8 +1691,8 @@ describe('draft creation', () => {
         agent: create(AgentInfoSchema, {
           id,
           workerId: 'worker',
-          workingDir: request.workingDir,
-          agentProvider: request.agentProvider,
+          workingDir: request.launch!.workingDir,
+          agentProvider: request.launch!.agentProvider,
         }),
         publication,
       }))
@@ -1700,7 +1703,7 @@ describe('draft creation', () => {
       tileId: floatingTileId,
       retryKey: 'float-focus-test',
       onError: vi.fn(),
-      request: { workingDir: '/repo', agentProvider: AgentProvider.CLAUDE_CODE },
+      request: { launch: { workingDir: '/repo', agentProvider: AgentProvider.CLAUDE_CODE } },
     })).toBe(true)
     expect(setFloatingFocusedTile).toHaveBeenCalledWith('win-1', floatingTileId)
   })
@@ -1712,8 +1715,8 @@ describe('draft creation', () => {
       ...s.origin,
       request: {
         ...s.request,
+        launch: { ...s.request.launch, additionalDirs: ['/second'] },
         initialMessage: 'first',
-        additionalDirs: ['/second'],
       },
       draftOrigin: {
         id,
@@ -1733,10 +1736,10 @@ describe('draft creation', () => {
     expect(sentAgent().initialMessageId).toMatch(ID_FORMAT)
     expect(sentAgent().initialMessageId).not.toBe(sentAgent(1).initialMessageId)
     expect(sentAgent().creation?.tabId).not.toBe(sentAgent(1).creation?.tabId)
-    first.request.additionalDirs.push('/changed')
+    first.request.launch.additionalDirs.push('/changed')
     await onPrepared.mock.calls[0]![3]()
     expect(sentAgent(2)).toEqual(sentAgent())
-    expect(sentAgent(2).additionalDirs).toEqual(['/second'])
+    expect(sentAgent(2).launch?.additionalDirs).toEqual(['/second'])
   })
 
   it('ignores an old draft receipt after account replacement in the same coordinator', async () => {
@@ -2031,7 +2034,7 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.TERMINAL }), 'feat')
 
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
-    expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, gitSetup } })).toBe(true)
+    expect(await s.coordinator.openAgent({ ...s.origin, request: { ...s.request, launch: { ...s.request.launch, gitSetup } } })).toBe(true)
     expect(onTabActivated).toHaveBeenCalledWith(expect.objectContaining({ type: TabType.AGENT }), 'feat')
   })
 

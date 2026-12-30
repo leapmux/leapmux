@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
+source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -42,16 +42,18 @@ Um einen Agent sofort mit seinen Standardeinstellungen zu starten, öffnen Sie d
 
 Die Bedienelemente unter dem Nachrichtenfeld legen fest, wie der Agent arbeitet. Welche Bedienelemente Sie sehen, hängt vom Agent und vom Modell ab:
 
-- **Agent und Modell:** Suchen Sie in der Liste oder wählen Sie ganz oben ein zuletzt verwendetes Modell aus.
-- **Denkaufwand:** wie viel das Modell nachdenkt, bevor es antwortet. Ein neuer Agent verwendet den Denkaufwand aus seiner eigenen Konfiguration. Siehe [Denkaufwand](/docs/agents/chat/#effort).
-- **Modus:** wie der Agent arbeitet, zum Beispiel im Plan-Modus. Bei den meisten Agents entscheidet der Modus auch, was der Agent ohne Rückfrage tut. Siehe [Was ein neuer Agent tun kann](/docs/agents/permissions/#what-a-new-agent-can-do).
+- **Agent und Modell:** Suchen Sie in der Liste oder wählen Sie ganz oben ein zuletzt verwendetes Modell aus. Wenn Sie in den [Startstandards](/docs/agents/permissions/#launch-defaults) einen Standard-Agent und ein Standardmodell festlegen, wählt ein neuer Launcher beide automatisch aus, sofern sie auf dem Ziel-Worker installiert sind.
+- **Denkaufwand:** wie viel das Modell nachdenkt, bevor es antwortet. Ein neuer Agent verwendet den Denkaufwand aus Ihren Startstandards, sofern festgelegt, und andernfalls seine eigene Konfiguration. Siehe [Denkaufwand](/docs/agents/chat/#effort).
+- **Modus:** wie der Agent arbeitet, zum Beispiel im Plan-Modus. Bei den meisten Agents entscheidet der Modus auch, was der Agent ohne Rückfrage tut. Ein neuer Agent startet mit den Berechtigungen aus Ihren [Startstandards](/docs/agents/permissions/#launch-defaults).
 - **More Agent Options** (die Schaltfläche **…**): **Smart permissions**, **Bypass permissions** und die anderen Einstellungen des Agents. In einer schmalen Kachel und bei einigen Agents finden Sie hier auch den Modus.
 
-Alle diese Einstellungen können Sie später im Chat ändern, nur den Agent selbst nicht.
+Mit der Schaltfläche **No Role** (keine Rolle) über dem Nachrichtenfeld weisen Sie dem Agent eine [Rolle](/docs/workspace/shared-memory/#give-an-agent-a-role) aus Ihrem Konto oder aus `.leapmux/conf/roles.yaml` im Repository zu, zum Beispiel „Reviewer“. Die Schaltfläche erscheint, wenn mindestens eine Rolle vorhanden ist oder solange das gemeinsame Gedächtnis aktiviert ist. Eine Rolle enthält Anweisungen für den Agent und wählt den ersten aufgeführten Agent aus, der auf dem Rechner funktioniert; klicken Sie im Rollenmenü auf einen Eintrag unter **Agents of** `<role>`, um einen anderen Agent der Rolle auszuwählen.
+
+Alle diese Einstellungen können Sie später ändern, nur den Agent selbst nicht. Die Rolle ändern Sie im Menü des Tabs, die anderen Einstellungen im Chat.
 
 ## Mehrere Agents aus einem Entwurf starten {#start-several-agents-from-one-draft}
 
-**Keep Draft** benötigt einen Workspace. Der erste Launcher mit der Überschrift **Start a Workspace** zeigt diese Option nicht. Der Launcher eines [Forks](/docs/agents/restart-and-fork/#fork-a-conversation) zeigt sie ebenfalls nicht.
+**Keep Draft** benötigt einen Workspace. Der Launcher mit der Überschrift **Start Working**, der einen Workspace erstellt, zeigt diese Option nicht. Der Launcher eines [Forks](/docs/agents/restart-and-fork/#fork-a-conversation) zeigt sie ebenfalls nicht.
 
 1. Wählen Sie **Keep Draft** aus, bevor Sie senden.
 2. Geben Sie die erste Aufgabe ein und klicken Sie auf **Send**. Der Agent startet in einem Tab im Hintergrund. Der Launcher bleibt mit leerem Nachrichtenfeld geöffnet und behält den Ordner, den Agent und die Einstellungen.
@@ -76,9 +78,11 @@ Hermes, Pi und Grok Build arbeiten immer nur in einem einzigen Ordner. Wenn Sie 
 
 ## Ohne Projekt arbeiten {#work-without-a-project}
 
-Wenn Sie etwas ohne Projekt ausprobieren möchten, öffnen Sie die Ordnerliste des Launchers und wählen Sie **Use Scratch Folder** aus. LeapMux legt für den Agent einen neuen Scratch-Ordner an und hebt Ihre bisherige Ordnerauswahl auf.
+Ein Scratch-Ordner ist ein neuer Ordner, den LeapMux für einen einzelnen Agent oder ein einzelnes Terminal anlegt. Klicken Sie im Launcher neben dem Ordner auf **Scratch**. Damit wird die Auswahl Ihrer bisherigen Ordner aufgehoben. Wenn Sie Ordner hinzugefügt oder den Git-Modus geändert hatten, bietet eine Meldung **Undo** an. Um wieder einen Ihrer eigenen Ordner zu verwenden, klicken Sie noch einmal auf **Scratch**.
 
-Die Dateien bleiben auf diesem Rechner erhalten, wenn Sie den Agent schließen, und auch, wenn Sie seinen Workspace löschen. Um sie wiederzufinden, klicken Sie in der Meldung, die beim Schließen des Agents erscheint, auf **View Folders** oder wählen Sie in der Ordnerliste **Previous Scratch Folders** aus. LeapMux löscht diese Dateien nie. Löschen Sie den Ordner selbst, wenn Sie ihn nicht mehr benötigen.
+Die Dateien bleiben auf diesem Rechner erhalten, wenn Sie den Tab schließen. Um sie wiederzufinden, klicken Sie in der Meldung, die beim Schließen des Tabs erscheint, auf **View Folders** oder wählen Sie in der Ordnerliste **Previous Scratch Folders** aus. Die Liste zeigt das Alter jedes Ordners.
+
+Bei Tabs, die Sie selbst öffnen, löscht LeapMux einen Scratch-Ordner nur auf Ihren Wunsch. Klicken Sie unter **Previous Scratch Folders** neben dem Ordner auf **Delete** oder aktivieren Sie das Kontrollkästchen, wenn Sie [den Workspace löschen](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it). Beides löscht jede Datei in dem Ordner, und Sie können das nicht rückgängig machen. Bei einem Scratch-Ordner, den eine [Automatisierungsausführung](/docs/automations/runs/#cleanup-of-old-runs) erstellt hat, löscht die automatische Bereinigung den Ordner zusammen mit der Ausführung, sofern Sie den Tab nicht übernommen oder angeheftet haben.
 
 Der neue Ordner enthält einen Unterordner namens `.leapmux`. Daran erkennt LeapMux den Scratch-Ordner, wenn Sie ihn erneut öffnen. Wenn ein Tool einen leeren Ordner benötigt, legen Sie dafür einen Unterordner an.
 
@@ -93,8 +97,9 @@ Klicken Sie in der Reihe über dem Nachrichtenfeld auf **Options**. Dort finden 
 - **Placement:** **Top-level** oder **Child tab**, um den Agent unter einem anderen Tab zu öffnen.
 - **Title:** der Name des Tabs. LeapMux schlägt einen Namen vor.
 - **Resume an existing session:** eine frühere Unterhaltung fortsetzen. Siehe [Eine alte Sitzung fortsetzen](/docs/agents/restart-and-fork/#resume-an-old-session).
+- **Start without the memory of the workspace:** Der Agent erhält weder die Anweisungen noch die Einträge dieses Workspaces. Nutzen Sie dies, wenn Sie eine unabhängige Meinung möchten. Der Agent erhält weiterhin die Anweisungen und Einträge des Repositorys, seiner Rolle und der Ebene **You**, und die übrigen kann er mit einem Befehl lesen. Das Kontrollkästchen erscheint, solange das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) aktiviert ist, aber nicht im Launcher eines neuen Workspaces.
 
-Bei Muse Code kommt hier **Workspace trust** hinzu. Damit legen Sie fest, ob Muse Code die Konfiguration des Projekts lädt.
+Bei Muse Code kommt hier **Folder trust** hinzu. Damit legen Sie fest, ob Muse Code die Konfiguration des Projekts lädt.
 
 ## Einen Agent über die Befehlszeile starten {#start-an-agent-from-the-command-line}
 
@@ -112,7 +117,7 @@ Dieser Befehl legt zum Repository in `~/src/shop` einen Worktree für den Branch
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-Das Ergebnis zeigt die ID des Agents. Andere Befehle, zum Beispiel `leapmux agent send`, verwenden diese ID. Alle Optionen finden Sie unter [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open).
+Fügen Sie `--role <role>` hinzu, um dem Agent eine Rolle zuzuweisen, und `--role-agent <number>`, um einen bestimmten Agent aus der Liste der Rolle auszuwählen. `leapmux agent open --role <role>` gibt auf stderr einen Hinweis mit dem Programm, dem Modell, dem Denkaufwand, den Berechtigungen, den Optionen und dem Rechner aus, die für den Start verwendet wurden. Das Ergebnis zeigt die ID des Agents. Andere Befehle, zum Beispiel `leapmux agent send`, verwenden diese ID. Alle Optionen finden Sie unter [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open).
 
 ## Verwandte Seiten {#related}
 

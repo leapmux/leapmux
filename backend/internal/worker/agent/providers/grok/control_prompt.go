@@ -1,6 +1,7 @@
 package grok
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -29,7 +30,7 @@ const (
 // the names say that.
 func grokFolderTrustOptions() []*leapmuxv1.PermissionOption {
 	return []*leapmuxv1.PermissionOption{
-		{OptionId: contracts.GrokTrustOutcomeTrust, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this workspace"},
+		{OptionId: contracts.GrokTrustOutcomeTrust, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Trust this working folder"},
 		{OptionId: contracts.GrokTrustOutcomeReject, Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Do not trust"},
 	}
 }
@@ -67,8 +68,69 @@ func (grokProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 			EditorPurpose: leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_NONE,
 		}
 	default:
-		return acp.ReadBaseControlRequest(input)
+		prompt := acp.ReadBaseControlRequest(input)
+		if permission := prompt.GetPermission(); permission != nil {
+			if isGrokOwnTool(acp.PermissionToolCall(input.Payload)) {
+				dropGrokArguments(permission)
+			}
+			markGrokRefusals(permission.GetOptions())
+		}
+		return prompt
 	}
+}
+
+// markGrokRefusals states what Grok does after a refusal: a bare one ends the turn. With a reason, the turn goes on
+// (grokRejectReason).
+func markGrokRefusals(options []*leapmuxv1.PermissionOption) {
+	for _, option := range options {
+		if option.GetKind() == leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE && !option.GetEndsTurn() {
+			option.EndsTurnWithoutFeedback = true
+		}
+	}
+}
+
+// grokArgumentVariant is the argument that Grok adds to the ones of the model. It repeats the name of the tool, which
+// the title states.
+const grokArgumentVariant = "variant"
+
+// grokHarmlessDefaults are the arguments that Grok always sends, each with the one value that changes nothing. The user
+// approves the arguments, and a line that stands below every command teaches to skip it. So a view without the chat
+// leaves out exactly these pairs, and it shows any other value. Keep the list short, and give a reason for each entry.
+var grokHarmlessDefaults = map[string]string{
+	// The command runs in the foreground, as a command does without this argument.
+	"is_background": "false",
+}
+
+// grokOwnNamespace is the namespace of the tools of Grok Build itself. A tool of an MCP server has another one, and its
+// arguments can have any meaning.
+const grokOwnNamespace = "grok_build"
+
+func isGrokOwnTool(toolCall map[string]json.RawMessage) bool {
+	tool, _ := grokToolOf(toolCall["_meta"])
+	return tool.Namespace == grokOwnNamespace
+}
+
+// dropGrokArguments leaves the arguments that say nothing out of the ones that a view without the chat shows.
+func dropGrokArguments(permission *leapmuxv1.PermissionPrompt) {
+	stated := func(text string) (string, bool) {
+		arguments := providerkit.ReadOrderedObject(json.RawMessage(text))
+		dropped := arguments.DeletePairs(grokHarmlessDefaults) || arguments.Get(grokArgumentVariant) != nil
+		arguments.Delete(grokArgumentVariant)
+		return string(arguments.Encode()), dropped
+	}
+	if text, dropped := stated(permission.GetInputJson()); dropped {
+		permission.Call = &leapmuxv1.PermissionCall{InputJson: text}
+	}
+	if changes := permission.GetFileChanges(); changes != nil {
+		if text, dropped := stated(changes.GetOtherArgumentsJson()); dropped {
+			changes.OtherArgumentsJson = strings.TrimSuffix(text, "{}")
+		}
+	}
+}
+
+// ShellCommandOf returns the command of a tool permission. Grok states the arguments in the request.
+func (grokProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	return acp.PermissionShellCommand(input)
 }
 
 // grokPlanBody returns the plan of the plan file that Grok sends for approval.
@@ -115,18 +177,21 @@ func grokElicitation(params map[string]json.RawMessage) *leapmuxv1.ElicitationPr
 	return prompt
 }
 
+// grokTrustFolder returns the folder that a folder trust request asks about: the
+// workspace, else the working directory, else "".
+func grokTrustFolder(params map[string]json.RawMessage) string {
+	return cmp.Or(providerkit.ObjectString(params, "workspace"), providerkit.ObjectString(params, "cwd"))
+}
+
 // grokFolderTrustPermission reads the question whether the repository's own
 // configuration may load. The title states the workspace, else the working
 // directory. The reason lists each kind of configuration that the repository
 // holds; an element that is no string, or an empty one, is no kind.
 func grokFolderTrustPermission(params map[string]json.RawMessage) *leapmuxv1.PermissionPrompt {
-	workspace := providerkit.ObjectString(params, "workspace")
-	if workspace == "" {
-		workspace = providerkit.ObjectString(params, "cwd")
-	}
-	title := "Trust this workspace"
+	workspace := grokTrustFolder(params)
+	title := "Trust this working folder"
 	if workspace != "" {
-		title = "Trust the workspace " + workspace
+		title = "Trust the working folder " + workspace
 	}
 	kinds := slices.DeleteFunc(providerkit.RawStrings(params["configKinds"]), func(s string) bool { return s == "" })
 	found := ""
@@ -135,7 +200,7 @@ func grokFolderTrustPermission(params map[string]json.RawMessage) *leapmuxv1.Per
 	}
 	return &leapmuxv1.PermissionPrompt{
 		Title:   title,
-		Reason:  "The repository holds its own Grok Build configuration" + found + ". Grok Build loads it only from a workspace you trust, and it keeps your answer for the workspace.",
+		Reason:  "The repository holds its own Grok Build configuration" + found + ". Grok Build loads it only from a working folder that you trust, and it keeps your answer for that folder.",
 		Options: grokFolderTrustOptions(),
 	}
 }

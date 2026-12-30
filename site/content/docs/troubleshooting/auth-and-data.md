@@ -175,13 +175,13 @@ For the first two messages, restore the correct key file. The Hub did not change
 2. Put it into the data directory of the Hub, or at the path in `encryption_key_path`. For solo mode, this is the directory `hub/` inside the data directory.
 3. Start the Hub.
 
-**If no copy of the key exists,** nobody can read the encrypted data in this database, and the Hub does not start with it. Move the old database away, and start the Hub with an empty one. Create the accounts again. For each Worker, stop it, delete `credentials.json` in its data directory, and [register it again](/docs/machines/outbound-worker/). The old workspaces and tabs do not come back.
+**If no copy of the key exists,** nobody can read the encrypted data in this database, and the Hub does not start with it. Move the old database away, and start the Hub with an empty one. Create the accounts again. For each Worker, stop it, delete `credentials.json` in its data directory, and [register it again](/docs/machines/outbound-worker/). The old workspaces and tabs do not come back, and neither does the shared memory of the old accounts. A user who has [an exported file of the memory](/docs/workspace/shared-memory/#keep-a-backup) can import it.
 
 ## Local browser or app storage is corrupted
 
 When local IndexedDB storage is corrupted, preferences on this device, drafts, or cached content can stop loading. Your Hub workspaces, running agents, and terminals stay intact.
 
-This deletes local-only data for every account in this browser or LeapMux Desktop, including unsent message drafts, draft tabs, closed-tab history, this-device preference overrides, sidebar layout, and cross-Worker usage links.
+This deletes local-only data for every account in this browser or LeapMux Desktop, including unsent message drafts, draft tabs, closed-tab history, this-device preference overrides, sidebar layout, and cross-Worker usage links. The title of a new workspace also goes when no Worker has it yet. LeapMux reads the other titles from your Workers again.
 
 1. Open the **Menu** button (☰) and choose **Troubleshooting…** (on macOS in LeapMux Desktop, you can also open **LeapMux Desktop → Troubleshooting…**).
 2. Leave **Also delete trusted Worker keys** unchecked unless trusted Worker key storage itself is damaged. Checking it erases trusted Worker keys so LeapMux trusts each Worker again on first contact.

@@ -3,7 +3,7 @@ title: "Gérer les Workers"
 description: "Enregistrez un Worker par script, protégez ses fichiers, déplacez-le ou supprimez-le, contrôlez ses connexions SSH et listez tous les Workers (administrateur)."
 type: docs
 weight: 7
-source_blob: 745ae20c763e23ee7dc6b725e295cb2d144af478
+source_blob: 2e755c7e88789a4cb168115acccdf6bc81e8a9d9
 ---
 
 Cette page s’adresse à la personne qui gère un Hub, ou qui prépare des machines à l’aide d’un script. Elle explique comment enregistrer une machine depuis un script, quels fichiers un Worker conserve, comment déplacer ou supprimer un Worker, et ce qu’un administrateur peut voir.
@@ -53,7 +53,7 @@ Le Worker conserve ces fichiers dans son répertoire de données, `~/.local/shar
 | Fichier | Contenu | À protéger | À sauvegarder |
 | --- | --- | --- | --- |
 | `credentials.json` | L’adresse du Hub, le jeton du Worker et ses clés privées | Oui. Une copie permet de se faire passer pour ce Worker. | Oui |
-| `worker.db` | Les conversations et la sortie des terminaux, sans chiffrement | Oui. Elles peuvent contenir du code source et des mots de passe. | Pour conserver l’historique |
+| `worker.db` | Les conversations, la sortie des terminaux, les titres de tous les espaces de travail et la mémoire partagée, sans chiffrement | Oui. Ces données peuvent contenir du code source et des mots de passe. | Pour conserver l’historique. Si vous n’avez qu’une seule machine, ce fichier est aussi l’unique copie des titres et de la mémoire partagée. |
 | `scratch/` | Les dossiers Scratch conservés et leurs marqueurs | Oui. Les dossiers peuvent contenir des fichiers personnels. | Avec `worker.db` et les deux marqueurs |
 | `lifecycle/` | Des verrous | Ne modifiez pas ce répertoire | Non |
 
@@ -88,19 +88,28 @@ leapmux daemon worker register --hub https://new-hub.example.com
 leapmux daemon worker start
 ```
 
+Pour transférer votre mémoire partagée vers un autre Hub, commencez par l’[enregistrer dans un fichier](/docs/workspace/shared-memory/#keep-a-backup), puis importez ce fichier sur le nouveau Hub.
+
 `deregister` doit pouvoir joindre l’ancien Hub. Si l’ancien Hub n’existe plus, ou s’il ne connaît pas le Worker, supprimez `credentials.json` dans le répertoire de données au lieu d’exécuter la deuxième commande. Si l’ancien Hub affiche encore le Worker, supprimez-le également de ce Hub.
 
 ## Supprimer un Worker {#remove-a-worker}
 
-Lorsque vous annulez l’enregistrement d’un Worker, le Hub met fin à tout ce qui s’y exécute et coupe immédiatement son accès. Cette action est irréversible. Le fichier `worker.db` reste sur la machine.
+Lorsque vous annulez l’enregistrement d’un Worker, le Hub met fin à tout ce qui s’y exécute et coupe immédiatement son accès. Cette action est irréversible. Le fichier `worker.db` reste sur la machine, avec sa copie des titres des espaces de travail et de la [mémoire partagée](/docs/workspace/shared-memory/). La machine n’en reçoit plus aucune modification.
 
 - **Dans l’application :** ouvrez le menu du Worker dans la section **Workers**, puis choisissez **Deregister…**.
+- **En ligne de commande,** pour l’un de vos Workers : exécutez `leapmux worker deregister <worker>`.
 - **Sur la machine :** exécutez `leapmux daemon worker stop`, puis `leapmux daemon worker deregister`.
 - **En tant qu’administrateur,** pour le Worker de n’importe quel utilisateur : exécutez `leapmux admin worker deregister <worker>`.
 
 Un Worker en ligne supprime son enregistrement et s’arrête. Un Worker hors ligne fait de même à sa prochaine connexion, s’il se connecte dans un délai de sept jours. Passé ce délai, le Hub ne le connaît plus, et le Worker [continue d’essayer de se connecter](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) jusqu’à ce que vous l’arrêtiez.
 
 Pour supprimer aussi le service en arrière-plan, exécutez `leapmux daemon worker disable` sur la machine.
+
+{{< callout type="warning" >}}
+Lorsque vous supprimez la seule machine d’un compte, celui-ci perd les titres de ses espaces de travail et sa mémoire partagée. LeapMux vous demande donc d’accepter cette perte. En ligne de commande, ajoutez `--remove-only-copy`.
+{{< /callout >}}
+
+Vous pouvez les récupérer tant que `worker.db` existe : enregistrez de nouveau la même machine avec le même compte, et elle restitue sa copie. L’application et les commandes indiquent aussi si la machine a des modifications qu’elle n’a pas encore envoyées.
 
 Deux types de Workers font exception :
 
@@ -138,6 +147,7 @@ Lorsque l’option est désactivée, le Worker refuse toutes les commandes que l
 - **Votre propre utilisation :** vous pouvez toujours utiliser ce Worker dans l’application, et avec la commande `leapmux` en dehors de LeapMux.
 - **Un programme qui utilise votre propre authentification :** ce Worker ne peut pas distinguer un tel programme de vous. N’exécutez donc pas `leapmux auth login` sur une machine dont les agents ne doivent pas accéder à ce Worker.
 - **La fermeture d’un onglet :** le Hub se charge de fermer les onglets. Un agent ou un terminal d’un autre Worker peut donc toujours fermer un onglet de ce Worker. L’agent ou le shell de cet onglet s’arrête alors.
+- **Les titres et la mémoire partagée :** la machine continue de les recevoir, car toutes les machines du compte les contiennent. Un agent d’une autre machine peut donc enregistrer une entrée que les agents de cette machine-ci lisent et suivent.
 - **L’autre sens :** les agents de ce Worker peuvent toujours utiliser vos autres Workers. Pour empêcher cela aussi, désactivez l’option sur ces autres Workers.
 
 Un Worker que LeapMux a démarré via SSH ne dispose pas de cette option.

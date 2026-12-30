@@ -234,6 +234,10 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 
 	deregister := !boolFlag(inv, "keep-worker")
 	stopRemote := boolFlag(inv, "stop-worker")
+	acceptLastCopy := boolFlag(inv, "remove-only-copy")
+	if acceptLastCopy && !deregister {
+		return nil, cli.Usagef("--remove-only-copy and --keep-worker exclude each other").WithHint("--keep-worker removes no copy")
+	}
 	var (
 		ctx    context.Context
 		cancel context.CancelFunc
@@ -254,13 +258,15 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 
+	var unsent *uint32
+	if deregister && strings.TrimSpace(entry.Host.GetWorkerId()) != "" {
+		unsent = reportUnsentChanges(ctx, inv, c, entry.Host.GetWorkerId())
+	}
 	if entry.Gateway.WorkerID != "" {
 		// Deregister the linked Worker on the Hub BEFORE deleting the host row on
 		// the gateway Worker (ignoring CodeNotFound so retries are idempotent).
 		if deregister && strings.TrimSpace(entry.Host.GetWorkerId()) != "" {
-			if _, err := c.WorkerManagementService().DeregisterWorker(ctx, &leapmuxv1.DeregisterWorkerRequest{
-				WorkerId: entry.Host.GetWorkerId(),
-			}); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+			if err := c.DeregisterWorker(ctx, entry.Host.GetWorkerId(), acceptLastCopy); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
 				return nil, err
 			}
 		}
@@ -276,7 +282,7 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := mgr.Remove(ctx, entry.Host, deregister, stopRemote); err != nil {
+		if err := mgr.Remove(ctx, entry.Host, deregister, stopRemote, acceptLastCopy); err != nil {
 			return nil, err
 		}
 	}
@@ -285,6 +291,7 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 		Removed:          true,
 		DeregisterWorker: deregister,
 		StopRemoteWorker: stopRemote,
+		UnsentChanges:    unsent,
 	}, nil
 }
 

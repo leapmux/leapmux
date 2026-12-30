@@ -3,20 +3,21 @@ title: "Mettre fin à un accès"
 description: "Que faire si un appareil avec LeapMux est volé, et comment mettre fin à un accès : application, navigateur, Worker, utilisateur, ou tous les accès du Hub."
 type: docs
 weight: 3
-source_blob: 145110a2e433e7a5460885f6c0b73df3c7d46299
+source_blob: e8f88c8fec1344b6b7e496a4ac219f2c1677a4d6
 ---
 
 Cette page indique ce qu’il faut faire en cas de vol d’un appareil, et comment mettre fin à tout autre accès à votre compte ou à un Hub.
 
 ## Un appareil a été volé {#a-device-was-stolen}
 
-Effectuez ces étapes sur un autre appareil, dans cet ordre. Si l’appareil n’utilisait LeapMux qu’en mode Solo, son Hub se trouvait aussi sur l’appareil, et seule l’étape 5 est utile.
+Effectuez ces étapes sur un autre appareil, dans cet ordre. Si l’appareil n’utilisait LeapMux qu’en mode Solo, son Hub se trouvait aussi sur l’appareil, et seule l’étape 6 est utile.
 
 1. **Supprimez la clé d’accès de l’appareil.** Ouvrez **Preferences → Account**. Sous **Passkeys**, cliquez sur **Remove** à côté de la clé d’accès. Commencez par cette étape, car une clé d’accès fonctionne toujours après une modification du mot de passe. S’il s’agit de votre seule clé d’accès et que vous n’avez pas de mot de passe, LeapMux vous demande ici un nouveau mot de passe.
-2. **Annulez l’enregistrement du Worker de l’appareil,** s’il en exécutait un. Dans la section **Workers** de la barre latérale, ouvrez le menu de la machine et choisissez **Deregister…**. Sans cette étape, une personne qui détient les fichiers de l’appareil peut toujours obtenir des identifiants qui agissent en votre nom.
+2. **Annulez l’enregistrement du Worker de l’appareil,** s’il en exécutait un. Dans la section **Workers** de la barre latérale, ouvrez le menu de la machine et choisissez **Deregister…**. Sans cette étape, une personne qui détient les fichiers de l’appareil peut toujours obtenir des identifiants qui agissent en votre nom. Une fois l’enregistrement annulé, l’appareil ne reçoit plus aucune modification des titres de vos espaces de travail ni de la [mémoire partagée](/docs/workspace/shared-memory/). Il conserve la copie qu’il possède. S’il s’agissait de votre seule machine, [vous perdez les titres et la mémoire](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) : l’application vous demande donc une confirmation supplémentaire.
 3. **Modifiez votre mot de passe.** Sous **Password**, saisissez un nouveau mot de passe, puis cliquez sur **Change Password**. Cette action met fin à toutes les autres sessions et invalide tous les identifiants d’application et tous les jetons de service, y compris ceux que le voleur a créés entre-temps.
 4. **Vérifiez votre compte.** Assurez-vous que l’adresse e-mail, les clés d’accès et les comptes associés sont bien les vôtres, que **Sessions** n’affiche que la session portant la mention **This session**, et que vous connaissez chaque machine sous **Workers**.
-5. **Mettez fin aux accès que LeapMux ne contrôle pas.** L’appareil contenait aussi les identifiants de vos agents de programmation, des clés SSH et des jetons Git. Révoquez chacun de ces éléments auprès de son fournisseur, et supprimez de vos autres machines la clé SSH de l’appareil.
+5. **Vérifiez vos automatisations sur chaque Worker.** Passez en revue les automatisations de chaque machine, et mettez en pause ou supprimez celles que vous ne reconnaissez pas. Une automatisation continue de s’exécuter sur son Worker après que vous avez mis fin à l’accès d’une application ou d’un appareil.
+6. **Mettez fin aux accès que LeapMux ne contrôle pas.** L’appareil contenait aussi les identifiants de vos agents de programmation, des clés SSH et des jetons Git. Révoquez chacun de ces éléments auprès de son fournisseur, et supprimez de vos autres machines la clé SSH de l’appareil.
 
 **Si vous ne pouvez pas vous connecter,** ou si LeapMux n’accepte aucune preuve de votre identité, [récupérez votre compte](/docs/preferences/account/) avec le lien **Can't sign in?** de la page d’authentification. Ce lien n’existe que lorsque le Hub peut envoyer des e-mails. Une récupération effectue à la fois les étapes 1 et 3. Effectuez ensuite l’étape 2.
 
@@ -28,9 +29,9 @@ leapmux admin worker deregister <worker>
 leapmux admin user reset-password alice
 ```
 
-`reset-password` demande un nouveau mot de passe, supprime toutes les clés d’accès, met fin à toutes les sessions et invalide tous les identifiants d’application, jetons de service et jetons de délégation de l’utilisateur.
+`reset-password` demande un nouveau mot de passe, supprime toutes les clés d’accès, met fin à toutes les sessions et invalide tous les identifiants d’application, jetons de service et jetons de délégation de l’utilisateur. Ajoutez `--remove-only-copy` à `admin worker deregister` lorsque l’appareil était la seule machine de l’utilisateur. L’utilisateur n’a alors plus ni titres d’espaces de travail ni mémoire partagée dans LeapMux.
 
-Le disque d’un Worker volé contient les conversations et la sortie des terminaux en clair. Utilisez le chiffrement de disque du système d’exploitation sur chaque Worker.
+Le disque d’un Worker volé contient en clair les conversations, la sortie des terminaux, les titres de tous vos espaces de travail et la mémoire partagée. Utilisez le chiffrement de disque du système d’exploitation sur chaque Worker.
 
 ## Mettre fin à un type d’accès précis {#end-one-kind-of-access}
 

@@ -493,6 +493,15 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		PlaceNativeAgentTab:        fixturePlaceNativeAgentTab,
 		RetireNativeAgentTabs:      fixtureRetireNativeTabs,
 		CheckNotificationWorkspace: func(context.Context, string) error { return nil },
+		CreateAutomationWorkspace:  func(context.Context, string) error { return nil },
+		DeleteAutomationWorkspace:  func(context.Context, string) error { return nil },
+		ListAutomationWorkspaces: func(context.Context, []string) ([]*leapmuxv1.AutomationWorkspace, error) {
+			return nil, nil
+		},
+		ListOwnedTabs: func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error) {
+			return &leapmuxv1.ListOwnedTabsForWorkerResponse{}, nil
+		},
+		HubConnected: func() bool { return false },
 	}
 
 	v := reflect.ValueOf(cfg)

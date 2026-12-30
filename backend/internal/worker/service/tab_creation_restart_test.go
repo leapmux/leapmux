@@ -55,7 +55,6 @@ func newRecoveryPublicationHub(t *testing.T) *recoveryPublicationHub {
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 		ID:          workspace,
 		OwnerUserID: ownerUID,
-		Title:       "Recovery",
 		RootNodeID:  "root",
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
@@ -120,6 +119,7 @@ func newRecoveryService(t *testing.T, cfg Config) (*Service, *channel.Dispatcher
 	cfg.Agents = agent.NewManager(testRegistry, nil)
 	cfg.Terminals = terminal.NewManager()
 	svc := New(cfg)
+	svc.SetUpAccountStore(AccountStoreParams{Connected: func() bool { return false }})
 	svc.ControlIPC = &fakeRemoteIPC{}
 	dispatcher := channel.NewDispatcher()
 	RegisterAll(dispatcher, svc)

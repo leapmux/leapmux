@@ -25,11 +25,13 @@ type startupCallbacks struct {
 	// closeRaced rather than called directly.
 	closeDisposition func() (closeWorktreeDisposition, bool)
 	// archiveStopped reports whether an archive cancelled this startup,
-	// shutdownStopped whether the worker shutdown cancelled it at its
-	// deadline, and phase0Complete whether its git-mode mutation is already
-	// linked to the tab. Separate hooks rather than one tuple, because the
-	// facts are unrelated. failStartup reads all three.
+	// runEnded whether the end of its Automation run did, shutdownStopped
+	// whether the worker shutdown cancelled it at its deadline, and
+	// phase0Complete whether its git-mode mutation is already linked to the
+	// tab. Separate hooks rather than one tuple, because the facts are
+	// unrelated. failStartup reads all of them.
 	archiveStopped  func() bool
+	runEnded        func() bool
 	shutdownStopped func() bool
 	phase0Complete  func() bool
 }
@@ -53,6 +55,16 @@ func (cb startupCallbacks) archived() bool {
 		return false
 	}
 	return cb.archiveStopped()
+}
+
+// stoppedByRunEnd reports whether the end of its Automation run cancelled this
+// startup. A nil hook means a hand-built test callback set wired none, and
+// reports that no run ended.
+func (cb startupCallbacks) stoppedByRunEnd() bool {
+	if cb.runEnded == nil {
+		return false
+	}
+	return cb.runEnded()
 }
 
 // stoppedByShutdown reports whether the worker shutdown cancelled this
@@ -103,12 +115,13 @@ func (svc *Service) runStartupPhase0(ctx context.Context, plan gitModePlan, cb s
 // Those arrive here, not on the close-detected branch, which is why the
 // rollback has to consult the disposition on this path too.
 //
-// A startup that an archive or the shutdown deadline cancelled records no
-// failure: the tab survives both, and only the process stops. A close beats
-// both, because it carries the user's worktree decision.
+// A startup that an archive, the end of its run, or the shutdown deadline
+// cancelled records no failure: the tab survives each of them, and only the
+// process stops. A close beats them, because it carries the user's worktree
+// decision.
 func (svc *Service) failStartup(gm gitModeResult, cause error, cb startupCallbacks) {
 	_, closeRaced := cb.closeRaced()
-	if (cb.archived() || cb.stoppedByShutdown()) && !closeRaced {
+	if (cb.archived() || cb.stoppedByRunEnd() || cb.stoppedByShutdown()) && !closeRaced {
 		if gm.Rollback.HasPartialMutation() && !cb.pastPhase0() {
 			svc.rollbackGitMode(gm)
 		}
@@ -179,6 +192,7 @@ func (svc *Service) agentStartupCallbacks(dbAgent *db.Agent, gitStatus *leapmuxv
 			return svc.AgentStartup.dispositionOf(h)
 		},
 		archiveStopped:  func() bool { return svc.AgentStartup.archiveStopped(h) },
+		runEnded:        func() bool { return svc.AgentStartup.runEnded(h) },
 		shutdownStopped: func() bool { return svc.AgentStartup.shutdownStopped(h) },
 		phase0Complete:  func() bool { return svc.AgentStartup.phase0Complete(h) },
 	}
@@ -198,6 +212,7 @@ func (svc *Service) terminalStartupCallbacks(terminalID string, h *startupEntry)
 			return svc.TerminalStartup.dispositionOf(h)
 		},
 		archiveStopped:  func() bool { return svc.TerminalStartup.archiveStopped(h) },
+		runEnded:        func() bool { return svc.TerminalStartup.runEnded(h) },
 		shutdownStopped: func() bool { return svc.TerminalStartup.shutdownStopped(h) },
 		phase0Complete:  func() bool { return svc.TerminalStartup.phase0Complete(h) },
 	}

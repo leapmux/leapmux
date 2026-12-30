@@ -307,6 +307,13 @@ WHERE child_agent_id IN (sqlc.slice('children'))
 SELECT row_key, created_at FROM agent_background_tasks
 WHERE owner_agent_id = ? AND status < ?;
 
+-- ListAgentsWithWorkingBackgroundTasks lists the root agents with a task in the background that works. At Worker boot,
+-- these are the agents that a stop of the Worker interrupted, until the next query marks their tasks.
+-- name: ListAgentsWithWorkingBackgroundTasks :many
+SELECT DISTINCT owner_agent_id FROM agent_background_tasks
+WHERE status IN (sqlc.arg(pending_status), sqlc.arg(running_status))
+ORDER BY owner_agent_id;
+
 -- At Worker boot, mark every stored active task interrupted.
 -- Return the number of changed tasks for the startup log.
 -- name: MarkAllActiveAgentBackgroundTasksInterrupted :execrows

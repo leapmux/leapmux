@@ -1,4 +1,4 @@
-import type { CheckoutPlace, DirectoryPlace, PendingPlace, PendingReason, PlaceGroup, TabTree, ViewersPlace } from './workspaceTabTree.model'
+import type { CheckoutPlace, DirectoryPlace, PendingPlace, PendingReason, PlaceGroup, ScratchPlace, TabTree, ViewersPlace } from './workspaceTabTree.model'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { AgentTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -8,18 +8,20 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { checkoutPlaceKey } from './branchKeys'
+import { checkoutPlaceKey, formatGitOriginUrl } from './branchKeys'
 import {
   anyTabHasNotification,
   buildBranchRef,
   buildTree,
   childContextFor,
+  mergedPlace,
   nestSubagentTabs,
   NO_BRANCH_LABEL,
   sumDiffStatsFromTabs,
   tabBuildKey,
   tabChildCounts,
   workerProjectionsEqual,
+  workspacePlaceText,
 } from './workspaceTabTree.model'
 
 let repoGitStore = createRepoGitStore()
@@ -47,6 +49,7 @@ function seedRepo(
     repoRoot: git.repoRoot ?? '',
     branch: git.branch ?? '',
     originUrl: git.originUrl ?? '',
+    repositoryKey: formatGitOriginUrl(git.originUrl ?? '').toLowerCase(),
     isWorktree: git.isWorktree ?? false,
     diffAdded: git.diffAdded ?? 0,
     diffDeleted: git.diffDeleted ?? 0,
@@ -634,6 +637,110 @@ describe('tabChildCounts', () => {
   })
 })
 
+describe('scratch places', () => {
+  const FOLDER = '/data/scratch/V1StGXR8Z5jdHi6B'
+  const scratchOf = (tree: TabTree) => tree.places.filter((p): p is ScratchPlace => p.kind === 'scratch')
+  const shape = (tree: TabTree) => tree.places.map(p => [p.kind, p.nodes.map(n => n.tab.id)])
+
+  it('puts an agent and a terminal of one scratch folder in one place, whichever tab knows the scratch ID', () => {
+    const agent = makeAgent({ id: 'a', workerId: 'w1', workingDir: FOLDER, scratchId: 's1' })
+    const own = makeTerminal({ id: 't', workerId: 'w1', workingDir: FOLDER, scratchId: 's1' })
+    // It opened in the folder later, so it is no scratch terminal of its own.
+    const later = makeTerminal({ id: 'u', workerId: 'w1', workingDir: FOLDER, shellStartDir: FOLDER })
+    const file = makeFile({ id: 'f', workerId: 'w1', filePath: `${FOLDER}/data.csv` })
+    expect(shape(buildTree([agent, own, later, file], repoGitStore))).toEqual([['scratch', ['a', 'f', 't', 'u']]])
+    expect(shape(buildTree([own, later], repoGitStore))).toEqual([['scratch', ['t', 'u']]])
+    // No tab of the folder says that it is one.
+    expect(shape(buildTree([later, file], repoGitStore))).toEqual([['directory', ['f', 'u']]])
+  })
+
+  it('makes the place a checkout after `git init`', () => {
+    seedRepo('w1', FOLDER, { branch: 'main' })
+    const agent = makeAgent({ id: 'a', workerId: 'w1', workingDir: FOLDER, scratchId: 's1', gitToplevel: FOLDER })
+    const terminal = makeTerminal({ id: 't', workerId: 'w1', workingDir: FOLDER, scratchId: 's1', gitToplevel: FOLDER })
+    expect(shape(buildTree([agent, terminal], repoGitStore))).toEqual([['checkout', ['a', 't']]])
+  })
+
+  it('separates two scratch folders and two Workers', () => {
+    const other = '/data/scratch/q9uJ0kT4mWcYx7Pa'
+    const tree = buildTree([
+      makeAgent({ id: 'a', workerId: 'w1', workingDir: FOLDER, scratchId: 's1' }),
+      makeAgent({ id: 'b', workerId: 'w1', workingDir: other, scratchId: 's2' }),
+      makeAgent({ id: 'c', workerId: 'w2', workingDir: FOLDER, scratchId: 's1' }),
+    ], repoGitStore, undefined, id => makeWorkerInfo({ name: id === 'w1' ? 'imac' : 'gpu' }))
+    expect(scratchOf(tree).map(p => [p.displayLabel, p.dir])).toEqual([
+      ['Scratch · gpu', FOLDER],
+      ['Scratch · imac (q9uJ0k)', other],
+      ['Scratch · imac (V1StGX)', FOLDER],
+    ])
+    expect(new Set(tree.places.map(p => p.key)).size).toBe(3)
+  })
+
+  it('waits as pending until the folder of the tab is known', () => {
+    expect(shape(buildTree([makeAgent({ id: 'a', workerId: 'w1', scratchId: 's1' })], repoGitStore))).toEqual([['pending', ['a']]])
+  })
+})
+
+describe('mergedPlace', () => {
+  const agent = (id: string, workingDir: string, over: Partial<AgentTab> = {}) => makeAgent({ id, workerId: 'w1', workingDir, ...over })
+  const mergedOf = (...tabs: Tab[]) => mergedPlace(buildTree(tabs, repoGitStore))
+
+  it('is the only checkout, folder, or scratch folder of a workspace', () => {
+    seedRepo('w1', '/repo', { branch: 'main' })
+    expect(mergedOf(agent('a', '/repo', { gitToplevel: '/repo' }), agent('b', '/repo/sub', { gitToplevel: '/repo' }))?.kind).toBe('checkout')
+    expect(mergedOf(agent('a', '/notes'))?.kind).toBe('directory')
+    expect(mergedOf(agent('a', '/data/scratch/x', { scratchId: 'x' }))?.kind).toBe('scratch')
+  })
+
+  it('is absent for no place, for two places, and for a place that is no folder', () => {
+    expect(mergedOf()).toBeUndefined()
+    expect(mergedOf(agent('a', '/notes'), agent('b', '/other'))).toBeUndefined()
+    expect(mergedOf(agent('a', '/notes'), makeArtifact({ id: 'v' }))).toBeUndefined()
+    expect(mergedOf(makeArtifact({ id: 'v' }))).toBeUndefined()
+    expect(mergedOf(makeAgent({ id: 'p', workerId: 'w1' }))).toBeUndefined()
+  })
+})
+
+describe('workspacePlaceText', () => {
+  const agent = (workingDir: string, over: Partial<AgentTab> = {}) => makeAgent({ id: workingDir, workerId: 'w1', workingDir, ...over })
+  const placeOf = (title: string, ...tabs: Tab[]) => workspacePlaceText(buildTree(tabs, repoGitStore), title)
+  const checkout = agent('/repo', { gitToplevel: '/repo' })
+  const scratch = agent('/data/scratch/V1StGXR8', { scratchId: 'V1StGXR8' })
+
+  it.each<[string, Tab, string]>([
+    ['the branch of a checkout', checkout, 'feat/pkce'],
+    ['the label of a folder', agent('/home/dev/meeting-notes'), '…/meeting-notes'],
+    ['the label of a folder on Windows', agent('C:\\dev\\meeting-notes'), '…\\meeting-notes'],
+    ['a scratch folder without its random name', scratch, 'Scratch'],
+  ])('is %s, unless the title says the same', (_label, tab, text) => {
+    seedRepo('w1', '/repo', { branch: 'feat/pkce' })
+    expect(placeOf('Notes', tab)).toBe(text)
+    expect(placeOf(`${text} again`, tab)).toBe(text)
+    expect(placeOf(text, tab)).toBeUndefined()
+  })
+
+  it('is absent when only the name of the folder is the title', () => {
+    expect(placeOf('meeting-notes', agent('/home/dev/meeting-notes'))).toBeUndefined()
+    expect(placeOf('meeting-notes', agent('C:\\dev\\meeting-notes'))).toBeUndefined()
+    expect(placeOf('notes', agent('/home/dev/meeting-notes'))).toBe('…/meeting-notes')
+    // The folder of a checkout is not what the row shows, so its name does not count.
+    seedRepo('w1', '/repo', { branch: 'main' })
+    expect(placeOf('repo', checkout)).toBe('main')
+  })
+
+  it('says that a checkout has no branch', () => {
+    seedRepo('w1', '/repo')
+    expect(placeOf('Notes', checkout)).toBe(NO_BRANCH_LABEL)
+  })
+
+  it('is absent without a single place', () => {
+    seedRepo('w1', '/repo', { branch: 'main' })
+    expect(placeOf('Notes')).toBeUndefined()
+    expect(placeOf('Notes', checkout, scratch)).toBeUndefined()
+    expect(placeOf('Notes', makeArtifact({ id: 'v' }))).toBeUndefined()
+  })
+})
+
 describe('nestSubagentTabs', () => {
   it('nests native subagents via nativeRootAgentId before parentAgentId hydrates', () => {
     const root = makeAgent({ id: 'root', parentTabId: '' })
@@ -756,6 +863,8 @@ describe('tabBuildKey', () => {
       shellStartDir: '/start',
     })
     expect(tabBuildKey(term, repoGitStore)).not.toBe(tabBuildKey({ ...term, shellStartDir: '/other' }, repoGitStore))
+
+    expect(tabBuildKey(term, repoGitStore)).not.toBe(tabBuildKey({ ...term, scratchId: 's1' }, repoGitStore))
 
     const browser = makeBrowser({ id: 'b1', workerId: 'w1' })
     expect(tabBuildKey(browser, repoGitStore)).not.toBe(
@@ -932,6 +1041,28 @@ describe('pinned places', () => {
       displayLabel: '/repo',
       statusLabel: 'Replaced',
     })
+  })
+
+  it('groups a pin with the repository of its Worker, and keeps the URL to copy', () => {
+    const pin = (pinId: string, workerId: string, originUrl: string) => ({
+      pinId,
+      workerId,
+      path: '/repo',
+      gitToplevel: '/repo',
+      repoLabel: 'repo',
+      branchName: 'main',
+      state: 'ready' as const,
+      originUrl,
+      repositoryKey: 'github.com/org/app',
+    })
+    const tree = buildTree([], repoGitStore, [], undefined, undefined, [
+      pin('ssh', 'w1', 'git@github.com:Org/App.git'),
+      pin('https', 'w2', 'https://github.com/org/app'),
+    ])
+    expect(tree.places).toMatchObject([
+      { repoKey: 'github.com/org/app', repoLabel: 'github.com/org/app', originUrl: 'https://github.com/org/app' },
+      { repoKey: 'github.com/org/app', repoLabel: 'github.com/Org/App', originUrl: 'git@github.com:Org/App.git' },
+    ])
   })
 
   it('keeps pinned checkout, directory, and unresolved labels stable across offline, loading, and unknown states', () => {

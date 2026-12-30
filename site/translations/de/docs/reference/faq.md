@@ -3,7 +3,7 @@ title: "Häufige Fragen"
 description: "Häufige Fragen zu LeapMux kurz beantwortet: Kosten, Abonnements, Telemetrie, unterstützte Computer und Agents, Worktrees, Smartphones, andere Rechner und Daten."
 type: docs
 weight: 5
-source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
+source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
 ---
 
 Diese Seite gibt kurze Antworten auf häufige Fragen. Jede Antwort verweist auf die Seite mit den Einzelheiten.
@@ -86,7 +86,7 @@ Ein neuer Worktree enthält nur die Dateien, die Sie committet haben, und LeapMu
 
 ### Wie sende ich dem Agent Kommentare zu einer Änderung? {#how-do-i-send-comments-on-a-change-to-the-agent}
 
-Öffnen Sie den Diff, wählen Sie die Zeilen aus und zitieren Sie sie mit einer Anmerkung in Ihrer Nachricht. Die Seite [Eine Änderung prüfen und Kommentare senden](/docs/guides/review-a-change/) zeigt jeden Schritt.
+Öffnen Sie den Diff, wählen Sie die Zeilen aus, klicken Sie auf **Comment** und schreiben Sie Ihren Kommentar. Mit einer einzigen Schaltfläche senden Sie dem Agent alle Ihre Kommentare. Die Seite [Eine Änderung prüfen und Kommentare senden](/docs/guides/review-a-change/) zeigt jeden Schritt.
 
 ### Wie zeige ich dem Agent eine defekte Schaltfläche? {#how-do-i-show-the-agent-a-broken-button}
 
@@ -98,7 +98,7 @@ LeapMux hat keine Funktion für Pull Requests. Bitten Sie den Agent, den Pull Re
 
 ### Woran erkenne ich, dass ein Agent mich braucht? {#how-do-i-know-that-an-agent-needs-me}
 
-Die linke Seitenleiste führt jeden Tab auf, der auf Sie wartet, und `⇧⌘A` / `Ctrl+Shift+A` bringt Sie zum nächsten. LeapMux spielt außerdem einen Ton ab, wenn ein Agent fertig ist oder Sie etwas fragt. Push-Nachrichten an ein Smartphone sendet LeapMux nicht. Siehe [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
+Die linke Seitenleiste führt jeden Tab auf, der auf Sie wartet, und `⇧⌘A` / `Ctrl+Shift+A` bringt Sie zum nächsten. LeapMux spielt außerdem einen Ton ab, wenn ein Agent fertig ist oder Sie etwas fragt. Push-Nachrichten an ein Smartphone sendet LeapMux nicht. Siehe [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/).
 
 ### Wie entferne ich alte Worktrees, die meine Festplatte füllen? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

@@ -2,7 +2,7 @@ import type { SectionDefContext } from './buildSectionDef'
 import type { ArtifactsSectionProps } from '~/components/artifacts/ArtifactsSection'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
 import type { FilesSectionProps } from '~/components/tree/FilesSection'
-import type { AttentionItem } from '~/components/workspace/attentionQueue'
+import type { AttentionItem, TabAttentionItem } from '~/components/workspace/attentionQueue'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
@@ -20,12 +20,14 @@ import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { ChannelError } from '~/lib/channelError'
 import { artifactListPage } from '~/test-support/artifactListPage'
 import { settle } from '~/test-support/async'
+import { fakeWorkspaceTitles } from '~/test-support/workspaceTitles'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 import { CollapsibleSidebar } from './CollapsibleSidebar'
 
 const sound = vi.hoisted(() => ({
   turnEndSound: vi.fn(() => 'ding-dong'),
   turnEndSoundVolume: vi.fn(() => 100),
+  compactIndentation: () => false,
 }))
 vi.mock('~/context/PreferencesContext', async importOriginal => ({
   ...await importOriginal<typeof import('~/context/PreferencesContext')>(),
@@ -102,8 +104,11 @@ function context(over: Partial<SectionDefContext> = {}): SectionDefContext {
     activeBackgroundTasks: [],
     activeBackgroundTasksFailed: false,
     attentionItems: [],
+    attentionActions: { permissionPresets: () => undefined, answer: async () => 'answered', answerQuestion: async () => {}, review: async () => {}, snooze: async () => {} },
+    reviewDebt: () => ({ workspaces: [], lines: 0 }),
     showArtifacts: true,
     showUsage: true,
+    workspaceTitles: fakeWorkspaceTitles(),
   }
   return Object.defineProperties(base, Object.getOwnPropertyDescriptors(over)) as unknown as SectionDefContext
 }
@@ -148,6 +153,18 @@ describe('section default sizes', () => {
     expect(buildSectionDef(sectionOf(SectionType.WORKSPACES_ARCHIVED, 'Archived'), context()).defaultSize).toBeUndefined()
   })
 
+  it('gives the number of archived workspaces in the header, and only there', () => {
+    const [ids, setIds] = createSignal<string[]>([])
+    const wsOps = { isWorkspaceArchived: () => false, archivedWorkspaceIds: ids } as unknown as SectionDefContext['wsOps']
+    const archived = buildSectionDef(sectionOf(SectionType.WORKSPACES_ARCHIVED, 'Archived'), context({ wsOps }))
+    const active = buildSectionDef(sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces'), context({ wsOps }))
+    expect(archived.title).toBe('Archived')
+    setIds(['a', 'b'])
+    expect(archived.title).toBe('Archived (2)')
+    expect(archived.railTitle).toBe('Archived')
+    expect(active.title).toBe('Workspaces')
+  })
+
   it('renders no 0/0 rail badge for a goal-only section', () => {
     const definition = buildSectionDef(sectionOf(SectionType.TODOS, 'Goals & To-dos'), context())
     const { container } = render(() => definition.railBadge?.())
@@ -155,8 +172,10 @@ describe('section default sizes', () => {
   })
 
   it('keeps the bell, rail count and locate action reactive in Workspaces', async () => {
-    const makeAttention = (id: string, dismissable: boolean): AttentionItem => ({
+    const makeAttention = (id: string, dismissable: boolean): TabAttentionItem => ({
+      kind: 'tab',
       key: `${TabType.AGENT}:${id}`,
+      title: `Agent ${id}`,
       tab: {
         type: TabType.AGENT,
         id,

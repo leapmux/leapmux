@@ -2,7 +2,7 @@ import { render, screen } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { compactControl } from '~/components/common/CompactControl.css'
-import { actionButtonClass, ControlActionRow } from './ControlActionRow'
+import { actionButtonClass, ControlActionButton, ControlActionRow } from './ControlActionRow'
 
 describe('actionButtonClass', () => {
   it('sizes a filled action', () => {
@@ -15,16 +15,54 @@ describe('actionButtonClass', () => {
   })
 })
 
+describe('ControlActionButton', () => {
+  it('shows only a circle while it works, and keeps its label for the width', () => {
+    const [busy, setBusy] = createSignal(false)
+    render(() => <ControlActionButton label="Submit" busyLabel="Submitting…" busy={busy()} testId="submit" onClick={() => {}} />)
+    const button = screen.getByRole('button', { name: 'Submit' })
+    const label = screen.getByText('Submit')
+    expect(label).toBeVisible()
+    expect(button.querySelector('svg')).toBeNull()
+
+    setBusy(true)
+    expect(screen.getByRole('button', { name: 'Submitting…' })).toBe(button)
+    expect(button).toBeDisabled()
+    // A hidden label still takes its place. A removed one, or a longer text beside it, would change the width.
+    expect(button).toHaveTextContent(/^Submit$/)
+    expect(screen.getByText('Submit')).toBe(label)
+    expect(label).not.toBeVisible()
+    expect(button.querySelector('svg')).not.toBeNull()
+
+    setBusy(false)
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled()
+    expect(button.querySelector('svg')).toBeNull()
+  })
+})
+
 describe('ControlActionRow', () => {
   it('renders navigation only while its conditional content exists', () => {
     const [visible, setVisible] = createSignal(false)
     render(() => <ControlActionRow navigation={<Show when={visible()}><span>Page 1</span></Show>} primary={<button>Submit</button>} />)
-    const row = screen.getByTestId('control-footer')
-    expect(row.children).toHaveLength(1)
+    const decisions = screen.getByTestId('control-footer').firstElementChild!
+    expect(decisions.children).toHaveLength(1)
     setVisible(true)
-    expect(row.children).toHaveLength(2)
+    expect(decisions.children).toHaveLength(2)
     setVisible(false)
-    expect(row.children).toHaveLength(1)
+    expect(decisions.children).toHaveLength(1)
+  })
+
+  // A narrow row then breaks before the page numbers, and not between them and Submit.
+  it('keeps the navigation in the group of the decisions', () => {
+    render(() => (
+      <ControlActionRow
+        secondary={<button>Stop</button>}
+        navigation={<span data-testid="pagination">1 2 3</span>}
+        primary={<button data-testid="submit">Submit</button>}
+      />
+    ))
+    const decisions = screen.getByTestId('submit').closest('[class*="controlFooterDecisions"]')!
+    expect(decisions).toContainElement(screen.getByTestId('pagination'))
+    expect(decisions).not.toContainElement(screen.getByRole('button', { name: 'Stop' }))
   })
 
   it('puts the primary actions in the decision group', () => {

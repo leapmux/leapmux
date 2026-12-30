@@ -5,7 +5,7 @@ type: docs
 weight: 2
 sidebar:
   open: false
-source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
+source_blob: f51327a481879741b39d5972c5bdad6b04e2d2fe
 ---
 
 每篇指南都带您从头到尾完成一项任务。如果您尚未在 LeapMux 中启动过智能体，请从[快速入门](/docs/getting-started/quick-start/)开始。
@@ -23,6 +23,8 @@ source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
 ## 自动化与托管 {#automate-and-host}
 
 {{< cards >}}
+  {{< card link="/docs/automations/create-an-automation/" title="创建自动化" icon="clock" subtitle="在您自己的机器上按计划或在检查失败时运行智能体。" >}}
+  {{< card link="/docs/guides/automations-and-roles/" title="使用角色自动化定期任务" icon="sparkles" subtitle="结合仓库角色、启动默认值、共享记忆和自动化，处理 CI、摘要和拉取请求分类审查。" >}}
   {{< card link="/docs/guides/run-in-ci/" title="通过 CI 运行智能体" icon="refresh" subtitle="通过 CI 作业在您自己的机器上构建，并获得智能体的审查结果。" >}}
   {{< card link="/docs/guides/host-a-hub/" title="在自己的服务器上托管 Hub" icon="server" subtitle="从一台全新的 Linux 服务器开始，完成 HTTPS、管理员和两个 Worker 的设置。" >}}
   {{< card link="/docs/guides/build-an-app/" title="基于 LeapMux 构建应用" icon="code" subtitle="注册您自己的应用，获取令牌，并完成首次调用。" >}}

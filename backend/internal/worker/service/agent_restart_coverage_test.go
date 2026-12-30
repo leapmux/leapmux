@@ -594,7 +594,12 @@ func TestRestartAgentScratchUsesAllocatedDirectory(t *testing.T) {
 	const id = "restart-scratch"
 	w := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		Creation: creationIntent(id), Scratch: true, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		Creation: creationIntent(id),
+		Launch: &leapmuxv1.AgentLaunch{
+			Scratch:            true,
+			AgentProvider:      leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			DefaultPermissions: true,
+		},
 	}, w)
 	require.Empty(t, w.errors)
 	svc.AgentStartup.WaitForInFlight()

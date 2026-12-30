@@ -2,8 +2,8 @@
 title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
-weight: 10
-source_blob: fbaa360c4cfa8bb5c1158d24cc935b50662d37be
+weight: 11
+source_blob: c52db540b15c652774445af678147f019c817ba1
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.

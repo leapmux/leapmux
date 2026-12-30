@@ -64,6 +64,12 @@ func PermissionPresetNames() []string {
 	return names
 }
 
+// PermissionPresetTitle returns the name of a preset in the app: "Smart" or "Bypass".
+func PermissionPresetTitle(kind leapmuxv1.PermissionPresetKind) string {
+	name := PermissionPresetName(kind)
+	return strings.ToUpper(name[:1]) + name[1:]
+}
+
 // ParsePermissionPreset returns the standard permission preset whose word is
 // word, and false when no preset has that word. It never returns UNSPECIFIED
 // with true.

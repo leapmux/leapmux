@@ -264,7 +264,6 @@ export const onlineBanner = style({
   padding: 'var(--space-2) var(--space-3)',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
-  borderInlineStart: '3px solid var(--success)',
   backgroundColor: 'var(--lm-success-subtle)',
   color: 'var(--success-text)',
   fontSize: 'var(--text-7)',

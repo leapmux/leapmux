@@ -2,8 +2,8 @@
 title: "워크트리 닫기와 삭제"
 description: "Git 워크트리의 마지막 탭을 닫을 때 작업을 어떻게 할지 정하고, 커밋을 잃지 않고 워크트리를 삭제하고, 오래된 워크트리를 정리하는 방법을 설명합니다."
 type: docs
-weight: 6
-source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
+weight: 7
+source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
 ---
 
 이 페이지에서는 [워크트리](/docs/workspace/worktrees-and-branches/)를 닫거나 삭제할 때 잃을 수 있는 것과, 더 이상 필요하지 않은 워크트리를 찾아 삭제하는 방법을 설명합니다.
@@ -78,7 +78,7 @@ LeapMux가 워크트리의 탭을 닫은 다음, 폴더와 브랜치를 삭제�
 
 ## 오래된 워크트리 정리하기 {#clean-up-old-worktrees}
 
-LeapMux는 오래된 워크트리를 스스로 삭제하지 않습니다. **Close Anyway**로 탭을 닫은 뒤에도, 워크스페이스를 삭제한 뒤에도 워크트리는 디스크에 남습니다. 사이드바에는 탭이 있거나 고정된 워크트리만 표시됩니다.
+LeapMux는 사용자가 직접 연 탭의 오래된 워크트리를 스스로 삭제하지 않습니다. **Close Anyway**로 탭을 닫은 뒤에도, 워크스페이스를 삭제한 뒤에도 워크트리는 디스크에 남습니다. 사이드바에는 탭이 있거나 고정된 워크트리만 표시됩니다. [자동화 실행](/docs/automations/runs/#cleanup-of-old-runs)에서는 자동 정리 과정이 변경되거나 새로 추가된 파일 또는 고유 커밋이 있는 워크트리는 유지하고, 깨끗한 워크트리는 `.leapmux` 안의 계획과 원장을 포함해 Git이 무시하는 파일과 함께 삭제합니다.
 
 앱에서 오래된 워크트리 하나를 삭제하려면 다음과 같이 하세요.
 
@@ -140,5 +140,5 @@ LeapMux는 Git이 작업을 완료했는지 알 수 없습니다. 다시 시도�
 ## 관련 문서 {#related}
 
 - [워크트리와 브랜치](/docs/workspace/worktrees-and-branches/): 워크트리를 만들고, 작업을 커밋하고 푸시합니다.
-- [워크스페이스 보관 또는 삭제하기](/docs/workspace/workspaces/#archive-or-delete-a-workspace): 워크스페이스를 보관하거나 삭제한 뒤 디스크에 남는 것을 확인합니다.
+- [워크스페이스 보관 또는 삭제하기](/docs/workspace/archive-and-delete/): 워크스페이스를 보관하거나 삭제한 뒤 디스크에 남는 것을 확인합니다.
 - [Git과 파일 명령](/docs/reference/commands/git-and-files/): 스크립트에서 워크트리를 확인하고 제거합니다.

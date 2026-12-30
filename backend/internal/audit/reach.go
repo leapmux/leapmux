@@ -91,10 +91,11 @@ var workerReachSites = map[string]workerReachKind{
 	// closed for its OWN owner. WorkspaceService.MoveWorkspace runs on a user
 	// request, but it takes each id from a tab row that the store read for the
 	// caller (ListOwnedTabsByWorkspace matches user_id to the caller). The nudge
-	// carries no principal at all (layout.ReconcileNudger takes only a worker id),
-	// and a send failure is swallowed, so the call discloses nothing about
-	// liveness either.
-	"internal/hub/service.(*ReconcileNudger).NudgeReconcile": reachServerInitiated,
+	// of the account store takes its ids from the active workers of the owner of a
+	// worker that called, or of the user. A nudge carries no principal at all (layout.ReconcileNudger takes
+	// only a worker id), and a send failure is swallowed, so the call discloses
+	// nothing about liveness either.
+	"internal/hub/service.(*ReconcileNudger).send": reachServerInitiated,
 	// The identity re-delivery is a user-info observer: its owner id comes from
 	// the Hub's own user_info event -- a change the store committed for that
 	// user, in this process or another -- never from a user request. It sends

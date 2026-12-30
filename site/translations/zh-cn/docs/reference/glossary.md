@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
+source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -12,7 +12,7 @@ source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 
 ### Active client（活跃客户端） {#active-client}
 
-在您的所有设备中，您最后使用的那一个窗口或浏览器标签页。智能体完成轮次时，只有活跃客户端会播放提示音。请参阅[管理工作空间](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)。
+在您的所有设备中，您最后使用的那一个窗口或浏览器标签页。智能体完成轮次时，只有活跃客户端会播放提示音。请参阅[轮次结束时播放提示音](/docs/workspace/attention/#hear-when-a-turn-ends)。
 
 ### Agent（智能体） {#agent}
 
@@ -42,7 +42,15 @@ Hub 上描述一个[应用](#app)的条目，包括应用的名称、可以返�
 
 由相关 [artifact](#artifact) 组成的文件夹，例如一次测试运行的屏幕截图和报告。它可以包含子分组，其中的每个 artifact 都会保留各自的版本。请参阅 [Artifact 分组](/docs/workspace/artifact-groups/)。
 
+### Automation（自动化） {#automation}
+
+在您的某台 Worker 上定期执行的任务，按计划或在检查命令失败时启动编程智能体。每个自动化都有自己的工作空间，并保存其运行列表。请参阅[自动化](/docs/automations/)。
+
 ## B {#b}
+
+### Branch prefix（分支前缀） {#branch-prefix}
+
+使用 **Create New Worktree** 或 **Create New Branch** 时，[自动化](#automation)为每次运行生成的分支名称的固定开头部分，例如 `automation/ci`。请参阅[创建自动化](/docs/automations/create-an-automation/)。
 
 ### Browser tab（浏览器标签页） {#browser-tab}
 
@@ -65,6 +73,10 @@ Hub 上描述一个[应用](#app)的条目，包括应用的名称、可以返�
 ### Composer {#composer}
 
 聊天下方的消息输入框，包括 **+** 菜单、**Send** 按钮和状态栏。请参阅[与智能体聊天](/docs/agents/chat/)。
+
+### Condition（条件） {#condition}
+
+[自动化](#automation)上可选的 **Only if** shell 命令，在每次按计划或由检查触发的运行之前执行。退出码 `0` 允许运行，`1` 跳过运行，`2` 或更高则视为错误。请参阅[检查与条件](/docs/automations/checks/)。
 
 ### Connected app（已连接的应用） {#connected-app}
 
@@ -102,6 +114,10 @@ LeapMux 的一种运行方式：Hub 在一台电脑上运行，Worker 在其他�
 
 从您的应用到您的 Worker 的加密，使两者之间的 Hub 无法读取您的聊天、终端和文件。它使用的算法也能抵御量子计算机的攻击。请参阅[信任模型](/docs/security/trust-model/)。
 
+### Event（事件） {#event}
+
+**Starts on** 下方的定时计划或检查命令，用于启动[自动化](#automation)的一次[运行](#run)。同一个自动化上的多个事件按“或”（OR）关系生效。请参阅[创建自动化](/docs/automations/create-an-automation/)。
+
 ## F {#f}
 
 ### Floating window（浮动窗口） {#floating-window}
@@ -130,7 +146,7 @@ LeapMux 中您所看到的部分：浏览器中的网页，或者 LeapMux Deskto
 
 ### Hub {#hub}
 
-将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、工作空间和布局，但不保存您的聊天和文件。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
+将您的浏览器与您的 Worker 连接起来的服务器。它保存账户、工作空间和布局。对于您的聊天、文件、工作空间标题和共享记忆，它只能看到加密后的形式。请参阅 [LeapMux 的工作原理](/docs/getting-started/how-it-works/)。
 
 ## I {#i}
 
@@ -143,6 +159,10 @@ LeapMux 中您所看到的部分：浏览器中的网页，或者 LeapMux Deskto
 ### Landmark（标记点） {#landmark}
 
 聊天中可以跳转到的位置，例如您的某条消息、某个错误或某个轮次的结尾。请参阅[在长聊天中定位](/docs/agents/transcript-navigation/)。
+
+### Launch defaults（启动默认值） {#launch-defaults}
+
+您在 **Preferences → Agents** 中面向整个账户设置的初始智能体、模型、推理强度和权限，适用于新建智能体标签页、其他智能体打开的智能体以及新自动化。请参阅[启动默认值](/docs/agents/permissions/#launch-defaults)。
 
 ### Launcher（启动器） {#launcher}
 
@@ -182,7 +202,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Pin（固定） {#pin}
 
-将某个对象固定在原位的标记。固定的标签页会保持在列表最前面，取消固定之前无法关闭，请参阅[标签页](/docs/workspace/tabs/#pin-a-tab)。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理工作空间](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
+将某个对象固定在原位的标记。固定的标签页会保持在列表最前面，取消固定之前无法关闭，请参阅[标签页](/docs/workspace/tabs/#pin-a-tab)。固定的工作空间显示在其他工作空间上方，请参阅[管理工作空间](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)。固定的 checkout 在其最后一个标签页关闭后仍会留在侧边栏中，请参阅[管理工作空间](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)。固定的密钥是您的设备所信任的 Worker 密钥，请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
 ### Primary folder（主文件夹） {#primary-folder}
 
@@ -204,15 +224,27 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ## R {#r}
 
+### Random delay（随机延迟） {#random-delay}
+
+在[自动化](#automation)事件的计划时间之后设置的可选时间窗口，LeapMux 会在该窗口内为每次运行随机选取一个启动时刻。请参阅[使用 Start（随机延迟）错开运行](/docs/automations/create-an-automation/#spread-runs-with-start-random-delay)。
+
 ### Registration key（注册密钥） {#registration-key}
 
 使一台机器无需在浏览器中批准即可加入 Hub 的密钥。它供脚本使用。它只能使用一次，有效期为 {{< duration registration-key-ttl >}}。请参阅[通过脚本注册](/docs/self-hosting/managing-workers/#register-from-a-script)。
+
+### Role（角色） {#role}
+
+您在账户中或仓库的 `.leapmux/conf/roles.yaml` 中为智能体定义的一种职责，例如“Reviewer”（审查者）。它包含指令、可选的 **When to use it** 说明，以及按顺序排列的智能体列表（程序、模型、推理强度、权限、选项、机器和操作系统）。账户角色还拥有角色层级的共享记忆；仓库角色则没有。请参阅[为智能体分配角色](/docs/workspace/shared-memory/#give-an-agent-a-role)。
+
+### Run（运行） {#run}
+
+[自动化](#automation)的一次执行，包括其主智能体标签页、它在同一 Worker 上打开的所有子标签页，以及它创建的临时 worktree 或 Scratch 文件夹。请参阅[运行、清理与智能体的更改](/docs/automations/runs/)。
 
 ## S {#s}
 
 ### Scratch folder（Scratch 文件夹） {#scratch-folder}
 
-LeapMux 新建的文件夹，用于在仓库之外进行试验。关闭标签页后，其中的文件仍会保留在机器上，LeapMux 绝不会删除它们。请参阅[启动智能体](/docs/agents/start-an-agent/#work-without-a-project)。
+LeapMux 新建的文件夹，用于在仓库之外进行试验。关闭标签页后，其中的文件仍会保留在机器上，直到您选择删除该文件夹。请参阅[启动智能体](/docs/agents/start-an-agent/#work-without-a-project)。
 
 ### Scroll rail（滚动轨道） {#scroll-rail}
 
@@ -227,6 +259,10 @@ LeapMux 新建的文件夹，用于在仓库之外进行试验。关闭标签页
 智能体已保存的对话。它保留在智能体所在的机器上，重启后可以继续。请参阅[重启、恢复与分叉](/docs/agents/restart-and-fork/)。
 
 对于您的账户，会话是指一个浏览器或一台电脑上的 LeapMux Desktop 的登录状态。请参阅[让其他设备退出登录](/docs/preferences/account/#sign-out-another-device)。
+
+### Shared memory（共享记忆） {#shared-memory}
+
+您的所有智能体都会读取的事实和指令，无论智能体来自哪个厂商。一个事实就是一个条目。您的每台机器都保存完整的共享记忆。请参阅[共享记忆与角色](/docs/workspace/shared-memory/)。
 
 ### Snapshot（快照） {#snapshot}
 
@@ -284,9 +320,13 @@ tile 中的一项内容，共有九种类型：Agent、Terminal、Browser、File
 
 在机器上运行您的智能体和终端的程序。它保存聊天，并读取该机器上的文件。请参阅[您的机器（Worker）](/docs/machines/workers/)。
 
+### Working folder（工作文件夹） {#working-folder}
+
+智能体或终端工作时所在的文件夹。每个标签页都有自己的工作文件夹，因此一个工作空间可以使用多个工作文件夹。请参阅[打开标签页](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。
+
 ### Workspace（工作空间） {#workspace}
 
-一组有名称的标签页，并有自己的布局。在您登录的每台设备上，您的工作空间看起来都一样。请参阅[管理工作空间](/docs/workspace/workspaces/)。
+用于一项工作的一组标签页，有自己的标题和布局。其中的标签页可以使用您任意机器上的任意文件夹。工作空间的标题由您的 Worker 保存，Hub 无法读取。在您登录的每台设备上，您的工作空间看起来都一样。请参阅[管理工作空间](/docs/workspace/workspaces/)。
 
 ### Worktree {#worktree}
 

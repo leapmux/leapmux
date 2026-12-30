@@ -42,7 +42,7 @@ import (
 // health state tokens to their table cell tones.
 func leapmuxStateClassifier(value string) cli.StateTone {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "idle", "ready", "active", "online", "connected", "ok", "pass", "running", "completed", "succeeded", "up_to_date", "allowed":
+	case "idle", "ready", "active", "online", "connected", "ok", "pass", "running", "completed", "succeeded", "up_to_date", "allowed", "finished":
 		return cli.StateToneGreen
 	case "working", "starting", "connecting", "reconnecting", "pending", "paused", "warn", "warning", "queued", "dispatching", "outdated", "modified":
 		return cli.StateToneYellow
@@ -72,6 +72,9 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newSectionCommand(),
 		newTabCommand(),
 		newAgentCommand(),
+		newMemoryCommand(),
+		newRoleCommand(),
+		newAutomationCommand(),
 		newArtifactCommand(),
 		newTerminalCommand(),
 		newBrowserCommand(),
@@ -275,6 +278,8 @@ type locatedTabCache struct {
 	allWorkers       []*leapmuxv1.Worker
 
 	sshResolved []resolvedSshEntry
+
+	titleMachine titleMachineCache
 }
 
 func newLocatedTabCache() *locatedTabCache {
@@ -1543,6 +1548,7 @@ func (s *session) listing() resolve.Listing {
 	l.Workers = s.listAllWorkersCached
 	l.WorkersByIDPrefix = s.listWorkersByIDPrefixCached
 	l.ResolveSshWorker = s.resolveSshWorker
+	l.WorkspaceTitles = s.workspaceTitles
 	l.TabTitles = func(ctx context.Context, tabs []*leapmuxv1.WorkspaceTab) map[string]string {
 		details := s.fetchTabDetailsCached(ctx, tabs)
 		titles := make(map[string]string, len(details))
@@ -2593,35 +2599,26 @@ func (idx *sectionIndex) isArchived(wsID string) bool {
 	return sec != nil && sec.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED
 }
 
+// archivedCount returns the number of archived workspaces. The Hub keeps their items in the
+// sidebar, so the count needs no listing of the workspaces themselves.
+func (idx *sectionIndex) archivedCount() int {
+	if idx == nil {
+		return 0
+	}
+	count := 0
+	for _, section := range idx.workspaceSection {
+		if section.GetSectionType() == leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			count++
+		}
+	}
+	return count
+}
+
 func (idx *sectionIndex) archiveState(wsID string) leapmuxv1.WorkspaceArchiveState {
 	if idx.isArchived(wsID) {
 		return leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED
 	}
 	return leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE
-}
-
-// loadSectionIndex fetches sidebar sections from the Hub and indexes them.
-func (s *session) loadSectionIndex() (*sectionIndex, error) {
-	var resp leapmuxv1.ListSectionsResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SectionServiceListSectionsProcedure, &leapmuxv1.ListSectionsRequest{}, &resp); err != nil {
-		return nil, err
-	}
-	return indexSections(&resp), nil
-}
-
-// loadArchivedSectionIndex loads sidebar sections to classify archived
-// workspaces. It tolerates PermissionDenied from a narrow delegation bearer
-// that can list workspaces without reading sidebar sections, and propagates
-// every other failure (such as Unavailable or Unauthenticated).
-func (s *session) loadArchivedSectionIndex() (*sectionIndex, error) {
-	idx, err := s.loadSectionIndex()
-	if err != nil {
-		if connect.CodeOf(err) == connect.CodePermissionDenied {
-			return &sectionIndex{}, nil
-		}
-		return nil, err
-	}
-	return idx, nil
 }
 
 // defaultWorkspaceID resolves a default workspace outside a LeapMux tab:
@@ -2638,19 +2635,9 @@ func (s *session) defaultWorkspaceID() (string, error) {
 		}
 		return ws.ID, nil
 	}
-	var resp leapmuxv1.ListWorkspacesResponse
-	if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, &leapmuxv1.ListWorkspacesRequest{}, &resp); err != nil {
-		return "", err
-	}
-	sections, err := s.loadArchivedSectionIndex()
+	active, err := listActiveWorkspaces(s.ctx, s.c, "")
 	if err != nil {
 		return "", err
-	}
-	var active []*leapmuxv1.Workspace
-	for _, w := range resp.GetWorkspaces() {
-		if !sections.isArchived(w.GetId()) {
-			active = append(active, w)
-		}
 	}
 	if len(active) == 1 {
 		return active[0].GetId(), nil

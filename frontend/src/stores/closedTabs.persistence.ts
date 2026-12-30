@@ -191,6 +191,8 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
         ...(typeof raw.scratch === 'boolean'
           ? { scratch: raw.scratch }
           : {}),
+        ...(typeof raw.roleId === 'string' && raw.roleId && { roleId: raw.roleId }),
+        ...(raw.withoutWorkspaceMemory === true && { withoutWorkspaceMemory: true }),
         ...(parentTabId !== undefined
           ? { parentTabId }
           : {}),
@@ -287,6 +289,7 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
       if (raw.displayMode !== undefined && !isFileDisplayMode(raw.displayMode))
         return undefined
       const label = optionalNonEmptyString(raw.label) ?? filePath
+      const fileBaseRef = optionalNonEmptyString(raw.fileBaseRef)
       const parentTabId = optionalNonEmptyString(raw.parentTabId)
       const tileId = optionalNonEmptyString(raw.tileId)
       return {
@@ -307,6 +310,9 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
           : {}),
         ...(isFileOpenSource(raw.fileOpenSource)
           ? { fileOpenSource: raw.fileOpenSource }
+          : {}),
+        ...(fileBaseRef !== undefined
+          ? { fileBaseRef }
           : {}),
         ...(parentTabId !== undefined
           ? { parentTabId }

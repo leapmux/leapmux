@@ -54,3 +54,19 @@ func TestShort_Unique(t *testing.T) {
 		seen[s] = true
 	}
 }
+
+func TestDerive(t *testing.T) {
+	t.Parallel()
+	first := Derive("send", "agent", "text")
+	assert.True(t, IsGenerated(first))
+	assert.Equal(t, first, Derive("send", "agent", "text"))
+	for name, other := range map[string]string{
+		"another domain":              Derive("open", "agent", "text"),
+		"another part":                Derive("send", "agent", "texts"),
+		"the same letters, cut apart": Derive("send", "agentt", "ext"),
+		"one part that holds both":    Derive("send", "agent:4:text"),
+		"an empty part":               Derive("send", "agent", "text", ""),
+	} {
+		assert.NotEqual(t, first, other, name)
+	}
+}

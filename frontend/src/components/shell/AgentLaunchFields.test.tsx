@@ -1,21 +1,23 @@
 import type { AgentCreationSubmission } from './useTabCreation'
-import type { AgentLaunchFieldsProps } from '~/components/shell/AgentLaunchFields'
+import type { AgentLaunchChoices, AgentLaunchFieldsProps, LaunchPart } from '~/components/shell/AgentLaunchFields'
 import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { workerAgent, workerGit } from '~/api/workerRpc'
+import { workerAgent, workerGit, workerMemory } from '~/api/workerRpc'
 import { AgentLaunchFields } from '~/components/shell/AgentLaunchFields'
 import { RESUME_SESSION_LABEL } from '~/components/shell/resumeSession'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
 import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
-import { AgentProvider, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, ListAvailableProvidersResponseSchema, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, DefaultPermission, ListAvailableProvidersResponseSchema, PermissionPresetKind, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GitMode } from '~/hooks/useGitModeState'
+import { getRecentLauncherModels, touchMruProvider } from '~/lib/mruAgentProviders'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
+import { provideMemory } from '~/stores/memory.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { deferred, settle } from '~/test-support/async'
 import { holdFileReads } from '~/test-support/fileReads'
@@ -23,6 +25,8 @@ import { testLaunch } from '~/test-support/launch'
 /// <reference types="vitest/globals" />
 import { pickMenuValue } from '~/test-support/menu'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { catalogWith, roleStore, roleView } from '~/test-support/roles'
+import { reasonOf } from '~/test-support/tooltipReason'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import '~/components/chat/providers'
 
@@ -65,6 +69,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerSystem: {
     getWorkerSystemInfo: vi.fn(async () => ({})),
+  },
+  workerMemory: {
+    getMemoryIncorporationPrompt: vi.fn(),
   },
   workerFile: {
     statFile: vi.fn(async () => ({})),
@@ -149,7 +156,9 @@ describe('AgentLaunchFields worker providers', () => {
     await waitFor(() => expect(open).toBeEnabled())
     fireEvent.click(open)
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
-      agentProvider: AgentProvider.CODEX,
+      launch: expect.objectContaining({
+        agentProvider: AgentProvider.CODEX,
+      }),
     })))
   })
 
@@ -168,7 +177,9 @@ describe('AgentLaunchFields worker providers', () => {
     expect(open).toBeEnabled()
     fireEvent.click(open)
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
-      agentProvider: AgentProvider.CLAUDE_CODE,
+      launch: expect.objectContaining({
+        agentProvider: AgentProvider.CLAUDE_CODE,
+      }),
     })))
   })
 
@@ -259,7 +270,9 @@ describe('AgentLaunchFields model menu refresh', () => {
     render(withPreferences(() => (
       <AgentLaunchFields
         launch={launch}
-        forkHeader={<div>Fork header</div>}
+        header={<div>Fork header</div>}
+        providerLocked
+        onRefreshProviders={refreshSelected => void refreshSelected()}
         defaultAgentProvider={AgentProvider.CLAUDE_CODE}
         onCreate={submitCreation}
         repoGitStore={createRepoGitStore()}
@@ -375,9 +388,11 @@ describe('AgentLaunchFields directory support', () => {
     fireEvent.click(await findCreateButton())
     expect(await screen.findByRole('alert')).toHaveTextContent('The provider refused workspace trust.')
     expect(vi.mocked(workerAgent.openAgent)).toHaveBeenLastCalledWith('w-2', expect.objectContaining({
-      agentProvider: AgentProvider.MUSE_CODE,
-      options: expect.objectContaining({ workspaceTrust: 'native' }),
-      scratch: true,
+      launch: expect.objectContaining({
+        agentProvider: AgentProvider.MUSE_CODE,
+        options: expect.objectContaining({ workspaceTrust: 'native' }),
+        scratch: true,
+      }),
     }))
   })
 })
@@ -415,8 +430,10 @@ describe('AgentLaunchFields startup options', () => {
     await fireEvent.click(createButton)
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
     expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
-      agentProvider: AgentProvider.MUSE_CODE,
-      options: expect.objectContaining({ workspaceTrust: 'agent' }),
+      launch: expect.objectContaining({
+        agentProvider: AgentProvider.MUSE_CODE,
+        options: expect.objectContaining({ workspaceTrust: 'agent' }),
+      }),
     }))
   })
 
@@ -446,8 +463,10 @@ describe('AgentLaunchFields startup options', () => {
 
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
     expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
-      agentProvider: AgentProvider.CLAUDE_CODE,
-      options: expect.objectContaining({ model: 'claude-opus-4-6' }),
+      launch: expect.objectContaining({
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        options: expect.objectContaining({ model: 'claude-opus-4-6' }),
+      }),
     }))
   })
 
@@ -517,6 +536,7 @@ describe('AgentLaunchFields startup options', () => {
     expect(launch.form.options).toEqual({ model: 'claude-opus-4-6' })
     expect(launch.form.startupOptions).toEqual({})
     expect(launch.form.resume).toBe('')
+    expect(getRecentLauncherModels()[0]).toEqual({ provider: AgentProvider.CLAUDE_CODE, modelId: 'claude-opus-4-6' })
 
     // Clicking the Effort OptionAxisChip must never trigger an accidental form submit.
     const effortTrigger = await screen.findByTestId('launcher-effort-trigger')
@@ -529,8 +549,10 @@ describe('AgentLaunchFields startup options', () => {
     fireEvent.click(createButton)
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
     expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
-      agentProvider: AgentProvider.CLAUDE_CODE,
-      options: expect.objectContaining({ model: 'claude-opus-4-6', effort: 'high' }),
+      launch: expect.objectContaining({
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        options: expect.objectContaining({ model: 'claude-opus-4-6', effort: 'high' }),
+      }),
     }))
   })
 
@@ -552,6 +574,47 @@ describe('AgentLaunchFields startup options', () => {
     expect(launch.form.prompt).toBe('First paragraph\n\nSecond paragraph')
     write!('')
     expect(launch.form.prompt).toBe('')
+  })
+
+  it('writes the task of the shared memory into the prompt, and launches with it', async () => {
+    const task = (id: string) => `Write facts of the shared memory of LeapMux into AGENTS.md of this repository.
+
+1. Work on a branch.
+2. For each entry that you wrote, report the passage that holds its fact:
+   leapmux memory set-file <id> --path AGENTS.md --passage "<text>" --branch <branch> --task ${id}
+
+Entries:
+
+[8f2kabcd] The integration tests need Docker
+Run \`task test-no-docker\` without it.`
+    const answer = deferred<{ prompt: string, taskId: string }>()
+    vi.mocked(workerMemory.getMemoryIncorporationPrompt).mockReturnValueOnce(answer.promise as never)
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValue(availableProvidersResponse([AgentProvider.CLAUDE_CODE]))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ prompt: 'Be short.', memoryTask: { repository: 'acme/app', workerId: '', workingDir: '', taskId: '', text: '' } }, false)
+    renderDialog(undefined, launch)
+    expect(await screen.findByText('The task for AGENTS.md is not here yet.')).toBeVisible()
+    await waitFor(() => expect(workerMemory.getMemoryIncorporationPrompt).toHaveBeenCalledWith('w-1', { workingDir: '/tmp' }, expect.anything()))
+    expect(screen.getByTestId('launch-agent')).toBeDisabled()
+    answer.resolve({ prompt: `${task('task-1')}\n`, taskId: 'task-1' })
+    await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
+    // What the agent gets has the command as the Worker wrote it.
+    expect(launch.form.prompt).toBe(`Be short.\n\n${task('task-1')}`)
+    expect(launch.form.memoryTask).toMatchObject({ workerId: 'w-1', workingDir: '/tmp', taskId: 'task-1', text: task('task-1') })
+    openAgentMock.mockClear()
+    fireEvent.click(screen.getByTestId('launch-agent'))
+    await waitFor(() => expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({ initialMessage: `Be short.\n\n${task('task-1')}` })))
+  })
+
+  it('says why the task of the shared memory did not arrive', async () => {
+    vi.mocked(workerMemory.getMemoryIncorporationPrompt).mockRejectedValueOnce(new Error('The shared memory has no entry for this repository.'))
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ memoryTask: { repository: 'acme/app', workerId: '', workingDir: '', taskId: '', text: '' } }, false)
+    renderDialog(undefined, launch)
+    expect(await screen.findByTestId('launcher-memory-task-failure')).toHaveTextContent('The task for AGENTS.md did not arrive. The shared memory has no entry for this repository.')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove the Task' }))
+    expect(screen.queryByTestId('launcher-memory-task-failure')).toBeNull()
+    expect(launch.form.memoryTask).toBeUndefined()
   })
 
   it('preserves typed prompt text in the editor when a foreground launch fails', async () => {
@@ -613,7 +676,9 @@ describe('AgentLaunchFields startup options', () => {
     fireEvent.click(screen.getByTestId('launch-agent'))
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
     expect(openAgentMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
-      agentProvider: AgentProvider.COMMAND_CODE,
+      launch: expect.objectContaining({
+        agentProvider: AgentProvider.COMMAND_CODE,
+      }),
       initialAttachments: [
         expect.objectContaining({ filename: 'img.png', mimeType: 'image/png' }),
       ],
@@ -799,7 +864,7 @@ describe('AgentLaunchFields git setup', () => {
     fireEvent.click(createButton)
 
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
-    expect(openAgentMock.mock.calls[0]?.[1].gitSetup).toEqual({
+    expect(openAgentMock.mock.calls[0]?.[1].launch.gitSetup).toEqual({
       mode: {
         case: 'createBranch',
         value: { name: 'feature-x', baseBranch: 'refs/heads/main' },
@@ -817,8 +882,8 @@ describe('AgentLaunchFields git setup', () => {
     await waitFor(() => expect(openAgentMock).toHaveBeenCalledOnce())
     const [workerId, req] = openAgentMock.mock.calls[0] ?? []
     expect(workerId).toBe('w-1')
-    expect(req.workingDir).toBe('/tmp')
-    expect(req.gitSetup).toBeUndefined()
+    expect(req.launch.workingDir).toBe('/tmp')
+    expect(req.launch.gitSetup).toBeUndefined()
   })
 
   it('places Git options directly before Options and reflects active overrides in the collapsed summary', async () => {
@@ -958,6 +1023,7 @@ describe('AgentLaunchFields background launch and Keep Draft', () => {
       isEditing: () => true,
       shortcutsActive: () => true,
       edit: (patch: Parameters<typeof welcomeStore.edit>[1], user?: boolean) => welcomeStore.edit(welcomeDraft.id, patch, user),
+      setScratch: (scratch: boolean) => welcomeStore.update(welcomeDraft.id, { scratch }),
       pins: [],
       recent: [],
       confirm: (_: string, accept: () => void) => accept(),
@@ -977,7 +1043,7 @@ describe('AgentLaunchFields background launch and Keep Draft', () => {
     render(withPreferences(() => (
       <AgentLaunchFields
         launch={forkLaunch}
-        forkHeader={<div>Fork header</div>}
+        header={<div>Fork header</div>}
         onCreate={submitCreation}
         repoGitStore={createRepoGitStore()}
       />
@@ -1125,10 +1191,10 @@ describe('AgentLaunchFields background launch and Keep Draft', () => {
     expect(onCreateBg.mock.calls[1]?.[2]).toEqual({ background: true, stickyGitKey: 'w-1:/tmp' })
     expect(secondReq?.titleAutoGenerated).toBe(true)
     expect(secondReq?.title).not.toBe(firstReq?.title)
-    expect(firstReq?.gitSetup?.mode?.case).toBe('createWorktree')
-    expect(secondReq?.gitSetup?.mode?.case).toBe('createWorktree')
-    if (firstReq?.gitSetup?.mode?.case === 'createWorktree' && secondReq?.gitSetup?.mode?.case === 'createWorktree')
-      expect(secondReq.gitSetup.mode.value.branch).not.toBe(firstReq.gitSetup.mode.value.branch)
+    expect(firstReq?.launch?.gitSetup?.mode?.case).toBe('createWorktree')
+    expect(secondReq?.launch?.gitSetup?.mode?.case).toBe('createWorktree')
+    if (firstReq?.launch?.gitSetup?.mode?.case === 'createWorktree' && secondReq?.launch?.gitSetup?.mode?.case === 'createWorktree')
+      expect(secondReq.launch?.gitSetup.mode.value.branch).not.toBe(firstReq.launch?.gitSetup.mode.value.branch)
     expect(isDraftDirty(launchBg.draft)).toBe(false)
     bgView.unmount()
   })
@@ -1350,8 +1416,8 @@ describe('AgentLaunchFields background launch and Keep Draft', () => {
     fireEvent.click(screen.getByTestId('launch-agent'))
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
     const submitted = onCreate.mock.calls[0]![0]
-    expect(submitted.request.options?.model).toBe('haiku')
-    expect(submitted.request.options?.effort).toBeUndefined()
+    expect(submitted.request.launch?.options?.model).toBe('haiku')
+    expect(submitted.request.launch?.options?.effort).toBeUndefined()
   })
 
   it('skips provider catalog refresh if AgentLaunchFields unmounts while provider discovery is still in flight', async () => {
@@ -1395,5 +1461,660 @@ describe('AgentLaunchFields background launch and Keep Draft', () => {
     await pending
 
     expect(refreshCatalogSpy).not.toHaveBeenCalled()
+  })
+})
+
+describe('AgentLaunchFields in another form', () => {
+  const CLAUDE = catalogWith(AgentProvider.CLAUDE_CODE, { model: ['opus', 'haiku'], effort: ['medium', 'high'], permissionMode: ['default', 'auto', 'bypass', 'plan'] })
+  /** A preset with two options, as the one of Codex. */
+  const CODEX = create(AvailableAgentProviderSchema, { ...catalogWith(AgentProvider.CODEX, { approval: ['ask', 'auto'], sandbox: ['read', 'write', 'none'] }), permissionPresets: [{ $typeName: 'leapmux.v1.PermissionPreset', kind: PermissionPresetKind.SMART, options: { approval: 'auto', sandbox: 'write' } }] })
+  /** A program with permission modes that offers no Smart preset. */
+  const ZCODE = create(AvailableAgentProviderSchema, { ...catalogWith(AgentProvider.ZCODE, { model: ['glm'], permissionMode: ['default', 'bypass'] }), permissionPresets: [{ $typeName: 'leapmux.v1.PermissionPreset', kind: PermissionPresetKind.BYPASS, options: { permissionMode: 'bypass' } }] })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async () => create(ListAvailableProvidersResponseSchema, { providers: [CLAUDE, CODEX, ZCODE] }))
+  })
+  afterEach(() => vi.mocked(workerAgent.listAvailableProviders).mockReset())
+
+  function open(props: Partial<AgentLaunchFieldsProps> = {}, provider = AgentProvider.CLAUDE_CODE) {
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ provider }, false)
+    const onCreate = vi.fn<AgentLaunchFieldsProps['onCreate']>(async () => true)
+    let choices: AgentLaunchChoices | undefined
+    const keep = (now: AgentLaunchChoices | undefined) => {
+      choices = now
+    }
+    render(withPreferences(() => <AgentLaunchFields launch={launch} onCreate={onCreate} repoGitStore={createRepoGitStore()} choicesRef={keep} {...props} />))
+    return { launch, onCreate, choices: () => choices! }
+  }
+  const ready = () => waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).not.toHaveAttribute('disabled'))
+  const mode = () => screen.findByTestId('launcher-mode-trigger')
+  const pickModel = async (model: string) => {
+    fireEvent.click(await screen.findByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(await screen.findByTestId(`launcher-model-option-${AgentProvider.CLAUDE_CODE}-${model}`))
+  }
+
+  it('leaves out each part that the host hides', async () => {
+    const parts: Record<LaunchPart, string> = { 'worker': 'worker-select-menu-trigger', 'worker-setup': '', 'title': '', 'attachments': 'launcher-attach-button', 'workspace-memory': '', 'usage': '', 'submit': 'launch-agent' }
+    open({ hide: new Set(Object.keys(parts) as LaunchPart[]), resumable: false })
+    await mode()
+    for (const id of Object.values(parts).filter(Boolean))
+      expect(screen.queryByTestId(id), id).toBeNull()
+    expect(screen.queryByTestId('launcher-options'), 'an empty box').toBeNull()
+  })
+
+  it('cannot resume a session when the host says so', async () => {
+    open({ resumable: false })
+    expect(await screen.findByTestId('launcher-options-summary')).toHaveTextContent('Title')
+    fireEvent.click(screen.getByTestId('launcher-options'))
+    expect(screen.queryByText(RESUME_SESSION_LABEL)).toBeNull()
+  })
+
+  it('shows the present Worker, with the reason why it stays', async () => {
+    open({ workerLockedReason: 'It stays here.' })
+    const trigger = await screen.findByTestId('worker-select-menu-trigger')
+    expect(trigger).toBeDisabled()
+    expect(reasonOf(trigger)).toBe('It stays here.')
+  })
+
+  it('changes the recent models only when the host remembers the choices', async () => {
+    const { launch } = open({ remembersChoices: false })
+    await pickModel('haiku')
+    expect(launch.form.options).toEqual({ model: 'haiku' })
+    expect(getRecentLauncherModels()).toEqual([])
+    cleanup()
+    open()
+    await pickModel('haiku')
+    expect(getRecentLauncherModels()).toEqual([{ provider: AgentProvider.CLAUDE_CODE, modelId: 'haiku' }])
+  })
+
+  const smartDefault = { provider: AgentProvider.UNSPECIFIED, model: '', effort: '', permission: DefaultPermission.SMART } as const
+  const bypassDefault = { provider: AgentProvider.UNSPECIFIED, model: '', effort: '', permission: DefaultPermission.BYPASS } as const
+
+  it('shows the launch default permissions, and states them only after a change of the user', async () => {
+    const { launch, onCreate, choices } = open({ launchDefault: smartDefault })
+    expect(await mode()).toHaveTextContent('Auto')
+    const options = async () => {
+      const button = await findCreateButton()
+      await waitFor(() => expect(button).toBeEnabled())
+      const before = onCreate.mock.calls.length
+      fireEvent.click(button)
+      await waitFor(() => expect(onCreate.mock.calls.length).toBeGreaterThan(before))
+      return onCreate.mock.calls.at(-1)![0].request.launch!.options
+    }
+    expect(await options()).toEqual({})
+    expect(choices().options()).toEqual({})
+    fireEvent.click(await mode())
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Default' }))
+    expect(launch.form.options).toEqual({ permissionMode: 'default' })
+    expect(await options()).toEqual({ permissionMode: 'default' })
+    fireEvent.click(await mode())
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Auto' }))
+    expect(launch.form.options, 'the launch default again').toEqual({})
+  })
+
+  it('states the rest of a launch default preset when the user changes a part of it', async () => {
+    const { launch, choices } = open({ launchDefault: smartDefault }, AgentProvider.CODEX)
+    await ready()
+    await waitFor(() => expect(choices().permissionPresets()).toHaveLength(1))
+    launch.edit({ options: { sandbox: 'none' } })
+    // The Worker gives up the whole preset then, and the menus still show "auto".
+    expect(choices().options()).toEqual({ approval: 'auto', sandbox: 'none' })
+  })
+
+  it('shows no launch default preset that the program does not have', async () => {
+    const { choices } = open({ launchDefault: bypassDefault }, AgentProvider.CODEX)
+    await waitFor(() => expect(choices().permissionPresets()).toHaveLength(1))
+    expect(choices().options()).toEqual({})
+  })
+
+  it('updates launch default permissions when switching between programs with and without the preset', async () => {
+    const { choices } = open({ launchDefault: smartDefault })
+    expect(await mode()).toHaveTextContent('Auto')
+    expect(choices().options()).toEqual({})
+
+    fireEvent.click(await screen.findByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(await screen.findByTestId(`agent-provider-option-${AgentProvider.ZCODE}`))
+    await waitFor(() => expect(choices().provider()).toBe(AgentProvider.ZCODE))
+    expect(await mode()).toHaveTextContent('Default')
+    expect(choices().options()).toEqual({})
+
+    fireEvent.click(await screen.findByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(await screen.findByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`))
+    await waitFor(() => expect(choices().provider()).toBe(AgentProvider.CLAUDE_CODE))
+    expect(await mode()).toHaveTextContent('Auto')
+    expect(choices().options()).toEqual({})
+  })
+
+  it('pre-fills agent, model, effort, and permissions from launchDefault and handles overrides and opus -> haiku -> opus cleanly', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async () => create(ListAvailableProvidersResponseSchema, {
+      providers: [
+        create(AvailableAgentProviderSchema, {
+          provider: AgentProvider.CLAUDE_CODE,
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'model',
+              label: 'Model',
+              mutable: true,
+              currentValue: 'sonnet',
+              defaultValue: 'sonnet',
+              options: [
+                create(AvailableOptionSchema, {
+                  id: 'opus',
+                  name: 'Opus',
+                  subGroups: [create(AvailableOptionGroupSchema, {
+                    id: 'effort',
+                    label: 'Effort',
+                    mutable: true,
+                    currentValue: 'medium',
+                    defaultValue: 'medium',
+                    options: [
+                      create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                      create(AvailableOptionSchema, { id: 'xhigh', name: 'Extra High' }),
+                    ],
+                  })],
+                }),
+                create(AvailableOptionSchema, {
+                  id: 'sonnet',
+                  name: 'Sonnet',
+                  subGroups: [create(AvailableOptionGroupSchema, {
+                    id: 'effort',
+                    label: 'Effort',
+                    mutable: true,
+                    currentValue: 'medium',
+                    defaultValue: 'medium',
+                    options: [
+                      create(AvailableOptionSchema, { id: 'low', name: 'Low' }),
+                      create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                    ],
+                  })],
+                }),
+                create(AvailableOptionSchema, { id: 'haiku', name: 'Haiku' }),
+              ],
+            }),
+            create(AvailableOptionGroupSchema, {
+              id: 'permissionMode',
+              label: 'Mode',
+              mutable: true,
+              currentValue: 'default',
+              defaultValue: 'default',
+              options: [
+                create(AvailableOptionSchema, { id: 'default', name: 'Default' }),
+                create(AvailableOptionSchema, { id: 'auto', name: 'Auto' }),
+              ],
+            }),
+          ],
+          permissionPresets: [{ kind: PermissionPresetKind.SMART, options: { permissionMode: 'auto' } }],
+        }),
+        create(AvailableAgentProviderSchema, {
+          provider: AgentProvider.CODEX,
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'model',
+              label: 'Model',
+              mutable: true,
+              currentValue: 'gpt-5.5',
+              defaultValue: 'gpt-5.5',
+              options: [
+                create(AvailableOptionSchema, {
+                  id: 'gpt-5.5',
+                  name: 'gpt-5.5',
+                  subGroups: [create(AvailableOptionGroupSchema, {
+                    id: 'effort',
+                    label: 'Effort',
+                    mutable: true,
+                    currentValue: 'medium',
+                    defaultValue: 'medium',
+                    options: [
+                      create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                      create(AvailableOptionSchema, { id: 'xhigh', name: 'Extra High' }),
+                    ],
+                  })],
+                }),
+              ],
+            }),
+            create(AvailableOptionGroupSchema, {
+              id: 'effort',
+              label: 'Effort',
+              mutable: true,
+              currentValue: 'medium',
+              defaultValue: 'medium',
+              options: [
+                create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                create(AvailableOptionSchema, { id: 'xhigh', name: 'Extra High' }),
+              ],
+            }),
+            create(AvailableOptionGroupSchema, {
+              id: 'permissionMode',
+              label: 'Approval Policy',
+              mutable: true,
+              currentValue: 'default',
+              defaultValue: 'default',
+              options: [
+                create(AvailableOptionSchema, { id: 'default', name: 'Default' }),
+                create(AvailableOptionSchema, { id: 'auto', name: 'Auto' }),
+              ],
+            }),
+          ],
+          permissionPresets: [{ kind: PermissionPresetKind.SMART, options: { permissionMode: 'auto' } }],
+        }),
+      ],
+    }))
+
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    const onCreate = vi.fn<AgentLaunchFieldsProps['onCreate']>(async () => true)
+    let choices!: AgentLaunchChoices
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        onCreate={onCreate}
+        repoGitStore={createRepoGitStore()}
+        launchDefault={{
+          provider: AgentProvider.CLAUDE_CODE,
+          model: 'opus',
+          effort: 'xhigh',
+          permission: DefaultPermission.SMART,
+        }}
+        choicesRef={(value) => {
+          if (value)
+            choices = value
+        }}
+      />
+    )))
+
+    await waitFor(() => expect(choices.provider()).toBe(AgentProvider.CLAUDE_CODE))
+    expect(await screen.findByTestId('launcher-model-picker-trigger')).toHaveTextContent('Opus')
+    expect(await screen.findByTestId('launcher-effort-trigger')).toHaveTextContent('Extra High')
+    expect(await mode()).toHaveTextContent('Auto')
+
+    const submit = async () => {
+      const button = await findCreateButton()
+      await waitFor(() => expect(button).toBeEnabled())
+      const before = onCreate.mock.calls.length
+      fireEvent.click(button)
+      await waitFor(() => expect(onCreate.mock.calls.length).toBeGreaterThan(before))
+      return onCreate.mock.calls.at(-1)![0].request.launch!.options
+    }
+
+    // Explicitly override effort back to program's default ("medium"): must send effort without breaking Smart preset.
+    fireEvent.click(screen.getByTestId('launcher-effort-trigger'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Medium' }))
+    expect(await submit()).toEqual({ effort: 'medium' })
+
+    // Switch opus -> haiku (no effort axis) -> opus: restores opus + xhigh cleanly without stale "" tombstone.
+    await pickModel('haiku')
+    expect(screen.queryByTestId('launcher-effort-trigger')).toBeNull()
+    expect(await submit()).toEqual({ model: 'haiku' })
+
+    await pickModel('opus')
+    expect(await screen.findByTestId('launcher-effort-trigger')).toHaveTextContent('Extra High')
+    expect(await submit()).toEqual({})
+
+    // Switch provider to Codex: clears Claude default model/effort (shows Codex's Medium, not Claude's Extra High)
+    // while preserving Smart permissions (Auto).
+    fireEvent.click(await screen.findByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(await screen.findByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
+    await waitFor(() => expect(choices.provider()).toBe(AgentProvider.CODEX))
+    expect(await screen.findByTestId('launcher-effort-trigger')).toHaveTextContent('Medium')
+    expect(choices.options()).toEqual({})
+    fireEvent.click(screen.getByTestId('launcher-more-options-trigger'))
+    const moreMenu = await screen.findByTestId('launcher-more-options-menu')
+    expect(within(moreMenu).getByTestId('launcher-opt-permissionMode-trigger')).toHaveTextContent('Auto')
+    expect(within(moreMenu).getByTestId(`launcher-preset-${PermissionPresetKind.SMART}`)).toHaveAttribute('aria-checked', 'true')
+    const codexOptions = await submit()
+    expect(codexOptions).not.toHaveProperty('model')
+    expect(codexOptions).not.toHaveProperty('effort')
+  })
+
+  it('preserves explicit empty clears across model switches and emits defaultOptions when clearing a launch default', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async () => create(ListAvailableProvidersResponseSchema, {
+      providers: [
+        create(AvailableAgentProviderSchema, {
+          provider: AgentProvider.CLAUDE_CODE,
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'model',
+              label: 'Model',
+              mutable: true,
+              currentValue: '',
+              defaultValue: '',
+              options: [
+                create(AvailableOptionSchema, {
+                  id: 'opus',
+                  name: 'Opus',
+                  subGroups: [create(AvailableOptionGroupSchema, {
+                    id: 'effort',
+                    label: 'Effort',
+                    mutable: true,
+                    currentValue: '',
+                    defaultValue: '',
+                    options: [
+                      create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                      create(AvailableOptionSchema, { id: 'xhigh', name: 'Extra High' }),
+                    ],
+                  })],
+                }),
+                create(AvailableOptionSchema, { id: 'haiku', name: 'Haiku' }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    }))
+
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    const onCreate = vi.fn<AgentLaunchFieldsProps['onCreate']>(async () => true)
+    let choices!: AgentLaunchChoices
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        onCreate={onCreate}
+        repoGitStore={createRepoGitStore()}
+        launchDefault={{
+          provider: AgentProvider.CLAUDE_CODE,
+          model: 'opus',
+          effort: 'xhigh',
+          permission: DefaultPermission.SMART,
+        }}
+        choicesRef={(value) => {
+          if (value)
+            choices = value
+        }}
+      />
+    )))
+
+    await waitFor(() => expect(choices.provider()).toBe(AgentProvider.CLAUDE_CODE))
+    expect(await screen.findByTestId('launcher-effort-trigger')).toHaveTextContent('Extra High')
+
+    // User explicitly clears effort back to provider default (even though catalog defaultValue === '').
+    launch.edit({ options: { effort: '' } })
+    expect(choices.defaultOptions()).toEqual(['effort'])
+
+    // Switching opus -> haiku -> opus preserves the explicit user clear (`effort: ''`).
+    await pickModel('haiku')
+    await pickModel('opus')
+    expect(launch.form.options).toEqual({ effort: '' })
+    expect(choices.defaultOptions()).toEqual(['effort'])
+
+    // Submitting sends `defaultOptions: ['effort']` so the Worker does not re-apply launchDefault.effort.
+    const button = await findCreateButton()
+    await waitFor(() => expect(button).toBeEnabled())
+    fireEvent.click(button)
+    await waitFor(() => expect(onCreate).toHaveBeenCalledTimes(1))
+    expect(onCreate.mock.calls[0]![0].request.launch!.defaultOptions).toEqual(['effort'])
+    expect(onCreate.mock.calls[0]![0].request.launch!.options).not.toHaveProperty('effort')
+
+    // Clearing model (`model: ''`) does not fall back to launchDefault.model when projecting effort.
+    launch.edit({ options: { model: '' } })
+    expect(choices.defaultOptions()).toEqual(['model'])
+  })
+
+  it('falls back cleanly when launchDefault provider or model is unavailable on a Worker, re-selects when switching to a Worker that has it, and skips same-provider absent model/effort', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async (workerId: string) => create(ListAvailableProvidersResponseSchema, {
+      providers: workerId === 'w-2'
+        ? [
+            create(AvailableAgentProviderSchema, { provider: AgentProvider.CLAUDE_CODE }),
+            create(AvailableAgentProviderSchema, { provider: AgentProvider.OPENCODE }),
+          ]
+        : [
+            create(AvailableAgentProviderSchema, {
+              provider: AgentProvider.CLAUDE_CODE,
+              optionGroups: [
+                create(AvailableOptionGroupSchema, {
+                  id: 'model',
+                  label: 'Model',
+                  mutable: true,
+                  currentValue: 'sonnet',
+                  defaultValue: 'sonnet',
+                  options: [
+                    create(AvailableOptionSchema, {
+                      id: 'sonnet',
+                      name: 'Sonnet',
+                      subGroups: [create(AvailableOptionGroupSchema, {
+                        id: 'effort',
+                        label: 'Effort',
+                        mutable: true,
+                        currentValue: 'medium',
+                        defaultValue: 'medium',
+                        options: [
+                          create(AvailableOptionSchema, { id: 'low', name: 'Low' }),
+                          create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                        ],
+                      })],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+    }))
+
+    // 1. Unavailable default provider on w-1 falls back to Claude Code without blocking submit;
+    //    switching Worker to w-2 (which has OpenCode installed) automatically re-selects OpenCode.
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    let choices!: AgentLaunchChoices
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        onCreate={vi.fn(async () => true)}
+        repoGitStore={createRepoGitStore()}
+        launchDefault={{
+          provider: AgentProvider.OPENCODE,
+          model: 'missing-model',
+          effort: 'unsupported-effort',
+          permission: DefaultPermission.SMART,
+        }}
+        choicesRef={(value) => {
+          if (value)
+            choices = value
+        }}
+      />
+    )))
+
+    await waitFor(() => expect(choices.provider()).toBe(AgentProvider.CLAUDE_CODE))
+    expect(await findCreateButton()).toBeEnabled()
+
+    pickMenuValue('worker-select-menu', 'w-2')
+    await waitFor(() => expect(choices.provider()).toBe(AgentProvider.OPENCODE))
+    expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('OpenCode')
+    expect(screen.getByTestId('launcher-model-picker-trigger')).not.toHaveTextContent('unavailable')
+
+    // 2. Matching provider (Claude Code) with absent model and unsupported effort skips both without blocking submit.
+    cleanup()
+    const sameProviderLaunch = testLaunch('agent', 'w-1', '/tmp')
+    let sameChoices!: AgentLaunchChoices
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={sameProviderLaunch}
+        onCreate={vi.fn(async () => true)}
+        repoGitStore={createRepoGitStore()}
+        launchDefault={{
+          provider: AgentProvider.CLAUDE_CODE,
+          model: 'missing-model',
+          effort: 'unsupported-effort',
+          permission: DefaultPermission.SMART,
+        }}
+        choicesRef={(value) => {
+          if (value)
+            sameChoices = value
+        }}
+      />
+    )))
+
+    await waitFor(() => expect(sameChoices.provider()).toBe(AgentProvider.CLAUDE_CODE))
+    expect(sameChoices.options()).toEqual({})
+    expect(await findCreateButton()).toBeEnabled()
+  })
+
+  it('selects launchDefault provider ahead of localStorage MRU when installed', async () => {
+    touchMruProvider(AgentProvider.CLAUDE_CODE)
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async () => create(ListAvailableProvidersResponseSchema, {
+      providers: [
+        create(AvailableAgentProviderSchema, { provider: AgentProvider.CLAUDE_CODE }),
+        create(AvailableAgentProviderSchema, { provider: AgentProvider.CODEX }),
+      ],
+    }))
+
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    let choices!: AgentLaunchChoices
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        onCreate={vi.fn(async () => true)}
+        repoGitStore={createRepoGitStore()}
+        launchDefault={{
+          provider: AgentProvider.CODEX,
+          model: '',
+          effort: '',
+          permission: DefaultPermission.SMART,
+        }}
+        choicesRef={(value) => {
+          if (value)
+            choices = value
+        }}
+      />
+    )))
+
+    await waitFor(() => expect(choices.provider()).toBe(AgentProvider.CODEX))
+  })
+
+  it('applies default effort against catalog defaultValue when launchDefault.model and currentValue are empty', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async () => create(ListAvailableProvidersResponseSchema, {
+      providers: [
+        create(AvailableAgentProviderSchema, {
+          provider: AgentProvider.CLAUDE_CODE,
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'model',
+              label: 'Model',
+              mutable: true,
+              currentValue: '',
+              defaultValue: 'sonnet',
+              options: [
+                create(AvailableOptionSchema, {
+                  id: 'sonnet',
+                  name: 'Sonnet',
+                  subGroups: [create(AvailableOptionGroupSchema, {
+                    id: 'effort',
+                    label: 'Effort',
+                    mutable: true,
+                    currentValue: 'medium',
+                    defaultValue: 'medium',
+                    options: [
+                      create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                      create(AvailableOptionSchema, { id: 'high', name: 'High' }),
+                    ],
+                  })],
+                }),
+              ],
+            }),
+          ],
+        }),
+      ],
+    }))
+
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    let choices!: AgentLaunchChoices
+    render(withPreferences(() => (
+      <AgentLaunchFields
+        launch={launch}
+        onCreate={vi.fn(async () => true)}
+        repoGitStore={createRepoGitStore()}
+        launchDefault={{
+          provider: AgentProvider.CLAUDE_CODE,
+          model: '',
+          effort: 'high',
+          permission: DefaultPermission.SMART,
+        }}
+        choicesRef={(value) => {
+          if (value)
+            choices = value
+        }}
+      />
+    )))
+
+    await waitFor(() => expect(choices.provider()).toBe(AgentProvider.CLAUDE_CODE))
+    await waitFor(() => expect(choices.options()).toEqual({ effort: 'high' }))
+  })
+
+  it('lets a role with a permission mode override the launch default permission', async () => {
+    const roles = [
+      roleView('reviewer', {
+        name: 'Reviewer',
+        agents: [{
+          provider: AgentProvider.CLAUDE_CODE,
+          permissions: { case: 'permissionMode', value: 'plan' },
+        }],
+      }),
+      roleView('on-call', {
+        name: 'On call',
+        agents: [{
+          provider: AgentProvider.CLAUDE_CODE,
+          permissions: { case: 'permissionPreset', value: PermissionPresetKind.BYPASS },
+        }],
+      }),
+    ]
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    launch.edit({ provider: AgentProvider.CLAUDE_CODE }, false)
+    const onCreate = vi.fn<AgentLaunchFieldsProps['onCreate']>(async () => true)
+    render(withPreferences(() => {
+      provideMemory(roleStore(roles).store)
+      return (
+        <AgentLaunchFields
+          launch={launch}
+          onCreate={onCreate}
+          repoGitStore={createRepoGitStore()}
+          launchDefault={smartDefault}
+        />
+      )
+    }))
+
+    expect(await mode()).toHaveTextContent('Auto')
+
+    const submitOptions = async () => {
+      const button = await findCreateButton()
+      await waitFor(() => expect(button).toBeEnabled())
+      const before = onCreate.mock.calls.length
+      fireEvent.click(button)
+      await waitFor(() => expect(onCreate.mock.calls.length).toBeGreaterThan(before))
+      return onCreate.mock.calls.at(-1)![0].request.launch!.options
+    }
+
+    pickMenuValue('launcher-role', 'reviewer')
+    await waitFor(async () => expect(await mode()).toHaveTextContent('Plan'))
+    expect(await submitOptions()).toEqual({ permissionMode: 'plan' })
+
+    pickMenuValue('launcher-role', 'on-call')
+    await waitFor(async () => expect(await mode()).toHaveTextContent('Bypass'))
+    expect(await submitOptions()).toEqual({ permissionMode: 'bypass' })
+  })
+
+  it('says whether the launch is complete, and forgets the host at its end', async () => {
+    const { launch, choices } = open()
+    await waitFor(() => expect(choices().isComplete()).toBe(true))
+    expect(choices().provider()).toBe(AgentProvider.CLAUDE_CODE)
+    launch.edit({ provider: AgentProvider.PI })
+    expect(choices().isComplete(), 'the machine has no Pi').toBe(false)
+    cleanup()
+    expect(choices()).toBeUndefined()
+  })
+
+  it.each(['enter-sends', 'cmd-enter-sends'] as const)('adds a line with Enter in a text for later, with the preference %s', async (enterKeyMode) => {
+    const launch = testLaunch('agent', 'w-1', '/tmp')
+    const onCreate = vi.fn<AgentLaunchFieldsProps['onCreate']>(async () => false)
+    render(withPreferences(() => {
+      usePreferences().setEnterKeyMode(enterKeyMode)
+      return <AgentLaunchFields launch={launch} onCreate={onCreate} repoGitStore={createRepoGitStore()} enterMode="new-line" editorLabel="Instruction" beforeEditor={<p>Read this first.</p>} />
+    }))
+    const editor = await screen.findByLabelText('Instruction')
+    expect(editor.closest('[data-testid="automation-text-editor"]')).not.toBeNull()
+    expect(screen.getByText('Read this first.').compareDocumentPosition(editor)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+    await waitFor(async () => expect(await findCreateButton()).toBeEnabled())
+    fireEvent.keyDown(editor, { key: 'Enter', keyCode: 13, bubbles: true, cancelable: true })
+    await settle()
+    expect(onCreate).not.toHaveBeenCalled()
+    fireEvent.keyDown(editor, { key: 'Enter', keyCode: 13, ctrlKey: true, bubbles: true, cancelable: true })
+    await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
   })
 })

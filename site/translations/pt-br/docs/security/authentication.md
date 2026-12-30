@@ -3,7 +3,7 @@ title: "Login e elevação"
 description: "Quem pode fazer login em um Hub do LeapMux, por que ele pede sua senha novamente, quais credenciais podem agir como você e quanto tempo cada uma dura."
 type: docs
 weight: 2
-source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
+source_blob: 30d39bdec60b9090448ce91140b0980ea68e39d2
 ---
 
 Esta página responde a três perguntas: quem pode fazer login, por que o LeapMux às vezes pede sua senha novamente, e o que pode agir como você e por quanto tempo.
@@ -109,6 +109,8 @@ Um aplicativo recebe uma parte dos direitos que você tem. Ele nunca recebe um d
 Um aplicativo com uma permissão `admin:` age em nome de um administrador, portanto pode fazer mais no Hub. Por exemplo, ele pode descontinuar outros aplicativos, excluir contas ou remover um provedor de login.
 
 A sua senha não está nesta lista. Um aplicativo com a permissão `account:write` pode alterá-la se o registro dele permitir elevação e você confirmar no navegador. Quando você encerra o acesso do aplicativo, a nova senha permanece. Conceda `account:write` e elevação juntas somente a um aplicativo ao qual você confiaria a sua conta inteira.
+
+As permissões `memory:write` e `automation:write` exigem o mesmo cuidado. Um aplicativo com `memory:write` pode escrever as [instruções](/docs/workspace/shared-memory/) que os seus agentes seguem em todas as máquinas, e um aplicativo com `automation:write` pode programar [automações](/docs/automations/) que rodam comandos e iniciam agentes mesmo depois que o aplicativo se desconecta.
 
 Quando o Hub pode enviar e-mails e o seu endereço está verificado, ele envia uma mensagem a você sempre que um aplicativo recebe uma credencial para a sua conta e sempre que um Worker é registrado. Um Worker mantém o acesso quando você altera a sua senha; por isso, [cancele o registro](/docs/machines/workers/#remove-a-machine) de qualquer Worker que você não reconheça.
 

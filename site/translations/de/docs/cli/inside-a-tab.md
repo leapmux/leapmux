@@ -3,7 +3,7 @@ title: "Befehle in einem Tab"
 description: "Was ein Tab in LeapMux einem Agent oder Skript bietet: den Befehl leapmux, eine Anmeldung und einen Ordner für temporäre Dateien. Und was er nicht kann."
 type: docs
 weight: 5
-source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
+source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
 ---
 
 Ein Agent oder ein Skript in einem Tab in LeapMux kann den Befehl `leapmux` ohne jede Einrichtung verwenden. Diese Seite erklärt, was ein Tab einem Befehl bereitstellt, was er verweigert und wie ein Skript Sie über seine Arbeit informiert.
@@ -30,11 +30,12 @@ Ein [Quake-Terminal](/docs/workspace/terminals/#quake-terminal) gehört zu einem
 Die Zugangsdaten der Tabs erlauben weniger als Ihre eigene Anmeldung:
 
 - **Verwaltung:** `leapmux admin` läuft in einem Tab nicht.
-- **Workspaces:** Ein Tab kann keinen Workspace erstellen, umbenennen, archivieren oder löschen.
+- **Workspaces:** Ein Tab kann keinen gewöhnlichen Workspace erstellen, umbenennen, archivieren oder löschen. Das Erstellen, Bearbeiten oder Löschen einer [Automatisierung](/docs/automations/) erstellt, benennt um oder löscht ihren eigenen Workspace über den Worker.
 - **Ihr Konto:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key` und `leapmux worker email-instructions` verwenden die Zugangsdaten der Tabs nicht. Dort, wo LeapMux im Solo-Modus läuft, funktionieren diese Befehle. Auf einem anderen Rechner müssen Sie zuerst `leapmux auth login` ausführen. Danach können auch die Agents auf dem Rechner diese Anmeldung verwenden.
 - **Ein anderer Hub:** `leapmux browser` und jeder Befehl, der ein Artefakt veröffentlicht, lehnen `--hub` ab, weil sie für diesen Tab handeln. Das sind `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, `leapmux artifact group revise` mit Dateien oder einem Manifest und `leapmux artifact group create`. Andere Befehle mit `--hub` verwenden Ihre eigene Anmeldung.
 - **SSH-Rechner:** Nur `leapmux ssh list` und `leapmux ssh get` funktionieren. Ein Befehl mit `--ssh` kann die Rechner verwenden, die bereits verbunden sind.
-- **Eigene Berechtigungen:** Ein Agent kann seine eigenen Fragen und Genehmigungsanfragen nicht beantworten. Er kann sein eigenes Modell und seinen Denkaufwand ändern, aber nicht seine Berechtigungen. Er kann sich selbst keinen Slash-Befehl senden, außer `/clear` und `/compact`. Auch Terminals und Agents, die er geöffnet hat, können nichts davon für ihn tun. Ein Agent kann all das für einen anderen Agent tun, sofern dieser ihn nicht geöffnet hat.
+- **Eigene Berechtigungen:** Ein Agent kann seine eigenen Fragen und Genehmigungsanfragen nicht beantworten. Er kann sein eigenes Modell und seinen Denkaufwand ändern, aber nicht seine Berechtigungen. Er kann sich selbst keinen Slash-Befehl senden, außer `/clear` und `/compact`. Auch ein Terminal, ein Agent oder eine Automatisierung, die er geöffnet oder geändert hat, kann nichts davon für ihn tun. Ein Agent kann all das für einen anderen Agent tun, sofern dieser ihn nicht geöffnet hat.
+- **Die Regeln des gemeinsamen Gedächtnisses:** Ein Agent kann das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) lesen und Einträge, Rollen, Anweisungen, Einstellungen des Gedächtnisses und Startstandards ändern. Weitreichende Änderungen an Einträgen sowie jede Änderung an Rollen, Anweisungen, Einstellungen des Gedächtnisses oder Startstandards gelten sofort und erstellen eine Prüfkarte in [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/), auch wenn das gemeinsame Gedächtnis deaktiviert ist. Ein Agent kann eine Prüfkarte weder schließen noch zurückstellen, keine Fragen zu geänderten Remotes oder Dateiübereinstimmungen beantworten, keine Repositorys verknüpfen und keine Notizen importieren.
 - **Der Tab selbst:** Nur mit `--allow-self` kann ein Tab sich selbst schließen oder neu starten.
 
 Die Seite [Vertrauensmodell](/docs/security/trust-model/) erklärt, was mit diesen Zugangsdaten erreichbar ist.
@@ -69,7 +70,7 @@ Diese Ordner verwendet LeapMux selbst:
 | `uploads` | Anhänge, die LeapMux für einen Agent speichert | Ja |
 | `ledgers` | Notizen, die Agents während einer langen Aufgabe führen | Ja |
 | `tmp` | Temporäre Dateien | Ja |
-| `conf` | Derzeit nichts. LeapMux reserviert den Ordner für Einstellungen, die ein Team committet. | Nein |
+| `conf` | Einstellungen eines Teams, die in Git committet werden, zum Beispiel `roles.yaml` für [Repository-Rollen](/docs/workspace/shared-memory/#share-roles-in-a-repository) | Nein |
 
 LeapMux trägt die ersten vier in `.git/info/exclude` ein. Diese Liste ignorierter Dateien gibt es nur in Ihrer Kopie des Repositorys. Ihre `.gitignore` ändert sich nicht.
 

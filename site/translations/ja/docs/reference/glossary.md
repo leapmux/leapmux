@@ -3,7 +3,7 @@ title: "用語集"
 description: "LeapMuxとそのドキュメントで使われる用語の意味を、agentからworktreeまで説明します。各項目には、短い定義と、その用語を説明するページへのリンクがあります。"
 type: docs
 weight: 6
-source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
+source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
 ---
 
 このページでは、LeapMuxとそのドキュメントで使われる用語を定義します。どの項目にも、詳しい内容を説明するページへのリンクがあります。
@@ -12,7 +12,7 @@ source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
 
 ### Active client（アクティブなクライアント） {#active-client}
 
-自分のすべてのデバイスの中で、最後に使った1つのウィンドウまたはブラウザーのタブです。エージェントがターンを終えたときに音を鳴らすのは、アクティブなクライアントだけです。「[ワークスペースを管理する](/docs/workspace/workspaces/#use-a-workspace-on-several-devices)」を参照してください。
+自分のすべてのデバイスの中で、最後に使った1つのウィンドウまたはブラウザーのタブです。エージェントがターンを終えたときに音を鳴らすのは、アクティブなクライアントだけです。「[ターンの終了を音で知る](/docs/workspace/attention/#hear-when-a-turn-ends)」を参照してください。
 
 ### Agent（エージェント） {#agent}
 
@@ -42,7 +42,15 @@ Claude CodeやCodexなど、ユーザーに代わってコードを書き、コ�
 
 1回のテスト実行のスクリーンショットとレポートなど、関連する[アーティファクト](#artifact)をまとめたフォルダーです。サブグループを含めることができ、グループ内の各アーティファクトは独自のバージョンを保持します。「[アーティファクトグループ](/docs/workspace/artifact-groups/)」を参照してください。
 
+### Automation（オートメーション） {#automation}
+
+スケジュールに従って、またはチェックコマンドが失敗したときにコーディングエージェントを起動する、Worker上の定期タスクです。各オートメーションは専用のワークスペースを持ち、実行の一覧を保持します。「[オートメーション](/docs/automations/)」を参照してください。
+
 ## B {#b}
+
+### Branch prefix（ブランチの接頭辞） {#branch-prefix}
+
+**Create New Worktree**または**Create New Branch**を使用するときに、[オートメーション](#automation)が実行ごとに生成するブランチ名の固定の先頭部分です（例: `automation/ci`）。「[オートメーションを作成する](/docs/automations/create-an-automation/)」を参照してください。
 
 ### Browser tab（ブラウザータブ） {#browser-tab}
 
@@ -65,6 +73,10 @@ Gitリポジトリの作業コピーが入ったディレクトリです。`git 
 ### Composer（コンポーザー） {#composer}
 
 チャットの下にあるメッセージ入力欄です。**+**\ メニュー、**Send**ボタン、ステータスバーがあります。「[エージェントとチャットする](/docs/agents/chat/)」を参照してください。
+
+### Condition（条件） {#condition}
+
+スケジュールまたはチェックによる各実行の前に[オートメーション](#automation)が実行する、任意の**Only if**シェルコマンドです。終了コード`0`で実行を許可し、`1`でスキップし、`2`以上はエラーになります。「[チェックと条件](/docs/automations/checks/)」を参照してください。
 
 ### Connected app（接続済みアプリ） {#connected-app}
 
@@ -102,6 +114,10 @@ Hubを1台のコンピューターで、Workerをほかのコンピューター�
 
 アプリからWorkerまでの暗号化です。間にあるHubは、チャット、ターミナル、ファイルの内容を読み取れません。量子コンピューターにも耐えるアルゴリズムを使用しています。「[信頼モデル](/docs/security/trust-model/)」を参照してください。
 
+### Event（イベント） {#event}
+
+[オートメーション](#automation)の[実行](#run)を開始する、**Starts on**の下のスケジュールまたはチェックコマンドです。1つのオートメーションに複数のイベントを設定するとORとして動作します。「[オートメーションを作成する](/docs/automations/create-an-automation/)」を参照してください。
+
 ## F {#f}
 
 ### Floating window（フローティングウィンドウ） {#floating-window}
@@ -130,7 +146,7 @@ LeapMuxのうち、ユーザーの目に見える部分です。ブラウザー�
 
 ### Hub {#hub}
 
-ブラウザーとWorkerをつなぐサーバーです。アカウント、ワークスペース、レイアウトを保持しますが、チャットやファイルは保持しません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
+ブラウザーとWorkerをつなぐサーバーです。アカウント、ワークスペース、レイアウトを保持します。チャット、ファイル、ワークスペースのタイトル、共有メモリは、Hubからは暗号化された状態でしか見えません。「[LeapMuxの仕組み](/docs/getting-started/how-it-works/)」を参照してください。
 
 ## I {#i}
 
@@ -143,6 +159,10 @@ LeapMuxのうち、ユーザーの目に見える部分です。ブラウザー�
 ### Landmark（目印） {#landmark}
 
 自分のメッセージ、エラー、ターンの終わりなど、チャットの中で移動先にできる場所です。「[長いチャットで目的の場所を見つける](/docs/agents/transcript-navigation/)」を参照してください。
+
+### Launch defaults（起動時のデフォルト） {#launch-defaults}
+
+新しいエージェントタブ、別のエージェントが開くエージェント、新しいオートメーションの起動時のエージェント、モデル、推論強度、権限をアカウント全体で設定する、**Preferences → Agents**の項目です。「[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)」を参照してください。
 
 ### Launcher（ランチャー） {#launcher}
 
@@ -182,7 +202,7 @@ macOS、Windows、Linux用のアプリです。すべてを自分のコンピュ
 
 ### Pin（ピン留め） {#pin}
 
-何かを今の場所にとどめておくための印です。ピン留めしたタブは一覧の先頭に保たれ、ピン留めを解除するまで閉じられません。「[タブ](/docs/workspace/tabs/#pin-a-tab)」を参照してください。ピン留めしたチェックアウトは、最後のタブを閉じた後もサイドバーに残ります。「[ワークスペースを管理する](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)」を参照してください。ピン留めされた鍵とは、デバイスが信頼するWorkerの鍵のことです。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
+何かを今の場所にとどめておくための印です。ピン留めしたタブは一覧の先頭に保たれ、ピン留めを解除するまで閉じられません。「[タブ](/docs/workspace/tabs/#pin-a-tab)」を参照してください。ピン留めしたワークスペースは、ほかのワークスペースの上に表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/#find-your-way-in-the-sidebar)」を参照してください。ピン留めしたチェックアウトは、最後のタブを閉じた後もサイドバーに残ります。「[ワークスペースを管理する](/docs/workspace/workspaces/#pin-a-repository-or-a-folder)」を参照してください。ピン留めされた鍵とは、デバイスが信頼するWorkerの鍵のことです。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
 
 ### Primary folder（プライマリフォルダー） {#primary-folder}
 
@@ -204,15 +224,27 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 
 ## R {#r}
 
+### Random delay（ランダムな遅延） {#random-delay}
+
+[オートメーション](#automation)イベントの予定時刻の後に設ける任意の時間幅です。LeapMuxは実行ごとにその時間幅の中からランダムな開始時刻を選びます。「[Start（ランダムな遅延）で実行を分散する](/docs/automations/create-an-automation/#spread-runs-with-start-random-delay)」を参照してください。
+
 ### Registration key（登録キー） {#registration-key}
 
 ブラウザーでの承認なしで、1台のマシンがHubに参加することを許可するキーです。スクリプトで使います。使えるのは1回だけで、有効期間は{{< duration registration-key-ttl >}}間です。「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
+
+### Role（ロール） {#role}
+
+「Reviewer」（レビュー担当）のような、エージェントに任せる役割です。自分のアカウント、またはリポジトリ内の`.leapmux/conf/roles.yaml`に定義します。指示、任意の**When to use it**の説明、および順序付きのエージェント一覧（プログラム、モデル、推論強度、権限、オプション、マシン、オペレーティングシステム）を保持します。アカウントのロールにはロール適用範囲の共有メモリもありますが、リポジトリのロールにはありません。「[エージェントにロールを割り当てる](/docs/workspace/shared-memory/#give-an-agent-a-role)」を参照してください。
+
+### Run（実行） {#run}
+
+[オートメーション](#automation)の1回の実行です。メインのエージェントタブ、同じWorker上で開く子タブ、作成する一時的なworktreeまたはスクラッチフォルダーが含まれます。「[実行、クリーンアップ、エージェントによる変更](/docs/automations/runs/)」を参照してください。
 
 ## S {#s}
 
 ### Scratch folder（スクラッチフォルダー） {#scratch-folder}
 
-リポジトリの外で何かを試すときに、LeapMuxが作成する新しいフォルダーです。中のファイルは、タブを閉じた後もマシンに残ります。LeapMuxがこれらのファイルを削除することはありません。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
+リポジトリの外で何かを試すときに、LeapMuxが作成する新しいフォルダーです。中のファイルは、タブを閉じた後も、フォルダーの削除を選択するまでマシンに残ります。「[エージェントを起動する](/docs/agents/start-an-agent/#work-without-a-project)」を参照してください。
 
 ### Scroll rail（スクロールレール） {#scroll-rail}
 
@@ -227,6 +259,10 @@ Claude CodeやCodexなど、エージェントの種類です。サインイン�
 エージェントとの保存済みの会話です。エージェントのマシンに保存され、再起動した後も続けられます。「[再起動、再開、フォーク](/docs/agents/restart-and-fork/)」を参照してください。
 
 アカウントについては、1つのブラウザー、または1台のコンピューターのLeapMux Desktopのサインインをセッションといいます。「[別のデバイスをサインアウトさせる](/docs/preferences/account/#sign-out-another-device)」を参照してください。
+
+### Shared memory（共有メモリ） {#shared-memory}
+
+プロバイダーを問わず、自分のすべてのエージェントが読み取る情報と指示です。1件の情報を、エントリーといいます。共有メモリ全体が、自分の各マシンに保存されます。「[共有メモリとロール](/docs/workspace/shared-memory/)」を参照してください。
 
 ### Snapshot（スナップショット） {#snapshot}
 
@@ -284,9 +320,13 @@ LeapMux Desktopの最初の画面です。ここで**Solo**または**Distribute
 
 マシンでエージェントとターミナルを実行するプログラムです。チャットを保存し、そのマシンのファイルを読み取ります。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
 
+### Working folder（作業フォルダー） {#working-folder}
+
+エージェントまたはターミナルが作業するフォルダーです。作業フォルダーはタブごとに決まるため、1つのワークスペースで多数の作業フォルダーを使えます。「[タブを開く](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)」を参照してください。
+
 ### Workspace（ワークスペース） {#workspace}
 
-名前と独自のレイアウトを持つ、タブの集まりです。サインインしているどのデバイスでも、ワークスペースは同じように表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/)」を参照してください。
+1つの作業で使うタブの集まりで、独自のタイトルとレイアウトがあります。タブごとに、自分のどのマシンのどのフォルダーでも使えます。タイトルは自分のWorkerに保存され、Hubからは読み取れません。サインインしているどのデバイスでも、ワークスペースは同じように表示されます。「[ワークスペースを管理する](/docs/workspace/workspaces/)」を参照してください。
 
 ### Worktree {#worktree}
 

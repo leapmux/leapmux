@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"google.golang.org/grpc/codes"
 )
 
 func (s *agentOutputSink) BindNativeInputTurn(receipt agent.NativeInputReceipt, nativeTurnID string) error {
@@ -189,6 +190,46 @@ func normalizeNativeControlInputIDs(inputIDs []string) ([]string, error) {
 		}
 	}
 	return normalized, nil
+}
+
+// acceptedInput is what became of one input that the agent accepted. The zero value means that the
+// transcript does not have the input. Only the queue knows whether it still waits there.
+type acceptedInput struct {
+	// Seq is the place of the input in the transcript.
+	Seq int64
+	// Reply is nil for a provider that gives no native receipt. The outcome of the turn is then not known.
+	Reply *leapmuxv1.AgentInputTurnReply
+}
+
+// inputOutcome reads whether an agent accepted an input, and how the turn of this input ended.
+func (svc *Service) inputOutcome(ctx context.Context, agentID, inputID string) (acceptedInput, error) {
+	const userSource = leapmuxv1.MessageSource_MESSAGE_SOURCE_USER
+	state, err := svc.Queries.GetInputReplyState(ctx, db.GetInputReplyStateParams{AgentID: agentID, InputID: inputID, UserSource: userSource})
+	if errors.Is(err, sql.ErrNoRows) {
+		return acceptedInput{}, nil
+	}
+	if err != nil {
+		return acceptedInput{}, err
+	}
+	accepted := acceptedInput{Seq: state.AcceptedSeq}
+	if state.NativeInputID == "" {
+		return accepted, nil
+	}
+	outcome := leapmuxv1.AgentInputTurnOutcome(state.Outcome)
+	canonical, err := svc.Queries.GetCanonicalInputReplyOutcome(ctx, db.GetCanonicalInputReplyOutcomeParams{AgentID: agentID, InputID: inputID, UserSource: userSource})
+	switch {
+	case err == nil:
+		outcome = canonical.Outcome
+		if canonical.MissingItems {
+			outcome = leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return acceptedInput{}, &rpcStatusError{code: codes.Internal, message: "failed to read the canonical input reply", cause: err}
+	}
+	accepted.Reply = &leapmuxv1.AgentInputTurnReply{
+		AcceptedSeq: state.AcceptedSeq, Outcome: outcome, WaitingForUser: outcome == 0 && svc.inputWaitingForUser(agentID, state),
+	}
+	return accepted, nil
 }
 
 func (svc *Service) inputWaitingForUser(agentID string, state db.GetInputReplyStateRow) bool {

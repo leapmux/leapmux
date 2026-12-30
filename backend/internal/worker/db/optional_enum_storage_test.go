@@ -29,7 +29,7 @@ func optionalEnumColumns(t *testing.T) []optionalEnumColumn {
 		// A pause states its reason and its owner together, so each row sets the
 		// partner column to NULL with a NULL value and to a real ordinal otherwise.
 		{"agent_input_queue_state.pause_reason", `INSERT INTO agent_input_queue_state (agent_id,pause_reason,pause_owner) VALUES ('root',?1,CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END)`, `SELECT pause_reason FROM agent_input_queue_state WHERE agent_id='root'`, pauseReasonMaximum},
-		{"agent_input_queue_state.pause_owner", `INSERT INTO agent_input_queue_state (agent_id,pause_reason,pause_owner) VALUES ('root',CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END,?1)`, `SELECT pause_owner FROM agent_input_queue_state WHERE agent_id='root'`, 6},
+		{"agent_input_queue_state.pause_owner", `INSERT INTO agent_input_queue_state (agent_id,pause_reason,pause_owner) VALUES ('root',CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END,?1)`, `SELECT pause_owner FROM agent_input_queue_state WHERE agent_id='root'`, int(lastDeclaredOrdinal(t, leapmuxv1.AgentInputQueuePauseOwner_name))},
 	}
 }
 

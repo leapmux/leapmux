@@ -13,9 +13,11 @@ import { LocalWorkerCallsSettingRow } from '../desktop/LocalWorkerCallsSettingRo
 import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { SshAuthSettingRow } from '../desktop/SshAuthSettingRow'
 import { DevtoolsControl } from '../devtools/DevtoolsControl'
+import { LaunchDefaults } from '../LaunchDefaults'
 import { UsagePriceOverridesEditor, UsageWorkerConfigEditor } from '../UsageSettingsEditors'
 import { KeybindingsControl } from './KeybindingsControl'
 import { KeyPinsControl } from './KeyPinsControl'
+import { MemoryEntriesEditor, MemoryImportEditor, MemoryMachinesEditor, MemorySwitchEditor } from './MemoryEditors'
 import { NetworkAccessControl } from './NetworkAccessControl'
 import { SyntaxThemeControl } from './SyntaxThemeControl'
 import { TerminalThemeControl } from './TerminalThemeControl'
@@ -119,6 +121,7 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   terminalTheme: TerminalThemeControl,
   /** Highlighted code. Separate from the terminal: different surface, different habits. */
   syntaxTheme: SyntaxThemeControl,
+  launchDefaults: LaunchDefaults,
   agents: AgentsControl,
   devtools: DevtoolsControl,
   /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
@@ -131,4 +134,11 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   usageWorkerConfig: UsageWorkerConfigEditor,
   /** Multi-Worker custom model pricing overrides editor. */
   usagePriceOverrides: UsagePriceOverridesEditor,
+  /** The switch of the shared memory. An object of the account store holds it, so the Hub does not know it. */
+  memorySwitch: MemorySwitchEditor,
+  /** Opens the import of the notes that the agent programs keep themselves. */
+  memoryImport: MemoryImportEditor,
+  /** Which machines have the memory and the titles. */
+  memoryMachines: MemoryMachinesEditor,
+  memoryEntries: MemoryEntriesEditor,
 }

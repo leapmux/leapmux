@@ -2,8 +2,8 @@
 title: "Worktreeとブランチ"
 description: "エージェントごとに専用のGit worktreeを用意して作業の準備を整える方法、ブランチを切り替えたり作成したりする方法、作業結果をコミットしてプッシュする方法を説明します。"
 type: docs
-weight: 5
-source_blob: 2fa99fb27068a262e969e089dfeb5dce50d63c51
+weight: 6
+source_blob: f5c95fe26b11ecc63e531e559457159f073246e5
 ---
 
 2つのエージェントが同じフォルダーで作業すると、互いのファイルを上書きしてしまいます。このページでは、エージェントごとに専用のGit worktreeを用意する方法、ブランチを変更する方法、作業結果をプッシュする方法を説明します。作業が終わったら、「[Worktreeを閉じる・削除する](/docs/workspace/close-and-delete-worktrees/)」を参照してください。
@@ -71,7 +71,7 @@ LeapMuxは、これらのファイルをコピーせず、セットアップコ�
 2. **Switch to Branch…**、**Create New Branch…**、または**Create New Worktree…**\ を選択します。
 3. ブランチを選択し、**Apply**をクリックします。
 
-{{< screenshot src="branch-context-menu" alt="サイドバーのチェックアウトのメニュー。New Tab Here、Pin Checkout、Switch to Branch、Create New Branch、Create New Worktree、Mention in Chat、Delete Worktreeと、エージェントとシェルの一覧がある画面" caption="左サイドバーのチェックアウトのメニューです。" >}}
+{{< screenshot src="branch-context-menu" alt="サイドバーのチェックアウトのメニュー。New Tab Here、Pin Checkout、Switch to Branch、Create New Branch、Create New Worktree、Mention in Chat、Move Checkout to New Workspace、Archive Checkout Tabs、Delete Worktreeと、エージェントとシェルの一覧がある画面" caption="左サイドバーのチェックアウトのメニューです。" >}}
 
 別のブランチに切り替える前に、変更をコミットしてください。コミットしない場合、Gitは切り替えを拒否するか、変更を別のブランチに移します。
 

@@ -3,7 +3,7 @@ title: "Glosario"
 description: "Qué significan los términos de LeapMux y su documentación, de agente a worktree. Cada entrada ofrece una definición breve y enlaza a la página que la amplía."
 type: docs
 weight: 6
-source_blob: 2889424acb46c1a74b3498a681536812fc75fcdb
+source_blob: 1034f3154fa9ac8a09deb815f4c2cad7ababe3ae
 ---
 
 Esta página define los términos que usan LeapMux y su documentación. Cada entrada enlaza a la página con los detalles.
@@ -12,7 +12,7 @@ Esta página define los términos que usan LeapMux y su documentación. Cada ent
 
 ### Active client (cliente activo) {#active-client}
 
-La ventana o la pestaña del navegador que usó por última vez, una sola entre todos sus dispositivos. Solo el cliente activo reproduce el sonido cuando un agente termina un turno. Consulte [Espacios de trabajo](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+La ventana o la pestaña del navegador que usó por última vez, una sola entre todos sus dispositivos. Solo el cliente activo reproduce el sonido cuando un agente termina un turno. Consulte [Oír un sonido cuando termina un turno](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ### Agent (agente) {#agent}
 
@@ -42,7 +42,15 @@ Un documento que un agente o un script guarda en LeapMux, como un informe, un di
 
 Una carpeta de [artefactos](#artifact) relacionados, como las capturas de pantalla y el informe de una ejecución de pruebas. Puede contener subgrupos, y cada artefacto en su interior conserva sus propias versiones. Consulte [Grupos de artefactos](/docs/workspace/artifact-groups/).
 
+### Automation (automatización) {#automation}
+
+Una tarea periódica en uno de sus Workers que inicia un agente de programación según una programación horaria o cuando falla un comando de comprobación. Cada automatización tiene su propio espacio de trabajo y mantiene una lista de sus ejecuciones. Consulte [Automatizaciones](/docs/automations/).
+
 ## B {#b}
+
+### Branch prefix (prefijo de la rama) {#branch-prefix}
+
+El inicio fijo de los nombres de rama que genera una [automatización](#automation) para cada ejecución cuando se usa **Create New Worktree** o **Create New Branch**, como `automation/ci`. Consulte [Crear una automatización](/docs/automations/create-an-automation/).
 
 ### Browser tab (pestaña de navegador) {#browser-tab}
 
@@ -65,6 +73,10 @@ Una pestaña que pertenece a otra pestaña, por ejemplo, un segundo agente que a
 ### Composer {#composer}
 
 El campo de mensaje situado debajo de un chat, con su menú **+**, su botón **Send** y la barra de estado. Consulte [Chatear con un agente](/docs/agents/chat/).
+
+### Condition (condición) {#condition}
+
+Un comando de shell **Only if** opcional en una [automatización](#automation) que se ejecuta antes de cada ejecución programada o activada por una comprobación. El código de salida `0` permite la ejecución, `1` la omite y `2` o superior indica un error. Consulte [Comprobaciones y condiciones](/docs/automations/checks/).
 
 ### Connected app (aplicación conectada) {#connected-app}
 
@@ -102,6 +114,10 @@ El plazo de {{< duration elevation-window >}} después de confirmar su identidad
 
 El cifrado desde su aplicación hasta su Worker, para que el Hub situado entre ambos no pueda leer sus chats, terminales ni archivos. Usa algoritmos que también resisten los ataques con computación cuántica. Consulte [Modelo de confianza](/docs/security/trust-model/).
 
+### Event (evento) {#event}
+
+Una programación horaria o un comando de comprobación debajo de **Starts on** que inicia una [ejecución](#run) de una [automatización](#automation). Varios eventos en una misma automatización actúan como OR. Consulte [Crear una automatización](/docs/automations/create-an-automation/).
+
 ## F {#f}
 
 ### Floating window (ventana flotante) {#floating-window}
@@ -130,7 +146,7 @@ Un tile dividido en filas y columnas, hasta un máximo de 20 por 20. Consulte [T
 
 ### Hub {#hub}
 
-El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los espacios de trabajo y la disposición, pero no sus chats ni sus archivos. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
+El servidor que conecta sus navegadores con sus Workers. Contiene las cuentas, los espacios de trabajo y la disposición. El Hub ve sus chats, sus archivos, los títulos de sus espacios de trabajo y la memoria compartida solo en forma cifrada. Consulte [Cómo funciona LeapMux](/docs/getting-started/how-it-works/).
 
 ## I {#i}
 
@@ -143,6 +159,10 @@ La lista de mensajes que esperan a un agente. Puede cambiar su orden, editarlos,
 ### Landmark (punto de referencia) {#landmark}
 
 Un lugar de un chat al que puede saltar, como uno de sus mensajes, un error o el final de un turno. Consulte [Encontrar un punto en un chat largo](/docs/agents/transcript-navigation/).
+
+### Launch defaults (valores predeterminados de inicio) {#launch-defaults}
+
+Sus ajustes iniciales para toda la cuenta de agente, modelo, nivel de esfuerzo y permisos en **Preferences → Agents** para nuevas pestañas de agente, agentes abiertos por otros agentes y nuevas automatizaciones. Consulte [Valores predeterminados de inicio](/docs/agents/permissions/#launch-defaults).
 
 ### Launcher (lanzador) {#launcher}
 
@@ -182,7 +202,7 @@ Una opción que define todos los ajustes de permisos de un agente en un solo pas
 
 ### Pin (anclaje) {#pin}
 
-Una marca que mantiene algo en su sitio. Una pestaña anclada permanece al principio de su lista, y usted no puede cerrarla antes de desanclarla: consulte [Pestañas](/docs/workspace/tabs/#pin-a-tab). Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Espacios de trabajo](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave fijada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
+Una marca que mantiene algo en su sitio. Una pestaña anclada permanece al principio de su lista, y usted no puede cerrarla antes de desanclarla: consulte [Pestañas](/docs/workspace/tabs/#pin-a-tab). Un espacio de trabajo anclado aparece por encima de los demás espacios de trabajo: consulte [Espacios de trabajo](/docs/workspace/workspaces/#find-your-way-in-the-sidebar). Un checkout anclado permanece en la barra lateral después de cerrar su última pestaña: consulte [Espacios de trabajo](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). Una clave fijada es la clave de un Worker en la que confía su dispositivo: consulte [Sus máquinas (Workers)](/docs/machines/workers/).
 
 ### Primary folder (carpeta principal) {#primary-folder}
 
@@ -204,15 +224,27 @@ Un shell que se abre y se cierra sobre cualquier pestaña con ``⌃` `` / ``Ctrl
 
 ## R {#r}
 
+### Random delay (retraso aleatorio) {#random-delay}
+
+Una ventana opcional tras la hora programada de un evento de [automatización](#automation) durante la cual LeapMux elige un momento de inicio al azar para cada ejecución. Consulte [Distribuir las ejecuciones con Start (retraso aleatorio)](/docs/automations/create-an-automation/#spread-runs-with-start-random-delay).
+
 ### Registration key (clave de registro) {#registration-key}
 
 Una clave que permite que una máquina se una a un Hub sin una aprobación en el navegador. Está destinada a los scripts. Funciona una sola vez y es válida durante {{< duration registration-key-ttl >}}. Consulte [Registrar un Worker desde un script](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+### Role (rol) {#role}
+
+Un trabajo que usted define para los agentes, como “Reviewer” (revisor), en su cuenta o en `.leapmux/conf/roles.yaml` dentro de un repositorio. Contiene instrucciones, una descripción opcional en **When to use it** y una lista ordenada de agentes (programa, modelo, nivel de esfuerzo, permisos, opciones, máquinas y sistemas operativos). Los roles de cuenta también tienen memoria compartida del ámbito de rol; los roles de repositorio, no. Consulte [Asignar un rol a un agente](/docs/workspace/shared-memory/#give-an-agent-a-role).
+
+### Run (ejecución) {#run}
+
+Una ejecución de una [automatización](#automation), incluidas su pestaña de agente principal, cualquier pestaña hija que abra en el mismo Worker y el worktree o la carpeta Scratch temporales que crea. Consulte [Ejecuciones, limpieza y cambios hechos por agentes](/docs/automations/runs/).
 
 ## S {#s}
 
 ### Scratch folder (carpeta Scratch) {#scratch-folder}
 
-Una carpeta nueva que LeapMux crea para un experimento fuera de un repositorio. Sus archivos permanecen en la máquina después de cerrar la pestaña, y LeapMux nunca los elimina. Consulte [Iniciar un agente](/docs/agents/start-an-agent/#work-without-a-project).
+Una carpeta nueva que LeapMux crea para un experimento fuera de un repositorio. Sus archivos permanecen en la máquina después de cerrar la pestaña, hasta que usted decida eliminar la carpeta. Consulte [Iniciar un agente](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail (riel de desplazamiento) {#scroll-rail}
 
@@ -227,6 +259,10 @@ Un programa que el sistema operativo inicia automáticamente, cuando usted inici
 La conversación guardada de un agente. Permanece en la máquina del agente, y usted puede continuarla después de un reinicio. Consulte [Reiniciar, reanudar y bifurcar](/docs/agents/restart-and-fork/).
 
 En su cuenta, una sesión es el inicio de sesión de un navegador, o el de LeapMux Desktop en un equipo. Consulte [Cerrar la sesión de otro dispositivo](/docs/preferences/account/#sign-out-another-device).
+
+### Shared memory (memoria compartida) {#shared-memory}
+
+Los datos y las instrucciones que leen todos sus agentes, sea cual sea su proveedor. Cada dato es una entrada. Cada una de sus máquinas contiene la memoria completa. Consulte [Memoria compartida y roles](/docs/workspace/shared-memory/).
 
 ### Snapshot (instantánea) {#snapshot}
 
@@ -284,9 +320,13 @@ El trabajo de un agente, desde el mensaje de usted hasta la última respuesta de
 
 El programa que ejecuta sus agentes y terminales en una máquina. Guarda los chats y lee los archivos de esa máquina. Consulte [Sus máquinas (Workers)](/docs/machines/workers/).
 
+### Working folder (carpeta de trabajo) {#working-folder}
+
+La carpeta en la que trabaja un agente o una terminal. Cada pestaña tiene la suya, por lo que un mismo espacio de trabajo puede usar muchas. Consulte [Abrir una pestaña](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+
 ### Workspace (espacio de trabajo) {#workspace}
 
-Un conjunto de pestañas que tiene un nombre y su propia disposición. Sus espacios de trabajo tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
+Un conjunto de pestañas para un trabajo concreto, con un título y una disposición propios. Las pestañas pueden usar cualquier carpeta de cualquiera de sus máquinas. El título se guarda en sus Workers, y el Hub no puede leerlo. Sus espacios de trabajo tienen el mismo aspecto en cada dispositivo en el que inicia sesión. Consulte [Espacios de trabajo](/docs/workspace/workspaces/).
 
 ### Worktree {#worktree}
 

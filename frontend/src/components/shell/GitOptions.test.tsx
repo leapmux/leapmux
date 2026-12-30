@@ -1737,3 +1737,115 @@ describe('GitOptions automatic base selection', () => {
     await waitFor(() => expect(workerGit.listGitWorktrees).toHaveBeenCalledTimes(2))
   })
 })
+
+describe('GitOptions for a host that stores the choice', () => {
+  const intents = () => {
+    const onGitModeChange = vi.fn()
+    return { onGitModeChange, last: () => onGitModeChange.mock.calls.at(-1)![0] as unknown }
+  }
+  const prefix = (fault?: string, refusal?: string) => ({ suggestion: () => 'automation/watch', fault: () => fault, refusal: () => refusal, example: (name: string) => `Such as ${name}-1` })
+  const branches = (...names: GitBranchEntry[]) => vi.mocked(workerGit.listGitBranches).mockResolvedValue({ $typeName: 'leapmux.v1.ListGitBranchesResponse', branches: names, currentBranch: 'main', attachedBranch: 'main' })
+
+  beforeEach(prepareGitMocks)
+
+  it('sends a stored choice as it came, until the user changes something', async () => {
+    branches(entry('main'), entry('origin/main', true))
+    const { onGitModeChange, last } = intents()
+    const onChoice = vi.fn()
+    const stored = { mode: GitMode.CreateWorktree as const, worktreeBranch: 'kept', worktreeBranchError: null, worktreeBaseBranch: 'v1.0' }
+    renderGitOptions({ onGitModeChange, storedChoice: () => stored, onChoice, branchPrefix: prefix() })
+    await settle()
+    expect(last()).toEqual(stored)
+    expect(screen.getByLabelText('Branch prefix')).toHaveValue('kept')
+    expect(menuTrigger('branch-select-menu'), 'a base that the list does not have').toHaveTextContent('v1.0')
+    expect(onChoice).not.toHaveBeenCalled()
+    fireEvent.input(screen.getByLabelText('Branch prefix'), { target: { value: 'other' } })
+    expect(last()).toEqual({ ...stored, worktreeBranch: 'other' })
+    expect(onChoice).toHaveBeenLastCalledWith({ ...stored, worktreeBranch: 'other' }, { workerId: 'w1', path: '/repo' })
+  })
+
+  it('starts each folder with its stored choice, and otherwise with the default mode', async () => {
+    const [path, setPath] = createSignal('/repo')
+    const onChoice = vi.fn()
+    render(() => (
+      <GitOptions
+        workerId="w1"
+        selectedPath={path()}
+        gitInfo={makeGitInfo()}
+        gitMode={() => GitMode.Current}
+        onGitModeChange={vi.fn()}
+        defaultMode={GitMode.CreateWorktree}
+        storedChoice={place => place.path === '/repo' ? { mode: GitMode.Current } : undefined}
+        onChoice={onChoice}
+      />
+    ))
+    const mode = () => screen.getByTestId('git-mode-trigger')
+    expect(mode()).toHaveTextContent('Use Current State')
+    expect(mode(), 'another mode than the default').toHaveAttribute('data-customized', 'true')
+    setPath('/other')
+    await settle()
+    expect(mode()).toHaveTextContent('Create New Worktree')
+    expect(mode()).toHaveAttribute('data-customized', 'false')
+    setPath('/repo')
+    await settle()
+    expect(mode()).toHaveTextContent('Use Current State')
+    expect(onChoice).not.toHaveBeenCalled()
+  })
+
+  it('takes a prefix, which follows its suggestion, in the place of a name', async () => {
+    branches(entry('main'), entry('automation/watch'))
+    const { onGitModeChange, last } = intents()
+    renderGitOptions({ onGitModeChange, defaultMode: GitMode.CreateBranch, branchPrefix: prefix() })
+    await settle()
+    expect(screen.queryByRole('button', { name: 'Generate Random Name' })).toBeNull()
+    expect(screen.getByText('Such as automation/watch-1')).toBeVisible()
+    // A branch with the name of the prefix is no problem, because each run adds something.
+    expect(last()).toMatchObject({ createBranch: 'automation/watch', createBranchError: null, createBranchBase: 'refs/heads/main' })
+    expect(generateSlug).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['the only remote branch of the present one', [entry('main'), entry('origin/main', true)], 'refs/remotes/origin/main'],
+    ['the local one when two remotes have it', [entry('main'), entry('origin/main', true), entry('fork/main', true)], 'refs/heads/main'],
+  ])('starts from %s', async (_name, list, base) => {
+    branches(...list)
+    const { onGitModeChange, last } = intents()
+    renderGitOptions({ onGitModeChange, defaultMode: GitMode.CreateWorktree, branchPrefix: prefix() })
+    await settle()
+    expect(last()).toMatchObject({ worktreeBaseBranch: base })
+  })
+
+  it('shows a fault, which makes the choice invalid, and a refusal, which does not', async () => {
+    const { onGitModeChange, last } = intents()
+    const view = renderGitOptions({ onGitModeChange, defaultMode: GitMode.CreateWorktree, branchPrefix: prefix('It is wrong.') })
+    await settle()
+    expect(screen.getByRole('alert')).toHaveTextContent('It is wrong.')
+    expect(isGitModeInvalid(last() as never)).toBe(true)
+    view.unmount()
+    renderGitOptions({ onGitModeChange, defaultMode: GitMode.CreateWorktree, branchPrefix: prefix(undefined, 'The Worker refused it.') })
+    await settle()
+    expect(screen.getByRole('alert')).toHaveTextContent('The Worker refused it.')
+    expect(isGitModeInvalid(last() as never)).toBe(false)
+  })
+
+  it('reads no working tree and shows no warning when the host has its own ones', async () => {
+    vi.mocked(workerGit.getGitWorkingTreeState).mockResolvedValue(workingTreeResponse(true))
+    branches(entry('main'))
+    renderGitOptions({ defaultMode: GitMode.SwitchBranch, showWarnings: false })
+    await settle()
+    pickMenuValue('branch-select-menu', 'main')
+    expect(workerGit.getGitWorkingTreeState).not.toHaveBeenCalled()
+    expect(screen.queryByText(/uncommitted changes|already on this branch/)).toBeNull()
+  })
+
+  it('shows a stored worktree by the branch that it has', async () => {
+    vi.mocked(workerGit.listGitWorktrees).mockResolvedValue({ worktrees: [{ path: '/fix', branch: 'fix', isMain: false }, { path: '/b', branch: 'b', isMain: false }] } as never)
+    const { onGitModeChange, last } = intents()
+    renderGitOptions({ onGitModeChange, storedChoice: () => ({ mode: GitMode.UseWorktree, useWorktreePath: '', useWorktreeBranch: 'fix' }) })
+    await settle()
+    expect(menuTrigger('worktree-select-menu')).toHaveTextContent('fix — /fix')
+    expect(isGitModeInvalid(last() as never)).toBe(false)
+    pickMenuValue('worktree-select-menu', '/b')
+    expect(last()).toEqual({ mode: GitMode.UseWorktree, useWorktreePath: '/b' })
+  })
+})

@@ -263,7 +263,7 @@ describe('accountAppRegistrations', () => {
       // administrator, and offering a control most accounts are refused would
       // be a worse answer than not offering it.
       expect(sent.visibility).toBe(1)
-      expect(sent.scopes).toHaveLength(1)
+      expect(sent.scopes).toEqual([Scope.WORKSPACE_READ, Scope.WORKER_READ])
     })
 
     // Register stays REFUSED until the form can produce a valid registration:
@@ -385,7 +385,7 @@ describe('accountAppRegistrations', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Register' }))
       await waitFor(() => expect(mockRegister).toHaveBeenCalled())
       const sent = mockRegister.mock.calls[0]![0] as { scopes: number[] }
-      expect(sent.scopes).toEqual([Scope.WORKSPACE_READ, Scope.WORKSPACE_WRITE])
+      expect(sent.scopes).toEqual([Scope.WORKSPACE_READ, Scope.WORKSPACE_WRITE, Scope.WORKER_READ])
     })
 
     // The lock is derived from the ticked set, not stored beside it: untick
@@ -629,7 +629,7 @@ describe('accountAppRegistrations', () => {
       // HUB_WIDE, the visibility only an administrator may send -- the row
       // that renders this variant exists for administrators alone.
       expect(sent.visibility).toBe(AppVisibility.HUB_WIDE)
-      expect(sent.scopes).toEqual([Scope.WORKSPACE_READ])
+      expect(sent.scopes).toEqual([Scope.WORKSPACE_READ, Scope.WORKER_READ])
     })
 
     // The hub's own catalogue, not the administrator's second Apps list: the

@@ -367,7 +367,7 @@ func TestCodexSendInputDuringActiveTurnReportsAgentBusy(t *testing.T) {
 	ag.sink = agent.NewProviderServices(sink)
 	ag.threadID = "thread-1"
 	ag.mainTurn.id = "turn-1"
-	_, err := ag.SendInput("later turn", nil)
+	_, err := ag.SendInput(agent.Input{Text: "later turn"})
 	assert.Empty(t, requests(), "a refused send must reach no RPC")
 	agenttest.AssertBusyRefusalRepublishesTheTurn(t, sink, ag, err)
 }

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -164,7 +165,10 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		var in leapmuxv1.EnqueueAgentInputRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.mu.Lock()
-		w.queue = &leapmuxv1.AgentInputQueueSnapshot{Items: []*leapmuxv1.QueuedAgentInput{{Id: in.GetInputId(), State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}}}
+		w.queue = &leapmuxv1.AgentInputQueueSnapshot{
+			ActiveTurn: w.queue.GetActiveTurn(),
+			Items:      []*leapmuxv1.QueuedAgentInput{{Id: in.GetInputId(), State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}},
+		}
 		snapshot := proto.Clone(w.queue).(*leapmuxv1.AgentInputQueueSnapshot)
 		w.mu.Unlock()
 		writeProtoResponse(rw, &leapmuxv1.EnqueueAgentInputResponse{Snapshot: snapshot})
@@ -522,6 +526,22 @@ func TestAgentWaitOverIPC_WakesWhenOnlyTheQueueChanges(t *testing.T) {
 	}
 }
 
+// The input behind an ended run waits for the user, so the agent has nothing left to do for this wait.
+func TestAgentWaitOverIPC_EndsWhenTheRunOfTheAgentEnds(t *testing.T) {
+	queued := []*leapmuxv1.QueuedAgentInput{{Id: "in-1", State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED}}
+	id := fullTestID("ag-2")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: idle})
+	w.queue = &leapmuxv1.AgentInputQueueSnapshot{Revision: 1, ActiveTurn: true, Items: queued}
+	startAgentWorker(t, id, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "wait", id, "--until", "idle", "--json")
+	receive(t, ctx, w.queueRead)
+	w.publishQueue(id, &leapmuxv1.AgentInputQueueSnapshot{Revision: 2, PauseReason: pausedByRunEnd, Items: queued})
+	o := cliOutcome{Code: receive(t, ctx, run.code), Stdout: receive(t, ctx, run.out.lines)}
+	assert.Equal(t, cli.ExitOK, o.Code)
+	assert.Equal(t, []any{map[string]any{"id": id, "state": "idle", "reached": true, "reason": "idle", "requests": []any{}}}, o.Data(t)["agents"])
+}
+
 func drainLineSink(s *lineSink) string {
 	var b strings.Builder
 	for {
@@ -669,6 +689,33 @@ func TestAgentSendWaitOverIPC_PrintsEveryReplyWithAll(t *testing.T) {
 	assert.Equal(t, "Let me check.\n\nAll 12 tests pass.\n", o.Stdout, "the text form prints the replies alone")
 }
 
+// With --wait, the command prints the reply itself, so it does not say why the message waits.
+func TestAgentSendWaitOverIPC_PrintsNoHintWhileTheMessageWaits(t *testing.T) {
+	id := fullTestID("ag-2")
+	start := func() *activityWorker {
+		w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: working})
+		w.queue.ActiveTurn = true
+		startAgentWorker(t, id, w)
+		return w
+	}
+	start()
+	assert.Contains(t, runControlText(t, "agent", "send", id, "Run the tests").Stderr, "Queued. The agent is working and reads this after its turn.",
+		"without --wait, the message of this test has a hint")
+
+	w := start()
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", id, "Run the tests", "--wait")
+	in := receive(t, ctx, w.enqueued)
+	receive(t, ctx, w.queueRead)
+	w.deliver(in.GetInputId(), false, replyRow(0, "All 12 tests pass."))
+	w.setState(id, idle)
+
+	o := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitOK, o.Code, "stderr: %s", o.Stderr)
+	assert.Equal(t, "All 12 tests pass.\n", o.Stdout)
+	assert.NotContains(t, o.Stderr, "Queued")
+}
+
 func TestAgentSendWaitOverIPC_RefusesAnAgentThatWaitsForTheUser(t *testing.T) {
 	id := fullTestID("ag-2")
 	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{id: waiting})
@@ -704,11 +751,25 @@ func TestAgentSendWaitOverIPC_ExitsSixWhenTheAgentStopsAtAPrompt(t *testing.T) {
 func TestAgentSendWaitOverIPC_WakesWhenItsQueuedInputEnds(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		fail bool
-		code int
+		// left is the queue after the end. It gets the ID of the message.
+		left    func(inputID string) *leapmuxv1.AgentInputQueueSnapshot
+		code    int
+		failure cli.Code
+		message string
 	}{
-		{name: "input removed", code: cli.ExitWaitEnded},
-		{name: "dispatch failed", fail: true, code: cli.ExitFailure},
+		{name: "input removed", left: func(string) *leapmuxv1.AgentInputQueueSnapshot {
+			return &leapmuxv1.AgentInputQueueSnapshot{Revision: 2}
+		}, code: cli.ExitWaitEnded, failure: cli.CodeNotFound},
+		{name: "dispatch failed", left: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+			return &leapmuxv1.AgentInputQueueSnapshot{Revision: 2, Items: []*leapmuxv1.QueuedAgentInput{{
+				Id: inputID, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, Error: "provider closed its input",
+			}}}
+		}, code: cli.ExitFailure, failure: cli.CodeInternal, message: "provider closed its input"},
+		{name: "run ended", left: func(inputID string) *leapmuxv1.AgentInputQueueSnapshot {
+			return &leapmuxv1.AgentInputQueueSnapshot{Revision: 2, PauseReason: pausedByRunEnd, Items: []*leapmuxv1.QueuedAgentInput{{
+				Id: inputID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE, State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED,
+			}}}
+		}, code: cli.ExitWaitEnded, failure: cli.CodeConflict, message: "This run has ended, and its agent reads this only when the user continues the run."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := fullTestID("ag-2")
@@ -717,24 +778,14 @@ func TestAgentSendWaitOverIPC_WakesWhenItsQueuedInputEnds(t *testing.T) {
 			ctx := testutil.DeadlineContext(t)
 			run := runControlLive(t, "agent", "send", id, "Run the tests", "--wait", "--json")
 			input := receive(t, ctx, w.enqueued)
+			assert.True(t, input.GetMustReachAgent(), "a wait needs the agent, so the Worker refuses the message of an ended run")
 			receive(t, ctx, w.queueRead)
-			snapshot := &leapmuxv1.AgentInputQueueSnapshot{Revision: 2}
-			if tc.fail {
-				snapshot.Items = []*leapmuxv1.QueuedAgentInput{{
-					Id: input.GetInputId(), State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, Error: "provider closed its input",
-				}}
-			}
-			w.publishQueue(id, snapshot)
+			w.publishQueue(id, tc.left(input.GetInputId()))
 			o := cliOutcome{Code: receive(t, ctx, run.code), Stdout: receive(t, ctx, run.out.lines)}
 			assert.Equal(t, tc.code, o.Code)
 			failure := o.Failure(t)
-			if tc.fail {
-				assert.Equal(t, cli.CodeInternal, failure.Code)
-				assert.Contains(t, failure.Message, "provider closed its input")
-			} else {
-				assert.Equal(t, cli.CodeNotFound, failure.Code)
-				assert.Contains(t, failure.Message, input.GetInputId())
-			}
+			assert.Equal(t, tc.failure, failure.Code)
+			assert.Contains(t, failure.Message, cmp.Or(tc.message, input.GetInputId()))
 		})
 	}
 }

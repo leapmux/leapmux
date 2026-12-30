@@ -4,6 +4,7 @@ package muse
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -35,6 +36,27 @@ func installMuseTestHost(t *testing.T) {
 	script := "#!/bin/sh\nexec '" + strings.ReplaceAll(executable, "'", "'\\''") + "' -test.run '^TestMuseNativeHostHelper$' -- \"$@\"\n"
 	testutil.WriteExecutable(t, path, script)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// The shared memory takes the place of the own memory of Muse Code, which is on by default. A
+// profile that turns it on has no effect then.
+func TestStart_TheOwnMemory(t *testing.T) {
+	start := func(shared bool) agent.StartFunc {
+		return func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+			opts.SharedMemory = shared
+			return Start(ctx, opts, sink)
+		}
+	}
+	t.Run("with the shared memory", func(t *testing.T) {
+		agenttest.RequireLaunchPins(t, agenttest.LaunchProbe{Binary: "muse", Start: start(true), Pins: []string{ownMemoryOff, "MUSE_NO_AUTO_UPDATE=1"}})
+	})
+	t.Run("without it", func(t *testing.T) {
+		name, _, _ := strings.Cut(ownMemoryOff, "=")
+		t.Setenv(name, "of-the-user")
+		runs := agenttest.RunLaunch(t, agenttest.LaunchProbe{Binary: "muse", Start: start(false)})
+		require.Len(t, runs, 1)
+		assert.Equal(t, []string{"of-the-user"}, runs[0].Values(name))
+	})
 }
 
 func TestMuseInitializationInstallsTransportBeforeCallbacks(t *testing.T) {

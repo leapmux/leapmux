@@ -29,6 +29,7 @@ const PAUSE_SENTENCES = {
   [AgentInputQueuePauseReason.STORE_FAULT]: 'Queue paused because the Worker could not read its own data. Resume to try again.',
   [AgentInputQueuePauseReason.PROCESS_RECOVERY]: 'Queued input is waiting for login recovery.',
   [AgentInputQueuePauseReason.WORKER_RESTARTED]: 'Queue paused because LeapMux restarted while the agent worked.',
+  [AgentInputQueuePauseReason.RUN_ENDED]: 'This run has ended. Send a message to continue it.',
 } satisfies Record<AgentInputQueuePauseReason, string>
 
 /**
@@ -46,6 +47,8 @@ export function pauseSentence(reason: AgentInputQueuePauseReason): string {
 export interface AgentInputQueuePauseBannerProps {
   paused: boolean
   reason: AgentInputQueuePauseReason
+  /** How many inputs wait in the queue. An ended run has nothing to resume without one. */
+  waitingInputs: number
   /** A resume RPC is in flight, so the button refuses a second press. */
   busy?: boolean
   onResume?: () => void
@@ -69,6 +72,7 @@ export interface AgentInputQueuePauseBannerProps {
 export const AgentInputQueuePauseBanner: Component<AgentInputQueuePauseBannerProps> = (props) => {
   const recovery = () => props.recoveryRequired || (props.paused && props.reason === AgentInputQueuePauseReason.PROCESS_RECOVERY)
   const visible = () => props.paused || recovery()
+  const canResume = () => props.reason !== AgentInputQueuePauseReason.RUN_ENDED || props.waitingInputs > 0
   const sentence = () => {
     const reason = props.paused
       ? pauseSentence(props.reason)
@@ -91,19 +95,21 @@ export const AgentInputQueuePauseBanner: Component<AgentInputQueuePauseBannerPro
       <Show when={visible()}>
         <Icon icon={PauseCircle} size="xs" class={styles.icon} />
         <span class={styles.text}>{sentence()}</span>
-        <button
-          class={`outline ${styles.resume}`}
-          type="button"
-          disabled={props.busy || (recovery() && !props.onRecover)}
-          onClick={() => recovery()
-            ? props.onRecover?.()
-            : props.onResume?.()}
-          data-testid="queue-pause-banner-resume"
-        >
-          {recovery()
-            ? 'Recover Login'
-            : 'Resume'}
-        </button>
+        <Show when={recovery() || canResume()}>
+          <button
+            class={`outline ${styles.resume}`}
+            type="button"
+            disabled={props.busy || (recovery() && !props.onRecover)}
+            onClick={() => recovery()
+              ? props.onRecover?.()
+              : props.onResume?.()}
+            data-testid="queue-pause-banner-resume"
+          >
+            {recovery()
+              ? 'Recover Login'
+              : 'Resume'}
+          </button>
+        </Show>
       </Show>
     </div>
   )

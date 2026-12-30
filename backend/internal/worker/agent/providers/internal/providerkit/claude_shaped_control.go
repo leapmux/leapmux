@@ -27,9 +27,25 @@ const (
 	claudeShapedToolBash = "Bash"
 )
 
+// ClaudeShapedFileTools are the tools that work with files, by the names that Claude Code gave them.
+var ClaudeShapedFileTools = FileTools{
+	Reads:   []string{"Read", "Glob", "Grep", "LS", "LSP", "NotebookRead", "ListMcpResourcesTool", "ReadMcpResourceTool"},
+	Changes: []string{"Edit", "Write", "MultiEdit", "NotebookEdit"},
+}
+
 func claudeShapedRequest(payload []byte) (toolName string, toolInput []byte) {
 	request := RawFields(RawFields(payload)["request"])
 	return ObjectString(request, "tool_name"), RawObjectOrEmpty(request["input"])
+}
+
+// ClaudeShapedShellCommand is agent.Provider.ShellCommandOf for a Claude-shaped request: the command
+// of the Bash tool. A request that a person must answer states `requires_user_interaction`.
+func ClaudeShapedShellCommand(payload []byte) (string, bool) {
+	request := RawFields(RawFields(payload)["request"])
+	if ObjectString(request, "tool_name") != claudeShapedToolBash || StatesValue(request["requires_user_interaction"]) {
+		return "", false
+	}
+	return ShellCommandOfCall(request["input"])
 }
 
 // ClaudeShapedQuestionPrompt reads a request of the AskUserQuestion tool: the
@@ -52,7 +68,8 @@ func ClaudeShapedQuestionPrompt(payload []byte) (*leapmuxv1.ControlPrompt, bool)
 //     prompt states its kind alone.
 //   - Any other tool is a permission. The prompt states the tool name as its
 //     title, the tool input, and the options that the provider offers. A Bash
-//     call also states its command, when the input holds one as text.
+//     call also states its command, when the input holds one as text, and any
+//     other call states the files that it changes.
 func ClaudeShapedToolPrompt(payload []byte, options []*leapmuxv1.PermissionOption) *leapmuxv1.ControlPrompt {
 	toolName, toolInput := claudeShapedRequest(payload)
 	if toolName == claudeShapedToolExitPlanMode {
@@ -65,6 +82,8 @@ func ClaudeShapedToolPrompt(payload []byte, options []*leapmuxv1.PermissionOptio
 	}
 	if toolName == claudeShapedToolBash {
 		permission.Command = ObjectString(RawFields(toolInput), "command")
+	} else {
+		permission.FileChanges = ClaudeShapedFileTools.ChangesOf(toolName, toolInput)
 	}
 	return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 }

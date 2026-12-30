@@ -31,7 +31,7 @@ func TestQoderExactReplyWaitsForItsCommandCompletion(t *testing.T) {
 	a, _, stdin := newGoalAgent(t)
 	sink := &agenttest.ControlSink{}
 	a.sink = agent.NewProviderServices(sink)
-	receipt, err := a.SendInput("Check the release.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 	require.NoError(t, err)
 	_, err = uuid.Parse(receipt.InputID)
 	require.NoError(t, err)
@@ -114,7 +114,7 @@ func TestQoderExactReplyRequiresNativeOwnership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, sink, _ := newGoalAgent(t)
-			receipt, err := a.SendInput("Check the release.", nil)
+			receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 			require.NoError(t, err)
 			a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 			if tc.echo {
@@ -149,7 +149,7 @@ func TestQoderExactReplyRequiresNativeOwnership(t *testing.T) {
 func TestQoderQueuedSteersKeepTheirOwnReplies(t *testing.T) {
 	t.Parallel()
 	a, sink, stdin := newGoalAgent(t)
-	root, err := a.SendInput("Check the release.", nil)
+	root, err := a.SendInput(agent.Input{Text: "Check the release."})
 	require.NoError(t, err)
 	a.HandleOutput(commandFrame(root.SessionID, root.InputID, commandStarted))
 	a.HandleOutput(userEchoFrame(root))
@@ -319,7 +319,7 @@ func TestQoderFinishStreamFlushesHeldResultBeforeTeardownWithoutUsageRefresh(t *
 	a.sink = recorder
 	a.usageRefresh = make(chan struct{}, 1)
 
-	receipt, err := a.SendInput("Check the release.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 	require.NoError(t, err)
 	a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 	a.HandleOutput(userEchoFrame(receipt))
@@ -373,7 +373,7 @@ func TestQoderFinishStreamFlushesHeldResultBeforeTeardownWithoutUsageRefresh(t *
 func TestQoderFinishStreamWithNilSinkDoesNotPanic(t *testing.T) {
 	t.Parallel()
 	a, _, _ := newGoalAgent(t)
-	receipt, err := a.SendInput("Check the release.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 	require.NoError(t, err)
 	a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 	a.HandleOutput(userEchoFrame(receipt))
@@ -391,7 +391,7 @@ func TestQoderFinishStreamWithNilSinkDoesNotPanic(t *testing.T) {
 func TestQoderForeignCommandStartedWithHeldResultKeepsTurnActive(t *testing.T) {
 	t.Parallel()
 	a, sink, _ := newGoalAgent(t)
-	receipt, err := a.SendInput("Check the release.", nil)
+	receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 	require.NoError(t, err)
 	a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 	a.HandleOutput(userEchoFrame(receipt))
@@ -457,7 +457,7 @@ func TestQoderSendInputFailedSendDoesNotRetireUnreturnedReceipt(t *testing.T) {
 		a, sink, _ := newGoalAgent(t)
 		a.SetStdinForTest(agenttest.FailingStdin{})
 
-		receipt, err := a.SendInput("Check the release.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.Equal(t, agent.NativeInputReceipt{}, receipt)
@@ -470,7 +470,7 @@ func TestQoderSendInputFailedSendDoesNotRetireUnreturnedReceipt(t *testing.T) {
 		a, sink, _ := newGoalAgent(t)
 		a.SetStdinForTest(partialFailStdin{written: 3, err: errors.New("broken pipe")})
 
-		receipt, err := a.SendInput("Check the release.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 		require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.Equal(t, agent.NativeInputReceipt{}, receipt)
 		assert.Empty(t, sink.NativeReplyRetirements(), "an unreturned receipt must never be retired")
@@ -500,7 +500,7 @@ func TestQoderExitDuringActivePublicationDoesNotRetireUnsentInput(t *testing.T) 
 	a.SetStdinForTest(agenttest.FailingStdin{})
 	a.sink = &qoderActivePublicationSink{ProviderServices: a.sink, onActive: a.finishStream}
 
-	receipt, err := a.SendInputForSession("session-1", "", []*leapmuxv1.Attachment{testPDFAttachment()})
+	receipt, err := a.SendInputForSession("session-1", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{testPDFAttachment()}})
 	require.ErrorIs(t, err, assert.AnError)
 	require.True(t, a.streamFinished, "active publication must end the stream in this test")
 	assert.Equal(t, agent.NativeInputReceipt{}, receipt)
@@ -560,7 +560,7 @@ func TestQoderExitDuringInputWriteUsesTheTransportOutcome(t *testing.T) {
 				if steer {
 					receipt, err = a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
 				} else {
-					receipt, err = a.SendInputForSession("session-1", "", files)
+					receipt, err = a.SendInputForSession("session-1", agent.Input{Text: "", Attachments: files})
 				}
 				require.NotEmpty(t, native.InputID)
 				if tc.writeErr == nil {
@@ -625,7 +625,7 @@ func TestQoderExitDuringPDFUploadDoesNotRetireUnsentInput(t *testing.T) {
 				a.setTurnActive(true)
 				_, err = a.SteerInput(agent.SteerRequest{InputID: "input", AttemptID: "attempt", Attachments: files})
 			} else {
-				_, err = a.SendInputForSession("session-1", "", files)
+				_, err = a.SendInputForSession("session-1", agent.Input{Text: "", Attachments: files})
 			}
 			require.True(t, exited)
 			assert.Error(t, err)
@@ -649,7 +649,7 @@ func TestQoderUploadRevalidationHandlesStopInitAndSteerSessionChange(t *testing.
 			a.SetStoppedForTest(true)
 		}))
 
-		_, err := a.SendInputForSession("session-1", "", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		_, err := a.SendInputForSession("session-1", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 		require.ErrorContains(t, err, "stopped")
 		assert.Empty(t, stdin.String())
 		assert.Empty(t, sink.TurnActives())
@@ -669,7 +669,7 @@ func TestQoderUploadRevalidationHandlesStopInitAndSteerSessionChange(t *testing.
 			a.mu.Unlock()
 		}))
 
-		_, err := a.SendInput("", []*leapmuxv1.Attachment{agenttest.PDFAttachment()})
+		_, err := a.SendInput(agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 		require.NoError(t, err)
 		assert.NotEmpty(t, stdin.String())
 	})
@@ -723,7 +723,7 @@ func TestQoderSendAndSteerEdgeCases(t *testing.T) {
 		a, _, stdin := newGoalAgent(t)
 		a.sessionID = ""
 
-		receipt, err := a.SendInput("Hello.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Hello."})
 		require.NoError(t, err)
 		assert.Equal(t, agent.NativeInputReceipt{}, receipt)
 		receipt, err = a.SteerInput(agent.SteerRequest{Content: "Follow up."})
@@ -741,7 +741,7 @@ func TestQoderSendAndSteerEdgeCases(t *testing.T) {
 		a.mu.Unlock()
 		a.SetStdinForTest(agenttest.FailingStdin{})
 
-		receipt, err := a.SendInput("Hello.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Hello."})
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.Equal(t, agent.NativeInputReceipt{}, receipt)
@@ -766,7 +766,7 @@ func TestQoderSendAndSteerEdgeCases(t *testing.T) {
 	t.Run("aborted text assistant preserves interrupted completion and NativeTurnID", func(t *testing.T) {
 		t.Parallel()
 		a, sink, _ := newGoalAgent(t)
-		receipt, err := a.SendInput("Check.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Check."})
 		require.NoError(t, err)
 		a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 		a.HandleOutput(userEchoFrame(receipt))
@@ -783,7 +783,7 @@ func TestQoderSendAndSteerEdgeCases(t *testing.T) {
 		a, _, _ := newGoalAgent(t)
 		sink := &agenttest.ControlSink{}
 		a.sink = agent.NewProviderServices(sink)
-		receipt, err := a.SendInput("Run two tools.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Run two tools."})
 		require.NoError(t, err)
 		a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 		a.HandleOutput(userEchoFrame(receipt))
@@ -836,7 +836,7 @@ func TestQoderSendAndSteerEdgeCases(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				t.Parallel()
 				a, sink, _ := newGoalAgent(t)
-				receipt, err := a.SendInput("Check.", nil)
+				receipt, err := a.SendInput(agent.Input{Text: "Check."})
 				require.NoError(t, err)
 				a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 				a.HandleOutput(userEchoFrame(receipt))
@@ -932,7 +932,7 @@ func TestQoderControlRequestScoping(t *testing.T) {
 			a, _, _ := newGoalAgent(t)
 			sink := &agenttest.ControlSink{}
 			a.sink = agent.NewProviderServices(sink)
-			receipt, err := a.SendInput("Check the release.", nil)
+			receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 			require.NoError(t, err)
 			a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 			a.HandleOutput(userEchoFrame(receipt))
@@ -1009,7 +1009,7 @@ func TestQoderAbandonInputReplyEdgeCases(t *testing.T) {
 			},
 		})
 
-		receipt, err := a.SendInput("Check the release.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 		require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 		assert.Equal(t, agent.NativeInputReceipt{}, receipt)
 
@@ -1124,7 +1124,7 @@ func TestQoderObserveInputEchoForeignSessionAndTurnEndPersistFailure(t *testing.
 	t.Run("foreign-session replay echo during started turn does not invalidate ownership", func(t *testing.T) {
 		t.Parallel()
 		a, sink, _ := newGoalAgent(t)
-		receipt, err := a.SendInput("Check the release.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 		require.NoError(t, err)
 		a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 		a.HandleOutput(userEchoFrame(receipt))
@@ -1144,7 +1144,7 @@ func TestQoderObserveInputEchoForeignSessionAndTurnEndPersistFailure(t *testing.
 		t.Parallel()
 		a, sink, _ := newGoalAgent(t)
 		a.sink = agent.NewProviderServices(sink)
-		receipt, err := a.SendInput("Check the release.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Check the release."})
 		require.NoError(t, err)
 		a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 		a.HandleOutput(userEchoFrame(receipt))
@@ -1177,7 +1177,7 @@ func TestQoderHandleAssistantAndMessageContentEdgeCases(t *testing.T) {
 	t.Run("assistant frame with non-string parent_tool_use_id is not treated as root turn output", func(t *testing.T) {
 		t.Parallel()
 		a, sink, _ := newGoalAgent(t)
-		receipt, err := a.SendInput("Check.", nil)
+		receipt, err := a.SendInput(agent.Input{Text: "Check."})
 		require.NoError(t, err)
 		a.HandleOutput(commandFrame(receipt.SessionID, receipt.InputID, commandStarted))
 		a.HandleOutput(userEchoFrame(receipt))
@@ -1236,7 +1236,7 @@ func TestQoderQueuedSteerReplayBeforeStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, sink, stdin := newGoalAgent(t)
-			root, err := a.SendInput("Start.", nil)
+			root, err := a.SendInput(agent.Input{Text: "Start."})
 			require.NoError(t, err)
 			a.HandleOutput(commandFrame(root.SessionID, root.InputID, commandStarted))
 			a.HandleOutput(userEchoFrame(root))

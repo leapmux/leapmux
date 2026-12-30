@@ -58,6 +58,10 @@ export type ScreenshotGroup
     | 'launcher-view'
     | 'ssh-hosts'
     | 'browser-tab'
+    | 'memory'
+    | 'memory-proposals'
+    | 'branch-review'
+    | 'automations'
     | 'usage'
 
 /** Every screenshot base name written by generate-site-media.ts, grouped by capture stage. */
@@ -100,7 +104,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'tab-bar-more-menu',
     'composer-plus-menu',
     'workspace-section-menu',
-    'new-workspace-dialog',
+    'workspace-launcher',
     'launcher-model-picker',
     'new-agent-dialog',
     'launcher-git-options',
@@ -152,6 +156,25 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'browser-tab-agent-control',
     'browser-pick-popover',
   ],
+  'memory': [
+    'memory',
+    'role-dialog',
+    'memory-question',
+    'memory-preferences',
+    'workspaces-by-repository',
+  ],
+  'memory-proposals': [
+    'role-approval-dialog',
+    'launch-defaults-approval-dialog',
+  ],
+  'branch-review': [
+    'branch-review-comments',
+  ],
+  'automations': [
+    'automation-form',
+    'automation-runs',
+    'automations-in-the-sidebar',
+  ],
   'usage': [
     'usage-overview',
     'usage-limits',
@@ -181,6 +204,10 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'launcher-view': false,
   'ssh-hosts': false,
   'browser-tab': false,
+  'memory': false,
+  'memory-proposals': false,
+  'branch-review': false,
+  'automations': false,
   'usage': true,
 }
 

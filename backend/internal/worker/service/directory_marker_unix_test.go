@@ -72,7 +72,7 @@ func TestScratchBasePublicationRetrySyncsMarker(t *testing.T) {
 	for _, attempt := range []string{"first-publication", "retry-publication"} {
 		t.Run(attempt, func(t *testing.T) {
 			writer := newTestWriter()
-			dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Scratch: true, Creation: creationIntent(attempt)}, writer)
+			dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Launch: &pb.AgentLaunch{Scratch: true}, Creation: creationIntent(attempt)}, writer)
 			require.Len(t, writer.rejections(), 1)
 			require.Contains(t, writer.rejections()[0].message, syncFailure)
 			require.FileExists(t, marker)
@@ -97,7 +97,7 @@ func TestScratchBasePublicationRetrySyncsMarker(t *testing.T) {
 		return nil
 	}}
 	writer := newTestWriter()
-	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Scratch: true, Creation: creationIntent("durable-publication")}, writer)
+	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Launch: &pb.AgentLaunch{Scratch: true}, Creation: creationIntent("durable-publication")}, writer)
 	requireNoRejection(t, writer)
 	var response pb.OpenAgentResponse
 	require.NoError(t, proto.Unmarshal(writer.responsesSnapshot()[0].GetPayload(), &response))

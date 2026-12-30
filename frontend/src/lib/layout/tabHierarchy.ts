@@ -8,6 +8,7 @@ import {
   TabCloseGuardSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { effectiveTabAttentionMode, resolveTabAttentionPolicy } from '~/lib/attentionPolicy'
 import { isPlacedTile, ownershipHolds, registeredRoots, resolveTileWorkspace } from './project'
 import { canParentTab, isOrdinaryTab } from './reducer'
@@ -16,12 +17,25 @@ export function ordinaryTabRecord(tab: LayoutTab | undefined): tab is LayoutTab 
   return isOrdinaryTab(tab)
 }
 
+/** Why an agent stopped, and whether the user hears of its end (`AgentInfo.quiet_turn_end`). */
+export interface AgentSettle {
+  readonly cause: AgentSettleCause | undefined
+  readonly quietTurnEnd: boolean | undefined
+}
+
+/**
+ * Whether an agent that settled may ring, by the attention mode of its tab. The end of a turn and the end of the
+ * program of a quiet agent make no sound. A prompt of such an agent still does.
+ */
 export function canNotifyOnTabCompletion(
   state: LayoutState | null | undefined,
   agentId: string,
+  settle: AgentSettle,
   confirmedState?: LayoutState | null,
 ): boolean {
   if (!state)
+    return false
+  if (settle.quietTurnEnd && (settle.cause === AgentSettleCause.TURN_ENDED || settle.cause === AgentSettleCause.PROCESS_EXIT))
     return false
   const tab = state.tabs[agentId]
   if (!ordinaryTabRecord(tab) || !isPlacedTile(state, tab.tileId))

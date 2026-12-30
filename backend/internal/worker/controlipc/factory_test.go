@@ -790,7 +790,7 @@ func TestFactory_ResumeAuthority(t *testing.T) {
 	require.NoError(t, err)
 	relay := crossworker.New(t.Context(), endpoint, nil, recorder)
 	t.Cleanup(relay.Close)
-	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: "worker-A", Dispatcher: dispatcher, CrossWorker: relay, HubBridge: recorder}
+	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: "worker-A", Dispatcher: dispatcher, CallSource: controlipctest.SourceOfToken, CrossWorker: relay, HubBridge: recorder}
 	t.Cleanup(func() { _ = f.Close() })
 	user := userid.MustNew("user-1")
 	newDecision := func() *agent.ResumeOutput {

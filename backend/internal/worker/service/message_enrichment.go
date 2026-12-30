@@ -64,6 +64,12 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 	if owner != nil {
 		sessionID = change.AgentSessionID
 	}
+	call := s.h.runningCall(s.agentID, change.SpanID)
+	if call != nil && call.Row() == 0 {
+		// The row still waits in the output queue, so it keeps the text of the first announcement.
+		original := agent.MessageContent{Original: change.OriginalContent}
+		s.noteRevisedCall(call, change.SpanID, original, agent.MessageContent{Original: change.OriginalContent, Supplemental: change.SupplementalContent})
+	}
 	ctx := bgCtx()
 	var row db.Message
 	var err error
@@ -169,12 +175,18 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 	if err != nil {
 		return false, err
 	}
+	if call != nil && call.Row() == row.Seq {
+		s.noteRevisedCall(call, row.SpanID, agent.MessageContent{Original: content, Supplemental: priorSupplemental}, agent.MessageContent{Original: content, Supplemental: change.SupplementalContent})
+	}
 	mutation := s.h.transcriptMutationMutex(s.rootAgentID)
 	mutation.RLock()
 	var todoApplyError error
-	var todoChanged bool
+	var todoChanged, enriched bool
 	defer func() {
 		mutation.RUnlock()
+		if enriched {
+			s.h.renewChangedPrompts(row, prospective)
+		}
 		if todoApplyError != nil {
 			slog.Warn("apply todo event from an enrichment",
 				"agent_id", s.agentID, "span_id", row.SpanID, "span_type", row.SpanType, "error", todoApplyError)
@@ -196,6 +208,7 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 	if err != nil {
 		return false, err
 	}
+	enriched = true
 	message.SupplementalRevision = updated.SupplementalRevision
 	change.WriteReceipt.RecordStoredEnrichment(change.PreviousRevision, updated.SupplementalRevision, change.SupplementalContent)
 	if owner != nil {

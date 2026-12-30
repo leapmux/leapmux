@@ -15,7 +15,6 @@ import (
 
 	"github.com/google/uuid"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hub"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/logging"
@@ -229,15 +228,14 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 	}
 	hc.pins = &PinStore{inner: pinInner}
 
-	wsResp, err := hc.WorkspaceService().CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{
-		Title: "Ephemeral SSH",
-	})
+	// The workspace gets no title. It ends with this Hub, and no Worker is connected yet.
+	workspace, err := hc.CreateWorkspace(ctx, "")
 	if err != nil {
 		_ = ephem.Close()
 		return nil, fmt.Errorf("create ephemeral workspace: %w", err)
 	}
 
-	ephem.WorkspaceID = wsResp.GetWorkspaceId()
+	ephem.WorkspaceID = workspace.GetId()
 	return ephem, nil
 }
 

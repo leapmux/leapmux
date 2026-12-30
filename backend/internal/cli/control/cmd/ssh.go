@@ -181,6 +181,9 @@ func newSshCommand() *cobra.Command {
 		Short:       "Remove a saved SSH host and deregister its linked Worker by default",
 		Mutates:     true,
 		Destructive: true,
+		Long: `Remove a saved SSH host, and deregister its Worker. As "leapmux worker deregister"
+does, the command refuses the only machine that holds the workspace titles and the
+shared memory.`,
 		Args: map[string]string{
 			"host": "SSH host ID, unique ID prefix, display name, or target",
 		},
@@ -191,6 +194,7 @@ func newSshCommand() *cobra.Command {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("keep-worker", false, "keep the linked LeapMux Worker registration on the Hub")
 			fs.Bool("stop-worker", false, "stop the remote Worker daemon before removing")
+			cli.BindRemoveOnlyCopy(fs)
 		},
 		Complete: completeSshHostArg,
 		Run:      runSshRemove,

@@ -2,8 +2,8 @@
 title: "Worktreeを閉じる・削除する"
 description: "Git worktreeの最後のタブを閉じるときに作業をどうするかを決める方法、コミットを失わずにworktreeを削除する方法、古いworktreeを整理する方法を説明します。"
 type: docs
-weight: 6
-source_blob: f2d5528ab4a380ad8b0620fb85f9be14cbeca5bf
+weight: 7
+source_blob: d36c5a0fd661502be8ce7659e8e3e3091772bce9
 ---
 
 このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。
@@ -78,7 +78,7 @@ LeapMuxはworktreeのタブを閉じてから、フォルダーとそのブラ�
 
 ## 古いworktreeを整理する {#clean-up-old-worktrees}
 
-LeapMuxが古いworktreeを自動的に削除することはありません。**Close Anyway**でタブを閉じた後も、ワークスペースを削除した後も、worktreeはディスクに残ります。サイドバーに表示されるのは、タブがあるworktreeと、ピン留めしたworktreeだけです。
+自分で開いたタブの古いworktreeを、LeapMuxが自動的に削除することはありません。**Close Anyway**でタブを閉じた後も、ワークスペースを削除した後も、worktreeはディスクに残ります。サイドバーに表示されるのは、タブがあるworktreeと、ピン留めしたworktreeだけです。[オートメーションの実行](/docs/automations/runs/#cleanup-of-old-runs)では、自動クリーンアップは変更済みまたは新規のファイルや固有のコミットがあるworktreeを残し、変更のないworktreeを`.leapmux`内の計画や台帳などのGitが無視するファイルと一緒に削除します。
 
 アプリで古いworktreeを1つ削除するには、次の手順に従います。
 
@@ -140,5 +140,5 @@ LeapMuxは、Gitが処理を完了したかどうかを確認できません。�
 ## 関連ページ {#related}
 
 - [Worktreeとブランチ](/docs/workspace/worktrees-and-branches/): worktreeを作成し、作業結果をコミットしてプッシュします。
-- [ワークスペースをアーカイブまたは削除する](/docs/workspace/workspaces/#archive-or-delete-a-workspace): ワークスペースがディスクに残すものを確認します。
+- [ワークスペースをアーカイブまたは削除する](/docs/workspace/archive-and-delete/): ワークスペースがディスクに残すものを確認します。
 - [Gitとファイルのコマンド](/docs/reference/commands/git-and-files/): スクリプトからworktreeを確認し、削除します。

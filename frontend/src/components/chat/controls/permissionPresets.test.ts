@@ -1,6 +1,6 @@
 import type { PermissionPresetController } from '../providerSettings'
 import type { PermissionPresetChoice } from './permissionPresets'
-import type { ActionsProps } from './types'
+import type { ActionsProps, ControlAnswerResult } from './types'
 import { Minus } from 'lucide-solid'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -191,8 +191,8 @@ describe('applyPermissionPreset', () => {
 describe('respondThenApplyPermissionPreset', () => {
   it('waits for the response before it applies the preset', async () => {
     let finishResponse: () => void = () => {}
-    const respond = vi.fn(() => new Promise<void>((resolve) => {
-      finishResponse = resolve
+    const respond = vi.fn(() => new Promise<ControlAnswerResult>((resolve) => {
+      finishResponse = () => resolve('answered')
     }))
     const apply = vi.fn()
 
@@ -206,6 +206,12 @@ describe('respondThenApplyPermissionPreset', () => {
       sets: { permissionMode: 'bypassPermissions' },
       permissionPreset: 'bypass',
     })
+  })
+
+  it.each(['answered-before', 'failed'] as const)('applies nothing after the result "%s"', async (result) => {
+    const apply = vi.fn()
+    await respondThenApplyPermissionPreset(Promise.resolve(result), controller({ apply }), 'bypass')
+    expect(apply).not.toHaveBeenCalled()
   })
 
   it('does not apply the preset when the response fails', async () => {

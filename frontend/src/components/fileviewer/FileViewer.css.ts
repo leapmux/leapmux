@@ -15,6 +15,15 @@ export const container = style({
   position: 'relative',
 })
 
+/** The file and its status bar, above the bar of a review. */
+export const body = style({
+  display: 'flex',
+  flexDirection: 'column',
+  flex: 1,
+  minHeight: 0,
+  position: 'relative',
+})
+
 export const content = style({
   flex: 1,
   overflow: 'auto',

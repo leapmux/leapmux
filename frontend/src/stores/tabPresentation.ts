@@ -13,12 +13,15 @@ const FILE_VIEW_MODES = createModeCodec<FileViewMode, TabFileViewMode>({
   'working': TabFileViewMode.WORKING,
   'head': TabFileViewMode.HEAD,
   'staged': TabFileViewMode.STAGED,
+  'merge-base': TabFileViewMode.MERGE_BASE,
   'unified-diff': TabFileViewMode.UNIFIED_DIFF,
   'split-diff': TabFileViewMode.SPLIT_DIFF,
 })
 const FILE_DIFF_BASES = createModeCodec<FileDiffBase, TabFileDiffBase>({
   'head-vs-working': TabFileDiffBase.HEAD_VS_WORKING,
   'head-vs-staged': TabFileDiffBase.HEAD_VS_STAGED,
+  'merge-base-vs-working': TabFileDiffBase.MERGE_BASE_VS_WORKING,
+  'merge-base-vs-head': TabFileDiffBase.MERGE_BASE_VS_HEAD,
 })
 const ARTIFACT_VIEW_MODES = createModeCodec<ArtifactViewMode, TabArtifactViewMode>({
   preview: TabArtifactViewMode.PREVIEW,
@@ -56,6 +59,8 @@ export function initialFileModes(openSource: FileOpenSource | undefined, diffVie
   const diffMode: FileViewMode = diffView === 'split'
     ? 'split-diff'
     : 'unified-diff'
+  if (openSource === 'branch')
+    return { fileViewMode: diffMode, fileDiffBase: 'merge-base-vs-working' }
   if (openSource === 'staged')
     return { fileViewMode: diffMode, fileDiffBase: 'head-vs-staged' }
   if (openSource === 'changed' || openSource === 'unstaged')

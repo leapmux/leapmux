@@ -21,12 +21,12 @@ func openCodeTestSteerRequest(inputID, content string) agent.SteerRequest {
 }
 
 func sendOpenCodeTestInput(runtime *openCodeSessionRuntime, content string) error {
-	_, err := runtime.SendInput(content, nil)
+	_, err := runtime.SendInput(agent.Input{Text: content})
 	return err
 }
 
 func sendOpenCodeTestInputForSession(runtime *openCodeSessionRuntime, sessionID, content string) error {
-	_, err := runtime.SendInputForSession(sessionID, content, nil)
+	_, err := runtime.SendInputForSession(sessionID, agent.Input{Text: content})
 	return err
 }
 
@@ -676,7 +676,7 @@ func TestOpenCodeSubmitInputUncertainRequestsRecoveryAfterCleanupAndUnlock(t *te
 		cleanedReplies = len(runtime.replyInputs) == 0
 		runtime.mu.Unlock()
 	}
-	_, err := runtime.SendInput("uncertain", nil)
+	_, err := runtime.SendInput(agent.Input{Text: "uncertain"})
 	require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
 	assert.True(t, unlocked, "requestRecovery must run after operations.Unlock()")
 	assert.True(t, cleanedAdmissions, "requestRecovery must run after admissions cleanup")

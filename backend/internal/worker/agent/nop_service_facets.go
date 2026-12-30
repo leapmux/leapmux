@@ -102,6 +102,9 @@ func (NopServiceFacets) SessionObservationWriterFor(CapturedTranscript) (Capture
 }
 func (NopServiceFacets) MessageSessionID() string                                { return "" }
 func (NopServiceFacets) UpdateSessionID(string)                                  {}
+func (NopServiceFacets) NoteEarlierCompaction()                                  {}
+func (NopServiceFacets) NoteMemoryBlocksLost()                                   {}
+func (NopServiceFacets) NoteUntrustedFolder(string, []string)                    {}
 func (NopServiceFacets) UpdateSessionHandle(string)                              {}
 func (NopServiceFacets) BindChildSessionID(string) error                         { return nil }
 func (NopServiceFacets) AdoptNativeSession(string)                               {}

@@ -166,4 +166,12 @@ enum Scope {
   SCOPE_WORKER_EXEC = 27;
   // Create or replace files and upload directories on the Worker.
   SCOPE_FILE_WRITE = 28;
+  // Read the shared memory.
+  SCOPE_MEMORY_READ = 29;
+  // Change the shared memory.
+  SCOPE_MEMORY_WRITE = 30;
+  // Read the Automations, their events and their runs.
+  SCOPE_AUTOMATION_READ = 31;
+  // Create and change Automations.
+  SCOPE_AUTOMATION_WRITE = 32;
 }

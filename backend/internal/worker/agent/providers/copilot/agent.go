@@ -25,6 +25,9 @@ type Agent struct {
 	*copilotConnection
 	sink agent.ProviderServices
 	opts agent.Options
+	// memoryStartText is the start text of the shared memory for the present session.
+	// sessionMu protects it.
+	memoryStartText string
 
 	// samplingOnce prevents a concurrent stop from creating a replacement sampling context.
 	samplingOnce   sync.Once
@@ -272,8 +275,8 @@ func copilotBlobAttachments(attachments []*leapmuxv1.Attachment) []map[string]st
 	return blobs
 }
 
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendNativeInput(nil, content, attachments)
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendNativeInput(nil, input)
 }
 
 // CompactContext asks the native runtime to summarize the current session.
@@ -345,7 +348,7 @@ func (a *Agent) reportNativeCompactionError(err error) {
 	})
 }
 
-func (a *Agent) sendNativeInput(expected *string, content string, attachments []*leapmuxv1.Attachment) (receipt agent.NativeInputReceipt, sendErr error) {
+func (a *Agent) sendNativeInput(expected *string, input agent.Input) (receipt agent.NativeInputReceipt, sendErr error) {
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
 	if a.IsStopped() {
@@ -371,11 +374,9 @@ func (a *Agent) sendNativeInput(expected *string, content string, attachments []
 	sessionID := a.sessionID
 	a.stateMu.Unlock()
 	a.PublishTurnActive()
-	values := map[string]any{"prompt": content}
-	if len(attachments) > 0 {
-		values["attachments"] = copilotBlobAttachments(attachments)
-	}
+	values := copilotSendValues(input)
 	if fleet {
+		delete(values, copilotDisplayPrompt) // The request of a fleet has no such member.
 		return receipt, a.startFleetTurn(values, revision)
 	}
 	capture := a.beginNativeReplyCapture(sessionID)
@@ -398,6 +399,22 @@ func (a *Agent) sendNativeInput(expected *string, content string, attachments []
 		return receipt, fmt.Errorf("%w: Copilot omitted the delivered message ID", agent.ErrDeliveryUncertain)
 	}
 	return a.acceptNativeReplyCapture(capture, response.MessageID), nil
+}
+
+// copilotDisplayPrompt is the text of a message that the runtime shows.
+const copilotDisplayPrompt = "displayPrompt"
+
+// copilotSendValues returns what session.send and session.fleet.start take of an input. The runtime
+// shows displayPrompt, and it takes the name of a new session from it.
+func copilotSendValues(input agent.Input) map[string]any {
+	values := map[string]any{"prompt": providerkit.JoinMemory(input)}
+	if input.Memory != "" {
+		values[copilotDisplayPrompt] = input.Text
+	}
+	if len(input.Attachments) > 0 {
+		values["attachments"] = copilotBlobAttachments(input.Attachments)
+	}
+	return values
 }
 
 // startFleetTurn starts a new turn as a fleet request, which tells the model to
@@ -449,7 +466,6 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // and therefore owns the revision it can roll back.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	var receipt agent.NativeInputReceipt
-	content, attachments := request.Content, request.Attachments
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
 	if a.IsStopped() {
@@ -470,10 +486,8 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if !active {
 		return receipt, agent.ErrNoActiveTurn
 	}
-	values := map[string]any{"prompt": content, "mode": "immediate"}
-	if len(attachments) > 0 {
-		values["attachments"] = copilotBlobAttachments(attachments)
-	}
+	values := copilotSendValues(request.Input())
+	values["mode"] = "immediate"
 	var capture *copilotReplyCapture
 	if request.InputID != "" && request.AttemptID != "" {
 		capture = a.beginNativeSteerCapture(sessionID, request)
@@ -589,8 +603,8 @@ func (a *Agent) Wait() error {
 	return err
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendNativeInput(&sessionID, content, attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendNativeInput(&sessionID, input)
 }
 
 // samplingContext supplies one cancellation scope for sampling on this process.

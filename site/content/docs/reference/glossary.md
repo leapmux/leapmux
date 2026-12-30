@@ -11,7 +11,7 @@ This page defines the words that LeapMux and its documentation use. Each entry l
 
 ### Active client
 
-The one window or browser tab that you used last, on any of your devices. Only the active client plays the sound when an agent finishes a turn. See [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
+The one window or browser tab that you used last, on any of your devices. Only the active client plays the sound when an agent finishes a turn. See [Hear when a turn ends](/docs/workspace/attention/#hear-when-a-turn-ends).
 
 ### Agent
 
@@ -41,7 +41,15 @@ A document that an agent or a script saves in LeapMux, such as a report, a diagr
 
 A folder of related [artifacts](#artifact), such as the screenshots and the report of one test run. It can hold subgroups, and each artifact in it keeps its own versions. See [Artifact Groups](/docs/workspace/artifact-groups/).
 
+### Automation
+
+A recurring task on one of your Workers that starts a coding agent on a schedule or when a check command fails. Each Automation has its own workspace and keeps a list of its runs. See [Automations](/docs/automations/).
+
 ## B
+
+### Branch prefix
+
+The fixed start of the branch names that an [Automation](#automation) generates for each run when using **Create New Worktree** or **Create New Branch**, such as `automation/ci`. See [Create an Automation](/docs/automations/create-an-automation/).
 
 ### Browser tab
 
@@ -64,6 +72,10 @@ A tab that belongs to another tab, for example a second agent that the first age
 ### Composer
 
 The message box below a chat, with its **+** menu, its **Send** button, and the status bar. See [Chat with an Agent](/docs/agents/chat/).
+
+### Condition
+
+An optional **Only if** shell command on an [Automation](#automation) that runs before each scheduled or check-triggered run. Exit code `0` allows the run, `1` skips it, and `2` or higher is an error. See [Checks and Conditions](/docs/automations/checks/).
 
 ### Connected app
 
@@ -101,6 +113,10 @@ The {{< duration elevation-window >}} after you confirm your identity, in which 
 
 Encryption from your app to your Worker, so that the Hub between them cannot read your chats, terminals, and files. It uses algorithms that also resist quantum computers. See [Trust Model](/docs/security/trust-model/).
 
+### Event
+
+A schedule or a check command under **Starts on** that starts a [run](#run) of an [Automation](#automation). Several events on one Automation act as OR. See [Create an Automation](/docs/automations/create-an-automation/).
+
 ## F
 
 ### Floating window
@@ -129,7 +145,7 @@ A tile that is divided into rows and columns, up to 20 by 20. See [Tiles and Flo
 
 ### Hub
 
-The server that connects your browsers with your Workers. It holds the accounts, the workspaces, and the layout, but not your chats or your files. See [How LeapMux Works](/docs/getting-started/how-it-works/).
+The server that connects your browsers with your Workers. It holds the accounts, the workspaces, and the layout. It sees your chats, your files, the titles of your workspaces, and the shared memory only in encrypted form. See [How LeapMux Works](/docs/getting-started/how-it-works/).
 
 ## I
 
@@ -142,6 +158,10 @@ The list of messages that wait for an agent. You can change their order, edit th
 ### Landmark
 
 A place in a chat to which you can jump, such as one of your messages, an error, or the end of a turn. See [Find a Place in a Long Chat](/docs/agents/transcript-navigation/).
+
+### Launch defaults
+
+Your account-wide starting agent, model, effort, and permission settings in **Preferences → Agents** for new agent tabs, agents opened by other agents, and new Automations. See [Launch defaults](/docs/agents/permissions/#launch-defaults).
 
 ### Launcher
 
@@ -181,7 +201,7 @@ A choice that sets all the permission settings of an agent in one step, whatever
 
 ### Pin
 
-A mark that keeps something in place. A pinned tab stays at the front of its list, and you cannot close it before you unpin it: see [Tabs](/docs/workspace/tabs/#pin-a-tab). A pinned checkout stays in the sidebar after its last tab closes: see [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). A pinned key is the key of a Worker that your device trusts: see [Your Machines (Workers)](/docs/machines/workers/).
+A mark that keeps something in place. A pinned tab stays at the front of its list, and you cannot close it before you unpin it: see [Tabs](/docs/workspace/tabs/#pin-a-tab). A pinned workspace stands above the other workspaces: see [Workspaces](/docs/workspace/workspaces/#find-your-way-in-the-sidebar). A pinned checkout stays in the sidebar after its last tab closes: see [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). A pinned key is the key of a Worker that your device trusts: see [Your Machines (Workers)](/docs/machines/workers/).
 
 ### Primary folder
 
@@ -203,15 +223,27 @@ A shell that you open and close over any tab with ``⌃` `` / ``Ctrl+` ``. All t
 
 ## R
 
+### Random delay
+
+An optional window after the scheduled time of an [Automation](#automation) event during which LeapMux picks a random start moment for each run. See [Spread runs with Start (random delay)](/docs/automations/create-an-automation/#spread-runs-with-start-random-delay).
+
 ### Registration key
 
 A key that allows one machine to join a Hub without an approval in the browser. It is for scripts. It works once, and it is valid for {{< duration registration-key-ttl >}}. See [Register from a script](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+### Role
+
+A job that you define for agents, such as "Reviewer", in your account or in `.leapmux/conf/roles.yaml` inside a repository. It holds instructions, an optional **When to use it** description, and an ordered list of agents (program, model, effort, permissions, options, machines, and operating systems). Account roles also have role-level shared memory; repository roles do not. See [Give an agent a role](/docs/workspace/shared-memory/#give-an-agent-a-role).
+
+### Run
+
+One execution of an [Automation](#automation), including its main agent tab, any child tabs it opens on the same Worker, and the temporary worktree or scratch folder it creates. See [Runs, Cleanup, and Changes by Agents](/docs/automations/runs/).
 
 ## S
 
 ### Scratch folder
 
-A new folder that LeapMux creates for an experiment outside a repository. Its files stay on the machine after you close the tab, and LeapMux never deletes them. See [Start an Agent](/docs/agents/start-an-agent/#work-without-a-project).
+A new folder that LeapMux creates for an experiment outside a repository. Its files stay on the machine after you close the tab, until you choose to delete the folder. See [Start an Agent](/docs/agents/start-an-agent/#work-without-a-project).
 
 ### Scroll rail
 
@@ -226,6 +258,10 @@ A program that the operating system starts by itself, when you log in or when th
 The saved conversation of an agent. It stays on the machine of the agent, and you can continue it after a restart. See [Restart, Resume, and Fork](/docs/agents/restart-and-fork/).
 
 For your account, a session is the sign-in of one browser or of LeapMux Desktop on one computer. See [Sign out another device](/docs/preferences/account/#sign-out-another-device).
+
+### Shared memory
+
+The facts and the instructions that all your agents read, whatever their vendor. One fact is an entry. Each of your machines holds the complete memory. See [Shared Memory and Roles](/docs/workspace/shared-memory/).
 
 ### Snapshot
 
@@ -283,9 +319,13 @@ The work of an agent from your message to its last reply. See [Chat with an Agen
 
 The program that runs your agents and terminals on a machine. It keeps the chats and reads the files of that machine. See [Your Machines (Workers)](/docs/machines/workers/).
 
+### Working folder
+
+The folder in which an agent or a terminal works. Each tab has its own, so one workspace can use many. See [Open a Tab](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+
 ### Workspace
 
-A named set of tabs with its own layout. Your workspaces look the same on each device on which you sign in. See [Workspaces](/docs/workspace/workspaces/).
+A set of tabs for one piece of work, with a title and a layout of its own. Its tabs can use any folder on any of your machines. Your Workers keep its title, and the Hub cannot read it. Your workspaces look the same on each device on which you sign in. See [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree
 

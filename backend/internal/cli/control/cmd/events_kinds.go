@@ -25,8 +25,10 @@ import (
 //         during the gap.
 //       - delta (UserSyncDelta): updated workspace, layout, and worker domain
 //         snapshots:
-//           - workspace diffs print workspace.created, workspace.renamed, and
-//             workspace.deleted
+//           - workspace diffs print workspace.created and workspace.deleted. The
+//             Hub knows no title. A workspace that leaves the snapshot while the
+//             sidebar items place it in the archive prints workspace.archived, and
+//             its return prints workspace.unarchived
 //           - layout diffs print tab.opened, tab.closed, and tab.moved
 //           - worker deltas wake the reconnect of every unreachable Worker,
 //             because one of them may be online now
@@ -54,19 +56,29 @@ import (
 //       - TerminalBell, TerminalNotification, TerminalTitleChanged and
 //         TerminalProgress: terminal.bell, terminal.notification,
 //         terminal.title and terminal.progress.
+//   - The WatchWorkerPrivateEvents stream of one Worker, which can be a Worker without a
+//     tab in scope, because each Worker has every title:
+//       - AccountStoreLevel: the stream reads the titles again when workspace_position
+//         rises, and each difference prints workspace.renamed (live-only).
 //   - Each Worker's WatchWorkerPrivateEvents stream (live-only):
 //       - TabRenamed: tab.renamed.
 //       - TabStatusChanged: tab.status.
 //       - UserNotification: notification.created.
 //       - UserNotificationCleared: notification.cleared.
+//       - AutomationNotice: automation.created, automation.run_started,
+//         automation.run_ended, automation.check_failed and
+//         automation.condition_failed. With --kind for one of them, the stream
+//         watches every online Worker, also one without a tab.
 //   - The stream itself: stream.ready, stream.unavailable, stream.gap,
 //     stream.heartbeat and stream.retired.
 
 // The kinds of the vocabulary.
 const (
-	kindWorkspaceCreated = "workspace.created"
-	kindWorkspaceRenamed = "workspace.renamed"
-	kindWorkspaceDeleted = "workspace.deleted"
+	kindWorkspaceCreated    = "workspace.created"
+	kindWorkspaceRenamed    = "workspace.renamed"
+	kindWorkspaceArchived   = "workspace.archived"
+	kindWorkspaceUnarchived = "workspace.unarchived"
+	kindWorkspaceDeleted    = "workspace.deleted"
 
 	kindTabOpened  = "tab.opened"
 	kindTabClosed  = "tab.closed"
@@ -90,6 +102,12 @@ const (
 	kindTerminalNotification = "terminal.notification"
 	kindTerminalProgress     = "terminal.progress"
 	kindTerminalExit         = "terminal.exit"
+
+	kindAutomationCreated         = "automation.created"
+	kindAutomationRunStarted      = "automation.run_started"
+	kindAutomationRunEnded        = "automation.run_ended"
+	kindAutomationCheckFailed     = "automation.check_failed"
+	kindAutomationConditionFailed = "automation.condition_failed"
 
 	kindNotificationCreated = "notification.created"
 	kindNotificationCleared = "notification.cleared"
@@ -143,7 +161,9 @@ type eventKind struct {
 // eventKinds lists the vocabulary in the order of the help.
 var eventKinds = []eventKind{
 	{kindWorkspaceCreated, sourceHub, true, replayHubLayout, "a workspace was created"},
-	{kindWorkspaceRenamed, sourceHub, false, replayHubLayout, "a workspace has a new title"},
+	{kindWorkspaceRenamed, sourceWorker, true, replayNone, "a workspace has a new title"},
+	{kindWorkspaceArchived, sourceHub, true, replayNone, "a workspace was archived; its tabs stop, and they print no tab.closed"},
+	{kindWorkspaceUnarchived, sourceHub, true, replayNone, "a workspace left the archive"},
 	{kindWorkspaceDeleted, sourceHub, true, replayHubLayout, "a workspace was deleted"},
 	{kindTabOpened, sourceHub, true, replayHubLayout, "a tab opened, or it moved into the workspace that --workspace selects"},
 	{kindTabClosed, sourceHub, true, replayHubLayout, "a tab closed"},
@@ -165,6 +185,11 @@ var eventKinds = []eventKind{
 	{kindTerminalNotification, sourceWorker, false, replayWorkerTerminal, "a program in a terminal asked for a desktop notification"},
 	{kindTerminalProgress, sourceWorker, false, replayWorkerTerminal, "a program in a terminal reported its progress"},
 	{kindTerminalExit, sourceWorker, false, replayWorkerTerminal, "a terminal's shell exited, with its exit code"},
+	{kindAutomationCreated, sourceWorker, false, replayNone, "somebody created an Automation"},
+	{kindAutomationRunStarted, sourceWorker, false, replayNone, "a run of an Automation started"},
+	{kindAutomationRunEnded, sourceWorker, false, replayNone, "a run of an Automation ended, with its status"},
+	{kindAutomationCheckFailed, sourceWorker, false, replayNone, "a check of an Automation failed several times in a row, so nobody knows whether there is a problem"},
+	{kindAutomationConditionFailed, sourceWorker, false, replayNone, "the condition of an Automation failed, so no run started"},
 	{kindNotificationCreated, sourceWorker, false, replayNone, "a Worker published a notification, such as one that leapmux notify sent"},
 	{kindNotificationCleared, sourceWorker, false, replayNone, "a notification was cleared on a Worker"},
 	{kindStreamReady, sourceStream, false, replayNone, "the stream watches every source of its scope"},

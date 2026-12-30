@@ -216,7 +216,7 @@ leapmux window list self
 
 Create a floating window in a workspace.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux window create <workspace> [flags]

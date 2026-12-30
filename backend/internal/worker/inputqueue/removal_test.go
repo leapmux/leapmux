@@ -54,7 +54,7 @@ func TestStoreEnqueueRepeatOfARemovedInputAddsNothing(t *testing.T) {
 	assert.Equal(t, removed.Revision, repeated.Revision, "a repeat changes nothing, so the revision stays")
 
 	applied := false
-	_, receipt, err = store.enqueue(ctx, input, func(*sql.Tx) error { applied = true; return nil })
+	_, receipt, err = store.enqueue(ctx, input, effectOf(func(*sql.Tx) error { applied = true; return nil }))
 	require.NoError(t, err)
 	assert.False(t, receipt.Added)
 	assert.True(t, applied, "a repeat still commits the caller's mutation, as for a repeat of a queued input")
@@ -120,13 +120,13 @@ func TestManagerEnqueueReportingAddedReportsNothingForARemovedInput(t *testing.T
 	_, err := manager.TurnStarted(ctx, "agent-1", false)
 	require.NoError(t, err)
 	input := removalFixtureInput()
-	_, added, err := manager.EnqueueReportingAdded(ctx, input)
+	_, added, err := manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	require.True(t, added)
 	_, err = manager.Delete(ctx, "agent-1", input.ID)
 	require.NoError(t, err)
 
-	snapshot, added, err := manager.EnqueueReportingAdded(ctx, input)
+	snapshot, added, err := manager.EnqueueReportingAdded(ctx, input, nil)
 	require.NoError(t, err)
 	assert.False(t, added)
 	assert.Empty(t, snapshot.Items)

@@ -31,9 +31,9 @@ Did you start a Claude Code or Codex session in another terminal? End it there, 
 
 {{% steps %}}
 
-### Create a workspace
+### Open the launcher
 
-Press `⌥⌘N` / `Ctrl+Alt+N`, or open the **`⋯`** menu beside **Workspaces** in the left sidebar and select **New Workspace…**. Type the name of your `tmux` session, and click **Create**. The workspace opens with one empty tile. The tile shows the launcher, which is the form that opens a tab.
+Press `⌥⌘N` / `Ctrl+Alt+N`, or click **New Workspace** (**+**) beside **In Progress** in the left sidebar. The launcher opens, which is the form that opens a tab. LeapMux creates a workspace for the first tab that you open there.
 
 ### End the agent in tmux
 
@@ -48,6 +48,8 @@ Let the agent finish its turn, and then quit it in `tmux`. The agent keeps the c
 5. Type a message such as `What did we do last?`, and click **Send**.
 
 The agent answers from the earlier conversation. The chat can start without the old messages, but the agent still remembers them.
+
+The left sidebar shows the new workspace. Double-click its title, and type the name of your `tmux` session.
 
 ### Open your shells
 

@@ -6,45 +6,44 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/launchspec"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 )
 
 // permissionsFlag selects a standard permission preset on `agent open`,
-// `agent fork`, and `agent set`.
+// `agent fork`, `agent set`, and `agent approve`.
 const permissionsFlag = "permissions"
 
-// addPermissionsFlag registers --permissions.
+// addPermissionsFlag registers --permissions for commands that accept Smart or Bypass.
 func addPermissionsFlag(fs *pflag.FlagSet) {
 	fs.String(permissionsFlag, "", "a standard permission preset, which the Worker turns into the settings of the agent's provider")
 	cli.SetEnum(fs, permissionsFlag, optionids.PermissionPresetNames()...)
 }
 
+// addLaunchPermissionsFlag registers --permissions for launch commands that also accept "default".
+func addLaunchPermissionsFlag(fs *pflag.FlagSet) {
+	fs.String(permissionsFlag, "", "a standard permission preset (smart, bypass), or default for the provider's own default")
+	cli.SetEnum(fs, permissionsFlag, append(optionids.PermissionPresetNames(), launchspec.DefaultPermissions)...)
+}
+
 // permissionPresetFlag reads --permissions. Without the flag it returns
 // UNSPECIFIED, which selects no preset.
 func permissionPresetFlag(inv *cli.Invocation) (leapmuxv1.PermissionPresetKind, error) {
-	if !inv.Changed(permissionsFlag) {
-		return leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, nil
-	}
-	raw := strings.TrimSpace(stringFlag(inv, permissionsFlag))
-	if raw == "" {
-		return leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED, cli.Usagef("--%s is empty", permissionsFlag)
-	}
-	kind, ok := optionids.ParsePermissionPreset(raw)
-	if !ok {
-		return leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED,
-			cli.Usagef("--%s is %q; use %s", permissionsFlag, raw, strings.Join(optionids.PermissionPresetNames(), " or "))
-	}
-	return kind, nil
+	kind, err := launchspec.PermissionPreset(writtenFlag(inv, permissionsFlag), launchFlagName)
+	return kind, specError(err)
 }
 
 // agentSetResult is the result of `agent set`.
 type agentSetResult struct {
 	ID string `json:"id"`
+	// Role is the name of the new role, or "none".
+	Role string `json:"role,omitempty"`
 	// PermissionPresetStatus reports whether the provider confirmed every axis of a requested preset.
 	PermissionPresetStatus string `json:"permission_preset_status,omitempty"`
 	// Applied maps each axis that took effect to the value the agent
@@ -58,7 +57,7 @@ type agentSetResult struct {
 }
 
 // runAgentSet updates --model / --effort / --permission-mode /
-// --option key=value (repeatable) / --permissions.
+// --option key=value (repeatable) / --permissions / --role.
 func runAgentSet(inv *cli.Invocation) (any, error) {
 	for _, name := range []string{"model", "effort", "permission-mode"} {
 		if inv.Changed(name) && strings.TrimSpace(stringFlag(inv, name)) == "" {
@@ -73,15 +72,19 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 		options,
 	)
 	if err != nil {
-		return nil, cli.Wrap(cli.CodeUsage, err, "")
+		return nil, err
 	}
 	preset, err := permissionPresetFlag(inv)
 	if err != nil {
 		return nil, err
 	}
-	if len(opts) == 0 && preset == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+	roleHandle, err := readRoleFlag(inv)
+	if err != nil {
+		return nil, err
+	}
+	if len(opts) == 0 && preset == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED && roleHandle == "" {
 		return nil, cli.Usagef("nothing to set").
-			WithHint("pass --model, --effort, --permission-mode, --option or --permissions")
+			WithHint("pass --model, --effort, --permission-mode, --option, --permissions or --role")
 	}
 	s, err := openSession(inv)
 	if err != nil {
@@ -96,6 +99,29 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	settings := &leapmuxv1.AgentSettings{Options: opts, PermissionPreset: preset}
+	roleName := ""
+	switch roleHandle {
+	case "":
+	case noRole:
+		roleName, settings.RoleId = noRole, new("")
+	default:
+		call := func(method string, in, out proto.Message) error {
+			return callInnerRPC(s.ctx, s.c, got.WorkerID, method, in, out)
+		}
+		info, err := readAgentInfo(call, got.ID)
+		if err != nil {
+			return nil, err
+		}
+		dir := info.GetWorkingDir()
+		if info.GetScratchId() != "" {
+			dir = ""
+		}
+		role, _, err := s.roleOnWorker(call, dir, roleHandle)
+		if err != nil {
+			return nil, err
+		}
+		roleName, settings.RoleId = role.GetRole().GetName(), new(role.GetRoleId())
+	}
 	resp := &leapmuxv1.UpdateAgentSettingsResponse{}
 	if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
 		AgentId:  got.ID,
@@ -104,7 +130,7 @@ func runAgentSet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	applied, notApplied, unresolved := appliedFromSettlements(opts, resp.GetOptionSettlements())
-	result := agentSetResult{ID: got.ID, Applied: applied, NotApplied: notApplied, Unresolved: unresolved}
+	result := agentSetResult{ID: got.ID, Role: roleName, Applied: applied, NotApplied: notApplied, Unresolved: unresolved}
 	if preset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
 		result.PermissionPresetStatus = enumToken(resp.GetPermissionPresetSettlement())
 	}
@@ -141,34 +167,12 @@ func appliedFromSettlements(
 // contradictory pair like `--effort high --option effort=low` (or a repeated `--option k=`)
 // can't silently resolve to whichever assignment the loop happens to apply last.
 func buildAgentSetOptions(model, effort, permissionMode string, options []string) (map[string]string, error) {
-	for _, flag := range []struct {
-		name  string
-		value string
-	}{
-		{name: "model", value: model},
-		{name: "effort", value: effort},
-		{name: "permission-mode", value: permissionMode},
-	} {
-		if flag.value != "" && strings.TrimSpace(flag.value) == "" {
-			return nil, fmt.Errorf("--%s is empty", flag.name)
-		}
+	set, err := optionFlags(model, effort, permissionMode, options)
+	if err != nil {
+		return nil, err
 	}
-	// Seed the three dedicated flags through the same builder the spawn path uses (spawnOptions),
-	// so the "build an option map from --model/--effort/--permission-mode, omitting empties" rule
-	// lives in one place. The dup check below then also catches an --option that collides with a
-	// dedicated flag, since both land in this one map.
-	out := spawnOptions(strings.TrimSpace(model), strings.TrimSpace(effort), strings.TrimSpace(permissionMode))
-	for _, kv := range options {
-		k, v, err := splitKV(kv)
-		if err != nil {
-			return nil, err
-		}
-		if _, dup := out[k]; dup {
-			return nil, fmt.Errorf("option %q set more than once (via a dedicated flag and/or a repeated --option); set it exactly once", k)
-		}
-		out[k] = v
-	}
-	return out, nil
+	merged, err := set.Map(launchFlagName)
+	return merged, specError(err)
 }
 
 func splitKV(s string) (string, string, error) {

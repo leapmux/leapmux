@@ -310,6 +310,8 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ATTENTION, entityKey: tabAttentionEntityKey(tab.GetTabType(), tab.GetTabId())}, true
 	case *leapmuxv1.WorkerStateUpdate_GitRepo:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, entityKey: v.GitRepo.GetToplevel()}, true
+	case *leapmuxv1.WorkerStateUpdate_ReviewChanged:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, entityKey: "review:" + v.ReviewChanged.GetRepoRoot() + "\x00" + v.ReviewChanged.GetBranch()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRegistered:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TAB_PAYLOADS, entityKey: v.TabPayloadRegistered.GetTabId()}, true
 	case *leapmuxv1.WorkerStateUpdate_TabPayloadRevoked:
@@ -331,6 +333,14 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, entityKey: "quota"}, true
 	case *leapmuxv1.WorkerStateUpdate_UsageLiveActivity:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, entityKey: "live-activity"}, true
+	case *leapmuxv1.WorkerStateUpdate_AccountStore:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE, entityKey: "level"}, true
+	case *leapmuxv1.WorkerStateUpdate_Automation:
+		return privateStateKey{domain: automationsDomain, entityKey: v.Automation.GetAutomationId()}, true
+	case *leapmuxv1.WorkerStateUpdate_AutomationRemoved:
+		return privateStateKey{domain: automationsDomain, entityKey: v.AutomationRemoved.GetAutomationId()}, true
+	case *leapmuxv1.WorkerStateUpdate_AutomationRunsChanged:
+		return privateStateKey{domain: automationsDomain, entityKey: "runs:" + v.AutomationRunsChanged.GetAutomationId()}, true
 	default:
 		return privateStateKey{}, false
 	}
@@ -366,6 +376,8 @@ func classifyWorkerLiveCommand(c *leapmuxv1.WorkerLiveCommand) (leapmuxv1.Worker
 		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, true
 	case *leapmuxv1.WorkerLiveCommand_TerminalSignal:
 		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, true
+	case *leapmuxv1.WorkerLiveCommand_AutomationNotice:
+		return automationsDomain, true
 	default:
 		return leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_UNSPECIFIED, false
 	}
@@ -376,7 +388,7 @@ func isSheddableLiveCommand(c *leapmuxv1.WorkerLiveCommand) bool {
 		return false
 	}
 	switch c.Command.(type) {
-	case *leapmuxv1.WorkerLiveCommand_UserNotification, *leapmuxv1.WorkerLiveCommand_TerminalSignal:
+	case *leapmuxv1.WorkerLiveCommand_UserNotification, *leapmuxv1.WorkerLiveCommand_TerminalSignal, *leapmuxv1.WorkerLiveCommand_AutomationNotice:
 		return true
 	default:
 		return false
@@ -410,7 +422,10 @@ func isRemovalOrOneShotStateUpdate(u *leapmuxv1.WorkerStateUpdate) bool {
 		*leapmuxv1.WorkerStateUpdate_TerminalRemoved,
 		*leapmuxv1.WorkerStateUpdate_TabPayloadRevoked,
 		*leapmuxv1.WorkerStateUpdate_UserNotificationCleared,
-		*leapmuxv1.WorkerStateUpdate_TabCloseFinished:
+		*leapmuxv1.WorkerStateUpdate_ReviewChanged,
+		*leapmuxv1.WorkerStateUpdate_TabCloseFinished,
+		*leapmuxv1.WorkerStateUpdate_AutomationRemoved,
+		*leapmuxv1.WorkerStateUpdate_AutomationRunsChanged:
 		return true
 	default:
 		return false
@@ -767,6 +782,15 @@ func gitRepoStateUpdate(toplevel string, status *leapmuxv1.GitRepoStatus) *leapm
 			},
 		},
 	}
+}
+
+// PublishReviewChanged tells the apps of the owner to read the review of a branch again.
+func (b *PrivateEventsBus) PublishReviewChanged(owner userid.UserID, repoRoot, branch string) {
+	b.PublishState(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: repoRoot, Branch: branch},
+		},
+	})
 }
 
 // PublishTabPayloadRegistered publishes the payload of a tab. details describes

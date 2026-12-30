@@ -84,7 +84,7 @@ func newOpenCodeLiveTurn(t *testing.T, held bool) *openCodeLiveTurn {
 		}
 	})
 	turn.agent = assemblyAgentWithServices(t, rpc, openCodeOrderedServices(turn.sink))
-	_, err := turn.agent.SendInput("lead prompt", nil)
+	_, err := turn.agent.SendInput(agent.Input{Text: "lead prompt"})
 	require.NoError(t, err)
 	_, err = turn.agent.SteerInput(openCodeTestSteerRequest("queued-steer", "steer prompt"))
 	require.NoError(t, err)

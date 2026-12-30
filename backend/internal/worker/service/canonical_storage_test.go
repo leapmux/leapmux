@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"testing"
 	"time"
@@ -294,6 +295,29 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		TabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
 	})
 	require.NoError(t, err)
+	// snoozed_until is Go-bound also. An acknowledgement clears it, so the snooze comes last.
+	_, err = queries.SnoozeTabAttention(ctx, gendb.SnoozeTabAttentionParams{
+		SnoozedUntil: sqltime.SQLiteNullTimeOf(now.Add(time.Hour)),
+		UpdatedAt:    sqltime.NewSQLiteTime(now),
+		TabID:        "agent-1",
+		TabType:      leapmuxv1.TabType_TAB_TYPE_AGENT,
+		ThroughSeq:   1,
+	})
+	require.NoError(t, err)
+
+	// review_marks.reviewed_at and review_draft_comments.created_at are Go-bound.
+	require.NoError(t, queries.PutReviewMark(ctx, gendb.PutReviewMarkParams{
+		UserID: "user", RepoRoot: "/repo", BranchName: "main", FilePath: "a.go", ReviewedAt: sqltime.NewSQLiteTime(now),
+	}))
+	_, err = queries.CreateReviewDraftComment(ctx, gendb.CreateReviewDraftCommentParams{
+		ID: "draft", UserID: "user", RepoRoot: "/repo", BranchName: "main", FilePath: "a.go", StartLine: 1, EndLine: 1,
+		Side: leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, Body: "comment", CreatedAt: sqltime.NewSQLiteTime(now),
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, queries.AddMemoryIncorporation(ctx, gendb.AddMemoryIncorporationParams{
+		TaskID: "task", OwnerUserID: "user", EntryID: "entry", CreatedAt: sqltime.NewSQLiteTime(now),
+	}))
 
 	// Usage tables: exercise every DATETIME column via sqlc queries so canonical UTC layout is verified.
 	require.NoError(t, queries.SetUsageRetentionDays(ctx, gendb.SetUsageRetentionDaysParams{
@@ -352,6 +376,44 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		RetryAfter:    sqltime.SQLiteNullTimeOf(now.Add(time.Minute)),
 		UpdatedAt:     sqltime.NewSQLiteTime(now),
 	}))
+
+	// The tables of the Automations bind the clock of the Worker in each column.
+	at := sqltime.NewSQLiteTime(now)
+	require.NoError(t, queries.InsertAutomation(ctx, gendb.InsertAutomationParams{
+		ID: "automation", OwnerUserID: "user", HubUrl: "https://hub.example.test", WorkspaceID: "workspace",
+		WorkspaceState: leapmuxv1.AutomationWorkspaceState_AUTOMATION_WORKSPACE_STATE_CREATING,
+		Spec:           []byte{}, CreatedAt: at,
+	}))
+	require.NoError(t, queries.KeepReplacedAutomationSpec(ctx, gendb.KeepReplacedAutomationSpecParams{
+		AutomationID: "automation", Spec: []byte{}, NextSpec: []byte{}, ReplacedBy: []byte{}, ReplacedAt: at,
+	}))
+	require.NoError(t, queries.SnoozeAutomationEntry(ctx, gendb.SnoozeAutomationEntryParams{
+		AutomationID: "automation", Entry: "paused", SnoozedUntil: at,
+	}))
+	require.NoError(t, queries.UpsertAutomationEvent(ctx, gendb.UpsertAutomationEventParams{
+		AutomationID: "automation", EventID: "time", NextDueAt: at, PlannedAt: sqltime.SQLiteNullTimeOf(now),
+	}))
+	require.NoError(t, queries.UpsertAutomationEvent(ctx, gendb.UpsertAutomationEventParams{
+		AutomationID: "automation", EventID: "check", NextDueAt: at, SolvedAfterRun: sql.NullInt64{Valid: true}, Failures: 1, FailingSince: sqltime.SQLiteNullTimeOf(now),
+	}))
+	require.NoError(t, queries.SetAutomationKeepRuns(ctx, gendb.SetAutomationKeepRunsParams{KeepRuns: 10, UpdatedAt: at}))
+	for _, runID := range []string{"run-of-user", "run-cleaned"} {
+		require.NoError(t, queries.InsertAutomationRun(ctx, gendb.InsertAutomationRunParams{
+			ID: runID, AutomationID: "automation", EventID: "time", PlannedAt: sqltime.SQLiteNullTimeOf(now), Status: leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_STARTING,
+			Title: "run", AgentID: runID + "-agent", InputID: runID + "-input", StartedAt: at,
+		}))
+	}
+	// These columns state the end of a run and the last Resume. The cleanup never claims a run with an
+	// input of the user, so one run cannot hold a value in each column.
+	finished := leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_FINISHED
+	for statement, args := range map[string][]any{
+		`UPDATE automations SET condition_failure = 'x', condition_failing_since = ?`:                                      {at},
+		`UPDATE automation_runs SET status = ?, ended_at = ?, released_at = ?, user_input_at = ? WHERE id = 'run-of-user'`: {finished, at, at, at},
+		`UPDATE automation_runs SET status = ?, ended_at = ?, released_at = ?, cleaned_at = ? WHERE id = 'run-cleaned'`:    {finished, at, at, at},
+	} {
+		_, err = sqlDB.ExecContext(ctx, statement, args...)
+		require.NoError(t, err)
+	}
 
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)

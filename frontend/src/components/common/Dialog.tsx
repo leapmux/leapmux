@@ -4,6 +4,7 @@ import { createEffect, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { motion } from '~/styles/tokens'
 import * as styles from './Dialog.css'
 import { IconButton, IconButtonState } from './IconButton'
+import { hostToasts } from './toastLayer'
 import { createViewerActions } from './viewerActions'
 import { ViewerHeader } from './ViewerHeader'
 
@@ -32,6 +33,8 @@ interface DialogProps {
   'headingTabIndex'?: number | undefined
   'initialFocus'?: (() => HTMLElement | null | undefined) | undefined
   'onClose': DialogCloseHandler
+  /** Each key that somebody presses in the dialog, also on its close button. */
+  'onKeyDown'?: ((event: KeyboardEvent) => void) | undefined
   'children': JSX.Element
 }
 
@@ -56,6 +59,7 @@ export const Dialog: Component<DialogProps> = (props) => {
   let unmounting = false
   let pointerDownOnBackdrop = false
   let closeTimer: ReturnType<typeof setTimeout> | undefined
+  let releaseToasts: (() => void) | undefined
   // Drives the `.closing` marker class -- see Dialog.css.ts for the
   // rules it triggers (dialog fade-out + backdrop exit keyframe).
   // Also doubles as a re-entrancy guard so a second Escape / backdrop
@@ -178,6 +182,7 @@ export const Dialog: Component<DialogProps> = (props) => {
 
   onMount(() => {
     dialogRef.showModal()
+    releaseToasts = hostToasts(dialogRef)
     // Absorb initial focus on the body container (tabindex=-1) by default so that
     // neither the close button nor any form control gains focus on open.
     // Callers can override this explicitly via `initialFocus` (e.g., to focus
@@ -192,6 +197,7 @@ export const Dialog: Component<DialogProps> = (props) => {
       clearTimeout(closeTimer)
     dialogRef.removeEventListener('keydown', handleKeyDown)
     dialogRef.removeEventListener('cancel', handleCancel)
+    releaseToasts?.()
     if (dialogRef.open) {
       dialogRef.close()
     }
@@ -232,6 +238,7 @@ export const Dialog: Component<DialogProps> = (props) => {
         ? ''
         : undefined}
       aria-label={props.title}
+      onKeyDown={event => props.onKeyDown?.(event)}
       onPointerDown={(e) => {
         // Only treat this as a backdrop press if the pointer went down directly
         // on the dialog element in the ::backdrop area. Presses that start

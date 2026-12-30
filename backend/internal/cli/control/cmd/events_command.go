@@ -77,6 +77,10 @@ workspaces. If --workspace also selects a workspace, the stream ends when
 the tab leaves it. The stream also ends when the selected tab closes or
 the selected workspace is deleted.
 
+An Automation needs no tab. With --kind automation, or one of its kinds, the
+stream watches every online Worker. Without --kind, it prints the events of
+the Automations only for the Workers that it watches anyway.
+
 The first stream.ready line reports the sources that the stream watches and
 which of them can deliver. Read the state that you need after it, such as
 "leapmux agent list". A new run without --checkpoint starts from
@@ -102,9 +106,10 @@ Use --checkpoint without --tab or --workspace to resume account events when
 checkpoint stores a separate position for each selected Worker event family
 and for the Hub layout when selected. A membership change can leave a gap in
 Worker history. The stream reports the gap before recording the new inventory.
-When --kind selects only Hub layout kinds (workspace.* or tab.*), an unscoped
---checkpoint uses a Hub-wide layout checkpoint so a workspace:read credential
-works without worker:read.
+When --kind selects only Hub layout kinds, such as workspace.created or
+tab.opened, an unscoped --checkpoint uses a Hub-wide layout checkpoint.
+workspace.renamed, tab.renamed, tab.status and the kinds of the Automations come
+from a Worker and have no replay, so --checkpoint does not print them.
 
 Use --workspace with --checkpoint to resume that workspace's committed
 Hub events. Resume with the same scope and kinds. For a deleted
@@ -145,8 +150,8 @@ type eventsOptions struct {
 }
 
 // checkpointDispatch selects which checkpoint scope runs for opts. Unscoped
-// Hub-only kind selections stay on layout so credentials with only
-// workspace:read do not require worker:read.
+// Hub-only kind selections stay on layout, because the Workers retain no history
+// for them.
 func checkpointDispatch(opts eventsOptions) string {
 	if opts.tab != "" {
 		return tabCheckpointScope
@@ -233,24 +238,29 @@ func runEvents(inv *cli.Invocation) (any, error) {
 			return nil, s.runLayoutCheckpointedEvents(ctx, clock, opts)
 		}
 	}
-	workspaceID, tabID, err := resolveEventScope(s, opts)
+	workspaceID, tabID, tabWorkspaceID, err := resolveEventScope(s, opts)
 	if err != nil {
 		return nil, err
 	}
 	channels := newSharedWorkerChannels(s.c)
+	titles := newTitleSource(s.c)
+	defer titles.close()
 	stream := newEventStream(eventStreamConfig{
-		printer:     newEventPrinter(inv.Printer, opts.filter, opts.limit),
-		clock:       quartz.NewReal(),
-		workspace:   workspaceID,
-		tabID:       tabID,
-		heartbeat:   opts.heartbeat,
-		timeout:     opts.timeout,
-		snapshot:    opts.snapshot,
-		noReconnect: opts.noReconnect,
+		printer:      newEventPrinter(inv.Printer, opts.filter, opts.limit),
+		clock:        quartz.NewReal(),
+		workspace:    workspaceID,
+		tabID:        tabID,
+		tabWorkspace: tabWorkspaceID,
+		heartbeat:    opts.heartbeat,
+		timeout:      opts.timeout,
+		snapshot:     opts.snapshot,
+		noReconnect:  opts.noReconnect,
 		// Keep the full layout snapshot from Hub even when scoped to one
 		// workspace so tabs moved out of the workspace emit tab.moved instead
 		// of tab.closed; eventStream.inScope filters output locally.
-		hubSession: hubUserEvents(s.c, nil),
+		hubSession:  hubUserEvents(s.c, nil),
+		readTitles:  titles.read,
+		ownWorkerID: titles.ownWorkerID,
 		workerSource: func(workerID string) workerFeedSource {
 			return workerFeedSourceWithChannels(s.c, workerID, channels)
 		},
@@ -260,16 +270,16 @@ func runEvents(inv *cli.Invocation) (any, error) {
 
 // resolveEventScope resolves the selectors with a deadline independent of the
 // stream's lifetime. A tab title or prefix searches the selected workspace.
-func resolveEventScope(s *session, opts eventsOptions) (workspaceID, tabID string, err error) {
+func resolveEventScope(s *session, opts eventsOptions) (workspaceID, tabID, tabWorkspaceID string, err error) {
 	if opts.workspace == "" && opts.tab == "" {
-		return "", "", nil
+		return "", "", "", nil
 	}
 	callSession := s.timed()
 	defer callSession.Close()
 	if opts.workspace != "" {
 		workspace, err := callSession.resolveOne(resolve.KindWorkspace, opts.workspace)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		workspaceID = workspace.ID
 	}
@@ -285,9 +295,12 @@ func resolveEventScope(s *session, opts eventsOptions) (workspaceID, tabID strin
 		}
 		tab, err := resolve.Canonical(callSession.ctx, listing, resolve.KindTab, opts.tab)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		tabID = tab.ID
+		if tab.Tab != nil {
+			tabWorkspaceID = tab.Tab.GetWorkspaceId()
+		}
 	}
-	return workspaceID, tabID, nil
+	return workspaceID, tabID, tabWorkspaceID, nil
 }

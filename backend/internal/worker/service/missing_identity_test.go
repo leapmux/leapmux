@@ -52,7 +52,9 @@ func TestOpenAgent_MissingIdentityFailsStartupAndReleasesInFlight(t *testing.T) 
 	svc, d, w := setupTestService(t, withRemoteIPC(ipc))
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: t.TempDir(),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: t.TempDir(),
+		},
 	}, w)
 
 	require.Empty(t, w.rejections())

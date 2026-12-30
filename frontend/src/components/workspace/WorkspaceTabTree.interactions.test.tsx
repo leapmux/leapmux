@@ -27,6 +27,7 @@ import { deferred, settle } from '~/test-support/async'
 import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/branchMenu'
 import { hoverForTooltip, unhoverTooltip } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
+import { TestWorkspaceTabTree } from '~/test-support/TestWorkspaceTabTree'
 import { reasonOf } from '~/test-support/tooltipReason'
 import * as iconButtonStyles from '../common/IconButton.css'
 import { label as workingTreeLabel } from '../common/WorkingTree.css'
@@ -39,7 +40,8 @@ import {
   rowWithRestingClusterAction,
   sidebarActions,
 } from '../tree/sidebarActions.css'
-import { WorkspaceTabTree } from './WorkspaceTabTree'
+import { formatGitOriginUrl } from './branchKeys'
+import { LEVEL_VAR } from './workspaceIndent'
 import { buildTree } from './workspaceTabTree.model'
 
 const repoGitStore = createRepoGitStore()
@@ -89,6 +91,7 @@ function seedRepo(
     toplevel,
     branch: git.branch ?? '',
     originUrl: git.originUrl ?? '',
+    repositoryKey: formatGitOriginUrl(git.originUrl ?? '').toLowerCase(),
     isWorktree: git.isWorktree ?? false,
     diffAdded: git.diffAdded ?? 0,
     diffDeleted: git.diffDeleted ?? 0,
@@ -161,7 +164,7 @@ describe('WorkspaceTabTree interactions', () => {
     Object.defineProperty(scroller, 'clientHeight', { value: 200 })
     const tabs = [makeTab(TabType.AGENT, 'editing', 'Original title')]
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={tabs}
         workspaceId="threshold"
         repoGitStore={repoGitStore}
@@ -195,7 +198,7 @@ describe('WorkspaceTabTree interactions', () => {
         scroller = el
       }}
       >
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={tabs}
           scroller={() => scroller}
@@ -238,7 +241,7 @@ describe('WorkspaceTabTree interactions', () => {
     const [target, setTarget] = createSignal<string>()
     renderTree(() => (
       <div ref={setScroller}>
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={tabs}
           scroller={scroller}
@@ -269,7 +272,7 @@ describe('WorkspaceTabTree interactions', () => {
     const scroller = document.createElement('div')
     Object.defineProperty(scroller, 'clientHeight', { value: 200 })
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs}
         scroller={() => scroller}
@@ -305,7 +308,7 @@ describe('WorkspaceTabTree interactions', () => {
     }
     const [locate, setLocate] = createSignal<typeof request>()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -344,7 +347,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('uses a 24px close button with a 14px icon', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Agent 1'),
@@ -373,7 +376,7 @@ describe('WorkspaceTabTree interactions', () => {
     const onTabClick = vi.fn()
     const onTabClose = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Agent 1'),
@@ -398,7 +401,7 @@ describe('WorkspaceTabTree interactions', () => {
     const onTabClick = vi.fn()
     const onClose = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.TERMINAL, 't1'),
@@ -428,7 +431,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('middle-clicking a tab row closes the tab', async () => {
     const onTabClose = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.TERMINAL, 't1', 'Terminal 1'),
@@ -451,7 +454,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('hides close controls for every tab type in archived mode', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Agent 1'),
@@ -474,7 +477,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('shows a leading closing spinner, marks the row closing, and disables close while a close is in flight', () => {
     const [closingKeys, setClosingKeys] = createSignal<Set<string>>(new Set([`${TabType.AGENT}:a1`]))
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -511,7 +514,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('renames non-file tabs when tabItemOps.onRename is provided', async () => {
     const onRename = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Agent 1'),
@@ -541,7 +544,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('does not enter rename mode without tabItemOps.onRename', async () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Agent 1'),
@@ -561,7 +564,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('keeps file tabs non-renamable even when onRename is provided', async () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.FILE, 'f1', 'readme.md'),
@@ -589,7 +592,7 @@ describe('WorkspaceTabTree interactions', () => {
       registeredReader = undefined
     })
     const view = renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[makeTab(TabType.AGENT, 'a1', 'Agent 1')]}
         activeTabKey={null}
@@ -635,7 +638,7 @@ describe('WorkspaceTabTree interactions', () => {
     let registeredReader: (() => boolean) | undefined
     const [drawerOpen, setDrawerOpen] = createSignal(true)
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[makeTab(TabType.AGENT, 'a1', 'Agent 1')]}
         activeTabKey={null}
@@ -675,7 +678,7 @@ describe('WorkspaceTabTree interactions', () => {
       const onTabClick = vi.fn()
       const onRename = vi.fn()
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[makeTab(TabType.AGENT, 'a1', 'Agent 1')]}
           activeTabKey={null}
@@ -729,7 +732,7 @@ describe('WorkspaceTabTree interactions', () => {
     const onTabClick = vi.fn()
     const onRename = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Agent 1'),
@@ -789,7 +792,7 @@ describe('WorkspaceTabTree interactions', () => {
     const onRename = vi.fn()
     const onClose = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Alpha'),
@@ -818,7 +821,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('ignores a browser dblclick whose preceding click landed on a different sidebar tab', () => {
     const onRename = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Alpha'),
@@ -874,7 +877,7 @@ describe('WorkspaceTabTree interactions', () => {
     }
     const [current, setCurrent] = createSignal<string | null>(tabKey(child))
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[root, child]}
         activeTabKey={current()}
@@ -924,7 +927,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('opens the branch menu and fires onChangeBranch with the row identity', async () => {
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -959,7 +962,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('fires each change item with its own git mode', async () => {
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -995,7 +998,7 @@ describe('WorkspaceTabTree interactions', () => {
     const branchActions = stubBranchRefActions()
     const startActions = stubWorkspaceStartActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1028,7 +1031,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('fires onDeleteBranch with the tabs in the branch group', async () => {
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1061,7 +1064,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('disables both branch actions when the row\'s worker is known offline', async () => {
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1098,7 +1101,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('leaves both branch actions enabled when the row\'s worker is online', async () => {
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1132,7 +1135,7 @@ describe('WorkspaceTabTree interactions', () => {
   it('leaves the branch actions enabled when worker liveness is unknown', async () => {
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1162,7 +1165,7 @@ describe('WorkspaceTabTree interactions', () => {
     const [online, setOnline] = createSignal(false)
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1201,7 +1204,7 @@ describe('WorkspaceTabTree interactions', () => {
       gitToplevel: offlineToplevel,
     } as Tab
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1254,7 +1257,7 @@ describe('WorkspaceTabTree interactions', () => {
     function renderArchived(archived: boolean) {
       const branchActions = stubBranchRefActions()
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[
             gitTab('a1'),
@@ -1306,7 +1309,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('hides the branch menu when no menu callbacks are supplied', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1336,7 +1339,7 @@ describe('WorkspaceTabTree interactions', () => {
     // path-info shape) regardless of which handler fired.
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTab('a1'),
@@ -1402,7 +1405,7 @@ describe('WorkspaceTabTree interactions', () => {
         diffDeleted: 12,
       })
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[
             {
@@ -1536,7 +1539,7 @@ describe('WorkspaceTabTree interactions', () => {
       for (const id of ['w1', 'w2'])
         seedRepo(id, toplevel, { branch: 'feature', originUrl: 'https://github.com/o/r.git', isWorktree: true })
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={(['w1', 'w2'] as const).map(id => ({
             type: TabType.AGENT,
@@ -1590,7 +1593,7 @@ describe('WorkspaceTabTree interactions', () => {
       const [info, setInfo] = createSignal<ReturnType<typeof workerInfo> | null>(null)
       seedRepo('w1', toplevel, { branch: 'feature', originUrl: 'https://github.com/o/r.git', isWorktree: true })
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[
             {
@@ -1638,7 +1641,7 @@ describe('WorkspaceTabTree interactions', () => {
     } as Tab
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[wtTab]}
         activeTabKey={null}
@@ -1705,7 +1708,7 @@ describe('WorkspaceTabTree interactions', () => {
     // no controlled-overlay API on BranchContextMenu, and no custom
     // toggle dance per row.
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTabOnBranch('a1', 'feature-1'),
@@ -1732,7 +1735,7 @@ describe('WorkspaceTabTree interactions', () => {
     // The per-row <Show when={!archived && ... ? branchActions : undefined}>
     // gate keeps the BranchContextMenu out of the DOM when no bundle is wired.
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTabOnBranch('a1', 'feature-1'),
@@ -1765,7 +1768,7 @@ describe('WorkspaceTabTree interactions', () => {
       gitToplevel: toplevel,
     } as Tab
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[detachedTab]}
         activeTabKey={null}
@@ -1787,7 +1790,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('does not mount any row menu in archived mode', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTabOnBranch('a1', 'feature-1'),
@@ -1813,7 +1816,7 @@ describe('WorkspaceTabTree interactions', () => {
     // The same guard `startEditing` applies, surfaced so the menu hides an item
     // that would do nothing rather than showing a dead one.
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.FILE, 'f1', 'readme.md'),
@@ -1837,7 +1840,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('offers no Rename when the tree has no rename handler', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a1', 'Agent'),
@@ -1859,7 +1862,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('mounts a context menu on each tab leaf', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTabOnBranch('a1', 'feature-1'),
@@ -1889,7 +1892,7 @@ describe('WorkspaceTabTree interactions', () => {
     // to misroute across rows.
     const branchActions = stubBranchRefActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           gitTabOnBranch('a1', 'feature-1'),
@@ -1998,7 +2001,7 @@ describe('WorkspaceTabTree interactions', () => {
       gitTabWithBranch('a2', 'feature'),
     ])
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -2074,7 +2077,7 @@ describe('WorkspaceTabTree interactions', () => {
       repoTab('b1', 'https://github.com/o/beta.git'),
     ])
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -2142,7 +2145,7 @@ describe('WorkspaceTabTree interactions', () => {
     const [tabs, setTabs] = createSignal<Tab[]>([initial])
 
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -2236,7 +2239,7 @@ describe('WorkspaceTabTree interactions', () => {
     ]
     const [tabs, setTabs] = createSignal<Tab[]>(before)
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -2290,7 +2293,7 @@ describe('WorkspaceTabTree interactions', () => {
     function renderTabs(initial: Tab[], isWorkerStreamOnline: (workerId: string) => boolean = () => true) {
       const [tabs, setTabs] = createSignal<Tab[]>(initial)
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={tabs()}
           activeTabKey={null}
@@ -2468,7 +2471,7 @@ describe('WorkspaceTabTree interactions', () => {
       const branchActions = stubBranchRefActions()
       const [tabs, setTabs] = createSignal<Tab[]>([bareAgent])
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={tabs()}
           activeTabKey={null}
@@ -2494,7 +2497,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('keeps colon-overlapping branch groups independent when one is toggled', async () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={collisionPairTabs()}
         activeTabKey={null}
@@ -2533,7 +2536,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     it('offers the repository block on the flattened checkout row', () => {
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[
             gitTab('a1'),
@@ -2556,7 +2559,7 @@ describe('WorkspaceTabTree interactions', () => {
     // worker's absolute path either does not exist here or is another directory.
     it('offers Reveal in file manager only once the tree says the worker is local', () => {
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[
             gitTab('a1'),
@@ -2576,7 +2579,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     it('hides the local-only rows when the tree says the worker is remote', () => {
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[
             gitTab('a1'),
@@ -2602,7 +2605,7 @@ describe('WorkspaceTabTree interactions', () => {
     // asserts: the same menu, from a gesture that never touches the trigger.
     it('opens from a right-click on the checkout row, without the kebab', async () => {
       renderTree(() => (
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[
             gitTab('a1'),
@@ -2650,7 +2653,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
   function leafIndents(): { id: string, indent: number }[] {
     return screen.getAllByTestId('tab-tree-leaf').map(el => ({
       id: el.getAttribute('data-tab-id') ?? '',
-      indent: Number.parseInt((el as HTMLElement).style.paddingLeft, 10),
+      indent: Number((el as HTMLElement).style.getPropertyValue(LEVEL_VAR)),
     }))
   }
 
@@ -2666,7 +2669,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
 
   it('indents a subagent row one level under its parent', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'root', 'Root'),
@@ -2687,7 +2690,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
 
   it('renders a subagent of a subagent two levels deep', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'root', 'Root'),
@@ -2704,12 +2707,12 @@ describe('WorkspaceTabTree subagent nesting', () => {
 
     const rows = leafIndents()
     expect(rows.map(r => r.id)).toEqual(['root', 'kid', 'grandkid'])
-    expect(rows.map(row => row.indent)).toEqual([20, 36, 52])
+    expect(rows.map(row => row.indent)).toEqual([1, 2, 3])
   })
 
   it('keeps a subagent flush with the roots when its parent tab is closed', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'other', 'Other'),
@@ -2735,7 +2738,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
       makeTab(TabType.AGENT, 'kid', 'Kid'),
     ])
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -2765,7 +2768,7 @@ describe('WorkspaceTabTree subagent nesting', () => {
 describe('WorkspaceTabTree tab status', () => {
   function renderTabs(tabs: () => Tab[]) {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -2834,7 +2837,7 @@ describe('WorkspaceTabTree tab status', () => {
     // Rendered here rather than through renderTabs: solid/reactivity rejects an
     // accessor handed to a plain helper.
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -2888,7 +2891,7 @@ describe('WorkspaceTabTree activity marker', () => {
 
   function renderTabs(tabs: () => Tab[], workspaceId: string) {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={null}
@@ -2941,7 +2944,7 @@ describe('WorkspaceTabTree activity marker', () => {
   it('rolls the marker up to a collapsed branch header inside its actionSlot', async () => {
     const startActions = stubWorkspaceStartActions()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           repoTab('a1', true),
@@ -3000,7 +3003,7 @@ describe('WorkspaceTabTree activity marker', () => {
     const scroller = document.createElement('div')
     Object.defineProperty(scroller, 'clientHeight', { value: 300 })
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs}
         scroller={() => scroller}
@@ -3045,7 +3048,7 @@ describe('WorkspaceTabTree activity marker', () => {
     const marked = { ...current, hasNotification: true }
     const [tabs, setTabs] = createSignal<Tab[]>([current])
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={tabs()}
         activeTabKey={tabKey(current)}
@@ -3085,7 +3088,7 @@ describe('WorkspaceTabTree activity marker', () => {
 describe('WorkspaceTabTree unified flat places', () => {
   it('renders DirectoryPlaceRow with FolderContextMenu for non-git working directories', async () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -3113,7 +3116,7 @@ describe('WorkspaceTabTree unified flat places', () => {
   it('renders ViewersPlaceRow without inline agent provenance for artifact and image tabs while keeping Jump to source agent', async () => {
     const onTabClick = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -3177,7 +3180,7 @@ describe('WorkspaceTabTree unified flat places', () => {
   it('omits inline agent provenance for both top-level and nested artifact tabs and supports Close All Viewers', async () => {
     const onCloseTabs = vi.fn()
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -3217,7 +3220,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     seedRepo('w1', '/repo/main', { branch: 'main', originUrl: 'https://github.com/o/app.git' })
     seedRepo('w1', '/repo/feat', { branch: 'feat', originUrl: 'https://github.com/o/app.git' })
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -3251,7 +3254,7 @@ describe('WorkspaceTabTree unified flat places', () => {
 
   it('hides Open child tab in the context menu of viewer tabs', () => {
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.IMAGE, 'img1', 'shot.png'),
@@ -3289,7 +3292,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     const select = vi.fn()
     const [tile, setTile] = createSignal('tile-1')
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -3337,7 +3340,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     const onReopenClosedTab = vi.fn()
     const [canReopen, setCanReopen] = createSignal(false)
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           makeTab(TabType.AGENT, 'a-reopen', 'Agent'),
@@ -3379,7 +3382,7 @@ describe('WorkspaceTabTree unified flat places', () => {
   it('disables only branch mutations on an unborn HEAD checkout while keeping New Agent enabled', async () => {
     seedRepo('w1', '/repo/empty', { branch: '', originUrl: '' })
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[
           {
@@ -3411,7 +3414,7 @@ describe('WorkspaceTabTree unified flat places', () => {
       workerId: 'w-flaky',
     } as Tab
     renderTree(() => (
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         repoGitStore={repoGitStore}
         tabs={[pendingTab]}
         activeTabKey={null}
@@ -3452,7 +3455,7 @@ it('keeps a pinned location actionable without fake children or a drop target', 
   } as unknown as CheckoutPinsStore
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[]}
         workspaceId="ws"
         activeTabKey={null}
@@ -3486,7 +3489,7 @@ it('updates the explanation when the same pin fails a different identity check',
   } as unknown as CheckoutPinsStore
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[]}
         workspaceId="ws"
         activeTabKey={null}
@@ -3525,7 +3528,7 @@ it('opens the unavailable pin menu from the row and restores workspace focus aft
     <div data-testid="workspace-item-ws">
       <button type="button"><span data-testid="workspace-title">My workspace</span></button>
       <CheckoutPinsContext.Provider value={pins}>
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           tabs={[]}
           workspaceId="ws"
           activeTabKey={null}
@@ -3620,7 +3623,7 @@ it('does not move focus in the next account when a prior unpin finishes', async 
         </button>
         <Show when={originalAccount()} fallback={<button type="button">Next account</button>}>
           <CheckoutPinsContext.Provider value={pins}>
-            <WorkspaceTabTree
+            <TestWorkspaceTabTree
               tabs={[]}
               workspaceId="ws"
               activeTabKey={null}
@@ -3663,7 +3666,7 @@ it('updates diff stats on a pin-only checkout when its exact status changes', ()
   } as unknown as CheckoutPinsStore
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[]}
         workspaceId="ws"
         activeTabKey={null}
@@ -3702,7 +3705,7 @@ it.each(['checkout', 'folder'])('disables location launch and pin preparation on
       }
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[tab]}
         workspaceId="ws"
         activeTabKey={null}
@@ -3747,7 +3750,7 @@ it('reads the current Worker status when a pinned folder scrolls back into view'
   } as unknown as CheckoutPinsStore
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[]}
         workspaceId="ws"
         largeSection
@@ -3803,7 +3806,7 @@ it('targets each checkout and folder action with its own Worker and pin', () => 
   const branchActions = stubBranchRefActions()
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[]}
         workspaceId="ws"
         activeTabKey={null}
@@ -3896,7 +3899,7 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
     workerId,
   })
   renderTree(() => (
-    <WorkspaceTabTree
+    <TestWorkspaceTabTree
       repoGitStore={repoGitStore}
       tabs={[
         pendingTab('a1', 'w-ssh'),
@@ -3989,7 +3992,7 @@ it('skips resolvePendingReason on hydrated workspaces and preserves PendingPlace
 
   const [tabs, setTabs] = createSignal<Tab[]>([hydratedTab])
   renderTree(() => (
-    <WorkspaceTabTree
+    <TestWorkspaceTabTree
       repoGitStore={repoGitStore}
       tabs={tabs()}
       activeTabKey={null}
@@ -4050,7 +4053,7 @@ it('shows Offline beside a pinned checkout only while its Worker is offline', ()
   } as unknown as CheckoutPinsStore
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[]}
         workspaceId="ws"
         activeTabKey={null}
@@ -4126,7 +4129,7 @@ it('keeps pinned home and directory labels tildified and stable across offline a
   } as unknown as CheckoutPinsStore
   renderTree(() => (
     <CheckoutPinsContext.Provider value={pins}>
-      <WorkspaceTabTree
+      <TestWorkspaceTabTree
         tabs={[]}
         workspaceId="ws"
         activeTabKey={null}
@@ -4238,7 +4241,7 @@ it('marks working agent and terminal icons in WorkspaceTabTree and updates in pl
   ])
   const [archived, setArchived] = createSignal(false)
   renderTree(() => (
-    <WorkspaceTabTree
+    <TestWorkspaceTabTree
       repoGitStore={repoGitStore}
       tabs={tabs()}
       activeTabKey={null}
@@ -4343,7 +4346,7 @@ it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses dup
   try {
     renderTree(() => (
       <WorkerRegistryProvider registry={registry}>
-        <WorkspaceTabTree
+        <TestWorkspaceTabTree
           repoGitStore={repoGitStore}
           tabs={[rootTab, childW2, grandChildW2, grandChildW1]}
           activeTabKey={null}
@@ -4436,7 +4439,7 @@ it('renders data-attention-mode and muted/delegated indicators reactively on tab
 
   const [tabs, setTabs] = createSignal<Tab[]>([normalAgent, delegatedChild, mutedAgent])
   renderTree(() => (
-    <WorkspaceTabTree
+    <TestWorkspaceTabTree
       repoGitStore={repoGitStore}
       tabs={tabs()}
       activeTabKey={tabKey(delegatedChild)}
@@ -4476,7 +4479,7 @@ it('renders inline pin indicator without hover close, blocks middle-click, and p
   const unpinnedTab: Tab = { ...makeTab(TabType.AGENT, 'u1', 'Regular Agent'), workerId: 'w1', workingDir: '/tmp/work', pinned: false }
 
   renderTree(() => (
-    <WorkspaceTabTree
+    <TestWorkspaceTabTree
       repoGitStore={repoGitStore}
       tabs={[unpinnedTab, pinnedTab]}
       activeTabKey={null}
@@ -4530,7 +4533,7 @@ it('skips pinned viewers in Close All Viewers and disables the action when every
   const [tabs, setTabs] = createSignal<Tab[]>([pinnedArtifact, unpinnedImage])
 
   renderTree(() => (
-    <WorkspaceTabTree
+    <TestWorkspaceTabTree
       repoGitStore={repoGitStore}
       tabs={tabs()}
       activeTabKey={null}

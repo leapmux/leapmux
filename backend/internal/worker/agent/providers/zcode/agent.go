@@ -212,6 +212,9 @@ type Agent struct {
 	// stopWindow ends a turn whose stop the app-server accepted and then never
 	// reported. Guarded by a.Mu. See stoppedTurnWindow and armStoppedZCodeTurnLocked.
 	stopWindow stoppedTurnWindow
+	// runTrust replaces the workspace-trust question for an agent of a run. It is
+	// set before the process starts and never changes.
+	runTrust *agent.RunTrust
 	// A public admission hint requests a typed conversation snapshot. The
 	// review keeps the declarations of the question until the answer arrives.
 	declinedMCP   map[zcodeMCPGrant]bool
@@ -470,8 +473,11 @@ const (
 // It returns on the app-server's `{accepted:true}` acknowledgement and NEVER waits
 // for the turn -- the Agent.SendInput contract. A refusal because a turn is already
 // running is retried briefly, because it is transient by construction.
-func (a *Agent) SendInput(content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(nil, content, attachments)
+//
+// The block of the shared memory stands behind the text. ZCode gives only the first 1,200 characters
+// of the first message to the model that makes the title, and the memory alone is longer.
+func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputForSession(nil, providerkit.AppendMemory(input), input.Attachments)
 }
 
 // CompactContext starts ZCode's native asynchronous context summary.
@@ -763,6 +769,6 @@ func classifyZCodeDeliveryError(method string, err error) error {
 	return fmt.Errorf("%w: ZCode did not confirm %s delivery: %w", agent.ErrDeliveryUncertain, method, err)
 }
 
-func (a *Agent) SendInputForSession(sessionID, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(&sessionID, content, attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+	return a.sendInputForSession(&sessionID, providerkit.AppendMemory(input), input.Attachments)
 }

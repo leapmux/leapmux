@@ -3,7 +3,7 @@ title: "Présentation de LeapMux"
 description: "LeapMux exécute de nombreux agents de programmation côte à côte sur vos ordinateurs. Découvrez ce qu’il vous apporte, ce qu’il n’est pas et ce qu’il vous faut."
 type: docs
 weight: 1
-source_blob: c1bbdb0606bf71db28d49e31ef36bcef74632587
+source_blob: b73b3fd866497ae93b4ca695c54ba916e0e5a9e3
 ---
 
 LeapMux exécute plusieurs agents de programmation côte à côte sur des ordinateurs qui vous appartiennent. Vous les pilotez tous depuis une seule fenêtre : l’application de bureau ou un navigateur web.
@@ -21,7 +21,7 @@ Dans un terminal, un seul agent de programmation fonctionne bien. Avec trois ou 
 - **Vos outils à côté de la discussion :** les terminaux, les diffs, les onglets de navigateur et les rapports enregistrés s’ouvrent dans des tuiles que vous organisez.
 - **Un travail que vous retrouvez :** après un redémarrage, vos onglets, votre disposition et vos conversations sont toujours là.
 - **Toutes vos machines dans une seule fenêtre :** un agent peut aussi s’exécuter sur un serveur ou sur un autre ordinateur, et vous pouvez lui répondre depuis votre téléphone. Le trafic entre vous et vos agents est chiffré de bout en bout.
-- **Automatisation :** avec la commande `leapmux`, un script ou un agent peut démarrer d’autres agents, les attendre et lire leurs réponses.
+- **Automatisations et ligne de commande :** planifiez des agents ou démarrez-les lorsqu’une vérification échoue avec les [automatisations](/docs/automations/), ou pilotez des agents depuis des scripts et la CI avec la commande `leapmux`.
 
 ## Ce que LeapMux n’est pas {#what-leapmux-is-not}
 

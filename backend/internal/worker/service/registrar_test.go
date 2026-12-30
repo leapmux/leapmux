@@ -34,17 +34,19 @@ func testWorkerMethod(procedure string, scope leapmuxv1.Scope, streaming bool) r
 // proto declares them, so a registrar built with newRegistrar would panic on
 // each one; testLookup supplies them and falls back to the real declarations.
 var testProcedures = map[string]rpcaccess.Method{
-	"ProbeAgent":         testWorkerMethod("ProbeAgent", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"ProbeAgentID":       testWorkerMethod("ProbeAgentID", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"ProbeTerm":          testWorkerMethod("ProbeTerm", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"ProbeRestart":       testWorkerMethod("ProbeRestart", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"slow-probe":         testWorkerMethod("slow-probe", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"Dup":                testWorkerMethod("Dup", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"ProbeInvalid":       testWorkerMethod("ProbeInvalid", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"ProbeInvalidStream": testWorkerMethod("ProbeInvalidStream", leapmuxv1.Scope_SCOPE_WORKER_READ, true),
-	"PayloadLogProbe":    testWorkerMethod("PayloadLogProbe", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
-	"ProbeAgentWrite":    testWorkerMethod("ProbeAgentWrite", leapmuxv1.Scope_SCOPE_AGENT_WRITE, false),
-	"ProbeTerminalWrite": testWorkerMethod("ProbeTerminalWrite", leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, false),
+	"ProbeAgent":           testWorkerMethod("ProbeAgent", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"ProbeAgentID":         testWorkerMethod("ProbeAgentID", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"ProbeTerm":            testWorkerMethod("ProbeTerm", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"ProbeRestart":         testWorkerMethod("ProbeRestart", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"slow-probe":           testWorkerMethod("slow-probe", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"Dup":                  testWorkerMethod("Dup", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"ProbeInvalid":         testWorkerMethod("ProbeInvalid", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"ProbeInvalidStream":   testWorkerMethod("ProbeInvalidStream", leapmuxv1.Scope_SCOPE_WORKER_READ, true),
+	"PayloadLogProbe":      testWorkerMethod("PayloadLogProbe", leapmuxv1.Scope_SCOPE_WORKER_READ, false),
+	"ProbeAgentWrite":      testWorkerMethod("ProbeAgentWrite", leapmuxv1.Scope_SCOPE_AGENT_WRITE, false),
+	"ProbeTerminalWrite":   testWorkerMethod("ProbeTerminalWrite", leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, false),
+	"ProbeMemoryWrite":     testWorkerMethod("ProbeMemoryWrite", leapmuxv1.Scope_SCOPE_MEMORY_WRITE, false),
+	"ProbeAutomationWrite": testWorkerMethod("ProbeAutomationWrite", leapmuxv1.Scope_SCOPE_AUTOMATION_WRITE, false),
 }
 
 func testLookup(procedure string) (rpcaccess.Method, bool) {
@@ -568,17 +570,30 @@ func TestPrivateLocationLogs(t *testing.T) {
 	}
 }
 
-// A procedure that can change an agent or a terminal must state which agents may call it,
+// A procedure that can change an agent, a terminal, or the memory must state which agents may call it,
 // and its registration must apply that rule. A handler that forgets either one would let
 // an agent decide its own permissions, so the Worker must not start.
 func TestRegisterRequiresTheRuleForAgents(t *testing.T) {
 	t.Parallel()
 	svc, _, _ := setupTestService(t)
 	nothing := func(context.Context, channel.Caller, *leapmuxv1.AnswerControlRequest, channel.ResponseWriter) {}
-	for _, procedure := range []string{"ProbeAgentWrite", "ProbeTerminalWrite"} {
+	for _, procedure := range []string{"ProbeAgentWrite", "ProbeTerminalWrite", "ProbeMemoryWrite", "ProbeAutomationWrite"} {
 		o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
-		assert.PanicsWithValue(t, "worker method "+procedure+" needs an entry in agentRules exactly when its scope changes an agent or a terminal", func() {
+		assert.PanicsWithValue(t, "worker method "+procedure+" needs an entry in agentRules or in userOnlyProcedures when its scope changes an agent, a terminal, the memory, or an Automation, and none in agentRules otherwise", func() {
 			registerOwnerGuarded(o, procedure, dispatchPlain, nothing)
+		})
+	}
+	for procedure := range userOnlyProcedures {
+		o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
+		assert.PanicsWithValue(t, "worker method "+procedure+" needs registerUserOnly exactly when it stands in userOnlyProcedures", func() {
+			registerOwnerGuarded(o, procedure, dispatchPlain, nothing)
+		})
+		assert.NotContains(t, agentRules, procedure)
+	}
+	for _, procedure := range []string{"ProbeAgent", "ProbeAgentWrite", leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure} {
+		o := newTestRegistrar(channel.NewDispatcher(), svc).ownerOnly()
+		assert.PanicsWithValue(t, "worker method "+procedure+" needs registerUserOnly exactly when it stands in userOnlyProcedures", func() {
+			registerUserOnly(o, procedure, dispatchPlain, nothing)
 		})
 	}
 	const restricted = leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure

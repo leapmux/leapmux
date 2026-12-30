@@ -17,7 +17,7 @@ import (
 	"github.com/leapmux/leapmux/util/version"
 )
 
-// The worker enables these Codex CLI features at launch.
+// The worker states these Codex CLI features at launch.
 const (
 	codexMemoriesFeature          = "memories"
 	codexMultiAgentV2Feature      = "multi_agent_v2"
@@ -134,7 +134,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 
 	// 4. Send "thread/start", "thread/resume", or "thread/fork" request.
-	threadParams := codexThreadParams(opts.Model(), opts.WorkingDir, permissions, a.serviceTier)
+	threadParams := codexThreadParams(opts.Model(), opts.WorkingDir, permissions, a.serviceTier, a.developerInstructions(opts.WorkingDir, opts.MemoryStartText, timeout))
 
 	// The method is the label that FormatStartupError prefixes the failure with.
 	threadMethod := "thread/start"
@@ -260,7 +260,7 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 		StripEnvKeys: []string{"CODEX_CI"},
 		// Enable the features that LeapMux requires for each app-server process.
 		// Code mode interruption must cancel nested tools as well as the model turn.
-		BaseArgs:   codexBaseArgs(),
+		BaseArgs:   codexBaseArgs(opts),
 		WorkingDir: opts.WorkingDir,
 	})
 	if err != nil {
@@ -351,10 +351,16 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 // reader and lifecycle own. No daemon or proxy lifecycle command belongs here
 // -- those serve Codex's own shared-daemon mode, which keeps a process that no
 // tab owns.
-func codexBaseArgs() []string {
+//
+// The own memory of Codex is on, unless the shared memory of LeapMux takes its place.
+func codexBaseArgs(opts agent.Options) []string {
+	ownMemory := "--enable"
+	if opts.SharedMemory {
+		ownMemory = "--disable"
+	}
 	return []string{
 		"--enable", codexMultiAgentV2Feature,
-		"--enable", codexMemoriesFeature,
+		ownMemory, codexMemoriesFeature,
 		"--enable", codexCodeModeInterruptFeature,
 		"app-server",
 		"--listen", "stdio://",

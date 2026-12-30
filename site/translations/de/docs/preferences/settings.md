@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
+source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -34,7 +34,7 @@ Sie können einer Einstellung des Kontos auf einem Gerät auch einen anderen Wer
 
 Die Einstellung zeigt nun **Overridden on this device**. Um wieder den Wert Ihres Kontos zu verwenden, klicken Sie unter der Einstellung auf **Reset**.
 
-Die Kategorien **Account**, **Apps** und **Keyboard Shortcuts** gelten immer für das ganze Konto. Für ein einzelnes Gerät können Sie darin keine abweichenden Werte festlegen.
+Die Kategorien **Account**, **Apps**, **Agents**, **Memory** und **Keyboard Shortcuts** gelten immer für das ganze Konto. Für ein einzelnes Gerät können Sie darin keine abweichenden Werte festlegen.
 
 Wenn Sie die Websitedaten eines Browsers löschen, löschen Sie auch die Werte dieses Geräts. Die Werte Ihres Kontos bleiben erhalten.
 
@@ -50,6 +50,7 @@ Wenn Sie die Websitedaten eines Browsers löschen, löschen Sie auch die Werte d
 | **Terminal theme** | Konto | **Default (Dimidium)**, **Dark** | Legt die Farben von Terminals fest. **Match UI** folgt dem Farbschema der App. |
 | **Syntax theme** | Konto | **Match UI** | Legt die Farben von Code in Chats, Diffs und Dateien fest. |
 | **Diff view** | Konto | **Unified** | Zeigt einen Diff in einer Spalte (**Unified**) oder in zwei Spalten (**Side by side**), in einem Chat und in einem Datei-Tab, den Sie öffnen. Ein bereits geöffneter Datei-Tab behält sein Layout. |
+| **Compact indentation** | Konto | Aus | Rückt jede Ebene der Bäume in den Seitenleisten um 8 statt 16 Pixel ein, damit lange Titel mehr Platz haben. |
 | **Custom UI fonts** | Konto | Aus | Verwendet Ihre eigenen Schriftarten für die App. |
 | **UI font stack** | Konto | Leer | Führt diese Schriftarten auf. Erscheint, wenn **Custom UI fonts** eingeschaltet ist. |
 | **Custom monospace fonts** | Konto | Aus | Verwendet Ihre eigenen Schriftarten für Terminals und Code. |
@@ -101,9 +102,23 @@ Sie können diese Einstellungen auch dort ändern, wo Sie sie verwenden:
 
 ## Agents {#agents}
 
-In dieser Kategorie prüfen Sie, ob jeder Coding-Agent auf jedem Ihrer Rechner starten kann (**Agents on your Workers**).
+In dieser Kategorie legen Sie den Standard-Agent, das Standardmodell, den Denkaufwand und die Berechtigungen für neue Agents fest und prüfen, ob jeder Coding-Agent auf Ihren Rechnern starten kann.
 
-{{< screenshot src="preferences-agents" alt="Der Bereich Agents in Preferences zeigt einen Rechner, der online ist, und einen Rechner, der offline ist. Beim Rechner, der online ist, sind Claude Code als bereit, Codex als nicht angemeldet mit aufgeklapptem Hinweis und aufgeklappten Details sowie eine Liste Not installed zu sehen." caption="Klappen Sie einen Rechner auf, der online ist, um seine installierten Agents zu prüfen und zu sehen, was einen Agent blockiert." >}}
+{{< screenshot src="preferences-agents" alt="Der Bereich Agents in Preferences zeigt oben Launch defaults mit den Zeilen New agent tabs, Agents that an agent opens und New automations, gefolgt von Agents on your Workers mit einem Rechner, der online ist, und einem Rechner, der offline ist" caption="Legen Sie oben die Startstandards fest und klappen Sie darunter einen Rechner auf, der online ist, um seine installierten Agents zu prüfen." >}}
+
+### Startstandards {#launch-defaults}
+
+**Launch defaults** legt den Start-Agent, das Modell, den Denkaufwand und die Berechtigungen für neue Agents auf allen Ihren Rechnern fest. Ihre Rechner speichern diese Werte im gemeinsamen Kontospeicher. Um sie zu ändern, muss daher ein Rechner online sein. Siehe [Startstandards](/docs/agents/permissions/#launch-defaults).
+
+| Einstellung | Standardwert | Wirkung |
+| --- | --- | --- |
+| **New agent tabs** | **Smart**-Berechtigungen | Legt den Standard-Agent, das Modell, den Denkaufwand und die Berechtigungen für Agents fest, die Sie über den Launcher oder mit `leapmux agent open` öffnen. |
+| **Agents that an agent opens** | **Smart**-Berechtigungen | Legt die Standardwerte für untergeordnete Agents und prüfende Agents fest, die ein anderer Agent öffnet. |
+| **New automations** | **Smart**-Berechtigungen | Füllt Agent, Modell, Denkaufwand und Berechtigungen im Formular **New Automation** vorab aus. Bestehende Automatisierungen ändern sich nicht. |
+
+Jede Zeile bietet eine optionale Auswahl für Agent und Modell, ein optionales Auswahlfeld für den Denkaufwand (aktiv, sobald ein Agent ausgewählt ist) sowie die Berechtigungen **Agent’s Default**, **Smart** oder **Bypass**. Wenn zwei oder mehr Rechner online sind, können Sie mit **Models from** Modelle eines anderen Rechners prüfen. Programme ohne **Smart**-Modus starten in ihrem eigenen Standardmodus, wenn **Smart** ausgewählt ist.
+
+### Agents auf Ihren Workern {#agents-on-your-workers}
 
 - Klappen Sie einen Rechner auf, der online ist, um seine installierten Agents zu prüfen, oder klicken Sie auf **Check All**, um jeden Rechner zu prüfen, der online ist.
 - Jede Agent-Zeile zeigt Bereitschaftsstatus, Version, Shell-Alias oder Pfade zu ausführbaren Dateien, Anmeldestatus, relevante Umgebungsvariablen, verfügbare Modelle und einen Hinweis, wenn etwas den Agent blockiert.
@@ -111,6 +126,16 @@ In dieser Kategorie prüfen Sie, ob jeder Coding-Agent auf jedem Ihrer Rechner s
 
 Eine Prüfung startet das Programm jedes Agents und beendet es wieder, ohne eine Nachricht an ein Modell zu senden. Eine Prüfung von Hermes kann sein Gateway starten, das danach weiterläuft.
 
+## Gedächtnis (Memory) {#memory}
+
+Diese Einstellungen steuern das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) Ihrer Agents. LeapMux speichert die Einstellungen auf Ihren Rechnern. Um sie zu ändern, muss deshalb mindestens ein Rechner online sein. Die Einstellungen gelten für das ganze Konto.
+
+| Einstellung | Standardwert | Wirkung |
+| --- | --- | --- |
+| **Shared memory** | Aus | Gibt den Agents in LeapMux ein gemeinsames Gedächtnis. Claude Code, Codex und Muse Code starten dann in LeapMux ohne ihr eigenes Gedächtnis. |
+| **Their own memories** | | Importiert die Notizen, die die Agent-Programme auf Ihren Rechnern speichern, oder eine exportierte Datei. |
+| **Where LeapMux keeps it** | | Zeigt jeden Rechner und ob dessen Kopie auf dem neuesten Stand ist. |
+| **Entries** | | Öffnet das Gedächtnis. |
 ## Entwicklertools (Developer Tools) {#developer-tools}
 
 Über diese Kategorie installieren Sie zwei Dinge auf jedem Ihrer Rechner:

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createEffect, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { stubRect } from '~/test-support/clipStub'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
@@ -280,6 +280,31 @@ describe('tooltip', () => {
     ))
 
     expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'Explicit label')
+  })
+
+  it('leaves a name that its target drops during the first render', () => {
+    const [name, setName] = createSignal<string | undefined>('Review: Token store')
+    render(() => {
+      // A measurement of the first render can change what the button says.
+      createEffect(() => setName(undefined))
+      return <Tooltip text="Allow only this request"><button aria-label={name()}>Allow</button></Tooltip>
+    })
+    expect(screen.getByRole('button', { name: 'Allow' })).not.toHaveAttribute('aria-label')
+  })
+
+  it('gives its target the own name back, also a new one', () => {
+    const [name, setName] = createSignal('First')
+    const [label, setLabel] = createSignal<string>()
+    render(() => <Tooltip text="Text" {...(label() !== undefined && { ariaLabel: label()! })}><button aria-label={name()}>x</button></Tooltip>)
+    setLabel('From the tooltip')
+    expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'From the tooltip')
+    setLabel(undefined)
+    expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'First')
+    setName('Second')
+    expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'Second')
+    setLabel('Again')
+    setLabel(undefined)
+    expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'Second')
   })
 
   it('leaves visible text targets without an aria-label by default', () => {

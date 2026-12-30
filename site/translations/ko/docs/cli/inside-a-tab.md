@@ -3,7 +3,7 @@ title: "탭 안에서 쓰는 명령"
 description: "LeapMux의 탭이 에이전트나 스크립트에 제공하는 것(leapmux 명령, 로그인, 임시 파일용 폴더)과 탭에서 할 수 없는 일을 설명합니다."
 type: docs
 weight: 5
-source_blob: 842bab95934d4e37bb3a0b7f406a9faaab2d180f
+source_blob: 0238efa7d33c29ffbc10dfc21a44c30b812365ce
 ---
 
 LeapMux의 탭에서 실행되는 에이전트나 스크립트는 아무런 설정 없이 `leapmux` 명령을 쓸 수 있습니다. 이 페이지에서는 탭이 명령에 무엇을 제공하고 무엇을 거부하는지, 그리고 스크립트가 작업 상황을 사용자에게 알리는 방법을 설명합니다.
@@ -30,11 +30,12 @@ LeapMux는 이 정보를 `LEAPMUX_CONTROL_TAB_ID` 같은 환경 변수로 전달
 탭의 자격 증명으로 할 수 있는 일은 사용자 본인이 로그인했을 때보다 적습니다.
 
 - **관리:** `leapmux admin`은 탭 안에서 실행되지 않습니다.
-- **워크스페이스:** 탭은 워크스페이스를 만들거나, 이름을 바꾸거나, 보관하거나, 삭제할 수 없습니다.
+- **워크스페이스:** 탭은 일반 워크스페이스를 만들거나, 이름을 바꾸거나, 보관하거나, 삭제할 수 없습니다. [자동화](/docs/automations/)를 만들거나 수정하거나 삭제하면 Worker를 통해 그 자동화의 자체 워크스페이스가 만들어지거나, 이름이 바뀌거나, 삭제됩니다.
 - **사용자 계정:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key`, `leapmux worker email-instructions`는 탭의 자격 증명을 사용하지 않습니다. LeapMux가 Solo 모드로 실행되는 컴퓨터에서는 작동합니다. 다른 컴퓨터에서 쓰려면 그 컴퓨터에서 `leapmux auth login`을 먼저 실행해야 합니다. 그 뒤에는 그 컴퓨터의 에이전트도 이 로그인을 사용할 수 있습니다.
 - **다른 Hub:** `leapmux browser`와 아티팩트를 게시하는 각 명령은 이 탭을 대신해 동작하므로 `--hub`를 거부합니다. `leapmux artifact publish`, `leapmux artifact revise`, `leapmux artifact group publish`, 파일이나 매니페스트를 지정한 `leapmux artifact group revise`, `leapmux artifact group create`가 이에 해당합니다. 다른 명령에 `--hub`를 쓰면 사용자 본인의 로그인을 사용합니다.
 - **SSH 컴퓨터:** `leapmux ssh list`와 `leapmux ssh get`만 작동합니다. `--ssh`를 쓰는 명령은 이미 연결된 컴퓨터만 사용할 수 있습니다.
-- **자신의 권한:** 에이전트는 자신이 한 질문과 승인 요청에 스스로 답할 수 없습니다. 자신의 모델과 추론 강도는 바꿀 수 있지만, 권한은 바꿀 수 없습니다. `/clear`와 `/compact`를 제외하면 자신에게 슬래시 명령을 보낼 수도 없습니다. 그 에이전트가 연 터미널이나 다른 에이전트도 이 중 어느 것도 대신 해 줄 수 없습니다. 하지만 에이전트는 자신을 연 에이전트만 아니면 다른 에이전트에게는 이 모든 일을 할 수 있습니다.
+- **자신의 권한:** 에이전트는 자신이 한 질문과 승인 요청에 스스로 답할 수 없습니다. 자신의 모델과 추론 강도는 바꿀 수 있지만, 권한은 바꿀 수 없습니다. `/clear`와 `/compact`를 제외하면 자신에게 슬래시 명령을 보낼 수도 없습니다. 그 에이전트가 연 터미널이나 다른 에이전트, 또는 그 에이전트가 만들거나 변경한 자동화도 이 중 어느 것도 대신 해 줄 수 없습니다. 하지만 에이전트는 자신을 연 에이전트만 아니면 다른 에이전트에게는 이 모든 일을 할 수 있습니다.
+- **공유 메모리의 규칙:** 에이전트는 [공유 메모리](/docs/workspace/shared-memory/)를 읽고 항목, 역할, 지침, 공유 메모리 설정, 시작 기본값을 변경할 수 있습니다. 영향이 큰 항목 변경과 역할, 지침, 공유 메모리 설정, 시작 기본값의 모든 변경은 공유 메모리가 꺼져 있는 동안에도 바로 적용되며, [확인이 필요한 탭](/docs/workspace/attention/)에 검토 카드가 표시됩니다. 에이전트는 검토 카드를 닫거나 다시 알림으로 미룰 수 없고, 원격 저장소 변경이나 파일 일치 질문에 답하거나, 저장소를 연결하거나, 메모를 가져올 수도 없습니다.
 - **자기 자신:** 탭은 `--allow-self`를 쓸 때만 자신을 닫거나 다시 시작할 수 있습니다.
 
 이 자격 증명으로 접근할 수 있는 범위는 [신뢰 모델](/docs/security/trust-model/)에서 설명합니다.
@@ -69,7 +70,7 @@ LeapMux도 다음 폴더를 직접 사용합니다.
 | `uploads` | LeapMux가 에이전트를 위해 저장한 첨부 파일 | 예 |
 | `ledgers` | 에이전트가 긴 작업을 하는 동안 쓰는 메모 | 예 |
 | `tmp` | 임시 파일 | 예 |
-| `conf` | 지금은 비어 있습니다. 팀이 커밋하는 설정을 위해 LeapMux가 예약해 둔 폴더입니다. | 아니요 |
+| `conf` | [저장소 역할](/docs/workspace/shared-memory/#share-roles-in-a-repository)을 위한 `roles.yaml`처럼 Git에 커밋하는 팀 설정 | 아니요 |
 
 LeapMux는 앞의 네 폴더를 `.git/info/exclude`에 추가합니다. 이 파일은 내 저장소 사본에만 있는 무시 목록입니다. `.gitignore`는 바뀌지 않습니다.
 

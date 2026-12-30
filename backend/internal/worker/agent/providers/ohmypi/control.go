@@ -1,6 +1,7 @@
 package ohmypi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -45,6 +46,8 @@ type dialogHeader struct {
 	HTML string `json:"html"`
 	// PlanFilePath is the file of the plan that a plan approval asks about.
 	PlanFilePath string `json:"planFilePath"`
+	// ToolCallID is the call that a tool approval asks about, when omp states it.
+	ToolCallID string `json:"toolCallId"`
 }
 
 type pendingDialog struct {
@@ -172,6 +175,7 @@ func (a *Agent) publishDialog(head dialogHeader, raw []byte) {
 		a.openDialogs = make(map[string]*pendingDialog)
 	}
 	bypass := a.approvalMode == contracts.OhMyPiApprovalModeYolo && head.isToolApproval()
+	needPlanRefresh := head.isPlanApproval() && !a.planMode
 	frame := append([]byte(nil), raw...)
 	pending := &pendingDialog{header: head, raw: frame, payload: frame, ready: bypass, publicationDone: make(chan struct{})}
 	if reply := a.replyOutputLocked(); reply != nil {
@@ -179,6 +183,9 @@ func (a *Agent) publishDialog(head dialogHeader, raw []byte) {
 	}
 	a.openDialogs[head.ID] = pending
 	a.Mu.Unlock()
+	if needPlanRefresh {
+		a.stateRefresh.schedule(a)
+	}
 	a.dialogDeadlines.Arm(a.Clock(), head.ID, head.deadline(), func() { a.withdrawDialog(head.ID) })
 	if bypass {
 		a.approvalWork.Run("permissions", a.approvePendingDialogs)
@@ -226,7 +233,7 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 		a.Mu.Unlock()
 		return
 	}
-	payload := pending.payload
+	payload, automaticFailed := pending.payload, pending.automaticFailed
 	a.Mu.Unlock()
 	sourceSeq, spanID := a.dialogSource(head)
 	var err error
@@ -249,6 +256,8 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 			SpanID:         spanID,
 			AgentSessionID: pending.replyReceipt.SessionID,
 			NativeTurnID:   pending.replyReceipt.TurnID,
+
+			AutomaticAnswerFailed: automaticFailed,
 		})
 	}
 	a.Mu.Lock()
@@ -452,9 +461,46 @@ func (a *Agent) withdrawDialog(targetID string) {
 	if targetID == "" {
 		return
 	}
+	a.Mu.Lock()
+	wasPlanApproval := a.openDialogs[targetID] != nil && a.openDialogs[targetID].header.isPlanApproval()
+	a.Mu.Unlock()
 	a.dialogDeadlines.Disarm(targetID)
 	a.forgetOpenDialog(targetID)
 	a.sink.CancelControlRequest(targetID)
+	if wasPlanApproval {
+		a.stateRefresh.schedule(a)
+	}
+}
+
+// takePlanApprovalPendingRefresh reports and clears whether a plan-approval
+// answer is waiting for a post-tool get_state refresh.
+func (a *Agent) takePlanApprovalPendingRefresh() bool {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	if !a.planApprovalPendingRefresh {
+		return false
+	}
+	a.planApprovalPendingRefresh = false
+	a.planApprovalRefreshCallID = ""
+	return true
+}
+
+// takePlanApprovalPendingRefreshForTool consumes the pending refresh only when the
+// ended tool matches the plan-approval dialog's tool call ID (or when no call ID
+// was associated with the dialog). Other concurrent tool calls leave it armed for
+// the matching tool or the agent_end fallback.
+func (a *Agent) takePlanApprovalPendingRefreshForTool(callID string) bool {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	if !a.planApprovalPendingRefresh {
+		return false
+	}
+	if a.planApprovalRefreshCallID != "" && callID != a.planApprovalRefreshCallID {
+		return false
+	}
+	a.planApprovalPendingRefresh = false
+	a.planApprovalRefreshCallID = ""
+	return true
 }
 
 // dialogSource returns the transcript row sequence and span ID of the tool call
@@ -485,16 +531,21 @@ func (a *Agent) dialogCall(head dialogHeader) string {
 	return a.approvalCall(head)
 }
 
-// callRow returns the transcript row sequence of a call's start frame. It
-// returns 0 when the row cannot be read, as for a start that the output queue
-// still holds, so a request states no row rather than a wrong one.
+// callRow returns the transcript row sequence of the start frame of a call
+// that runs. A model can use the ID of an earlier call again, so the last row
+// of the ID counts, and only when it holds this start frame. Otherwise it
+// returns 0, as for a start that the output queue still holds, so a request
+// states no row rather than a wrong one.
 func (a *Agent) callRow(callID string) int64 {
-	stored, err := a.sink.ReadToolRequest(callID)
+	a.Mu.Lock()
+	tool := a.rootConversationLocked().tools[callID]
+	a.Mu.Unlock()
+	stored, err := a.sink.ReadToolResult(callID)
 	if err != nil {
 		slog.Warn("omp read the tool call of a dialog", "agent_id", a.AgentID(), "tool_call_id", callID, "error", err)
 		return 0
 	}
-	if stored == nil {
+	if tool == nil || stored == nil || !bytes.Equal(stored.Content.Original, tool.StartFrame) {
 		return 0
 	}
 	return stored.Seq
@@ -513,9 +564,10 @@ func (a *Agent) callRow(callID string) int64 {
 //
 //   - A form: exactly one call in progress asks its markup (formCall), and
 //     exactly one open form that states no call shows the markup.
-//   - An approval states only the name of its tool, so exactly one call of
-//     that tool runs (approvalCall), and exactly one open approval of that
-//     tool states no call.
+//   - An approval that states the ID of its call: the call with that ID.
+//   - Any other approval states only the name of its tool, so exactly one call of
+//     that tool runs (approvalCall), and exactly one such approval of that
+//     tool is open without a call.
 //
 // Any other dialog keeps no call: a call that starts later can belong to
 // another dialog.
@@ -526,16 +578,21 @@ func (a *Agent) attachLateCall(callID string) {
 }
 
 // lateCallKey is the group of dialogs that one late call can belong to: the
-// forms of one markup, or the approvals of one tool. It reports false for any
-// other dialog.
+// forms of one markup, the approval that states one call, or the approvals of one
+// tool that state no call. It reports false for any other dialog.
 func lateCallKey(head dialogHeader) (string, bool) {
 	if head.Method == contracts.OhMyPiDialogMethodForm {
 		return "form\x00" + head.HTML, true
 	}
-	if tool := head.approvalTool(); tool != "" {
+	tool := head.approvalTool()
+	switch {
+	case tool == "":
+		return "", false
+	case head.ToolCallID != "":
+		return "call\x00" + head.ToolCallID, true
+	default:
 		return "approval\x00" + tool, true
 	}
-	return "", false
 }
 
 // lateCallDialogs returns each open dialog that states no call and that
@@ -625,13 +682,24 @@ func (a *Agent) formCall(markup string) string {
 // approvalCall returns the id of the tool call that a tool approval dialog
 // asks about, or "" for a dialog that is no approval.
 //
-// omp's approval dialog states the tool NAME in its title ("Allow tool: bash")
-// and no call id. omp sends it after the call's tool_execution_start, so the
+// A dialog that states the ID of its call decides alone: while that call does not run, or runs
+// another tool, it returns "".
+//
+// Otherwise omp's approval dialog states only the tool NAME in its title ("Allow tool: bash").
+// omp sends it after the call's tool_execution_start, so the
 // call is one of the calls in progress: when exactly one call of that name
 // runs, it is the one. With two or more, it returns "".
 func (a *Agent) approvalCall(head dialogHeader) string {
 	name := head.approvalTool()
 	if name == "" {
+		return ""
+	}
+	if head.ToolCallID != "" {
+		a.Mu.Lock()
+		defer a.Mu.Unlock()
+		if tool := a.rootConversationLocked().tools[head.ToolCallID]; tool != nil && tool.ToolName == name {
+			return head.ToolCallID
+		}
 		return ""
 	}
 	return a.uniqueRootCall(func(tool *toolState) bool { return tool.ToolName == name })
@@ -688,10 +756,27 @@ func (a *Agent) SendRawInput(input agent.RawInput) error {
 				return fmt.Errorf("%w: the omp dialog no longer waits for a manual answer", agent.ErrControlRequestNotPending)
 			}
 			pending.answering = true
+			isPlanApproval := pending.header.isPlanApproval()
+			planCallID := pending.callID
+			if planCallID == "" {
+				planCallID = pending.header.ToolCallID
+			}
 			a.Mu.Unlock()
 			pending.attachMu.Unlock()
 			err := a.Process.SendRawInput(data, stop)
 			a.finishDialogAnswer(pending, err, false)
+			if err == nil && isPlanApproval {
+				a.Mu.Lock()
+				active := a.activityStateLocked().Active
+				if active {
+					a.planApprovalPendingRefresh = true
+					a.planApprovalRefreshCallID = planCallID
+				}
+				a.Mu.Unlock()
+				if !active {
+					a.stateRefresh.schedule(a)
+				}
+			}
 			return err
 		}
 	}

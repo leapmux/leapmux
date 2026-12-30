@@ -555,6 +555,8 @@ function settingsOfKind(u, ...kinds) {
   return Object.entries(u.settings).filter(([, s]) => kinds.includes(s.kind))
 }
 
+const MEMORY_PROGRAMS_PLACEHOLDER = '{programs}'
+
 /** Every setting that carries a scalar default, with the literal Go writes for it. */
 function settingDefaults(u) {
   return Object.entries(u.settings)
@@ -767,6 +769,176 @@ export function checkTabClose(v) {
   // lifetime can miss the outcome in the replay after a reconnect.
   mustBe(v.closeBudgetSeconds < v.clientWaitSeconds && v.clientWaitSeconds < v.outcomeLifetimeSeconds, 'tab-close.json', 'clientWaitSeconds must be greater than closeBudgetSeconds and less than outcomeLifetimeSeconds')
   return {}
+}
+
+// ---------------------------------------------------------------------------
+// memory: the shared memory
+// ---------------------------------------------------------------------------
+
+/** What a request with an exported file needs beside the file. 1 MiB is more than every other field together. */
+const EXPORT_FILE_ENVELOPE_BYTES = 1 << 20
+
+export function checkMemory(v, agentEnumValues, providers, wire) {
+  const file = 'memory.json'
+  for (const [key, value] of Object.entries(v.limits))
+    mustBe(Number.isSafeInteger(value) && value > 0, file, `limits.${key} must be a positive safe integer`)
+  const { limits } = v
+  mustBe(limits.startEntriesMinBytes < limits.startTextMaxBytes, file, 'limits.startEntriesMinBytes must be less than startTextMaxBytes, because the entries are only a part of the start text')
+  // Otherwise the longest entry could never reach an agent as a whole.
+  for (const key of ['startTextMaxBytes', 'updateBlockMaxBytes'])
+    mustBe(limits.entryTitleMaxBytes + limits.entryTextMaxBytes < limits[key], file, `limits.${key} must hold one entry with the longest title and the longest text`)
+  mustBe(limits.entrySummaryMaxBytes < limits.entryInlineMaxBytes, file, 'limits.entrySummaryMaxBytes must be less than entryInlineMaxBytes, because the first sentence stands for a longer text')
+  mustBe(limits.entryInlineMaxBytes < limits.entryTextMaxBytes, file, 'limits.entryInlineMaxBytes must be less than entryTextMaxBytes, because no entry would stand with its first sentence otherwise')
+  mustBe(limits.importFileMaxBytes + EXPORT_FILE_ENVELOPE_BYTES <= wire.maxMessageSizeBytes, file, `limits.importFileMaxBytes must leave ${EXPORT_FILE_ENVELOPE_BYTES} bytes of maxMessageSizeBytes in wire.json (${wire.maxMessageSizeBytes}), because the client sends the file in one request`)
+  for (const list of ['ownMemoryPrograms', 'importPrograms']) {
+    mustBe(Array.isArray(v[list]) && v[list].length > 0, file, `${list} must hold at least one program`)
+    mustBe(new Set(v[list]).size === v[list].length, file, `${list} holds one program twice`)
+    for (const name of v[list]) {
+      mustBe(name !== 'AGENT_PROVIDER_UNSPECIFIED' && agentEnumValues.includes(name), file, `${list} holds ${name}, which is no AgentProvider value of an agent`)
+      mustBe(providers.providers[name] != null, file, `${list} holds ${name}, which has no label in providers.json`)
+    }
+  }
+  mustBe(v.switchText.split(MEMORY_PROGRAMS_PLACEHOLDER).length === 2, file, `switchText must hold ${MEMORY_PROGRAMS_PLACEHOLDER} exactly once`)
+  return {}
+}
+
+/** The labels of the programs as one phrase: "A", "A and B", or "A, B, and C". */
+function programPhrase(names, providers) {
+  return new Intl.ListFormat('en', { style: 'long', type: 'conjunction' }).format(names.map(name => providers.providers[name].displayName))
+}
+
+/** The text at the switch, and the programs that start without their memories and have no import. */
+function memoryTexts(v, providers) {
+  return {
+    switchText: v.switchText.replace(MEMORY_PROGRAMS_PLACEHOLDER, () => programPhrase(v.ownMemoryPrograms, providers)),
+    noImportPrograms: programPhrase(v.ownMemoryPrograms.filter(name => !v.importPrograms.includes(name)), providers),
+  }
+}
+
+export function emitGoMemory(v, providers) {
+  const texts = memoryTexts(v, providers)
+  const programs = names => names.map(name => `\tleapmuxv1.AgentProvider_${name},`).join('\n')
+  return `${GO_HEADER('memory.json')}package contracts
+
+import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+
+// MemoryLimits* are the limits of the shared memory.
+const (
+${goConstBlock(Object.entries(v.limits).map(([key, value]) => ({
+  name: `MemoryLimits${key[0].toUpperCase()}${key.slice(1)}`,
+  value,
+})))}
+)
+
+// MemoryOwnMemoryPrograms are the programs that start without their own memories
+// while the shared memory is on.
+var MemoryOwnMemoryPrograms = []leapmuxv1.AgentProvider{
+${programs(v.ownMemoryPrograms)}
+}
+
+// MemoryImportPrograms are the programs whose notes LeapMux can import.
+var MemoryImportPrograms = []leapmuxv1.AgentProvider{
+${programs(v.importPrograms)}
+}
+
+// MemorySwitchText is the text at the switch of the shared memory.
+const MemorySwitchText = ${jsonString(texts.switchText)}
+
+// MemoryNoImportPrograms are the labels of the programs in MemoryOwnMemoryPrograms
+// that MemoryImportPrograms lacks, as one phrase. It is empty when no such program
+// exists.
+const MemoryNoImportPrograms = ${jsonString(texts.noImportPrograms)}
+`
+}
+
+export function emitTsMemory(v, providers) {
+  const texts = memoryTexts(v, providers)
+  const programs = names => names.map(name => `  AgentProvider.${name.replace(/^AGENT_PROVIDER_/, '')},`).join('\n')
+  return `${TS_HEADER('memory.json')}
+import { AgentProvider } from '../proto/leapmux/v1/agent_pb'
+
+/** The limits of the shared memory. */
+export const MEMORY_LIMITS = {
+${Object.entries(v.limits).map(([key, value]) => `  ${key}: ${value},`).join('\n')}
+} as const
+
+/** The programs that start without their own memories while the shared memory is on. */
+export const MEMORY_OWN_MEMORY_PROGRAMS: readonly AgentProvider[] = [
+${programs(v.ownMemoryPrograms)}
+]
+
+/** The programs whose notes LeapMux can import. */
+export const MEMORY_IMPORT_PROGRAMS: readonly AgentProvider[] = [
+${programs(v.importPrograms)}
+]
+
+/** The text at the switch of the shared memory. */
+export const MEMORY_SWITCH_TEXT = ${jsonString(texts.switchText)}
+
+/**
+ * The labels of the programs that start without their own memories and that have no import, as one phrase.
+ * It is empty when no such program exists.
+ */
+export const MEMORY_NO_IMPORT_PROGRAMS: string = ${jsonString(texts.noImportPrograms)}
+`
+}
+
+// ---------------------------------------------------------------------------
+// automations: the limits and the defaults of the Automations
+// ---------------------------------------------------------------------------
+
+/** Every number of the contract with its path, such as ["check", "timeoutSeconds"]. */
+function automationNumbers(v) {
+  return Object.entries(v).flatMap(([key, value]) => {
+    if (typeof value === 'number')
+      return [{ path: [key], value }]
+    if (value !== null && typeof value === 'object' && !Array.isArray(value))
+      return Object.entries(value).map(([member, number]) => ({ path: [key, member], value: number }))
+    return []
+  })
+}
+
+export function checkAutomations(v) {
+  const file = 'automations.json'
+  for (const { path, value } of automationNumbers(v)) {
+    mustBe(Number.isSafeInteger(value) && value >= 1, file, `${path.join('.')} must be a safe integer of at least 1`)
+  }
+  const { check, keepRuns, run } = v
+  mustBe(run.minMs <= run.defaultMs && run.defaultMs <= run.maxMs, file, 'run.defaultMs must lie between minMs and maxMs')
+  mustBe(keepRuns.min <= keepRuns.default && keepRuns.default <= keepRuns.max, file, 'keepRuns.default must lie between min and max')
+  mustBe(check.minIntervalSeconds <= check.defaultIntervalSeconds && check.defaultIntervalSeconds <= check.maxIntervalSeconds, file, 'check.defaultIntervalSeconds must lie between minIntervalSeconds and maxIntervalSeconds')
+  mustBe(v.commandStartBytes <= check.commandMaxBytes, file, 'commandStartBytes must be at most check.commandMaxBytes')
+  // A run in its shortest time limit must be able to settle, and the clock of the limit must tick inside of it.
+  mustBe(v.settleSeconds * 1000 < run.minMs && v.limitStepMaxSeconds * 1000 < run.minMs, file, 'settleSeconds and limitStepMaxSeconds must be shorter than run.minMs')
+  mustBe(Array.isArray(v.shellsWithoutMissingProgram) && new Set(v.shellsWithoutMissingProgram).size === v.shellsWithoutMissingProgram.length, file, 'shellsWithoutMissingProgram holds one shell twice')
+  return {}
+}
+
+export function emitGoAutomations(v) {
+  return `${GO_HEADER('automations.json')}package contracts
+
+// Automation* are the limits and the defaults of the Automations.
+const (
+${goConstBlock(automationNumbers(v).map(({ path, value }) => ({
+  name: `Automation${path.map(part => `${part[0].toUpperCase()}${part.slice(1)}`).join('')}`,
+  value,
+})))}
+)
+
+// AutomationShellsWithoutMissingProgram are the shells in which a program that does not
+// exist looks like a problem.
+var AutomationShellsWithoutMissingProgram = []string{
+${v.shellsWithoutMissingProgram.map(shell => `\t${jsonString(shell)},`).join('\n')}
+}
+`
+}
+
+export function emitTsAutomations(v) {
+  const { _readme, ...values } = v
+  return `${TS_HEADER('automations.json')}
+/** The limits and the defaults of the Automations. */
+export const AUTOMATION = ${JSON.stringify(values, null, 2).replace(/"([a-z]\w*)":/gi, '$1:')} as const
+`
 }
 
 // ---------------------------------------------------------------------------
@@ -1139,6 +1311,8 @@ export function checkWorkerVocab(v, backgroundTaskEnumValues) {
   // The outcome note is a metadata FIELD, so its key must exist there. Without it the
   // worker would write a note under a name the browser never reads.
   mustBe(v.messageMetadataFields.ToolOutcome != null, 'worker-vocab.json', 'messageMetadataFields must hold ToolOutcome, the field the tool-outcome note is stored under')
+  const decisionSources = Object.values(v.controlDecisionSources)
+  mustBe(new Set(decisionSources).size === decisionSources.length, 'worker-vocab.json', 'two control decision sources share one wire token')
   const backgroundTokens = Object.values(v.backgroundTaskStatusTokens)
   const compactionOutcomes = Object.values(v.compactionEndOutcomes)
   mustBe(new Set(compactionOutcomes).size === compactionOutcomes.length, 'worker-vocab.json', 'two compaction end outcomes share one wire token')
@@ -1207,6 +1381,15 @@ ${notif}
 const (
 ${goConstBlock(Object.entries(v.messageMetadataFields).map(([key, token]) => ({
   name: `MessageMetadataField${key}`,
+  value: jsonString(token),
+})))}
+)
+
+// ControlDecisionSource* are the values of MessageMetadataFieldControlDecisionSource:
+// who decided about a request, when no person did.
+const (
+${goConstBlock(Object.entries(v.controlDecisionSources).map(([key, token]) => ({
+  name: `ControlDecisionSource${key}`,
   value: jsonString(token),
 })))}
 )
@@ -1326,6 +1509,11 @@ ${notif}
 /** Fields calculated by the worker for display. */
 export const MESSAGE_METADATA_FIELD = {
 ${Object.entries(v.messageMetadataFields).map(([key, token]) => `  ${key}: ${jsonString(token)},`).join('\n')}
+} as const
+
+/** Who decided about a request, when no person did: the values of \`control_decision_source\`. */
+export const CONTROL_DECISION_SOURCE = {
+${Object.entries(v.controlDecisionSources).map(([key, token]) => `  ${key}: ${jsonString(token)},`).join('\n')}
 } as const
 
 /** Separate provider data from worker metadata in storage. */
@@ -1498,35 +1686,10 @@ export function checkWordSlugs(v) {
   return {}
 }
 
-export function emitGoWordSlugs(v) {
-  return `${GO_HEADER('word-slugs.json')}package contracts
-
-// Shared adverb, adjective, and noun pools for random word slugs, generated
-// from contracts/word-slugs.json. The browser's WORD_SLUG_ADVERBS,
-// WORD_SLUG_ADJECTIVES, and WORD_SLUG_NOUNS read the same lists.
-
-// WordSlugAdverbs holds the sorted lowercase ASCII adverb pool.
-var WordSlugAdverbs = []string{
-${goStringRows(v.adverbs, 8)}
-}
-
-// WordSlugAdjectives holds the sorted lowercase ASCII adjective pool.
-var WordSlugAdjectives = []string{
-${goStringRows(v.adjectives, 8)}
-}
-
-// WordSlugNouns holds the sorted lowercase ASCII noun pool.
-var WordSlugNouns = []string{
-${goStringRows(v.nouns, 8)}
-}
-`
-}
-
 export function emitTsWordSlugs(v) {
   return `${TS_HEADER('word-slugs.json')}
 // Shared adverb, adjective, and noun pools for random word slugs, generated
-// from contracts/word-slugs.json (Go's contracts.WordSlugAdverbs,
-// contracts.WordSlugAdjectives, and contracts.WordSlugNouns read the same lists).
+// from contracts/word-slugs.json.
 
 /** Sorted lowercase ASCII adverb pool. */
 export const WORD_SLUG_ADVERBS: readonly string[] = [
@@ -1643,6 +1806,7 @@ export function checkProviders(p, agentEnumValues) {
   const probedBy = new Map()
   for (const [name, m] of Object.entries(p.providers)) {
     mustBe(Array.isArray(m.executables) && m.executables.length > 0, 'providers.json', `${name} states no executable -- the Worker could never find the agent`)
+    mustBe(!(m.neverAsksForPermission && m.hasSmartPermissions), 'providers.json', `${name} cannot set both neverAsksForPermission and hasSmartPermissions`)
     for (const executable of m.executables) {
       const owner = probedBy.get(executable)
       mustBe(owner === undefined, 'providers.json', `executable ${JSON.stringify(executable)} is probed by both ${owner} and ${name}`)
@@ -1675,6 +1839,14 @@ export function emitGoProviders(p, agentEnumValues) {
   const executables = goMapBlock(entries.map(([name, m]) => ({
     key: `${goEnum(name)}:`,
     value: `{${m.executables.map(jsonString).join(', ')}}`,
+  })))
+  const hasSmart = goMapBlock(entries.map(([name, m]) => ({
+    key: `${goEnum(name)}:`,
+    value: m.hasSmartPermissions ? 'true' : 'false',
+  })))
+  const neverAsks = goMapBlock(entries.map(([name, m]) => ({
+    key: `${goEnum(name)}:`,
+    value: m.neverAsksForPermission ? 'true' : 'false',
   })))
   const all = ordered.map(n => `\t${goEnum(n)},`).join('\n')
   return `${GO_HEADER('providers.json')}package contracts
@@ -1709,6 +1881,16 @@ var ProviderParseAliases = map[string]leapmuxv1.AgentProvider{
 ${reverse}
 }
 
+// ProviderHasSmartPermissions reports whether a provider registers the Smart permission preset.
+var ProviderHasSmartPermissions = map[leapmuxv1.AgentProvider]bool{
+${hasSmart}
+}
+
+// ProviderNeverAsksForPermission reports whether a provider never asks for tool permissions.
+var ProviderNeverAsksForPermission = map[leapmuxv1.AgentProvider]bool{
+${neverAsks}
+}
+
 // AllProviders is every non-UNSPECIFIED value in proto order.
 var AllProviders = []leapmuxv1.AgentProvider{
 ${all}
@@ -1737,6 +1919,12 @@ export function emitTsProviders(p, agentEnumValues, providerGroups) {
     .join('\n')
   const executables = Object.entries(p.providers)
     .map(([name, m]) => `  [${AgentProviderKey(name)}]: [${m.executables.map(jsonString).join(', ')}],`)
+    .join('\n')
+  const hasSmart = Object.entries(p.providers)
+    .map(([name, m]) => `  [${AgentProviderKey(name)}]: ${Boolean(m.hasSmartPermissions)},`)
+    .join('\n')
+  const neverAsks = Object.entries(p.providers)
+    .map(([name, m]) => `  [${AgentProviderKey(name)}]: ${Boolean(m.neverAsksForPermission)},`)
     .join('\n')
   // Proto order, matching the Go twin's AllProviders, so the pre-probe
   // fallback list the browser renders cannot drift from the CLI's list.
@@ -1771,6 +1959,16 @@ ${aliases}
  */
 export const PROVIDER_EXECUTABLES: Readonly<Record<Exclude<AgentProvider, AgentProvider.UNSPECIFIED>, readonly [string, ...string[]]>> = {
 ${executables}
+}
+
+/** enum -> whether the provider registers the Smart permission preset in Go. */
+export const PROVIDER_HAS_SMART_PERMISSIONS: Readonly<Record<Exclude<AgentProvider, AgentProvider.UNSPECIFIED>, boolean>> = {
+${hasSmart}
+}
+
+/** enum -> whether the provider never asks for tool permissions. */
+export const PROVIDER_NEVER_ASKS_FOR_PERMISSION: Readonly<Record<Exclude<AgentProvider, AgentProvider.UNSPECIFIED>, boolean>> = {
+${neverAsks}
 }
 
 /** Every non-UNSPECIFIED provider in proto order (the Go twin is contracts.AllProviders). */
@@ -5364,6 +5562,22 @@ export const PROVIDER_PROTOCOLS = [
         readersWhy: WORKER_OPTION_READERS_WHY,
       },
       {
+        key: 'options',
+        goTable: 'Option',
+        tsTable: 'OPTION',
+        tsType: 'OhMyPiOption',
+        owner: 'LeapMux chose these',
+        doc: 'provider-specific option-group IDs shared between the Worker and browser',
+      },
+      {
+        key: 'modes',
+        goTable: 'Mode',
+        tsTable: 'MODE',
+        tsType: 'OhMyPiMode',
+        owner: 'LeapMux chose these',
+        doc: 'mode values on the Mode axis (Default and Plan)',
+      },
+      {
         key: 'dialogResponse',
         goTable: 'DialogResponse',
         tsTable: 'DIALOG_RESPONSE',
@@ -7705,6 +7919,27 @@ const DOMAINS = [
     },
   },
   {
+    name: 'memory',
+    reads: ['providers', 'wire'],
+    requiresDescriptor: true,
+    emit(out, read, descriptorSet) {
+      const v = read('memory')
+      const providers = read('providers')
+      checkMemory(v, enumValues(descriptorSet, 'leapmux/v1/agent.proto', 'AgentProvider'), providers, read('wire'))
+      out['backend/generated/contracts/memory.go'] = emitGoMemory(v, providers)
+      out['frontend/src/generated/contracts/memory.ts'] = emitTsMemory(v, providers)
+    },
+  },
+  {
+    name: 'automations',
+    emit(out, read) {
+      const v = read('automations')
+      checkAutomations(v)
+      out['backend/generated/contracts/automations.go'] = emitGoAutomations(v)
+      out['frontend/src/generated/contracts/automations.ts'] = emitTsAutomations(v)
+    },
+  },
+  {
     name: 'file-read',
     reads: ['wire'],
     emit(out, read) {
@@ -7769,7 +8004,6 @@ const DOMAINS = [
     emit(out, read) {
       const w = read('word-slugs')
       checkWordSlugs(w)
-      out['backend/generated/contracts/word-slugs.go'] = emitGoWordSlugs(w)
       out['frontend/src/generated/contracts/word-slugs.ts'] = emitTsWordSlugs(w)
     },
   },

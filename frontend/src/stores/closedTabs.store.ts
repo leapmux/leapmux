@@ -43,6 +43,8 @@ export type ClosedTabItem
     options?: Record<string, string> | undefined
     additionalDirs?: string[] | undefined
     scratch?: boolean | undefined
+    roleId?: string | undefined
+    withoutWorkspaceMemory?: boolean | undefined
     parentTabId?: string | undefined
     tileId?: string | undefined
   }
@@ -89,6 +91,8 @@ export type ClosedTabItem
     fileDiffBase?: FileDiffBase | undefined
     displayMode?: FileDisplayMode | undefined
     fileOpenSource?: FileOpenSource | undefined
+    /** The base branch when the tab opened first. */
+    fileBaseRef?: string | undefined
     parentTabId?: string | undefined
     tileId?: string | undefined
   }
@@ -259,6 +263,8 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
         ...(scratch
           ? { scratch }
           : {}),
+        ...(tab.roleId && { roleId: tab.roleId }),
+        ...(tab.withoutWorkspaceMemory && { withoutWorkspaceMemory: true }),
         ...(parentTabId
           ? { parentTabId }
           : {}),
@@ -333,6 +339,9 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
           : {}),
         ...(tab.fileOpenSource
           ? { fileOpenSource: tab.fileOpenSource }
+          : {}),
+        ...(tab.fileBaseRef
+          ? { fileBaseRef: tab.fileBaseRef }
           : {}),
         ...(parentTabId
           ? { parentTabId }

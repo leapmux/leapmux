@@ -100,7 +100,7 @@ func TestRegister_TheSettingIsTheWholeGate(t *testing.T) {
 		assert.Empty(t, body["client_secret"], "an omitted token_endpoint_auth_method is a PUBLIC client")
 		assert.Equal(t, "none", body["token_endpoint_auth_method"])
 		assert.Equal(t, "Anonymous app", body["client_name"])
-		assert.Equal(t, "workspace:read", body["scope"])
+		assert.Equal(t, "workspace:read worker:read", body["scope"])
 		// The RFC 7591 section 2 default, which is what an app that states no
 		// grant means.
 		assert.ElementsMatch(t,

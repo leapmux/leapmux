@@ -3,7 +3,7 @@ title: "Onglets"
 description: "Changez d’onglet, renommez, fermez, rouvrez et déplacez les onglets d’un espace de travail, et retrouvez un onglet qui a disparu."
 type: docs
 weight: 3
-source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
+source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
 ---
 
 Un onglet contient un agent, un terminal, une page web ou un fichier. Cette page explique comment passer d’un onglet à l’autre dans un espace de travail, et comment fermer, rouvrir et déplacer des onglets. Pour en ouvrir un nouveau, consultez la page [Ouvrir un onglet](/docs/workspace/open-a-tab/).
@@ -48,9 +48,9 @@ Lorsqu’un [onglet enfant](/docs/workspace/open-a-tab/#open-a-child-tab) utilis
 
 Faites un clic droit sur l’onglet d’un agent ou d’un terminal et ouvrez **Notifications** pour choisir comment LeapMux vous alerte pour cet onglet :
 
-- **Normal :** active le point d’activité non lue, la [liste des nouveautés](/docs/workspace/workspaces/#see-which-tabs-need-you), le son de fin de tour et les alertes de bureau pour les terminaux. Les onglets que vous ouvrez dans l’application démarrent dans ce mode, y compris les onglets enfants.
+- **Normal :** active le point d’activité non lue, la [liste des nouveautés](/docs/workspace/attention/), le son de fin de tour et les alertes de bureau pour les terminaux. Les onglets que vous ouvrez dans l’application démarrent dans ce mode, y compris les onglets enfants.
 - **Delegated to Parent :** disponible sur un [onglet enfant](/docs/workspace/open-a-tab/#open-a-child-tab). Ce mode désactive le point d’activité non lue, la liste des nouveautés, le son de fin de tour et les alertes de bureau des terminaux tant que l’onglet parent est actif. Si l’onglet enfant a une demande d’approbation ou une question en attente et que le parent s’arrête ou reste inactif, LeapMux la fait remonter jusqu’à vous. Si vous envoyez un message ou saisissez du texte dans l’onglet, il revient au mode **Normal**. Il revient aussi au mode **Normal** si vous le déplacez au premier niveau ou vers un autre espace de travail sans son parent.
-- **Muted :** désactive toutes les notifications de l’onglet, y compris les demandes d’approbation et les messages `leapmux notify` envoyés par cet onglet, jusqu’à ce que vous changiez de nouveau de mode.
+- **Muted :** désactive toutes les notifications de l’onglet, y compris les demandes d’approbation et les messages `leapmux notify` envoyés par cet onglet, jusqu’à ce que vous changiez de nouveau de mode. Une [carte d’examen ou une question sur la mémoire partagée, les rôles ou les paramètres par défaut au démarrage](/docs/workspace/attention/#review-changes-to-memory-roles-and-launch-defaults) et une [exécution d’automatisation](/docs/automations/runs/#notifications-and-attention) en attente s’affichent tout de même dans la liste, car vous seul pouvez les examiner ou y répondre.
 
 Un onglet en sourdine affiche une cloche barrée à côté de son titre dans la barre latérale et dans la barre d’onglets. Un onglet délégué affiche une flèche de retour à côté de son titre.
 
@@ -66,7 +66,7 @@ Un nouvel onglet d’agent a un nom généré, comme `Agent Gabe`. Lorsque l’a
 
 - **Ordre :** les onglets épinglés restent au début de la barre d’onglets, séparés des onglets non épinglés par une ligne. Ils apparaissent aussi en premier dans chaque groupe et chaque liste d’onglets enfants de la barre latérale gauche. Faire glisser un onglet ne modifie sa position qu’au sein de son groupe, épinglé ou non épinglé.
 - **Tuiles étroites :** les tuiles normales conservent le titre complet de l’onglet à côté de l’icône d’épingle. Les tuiles étroites n’affichant que des icônes montrent à la fois l’icône de l’onglet et l’icône d’épingle.
-- **Protection contre la fermeture :** les onglets épinglés masquent **×**, ignorent le clic du bouton central et `Delete`, et désactivent **Close** dans le menu de l’onglet. LeapMux refuse aussi de fermer un onglet parent, une tuile, une fenêtre flottante ou un worktree tant qu’un onglet à l’intérieur est épinglé. **Close All Viewers** ignore les onglets de visionneuse épinglés. Lorsque vous supprimez un espace de travail, ses onglets épinglés se ferment aussi.
+- **Protection contre la fermeture :** les onglets épinglés masquent **×**, ignorent le clic du bouton central et `Delete`, et désactivent **Close** dans le menu de l’onglet. LeapMux refuse aussi de fermer un onglet parent, une tuile, une fenêtre flottante ou un worktree tant qu’un onglet à l’intérieur est épinglé, et le [nettoyage automatique des automatisations](/docs/automations/runs/#cleanup-of-old-runs) conserve une exécution dont un onglet est épinglé. **Close All Viewers** ignore les onglets de visionneuse épinglés. Lorsque vous supprimez un espace de travail, ses onglets épinglés se ferment aussi.
 - **Déplacer des onglets :** faites glisser un onglet épinglé vers une autre tuile ou un autre espace de travail, ou choisissez **Move Tabs** lorsque vous fermez une tuile. L’onglet reste épinglé dans la nouvelle tuile.
 
 Pour désépingler un onglet, faites un clic droit dessus et choisissez **Unpin Tab**, ou appuyez sur votre raccourci pour **Toggle Pin Tab**. L’onglet se place au début des onglets non épinglés et vous pouvez de nouveau le fermer.
@@ -125,6 +125,17 @@ Faites glisser l’onglet vers l’un des emplacements suivants :
 - **Un espace de travail dans la barre latérale gauche**, pour le déplacer vers cet espace de travail
 
 Le milieu et les bords d’une tuile n’acceptent aucun onglet. Pour placer un onglet à côté d’un autre, divisez d’abord la tuile.
+
+### Déplacer un checkout dans son propre espace de travail {#move-a-checkout-to-its-own-workspace}
+
+Attribuez à un checkout son propre espace de travail lorsqu’un même espace de travail contient deux travaux distincts. Ouvrez le menu **`⋯`** du checkout dans la barre latérale, puis choisissez l’une des commandes suivantes :
+
+- **Move Checkout to New Workspace** déplace tous les onglets du checkout dans un nouvel espace de travail et ouvre celui-ci. Le titre est le nom de la branche, ou celui du dossier du dépôt si le checkout est sur la branche par défaut ou n’est sur aucune branche.
+- **Archive Checkout Tabs…** déplace aussi les onglets, puis archive le nouvel espace de travail. Les agents et les terminaux de ces onglets s’arrêtent.
+
+Le menu ne contient ces commandes que lorsque l’espace de travail a aussi des onglets à un autre emplacement. Si LeapMux ne peut pas déplacer un onglet, un message indique combien d’onglets n’ont pas été déplacés. Le nouvel espace de travail s’ouvre alors, et LeapMux ne l’archive pas.
+
+En ligne de commande, `leapmux workspace move-checkout <workspace> <path>` déplace les onglets d’un checkout. Ajoutez `--archive` pour archiver le nouvel espace de travail.
 
 ## En cas de problème {#if-something-goes-wrong}
 

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"io"
+	"slices"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
@@ -12,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/controlprompt"
+	"github.com/leapmux/leapmux/internal/util/optionids"
 )
 
 // `agent approve`, `agent deny` and `agent answer` answer one pending
@@ -31,6 +33,9 @@ type controlAnswerResult struct {
 	// the record follows, and "pending" when the Worker holds it and its
 	// delivery follows.
 	State string `json:"state"`
+	// PermissionPresetStatus is "applied" after `agent approve --permissions`,
+	// as in the result of `agent set`. Any other status is a failure.
+	PermissionPresetStatus string `json:"permission_preset_status,omitempty"`
 }
 
 // controlAnswerRequest configures one control-answer command invocation.
@@ -49,6 +54,9 @@ type controlAnswerRequest struct {
 	stdin *lazyStdin
 	// decide builds the neutral decision for prompt and the final answer texts.
 	decide func(prompt *leapmuxv1.ControlPrompt, texts []string) (*leapmuxv1.ControlDecision, error)
+	// preset is the permission preset that the agent gets after the answer, or
+	// UNSPECIFIED for none.
+	preset leapmuxv1.PermissionPresetKind
 }
 
 // lazyStdin reads standard input at most once when an answer text uses "-".
@@ -134,13 +142,28 @@ func runControlAnswer(inv *cli.Invocation, req controlAnswerRequest) (any, error
 		if err != nil {
 			return controlAnswerResult{}, err
 		}
+		if err := requireOfferedPreset(call, got.ID, req.preset); err != nil {
+			return controlAnswerResult{}, err
+		}
 		var answered leapmuxv1.AnswerControlResponse
 		if err := call(leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{
 			AgentId: got.ID, RequestId: request.GetRequestId(), ClaimToken: request.GetClaimToken(), Decision: decision,
 		}, &answered); err != nil {
 			return controlAnswerResult{}, err
 		}
-		return controlAnswerResultOf(got.ID, request.GetClaimToken(), &answered)
+		result, err := controlAnswerResultOf(got.ID, request.GetClaimToken(), &answered)
+		if err != nil || req.preset == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+			return result, err
+		}
+		if answered.GetState() == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_PENDING {
+			// The delivery can still fail, and then the agent never gets the approval.
+			return result, cli.Newf(cli.CodeConflict, "the Worker still delivers an answer to request %s, so the permissions did not change", result.ID).
+				WithHint("check it with \"leapmux agent requests %s\", and then use \"leapmux agent set %s --permissions\"", got.ID, got.ID)
+		}
+		// The agent needs the answer first. A provider can restart for the
+		// preset, and the restart ends the session that waits for the answer.
+		result.PermissionPresetStatus, err = applyPresetAfterApproval(call, got.ID, req.preset)
+		return result, err
 	}
 	answerAlone := func(request *leapmuxv1.AgentControlRequest) (controlAnswerResult, error) {
 		return answer(request, func(method string, in, out proto.Message) error {
@@ -397,6 +420,9 @@ func requireAnswerable(agentID string, r *leapmuxv1.AgentControlRequest) error {
 //     text: the agent replaced or withdrew the request, or another client
 //     answered it, and the Worker holds no answer of this client. A replaced
 //     request waits under a new handle, so the hint lists the requests again.
+//   - An answer that the Worker held before this one (answered_before) is a
+//     conflict also, whatever its state is: the agent does not get this answer.
+//     With error text, nobody may know whose answer the agent gets.
 //   - A failure that left the request ready (unsent) can succeed on a retry.
 //   - Only COMPLETED, DELIVERED, and PENDING with no error text confirm that
 //     the Worker accepted the answer; UNCERTAIN, UNSPECIFIED, or any response
@@ -409,6 +435,14 @@ func controlAnswerResultOf(agentID, handle string, r *leapmuxv1.AnswerControlRes
 	if state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED {
 		return result, cli.Newf(cli.CodeConflict, "request %s is no longer pending: the agent replaced or withdrew it, or another client answered it", handle).
 			WithHint("list its requests again with \"leapmux agent requests %s\": a request that the agent replaced has a new handle", agentID)
+	}
+	if r.GetAnsweredBefore() && errText != "" {
+		// The Worker also says this when it cannot read whose answer counts.
+		return result, cli.Newf(cli.CodeConflict, "request %s can have another answer (%s), and the Worker cannot confirm this one: %s", handle, result.State, errText).
+			WithHint("check it with \"leapmux agent requests %s\"", agentID)
+	}
+	if r.GetAnsweredBefore() {
+		return result, cli.Newf(cli.CodeConflict, "request %s already has another answer (%s), so the agent does not get this one", handle, result.State)
 	}
 	if state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
 		if errText != "" {
@@ -473,11 +507,72 @@ func readAnswerTexts(rawTexts []string, stdin *lazyStdin) ([]string, error) {
 
 func runAgentApprove(inv *cli.Invocation) (any, error) {
 	settings := planSettingsOf(inv)
+	preset, err := permissionPresetFlag(inv)
+	if err != nil {
+		return nil, err
+	}
 	return runControlAnswer(inv, controlAnswerRequest{
+		preset: preset,
 		decide: func(prompt *leapmuxv1.ControlPrompt, _ []string) (*leapmuxv1.ControlDecision, error) {
+			if preset != leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+				if err := refusePermissions(prompt); err != nil {
+					return nil, err
+				}
+			}
 			return approveDecision(prompt, settings)
 		},
 	})
+}
+
+// requireOfferedPreset refuses a preset that the agent cannot get, before the
+// command sends the approval. UNSPECIFIED needs no check.
+func requireOfferedPreset(call workerCaller, agentID string, preset leapmuxv1.PermissionPresetKind) error {
+	if preset == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+		return nil
+	}
+	info, err := readAgentInfo(call, agentID)
+	if err != nil {
+		return err
+	}
+	if info.GetParentAgentId() != "" {
+		return cli.Newf(cli.CodeInvalidArgument, "agent %s is a subagent, which has no permissions of its own to change", agentID).
+			WithHint("approve the request without --%s", permissionsFlag)
+	}
+	presetOpts := presetOptions(info.GetPermissionPresets(), preset)
+	if presetOpts == nil {
+		return cli.Newf(cli.CodeInvalidArgument, "the provider of agent %s has no %s permissions", agentID, optionids.PermissionPresetTitle(preset)).
+			WithHint(`list the presets of each provider with "leapmux agent providers"`)
+	}
+	for id, value := range presetOpts {
+		group := optionids.GroupByID(info.GetOptionGroups(), id)
+		if group != nil && len(group.GetOptions()) > 0 && !slices.ContainsFunc(group.GetOptions(), func(opt *leapmuxv1.AvailableOption) bool {
+			return opt.GetId() == value
+		}) {
+			return cli.Newf(cli.CodeInvalidArgument, "agent %s does not currently offer %s permissions", agentID, optionids.PermissionPresetTitle(preset)).
+				WithHint("approve the request without --%s", permissionsFlag)
+		}
+	}
+	return nil
+}
+
+// applyPresetAfterApproval gives the agent the preset, and returns its status.
+// Each failure says that the approval was sent, because a second approval of
+// the same request cannot succeed.
+func applyPresetAfterApproval(call workerCaller, agentID string, preset leapmuxv1.PermissionPresetKind) (string, error) {
+	resp := &leapmuxv1.UpdateAgentSettingsResponse{}
+	err := call(leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{
+		AgentId:  agentID,
+		Settings: &leapmuxv1.AgentSettings{PermissionPreset: preset},
+	}, resp)
+	status := resp.GetPermissionPresetSettlement()
+	if err == nil && status == leapmuxv1.PermissionPresetSettlement_PERMISSION_PRESET_SETTLEMENT_APPLIED {
+		return enumToken(status), nil
+	}
+	failure := cli.Newf(cli.CodeInternal, "The approval was sent, but the agent did not confirm the %s permissions.", optionids.PermissionPresetTitle(preset))
+	if err != nil {
+		failure = cli.Newf(cli.CodeInternal, "%s %s", failure.Message, cli.FromError(err).Message).WithCause(err)
+	}
+	return enumToken(status), failure.WithHint(`try the permissions again with "leapmux agent set %s --%s %s"`, agentID, permissionsFlag, optionids.PermissionPresetName(preset))
 }
 
 func runAgentDeny(inv *cli.Invocation) (any, error) {

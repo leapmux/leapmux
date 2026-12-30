@@ -27,9 +27,9 @@ export const TERMINAL_DISCONNECTED = 'disconnected' as const
 export type TerminalDisplayStatus = TerminalStatus | typeof TERMINAL_DISCONNECTED
 
 export type FileDisplayMode = 'render' | 'source' | 'split'
-export type FileViewMode = 'working' | 'head' | 'staged' | 'unified-diff' | 'split-diff'
-export type FileDiffBase = 'head-vs-working' | 'head-vs-staged'
-export type FileOpenSource = 'all' | 'changed' | 'staged' | 'unstaged'
+export type FileViewMode = 'working' | 'head' | 'staged' | 'merge-base' | 'unified-diff' | 'split-diff'
+export type FileDiffBase = 'head-vs-working' | 'head-vs-staged' | 'merge-base-vs-working' | 'merge-base-vs-head'
+export type FileOpenSource = 'all' | 'branch' | 'changed' | 'staged' | 'unstaged'
 
 const FILE_DISPLAY_MODES: Record<FileDisplayMode, true> = {
   render: true,
@@ -41,6 +41,7 @@ const FILE_VIEW_MODES: Record<FileViewMode, true> = {
   'working': true,
   'head': true,
   'staged': true,
+  'merge-base': true,
   'unified-diff': true,
   'split-diff': true,
 }
@@ -48,10 +49,13 @@ const FILE_VIEW_MODES: Record<FileViewMode, true> = {
 const FILE_DIFF_BASES: Record<FileDiffBase, true> = {
   'head-vs-working': true,
   'head-vs-staged': true,
+  'merge-base-vs-working': true,
+  'merge-base-vs-head': true,
 }
 
 const FILE_OPEN_SOURCES: Record<FileOpenSource, true> = {
   all: true,
+  branch: true,
   changed: true,
   staged: true,
   unstaged: true,
@@ -133,6 +137,10 @@ export interface BaseTab {
   attentionExitCode?: number | undefined
   /** Epoch milliseconds when the latest `TabAttentionState` occurred. */
   attentionOccurredAtMs?: bigint | undefined
+  /** Epoch milliseconds until which the user or an agent hides the entry that needs attention. */
+  attentionSnoozedUntilMs?: bigint | undefined
+  /** An agent asked for this snooze, and not the user. */
+  attentionSnoozedByAgent?: boolean | undefined
   position?: string | undefined
   pinned?: boolean | undefined
   tileId?: string | undefined
@@ -164,6 +172,7 @@ export interface BaseTab {
  * the single source of truth for every per-agent reader.
  */
 export interface AgentTab extends BaseTab {
+  /** The scratch folder that the agent started in. */
   scratchId?: string | undefined
   additionalDirs?: string[] | undefined
   type: TabType.AGENT
@@ -207,6 +216,12 @@ export interface AgentTab extends BaseTab {
   /** Whether the source provider can fork the agent's conversation history. */
   supportsFork?: boolean | undefined
   supportsAgentRestart?: boolean | undefined
+  /** The role of the agent. Empty without one. */
+  roleId?: string | undefined
+  /** The agent started without the entries and the instructions of its workspace. */
+  withoutWorkspaceMemory?: boolean | undefined
+  /** Nobody hears that a turn or the program of this agent ends (`AgentInfo.quiet_turn_end`). */
+  quietTurnEnd?: boolean | undefined
   /**
    * How a queued input reaches the agent while its turn runs: Steer, Preempt,
    * or neither. The worker computes it from the live provider, and the client
@@ -230,6 +245,8 @@ export interface TerminalTab extends BaseTab {
   type: TabType.TERMINAL
   /** The status that the worker reported. A surface shows `terminalDisplayStatus`. */
   status?: TerminalStatus | undefined
+  /** The scratch folder that the terminal started in. */
+  scratchId?: string | undefined
   /** Working directory the shell was originally spawned in. */
   shellStartDir?: string | undefined
   /** Resolved shell binary path running in this terminal (for example, `/bin/zsh`). */
@@ -268,6 +285,8 @@ export interface FileTab extends BaseTab {
   fileViewMode?: FileViewMode | undefined
   fileDiffBase?: FileDiffBase | undefined
   fileOpenSource?: FileOpenSource | undefined
+  /** The base branch when the tab opened. The choice of the checkout wins over it. */
+  fileBaseRef?: string | undefined
   initialFileViewMode?: FileViewMode | undefined
   initialFileDiffBase?: FileDiffBase | undefined
 }
@@ -366,6 +385,13 @@ export function isTerminalTab(t: Tab): t is TerminalTab {
   return t.type === TabType.TERMINAL
 }
 
+/** The scratch folder that a tab started in, or an empty string. Only an agent and a terminal start in one. */
+export function tabScratchId(t: Tab): string {
+  return isAgentTab(t) || isTerminalTab(t)
+    ? t.scratchId ?? ''
+    : ''
+}
+
 export function isFileTab(t: Tab): t is FileTab {
   return t.type === TabType.FILE
 }
@@ -438,8 +464,28 @@ export interface SidebarTabRevealRequest {
   revision: number
 }
 
+/** A group of repository roles shown below the user's roles in the tab Role submenu. */
+export interface TabRoleMenuGroup {
+  label: string
+  roles: readonly { id: string, name: string }[]
+}
+
+/** The submenu **Role** of an agent tab. */
+export interface TabRoleMenu {
+  /** The role of the agent. Empty without one. */
+  value: string
+  roles: readonly { id: string, name: string }[]
+  /** Stable key for the tab's machine and folder so the submenu resets loaded repository roles if they change. */
+  folderKey?: string | undefined
+  /** Loads repository roles from `.leapmux/conf/roles.yaml` of the tab's folder when the Role submenu opens. */
+  loadRepositoryGroup?: ((signal: AbortSignal) => Promise<TabRoleMenuGroup | undefined>) | undefined
+  onSelect: (roleId: string) => void
+  onManage: (repositoryGroup?: TabRoleMenuGroup) => void
+}
 export interface TabItemOps {
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
+  /** Undefined while there is no role to give. */
+  roleMenu?: (tab: AgentTab) => TabRoleMenu | undefined
   onClose?: (tab: Tab) => void
   onCloseTabs?: (tabs: readonly Tab[]) => void
   onTogglePin?: (tab: Tab) => void
@@ -465,7 +511,7 @@ export interface TabItemOps {
   canReopenClosedTab?: (workspaceId: string) => boolean
   onRevealSource?: (tab: Tab) => void
   onLocateTab?: (tab?: Tab) => void
-  sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, focus: boolean } | undefined
+  sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, focus: boolean, rename?: boolean | undefined } | undefined
   onSidebarRevealHandled?: () => void
   sidebarTabReveal?: SidebarTabRevealRequest | undefined
   onSidebarTabRevealHandled?: (revision: number) => void

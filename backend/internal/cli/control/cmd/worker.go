@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -47,7 +48,9 @@ func newWorkerCommand() *cobra.Command {
 		}), workerReadPolicy),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "info [worker]",
-			Short: "Show what an online Worker reports about itself: name, OS, home and build",
+			Short: "Show what an online Worker reports about itself: name, OS, home, build, and settings",
+			Long: `Show what an online Worker reports about itself. keep_runs is how many finished runs of
+each Automation stay there, and 0 means every run.`,
 			Examples: []cli.Example{
 				{Command: "leapmux worker info"},
 			},
@@ -78,15 +81,24 @@ func newWorkerCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runWorkerRename,
 		}),
+		newWorkerSetLeaf(),
 		cli.NewLeaf(cli.Leaf{
 			Use:         "deregister <worker>",
 			Aliases:     []string{"rm"},
 			Short:       "Deregister one of your Workers from the Hub",
 			Mutates:     true,
 			Destructive: true,
+			Long: `Remove a Worker from your account. The removed Worker gets no later change of the
+workspace titles and of the shared memory.
+
+The command refuses the only machine that holds the workspace titles and the
+shared memory. The database stays on the machine, so its copy counts again when
+you register it again.`,
 			Examples: []cli.Example{
 				{Command: "leapmux worker deregister name:old-box"},
+				{Comment: "Remove the last machine, and lose the workspace titles and the shared memory.", Command: "leapmux worker deregister name:old-box --remove-only-copy"},
 			},
+			Flags:    func(fs *pflag.FlagSet) { cli.BindRemoveOnlyCopy(fs) },
 			Complete: completeTargets,
 			Run:      runWorkerDeregister,
 		}),
@@ -106,6 +118,7 @@ func newWorkerCommand() *cobra.Command {
 		cli.Group("key", "Create, extend, and revoke registration keys for new Workers",
 			cli.NewLeaf(cli.Leaf{
 				Use:     "create",
+				Aliases: []string{"new"},
 				Mutates: true,
 				Short:   "Create a registration key that a new Worker uses once, within five minutes",
 				Long: `Create a registration key for a new Worker, and print it. The key works once,
@@ -525,6 +538,9 @@ type workerInfo struct {
 	Arch    string    `json:"arch"`
 	HomeDir string    `json:"home_dir"`
 	Build   buildInfo `json:"build"`
+	// KeepRuns is how many finished runs of each Automation stay, and 0 means every run. It is absent when the caller must
+	// not read the Automations.
+	KeepRuns *uint32 `json:"keep_runs,omitempty"`
 }
 
 // runWorkerInfo prints what a worker reports about itself. Only the worker
@@ -543,7 +559,19 @@ func runWorkerInfo(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	var resp leapmuxv1.GetWorkerSystemInfoResponse
-	if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &resp); err != nil {
+	var keepRuns *uint32
+	if err := withWorkerChannel(s.ctx, s.c, workerID, func(w workerCall) error {
+		if err := w.Call(s.ctx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &resp); err != nil {
+			return err
+		}
+		var settings leapmuxv1.GetAutomationSettingsResponse
+		if err := w.Call(s.ctx, leapmuxv1connect.WorkerAutomationServiceGetAutomationSettingsProcedure, &leapmuxv1.GetAutomationSettingsRequest{}, &settings); err != nil {
+			slog.Debug("the Worker did not give its settings for the Automations", "worker_id", workerID, "error", err)
+			return nil
+		}
+		keepRuns = new(settings.GetSettings().GetKeepRuns())
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	return workerInfo{
@@ -555,6 +583,8 @@ func runWorkerInfo(inv *cli.Invocation) (any, error) {
 		Arch:    resp.GetArch(),
 		HomeDir: resp.GetHomeDir(),
 		Build:   buildInfoOf(resp.GetBuild()),
+
+		KeepRuns: keepRuns,
 	}, nil
 }
 
@@ -819,13 +849,38 @@ func runWorkerDeregister(inv *cli.Invocation) (any, error) {
 		}
 		workerID = target.ID
 	}
-	if _, err := c.WorkerManagementService().DeregisterWorker(s.ctx, &leapmuxv1.DeregisterWorkerRequest{WorkerId: workerID}); err != nil {
+	unsent := reportUnsentChanges(s.ctx, inv, c, workerID)
+	if err := c.DeregisterWorker(s.ctx, workerID, boolFlag(inv, "remove-only-copy")); err != nil {
 		return nil, err
 	}
 	return struct {
 		ID           string `json:"id"`
 		Deregistered bool   `json:"deregistered"`
-	}{ID: workerID, Deregistered: true}, nil
+		// Absent when nobody could ask the machine.
+		UnsentChanges *uint32 `json:"unsent_changes,omitempty"`
+	}{ID: workerID, Deregistered: true, UnsentChanges: unsent}, nil
+}
+
+// unsentChangesTimeout limits the question to a machine that goes away. Its removal must not
+// wait for a machine that is broken.
+const unsentChangesTimeout = 5 * time.Second
+
+// reportUnsentChanges asks a machine, before its removal, how many changes of the workspace
+// titles and of the shared memory did not reach the Hub, and it tells the user. It returns nil
+// when nobody can ask the machine.
+func reportUnsentChanges(ctx context.Context, inv *cli.Invocation, c *control.HubClient, workerID string) *uint32 {
+	ctx, cancel := context.WithTimeout(ctx, unsentChangesTimeout)
+	defer cancel()
+	resp := &leapmuxv1.GetAccountStoreResponse{}
+	if err := callInnerRPC(ctx, c, workerID, leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure, &leapmuxv1.GetAccountStoreRequest{}, resp); err != nil {
+		slog.Debug("nobody knows whether the Worker has changes that did not reach the Hub", "error", err)
+		return nil
+	}
+	count := resp.GetLevel().GetWaitingChanges()
+	if text := cli.UnsentChanges(count); text != "" {
+		_ = inv.Printer.Notice("%s", text)
+	}
+	return &count
 }
 
 func runWorkerKeyExtend(inv *cli.Invocation) (any, error) {

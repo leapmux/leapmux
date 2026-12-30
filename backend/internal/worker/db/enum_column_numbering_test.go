@@ -76,7 +76,7 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 			"SELECT typeof(markdown_preview_compression), markdown_preview_compression FROM artifact_snapshots",
 			int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?1, cancel_mode = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
-		{"tab_creations.cancel_mode", "UPDATE tab_creations SET cancel_mode = ?1, cancel_action = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_mode), cancel_mode FROM tab_creations", 1, 3, nil, true},
+		{"tab_creations.cancel_mode", "UPDATE tab_creations SET cancel_mode = ?1, cancel_action = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_mode), cancel_mode FROM tab_creations", 1, 4, nil, true},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, slices.Max(providers), providers, false},
 		{"provider_option_catalogs.agent_provider", "UPDATE provider_option_catalogs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM provider_option_catalogs", 1, slices.Max(providers), providers, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
@@ -87,11 +87,13 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		// message, so the update writes the sender from the same bound
 		// parameter (?1 appears three times). A range refusal then cannot hide
 		// behind a tie refusal.
-		{"agent_input_queue_items.kind", fmt.Sprintf("UPDATE agent_input_queue_items SET kind = ?1, sender_tab_id = CASE WHEN ?1 = %[1]d THEN 'enum-sender' ELSE '' END, sender_provider = CASE WHEN ?1 = %[1]d THEN %[2]d ELSE NULL END", agentMessageOrdinal, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), "SELECT typeof(kind), kind FROM agent_input_queue_items", 1, agentMessageOrdinal, nil, false},
+		{"agent_input_queue_items.kind", fmt.Sprintf("UPDATE agent_input_queue_items SET kind = ?1, sender_tab_id = CASE WHEN ?1 = %[1]d THEN 'enum-sender' ELSE '' END, sender_provider = CASE WHEN ?1 = %[1]d THEN %[2]d ELSE NULL END", agentMessageOrdinal, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), "SELECT typeof(kind), kind FROM agent_input_queue_items", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AgentInputKind_name)), nil, false},
 		// A provider needs a sender tab and the agent-message kind beside it,
 		// and NULL needs neither, so the update writes all three from ?1.
 		{"agent_input_queue_items.sender_provider", fmt.Sprintf("UPDATE agent_input_queue_items SET sender_provider = ?1, sender_tab_id = CASE WHEN ?1 IS NULL THEN '' ELSE 'enum-sender' END, kind = CASE WHEN ?1 IS NULL THEN 1 ELSE %d END", agentMessageOrdinal), "SELECT typeof(sender_provider), sender_provider FROM agent_input_queue_items", 1, slices.Max(providers), providers, true},
 		{"agent_input_queue_items.state", "UPDATE agent_input_queue_items SET state = ?", "SELECT typeof(state), state FROM agent_input_queue_items", 1, 5, nil, false},
+		// The tie CHECK demands a change exactly for HOLDS, so the update writes both from ?1.
+		{"agent_memory_objects.block_state", "UPDATE agent_memory_objects SET block_state = ?1, block_change_id = CASE WHEN ?1 = 1 THEN 'change' ELSE NULL END", "SELECT typeof(block_state), block_state FROM agent_memory_objects", 1, 3, nil, true},
 		{"control_deliveries.state", "UPDATE control_deliveries SET state = ?", "SELECT typeof(state), state FROM control_deliveries", 1, 4, nil, false},
 		{"control_deliveries.kind", "UPDATE control_deliveries SET kind = ? WHERE id = 'enum-unattached'", "SELECT typeof(kind), kind FROM control_deliveries WHERE id = 'enum-unattached'", 1, 2, nil, false},
 		// The tie CHECK demands follow_up text exactly when the kind is non-zero,
@@ -111,6 +113,7 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"worker_settings.color", "UPDATE worker_settings SET color = ?", "SELECT typeof(color), color FROM worker_settings", 1, int64(leapmuxv1.WorkerColor_WORKER_COLOR_NEUTRAL), nil, true},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
 		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
+		{"review_draft_comments.side", "UPDATE review_draft_comments SET side = ?", "SELECT typeof(side), side FROM review_draft_comments", 1, int64(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW), nil, false},
 		{"usage_accounts.agent_provider", "UPDATE usage_accounts SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_accounts", 1, slices.Max(providers), providers, false},
 		{"usage_events.agent_provider", "UPDATE usage_events SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_events", 1, slices.Max(providers), providers, false},
 		{"usage_events.source_origin", "UPDATE usage_events SET source_origin = ?", "SELECT typeof(source_origin), source_origin FROM usage_events", 1, 2, nil, false},
@@ -126,6 +129,13 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"usage_provider_scan_prefs.agent_provider", "UPDATE usage_provider_scan_prefs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_provider_scan_prefs", 1, slices.Max(providers), providers, false},
 		{"usage_provider_scan_prefs.consent", "UPDATE usage_provider_scan_prefs SET consent = ?", "SELECT typeof(consent), consent FROM usage_provider_scan_prefs", 1, 3, nil, false},
 		{"usage_quota_refresh_state.agent_provider", "UPDATE usage_quota_refresh_state SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_quota_refresh_state", 1, slices.Max(providers), providers, false},
+		{"automations.workspace_state", "UPDATE automations SET workspace_state = ?", "SELECT typeof(workspace_state), workspace_state FROM automations", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWorkspaceState_name)), nil, false},
+		{"automations.pause_reason", "UPDATE automations SET pause_reason = ?", "SELECT typeof(pause_reason), pause_reason FROM automations", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationPauseReason_name)), nil, true},
+		{"automations.news", "UPDATE automations SET news = ?", "SELECT typeof(news), news FROM automations", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationNews_name)), nil, true},
+		// A tie CHECK demands an end exactly for a run that neither starts nor works, so the update
+		// writes both from ?1. A range refusal then cannot hide behind a tie refusal.
+		{"automation_runs.status", "UPDATE automation_runs SET status = ?1, ended_at = CASE WHEN ?1 IN (1, 2) THEN NULL ELSE '' END, released_at = CASE WHEN ?1 >= 7 THEN '' END, cleaned_at = CASE WHEN ?1 >= 7 THEN '' END, agent_id = CASE WHEN ?1 >= 7 THEN '' ELSE 'agent' END, input_id = CASE WHEN ?1 >= 7 THEN '' ELSE 'input' END", "SELECT typeof(status), status FROM automation_runs", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationRunStatus_name)), nil, false},
+		{"automation_runs.alert", fmt.Sprintf("UPDATE automation_runs SET alert = ?1, status = %d, ended_at = '2026-01-01T00:00:00.000Z'", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_FAILED), "SELECT typeof(alert), alert FROM automation_runs", int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED), int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT), nil, true},
 	}
 }
 
@@ -158,6 +168,8 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO provider_option_catalogs (agent_provider) VALUES (1)",
 		"INSERT INTO worker_settings (singleton, display_name, icon, color) VALUES (1, '', 'os:linux', 1)",
 		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO agent_memory_objects (agent_id, object_id, start_change_id) VALUES ('enum-owner', 'memory/enum', 'start')",
+		"INSERT INTO review_draft_comments (id, user_id, repo_root, branch_name, file_path, start_line, end_line, side, body, created_at) VALUES ('enum-draft', 'enum-user', '/repo', 'main', 'a.go', 1, 1, 1, 'body', '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO usage_accounts (id, agent_provider, identity_key) VALUES ('enum-usage-acct', 1, 'claude:enum')",
 		"INSERT INTO usage_events (id, agent_provider, dedup_key, source_origin, occurred_at, cost_source) VALUES ('enum-usage-evt', 1, 'enum-dedup', 1, '2026-01-01T00:00:00.000Z', 5)",
 		"INSERT INTO usage_hourly_rollups (utc_hour_bucket, agent_provider, source_origin, cost_source) VALUES ('2026-01-01T00:00:00Z', 1, 1, 5)",
@@ -165,6 +177,8 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO usage_scan_cursors (agent_provider, source_path) VALUES (1, '/tmp/enum.jsonl')",
 		"INSERT INTO usage_provider_scan_prefs (agent_provider, consent) VALUES (1, 1)",
 		"INSERT INTO usage_quota_refresh_state (agent_provider) VALUES (1)",
+		"INSERT INTO automations (id, owner_user_id, hub_url, workspace_id, workspace_state, spec, created_at, updated_at) VALUES ('enum-automation', 'enum-user', 'https://hub.example', 'enum-workspace', 1, X'', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO automation_runs (id, automation_id, event_id, status, title, agent_id, input_id, notify_when_done, started_at) VALUES ('enum-run', 'enum-automation', 'enum-event', 1, 'run', 'enum-run-agent', 'enum-run-input', 0, '2026-01-01T00:00:00.000Z')",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -321,6 +335,21 @@ func TestAutoRetryPartialIndexOrdinals(t *testing.T) {
 		"deleting a queued retry leaves room for the next pending retry of its kind")
 }
 
+// Two CHECKs of automation_runs spell the status as a literal, because SQLite takes no bound parameter
+// there: a run without an end is STARTING or WORKING, and SKIPPED is the first line without a run.
+func TestAutomationRunCheckOrdinals(t *testing.T) {
+	t.Parallel()
+	migration := statementsOfMigration(t)
+	for _, check := range []string{
+		fmt.Sprintf("CHECK ((ended_at IS NULL) = (status IN (%d, %d)))",
+			leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_STARTING, leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_WORKING),
+		fmt.Sprintf("CHECK ((status >= %d) = (agent_id = ''))", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_SKIPPED),
+		fmt.Sprintf("CHECK (status < %d OR cleaned_at IS NOT NULL)", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_SKIPPED),
+	} {
+		assert.Equal(t, 1, strings.Count(migration, check), check)
+	}
+}
+
 // idx_messages_landmark covers both stored landmark kinds and failed rows.
 // SQLite forbids a bound parameter in a partial index predicate, so both the
 // index and ListLandmarksByAgentID spell MESSAGE_COMPLETION_ERROR as a literal.
@@ -373,11 +402,15 @@ func TestAgentMessageSenderTieCheck(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(statementsOfMigration(t), fmt.Sprintf("CHECK ((kind = %d) = (sender_tab_id <> ''))", agentMessageOrdinal)),
 		"the tie CHECK's literal is the AGENT_INPUT_KIND_AGENT_MESSAGE ordinal")
 	assert.Equal(t, 1, strings.Count(statementsOfMigration(t), "CHECK ((sender_tab_id = '') = (sender_provider IS NULL))"))
+	clearOrdinal := int64(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CLEAR_CONTEXT)
+	compactOrdinal := int64(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT)
+	assert.Equal(t, 1, strings.Count(statementsOfMigration(t), fmt.Sprintf("CHECK (origin_tab_id = '' OR kind IN (%d, %d))", clearOrdinal, compactOrdinal)),
+		"origin_tab_id is allowed only on CLEAR_CONTEXT and COMPACT_CONTEXT")
 
 	store := integerEnumStore(t)
 	update := func(kind int64, tabID string, provider any) error {
 		_, err := store.ExecContext(t.Context(),
-			"UPDATE agent_input_queue_items SET kind = ?, sender_tab_id = ?, sender_provider = ?", kind, tabID, provider)
+			"UPDATE agent_input_queue_items SET kind = ?, sender_tab_id = ?, sender_provider = ?, origin_tab_id = ''", kind, tabID, provider)
 		return err
 	}
 	claude := int64(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
@@ -389,6 +422,15 @@ func TestAgentMessageSenderTieCheck(t *testing.T) {
 	assert.ErrorContains(t, update(userMessage, "sender-tab", claude), "CHECK constraint failed", "a user message must state no sender")
 	assert.NoError(t, update(agentMessageOrdinal, "sender-tab", claude), "an agent message with its sender must remain valid")
 	assert.NoError(t, update(userMessage, "", nil), "a user message with no sender must remain valid")
+
+	_, err := store.ExecContext(t.Context(),
+		"UPDATE agent_input_queue_items SET kind = ?, sender_tab_id = '', sender_provider = NULL, origin_tab_id = 'agent-tab'", userMessage)
+	assert.ErrorContains(t, err, "CHECK constraint failed", "origin_tab_id on user message must fail")
+	for _, cmdKind := range []int64{clearOrdinal, compactOrdinal} {
+		_, err = store.ExecContext(t.Context(),
+			"UPDATE agent_input_queue_items SET kind = ?, sender_tab_id = '', sender_provider = NULL, origin_tab_id = 'agent-tab'", cmdKind)
+		assert.NoError(t, err, "origin_tab_id on clear/compact must remain valid")
+	}
 }
 
 func TestGoalUnknownStorageAcceptsFiveAndRejectsDerivedDormantSix(t *testing.T) {
@@ -478,14 +520,14 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "agent_input_queue_state.pause_reason",
-			check:        "CHECK (pause_reason BETWEEN 1 AND 8)",
-			lastAccepted: int32(leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED),
+			check:        "CHECK (pause_reason BETWEEN 1 AND 9)",
+			lastAccepted: int32(leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_RUN_ENDED),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentInputQueuePauseReason_name),
 		},
 		{
 			column:       "agent_input_queue_items.kind",
-			check:        "CHECK (kind BETWEEN 1 AND 9)",
-			lastAccepted: int32(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE),
+			check:        "CHECK (kind BETWEEN 1 AND 10)",
+			lastAccepted: int32(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentInputKind_name),
 		},
 		{
@@ -519,8 +561,8 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 		},
 		{
 			column:       "agent_input_queue_state.pause_owner",
-			check:        "CHECK (pause_owner BETWEEN 1 AND 6)",
-			lastAccepted: int32(leapmuxv1.AgentInputQueuePauseOwner_AGENT_INPUT_QUEUE_PAUSE_OWNER_RECOVERY),
+			check:        "CHECK (pause_owner BETWEEN 1 AND 7)",
+			lastAccepted: int32(leapmuxv1.AgentInputQueuePauseOwner_AGENT_INPUT_QUEUE_PAUSE_OWNER_RUN_ENDED),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentInputQueuePauseOwner_name),
 		},
 		{
@@ -634,6 +676,18 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabAttentionKind_name),
 		},
 		{
+			column:       "agent_memory_objects.block_state",
+			check:        "CHECK (block_state BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.MemoryBlockState_MEMORY_BLOCK_STATE_UNKNOWN),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.MemoryBlockState_name),
+		},
+		{
+			column:       "review_draft_comments.side",
+			check:        "CHECK (side BETWEEN 1 AND 2)",
+			lastAccepted: int32(leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.ReviewCommentSide_name),
+		},
+		{
 			column:       "usage_events.source_origin",
 			check:        "CHECK (source_origin BETWEEN 1 AND 2)",
 			lastAccepted: int32(leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN),
@@ -681,6 +735,38 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastAccepted: int32(leapmuxv1.UsageScanConsent_USAGE_SCAN_CONSENT_DECLINED),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageScanConsent_name),
 		},
+		{
+			column:       "automations.workspace_state",
+			check:        "CHECK (workspace_state BETWEEN 1 AND 4)",
+			lastAccepted: int32(leapmuxv1.AutomationWorkspaceState_AUTOMATION_WORKSPACE_STATE_DELETED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationWorkspaceState_name),
+		},
+		{
+			column:       "automations.pause_reason",
+			check:        "CHECK (pause_reason BETWEEN 1 AND 6)",
+			lastAccepted: int32(leapmuxv1.AutomationPauseReason_AUTOMATION_PAUSE_REASON_RUNS_FAILED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationPauseReason_name),
+		},
+		{
+			column:       "automations.news",
+			check:        "CHECK (news BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.AutomationNews_AUTOMATION_NEWS_DELETED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationNews_name),
+		},
+		{
+			column:       "automation_runs.status",
+			check:        "CHECK (status BETWEEN 1 AND 11)",
+			lastAccepted: int32(leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_TOO_FEW_CHANGES),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationRunStatus_name),
+		},
+		{
+			column:       "automation_runs.alert",
+			check:        fmt.Sprintf("CHECK (alert BETWEEN %d AND %d)", leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED, leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT),
+			lastAccepted: int32(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationRunAlertKind_name),
+			admitted:     []int32{int32(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED), int32(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT)},
+			narrower:     "the alerts of a run that waits or blocks follow from its present state and are stored nowhere",
+		},
 	} {
 		t.Run(c.column, func(t *testing.T) {
 			// Count rather than Contains: a CHECK that a second column copied
@@ -693,7 +779,7 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				require.True(t, found)
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
 				declarations = before + after
-			} else if strings.HasPrefix(c.column, "usage_") {
+			} else if strings.HasPrefix(c.column, "usage_") || strings.HasPrefix(c.column, "automation") {
 				table, _, found := strings.Cut(c.column, ".")
 				require.True(t, found)
 				_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
@@ -922,8 +1008,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	assert.Equal(t, int32(9), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
-	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 3)")
-	assert.Equal(t, int32(3), lastDeclaredOrdinal(t, leapmuxv1.TabPublicationCancellationMode_name))
+	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 4)")
+	assert.Equal(t, int32(4), lastDeclaredOrdinal(t, leapmuxv1.TabPublicationCancellationMode_name))
 	// The pin and force flag of a REMOVE cancellation spell WORKTREE_ACTION_REMOVE as 2.
 	assert.Contains(t, declaration, "CHECK (cancel_expected_head_commit IS NULL OR cancel_action = 2)")
 	assert.Contains(t, declaration, "CHECK (NOT cancel_force_worktree_removal OR cancel_action IS 2)")

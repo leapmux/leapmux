@@ -3,7 +3,7 @@ title: "Tabs"
 description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
 type: docs
 weight: 3
-source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
+source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
 ---
 
 Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
@@ -48,9 +48,9 @@ Wenn ein [untergeordneter Tab](/docs/workspace/open-a-tab/#open-a-child-tab) ein
 
 Klicken Sie mit der rechten Maustaste auf einen Agent- oder Terminal-Tab und öffnen Sie **Notifications**, um festzulegen, wie LeapMux Sie für diesen Tab benachrichtigt:
 
-- **Normal:** Zeigt den Punkt für ungelesene Inhalte, Einträge in der [Liste der Statusmeldungen](/docs/workspace/workspaces/#see-which-tabs-need-you) sowie Desktop-Benachrichtigungen für Terminals an und spielt den Ton am Ende eines Durchgangs ab. Tabs, die Sie in der App öffnen, starten in diesem Modus, einschließlich untergeordneter Tabs.
+- **Normal:** Zeigt den Punkt für ungelesene Inhalte, Einträge in der [Liste der Statusmeldungen](/docs/workspace/attention/) sowie Desktop-Benachrichtigungen für Terminals an und spielt den Ton am Ende eines Durchgangs ab. Tabs, die Sie in der App öffnen, starten in diesem Modus, einschließlich untergeordneter Tabs.
 - **Delegated to Parent:** Verfügbar für einen [untergeordneten Tab](/docs/workspace/open-a-tab/#open-a-child-tab). Unterdrückt den Punkt für ungelesene Inhalte, Einträge in der Liste der Statusmeldungen, den Ton am Ende eines Durchgangs und Desktop-Benachrichtigungen für Terminals, solange der übergeordnete Tab aktiv ist. Wenn der untergeordnete Tab bei einer Genehmigungsanfrage oder einer Frage auf eine Antwort wartet und der übergeordnete Tab stoppt oder inaktiv bleibt, zeigt LeapMux Ihnen diese Anfrage an. Wenn Sie eine Nachricht senden oder in den Tab tippen, wechselt der Tab zurück zu **Normal**. Wenn Sie den Tab auf die oberste Ebene oder ohne seinen übergeordneten Tab in einen anderen Workspace verschieben, wechselt er ebenfalls zu **Normal**.
-- **Muted:** Unterdrückt jede Benachrichtigung für den Tab, einschließlich Genehmigungsanfragen und Meldungen von `leapmux notify` aus diesem Tab, bis Sie den Modus wieder ändern.
+- **Muted:** Unterdrückt jede Benachrichtigung für den Tab, einschließlich Genehmigungsanfragen und Meldungen von `leapmux notify` aus diesem Tab, bis Sie den Modus wieder ändern. Eine [Prüfkarte oder Frage zu Gedächtnis, Rollen oder Startstandards](/docs/workspace/attention/#review-changes-to-memory-roles-and-launch-defaults) und eine wartende [Automatisierungsausführung](/docs/automations/runs/#notifications-and-attention) erscheinen trotzdem in der Liste, weil nur Sie sie prüfen oder beantworten können.
 
 Ein stummgeschalteter Tab zeigt neben seinem Titel in der Seitenleiste und in der Tab-Leiste eine durchgestrichene Glocke. Ein delegierter Tab zeigt neben seinem Titel einen Rückkehrpfeil.
 
@@ -66,7 +66,7 @@ Heften Sie einen Tab an, damit er am Anfang seiner Liste bleibt und vor dem Schl
 
 - **Reihenfolge:** Angeheftete Tabs stehen am Anfang der Tab-Leiste, durch eine Trennlinie von nicht angehefteten Tabs getrennt. Auch in jeder Gruppe und jeder Liste untergeordneter Tabs in der linken Seitenleiste stehen sie zuerst. Wenn Sie einen Tab ziehen, ändern Sie die Reihenfolge nur innerhalb seiner eigenen angehefteten oder nicht angehefteten Gruppe.
 - **Schmale Kacheln:** Normale Kacheln zeigen weiterhin den vollständigen Tab-Titel neben dem Stecknadel-Symbol an. Schmale Kacheln, die nur Symbole anzeigen, zeigen sowohl das Tab-Symbol als auch das Stecknadel-Symbol an.
-- **Schließschutz:** Angeheftete Tabs blenden **×** aus, ignorieren Mittelklick und `Delete` und deaktivieren **Close** im Tab-Menü. LeapMux schließt auch keinen übergeordneten Tab, keine Kachel, kein schwebendes Fenster und keinen Worktree, solange ein Tab darin angeheftet ist. **Close All Viewers** überspringt angeheftete Viewer-Tabs. Wenn Sie einen Workspace löschen, werden auch seine angehefteten Tabs geschlossen.
+- **Schließschutz:** Angeheftete Tabs blenden **×** aus, ignorieren Mittelklick und `Delete` und deaktivieren **Close** im Tab-Menü. LeapMux schließt auch keinen übergeordneten Tab, keine Kachel, kein schwebendes Fenster und keinen Worktree, solange ein Tab darin angeheftet ist, und die automatische [Bereinigung von Automatisierungen](/docs/automations/runs/#cleanup-of-old-runs) behält eine Ausführung, deren Tab angeheftet ist. **Close All Viewers** überspringt angeheftete Viewer-Tabs. Wenn Sie einen Workspace löschen, werden auch seine angehefteten Tabs geschlossen.
 - **Tabs verschieben:** Ziehen Sie einen angehefteten Tab in eine andere Kachel oder einen anderen Workspace, oder wählen Sie **Move Tabs**, wenn Sie eine Kachel schließen. Der Tab bleibt in der neuen Kachel angeheftet.
 
 Um das Anheften eines Tabs aufzuheben, klicken Sie mit der rechten Maustaste darauf und wählen Sie **Unpin Tab** aus, oder drücken Sie Ihr Tastenkürzel für **Toggle Pin Tab**. Der Tab wandert an den Anfang der nicht angehefteten Tabs, und Sie können ihn wieder schließen.
@@ -125,6 +125,17 @@ Ziehen Sie den Tab an eine dieser Stellen:
 - **Auf einen Workspace in der linken Seitenleiste**, um ihn in diesen Workspace zu verschieben
 
 In der Mitte und an den Rändern einer Kachel können Sie keinen Tab ablegen. Um einen Tab neben einem anderen anzuordnen, teilen Sie zuerst die Kachel.
+
+### Einen Checkout in einen eigenen Workspace verschieben {#move-a-checkout-to-its-own-workspace}
+
+Geben Sie einem Checkout einen eigenen Workspace, wenn ein Workspace zwei Aufgaben enthält. Öffnen Sie in der Seitenleiste das Menü **`⋯`** des Checkouts und wählen Sie einen dieser Befehle:
+
+- **Move Checkout to New Workspace** verschiebt alle Tabs des Checkouts in einen neuen Workspace und öffnet diesen. Der Titel ist der Name des Branches. Wenn der Checkout auf dem Standard-Branch oder auf keinem Branch steht, ist der Titel der Name des Repository-Ordners.
+- **Archive Checkout Tabs…** verschiebt die Tabs ebenfalls und archiviert danach den neuen Workspace. Die Agents und Terminals in diesen Tabs stoppen.
+
+Das Menü enthält diese Befehle nur, wenn der Workspace auch Tabs an einem anderen Ort hat. Wenn LeapMux einen Tab nicht verschieben kann, gibt eine Meldung an, wie viele Tabs nicht verschoben wurden. Der neue Workspace öffnet sich dann, und LeapMux archiviert ihn nicht.
+
+Auf der Befehlszeile verschiebt `leapmux workspace move-checkout <workspace> <path>` die Tabs eines Checkouts. Fügen Sie `--archive` hinzu, um den neuen Workspace zu archivieren.
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 

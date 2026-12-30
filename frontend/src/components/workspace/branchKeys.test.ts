@@ -11,9 +11,9 @@ import {
   disambiguateTrailingSegments,
   formatGitOriginUrl,
   isLocalRepoKey,
+  repoIdentity,
   repoKeyAndLabel,
   repoKeyForLocal,
-  repoOriginUrlFromKey,
   shortRepoLabel,
   tabBranchKey,
   tabGitToplevelForKey,
@@ -59,37 +59,50 @@ describe('branchKey', () => {
 
 describe('repoKeyForLocal / isLocalRepoKey', () => {
   it('returns a local key that is recognised as local', () => {
-    const key = repoKeyForLocal('/home/me/projects/alpha')
-    expect(isLocalRepoKey(key)).toBe(true)
+    expect(isLocalRepoKey(repoKeyForLocal('w1', '/home/me/projects/alpha'))).toBe(true)
   })
 
-  it('returns false for raw origin URLs', () => {
-    expect(isLocalRepoKey('https://github.com/o/r.git')).toBe(false)
-    expect(isLocalRepoKey('git@github.com:o/r.git')).toBe(false)
+  it('recognises the local ID of a Worker', () => {
+    expect(isLocalRepoKey('local/0123456789abcdef')).toBe(true)
   })
 
-  it('cannot collide with any real origin URL (control byte prefix)', () => {
-    const local = repoKeyForLocal('/x')
-    expect(local.charCodeAt(0)).toBeLessThan(0x20)
+  it('returns false for the key of a remote', () => {
+    expect(isLocalRepoKey('github.com/o/r')).toBe(false)
+    expect(isLocalRepoKey('localhost/o/r')).toBe(false)
+  })
+
+  it('keeps one path on two machines apart', () => {
+    expect(repoKeyForLocal('w1', '/x')).not.toBe(repoKeyForLocal('w2', '/x'))
+  })
+
+  it('cannot collide with a key of a Worker (control byte prefix)', () => {
+    expect(repoKeyForLocal('w1', '/x').charCodeAt(0)).toBeLessThan(0x20)
   })
 })
 
-// The repository blocks of the sidebar's three row menus take the origin URL
-// straight off the repo key. A caller that peeled the prefix off by hand would
-// hand a `\x00local:`-prefixed PATH to a row that offers to copy a URL.
-describe('repoOriginUrlFromKey', () => {
-  it('returns the origin URL for a key that is one', () => {
-    expect(repoOriginUrlFromKey('https://github.com/o/r.git')).toBe('https://github.com/o/r.git')
-    expect(repoOriginUrlFromKey('git@github.com:o/r.git')).toBe('git@github.com:o/r.git')
+describe('repoIdentity', () => {
+  const identity = (repositoryKey: string | undefined, originUrl: string | undefined) =>
+    repoIdentity({ workerId: 'w1', repositoryKey, originUrl, root: '/work/app', name: 'app' })
+
+  it.each([
+    ['git@github.com:Acme/Payments-API.git', 'github.com/acme/payments-api', 'github.com/Acme/Payments-API'],
+    ['https://github.com/Acme/Payments-API', 'github.com/acme/payments-api', 'github.com/Acme/Payments-API'],
+    // A fork: the key is the repository that it comes from.
+    ['git@github.com:me/payments-api.git', 'github.com/acme/payments-api', 'github.com/acme/payments-api'],
+    // An SSH alias, and a URL form without a short spelling.
+    ['work:acme/api', 'github.com/acme/api', 'github.com/acme/api'],
+    ['ssh://git@github.com/acme/api.git', 'github.com/acme/api', 'github.com/acme/api'],
+    // Only the remote `upstream` exists.
+    ['', 'github.com/acme/api', 'github.com/acme/api'],
+  ])('labels %s with the key %s', (originUrl, key, label) => {
+    expect(identity(key, originUrl)).toEqual({ key, label })
   })
 
-  // Empty, never the path: a repository with no remote has no URL to copy, and
-  // the row that would copy one is hidden on exactly this answer.
-  it('returns empty for a local key, and never leaks its path', () => {
-    const toplevel = '/home/me/projects/alpha'
-    const key = repoKeyForLocal(toplevel)
-    expect(repoOriginUrlFromKey(key)).toBe('')
-    expect(repoOriginUrlFromKey(key)).not.toContain(toplevel)
+  it('names a repository without a remote after its folder', () => {
+    expect(identity('local/abc', '')).toEqual({ key: 'local/abc', label: 'app' })
+    expect(identity(undefined, undefined)).toEqual({ key: repoKeyForLocal('w1', '/work/app'), label: 'app' })
+    // A clone of a folder that is gone: the Worker finds no key for its remote.
+    expect(identity('', '/srv/gone')).toEqual({ key: repoKeyForLocal('w1', '/work/app'), label: 'app' })
   })
 })
 
@@ -303,26 +316,34 @@ describe('repoKeyAndLabel', () => {
     store.upsert(repoKey(workerId, toplevel), { workerId, toplevel, ...patch })
   }
 
-  it('keys an origin-backed repo by its raw origin URL, labelled for reading', () => {
-    seedRepo('w1', '/repo', { originUrl: 'git@github.com:org/repo.git' })
+  it('keys a repository by the key of its Worker', () => {
+    seedRepo('w1', '/repo', { originUrl: 'git@github.com:Org/repo.git', repositoryKey: 'github.com/org/repo' })
     expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/repo' }, store))
-      .toEqual({ key: 'git@github.com:org/repo.git', label: 'github.com/org/repo' })
+      .toEqual({ key: 'github.com/org/repo', label: 'github.com/Org/repo' })
   })
 
-  it('gives two clones of one origin on two workers the same key', () => {
-    seedRepo('w1', '/a', { originUrl: 'https://example.com/o/r.git' })
-    seedRepo('w2', '/b', { originUrl: 'https://example.com/o/r.git' })
-    expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/a' }, store)?.key)
-      .toBe(repoKeyAndLabel({ workerId: 'w2', gitToplevel: '/b' }, store)?.key)
+  it('groups an SSH clone and an HTTPS clone on two workers', () => {
+    seedRepo('w1', '/a', { originUrl: 'git@example.com:o/r.git', repositoryKey: 'example.com/o/r' })
+    seedRepo('w2', '/b', { originUrl: 'https://example.com/o/r', repositoryKey: 'example.com/o/r' })
+    expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/a' }, store))
+      .toEqual(repoKeyAndLabel({ workerId: 'w2', gitToplevel: '/b' }, store))
   })
 
   it('keys an origin-less repo by its toplevel, labelled with the basename', () => {
     seedRepo('w1', '/home/me/alpha', {})
     expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/home/me/alpha' }, store))
       .toEqual({
-        key: repoKeyForLocal('/home/me/alpha'),
+        key: repoKeyForLocal('w1', '/home/me/alpha'),
         label: 'alpha',
       })
+  })
+
+  it('keeps one path on two workers apart without a key', () => {
+    seedRepo('w1', '/home/me/alpha', {})
+    seedRepo('w2', '/home/me/alpha', {})
+    expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/home/me/alpha' }, store)?.key)
+      .not
+      .toBe(repoKeyAndLabel({ workerId: 'w2', gitToplevel: '/home/me/alpha' }, store)?.key)
   })
 
   it('keeps two origin-less repos on one worker apart', () => {
@@ -341,7 +362,7 @@ describe('repoKeyAndLabel', () => {
     seedRepo('w1', '/work/leapmux-hotfix', { repoRoot: '/work/leapmux', isWorktree: true })
     expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/work/leapmux-hotfix' }, store))
       .toEqual({
-        key: repoKeyForLocal('/work/leapmux'),
+        key: repoKeyForLocal('w1', '/work/leapmux'),
         label: 'leapmux',
       })
   })
@@ -350,13 +371,13 @@ describe('repoKeyAndLabel', () => {
     seedRepo('w1', '/work/app-wt', { repoRoot: '/repos/app.git', isWorktree: true })
     expect(repoKeyAndLabel({ workerId: 'w1', gitToplevel: '/work/app-wt' }, store))
       .toEqual({
-        key: repoKeyForLocal('/repos/app.git'),
+        key: repoKeyForLocal('w1', '/repos/app.git'),
         label: 'app',
       })
   })
 
   it('accepts a pre-resolved view rather than resolving a second time', () => {
-    seedRepo('w1', '/repo', { originUrl: 'https://example.com/o/r.git' })
+    seedRepo('w1', '/repo', { originUrl: 'https://example.com/o/r.git', repositoryKey: 'example.com/o/r' })
     const tab = { workerId: 'w1', gitToplevel: '/repo' }
     expect(repoKeyAndLabel(tab, store, repoGitView(tab, store)))
       .toEqual(repoKeyAndLabel(tab, store))

@@ -24,6 +24,7 @@ LeapMux gives you:
 - **Your tools beside the chat:** Terminals, files, diffs, and browser tabs open in tiles or floating windows.
 - **Work that comes back:** After a restart, your tabs, your layout, and your conversations are still there.
 - **Agents on any machine that you own:** Use your laptop, an SSH server, or a machine behind NAT. The traffic between you and your agents is end-to-end encrypted.
+- **Automations:** Schedule agents or start them when a check command fails, with automatic worktree cleanup and version history.
 
 <a href="https://leapmux.dev/">
   <picture>

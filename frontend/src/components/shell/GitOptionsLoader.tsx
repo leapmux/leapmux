@@ -1,4 +1,5 @@
 import type { Accessor, JSX } from 'solid-js'
+import type { StoredGitOptions } from './GitOptions'
 import type { DirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import type { WorkerDialogContext } from '~/hooks/createWorkerDialogContext'
 import type { GitModeState } from '~/hooks/useGitModeState'
@@ -66,6 +67,8 @@ interface WorkerGitOptionsSectionProps {
   onClose?: () => void
   branchResetNonce?: Accessor<number>
   refreshRef?: ((fn: (() => Promise<void>) | undefined) => void) | undefined
+  /** For a host that stores the choice. */
+  stored?: StoredGitOptions | undefined
 }
 
 /**
@@ -95,6 +98,7 @@ export function WorkerGitOptionsSection(props: WorkerGitOptionsSectionProps): JS
             {...(props.refreshRef
               ? { refreshRef: props.refreshRef }
               : {})}
+            {...props.stored}
           />
         )}
       </GitOptionsLoader>

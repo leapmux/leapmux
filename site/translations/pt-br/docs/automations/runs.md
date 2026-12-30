@@ -1,0 +1,75 @@
+---
+title: "Execuções, limpeza e alterações feitas por agentes"
+description: "Como funcionam as execuções de automação: limites de tempo, notificações, limpeza de worktrees e branches, confiança em pastas e restauração de alterações."
+type: docs
+weight: 3
+source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+---
+
+Cada vez que uma automação começa, o LeapMux abre uma execução no workspace dessa automação. Esta página explica o que pertence a uma execução, como a limpeza trata os arquivos e branches dela, como funcionam as notificações e como revisar ou desfazer alterações feitas por um agente em uma automação.
+
+## Inspecionar execuções {#inspect-runs}
+
+Na barra lateral esquerda, cada automação tem a própria linha de workspace. Abra o menu **`⋯`** do workspace e escolha **Show Runs…** (ou clique em **Show Runs** em um cartão de automação em [Abas que precisam de você](/docs/workspace/attention/)) para abrir a caixa de diálogo de execuções.
+
+{{< screenshot src="automations-in-the-sidebar" alt="Barra lateral esquerda com uma linha de workspace de automação, as abas das execuções dela e um cartão de alerta de automação abaixo de Workspaces" caption="Cada automação tem o próprio workspace na barra lateral e alertas abaixo de Workspaces." >}}
+
+{{< screenshot src="automation-runs" alt="Caixa de diálogo Automation Runs listando execuções recentes com o estado, o tempo decorrido e botões para abrir, parar, pausar ou rodar agora" caption="Inspecione execuções recentes, pause ou retome a automação ou inicie uma execução agora." >}}
+
+Cada linha mostra o estado da execução, o que a iniciou, quanto tempo ela levou e qualquer pasta ou branch que a limpeza manteve. Você também pode listar e inspecionar execuções com `leapmux automation runs <automation>`.
+
+## O que pertence a uma execução e quando ela termina {#what-belongs-to-a-run-and-when-it-ends}
+
+Uma execução é dona da própria aba de agente principal e de cada aba de agente ou de terminal que ela abre no mesmo Worker, diretamente ou por meio de outra aba filha. Um agente que uma execução abre em outra máquina roda por conta própria e não pertence à execução.
+
+- **Limite de tempo:** **A run stops after** limita por quanto tempo uma execução trabalha. O temporizador pausa enquanto a execução aguarda a sua resposta a uma solicitação de aprovação ou a uma pergunta. Se você pausar manualmente a fila do agente, o temporizador continua rodando.
+- **Depois que uma execução termina:** Uma execução concluída mantém o programa do agente aberto até o limite de tempo expirar, para que você possa consultar o estado dela ou continuá-la. Depois do limite de tempo, o LeapMux encerra o programa.
+- **Alarmes dentro de uma execução:** Se um agente agendar uma etapa futura com o próprio alarme interno ou com uma espera em segundo plano, esse alarme roda dentro do processo do agente e desaparece quando a execução para ao atingir o limite de tempo. Em vez disso, use `leapmux agent send <agent> "<message>" --at <time>`: o LeapMux armazena mensagens agendadas na fila e considera uma mensagem agendada pendente como trabalho ativo da execução.
+- **Assumir uma execução:** Quando você envia uma mensagem ao agente de uma execução, o LeapMux encerra o limite de tempo da execução e a deixa fora da limpeza automática. Se você continuou uma execução em andamento, ela impede o início de novas execuções da mesma automação até terminar.
+- **Mensagens de outro agente:** Uma mensagem que outro agente envia para uma execução encerrada aguarda na fila até você retomá-la, porque somente você pode continuar uma execução encerrada.
+- **Fixar uma aba:** Escolher **Pin Tab** em uma aba de execução protege essa execução contra a limpeza automática.
+
+## Notificações e atenção {#notifications-and-attention}
+
+Em [Abas que precisam de você](/docs/workspace/attention/):
+
+- Uma pergunta, uma solicitação de aprovação, uma execução que falhou e uma execução que atingiu o limite de tempo chegam até você, esteja a automação definida como **Quiet** ou **Tell Me**.
+- Uma execução que aguarda a sua resposta aparece em **Tabs That Need You** mesmo quando a aba dela está silenciada.
+- Uma execução que falhou aparece na entrada da própria automação, e não na aba da execução. Essa entrada desaparece apenas quando você abre a execução a partir da entrada, descarta a entrada, envia uma mensagem para continuar a execução, fecha a aba da execução ou exclui a automação.
+- Três execuções com falha seguidas pausam a automação, e três execuções seguidas sem solução pausam um evento de verificação.
+- Três erros de verificação seguidos mostram um alerta em **Tabs That Need You** enquanto a verificação mantém o intervalo. Um erro de **Only if** mostra um alerta imediatamente sem pausar a automação.
+
+## Limpeza de execuções antigas {#cleanup-of-old-runs}
+
+Cada Worker tem uma configuração de retenção que controla quantas execuções concluídas permanecem por automação. Abra o menu **`⋯`** de uma máquina em **Workers** e escolha **Automation Runs…** para selecionar **Keep a number** ou **Keep all**.
+
+Quando a limpeza remove uma execução antiga, ela fecha as abas da execução e remove as pastas que a execução criou, seguindo estas regras:
+
+- **Alterações sem commit e commits exclusivos permanecem:** A limpeza mantém uma worktree quando ela tem arquivos rastreados alterados ou novos, arquivos não rastreados ou commits que nenhum outro branch local, tag ou branch de rastreamento remoto contém. A caixa de diálogo de execuções mostra o motivo pelo qual a pasta permaneceu.
+- **Arquivos ignorados pelo Git são excluídos com a worktree:** A limpeza exclui arquivos ignorados junto com uma worktree limpa sem perguntar, incluindo planos e registros em `.leapmux`. Um clone Git dentro de uma pasta ignorada também é excluído, junto com os commits dele.
+- **Branches:** Para **Create New Worktree**, a limpeza exclui o branch da execução quando nenhum commit exclusivo for perdido. Para **Create New Branch**, a limpeza aplica a mesma regra e exclui o branch da execução quando o checkout não estiver mais nele e nenhum commit exclusivo for perdido.
+- **Pastas Scratch:** A limpeza exclui uma pasta Scratch criada pela execução, a menos que você tenha assumido a execução, fixado a aba dela ou escolhido **Keep** ao fechar a última aba.
+- **Pastas que não pertencem à execução:** A limpeza nunca exclui o checkout principal, uma pasta que um agente apenas selecionou nem uma worktree que um agente criou diretamente com `git worktree add` ou `leapmux worktree create`.
+
+## Confiança em pastas para uma execução {#folder-trust-for-a-run}
+
+Alguns agentes (GitHub Copilot, Hermes, Grok Build e ZCode) perguntam se você confia em cada pasta nova antes de carregar servidores MCP, skills ou hooks do projeto. Como cada execução cria uma nova worktree ou pasta Scratch, o LeapMux nunca para uma execução para fazer essa pergunta:
+
+- Se a pasta da execução for uma worktree de um repositório cuja pasta raiz você já marcou como confiável naquele programa de agente, o LeapMux marca automaticamente a nova worktree como confiável naquele programa.
+- Caso contrário — inclusive para pastas **Scratch**, ou quando somente uma subpasta foi marcada como confiável — o LeapMux não marca a nova pasta como confiável. A execução continua sem as partes do projeto que exigem confiança, e a lista de execuções mostra um aviso com a pasta que precisa ser marcada como confiável uma vez em uma aba normal.
+- Marcar a worktree de uma execução como confiável adiciona uma entrada à lista de confiança do próprio programa do agente. A limpeza remove essa entrada quando o programa permite removê-la; caso contrário, a entrada permanece na lista de configuração do programa depois.
+
+## Quando um agente altera uma automação {#when-an-agent-changes-an-automation}
+
+Um agente em uma aba pode criar, editar, pausar ou excluir imediatamente qualquer automação nos seus Workers, inclusive automações que você criou.
+
+- Cada alteração feita por um agente aparece em **Tabs That Need You** como **New Automation**, **Changed Automation** ou **Deleted Automation**.
+- Clique em **Review…** (ou em **Restore…** quando uma automação excluída teve várias versões) para ver cada campo alterado, inclusive **Changes since version 1** e **Load Earlier Versions** quando um agente editou uma automação muitas vezes.
+- Clique em **Restore** — ou rode `leapmux automation restore <automation>` — para restaurar uma versão anterior ou uma automação excluída.
+- Clique em **Dismiss** para aceitar o estado atual. Descartar limpa o alerta e exclui as versões anteriores salvas dessa alteração.
+
+## Páginas relacionadas {#related}
+
+- [Criar uma automação](/docs/automations/create-an-automation/): configure programações, verificações e opções de execução.
+- [Fechar e excluir worktrees](/docs/workspace/close-and-delete-worktrees/): como a exclusão manual de worktrees se compara à limpeza de automações.
+- [Modelo de confiança](/docs/security/trust-model/): o que os agentes podem e não podem fazer com automações.

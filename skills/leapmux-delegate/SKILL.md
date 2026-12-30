@@ -23,7 +23,7 @@ Run `leapmux guide tab-status` and follow its rules for temporary updates. Use `
    leapmux git status
    ```
 
-   To honor a provider, model, or effort that the user states and verify readiness before opening tabs, follow steps 1 and 3 of `leapmux skill show leapmux --reference choose-agents`.
+   To honor a provider, model, or effort that the user states and verify readiness before opening tabs, follow steps 1 and 3 of `leapmux skill show leapmux --reference choose-agents`. A role that fits the work gives the agent its instructions, its program, and its permissions.
 
 2. Split the task into parts that share no file. Two agents must never edit the same file at the same time. When two parts need the same file, give both parts to one agent, or do the shared change yourself first.
 3. Check that nobody edits these files now. Repeat `--path` for each area, and use the branch that you will merge into as the base:
@@ -86,15 +86,17 @@ If you work on something else while the agents run, start the request watcher of
 
 Always open each delegated agent as a child tab by passing `--child`, because `leapmux agent open` opens at the top level by default. From a shell outside LeapMux, pass `--parent id:<coordinator>` in its place. Use the same flag for each further agent and each fallback replacement.
 
+Pass no permission. LeapMux uses the preference of the user. Use `--permissions bypass` only when the user asks for it.
+
 ```sh
 OPEN1=$(leapmux agent open --child \
-  --provider "$PROVIDER" --prefer-permissions smart \
+  --provider "$PROVIDER" \
   --worktree feat/parser-fix --base main \
   --title parser-fix \
   --file "$LEAPMUX_DIR/tmp/brief-parser-fix.md" --json)
 
 OPEN2=$(leapmux agent open --child \
-  --provider "$PROVIDER" --prefer-permissions smart \
+  --provider "$PROVIDER" \
   --worktree feat/cli-docs --base main \
   --title cli-docs \
   --file "$LEAPMUX_DIR/tmp/brief-cli-docs.md" --json)

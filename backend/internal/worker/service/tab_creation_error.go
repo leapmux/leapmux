@@ -20,6 +20,15 @@ func sendCreationRefused(sender channel.ResponseWriter, message string) {
 	_ = sender.SendErrorWithDetails(int32(codes.FailedPrecondition), message, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_TAB_CREATION_REFUSED)
 }
 
+// sendOpenerRefused answers with the error of refuseOpenerOfEndedRun.
+func sendOpenerRefused(sender channel.ResponseWriter, err error) {
+	if _, ok := errors.AsType[*rpcStatusError](err); ok {
+		sendCreationRefused(sender, err.Error())
+		return
+	}
+	sendInternalError(sender, err.Error())
+}
+
 func sendCreationError(sender channel.ResponseWriter, err error) {
 	if _, ok := errors.AsType[*creationAbortedError](err); ok {
 		_ = sender.SendError(int32(codes.Aborted), err.Error())

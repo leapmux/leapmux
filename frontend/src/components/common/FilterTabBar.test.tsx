@@ -1,8 +1,13 @@
 /// <reference types="vitest/globals" />
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { FilterTabBar } from './FilterTabBar'
+import * as styles from './FilterTabBar.css'
 
 /**
  * A filter bar is a TAB SET: picking a tab swaps the region below it. role=tab
@@ -50,6 +55,19 @@ describe('filter tab bar (FilterTabBar)', () => {
     expect(active()).toBe('shell')
     expect(getByTestId('task-filter-all')).toHaveAttribute('aria-selected', 'false')
     expect(getByTestId('task-filter-shell')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('fills the active tab, and draws no line below it', () => {
+    const { getByTestId } = renderBar()
+    fireEvent.click(getByTestId('task-filter-shell'))
+    expect(getByTestId('task-filter-shell')).toHaveClass(styles.tabButtonActive)
+    expect(getByTestId('task-filter-all')).not.toHaveClass(styles.tabButtonActive)
+
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'FilterTabBar.css.ts'), 'utf8')
+    const active = extractStyleCallBlock(source, 'tabButtonActive')
+    expect(active).toContain(`backgroundColor: 'var(--sidebar-selected)'`)
+    expect(active).toContain(`color: 'var(--foreground)'`)
+    expect(active).not.toMatch(/border|boxShadow/)
   })
 
   // Roving tabindex: Tab reaches the SET, not each tab in it, so only the

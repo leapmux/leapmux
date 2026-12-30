@@ -1,19 +1,8 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { AccountStoreLevel } from '~/generated/proto/leapmux/v1/account_store_pb'
+import type { Automation } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import type {
-  AgentControlsState,
-  AgentInputQueueRevisionLevel,
-  AgentInputReplyEvent,
-  AgentStateLevel,
-  AgentStateRemoved,
-  AgentTurnEndEvent,
-  GitRepoStateLevel,
-  TabAttentionState,
-  TerminalSignalEvent,
-  TerminalStateLevel,
-  TerminalStateRemoved,
-  WorkerBootstrapComplete,
-  WorkerIdentityState,
-} from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
@@ -24,8 +13,10 @@ import { create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
+import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { AgentActivityState, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalSnapshotSchema, AgentProvider, AgentStatus, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { AutomationRunAlertKind, AutomationSchema } from '~/generated/proto/leapmux/v1/automation_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -63,8 +54,10 @@ import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
 import { awaitTabCloseOutcome } from '~/lib/tabCloseOutcomes'
 import { createWorkerMetaSyncRegistry } from '~/lib/workerMetaSync'
+import { createAccountStoreStore } from '~/stores/accountStore.store'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
+import { createAutomationsStore } from '~/stores/automations.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createControlStore } from '~/stores/control.store'
@@ -99,6 +92,7 @@ interface OpenedStream {
   onAgentControls: (evt: AgentControlsState, meta?: WorkerPrivateEventMeta) => void
   onTabAttention: (evt: TabAttentionState, meta?: WorkerPrivateEventMeta) => void
   onGitRepo: (evt: GitRepoStateLevel, meta?: WorkerPrivateEventMeta) => void
+  onReviewChanged: (evt: Pick<ReviewChanged, 'repoRoot' | 'branch'>, meta?: WorkerPrivateEventMeta) => void
   onAgentInputQueueRevision: (evt: AgentInputQueueRevisionLevel, meta?: WorkerPrivateEventMeta) => void
   onAgentTurnEnd: (evt: AgentTurnEndEvent, meta?: WorkerPrivateEventMeta) => void
   onAgentInputReplyChanged: (evt: AgentInputReplyEvent, meta?: WorkerPrivateEventMeta) => void
@@ -112,6 +106,10 @@ interface OpenedStream {
   onTabStatusChanged: (evt: { tabId: string, status: TabStatusView | undefined }, meta?: WorkerPrivateEventMeta) => void
   onTabTunnelsChanged: (sessions: WorkerTabTunnel[], meta?: WorkerPrivateEventMeta) => void
   onSshHostsChanged: (hosts: SshHost[], meta?: WorkerPrivateEventMeta) => void
+  onAccountStore: (evt: AccountStoreLevel, meta?: WorkerPrivateEventMeta) => void
+  onAutomation: (evt: Automation, meta?: WorkerPrivateEventMeta) => void
+  onAutomationRemoved: (automationId: string, meta?: WorkerPrivateEventMeta) => void
+  onAutomationRunsChanged: (automationId: string, meta?: WorkerPrivateEventMeta) => void
   onTabCloseFinished: (evt: { tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }, meta?: WorkerPrivateEventMeta) => void
   onSubscribed: (resumed?: boolean) => void
   canResume: () => boolean
@@ -158,6 +156,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onAgentControls: wrapMeta<AgentControlsState>(o.onAgentControls),
     onTabAttention: wrapMeta<TabAttentionState>(o.onTabAttention),
     onGitRepo: wrapMeta<GitRepoStateLevel>(o.onGitRepo),
+    onReviewChanged: wrapMeta<Pick<ReviewChanged, 'repoRoot' | 'branch'>>(o.onReviewChanged),
     onAgentInputQueueRevision: wrapMeta<AgentInputQueueRevisionLevel>(o.onAgentInputQueueRevision),
     onAgentTurnEnd: wrapMeta<AgentTurnEndEvent>(o.onAgentTurnEnd),
     onAgentInputReplyChanged: wrapMeta<AgentInputReplyEvent>(o.onAgentInputReplyChanged),
@@ -171,6 +170,10 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabStatusChanged: wrapMeta<{ tabId: string, status: TabStatusView | undefined }>(o.onTabStatusChanged),
     onTabTunnelsChanged: wrapMeta<WorkerTabTunnel[]>(o.onTabTunnelsChanged),
     onSshHostsChanged: wrapMeta<SshHost[]>(o.onSshHostsChanged),
+    onAccountStore: wrapMeta<AccountStoreLevel>(o.onAccountStore),
+    onAutomation: wrapMeta<Automation>(o.onAutomation),
+    onAutomationRemoved: wrapMeta<string>(o.onAutomationRemoved),
+    onAutomationRunsChanged: wrapMeta<string>(o.onAutomationRunsChanged),
     onTabCloseFinished: wrapMeta<{ tabId: string, tabType: TabType, closeId: string, outcome: TabCloseOutcome }>(o.onTabCloseFinished),
     canResume: o.canResume as OpenedStream['canResume'],
     onSubscribed: (resumed = false) => {
@@ -233,15 +236,18 @@ describe('useWorkerPrivateStreams', () => {
     const stores = createTestTabStores(WS)
     const quakeStore = createTestQuakeStore(stores.view)
     const revealTab = vi.fn<(tab: Tab) => void>()
+    const reviewMarks = { refresh: vi.fn() }
     return {
       harness,
       ...stores,
       quakeStore,
       revealTab,
+      reviewMarks,
       run: (pins?: NonNullable<Parameters<typeof useWorkerPrivateStreams>[0]['pins']>) => useWorkerPrivateStreams({
         ...(pins
           ? { pins }
           : {}),
+        reviewMarks,
         state: () => getLayoutBridge()?.speculativeState() ?? null,
         view: stores.view,
         metadata: stores.metadata,
@@ -253,6 +259,186 @@ describe('useWorkerPrivateStreams', () => {
       }),
     }
   }
+
+  it('keeps where the account store of each machine stands, and only while the machine is online', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const [workers, setWorkers] = createSignal([
+          create(WorkerSchema, { id: 'w1', online: true }),
+          create(WorkerSchema, { id: 'w2', online: true }),
+        ])
+        const accountStore = createAccountStoreStore()
+        useWorkerPrivateStreams({
+          workers,
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          accountStore,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const [first, second] = opened
+        const ready = (position: bigint) => create(AccountStoreLevelSchema, { status: AccountStoreStatus.READY, position })
+        first!.onAccountStore(ready(2n))
+        second!.onAccountStore(ready(1n))
+        expect(accountStore.source()?.workerId).toBe('w1')
+
+        first!.onDisconnected?.()
+        expect([...accountStore.levels().keys()]).toEqual(['w2'])
+        first!.onAccountStore(ready(2n))
+        expect(accountStore.source()?.workerId, 'the machine is back').toBe('w1')
+
+        setWorkers([create(WorkerSchema, { id: 'w2', online: true })])
+        await flush()
+        expect([...accountStore.levels().keys()]).toEqual(['w2'])
+        first!.onAccountStore(ready(9n))
+        expect(accountStore.levels().has('w1'), 'a closed stream says nothing any more').toBe(false)
+
+        setWorkers([])
+        await flush()
+        expect(accountStore.levels().size, 'the last machine went offline').toBe(0)
+      }
+      finally { dispose() }
+    })
+  })
+
+  describe('the Automations of each machine', () => {
+    const complete = () => create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot' })
+    const level = (automationId: string, init: MessageInitShape<typeof AutomationSchema> = {}) => create(AutomationSchema, { automationId, ...init })
+    const failed = (runId: string, kind = AutomationRunAlertKind.FAILED) => ({ runAlerts: [{ runId, kind, agentIds: [`agent of ${runId}`] }] })
+
+    async function withStreams(body: (view: {
+      setWorkers: (ids: readonly string[]) => void
+      automations: ReturnType<typeof createAutomationsStore>
+      onAutomationRunFailed: ReturnType<typeof vi.fn>
+      shown: () => string[]
+    }) => Promise<void> | void): Promise<void> {
+      await createRoot(async (dispose) => {
+        try {
+          installTestLayoutBridge({ workspaceId: WS })
+          const stores = createTestTabStores(WS)
+          const of = (ids: readonly string[]) => ids.map(id => create(WorkerSchema, { id, online: true }))
+          const [workers, setWorkers] = createSignal(of(['w1', 'w2']))
+          const automations = createAutomationsStore()
+          const onAutomationRunFailed = vi.fn()
+          useWorkerPrivateStreams({
+            workers,
+            state: () => getLayoutBridge()?.speculativeState() ?? null,
+            view: stores.view,
+            metadata: stores.metadata,
+            quakeStore: createTestQuakeStore(stores.view),
+            tabStatuses: stores.statuses,
+            tabTunnels: stores.tunnels,
+            automations,
+            onAutomationRunFailed,
+            revealTab: () => {},
+            revealWorkspace: () => {},
+          })
+          await flush()
+          await body({
+            setWorkers: ids => setWorkers(of(ids)),
+            automations,
+            onAutomationRunFailed,
+            shown: () => automations.all().map(({ workerId, online, automation }) => `${workerId} ${automation.automationId}${online ? '' : ' (offline)'}`),
+          })
+        }
+        finally { dispose() }
+      })
+    }
+
+    it('replaces the list of one machine at each new stream, and keeps it while the machine is offline', async () => {
+      await withStreams(async ({ setWorkers, shown }) => {
+        const [first, second] = opened
+        for (const stream of [first!, second!])
+          stream.onSubscribed()
+        first!.onAutomation(level('a'))
+        first!.onAutomation(level('b'))
+        second!.onAutomation(level('c'))
+        expect(shown(), 'no half list').toEqual([])
+        first!.onBootstrapComplete(complete())
+        second!.onBootstrapComplete(complete())
+        expect(shown()).toEqual(['w1 a', 'w1 b', 'w2 c'])
+        first!.onAutomation(level('d'))
+        first!.onAutomationRemoved('b')
+        expect(shown()).toEqual(['w1 a', 'w1 d', 'w2 c'])
+
+        first!.onDisconnected?.()
+        expect(shown()).toEqual(['w1 a (offline)', 'w1 d (offline)', 'w2 c'])
+        first!.onSubscribed()
+        first!.onAutomation(level('a'))
+        first!.onConnectError?.(new Error('the machine went away again'))
+        expect(shown(), 'the list did not arrive completely').toEqual(['w1 a (offline)', 'w1 d (offline)', 'w2 c'])
+        first!.onSubscribed()
+        first!.onAutomation(level('a'))
+        first!.onBootstrapComplete(complete())
+        expect(shown()).toEqual(['w1 a', 'w2 c'])
+
+        setWorkers(['w1'])
+        await flush()
+        expect(shown(), 'the user removed the other machine').toEqual(['w1 a'])
+      })
+    })
+
+    it('passes the signal about the runs on', async () => {
+      await withStreams(({ automations }) => {
+        const before = automations.runsVersion('w1', 'a')
+        opened[0]!.onAutomationRunsChanged('a')
+        expect(automations.runsVersion('w1', 'a')).not.toBe(before)
+      })
+    })
+
+    it('tells about a run that failed or reached its limit once, and never about the first state of a stream', async () => {
+      await withStreams(({ onAutomationRunFailed }) => {
+        const [stream] = opened
+        stream!.onSubscribed()
+        stream!.onAutomation(level('a', failed('r1')))
+        stream!.onBootstrapComplete(complete())
+        stream!.onAutomation(level('a', { ...failed('r1'), revision: 2n }))
+        expect(onAutomationRunFailed).not.toHaveBeenCalled()
+        stream!.onAutomation(level('a', failed('r2', AutomationRunAlertKind.WAITS_FOR_USER)))
+        stream!.onAutomation(level('a', failed('r2', AutomationRunAlertKind.BLOCKS)))
+        expect(onAutomationRunFailed, 'the tab of the agent tells about a question').not.toHaveBeenCalled()
+        stream!.onAutomation(level('a', failed('r2', AutomationRunAlertKind.TIME_LIMIT)))
+        expect(onAutomationRunFailed).toHaveBeenCalledExactlyOnceWith('agent of r2')
+        stream!.onAutomation(level('a', failed('r3')))
+        expect(onAutomationRunFailed).toHaveBeenLastCalledWith('agent of r3')
+      })
+    })
+  })
+
+  it('reads a review again after each signal, and after each bootstrap, which replays none', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mount()
+        s.run({ workerIds: () => new Set(['w1']), reconnectWorker: vi.fn(), disconnectWorker: vi.fn() })
+        await flush()
+        const stream = firstOpened()
+        const { refresh } = s.reviewMarks
+        stream.onSubscribed()
+        expect(refresh).not.toHaveBeenCalled()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        expect(refresh.mock.calls).toEqual([['w1']])
+        const changed = { repoRoot: '/repo', branch: 'feat' }
+        stream.onReviewChanged(changed)
+        expect(refresh).toHaveBeenLastCalledWith('w1', changed)
+
+        // The app missed what happened while the connection was lost.
+        stream.onDisconnected?.()
+        stream.onSubscribed()
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+        expect(refresh.mock.calls.slice(2)).toEqual([['w1']])
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 
   it('revalidates pin-only Workers on reconnect without opening any tab', async () => {
     await createRoot(async (dispose) => {
@@ -1775,7 +1961,13 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
   const running: TabStatusView = { text: 'Running the tests', progressPercent: 40, tone: 'warning' }
 
   /** Mount with an agent tab a1 on w1 and an agent tab a2 on w2. */
-  function mountTwoWorkers(agentActivityStore = createAgentActivityStore()) {
+  function mountTwoWorkers(
+    opts?: ReturnType<typeof createAgentActivityStore>
+      | Pick<Parameters<typeof useWorkerPrivateStreams>[0], 'loadArchivedWorkspace' | 'loadArchivedWorkspaceOfTab'>,
+  ) {
+    const isActivity = opts !== undefined && 'publishedState' in opts
+    const agentActivityStore = isActivity ? opts : createAgentActivityStore()
+    const archive = isActivity || !opts ? {} : opts
     const harness = installTestLayoutBridge({ workspaceId: WS })
     const stores = createTestTabStores(WS)
     const publisher = createCanonicalTabPublisher(harness)
@@ -1784,6 +1976,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     stores.metadata.patch('a1', { title: 'Builder' })
     const revealTab = vi.fn<(tab: Tab) => void>()
     const controls = createControlStore()
+    const revealWorkspace = vi.fn<(workspaceId: string) => void>()
     useWorkerPrivateStreams({
       agentActivityStore,
       controlStore: controls,
@@ -1794,7 +1987,8 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
       tabStatuses: stores.statuses,
       tabTunnels: stores.tunnels,
       revealTab,
-      revealWorkspace: () => {},
+      revealWorkspace,
+      ...archive,
     })
     const streamOf = (workerId: string) => {
       const stream = opened.find(o => o.workerId === workerId && !o.closed)
@@ -1808,6 +2002,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
       stores,
       publisher,
       revealTab,
+      revealWorkspace,
       streamOf,
     }
   }
@@ -2070,6 +2265,100 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
     })
   })
 
+  // The Hub sends no archived workspace to a client, so a click on the notification loads it.
+  describe('a notification that opens something in the archive', () => {
+    const ARCHIVED = 'ws-archived'
+
+    function mountWithArchive() {
+      const loaded = deferred<void>()
+      const loadArchivedWorkspace = vi.fn((_workspaceId: string) => loaded.promise)
+      const loadArchivedWorkspaceOfTab = vi.fn((_tabId: string) => loaded.promise)
+      const s = mountTwoWorkers({ loadArchivedWorkspace, loadArchivedWorkspaceOfTab })
+      const open = (target: NonNullable<MessageInitShape<typeof NotificationDestinationSchema>['target']>) => {
+        showUserNotification.mockClear()
+        s.streamOf('w1').onUserNotification({
+          id: 'notice',
+          title: 'Done',
+          body: '',
+          sourceTabId: '',
+          destination: create(NotificationDestinationSchema, { target }),
+        })
+        const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
+        content?.destination?.run()
+      }
+      const arrive = async () => {
+        s.harness.mutateConfirmed(state => ({ ...state, workspaces: { ...state.workspaces, [ARCHIVED]: { ...state.workspaces[WS]!, workspaceId: ARCHIVED } } }))
+        s.publisher.publish(TabType.AGENT, 'late', { workerId: 'w1' })
+        loaded.resolve()
+        await flush()
+      }
+      return { ...s, loadArchivedWorkspace, loadArchivedWorkspaceOfTab, open, arrive }
+    }
+
+    it('asks for nothing when this client holds the workspace', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: WS })
+          expect(s.revealWorkspace).toHaveBeenCalledExactlyOnceWith(WS)
+          expect(s.loadArchivedWorkspace).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('loads the workspace, and then opens it', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: ARCHIVED })
+          expect(s.loadArchivedWorkspace).toHaveBeenCalledExactlyOnceWith(ARCHIVED)
+          expect(s.revealWorkspace).not.toHaveBeenCalled()
+          await s.arrive()
+          expect(s.revealWorkspace).toHaveBeenCalledExactlyOnceWith(ARCHIVED)
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('opens nothing for an account that the user left while the workspace loaded', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: ARCHIVED })
+          s.open({ case: 'tab', value: { tabId: 'late', tabType: TabType.AGENT } })
+          setStorageAccountForTests('account-b')
+          await s.arrive()
+          expect(s.revealTab).not.toHaveBeenCalled()
+          expect(s.revealWorkspace).not.toHaveBeenCalled()
+        }
+        finally {
+          dispose()
+          setStorageAccountForTests(TEST_USER_ID)
+        }
+      })
+    })
+
+    it('opens only the tab of a later click', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = mountWithArchive()
+          await flush()
+          s.open({ case: 'workspaceId', value: ARCHIVED })
+          s.open({ case: 'tab', value: { tabId: 'late', tabType: TabType.AGENT } })
+          expect(s.loadArchivedWorkspaceOfTab).toHaveBeenCalledExactlyOnceWith('late')
+          await s.arrive()
+          expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'late' }))
+          expect(s.revealWorkspace).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
+    })
+  })
+
   // The Worker gives a browser handoff notification the tab as its
   // destination, and clears the notification when the handoff ends.
   it('reveals the browser tab of a handoff notification, and dismisses the notification that the worker clears', async () => {
@@ -2213,6 +2502,66 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         const s = mountTwoWorkers()
         await flush()
         s.streamOf('w1').onTabRevealCommand({ tabId })
+        expect(s.revealTab).not.toHaveBeenCalled()
+      }
+      finally { dispose() }
+    })
+  })
+
+  // The Hub sends no archived workspace to a client, so the tab arrives only after a load.
+  it('loads the archived workspace of an unknown tab, and then reveals the tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const loaded = deferred<void>()
+        const load = vi.fn((_tabId: string) => loaded.promise)
+        const s = mountTwoWorkers({ loadArchivedWorkspaceOfTab: load })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'archived' })
+        expect(load).toHaveBeenCalledExactlyOnceWith('archived')
+        expect(s.revealTab).not.toHaveBeenCalled()
+        s.publisher.publish(TabType.TERMINAL, 'archived', { workerId: 'w1' })
+        loaded.resolve()
+        await flush()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'archived', workerId: 'w1' }))
+
+        // A known tab needs no load.
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'archived' })
+        expect(load).toHaveBeenCalledOnce()
+        expect(s.revealTab).toHaveBeenCalledTimes(2)
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('leaves the tab of a later reveal on screen when the load of an earlier one ends', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const loaded = deferred<void>()
+        const s = mountTwoWorkers({ loadArchivedWorkspaceOfTab: () => loaded.promise })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'archived' })
+        s.streamOf('w2').onTabRevealCommand({ tabId: 'a2' })
+        s.publisher.publish(TabType.TERMINAL, 'archived', { workerId: 'w1' })
+        loaded.resolve()
+        await flush()
+        expect(s.revealTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a2' }))
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('reveals nothing when the load of the archived workspace fails or finds no tab', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const load = vi.fn((_tabId: string) => Promise.resolve())
+        const s = mountTwoWorkers({ loadArchivedWorkspaceOfTab: load })
+        await flush()
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'unknown' })
+        await flush()
+        load.mockImplementationOnce(() => Promise.reject(new Error('unavailable')))
+        s.streamOf('w1').onTabRevealCommand({ tabId: 'unknown' })
+        await flush()
+        expect(load).toHaveBeenCalledTimes(2)
         expect(s.revealTab).not.toHaveBeenCalled()
       }
       finally { dispose() }
@@ -2900,10 +3249,11 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
           status: AgentStatus.ACTIVE,
           publishedActivityState: AgentActivityState.IDLE,
           settleSeq: 4n,
+          lastSettleCause: AgentSettleCause.TURN_ENDED,
           lastSettleToolUses: 5,
           title: 'Agent 1',
         }))
-        expect(onAgentSettled).toHaveBeenCalledExactlyOnceWith('a1', 5)
+        expect(onAgentSettled).toHaveBeenCalledExactlyOnceWith('a1', AgentSettleCause.TURN_ENDED, 5)
         expect(settledEvents).toEqual([
           { agentId: 'a1', state: AgentActivityState.IDLE, numToolUses: 5 },
         ])
@@ -3461,6 +3811,55 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
         expect(clearRetrySpy).toHaveBeenCalledTimes(2)
       }
       finally { dispose() }
+    })
+  })
+
+  it('stores quietTurnEnd before it reports the settle of the same level', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const settles: unknown[] = []
+        const [workers] = createSignal([
+          create(WorkerSchema, { id: 'w1', online: true }),
+        ])
+        useWorkerPrivateStreams({
+          workers,
+          onAgentSettled: (agentId, cause) => settles.push([cause, stores.metadata.get(agentId)?.quietTurnEnd]),
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const stream = firstOpened()
+        const settle = (settleSeq: bigint, lastSettleCause: AgentSettleCause, quietTurnEnd: boolean) =>
+          stream.onAgentState(create(AgentStateLevelSchema, {
+            agentId: 'a1',
+            status: AgentStatus.ACTIVE,
+            publishedActivityState: AgentActivityState.IDLE,
+            settleSeq,
+            lastSettleCause,
+            quietTurnEnd,
+          }))
+        stream.onSubscribed()
+        settle(1n, AgentSettleCause.TURN_ENDED, false)
+        stream.onBootstrapComplete(create(WorkerBootstrapCompleteSchema, { workerBootId: 'boot-1' }))
+
+        settle(2n, AgentSettleCause.TURN_ENDED, true)
+        settle(3n, AgentSettleCause.PROCESS_EXIT, false)
+        expect(settles).toEqual([
+          [AgentSettleCause.TURN_ENDED, true],
+          [AgentSettleCause.PROCESS_EXIT, false],
+        ])
+      }
+      finally {
+        dispose()
+      }
     })
   })
 

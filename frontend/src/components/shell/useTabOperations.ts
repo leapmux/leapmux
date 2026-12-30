@@ -29,11 +29,11 @@ import { equals } from '@bufbuild/protobuf'
 import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { layoutClient } from '~/api/clients'
 import { isWorkerUnreachable } from '~/api/workerErrors'
-import { workerAgent, workerGit } from '~/api/workerRpc'
+import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
 import { browserUrlFromInput } from '~/components/browser/browserUrl'
 import { showInfoToast, showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { reportWorktreeRemoval, warnWorktreeUnreachable } from '~/components/shell/closeResultToast'
-import { closeTabOnWorker, KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
+import { closeTabOnWorker, KEEP_WORKTREE, NO_WORKTREE_CHOICE } from '~/components/shell/closeTabOnWorker'
 import { getTerminalInstance } from '~/components/terminal/TerminalView'
 import { TabType, WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { InspectLastTabCloseResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
@@ -51,8 +51,9 @@ import { browserTabPayload } from '~/lib/tabPayload'
 import { beginTabSwitchTrace, finishTabSwitchPaint, markTabSwitchStage } from '~/lib/tabSwitchPerf'
 import { MAX_BACKGROUND_CHAT_MESSAGES, MAX_TOTAL_BACKGROUND_CHAT_MESSAGES } from '~/stores/chat.store'
 import { closedTabItemFromTab } from '~/stores/closedTabs.store'
+import { contentYieldsFocus, endFocusRequest, keepFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
 import { descendantAgentTabs, isSubagentTab, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { isArtifactViewerTab, isPayloadBackedTabType } from '~/stores/tab.types'
+import { isArtifactViewerTab, isPayloadBackedTabType, tabScratchId } from '~/stores/tab.types'
 import { emitRemoveTab, emitSetTabPinned, hasLiveTabRecord, removeArtifactTabConfirmed } from '~/stores/tabOps'
 import { lastTabStatus } from './lastTabStatus'
 import { closeState, commitTabTopology, refreshCloseState, refusePinnedClose, tabParticipatesInCheckoutClose } from './tabCloseTopology'
@@ -86,6 +87,8 @@ interface UseTabOperationsOpts {
   visibleKeyForTile: (tileId: string) => string | null
   /** The preferred layout of a diff, which a new file tab starts with. */
   diffView: () => DiffViewPreference
+  /** See `usePayloadTabOpen`. */
+  reviewBaseRef?: ((folder: { workerId: string, workingDir: string }) => string) | undefined
   /**
    * Tri-state liveness for the DESTRUCTIVE close path: `false` only when the
    * worker list positively reports the worker offline, `undefined` when it has
@@ -155,22 +158,34 @@ const log = createLogger('useTabOperations')
 export const BACKGROUND_CHAT_TRIM_GRACE_MS = 30_000
 const BACKGROUND_CHAT_TRIM_IDLE_TIMEOUT_MS = 2_000
 
-// A close can precede ListAgents hydration after a reload. The extra read
+// A close can precede the hydration of its tab after a reload. The extra read
 // supplies only the retained path and must never affect permission to close.
 async function retainedScratchPath(tab: Tab) {
-  if (tab.type !== TabType.AGENT || !tab.workerId || tab.scratchId !== undefined)
+  if ((tab.type !== TabType.AGENT && tab.type !== TabType.TERMINAL) || !tab.workerId || tab.scratchId !== undefined)
     return undefined
   try {
-    const result = await workerAgent.listAgents(tab.workerId, {
-      tabIds: [tab.id],
-    })
-    const agent = result.agents.find(row => row.id === tab.id && row.workerId === tab.workerId)
-    return agent?.scratchId ? agent.workingDir : undefined
+    const row = tab.type === TabType.AGENT
+      ? (await workerAgent.listAgents(tab.workerId, { tabIds: [tab.id] })).agents.find(agent => agent.id === tab.id && agent.workerId === tab.workerId)
+      : (await workerTerminal.listTerminals(tab.workerId, { tabIds: [tab.id] })).terminals.find(terminal => terminal.terminalId === tab.id)
+    return row?.scratchId ? row.workingDir : undefined
   }
   catch (error) {
-    log.warn('Cannot read the retained Scratch path before closing the agent', error)
+    log.warn('Cannot read the retained Scratch path before closing the tab', error)
     return undefined
   }
+}
+
+export interface TabSelectOptions {
+  /**
+   * Focus the open prompt of the agent and not its composer, where `Enter` answers a permission
+   * prompt. For a selection that the user makes with `Enter`.
+   */
+  focusPrompt?: boolean
+  /**
+   * The caller gives the focus to a place outside the tab. The composer or the terminal of the tab must not
+   * take it, also when it appears later, until the user selects a tab or a workspace.
+   */
+  focusElsewhere?: boolean
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {
@@ -362,8 +377,14 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
   }
   createBackgroundChatTrimmer()
 
-  const handleTabSelect = (tab: Tab) => {
+  const handleTabSelect = (tab: Tab, options: TabSelectOptions = {}) => {
     const trace = beginTabSwitchTrace('tab', tab.id)
+    if (tab.type === TabType.AGENT && options.focusPrompt)
+      requestPromptFocus(tab.id)
+    else if (options.focusElsewhere)
+      keepFocusElsewhere(tab.id)
+    else
+      endFocusRequest()
     // Read scroll state before any store updates so the DOM measurement
     // happens while the previous tab is still visible. "Active agent"
     // is now derived: if the previously-active tab was an AGENT, use
@@ -426,9 +447,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       return activeEl.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], dialog') !== null
     }
 
+    if (options.focusElsewhere)
+      return
     if (tab.type === TabType.AGENT) {
       requestAnimationFrame(() => {
-        if (isTabEditing() || !isStillSelectedTab())
+        if (isTabEditing() || !isStillSelectedTab() || contentYieldsFocus(tab.id))
           return
         focusEditor()
         markTabSwitchStage(trace, 'focusReady')
@@ -797,6 +820,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     getCurrentTabContext,
     getActiveWorkspaceId,
     diffView: opts.diffView,
+    reviewBaseRef: opts.reviewBaseRef,
     isWorkspaceArchived: opts.isWorkspaceArchived,
     workerOnlineState: opts.workerOnlineState,
     onlineWorkerIds: opts.onlineWorkerIds,
@@ -865,7 +889,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       try {
         // Its own subagents go with it, for the same reason a root's do.
         closeSubagentTabsUnder(tab)
-        await closeTabWithAction(tab, KEEP_WORKTREE)
+        await closeTabWithAction(tab, NO_WORKTREE_CHOICE)
         if (closedItem && isStillCurrentAccount())
           opts.onTabsClosed?.(tab.workspaceId, [closedItem], { showUndoToast: true })
         return true
@@ -896,11 +920,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     // this side always talks to the hub directly, so it sees the real code
     // either way, which is why the CLI's copy could silently stop matching
     // while this one kept working.
-    let worktree: WorktreeCloseChoice = KEEP_WORKTREE
+    let worktree: WorktreeCloseChoice = NO_WORKTREE_CHOICE
     // Hoisted out of the try because the outcome report below needs it after
     // the block, and `status` is scoped inside.
     const reportScratch = opts.onScratchClosed && topology
-    let scratchPath = reportScratch && tab.type === TabType.AGENT && tab.scratchId
+    let scratchPath = reportScratch && tabScratchId(tab)
       ? tab.workingDir
       : undefined
     let removalPath: string | undefined
@@ -943,6 +967,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
           if (choice.kind === 'cancel') {
             return false
           }
+          worktree = KEEP_WORKTREE
           if (choice.kind === 'schedule-delete') {
             removalPath = status.worktreePath
             worktree = {
@@ -982,16 +1007,15 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         workerWasUnreachable = true
         showInfoToast('Worker is unreachable; removing the tab without closing it.')
         // A REMOVE cannot be honoured with nothing to run `git worktree remove`,
-        // so report the downgrade and pin KEEP. Both statements are guards: the
-        // only route into this catch today is a rejected inspect, which is
-        // reached before the prompt can raise the action above KEEP. Stating the
-        // invariant here is what keeps that true if an await is ever added after
-        // the prompt.
+        // so report the downgrade and drop the answer. Both statements are guards:
+        // the only route into this catch today is a rejected inspect, which is
+        // reached before the prompt can give an answer. Stating the invariant here
+        // is what keeps that true if an await is ever added after the prompt.
         //
         // Offline reconciliation also preserves Git artifacts. It closes the tab and removes its link.
         // Dead-link cleanup never deletes the worktree directory or branch.
         warnWorktreeUnreachable(worktree.action)
-        worktree = KEEP_WORKTREE
+        worktree = NO_WORKTREE_CHOICE
       }
       finally {
         removeClosingTabKey(key)
@@ -1022,7 +1046,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       let outcome: Awaited<ReturnType<typeof commitTabTopology>>
       let retryFresh: Awaited<ReturnType<typeof refreshCloseState>>
       try {
-        outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, worktree, {
+        outcome = await commitTabTopology(topologyDeps, topology, [tab, ...accompanying], undefined, () => worktree, {
           showUndoToast: !hadDialog && !workerWasUnreachable,
           isCurrent: isStillCurrentAccount,
         })

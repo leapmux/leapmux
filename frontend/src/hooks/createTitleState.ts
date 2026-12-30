@@ -55,12 +55,11 @@ export interface TitleState {
  * Reactive state for a dialog's Title field: a generated initial value, a
  * regenerate action, and the one validation rule every title path shares.
  *
- * `generate` is a parameter rather than a fixed pool because the three callers
+ * `generate` is a parameter rather than a fixed pool because callers
  * want different names for the same field. New Agent and New Terminal draw
  * `Agent <Name>` / `Terminal <Name>` from the worker's own pool, so a
  * pre-filled title is indistinguishable from the one the worker would have
- * picked. New Workspace draws a word slug, because a workspace carries no
- * prefix and a lone first name would read as an unfinished label.
+ * picked.
  *
  * `generate` is called ONCE for the initial value and again per `regenerate`.
  * It is not reactive: a dialog that re-rolled the title on some unrelated

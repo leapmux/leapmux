@@ -65,6 +65,28 @@ func TestAToolApprovalIsPublishedWithItsCall(t *testing.T) {
 	agenttest.AssertPublishedControlKeys(t, ompProvider{}, r.sink)
 }
 
+// A model can use the ID of an earlier call again. The approval then points at the row of the call that runs, and not at
+// the first row of the ID, which states another command.
+func TestAnApprovalOfARepeatedCallIDPointsAtTheRunningCall(t *testing.T) {
+	t.Parallel()
+	const approval = `{"type":"extension_ui_request","id":"a1","method":"select","title":"Allow tool: bash\nCommand: rm -rf build","options":["Approve","Deny"],"toolCallId":"call_4"}`
+	r := newRig(t)
+	r.emit(
+		frameApprovedBashStart,
+		`{"type":"tool_execution_end","toolCallId":"call_4","toolName":"bash","result":{"content":[{"type":"text","text":"approved-run"}]},"isError":false}`,
+		`{"type":"tool_execution_start","toolCallId":"call_4","toolName":"bash","args":{"command":"rm -rf build"}}`,
+		approval,
+	)
+	controls := r.sink.PublishedControls()
+	require.Len(t, controls, 1)
+	messages := r.sink.Messages()
+	require.Len(t, messages, 3)
+	require.Equal(t, int64(3), controls[0].SourceSeq)
+	input := agent.NewControlRequestInput(controls[0].Payload)
+	input.Source = func() (agent.MessageContent, bool) { return agent.MessageContent{Original: messages[2].Content}, true }
+	assert.Equal(t, "rm -rf build", ompProvider{}.ReadControlRequest(input).GetPermission().GetCommand())
+}
+
 func TestAnApprovalStatesNoCallWhenTwoCallsOfTheToolRun(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -111,7 +133,7 @@ func TestADialogThatIsNoApprovalStatesNoCall(t *testing.T) {
 	}
 }
 
-// toolRequestSink is a sink whose store answers every tool-request read with a
+// toolRequestSink is a sink whose store answers every read of the row of a tool with a
 // fixed result.
 type toolRequestSink struct {
 	*agenttest.ControlSink
@@ -119,7 +141,7 @@ type toolRequestSink struct {
 	err    error
 }
 
-func (s toolRequestSink) ReadToolRequest(string) (*agent.StoredMessage, error) {
+func (s toolRequestSink) ReadToolResult(string) (*agent.StoredMessage, error) {
 	return s.stored, s.err
 }
 
@@ -128,8 +150,9 @@ func (s toolRequestSink) ReadToolRequest(string) (*agent.StoredMessage, error) {
 func TestAnApprovalWhoseCallRowCannotBeReadStatesNoCall(t *testing.T) {
 	t.Parallel()
 	for name, sink := range map[string]toolRequestSink{
-		"a store that fails":     {err: errors.New("the store is gone")},
-		"a call with no row yet": {},
+		"a store that fails":      {err: errors.New("the store is gone")},
+		"a call with no row yet":  {},
+		"the row of another call": {stored: &agent.StoredMessage{Seq: 7, Content: agent.MessageContent{Original: []byte(`{"type":"tool_execution_end","toolCallId":"call_4"}`)}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -571,6 +594,7 @@ func TestFailedAutomaticDialogAnswerFallsBackWithoutAnotherAttempt(t *testing.T)
 	assert.Equal(t, 1, strings.Count(writer.writes.String(), "158b2ba5001bfb93"))
 	assert.Equal(t, 1, strings.Count(writer.writes.String(), `"id":"later"`))
 	assert.Equal(t, 2, r.sink.PublishedControlCount(), "failed automatic answers remain available for manual decisions")
+	assert.True(t, r.sink.LastPublishedControl().AutomaticAnswerFailed)
 	assert.Empty(t, r.sink.CanceledControls())
 }
 

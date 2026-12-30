@@ -1,23 +1,25 @@
 import type { GitFilterTab, RepoGitRefreshOpts, RepoGitState, RepoKey } from './repoGit'
 import type { GitFileStatusEntry, GitRepoStatus } from '~/generated/proto/leapmux/v1/common_pb'
+import { create } from '@bufbuild/protobuf'
 import { createMemo, createSignal, untrack } from 'solid-js'
 import { createStore, produce, reconcile } from 'solid-js/store'
 import { workerGit } from '~/api/workerRpc'
-import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
+import { createKeyedReload } from '~/lib/keyedReload'
 import { createLogger } from '~/lib/logger'
 import { detectFlavor, relativeUnder, toPosixSeparators } from '~/lib/paths'
+import { createBranchChanges } from './branchChanges'
+import { createGitStatusIndex } from './gitStatusIndex'
 import {
   applyFullGitStatusUpsert,
-  fileEntryToDiffStats,
+  byReviewRisk,
   findCanonicalRepoKey,
   hasHealthyRepoForProbe,
-  isUntrackedDirEntry,
   markNonRepoProbeIgnored,
   patchFromGetGitFileStatus,
   patchFromNonRepoGetGitFileStatus,
   repoKey,
   repoKeyParts,
-  untrackedDirBasePath,
   upsertRepoGitFromProtoStatus,
 } from './repoGit'
 
@@ -32,8 +34,6 @@ export {
   untrackedDirBasePath,
 } from './repoGit'
 
-const ZERO_DIFF_STATS = { added: 0, deleted: 0, untracked: 0 }
-
 /**
  * How many repo entries one page session keeps.
  *
@@ -47,6 +47,9 @@ const ZERO_DIFF_STATS = { added: 0, deleted: 0, untracked: 0 }
  */
 const MAX_REPO_ENTRIES = 256
 
+/** How many checkouts load their changed files at a time for a view without the focus. */
+const MAX_FILE_LOADS = 4
+
 function emptyRepoState(): RepoGitState {
   return {
     workerId: '',
@@ -54,6 +57,7 @@ function emptyRepoState(): RepoGitState {
     toplevel: '',
     branch: '',
     originUrl: '',
+    repositoryKey: '',
     isWorktree: false,
     ahead: 0,
     behind: 0,
@@ -104,6 +108,9 @@ export function createRepoGitStore() {
    * leave the order meaningless, so they use this.
    */
   const peek = (key: RepoKey): RepoGitState | undefined => repos[key]
+
+  // The changes of a branch can differ after each event that changes the status of its files.
+  const branches = createBranchChanges(key => peek(key)?.branch)
 
   /**
    * Read AND mark the entry as recently used.
@@ -341,19 +348,7 @@ export function createRepoGitStore() {
     if (!effectiveStatus)
       return
     upsertRepoGitFromProtoStatus({ get: peek, upsert, clear }, workerId, effectiveStatus)
-  }
-
-  const clearAll = () => {
-    const hadKeys = workerKeys.size > 0
-    setRepos(reconcile({}))
-    setFocusedKeySignal(undefined)
-    workerKeys.clear()
-    touchOrder.clear()
-    lastCompletedByKey.clear()
-    probeGen.clear()
-    inflightByProbe.clear()
-    if (hadKeys)
-      bumpWorkerKeyIndex()
+    void branches.load(repoKey(workerId, effectiveStatus.toplevel))
   }
 
   const realignFocusedKeyAfterRefresh = (
@@ -507,6 +502,7 @@ export function createRepoGitStore() {
       writtenKey = applyFullGitStatusUpsert({ get, upsert }, mapped)
       recordCompletedApply(writtenKey)
       realignFocusedKeyAfterRefresh(writtenKey, workerId, path, nonRepoKey)
+      void branches.load(writtenKey)
       return writtenKey
     }
     catch (err) {
@@ -531,6 +527,47 @@ export function createRepoGitStore() {
       for (const key of myKeys)
         pruneCompletedIfIdle(key)
     }
+  }
+
+  const fileLoads = createKeyedReload<RepoKey>(async (key) => {
+    const { workerId, path } = repoKeyParts(key)
+    await refresh(workerId, path, { repoKey: key })
+  }, MAX_FILE_LOADS)
+  /** For each load of `ensureFiles` that runs, how far behind the files were at its last request. */
+  const requestedBehind = new Map<RepoKey, number>()
+
+  /**
+   * Load the changed files of a checkout when no response listed them yet, or when an event of the
+   * Worker came after that response. It serves a view of a checkout without the focus, which nothing
+   * else loads. Call it in an effect, which then runs again for each event.
+   */
+  const ensureFiles = (key: RepoKey): void => {
+    const state = peek(key)
+    const behind = state?.filesBehind ?? 0
+    if (state?.filesSeen && behind === 0)
+      return
+    // One request serves this state, also when somebody else sent it.
+    const { workerId, path } = repoKeyParts(key)
+    if (requestedBehind.get(key) === behind || (behind === 0 && inflightByProbe.has(probeIdFor(workerId, path))))
+      return
+    requestedBehind.set(key, behind)
+    void untrack(() => fileLoads.request(key)).then(() => requestedBehind.delete(key))
+  }
+
+  const clearAll = () => {
+    const hadKeys = workerKeys.size > 0
+    setRepos(reconcile({}))
+    setFocusedKeySignal(undefined)
+    workerKeys.clear()
+    touchOrder.clear()
+    lastCompletedByKey.clear()
+    probeGen.clear()
+    inflightByProbe.clear()
+    fileLoads.clear()
+    requestedBehind.clear()
+    branches.clear()
+    if (hadKeys)
+      bumpWorkerKeyIndex()
   }
 
   const focusedState = createMemo(() => {
@@ -558,21 +595,24 @@ export function createRepoGitStore() {
       : toPosixSeparators(rel)
   }
 
-  const filesByPath = createMemo(() => {
-    const m = new Map<string, GitFileStatusEntry>()
-    for (const f of focusedState()?.files ?? [])
-      m.set(f.path, f)
-    return m
+  /** The changes of the focused branch, as the entries that the file list shows. */
+  const branchFiles = createMemo(() => {
+    const key = focusedKey()
+    const files = key
+      ? branches.get(key)?.files ?? []
+      : []
+    return files.toSorted(byReviewRisk).map(file => create(GitFileStatusEntrySchema, {
+      path: file.path,
+      oldPath: file.oldPath,
+      unstagedStatus: file.status,
+      linesAdded: file.linesAdded,
+      linesDeleted: file.linesDeleted,
+    }))
   })
 
-  const getFileStatus = (absPath: string): GitFileStatusEntry | undefined => {
-    const rel = relToRepo(absPath)
-    if (rel === null)
-      return undefined
-    return filesByPath().get(rel)
-  }
-
   const getChangedFiles = (filter: GitFilterTab): GitFileStatusEntry[] => {
+    if (filter === 'branch')
+      return branchFiles()
     const files = focusedState()?.files ?? []
     if (filter === 'all')
       return files
@@ -586,94 +626,9 @@ export function createRepoGitStore() {
     })
   }
 
-  const prefixIndex = createMemo(() => {
-    const prefixStats = new Map<string, { added: number, deleted: number, untracked: number }>()
-    const untrackedDirSet = new Set<string>()
-    const dirStatsCache = new Map<string, { added: number, deleted: number, untracked: number }>()
-
-    const bump = (key: string, f: GitFileStatusEntry, isUntracked: boolean) => {
-      let s = prefixStats.get(key)
-      if (!s) {
-        s = { added: 0, deleted: 0, untracked: 0 }
-        prefixStats.set(key, s)
-      }
-      if (isUntracked) {
-        s.untracked++
-      }
-      else {
-        s.added += f.linesAdded + f.stagedLinesAdded
-        s.deleted += f.linesDeleted + f.stagedLinesDeleted
-      }
-    }
-
-    for (const f of focusedState()?.files ?? []) {
-      const isUntracked = f.unstagedStatus === GitFileStatusCode.UNTRACKED
-      const isDirEntry = isUntrackedDirEntry(f.path)
-      const basePath = untrackedDirBasePath(f.path)
-      if (isDirEntry)
-        untrackedDirSet.add(basePath)
-      bump('', f, isUntracked)
-      let i = 0
-      while (i < basePath.length) {
-        const next = basePath.indexOf('/', i)
-        if (next === -1) {
-          bump(basePath, f, isUntracked)
-          break
-        }
-        bump(basePath.slice(0, next), f, isUntracked)
-        i = next + 1
-      }
-    }
-    return { prefixStats, untrackedDirSet, dirStatsCache }
-  })
-
-  const untrackedAncestorMatches = (relDir: string, untrackedDirSet: Set<string>): number => {
-    if (untrackedDirSet.size === 0)
-      return 0
-    let n = 0
-    let i = relDir.lastIndexOf('/')
-    while (i > 0) {
-      if (untrackedDirSet.has(relDir.slice(0, i)))
-        n++
-      i = relDir.lastIndexOf('/', i - 1)
-    }
-    return n
-  }
-
-  const lookupDirStats = (relDir: string) => {
-    const { prefixStats, untrackedDirSet, dirStatsCache } = prefixIndex()
-    const cached = dirStatsCache.get(relDir)
-    if (cached)
-      return cached
-    const base = prefixStats.get(relDir) ?? ZERO_DIFF_STATS
-    const extraUntracked = untrackedAncestorMatches(relDir, untrackedDirSet)
-    const result = extraUntracked === 0
-      ? base
-      : { added: base.added, deleted: base.deleted, untracked: base.untracked + extraUntracked }
-    dirStatsCache.set(relDir, result)
-    return result
-  }
-
-  const getNodeDiffStats = (absPath: string, isDir: boolean) => {
-    if (isDir) {
-      const relDir = relToRepo(absPath)
-      return relDir === null
-        ? ZERO_DIFF_STATS
-        : lookupDirStats(relDir)
-    }
-    const entry = getFileStatus(absPath)
-    return entry
-      ? fileEntryToDiffStats(entry)
-      : ZERO_DIFF_STATS
-  }
-
-  const hasChanges = (dirPath: string): boolean => {
-    const relDir = relToRepo(dirPath)
-    if (relDir === null)
-      return false
-    const { prefixStats, untrackedDirSet } = prefixIndex()
-    return prefixStats.has(relDir) || untrackedAncestorMatches(relDir, untrackedDirSet) > 0
-  }
+  const status = createGitStatusIndex(() => focusedState()?.files ?? [], relToRepo)
+  /** The same for the changes of the focused branch, which hold committed files also. */
+  const branchStatus = createGitStatusIndex(branchFiles, relToRepo)
 
   return {
     get,
@@ -691,12 +646,13 @@ export function createRepoGitStore() {
     focusedKey,
     setFocusedKey: setFocusedKeySignal,
     refresh,
+    ensureFiles,
+    branches,
     loading,
     focusedState,
     statusRoot,
-    getFileStatus,
     getChangedFiles,
-    getNodeDiffStats,
-    hasChanges,
+    ...status,
+    branchStatus,
   }
 }

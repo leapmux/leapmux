@@ -486,7 +486,7 @@ func newDelegationRelayFixture(t *testing.T) delegationRelayFixture {
 	}))
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(userID), Title: "relay-ws", RootNodeID: id.Generate(),
+		ID: workspaceID, OwnerUserID: userid.MustNew(userID), RootNodeID: id.Generate(),
 	}))
 	workerID := id.Generate()
 	require.NoError(t, st.Workers().Create(context.Background(), store.CreateWorkerParams{

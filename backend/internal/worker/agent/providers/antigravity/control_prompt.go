@@ -1,8 +1,10 @@
 package antigravity
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -86,8 +88,8 @@ func (antigravityProvider) ReadControlRequest(input agent.ControlRequestInput) *
 	if !interacts {
 		return agent.UnrecognizedControlPrompt()
 	}
-	if permission, ok := providerkit.RawObject(interaction["permission"]); ok {
-		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: antigravityPermissionPrompt(permission)}}
+	if _, ok := providerkit.RawObject(interaction["permission"]); ok {
+		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: antigravityPermissionPrompt(interaction["permission"], fields["toolCall"])}}
 	}
 	// raw is a JSON object, so the arguments are valid JSON as they stand.
 	return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{
@@ -95,6 +97,25 @@ func (antigravityProvider) ReadControlRequest(input agent.ControlRequestInput) *
 		InputJson: `{"interaction":` + string(raw) + `}`,
 		Options:   antigravityPermissionOptions(),
 	}}}
+}
+
+// ShellCommandOf returns the target of a permission to run a command. The one approval of such a
+// permission has the scope of this step (antigravityPermissionScopeOnce).
+func (antigravityProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	_, interaction, ok := antigravityInteraction(input.Payload)
+	if !ok || providerkit.RawPresent(interaction["askQuestion"]) {
+		return "", false
+	}
+	permission := providerkit.RawFields(interaction["permission"])
+	if providerkit.StatesValue(permission["onceCoversTask"]) {
+		return "", false
+	}
+	resource := providerkit.RawFields(permission["resource"])
+	if providerkit.ObjectString(resource, "action") != contracts.AntigravityPermissionActionCommand {
+		return "", false
+	}
+	command := providerkit.ObjectString(resource, "target")
+	return command, command != ""
 }
 
 // antigravityInteraction reads the `requestedInteraction` object of a stored
@@ -112,9 +133,11 @@ func antigravityInteraction(payload []byte) (json.RawMessage, map[string]json.Ra
 
 // antigravityPermissionPrompt reads a permission interaction: its own
 // description as the title, else the title of its resource's action, and the
-// action and the target as the arguments.
-func antigravityPermissionPrompt(permission map[string]json.RawMessage) *leapmuxv1.PermissionPrompt {
-	resource, _ := providerkit.RawObject(permission["resource"])
+// action and the target as the arguments. toolCall is the call that needs the
+// permission.
+func antigravityPermissionPrompt(raw, toolCall json.RawMessage) *leapmuxv1.PermissionPrompt {
+	permission := providerkit.RawFields(raw)
+	resource := providerkit.RawFields(permission["resource"])
 	action := providerkit.ObjectString(resource, "action")
 	target := providerkit.ObjectString(resource, "target")
 	title := providerkit.ObjectString(permission, "actionDescription")
@@ -131,7 +154,209 @@ func antigravityPermissionPrompt(permission map[string]json.RawMessage) *leapmux
 	if action == contracts.AntigravityPermissionActionCommand {
 		prompt.Command = target
 	}
+	call := providerkit.RawFields(toolCall)
+	tool := providerkit.ObjectString(call, "name")
+	arguments := json.RawMessage(providerkit.ObjectString(call, "argumentsJson"))
+	other := antigravityOtherMembers(raw)
+	prompt.FileChanges = antigravityFileChanges(action, target, tool, arguments)
+	unseen := antigravitySubject(action, target)
+	if action == contracts.AntigravityPermissionActionWriteFile {
+		// The change itself shows the action and the target.
+		unseen = &providerkit.OrderedObject{}
+	}
+	providerkit.AddToFileChanges(prompt.FileChanges, unseen, other)
+	prompt.Call = antigravityCall(action, target, tool, arguments, other)
 	return prompt
+}
+
+// antigravityKnownMembers are the members of a permission that its prompt does not repeat.
+var antigravityKnownMembers = []string{
+	// The title of the prompt.
+	"actionDescription",
+	// How far a wider answer would reach. LeapMux allows this one step only (antigravityPermissionScopeOnce).
+	"persistSuggestionType", "suggestedPersistPattern", "persistMatchesConversation", "approvalScopeFilter", "reviewBypassDuration", "reviewBypassLabel",
+}
+
+// antigravityUsualTriggers are the types of the trigger source of a usual request: a default of Antigravity asks. Any
+// other one says something about the call, such as that it reaches another project.
+var antigravityUsualTriggers = []string{"TYPE_DEFAULT_GRANT", "TYPE_DEFAULT_FALLBACK"}
+
+// The members of a permission that a reader takes apart.
+const (
+	antigravityMemberResource      = "resource"
+	antigravityMemberTriggerSource = "triggerSource"
+)
+
+// antigravityOtherMembers returns what a permission says beside its action, its target, and its description, as one
+// member "permission". An example is that the answer covers the whole task.
+func antigravityOtherMembers(permission json.RawMessage) *providerkit.OrderedObject {
+	members := providerkit.OtherMembers(permission, antigravityKnownMembers...)
+	if trigger := providerkit.RawFields(members.Get(antigravityMemberTriggerSource)); slices.Contains(antigravityUsualTriggers, providerkit.ObjectString(trigger, "type")) {
+		members.Delete(antigravityMemberTriggerSource)
+	}
+	if _, isObject := providerkit.RawObject(members.Get(antigravityMemberResource)); isObject {
+		rest := providerkit.OtherMembers(members.Get(antigravityMemberResource), "action", "target")
+		members.Delete(antigravityMemberResource)
+		if len(rest.Keys()) > 0 {
+			members.Set(antigravityMemberResource, rest.Encode())
+		}
+	}
+	other := &providerkit.OrderedObject{}
+	if len(members.Keys()) > 0 {
+		other.Set("permission", members.Encode())
+	}
+	return other
+}
+
+// antigravityArgumentDescription is the argument in which the other programs state what a command does, in the words of
+// the model. A client shows it as the words of the agent.
+const antigravityArgumentDescription = "description"
+
+// antigravityWords are the arguments in which the model says in its own words what it does. Antigravity asks for them in
+// each call of its tools, and they change nothing. Keep the list short, and give a reason for each entry.
+var antigravityWords = []string{
+	// What the tool does, such as "Reading".
+	"toolAction",
+	// What the tool works on, such as "Entry point".
+	"toolSummary",
+}
+
+// antigravityReadTools are Antigravity's own tools that read files or look for them. A tool of a server can need the same
+// permission, and its arguments can have any meaning.
+var antigravityReadTools = []string{contracts.AntigravityToolReadFile, contracts.AntigravityToolViewFile, "list_dir", "grep_search", "find_by_name"}
+
+// antigravityUsualNumbers are the arguments of a command that Antigravity always sends, and that change nothing of what
+// runs, whatever number they have. The user approves the arguments, and a line that stands below every command teaches to
+// skip it. So a view without the chat leaves out exactly these numbers, and it shows any other value. Keep the list
+// short, and give a reason for each entry.
+var antigravityUsualNumbers = []string{
+	// How many milliseconds the agent waits before the command continues in the background.
+	"WaitMsBeforeAsync",
+}
+
+// tidyAntigravityArguments leaves out of the arguments of a call what Antigravity adds to every call of its own tools:
+//
+//   - The words of the model. A read has none, because the action and the path of its permission say the same. A command
+//     gets them as its description, one text on each line.
+//   - The numbers that change nothing of what a command runs.
+//
+// A value of another type stays, and so does each argument of another tool.
+func tidyAntigravityArguments(stated *providerkit.OrderedObject, action, target, tool string) {
+	if action == contracts.AntigravityPermissionActionReadFile && slices.Contains(antigravityReadTools, tool) {
+		for _, name := range antigravityWords {
+			stated.TakeString(name)
+		}
+	}
+	if tool != contracts.AntigravityToolRunCommand {
+		return
+	}
+	for _, name := range antigravityUsualNumbers {
+		if _, isNumber := providerkit.RawFloat64(stated.Get(name)); isNumber {
+			stated.Delete(name)
+		}
+	}
+	if action != contracts.AntigravityPermissionActionCommand {
+		return
+	}
+	if _, isText := providerkit.RawString(stated.Get(antigravityArgumentDescription)); !isText && stated.Get(antigravityArgumentDescription) != nil {
+		// A description that is no text says something else, and the words of the model must not replace it.
+		return
+	}
+	var words []string
+	for _, name := range append(slices.Clone(antigravityWords), antigravityArgumentDescription) {
+		text, _ := stated.TakeString(name)
+		if text = strings.TrimSpace(text); text != "" && text != target && !slices.Contains(words, text) {
+			words = append(words, text)
+		}
+	}
+	if len(words) > 0 {
+		stated.Set(antigravityArgumentDescription, providerkit.JSONText(strings.Join(words, "\n")))
+	}
+}
+
+// antigravitySubject returns what a permission is about. The model writes the arguments of the call, so they never
+// replace it (providerkit.PermissionInput). It is empty for a command, which the prompt states itself.
+func antigravitySubject(action, target string) *providerkit.OrderedObject {
+	subject := &providerkit.OrderedObject{}
+	switch action {
+	case contracts.AntigravityPermissionActionCommand:
+	case contracts.AntigravityPermissionActionReadFile:
+		subject.Set("path", providerkit.JSONText(target))
+	default:
+		subject.Set("action", providerkit.JSONText(action))
+		subject.Set("target", providerkit.JSONText(target))
+	}
+	return subject
+}
+
+// antigravityCall states the arguments of the call that needs a permission, and other, which is what else the
+// permission says. The permission itself states only what the call does and to which target. The target of a command is
+// the command itself. tool is the tool of the call.
+func antigravityCall(action, target, tool string, arguments json.RawMessage, other *providerkit.OrderedObject) *leapmuxv1.PermissionCall {
+	isCommand, isRead := action == contracts.AntigravityPermissionActionCommand, action == contracts.AntigravityPermissionActionReadFile
+	_, isObject := providerkit.RawObject(arguments)
+	if len(arguments) == 0 && isCommand && len(other.Keys()) == 0 {
+		return nil
+	}
+	shown := providerkit.ReadOrderedObject(arguments)
+	tidyAntigravityArguments(shown, action, target, tool)
+	for _, name := range shown.Keys() {
+		if text, isText := providerkit.RawString(shown.Get(name)); isText && text == target && (isCommand || isRead) {
+			shown.Delete(name)
+		}
+	}
+	return &leapmuxv1.PermissionCall{
+		InputJson: string(providerkit.PermissionInput(antigravitySubject(action, target), shown.Encode(), other)),
+		// The permission of a command or of a read says everything that counts itself, so it can stand without arguments.
+		Incomplete: !isObject && (len(arguments) > 0 || !isCommand && !isRead),
+	}
+}
+
+// The actions of a permission that are about no path. The target of the first two is a site, such as "github.com", and
+// the one of the last is a script or a command.
+const (
+	antigravityActionReadURL     = "read_url"
+	antigravityActionExecuteURL  = "execute_url"
+	antigravityActionUnsandboxed = "unsandboxed"
+)
+
+// antigravityArgumentNames gives the arguments of the file tools the names that the shared reader knows.
+var antigravityArgumentNames = map[string]string{"Path": "path", "Target": "old_string", "Replacement": "new_string", "Content": "content"}
+
+// antigravityFileChanges returns what a permission allows to change in files, or nil for a permission that changes none.
+// The permission itself states only the path. The call has the texts.
+func antigravityFileChanges(action, target, tool string, arguments json.RawMessage) *leapmuxv1.RequestedFileChanges {
+	switch action {
+	case contracts.AntigravityPermissionActionCommand, contracts.AntigravityPermissionActionReadFile:
+		return nil
+	case contracts.AntigravityPermissionActionWriteFile:
+		var requested *leapmuxv1.RequestedFileChanges
+		// Another tool can need the same permission, such as one that saves its result.
+		if tool == contracts.AntigravityToolWriteFile || tool == contracts.AntigravityToolEditFile {
+			stated := providerkit.ReadOrderedObject(arguments)
+			var known providerkit.OrderedObject
+			for _, name := range stated.Keys() {
+				known.Set(cmp.Or(antigravityArgumentNames[name], name), stated.Get(name))
+			}
+			// Two arguments for one name are nothing that this reader knows.
+			if len(known.Keys()) == len(stated.Keys()) {
+				requested = providerkit.FileChangesOfArguments(known.Encode())
+			}
+		}
+		return providerkit.FileChangesAt(target, requested, arguments)
+	case contracts.AntigravityPermissionActionMcp, antigravityActionReadURL, antigravityActionExecuteURL, antigravityActionUnsandboxed:
+		// The target is the name of a tool, a site, or a script, and it can look like a path.
+		if tool == contracts.AntigravityToolRunCommand {
+			// A path in a command, such as its folder, is no path of a change.
+			return nil
+		}
+		return providerkit.FileChangesOfUnknownTool(arguments)
+	default:
+		if providerkit.IsPossiblePath(target) {
+			return providerkit.FileChangesAt(target, nil, arguments)
+		}
+		return providerkit.FileChangesOfUnknownTool(arguments)
+	}
 }
 
 type antigravityQuestionRecord struct {

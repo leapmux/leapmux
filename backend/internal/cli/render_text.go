@@ -37,7 +37,7 @@ func renderTextOpts(w io.Writer, v any, opts tableOptions) error {
 			}
 		}
 	}
-	n := toNode(reflect.ValueOf(v))
+	n := textNode(v)
 	switch n.kind {
 	case nodeNull:
 		return nil
@@ -109,7 +109,7 @@ func nodeListHasAnyField(list node, want map[string]bool) bool {
 
 // renderTSV writes v as tab-separated values without padding or ANSI colors.
 func renderTSV(w io.Writer, v any, opts tableOptions) error {
-	n := toNode(reflect.ValueOf(v))
+	n := textNode(v)
 	switch n.kind {
 	case nodeNull:
 		return nil
@@ -142,7 +142,7 @@ func writeTSVRecord(w io.Writer, n node, fields []string) error {
 // writeStructuredTSVRecord keeps nested lists and objects in one cell as JSON.
 // The ordered node supplies the same field order and scalar text as normal TSV.
 func writeStructuredTSVRecord(w io.Writer, v any, fields []string) error {
-	record := toNode(reflect.ValueOf(v))
+	record := textNode(v)
 	raw, err := json.Marshal(v)
 	if err != nil {
 		return err

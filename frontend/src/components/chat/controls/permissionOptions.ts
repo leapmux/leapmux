@@ -241,7 +241,7 @@ export function decisionLabel(
 /** The pill label of each scope that a plugin states. The widest scope reads Always. */
 const SCOPE_LABELS: Record<PermissionScope, string> = {
   session: 'Session',
-  workspace: 'Workspace',
+  workspace: 'Folder',
   project: 'Project',
   user: 'Always',
 }
@@ -249,9 +249,9 @@ const SCOPE_LABELS: Record<PermissionScope, string> = {
 /**
  * Read the scope label from the option.
  *
+ * - allow_once reads Once. A label that it states says how long it lasts, and the chat does not show it.
  * - A scope label that the provider states wins, because the runtime names its own
  *   scope, such as Codex's "Command rule".
- * - allow_once reads Once.
  * - An explicit plugin scope uses its declared scope label.
  * - Otherwise, inspect only the native name before its first colon for a project or session keyword.
  * - Without a duration keyword, use Always.
@@ -261,10 +261,10 @@ const SCOPE_LABELS: Record<PermissionScope, string> = {
  * An explicit plugin scope avoids that ambiguity.
  */
 export function allowScopeLabel(option: PermissionOption): string {
-  if (option.scopeLabel)
-    return option.scopeLabel
   if (option.kind === ACP_PERMISSION_KIND.AllowOnce)
     return 'Once'
+  if (option.scopeLabel)
+    return option.scopeLabel
   if (option.scope)
     return SCOPE_LABELS[option.scope]
   const label = (option.name ?? '').split(':', 1)[0]!.toLowerCase()

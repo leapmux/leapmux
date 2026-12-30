@@ -2,7 +2,7 @@
 -- Initial records retain the existing shell on conflict.
 -- A terminal keeps its shell for its entire lifetime.
 -- Later title and exit writes use dedicated UPDATE statements that preserve closed_at.
-INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, opened_by_agents, closed_at)
+INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, scratch_id, opened_by_agents, opened_by_run, closed_at)
 VALUES (
   sqlc.arg(id),
   sqlc.arg(working_dir),
@@ -12,7 +12,9 @@ VALUES (
   sqlc.arg(cols),
   sqlc.arg(rows),
   sqlc.arg(screen),
+  sqlc.arg(scratch_id),
   sqlc.arg(opened_by_agents),
+  sqlc.arg(opened_by_run),
   -- Initial records can carry a persisted closed state.
   sqlc.narg(closed_at)
 )
@@ -198,7 +200,7 @@ LIMIT 1;
 -- Inserts a new terminal record; fails on primary-key conflict.
 -- A terminal keeps its shell for its entire lifetime.
 -- Later title and exit writes use dedicated UPDATE statements that preserve closed_at.
-INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, opened_by_agents, closed_at)
+INSERT INTO terminals (id, working_dir, shell_start_dir, shell, title, cols, rows, screen, scratch_id, opened_by_agents, opened_by_run, closed_at)
 VALUES (
   sqlc.arg(id),
   sqlc.arg(working_dir),
@@ -208,7 +210,9 @@ VALUES (
   sqlc.arg(cols),
   sqlc.arg(rows),
   sqlc.arg(screen),
+  sqlc.arg(scratch_id),
   sqlc.arg(opened_by_agents),
+  sqlc.arg(opened_by_run),
   -- Initial records can carry a persisted closed state.
   sqlc.narg(closed_at)
 );

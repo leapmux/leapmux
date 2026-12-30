@@ -67,7 +67,7 @@ func grokStoredSessions(ctx context.Context, q agent.StoredSessionQuery, locator
 		}
 		collector.Add(agent.StoredSession{
 			Handle:    id,
-			Title:     sessionstore.TrimTitle(title),
+			Title:     sessionstore.Title(title),
 			UpdatedAt: sessionstore.ParseRFC3339(session.UpdatedAt),
 		})
 	})

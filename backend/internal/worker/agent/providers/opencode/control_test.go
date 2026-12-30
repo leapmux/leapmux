@@ -236,6 +236,50 @@ func TestOpenCodeControlsAutoApprovalLeavesARequiredPermissionForAPerson(t *test
 	}
 }
 
+// A permission that a person must answer stays one after an uncertain reply. The replacement that the
+// reconciliation publishes keeps the mark, so Auto-approve still leaves it for the person.
+func TestOpenCodeControlsKeepARequiredPermissionAfterAnUncertainReply(t *testing.T) {
+	t.Parallel()
+	var posts atomic.Int32
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = fmt.Fprintf(w, `{"data":[%s]}`, testRequiredPermission("per_required"))
+			return
+		}
+		posts.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	controls, err := newOpenCodeControls(t.Context(), rpc, func() {})
+	require.NoError(t, err)
+	t.Cleanup(controls.close)
+	sink := &agenttest.ControlSink{}
+	require.NoError(t, controls.publishPermission(testControlOwner(sink), testRequiredPermission("per_required")))
+	requestID := sink.LastPublishedControl().RequestID
+	require.ErrorIs(t, controls.answer(sink.Answer(requestID, fmt.Appendf(nil, `{"request_id":%q,"decision":"once"}`, requestID))), agent.ErrDeliveryUncertain)
+	require.NoError(t, controls.reconcilePending("permission", "ses_1"))
+	require.Equal(t, 2, sink.PublishedControlCount())
+	controls.setAutoApprove(true)
+	controls.work.CloseAndWait()
+	assert.EqualValues(t, 1, posts.Load(), "Auto-approve must not answer it")
+}
+
+// An automatic approval that OpenCode did not confirm leaves the permission for a person.
+func TestOpenCodeControlsMarkAFailedAutomaticApproval(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusBadRequest) })
+	controls, err := newOpenCodeControls(t.Context(), rpc, func() {})
+	require.NoError(t, err)
+	t.Cleanup(controls.close)
+	sink := &agenttest.ControlSink{}
+	require.NoError(t, controls.publishPermission(testControlOwner(sink), testPermission("per_1")))
+	assert.False(t, sink.LastPublishedControl().AutomaticAnswerFailed)
+	controls.setAutoApprove(true)
+	require.NoError(t, controls.publishPermission(testControlOwner(sink), testPermission("per_2")))
+	controls.work.CloseAndWait()
+	require.Equal(t, 2, sink.PublishedControlCount())
+	assert.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
+}
+
 // A person answers the required permission through the published prompt while Auto-approve stays on.
 func TestOpenCodeControlsAPersonAnswersARequiredPermissionUnderAutoApproval(t *testing.T) {
 	t.Parallel()

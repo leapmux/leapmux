@@ -3,7 +3,7 @@ title: "SSH로 접속할 수 없는 컴퓨터 추가하기"
 description: "방화벽 뒤의 컴퓨터, Windows 컴퓨터, 항상 켜져 있는 서버에서 에이전트를 실행하기 위해, 컴퓨터를 Hub에 등록하고 그곳에서 LeapMux를 시작하는 방법을 설명합니다."
 type: docs
 weight: 5
-source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
+source_blob: 33109230b5b24f4e5ce2c64132cc4b5665a398ac
 ---
 
 사무실의 워크스테이션이나 Windows 컴퓨터처럼 `ssh`로 접속할 수 없는 컴퓨터를 추가하는 방법입니다. 그 컴퓨터에 LeapMux를 설치하면 컴퓨터가 스스로 Hub에 연결합니다. 그 컴퓨터에 포트를 열 필요가 없습니다.
@@ -103,6 +103,8 @@ Windows에서는 이어서 계정의 비밀번호를 묻습니다. macOS와 Linu
 {{% /steps %}}
 
 네트워크 장애가 생기거나 다시 시작된 뒤에도 컴퓨터는 자동으로 다시 연결됩니다.
+
+새 컴퓨터는 [워크스페이스 제목과 공유 메모리](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles)를 사용자의 다른 컴퓨터에서 받습니다. **Preferences → Memory**에서 새 컴퓨터가 **Up to date**로 표시될 때까지 다른 컴퓨터를 한 대 이상 온라인 상태로 두세요.
 
 ## 명령줄에서 {#from-the-command-line}
 

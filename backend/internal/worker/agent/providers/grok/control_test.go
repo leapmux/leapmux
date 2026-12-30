@@ -380,7 +380,7 @@ func TestGrokClearContextReleasesThePlanApprovalOfTheOutgoingSession(t *testing.
 	}))
 	planCard := sink.LastPublishedControl().RequestID
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	require.Equal(t, "session-2", sessionID)
 	syncPeer(t, a)
@@ -403,7 +403,7 @@ func TestGrokClearContextReleasesThePlanApprovalOfTheOutgoingSession(t *testing.
 func TestGrokRefusesADialogOfARetiredSession(t *testing.T) {
 	t.Parallel()
 	a, sink, requests := newGrokAgent(t, agent.Options{}, openingSession("session-2"))
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 
 	a.HandleOutput(frame(t, map[string]any{

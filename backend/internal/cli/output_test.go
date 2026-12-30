@@ -177,6 +177,51 @@ func TestPrinterResultEncodesATextValuerAsItsFieldsInJSON(t *testing.T) {
 	assert.JSONEq(t, `{"data":{"id":"1","from":{"name":"a","kind":"b"}}}`, out.String())
 }
 
+// mappedRows is a result with a list, and mappedRow is one with a nested object.
+type mappedRows struct {
+	Rows []mappedRow `json:"rows"`
+}
+
+func (mappedRows) MapText(text string) string { return "<" + text + ">" }
+
+type mappedRow struct {
+	ID    string      `json:"id" table:"ID"`
+	From  *valuedCell `json:"from,omitempty" table:"FROM"`
+	Inner struct {
+		Tags []string `json:"tags,omitempty"`
+	} `json:"inner"`
+}
+
+func (mappedRow) MapText(text string) string { return strings.ReplaceAll(text, "\u200b", "[200b]") }
+
+func TestPrinterResultMapsEachTextOfATextMapper(t *testing.T) {
+	row := mappedRow{ID: "1\u200b", From: &valuedCell{Name: "a\u200b", Kind: "b"}}
+	row.Inner.Tags = []string{"x", "y\u200b"}
+	for _, tc := range []struct {
+		name   string
+		format Format
+		fields []string
+		value  any
+		want   string
+	}{
+		{"an object", FormatText, nil, row, "id:   1[200b]\nfrom: a[200b] (b)\ninner:\n  tags: x, y[200b]\n"},
+		{"a pointer to an object", FormatText, nil, &row, "id:   1[200b]\nfrom: a[200b] (b)\ninner:\n  tags: x, y[200b]\n"},
+		{"some fields", FormatText, []string{"id"}, row, "id: 1[200b]\n"},
+		{"a list", FormatText, nil, mappedRows{Rows: []mappedRow{{ID: "1"}}}, "ID   FROM\n<1>  -\n"},
+		{"TSV", FormatTSV, []string{"id", "from"}, row, "id\t1[200b]\nfrom\ta[200b] (b)\n"},
+		{"JSON", FormatJSON, []string{"id"}, row, "{\"data\":{\"id\":\"1\u200b\"}}\n"},
+		{"IDs", FormatQuiet, nil, row, "1\u200b\n"},
+		{"nothing", FormatText, nil, (*mappedRow)(nil), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p, out, _ := newTestPrinter(tc.format)
+			p.Fields = tc.fields
+			require.NoError(t, p.Result(tc.value))
+			assert.Equal(t, tc.want, out.String())
+		})
+	}
+}
+
 func TestPrinterResultUsesATextRenderer(t *testing.T) {
 	p, out, _ := newTestPrinter(FormatText)
 	require.NoError(t, p.Result(rendered("raw\x1b[0m bytes")))

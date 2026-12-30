@@ -85,6 +85,28 @@ describe('setupWorkerFixtureEnvironment', () => {
     }
   })
 
+  it('copies only the Muse Code settings and keeps Worker edits on restart', () => {
+    const root = mkdtempSync(join(tmpdir(), 'setup-muse-'))
+    try {
+      const base = { XDG_CONFIG_HOME: join(root, 'suite', '.config') }
+      const source = join(base.XDG_CONFIG_HOME, 'muse')
+      mkdirSync(source, { recursive: true })
+      for (const file of ['settings.json', 'auth.json'])
+        writeFileSync(join(source, file), file)
+      const data = join(root, 'worker')
+      const target = join(setupWorkerFixtureEnvironment(root, data, base).XDG_CONFIG_HOME!, 'muse')
+      expect(readFileSync(join(target, 'settings.json'), 'utf8')).toBe('settings.json')
+      expect(existsSync(join(target, 'auth.json'))).toBe(false)
+      writeFileSync(join(target, 'settings.json'), 'worker')
+      setupWorkerFixtureEnvironment(root, data, base)
+      expect(readFileSync(join(target, 'settings.json'), 'utf8')).toBe('worker')
+      expect(() => setupWorkerFixtureEnvironment(root, data, { XDG_CONFIG_HOME: tmpdir() })).toThrow('private run')
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('prevents the zsh first-run wizard and preserves the startup file on restart', () => {
     const root = mkdtempSync(join(tmpdir(), 'setup-zsh-'))
     try {

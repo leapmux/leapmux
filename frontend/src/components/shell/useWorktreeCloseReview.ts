@@ -5,6 +5,7 @@ import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { getLayoutBridge, ordinaryTabRecord, placedTileChecker } from '~/lib/layout'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { KEEP_WORKTREE, NO_WORKTREE_CHOICE } from './closeTabOnWorker'
 import {
   buildWorktreeTabReview,
   closeState,
@@ -99,7 +100,11 @@ export function useWorktreeCloseReview(deps: CommitTabTopologyDeps) {
     const plan = await checkedWorktreeReview(workerId, path, reviewed, onRefresh)
     if (!plan)
       return false
-    const outcome = await commitTabTopology(deps, plan.topology, plan.tabs)
+    // The answer is about this checkout. A child tab that closes with them can stand in another one.
+    const inCheckout = new Set(plan.directTabIds)
+    const outcome = await commitTabTopology(deps, plan.topology, plan.tabs, undefined, tabId => inCheckout.has(tabId)
+      ? KEEP_WORKTREE
+      : NO_WORKTREE_CHOICE)
     if (outcome.status === 'committed') {
       showInfoToast('Tabs closed. Worktree kept on disk.')
       return true

@@ -38,8 +38,8 @@ type usageSessionRow struct {
 }
 
 type usageSessionsResult struct {
-	Sessions       []usageSessionRow    `json:"sessions"`
-	WorkerWarnings []usageWorkerWarning `json:"worker_warnings,omitempty"`
+	Sessions       []usageSessionRow `json:"sessions"`
+	WorkerWarnings []workerWarning   `json:"worker_warnings,omitempty"`
 }
 
 func (r usageSessionsResult) QuietLines() []string {
@@ -75,7 +75,7 @@ func runUsageSessions(inv *cli.Invocation) (any, error) {
 	}
 	defer s.Close()
 
-	plan, err := resolveUsageWorkers(s)
+	plan, err := planWorkers(s)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +85,7 @@ func runUsageSessions(inv *cli.Invocation) (any, error) {
 		Limit:       int32(limit),
 		SearchQuery: search,
 	}
-	rawResults := fanOutUsageWorkers(s.ctx, s.c, plan.workerIDs, func(callCtx context.Context, workerID string, w workerCall) (workerSessionsPayload, error) {
+	rawResults := askWorkers(s.ctx, s.c, plan.workerIDs, func(callCtx context.Context, workerID string, w workerCall) (workerSessionsPayload, error) {
 		var resp leapmuxv1.QueryUsageSessionsResponse
 		if callErr := w.Call(callCtx, leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionsProcedure, req, &resp); callErr != nil {
 			return workerSessionsPayload{}, callErr
@@ -96,13 +96,13 @@ func runUsageSessions(inv *cli.Invocation) (any, error) {
 		}, nil
 	})
 
-	payloads, warnings, err := collectUsageWorkerResults(plan, rawResults)
+	payloads, warnings, err := collectAnswers(plan, rawResults)
 	if err != nil {
 		return nil, err
 	}
 
 	out := mergeUsageSessions(payloads, limit, warnings)
-	emitUsageWarnings(inv, warnings, len(payloads))
+	warnOfSkippedWorkers(inv, warnings, len(payloads))
 	return out, nil
 }
 
@@ -111,7 +111,7 @@ type sessionDedupKey struct {
 	sessionID string
 }
 
-func mergeUsageSessions(payloads []workerSessionsPayload, limit int, warnings []usageWorkerWarning) usageSessionsResult {
+func mergeUsageSessions(payloads []workerSessionsPayload, limit int, warnings []workerWarning) usageSessionsResult {
 	type entry struct {
 		workerID string
 		summary  *leapmuxv1.UsageSessionSummary

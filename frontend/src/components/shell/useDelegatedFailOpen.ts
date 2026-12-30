@@ -29,6 +29,8 @@ export interface UseDelegatedFailOpenOpts {
 export interface DelegatedFailOpenAlertsOpts {
   isLayoutBootstrapped: () => boolean
   isWorkerBootstrapped: (workerId: string) => boolean
+  /** Whether a snooze hides the prompt of the tab now. A hidden prompt makes no sound. */
+  isSnoozed?: (tabId: string) => boolean
   onFailOpenActivated: (tabId: string) => void
 }
 
@@ -296,7 +298,7 @@ export function useDelegatedFailOpen(opts: UseDelegatedFailOpenOpts): DelegatedF
           }
           if (!prevFailOpen.has(tabId)) {
             prevFailOpen.add(tabId)
-            if (!bootstrapGraceSuppressed.has(tabId))
+            if (!bootstrapGraceSuppressed.has(tabId) && !untrack(() => alertOpts.isSnoozed?.(tabId)))
               untrack(() => alertOpts.onFailOpenActivated(tabId))
           }
         }

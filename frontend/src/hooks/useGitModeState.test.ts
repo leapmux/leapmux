@@ -1,6 +1,9 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
+import { create } from '@bufbuild/protobuf'
 import { createEffect, createRoot } from 'solid-js'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { GitSetupSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   CHANGE_BRANCH_MODES,
   changeBranchInitialIntent,
@@ -11,10 +14,12 @@ import {
   gitModeMenuLabel,
   gitModeToken,
   initialIntentForMode,
+  intentForSetup,
   isChangeBranchMode,
   setupForCheckoutBranch,
   setupForCreateBranch,
   setupForCreateWorktree,
+  setupForIntent,
   setupForUseWorktree,
   useGitModeState,
 } from '~/hooks/useGitModeState'
@@ -402,7 +407,7 @@ describe('setupForUseWorktree', () => {
 
 describe('toGitSetup projects every active mode onto one setup case', () => {
   // toGitSetup is what consumers actually call (AgentLaunchFields,
-  // TerminalLaunchFields, NewWorkspaceDialog). Asserting on the concrete
+  // TerminalLaunchFields). Asserting on the concrete
   // payload — not on equality with the helper invocation we'd otherwise
   // compare to — catches a refactor that swaps in the wrong helper.
   it('selects checkout_branch for the switchBranch mode', () => {
@@ -654,5 +659,26 @@ describe('dirtyWarningCopy', () => {
     expect(a).not.toEqual(b)
     expect(b).not.toEqual(c)
     expect(a).not.toEqual(c)
+  })
+})
+
+describe('intentForSetup', () => {
+  const setups: [string, MessageInitShape<typeof GitSetupSchema> | undefined][] = [
+    ['no setup', undefined],
+    ['a branch', { mode: { case: 'checkoutBranch', value: 'refs/heads/x' } }],
+    ['a new branch', { mode: { case: 'createBranch', value: { name: 'x', baseBranch: 'origin/main' } } }],
+    ['a new worktree without a base', { mode: { case: 'createWorktree', value: { branch: 'x', baseBranch: '' } } }],
+    ['a worktree by its path', { mode: { case: 'useWorktree', value: { selector: { case: 'path', value: '/x' } } } }],
+    ['a worktree by its branch', { mode: { case: 'useWorktree', value: { selector: { case: 'branch', value: 'x' } } } }],
+  ]
+
+  it.each(setups)('gives the intent that stands for %s', (_name, init) => {
+    const setup = init && create(GitSetupSchema, init)
+    const back = setupForIntent(intentForSetup(setup))
+    expect(back && create(GitSetupSchema, back)).toEqual(setup)
+  })
+
+  it('takes a setup without a mode for the current state', () => {
+    expect(intentForSetup(create(GitSetupSchema))).toEqual({ mode: GitMode.Current })
   })
 })

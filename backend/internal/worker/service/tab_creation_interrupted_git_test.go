@@ -66,7 +66,7 @@ func TestCreationRestart_RecoversInterruptedGitWithoutNewRollbackRights(t *testi
 			startup, err := oldService.prepareCreationStartup(t.Context(), plan)
 			require.NoError(t, err)
 			intent := hub.intent("interrupted-git")
-			request := &leapmuxv1.OpenAgentRequest{Creation: intent, WorkingDir: repository, GitSetup: setup}
+			request := &leapmuxv1.OpenAgentRequest{Creation: intent, Launch: &leapmuxv1.AgentLaunch{WorkingDir: repository, GitSetup: setup}}
 			runtime := &agentCreationRuntime{Startup: startup}
 			op := seedRecoveryCreation(t, oldService, recoveryCreationSeed{request: request, publication: &leapmuxv1.TabPublication{Creation: intent, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, runtime: runtime, state: creationPublished,
 				write: func(ctx context.Context, q *db.Queries, _ *sql.Tx) error {
@@ -242,7 +242,7 @@ func TestCreationCheckpointLaunchesFromFullWorktreeCopyAfterRestart(t *testing.T
 	startup, err := old.prepareCreationStartup(ctx, plan)
 	require.NoError(t, err)
 	intent := hub.intent("restored-checkpoint")
-	request := &leapmuxv1.OpenAgentRequest{Creation: intent, WorkingDir: repository, GitSetup: setup}
+	request := &leapmuxv1.OpenAgentRequest{Creation: intent, Launch: &leapmuxv1.AgentLaunch{WorkingDir: repository, GitSetup: setup}}
 	op := seedRecoveryCreation(t, old, recoveryCreationSeed{
 		request: request, publication: &leapmuxv1.TabPublication{Creation: intent, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 		runtime: &agentCreationRuntime{Startup: startup}, state: creationPublished,

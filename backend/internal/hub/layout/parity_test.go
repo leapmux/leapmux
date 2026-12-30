@@ -70,7 +70,6 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 				require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 					ID:          ws.GetWorkspaceId(),
 					OwnerUserID: owner,
-					Title:       ws.GetWorkspaceId(),
 					RootNodeID:  ws.GetRootNodeId(),
 				}))
 			}

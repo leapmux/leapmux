@@ -74,7 +74,7 @@ func scanDevinSession(rows *sql.Rows) (agent.StoredSession, bool) {
 	}
 	return agent.StoredSession{
 		Handle:    strings.TrimSpace(id),
-		Title:     sessionstore.TrimTitle(title),
+		Title:     sessionstore.Title(title),
 		UpdatedAt: sessionstore.EpochMillis(updated * 1000),
 	}, true
 }

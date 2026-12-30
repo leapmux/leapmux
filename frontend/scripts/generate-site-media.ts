@@ -56,10 +56,14 @@ import { startSshTestDaemon, waitForWorkerSshEnabled } from '../tests/e2e/helper
 import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
-import { chatScrollContainer, visibleLauncher, visibleOnly } from '../tests/e2e/helpers/ui'
+import { chatScrollContainer, launcherPrompt, visibleLauncher, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
+import { automationsRules, captureAutomations } from './site-media/automations'
+import { captureBranchReview } from './site-media/branchReview'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
+import { captureMemory, memoryRules } from './site-media/memory'
+import { captureMemoryProposals, memoryProposalsRules } from './site-media/memoryProposals'
 import { captureQuickStart } from './site-media/quick-start'
 import { seedSiteMediaUsageData } from './site-media/seedUsage'
 import { captureUsageViews } from './site-media/usage'
@@ -125,12 +129,14 @@ async function captureAgentsViews(recorded: Record<string, ClipRect>) {
         '~/components/shell/UserMenuState',
         '~/context/AuthContext',
         '~/lib/listAllWorkers',
+        '~/stores/accountStore.store',
+        '~/stores/memory.store',
         '~/stores/workerInfo.store',
       ],
       entryScript: 'scripts/siteAgentsPanels.tsx',
       routePath: '/agents-view',
     },
-    viewport: { width: 820, height: 1120 },
+    viewport: { width: 820, height: 1840 },
     clipLabel: 'agents diagnostics status',
     waitUntilReady: async (page) => {
       await page.getByTestId('agent-diagnostic-panel').getByText('Signed out', { exact: true }).first().waitFor({ timeout: 90_000 })
@@ -748,7 +754,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await plusPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 6. Confirm a title for the suggested repository without launching an agent.
+  // 6. The menu of the section, and the launcher without a workspace at the suggested repository.
   const inProgressMenuBtn = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
   await inProgressMenuBtn.click()
   const newWsMenuItem = page.locator('[data-testid="sidebar-new-workspace"]:visible').first()
@@ -770,15 +776,16 @@ async function captureDialogsAndMenus(
     await repoItem.click()
   else
     await newWsMenuItem.click()
-  const newWsDialog = page.locator('dialog[open]').first()
-  await newWsDialog.waitFor({ state: 'visible', timeout: 10_000 })
-  const titleInput = newWsDialog.getByTestId('title-input')
-  if (await titleInput.isVisible().catch(() => false))
-    await titleInput.fill('Rate limit middleware')
+  const startLauncher = visibleLauncher(page)
+  await startLauncher.getByRole('heading', { name: 'Start Working', exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
+  await startLauncher.getByTestId('git-mode-trigger').waitFor({ state: 'visible', timeout: 10_000 })
+  await launcherPrompt(startLauncher).fill('Add a rate limit to the checkout endpoint and test the retry response.')
   await page.waitForTimeout(450)
-  await snap(page, 'new-workspace-dialog', theme, padClip(await requireBox(newWsDialog, 'new workspace dialog'), 48, 36), recorded)
-  await page.keyboard.press('Escape')
-  await newWsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+  await snap(page, 'workspace-launcher', theme, () => launcherClip(page, startLauncher, VIEWPORT), recorded)
+  // The launcher keeps its text for the next start, so the other theme begins with the same form.
+  await launcherPrompt(startLauncher).fill('')
+  await page.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first().getByTestId('workspace-title').click()
+  await startLauncher.waitFor({ state: 'hidden', timeout: 10_000 })
 
   // 7. One local draft exercises the Agent and Terminal modes without launching any processes. It opens in
   // Tile 1, so it hides the file tab of that tile.
@@ -1775,6 +1782,22 @@ async function runStandaloneCaptures(
   if (plan.groups.has('interactive-artifacts') && browser) {
     await captureInteractiveArtifacts(browser, server, repos.wtRetryJitter, recordedClips)
   }
+  if (plan.groups.has('memory') && browser) {
+    console.log('Capturing the shared memory, and the workspaces by repository (light & dark) ...')
+    await captureMemory(browser, server, repos, recordedClips)
+  }
+  if (plan.groups.has('memory-proposals') && browser) {
+    console.log('Capturing Role and Launch Defaults approval dialogs (light & dark) ...')
+    await captureMemoryProposals(browser, server, repos, recordedClips)
+  }
+  if (plan.groups.has('branch-review') && browser) {
+    console.log('Capturing Branch review and inline comments (light & dark) ...')
+    await captureBranchReview(browser, server, runDir, recordedClips)
+  }
+  if (plan.groups.has('automations') && browser) {
+    console.log('Capturing Automations form, runs, and sidebar (light & dark) ...')
+    await captureAutomations(browser, server, repos, recordedClips)
+  }
   if (plan.groups.has('browser-tab') && browser) {
     console.log('Capturing Browser tab screenshots (light & dark) ...')
     await captureBrowserTabViews(browser, server, repos, recordedClips)
@@ -1988,6 +2011,9 @@ async function main(runDir: string): Promise<void> {
         ...workspaceTabRules(),
         ...transcriptNavRules(),
         interactiveArtifactsRule,
+        ...memoryRules,
+        ...memoryProposalsRules,
+        ...automationsRules,
         ...browserTabRules(),
         {
           // Codex consolidates its memories after a turn, in requests of its own. The shared

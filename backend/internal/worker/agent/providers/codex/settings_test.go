@@ -765,7 +765,7 @@ func TestCodexThreadParams(t *testing.T) {
 	workspace := codexPermissionSettings{mode: DefaultPermissionMode, profile: contracts.CodexOptionDefaultPermissionProfile}
 
 	// A non-default service tier is included.
-	fast := codexThreadParams("gpt-5.4", "/work", workspace, ServiceTierFast)
+	fast := codexThreadParams("gpt-5.4", "/work", workspace, ServiceTierFast, "")
 	assert.Equal(t, map[string]any{"model_reasoning_summary": "detailed"}, fast["config"])
 	assert.NotContains(t, fast, "experimentalRawEvents", "only thread/start accepts the raw-events flag")
 	assert.Equal(t, "gpt-5.4", fast["model"])
@@ -777,34 +777,34 @@ func TestCodexThreadParams(t *testing.T) {
 	assert.Equal(t, ServiceTierFast, fast["serviceTier"], "a non-default tier is sent")
 
 	// The default tier omits serviceTier so Codex keeps its normal tier.
-	def := codexThreadParams("gpt-5.4", "/work", workspace, contracts.CodexOptionDefaultServiceTier)
+	def := codexThreadParams("gpt-5.4", "/work", workspace, contracts.CodexOptionDefaultServiceTier, "")
 	_, hasDefaultTier := def["serviceTier"]
 	assert.False(t, hasDefaultTier, "the default tier omits serviceTier")
 
 	// An empty (unset) tier likewise omits it.
-	empty := codexThreadParams("gpt-5.4", "/work", workspace, "")
+	empty := codexThreadParams("gpt-5.4", "/work", workspace, "", "")
 	_, hasEmptyTier := empty["serviceTier"]
 	assert.False(t, hasEmptyTier, "an empty tier omits serviceTier")
 
-	accountDefault := codexThreadParams(agent.DefaultModelSentinel, "/work", workspace, contracts.CodexOptionDefaultServiceTier)
+	accountDefault := codexThreadParams(agent.DefaultModelSentinel, "/work", workspace, contracts.CodexOptionDefaultServiceTier, "")
 	assert.NotContains(t, accountDefault, "model", "the account default lets Codex resolve the model")
 
-	unsetModel := codexThreadParams("", "/work", workspace, contracts.CodexOptionDefaultServiceTier)
+	unsetModel := codexThreadParams("", "/work", workspace, contracts.CodexOptionDefaultServiceTier, "")
 	assert.NotContains(t, unsetModel, "model", "an unset model lets Codex resolve the model")
 
 	// Approve for Me is the on-request policy with the auto-review reviewer.
-	smart := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: ModeApproveForMe, profile: ProfileWorkspace}, "")
+	smart := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: ModeApproveForMe, profile: ProfileWorkspace}, "", "")
 	assert.Equal(t, ModeAskForApproval, smart["approvalPolicy"])
 	assert.Equal(t, codexReviewerAutoReview, smart["approvalsReviewer"])
 
 	// Full access is the never policy on the danger-full-access profile, reviewed by the user.
-	bypass := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: ModeNever, profile: ProfileDangerFullAccess}, "")
+	bypass := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{mode: ModeNever, profile: ProfileDangerFullAccess}, "", "")
 	assert.Equal(t, ModeNever, bypass["approvalPolicy"])
 	assert.Equal(t, codexReviewerUser, bypass["approvalsReviewer"])
 	assert.Equal(t, ProfileDangerFullAccess, bypass["permissions"])
 
 	// An unset permission setting states no field, so Codex keeps its own.
-	unset := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{}, "")
+	unset := codexThreadParams("gpt-5.4", "/work", codexPermissionSettings{}, "", "")
 	for _, field := range []string{"approvalPolicy", "approvalsReviewer", "permissions"} {
 		assert.NotContains(t, unset, field)
 	}

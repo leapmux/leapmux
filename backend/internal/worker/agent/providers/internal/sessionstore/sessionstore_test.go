@@ -20,24 +20,24 @@ import (
 func TestTrimTitle(t *testing.T) {
 	t.Parallel()
 
-	assert.Empty(t, TrimTitle("   "))
-	assert.Equal(t, "hello", TrimTitle("  hello  "))
+	assert.Empty(t, trimTitle("   "))
+	assert.Equal(t, "hello", trimTitle("  hello  "))
 
 	// Several stores put the first PROMPT in the title field, and a prompt is
 	// arbitrary multi-line user text.
-	assert.Equal(t, "first line", TrimTitle("first line\nsecond line\nthird"))
-	assert.Equal(t, "first line", TrimTitle("first line\r\nsecond"))
+	assert.Equal(t, "first line", trimTitle("first line\nsecond line\nthird"))
+	assert.Equal(t, "first line", trimTitle("first line\r\nsecond"))
 
 	long := strings.Repeat("a", maxStoredSessionTitleRunes+50)
-	got := TrimTitle(long)
+	got := trimTitle(long)
 	assert.Len(t, []rune(got), maxStoredSessionTitleRunes+1, "capped, plus the ellipsis")
 	assert.True(t, strings.HasSuffix(got, "…"))
 
 	// The cap counts RUNES, so a multi-byte character is never cut into
 	// invalid UTF-8.
 	multibyte := strings.Repeat("가", maxStoredSessionTitleRunes+10)
-	assert.Positive(t, len(TrimTitle(multibyte)))
-	assert.True(t, strings.ToValidUTF8(TrimTitle(multibyte), "?") == TrimTitle(multibyte))
+	assert.Positive(t, len(trimTitle(multibyte)))
+	assert.True(t, strings.ToValidUTF8(trimTitle(multibyte), "?") == trimTitle(multibyte))
 }
 
 func TestSameDir(t *testing.T) {
@@ -56,6 +56,16 @@ func TestSameDir(t *testing.T) {
 		// process.cwd(), which need not agree with the worker on case.
 		assert.True(t, SameDir(`C:\Users\x`, `c:\users\x`))
 	}
+}
+
+func TestTitle(t *testing.T) {
+	t.Parallel()
+	const block = "<leapmux-memory>\nThis is the shared memory of the user.\n</leapmux-memory>"
+	assert.Equal(t, "Fix the test.", Title(block+"\n\nFix the test.\nThen commit."))
+	assert.Equal(t, "Fix the test.", Title("", " \t", block, block[:30], "Fix the test."), "a candidate without words of the user does not count")
+	assert.Equal(t, "Named", Title("Named", "Fix the test."))
+	assert.Empty(t, Title(block))
+	assert.Empty(t, Title())
 }
 
 func TestFirstNonBlank(t *testing.T) {
@@ -516,7 +526,9 @@ func TestCollectLimitsRetainedSessionsWithinTimestampTie(t *testing.T) {
 
 func TestOpenSessionStoreDB_AbsentIsNotAFailure(t *testing.T) {
 	t.Parallel()
-	_, err := OpenDB(t.Context(), filepath.Join(t.TempDir(), "nope.db"))
+	_, err := OpenImmutable(t.Context(), filepath.Join(t.TempDir(), "nope.db"))
+	require.ErrorIs(t, err, ErrAbsent)
+	_, err = OpenDB(t.Context(), filepath.Join(t.TempDir(), "nope.db"))
 	assert.ErrorIs(t, err, ErrAbsent)
 
 	_, err = OpenDB(t.Context(), "")

@@ -48,7 +48,7 @@ leapmux worker get name:build-box
 
 ### `leapmux worker info`
 
-Show what an online Worker reports about itself: name, OS, home and build.
+Show what an online Worker reports about itself. keep_runs is how many finished runs of each Automation stay there, and 0 means every run.
 
 ```text
 leapmux worker info [worker] [flags]
@@ -83,7 +83,7 @@ By default, the tab closes automatically when the remote shell exits, and this c
 
 Press Ctrl-] (ASCII 0x1d, or the key set by `--detach`) to detach cleanly without closing the remote shell. LeapMux prints the command to re-attach later.
 
-Outside a LeapMux tab, `--workspace` defaults to your CLI context workspace, else the first active workspace on the Hub; if you have no active workspaces, LeapMux creates one with a random three-word title.
+Outside a LeapMux tab, `--workspace` defaults to your CLI context workspace, else the first active workspace on the Hub; if you have no active workspaces, LeapMux creates one whose title is the name of the working folder.
 
 _Aliases: `sh` · Mutates state · Does not support `-q` / `--quiet`._
 
@@ -188,9 +188,41 @@ leapmux worker rename name:old-box "GPU Box"
 leapmux worker rename ssh:gpu-box "GPU Box"
 ```
 
+### `leapmux worker set`
+
+Change how many finished runs of each Automation stay on a Worker. LeapMux deletes an older run with its folder, and files that Git ignores go with their worktree. The line of the run stays in the list.
+
+A failed and a stopped run stay in any case. A run with a pinned tab, and one to whose agent you wrote, stay also, and they do not count.
+
+When the new number deletes runs now, the command says how many, and it needs `--force`. An agent cannot use this command.
+
+_Mutates state._
+
+```text
+leapmux worker set <worker> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--keep-runs string` | how many finished runs of each Automation stay: 1 to 1000, or all (required) |
+| `--force` | change the setting also when it deletes runs now |
+| `--dry-run` | only count the runs that the new number deletes |
+
+_Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux worker set self --keep-runs 20
+leapmux worker set name:mac-mini --keep-runs all
+
+# Only count the runs that the number deletes.
+leapmux worker set self --keep-runs 5 --dry-run
+```
+
 ### `leapmux worker deregister`
 
-Deregister one of your Workers from the Hub.
+Remove a Worker from your account. The removed Worker gets no later change of the workspace titles and of the shared memory.
+
+The command refuses the only machine that holds the workspace titles and the shared memory. The database stays on the machine, so its copy counts again when you register it again.
 
 _Aliases: `rm` · Mutates state._
 
@@ -198,10 +230,17 @@ _Aliases: `rm` · Mutates state._
 leapmux worker deregister <worker> [flags]
 ```
 
+| Flag | Description |
+|---|---|
+| `--remove-only-copy` | remove the Worker although no other machine holds the workspace titles and the shared memory; both are then lost |
+
 _Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux worker deregister name:old-box
+
+# Remove the last machine, and lose the workspace titles and the shared memory.
+leapmux worker deregister name:old-box --remove-only-copy
 ```
 
 ### `leapmux worker email-instructions`
@@ -234,7 +273,7 @@ The Hub can ask you to prove your identity in a browser before it creates a key.
 
 A key is for a script. When a person registers the machine, run `leapmux daemon worker register` without a key, and approve its code in the app.
 
-_Mutates state._
+_Aliases: `new` · Mutates state._
 
 ```text
 leapmux worker key create [flags]
@@ -491,7 +530,7 @@ leapmux ssh update gpu-box --worker-binary ./leapmux-linux-amd64
 
 ### `leapmux ssh remove`
 
-Remove a saved SSH host and deregister its linked Worker by default.
+Remove a saved SSH host, and deregister its Worker. As `leapmux worker deregister` does, the command refuses the only machine that holds the workspace titles and the shared memory.
 
 _Aliases: `rm` · Mutates state._
 
@@ -503,6 +542,7 @@ leapmux ssh remove <host> [flags]
 |---|---|
 | `--keep-worker` | keep the linked LeapMux Worker registration on the Hub |
 | `--stop-worker` | stop the remote Worker daemon before removing |
+| `--remove-only-copy` | remove the Worker although no other machine holds the workspace titles and the shared memory; both are then lost |
 
 _Common: `<host>` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -688,11 +728,13 @@ Print what happens in your workspaces as it happens: tabs that open, close and m
 
 The stream watches every workspace, or the one that `--workspace` selects. A tab that opens while the stream runs joins it, and a tab that closes leaves it. With `--tab`, the stream watches that tab only and follows its moves between workspaces. If `--workspace` also selects a workspace, the stream ends when the tab leaves it. The stream also ends when the selected tab closes or the selected workspace is deleted.
 
+An Automation needs no tab. With `--kind` automation, or one of its kinds, the stream watches every online Worker. Without `--kind`, it prints the events of the Automations only for the Workers that it watches anyway.
+
 The first stream.ready line reports the sources that the stream watches and which of them can deliver. Read the state that you need after it, such as `leapmux agent list`. A new run without `--checkpoint` starts from the present.
 
 Use `--tab` with `--checkpoint` to resume the retained events of one agent or terminal. The command saves its position after writing each selected event. Reuse the same file and `--kind` selection on the next run. A record can appear again if the process stops after writing its line and before saving its cursor. Use journal_id, tab_stream_id and sequence to deduplicate. The Worker reports gaps when it cannot supply retained history. A replayed agent request has a request_instance that correlates it with its end. It has a request handle only while that exact instance still needs an answer. With `--checkpoint`, `--limit` counts only the printed non-stream events. A `--tab` checkpoint follows the tab across workspace moves and does not take `--workspace`. After the Worker retires an agent or terminal, resume with its full ID and the same checkpoint. The stream exits after stream.retired confirms the final Worker position. Closing a subagent transcript keeps its history open. A terminal's shell can also exit while its tab stays open.
 
-Use `--checkpoint` without `--tab` or `--workspace` to resume account events when `--kind` selects Worker event families (or when `--kind` is omitted). The checkpoint stores a separate position for each selected Worker event family and for the Hub layout when selected. A membership change can leave a gap in Worker history. The stream reports the gap before recording the new inventory. When `--kind` selects only Hub layout kinds (workspace.* or tab.*), an unscoped `--checkpoint` uses a Hub-wide layout checkpoint so a workspace:read credential works without worker:read.
+Use `--checkpoint` without `--tab` or `--workspace` to resume account events when `--kind` selects Worker event families (or when `--kind` is omitted). The checkpoint stores a separate position for each selected Worker event family and for the Hub layout when selected. A membership change can leave a gap in Worker history. The stream reports the gap before recording the new inventory. When `--kind` selects only Hub layout kinds, such as workspace.created or tab.opened, an unscoped `--checkpoint` uses a Hub-wide layout checkpoint. workspace.renamed, tab.renamed, tab.status and the kinds of the Automations come from a Worker and have no replay, so `--checkpoint` does not print them.
 
 Use `--workspace` with `--checkpoint` to resume that workspace's committed Hub events. Resume with the same scope and kinds. For a deleted workspace, pass its full ID. The command exits after it reaches the final layout position. The Hub retains tabs that opened, moved, or closed between runs.
 
@@ -702,6 +744,8 @@ Kinds:
 
 - workspace.created: a workspace was created
 - workspace.renamed: a workspace has a new title
+- workspace.archived: a workspace was archived; its tabs stop, and they print no tab.closed
+- workspace.unarchived: a workspace left the archive
 - workspace.deleted: a workspace was deleted
 - tab.opened: a tab opened, or it moved into the workspace that `--workspace` selects
 - tab.closed: a tab closed
@@ -723,6 +767,11 @@ Kinds:
 - terminal.notification: a program in a terminal asked for a desktop notification
 - terminal.progress: a program in a terminal reported its progress
 - terminal.exit: a terminal's shell exited, with its exit code
+- automation.created: somebody created an Automation
+- automation.run_started: a run of an Automation started
+- automation.run_ended: a run of an Automation ended, with its status
+- automation.check_failed: a check of an Automation failed several times in a row, so nobody knows whether there is a problem
+- automation.condition_failed: the condition of an Automation failed, so no run started
 - notification.created: a Worker published a notification, such as one that leapmux notify sent
 - notification.cleared: a notification was cleared on a Worker
 - stream.ready: the stream watches every source of its scope
@@ -743,7 +792,7 @@ leapmux events [flags]
 |---|---|
 | `--workspace string` | watch only this workspace: an id, a prefix, "title:&lt;title&gt;" or "self" (default: every workspace) |
 | `--tab string` | watch only this tab: an id, a prefix, "id:&lt;id&gt;", "title:&lt;title&gt;" or "self" |
-| `--kind string` | print only this kind of event, or every kind of this family, such as "agent"; repeat it, or separate the values with commas (default: every kind) (one of: workspace, tab, agent, terminal, notification, stream, workspace.created, workspace.renamed, workspace.deleted, tab.opened, tab.closed, tab.moved, tab.renamed, tab.status, agent.activity, agent.status, agent.turn_end, agent.request, agent.request_ended, agent.todos, agent.background_tasks, agent.goal, agent.queue, terminal.status, terminal.title, terminal.bell, terminal.notification, terminal.progress, terminal.exit, notification.created, notification.cleared, stream.ready, stream.unavailable, stream.gap, stream.heartbeat, stream.retired; repeatable) |
+| `--kind string` | print only this kind of event, or every kind of this family, such as "agent"; repeat it, or separate the values with commas (default: every kind) (one of: workspace, tab, agent, terminal, automation, notification, stream, workspace.created, workspace.renamed, workspace.archived, workspace.unarchived, workspace.deleted, tab.opened, tab.closed, tab.moved, tab.renamed, tab.status, agent.activity, agent.status, agent.turn_end, agent.request, agent.request_ended, agent.todos, agent.background_tasks, agent.goal, agent.queue, terminal.status, terminal.title, terminal.bell, terminal.notification, terminal.progress, terminal.exit, automation.created, automation.run_started, automation.run_ended, automation.check_failed, automation.condition_failed, notification.created, notification.cleared, stream.ready, stream.unavailable, stream.gap, stream.heartbeat, stream.retired; repeatable) |
 
 **Stream**
 

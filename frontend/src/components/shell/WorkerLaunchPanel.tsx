@@ -57,13 +57,15 @@ export interface WorkerLaunchPanelProps {
   error: string | null | undefined
   onSubmit: (e: Event) => void
   setupNotice?: JSX.Element
+  /** Keep the fields while no Worker is online, for a host that says it by itself. */
+  hideSetup?: boolean | undefined
   footer?: JSX.Element
   afterFooter?: JSX.Element
   children: JSX.Element
 }
 
 export const WorkerLaunchPanel: Component<WorkerLaunchPanelProps> = (props) => {
-  const setup = createMemo(() => props.worker.workersLoaded() && props.worker.workers().length === 0)
+  const setup = createMemo(() => !props.hideSetup && props.worker.workersLoaded() && props.worker.workers().length === 0)
   return (
     <section
       data-testid="worker-launch-panel"

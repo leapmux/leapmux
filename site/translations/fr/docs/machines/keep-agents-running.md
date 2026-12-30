@@ -3,7 +3,7 @@ title: "Ce qui s’arrête et ce qui continue"
 description: "Fenêtre, application ou session fermée, mise en veille : ce que deviennent agents, terminaux et messages en attente, et deux façons de garder les agents actifs."
 type: docs
 weight: 1
-source_blob: 91c90e5380e0cfee897deefd32b744e56a11bb88
+source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
 ---
 
 Cette page indique quelles actions arrêtent vos agents et vos terminaux, ce que vous retrouvez ensuite et comment les garder actifs.
@@ -58,6 +58,7 @@ Lorsque LeapMux redémarre, il rétablit votre travail :
 - **Messages en attente :** ils restent dans la file d’attente de l’agent. Une file d’attente que vous avez mise en pause reste en pause.
 - **Terminaux :** l’onglet affiche son dernier écran. Appuyez sur `Enter` pour démarrer un nouveau shell. LeapMux n’exécute pas de nouveau la commande précédente.
 - **Onglets de navigateur :** l’onglet rouvre sa dernière adresse lorsque vous l’utilisez de nouveau. Ses autres pages et ses connexions aux sites sont perdues. Il en va de même lorsqu’aucun onglet de navigateur de cette machine n’est utilisé pendant 15 minutes. Consultez la page [Onglets de navigateur](/docs/workspace/browser/).
+- **Automatisations :** les calendriers et les vérifications reprennent sur le Worker lorsqu’il redémarre. Le fait qu’une tâche planifiée manquée démarre une exécution dépend du paramètre **Missed** de l’automatisation. Consultez la page [Automatisations](/docs/automations/).
 - **Fichiers :** un arrêt ne modifie aucun fichier. Le travail d’un agent reste dans son dossier ou dans son worktree.
 
 LeapMux ne démarre pas un agent dont le dernier démarrage a échoué. L’onglet de l’agent affiche l’erreur. Consultez la page [Redémarrage, reprise et fork](/docs/agents/restart-and-fork/).

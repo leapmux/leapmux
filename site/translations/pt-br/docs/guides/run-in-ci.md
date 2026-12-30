@@ -3,12 +3,12 @@ title: "Rodar agentes a partir da CI"
 description: "Compile e teste um commit na sua própria máquina a partir de um job de CI, peça uma revisão a um agente e faça o job falhar se a compilação ou a revisão falhar."
 type: docs
 weight: 6
-source_blob: a8f308833b2e6437583fef6355bcaed7ad017c61
+source_blob: fd07e8750d5a4294b3e9d4146c60e515be7cfb98
 ---
 
 Neste guia, você cria um job do GitHub Actions que usa uma das suas próprias máquinas. O job compila e testa um commit nela e, depois, um agente revisa a alteração. O job falha quando os testes falham ou quando o agente encontra um bug grave.
 
-Você pode usar os mesmos comandos em qualquer outro sistema de CI.
+Você pode usar os mesmos comandos em qualquer outro sistema de CI. Se você quiser apenas que um agente rode em um horário programado ou quando um comando de verificação falhar na sua própria máquina, use uma [automação](/docs/automations/) em vez de um executor de CI externo.
 
 ## Antes de começar {#before-you-begin}
 

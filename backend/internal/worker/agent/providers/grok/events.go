@@ -94,9 +94,10 @@ func (a *Agent) handleExtraMethod(line *providerkit.ParsedLine) bool {
 	switch line.Method {
 	case contracts.GrokMethodAskUserQuestion,
 		contracts.GrokMethodExitPlanMode,
-		contracts.GrokMethodMcpElicit,
-		contracts.GrokMethodFolderTrust:
+		contracts.GrokMethodMcpElicit:
 		return a.publishGrokControlRequest(line)
+	case contracts.GrokMethodFolderTrust:
+		return a.rejectTrustForRun(line) || a.publishGrokControlRequest(line)
 	case contracts.GrokMethodSessionNotification, grokSessionUpdateMethod,
 		grokTaskBackgroundedMethod, grokTaskCompletedMethod, grokQueueChangedMethod, grokAgentHostGoalMethod:
 		if line.HasID() {

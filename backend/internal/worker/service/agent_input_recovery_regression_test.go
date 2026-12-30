@@ -125,15 +125,15 @@ type inputRecoveryDeliveryAgent struct {
 func (a *inputRecoveryDeliveryAgent) SupportsSteering() bool { return true }
 
 func (a *inputRecoveryDeliveryAgent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.SendInput(request.Content, request.Attachments)
+	return a.SendInput(agent.Input{Text: request.Content, Attachments: request.Attachments})
 }
 
 func (a *inputRecoveryDeliveryAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.SendInputForSession(sessionID, request.Content, request.Attachments)
+	return a.SendInputForSession(sessionID, agent.Input{Text: request.Content, Attachments: request.Attachments})
 }
 
 func (a *inputRecoveryDeliveryAgent) CompactContext() error {
-	_, err := a.SendInput("compact", nil)
+	_, err := a.SendInput(agent.Input{Text: "compact"})
 	return err
 }
 
@@ -145,13 +145,13 @@ func TestInputRecoveryPreparesTheProviderSelectedForDelivery(t *testing.T) {
 		deliver   func(*Service, string) error
 	}{
 		{name: "send", deliver: func(svc *Service, id string) error {
-			_, err := svc.Agents.SendInput(id, "input", nil)
+			_, err := svc.Agents.SendInput(id, agent.Input{Text: "input"})
 			return err
 		}},
 		{name: "session send", deliver: func(svc *Service, id string) error {
 			p, release := svc.Agents.LockProvider(id)
 			release()
-			_, err := agent.SendInputToSession(p, "delivery-thread", "input", nil)
+			_, err := agent.SendInputToSession(p, "delivery-thread", agent.Input{Text: "input"})
 			return err
 		}},
 		{name: "steer", deliver: func(svc *Service, id string) error {
@@ -245,7 +245,7 @@ func TestInputRecoveryPreparedRegistrationMustRemainCurrent(t *testing.T) {
 			go func() {
 				err := svc.ensureAgentReadyForInput(agentID)
 				if err == nil {
-					_, err = svc.Agents.SendInput(agentID, "unchecked input", nil)
+					_, err = svc.Agents.SendInput(agentID, agent.Input{Text: "unchecked input"})
 				}
 				done <- err
 			}()

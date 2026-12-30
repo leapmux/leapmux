@@ -36,7 +36,7 @@ func TestACPClearContextPreservesNewerSessionUpdates(t *testing.T) {
 	a.permissionMode = "agent"
 	a.reapplySettings = a.reapplyModelAndSecondary
 	a.refreshFromSession = a.applySessionRefresh
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	require.Equal(t, "session-2", sessionID)
 	require.Equal(t, "plan", a.permissionMode)
@@ -56,7 +56,7 @@ func TestACPClearContextPersistsOutgoingBufferedText(t *testing.T) {
 	a.sink = agent.NewProviderServices(sink)
 	a.appendAssistant("unfinished answer", "")
 
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 	require.Len(t, sink.Messages(), 1)
 	assert.JSONEq(t, `{
@@ -86,7 +86,7 @@ func TestACPClearContextReleasesATerminalCreatedDuringSessionNew(t *testing.T) {
 
 	cleared := make(chan error, 1)
 	go func() {
-		_, clearErr := a.ClearContext()
+		_, clearErr := a.ClearContext("")
 		cleared <- clearErr
 	}()
 	<-sessionNewReceived
@@ -127,7 +127,7 @@ func TestACPClearContextRefreshesFromSession(t *testing.T) {
 	a.reapplySettings = a.reapplyModelAndSecondary
 	a.refreshFromSession = a.applySessionRefresh
 
-	sessionID, clearErr := a.ClearContext()
+	sessionID, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 	assert.Equal(t, "session-2", sessionID)
 	assert.Equal(t, "gpt-5.4", a.model)
@@ -163,7 +163,7 @@ func TestACPClearContextReappliesOption(t *testing.T) {
 	// The user had picked "high" in the prior session.
 	seedChosenThinkingEffort(a, "high")
 
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 
 	var reapplied bool
@@ -205,7 +205,7 @@ func TestACPClearContextKeepsReappliedOptionOverSessionDefault(t *testing.T) {
 	// The user had picked "high" in the prior session.
 	seedChosenThinkingEffort(a, "high")
 
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 
 	assert.Equal(t, "high", optionids.GroupByID(a.OptionGroups(), "thinking_effort").GetCurrentValue(),
@@ -256,7 +256,7 @@ func TestACPClearContextKeepsTheChosenEffortOverTheModelWriteDefault(t *testing.
 	seedChosenThinkingEffort(ag, "low")
 	before := len(acptest.ConfigWrites(requests()))
 
-	_, clearErr := ag.ClearContext()
+	_, clearErr := ag.ClearContext("")
 	require.NoError(t, clearErr)
 
 	// The model write comes first and states no effort; the reapply then re-pushes the stored "low".
@@ -302,7 +302,7 @@ func TestACPClearContextKeepsAnOptionThatTheReapplyRevealed(t *testing.T) {
 	ag.refreshFromSession = ag.applySessionRefresh
 	seedChosenThinkingEffort(ag, "low")
 
-	_, clearErr := ag.ClearContext()
+	_, clearErr := ag.ClearContext("")
 	require.NoError(t, clearErr)
 
 	var writes []string
@@ -337,7 +337,7 @@ func TestACPClearContextDropsAnOptionThatTheNewSessionOmits(t *testing.T) {
 	ag.refreshFromSession = ag.applySessionRefresh
 	seedThinkingEffort(ag, "low")
 
-	_, clearErr := ag.ClearContext()
+	_, clearErr := ag.ClearContext("")
 	require.NoError(t, clearErr)
 
 	assert.Nil(t, optionids.GroupByID(ag.OptionGroups(), testThinkingEffort),
@@ -377,7 +377,7 @@ func TestACPClearContextListOnlyChangeBroadcastsStatus(t *testing.T) {
 	// The user had picked "high" in the prior session, surfaced with the full list.
 	seedChosenThinkingEffort(ag, "high")
 
-	_, clearErr := ag.ClearContext()
+	_, clearErr := ag.ClearContext("")
 	require.NoError(t, clearErr)
 
 	// The current selection is unchanged...
@@ -411,7 +411,7 @@ func TestACPClearContextListOnlyChangeFromTheSessionResponseBroadcastsStatus(t *
 	ag.refreshFromSession = ag.applySessionRefresh
 	seedChosenThinkingEffort(ag, "high")
 
-	_, clearErr := ag.ClearContext()
+	_, clearErr := ag.ClearContext("")
 	require.NoError(t, clearErr)
 
 	g := optionids.GroupByID(ag.OptionGroups(), "thinking_effort")
@@ -448,7 +448,7 @@ func TestACPClearContextRefreshesModeListFromNativeModes(t *testing.T) {
 	a.reapplySettings = a.reapplyModelAndSecondary
 	a.refreshFromSession = a.applySessionRefresh
 
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 
 	// The stale handshake mode list is replaced by the new session's native modes channel.
@@ -484,7 +484,7 @@ func TestACPClearContextAppliesConfigOptionModeOverride(t *testing.T) {
 	a.reapplySettings = a.reapplyModelAndSecondary
 	a.refreshFromSession = a.applySessionRefresh
 
-	_, clearErr := a.ClearContext()
+	_, clearErr := a.ClearContext("")
 	require.NoError(t, clearErr)
 
 	// The configOptions override wins over the modes-channel "agent".

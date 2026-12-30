@@ -27,12 +27,16 @@ import (
 	"github.com/leapmux/leapmux/util/termsanitize"
 )
 
-func addAgentDirectoryFlags(fs *pflag.FlagSet) {
+// addScratchFlag registers the --scratch of a command that opens an agent or a terminal.
+func addScratchFlag(fs *pflag.FlagSet) {
 	fs.Bool("scratch", false, "create a new retained Scratch folder on the Worker")
+	cli.SetFlagGroup(fs, "scratch", "Git & Directory")
+}
+
+func addAgentDirectoryFlags(fs *pflag.FlagSet) {
+	addScratchFlag(fs)
 	fs.StringArray("add-dir", nil, "request access to another absolute directory on this Worker (repeat for each directory)")
-	for _, flag := range []string{"scratch", "add-dir"} {
-		cli.SetFlagGroup(fs, flag, "Git & Directory")
-	}
+	cli.SetFlagGroup(fs, "add-dir", "Git & Directory")
 }
 
 func newAgentCommand() *cobra.Command {
@@ -105,15 +109,16 @@ and --dir.
 setting that the composer menu offers, whatever the provider calls it:
   - smart: select the provider's safety-assisted approval policy.
   - bypass: skip routine approval prompts. Provider rules still apply.
+  - default: start with the provider's own default permissions, ignoring any
+    role or launch defaults setting.
 The command fails with invalid_argument when the provider offers no such
 preset, and when --permission-mode or --option sets one of the preset's
 axes to another value. "agent providers" lists the presets each provider
 registers. The agent's session determines which presets can apply.
 
---prefer-permissions smart selects Smart when the provider can apply the
-complete preset. If the provider cannot select it, or an explicit option
-conflicts with it, the Worker uses the ordinary launch settings.
-Choose either --prefer-permissions or --permissions.
+Without explicit flags or a role setting, LeapMux applies your account
+launch defaults ("leapmux agent defaults") for agent, model, effort, and
+permissions.
 
 --request-id makes a retry safe. A second run with the same request id and
 the same arguments opens no second agent: it prints the agent that the first
@@ -127,26 +132,27 @@ repeat its launch.`,
 				{Command: "leapmux agent open --dir /src/api --add-dir '/src/ui kit' --add-dir /src/docs"},
 				{Comment: "Start an agent beside this tab and keep its id.", Command: `A=$(leapmux agent open --provider claude --message "Run the tests" -q)`},
 				{Comment: "Start a Codex agent with the Bypass permission preset.", Command: "leapmux agent open --provider codex --permissions bypass"},
-				{Comment: "Use Smart permissions when the provider offers them.", Command: "leapmux agent open --prefer-permissions smart"},
+				{Comment: "Start with the provider's own default permissions.", Command: "leapmux agent open --permissions default"},
 				{Comment: "Start an agent with a positional prompt.", Command: `leapmux agent open --provider claude "Review the diff"`},
 				{Comment: "Start an agent in a new git worktree.", Command: "leapmux agent open --worktree fix-flaky-spec --base main"},
 				{Comment: "Continue an earlier session that \"agent sessions\" lists.", Command: "leapmux agent open --provider claude --resume 4f6c1e0a-9b7d-4c2e-8f3a-2d5b6c7e8f90"},
 				{Comment: "Open an agent that a retry of the same command does not open twice.", Command: `leapmux agent open --provider codex --message "Review the diff" --request-id nightly-review-2026-11-19`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.String("provider", "", `agent provider. When both this flag and the variable are unset, uses the sole provider on the Worker. Run "leapmux agent providers" to list providers`)
+				fs.String("provider", "", `agent provider. When unset, uses your account launch defaults ("leapmux agent defaults"), the environment variable, or the sole provider on the Worker. Run "leapmux agent providers" to list providers`)
 				cli.SetEnvDefault(fs, "provider", controlenv.AgentProviderVariable)
 				fs.String("model", "", "model")
 				fs.String("effort", "", "reasoning effort")
 				fs.String("permission-mode", "", "permission mode")
-				addPermissionsFlag(fs)
-				fs.String(preferPermissionsFlag, "", "prefer Smart permissions when the provider can select them")
-				cli.SetEnum(fs, preferPermissionsFlag, "smart")
+				addLaunchPermissionsFlag(fs)
 				fs.StringArray("option", nil, `provider option as key=value. Repeat this flag to set multiple options. Run "agent get --options" to list options`)
 				fs.String("title", "", "tab title (default: the Worker picks one)")
-				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, preferPermissionsFlag, "option", "title"} {
+				for _, name := range []string{"provider", "model", "effort", "permission-mode", permissionsFlag, "option", "title"} {
 					cli.SetFlagGroup(fs, name, "Agent")
 				}
+				addRoleFlags(fs)
+				fs.Int(roleAgentFlag, 0, "1-based index of the agent to start from the role's agent list; requires --role and excludes --provider")
+				cli.SetFlagGroup(fs, roleAgentFlag, "Agent")
 				fs.StringP("message", "m", "", `queue a first message with the agent creation ("-" reads stdin)`)
 				fs.String("file", "", `read the first message from this file ("-" reads stdin)`)
 				fs.StringArray("attach", nil, "attach this file to the first message; repeat it for more than one")
@@ -172,7 +178,7 @@ repeat its launch.`,
 			// agent open has no target agent, so --model, --effort, and
 			// --permission-mode intentionally register no option completer.
 			FlagComplete: mergeFlagCompletions(
-				map[string]cobra.CompletionFunc{"provider": completeProviderFlag},
+				map[string]cobra.CompletionFunc{"provider": completeProviderFlag, roleFlag: completeRoleFlag, roleAgentFlag: completeRoleAgentFlag},
 				gitSetupFlagCompletions(),
 				tabPositionFlagCompletions(),
 			),
@@ -344,7 +350,8 @@ handle. A request that the agent replaces gets a new handle, so an answer
 never reaches a request that you did not read.
 
 The text form prints each request in full, with the numbers that --option
-takes. It shows the Markdown of a request as plain text: the message and
+takes. For a call that changes files, it prints each file with its old and
+its new lines in place of the arguments. It shows the Markdown of a request as plain text: the message and
 the context of a question, and the message, the description and the field
 descriptions of a form. A table shows in columns, and a code block or a
 Mermaid diagram as its source between fences. --json prints each prompt as
@@ -367,6 +374,7 @@ description_mime_type and field_description_mime_type state
 			Run:      runAgentRequests,
 		}), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentWatchRequestsCommand(), "Prompts & Control"),
+		cli.SetCommandGroup(newAgentDefaultsCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
 			Use:     "approve <agent> [request]",
 			Short:   "Approve a permission prompt or a plan, or confirm a dialog",
@@ -375,7 +383,8 @@ description_mime_type and field_description_mime_type state
 			Long: `Approve a pending request:
 
   - A permission prompt: its one-time approval. Choose another option, such
-    as an approval for the session, with "agent answer --option".
+    as an approval for the session, with "agent answer --option". With
+    --permissions, the agent then also gets that permission preset.
   - A plan: the approval. --permission-mode and --clear-context set how the
     agent implements it.
   - An MCP elicitation: the accept, with the form's default values. Fill a
@@ -391,9 +400,11 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
 				{Command: "leapmux agent approve 87a19d5f 3kQ9xZ1b"},
 				{Comment: "Approve the agent's sole pending request.", Command: "leapmux agent approve 87a19d5f"},
 				{Comment: "Approve a plan, and implement it in a fresh context.", Command: "leapmux agent approve 87a19d5f 3kQ9 --permission-mode acceptEdits --clear-context"},
+				{Comment: "Approve a permission prompt, then switch the agent to its Smart permissions.", Command: "leapmux agent approve 87a19d5f 3kQ9 --permissions smart"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				addPlanApprovalFlags(fs)
+				addPermissionsFlag(fs)
 				addTargetWorkspaceFlag(fs)
 			},
 			FlagComplete: map[string]cobra.CompletionFunc{
@@ -410,6 +421,7 @@ An agent cannot answer its own requests, or those of an agent that opened it.`,
 			Long: fmt.Sprintf(`Refuse a pending request:
 
   - A permission prompt: its one-time refusal, with --message as the reason.
+    Some agents end their turn after a refusal without a reason.
   - A plan: the refusal, with --message as what to change.
   - A question: the refusal to answer, with --message as the reason.
   - An MCP elicitation: the decline.
@@ -535,17 +547,22 @@ An agent cannot answer its own requests, or those of an agent that opened it.`, 
 		cli.SetCommandGroup(newAgentCompactCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
 			Use:     "set <agent>",
-			Short:   "Change an agent's model, effort, permission mode or another option",
+			Short:   "Change an agent's model, effort, permission mode, role or another option",
 			Mutates: true,
-			Long: `Change an agent's model, effort, permission mode or another option.
+			Long: `Change an agent's model, effort, permission mode, role or another option.
 
-An agent cannot change its own permissions or other options, or those of an
+A running agent gets the instructions and the entries of a new role with its next
+input. The model and the other choices of the role count only at the start of an
+agent. "--role none" removes the role.
+
+An agent cannot change its own permissions, role or other options, or those of an
 agent that opened it. It can change its own model and effort, and every setting
 of another agent. A terminal that an agent opened has the same limits.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent set 87a19d5f --model opus --effort high"},
 				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option permission_profile=:workspace"},
 				{Comment: "Select the agent's Bypass permission preset.", Command: "leapmux agent set 87a19d5f --permissions bypass"},
+				{Command: "leapmux agent set 87a19d5f --role Reviewer"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("model", "", "model id")
@@ -553,9 +570,10 @@ of another agent. A terminal that an agent opened has the same limits.`,
 				fs.String("permission-mode", "", "permission mode")
 				addPermissionsFlag(fs)
 				fs.StringArray("option", nil, `provider option as key=value. Repeat this flag to set multiple options. Run "agent get --options" to list options`)
+				fs.String(roleFlag, "", `the role: its name, its id, or a unique prefix of its id; "none" removes the role`)
 				addTargetWorkspaceFlag(fs)
 			},
-			FlagComplete: agentOptionFlagCompletions(),
+			FlagComplete: mergeFlagCompletions(agentOptionFlagCompletions(), map[string]cobra.CompletionFunc{roleFlag: completeRoleFlag}),
 			Complete:     completeTargets,
 			Run:          runAgentSet,
 		}), "Prompts & Control"),
@@ -746,6 +764,8 @@ type agentResult struct {
 	// ScheduledAt is the UTC time before which the agent does not read the
 	// input, for a message that --at holds.
 	ScheduledAt string `json:"scheduled_at,omitempty"`
+	// Delivery says whether the agent has the input, or why the input waits.
+	Delivery inputDeliveryState `json:"delivery,omitempty"`
 }
 
 // QuietLines prints the newly queued input ID when present (for agent send,
@@ -817,21 +837,39 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 	}
 	if !wait {
 		stage := retryStageDuringSend
+		result := agentResult{ID: got.ID, InputID: inputID, RequestID: spec.requestID, ScheduledAt: spec.message.scheduledAt}
+		var hint string
 		if err := withWorkerChannel(reqSession.ctx, s.c, got.WorkerID, func(w workerCall) error {
+			request := spec.message.request(got.ID, inputID)
+			request.MustReachAgent = delivery != sendDeliveryNormal
 			var ack leapmuxv1.EnqueueAgentInputResponse
-			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, spec.message.request(got.ID, inputID), &ack); err != nil {
+			if err := w.Call(reqSession.ctx, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, request, &ack); err != nil {
 				return err
 			}
 			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 && queueHolds(ack.GetSnapshot(), inputID) {
 				stage = retryStageDuringWait
 				call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
-				return deliverQueuedInput(call, got.ID, inputID, delivery, printerNotice(inv))
+				delivered, err := deliverQueuedInput(call, got.ID, inputID, delivery, printerNotice(inv))
+				if err != nil {
+					return err
+				}
+				if delivered.accepted {
+					result.Delivery = inputDelivered
+					return nil
+				}
+				result.Delivery, hint = inputDelivery(got.ID, delivered.queue, 0, inputID, time.Now())
+				if delivered.comesNext {
+					hint = ""
+				}
+				return nil
 			}
+			result.Delivery, hint = inputDelivery(got.ID, ack.GetSnapshot(), ack.GetAcceptedSeq(), inputID, time.Now())
 			return nil
 		}); err != nil {
 			return nil, wrapRetryReceipt(err, stage, receipt)
 		}
-		return agentResult{ID: got.ID, InputID: inputID, RequestID: spec.requestID, ScheduledAt: spec.message.scheduledAt}, nil
+		noticeInputDelivery(inv, hint)
+		return result, nil
 	}
 	result, outcome, stage, err := sendAndWait(s, sendAndWaitRequest{
 		target:    got,
@@ -935,23 +973,17 @@ func runAgentGet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	withOptions := boolFlag(inv, "options")
-	result := agentRowOf(info, withOptions)
-	result.Settings = additionalAgentSettings(info.GetOptionGroups())
-	return result, nil
+	rows := []agentRow{agentRowOf(info, withOptions)}
+	s.nameRoles(rows)
+	rows[0].Settings = additionalAgentSettings(info.GetOptionGroups())
+	return rows[0], nil
 }
 
 // agentInfo reads the Worker's record of the agent t.
 func (s *session) agentInfo(t tabTarget) (*leapmuxv1.AgentInfo, error) {
-	var resp leapmuxv1.ListAgentsResponse
-	if err := callInnerRPC(s.ctx, s.c, t.WorkerID, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{TabIds: []string{t.ID}}, &resp); err != nil {
-		return nil, err
-	}
-	for _, a := range resp.GetAgents() {
-		if a.GetId() == t.ID {
-			return a, nil
-		}
-	}
-	return nil, cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", t.ID)
+	return readAgentInfo(func(method string, in, out proto.Message) error {
+		return callInnerRPC(s.ctx, s.c, t.WorkerID, method, in, out)
+	}, t.ID)
 }
 
 // agentList is the result of `agent list`.
@@ -965,6 +997,9 @@ func (l agentList) DefaultHiddenColumns() []string {
 	var hidden []string
 	if l.hideStatus {
 		hidden = append(hidden, "status")
+	}
+	if !slices.ContainsFunc(l.Agents, func(r agentRow) bool { return r.Role != "" }) {
+		hidden = append(hidden, "role")
 	}
 	if !l.wide {
 		hidden = append(hidden, "working_dir", "additional_dirs", "scratch_id")
@@ -1085,6 +1120,7 @@ func runAgentList(inv *cli.Invocation) (any, error) {
 			}
 		}
 	}
+	s.nameRoles(rows)
 	return agentList{Agents: rows, hideStatus: !showStatus, wide: inv.Printer.Wide}, nil
 }
 
@@ -1429,7 +1465,7 @@ func parseProviderFlag(raw string) (leapmuxv1.AgentProvider, error) {
 	p, ok := agentlabels.ParseProvider(trimmed)
 	if !ok {
 		return leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED, cli.Usagef("unknown --provider %q", trimmed).
-			WithHint("accepted values: %s", strings.Join(allProviderAliases(), ", "))
+			WithHint("accepted values: %s", strings.Join(agentlabels.AllAliases(), ", "))
 	}
 	return p, nil
 }
@@ -1490,6 +1526,147 @@ func listAvailableProviders(ctx context.Context, list providerListerFn) ([]*leap
 	return resp.GetProviders(), err
 }
 
+// launchDefaultProviderFromStore picks the installed launch-default provider for the caller's
+// context (opened_by_agents when running in an agent tab or an agent-opened terminal, new_tabs
+// otherwise).
+func launchDefaultProviderFromStore(
+	store *leapmuxv1.GetAccountStoreResponse,
+	agentTab bool,
+	providers []*leapmuxv1.AvailableAgentProvider,
+) leapmuxv1.AgentProvider {
+	if store == nil || len(providers) == 0 {
+		return leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+	}
+	ld := store.GetLevel().GetLaunchDefaults()
+	def := ld.GetNewTabs()
+	if agentTab || store.GetCallerIsAgent() {
+		def = ld.GetOpenedByAgents()
+	}
+	p := def.GetProvider()
+	if p == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+		return leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+	}
+	if slices.ContainsFunc(providers, func(ap *leapmuxv1.AvailableAgentProvider) bool { return ap.GetProvider() == p }) {
+		return p
+	}
+	return leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+}
+
+// resolveLaunchDefaultProvider returns the account launch default provider for the caller
+// (opened_by_agents in agent tabs or agent-opened terminals, new_tabs otherwise) if installed
+// among providers. Reuses cachedStore when non-nil and skips GetAccountStore when providers is empty.
+// Any GetAccountStore RPC failure degrades gracefully to UNSPECIFIED without blocking launch.
+func resolveLaunchDefaultProvider(
+	ctx context.Context,
+	list providerListerFn,
+	agentTab bool,
+	providers []*leapmuxv1.AvailableAgentProvider,
+	cachedStore *leapmuxv1.GetAccountStoreResponse,
+) leapmuxv1.AgentProvider {
+	if len(providers) == 0 {
+		return leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+	}
+	store := cachedStore
+	if store == nil {
+		var resp leapmuxv1.GetAccountStoreResponse
+		if err := list(ctx, leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure, &leapmuxv1.GetAccountStoreRequest{Refresh: false}, &resp); err != nil {
+			return leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED
+		}
+		store = &resp
+	}
+	return launchDefaultProviderFromStore(store, agentTab, providers)
+}
+
+type launchProviderRequest struct {
+	provider        leapmuxv1.AgentProvider
+	providerFlagSet bool
+	rolePicks       bool
+	resume          bool
+	extraDirs       bool
+	agentTab        bool
+	cachedStore     *leapmuxv1.GetAccountStoreResponse
+}
+
+// resolveAgentLaunchProvider resolves the final AgentProvider for a CLI launch, combining
+// explicit --provider, $LEAPMUX_CONTROL_AGENT_PROVIDER, account launch defaults, saved context
+// provider, and Worker installed providers (including directory-capability validation when
+// extraDirs is true). Passing --provider "" (providerFlagSet with provider == UNSPECIFIED) skips
+// env/launch-default/context defaults and falls straight through to the Worker's sole provider.
+func resolveAgentLaunchProvider(
+	ctx context.Context,
+	list providerListerFn,
+	req launchProviderRequest,
+) (leapmuxv1.AgentProvider, error) {
+	provider := req.provider
+	var (
+		providers       []*leapmuxv1.AvailableAgentProvider
+		providersLoaded bool
+	)
+	loadProviders := func() error {
+		if providersLoaded {
+			return nil
+		}
+		var err error
+		providers, err = listAvailableProviders(ctx, list)
+		if err != nil {
+			return err
+		}
+		providersLoaded = true
+		return nil
+	}
+
+	if provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED && !req.rolePicks && !req.providerFlagSet {
+		env := strings.TrimSpace(os.Getenv(controlenv.AgentProviderVariable))
+		if req.resume {
+			if env != "" {
+				var err error
+				if provider, err = parseProviderFlag(env); err != nil {
+					return 0, err
+				}
+			} else if ctxCfg, err := control.LoadContext(); err == nil && strings.TrimSpace(ctxCfg.Provider) != "" {
+				if provider, err = parseProviderFlag(ctxCfg.Provider); err != nil {
+					return 0, err
+				}
+			}
+		} else {
+			if !req.agentTab && env != "" {
+				var err error
+				if provider, err = parseProviderFlag(env); err != nil {
+					return 0, err
+				}
+			} else {
+				if err := loadProviders(); err != nil {
+					return 0, err
+				}
+				if p := resolveLaunchDefaultProvider(ctx, list, req.agentTab, providers, req.cachedStore); p != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+					provider = p
+				} else if req.agentTab && env != "" {
+					var err error
+					if provider, err = parseProviderFlag(env); err != nil {
+						return 0, err
+					}
+				} else if ctxCfg, err := control.LoadContext(); err == nil && strings.TrimSpace(ctxCfg.Provider) != "" {
+					if provider, err = parseProviderFlag(ctxCfg.Provider); err != nil {
+						return 0, err
+					}
+				}
+			}
+		}
+	}
+
+	if (provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED && !req.rolePicks) ||
+		(req.extraDirs && provider != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED) {
+		if err := loadProviders(); err != nil {
+			return 0, err
+		}
+		if req.extraDirs {
+			return directoryProvider(providers, provider, req.resume, false)
+		}
+		return chooseDefaultProvider(providers)
+	}
+	return provider, nil
+}
+
 func directoryProvider(providers []*leapmuxv1.AvailableAgentProvider, provider leapmuxv1.AgentProvider, resume, fork bool) (leapmuxv1.AgentProvider, error) {
 	if provider == 0 {
 		var err error
@@ -1515,16 +1692,4 @@ func directoryProvider(providers []*leapmuxv1.AvailableAgentProvider, provider l
 		return 0, cli.Usagef("%s does not support additional directories for this launch", agentlabels.DisplayName(provider))
 	}
 	return 0, cli.Usagef("%s is unavailable on this Worker", agentlabels.DisplayName(provider))
-}
-
-// allProviderAliases returns every alias ParseProvider accepts,
-// grouped by provider and ordered deterministically. Used in the
-// "unknown --provider" error so the user sees the full set of valid
-// inputs without needing to run `agent providers` against a worker.
-func allProviderAliases() []string {
-	var out []string
-	for _, p := range agentlabels.AllProviders() {
-		out = append(out, agentlabels.AliasesFor(p)...)
-	}
-	return out
 }

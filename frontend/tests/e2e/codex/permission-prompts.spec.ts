@@ -4,14 +4,16 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
+import { attentionEntry } from '../helpers/backgroundPrompt'
 import { withCleanup } from '../helpers/cleanup'
 import { writeMcpPermissionServer } from '../helpers/mcpPermissionServer'
 import { expectTurnEndedAfter } from '../helpers/modelScriptFixture'
 import { expectNoNativeControl } from '../helpers/nativeControlObservation'
 import { declinedToolCallId, exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseRememberedAllow, expectDeclinedToolRowAcrossReload } from '../helpers/nativePermission'
 import { assertPrivateNativePath } from '../helpers/nativePrivatePath'
+import { currentNativeAgent } from '../helpers/nativeScenario'
 import { runNativeToolTurn } from '../helpers/nativeToolExecution'
-import { bashToolCall, codexEscalatedCommandToolCall, mcpToolCall } from '../helpers/providerToolCalls'
+import { bashToolCall, codexApplyPatch, codexEscalatedCommandToolCall, mcpToolCall } from '../helpers/providerToolCalls'
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
 import { getGlobalState } from '../helpers/server'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
@@ -53,6 +55,51 @@ codexTest.describe('codex permission requests', () => {
     expect(result.failed).not.toBe(true)
     await expect(toolRows(page).filter({ hasText: 'codex-safe-42' }).first()).toBeVisible()
     await expectNoControlBanner(page)
+  })
+
+  // Codex asks with the ID of its item alone. The Worker reads the files from the row of that item.
+  codexTest('shows every file of a patch in the sidebar before the approval', async ({ native }) => {
+    const { page } = native
+    const { id: agentId, workingDir } = await currentNativeAgent(native)
+    const inDir = (name: string) => join(workingDir, name)
+    writeFileSync(inDir('port.txt'), 'port = 4327\n')
+    writeFileSync(inDir('old.txt'), 'goes away\n')
+    await chooseSettingsOption(page, 'permissionMode-untrusted')
+    await waitForSettingsIdle(page)
+    const patch = [
+      '*** Begin Patch',
+      `*** Add File: ${inDir('new.txt')}`,
+      '+first line',
+      `*** Delete File: ${inDir('old.txt')}`,
+      `*** Update File: ${inDir('port.txt')}`,
+      '@@',
+      '-port = 4327',
+      '+port = 4328',
+      '*** End Patch',
+    ].join('\n')
+    const start = await native.modelScript.queue({ toolCalls: [codexApplyPatch('patch-files', patch)] }, { text: 'The patch is applied.' })
+    await sendMessage(page, native.modelScript.prompt('Apply the scripted patch.'))
+    const entry = attentionEntry(page, agentId)
+    await expect(entry.getByTestId('needs-attention-subject')).toHaveText('3 files: new.txt, old.txt (deleted), port.txt')
+    await expect(entry.getByTestId('needs-attention-allow')).toHaveCount(0)
+    await entry.getByTestId('needs-attention-review').click()
+    const dialog = page.getByTestId('prompt-review')
+    const files = dialog.getByTestId('requested-file')
+    await expect(files).toHaveCount(3)
+    // Codex writes an added file also when it exists.
+    await expect(files.filter({ hasText: 'new.txt' })).toContainText('If the file exists, this text replaces all of its text.')
+    await expect(files.filter({ hasText: 'old.txt' })).toContainText('This deletes the file.')
+    await expect(files.filter({ hasText: 'port.txt' })).toContainText('port = 4328')
+    await expect(dialog.getByTestId('prompt-review-unknown')).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: 'Allow', exact: true }), 'the answers stay in view below the files').toBeInViewport({ ratio: 1 })
+    // Codex calls this refusal Cancel, and it ends the turn. The name must not read as a way to close the dialog.
+    await expect(dialog.getByRole('button', { name: 'Deny & Stop', exact: true })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0)
+    expect(existsSync(inDir('new.txt'))).toBe(false)
+    await dialog.getByRole('button', { name: 'Allow', exact: true }).click()
+    await native.modelScript.waitForSteps(start + 2)
+    await waitForAgentIdle(page)
+    expect([existsSync(inDir('new.txt')), existsSync(inDir('old.txt')), readFileSync(inDir('port.txt'), 'utf8')]).toEqual([true, false, 'port = 4328\n'])
   })
 
   codexTest('runs an escalated command only after approval', async ({ native, authenticatedCodexWorkspace }) => {

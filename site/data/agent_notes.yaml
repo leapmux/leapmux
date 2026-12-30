@@ -4,11 +4,14 @@
 #
 # Each agent has the entry `permissions`, which states how a new agent starts:
 #
-#   starts_in  The words after "A new agent starts in": the mode, and the setting
-#              that decides when the agent asks, when that is not the mode. `none`
-#              for an agent without a mode.
-#   does       What the agent does without a question, and when it asks. Full
-#              sentences, because the agent page puts them after "starts in".
+#   smart      The mode selected by **Smart permissions**, or `none` when the
+#              agent has no Smart mode.
+#   starts_in  The agent's own default mode, and the setting that decides when
+#              the agent asks when that is not the mode. `none` for an agent
+#              without a mode.
+#   does       What the agent does in Smart mode (or in its own default when it
+#              has no Smart mode) and in its own default. Full sentences,
+#              because the agent page puts them after the start modes.
 #   more       Facts for the page of the agent only.
 #
 # `starts_in` and `does` are the source of two texts: the table of
@@ -28,13 +31,13 @@
 # backend/internal/worker/agent/providers/<provider>/ holds it.
 claude-code:
   permissions:
-    starts_in: '**Auto Mode**'
+    smart: '**Auto Mode**'
+    starts_in: '**Default**'
     does: >-
-      A safety check approves the actions that it finds safe. The agent asks you about the others.
+      With **Smart**, a safety check approves safe actions and asks about the others. In **Default**, it asks before risky actions.
     more: >-
-      When Claude Code cannot use this mode, for example because your account does not offer it, the agent
-      starts in **Default** and asks before a risky action. **Smart permissions** selects **Auto Mode**, and
-      **Bypass permissions** selects **Bypass Permissions**.
+      When Claude Code cannot use **Auto Mode**, for example because your account does not offer it, the agent
+      starts in **Default**. **Bypass permissions** selects **Bypass Permissions**.
   notes:
     - title: Effort
       text: >-
@@ -44,17 +47,20 @@ claude-code:
       text: >-
         LeapMux turns off the automatic updater of Claude Code in the agents that it starts. Update Claude
         Code yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Claude Code without its
+        own auto memory. In your own terminal, nothing changes. You can import the notes that it has.
 
 codex:
   permissions:
+    smart: '**Approve for Me**'
     starts_in: '**Default**, with **Approval Policy** set to **Ask for Approval**'
     does: >-
-      It changes files and runs commands in the folder. It asks before it uses the network or changes a file
-      outside the folder.
+      With **Smart**, a reviewer approves safe actions. In its own default, it changes files and runs commands in the folder, and asks before network access or edits outside the folder.
     more: >-
-      **Smart permissions** selects **Approve for Me**. **Bypass permissions** selects **Never Ask** with
-      **Full Access**. To leave it, change two settings back: set **Approval Policy** to **Ask for
-      Approval**, and **Permissions** to **Workspace**.
+      **Bypass permissions** selects **Never Ask** with **Full Access**. To leave it, change two settings back:
+      set **Approval Policy** to **Ask for Approval**, and **Permissions** to **Workspace**.
   notes:
     - title: A denied action
       text: >-
@@ -65,16 +71,25 @@ codex:
       text: >-
         When Codex needs a new sign-in, sign in on the machine that runs the agent. Then click **Recover
         Login** above the composer. See [Recover a login](/docs/agents/input-queue/#recover-a-login).
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Codex without its own
+        memories. Codex in your own terminal still learns from the sessions in LeapMux. The sandbox of Codex
+        blocks the `leapmux` command while its network is off, so Codex asks for permission to run it outside
+        the sandbox. LeapMux itself [allows a plain `leapmux memory`
+        command](/docs/agents/permissions/#answer-an-approval-prompt), except on a Windows machine. You see
+        all other prompts.
 
 antigravity-cli:
   permissions:
+    smart: '**Auto**'
     starts_in: '**Default**'
     does: >-
-      It reads files in the folder. It asks before it changes a file or runs a command.
+      With **Smart**, it approves safe actions inside its sandbox. In **Default**, it reads files in the folder and asks before changing a file or running a command.
     more: >-
-      **Smart permissions** selects **Auto**, and **Bypass permissions** selects **Bypass**. LeapMux offers
-      **Auto** only when your account has this mode, the terminal sandbox of Antigravity works on the
-      machine, and the `toolPermission` value of your Antigravity settings does not override it.
+      **Bypass permissions** selects **Bypass**. LeapMux offers **Auto** only when your account has this mode,
+      the terminal sandbox of Antigravity works on the machine, and the `toolPermission` value of your
+      Antigravity settings does not override it.
   notes:
     - title: A change of the mode
       text: >-
@@ -88,6 +103,7 @@ antigravity-cli:
 
 opencode:
   permissions:
+    smart: none
     starts_in: '**Build**, with **Permissions** set to **OpenCode Rules**'
     does: >-
       It follows the permission rules of your OpenCode configuration. Without rules of your own, it changes
@@ -110,12 +126,13 @@ opencode:
 
 github-copilot:
   permissions:
-    starts_in: '**Agent**, with **Permissions** set to **Assisted**'
+    smart: '**Assisted**'
+    starts_in: '**Agent**, with **Permissions** set to **Manual**'
     does: >-
-      A safety check approves the actions that it finds safe. The agent asks you about the others.
+      With **Smart**, a safety check approves safe actions and asks about the others. With **Manual**, it asks before each tool call.
     more: >-
-      When the Copilot CLI refuses **Assisted**, the agent starts with **Manual** and asks before each tool
-      call. **Smart permissions** selects **Assisted**, and **Bypass permissions** selects **Allow All**.
+      When the Copilot CLI refuses **Assisted**, the agent starts with **Manual**. **Bypass permissions** selects
+      **Allow All**.
   notes:
     - title: Fleet
       text: >-
@@ -125,9 +142,14 @@ github-copilot:
       text: >-
         LeapMux turns off the automatic updater of the Copilot CLI in the agents that it starts. Update it
         yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts GitHub Copilot without
+        its own memory. LeapMux cannot import the facts of that memory, because Copilot keeps them on GitHub.
 
 pi:
   permissions:
+    smart: none
     starts_in: none
     does: >-
       It runs commands and changes files, and it never asks.
@@ -141,14 +163,16 @@ pi:
 
 deepseek-harness:
   permissions:
+    smart: '**Auto review**'
     starts_in: '**Act**, with **Permissions** set to **Workspace write**'
     does: >-
-      It changes files in the folder. It asks before it gets wider access.
+      With **Smart**, a safety check approves safe actions. In its own default, it changes files in the folder and asks before wider access.
     more: >-
-      **Smart permissions** selects **Auto review**, and **Bypass permissions** selects **Full access**.
+      **Bypass permissions** selects **Full access**.
 
 hermes:
   permissions:
+    smart: none
     starts_in: '**Ask**'
     does: >-
       It follows the approval mode of your Hermes profile.
@@ -173,7 +197,8 @@ hermes:
 
 oh-my-pi:
   permissions:
-    starts_in: '**Write**'
+    smart: none
+    starts_in: '**Default**, with **Approval Mode** set to **Write**'
     does: >-
       It changes files. It asks before it runs a command, a script, or a subagent.
     more: >-
@@ -184,37 +209,42 @@ oh-my-pi:
       text: >-
         The setting is called **Thinking Level**. **Auto** is the automatic level of Oh My Pi. Before each
         message, Oh My Pi asks a model how hard the task is, and it selects the level from the answer.
-    - title: Plan mode
+    - title: Shared memory
       text: >-
-        Type `/plan` to enter Plan mode, and `/plan off` to leave it. The key `Shift+Tab` does not switch
-        Plan mode for Oh My Pi.
+        While the [shared memory](/docs/workspace/shared-memory/) is on, Oh My Pi also uses its own memory if you
+        turned that on in its settings.
 
 grok-build:
   permissions:
+    smart: '**Auto**'
     starts_in: '**Agent**, with **Approvals** set to **Ask**'
     does: >-
-      It asks before each action that needs a permission.
+      With **Smart**, a classifier model approves safe calls. With **Ask**, it asks before each action that needs a permission.
     more: >-
-      **Smart permissions** selects **Auto**, in which a classifier model approves safe calls. **Bypass
-      permissions** selects **Always Approve**.
+      **Bypass permissions** selects **Always Approve**.
   notes:
     - title: Trust
       text: >-
         Grok Build loads the instructions, the MCP servers, and the hooks of a repository only when you
-        trust it. LeapMux shows this question with the answers **Trust this workspace** and **Do not
+        trust it. LeapMux shows this question with the answers **Trust this working folder** and **Do not
         trust**.
     - title: Updates
       text: >-
         LeapMux turns off the automatic updater of Grok Build in the agents that it starts. Update Grok
         Build yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, Grok Build also uses its own memory if
+        you turned that on in its settings.
 
 devin:
   permissions:
+    smart: '**Smart**'
     starts_in: '**Code**'
     does: >-
-      It changes files in the folder. It asks before it runs a command or changes a file outside the folder.
+      With **Smart**, a safety check approves safe actions. In **Code**, it changes files in the folder and asks before commands or changes outside it.
     more: >-
-      **Smart permissions** selects **Smart**, and **Bypass permissions** selects **Bypass Permissions**.
+      **Bypass permissions** selects **Bypass Permissions**.
   notes:
     - title: Scripted Tools
       text: >-
@@ -224,6 +254,7 @@ devin:
 
 zcode:
   permissions:
+    smart: none
     starts_in: '**Build**'
     does: >-
       It changes files and runs commands. It asks before a risky action.
@@ -247,19 +278,28 @@ zcode:
 
 muse-code:
   permissions:
+    smart: '**Auto-review**'
     starts_in: '**On request**'
     does: >-
-      It asks when the rules of Muse Code require your approval.
+      With **Smart**, a safety check approves safe actions. In **On request**, it asks when the rules of Muse Code require your approval.
     more: >-
-      **Smart permissions** selects **Auto-review**, and **Bypass permissions** selects **Bypass**.
+      **Bypass permissions** selects **Bypass**.
   notes:
     - title: Updates
       text: >-
         LeapMux turns off the automatic updater of Muse Code in the agents that it starts. Update Muse Code
         yourself at a time when no agent works.
+    - title: Shared memory
+      text: >-
+        While the [shared memory](/docs/workspace/shared-memory/) is on, LeapMux starts Muse Code without its own
+        memory. You can import the notes that it has. The sandbox of Muse Code blocks the `leapmux` command
+        while its network is off, so Muse Code asks for permission to run it outside the sandbox. LeapMux
+        itself [allows a plain `leapmux memory` command](/docs/agents/permissions/#answer-an-approval-prompt),
+        except on a Windows machine. You see all other prompts.
 
 command-code:
   permissions:
+    smart: none
     starts_in: '**Default**'
     does: >-
       It reads files. It refuses each file change, and each command that needs a permission, because it
@@ -276,12 +316,12 @@ command-code:
 
 qoder-cli:
   permissions:
+    smart: '**Auto**'
     starts_in: '**Default**'
     does: >-
-      It runs commands that only read. It asks before it writes a file, and before each other action that
-      the rules of Qoder CLI do not allow.
+      With **Smart**, a safety check approves safe actions. In **Default**, it runs read-only commands and asks before writing a file or other actions outside its rules.
     more: >-
-      **Smart permissions** selects **Auto**, and **Bypass permissions** selects **Bypass Permissions**.
+      **Bypass permissions** selects **Bypass Permissions**.
   notes:
     - title: Plan mode
       text: >-

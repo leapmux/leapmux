@@ -554,6 +554,9 @@ func (svc *Service) drainRejectedTabCreation(ctx context.Context, row db.TabCrea
 	if result.GetTeardownState() != teardownConfirmed {
 		return fmt.Errorf("cleanup for rejected tab %s is pending: %s", row.TabID, result.GetFailureMessage())
 	}
+	if err := svc.removeRefusedScratch(ctx, row); err != nil {
+		return fmt.Errorf("cleanup of the Scratch folder of rejected tab %s is pending: %w", row.TabID, err)
+	}
 	return nil
 }
 

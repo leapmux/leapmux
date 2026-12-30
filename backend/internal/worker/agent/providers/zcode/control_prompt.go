@@ -2,6 +2,7 @@ package zcode
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -72,6 +73,15 @@ func (zcodeProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{Text: planText}}}
 	}
 	return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: zcodePermissionPrompt(params, input.Payload, toolName)}}
+}
+
+// ShellCommandOf returns the command of the Bash tool. The Worker's header of a permission states the
+// tool and its input in the shape of Claude Code (control.go).
+func (zcodeProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	if providerkit.StringField(input.Payload, "method") != contracts.ZCodeMethodRequestPermission {
+		return "", false
+	}
+	return providerkit.ClaudeShapedShellCommand(input.Payload)
 }
 
 // zcodeQuestionRecords reads the question records of a stored user-input
@@ -232,8 +242,32 @@ func zcodePermissionPrompt(params map[string]json.RawMessage, payload []byte, to
 	}
 	if toolName == contracts.ZCodeToolNameBash {
 		permission.Command = providerkit.ObjectString(providerkit.RawFields(toolInput), "command")
+	} else {
+		permission.FileChanges = zcodeFileTools.ChangesOf(toolName, toolInput)
+	}
+	other := providerkit.OtherMembers(providerkit.RawFields(payload)["params"], zcodePermissionKnownFields...)
+	if len(other.Keys()) > 0 {
+		if permission.FileChanges != nil {
+			providerkit.AddToFileChanges(permission.FileChanges, nil, other)
+		} else {
+			permission.Call = &leapmuxv1.PermissionCall{InputJson: string(providerkit.PermissionInput(nil, toolInput, other))}
+		}
 	}
 	return permission
+}
+
+// zcodePermissionKnownFields are the routine envelope members of ZCode's interaction/requestPermission
+// params. Security-relevant metadata such as riskLevel and any future fields stay visible.
+var zcodePermissionKnownFields = []string{
+	"requestId", "sessionId", "turnId", "toolCallId", "callId", "tool_use_id",
+	"toolName", "tool_name", "tool", "input", "toolInput", "tool_input",
+	"reason", "displayReason", "options",
+}
+
+// zcodeFileTools are the tools that work with files.
+var zcodeFileTools = providerkit.FileTools{
+	Reads:   providerkit.ClaudeShapedFileTools.Reads,
+	Changes: append(slices.Clone(providerkit.ClaudeShapedFileTools.Changes), contracts.ZCodeToolNameApplyPatch),
 }
 
 // zcodePermissionOptions reads the options of a permission request, in the

@@ -8,9 +8,9 @@ import { deleteWorkspaceViaAPI } from '../../tests/e2e/helpers/api'
 import { extendMockModelScenario } from '../../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID } from '../../tests/e2e/helpers/mockModelScript'
 import { editToolCall, readToolCall } from '../../tests/e2e/helpers/providerToolCalls'
-import { activeWorkspaceId, activeWorkspaceRow, chooseGitMode, launcherPrompt, setWorkingDir, visibleLauncher } from '../../tests/e2e/helpers/ui'
+import { activeWorkspaceId, chooseGitMode, launcherPrompt, setWorkingDir, visibleLauncher } from '../../tests/e2e/helpers/ui'
 import { createPaymentsRepo } from '../siteFixtures'
-import { activeTab, clickHoveredAction, dragPointer, fillSuggestedTitle, launcherClip, openSiteMediaPage, requireBox, resetLeftSidebarScroll, snap, tileAnswered, waitFor, waitForLayoutSaved, waitForTabTurn, waitForTheme } from '../sitePageHelpers'
+import { activeTab, dragPointer, fillSuggestedTitle, launcherClip, openSiteMediaPage, requireBox, resetLeftSidebarScroll, snap, tileAnswered, waitFor, waitForLayoutSaved, waitForTabTurn, waitForTheme } from '../sitePageHelpers'
 
 /**
  * The two agents of the Quick Start (site/content/docs/getting-started/quick-start.md). A reader compares
@@ -156,8 +156,6 @@ async function sendAgentForm(launcher: Locator, title: string): Promise<void> {
 
 /** The window of the split picture. Two short chats leave a taller window empty. */
 const SPLIT_VIEWPORT = { width: 1440, height: 760 }
-/** The workspace name of the picture. The app picks three random words of the same kind. */
-const WORKSPACE_TITLE = 'Quietly Golden Heron'
 
 /**
  * Capture the first steps of the Quick Start as a new reader sees them: the form without a workspace, and
@@ -185,7 +183,7 @@ export async function captureQuickStart(
   try {
     await page.goto('/', { waitUntil: 'domcontentloaded' })
     const launcher = visibleLauncher(page)
-    await launcher.getByRole('heading', { name: 'Start a Workspace', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+    await launcher.getByRole('heading', { name: 'Start Working', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
     await setWorkingDir(page, repo)
     await fillAgentForm(page, launcher, explore)
     for (const theme of ['light', 'dark'] as const) {
@@ -200,14 +198,6 @@ export async function captureQuickStart(
     await leftTile.locator('[data-testid="tab"]').filter({ hasText: explore.title }).waitFor({ state: 'visible', timeout: 30_000 })
     workspaceId = await activeWorkspaceId(page)
     await waitForTabTurn(page, leftTile, explore.marker)
-
-    const row = activeWorkspaceRow(page)
-    await clickHoveredAction(row, row.getByTestId('workspace-row-menu-trigger'))
-    await row.getByRole('menuitem', { name: 'Rename', exact: true }).click()
-    const rename = row.locator('input')
-    await rename.fill(WORKSPACE_TITLE)
-    await rename.press('Enter')
-    await rename.waitFor({ state: 'hidden', timeout: 10_000 })
 
     await leftTile.locator('[data-testid="new-tab-button"]:visible').click()
     await launcher.waitFor({ state: 'visible', timeout: 10_000 })

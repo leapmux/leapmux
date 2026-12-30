@@ -298,8 +298,10 @@ func TestWorkerRowOf_CarriesEveryFieldOfWorker(t *testing.T) {
 // set, and records every method that it was asked for, so a test can prove
 // that the command reached the worker.
 type systemInfoDispatcher struct {
-	info    *leapmuxv1.GetWorkerSystemInfoResponse
-	refusal string
+	info *leapmuxv1.GetWorkerSystemInfoResponse
+	// keepRuns answers GetAutomationSettings. Without it, the call is unknown.
+	keepRuns *uint32
+	refusal  string
 
 	mu      sync.Mutex
 	methods []string
@@ -309,6 +311,10 @@ func (d *systemInfoDispatcher) DispatchWith(_ context.Context, _ channel.Caller,
 	d.mu.Lock()
 	d.methods = append(d.methods, req.GetMethod())
 	d.mu.Unlock()
+	if d.keepRuns != nil && req.GetMethod() == leapmuxv1connect.WorkerAutomationServiceGetAutomationSettingsProcedure {
+		writeProtoResponse(w, &leapmuxv1.GetAutomationSettingsResponse{Settings: &leapmuxv1.AutomationSettings{KeepRuns: *d.keepRuns}})
+		return
+	}
 	if req.GetMethod() != leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure {
 		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 		return
@@ -350,7 +356,7 @@ func sampleWorkerSystemInfo() *leapmuxv1.GetWorkerSystemInfoResponse {
 // map. The build uses the key names of `leapmux control version`, so a script
 // reads one spelling for every build that the CLI prints.
 func TestRunWorkerInfoPrintsTheWorkerReport(t *testing.T) {
-	disp := &systemInfoDispatcher{info: sampleWorkerSystemInfo()}
+	disp := &systemInfoDispatcher{info: sampleWorkerSystemInfo(), keepRuns: new(uint32(10))}
 	hub := &recordingHub{workers: workerRows("worker-A")}
 	startSpawnIPC(t, hub, disp)
 
@@ -372,8 +378,9 @@ func TestRunWorkerInfoPrintsTheWorkerReport(t *testing.T) {
 			"branch":      "feature/x",
 			"formatted":   "1.2.3 · abc1234 · feature/x · " + version.FormatLocalTimestamp("2026-10-02T00:00:00Z"),
 		},
+		"keep_runs": 10.,
 	}, envelopeData(t, out))
-	assert.Equal(t, []string{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure}, disp.called())
+	assert.Equal(t, []string{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, leapmuxv1connect.WorkerAutomationServiceGetAutomationSettingsProcedure}, disp.called())
 	assert.Equal(t, []string{
 		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
 		leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,

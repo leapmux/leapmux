@@ -678,7 +678,7 @@ func fixtureCreationRequest(request *leapmuxv1.InnerRpcRequest) *leapmuxv1.Inner
 	var message proto.Message
 	switch request.GetMethod() {
 	case leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:
-		message = &leapmuxv1.OpenAgentRequest{}
+		message = &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{}}
 	case leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:
 		message = &leapmuxv1.OpenTerminalRequest{}
 	case leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure:

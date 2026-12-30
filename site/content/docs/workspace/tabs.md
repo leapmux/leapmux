@@ -47,9 +47,9 @@ When a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab) uses a differen
 
 Right-click an agent or a terminal tab and open **Notifications** to choose how LeapMux alerts you for that tab:
 
-- **Normal:** Shows the unread dot, the [list of updates](/docs/workspace/workspaces/#see-which-tabs-need-you), the turn-end sound, and desktop alerts for terminals. Tabs that you open in the app start in this mode, including child tabs.
+- **Normal:** Shows the unread dot, the [list of updates](/docs/workspace/attention/), the turn-end sound, and desktop alerts for terminals. Tabs that you open in the app start in this mode, including child tabs.
 - **Delegated to Parent:** Available on a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab). Suppresses the unread dot, the list of updates, the turn-end sound, and terminal desktop alerts while the parent tab is active. If the child waits for an approval prompt or a question and the parent stops or stays idle, LeapMux surfaces that prompt to you. Sending a message or typing into the tab switches it back to **Normal**. Moving the tab to the top level or to another workspace without its parent also switches it to **Normal**.
-- **Muted:** Suppresses every notification for the tab, including approval prompts and `leapmux notify` messages from that tab, until you change the mode again.
+- **Muted:** Suppresses every notification for the tab, including approval prompts and `leapmux notify` messages from that tab, until you change the mode again. A [review card or question about shared memory, roles, or launch defaults](/docs/workspace/attention/#review-changes-to-memory-roles-and-launch-defaults) and a waiting [Automation run](/docs/automations/runs/#notifications-and-attention) still show in the list, because only you can review or answer them.
 
 A muted tab shows a crossed-out bell beside its title in the sidebar and in the tab bar. A delegated tab shows a return arrow beside its title.
 
@@ -69,7 +69,7 @@ Pin a tab to keep it at the front of its list and protect it from closing. Right
 
 - **Ordering:** Pinned tabs stay at the front of the tab bar, separated from unpinned tabs by a divider. They also appear first inside each group and child list in the left sidebar. Dragging a tab reorders it only within its own pinned or unpinned group.
 - **Narrow tiles:** Normal tiles keep the full tab title beside the pin icon. Narrow icon-only tiles show both the tab icon and the pin icon.
-- **Close protection:** Pinned tabs hide **×**, ignore middle-click and `Delete`, and disable **Close** in the tab menu. LeapMux also refuses to close a parent tab, a tile, a floating window, or a worktree while any tab inside it is pinned. **Close All Viewers** skips pinned viewer tabs. When you delete a workspace, its pinned tabs close too.
+- **Close protection:** Pinned tabs hide **×**, ignore middle-click and `Delete`, and disable **Close** in the tab menu. LeapMux also refuses to close a parent tab, a tile, a floating window, or a worktree while any tab inside it is pinned, and automatic [Automation cleanup](/docs/automations/runs/#cleanup-of-old-runs) keeps a run whose tab is pinned. **Close All Viewers** skips pinned viewer tabs. When you delete a workspace, its pinned tabs close too.
 - **Moving tabs:** Drag a pinned tab to another tile or workspace, or choose **Move Tabs** when you close a tile. The tab stays pinned in the new tile.
 
 To unpin a tab, right-click it and choose **Unpin Tab**, or press your key for **Toggle Pin Tab**. The tab moves to the start of the unpinned tabs, and you can close it again.
@@ -140,6 +140,17 @@ Drag the tab to one of these places:
 - **A workspace in the left sidebar**, to move it to that workspace
 
 The middle and the edges of a tile accept no tab. To put a tab beside another one, split the tile first.
+
+### Move a checkout to its own workspace
+
+Give a checkout its own workspace when one workspace holds two pieces of work. Open the **`⋯`** menu of the checkout in the sidebar, and choose one of these:
+
+- **Move Checkout to New Workspace** moves all tabs of the checkout to a new workspace and opens it. The title is the branch, or the name of the repository folder when the checkout is on the default branch or on no branch.
+- **Archive Checkout Tabs…** moves the tabs too, and then archives the new workspace. The agents and terminals in these tabs stop.
+
+The menu has these commands only when the workspace has tabs in another location also. If LeapMux cannot move a tab, a message says how many tabs did not move. The new workspace then opens, and LeapMux does not archive it.
+
+On the command line, `leapmux workspace move-checkout <workspace> <path>` moves the tabs of a checkout. Add `--archive` to archive the new workspace.
 
 ## If something goes wrong
 

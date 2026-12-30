@@ -3,7 +3,7 @@ title: "帳號與已連結的應用程式"
 description: "登入 LeapMux、新增密碼金鑰、變更密碼或電子郵件地址、復原無法登入的帳號，以及控制哪些應用程式可以使用您的帳號。"
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 本頁說明如何登入、如何保護與復原您的帳號，以及如何控制可以使用該帳號的應用程式。
@@ -20,7 +20,7 @@ source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 
 Hub 是連接您的瀏覽器與機器的伺服器。
 
-在 Solo 模式中，**Preferences → Account** 只會顯示 **Password** 與 **Sessions**。本頁中關於電子郵件、密碼金鑰與復原的區段，適用於供團隊使用的 Hub。如果您忘記 `solo` 帳號的密碼，請參閱[復原存取權](/docs/self-hosting/recover/)。
+在 Solo 模式中，**Preferences → Account** 只會顯示 **Password** 與 **Sessions**。本頁中關於電子郵件、密碼金鑰與帳號復原的區段，適用於供團隊使用的 Hub。如果您忘記 `solo` 帳號的密碼，請參閱[復原存取權](/docs/self-hosting/recover/)。
 
 ## 登入 {#sign-in}
 
@@ -128,6 +128,7 @@ Hub 是連接您的瀏覽器與機器的伺服器。
 | `terminal:write` | 開啟終端機並執行任何命令。包含 `terminal:read` 與 `worker:exec`。 |
 | `worker:exec` | 不需終端機即可執行任何程式。 |
 | `agent:write` | 將提示詞傳送給您的代理程式，並回應其核准要求。代理程式接著就能代替應用程式執行命令。 |
+| `automation:write` | 建立與變更[自動化](/docs/automations/)，這些自動化之後會啟動代理程式並執行命令，即使應用程式未連線也是如此。包含 `automation:read` 與 `worker:exec`。 |
 | `file:write` | 建立與取代檔案。包含 `file:read`。 |
 | `browser:write` | 在您的瀏覽器分頁中執行動作，並取得其控制權。 |
 | `tunnel:open` | 存取您機器所在網路中的任何服務。 |

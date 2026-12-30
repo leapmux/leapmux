@@ -67,6 +67,7 @@ type controlRecord struct {
 	err              error
 	automaticReply   map[string]any
 	forceManual      bool
+	automaticFailed  bool
 	publicationReady chan struct{}
 	publicationOnce  sync.Once
 }
@@ -324,7 +325,7 @@ func (a *Agent) applyControlRecord(record *controlRecord) bool {
 		if a.installControlPublication(record, false) {
 			return true
 		}
-		request := agent.ControlRequest{AgentSessionID: record.sessionID, NativeTurnID: record.turnID, RequestID: record.key, SpanID: record.spanID, Payload: slices.Clone(record.raw)}
+		request := agent.ControlRequest{AgentSessionID: record.sessionID, NativeTurnID: record.turnID, RequestID: record.key, SpanID: record.spanID, Payload: slices.Clone(record.raw), AutomaticAnswerFailed: record.automaticFailed}
 		if err := record.state.sink.PublishControlRequest(request); err != nil {
 			if a.installControlPublication(record, false) {
 				return true

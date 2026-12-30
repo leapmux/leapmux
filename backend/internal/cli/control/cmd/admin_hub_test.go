@@ -64,6 +64,8 @@ type fakeAdminHub struct {
 	// listPage is the page that every listing RPC answers with. nil sends
 	// no page at all.
 	listPage *leapmuxv1.PageResponse
+	// onDeregisterWorker answers DeregisterWorker of the admin service.
+	onDeregisterWorker func(*leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest) error
 	// resetErr, when set, refuses ResetSettings.
 	resetErr error
 	// resetPasswordErr, when set, refuses ResetPassword.
@@ -364,6 +366,13 @@ func (h *fakeAdminHub) listCallCount() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.listCalls
+}
+
+func (h *fakeAdminHub) DeregisterWorker(_ context.Context, req *leapmuxv1.AdminWorkerServiceDeregisterWorkerRequest) (*leapmuxv1.AdminWorkerServiceDeregisterWorkerResponse, error) {
+	if err := h.onDeregisterWorker(req); err != nil {
+		return nil, err
+	}
+	return &leapmuxv1.AdminWorkerServiceDeregisterWorkerResponse{}, nil
 }
 
 // startAdminHub serves hub over httptest and returns its --hub value.

@@ -837,3 +837,27 @@ func TestZCodeAnswerControlRequest_RefusesAPromptKindThatZCodeNeverStates(t *tes
 	})
 	assert.ErrorIs(t, err, agent.ErrInvalidControlDecision)
 }
+
+func TestZCodeReadControlRequest_SurfacesRiskLevelAndUnknownParams(t *testing.T) {
+	t.Parallel()
+	bash := agenttest.ControlPromptOf(zcodeProvider{}, zcodeBashPermission(t, map[string]any{
+		"reason":    "Dangerous command",
+		"riskLevel": "high",
+		"requestId": "req-1",
+		"sessionId": "sess-1",
+		"sandboxed": false,
+	})).GetPermission()
+	require.NotNil(t, bash)
+	assert.Equal(t, "Dangerous command", bash.GetReason())
+	require.NotNil(t, bash.GetCall())
+	assert.JSONEq(t, `{"command":"rm -rf build","riskLevel":"high","sandboxed":false}`, bash.GetCall().GetInputJson())
+
+	write := agenttest.ControlPromptOf(zcodeProvider{}, zcodeControlPayload(
+		t, contracts.ZCodeMethodRequestPermission, "Write",
+		map[string]any{"file_path": "/w/a.txt", "content": "hi"},
+		map[string]any{"riskLevel": "medium", "requestId": "req-1"},
+	)).GetPermission()
+	require.NotNil(t, write)
+	require.NotNil(t, write.GetFileChanges())
+	assert.JSONEq(t, `{"riskLevel":"medium"}`, write.GetFileChanges().GetOtherArgumentsJson())
+}

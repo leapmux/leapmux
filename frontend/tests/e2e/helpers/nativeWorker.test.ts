@@ -219,7 +219,7 @@ describe('withNativeWorker', () => {
     expect(proc.listenerCount('error')).toBe(0)
     expect(proc.listenerCount('exit')).toBe(0)
     expect(calls.stop).toHaveBeenCalledWith(proc)
-    expect(calls.deregister).toHaveBeenCalledWith(server.hubUrl, server.adminToken, 'private-worker')
+    expect(calls.deregister).toHaveBeenCalledWith(server.hubUrl, server.adminToken, 'private-worker', { acceptLastCopy: true })
     expect(existsSync(directory)).toBe(false)
   })
 
@@ -277,7 +277,7 @@ describe('withNativeWorker', () => {
     await expect(operation).resolves.toMatchObject({
       cause: { message: 'The private Worker exited: code 3, signal null.' },
     })
-    expect(calls.deregister).toHaveBeenCalledWith(server.hubUrl, server.adminToken, 'private-worker')
+    expect(calls.deregister).toHaveBeenCalledWith(server.hubUrl, server.adminToken, 'private-worker', { acceptLastCopy: true })
     expect(proc.listenerCount('error')).toBe(0)
     expect(proc.listenerCount('exit')).toBe(0)
     expect(existsSync(directory)).toBe(false)
@@ -328,7 +328,7 @@ describe('withNativeWorker', () => {
       },
     })
     expect(use).not.toHaveBeenCalled()
-    expect(calls.deregister).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken, 'early-exit')
+    expect(calls.deregister).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken, 'early-exit', { acceptLastCopy: true })
     expect(existsSync(directory)).toBe(false)
   })
 
@@ -336,7 +336,7 @@ describe('withNativeWorker', () => {
     calls.stop.mockRejectedValue(new Error('stop failed'))
     await expect(withNativeWorker(server, options, async (_worker, stop) => stop())).rejects.toThrow('private Worker failed')
     expect(calls.stop).toHaveBeenCalledOnce()
-    expect(calls.deregister).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken, 'private-worker')
+    expect(calls.deregister).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken, 'private-worker', { acceptLastCopy: true })
     expect(existsSync(directory)).toBe(true)
   })
 
@@ -350,7 +350,7 @@ describe('withNativeWorker', () => {
       expect(proc.exitCode).toBe(0)
     })
     expect(calls.stop).toHaveBeenCalledOnce()
-    expect(calls.deregister).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken, 'private-worker')
+    expect(calls.deregister).toHaveBeenCalledExactlyOnceWith(server.hubUrl, server.adminToken, 'private-worker', { acceptLastCopy: true })
   })
 
   it('stops a Worker whose registration never reaches online state', async () => {
@@ -432,7 +432,7 @@ describe('withNativeWorker', () => {
             ],
           },
         })
-      expect(calls.deregister).toHaveBeenCalledWith(server.hubUrl, server.adminToken, 'private-worker')
+      expect(calls.deregister).toHaveBeenCalledWith(server.hubUrl, server.adminToken, 'private-worker', { acceptLastCopy: true })
       expect(existsSync(directory), 'a Worker that still runs keeps its data directory').toBe(true)
       expect(existsSync(privateDirectory), 'a Worker that still runs keeps its private files').toBe(true)
     }

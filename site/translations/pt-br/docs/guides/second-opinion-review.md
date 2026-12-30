@@ -3,7 +3,7 @@ title: "Obter uma segunda opinião"
 description: "Peça a um agente de outra empresa que revise uma alteração antes do merge: no aplicativo, com a skill /leapmux-review ou em um script com resposta verificada."
 type: docs
 weight: 4
-source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
+source_blob: 5a52a44534999d542fad4486db3787be3dd329cf
 ---
 
 Um agente que revisa a própria alteração muitas vezes deixa passar o mesmo erro duas vezes. Este guia mostra como pedir a um segundo agente, com um modelo de outra empresa, que leia a alteração e relate o que está errado.
@@ -47,6 +47,12 @@ Para rodar dois revisores de diferentes fornecedores de modelos em paralelo e co
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+Para usar uma [função](/docs/workspace/shared-memory/#give-an-agent-a-role) que define os seus revisores preferidos e as suas instruções, passe `--role <role>` (com `--reviewers <n>` para limitar quantos agentes prontos da função são abertos):
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## Em um script {#from-a-script}
 
 Um script precisa de uma resposta que ele possa ler. Com `--output-schema`, o LeapMux verifica a resposta com base em um JSON Schema. Quando a resposta não corresponde a ele, o LeapMux pede ao agente uma nova resposta, no máximo duas vezes.
@@ -87,7 +93,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-O comando exibe a resposta em JSON e termina com `0`. Ele termina com `6` quando o tempo se esgota, quando o revisor aguarda a sua aprovação ou quando nenhuma resposta correspondeu ao esquema. Nesse caso, veja do que o revisor precisa:
+O comando exibe a resposta em JSON e termina com `0`. Sem `--provider`, `--model`, `--effort` ou `--permissions`, `leapmux agent open` usa os seus [padrões de inicialização](/docs/agents/permissions/#launch-defaults). O comando termina com `6` quando o tempo se esgota, quando o revisor aguarda a sua aprovação ou quando nenhuma resposta correspondeu ao esquema. Nesse caso, veja do que o revisor precisa:
 
 ```sh
 leapmux agent requests title:change-review

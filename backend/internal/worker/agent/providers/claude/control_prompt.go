@@ -62,14 +62,37 @@ func (claudeProvider) ReadControlRequest(input agent.ControlRequestInput) *leapm
 	default:
 		permission := &leapmuxv1.PermissionPrompt{
 			Title:     toolName,
+			Reason:    providerkit.ObjectString(request, "decision_reason"),
 			InputJson: string(toolInput),
 			Options:   claudePermissionOptions(),
 		}
 		if toolName == toolNameBash || toolName == toolNamePowerShell {
 			permission.Command = providerkit.ObjectString(providerkit.RawFields(toolInput), "command")
+		} else {
+			permission.FileChanges = providerkit.ClaudeShapedFileTools.ChangesOf(toolName, toolInput)
+		}
+		other := providerkit.OtherMembers(rawRequest, claudePermissionKnownFields...)
+		if len(other.Keys()) > 0 {
+			if permission.FileChanges != nil {
+				providerkit.AddToFileChanges(permission.FileChanges, nil, other)
+			} else {
+				permission.Call = &leapmuxv1.PermissionCall{InputJson: string(providerkit.PermissionInput(nil, toolInput, other))}
+			}
 		}
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 	}
+}
+
+// claudePermissionKnownFields are the routine envelope members of a Claude can_use_tool request
+// that the prompt already renders or that carry no security meaning for the user.
+var claudePermissionKnownFields = []string{
+	"subtype", "tool_name", "input", "tool_use_id", "decision_reason",
+	"permission_suggestions", "display_name", "title", "description", "agent_id",
+}
+
+// ShellCommandOf returns the command of the Bash tool.
+func (claudeProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	return providerkit.ClaudeShapedShellCommand(input.Payload)
 }
 
 // claudePlanPermissions reads the tool permissions that a plan asks for

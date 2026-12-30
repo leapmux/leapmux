@@ -166,7 +166,7 @@ func TestMuseConnectionRejectsInvalidTrustBeforeItResolvesACommand(t *testing.T)
 		return shellwrap.Spec{}, launch.Missing
 	})
 	c, err := prepareConnection(museRoleContext(t), opts, registration, env)
-	require.ErrorContains(t, err, "workspace trust")
+	require.ErrorContains(t, err, "folder trust")
 	assert.Nil(t, c)
 	assert.False(t, resolved)
 }

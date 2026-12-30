@@ -19,10 +19,12 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 	"github.com/leapmux/leapmux/internal/worker/service"
 )
 
@@ -51,20 +53,29 @@ func shortIPCSocket(t *testing.T) string {
 }
 
 // recordingHub is a controlipc.HubClient stub that serves
-// ListWorkspaces and refuses everything else: the narrowest grant a
-// worker-spawned agent's bearer could carry. A command that reaches for
+// ListWorkspaces and ListArchivedWorkspaces and refuses everything else: the
+// narrowest grant a worker-spawned agent's bearer could carry. A command that reaches for
 // WorkerManagementService (GetWorker, ListWorkers) inside a spawn
 // therefore gets PermissionDenied here, which is the case each test
 // below asserts the command survives.
 type recordingHub struct {
+	// account, when non-nil, is the store of a real Hub. The harness with a channel then serves the
+	// workspaces and the sections from it.
+	account store.Store
+	// answer, when non-nil, answers every call instead of the fields below.
+	answer            func(procedure string, payload []byte) (proto.Message, error)
 	listWorkspacesErr error
-	workspaces        []*leapmuxv1.Workspace
-	sections          *leapmuxv1.ListSectionsResponse
-	tabs              []*leapmuxv1.WorkspaceTab
-	systemBuild       *leapmuxv1.BuildInfo
-	readLayoutEvents  func(*leapmuxv1.ReadLayoutEventsRequest) (*leapmuxv1.ReadLayoutEventsResponse, error)
-	workerEnrollment  func() int64
-	workerInventory   func() *leapmuxv1.GetWorkerInventoryResponse
+	// workspaces holds the active and the archived workspaces. sections states
+	// which of them are archived.
+	workspaces []*leapmuxv1.Workspace
+	// titles holds the workspace titles that the Worker of the harness gives, by the workspace ID.
+	titles           map[string]string
+	sections         *leapmuxv1.ListSectionsResponse
+	tabs             []*leapmuxv1.WorkspaceTab
+	systemBuild      *leapmuxv1.BuildInfo
+	readLayoutEvents func(*leapmuxv1.ReadLayoutEventsRequest) (*leapmuxv1.ReadLayoutEventsResponse, error)
+	workerEnrollment func() int64
+	workerInventory  func() *leapmuxv1.GetWorkerInventoryResponse
 	// listWorkerPages, when non-nil, makes the stub answer ListWorkers one
 	// page at a time: the cursor "" reads the first page, and the cursor
 	// "page-N" reads page N. Each page but the last carries the next cursor.
@@ -171,10 +182,40 @@ func (h *recordingHub) recordedListCalls() []recordedListCall {
 	return append([]recordedListCall(nil), h.listRequests...)
 }
 
+// workerTitles returns titles. A Hub that lists no workspaces answers with its own ws-1, whose title
+// is First.
+func (h *recordingHub) workerTitles() map[string]string {
+	if h.workspaces == nil && h.titles == nil {
+		return map[string]string{"ws-1": "First"}
+	}
+	return h.titles
+}
+
+// requestedWorkspace returns the row of workspaces that a GetWorkspaceRequest asks for, or nil.
+func (h *recordingHub) requestedWorkspace(payload []byte) *leapmuxv1.Workspace {
+	var req leapmuxv1.GetWorkspaceRequest
+	if err := proto.Unmarshal(payload, &req); err != nil {
+		return nil
+	}
+	for _, workspace := range h.workspaces {
+		if workspace.GetId() == req.GetWorkspaceId() {
+			return workspace
+		}
+	}
+	return nil
+}
+
 func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure string, payload []byte) ([]byte, error) {
 	h.mu.Lock()
 	h.procedures = append(h.procedures, procedure)
 	h.mu.Unlock()
+	if h.answer != nil {
+		message, err := h.answer(procedure, payload)
+		if err != nil {
+			return nil, err
+		}
+		return proto.Marshal(message)
+	}
 	switch {
 	case procedure == leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure && (h.workerInventory != nil || h.workerEnrollment != nil):
 		if h.workerInventory != nil {
@@ -231,21 +272,18 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 			}
 		}
 		h.recordListCall(procedure, req.GetIdPrefix(), 0, nil)
-		ws := h.workspaces
-		if ws == nil {
-			ws = []*leapmuxv1.Workspace{{Id: "ws-1", CreatedBy: "u-spawn", Title: "First"}}
-		}
-		if prefix := req.GetIdPrefix(); prefix != "" {
-			filtered := make([]*leapmuxv1.Workspace, 0, len(ws))
-			for _, w := range ws {
-				if strings.HasPrefix(w.GetId(), prefix) {
-					filtered = append(filtered, w)
-				}
-			}
-			ws = filtered
-		}
 		return proto.Marshal(&leapmuxv1.ListWorkspacesResponse{
-			Workspaces: ws,
+			Workspaces: h.listedWorkspaces(req.GetIdPrefix(), leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE),
+		})
+	case procedure == leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure:
+		var req leapmuxv1.ListArchivedWorkspacesRequest
+		if err := proto.Unmarshal(payload, &req); err != nil {
+			return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+		}
+		h.recordListCall(procedure, req.GetIdPrefix(), req.GetPage().GetLimit(), nil)
+		return proto.Marshal(&leapmuxv1.ListArchivedWorkspacesResponse{
+			Workspaces: h.listedWorkspaces(req.GetIdPrefix(), leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED),
+			Page:       &leapmuxv1.PageResponse{},
 		})
 	// The three round-trips a `tab` mutation makes before it touches the tab:
 	// the resolver's existence check and tab lookup, then the CRDT bootstrap.
@@ -271,6 +309,8 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 			return nil, err
 		}
 		return proto.Marshal(response)
+	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.requestedWorkspace(payload) != nil:
+		return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{Workspace: h.requestedWorkspace(payload)})
 	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.canonicalPlacement:
 		var req leapmuxv1.GetWorkspaceRequest
 		if err := proto.Unmarshal(payload, &req); err != nil {
@@ -295,7 +335,7 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 			}
 			return proto.Marshal(&leapmuxv1.LocateTabResponse{Tab: &leapmuxv1.WorkspaceTab{
 				Tab: identForTab(refForTab(row)), WorkerId: row.GetWorkerId(), TileId: tileID,
-				WorkspaceId: wsID, ParentTabId: row.GetParentTabId(),
+				WorkspaceId: wsID, ParentTabId: row.GetParentTabId(), AttentionMode: row.GetAttentionMode(),
 			}})
 		}
 		return nil, connect.NewError(connect.CodeNotFound, "tab not found")
@@ -310,7 +350,7 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 		return nil, connect.NewError(connect.CodeNotFound, "tile not found")
 	case procedure == leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure && h.layout != nil:
 		return proto.Marshal(&leapmuxv1.GetWorkspaceResponse{
-			Workspace: &leapmuxv1.Workspace{Id: "ws-1", CreatedBy: "u-spawn", Title: "First"},
+			Workspace: &leapmuxv1.Workspace{Id: "ws-1", CreatedBy: "u-spawn"},
 		})
 	case procedure == leapmuxv1connect.WorkspaceServiceLocateTabProcedure && h.locateTabErr != nil:
 		return nil, h.locateTabErr
@@ -441,6 +481,25 @@ func (h *recordingHub) CallInner(ctx context.Context, _ userid.UserID, procedure
 	}
 }
 
+// listedWorkspaces returns the workspaces of one archive state, as the hub places them by
+// their section.
+func (h *recordingHub) listedWorkspaces(idPrefix string, state leapmuxv1.WorkspaceArchiveState) []*leapmuxv1.Workspace {
+	all := h.workspaces
+	if all == nil {
+		all = []*leapmuxv1.Workspace{{Id: "ws-1", CreatedBy: "u-spawn"}}
+	}
+	index := indexSections(h.sections)
+	var out []*leapmuxv1.Workspace
+	for _, workspace := range all {
+		if strings.HasPrefix(workspace.GetId(), idPrefix) && index.archiveState(workspace.GetId()) == state {
+			listed := proto.CloneOf(workspace)
+			listed.ArchiveState = state
+			out = append(out, listed)
+		}
+	}
+	return out
+}
+
 // listedTabs is what ListTabs answers: the tab that LocateTab serves, and
 // every live tab of the snapshot, in workspace ws-1.
 func (h *recordingHub) listedTabs() []*leapmuxv1.WorkspaceTab {
@@ -479,6 +538,7 @@ func (h *recordingHub) listedTabs() []*leapmuxv1.WorkspaceTab {
 			TileId:      rec.GetTileId(),
 			WorkerId:    workerID,
 			WorkspaceId: wsID,
+			ParentTabId: rec.GetParentTabId(), AttentionMode: rec.GetAttentionMode(),
 		})
 	}
 	return out
@@ -615,7 +675,8 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 		WorkerID:        "worker-A",
 		UserID:          userid.MustNew("u-spawn"),
 		Hub:             hub,
-		LocalDispatcher: disp,
+		LocalDispatcher: titleDispatcher{titles: newFakeTitles(hub.workerTitles()), next: disp},
+		CallSource:      controlipctest.SourceOfToken,
 	}
 	for _, apply := range configure {
 		apply(router)

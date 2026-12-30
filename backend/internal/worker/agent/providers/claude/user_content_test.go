@@ -166,7 +166,7 @@ func TestClaudeSendInputPutsThePromptTextLast(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, stdin := newClaudeContentAgent(t, false)
-			receipt, err := a.SendInput(tc.content, tc.attachments)
+			receipt, err := a.SendInput(agent.Input{Text: tc.content, Attachments: tc.attachments})
 			require.NoError(t, err)
 			require.NotEmpty(t, receipt.InputID)
 			assertOneClaudeFrame(t, stdin.String(),

@@ -145,7 +145,7 @@ test.describe('Tab title in the create dialogs', () => {
       throw new Error('The source Agent has no ID.')
     const draftText = 'Keep this draft while opening a worktree'
     const draft = await openLocalDraft(page, draftText)
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to Branch…')
+    await clickBranchMenuItem(branchGroupRow(page), 'Switch to Branch…')
     await expect(page.getByRole('heading', { name: 'Change Branch' })).toBeVisible()
 
     const dialog = page.getByRole('dialog')

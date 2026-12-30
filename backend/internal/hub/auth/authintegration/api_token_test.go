@@ -85,7 +85,6 @@ func seedWorkerAndWorkspace(t *testing.T, st store.Store, userID string) (worker
 	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: userid.MustNew(userID),
-		Title:       "test-ws",
 		RootNodeID:  id.Generate(),
 	}))
 	return workerID, workspaceID

@@ -1,37 +1,47 @@
 ---
 title: "Revisar uma alteração e enviar comentários"
-description: "Leia o diff da alteração de um agente, envie linhas de volta com um comentário e acompanhe a correção. Depois, faça commit e push e abra um pull request."
+description: "Leia o que um agente alterou em um branch, comente as linhas e envie todos os comentários de uma vez. Depois, faça commit e push e abra um pull request."
 type: docs
 weight: 2
-source_blob: 497e5cbb1a2b6c5c911d25ef0b6b19363ae03e10
+source_blob: 58ee48b97c1760c0676cbc6d7cc28d49961152bf
 ---
 
 Este guia mostra como revisar o trabalho de um agente da mesma forma que o trabalho de um colega: leia o diff, deixe comentários nas linhas, verifique a correção e faça push do resultado.
 
-{{< video-clip src="review-and-fix" alt="Diff de uma alteração ao lado do chat. O revisor arrasta o mouse sobre os números de três linhas e as cita no composer do agente com uma observação. O agente corrige a comparação, e o diff acompanha o arquivo." caption="Arraste o mouse sobre os números das linhas, cite as linhas com uma observação e veja o diff acompanhar a correção." >}}
+{{< video-clip src="review-and-fix" alt="Diff de uma alteração ao lado do chat. O revisor arrasta o mouse sobre os números de três linhas e as cita no composer do agente com uma observação. O agente corrige a comparação, e o diff acompanha o arquivo." caption="A forma mais rápida de enviar um único comentário: cite as linhas na sua mensagem e veja o diff acompanhar a correção." >}}
 
 ## Antes de começar {#before-you-begin}
 
-- Um agente alterou arquivos em um repositório Git e terminou o turno.
-- A alteração ainda não está em um commit. O LeapMux compara os arquivos com o último commit, portanto uma alteração que já está em um commit não mostra um diff. Para esse caso, consulte [O agente já fez commit](#the-agent-already-committed).
+- Um agente alterou arquivos em um branch de um repositório Git e terminou o turno. Não importa se ele já fez commit da alteração.
 
 ## Revisar a alteração no aplicativo {#review-the-change-in-the-app}
 
 1. Selecione a aba do agente. A seção **Files**, à direita, mostra a pasta desse agente. Se a barra lateral direita estiver oculta, pressione `⇧⌘]` / `Ctrl+Shift+]`.
-2. Escolha **Changed**. A lista mostra cada arquivo alterado e cada arquivo novo.
+2. Escolha **Branch**. A lista mostra cada arquivo que difere do branch base, como `main`: os commits do branch, as alterações sem commit e os arquivos novos.
 3. Clique em um arquivo. O diff dele é aberto em uma aba. Para ver o chat ao mesmo tempo, clique em **Split Vertically** na barra de abas e arraste a aba do arquivo para a barra de abas do novo tile.
-4. Arraste o mouse sobre os números das linhas que você quer discutir e clique em **Quote**. O caminho, os números das linhas e o código são inseridos no composer, que é a caixa de mensagem do agente.
-5. Escreva o seu comentário abaixo das linhas citadas, por exemplo:
+4. Arraste o mouse sobre os números das linhas que você quer discutir e clique em **Comment** na pequena barra de ferramentas. Escreva o seu comentário abaixo do arquivo e clique em **Add Comment**. Por exemplo:
 
    ```text
    This comparison stops at the first different character. Use a comparison in constant time, and add a test.
    ```
 
-6. Repita as etapas 3 a 5 para outras linhas. Depois, clique em **Send**.
-7. Observe o diff. Ele acompanha o arquivo, portanto você vê a correção assim que o agente a salva.
-8. Clique em **New Terminal**, abra o terminal na mesma pasta e rode a verificação do seu projeto, por exemplo, `npm test`.
+   O comentário é um rascunho. O agente ainda não o recebe.
+5. Depois de ler o arquivo inteiro, ative **Mark Viewed** acima do diff. A lista passa a mostrar quantos arquivos você já visualizou.
+6. Repita as etapas 3 a 5 para os outros arquivos.
+7. Abaixo do arquivo, clique no botão que mostra o número de rascunhos, como **Send 3 Review Comments**. O agente recebe uma única mensagem com todos os comentários, cada um com o caminho, os números das linhas e o código.
+8. Observe o diff. Ele acompanha o arquivo, portanto você vê a correção assim que o agente a salva.
+9. Um arquivo que muda depois que você o marcou perde o selo **Viewed** na lista. Abra-o novamente e clique em **Since Last Review** abaixo do arquivo. Com isso, o diff mostra somente o que mudou depois da sua marcação.
+10. Clique em **New Terminal**, abra o terminal na mesma pasta e rode a verificação do seu projeto, por exemplo, `npm test`.
 
-Repita esse processo até concordar com a alteração.
+Repita esse processo até concordar com a alteração. Se preferir enviar as linhas em uma mensagem que você mesmo escreve, clique em **Quote** em vez de **Comment**. A página [Arquivos e diffs](/docs/workspace/files-and-diffs/#send-lines-to-an-agent) explica como.
+
+Quando três ou mais workspaces aguardam a sua revisão, a barra lateral esquerda mostra um aviso, como **127 unreviewed lines in 4 workspaces**. Clique no aviso para ver quantas linhas você ainda precisa revisar em cada workspace e escolha um deles para abrir em **Branch** a lista de arquivos alterados dele. Consulte [Ver o que você ainda não revisou](/docs/workspace/attention/#see-what-you-did-not-review).
+
+## Escolher o branch base {#choose-the-base-branch}
+
+O LeapMux compara o branch com o commit em que ele se separou do branch base. Portanto, uma alteração que outra pessoa fez depois em `main` não aparece.
+
+O branch base é o branch padrão de `origin`. Sem um repositório remoto, ele é `main` ou `master`. Para escolher outro, clique no texto acima da lista, como **4 changed since main**, e selecione um branch. O LeapMux mantém a sua escolha para esse checkout nesse dispositivo.
 
 ## Fazer commit e push e abrir um pull request {#commit-push-and-open-a-pull-request}
 
@@ -49,29 +59,32 @@ gh pr create --fill
 
 Quando você fecha a última aba de uma worktree, o LeapMux pergunta o que fazer com a pasta e o branch. A página [Fechar e excluir worktrees](/docs/workspace/close-and-delete-worktrees/) explica cada opção.
 
-## O agente já fez commit {#the-agent-already-committed}
-
-Nesse caso, a lista **Changed** fica vazia. Abra uma aba de terminal na pasta do agente e compare o branch com `main`:
-
-```sh
-leapmux git diff --base main
-```
-
-A saída também contém as alterações sem commit. Envie os seus comentários com o caminho e o número da linha. Para ver a próxima alteração na lista **Changed**, diga ao agente que não faça commit antes da sua revisão.
-
 ## Pela linha de comando {#from-the-command-line}
 
-Abra uma aba de terminal do LeapMux na pasta do agente. Leia o diff e liste os seus agentes:
+Abra uma aba de terminal do LeapMux na pasta do agente. Liste os arquivos do branch e leia o diff. A opção `--base` seleciona o branch base:
 
 ```sh
+leapmux git review status --base main
 leapmux git diff --base main
-leapmux agent list
 ```
 
-Envie um comentário. Substitua `rate-limit` pelo título do seu agente. A opção `--wait` exibe a resposta quando o agente termina:
+Escreva um comentário nas linhas 12 a 14 de um arquivo e marque outro arquivo como visualizado. Os seus comentários e as suas marcações são os mesmos no aplicativo e na linha de comando:
 
 ```sh
-leapmux agent send title:rate-limit "In src/login.js, use a comparison in constant time, and add a test." --wait
+leapmux git review comment create src/login.js:12-14 "Use a comparison in constant time, and add a test."
+leapmux git review mark src/session.js
+```
+
+Envie todos os comentários. Substitua `rate-limit` pelo título do seu agente:
+
+```sh
+leapmux git review send title:rate-limit
+```
+
+Quando um arquivo muda depois que você o marcou, este comando mostra somente a alteração posterior:
+
+```sh
+leapmux git review diff
 ```
 
 Verifique o resultado, faça commit da alteração e faça push do branch:
@@ -86,4 +99,5 @@ leapmux git push
 
 - [Obter uma segunda opinião](/docs/guides/second-opinion-review/): peça a outro agente que revise a alteração antes de você.
 - [Arquivos e diffs](/docs/workspace/files-and-diffs/): alterações preparadas (staged), a visualização dividida e outros tipos de arquivo.
+- [Comandos do Git](/docs/reference/commands/git-and-files/#leapmux-git-review): todas as opções de `leapmux git review`.
 - [Verificar o trabalho paralelo antes do merge](/docs/guides/verify-parallel-work/): verifique em conjunto as alterações de vários agentes.

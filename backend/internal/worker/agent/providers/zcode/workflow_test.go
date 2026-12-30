@@ -407,7 +407,7 @@ func TestZCodeClearContextEndsActiveWorkflowRows(t *testing.T) {
 	answerZCodeRequest(t, a, stdin, MethodConversationUnsubscribe, `{}`)
 	answerZCodeRequest(t, a, stdin, MethodSessionSubscribe, `{"sessionId":"sess-2","eventSeq":0,"events":[]}`)
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, "sess-2", sessionID)
 	for _, key := range []string{"create-flow", "create-flow/ask#1#1"} {

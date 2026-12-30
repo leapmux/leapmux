@@ -1,15 +1,19 @@
-import { globalStyle, style } from '@vanilla-extract/css'
+import { createContainer, globalStyle, style } from '@vanilla-extract/css'
+import { sidebarContent } from '~/components/shell/CollapsibleSidebar.css'
 import { childrenWrapper, node, rowBadges } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
-import { clippedText } from '~/styles/shared.css'
+import { clippedText, warningBanner } from '~/styles/shared.css'
 import { iconSize, sidebarRowSurface } from '~/styles/tokens'
-import { childDisclosure, disclosureSlot, leafNode, placeRow } from './workspaceTabTree.css'
+import { CONTENT_START_VAR, contentStart, GROUP_LEVEL_VAR } from './workspaceIndent'
+import { childDisclosure, leafNode, placeRow } from './workspaceTabTree.css'
 
 export const list = style({
   display: 'flex',
   flexDirection: 'column',
   padding: 'var(--space-1) 0',
 })
+
+const sectionContainer = createContainer()
 
 /**
  * The workspace tree's row container, constrained to the sidebar width.
@@ -18,8 +22,13 @@ export const list = style({
  * and directory paths ellipsize cleanly inside the
  * sidebar without shifting hover action buttons or introducing horizontal
  * scrollbar jitter.
+ *
+ * It is the container that tells the group headers how wide the section is. It
+ * has no padding, so a container query measures the whole width of the section.
  */
 export const sectionItems = style({
+  containerType: 'inline-size',
+  containerName: sectionContainer,
   display: 'flex',
   flexDirection: 'column',
   gap: '1px',
@@ -39,6 +48,23 @@ export const item = style([
     paddingLeft: 'var(--space-1)',
   },
 ])
+
+/** The row of a workspace. It has no indent, also below the header of its repository. A Worker has the plain row. */
+export const workspaceItem = style([
+  item,
+  {
+    vars: { [CONTENT_START_VAR]: contentStart('0') },
+    paddingLeft: `var(${CONTENT_START_VAR})`,
+  },
+])
+
+/**
+ * What stands below a workspace that stands below the header of its repository. Each row adds the indent to its own left
+ * padding, so the highlight of a row still covers the whole width.
+ */
+export const inRepositoryGroup = style({
+  vars: { [GROUP_LEVEL_VAR]: '1' },
+})
 
 export const itemActive = style({
   backgroundColor: 'var(--card)',
@@ -97,6 +123,212 @@ export const itemTitle = style([
     color: 'var(--sidebar-text)',
   },
 ])
+
+/** The tabs in the place of a title that nobody can give. They describe the workspace, and they are not its name. */
+export const unavailableTitle = style({
+  fontWeight: 'var(--font-normal)',
+  color: 'var(--sidebar-meta)',
+})
+
+/** The notice above the rows, on the line of their selection. */
+export const titlesNotice = style({ padding: 'var(--space-2)' })
+
+/**
+ * The title of a workspace, and its only place after it.
+ *
+ * The title gets the room first. The place takes the rest of the line, and it asks for the room of
+ * about five characters. Without that room, it wraps to a second line, which this box cuts off, so
+ * the title then has the whole line. The tooltip of the row shows both.
+ */
+export const titleAndPlace = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  flex: '0 1 auto',
+  minWidth: 0,
+  // The size of its two texts. `lh` follows the font of this box, and with the larger font of the
+  // button, the title would stand above the center of the row.
+  fontSize: 'var(--text-chrome)',
+  height: '1lh',
+  overflow: 'hidden',
+})
+
+export const placeLabel = style([
+  clippedText,
+  {
+    whiteSpace: 'pre',
+    flex: '1 1 3.75em',
+    maxWidth: 'max-content',
+    fontSize: 'var(--text-chrome)',
+    letterSpacing: 'var(--tracking-chrome)',
+    color: 'var(--sidebar-meta)',
+  },
+])
+
+/** The row of an Automation uses the whole line, because its state stands at the right end. */
+export const automationLabel = style({ flex: '1 1 auto' })
+globalStyle(`${automationLabel} ${titleAndPlace}`, { flex: '1 1 auto', columnGap: 'var(--space-2)' })
+
+/** The title, and in the row of an Automation also the mark of the current workspace, so that nothing stands behind its state. */
+export const titleAndMark = style({ display: 'contents' })
+globalStyle(`${automationLabel} ${titleAndMark}`, {
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+  maxWidth: '100%',
+})
+
+export const automationItem = style({})
+// On a phone, the handle stands behind the state, so each state ends at the same place.
+globalStyle(`${automationItem} > [data-drag-handle]`, { order: 1 })
+
+export const automationIcon = style({ flexShrink: 0, color: 'var(--sidebar-meta)' })
+/** One of its runs works. */
+export const automationWorks = style({ flexShrink: 0, color: 'var(--primary)' })
+
+/**
+ * The next start or the number of the events. It shows only beside the complete name. Otherwise it wraps to the second line,
+ * which the box of the title cuts off, and the tooltip of the row has it.
+ */
+export const automationState = style({
+  marginInlineStart: 'auto',
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
+  fontSize: 'var(--text-8)',
+  color: 'var(--sidebar-meta)',
+  transition: 'opacity var(--transition)',
+})
+
+/** The rows stay in the layout of the whole list. */
+export const pinnedGroup = style({ display: 'contents' })
+
+/** The height of a group header, which covers the top of the list while the list scrolls. */
+const GROUP_HEADER_PX = 30
+const COARSE_GROUP_HEADER_PX = 40
+
+/**
+ * The row above a group of workspaces. It stays at the top while its rows move below it, so the
+ * buttons for new work are always there, also when the app scrolls to the current tab.
+ */
+export const groupHeader = style({
+  position: 'sticky',
+  top: 0,
+  // Above the rows, which isolate their own layers.
+  zIndex: 2,
+  backgroundColor: 'var(--card)',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+  color: 'var(--sidebar-meta)',
+})
+
+// A row that the app scrolls to must stop below the header.
+globalStyle(`${sidebarContent}:has(${groupHeader})`, {
+  'scrollPaddingTop': `${GROUP_HEADER_PX}px`,
+  '@media': {
+    '(pointer: coarse)': { scrollPaddingTop: `${COARSE_GROUP_HEADER_PX}px` },
+  },
+})
+
+/** The row above the workspaces of one repository. It scrolls with them, so only one header covers the top of the list. */
+export const repositoryGroup = style([node, {
+  paddingLeft: 'var(--space-1)',
+  // It looks like the heading of the list. In the bold type of a workspace, it would look like one, in the same column.
+  color: 'var(--sidebar-meta)',
+}])
+
+/** The closed group that holds the current workspace looks like a selected row. */
+export const repositoryGroupCurrent = style({})
+globalStyle(`${repositoryGroupCurrent}`, sidebarRowSurface('var(--sidebar-selected)'))
+
+export const repositoryGroupToggle = style({
+  'display': 'flex',
+  'alignItems': 'center',
+  // A button centers its content otherwise.
+  'justifyContent': 'flex-start',
+  'gap': 'var(--space-1)',
+  'flex': 1,
+  'minWidth': 0,
+  'minHeight': 0,
+  'alignSelf': 'stretch',
+  'padding': 0,
+  'background': 'transparent',
+  'border': 'none',
+  'color': 'inherit',
+  'textAlign': 'start',
+  'cursor': 'pointer',
+  ':focus-visible': { outline: '2px solid var(--sidebar-focus)', outlineOffset: '-2px' },
+})
+
+export const repositoryGroupName = style({
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+})
+
+globalStyle(`${repositoryGroup} > .badge`, {
+  minWidth: iconSize.container.md,
+  textAlign: 'center',
+  flexShrink: 0,
+})
+
+export const groupTitle = style({ marginInlineEnd: 'auto' })
+
+export const groupButton = style({
+  'display': 'inline-flex',
+  'alignItems': 'center',
+  'justifyContent': 'center',
+  'gap': 'var(--space-1)',
+  'flexShrink': 0,
+  'padding': '1px var(--space-1)',
+  'minWidth': '26px',
+  'minHeight': '22px',
+  'fontSize': 'var(--text-8)',
+  'whiteSpace': 'nowrap',
+  '@media': {
+    '(pointer: coarse)': { minWidth: '32px', minHeight: '32px' },
+  },
+})
+
+/** A sidebar that is wide enough for the words of the group buttons, as the drawer of a phone is. */
+const wideSection = `${sectionContainer} (min-width: 320px)`
+
+/** The words of a button, and the plus sign before them. */
+export const groupButtonWide = style({
+  'display': 'none',
+  '@container': { [wideSection]: { display: 'inline' } },
+})
+
+/** The icon that stands for the words in a narrow sidebar. */
+export const groupButtonNarrow = style({
+  '@container': { [wideSection]: { display: 'none' } },
+})
+
+/** The notice lines up with the header of the group above it. */
+export const reviewDebtRow = style({
+  position: 'relative',
+  margin: 'var(--space-1) var(--space-2)',
+})
+
+export const reviewDebt = style([warningBanner, {
+  'display': 'flex',
+  'alignItems': 'center',
+  'justifyContent': 'space-between',
+  'gap': 'var(--space-1)',
+  'width': '100%',
+  'fontSize': 'var(--text-8)',
+  'fontWeight': 'var(--font-normal)',
+  'textAlign': 'start',
+  'whiteSpace': 'normal',
+  'cursor': 'pointer',
+  ':hover': { backgroundColor: 'color-mix(in srgb, var(--warning-text) 10%, var(--lm-warning-subtle))' },
+  ':focus-visible': { outline: '2px solid var(--sidebar-focus)', outlineOffset: '1px' },
+}])
+
+/** The tabs in the place of a title, in a menu. They have no colour of their own, because the selected entry has another background. */
+export const unavailableInMenu = style({ opacity: 0.7 })
 
 export const itemRenameInput = style({
   'flex': 1,
@@ -171,6 +403,16 @@ export const emptySection = style({
   fontStyle: 'italic',
 })
 
+export const archiveStatus = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-4)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--sidebar-meta)',
+})
+
 export const sectionHeaderDropTarget = style({
   backgroundColor: 'var(--secondary)',
 })
@@ -191,18 +433,7 @@ export const dragOverlay = style([
   },
 ])
 
-// The workspace title starts 2px before a checkout icon. Keep the glyph
-// centers aligned even though the workspace gives the title those 2px.
-export const disclosureSpace = style([
-  disclosureSlot,
-  { marginLeft: 'calc(-1 * var(--space-1) - 2px)' },
-])
-export const disclosure = style([
-  childDisclosure,
-  disclosureSpace,
-  { paddingLeft: 'var(--space-1)' },
-])
-globalStyle(`${itemActive} > ${disclosure} svg`, {
+globalStyle(`${itemActive} > ${childDisclosure} svg`, {
   color: 'var(--sidebar-icon)',
   strokeWidth: 3,
 })
@@ -213,6 +444,11 @@ export const itemHint = style({
   whiteSpace: 'nowrap',
   flexShrink: 0,
 })
+
+/** A run that needs the user. */
+export const automationWarning = style({ color: 'var(--warning-text)' })
+
+export const rowSpinner = style({ display: 'inline-flex' })
 
 // Center the count over the menu button. Wider badges grow toward the title.
 globalStyle(`${rowBadges} > ${itemHint}:last-child`, {
@@ -233,4 +469,10 @@ globalStyle(`${item}[data-located="true"], ${leafNode}[data-located="true"]`, {
   ...sidebarRowSurface('color-mix(in srgb, var(--primary) 16%, var(--card))'),
   boxShadow: 'inset 0 0 0 1.5px var(--primary)',
   scrollMarginBlock: 'var(--space-2)',
+})
+
+globalStyle(`${repositoryGroup}`, {
+  '@media': {
+    '(pointer: coarse)': { minHeight: '36px' },
+  },
 })

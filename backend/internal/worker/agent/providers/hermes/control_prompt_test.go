@@ -36,6 +36,97 @@ func TestReadAnApproval(t *testing.T) {
 	assert.Equal(t, []string{"once", "deny"}, agenttest.PermissionOptionIDs(prompt.GetOptions()), "only the offered choices appear")
 }
 
+// The chat draws the title, the command, and the reason. A usual command keeps the prompt that it had, and the title of
+// another approval says what it asks.
+// Hermes sends one of these texts with each command while its approvals are manual, so a short view leaves it out. Every
+// other text says something about the command.
+func TestReadTheReasonOfAnApproval(t *testing.T) {
+	t.Parallel()
+	const manual = "Asked because approvals are set to Manual and no saved approval for this chat or profile covers this. A session approval covers only the chat it was given in."
+	require.Contains(t, standardReasons, manual)
+	call := func(why any) *leapmuxv1.PermissionCall {
+		card := approval("p1")
+		card["why"], card["runs_on"] = why, "local"
+		return agenttest.ControlPromptOf(hermesProvider{}, agenttest.MustJSON(t, card)).GetPermission().GetCall()
+	}
+	for _, reason := range standardReasons {
+		got := call(reason)
+		assert.True(t, got.GetIsStandardReason(), reason)
+		assert.Equal(t, "why", got.GetReasonArgument())
+		assert.JSONEq(t, string(agenttest.MustJSON(t, object{"why": reason})), got.GetInputJson(), "the dialog shows the complete reason")
+	}
+	for name, reason := range map[string]string{
+		// prompt_reason in approval/provenance.py joins these.
+		"a saved approval for a part": manual + " A saved approval already covers pipe to shell (session approval, this chat only), but not upload.",
+		"a saved rule":                manual + " This profile's saved rule `chmod 777 …` does not match this exact command.",
+		"a chained command":           manual + " This profile's saved rule `git push` cannot match it: saved command rules never apply to commands joined with shell operators.",
+		"an addition without a space": manual + "\n",
+		"an addition before it":       "Careful. " + manual,
+		"its first sentence alone":    "Asked because approvals are set to Manual and no saved approval for this chat or profile covers this.",
+		"smart review":                "Asked because smart review could not clear this on its own and no saved approval for this chat or profile covers it. A session approval covers only the chat it was given in.",
+		"a risk":                      "Asked because smart review judged this risky, so only a one-time answer is offered.",
+		"one run at a time":           "Asked because this kind of command is approved one run at a time, so saved approvals never cover it.",
+		"a real warning":              "This deletes files in /srv/data.",
+	} {
+		got := call(reason)
+		assert.False(t, got.GetIsStandardReason(), name)
+		assert.Equal(t, "why", got.GetReasonArgument(), name)
+	}
+	for name, why := range map[string]any{"no text": []string{manual}, "a blank text": " \n", "none": nil} {
+		assert.False(t, call(why).GetIsStandardReason(), name)
+	}
+}
+
+func TestReadTheKindOfAnApproval(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		kind  any
+		title string
+	}{
+		"none":           {nil, "terminal"},
+		"a command":      {"command", "terminal"},
+		"a new schedule": {"schedule", "New schedule"},
+		"a changed one":  {"schedule_edit", "Change of a schedule"},
+		"a folder":       {"access", "Access to a folder"},
+		"a host":         {"network", "Access to a host"},
+		"a later kind":   {"payment", "payment"},
+	} {
+		request := approval("p1")
+		request["approval_kind"], request["runs_on"] = c.kind, "device"
+		prompt := agenttest.ControlPromptOf(hermesProvider{}, agenttest.MustJSON(t, request)).GetPermission()
+		require.NotNil(t, prompt, name)
+		assert.Equal(t, c.title, prompt.GetTitle(), name)
+		assert.Equal(t, "rm -rf ./x", prompt.GetCommand(), name)
+		assert.Equal(t, "deletes files", prompt.GetReason(), name)
+		assert.Empty(t, prompt.GetInputJson(), name)
+		assert.Contains(t, prompt.GetCall().GetInputJson(), `"runs_on":"device"`, name)
+	}
+}
+
+// The chat keeps the label that Hermes writes in place of a command, and no form of it gets an automatic answer.
+func TestReadAnApprovalWithoutACommand(t *testing.T) {
+	t.Parallel()
+	for label, description := range map[string]string{
+		"<write to ~/.ssh/config>":        "Write to SSH client config file(s): ~/.ssh/config.",
+		"<write to a, b>":                 "Write to shell startup file(s): a, b.",
+		"<deploy> (plugin approval rule)": "Deploys the site",
+		`write_file {"path": "/r/a.txt"}`: `approvals.tools rule "write_file" asks before this call`,
+	} {
+		request := approval("p1")
+		request["command"], request["description"] = label, description
+		payload := agenttest.MustJSON(t, request)
+		prompt := agenttest.ControlPromptOf(hermesProvider{}, payload).GetPermission()
+		require.NotNil(t, prompt, label)
+		assert.Equal(t, "terminal", prompt.GetTitle(), label)
+		assert.Equal(t, label, prompt.GetCommand(), label)
+		assert.Equal(t, description, prompt.GetReason(), label)
+		assert.Empty(t, prompt.GetInputJson(), label)
+		assert.True(t, prompt.GetFileChanges() != nil || prompt.GetCall().GetIncomplete(), "%s: the user must look at it", label)
+		_, ok := hermesProvider{}.ShellCommandOf(agent.NewControlRequestInput(payload))
+		assert.False(t, ok, label)
+	}
+}
+
 func TestReadQuestions(t *testing.T) {
 	t.Parallel()
 	value := func(text string) *string { return &text }

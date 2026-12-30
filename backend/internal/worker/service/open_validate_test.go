@@ -58,8 +58,10 @@ func TestOpenAgent_Validate_BranchNameSyntax(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createWorktreeSetup("feature/ bad name", ""), // contains space -> rejected by ValidateBranchName
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createWorktreeSetup("feature/ bad name", ""),
+		}, // contains space -> rejected by ValidateBranchName,
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -71,11 +73,14 @@ func TestOpenAgentRefusesMixedScratchIntent(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := setupTestService(t)
 	for _, req := range []*leapmuxv1.OpenAgentRequest{
-		{WorkingDir: t.TempDir()}, {AdditionalDirs: []string{t.TempDir()}}, {CheckoutPinId: "pin"}, {GitSetup: createBranchSetup("x", "")},
-		{SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session"}},
-		{SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}}},
+		{Launch: &leapmuxv1.AgentLaunch{WorkingDir: t.TempDir()}},
+		{Launch: &leapmuxv1.AgentLaunch{AdditionalDirs: []string{t.TempDir()}}},
+		{Launch: &leapmuxv1.AgentLaunch{CheckoutPinId: "pin"}},
+		{Launch: &leapmuxv1.AgentLaunch{GitSetup: createBranchSetup("x", "")}},
+		{Launch: &leapmuxv1.AgentLaunch{}, SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session"}},
+		{Launch: &leapmuxv1.AgentLaunch{}, SessionSource: &leapmuxv1.OpenAgentRequest_ForkSource{ForkSource: &leapmuxv1.AgentForkSource{SourceAgentId: "source"}}},
 	} {
-		req.Scratch = true
+		req.Launch.Scratch = true
 		w := newTestWriter()
 		dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, req, w)
 		requireInvalidArgument(t, w)
@@ -92,8 +97,10 @@ func TestOpenAgent_Validate_WorkingDirNotGitRepo(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: notARepo,
-		GitSetup:   createWorktreeSetup("feature/x", ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: notARepo,
+			GitSetup:   createWorktreeSetup("feature/x", ""),
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -111,8 +118,10 @@ func TestOpenAgent_Validate_BranchAlreadyExists(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createWorktreeSetup("feature/taken", ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createWorktreeSetup("feature/taken", ""),
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -128,8 +137,10 @@ func TestOpenAgent_Validate_BaseBranchMissing(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createWorktreeSetup("feature/x", "does-not-exist"),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createWorktreeSetup("feature/x", "does-not-exist"),
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -148,8 +159,10 @@ func TestOpenAgent_Validate_WorktreePathAlreadyPresent(t *testing.T) {
 	svc, d, w := setupTestService(t)
 	defer drainAllInFlight(svc)
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createWorktreeSetup(branchName, ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createWorktreeSetup(branchName, ""),
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -165,8 +178,10 @@ func TestOpenAgent_Validate_CheckoutBranchMissing(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   checkoutBranchSetup("nonexistent"),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   checkoutBranchSetup("nonexistent"),
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -184,8 +199,10 @@ func TestOpenAgent_Validate_CreateBranchAlreadyExists(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   createBranchSetup("feature/taken", ""),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   createBranchSetup("feature/taken", ""),
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -203,8 +220,10 @@ func TestOpenAgent_Validate_UseWorktreePathUnknown(t *testing.T) {
 	svc, d, w := setupTestService(t)
 	defer drainAllInFlight(svc)
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir: repoDir,
-		GitSetup:   useWorktreePathSetup(bogusPath),
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+			GitSetup:   useWorktreePathSetup(bogusPath),
+		},
 	}, w)
 
 	require.Empty(t, w.responses)
@@ -230,7 +249,9 @@ func TestOpenAgent_Validate_SessionIDRejectsControlChar(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir: repoDir,
+		},
 		SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "session\x00bad"},
 	}, w)
 
@@ -251,9 +272,11 @@ func TestOpenAgent_Validate_RejectsUnknownPermissionMode(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:       map[string]string{"permissionMode": "bogus-mode"},
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:       map[string]string{"permissionMode": "bogus-mode"},
+		},
 	}, w)
 
 	msg := requireInvalidArgument(t, w)
@@ -272,9 +295,11 @@ func TestOpenAgent_Validate_DoesNotRejectUnknownModel(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:       map[string]string{"model": "a-future-model-not-in-the-seed"},
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:       map[string]string{"model": "a-future-model-not-in-the-seed"},
+		},
 	}, w)
 
 	require.Empty(t, w.errors, "an unknown model must not be rejected at spawn (the catalog is dynamic)")
@@ -292,9 +317,11 @@ func TestOpenAgent_Validate_AcceptsValidPermissionMode(t *testing.T) {
 	defer drainAllInFlight(svc)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    repoDir,
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:       map[string]string{"permissionMode": "plan"},
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    repoDir,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:       map[string]string{"permissionMode": "plan"},
+		},
 	}, w)
 
 	require.Empty(t, w.errors, "a valid permission mode must not be rejected")

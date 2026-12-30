@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -276,9 +277,9 @@ func TestChildPublicationAndSetTabParentApplyEndpointReach(t *testing.T) {
 	foreign := storetest.SeedUser(t, f.base, "foreign-minter-owner")
 	foreignWorker, foreignToken := hubtestutil.CreateTestWorker(t, f.base, foreign.ID)
 	foreignWorkspace, err := f.workspaces.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: userid.MustNew(foreign.ID)}),
-		&leapmuxv1.CreateWorkspaceRequest{Title: "Foreign parent workspace"})
+		&leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	foreignParent := publishFixtureTab(t, f, foreignToken, firstLeafAgentPublication(foreignWorkspace.GetWorkspaceId(), "foreign-parent"))
+	foreignParent := publishFixtureTab(t, f, foreignToken, firstLeafAgentPublication(foreignWorkspace.GetWorkspace().GetId(), "foreign-parent"))
 	ownCtx := publicationConnectorContext(t.Context(), otherToken)
 
 	for _, scenario := range []struct {
@@ -334,7 +335,8 @@ func TestChildPublicationAndSetTabParentApplyEndpointReach(t *testing.T) {
 	first := publishFixtureTab(t, f, otherToken, request)
 	request.Creation.Placement.ParentTabId = ""
 	_, err = f.client.PublishTab(ownCtx, &leapmuxv1.PublishTabRequest{Publication: request})
-	require.ErrorContains(t, err, "a different creation request")
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+	require.ErrorContains(t, err, "the tab ID belongs to a different creation")
 	assert.Equal(t, first.GetParentTabId(), snapTabs(f.snapshot(t))[first.GetTab().GetTabId()].GetParentTabId())
 }
 

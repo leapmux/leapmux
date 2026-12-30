@@ -1,17 +1,18 @@
 package cmd
 
 import (
-	"bytes"
+	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
@@ -20,14 +21,17 @@ import (
 	"github.com/spf13/pflag"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
-	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/launchspec"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/yamlfile"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/repopaths"
 )
@@ -38,7 +42,7 @@ func newWorkspaceExportCommand() *cobra.Command {
 		Short:            "Export a workspace's layout, floating windows, and tab definitions as a declarative YAML/JSON template",
 		QuietUnsupported: true,
 		Long: `Export a workspace's main tile tree, floating windows, and live tab definitions
-(agents with provider/model/options/working_dir, terminals, and file viewers)
+(agents with role/provider/model/options/working_dir, terminals, and file viewers)
 into a declarative YAML or JSON template that "workspace apply" can reproduce.
 
 A Scratch tab exports the intent to create a fresh folder. The private
@@ -71,20 +75,45 @@ Creates a new workspace unless --workspace targets an existing one, applies the
 main tile layout and any floating windows, and opens each declared agent,
 terminal, and file tab in its mapped tile.
 
-For agent tabs only, choose scratch or working_dir. Each application of
-scratch creates a different retained folder. An ordered additional_dirs
-list requires working_dir. Use distinct, nonblank paths on the selected
-Worker. A Worker override changes where the paths must exist. A later
-launch failure can leave the workspace and earlier tabs in place. Inspect
-the partial result before applying the template again.
+For an agent or a terminal tab, choose scratch or working_dir. Each
+application of scratch creates a different retained folder. An agent tab
+also accepts an ordered additional_dirs list, which requires working_dir.
+Use distinct, nonblank paths on the selected Worker. A Worker override
+changes where the paths must exist. A later launch failure can leave the
+workspace and earlier tabs in place. Inspect the partial result before
+applying the template again.
 
-A tab with pinned: true gets its pin after all tabs are open.`,
+An agent tab takes the choices of "agent open":
+  - role: the name of a role, its id, or a unique prefix of its id. "none"
+    means no role. The role fills each choice that the tab leaves out.
+  - provider, model, effort, permission_mode, and options. options holds every
+    other option by its id.
+  - permissions: smart or bypass
+  - working_dir and additional_dirs, or scratch
+  - One of worktree and new_branch with the name of a new branch, checkout with
+    an existing branch, or use_worktree with a path, path:<path>, or
+    branch:<branch>. base_branch is the start of the new branch.
+  - workspace_memory: false starts the agent without the instructions and the
+    entries of the workspace.
+  - initial_message
+
+A terminal tab takes working_dir or scratch, the same Git keys, shell, and
+initial_command. A file tab takes path, working_dir, display_mode, view_mode,
+and diff_base.
+
+Every tab also takes tile_ref, title, worker_id, and pinned. A tab with
+pinned: true gets its pin after all tabs are open.
+
+The file holds one document. An unknown key, a key that a tab of this type
+does not use, or a choice that contradicts another one stops the command
+before it changes something, and the message gives the line.`,
 		Examples: []cli.Example{
 			{Command: "leapmux workspace apply workspace.yaml"},
 			{Command: `leapmux workspace apply workspace.yaml --title "Feature Sprint" --worker name:build-box`},
 			{Command: "leapmux workspace apply workspace.yaml --dry-run"},
 			{Comment: "Apply a YAML template with a new Scratch folder.", Command: `printf '%s\n' 'tabs: [{type: agent, scratch: true}]' | leapmux workspace apply -`},
-			{Comment: "Apply a JSON template with two project folders.", Command: `printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/api","additional_dirs":["/src/ui"]}]}' | leapmux workspace apply -`},
+			{Comment: "Open a reviewer on a new worktree.", Command: `printf '%s\n' 'tabs: [{type: agent, role: reviewer, working_dir: /src/api, worktree: review/api, base_branch: main}]' | leapmux workspace apply -`},
+			{Comment: "Apply a JSON template with two working folders.", Command: `printf '%s\n' '{"tabs":[{"type":"agent","provider":"claude","working_dir":"/src/api","additional_dirs":["/src/ui"]}]}' | leapmux workspace apply -`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("workspace", "", "apply the template onto this existing workspace instead of creating a new one")
@@ -101,7 +130,7 @@ type workspaceTemplate struct {
 	Title           string                   `json:"title" yaml:"title"`
 	Tree            *templateLayoutNode      `json:"tree" yaml:"tree"`
 	FloatingWindows []templateFloatingWindow `json:"floating_windows,omitempty" yaml:"floating_windows,omitempty"`
-	Tabs            templateTabs             `json:"tabs,omitempty" yaml:"tabs,omitempty"`
+	Tabs            []templateTab            `json:"tabs,omitempty" yaml:"tabs,omitempty"`
 
 	// style selects RenderText serialization ("yaml" or "json"); omitted from wire output.
 	style      string
@@ -139,31 +168,26 @@ func (fw templateFloatingWindow) effectiveOpacity() float64 {
 }
 
 type templateTab struct {
-	TileRef          string   `json:"tile_ref,omitempty" yaml:"tile_ref,omitempty"`
-	Type             string   `json:"type" yaml:"type"`
-	Title            string   `json:"title,omitempty" yaml:"title,omitempty"`
-	Pinned           bool     `json:"pinned,omitempty" yaml:"pinned,omitempty"`
-	WorkerID         string   `json:"worker_id,omitempty" yaml:"worker_id,omitempty"`
-	WorkingDir       string   `json:"working_dir,omitempty" yaml:"working_dir,omitempty"`
-	Scratch          bool     `json:"scratch,omitempty" yaml:"scratch,omitempty"`
-	AdditionalDirs   []string `json:"additional_dirs,omitempty" yaml:"additional_dirs,omitempty"`
-	resolvedProvider leapmuxv1.AgentProvider
-	Provider         string            `json:"provider,omitempty" yaml:"provider,omitempty"`
-	Model            string            `json:"model,omitempty" yaml:"model,omitempty"`
-	Effort           string            `json:"effort,omitempty" yaml:"effort,omitempty"`
-	PermissionMode   string            `json:"permission_mode,omitempty" yaml:"permission_mode,omitempty"`
-	Options          map[string]string `json:"options,omitempty" yaml:"options,omitempty"`
-	InitialMessage   string            `json:"initial_message,omitempty" yaml:"initial_message,omitempty"`
-	Shell            string            `json:"shell,omitempty" yaml:"shell,omitempty"`
-	InitialCommand   string            `json:"initial_command,omitempty" yaml:"initial_command,omitempty"`
-	Worktree         string            `json:"worktree,omitempty" yaml:"worktree,omitempty"`
-	BaseBranch       string            `json:"base_branch,omitempty" yaml:"base_branch,omitempty"`
-	Path             string            `json:"path,omitempty" yaml:"path,omitempty"`
-	DisplayMode      string            `json:"display_mode,omitempty" yaml:"display_mode,omitempty"`
-	ViewMode         string            `json:"view_mode,omitempty" yaml:"view_mode,omitempty"`
-	DiffBase         string            `json:"diff_base,omitempty" yaml:"diff_base,omitempty"`
+	TileRef  string `json:"tile_ref,omitempty" yaml:"tile_ref,omitempty"`
+	Type     string `json:"type" yaml:"type"`
+	Title    string `json:"title,omitempty" yaml:"title,omitempty"`
+	Pinned   bool   `json:"pinned,omitempty" yaml:"pinned,omitempty"`
+	WorkerID string `json:"worker_id,omitempty" yaml:"worker_id,omitempty"`
+	// A terminal tab has only the folder and Git of the Spec, and a file tab only the folder.
+	launchspec.Spec `yaml:",inline"`
+	InitialMessage  string `json:"initial_message,omitempty" yaml:"initial_message,omitempty"`
+	Shell           string `json:"shell,omitempty" yaml:"shell,omitempty"`
+	InitialCommand  string `json:"initial_command,omitempty" yaml:"initial_command,omitempty"`
+	Path            string `json:"path,omitempty" yaml:"path,omitempty"`
+	DisplayMode     string `json:"display_mode,omitempty" yaml:"display_mode,omitempty"`
+	ViewMode        string `json:"view_mode,omitempty" yaml:"view_mode,omitempty"`
+	DiffBase        string `json:"diff_base,omitempty" yaml:"diff_base,omitempty"`
 
 	presentation *leapmuxv1.TabPresentation
+	// launch is the Spec as a launch. preflightTemplateTabs adds the role to it, and the program that an
+	// additional folder needs when the role does not supply one.
+	launch            *leapmuxv1.AgentLaunch
+	rolePicksProvider bool
 }
 
 func (t workspaceTemplate) marshalStyled() ([]byte, error) {
@@ -271,9 +295,10 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 
 	tmpl := workspaceTemplate{
 		Version: 1,
-		Title:   wsResp.GetWorkspace().GetTitle(),
-		Tree:    convertNode(lt.Tree),
-		style:   style,
+		// A template without a title is valid, so a title that no machine gives stays out.
+		Title: s.workspaceTitles(s.ctx).ByID[wsID],
+		Tree:  convertNode(lt.Tree),
+		style: style,
 	}
 
 	for _, fw := range lt.FloatingWindows {
@@ -313,6 +338,8 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 	})
 	details := fetchTabDetails(s.ctx, s.c, wsTabs)
 
+	roleNames := map[string]map[string]string{} // By the Worker of the agent, because another machine can lack a new role.
+
 	// Emit tabs ordered by numeric leaf traversal order then in tab bar order.
 	for _, tid := range tileOrder {
 		for _, ltTab := range lt.TabsByTile[tid] {
@@ -334,33 +361,19 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 				if det.Agent == nil {
 					return nil, cli.Newf(cli.CodeUnavailable, "agent tab %s could not be read from its Worker; cannot export a valid template", cli.ShortID(ltTab.ID))
 				}
-				if alias := agentlabels.CLIAlias(det.Agent.GetAgentProvider()); alias != "" {
-					tabDef.Provider = alias
-				} else {
-					tabDef.Provider = agentProviderName(det.Agent.GetAgentProvider())
+				if _, read := roleNames[workerID]; !read && det.Agent.GetRoleId() != "" {
+					roleNames[workerID] = s.roleNames(workerID)
 				}
-				tabDef.Scratch = det.Agent.GetScratchId() != ""
-				if !tabDef.Scratch {
-					tabDef.WorkingDir = det.Agent.GetWorkingDir()
-					tabDef.AdditionalDirs = slices.Clone(det.Agent.GetAdditionalDirs())
-				}
-				opts := clonedAgentOptions(det.Agent.GetOptionGroups())
-				tabDef.Model = opts[optionids.Model]
-				tabDef.Effort = opts[optionids.Effort]
-				tabDef.PermissionMode = opts[optionids.PermissionMode]
-				delete(opts, optionids.Model)
-				delete(opts, optionids.Effort)
-				delete(opts, optionids.PermissionMode)
-				if len(opts) > 0 {
-					tabDef.Options = opts
-				}
+				tabDef.Spec = specOfAgent(det.Agent, roleNames[workerID])
 			case "terminal":
-				if det.Terminal != nil {
-					tabDef.WorkingDir = det.Terminal.GetWorkingDir()
+				launch := &leapmuxv1.AgentLaunch{Scratch: det.Terminal.GetScratchId() != ""}
+				if !launch.Scratch {
+					launch.WorkingDir = det.Terminal.GetWorkingDir()
 				}
+				tabDef.Spec = launchspec.FromLaunch(launch, nil)
 			case "file":
 				if det.Payload != nil {
-					tabDef.WorkingDir = det.Payload.GetWorkingDir()
+					tabDef.Spec = launchspec.FromLaunch(&leapmuxv1.AgentLaunch{WorkingDir: det.Payload.GetWorkingDir()}, nil)
 					tabDef.Path = det.Payload.GetFile().GetFilePath()
 				}
 				if tabDef.Path == "" {
@@ -406,6 +419,28 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 		}, nil
 	}
 	return tmpl, nil
+}
+
+// specOfAgent returns what a template states about an agent. roleNames has the name of each role, or it is nil when no
+// Worker gave them.
+func specOfAgent(agent *leapmuxv1.AgentInfo, roleNames map[string]string) launchspec.Spec {
+	launch := &leapmuxv1.AgentLaunch{
+		AgentProvider: agent.GetAgentProvider(),
+		Options:       clonedAgentOptions(agent.GetOptionGroups()),
+		Scratch:       agent.GetScratchId() != "",
+	}
+	if !launch.Scratch {
+		launch.WorkingDir, launch.AdditionalDirs = agent.GetWorkingDir(), agent.GetAdditionalDirs()
+	}
+	// No agent can start with a role that somebody deleted, so the template leaves it out. A role from a
+	// repository always stays, and launchspec writes it as "id:repository:<name>".
+	if id := agent.GetRoleId(); id != "" && (memory.RepositoryRoleName(id) != "" || roleNames == nil || roleNames[id] != "") {
+		launch.RoleId = &id
+	}
+	if agent.GetWithoutWorkspaceMemory() {
+		launch.WithoutWorkspaceMemory = new(true)
+	}
+	return launchspec.FromLaunch(launch, func(id string) string { return roleNames[id] })
 }
 
 type workspaceApplyResult struct {
@@ -475,82 +510,101 @@ func (n *templateLayoutNode) toLayoutNode() *layoutNode {
 	return out
 }
 
-type templateTabs []templateTab
-
-func (tabs *templateTabs) UnmarshalYAML(sequence *yaml.Node) error {
-	if sequence.Kind != yaml.SequenceNode {
-		return cli.Usagef("tabs requires an array")
+// readWorkspaceTemplate takes the keys of a workspace file.
+func readWorkspaceTemplate(file *yamlfile.Object) workspaceTemplate {
+	file.Is("a workspace file")
+	tmpl := workspaceTemplate{
+		Version: yamlfile.Take[int](file, "version").V,
+		Title:   yamlfile.Take[string](file, "title").V,
+		Tree:    readTemplateNode(file.Object("tree")),
 	}
-	decoded := make(templateTabs, len(sequence.Content))
-	for i, node := range sequence.Content {
-		var raw map[string]any
-		if err := node.Load(&raw, yaml.WithV3Defaults()); err != nil {
-			return fmt.Errorf("decode tabs[%d]: %w", i, err)
+	for _, window := range file.Objects("floating_windows") {
+		fw := templateFloatingWindow{
+			X:      yamlfile.Take[float64](window, "x").V,
+			Y:      yamlfile.Take[float64](window, "y").V,
+			Width:  yamlfile.Take[float64](window, "width").V,
+			Height: yamlfile.Take[float64](window, "height").V,
+			Tree:   readTemplateNode(window.Object("tree")),
 		}
-		if raw == nil {
-			return cli.Usagef("tabs[%d] requires a tab object", i)
+		if opacity := yamlfile.Take[float64](window, "opacity"); opacity.Set {
+			fw.Opacity = &opacity.V
 		}
-		if err := node.Load(&decoded[i], yaml.WithV3Defaults(), yaml.WithKnownFields()); err != nil {
-			return fmt.Errorf("decode tabs[%d]: %w", i, err)
-		}
-		if err := decoded[i].validateDirectories(raw); err != nil {
-			return cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
-		}
+		tmpl.FloatingWindows = append(tmpl.FloatingWindows, fw)
 	}
-	*tabs = decoded
-	return nil
+	for _, tab := range file.Objects("tabs") {
+		tmpl.Tabs = append(tmpl.Tabs, readTemplateTab(tab))
+	}
+	return tmpl
 }
 
-// YAML can coerce a number to a string and null to an omitted value.
-// Inspect the original scalar types before accepting any directory grant.
-func (tab templateTab) validateDirectories(raw map[string]any) error {
-	_, hasScratch := raw["scratch"]
-	_, hasExtras := raw["additional_dirs"]
-	if (hasScratch || hasExtras) && !strings.EqualFold(strings.TrimSpace(tab.Type), "agent") {
-		return cli.Usagef("only agent tabs accept scratch or additional_dirs")
+func readTemplateNode(node *yamlfile.Object) *templateLayoutNode {
+	if node == nil {
+		return nil
 	}
-	if _, ok := raw["working_dir"]; ok {
-		if _, ok := raw["working_dir"].(string); !ok || strings.TrimSpace(tab.WorkingDir) == "" {
-			return cli.Usagef("working_dir requires a nonempty string")
-		}
+	n := &templateLayoutNode{
+		TileRef:   yamlfile.Take[string](node, "tile_ref").V,
+		Kind:      yamlfile.Take[string](node, "kind").V,
+		Direction: yamlfile.Take[string](node, "direction").V,
+		Ratios:    yamlfile.Take[[]float64](node, "ratios").V,
+		Rows:      yamlfile.Take[uint32](node, "rows").V,
+		Cols:      yamlfile.Take[uint32](node, "cols").V,
+		RowRatios: yamlfile.Take[[]float64](node, "row_ratios").V,
+		ColRatios: yamlfile.Take[[]float64](node, "col_ratios").V,
 	}
-	if hasScratch {
-		if _, ok := raw["scratch"].(bool); !ok {
-			return cli.Usagef("scratch requires a boolean")
-		}
-		if tab.Scratch && (tab.WorkingDir != "" || hasExtras || tab.Worktree != "" || tab.BaseBranch != "") {
-			return cli.Usagef("scratch cannot be combined with a directory or Git setup")
-		}
+	for _, child := range node.Objects("children") {
+		n.Children = append(n.Children, readTemplateNode(child))
 	}
-	if hasExtras {
-		dirs, ok := raw["additional_dirs"].([]any)
-		if !ok {
-			return cli.Usagef("additional_dirs requires an array of strings")
-		}
-		for _, dir := range dirs {
-			if _, ok := dir.(string); !ok {
-				return cli.Usagef("each additional directory must be a string")
-			}
-		}
-		if tab.WorkingDir == "" {
-			return cli.Usagef("additional_dirs requires working_dir")
-		}
+	return n
+}
+
+// readTemplateTab takes only the keys that a tab of its type uses. So the key of another type is an unknown one.
+func readTemplateTab(o *yamlfile.Object) templateTab {
+	text := func(key string) string { return yamlfile.Take[string](o, key).V }
+	kind := yamlfile.Take[string](o, "type")
+	tab := templateTab{
+		TileRef:  text("tile_ref"),
+		Type:     strings.ToLower(strings.TrimSpace(kind.V)),
+		Title:    text("title"),
+		Pinned:   yamlfile.Take[bool](o, "pinned").V,
+		WorkerID: text("worker_id"),
 	}
-	return validateDirectoryList(tab.WorkingDir, tab.AdditionalDirs)
+	switch tab.Type {
+	case "agent":
+		o.Is("an agent tab")
+		tab.Spec = launchspec.Read(o)
+		message := yamlfile.Take[string](o, "initial_message")
+		tab.InitialMessage = message.V
+		if message.Set && strings.TrimSpace(message.V) == "" {
+			o.Fail(yamlfile.Errorf(message.Line, "initial_message is empty"))
+		}
+		if size := len(message.V); size > contracts.MaxAgentInputItemBytes {
+			o.Fail(yamlfile.Errorf(message.Line, "initial_message holds %d bytes; one message holds at most %d bytes", size, contracts.MaxAgentInputItemBytes))
+		}
+	case "terminal":
+		o.Is("a terminal tab")
+		tab.WorkingDir = yamlfile.TakePath(o, "working_dir")
+		tab.Scratch = yamlfile.Take[bool](o, "scratch")
+		tab.Git = launchspec.ReadGit(o)
+		tab.Shell, tab.InitialCommand = text("shell"), text("initial_command")
+	case "file":
+		o.Is("a file tab")
+		tab.WorkingDir = yamlfile.TakePath(o, "working_dir")
+		tab.Path = text("path")
+		tab.DisplayMode, tab.ViewMode, tab.DiffBase = text("display_mode"), text("view_mode"), text("diff_base")
+	default:
+		o.Fail(yamlfile.Errorf(cmp.Or(kind.Line, o.Line), "unsupported tab type %q (want agent, terminal, or file)", kind.V))
+	}
+	return tab
 }
 
 func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
-	if len(strings.TrimSpace(string(data))) == 0 {
+	var tmpl workspaceTemplate
+	err := yamlfile.Read(data, func(file *yamlfile.Object) { tmpl = readWorkspaceTemplate(file) })
+	if errors.Is(err, yamlfile.ErrEmpty) {
 		return nil, cli.Usagef("template input is empty")
 	}
-	var tmpl workspaceTemplate
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&tmpl); err != nil {
-		if errors.Is(err, io.EOF) {
-			return nil, cli.Usagef("template input is empty")
-		}
-		return nil, cli.Wrap(cli.CodeUsage, err, "parse workspace template")
+	if err != nil {
+		return nil, specError(err)
 	}
 	if tmpl.Version != 0 && tmpl.Version != 1 {
 		return nil, cli.Usagef("unsupported workspace template version %d (supported: 1)", tmpl.Version)
@@ -609,15 +663,12 @@ func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
 		if tab.TileRef != "" && !tileRefs[tab.TileRef] {
 			return nil, cli.Usagef("tabs[%d]: unknown tile_ref %q (not declared in tree or floating_windows)", i, tab.TileRef)
 		}
-		switch strings.ToLower(strings.TrimSpace(tab.Type)) {
-		case "agent":
-			if p := strings.TrimSpace(tab.Provider); p != "" {
-				if _, ok := agentlabels.ParseProvider(p); !ok {
-					return nil, cli.Usagef("tabs[%d]: unknown provider %q", i, p)
-				}
-			}
-		case "terminal":
-		case "file":
+		launch, err := tab.BuildWithoutRole(nil)
+		if err != nil {
+			return nil, specError(err)
+		}
+		tab.launch = launch
+		if tab.Type == "file" {
 			if strings.TrimSpace(tab.Path) == "" {
 				return nil, cli.Usagef("tabs[%d]: file tab requires path", i)
 			}
@@ -626,8 +677,6 @@ func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
 				return nil, cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
 			}
 			tab.presentation = pres
-		default:
-			return nil, cli.Usagef("tabs[%d]: unsupported tab type %q (want agent, terminal, or file)", i, tab.Type)
 		}
 	}
 	return &tmpl, nil
@@ -664,96 +713,141 @@ func canonicalPathDedupKey(path string) string {
 	return path
 }
 
-// preflightWorkspaceTemplateDirectories checks each extra-root grant on the
-// Worker that will receive it, before workspace apply changes the layout.
-// It returns the open per-worker channels so runWorkspaceApply can reuse them.
-func preflightWorkspaceTemplateDirectories(s *session, tabs templateTabs, workerIDs []string) (map[string]*persistentWorkerChannel, error) {
-	type workerDirectories struct {
-		channel   *persistentWorkerChannel
-		providers []*leapmuxv1.AvailableAgentProvider
-		stated    map[string]string
+type templateRolesResult struct {
+	roles []*leapmuxv1.MemoryRoleView
+	file  *leapmuxv1.RoleFile
+	err   error
+}
+
+// templateWorker is a Worker that gets tabs of a template. It reads providers once, and reads roles
+// once per working directory so tabs in different repositories see their own .leapmux/conf/roles.yaml.
+type templateWorker struct {
+	id                    string
+	s                     *session
+	channel               *persistentWorkerChannel
+	providers             func() ([]*leapmuxv1.AvailableAgentProvider, error)
+	cachedStore           *leapmuxv1.GetAccountStoreResponse
+	defaultProviderLoaded bool
+	defaultProvider       leapmuxv1.AgentProvider
+	rolesByDir            map[string]templateRolesResult
+	// canonical has the real path of each folder that the Worker checked.
+	canonical map[string]string
+}
+
+func newTemplateWorker(s *session, id string) *templateWorker {
+	channel := newPersistentWorkerChannel(s.c, id)
+	return &templateWorker{
+		id: id, s: s, channel: channel, canonical: map[string]string{}, rolesByDir: map[string]templateRolesResult{},
+		providers: sync.OnceValues(func() ([]*leapmuxv1.AvailableAgentProvider, error) {
+			return listAvailableProviders(s.ctx, channel.Call)
+		}),
 	}
-	workers := map[string]*workerDirectories{}
-	closeAll := func() {
-		for _, worker := range workers {
-			worker.channel.Close()
-		}
+}
+
+func (w *templateWorker) rolesFor(dir string) ([]*leapmuxv1.MemoryRoleView, *leapmuxv1.RoleFile, error) {
+	if cached, ok := w.rolesByDir[dir]; ok {
+		return cached.roles, cached.file, cached.err
 	}
+	roles, file, store, err := w.s.rolesOnWorker(func(method string, in, out proto.Message) error {
+		return w.channel.Call(w.s.ctx, method, in, out)
+	}, dir)
+	if store != nil {
+		w.cachedStore = store
+	}
+	w.rolesByDir[dir] = templateRolesResult{roles: roles, file: file, err: err}
+	return roles, file, err
+}
+
+// preflightTemplateTabs finds the role of each agent and checks each additional folder on the Worker that gets the tab,
+// before workspace apply changes the layout. It returns the prepared workers (channels + cached providers/store) so
+// runWorkspaceApply can reuse them without repeating RPCs.
+func preflightTemplateTabs(s *session, tabs []templateTab, workerIDs []string) (map[string]*templateWorker, error) {
+	workers := map[string]*templateWorker{}
 	for i := range tabs {
 		tab := &tabs[i]
-		if len(tab.AdditionalDirs) == 0 {
+		if len(tab.AdditionalDirs) == 0 && !tab.Role.Set {
 			continue
 		}
-		workerID := workerIDs[i]
-		worker, ok := workers[workerID]
+		worker, ok := workers[workerIDs[i]]
 		if !ok {
-			ch := newPersistentWorkerChannel(s.c, workerID)
-			var resp leapmuxv1.ListAvailableProvidersResponse
-			if err := ch.Call(s.ctx, leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,
-				&leapmuxv1.ListAvailableProvidersRequest{}, &resp); err != nil {
-				ch.Close()
-				closeAll()
+			worker = newTemplateWorker(s, workerIDs[i])
+			workers[worker.id] = worker
+		}
+		dir := roleDirForLaunch("", tab.launch)
+		launch, roleView, err := launchWithRole(&tab.Spec, nil, func(handle string) (*leapmuxv1.MemoryRoleView, error) {
+			roles, file, err := worker.rolesFor(dir)
+			if err != nil {
 				return nil, err
 			}
-			worker = &workerDirectories{
-				channel:   ch,
-				providers: resp.GetProviders(),
-				stated:    map[string]string{},
-			}
-			workers[workerID] = worker
+			return findMemoryRole(roles, file, handle)
+		})
+		rolePicksProvider := roleHasProvider(roleView.GetRole())
+		if err == nil && len(tab.AdditionalDirs) > 0 {
+			err = worker.checkFolders(s.ctx, i, launch, rolePicksProvider)
 		}
-		provider, err := parseProviderFlag(tab.Provider)
 		if err != nil {
-			closeAll()
+			for _, tw := range workers {
+				tw.channel.Close()
+			}
 			return nil, err
 		}
-		tab.resolvedProvider, err = directoryProvider(worker.providers, provider, false, false)
+		tab.launch = launch
+		tab.rolePicksProvider = rolePicksProvider
+	}
+	return workers, nil
+}
+
+// checkFolders chooses a program that takes additional folders (when the role leaves no program open),
+// and checks each folder of the agent in tabs[index].
+func (w *templateWorker) checkFolders(ctx context.Context, index int, launch *leapmuxv1.AgentLaunch, rolePicksProvider bool) error {
+	if launch.GetAgentProvider() != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || !rolePicksProvider {
+		providers, err := w.providers()
 		if err != nil {
-			closeAll()
-			return nil, cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
+			return err
 		}
-		seen := make(map[string]bool, 1+len(tab.AdditionalDirs))
-		for directoryIndex, path := range slices.Concat([]string{tab.WorkingDir}, tab.AdditionalDirs) {
-			if path != strings.TrimLeftFunc(path, unicode.IsSpace) || !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
-				closeAll()
-				return nil, cli.Usagef("tabs[%d]: directory %q contains an invalid character", i, path)
+		if launch.GetAgentProvider() == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+			if !w.defaultProviderLoaded {
+				w.defaultProvider = resolveLaunchDefaultProvider(ctx, w.channel.Call, isAgentTab(), providers, w.cachedStore)
+				w.defaultProviderLoaded = true
 			}
-			if directoryIndex != 0 && (path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`)) {
-				closeAll()
-				return nil, cli.Usagef("tabs[%d]: additional directory %q requires an absolute path", i, path)
-			}
-			canonical, cached := worker.stated[path]
-			if !cached {
-				var stat leapmuxv1.StatFileResponse
-				if err := worker.channel.Call(s.ctx, leapmuxv1connect.WorkerFileServiceStatFileProcedure,
-					&leapmuxv1.StatFileRequest{Path: path}, &stat); err != nil {
-					closeAll()
-					return nil, cli.Wrap(cli.FromError(err).Code, err, fmt.Sprintf("tabs[%d]: verify directory %q on Worker %s", i, path, workerID))
-				}
-				if !stat.GetInfo().GetIsDir() {
-					closeAll()
-					return nil, cli.Usagef("tabs[%d]: %q is not a directory", i, path)
-				}
-				canonical = stat.GetCanonicalPath()
-				if canonical == "" {
-					closeAll()
-					return nil, cli.Newf(cli.CodeInternal, "Worker %s did not return a canonical path for %q", workerID, path)
-				}
-				worker.stated[path] = canonical
-			}
-			dedupKey := canonicalPathDedupKey(canonical)
-			if seen[dedupKey] {
-				closeAll()
-				return nil, cli.Usagef("tabs[%d]: choose each directory only once (%q)", i, path)
-			}
-			seen[dedupKey] = true
+			launch.AgentProvider = w.defaultProvider
+		}
+		launch.AgentProvider, err = directoryProvider(providers, launch.GetAgentProvider(), false, false)
+		if err != nil {
+			return cli.Usagef("tabs[%d]: %s", index, cli.FromError(err).Message)
 		}
 	}
-	channels := make(map[string]*persistentWorkerChannel, len(workers))
-	for workerID, worker := range workers {
-		channels[workerID] = worker.channel
+	seen := make(map[string]bool, 1+len(launch.GetAdditionalDirs()))
+	for directoryIndex, path := range slices.Concat([]string{launch.GetWorkingDir()}, launch.GetAdditionalDirs()) {
+		if path != strings.TrimLeftFunc(path, unicode.IsSpace) || !utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+			return cli.Usagef("tabs[%d]: directory %q contains an invalid character", index, path)
+		}
+		if directoryIndex != 0 && (path == "~" || strings.HasPrefix(path, "~/") || strings.HasPrefix(path, `~\`)) {
+			return cli.Usagef("tabs[%d]: additional directory %q requires an absolute path", index, path)
+		}
+		canonical, cached := w.canonical[path]
+		if !cached {
+			var stat leapmuxv1.StatFileResponse
+			if err := w.channel.Call(ctx, leapmuxv1connect.WorkerFileServiceStatFileProcedure,
+				&leapmuxv1.StatFileRequest{Path: path}, &stat); err != nil {
+				return cli.Wrap(cli.FromError(err).Code, err, fmt.Sprintf("tabs[%d]: verify directory %q on Worker %s", index, path, w.id))
+			}
+			if !stat.GetInfo().GetIsDir() {
+				return cli.Usagef("tabs[%d]: %q is not a directory", index, path)
+			}
+			canonical = stat.GetCanonicalPath()
+			if canonical == "" {
+				return cli.Newf(cli.CodeInternal, "Worker %s did not return a canonical path for %q", w.id, path)
+			}
+			w.canonical[path] = canonical
+		}
+		dedupKey := canonicalPathDedupKey(canonical)
+		if seen[dedupKey] {
+			return cli.Usagef("tabs[%d]: choose each directory only once (%q)", index, path)
+		}
+		seen[dedupKey] = true
 	}
-	return channels, nil
+	return nil
 }
 
 func runWorkspaceApply(inv *cli.Invocation) (any, error) {
@@ -832,15 +926,19 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		}
 	}
 
-	preflightChannels, err := preflightWorkspaceTemplateDirectories(s, tmpl.Tabs, resolvedTabWorkers)
+	preflightWorkers, err := preflightTemplateTabs(s, tmpl.Tabs, resolvedTabWorkers)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
-		for _, ch := range preflightChannels {
-			ch.Close()
+		for _, tw := range preflightWorkers {
+			tw.channel.Close()
 		}
 	}()
+	titleWorkerID := defaultWorkerID
+	if titleWorkerID == "" && len(resolvedTabWorkers) > 0 {
+		titleWorkerID = resolvedTabWorkers[0]
+	}
 	var wsID string
 	created := false
 	if inv.Changed("workspace") {
@@ -850,17 +948,17 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 		}
 		wsID = target.ID
 		if inv.Changed("title") && title != "" {
-			if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure,
-				&leapmuxv1.RenameWorkspaceRequest{WorkspaceId: wsID, Title: title}, &leapmuxv1.RenameWorkspaceResponse{}); err != nil {
+			if title, err = s.renameWorkspace(wsID, title, titleWorkerID); err != nil {
 				return nil, err
 			}
 		}
 	} else {
-		var createResp leapmuxv1.CreateWorkspaceResponse
-		if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure, &leapmuxv1.CreateWorkspaceRequest{Title: title}, &createResp); err != nil {
+		workspace, err := s.createWorkspace(title, "", titleWorkerID)
+		if err != nil {
 			return nil, err
 		}
-		wsID = createResp.GetWorkspaceId()
+		reportMissingTitle(inv.Printer, workspace)
+		wsID, title = workspace.id, workspace.shownTitle()
 		created = true
 	}
 
@@ -902,6 +1000,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 	g.SetLimit(detailFanoutLimit)
 	for wi, workerID := range workerOrder {
 		items := tabsByWorker[workerID]
+		tw := preflightWorkers[workerID]
 		g.Go(func() error {
 			failedIdx := items[0].index
 			var (
@@ -915,58 +1014,54 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 					if tab.TileRef != "" {
 						tileID = tileMap[tab.TileRef]
 					}
-					var gitSetup *leapmuxv1.GitSetup
-					if tab.Worktree != "" {
-						gitSetup = &leapmuxv1.GitSetup{
-							Mode: &leapmuxv1.GitSetup_CreateWorktree{
-								CreateWorktree: &leapmuxv1.GitCreateWorktree{
-									Branch:     tab.Worktree,
-									BaseBranch: tab.BaseBranch,
-								},
-							},
-						}
-					}
-					switch strings.ToLower(strings.TrimSpace(tab.Type)) {
+					launch := tab.launch
+					switch tab.Type {
 					case "agent":
-						var provider leapmuxv1.AgentProvider
-						var perr error
-						if tab.resolvedProvider != 0 {
-							provider = tab.resolvedProvider
-						} else if strings.TrimSpace(tab.Provider) == "" {
+						if launch.GetAgentProvider() == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED && !tab.rolePicksProvider {
 							if !defaultProviderLoaded {
-								defaultProvider, perr = resolveProvider(gctx, "", w.Call)
+								var (
+									providers   []*leapmuxv1.AvailableAgentProvider
+									perr        error
+									cachedStore *leapmuxv1.GetAccountStoreResponse
+								)
+								if tw != nil {
+									providers, perr = tw.providers()
+									cachedStore = tw.cachedStore
+								} else {
+									providers, perr = listAvailableProviders(gctx, w.Call)
+								}
 								if perr != nil {
 									failedIdx = item.index
 									return perr
 								}
+								if tw != nil && tw.defaultProviderLoaded {
+									defaultProvider = tw.defaultProvider
+								} else {
+									defaultProvider = resolveLaunchDefaultProvider(gctx, w.Call, isAgentTab(), providers, cachedStore)
+								}
+								if defaultProvider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+									defaultProvider, perr = chooseDefaultProvider(providers)
+									if perr != nil {
+										failedIdx = item.index
+										return perr
+									}
+								}
 								defaultProviderLoaded = true
 							}
-							provider = defaultProvider
-						} else {
-							provider, perr = resolveProvider(gctx, tab.Provider, w.Call)
-							if perr != nil {
-								failedIdx = item.index
-								return perr
-							}
+							launch.AgentProvider = defaultProvider
 						}
-						opts := spawnOptions(tab.Model, tab.Effort, tab.PermissionMode)
-						maps.Copy(opts, tab.Options)
 						var initMsg *string
 						if tab.InitialMessage != "" {
 							m := tab.InitialMessage
 							initMsg = &m
 						}
 						res, perr := openAgentAndAddTab(gctx, s.c, w, openAgentArgs{
-							WorkspaceID: wsID,
-							WorkerID:    workerID,
-							TileID:      tileID,
-							Scratch:     tab.Scratch, AdditionalDirs: tab.AdditionalDirs,
-							Provider:       provider,
+							WorkspaceID:    wsID,
+							WorkerID:       workerID,
+							TileID:         tileID,
 							Title:          tab.Title,
-							Options:        opts,
-							WorkingDir:     tab.WorkingDir,
+							Launch:         launch,
 							InitialMessage: initMsg,
-							GitSetup:       gitSetup,
 							Position:       positionSpec{kind: positionLast},
 						})
 						if perr == nil && len(tab.AdditionalDirs) > 0 {
@@ -992,10 +1087,11 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 							WorkspaceID:    wsID,
 							WorkerID:       workerID,
 							TileID:         tileID,
-							WorkingDir:     tab.WorkingDir,
+							WorkingDir:     launch.GetWorkingDir(),
+							Scratch:        launch.GetScratch(),
 							Shell:          tab.Shell,
 							Title:          tab.Title,
-							GitSetup:       gitSetup,
+							GitSetup:       launch.GetGitSetup(),
 							InitialCommand: tab.InitialCommand,
 							Position:       positionSpec{kind: positionLast},
 						})
@@ -1022,7 +1118,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 						}
 						creation.Presentation = tab.presentation
 						regResp, ferr := registerTabPayload(gctx, w, leapmuxv1.TabType_TAB_TYPE_FILE, creation, &leapmuxv1.TabPayload{
-							WorkingDir: tab.WorkingDir,
+							WorkingDir: launch.GetWorkingDir(),
 							Kind: &leapmuxv1.TabPayload_File{
 								File: &leapmuxv1.FileTabPayload{FilePath: tab.Path},
 							},
@@ -1048,9 +1144,9 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 				return nil
 			}
 			var err error
-			if ch := preflightChannels[workerID]; ch != nil {
+			if tw != nil {
 				var w workerCall
-				w, err = ch.open(gctx)
+				w, err = tw.channel.open(gctx)
 				if err == nil {
 					err = runOnChannel(w)
 				}
@@ -1091,7 +1187,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 // each tab unpinned and puts a newly pinned tab last among the pinned tabs, so one
 // batch in template order keeps that order, also across Workers. A pin changes the
 // position, so the function reads the positions again.
-func pinTemplateTabs(lc *layoutCall, wsID string, tabs templateTabs, opened []openedTab) error {
+func pinTemplateTabs(lc *layoutCall, wsID string, tabs []templateTab, opened []openedTab) error {
 	var pins []*leapmuxv1.LayoutCommand
 	for i, tab := range tabs {
 		if tab.Pinned {

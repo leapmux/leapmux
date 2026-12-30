@@ -938,7 +938,7 @@ func TestCodexClearContextPublishesTheSwapInOrder(t *testing.T) {
 	a.threadID = "old-1"
 	a.additionalDirs = []string{"/second"}
 
-	sessionID, err := a.ClearContext()
+	sessionID, err := a.ClearContext("")
 
 	require.NoError(t, err)
 	assert.Equal(t, "fresh-1", sessionID)
@@ -990,7 +990,7 @@ func TestCodexClearContextCancelsARunningRetry(t *testing.T) {
 	armRetryableTurn(t, a, sink)
 	retry, err := a.BeginTurnRetry("turn-1", "gpt-5.5")
 	require.NoError(t, err)
-	_, err = a.ClearContext()
+	_, err = a.ClearContext("")
 	require.NoError(t, err)
 
 	assert.ErrorIs(t, retry.Replace(), errCodexTurnRetryCancelled)
@@ -1015,7 +1015,7 @@ func TestCodexClearContextWithdrawsTheTurnRetryOffer(t *testing.T) {
 	})
 	armRetryableTurn(t, a, sink)
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 
 	require.NoError(t, err)
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyTurnRetryOffer)
@@ -1065,7 +1065,7 @@ func TestCodexClearContextDropsThePendingTurnInput(t *testing.T) {
 	a.threadID = "old-1"
 	a.pendingStart = newCodexTurnStart("old-1", []map[string]any{{"type": "text", "text": "stale"}}, turnSettings{})
 
-	_, err := a.ClearContext()
+	_, err := a.ClearContext("")
 	require.NoError(t, err)
 	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"turn/started","params":{"threadId":"fresh-1","turn":{"id":"turn-9"}}}`)))
 

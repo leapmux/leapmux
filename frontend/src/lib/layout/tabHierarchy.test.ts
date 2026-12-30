@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { makeLayoutTab } from '~/test-support/layoutState'
 import { emptyLayoutState } from './state'
 import {
@@ -11,6 +12,9 @@ import {
   canSetTabParent,
   planTabClose,
 } from './tabHierarchy'
+
+/** The end of a turn of an agent that belongs to no quiet run. */
+const TURN_ENDED = { cause: AgentSettleCause.TURN_ENDED, quietTurnEnd: false }
 
 function hierarchyState(): LayoutState {
   return {
@@ -109,10 +113,10 @@ describe('tabHierarchy', () => {
 
   it('controls completion sound by unified attentionMode policy (NORMAL children notify, DELEGATED/MUTED/native stay silent)', () => {
     const state = hierarchyState()
-    expect(canNotifyOnTabCompletion(state, 'agent-root')).toBe(true)
-    expect(canNotifyOnTabCompletion(state, 'child-file')).toBe(true)
-    expect(canNotifyOnTabCompletion(state, 'native-sub')).toBe(false)
-    expect(canNotifyOnTabCompletion(null, 'agent-root')).toBe(false)
+    expect(canNotifyOnTabCompletion(state, 'agent-root', TURN_ENDED)).toBe(true)
+    expect(canNotifyOnTabCompletion(state, 'child-file', TURN_ENDED)).toBe(true)
+    expect(canNotifyOnTabCompletion(state, 'native-sub', TURN_ENDED)).toBe(false)
+    expect(canNotifyOnTabCompletion(null, 'agent-root', TURN_ENDED)).toBe(false)
 
     const withModes: LayoutState = {
       ...state,
@@ -128,8 +132,8 @@ describe('tabHierarchy', () => {
         },
       },
     }
-    expect(canNotifyOnTabCompletion(withModes, 'agent-root')).toBe(false)
-    expect(canNotifyOnTabCompletion(withModes, 'child-file')).toBe(false)
+    expect(canNotifyOnTabCompletion(withModes, 'agent-root', TURN_ENDED)).toBe(false)
+    expect(canNotifyOnTabCompletion(withModes, 'child-file', TURN_ENDED)).toBe(false)
   })
 
   it('silences optimistic mutes immediately while holding unconfirmed promotions until Hub confirms', () => {
@@ -150,22 +154,40 @@ describe('tabHierarchy', () => {
     }
 
     // Speculative NORMAL -> MUTED|DELEGATED takes effect at 0ms.
-    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'agent-root', confirmedNormal)).toBe(false)
-    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'child-file', confirmedNormal)).toBe(false)
+    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'agent-root', TURN_ENDED, confirmedNormal)).toBe(false)
+    expect(canNotifyOnTabCompletion(speculativeSuppressed, 'child-file', TURN_ENDED, confirmedNormal)).toBe(false)
 
     // Unconfirmed MUTED|DELEGATED -> NORMAL stays silent until confirmedState reflects NORMAL.
-    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', speculativeSuppressed)).toBe(false)
-    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', speculativeSuppressed)).toBe(false)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', TURN_ENDED, speculativeSuppressed)).toBe(false)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', TURN_ENDED, speculativeSuppressed)).toBe(false)
 
     // Once Hub confirms NORMAL, turn-end sound is allowed.
-    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', confirmedNormal)).toBe(true)
-    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', confirmedNormal)).toBe(true)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', TURN_ENDED, confirmedNormal)).toBe(true)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'child-file', TURN_ENDED, confirmedNormal)).toBe(true)
 
     // A brand-new speculative NORMAL tab not yet in confirmedState is allowed.
     const confirmedWithoutRoot: LayoutState = {
       ...confirmedNormal,
       tabs: { 'child-file': confirmedNormal.tabs['child-file']! },
     }
-    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', confirmedWithoutRoot)).toBe(true)
+    expect(canNotifyOnTabCompletion(confirmedNormal, 'agent-root', TURN_ENDED, confirmedWithoutRoot)).toBe(true)
+  })
+
+  it('silences the end of a quiet agent, and never its prompt, in each mode', () => {
+    const { TURN_ENDED: turn, PROCESS_EXIT: exit, INPUT_REQUIRED: input, UNSPECIFIED: unknown } = AgentSettleCause
+    const rings = (attentionMode: TabAttentionMode, cause: AgentSettleCause | undefined, quietTurnEnd: boolean | undefined) => {
+      const state = hierarchyState()
+      const tabs = { ...state.tabs, 'agent-root': { ...state.tabs['agent-root']!, attentionMode } }
+      return canNotifyOnTabCompletion({ ...state, tabs }, 'agent-root', { cause, quietTurnEnd })
+    }
+    for (const cause of [turn, exit, input, unknown, undefined]) {
+      expect(rings(TabAttentionMode.NORMAL, cause, false)).toBe(true)
+      expect(rings(TabAttentionMode.NORMAL, cause, undefined)).toBe(true)
+      expect(rings(TabAttentionMode.NORMAL, cause, true)).toBe(cause !== turn && cause !== exit)
+      for (const mode of [TabAttentionMode.DELEGATED, TabAttentionMode.MUTED]) {
+        expect(rings(mode, cause, false)).toBe(false)
+        expect(rings(mode, cause, true)).toBe(false)
+      }
+    }
   })
 })

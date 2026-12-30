@@ -60,6 +60,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     admin: false,
   },
   {
+    id: 'memory',
+    title: 'Memory',
+    category: 'memory',
+    admin: false,
+  },
+  {
     id: 'devtools',
     title: 'Developer Tools',
     category: 'devtools',

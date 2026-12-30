@@ -35,6 +35,43 @@ describe('useDelegatedFailOpen', () => {
     vi.useRealTimers()
   })
 
+  it('makes no alert for a prompt that a snooze hides, and one for the next escalation after the snooze', () => {
+    const activity = createAgentActivityStore()
+    activity.seedPublished('parent', AgentActivityState.WORKING)
+    const onFailOpenActivated = vi.fn()
+    let snoozed = true
+    const { dispose, monitor } = createRoot((dispose) => {
+      const monitor = useDelegatedFailOpen({
+        renderedTabs: () => [
+          renderedTab({ tabId: 'parent', tabType: TabType.AGENT }),
+          renderedTab({ tabId: 'child', tabType: TabType.AGENT, parentTabId: 'parent', attentionMode: TabAttentionMode.DELEGATED }),
+        ],
+        metadata: { get: () => ({ agentStatus: AgentStatus.ACTIVE }) },
+        getControlRequests: id => id === 'child' ? [{ id: 'req-1' }] : [],
+        agentActivityStore: activity,
+        isWorkerOnline: () => true,
+      })
+      monitor.useAlerts({ isLayoutBootstrapped: () => true, isWorkerBootstrapped: () => true, isSnoozed: id => id === 'child' && snoozed, onFailOpenActivated })
+      return { dispose, monitor }
+    })
+    const escalate = () => {
+      activity.apply('parent', AgentActivityState.WORKING)
+      activity.apply('parent', AgentActivityState.IDLE)
+      vi.advanceTimersByTime(5_000)
+      expect(monitor.isFailOpen('child')).toBe(true)
+    }
+    try {
+      escalate()
+      expect(onFailOpenActivated).not.toHaveBeenCalled()
+      snoozed = false
+      escalate()
+      expect(onFailOpenActivated).toHaveBeenCalledExactlyOnceWith('child')
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('fails open after 5s continuous IDLE grace, cancels when parent returns to WORKING, and triggers alert once', () => {
     let dispose!: () => void
     const h = createRoot((d) => {

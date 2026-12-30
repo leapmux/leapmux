@@ -6,7 +6,7 @@ import { retryUntilPass } from './helpers/retryUntilPass'
 import { chooseGitMode, closeDraftTab, createWorkspaceAndOpenLauncherAt, menuOptionTexts, setWorkingDir } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
-// NewWorkspaceDialog and GitOptions unit tests cover validation and mode selection.
+// TabLauncher and GitOptions unit tests cover validation and mode selection.
 // These cases retain the real directory picker, repository discovery, and refresh path.
 async function openBranchDialog(page: Page, token: string, repository: string) {
   await createWorkspaceAndOpenLauncherAt(page, token, repository)

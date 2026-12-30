@@ -17,12 +17,12 @@ import { MAX_PAGE_LIMIT } from '../../../src/generated/contracts/pagination'
 import { AgentForkSourceSchema, AgentProvider, PermissionPresetKind, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { TabInsertion } from '../../../src/generated/proto/leapmux/v1/tab_creation_pb'
-import {
-  WorkerTabService,
-} from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
+import { WorkerPrivateService } from '../../../src/generated/proto/leapmux/v1/worker_private_pb'
+import { WorkerTabService } from '../../../src/generated/proto/leapmux/v1/worker_tab_pb'
 import { DeleteWorkspaceResponseSchema } from '../../../src/generated/proto/leapmux/v1/workspace_pb'
 import { isObject } from '../../../src/lib/jsonPick'
 import { sleep } from '../../../src/lib/sleep'
+import { generateId } from '../../../src/lib/sync/id'
 import { solveCaptchaViaAPI } from './altcha'
 import { finishCleanup } from './cleanup'
 import { createTestChannelManager } from './e2e-channel'
@@ -462,14 +462,16 @@ export async function getWorkerId(hubUrl: string, cookie: string): Promise<strin
 }
 
 /**
- * Deregister a worker via the Connect API.
+ * Deregister a worker via the Connect API. The Hub refuses to remove the only copy of the workspace titles and the
+ * shared memory of an account without `acceptLastCopy`.
  */
 export async function deregisterWorkerViaAPI(
   hubUrl: string,
   cookie: string,
   workerId: string,
+  { acceptLastCopy = false }: { acceptLastCopy?: boolean } = {},
 ): Promise<void> {
-  await callHub(hubUrl, 'WorkerManagementService/DeregisterWorker', { workerId }, { cookie, operation: `deregisterWorkerViaAPI(${workerId})` })
+  await callHub(hubUrl, 'WorkerManagementService/DeregisterWorker', { workerId, acceptLastCopy }, { cookie, operation: `deregisterWorkerViaAPI(${workerId})` })
 }
 
 /**
@@ -856,26 +858,28 @@ export async function openAgentViaAPI(
           insertion: TabInsertion.LAST,
         },
       },
-      workingDir: workingDir ?? '',
-      additionalDirs: options.additionalDirs ?? [],
+      launch: {
+        workingDir: workingDir ?? '',
+        additionalDirs: options.additionalDirs ?? [],
+        ...(Object.keys(initialOptions).length > 0
+          ? { options: initialOptions }
+          : {}),
+        ...(options.agentProvider === undefined
+          ? {}
+          : { agentProvider: options.agentProvider }),
+        ...(options.permissionPreset === undefined || options.permissionPreset === PermissionPresetKind.UNSPECIFIED
+          ? {}
+          : { permissionPreset: options.permissionPreset }),
+        ...(options.gitSetup === undefined
+          ? {}
+          : { gitSetup: options.gitSetup }),
+      },
       ...(sessionSource !== undefined
         ? { sessionSource }
         : {}),
       ...(options.title
         ? { title: options.title }
         : {}),
-      ...(Object.keys(initialOptions).length > 0
-        ? { options: initialOptions }
-        : {}),
-      ...(options.agentProvider === undefined
-        ? {}
-        : { agentProvider: options.agentProvider }),
-      ...(options.permissionPreset === undefined || options.permissionPreset === PermissionPresetKind.UNSPECIFIED
-        ? {}
-        : { permissionPreset: options.permissionPreset }),
-      ...(options.gitSetup === undefined
-        ? {}
-        : { gitSetup: options.gitSetup }),
     },
   )
   if (!resp.agent) {
@@ -912,7 +916,9 @@ export async function openPinnedModeAgentViaAPI(
 // These call the hub's WorkspaceService directly via HTTP.
 
 /**
- * Create a workspace through WorkspaceService and return its ID.
+ * Create a workspace through WorkspaceService, give it its title, and return its ID.
+ * The Hub never sees the title. An online Worker of the user takes it and brings it to the others. An account without
+ * an online Worker gets a workspace without a title, as a user without a machine does.
  * Open the session subscription before creating the workspace, as the browser does.
  * The test then requires the hub to expand its subscription filter and broadcast the initial operations.
  * A subscription opened afterward would reload materialized state and hide lost operations for existing subscribers.
@@ -927,15 +933,22 @@ export async function createWorkspaceViaAPI(
   const { getUserEventsSubscription } = await import('./layoutSync')
   await getUserEventsSubscription(hubUrl, cookie)
 
-  const data = await callHub<{ workspaceId?: string, workspace?: { id?: string } }>(
+  const workspaceId = generateId()
+  await callHub(
     hubUrl,
     'WorkspaceService/CreateWorkspace',
-    { title },
+    { workspaceId },
     { cookie, operation: `createWorkspaceViaAPI(${JSON.stringify(title)})` },
   )
-  const workspaceId = data.workspaceId ?? data.workspace?.id
-  if (!workspaceId) {
-    throw new Error('createWorkspaceViaAPI: no workspace ID in response')
+  const [workerId] = await listOnlineWorkerIDsViaAPI(hubUrl, cookie)
+  if (workerId) {
+    const channel = await getTestChannel(hubUrl, cookie)
+    await channel.callWorker(workerId, WorkerPrivateService.method.setWorkspaceTitle, {
+      workspaceId,
+      title,
+      changeId: generateId(),
+      newWorkspace: true,
+    })
   }
   return workspaceId
 }
@@ -991,8 +1004,8 @@ export async function deleteWorkspaceViaAPI(
 export async function listWorkspacesViaAPI(
   hubUrl: string,
   cookie: string,
-): Promise<{ id: string, title: string }[]> {
-  const data = await callHub<{ workspaces?: Array<{ id: string, title: string }> }>(
+): Promise<{ id: string }[]> {
+  const data = await callHub<{ workspaces?: Array<{ id: string }> }>(
     hubUrl,
     'WorkspaceService/ListWorkspaces',
     {},
@@ -1002,7 +1015,38 @@ export async function listWorkspacesViaAPI(
 }
 
 /**
- * Delete all workspaces of the authenticated user through the hub.
+ * Watch the workspaces of a user from now on, and list the ones that a test creates.
+ * The Hub does not know a title, so a test cannot find its workspace by the title.
+ */
+export async function trackCreatedWorkspaces(hubUrl: string, cookie: string) {
+  const known = new Set((await listWorkspacesViaAPI(hubUrl, cookie)).map(row => row.id))
+  const created = async () => (await listWorkspacesViaAPI(hubUrl, cookie)).map(row => row.id).filter(id => !known.has(id))
+  return {
+    /** The IDs of the workspaces that exist now and did not exist at the start. */
+    created,
+    deleteAll: async () => finishCleanup((await created()).map(id => deleteWorkspaceViaAPI(hubUrl, cookie, id))),
+  }
+}
+
+/** List the archived workspaces of the authenticated user, which `listWorkspacesViaAPI` leaves out. The Hub gives them in pages. */
+async function listArchivedWorkspacesViaAPI(hubUrl: string, cookie: string): Promise<{ id: string }[]> {
+  const archived: { id: string }[] = []
+  let cursor = ''
+  do {
+    const answer: { workspaces?: Array<{ id: string }>, page?: { nextCursor?: string } } = await callHub(
+      hubUrl,
+      'WorkspaceService/ListArchivedWorkspaces',
+      { page: { cursor } },
+      { cookie, operation: 'listArchivedWorkspacesViaAPI' },
+    )
+    archived.push(...answer.workspaces ?? [])
+    cursor = answer.page?.nextCursor ?? ''
+  } while (cursor !== '')
+  return archived
+}
+
+/**
+ * Delete all workspaces of the authenticated user through the hub, also the archived ones.
  * The function starts every delete, waits for all of them, and then throws one `AggregateError` that holds each
  * failure. `deleteWorkspaceViaAPI` accepts a workspace that is already gone and skips an offline Worker, so a failure
  * that remains is a real fault. A workspace that the reset leaves behind changes the sidebar of a later test.
@@ -1011,8 +1055,8 @@ export async function deleteAllWorkspacesViaAPI(
   hubUrl: string,
   cookie: string,
 ): Promise<void> {
-  const workspaces = await listWorkspacesViaAPI(hubUrl, cookie)
-  await finishCleanup(workspaces.map(workspace => deleteWorkspaceViaAPI(hubUrl, cookie, workspace.id)))
+  const workspaces = await Promise.all([listWorkspacesViaAPI(hubUrl, cookie), listArchivedWorkspacesViaAPI(hubUrl, cookie)])
+  await finishCleanup(workspaces.flat().map(workspace => deleteWorkspaceViaAPI(hubUrl, cookie, workspace.id)))
 }
 
 /** One hub setting that holds a stored value, as `ListSettings` reports it. The hub redacts each secret in `valueJson`. */

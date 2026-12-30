@@ -11,7 +11,9 @@ import {
   TRAY_ON_MINIMIZE_TRAY,
 } from '~/generated/contracts/desktop'
 import { SUPPORTED_EXTERNAL_APP_IDS } from '~/generated/contracts/external-apps'
+import { MEMORY_NO_IMPORT_PROGRAMS, MEMORY_SWITCH_TEXT } from '~/generated/contracts/memory'
 import {
+  SETTING_KEY_COMPACT_INDENTATION,
   SETTING_KEY_CONFIRM_UNTRUSTED_LINKS,
   SETTING_KEY_DIRECTORY_PICKER_SHOW_HIDDEN,
   SETTING_KEY_EXPAND_AGENT_THOUGHTS,
@@ -34,7 +36,9 @@ import { canSeeThroughWindow } from '~/lib/seeThroughWindow'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isAutoAuthenticated, isDesktopApp, isSoloMode } from '~/lib/systemInfo'
+import { memory } from '~/stores/memory.store'
 import { themeLabel, THEMES } from '~/styles/themes'
+import { compactTreeIndentPx, treeIndentPx } from '~/styles/tokens'
 import { browserToggle, CUSTOM_EDITOR_OWNS_ITS_VALUE, dualFontHalf, dualScalar } from './bindings'
 import { requestDesktopNotifications } from './desktopNotifications'
 
@@ -306,6 +310,16 @@ export const browserSettings: BrowserSettingDecl[] = [
     bind: prefs => dualScalar(prefs.dual.diffView),
   },
   {
+    id: 'appearance.compactIndentation',
+    protoKey: SETTING_KEY_COMPACT_INDENTATION,
+    label: 'Compact indentation',
+    help: `Indents each level of the trees in the sidebars by ${compactTreeIndentPx} pixels instead of ${treeIndentPx}.`,
+    keywords: ['tree', 'indent', 'sidebar', 'files', 'workspaces', 'narrow', 'space'],
+    scope: 'dual',
+    sentinel: 'nullable',
+    bind: prefs => dualScalar(prefs.dual.compactIndentation),
+  },
+  {
     id: 'appearance.uiFonts',
     protoKey: 'ui_fonts',
     protoField: 'enabled',
@@ -474,6 +488,28 @@ export const browserSettings: BrowserSettingDecl[] = [
     bind: prefs => dualScalar(prefs.dual.steerOnSend),
   },
   {
+    id: 'agents.launchDefaults',
+    category: 'agents',
+    label: 'Launch defaults',
+    keywords: [
+      'agent',
+      'agents',
+      'model',
+      'effort',
+      'permissions',
+      'defaults',
+      'launch',
+      'smart',
+      'bypass',
+      'approval',
+      'automation',
+    ],
+    scope: 'account',
+    control: { kind: 'custom', id: 'launchDefaults' },
+    sentinel: 'nullable',
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
     id: 'agents.diagnostics',
     category: 'agents',
     label: 'Agents on your Workers',
@@ -537,6 +573,60 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.showComposerStatusBar),
+  },
+
+  // --- Memory ---
+  // The machines of the user keep all of it, so no row has a `protoKey`.
+  {
+    id: 'memory.shared',
+    category: 'memory',
+    label: 'Shared memory',
+    help: MEMORY_SWITCH_TEXT,
+    keywords: ['memory', 'remember', 'notes', 'agents', 'share'],
+    scope: 'account',
+    control: { kind: 'custom', id: 'memorySwitch' },
+    sentinel: 'nullable',
+    hidden: () => memory() === undefined,
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
+    id: 'memory.import',
+    category: 'memory',
+    label: 'Their own memories',
+    help: [
+      'Most agent programs keep notes of their own on your machines. Other agents see them only after you import them.',
+      MEMORY_NO_IMPORT_PROGRAMS && `LeapMux has no import for the notes of ${MEMORY_NO_IMPORT_PROGRAMS} yet.`,
+    ].filter(Boolean).join(' '),
+    keywords: ['import', 'notes', 'export', 'file', 'backup'],
+    scope: 'action',
+    control: { kind: 'custom', id: 'memoryImport' },
+    sentinel: 'nullable',
+    hidden: () => memory() === undefined,
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
+    id: 'memory.machines',
+    category: 'memory',
+    label: 'Where LeapMux keeps it',
+    help: 'Each of your machines keeps the whole memory and the titles of your workspaces in its own database, as readable text. The Hub only passes on sealed changes.',
+    keywords: ['worker', 'machine', 'copy', 'backup', 'titles', 'up to date'],
+    scope: 'action',
+    control: { kind: 'custom', id: 'memoryMachines' },
+    sentinel: 'nullable',
+    hidden: () => memory() === undefined,
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
+    id: 'memory.entries',
+    category: 'memory',
+    label: 'Entries',
+    help: 'Read, edit, and move what your agents know.',
+    keywords: ['memory', 'roles', 'instructions', 'history', 'deleted'],
+    scope: 'action',
+    control: { kind: 'custom', id: 'memoryEntries' },
+    sentinel: 'nullable',
+    hidden: () => memory() === undefined,
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },
 
   // --- Terminal ---
@@ -1040,6 +1130,25 @@ export const browserSettings: BrowserSettingDecl[] = [
   },
 
   // --- Shortcuts ---
+  {
+    id: 'shortcuts.doubleTapShift',
+    category: 'shortcuts',
+    label: 'Open the command palette with Shift Shift',
+    help: 'Press Shift twice quickly. This setting applies to this device only.',
+    keywords: [
+      'command',
+      'palette',
+      'shift',
+      'double',
+      'tap',
+      'search',
+    ],
+    scope: 'browser',
+    control: { kind: 'toggle' },
+    sentinel: 'default-on',
+    bind: prefs => browserToggle(prefs.doubleTapShiftCommandPalette, prefs.setDoubleTapShiftCommandPalette),
+    resetBrowser: prefs => prefs.setDoubleTapShiftCommandPalette(true),
+  },
   {
     id: 'shortcuts.keybindings',
     protoKey: 'keybindings',

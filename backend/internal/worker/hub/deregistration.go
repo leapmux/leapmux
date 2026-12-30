@@ -14,8 +14,10 @@ import (
 )
 
 // Deregister removes the worker its token identifies from the Hub. The
-// empty request is deliberate: the token is the only identity, so a
-// caller cannot name another worker.
+// request has no worker ID on purpose: the token is the only identity, so
+// a caller cannot specify another worker. The Hub refuses the only machine
+// with the workspace titles and the shared memory, unless acceptLastCopy
+// says that the user accepts the loss.
 //
 // The caller removes its LOCAL credentials only after this succeeds. An
 // uncertain outcome -- a transport failure, a cancellation, an
@@ -24,14 +26,14 @@ import (
 // deletion happened. A repeated call is safe: the Hub accepts one for
 // the same retained deleted row, so a retry whose first half succeeded
 // completes the second half instead of wedging.
-func Deregister(ctx context.Context, endpoint *hubtransport.Endpoint, token string) error {
-	return deregisterWithClient(ctx, newConnectorClient(endpoint), token)
+func Deregister(ctx context.Context, endpoint *hubtransport.Endpoint, token string, acceptLastCopy bool) error {
+	return deregisterWithClient(ctx, newConnectorClient(endpoint), token, acceptLastCopy)
 }
 
-func deregisterWithClient(ctx context.Context, client leapmuxv1connect.WorkerConnectorServiceClient, token string) error {
+func deregisterWithClient(ctx context.Context, client leapmuxv1connect.WorkerConnectorServiceClient, token string, acceptLastCopy bool) error {
 	callCtx, info := connect.NewClientContext(ctx)
 	info.RequestHeader().Set("Authorization", "Bearer "+token)
-	if _, err := client.DeregisterSelf(callCtx, &leapmuxv1.DeregisterSelfRequest{}); err != nil {
+	if _, err := client.DeregisterSelf(callCtx, &leapmuxv1.DeregisterSelfRequest{AcceptLastCopy: acceptLastCopy}); err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("deregistration was cancelled before the hub confirmed it: %w", errors.Join(ctx.Err(), err))
 		}

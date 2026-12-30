@@ -233,7 +233,7 @@ func TestPiClearContextDropsPendingSteers(t *testing.T) {
 		return nil, true, ""
 	})
 	require.NoError(t, agenttest.SteerInput(rig.agent, agent.SteerRequest{Content: "guide"}))
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.NoError(t, err)
 	assert.Equal(t, []agenttest.SteerEchoReport{{Outcome: agent.SteerOutcomeDropped, Count: 1}}, sink.SteerEchoReports())
 }
@@ -250,7 +250,7 @@ func TestPiClearContextKeepsSteersWhenCancelled(t *testing.T) {
 		return json.RawMessage(`{"disposition":"queued"}`), true, ""
 	})
 	require.NoError(t, agenttest.SteerInput(rig.agent, agent.SteerRequest{Content: "guide"}))
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.ErrorIs(t, err, agent.ErrContextClearCancelled)
 	assert.Empty(t, sink.SteerEchoReports())
 	rig.agent.HandleOutput([]byte(`{"type":"message_end","message":{"role":"user","content":"guide"}}`))
@@ -273,7 +273,7 @@ func TestPiClearContextDropsSteersEvenWhenTheNewStateReadFails(t *testing.T) {
 		}
 	})
 	require.NoError(t, agenttest.SteerInput(rig.agent, agent.SteerRequest{Content: "guide"}))
-	_, err := rig.agent.ClearContext()
+	_, err := rig.agent.ClearContext("")
 	require.ErrorContains(t, err, "state unavailable")
 	assert.Equal(t, []agenttest.SteerEchoReport{{Outcome: agent.SteerOutcomeDropped, Count: 1}}, sink.SteerEchoReports())
 }
@@ -759,7 +759,7 @@ func TestPiResolveAndDropIdentifiedSteersOrderAndIdempotency(t *testing.T) {
 			}
 			return nil, true, ""
 		})
-		_, err := rig.agent.ClearContext()
+		_, err := rig.agent.ClearContext("")
 		require.NoError(t, err)
 		assert.Equal(t, []agent.SteerResolution{
 			{InputID: "in-1", AttemptID: "att-1", Outcome: agent.SteerOutcomeDropped},

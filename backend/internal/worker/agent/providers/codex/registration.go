@@ -33,8 +33,8 @@ const (
 // profile. The static option group offers these three, and a live catalog gives
 // them the same names, so a profile reads the same before and after discovery.
 var codexBuiltinProfiles = []*leapmuxv1.AvailableOption{
-	{Id: ProfileWorkspace, Name: "Workspace", Description: "Read and edit files in the workspace, and run commands. Network access and edits outside the workspace need approval."},
-	{Id: ProfileReadOnly, Name: "Read Only", Description: "Read files in the workspace. Edits and network access need approval."},
+	{Id: ProfileWorkspace, Name: "Workspace", Description: "Read and edit files in the working folder, and run commands. Network access and edits outside the working folder need approval."},
+	{Id: ProfileReadOnly, Name: "Read Only", Description: "Read files in the working folder. Edits and network access need approval."},
 	{Id: ProfileDangerFullAccess, Name: "Full Access", Description: "Edit any file and use the network, with no sandbox."},
 }
 
@@ -119,6 +119,8 @@ func codexPermissionPresets() agent.PermissionPresets {
 // its agents runs.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:              agent.MemorySupport{StartText: agent.MemoryStartNative, KeepsBlocks: true},
+		OwnMemory:           agent.OwnMemory{StartsWithout: true, Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, DifferentDirectory: true, NewWorktree: true},
 		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, CheckAtStart: true, Fork: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,

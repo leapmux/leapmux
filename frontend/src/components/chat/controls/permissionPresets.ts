@@ -1,6 +1,6 @@
 import type { Accessor } from 'solid-js'
 import type { PermissionPresetController, PermissionPresetKind, ProviderPermissionPresets } from '../providerSettings'
-import type { ActionsProps } from './types'
+import type { ActionsProps, ControlAnswerResult } from './types'
 import type { PillOptions, PillOptionSpec } from '~/components/common/pillOptions'
 
 import { Minus } from 'lucide-solid'
@@ -142,12 +142,13 @@ export function applyPermissionPreset(
  * Send the permission response before applying the selected preset.
  * A provider can restart for the settings change.
  * Its old session must receive the response before that restart.
+ * The preset belongs to the approval, so it stays as it is when somebody else answered before, perhaps with a refusal.
  */
 export async function respondThenApplyPermissionPreset(
-  response: Promise<void>,
+  response: Promise<ControlAnswerResult>,
   presets: PermissionPresetController | undefined,
   choice: PermissionPresetChoice,
 ): Promise<void> {
-  await response
-  await applyPermissionPreset(presets, choice)
+  if (await response === 'answered')
+    await applyPermissionPreset(presets, choice)
 }

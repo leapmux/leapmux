@@ -14,12 +14,17 @@ func sendInterruptError(sender channel.ResponseWriter, err error) {
 	if err == nil {
 		return
 	}
+	var status *rpcStatusError
 	var unavailable *agent.InterruptUnavailableError
 	switch {
+	case errors.As(err, &status):
+		sendStatusError(sender, status)
+	case errors.Is(err, errAgentPublicationClosed):
+		sendNotFoundError(sender, err.Error())
 	case errors.Is(err, agent.ErrAgentNotFound):
 		sendNotFoundError(sender, "agent not found or not running")
 	case errors.Is(err, agent.ErrChildOperationUnsupported):
-		sendFailedPrecondition(sender, "this subagent cannot be interrupted")
+		sendFailedPrecondition(sender, childInterruptRefusal)
 	case errors.Is(err, agent.ErrChildRouteNotReady):
 		// An owner restart can leave the child route temporarily unavailable.
 		sendUnavailable(sender, "subagent route is not ready in the running owner process; retry")

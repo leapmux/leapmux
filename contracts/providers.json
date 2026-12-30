@@ -1,5 +1,5 @@
 {
-  "_readme": "This contract supplies AgentProvider display names, CLI aliases, and the executable names that a Worker probes to find each agent, the preferred one first. A Worker starts the first name that the login shell finds. Codex's second name is the full Rust host triple that `cargo install` gives the program on Windows. The generator checks every non-UNSPECIFIED proto value and emits Go and TypeScript tables. The Worker's locators, the site's agent pages, and the E2E scenarios read the executables from here. Runtime goal state and supported actions determine whether LeapMux shows a goal card.",
+  "_readme": "This contract supplies AgentProvider display names, CLI aliases, permission capability flags, and the executable names that a Worker probes to find each agent, the preferred one first. A Worker starts the first name that the login shell finds. Codex's second name is the full Rust host triple that `cargo install` gives the program on Windows. The generator checks every non-UNSPECIFIED proto value and emits Go and TypeScript tables. The Worker's locators, the site's agent pages, and the E2E scenarios read the executables from here. Runtime goal state and supported actions determine whether LeapMux shows a goal card.",
   "providers": {
     "AGENT_PROVIDER_CLAUDE_CODE": {
       "displayName": "Claude Code",
@@ -9,7 +9,8 @@
       ],
       "parseAliases": [
         "claude"
-      ]
+      ],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_CODEX": {
       "displayName": "Codex",
@@ -18,7 +19,8 @@
         "codex",
         "codex-x86_64-pc-windows-msvc"
       ],
-      "parseAliases": []
+      "parseAliases": [],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_GITHUB_COPILOT": {
       "displayName": "GitHub Copilot",
@@ -28,7 +30,8 @@
       ],
       "parseAliases": [
         "Copilot"
-      ]
+      ],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_OPENCODE": {
       "displayName": "OpenCode",
@@ -36,7 +39,8 @@
       "executables": [
         "opencode"
       ],
-      "parseAliases": []
+      "parseAliases": [],
+      "hasSmartPermissions": false
     },
     "AGENT_PROVIDER_PI": {
       "displayName": "Pi",
@@ -44,7 +48,9 @@
       "executables": [
         "pi"
       ],
-      "parseAliases": []
+      "parseAliases": [],
+      "hasSmartPermissions": false,
+      "neverAsksForPermission": true
     },
     "AGENT_PROVIDER_ZCODE": {
       "displayName": "ZCode",
@@ -54,7 +60,8 @@
       ],
       "parseAliases": [
         "glm"
-      ]
+      ],
+      "hasSmartPermissions": false
     },
     "AGENT_PROVIDER_OH_MY_PI": {
       "displayName": "Oh My Pi",
@@ -64,7 +71,8 @@
       ],
       "parseAliases": [
         "omp"
-      ]
+      ],
+      "hasSmartPermissions": false
     },
     "AGENT_PROVIDER_GROK_BUILD": {
       "displayName": "Grok Build",
@@ -74,7 +82,8 @@
       ],
       "parseAliases": [
         "grok"
-      ]
+      ],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_QODER": {
       "displayName": "Qoder CLI",
@@ -84,7 +93,8 @@
       ],
       "parseAliases": [
         "qodercli"
-      ]
+      ],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_COMMAND_CODE": {
       "displayName": "Command Code",
@@ -97,7 +107,8 @@
       "parseAliases": [
         "commandcode",
         "cmdc"
-      ]
+      ],
+      "hasSmartPermissions": false
     },
     "AGENT_PROVIDER_MUSE_CODE": {
       "displayName": "Muse Code",
@@ -107,7 +118,8 @@
       ],
       "parseAliases": [
         "muse"
-      ]
+      ],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_ANTIGRAVITY_CLI": {
       "displayName": "Antigravity CLI",
@@ -118,7 +130,8 @@
       "parseAliases": [
         "agy",
         "antigravity"
-      ]
+      ],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_DEVIN": {
       "displayName": "Devin",
@@ -126,7 +139,8 @@
       "executables": [
         "devin"
       ],
-      "parseAliases": []
+      "parseAliases": [],
+      "hasSmartPermissions": true
     },
     "AGENT_PROVIDER_HERMES": {
       "displayName": "Hermes",
@@ -134,7 +148,8 @@
       "executables": [
         "hermes"
       ],
-      "parseAliases": []
+      "parseAliases": [],
+      "hasSmartPermissions": false
     },
     "AGENT_PROVIDER_DEEPSEEK_HARNESS": {
       "displayName": "DeepSeek Harness",
@@ -144,7 +159,8 @@
       ],
       "parseAliases": [
         "dsh"
-      ]
+      ],
+      "hasSmartPermissions": true
     }
   }
 }

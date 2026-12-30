@@ -490,7 +490,7 @@ func TestIDPrefix_WorkspaceAndSectionServices(t *testing.T) {
 		{wsOther, alice.ID, "WS Other"},
 	} {
 		require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-			ID: ws.id, OwnerUserID: userid.MustNew(ws.owner), Title: ws.title, RootNodeID: "root-" + ws.id,
+			ID: ws.id, OwnerUserID: userid.MustNew(ws.owner), RootNodeID: "root-" + ws.id,
 		}))
 	}
 

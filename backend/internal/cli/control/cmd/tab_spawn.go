@@ -10,7 +10,6 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/optionids"
 	"google.golang.org/protobuf/types/known/emptypb"
 )
 
@@ -23,25 +22,20 @@ type openAgentArgs struct {
 	WorkspaceID   string
 	WorkerID      string
 	TileID        string
-	Provider      leapmuxv1.AgentProvider
 	Title         string
-	// Options holds the initial provider option map (model, effort,
-	// permission mode, and provider-specific axes) applied at launch.
-	Options map[string]string
-	// PermissionPreset asks the Worker to add the options of a standard
-	// permission preset to Options. UNSPECIFIED adds none.
-	PermissionPreset          leapmuxv1.PermissionPresetKind
-	PreferredPermissionPreset leapmuxv1.PermissionPresetKind
-	WorkingDir                string
-	Scratch                   bool
-	AdditionalDirs            []string
-	InitialMessage            *string
+	// Launch holds what the caller selected for the agent. Nil selects nothing,
+	// and the Worker then uses its defaults.
+	//
+	// RoleId and WithoutWorkspaceMemory are absent when nobody stated them. A fork
+	// then gets what its source has, and every other agent has no role and gets the
+	// memory of the workspace. An empty RoleId means no role.
+	Launch         *leapmuxv1.AgentLaunch
+	RoleAgent      *leapmuxv1.RoleAgent
+	InitialMessage *string
 	// SessionID resumes the agent's earlier session (`--resume`).
 	SessionID string
 	// ForkSource identifies the source agent whose conversation history is forked.
 	ForkSource *leapmuxv1.AgentForkSource
-	// GitSetup prepares the working directory; nil uses it as it is.
-	GitSetup *leapmuxv1.GitSetup
 	// Position spec captures the caller's --first / --last /
 	// --before / --after intent. The Hub resolves its committed rank.
 	Position positionSpec
@@ -53,33 +47,14 @@ type openAgentArgs struct {
 	BeforeSend func(*leapmuxv1.OpenAgentRequest) error
 }
 
-// spawnOptions builds the OpenAgent initial option map from the CLI's --model / --effort /
-// --permission-mode flags, omitting empty values so the worker fills provider defaults. The
-// permission mode rides in here -- applied at LAUNCH alongside model/effort (resolveProviderDefaults
-// for the catalog providers, the startup permission-mode apply for ACP) -- rather than via a
-// redundant post-spawn UpdateAgentSettings that would re-set the already-applied mode (and, for a
-// provider that applies the mode via restart, force a spawn-time relaunch). This treats permission
-// mode uniformly with every other axis, closing the last special-cased seam in the spawn path.
-func spawnOptions(model, effort, permissionMode string) map[string]string {
-	options := map[string]string{}
-	if model != "" {
-		options[optionids.Model] = model
-	}
-	if effort != "" {
-		options[optionids.Effort] = effort
-	}
-	if permissionMode != "" {
-		options[optionids.PermissionMode] = permissionMode
-	}
-	return options
-}
-
 // openAgentResult is what openAgentAndAddTab emits on success.
 type openAgentResult struct {
-	Agent         *leapmuxv1.AgentInfo
-	TileID        string
-	Position      string
-	AttentionMode leapmuxv1.TabAttentionMode
+	Agent            *leapmuxv1.AgentInfo
+	TileID           string
+	Position         string
+	AttentionMode    leapmuxv1.TabAttentionMode
+	PermissionPreset leapmuxv1.PermissionPresetKind
+	RoleView         *leapmuxv1.MemoryRoleView
 }
 
 // resolveTabCreation captures placement before the Worker admits creation.
@@ -163,20 +138,15 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 	if args.SessionID != "" && args.ForkSource != nil {
 		return nil, cli.Usagef("cannot both resume a session and fork from an agent")
 	}
-	opts := args.Options
-	if opts == nil {
-		opts = map[string]string{}
+	launch := args.Launch
+	if launch == nil {
+		launch = &leapmuxv1.AgentLaunch{}
 	}
 	request := &leapmuxv1.OpenAgentRequest{
-		Creation:                  creation,
-		AgentProvider:             args.Provider,
-		Options:                   opts,
-		PermissionPreset:          args.PermissionPreset,
-		PreferredPermissionPreset: args.PreferredPermissionPreset,
-		Title:                     args.Title,
-		WorkingDir:                args.WorkingDir,
-		Scratch:                   args.Scratch, AdditionalDirs: args.AdditionalDirs,
-		GitSetup:       args.GitSetup,
+		Creation:       creation,
+		Launch:         launch,
+		RoleAgent:      args.RoleAgent,
+		Title:          args.Title,
 		InitialMessage: args.InitialMessage,
 	}
 	switch {
@@ -205,10 +175,11 @@ func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args 
 		return nil, cli.Newf(cli.CodeInternal, "the Worker returned a different agent identity")
 	}
 	return &openAgentResult{
-		Agent:         response.GetAgent(),
-		TileID:        response.GetPublication().GetTileId(),
-		Position:      response.GetPublication().GetPosition(),
-		AttentionMode: response.GetPublication().GetAttentionMode(),
+		Agent:            response.GetAgent(),
+		TileID:           response.GetPublication().GetTileId(),
+		Position:         response.GetPublication().GetPosition(),
+		AttentionMode:    response.GetPublication().GetAttentionMode(),
+		PermissionPreset: response.GetPermissionPreset(),
 	}, nil
 }
 
@@ -223,6 +194,9 @@ type openTerminalArgs struct {
 	WorkerID      string
 	TileID        string
 	WorkingDir    string
+	// Scratch starts the terminal in a new scratch folder of the Worker. The Worker
+	// refuses it together with a directory or a Git setup.
+	Scratch       bool
 	Shell         string
 	ShellStartDir string
 	Cols          uint32
@@ -243,7 +217,7 @@ type openTerminalArgs struct {
 // terminalOpenRequest carries one immutable ordinary-tab creation intent.
 // Zero Cols/Rows let the Worker apply its default dimensions before attachment.
 func terminalOpenRequest(args openTerminalArgs, creation *leapmuxv1.TabCreation) *leapmuxv1.OpenTerminalRequest {
-	return &leapmuxv1.OpenTerminalRequest{WorkingDir: args.WorkingDir, Shell: args.Shell, ShellStartDir: args.ShellStartDir, Cols: args.Cols, Rows: args.Rows, Title: args.Title, GitSetup: args.GitSetup, InitialCommand: args.InitialCommand, Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creation}}
+	return &leapmuxv1.OpenTerminalRequest{WorkingDir: args.WorkingDir, Scratch: args.Scratch, Shell: args.Shell, ShellStartDir: args.ShellStartDir, Cols: args.Cols, Rows: args.Rows, Title: args.Title, GitSetup: args.GitSetup, InitialCommand: args.InitialCommand, Target: &leapmuxv1.OpenTerminalRequest_Creation{Creation: creation}}
 }
 
 type openTerminalResult struct {

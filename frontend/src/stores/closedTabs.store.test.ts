@@ -276,6 +276,8 @@ describe('closedTabItemFromTab', () => {
       title: 'Feature Agent',
       optionValues: { model: 'claude-opus-4-6' },
       additionalDirs: ['/extra'],
+      roleId: 'on-call',
+      withoutWorkspaceMemory: true,
       scratchId: 'scr-1',
       tileId: 'tile-1',
     }
@@ -292,6 +294,8 @@ describe('closedTabItemFromTab', () => {
       resumeSessionId: 'handle-1',
       options: { model: 'claude-opus-4-6' },
       additionalDirs: ['/extra'],
+      roleId: 'on-call',
+      withoutWorkspaceMemory: true,
       scratch: true,
       tileId: 'tile-1',
     })
@@ -486,6 +490,7 @@ describe('closedTabItemFromTab', () => {
       fileDiffBase: 'head-vs-working',
       displayMode: 'split',
       fileOpenSource: 'changed',
+      fileBaseRef: 'refs/heads/release/1.4',
     }
     expect(closedTabItemFromTab(file)).toEqual({
       kind: 'file',
@@ -498,7 +503,10 @@ describe('closedTabItemFromTab', () => {
       fileDiffBase: 'head-vs-working',
       displayMode: 'split',
       fileOpenSource: 'changed',
+      fileBaseRef: 'refs/heads/release/1.4',
     })
+    const withoutBase = closedTabItemFromTab({ ...file, fileBaseRef: undefined })
+    expect(withoutBase?.kind === 'file' && 'fileBaseRef' in withoutBase).toBe(false)
 
     const badDisplayMode = closedTabItemFromTab({ ...file, displayMode: 'invalid-mode' })
     expect(badDisplayMode?.kind === 'file' && 'displayMode' in badDisplayMode).toBe(false)

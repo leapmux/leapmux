@@ -24,7 +24,7 @@ Both tools run agents on your computer, set up a remote machine over SSH, and sh
 
 - You want more agents. Orca sets up 42 agents and has a structured chat for 20 of them. LeapMux supports {{< agent-provider-count >}} agents.
 - You want iOS and Android apps, with push notifications and dictation. The apps of Orca are in beta. LeapMux has no phone app, and it works in the browser of a phone.
-- You want bots that take jobs from Slack, Discord, Telegram, GitHub, or Linear, from a webhook, or on a schedule.
+- You want bots that take jobs from Slack, Discord, Telegram, GitHub, or Linear, or from a webhook. LeapMux has scheduled and check-driven [Automations](/docs/automations/), but no chat integrations or webhooks.
 - You want an editor, notes on diff lines, pull requests, or plugins in the same app.
 - You want a new worktree to run a setup script, or to receive ignored files such as `.env`. LeapMux creates the worktree from Git only.
 - You need an open-source license. Orca uses the MIT license, and LeapMux is [source-available](/docs/reference/legal/).

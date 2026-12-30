@@ -686,8 +686,8 @@ func TestRunAgentList_ParentFilterCrossWorkspaceFallback(t *testing.T) {
 			case leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure:
 				return &leapmuxv1.ListWorkspacesResponse{
 					Workspaces: []*leapmuxv1.Workspace{
-						{Id: wsParent, Title: "Parent WS"},
-						{Id: wsChild, Title: "Child WS"},
+						{Id: wsParent},
+						{Id: wsChild},
 					},
 				}, nil
 			case leapmuxv1connect.WorkspaceServiceGetWorkspaceProcedure:
@@ -827,7 +827,7 @@ func (d *launchWaitDispatcher) DispatchWith(ctx context.Context, _ channel.Calle
 			Id:                     tabID,
 			WorkerId:               "worker-A",
 			Title:                  in.GetTitle(),
-			AgentProvider:          in.GetAgentProvider(),
+			AgentProvider:          in.GetLaunch().GetAgentProvider(),
 			ActivityState:          leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
 			PublishedActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
 		}

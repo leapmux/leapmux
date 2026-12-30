@@ -1,10 +1,11 @@
-import type { WebSocketRoute } from '@playwright/test'
+import type { Page, WebSocketRoute } from '@playwright/test'
+import type { ModelScript } from './helpers/modelScriptFixture'
 import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
 import { WS_CHANNEL_ROUTE, WS_USER_EVENTS_ROUTE } from '~/generated/contracts/wire'
 import { deferred } from '~/test-support/async'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './helpers/api'
+import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
@@ -223,9 +224,8 @@ test('waits for refreshed workspace authority before opening a link queued durin
   })
 })
 
-test('reveals the exact pinned viewer from another workspace after archive without registering another pin', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
-  const { workspaceId } = authenticatedWorkspace
-  const otherWorkspace = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Open workspace')
+/** Open an artifact viewer in the workspace on screen, and return its tab and the link to its version. */
+async function openLinkedViewer(page: Page, modelScript: ModelScript) {
   await sendScriptedMarkdownTurn(page, modelScript, {
     prompt: 'Show the archive sample.',
     answer: 'Archive sample\n\n```csv\nTask,Wait\nFormat,0030\n```',
@@ -233,10 +233,17 @@ test('reveals the exact pinned viewer from another workspace after archive witho
   await assistantBubbles(page).filter({ hasText: 'Archive sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(viewer.getByRole('cell', { name: '0030' })).toBeVisible()
-  const selected = selectedTabRow(page, 'CSV table')
-  const viewerId = (await selected.getAttribute('data-tab-id'))!
-  expect(viewerId).toBeTruthy()
+  const viewerId = await selectedTabRow(page, 'CSV table').getAttribute('data-tab-id')
+  if (!viewerId)
+    throw new Error('The opened viewer has no tab ID.')
   const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy Version Link' }).click()))
+  return { viewer, viewerId, link }
+}
+
+test('reveals the exact pinned viewer from another workspace after archive without registering another pin', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const otherWorkspace = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Open workspace')
+  const { viewer, viewerId, link } = await openLinkedViewer(page, modelScript)
   await archiveWorkspaceViaUI(page, workspaceId)
   await openWorkspace(page, otherWorkspace)
   await expect(viewer).toBeHidden()
@@ -253,6 +260,31 @@ test('reveals the exact pinned viewer from another workspace after archive witho
     workspaceId,
   ]) as { tabs: { id: string, type: string }[] }
   expect(listing.tabs.filter(tab => tab.type === 'artifact').map(tab => tab.id)).toEqual([viewerId])
+})
+
+test('opens a link into an archived workspace on a fresh page with Archived closed, until the workspace is gone', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const { hubUrl, adminToken } = leapmuxServer
+  const { workspaceId } = authenticatedWorkspace
+  const otherWorkspace = await createWorkspaceViaAPI(hubUrl, adminToken, 'Open workspace')
+  const { viewerId, link } = await openLinkedViewer(page, modelScript)
+  await archiveWorkspaceViaUI(page, workspaceId)
+
+  await withExtraClients(browser, leapmuxServer, 1, async ([fresh]) => {
+    const failure = fresh.getByRole('dialog', { name: 'Cannot open the artifact link' })
+    await loginViaToken(fresh, adminToken)
+    await fresh.goto(link.href)
+    // The link opens its own tab, and not a preview of the artifact.
+    await expect(tabById(fresh, viewerId)).toHaveAttribute('aria-selected', 'true')
+    await expect(visibleOnly(fresh.getByRole('region', { name: 'CSV table' })).getByRole('cell', { name: '0030' })).toBeVisible()
+    await expect(fresh).toHaveURL(`${link.origin}/`)
+    await expect(failure).toBeHidden()
+
+    await openWorkspace(fresh, otherWorkspace)
+    await deleteWorkspaceViaAPI(hubUrl, adminToken, workspaceId)
+    await fresh.goto('about:blank')
+    await fresh.goto(link.href)
+    await expect(failure).toBeVisible()
+  })
 })
 
 test('confirms the exact viewer close when another client already closed it', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {

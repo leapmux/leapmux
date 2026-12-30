@@ -132,7 +132,7 @@ func TestResolveEventScope_SupportsParentTab(t *testing.T) {
 	require.NoError(t, err)
 	defer s.Close()
 
-	wsID, tabID, err := resolveEventScope(s, eventsOptions{tab: "parent"})
+	wsID, tabID, _, err := resolveEventScope(s, eventsOptions{tab: "parent"})
 	require.NoError(t, err)
 	assert.Empty(t, wsID)
 	assert.Equal(t, "parent-agent-1", tabID)

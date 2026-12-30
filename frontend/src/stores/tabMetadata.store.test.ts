@@ -4,18 +4,18 @@ import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createRoot, createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentActivityState, AgentGoalSnapshotSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, BackgroundTaskStatus, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentGoalSnapshotSchema, AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, BackgroundTaskStatus, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactGroupAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProgress_State, TerminalProgressSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { AgentStateLevelSchema, ArtifactGroupTabDetailsSchema, ArtifactTabDetailsSchema, TabAttentionKind as ProtoTabAttentionKind, TabAttentionStateSchema, TerminalStateLevelSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
+import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localStorageSet, mirrorEntryForTests, resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccountForTests, storageAccountFor, storedKeyFor, TEST_HUB } from '~/lib/browserStorage'
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { runTestResetHooks } from '~/lib/testResetHooks'
 import { inRoot } from '~/test-support/async'
 import { TEST_USER_ID } from '~/test-support/testAccount'
-import { createTabMetadataStore, liveTabIds, recordTabAttentionEvent, tabAttentionKey, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
+import { agentStateLevelMetadata, createTabMetadataStore, liveTabIds, recordTabAttentionEvent, tabAttentionKey, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
 
 /**
  * Everything about a tab the CRDT does not carry.
@@ -76,6 +76,30 @@ describe('tabMetadata', () => {
     expect(metadata.get('b')?.inspectedRoot).toBeUndefined()
     setStorageAccountForTests('another-owner')
     expect(metadata.get('a')?.inspectedRoot).toBeUndefined()
+  })
+
+  it('ignores full peer storage invalidation and handles MRU reads and writes without an active storage account', () => {
+    const disposes: (() => void)[] = []
+    try {
+      const store = createRoot((d) => {
+        disposes.push(d)
+        return createTabMetadataStore()
+      })
+      // Seed an MRU head while signed in so the next touchMru hits the head-hit fast path (`refreshHeadIfDue`).
+      store.touchMru('t1')
+      resetStorageAccountForTests()
+      expect(() => deliverStorageChangeForTests(null)).not.toThrow()
+      expect(() => store.touchMru('t1')).not.toThrow()
+      expect(() => store.remove('t1')).not.toThrow()
+      expect(() => createRoot((d) => {
+        disposes.push(d)
+        createTabMetadataStore()
+      })).not.toThrow()
+    }
+    finally {
+      for (const dispose of disposes)
+        dispose()
+    }
   })
 
   describe('patch', () => {
@@ -2197,6 +2221,8 @@ describe('tabPayloadMetadata', () => {
         pendingPermissionPreset: PermissionPresetKind.BYPASS,
         scratchId: 'scratch-1',
         additionalDirs: ['/extra-a', '/extra-b'],
+        roleId: 'on-call',
+        withoutWorkspaceMemory: true,
         createdAt: '2026-01-01T00:00:00Z',
         messageSeqHwm: 99n,
         readSeq: 80n,
@@ -2246,6 +2272,8 @@ describe('tabPayloadMetadata', () => {
           pendingPermissionPreset: PermissionPresetKind.BYPASS,
           scratchId: 'scratch-1',
           additionalDirs: ['/extra-a', '/extra-b'],
+          roleId: 'on-call',
+          withoutWorkspaceMemory: true,
           createdAt: '2026-01-01T00:00:00Z',
           messageSeqHwm: 99n,
           readSeq: 80n,
@@ -2427,5 +2455,43 @@ describe('tabPayloadMetadata', () => {
         effort: 'medium',
       })
     })
+  })
+})
+
+describe('the members of an agent', () => {
+  /** The members of both messages that a tab does not take from the state of the agent, each with its reason. */
+  const NOT_ON_THE_TAB: Record<string, string> = {
+    agentId: 'It is the key of the tab.',
+  }
+  /** The members whose name differs on the tab. */
+  const RENAMED: Record<string, string> = {
+    provider: 'agentProvider',
+    status: 'agentStatus',
+  }
+
+  it('reach the tab from each state of the agent when AgentInfo has them too', () => {
+    const inInfo = new Set(AgentInfoSchema.fields.map(field => field.localName))
+    const shared = AgentStateLevelSchema.fields.map(field => field.localName).filter(name => inInfo.has(name) && !(name in NOT_ON_THE_TAB))
+    expect(shared).toContain('roleId')
+    expect(shared).toContain('withoutWorkspaceMemory')
+    expect(shared).toContain('quietTurnEnd')
+    const fields = agentStateLevelMetadata(create(AgentStateLevelSchema, { provider: AgentProvider.CODEX, status: AgentStatus.ACTIVE }))
+    expect(shared.filter(name => !((RENAMED[name] ?? name) in fields))).toEqual([])
+  })
+
+  it('follow an input of the user to a quiet run', () => {
+    const m = createTabMetadataStore()
+    for (const quietTurnEnd of [true, false]) {
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, { agentId: 'a1', quietTurnEnd }))
+      expect(m.get('a1')?.quietTurnEnd).toBe(quietTurnEnd)
+    }
+  })
+
+  it('follow a change of the role on another device', () => {
+    const m = createTabMetadataStore()
+    for (const roleId of ['on-call', 'reviewer', '']) {
+      m.applyAgentStateLevel('w1', create(AgentStateLevelSchema, { agentId: 'a1', roleId, withoutWorkspaceMemory: roleId === 'reviewer' }))
+      expect(m.get('a1')).toMatchObject({ roleId, withoutWorkspaceMemory: roleId === 'reviewer' })
+    }
   })
 })

@@ -199,6 +199,16 @@ func TestZCodeStart_ReportsNativePersonalConfigurationFailure(t *testing.T) {
 	assert.Nil(t, started)
 }
 
+// The start hands the decision of a run to the reviews of the project configuration.
+func TestZCodeStart_KeepsTheTrustOfARun(t *testing.T) {
+	opts, _ := zcodeStartupFixture(t, "")
+	opts.RunTrust = &agent.RunTrust{SameAs: opts.WorkingDir}
+	started, err := Start(t.Context(), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	require.NoError(t, err)
+	t.Cleanup(func() { started.Stop(); _ = started.Wait() })
+	assert.Same(t, opts.RunTrust, started.(*Agent).runTrust)
+}
+
 // A subscribe reply that proves nothing fails the whole start: the agent must
 // not run without a live event stream.
 func TestZCodeStart_ReportsAnInvalidSubscribeReceipt(t *testing.T) {

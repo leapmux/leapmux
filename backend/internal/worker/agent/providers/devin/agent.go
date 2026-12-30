@@ -132,7 +132,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 			return agent.NativeInputReceipt{}, err
 		}
 	}
-	err := a.SendPromptDetachedUsing(sessionID, request.Content, request.Attachments, func(prepared acp.PreparedPrompt) error {
+	err := a.SendPromptDetachedUsing(sessionID, request.Input(), func(prepared acp.PreparedPrompt) error {
 		params, err := json.Marshal(map[string]any{
 			"sessionId": prepared.SessionID,
 			"prompt":    prepared.Blocks,

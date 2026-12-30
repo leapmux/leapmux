@@ -2,8 +2,8 @@
 title: "终端"
 description: "在标签页中打开 shell，一键在标签页上方显示 Quake 终端，重新启动已结束的 shell，并选择 LeapMux 提供的 shell。"
 type: docs
-weight: 8
-source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+weight: 9
+source_blob: 7a6b6fbc4531a2ca98763faa9f0d8eb27b52e249
 ---
 
 终端标签页在智能体所在的机器上运行 shell。本页介绍如何打开终端、如何一键在标签页上方显示 shell，以及 shell 结束时会发生什么。
@@ -19,7 +19,7 @@ shell 会读取您的 shell 配置文件，因此具有您熟悉的提示符、�
 
 终端会在启动器的位置打开。如果您输入了命令，shell 会在读取 shell 配置文件后运行该命令。命令结束后，shell 仍保持打开。
 
-{{< screenshot src="new-terminal-dialog" alt="用于终端的启动器，其中有 Worker、shell、文件夹、Git 模式和 Options 按钮、命令 git status -sb、Keep Draft 复选框，以及 Run in Terminal 按钮" caption="在第一条命令的输入框上方检查 shell 和文件夹。" >}}
+{{< screenshot src="new-terminal-dialog" alt="用于终端的启动器，其中有 Worker、shell、文件夹、Scratch、Git 模式和 Options 按钮、命令 git status -sb、Keep Draft 复选框，以及 Run in Terminal 按钮" caption="在第一条命令的输入框上方检查 shell 和文件夹。" >}}
 
 输入框上方的按钮有以下用途：
 
@@ -28,6 +28,7 @@ shell 会读取您的 shell 配置文件，因此具有您熟悉的提示符、�
 | Worker | 运行 shell 的机器 |
 | Shell | 其他 shell，例如 `bash` |
 | 文件夹 | shell 启动时所在的文件夹 |
+| **Scratch** | 供 shell 使用的[全新空文件夹](/docs/agents/start-an-agent/#work-without-a-project) |
 | Git 模式 | 其他分支或 [worktree](/docs/workspace/worktrees-and-branches/) |
 | **Options** | 标题，或[子标签页](/docs/workspace/open-a-tab/#open-a-child-tab)的父标签页 |
 

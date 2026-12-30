@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"os"
 	"path/filepath"
@@ -32,7 +33,9 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/accountstore"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/automation"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/config"
@@ -62,11 +65,16 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
-	workerLifecycle    workerLifecycleState
-	gatewayRestart     gatewayRestartState
-	nativeForkMu       sync.Mutex
-	nativeForkReaders  map[nativeSessionKey]int
-	development        *development.Manager
+	workerLifecycle   workerLifecycleState
+	gatewayRestart    gatewayRestartState
+	nativeForkMu      sync.Mutex
+	nativeForkReaders map[nativeSessionKey]int
+	development       *development.Manager
+	tabSnooze         tabSnoozeTimer
+	// memoryOriginTimeout is a field, because a loaded test machine needs longer for Git than a user should wait.
+	memoryOriginTimeout time.Duration
+	// tidyGitTimeout limits each Git command during memory tidying; tests can override it to exercise timeouts.
+	tidyGitTimeout     time.Duration
 	setupLifecycle     sync.Mutex
 	setupRefresh       drain.Counter
 	setupStartupArmed  atomic.Bool
@@ -105,6 +113,7 @@ type Service struct {
 	groupUploads        stagedUploadManager
 	thumbnailCache      *artifactThumbnailCache
 	archiveCache        *artifactArchiveCache
+	reviewClaims        reviewClaims
 	skillsMu            sync.Mutex
 	identityWriteMu     sync.Mutex
 	identityMu          sync.RWMutex
@@ -236,6 +245,11 @@ type Service struct {
 	// New. The hub never sees these rows; clients fetch payloads over E2EE.
 	TabPayloads *TabPayloadStore
 
+	// AccountStore holds the titles of the workspaces and the shared memory of the owner.
+	// Bootstrap sets it with SetUpAccountStore; nil in a Service that a test builds without
+	// one, which answers no call of the account store.
+	AccountStore *accountstore.Store
+
 	// Browsers runs the Chromium behind the BROWSER tabs. Bootstrap sets it;
 	// nil in a Service that a test builds without one, where a close of a
 	// BROWSER tab releases nothing.
@@ -297,6 +311,17 @@ type Service struct {
 	// deadline.
 	Cleanup drain.Counter
 
+	// remoteQuestions has each question about a changed remote that is on its way to the Hub.
+	remoteQuestions sync.Map
+	// passageLooks asks the loop of the passages for a look (StartMemoryPassageLoop).
+	passageLooks chan struct{}
+	// mergedWork caches proven HasWorkOf == Yes answers from background branch looks so
+	// readCheckout recognizes a branch reused immediately after a squash merge without extra Git calls.
+	mergedWorkMu sync.RWMutex
+	mergedWork   map[workQuestion]bool
+	// automationWorkspaces asks the loop of the workspaces of the Automations for a pass (StartAutomationWorkspaceLoop).
+	automationWorkspaces chan struct{}
+
 	// forceStops shares a process replacement result for one captured process and turn scope.
 	// Closing the result channel publishes its error to every concurrent caller.
 	forceStops sync.Map
@@ -309,6 +334,7 @@ type Service struct {
 	shutdownDone       chan struct{}
 	settingsUpdates    map[string]int
 	queueObservation   atomic.Uint64
+	automations        *AutomationEngine
 	nativeTurnRestarts map[string]struct{}
 	// nativeTurnRestartsInFlight counts the restart goroutines that
 	// reserveNativeTurnRestart admitted, so Shutdown can wait for them until
@@ -798,6 +824,17 @@ type Config struct {
 	// CheckNotificationWorkspace verifies a workspace under the Worker's owner.
 	CheckNotificationWorkspace func(context.Context, string) error
 
+	// CreateAutomationWorkspace and DeleteAutomationWorkspace create and delete the workspace of an Automation at the Hub.
+	// ListAutomationWorkspaces returns those of the given ones that exist.
+	CreateAutomationWorkspace func(ctx context.Context, workspaceID string) error
+	DeleteAutomationWorkspace func(ctx context.Context, workspaceID string) error
+	ListAutomationWorkspaces  func(ctx context.Context, workspaceIDs []string) ([]*leapmuxv1.AutomationWorkspace, error)
+	// ListOwnedTabs returns each tab of this Worker that the Hub has, with its workspace.
+	ListOwnedTabs func(context.Context) (*leapmuxv1.ListOwnedTabsForWorkerResponse, error)
+	// HubConnected reports whether the Worker has a connection to its Hub. Nil means that it has none, and then no event of
+	// an Automation starts a run. Report each change with NoteHubConnection.
+	HubConnected func() bool
+
 	// Enforced: New panics if Channels, Send, or Agents is missing.
 	Channels *channel.Manager // E2EE channel manager (for session lookups)
 	Send     SendFunc         // Forwards messages to the Hub via WebSocket
@@ -924,19 +961,20 @@ func New(cfg Config) *Service {
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
-	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
-		Config:          cfg,
-		checkoutRoots:   newCheckoutRootPool(),
-		displayName:     cfg.Name,
-		icon:            cfg.Icon,
-		color:           cfg.Color,
-		Queries:         queries,
-		Watchers:        watchers,
-		Output:          output,
-		AgentStartup:    newAgentStartupRegistry(cfg.Clock),
-		TerminalStartup: newTerminalStartupRegistry(cfg.Clock),
-		QuakeTerminals:  NewQuakeTerminalStore(),
-		PrivateEvents:   NewPrivateEventsBus(),
+	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}), passageLooks: make(chan struct{}, 1), automationWorkspaces: make(chan struct{}, 1),
+		Config:              cfg,
+		checkoutRoots:       newCheckoutRootPool(),
+		memoryOriginTimeout: defaultMemoryOriginTimeout,
+		displayName:         cfg.Name,
+		icon:                cfg.Icon,
+		color:               cfg.Color,
+		Queries:             queries,
+		Watchers:            watchers,
+		Output:              output,
+		AgentStartup:        newAgentStartupRegistry(cfg.Clock),
+		TerminalStartup:     newTerminalStartupRegistry(cfg.Clock),
+		QuakeTerminals:      NewQuakeTerminalStore(),
+		PrivateEvents:       NewPrivateEventsBus(),
 		ModelCatalog: modelcatalog.NewService(modelcatalog.Config{
 			Settings: cfg.ModelCatalogSettings,
 			Dir:      filepath.Join(cfg.DataDir, "model-catalog"),
@@ -948,6 +986,7 @@ func New(cfg Config) *Service {
 		terminalLiveSignals:     make(map[string]terminalLiveSignal),
 		activeControlDeliveries: make(map[string]string),
 	}
+	svc.automations = newAutomationEngine(svc, automation.NewCheckRunner(cfg.Clock), rand.Int64N)
 	watchers.recordTerminalFact = svc.recordTerminalFact
 	watchers.recordAgentFact = svc.recordAgentFact
 	watchers.resolveReplyText = svc.replyTextOfMessage
@@ -1007,10 +1046,10 @@ func New(cfg Config) *Service {
 			switch decision.settleCause {
 			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_TURN_ENDED:
 				if decision.isRoot {
-					svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, nil)
+					svc.recordTabEnd(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_COMPLETED, nil)
 				}
 			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_PROCESS_EXIT:
-				svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, nil)
+				svc.recordTabEnd(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, nil)
 			case leapmuxv1.AgentSettleCause_AGENT_SETTLE_CAUSE_UNSPECIFIED,
 				// The control request itself records the attention (reconcileInputTabAttention via onControlsChanged), because a
 				// second request or a non-blocking question settles nothing.
@@ -1018,13 +1057,24 @@ func New(cfg Config) *Service {
 			}
 		}
 		svc.publishAgentState(bgCtx(), agentID, "", 0)
+		if decision.state == leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING {
+			svc.automations.noteWork(agentID)
+		} else {
+			svc.automations.note(agentID)
+		}
 	})
+	svc.Output.SetUntrustedFolderFunc(svc.automations.noteUntrustedFolder)
 	cfg.WakeLock.SetWorkCheck(svc.anyAgentWorks)
+	svc.Output.SetAutomaticAnswerFuncs(func() bool { return svc.sharedMemoryOn(bgCtx()) }, svc.startAutomaticAnswer)
 	svc.Output.SetPrivateEventCallbacks(
-		func(agentID string) { svc.publishAgentState(bgCtx(), agentID, "", 0) },
+		func(agentID string) {
+			svc.publishAgentState(bgCtx(), agentID, "", 0)
+			svc.automations.note(agentID)
+		},
 		func(agentID string, requested bool) {
 			svc.publishAgentControls(bgCtx(), agentID)
 			svc.reconcileInputTabAttention(bgCtx(), agentID, requested)
+			svc.automations.note(agentID)
 		},
 		func(agentID string) {
 			if owner := svc.RegisteredBy(); !owner.IsZero() && svc.PrivateEvents != nil {
@@ -1112,6 +1162,7 @@ func New(cfg Config) *Service {
 		},
 	)
 	svc.GitRepos.SetOnDirsResolved(svc.republishTabsForGitDirs)
+	svc.GitRepos.SetOnFlushed(svc.lookForMemoryPassages)
 
 	// Wire automatic retries to the input queue, which owns the scheduled
 	// items, their deadlines, and the server-error backoff. A provider asks
@@ -1158,7 +1209,9 @@ func (svc *Service) agentLauncher() agentLauncher {
 
 // startAgentWithTurnReset retires stopped-process controls and reconciles queue
 // activity around a process startup. The caller owns its lifecycle or startup.
-func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Options, sink agent.ProviderServices, start agentLauncher) (map[string]string, error) {
+func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Options, sink agent.ProviderServices, start agentLauncher) (settings map[string]string, err error) {
+	noteEnd := svc.automations.noteStart(opts.AgentID)
+	defer func() { noteEnd(err) }()
 	finish := svc.semanticEvents.agentMutations.begin(opts.AgentID)
 	defer finish()
 	live, err := svc.Queries.CanWatchAgentHistory(ctx, opts.AgentID)
@@ -1167,6 +1220,15 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	}
 	if !live || svc.AgentStartup.closing(opts.AgentID) {
 		return nil, errAgentClosedDuringLaunch
+	}
+	// Every start of an agent passes here, also a second program of one start, so no
+	// path can go around the rule.
+	if err := svc.checkProgramStart(ctx, opts.AgentID); err != nil {
+		return nil, err
+	}
+	// Again at each start, because the first input of the user changes the answer.
+	if opts.RunTrust, err = svc.runTrust(ctx, opts.AgentID, opts.WorkingDir); err != nil {
+		return nil, fmt.Errorf("%w: %w", errAgentProcessStartBlocked, notReadyStoreFault(err))
 	}
 	if err := svc.verifyAgentDirectories(ctx, agentDirectories{WorkingDir: opts.WorkingDir, AdditionalDirs: opts.AdditionalDirs, ScratchID: opts.ScratchID}); err != nil {
 		return nil, err
@@ -1209,7 +1271,9 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	// not wait for the old process's exit handler to have said so.
 	svc.Output.NoteAgentProcessStarted(opts.AgentID)
 	svc.abandonUnownedTurn(opts.AgentID)
-	settings, err := start(ctx, opts, sink)
+	opts.MemoryStartText = svc.memoryStartText(context.WithoutCancel(ctx), opts)
+	opts.SharedMemory = svc.sharedMemoryOn(ctx)
+	settings, err = start(ctx, opts, sink)
 	if err == nil {
 		// A handshake can publish provider activity before the process accepts
 		// input. Clear that unowned state after the handshake. A concurrent queue
@@ -1377,6 +1441,19 @@ func (svc *Service) resetStoredSession(agentID string) error {
 	return nil
 }
 
+// inTransaction commits what fn writes, or nothing of it.
+func (svc *Service) inTransaction(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("start a transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (svc *Service) getAgentByID(ctx context.Context, agentID string) (db.Agent, error) {
 	if svc.getAgentByIDFn != nil {
 		return svc.getAgentByIDFn(ctx, agentID)
@@ -1414,6 +1491,9 @@ func (svc *Service) RestoreState() {
 	bootNow := nowMillis()
 	var endedCount int64
 	if err := svc.InputQueue.RecoverState(ctx, func(txCtx context.Context, tx *sql.Tx) error {
+		if err := svc.automations.noteTasksAtStop(txCtx, svc.Queries.WithTx(tx)); err != nil {
+			return err
+		}
 		var sweepErr error
 		endedCount, sweepErr = svc.Queries.WithTx(tx).MarkAllActiveAgentBackgroundTasksInterrupted(txCtx, db.MarkAllActiveAgentBackgroundTasksInterruptedParams{
 			Status:         leapmuxv1.BackgroundTaskStatus(bgtask.StatusInterrupted),
@@ -1427,6 +1507,9 @@ func (svc *Service) RestoreState() {
 	} else if endedCount > 0 {
 		slog.Info("marked background tasks interrupted on boot", "count", endedCount)
 	}
+	svc.recordAutomaticAnswersAfterRestart(ctx)
+	// A deadline that passed while the Worker was off is due at once.
+	svc.armTabSnooze(0)
 }
 
 // logAutoRetryError logs a failed automatic-retry request from a provider or
@@ -1453,6 +1536,8 @@ func logAutoRetryError(action, agentID string, err error, attributes ...any) {
 // in its queue, so a later retry cannot close fresh replacement rows.
 func (svc *Service) HandleAgentProcessExit(exit agent.ProcessExit) {
 	agentID, stopped := exit.AgentID, exit.Stopped
+	// First, so the engine knows the reason when the changes below make it look at the run of the agent.
+	svc.automations.noteExit(exit)
 	subtreeIDs := svc.agentSubtreeIDs(agentID)
 	for _, id := range subtreeIDs {
 		if _, err := svc.InputQueue.ResolveUnechoedSteers(bgCtx(), id, -1); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
@@ -1595,6 +1680,8 @@ func (svc *Service) shutdown() {
 	// sweep labels them 'interrupted' (a truthful "worker restart" label)
 	// rather than MarkAgentBackgroundTasksExited stamping them 'stopped'.
 	svc.Output.SetShuttingDown()
+	// The end of the Worker is no end of an Automation run, so the engine must not see one in the steps below.
+	svc.automations.stop()
 	// Close queue admission before any blocking shutdown work. The background
 	// resumer can otherwise schedule a recovered input while its Stop waits.
 	inputQueueIdle := svc.InputQueue.Stop()
@@ -1616,6 +1703,7 @@ func (svc *Service) shutdown() {
 	// what the screen bytes happen to end with. See broadcastTerminalsDisconnected.
 	notified := make(map[string]struct{})
 	svc.broadcastTerminalsDisconnected(notified)
+	svc.tabSnooze.stop()
 	developmentDone := make(chan struct{})
 	go func() {
 		defer close(developmentDone)
@@ -1769,6 +1857,8 @@ func (svc *Service) shutdown() {
 		}
 	})
 	stops.Wait()
+	// The end of a run waits for the programs that just stopped.
+	svc.automations.drained(svc.ShutdownDeadline.Cap(agentStopTimeout))
 
 	// Stop the tunnel idle reaper goroutine. The worker process is exiting, so
 	// correctness does not depend on it, but stopping it keeps the goroutine
@@ -2018,6 +2108,14 @@ func (svc *Service) saveTerminalExit(tid string, snapshot terminalExitSnapshot) 
 type ownerOnlyRegistrar struct {
 	r                       registrar
 	metadataOnlyPayloadLogs bool
+	refusesAgents           bool
+}
+
+// userOnly registers procedures of userOnlyProcedures. The returned registrar refuses every
+// agent before the handler runs.
+func (o ownerOnlyRegistrar) userOnly() ownerOnlyRegistrar {
+	o.refusesAgents = true
+	return o
 }
 
 // withMetadataOnlyPayloadLogs keeps structured payload contents out of the
@@ -2049,6 +2147,10 @@ func (o ownerOnlyRegistrar) RegisterMode(procedure string, mode dispatchMode, ha
 		handler = func(ctx context.Context, caller channel.Caller, request *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 			handle(ctx, caller, request, metadataOnlyPayloadWriter{ResponseWriter: sender, procedure: procedure})
 		}
+	}
+	if o.refusesAgents {
+		o.r.userOnly[procedure] = true
+		handler = refuseAgents(userOnlyProcedures[procedure], handler)
 	}
 	o.r.register(procedure, guardOwnerOnly, mode, handler)
 }
@@ -2252,7 +2354,7 @@ func (svc *Service) OwnerUsername(user userid.UserID) string {
 //
 // It is the ONLY authorization axis the Worker has, and that is by construction
 // rather than by simplification: a Worker is registered by exactly one user
-// (workers.registered_by), it stores no workspace id, and the Hub opens a
+// (workers.registered_by), a workspace restricts nobody, and the Hub opens a
 // channel only for that user -- so "the caller owns this Worker" and "the caller
 // owns every row this Worker holds" are the same statement. There is nothing
 // finer to narrow on.
@@ -2575,14 +2677,6 @@ func (svc *Service) sendStartupRefused(sender channel.ResponseWriter, inProgress
 // still starting up).
 func sendFailedPrecondition(sender channel.ResponseWriter, msg string) {
 	_ = sender.SendError(int32(codes.FailedPrecondition), msg)
-}
-
-// sendForceRequired refuses a call that would lose work and did not set its
-// force field. The reason lets a client offer the force without a comparison
-// of the message.
-func sendForceRequired(sender channel.ResponseWriter, msg string) {
-	_ = sender.SendErrorWithDetails(int32(codes.FailedPrecondition), msg,
-		leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_FORCE_REQUIRED)
 }
 
 // sendUnavailable signals a transient failure. The frontend RPC layer retries

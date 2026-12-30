@@ -525,6 +525,15 @@ describe('decisionLabel', () => {
       option('decline', 'reject_once', 'Decline'),
     ])
     expect(decisionLabel(declining, 'reject'), 'a refusal of the call alone keeps the shared word').toBe('Deny')
+
+    const answerable = layoutPermissionOptions([
+      option('accept', 'allow_once', 'Allow'),
+      {
+        ...option('reject', 'reject_once', 'Reject'),
+        endsTurnWithoutFeedback: true,
+      },
+    ])
+    expect(decisionLabel(answerable, 'reject'), 'the chat takes a reason, and then the agent goes on').toBe('Deny')
   })
 
   it('states the duration when a slot holds a remember option with no scope group', () => {
@@ -626,7 +635,7 @@ describe('allowScopeLabel', () => {
     expect(allowScopeLabel({
       ...option('k_workspace', 'allow_always', 'Always allow in this workspace'),
       scope: 'workspace',
-    })).toBe('Workspace')
+    })).toBe('Folder')
     expect(allowScopeLabel({
       ...option('k_project', 'allow_always', 'Keep it'),
       scope: 'project',
@@ -646,7 +655,7 @@ describe('allowScopeLabel', () => {
     expect(allowScopeLabel(option('proceed_always_project', 'allow_always', 'Always Allow in project: yarn workspace web build'))).toBe('Project')
   })
 
-  it('reads no workspace keyword, because only a stated scope gives Workspace', () => {
+  it('reads no workspace keyword, because only a stated scope gives Folder', () => {
     expect(allowScopeLabel(option('w_workspace', 'allow_always', 'Always allow in this workspace'))).toBe('Always')
   })
 
@@ -666,10 +675,14 @@ describe('allowScopeLabel', () => {
       scope: 'user',
       scopeLabel: 'Command rule',
     })).toBe('Command rule')
+  })
+
+  // The label of a one-time approval says how long it lasts. Only the sidebar shows it, in the tooltip of Allow.
+  it('reads Once for a one-time approval, whatever its label says', () => {
     expect(allowScopeLabel({
       ...option('turn', 'allow_once', 'Allow'),
-      scopeLabel: 'This turn',
-    })).toBe('This turn')
+      scopeLabel: 'this turn',
+    })).toBe('Once')
   })
 })
 
@@ -726,7 +739,7 @@ describe('allowScopePillOptions', () => {
     ])).toEqual([
       { key: 'once', label: 'Once' },
       { key: 'session', label: 'Session' },
-      { key: 'workspace', label: 'Workspace' },
+      { key: 'workspace', label: 'Folder' },
       { key: 'user', label: 'Always' },
     ])
   })

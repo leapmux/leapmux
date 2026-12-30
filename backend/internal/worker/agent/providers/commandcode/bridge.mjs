@@ -19,11 +19,16 @@ function nativeLocalOnly() {
   }
 }
 
-/** Expose native session compaction through the official Command Code mod API. */
+/** Add the shared memory to the system prompt, and expose native session compaction, through the official mod API. */
 export default async function commandCodeBridge(cmd) {
   const secret = process.env.LEAPMUX_COMMANDCODE_BRIDGE_SECRET
   if (typeof secret !== 'string' || !/^[a-f0-9]{64}$/.test(secret))
     throw new Error('The Command Code bridge secret is absent or invalid.')
+
+  // Each round of a turn asks again, and an equal text keeps the prompt cache of the model.
+  const memory = readFileSync(new URL('./shared-memory.md', import.meta.url), 'utf8')
+  if (memory !== '')
+    cmd.hooks({ appendSystemPrompt: () => memory })
 
   let active = false
   let compacting = false

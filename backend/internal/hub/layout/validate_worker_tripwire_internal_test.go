@@ -53,7 +53,6 @@ func TestLayoutCommandWorkerIDTripwire(t *testing.T) {
 	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
 		ID:          wsID,
 		OwnerUserID: owner,
-		Title:       "Tripwire WS",
 		RootNodeID:  wsRoot,
 	}))
 	require.NoError(t, st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{

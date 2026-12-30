@@ -1,24 +1,33 @@
 import type { DragEvent } from '@thisbeyond/solid-dnd'
+import type { useCheckoutTabMove } from './useCheckoutTabMove'
+import type { AutomationRef } from '~/components/automation/automationShell'
+import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
+import type { WorkspaceRowDragData } from '~/components/workspace/workspaceGroups'
+import type { CheckoutPlace } from '~/components/workspace/workspaceTabTree.model'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { createSectionStore } from '~/stores/section.store'
 import type { Tab } from '~/stores/tab.types'
 
+import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { createSignal } from 'solid-js'
 import { workspaceClient } from '~/api/clients'
-import { workerTab } from '~/api/workerRpc'
-import { showWarnToast } from '~/components/common/Toast'
+import { deleteAutomation, deleteOnMachines, failureText, offlineText, renameAutomation } from '~/components/automation/automationActions'
+import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { machineName } from '~/components/memory/memoryNames'
+import { anchorInGroup } from '~/components/workspace/workspaceGroups'
 import { canReorderWithinSection, sectionFilterQuery, workspaceSortOrder } from '~/components/workspace/workspaceListState'
 import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
-import { hasStorageAccount } from '~/lib/browserStorage'
 import { appendPosition, positionAtInsertIdx } from '~/lib/lexorank'
+import { pluralize } from '~/lib/plural'
 import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
 import { cleanName } from '~/lib/validate'
-import { filterWorkspaces, sortWorkspaces } from '~/lib/workspaceSort'
+import { filterWorkspaces, pinnedFirst, sortWorkspaces } from '~/lib/workspaceSort'
+import { searchableWorkspaceTitle, workspaceTitleText } from '~/lib/workspaceTitle'
 import { compareSectionItems } from '~/stores/section.store'
 import { isWorkspaceSection } from './sectionUtils'
-import { removeWorkspaceFromMru } from './workspaceSwitcher'
+import { createWorkspaceDeletion } from './workspaceDeletion'
 
 export interface SectionGroup {
   section: Section
@@ -26,14 +35,19 @@ export interface SectionGroup {
 }
 
 export interface UseWorkspaceOperationsProps {
-  workspaces: () => Workspace[]
+  workspaces: () => readonly Workspace[]
+  /** The titles, which only the Workers keep. */
+  titles: Pick<WorkspaceTitlesStore, 'automationOf' | 'rename' | 'renameBlockedReason' | 'titleOf'>
+  /** Whether a Worker is online. Only the Worker of an Automation can rename and delete it. */
+  isWorkerOnline: (workerId: string) => boolean
   activeWorkspaceId: () => string | null
   sectionStore: ReturnType<typeof createSectionStore>
   loadSections: () => Promise<void>
   onSelectWorkspace: (id: string) => void
   onRefreshWorkspaces: () => void | Promise<void>
   onDeleteWorkspace: (deletedId: string) => void
-  onConfirmDelete?: (workspaceId: string) => Promise<boolean>
+  /** Ask the user, and resolve undefined when they cancel. */
+  onConfirmDelete?: (workspaceId: string) => Promise<WorkspaceDeletion | undefined>
   onConfirmArchive?: (workspaceId: string) => Promise<boolean>
   /**
    * Confirm emptying the archive, naming the number of workspaces. ONE prompt
@@ -43,6 +57,9 @@ export interface UseWorkspaceOperationsProps {
    * settle.
    */
   onConfirmEmptyArchive?: (count: number) => Promise<boolean>
+  onConfirmArchiveCheckout?: () => Promise<boolean>
+  /** Move the tabs of a checkout to a new workspace. See `useCheckoutTabMove`. */
+  moveCheckout?: ReturnType<typeof useCheckoutTabMove>['moveCheckout']
   /**
    * A workspace's tabs, for the `recent` sort. Optional: a caller with no tab
    * projection (the section-grouping unit tests) leaves every workspace
@@ -53,6 +70,8 @@ export interface UseWorkspaceOperationsProps {
   getTabMru: (tabId: string) => number | undefined
   /** Reactive MRU version counter; subscribed only when sort mode is `'recent'`. */
   getMruVersion: () => number
+  /** What the filter finds a workspace by, besides its title. */
+  searchableNames?: ((workspaceId: string) => readonly string[]) | undefined
   onPostArchiveWorkspace?: (workspaceId: string) => void
   onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
   onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
@@ -162,29 +181,64 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     return getSectionId(workspaceId) === archivedSection.id
   }
 
+  /** The Automation of a workspace, with its present title. */
+  const automationOf = (workspaceId: string): AutomationRef | undefined => {
+    const row = props.workspaces().find(({ id }) => id === workspaceId) ?? { id: workspaceId }
+    const automation = props.titles.automationOf(row)
+    return automation && { ...automation, workspaceId, name: workspaceTitleText(props.titles.titleOf(row)) }
+  }
+
+  /** Why nobody can rename a workspace now, or undefined. The name of an Automation stands at its machine. */
+  const renameBlockedReason = (workspace: Workspace): string | undefined => {
+    const automation = props.titles.automationOf(workspace)
+    return automation && !props.isWorkerOnline(automation.workerId)
+      ? offlineText(automation.workerId)
+      : props.titles.renameBlockedReason(workspace)
+  }
+
   /**
    * Persist a workspace rename after cleaning the raw title.
    *
-   * Refuses an ARCHIVED workspace, because the hub answers `RenameWorkspace`
-   * with FailedPrecondition there (and a row can be dragged onto Archived while
-   * its inline input is still open). Uses `cleanName` rather than
-   * `sanitizeName` so over-limit titles are trimmed to the hub limit instead of
-   * forwarded raw and rejected.
+   * Refuses while no Worker can take a title, or while the present one did not arrive,
+   * because the new title would replace one that the user never saw. Also refuses an
+   * ARCHIVED workspace, which only the app can do: a Worker does not know the archive,
+   * so it accepts the title (and a row can be dragged onto Archived while its inline
+   * input is still open). Uses `cleanName` rather than `sanitizeName` so over-limit
+   * titles are trimmed to the limit instead of forwarded raw.
    */
-  const renameWorkspace = async (id: string, rawTitle: string) => {
+  const renameWorkspace = async (
+    id: string,
+    rawTitle: string,
+    seenTitle?: { title: string, changeId: string },
+  ) => {
     const title = cleanName(rawTitle)
     if (!id || !title || isWorkspaceArchived(id))
       return
+    let seen = seenTitle
+    if (!seen) {
+      const workspace = props.workspaces().find(w => w.id === id) ?? ({ id } as Workspace)
+      if (renameBlockedReason(workspace) !== undefined)
+        return
+      const current = props.titles.titleOf(workspace)
+      if (current.kind !== 'known')
+        return
+      seen = current
+    }
+    if (title === seen.title)
+      return
     const done = startWorkspaceLoading(id)
     try {
-      await workspaceClient.renameWorkspace({
-        workspaceId: id,
-        title,
-        clientId: laneClientId('workspaces'),
-        clientSeq: nextLaneClientSeq('workspaces'),
-      })
-      if (!props.isSyncConnected?.())
-        void props.onRefreshWorkspaces()
+      const automation = automationOf(id)
+      if (automation) {
+        // The title of its workspace follows the name, so only a save of the Automation changes both.
+        const result = await renameAutomation(automation, title, seen.title)
+        if (result.kind === 'conflict')
+          showWarnToast(`Another device renamed this Automation to "${result.name}".`)
+        return
+      }
+      const result = await props.titles.rename(id, title, seen.changeId)
+      if (result.kind === 'conflict' && searchableWorkspaceTitle(result.title) !== title)
+        showWarnToast(`Another device renamed this workspace to "${workspaceTitleText(result.title)}".`)
     }
     catch (err) {
       showWarnToast('Failed to rename workspace', err)
@@ -272,6 +326,67 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       await moveInHub(workspaceId, target ?? { sectionId: archived.id }, 'archive', 'always')
   }
 
+  /** Archive a workspace after the caller asked the user itself. */
+  const archiveConfirmedWorkspace = async (workspaceId: string) => {
+    const archived = store.getArchivedSection()
+    if (archived)
+      await moveInHub(workspaceId, { sectionId: archived.id }, 'archive', 'always')
+  }
+
+  const moveCheckoutTabs = async (workspaceId: string, place: CheckoutPlace) => {
+    const done = startWorkspaceLoading(workspaceId)
+    try {
+      await props.moveCheckout?.(workspaceId, place, 'open')
+    }
+    finally {
+      done()
+    }
+  }
+
+  /**
+   * Move the tabs of a checkout to a new workspace, and archive that workspace. The Hub
+   * refuses each layout command for an archived workspace, so the archive waits for the
+   * last move. When a tab stayed, the new workspace opened instead.
+   */
+  const archiveCheckoutTabs = async (workspaceId: string, place: CheckoutPlace) => {
+    const current = store.captureSectionAccount()
+    if (props.onConfirmArchiveCheckout && !await props.onConfirmArchiveCheckout())
+      return
+    if (!current())
+      return
+    const done = startWorkspaceLoading(workspaceId)
+    try {
+      const created = await props.moveCheckout?.(workspaceId, place, 'leave')
+      if (created)
+        await archiveConfirmedWorkspace(created)
+    }
+    finally {
+      done()
+    }
+  }
+
+  const setWorkspacePinned = async (workspaceId: string, pinned: boolean) => {
+    const current = store.captureSectionAccount()
+    const done = startWorkspaceLoading(workspaceId)
+    try {
+      await workspaceClient.setWorkspacePinned({
+        workspaceId,
+        pinned,
+        clientId: laneClientId('workspaces'),
+        clientSeq: nextLaneClientSeq('workspaces'),
+      })
+      if (current() && !props.isSyncConnected?.())
+        void props.onRefreshWorkspaces()
+    }
+    catch (err) {
+      if (current())
+        showWarnToast(`Failed to ${pinned ? 'pin' : 'unpin'} workspace`, err)
+    }
+    finally {
+      done()
+    }
+  }
+
   const unarchiveWorkspace = async (workspaceId: string, target?: MoveTarget) => {
     const section = target
       ? store.state.sections.find(section => section.id === target.sectionId)
@@ -319,26 +434,13 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     await moveInHub(workspaceId, { sectionId, position }, 'move', 'if-stale')
   }
 
-  /**
-   * Evict deleted IDs from workspace MRU, notify the shell to clean up
-   * per-workspace UI state for each deleted ID, and refresh the workspace and
-   * section lists so `resolveActiveWorkspace` picks the next non-archived MRU
-   * workspace (or clears selection when none remain).
-   */
-  const finishDelete = async (deletedIds: readonly string[]) => {
-    if (deletedIds.length === 0)
-      return
-    if (hasStorageAccount())
-      removeWorkspaceFromMru(deletedIds)
-    for (const deletedId of deletedIds)
-      props.onDeleteWorkspace?.(deletedId)
-    if (props.isSyncConnected?.())
-      return
-    await Promise.all([
-      props.onRefreshWorkspaces(),
-      props.loadSections(),
-    ])
-  }
+  const { finishDelete, performDelete: deleteAtHub } = createWorkspaceDeletion({
+    sectionStore: store,
+    loadSections: () => props.loadSections(),
+    onRefreshWorkspaces: () => props.onRefreshWorkspaces(),
+    onDeleteWorkspace: id => props.onDeleteWorkspace?.(id),
+    isSyncConnected: () => props.isSyncConnected?.() ?? false,
+  })
 
   /**
    * Delete one workspace, WITHOUT asking.
@@ -347,53 +449,10 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * set instead of N times. It is not exported: every caller outside this hook
    * goes through `deleteWorkspace` and gets the confirm.
    */
-  const performDelete = async (workspaceId: string, mode: 'single' | 'empty-archive'): Promise<boolean> => {
-    const current = store.captureSectionAccount()
-    const done = startWorkspaceLoading(workspaceId)
+  const performDelete = async (...args: Parameters<typeof deleteAtHub>): Promise<boolean> => {
+    const done = startWorkspaceLoading(args[0])
     try {
-      // 1. Hub soft-deletes the workspace and answers with each hosting worker
-      //    AND the tabs it must tear down, read inside the delete transaction.
-      //
-      //    This client used to snapshot the tab list itself beforehand, from the
-      //    local CRDT projection. That was three bugs: a tab a peer opened
-      //    between the read and the delete was missed, the accessor was optional
-      //    so a caller that omitted it silently asked every worker to close
-      //    nothing, and the projection it read is a strict SUBSET of the owned
-      //    tabs -- so a projection-hidden tab was unreachable rather than late.
-      const resp = await workspaceClient.deleteWorkspace({
-        workspaceId,
-        requireArchived: mode === 'empty-archive',
-        clientId: laneClientId('workspaces'),
-        clientSeq: nextLaneClientSeq('workspaces'),
-      })
-
-      if (!current())
-        return false
-
-      // 2. Clean up resources on each worker via E2EE. Each worker gets exactly
-      //    its own tabs; tab ids are unique per USER, not per worker, so a tab
-      //    id sent to the wrong machine would close a live tab there.
-      const cleanup = await Promise.allSettled(
-        resp.workerTabs.map(wt => workerTab.cleanupWorkspace(wt.workerId, { tabs: wt.tabs })),
-      )
-      if (!current())
-        return false
-      if (cleanup.some(result => result.status === 'rejected'
-        || result.value.pendingTabs.length > 0 || result.value.failedTabs.length > 0)) {
-        showWarnToast('Workspace deleted. Worker cleanup is pending.')
-      }
-
-      // Empty Archive runs `finishDelete` once for
-      // all succeeded deletes. Both refresh calls are full-collection RPCs, so
-      // a per-item refresh costs 2N round trips to fetch N-1 states nobody sees.
-      if (mode === 'single')
-        await finishDelete([workspaceId])
-      return true
-    }
-    catch (err) {
-      if (current())
-        showWarnToast('Failed to delete workspace', err)
-      return false
+      return await deleteAtHub(...args)
     }
     finally {
       done()
@@ -452,6 +511,45 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       await props.loadSections()
   }
 
+  /** Delete an archived Automation at its machine, without its family and without its scratch folders. */
+  const deleteArchivedAutomation = async (automation: AutomationRef): Promise<boolean> => {
+    const current = store.captureSectionAccount()
+    const done = startWorkspaceLoading(automation.workspaceId)
+    try {
+      await deleteOnMachines(automation)
+      return true
+    }
+    catch (err) {
+      if (current())
+        showWarnToastWithLoggedCause(`LeapMux could not delete “${automation.name}”. ${failureText(err, automation.workerId)}`, err)
+      return false
+    }
+    finally {
+      done()
+    }
+  }
+
+  /** Say which Automations stay in the archive, because only their own machine can delete them. */
+  const reportOfflineAutomations = (automations: readonly AutomationRef[], unknownOffline = 0) => {
+    const total = automations.length + unknownOffline
+    if (total === 0)
+      return
+    const machines = [...new Set(automations.map(({ workerId }) => machineName(workerId)))]
+    const verb = total === 1 ? 'stays' : 'stay'
+    if (machines.length === 0) {
+      showWarnToast(`${pluralize(total, 'Automation')} ${verb} in the archive, because ${total === 1 ? 'its machine is' : 'their machines are'} offline.`)
+      return
+    }
+    const are = machines.length === 1 && unknownOffline === 0 ? 'is' : 'are'
+    const machineText = unknownOffline > 0
+      ? `${new Intl.ListFormat('en').format(machines)} and ${pluralize(unknownOffline, 'other offline machine')}`
+      : new Intl.ListFormat('en').format(machines)
+    showWarnToast(`${pluralize(total, 'Automation')} ${verb} in the archive, because ${machineText} ${are} offline.`)
+  }
+
+  const isAutomationWorkspace = (workspaceId: string) =>
+    props.workspaces().some(w => w.id === workspaceId && w.forAutomation)
+
   /**
    * Delete every archived workspace, after ONE confirm naming the count.
    *
@@ -480,23 +578,47 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // A peer can restore a workspace during confirmation or any earlier
     // deletion. Check each confirmed workspace just before its own request.
     const deleted: string[] = []
+    const offline: AutomationRef[] = []
+    let unknownOffline = 0
     for (const workspaceId of workspaceIds) {
       if (!current())
         return
-      if (isWorkspaceArchived(workspaceId) && await performDelete(workspaceId, 'empty-archive'))
+      if (!isWorkspaceArchived(workspaceId))
+        continue
+      const automation = automationOf(workspaceId)
+      if (!automation && isAutomationWorkspace(workspaceId)) {
+        unknownOffline++
+        continue
+      }
+      if (automation && !props.isWorkerOnline(automation.workerId)) {
+        offline.push(automation)
+        continue
+      }
+      if (await (automation ? deleteArchivedAutomation(automation) : performDelete(workspaceId, 'empty-archive')))
         deleted.push(workspaceId)
     }
-    if (current() && deleted.length > 0)
+    if (!current())
+      return
+    reportOfflineAutomations(offline, unknownOffline)
+    if (deleted.length > 0)
       await finishDelete(deleted)
   }
 
   const deleteWorkspace = async (workspaceId: string) => {
-    if (props.onConfirmDelete) {
-      const confirmed = await props.onConfirmDelete(workspaceId)
-      if (!confirmed)
-        return
+    const automation = automationOf(workspaceId)
+    if (automation) {
+      await deleteAutomation(automation)
+      return
     }
-    await performDelete(workspaceId, 'single')
+    if (isAutomationWorkspace(workspaceId)) {
+      showWarnToast('LeapMux cannot delete this Automation while its machine is offline.')
+      return
+    }
+    const deletion = props.onConfirmDelete
+      ? await props.onConfirmDelete(workspaceId)
+      : { scratchFolders: [] }
+    if (deletion)
+      await performDelete(workspaceId, 'single', deletion.scratchFolders)
   }
 
   const canAddToSection = (section: Section): boolean => {
@@ -507,6 +629,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   // ---------------------------------------------------------------------------
   // Workspace DnD helpers
   // ---------------------------------------------------------------------------
+
+  const isPinned = (workspaceId: string) => props.workspaces().find(w => w.id === workspaceId)?.pinned ?? false
 
   const handleWorkspaceDragEnd = ({ draggable, droppable }: DragEvent) => {
     if (!draggable || !droppable || draggable.id === droppable.id)
@@ -530,18 +654,27 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       targetSectionId = droppable.data?.sectionId as string
 
       const sameList = fromSectionId === targetSectionId
-      if (sameList && !canReorderWithinSection(targetSectionId))
+      // A row stays in its group, so a drop on a row of the other group has no position.
+      if (sameList && (!canReorderWithinSection(targetSectionId) || isPinned(wsId) !== isPinned(targetWsId)))
         return
       const items = listItems(targetSectionId)
-      const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
-      // A workspace may arrive before its placement in the sync stream.
-      if (targetIndex < 0)
-        return
+      // Only the folders of a workspace decide its group, so a drop moves it inside of its group.
+      const group = sameList
+        ? (draggable.data?.groupRows as WorkspaceRowDragData['groupRows'] | undefined)?.()
+        : undefined
       const sourceIndex = items.findIndex(item => item.workspaceId === wsId)
-      const afterAnchor = sameList && sourceIndex >= 0 && sourceIndex < targetIndex
-      anchor = { anchorWorkspaceId: targetWsId, afterAnchor }
-      // Removing a preceding source shifts the anchor one slot left.
-      position = positionAtInsertIdx(items.filter(item => item.workspaceId !== wsId), targetIndex)
+      const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
+      anchor = group
+        ? anchorInGroup(group, wsId, targetWsId)
+        : { anchorWorkspaceId: targetWsId, afterAnchor: sameList && sourceIndex >= 0 && sourceIndex < targetIndex }
+      const others = items.filter(item => item.workspaceId !== wsId)
+      const anchorIndex = others.findIndex(item => item.workspaceId === anchor?.anchorWorkspaceId)
+      // A workspace may arrive before its placement in the sync stream.
+      if (!anchor || anchorIndex < 0)
+        return
+      position = positionAtInsertIdx(others, anchor.afterAnchor
+        ? anchorIndex + 1
+        : anchorIndex)
     }
     else if (dropId.startsWith('section-')) {
       targetSectionId = dropId.slice(8)
@@ -608,7 +741,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   /**
-   * One section's workspaces, in the order the rows are drawn.
+   * One section's workspaces, in the order the rows are drawn. The pinned ones come first,
+   * because they form the first group of the section.
    *
    * The ONE place the view order is produced, so every consumer -- the rows,
    * the header menu's Collapse All, the repository list -- sees the same list.
@@ -659,7 +793,8 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     const group = groups.find(g => g.section.id === sectionId)
     if (!group)
       return []
-    const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '')
+    const filtered = filterWorkspaces(group.workspaces, sectionFilterQuery(sectionId) ?? '', props.titles.titleOf, props.searchableNames)
+    const pinFirst = group.section.sectionType !== SectionType.WORKSPACES_ARCHIVED
     const sortOrder = workspaceSortOrder()
     if (sortOrder.key === 'recent') {
       props.getMruVersion()
@@ -670,14 +805,15 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
         && sameWorkspaceSet(cached.result, filtered)
         && isStillOrderedByRecency(cached.result, sortOrder.direction)
       ) {
-        return cached.result
+        return pinFirst ? pinnedFirst(cached.result) : cached.result
       }
-      const sorted = sortWorkspaces(filtered, sortOrder, workspaceRecency)
+      const sorted = sortWorkspaces(filtered, sortOrder, workspaceRecency, props.titles.titleOf)
       recentSortCache.set(sectionId, { direction: sortOrder.direction, result: sorted })
-      return sorted
+      return pinFirst ? pinnedFirst(sorted) : sorted
     }
     recentSortCache.delete(sectionId)
-    return sortWorkspaces(filtered, sortOrder, workspaceRecency)
+    const sorted = sortWorkspaces(filtered, sortOrder, workspaceRecency, props.titles.titleOf)
+    return pinFirst ? pinnedFirst(sorted) : sorted
   }
 
   return {
@@ -685,10 +821,14 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     buildSectionGroups,
 
     // Operations
+    renameBlockedReason,
     renameWorkspace,
     moveWorkspace,
     archiveWorkspace,
+    moveCheckoutTabs,
+    archiveCheckoutTabs,
     unarchiveWorkspace,
+    setWorkspacePinned,
     getWorkspacesForGroup,
     unarchiveAll,
     emptyArchive,

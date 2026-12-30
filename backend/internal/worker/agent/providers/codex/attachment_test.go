@@ -221,9 +221,9 @@ func TestCodexInputEntryPointsRefuseInvalidAttachmentsBeforeNativeDispatch(t *te
 				attachments := []*leapmuxv1.Attachment{attachment}
 				switch entry {
 				case "send":
-					_, err = a.SendInput("Keep the attachment.", attachments)
+					_, err = a.SendInput(agent.Input{Text: "Keep the attachment.", Attachments: attachments})
 				case "session send":
-					_, err = a.SendInputForSession("audio-thread", "Keep the attachment.", attachments)
+					_, err = a.SendInputForSession("audio-thread", agent.Input{Text: "Keep the attachment.", Attachments: attachments})
 				case "steer":
 					_, err = a.SteerInput(agent.SteerRequest{Content: "Keep the attachment.", Attachments: attachments})
 				case "session steer":
@@ -276,9 +276,9 @@ func TestPDFPathDelivery(t *testing.T) {
 					req := agent.SteerRequest{Content: content, Attachments: files}
 					switch entry {
 					case "send":
-						_, err = a.SendInput(content, files)
+						_, err = a.SendInput(agent.Input{Text: content, Attachments: files})
 					case "session send":
-						_, err = a.SendInputForSession(session, content, files)
+						_, err = a.SendInputForSession(session, agent.Input{Text: content, Attachments: files})
 					case "steer":
 						_, err = a.SteerInput(req)
 					case "session steer":

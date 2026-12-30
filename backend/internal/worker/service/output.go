@@ -366,6 +366,9 @@ type OutputHandler struct {
 	// inputProcessState refreshes root metadata after process health changes.
 	// It reads current health rather than retaining provider-supplied state.
 	inputProcessState func(agentID string)
+	// untrustedFolder receives each report of a folder that the program of an agent does not
+	// trust. Set via SetUntrustedFolderFunc; nil drops the report.
+	untrustedFolder func(agentID string, provider leapmuxv1.AgentProvider, path string, configuration []string)
 	// backgroundWorkChanged reconciles queued input across a root agent's tree
 	// after a committed background-task mutation. Set via SetBackgroundWorkFunc
 	// in service.New; nil in tests that build an OutputHandler directly.
@@ -394,8 +397,12 @@ type OutputHandler struct {
 	onActivityPublished func(agentID string, decision activityPublishDecision)
 
 	// Option 1b PrivateEvents callbacks wired by service.New.
-	onAgentStateChanged      func(agentID string)
-	onControlsChanged        func(agentID string, requested bool)
+	onAgentStateChanged func(agentID string)
+	onControlsChanged   func(agentID string, requested bool)
+	// sharedMemoryOn and answerAutomatically let LeapMux answer the prompt of a plain memory command
+	// (automatic_answer.go).
+	sharedMemoryOn           func() bool
+	answerAutomatically      func(answer automaticAnswer)
 	onAgentTurnEnd           func(agentID string)
 	onAgentInputReplyChanged func(agentID string)
 	onGitRefresh             func(workingDir string)
@@ -583,6 +590,13 @@ func (h *OutputHandler) SetTurnStateFunc(fn func(agentID string, admission agent
 // it before any agent output is processed.
 func (h *OutputHandler) SetCompactionEndedFunc(fn func(agentID string)) {
 	h.compactionEnded = fn
+}
+
+// SetUntrustedFolderFunc wires the report of a folder that the program of an agent does not trust
+// (agent.SessionServices.NoteUntrustedFolder). Without a function, the report is dropped. Call it
+// before any agent output is processed.
+func (h *OutputHandler) SetUntrustedFolderFunc(fn func(agentID string, provider leapmuxv1.AgentProvider, path string, configuration []string)) {
+	h.untrustedFolder = fn
 }
 
 // SetInputProcessStateFunc wires process-readiness publication before output starts.
@@ -899,6 +913,9 @@ func (h *OutputHandler) claimControlResponseAnswer(
 				AgentSessionID:       params.AgentSessionID,
 				InputID:              params.InputID,
 				Decision:             params.Decision,
+				ByLeapmux:            params.ByLeapmux,
+				ClientID:             params.ClientID,
+				Prompt:               params.Prompt,
 				ReservedSeq:          reservedSeq,
 				SpanLines:            spanLines,
 			})
@@ -983,6 +1000,8 @@ type controlPublication struct {
 	activityChanged bool
 	// requested reports a new control request, as opposed to a repeat of a stored one.
 	requested bool
+	// automatic is the request that LeapMux answers in place of the user.
+	automatic *automaticAnswer
 	failures  []controlPublicationFailure
 }
 
@@ -999,7 +1018,11 @@ func (publication *controlPublication) enqueueCancellation(handler *OutputHandle
 }
 
 // enqueueControlCancel records and queues one exact cancellation without watcher delivery or logging.
+// Nobody saw a hidden request, so its end is no event.
 func (h *OutputHandler) enqueueControlCancel(agentID, requestID, claimToken string) (bool, error) {
+	if h.activityFor(agentID, "").forgetHiddenControl(requestID, claimToken) {
+		return false, nil
+	}
 	changed := h.recordControlRequestsRemoved(agentID, "", controlRequestInstance{RequestID: requestID, ClaimToken: claimToken})
 	state, err := controlResponseState(bgCtx(), h, agentID, requestID, claimToken)
 	h.watcher.RecordAgentFact(agentID, semanticevents.AgentFactInput{
@@ -1029,6 +1052,9 @@ func (h *OutputHandler) finishControlPublication(st *agentActivity, agentID, roo
 	h.watcher.DrainAgentEvents(agentID)
 	if h.onControlsChanged != nil {
 		h.onControlsChanged(agentID, publication.requested)
+	}
+	if publication.automatic != nil {
+		h.answerAutomatically(*publication.automatic)
 	}
 }
 
@@ -1498,10 +1524,14 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 	mutation.RLock()
 	s.turnEndMu.Lock()
 	published := false
+	wrote := false
 	var result messagePersistenceResult
 	defer func() {
 		s.turnEndMu.Unlock()
 		mutation.RUnlock()
+		if !wrote {
+			return
+		}
 		s.finishSpanTransition(result)
 		logTodoPersistenceFailure(s.agentID, span.SpanType, result.todoError)
 		s.h.watcher.DrainAgentEvents(s.agentID)
@@ -1537,6 +1567,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 	if err != nil {
 		return err
 	}
+	wrote = true
 	if len(result.closedSpanIDs) > 0 && content.WriteReceipt.ClaimOutputCompletion() {
 		for _, spanID := range result.closedSpanIDs {
 			owner.dropOutputTail(spanID)
@@ -1883,6 +1914,10 @@ func (s *agentOutputSink) finishSpanTransition(result messagePersistenceResult) 
 			s.h.publishSpanActivity(s.agentID, settleHeld)
 		}
 	}
+	// The user can look at a request that arrived before the row of its call. Its prompt changes with this row.
+	if result.openedCallID != "" && s.h.onControlsChanged != nil && s.h.controls.showsRequestOf(s.agentID, result.openedCallID) {
+		s.h.onControlsChanged(s.agentID, false)
+	}
 }
 
 func (s *agentOutputSink) openSpanOnTracker(tracker *SpanTracker, spanID, parentSpanID string) {
@@ -1978,17 +2013,26 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 	if !s.ownsControlPublisher() {
 		return nil
 	}
-	plan, asksForPlan := agent.RequestedPlan(controlRequestPrompt(s.h.queries, s.plugin, s.agentID, request), request)
+	call := s.h.callOfRequest(s.agentID, request.SpanID)
+	if call != nil {
+		request.SourceSeq = call.Row()
+	}
+	prompt := controlRequestPrompt(s.h.queries, s.plugin, s.agentID, request)
+	plan, asksForPlan := agent.RequestedPlan(prompt, request)
 	request.Plan = plan
 	if asksForPlan {
 		s.h.dropOtherPlan(s.agentID, plan)
+	}
+	automaticOption := ""
+	if call != unknownCall {
+		automaticOption = s.automaticOption(request, prompt)
 	}
 	source := nativeSessionSource{sink: s, publisher: s.turnPublisherSink()}
 	source.session = s.currentMessageSessionFact()
 	source.publisherSession = source.publisher.currentMessageSessionFact()
 	var prior string
 	for {
-		err := s.publishControlFrom(source, request, nativeInputIDs, &prior)
+		err := s.publishControlFrom(source, request, call, nativeInputIDs, automaticOption, &prior)
 		if !errors.Is(err, errControlLeaseBusy) {
 			return err
 		}
@@ -2003,7 +2047,10 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 
 var errControlLeaseBusy = errors.New("the control publisher is changing")
 
-func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request agent.ControlRequest, nativeInputIDs []string, prior *string) error {
+// publishControlFrom stores and announces one request. call is the tool call that the request is about, or nil
+// when no such call runs. automaticOption is the option that answers the request in place of the user, or ""
+// for a request of the user. Such a request stays hidden.
+func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request agent.ControlRequest, call *spantrack.Call, nativeInputIDs []string, automaticOption string, prior *string) error {
 	requestID, payload := request.RequestID, request.Payload
 	st, scope, release := s.h.lockControlMutation(s.agentID, s.rootAgentID)
 	publication := controlPublication{}
@@ -2018,6 +2065,7 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 	}
 	previous, known := st.pendingControl[requestID]
 	st.mu.Unlock()
+	hidden := false
 	if request.NonBlocking {
 		currentAgent, err := s.h.queries.GetAgentByID(bgCtx(), s.agentID)
 		if err != nil {
@@ -2059,8 +2107,13 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 		}
 		current, hasCurrent := s.h.controls.getBlocking(s.agentID, requestID)
 		claimToken := request.InstanceID
-		if err := validateControlInstanceReuse(claimToken, hasExistingSQL, existingSQL.ClaimToken, hasCurrent, current.ClaimToken, current.Payload, current.AgentSessionID, payload, request.AgentSessionID); err != nil {
+		if err := validateControlInstanceReuse(claimToken, hasExistingSQL, existingSQL.ClaimToken, hasCurrent, current.InstanceID, current.Payload, current.AgentSessionID, payload, request.AgentSessionID); err != nil {
 			return err
+		}
+		repeats := hasCurrent && (claimToken == "" || claimToken == current.InstanceID) && current.sameRequest(request, call)
+		if repeats && current.answering {
+			// The answer of LeapMux to this very request is on its way.
+			return nil
 		}
 		var deletedSQL db.ControlRequest
 		var deletedSQLRow bool
@@ -2082,14 +2135,14 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 				return nil
 			}
 		}
-		if claimToken == "" {
+		switch {
+		case repeats && (request.InstanceID != "" || known && previous.claimToken == current.ClaimToken && previous.scope == scope):
+			claimToken = current.ClaimToken
+		case claimToken == "" || hasCurrent && claimToken == current.InstanceID:
+			// The program can publish its own instance again for another call. An answer to the first prompt must not count.
 			claimToken = id.Generate()
 		}
-		reusable := request.InstanceID == "" && hasCurrent && previous.claimToken == current.ClaimToken &&
-			bytes.Equal(current.Payload, payload) && current.AgentSessionID == request.AgentSessionID && current.Plan == request.Plan
-		if reusable && known && previous.scope == scope {
-			claimToken = current.ClaimToken
-		}
+		hidden = automaticOption != "" && (!hasCurrent || current.ClaimToken != claimToken) && s.h.controls.noteAnswered(s.agentID, requestID)
 		stored := s.h.controls.upsertBlocking(blockingControlRecord{
 			AgentID:        s.agentID,
 			AgentSessionID: request.AgentSessionID,
@@ -2097,12 +2150,16 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 			NativeInputIDs: nativeInputIDs,
 			RequestID:      requestID,
 			Payload:        payload,
+			InstanceID:     request.InstanceID,
 			ClaimToken:     claimToken,
 			Plan:           request.Plan,
 			SourceSeq:      request.SourceSeq,
 			SpanID:         request.SpanID,
+			call:           call,
 			CreatedAt:      nowMillis(),
 			publisher:      s,
+			hidden:         hidden,
+			answering:      hidden,
 		})
 		if !s.ownsControlPublisher() {
 			s.h.controls.deleteBlocking(s.agentID, requestID, stored.ClaimToken)
@@ -2115,18 +2172,27 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 		}
 		enqueueReplacedClaimCancellation(&publication, s.h, s.agentID, requestID, hasCurrent, current.ClaimToken, stored.ClaimToken)
 		enqueueReplacedClaimCancellation(&publication, s.h, s.agentID, requestID, deletedSQLRow, deletedSQL.ClaimToken, stored.ClaimToken)
+		// The user sees a request that LeapMux tried to answer for the first time here.
+		isNewClaim = !hasCurrent || current.ClaimToken != stored.ClaimToken || current.hidden
+		// A call that started after the look of PublishControlRequest did not find this request in the store.
+		s.h.controls.beginCall(s.agentID, stored.SpanID, s.h.callOfRequest(s.agentID, stored.SpanID))
+		if latest, found := s.h.controls.updateBlocking(s.agentID, requestID, stored.ClaimToken, func(record *blockingControlRecord) {
+			if isNewClaim {
+				record.lostRow = 0 // Nobody saw a prompt under this claim.
+			}
+			if record.call == unknownCall {
+				// LeapMux wanted to answer for the first call. The request can be about the second one, so the user decides.
+				record.hidden, record.answering, hidden = false, false, false
+			}
+		}); found {
+			stored = latest
+		}
 		storedClaimToken = stored.ClaimToken
-		storedSourceSeq = stored.SourceSeq
+		storedSourceSeq = stored.sourceRow()
 		storedSpanID = stored.SpanID
 		storedSessionID = stored.AgentSessionID
-		isNewClaim = !hasCurrent || current.ClaimToken != stored.ClaimToken
-		st.mu.Lock()
-		if st.pendingControl == nil {
-			st.pendingControl = make(map[string]ownedControlRequest)
-		}
-		st.pendingControl[requestID] = ownedControlRequest{claimToken: stored.ClaimToken, scope: scope}
-		st.mu.Unlock()
-		publication.activityChanged = publication.activityChanged || !known || previous.claimToken != stored.ClaimToken
+		st.putControl(requestID, ownedControlRequest{claimToken: stored.ClaimToken, scope: scope}, hidden)
+		publication.activityChanged = publication.activityChanged || known == hidden || known && previous.claimToken != stored.ClaimToken
 	} else {
 		// The database owns persisted non-blocking values. A non-blocking request
 		// outlives its scope, so its claim reuse reads only the stored row.
@@ -2140,7 +2206,7 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 		}
 		claimToken := request.InstanceID
 		existingBlocking, hasBlocking := s.h.controls.getBlocking(s.agentID, requestID)
-		if err := validateControlInstanceReuse(claimToken, hasBlocking, existingBlocking.ClaimToken, hasCurrent, current.ClaimToken, current.Payload, current.AgentSessionID, payload, request.AgentSessionID); err != nil {
+		if err := validateControlInstanceReuse(claimToken, hasBlocking, existingBlocking.InstanceID, hasCurrent, current.ClaimToken, current.Payload, current.AgentSessionID, payload, request.AgentSessionID); err != nil {
 			return err
 		}
 		if claimToken == "" {
@@ -2203,6 +2269,10 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 		storedSpanID = stored.SpanID
 		storedSessionID = stored.AgentSessionID
 		isNewClaim = !hasCurrent || current.ClaimToken != stored.ClaimToken
+	}
+	if hidden {
+		publication.automatic = &automaticAnswer{agentID: s.agentID, requestID: requestID, claimToken: storedClaimToken, optionID: automaticOption}
+		return nil
 	}
 	request.SourceSeq = storedSourceSeq
 	request.SpanID = storedSpanID
@@ -2297,7 +2367,7 @@ func (s *agentOutputSink) cancelControlRequest(requestID, instanceID string) {
 	if !s.ownsControlPublisher() {
 		return
 	}
-	if removed, ok := s.h.controls.deleteBlocking(s.agentID, requestID, instanceID); ok {
+	if removed, ok := s.h.controls.deleteBlockingInstance(s.agentID, requestID, instanceID); ok {
 		publication.enqueueCancellation(s.h, s.agentID, removed.RequestID, removed.ClaimToken)
 		return
 	}
@@ -2325,6 +2395,34 @@ func (s *agentOutputSink) MessageSessionID() string {
 
 func (s *agentOutputSink) UpdateSessionID(sessionID string) {
 	_ = s.updateSessionID(sessionID, updateNativeSession)
+}
+
+func (s *agentOutputSink) NoteEarlierCompaction() {
+	ctx := bgCtx()
+	present, err := s.h.queries.GetPresentMemorySession(ctx, s.agentID)
+	if err == nil {
+		err = s.h.forgetMemoryBlocks(ctx, s.h.queries, s.agentID, present.AgentSessionID, s.agentProvider)
+	}
+	if err != nil {
+		slog.Error("cannot record an earlier compaction; the agent can lack a part of the shared memory", "agent_id", s.agentID, "error", err)
+	}
+}
+
+func (s *agentOutputSink) NoteMemoryBlocksLost() {
+	ctx := bgCtx()
+	present, err := s.h.queries.GetPresentMemorySession(ctx, s.agentID)
+	if err == nil {
+		err = s.h.queries.DoubtMemoryBlocks(ctx, db.DoubtMemoryBlocksParams{AgentID: s.agentID, AgentSessionID: present.AgentSessionID})
+	}
+	if err != nil {
+		slog.Error("cannot record that a session lost the shared memory; the agent can lack a part of it", "agent_id", s.agentID, "error", err)
+	}
+}
+
+func (s *agentOutputSink) NoteUntrustedFolder(path string, configuration []string) {
+	if s.h.untrustedFolder != nil {
+		s.h.untrustedFolder(s.agentID, s.agentProvider, path, configuration)
+	}
 }
 
 func (s *agentOutputSink) UpdateSessionHandle(handle string) {
@@ -3295,6 +3393,18 @@ type messagePersistenceResult struct {
 	startedToolIDs []string
 	toolSessionID  string
 	startedEvents  []*leapmuxv1.AgentEvent
+	// openedCallID is the ID of the tool call that the stored row opens, or "".
+	openedCallID string
+}
+
+// recordCallRow records the stored row of the tool call that it opens (transcriptOwner.trackCalls), and returns the ID
+// of the call, or "" for a row that opens none.
+func recordCallRow(owner *transcriptOwner, seq int64) string {
+	if owner == nil || owner.call == nil {
+		return ""
+	}
+	owner.call.SetRow(seq)
+	return owner.span.SpanID
 }
 
 func (h *OutputHandler) persistMessageRow(
@@ -3355,7 +3465,8 @@ func (h *OutputHandler) persistMessageRow(
 	}
 	write := h.prepareMessageWithSpanLines(agentID, agentProvider, source, content, effectiveSpan, depth, spanColor, spanLines)
 
-	if !recomputeSnapshot && transition.IsZero() {
+	endsCompaction := content.LandmarkKind == leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION
+	if !recomputeSnapshot && transition.IsZero() && !endsCompaction {
 		seq, err := createMessageRow(ctx, h.queries, write.params)
 		if errors.Is(err, sql.ErrNoRows) && content.IdempotencyKey != "" {
 			return messageWrite{}, 0, false, messagePersistenceResult{}, nil
@@ -3377,6 +3488,7 @@ func (h *OutputHandler) persistMessageRow(
 			closedSpanIDs:  closedSpanIDs,
 			startedToolIDs: startedToolIDs,
 			toolSessionID:  write.params.AgentSessionID,
+			openedCallID:   recordCallRow(owner, seq),
 		}, nil
 	}
 
@@ -3411,6 +3523,11 @@ func (h *OutputHandler) persistMessageRow(
 		if insertErr != nil {
 			return insertErr
 		}
+		if endsCompaction {
+			if err := h.forgetMemoryBlocks(ctx, h.queries.WithTx(tx), agentID, write.params.AgentSessionID, agentProvider); err != nil {
+				return err
+			}
+		}
 		return tx.Commit()
 	})
 	if duplicate {
@@ -3424,6 +3541,7 @@ func (h *OutputHandler) persistMessageRow(
 		closedSpanIDs:  closedSpanIDs,
 		startedToolIDs: startedToolIDs,
 		toolSessionID:  write.params.AgentSessionID,
+		openedCallID:   recordCallRow(owner, seq),
 	}, nil
 }
 

@@ -212,10 +212,12 @@ func TestOpenAgentByWorktreeBranchRequiresGitRead(t *testing.T) {
 	svc, dispatcher, writer := setupTestService(t)
 	scopes := authscope.MustNew(leapmuxv1.Scope_SCOPE_AGENT_WRITE, leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE, leapmuxv1.Scope_SCOPE_WORKER_READ)
 	dispatchScoped(dispatcher, scopes, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		Creation:      creationIntent("agent-no-git-read"),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		WorkingDir:    initRepo(t),
-		GitSetup:      &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_UseWorktree{UseWorktree: branchWorktreeSelector("selected")}},
+		Creation: creationIntent("agent-no-git-read"),
+		Launch: &leapmuxv1.AgentLaunch{
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			WorkingDir:    initRepo(t),
+			GitSetup:      &leapmuxv1.GitSetup{Mode: &leapmuxv1.GitSetup_UseWorktree{UseWorktree: branchWorktreeSelector("selected")}},
+		},
 	}, writer)
 	require.Empty(t, writer.responses)
 	require.Len(t, writer.errors, 1)
@@ -390,7 +392,8 @@ func TestOpenAgentInNewWorktreeKeepsAdditionalDirectory(t *testing.T) {
 			plan, err := svc.validateGitMode(t.Context(), repository, setup)
 			require.NoError(t, err)
 			dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-				Creation: creationIntent(tabID), WorkingDir: repository, GitSetup: setup, AdditionalDirs: []string{alias},
+				Creation: creationIntent(tabID),
+				Launch:   &leapmuxv1.AgentLaunch{WorkingDir: repository, GitSetup: setup, AdditionalDirs: []string{alias}},
 			}, writer)
 			requireNoRejection(t, writer)
 			svc.AgentStartup.WaitForInFlight()
@@ -438,7 +441,7 @@ func TestTabCreationRefusesChangedWorktreeSelection(t *testing.T) {
 			method, request := creationRequestForTest(t, kind, "changed-selection", repo)
 			switch request := request.(type) {
 			case *leapmuxv1.OpenAgentRequest:
-				request.GitSetup = setup
+				request.Launch.GitSetup = setup
 			case *leapmuxv1.OpenTerminalRequest:
 				request.GitSetup = setup
 			}

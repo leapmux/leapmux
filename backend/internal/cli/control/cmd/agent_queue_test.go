@@ -146,6 +146,8 @@ func (w *queueWorker) enqueue(in *leapmuxv1.EnqueueAgentInputRequest) {
 	item := &leapmuxv1.QueuedAgentInput{
 		Id: in.GetInputId(), Kind: in.GetKind(), Text: in.GetText(), ScheduledAt: in.GetScheduledAt(),
 		State: leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, ReorderSegment: 1,
+		// The Worker sends the first input of an idle queue at once.
+		DispatchesNow: len(w.queue.Items) == 0 && !w.queue.GetActiveTurn() && pauseReasonOf(w.queue) == "" && in.GetScheduledAt() == "",
 	}
 	for i, a := range in.GetAttachments() {
 		item.Attachments = append(item.Attachments, &leapmuxv1.QueuedAgentInputAttachment{Filename: a.GetFilename(), MimeType: a.GetMimeType(), Size: int64(len(a.GetData())), Order: int32(i)})

@@ -73,20 +73,25 @@ export function fileEditCopyFinal(source: FileEditDiff): boolean {
 /** The badge of a title that states no line counts. */
 const NO_STATS = { added: 0, deleted: 0 }
 
+/**
+ * How many lines an edit adds and removes. A patch states its own counts. Two sides
+ * state none while the worker computes their diff, nor for a diff that replaces the
+ * whole old text, whose counts would state every line as changed. The badge draws zero
+ * counts as nothing. A memo that reads it re-runs when the diff arrives.
+ */
+export function fileEditLineCounts(source: FileEditDiff, context?: ToolResultRenderContext): { added: number, deleted: number } {
+  const input = fileEditDiffInput(source)
+  if (input.kind === 'hunks')
+    return diffStatsFromHunks(input.hunks)
+  const diff = fileEditComputedDiff(source, context)
+  return diff === undefined || diff.wholeReplacement !== null
+    ? NO_STATS
+    : diffStatsFromHunks(diff.hunks)
+}
+
 /** Show the paths and statistics of the actual file change. */
 export function FileEditDiffTitle(props: { source: FileEditDiff, context?: ToolResultRenderContext }): JSX.Element {
-  // A patch states its own counts. Two sides state none while the worker computes
-  // their diff, nor for a diff that replaces the whole old text, whose counts would
-  // state every line as changed. The badge draws zero counts as nothing.
-  const stats = createMemo(() => {
-    const input = fileEditDiffInput(props.source)
-    if (input.kind === 'hunks')
-      return diffStatsFromHunks(input.hunks)
-    const diff = fileEditComputedDiff(props.source, props.context)
-    return diff === undefined || diff.wholeReplacement !== null
-      ? NO_STATS
-      : diffStatsFromHunks(diff.hunks)
-  })
+  const stats = createMemo(() => fileEditLineCounts(props.source, props.context))
   return (
     <span class={fileEditTitle}>
       <Show when={props.source.previousPath && props.source.previousPath !== props.source.filePath}>

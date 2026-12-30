@@ -405,7 +405,9 @@ func (s *Store) now() time.Time {
 //     reach the agent as the user's own words, and the Worker creates them
 //     itself.
 //
-// No caller may request an agent message: only a sender makes one.
+// No caller may request an agent message: only a sender makes one. An input of
+// an Automation has no sender and passes here, because the Worker itself queues
+// it. The handler of EnqueueAgentInput refuses that kind for every client.
 func (s *Store) admitNewItem(input NewItem) (NewItem, error) {
 	if input.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE {
 		return NewItem{}, fmt.Errorf("%w: the Worker marks a message from an agent itself; send a user message", ErrInvalidInput)
@@ -428,6 +430,7 @@ func (s *Store) admitNewItem(input NewItem) (NewItem, error) {
 		if s.classifier.Classify(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, input.Text) != input.Kind {
 			return NewItem{}, fmt.Errorf("%w: a clear or a compaction from an agent carries its command alone, such as /clear or /compact", ErrInvalidInput)
 		}
+		input.originTabID = input.Sender.TabID
 		input.Sender = nil
 		return input, nil
 	default:
@@ -459,7 +462,7 @@ func (s *Store) KindAfterEdit(ctx context.Context, agentID, inputID, newText str
 
 func validKind(kind leapmuxv1.AgentInputKind) bool {
 	return kind >= leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE &&
-		kind <= leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE
+		kind <= leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION
 }
 
 func validateIdentity(value string) bool {
@@ -521,10 +524,11 @@ func steerableInputKind(kind leapmuxv1.AgentInputKind) bool {
 }
 
 // messageKind selects the kinds whose text is a message to the agent: the
-// user's own, and one that another agent sent.
+// user's own, one that another agent sent, and one of an Automation.
 func messageKind(kind leapmuxv1.AgentInputKind) bool {
 	return kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE ||
-		kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE
+		kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE ||
+		kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION
 }
 
 // controlReplyKind reports whether the input is the user's reply to a control
@@ -571,6 +575,18 @@ func (s *Store) prepareNewItem(input NewItem) (NewItem, error) {
 	return input, nil
 }
 
+// enqueueEffect writes what belongs to an enqueue, in its transaction. added reports whether the call
+// added the item. A true result ends the pause RUN_ENDED: the input continues the run of its agent.
+type enqueueEffect func(tx *sql.Tx, added bool) (continuesRun bool, err error)
+
+// effectOf is the effect of a write that does not depend on the outcome and changes no pause.
+func effectOf(apply func(*sql.Tx) error) enqueueEffect {
+	if apply == nil {
+		return nil
+	}
+	return func(tx *sql.Tx, _ bool) (bool, error) { return false, apply(tx) }
+}
+
 // preparedNewItem is an admitted and validated input with its request key
 // (inputIdempotencyKey).
 type preparedNewItem struct {
@@ -589,7 +605,7 @@ func (s *Store) prepareNewItemForEnqueue(input NewItem) (preparedNewItem, error)
 }
 
 // enqueue prepares input and queues it. See enqueuePrepared.
-func (s *Store) enqueue(ctx context.Context, input NewItem, apply func(*sql.Tx) error) (Snapshot, EnqueueReceipt, error) {
+func (s *Store) enqueue(ctx context.Context, input NewItem, apply enqueueEffect) (Snapshot, EnqueueReceipt, error) {
 	prepared, err := s.prepareNewItemForEnqueue(input)
 	if err != nil {
 		return Snapshot{}, EnqueueReceipt{}, err
@@ -610,7 +626,7 @@ func (s *Store) enqueue(ctx context.Context, input NewItem, apply func(*sql.Tx) 
 // content that the item holds now. A repeat after someone edited the item
 // therefore still matches, and a request that sends the edited content under
 // the same input id conflicts.
-func (s *Store) enqueuePrepared(ctx context.Context, prepared preparedNewItem, apply func(*sql.Tx) error) (Snapshot, EnqueueReceipt, error) {
+func (s *Store) enqueuePrepared(ctx context.Context, prepared preparedNewItem, apply enqueueEffect) (Snapshot, EnqueueReceipt, error) {
 	q, err := s.beginStateTx(ctx, prepared.item.AgentID)
 	if err != nil {
 		return Snapshot{}, EnqueueReceipt{}, err
@@ -621,8 +637,14 @@ func (s *Store) enqueuePrepared(ctx context.Context, prepared preparedNewItem, a
 		return Snapshot{}, EnqueueReceipt{}, err
 	}
 	if apply != nil {
-		if err := apply(q.tx); err != nil {
+		continuesRun, err := apply(q.tx, receipt.Added)
+		if err != nil {
 			return Snapshot{}, EnqueueReceipt{}, err
+		}
+		if continuesRun {
+			if _, err := q.liftRunEnded(ctx); err != nil {
+				return Snapshot{}, EnqueueReceipt{}, err
+			}
 		}
 	}
 	snapshot, err := q.commitSnapshot(ctx)
@@ -907,38 +929,48 @@ func (s *Store) Delete(ctx context.Context, agentID, inputID string) (Snapshot, 
 	if lockedInputState(item.State) {
 		return Snapshot{}, ErrConflict
 	}
-	if _, err := q.tx.ExecContext(ctx, `
-		INSERT INTO agent_input_queue_removed (id, agent_id, idempotency_key, removed_at)
-		VALUES (?, ?, ?, ?)`,
-		inputID, agentID, item.idempotencyKey, sqltime.NewSQLiteTime(q.now)); err != nil {
+	if err := q.removeItems(ctx, []ItemMetadata{item.ItemMetadata}); err != nil {
 		return Snapshot{}, err
 	}
-	if _, err := q.tx.ExecContext(ctx, `DELETE FROM agent_input_queue_items WHERE agent_id = ? AND id = ?`, agentID, inputID); err != nil {
-		return Snapshot{}, err
-	}
-	// Deleting a server-error retry ends its cycle by hand, so the backoff it
-	// accumulated resets with it, unless a pending retry of the kind remains:
-	// a failed or uncertain row beside it is a stale attempt, and the pending
-	// row still carries the live cycle and its backoff.
-	if item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR {
-		pendingID, err := queuedAutoRetryID(ctx, q.tx, agentID, item.Kind)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		if pendingID == "" {
-			if _, err := resetServerErrorDelay(ctx, q.tx, agentID, q.now); err != nil {
-				return Snapshot{}, err
-			}
-		}
-	}
-	if err := compactOrder(ctx, q.tx, agentID); err != nil {
-		return Snapshot{}, err
-	}
-	q.staged.clearItem(inputID)
 	if err := q.bumpRevision(ctx); err != nil {
 		return Snapshot{}, err
 	}
 	return q.commitSnapshot(ctx)
+}
+
+// removeItems removes inputs that the agent did not take yet, with a receipt for each one (see Delete).
+// The caller raises the revision.
+func (q *queueTx) removeItems(ctx context.Context, items []ItemMetadata) error {
+	resetsBackoff := false
+	for _, item := range items {
+		if _, err := q.tx.ExecContext(ctx, `
+			INSERT INTO agent_input_queue_removed (id, agent_id, idempotency_key, removed_at)
+			SELECT id, agent_id, idempotency_key, ? FROM agent_input_queue_items WHERE agent_id = ? AND id = ?`,
+			sqltime.NewSQLiteTime(q.now), q.agentID, item.ID); err != nil {
+			return err
+		}
+		if _, err := q.tx.ExecContext(ctx, `DELETE FROM agent_input_queue_items WHERE agent_id = ? AND id = ?`, q.agentID, item.ID); err != nil {
+			return err
+		}
+		q.staged.clearItem(item.ID)
+		resetsBackoff = resetsBackoff || item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR
+	}
+	// Deleting a server-error retry ends its cycle, so the backoff it
+	// accumulated resets with it, unless a pending retry of the kind remains:
+	// a failed or uncertain row beside it is a stale attempt, and the pending
+	// row still carries the live cycle and its backoff.
+	if resetsBackoff {
+		pendingID, err := queuedAutoRetryID(ctx, q.tx, q.agentID, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR)
+		if err != nil {
+			return err
+		}
+		if pendingID == "" {
+			if _, err := resetServerErrorDelay(ctx, q.tx, q.agentID, q.now); err != nil {
+				return err
+			}
+		}
+	}
+	return compactOrder(ctx, q.tx, q.agentID)
 }
 
 // Move reorders one item inside its reorder group. The destination must share
@@ -1043,6 +1075,7 @@ func indexOfItem[T priorityItem](items []T, id string) int {
 	return slices.IndexFunc(items, func(item T) bool { return item.priorityMetadata().ID == id })
 }
 
+// SetPaused pauses or resumes the queue. It changes nothing while the pause RUN_ENDED stands.
 func (s *Store) SetPaused(ctx context.Context, agentID string, paused bool, reason leapmuxv1.AgentInputQueuePauseReason) (Snapshot, error) {
 	q, err := s.beginStateTx(ctx, agentID)
 	if err != nil {
@@ -1059,7 +1092,8 @@ func (s *Store) SetPaused(ctx context.Context, agentID string, paused bool, reas
 		owner = pauseOwnerManual
 		q.staged.preemption = preemptionRequest{}
 	}
-	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET pause_reason = ?, pause_owner = ?, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, workerdb.OptionalStorageEnum(reason), workerdb.OptionalStorageEnum(leapmuxv1.AgentInputQueuePauseOwner(owner)), timefmt.Format(q.now), agentID); err != nil {
+	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET pause_reason = ?, pause_owner = ?, revision = revision + 1, updated_at = ? WHERE agent_id = ? AND pause_owner IS NOT ?`,
+		workerdb.OptionalStorageEnum(reason), workerdb.OptionalStorageEnum(leapmuxv1.AgentInputQueuePauseOwner(owner)), timefmt.Format(q.now), agentID, pauseOwnerRunEnded); err != nil {
 		return Snapshot{}, err
 	}
 	return q.commitSnapshot(ctx)
@@ -1068,6 +1102,7 @@ func (s *Store) SetPaused(ctx context.Context, agentID string, paused bool, reas
 // resumeWithNoRestart clears the pause and any marker a failed finish left.
 // The manager holds its coordinator lock and has no active restart guard.
 // Failed and uncertain inputs keep their outcomes until an explicit retry.
+// The pause RUN_ENDED stays.
 func (s *Store) resumeWithNoRestart(ctx context.Context, agentID string) (Snapshot, error) {
 	q, err := s.beginStateTx(ctx, agentID)
 	if err != nil {
@@ -1077,7 +1112,7 @@ func (s *Store) resumeWithNoRestart(ctx context.Context, agentID string) (Snapsh
 	q.staged.restarting = false
 	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state
 SET pause_reason = NULL, pause_owner = NULL, revision = revision + 1, updated_at = ?
-WHERE agent_id = ?`, timefmt.Format(q.now), agentID); err != nil {
+WHERE agent_id = ? AND pause_owner IS NOT ?`, timefmt.Format(q.now), agentID, pauseOwnerRunEnded); err != nil {
 		return Snapshot{}, err
 	}
 	return q.commitSnapshot(ctx)
@@ -1547,6 +1582,10 @@ func (g dispatchGate) admits(allowPaused, requireActive bool) dispatchRefusal {
 	if !g.HeadFound || g.Closed || g.CreationBlocksDispatch {
 		return dispatchRefusedNotReady
 	}
+	// No dispensation reaches through the pause of an ended run: its program must not start.
+	if g.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_RUN_ENDED {
+		return dispatchRefusedNotReady
+	}
 	// A head whose scheduled instant has not arrived refuses every mode. The
 	// queue's maturity timer is the only edge that turns it dispatchable.
 	if scheduledFuture(g.Head, g.Now) {
@@ -1963,7 +2002,7 @@ func (q *queueTx) reservePreparedItem(
 	}
 	result, err := q.tx.ExecContext(ctx, `
 		UPDATE agent_input_queue_items
-		SET state = ?, steer_attempt_id = ?, error = '', updated_at = ?
+		SET state = ?, steer_attempt_id = ?, memory_block = NULL, error = '', updated_at = ?
 		WHERE agent_id = ? AND id = ? AND state = ?`,
 		leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, steerAttemptID, timefmt.Format(q.now), q.agentID, item.ID,
 		leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED)
@@ -2308,6 +2347,11 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 		// no queue row supplied lacks it.
 		return AcceptedTranscript{}, fmt.Errorf("the input %s holds no idempotency key", item.ID)
 	}
+	if !result.NativeReceipt.WithoutMemory {
+		if err := recordMemoryBlock(ctx, tx, item.AgentID, item.ID); err != nil {
+			return AcceptedTranscript{}, err
+		}
+	}
 	content, err := transcriptContent(item, attachments)
 	if err != nil {
 		return AcceptedTranscript{}, err
@@ -2321,6 +2365,9 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 		}
 	}
 	if supplemental, err = withAgentMessageSender(supplemental, item.Sender); err != nil {
+		return AcceptedTranscript{}, err
+	}
+	if supplemental, err = withAutomationInput(supplemental, item.Kind); err != nil {
 		return AcceptedTranscript{}, err
 	}
 	compressed, compression := msgcodec.Compress(content)
@@ -2394,6 +2441,31 @@ func withAgentMessageSender(supplemental []byte, sender *AgentSender) ([]byte, e
 		return nil, fmt.Errorf("read the supplement of the agent message: %w", err)
 	}
 	return parsed.WithMetadataMember(contracts.MessageMetadataFieldAgentMessageSender, encoded)
+}
+
+// withAutomationInput marks an input of an Automation in the Worker metadata of
+// its transcript row, because the queue deletes its own row, which has the kind,
+// when the agent accepts the input. The supplement of every other kind stays as
+// it is.
+func withAutomationInput(supplemental []byte, kind leapmuxv1.AgentInputKind) ([]byte, error) {
+	if kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION {
+		return supplemental, nil
+	}
+	parsed, err := agent.ParseStoredMessageSupplement(supplemental)
+	if err != nil {
+		return nil, fmt.Errorf("read the supplement of the input of an Automation: %w", err)
+	}
+	return parsed.WithMetadataMember(contracts.MessageMetadataFieldAutomationInput, []byte("true"))
+}
+
+// isAutomationInput reports whether withAutomationInput marked the supplement of
+// a transcript row.
+func isAutomationInput(supplemental []byte) (bool, error) {
+	parsed, err := agent.ParseStoredMessageSupplement(supplemental)
+	if err != nil {
+		return false, fmt.Errorf("read the supplement of the input: %w", err)
+	}
+	return string(parsed.MetadataMember(contracts.MessageMetadataFieldAutomationInput)) == "true", nil
 }
 
 // agentMessageSenderOf reads the sender that withAgentMessageSender recorded
@@ -2754,15 +2826,20 @@ func (s *Store) FailDispatch(ctx context.Context, agentID, inputID string, deliv
 	return q.commitSnapshot(ctx)
 }
 
-// replacePauseAndEndTurn replaces any existing pause and clears its turn.
-// The caller owns the transaction and any item-state validation.
+// replacePauseAndEndTurn replaces any existing pause except RUN_ENDED, and
+// clears its turn. The caller owns the transaction and any item-state validation.
 func replacePauseAndEndTurn(ctx context.Context, tx *sql.Tx, agentID string, reason leapmuxv1.AgentInputQueuePauseReason, owner pauseOwner, staged *agentEphemeralState, now time.Time) error {
 	if staged != nil {
 		staged.endTurn()
 		staged.wakeupPending = false
 		staged.preemption = preemptionRequest{}
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET active_turn = 0, pause_reason = ?, pause_owner = ?, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, reason, owner, timefmt.Format(now), agentID)
+	_, err := tx.ExecContext(ctx, `UPDATE agent_input_queue_state
+SET active_turn = 0,
+    pause_reason = CASE WHEN pause_owner IS ? THEN pause_reason ELSE ? END,
+    pause_owner = CASE WHEN pause_owner IS ? THEN pause_owner ELSE ? END,
+    revision = revision + 1, updated_at = ?
+WHERE agent_id = ?`, pauseOwnerRunEnded, reason, pauseOwnerRunEnded, owner, timefmt.Format(now), agentID)
 	return err
 }
 
@@ -3577,10 +3654,10 @@ func getItemWithEphemeral(ctx context.Context, tx db.DBTX, agentID, inputID stri
 	var scheduled sqltime.SQLiteNullTime
 	var sender storedSender
 	err := tx.QueryRowContext(ctx, `
-		SELECT id, agent_id, kind, sender_tab_id, sender_provider, text, target_mode, prepare_context, reclassify_on_edit, order_index,
+		SELECT id, agent_id, kind, sender_tab_id, sender_provider, origin_tab_id, text, target_mode, prepare_context, reclassify_on_edit, order_index,
 			scheduled_at, source_payload, idempotency_key, state, error, version, created_at, updated_at
 		FROM agent_input_queue_items WHERE agent_id = ? AND id = ?`, agentID, inputID).Scan(
-		&item.ID, &item.AgentID, &kind, &sender.tabID, &sender.provider, &item.Text, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order,
+		&item.ID, &item.AgentID, &kind, &sender.tabID, &sender.provider, &item.OriginTabID, &item.Text, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order,
 		&scheduled, &item.SourcePayload, &item.idempotencyKey, &state, &item.Error,
 		&version, &item.CreatedAt, &item.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -3744,7 +3821,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		snapshot.BypassBackgroundWorkInputID = ephem.preemption.inputID
 	}
 	rows, err := tx.QueryContext(ctx, `
-		SELECT id, kind, sender_tab_id, sender_provider,
+		SELECT id, kind, sender_tab_id, sender_provider, origin_tab_id,
 			CASE WHEN length(text) > ? THEN substr(text, 1, ?) || '…' ELSE text END,
 			target_mode, prepare_context, reclassify_on_edit, order_index, scheduled_at, state, error, version, created_at, updated_at
 		FROM agent_input_queue_items WHERE agent_id = ? ORDER BY order_index`,
@@ -3760,7 +3837,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		var scheduled sqltime.SQLiteNullTime
 		var sender storedSender
 		item.AgentID = agentID
-		if err := rows.Scan(&item.ID, &kind, &sender.tabID, &sender.provider, &item.TextPreview, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order, &scheduled, &state, &item.Error, &version, &item.CreatedAt, &item.UpdatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &kind, &sender.tabID, &sender.provider, &item.OriginTabID, &item.TextPreview, &item.TargetMode, &item.PrepareContext, &item.ReclassifyOnEdit, &item.Order, &scheduled, &state, &item.Error, &version, &item.CreatedAt, &item.UpdatedAt); err != nil {
 			_ = rows.Close()
 			return Snapshot{}, err
 		}
@@ -4105,9 +4182,9 @@ func insertQueuedItem(ctx context.Context, tx *sql.Tx, input NewItem, idempotenc
 	sender := newStoredSender(input.Sender)
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO agent_input_queue_items
-		(id, agent_id, order_index, kind, sender_tab_id, sender_provider, text, target_mode, prepare_context, reclassify_on_edit, scheduled_at, source_payload, idempotency_key, state, version, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
-		input.ID, input.AgentID, orderIndex, input.Kind, sender.tabID, sender.provider, input.Text, input.TargetMode, input.PrepareContext, input.ReclassifyOnEdit,
+		(id, agent_id, order_index, kind, sender_tab_id, sender_provider, origin_tab_id, text, target_mode, prepare_context, reclassify_on_edit, scheduled_at, source_payload, idempotency_key, state, version, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+		input.ID, input.AgentID, orderIndex, input.Kind, sender.tabID, sender.provider, input.originTabID, input.Text, input.TargetMode, input.PrepareContext, input.ReclassifyOnEdit,
 		sqltime.NewSQLiteNullTime(input.ScheduledAt), ptrconv.OrEmpty(input.SourcePayload), idempotencyKey,
 		leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, created, created); err != nil {
 		return normalizeConstraintError(err)

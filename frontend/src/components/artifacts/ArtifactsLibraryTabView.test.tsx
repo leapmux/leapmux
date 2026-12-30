@@ -238,7 +238,7 @@ describe('ArtifactsLibraryTabView', () => {
     await settle()
     expect(action).toHaveFocus()
     expect(within(cards).getAllByText('Selected')).toHaveLength(2)
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Selection' }))
     expect(view.container.querySelectorAll('[data-artifact-mobile-row]')).toHaveLength(3)
     expect(within(cards).queryByText('Selected')).toBeNull()
     expect(selectedCard).not.toHaveClass(libraryRowSelected)
@@ -781,7 +781,7 @@ describe('ArtifactsLibraryTabView', () => {
     expect(screen.getByText('1 selected')).toBeVisible()
     fireEvent.click(rows[2]!, { metaKey: true })
     expect(screen.getByText('2 selected')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Selection' }))
     expect(screen.queryByText('2 selected')).toBeNull()
 
     fireEvent.click(rows[0]!)

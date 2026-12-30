@@ -2,8 +2,8 @@
 title: "Artifact 群組"
 description: "將代理程式產生的相關螢幕擷取畫面、報告與表格保留在同一個群組中。您可以依序瀏覽圖庫、下載為 ZIP 檔案，以及發布資料夾。"
 type: docs
-weight: 11
-source_blob: 34e6cf57392a8a38d9263a2ba30a494f755b72f1
+weight: 12
+source_blob: 09abc3f0854b61418b5707f74590221388b9e049
 ---
 
 **artifact 群組**是存放相關 [artifact](/docs/workspace/artifacts/) 的資料夾，例如一次測試執行的螢幕擷取畫面與報告。群組中可以包含子群組，其中的每個 artifact 都會保留各自的版本。

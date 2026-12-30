@@ -12,13 +12,11 @@ import { GuardedPointerSensor } from './guardedPointerSensor'
 import {
   computeInsertPosition,
   findClosestSectionDroppable,
+  findTabDroppableUnderPointer,
   isNearIndicator as isNearIndicatorFn,
+  isParentZone,
   SECTION_DRAG_PREFIX,
-  SIDEBAR_PARENT_PREFIX,
-  SIDEBAR_TAB_PREFIX,
-  SIDEBAR_TOP_LEVEL_PREFIX,
   SIDEBAR_ZONE_PREFIX,
-  TABBAR_ZONE_PREFIX,
 } from './sectionDragUtils'
 
 export { SECTION_DRAG_PREFIX, SIDEBAR_ZONE_PREFIX }
@@ -157,24 +155,11 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     // Tab drags (tabKey format: "type:id") — filter to tab-related droppables
     // only (other tabs, tab-bar zones, workspace drop targets).
     if (!dragId.startsWith(SECTION_DRAG_PREFIX) && !dragId.startsWith('ws-')) {
-      const isParentZone = (id: string) => id.startsWith(SIDEBAR_PARENT_PREFIX) || id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
-      const x = lastPointerX
-      const y = lastPointerY
-      if (x !== null && y !== null) {
-        const hits = ({ layout }: Droppable) =>
-          x >= layout.left && x <= layout.right && y >= layout.top && y <= layout.bottom
-        const parent = visibleDroppables.find(drop => isParentZone(String(drop.id)) && hits(drop))
-        if (parent)
-          return parent
-        if (dragId.startsWith(SIDEBAR_TAB_PREFIX)) {
-          const tabBar = visibleDroppables.find(drop =>
-            String(drop.id).startsWith(TABBAR_ZONE_PREFIX)
-            && hits(drop),
-          )
-          if (tabBar)
-            return tabBar
-        }
-      }
+      const zone = lastPointerX !== null && lastPointerY !== null
+        ? findTabDroppableUnderPointer(dragId, visibleDroppables, { x: lastPointerX, y: lastPointerY })
+        : null
+      if (zone)
+        return zone
       const filtered = visibleDroppables.filter((d) => {
         const id = String(d.id)
         return !id.startsWith(SECTION_DRAG_PREFIX)

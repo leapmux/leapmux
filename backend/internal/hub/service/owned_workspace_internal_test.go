@@ -32,7 +32,7 @@ func TestZeroCallerCannotLoadBlankOwnedWorkspace(t *testing.T) {
 	ctx := context.Background()
 
 	owner := storetest.SeedUser(t, st, "owned-ws-owner")
-	realWS := storetest.SeedWorkspace(t, st, owner.ID, "real")
+	realWS := storetest.SeedWorkspace(t, st, owner.ID)
 
 	// The seam itself, asserted rather than assumed: if this ever stopped
 	// refusing, a blank-owner workspace would become storable again and the
@@ -42,7 +42,7 @@ func TestZeroCallerCannotLoadBlankOwnedWorkspace(t *testing.T) {
 		DisplayName: "Blank", FirstCredentialExempt: true,
 	}), store.ErrInvalidArgument)
 	require.Error(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID: "ws-blank-owner-loader", OwnerUserID: userid.UserID{}, Title: "blank-owner",
+		ID: "ws-blank-owner-loader", OwnerUserID: userid.UserID{},
 	}), "with no blank-id parent, a blank-owner workspace has nothing to reference")
 
 	// Control: the real owner passes, so the denial below is about the id and

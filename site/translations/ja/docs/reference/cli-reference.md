@@ -3,7 +3,7 @@ title: "CLIリファレンス"
 description: "すべてのleapmuxコマンドに共通する内容を調べられます。短縮名、グローバルフラグ、終了コード、Hubを見つける方法、環境変数、使用するファイルを掲載しています。"
 type: docs
 weight: 1
-source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
+source_blob: 4cdf569b164f40976a77704a6e4a8c7cd9e18dfc
 ---
 
 このページには、すべての`leapmux`コマンドに共通する内容を掲載しています。個々のコマンドの引数とフラグについては、「[コマンドリファレンス](/docs/reference/commands/)」を参照してください。コマンドの使い方を学ぶには、「[コマンドラインを使う](/docs/cli/cli-guide/)」から始めてください。
@@ -14,7 +14,7 @@ source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 
 | グループ | コマンド | リファレンス |
 |---|---|---|
-| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage` | [ワークスペースとタブ](/docs/reference/commands/workspaces-and-tabs/)、[エージェント](/docs/reference/commands/agents/)、[アーティファクト](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/) |
+| Daily Work | `tree`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [ワークスペースとタブ](/docs/reference/commands/workspaces-and-tabs/)、[エージェント](/docs/reference/commands/agents/)、[アーティファクト](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/)、[共有メモリとロール](/docs/reference/commands/memory/)、[オートメーション](/docs/reference/commands/automations/) |
 | Files & Git | `file`、`git`、`worktree` | [Gitとファイル](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [レイアウトとウィンドウ](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [認証とセッション](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[開発者ツール](/docs/reference/commands/devtools/) |
@@ -60,6 +60,7 @@ source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 | `overview`、`ps` | `tree` |
 | `ls`、`mv`、`cat` | `list`、`move`、`read` |
 | `rm` | `close`、`delete`、`remove`のうち、そのグループにあるコマンド |
+| `new` | `create` |
 | `agent req`、`agent msg`、`agent q` | `agent requests`、`agent messages`、`agent queue` |
 | `file grep`、`file find` | `file search`、`file glob` |
 | `tunnel fwd`、`tunnel nc` | `tunnel forward`、`tunnel connect` |
@@ -124,7 +125,7 @@ source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
 4. `leapmux context use --ssh <host>`または`leapmux context use --worker <worker>`で保存したマシン
 5. オンラインの自分のWorkerが1つだけの場合は、そのWorker
 
-`file put`と`file get`では、常に`--worker`または`--ssh`の指定が必要です。どちらのフラグも指定しない場合、`agent search`、`usage`、[アーティファクトやグループを検索するコマンド](/docs/workspace/artifacts/#read-from-another-worker)は、ユーザーが所有するオンラインのすべてのWorkerを検索対象にします。
+`file put`と`file get`では、常に`--worker`または`--ssh`の指定が必要です。`leapmux agent open --role <role>`では、アカウントのロールで、ロール内のすべてのエージェントが同じ1つのWorkerだけを完全一致で許可しており、`--worker`も`--ssh`も指定されていない場合、コマンドはそのWorkerを使用します（リポジトリのロールは、選択されているWorkerを変更しません）。`--worker`も`--ssh`も指定しない場合、`agent search`、`usage`、[アーティファクトやグループを検索するコマンド](/docs/workspace/artifacts/#read-from-another-worker)は、ユーザーが所有するオンラインのすべてのWorkerを検索対象にします。
 
 ## ローカルサービス {#local-services}
 
@@ -256,7 +257,7 @@ LeapMuxは、OSアカウントごとに、自身のファイルを次の5つの�
 | `<data>/` | デフォルトでは、アカウントのデータフォルダーの下にある`<mode>`フォルダー。`--data-dir`で別のフォルダーを選択できます。 |
 | `<data>/hub.db` | SQLiteを使うHubのデータベース |
 | `<data>/encryption.key` | Hubの鍵ファイル。秘密情報として扱ってください。 |
-| `<data>/worker.db` | Workerの会話、キュー、ターミナル |
+| `<data>/worker.db` | Workerの会話、キュー、ターミナルと、すべてのワークスペースのタイトル、共有メモリ |
 | `<data>/credentials.json` | Workerの登録情報。秘密鍵が含まれます。秘密情報として扱ってください。 |
 | `<data>/lifecycle/` | ロックファイルと、動作中のサービスの状態。編集しないでください。 |
 | `<state>/<mode>/service.yaml` | サービスの保存済みの設定 |

@@ -205,7 +205,7 @@ describe('exerciseUnsupportedControlThroughPermission', () => {
     expect(harness.events.at(-1)).toBe('watch cancelled')
   })
 
-  it.each(['Trust the workspace', 'Do not trust'])('rejects an actual workspace-trust title: %s', async (title) => {
+  it.each(['Trust the working folder', 'Do not trust'])('rejects an actual workspace-trust title: %s', async (title) => {
     harness.frames = [
       {
         payload: { method: 'permission' },
@@ -218,7 +218,7 @@ describe('exerciseUnsupportedControlThroughPermission', () => {
     await expect(exerciseUnsupportedControlThroughPermission(context(), {
       purpose: 'workspace-trust',
       operation: plan('trust'),
-    })).rejects.toThrow(/not to match.*Trust the workspace/)
+    })).rejects.toThrow(/not to match.*Trust the working folder/)
     expect(harness.events.at(-1)).toBe('watch cancelled')
   })
 

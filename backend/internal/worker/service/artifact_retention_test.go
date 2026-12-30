@@ -65,8 +65,7 @@ func TestArtifactRetentionUsesTheSamePassAsTranscriptRetention(t *testing.T) {
 
 func retentionDatabase(t *testing.T) setupOption {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "worker.db")
-	return func(config *setupConfig) { config.databasePath = path }
+	return withDatabasePath(filepath.Join(t.TempDir(), "worker.db"))
 }
 
 func expireArtifactTranscript(t *testing.T, svc *Service, agentID, revisionID string) sqltime.SQLiteNullTime {
@@ -195,7 +194,9 @@ func TestArtifactRetentionSerializesActualResumeAndCollection(t *testing.T) {
 
 			reply := collectDuringArtifactRequest(t, svc, cutoff, resumeFirst, func(writer *testResponseWriter) {
 				dispatch(dispatcher, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-					WorkingDir: workingDir, AgentProvider: provider,
+					Launch: &leapmuxv1.AgentLaunch{
+						WorkingDir: workingDir, AgentProvider: provider,
+					},
 					SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: sessionID},
 				}, writer)
 			})

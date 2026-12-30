@@ -3,6 +3,8 @@ package providerkit
 import (
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -21,6 +23,12 @@ type fakeWorkspaceTrustHost struct {
 	trustErr   error
 	checks     int
 	trustCalls int
+	// listed holds the entries of the list, and listErr fails its read. asked holds
+	// each folder that ListsWorkspace was asked about.
+	listed        []string
+	listErr       error
+	asked         []string
+	configuration []string
 }
 
 func (h *fakeWorkspaceTrustHost) WorkspaceTrusted() (bool, error) {
@@ -32,6 +40,13 @@ func (h *fakeWorkspaceTrustHost) TrustWorkspace() error {
 	h.trustCalls++
 	return h.trustErr
 }
+
+func (h *fakeWorkspaceTrustHost) ListsWorkspace(path string) (bool, error) {
+	h.asked = append(h.asked, path)
+	return slices.Contains(h.listed, path), h.listErr
+}
+
+func (h *fakeWorkspaceTrustHost) WorkspaceConfiguration() []string { return h.configuration }
 
 // workspaceTrustAnswer frames the answer that the worker forwards.
 func workspaceTrustAnswer(t *testing.T, requestID, decision string) []byte {
@@ -828,4 +843,44 @@ func TestResolveWorkspaceTrustResponse(t *testing.T) {
 	_, ok := ResolveWorkspaceTrustResponse(agenttest.ControlResponseContextOf([]byte(`{"type":"permission"}`), "other",
 		agent.ControlAnswer{Content: agent.AllowResponse("other", json.RawMessage(`{}`))}))
 	assert.False(t, ok, "another kind of request")
+}
+
+// A run has nobody to ask. The agent trusts the new folder only when its own list
+// has the folder that proves the trust, and every other end reports the folder,
+// when it holds something to trust.
+func TestWorkspaceTrustOfARunDecidesWithoutAQuestion(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "run-1")
+	proof := filepath.Join(t.TempDir(), "project")
+	configuration := []string{"hooks", "MCP servers"}
+	report := []agenttest.UntrustedFolder{{Path: folder, Configuration: configuration}}
+	for name, tc := range map[string]struct {
+		host       fakeWorkspaceTrustHost
+		sameAs     string
+		wantAsked  []string
+		wantTrusts int
+		wantReport []agenttest.UntrustedFolder
+	}{
+		"the agent trusts the folder already": {host: fakeWorkspaceTrustHost{trusted: true, configuration: configuration}, sameAs: proof},
+		"the list has the proof":              {host: fakeWorkspaceTrustHost{listed: []string{proof}, configuration: configuration}, sameAs: proof, wantAsked: []string{proof}, wantTrusts: 1},
+		"the list lacks the proof":            {host: fakeWorkspaceTrustHost{listed: []string{filepath.Dir(proof)}, configuration: configuration}, sameAs: proof, wantAsked: []string{proof}, wantReport: report},
+		"no proof":                            {host: fakeWorkspaceTrustHost{listed: []string{proof}, configuration: configuration}, wantReport: report},
+		"an unreadable trust":                 {host: fakeWorkspaceTrustHost{checkErr: errors.New("no store"), listed: []string{proof}, configuration: configuration}, sameAs: proof, wantReport: report},
+		"an unreadable list":                  {host: fakeWorkspaceTrustHost{listErr: errors.New("no list"), listed: []string{proof}, configuration: configuration}, sameAs: proof, wantAsked: []string{proof}, wantReport: report},
+		"a trust that the agent refuses":      {host: fakeWorkspaceTrustHost{trustErr: errors.New("managed"), listed: []string{proof}, configuration: configuration}, sameAs: proof, wantAsked: []string{proof}, wantTrusts: 1, wantReport: report},
+		"nothing to trust in the folder":      {host: fakeWorkspaceTrustHost{}, sameAs: proof, wantAsked: []string{proof}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink, services := newWorkspaceTrustSink()
+			host := tc.host
+			trust := WorkspaceTrust{Run: &agent.RunTrust{SameAs: tc.sameAs}}
+			assert.False(t, trust.Ask(services, &host, "session-1", folder, []string{"MCP server x"}), "nothing waits for an answer")
+			assert.Zero(t, sink.PublishedControlCount())
+			assert.Empty(t, sink.CanceledControls())
+			assert.Equal(t, tc.wantAsked, host.asked)
+			assert.Equal(t, tc.wantTrusts, host.trustCalls)
+			assert.Equal(t, tc.wantReport, sink.UntrustedFolders())
+		})
+	}
 }

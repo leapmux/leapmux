@@ -243,7 +243,7 @@ func (s *Suite) testTimeFloor(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "floor-pin-user")
 		uid := userid.MustNew(user.ID)
-		wsID := SeedWorkspace(t, st, user.ID, "floor-ws")
+		wsID := SeedWorkspace(t, st, user.ID)
 		worker := SeedWorker(t, st, user.ID)
 
 		createdAt := floorProbe(floorProbeBase(), 0)

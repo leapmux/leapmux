@@ -3,7 +3,7 @@ title: "Ihre Rechner (Worker)"
 description: "Die Liste Workers zeigt, welche Rechner online sind. Dort können Sie Rechner neu verbinden, stoppen, neu starten, aktualisieren und geänderte Schlüssel prüfen."
 type: docs
 weight: 2
-source_blob: 35e0d6f5b49434584aea3a3450bd020381a795e2
+source_blob: b982107df40137e838235af63c1465ef3fb4ef93
 ---
 
 Diese Seite erklärt den Abschnitt **Workers** der linken Seitenleiste. Er zeigt die Rechner, auf denen Ihre Agents laufen, und Sie steuern dort jeden Rechner.
@@ -19,9 +19,9 @@ Ein Worker ist der Teil von LeapMux, der auf einem Rechner läuft und dort die A
 - **Gelber Punkt:** Der Rechner erfordert Ihre Aufmerksamkeit. Die Zeile unter dem Namen gibt den Grund an.
 - **Badge SSH:** LeapMux verbindet sich mit diesem Rechner [über SSH](/docs/machines/ssh-hosts/).
 
-Jeder Rechner erhält beim Registrieren oder ersten Start ein Symbol für sein Betriebssystem (Linux, macOS oder Windows) und eine Farbe aus der Palette des aktiven Farbschemas. Wenn Sie mehr als einen Rechner haben, zeigt LeapMux das farbige Symbol des Rechners an Checkouts, Ordnern und Tabs an, damit Sie sofort erkennen, zu welchem Rechner jedes Element gehört. Tabs innerhalb eines Checkouts oder Ordners lassen das wiederholte Rechnersymbol weg, es sei denn, ein untergeordneter Tab läuft auf einem anderen Rechner.
+Jeder Rechner erhält beim Registrieren oder ersten Start ein Symbol für sein Betriebssystem (Linux, macOS oder Windows) und eine Farbe aus der Palette des aktiven Farbschemas. Wenn Sie mehr als einen Rechner haben, zeigt LeapMux das farbige Symbol des Rechners an Checkouts, Ordnern und Tabs an, damit Sie sofort erkennen, zu welchem Rechner jedes Element gehört. In der Zeile eines Workspaces mit nur einem Ort steht das Symbol vor dem Titel. Tabs innerhalb eines Checkouts oder Ordners lassen das wiederholte Rechnersymbol weg, es sei denn, ein untergeordneter Tab läuft auf einem anderen Rechner.
 
-Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem Rechner zu sehen. Öffnen Sie das Menü `⋯` oder klicken Sie mit der rechten Maustaste auf die Zeile, um die Version, das Betriebssystem und alle Aktionen anzuzeigen – darunter **Check Agents…**, womit Sie **Preferences → Agents** mit aufgeklapptem Eintrag für diesen Rechner öffnen. Um den Namen zu ändern, doppelklicken Sie darauf.
+Klicken Sie auf eine Zeile, um die [Tunnel](/docs/machines/tunnels/) zu diesem Rechner zu sehen. Öffnen Sie das Menü `⋯` oder klicken Sie mit der rechten Maustaste auf die Zeile, um die Version, das Betriebssystem und alle Aktionen anzuzeigen – darunter **Check Agents…** (womit Sie **Preferences → Agents** mit aufgeklapptem Eintrag für diesen Rechner öffnen) und **Automation Runs…** (womit Sie festlegen, wie viele beendete [Automatisierungsausführungen](/docs/automations/runs/#cleanup-of-old-runs) auf diesem Rechner erhalten bleiben). Um den Namen zu ändern, doppelklicken Sie darauf.
 
 ### Symbol und Farbe eines Rechners ändern {#change-a-machines-icon-and-color}
 
@@ -145,7 +145,7 @@ leapmux worker pins remove <worker>
 
 Wenn der Befehl `--hub` verwendet hat, übergeben Sie hier dieselbe Option `--hub`. Die nächste Verbindung speichert den neuen Schlüssel.
 
-Auch ein Worker merkt sich die Schlüssel anderer Worker, zum Beispiel für einen Tunnel, der in einem Tab gestartet wird. Entfernen Sie einen solchen Schlüssel auf dem Rechner, der die Verbindung gestartet hat:
+Auch ein Worker merkt sich die Schlüssel Ihrer anderen Worker. Er benötigt diese Schlüssel, um Änderungen an den Titeln Ihrer Workspaces und am gemeinsamen Gedächtnis zu senden, und für einen Tunnel, der in einem Tab gestartet wird. Solange der Schlüssel eines anderen Rechners vom gespeicherten Schlüssel abweicht, erhält dieser andere Rechner keine Änderung, und **Preferences → Memory** weist darauf hin. Nachdem Sie den neuen Schlüssel geprüft haben, entfernen Sie den gespeicherten Schlüssel auf dem Rechner, der den neuen ablehnt:
 
 ```bash
 leapmux daemon worker cross-worker-pins list
@@ -156,7 +156,9 @@ Um den SHA-256-Wert jedes Schlüssels zu sehen, dem diese App oder dieser Browse
 
 ## Einen Rechner entfernen {#remove-a-machine}
 
-**Deregister…** im Menü beendet alles, was auf dem Rechner läuft, und entfernt den Rechner aus LeapMux. Bei einem SSH-Rechner enthält das Menü stattdessen [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Um den Rechner wieder zu verwenden, fügen Sie ihn erneut hinzu. Die Seite [Worker verwalten](/docs/self-hosting/managing-workers/) erklärt, was auf seinem Datenträger bleibt.
+**Deregister…** im Menü beendet alles, was auf dem Rechner läuft, und entfernt den Rechner aus LeapMux. Bei einem SSH-Rechner enthält das Menü stattdessen [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Um den Rechner wieder zu verwenden, fügen Sie ihn erneut hinzu. Die Seite [Worker verwalten](/docs/self-hosting/managing-workers/#remove-a-worker) erklärt, was auf seinem Datenträger bleibt.
+
+Wenn dies Ihr einziger Rechner ist, verlieren Sie auch [die Titel Ihrer Workspaces und das gemeinsame Gedächtnis](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles). Der Dialog bittet Sie dann, dem zuzustimmen.
 
 ## Verwandte Seiten {#related}
 

@@ -26,8 +26,10 @@ const (
 // StartCleanupLoop starts a background goroutine that periodically
 // hard-deletes the agents, the terminals and the worktrees that have been
 // closed or deleted for longer than the retention period, expired unreferenced
-// artifacts, and the rows of the queued inputs that someone removed longer than
-// inputqueue.RemovedInputRetention ago. A random jitter of up to
+// artifacts, the attention rows of tabs that are not open, and the rows of the
+// queued inputs that someone removed longer than
+// inputqueue.RemovedInputRetention ago, and the tasks for AGENTS.md that the user
+// started longer than memoryIncorporationRetention ago. A random jitter of up to
 // cleanupJitter is added before each run. onSnapshotsDeleted runs after a pass
 // that deleted the content of an artifact, and can be nil. The returned channel
 // closes after the loop stops.
@@ -105,6 +107,17 @@ func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manage
 	})
 	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return deleteClosedTerminalsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "worktrees", func() (sql.Result, error) { return queries.HardDeleteWorktreesBefore(ctx, cutoff) })
+	// No retention: a closed tab never needs attention again. The close clears the
+	// row itself, unless the Worker stops between the two.
+	cleanupStep(ctx, "attention of closed tabs", func() (sql.Result, error) {
+		return queries.DeleteClosedTabAttention(ctx, db.DeleteClosedTabAttentionParams{
+			AgentTabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
+			TerminalTabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+		})
+	})
+	cleanupStep(ctx, "tasks for AGENTS.md", func() (sql.Result, error) {
+		return queries.DeleteMemoryIncorporationsBefore(ctx, sqltime.NewSQLiteTime(now.Add(-memoryIncorporationRetention)))
+	})
 	// The queue computes its own cutoff, from the clock that stamped each
 	// removal, with its own retention.
 	cleanupStep(ctx, "removed agent inputs", func() (sql.Result, error) { return inputs.PurgeRemoved(ctx) })

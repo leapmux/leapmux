@@ -568,9 +568,11 @@ func TestAntigravityClearKeepsOldSessionWhenReplacementStreamIsRefused(t *testin
 			_, _ = w.Write([]byte(`{}`))
 		}
 	})
-	id, err := a.ClearContext()
+	a.memoryStartText = "old"
+	id, err := a.ClearContext("new")
 	require.Error(t, err)
 	assert.Empty(t, id)
+	assert.Equal(t, "old", a.memoryStartText, "the previous conversation goes on with its own text")
 	assert.Empty(t, sink.SessionIDs())
 	requestsMu.Lock()
 	assert.False(t, touchedOld)

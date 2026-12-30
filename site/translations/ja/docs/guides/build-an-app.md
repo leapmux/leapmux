@@ -3,7 +3,7 @@ title: "LeapMuxと連携するアプリを作る"
 description: "アプリを登録し、ユーザーの許可を得てトークンを取得し、curlでLeapMuxのHubに最初のリクエストを送ります。HTTPSで使える機能と使えない機能も説明します。"
 type: docs
 weight: 8
-source_blob: 4430448627e7d395162841ba69dd38269d4f8632
+source_blob: f0eb2eac5280bc2e87eac21ef3016373a28abb97
 ---
 
 このガイドでは、ユーザーのワークスペースを一覧表示するアプリをゼロから作り、APIの呼び出しを1回成功させるところまで進めます。使うのは`curl`と`openssl`だけなので、各リクエストの内容を確認できます。
@@ -82,11 +82,13 @@ curl -sS "$HUB/leapmux.v1.WorkspaceService/ListWorkspaces" \
   -d '{}'
 ```
 
-自分のワークスペースが表示されます。
+自分のワークスペースのうち、アーカイブしていないものが表示されます。
 
 ```json
-{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","title":"Release work","createdAt":"2026-12-22T09:03:14.744Z"}]}
+{"workspaces":[{"id":"6Je27Zdn...","createdBy":"UB6oYRKf...","archiveState":"WORKSPACE_ARCHIVE_STATE_ACTIVE","createdAt":"2026-12-22T09:03:14.744Z"}]}
 ```
+
+応答にタイトルは含まれません。[タイトルを保存しているのはWorkerだけ](/docs/security/trust-model/#how-leapmux-protects-workspace-titles)だからです。Workerは、暗号化されたチャネルを通じて、`ListWorkspaceInfo`メソッドでタイトルを返します。自分のWorkerのいずれかがオンラインであれば、`leapmux workspace list`コマンドがこの処理を行います。
 
 すべての呼び出しは次の形式です（[Connectプロトコル](https://connectrpc.com/docs/protocol/)）。
 
@@ -103,10 +105,12 @@ Hubは、自分で処理できる呼び出しにだけ応答します。エー�
 
 | 権限 | HTTPS | 暗号化されたチャネル |
 | --- | --- | --- |
-| `account:read`、`account:write` | アカウントのプロフィールと環境設定 | |
-| `workspace:read`、`workspace:write` | ワークスペース、レイアウト、存在するタブ | 通知、タブの状態を示すテキスト |
+| `account:read`、`account:write` | アカウントのプロフィールと環境設定 | なし |
+| `workspace:read`、`workspace:write` | ワークスペース、レイアウト、存在するタブ | ワークスペースのタイトル、通知、タブの状態を示すテキスト |
 | `worker:read` | Workerの一覧、オンラインのWorker | Workerの名前とシステム、チャネル自体 |
 | `worker:admin` | 登録キー、Workerの削除 | 名前の変更、再起動、SSHで接続するマシン |
+| `memory:read`、`memory:write` | なし | [共有メモリ](/docs/workspace/shared-memory/)とロール |
+| `automation:read`、`automation:write` | なし | [オートメーション](/docs/automations/)、そのイベント、その実行 |
 | `agent:*`、`artifact:*`、`browser:*`、`file:*`、`terminal:*` | この種類のタブを閉じる操作（`workspace:write`と`worker:read`も必要） | そのほかのすべて |
 | `git:*`、`tunnel:open`、`worker:exec`、`worker:setup` | なし | すべて |
 | `admin:*` | アカウントの作成などの[6つの操作](/docs/security/authentication/#elevation-on-the-command-line)を除くすべて。ユーザーは管理者である必要があり、ほとんどの呼び出しには、[ステップアップ認証](/docs/reference/oauth-api/#step-up)（権限を昇格するための本人確認）が必要です。 | |

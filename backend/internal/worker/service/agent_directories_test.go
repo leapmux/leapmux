@@ -130,7 +130,8 @@ func TestOpenAgentRejectsSamePathDirectoryReplacement(t *testing.T) {
 					return nil, errors.New("the provider was dispatched")
 				}
 				dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
-					Creation: creationIntent("directory-replacement"), WorkingDir: primary, AdditionalDirs: []string{additional},
+					Creation: creationIntent("directory-replacement"),
+					Launch:   &pb.AgentLaunch{WorkingDir: primary, AdditionalDirs: []string{additional}},
 				}, writer)
 				svc.AgentStartup.WaitForInFlight()
 				if phase == "admission" {
@@ -167,7 +168,8 @@ func TestOpenAgentRejectsUnrepresentableCanonicalDirectory(t *testing.T) {
 			alias := filepath.Join(root, "representable")
 			require.NoError(t, os.Symlink(target, alias))
 			dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
-				Creation: creationIntent("invalid-canonical"), WorkingDir: t.TempDir(), AdditionalDirs: []string{alias},
+				Creation: creationIntent("invalid-canonical"),
+				Launch:   &pb.AgentLaunch{WorkingDir: t.TempDir(), AdditionalDirs: []string{alias}},
 			}, writer)
 			requireRejection(t, writer, codes.InvalidArgument)
 			require.Zero(t, countAgentRows(t, svc))
@@ -193,7 +195,7 @@ func TestAgentAdditionalDirectoriesAcrossLaunchLifecycle(t *testing.T) {
 				require.NoError(t, os.Mkdir(extra, 0o700))
 			}
 			const agentID = "ordered-directories"
-			req := &pb.OpenAgentRequest{Creation: hub.intent(agentID), WorkingDir: primary, AdditionalDirs: extras}
+			req := &pb.OpenAgentRequest{Creation: hub.intent(agentID), Launch: &pb.AgentLaunch{WorkingDir: primary, AdditionalDirs: extras}}
 			starts := make(chan agent.Options, 4)
 			launch := func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (map[string]string, error) {
 				starts <- opts
@@ -299,8 +301,10 @@ func TestOpenAgentScratchEnforcesMaxMessageSize(t *testing.T) {
 	svc.MaxMessageSize = 64
 	dispatch(dispatcher, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
 		Creation: creationIntent("oversized-scratch"),
-		Scratch:  true,
-		Title:    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		Launch: &pb.AgentLaunch{
+			Scratch: true,
+		},
+		Title: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 	}, writer)
 	requireRejection(t, writer, codes.InvalidArgument)
 	require.Zero(t, countAgentRows(t, svc))
@@ -378,7 +382,7 @@ func TestSourceGuardBeforeGitMutation(t *testing.T) {
 				}
 				return fixturePublishTab(ctx, req)
 			}
-			dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("guard"), WorkingDir: repo, GitSetup: setup}, w)
+			dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("guard"), Launch: &pb.AgentLaunch{WorkingDir: repo, GitSetup: setup}}, w)
 			requireNoRejection(t, w)
 			svc.AgentStartup.WaitForInFlight()
 			require.DirExists(t, original)
@@ -424,7 +428,7 @@ func TestSourceGuardRejectsRetargetedWorkingDirectory(t *testing.T) {
 		starts.Add(1)
 		return nil, errors.New("unexpected dispatch")
 	}
-	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("redirect"), WorkingDir: alias, GitSetup: checkoutBranchSetup("target")}, w)
+	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{Creation: creationIntent("redirect"), Launch: &pb.AgentLaunch{WorkingDir: alias, GitSetup: checkoutBranchSetup("target")}}, w)
 	requireNoRejection(t, w)
 	svc.AgentStartup.WaitForInFlight()
 	require.Zero(t, starts.Load())

@@ -3,7 +3,7 @@ title: "Atualizar, fazer backup e remover"
 description: "Faça backup de um Hub do LeapMux e dos Workers dele, restaure-os, instale uma nova versão na ordem certa, volte à antiga e remova uma instância por completo."
 type: docs
 weight: 12
-source_blob: 3742c64d06e0b51ee2760363cbcfbfee4a5a1730
+source_blob: 39d1bd9d9b810ff3b0704067b1be7cd586ef8b50
 ---
 
 Esta página mostra como salvar os dados de um Hub, como instalar uma nova versão e como remover o LeapMux de um servidor. Para o LeapMux no seu próprio computador, consulte as seções [Atualizar](/docs/getting-started/installation/#update) e [Remover](/docs/getting-started/installation/#remove) da página de instalação.
@@ -46,7 +46,7 @@ O Hub não tem as conversas dos seus agentes. Elas estão em cada Worker, em `~/
 | Arquivo | Sem um backup |
 | --- | --- |
 | `credentials.json` | Você precisa [registrar a máquina novamente](/docs/machines/outbound-worker/), e ela se torna um novo Worker |
-| `worker.db` | As conversas, a saída dos terminais e os hosts SSH salvos são perdidos |
+| `worker.db` | As conversas, a saída dos terminais e os hosts SSH salvos são perdidos. Quando a conta não tem outra máquina, os títulos dos workspaces e a memória compartilhada dela também são perdidos. |
 
 ```bash
 umask 077
@@ -90,13 +90,15 @@ Você pode restaurar no mesmo servidor ou em um novo. Em um novo servidor, prime
 
 4. Faça login. Quando o Hub tem o mesmo endereço de antes, os Workers dele voltam a se conectar automaticamente em alguns minutos.
 
+O backup de um Hub não contém os títulos dos workspaces nem a [memória compartilhada](/docs/workspace/shared-memory/). Os Workers têm esses dados. Depois da restauração, eles atualizam uns aos outros por meio do Hub, e você não precisa fazer nada. Quando duas máquinas alteraram a mesma entrada antes disso, vale a alteração mais recente. Um workspace que alguém criou depois do backup deixa de existir. As entradas dele permanecem na memória compartilhada, onde você pode movê-las ou excluí-las.
+
 Copie somente esses arquivos, e não um diretório de dados inteiro de outra conta. O diretório `lifecycle/` pertence à conta que o criou, e outra conta não pode usá-lo.
 
 - **PostgreSQL ou MySQL:** Carregue o seu dump com a ferramenta do banco de dados e restaure `encryption.key`.
 - **Um Worker que você registrou depois do backup:** O Hub restaurado não o conhece e o recusa com `HTTP 401`. [Remova o registro antigo dele e registre-o novamente](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
 - **`another Hub is already running`:** O backup foi feito há menos de 30 segundos. Aguarde e inicie o Hub novamente.
 
-Para restaurar um Worker, pare-o, mova os arquivos `worker.db*` antigos para outro local, copie `credentials.json` e `worker.db` para o diretório de dados dele e inicie-o. Nunca use o mesmo `credentials.json` em duas máquinas.
+Para restaurar um Worker, pare-o, mova os arquivos `worker.db*` antigos para outro local, copie `credentials.json` e `worker.db` para o diretório de dados dele e inicie-o. Nunca use o mesmo `credentials.json` em duas máquinas. Outra máquina da mesma conta atualiza os títulos e a memória compartilhada; por isso, mantenha uma online. Sem outra máquina, vale o estado do backup.
 
 ## Atualizar {#upgrade}
 

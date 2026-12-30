@@ -127,7 +127,7 @@ func TestLiveWorktreeDestinationGuard(t *testing.T) {
 				replaceGitDirectory(t, target)
 				return fixturePublishTab(ctx, req)
 			}
-			dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent("guarded"), WorkingDir: repo, GitSetup: useWorktreePathSetup(dir)}, w)
+			dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Creation: creationIntent("guarded"), Launch: &leapmuxv1.AgentLaunch{WorkingDir: repo, GitSetup: useWorktreePathSetup(dir)}}, w)
 			requireNoRejection(t, w)
 			svc.AgentStartup.WaitForInFlight()
 			row, err := svc.Queries.GetAgentByID(t.Context(), "guarded")

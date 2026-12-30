@@ -2,7 +2,7 @@
 title: "Worktrees and Branches"
 description: "Give each agent its own Git worktree, prepare it for work, switch or create a branch, and commit and push the result."
 type: docs
-weight: 5
+weight: 6
 ---
 
 Two agents that work in the same folder overwrite each other's files. This page shows how to give each agent its own Git worktree, how to change branches, and how to push the work. When the work is done, see [Close and Delete Worktrees](/docs/workspace/close-and-delete-worktrees/).
@@ -78,7 +78,7 @@ You can change the branch of a folder while its tabs are open.
 2. Choose **Switch to Branch…**, **Create New Branch…**, or **Create New Worktree…**.
 3. Choose the branch, and click **Apply**.
 
-{{< screenshot src="branch-context-menu" alt="Menu of a checkout in the sidebar with New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Delete Worktree, and lists of agents and shells" caption="The menu of a checkout in the left sidebar." >}}
+{{< screenshot src="branch-context-menu" alt="Menu of a checkout in the sidebar with New Tab Here, Pin Checkout, Switch to Branch, Create New Branch, Create New Worktree, Mention in Chat, Move Checkout to New Workspace, Archive Checkout Tabs, Delete Worktree, and lists of agents and shells" caption="The menu of a checkout in the left sidebar." >}}
 
 Commit your changes before you switch to another branch. If you do not, Git either refuses the switch or moves the changes to the other branch.
 

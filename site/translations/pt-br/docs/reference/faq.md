@@ -3,7 +3,7 @@ title: "Perguntas frequentes"
 description: "Respostas curtas sobre o LeapMux: custo, assinaturas, telemetria, computadores e agentes compatíveis, worktrees, celulares, outras máquinas e dados."
 type: docs
 weight: 5
-source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
+source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
 ---
 
 Esta página dá respostas curtas a perguntas comuns. Cada resposta contém um link para a página com os detalhes.
@@ -86,7 +86,7 @@ Uma nova worktree contém somente os arquivos dos quais você fez commit, e o Le
 
 ### Como envio ao agente comentários sobre uma alteração? {#how-do-i-send-comments-on-a-change-to-the-agent}
 
-Abra o diff, selecione as linhas e cite-as na sua mensagem com uma observação. A página [Revisar uma alteração e enviar comentários](/docs/guides/review-a-change/) mostra cada etapa.
+Abra o diff, selecione as linhas, clique em **Comment** e escreva o seu comentário. Um único botão envia todos os seus comentários ao agente. A página [Revisar uma alteração e enviar comentários](/docs/guides/review-a-change/) mostra cada etapa.
 
 ### Como mostro ao agente um botão com defeito? {#how-do-i-show-the-agent-a-broken-button}
 
@@ -98,7 +98,7 @@ O LeapMux não tem um recurso de pull request. Peça ao agente que o abra ou rod
 
 ### Como sei que um agente precisa de mim? {#how-do-i-know-that-an-agent-needs-me}
 
-A barra lateral esquerda lista cada aba que espera por você, e `⇧⌘A` / `Ctrl+Shift+A` leva você à próxima. O LeapMux também reproduz um som quando um agente termina ou pergunta algo a você. Ele não envia nenhuma notificação push para um celular. Consulte [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
+A barra lateral esquerda lista cada aba que espera por você, e `⇧⌘A` / `Ctrl+Shift+A` leva você à próxima. O LeapMux também reproduz um som quando um agente termina ou pergunta algo a você. Ele não envia nenhuma notificação push para um celular. Consulte [Abas que precisam de você](/docs/workspace/attention/).
 
 ### Como removo as worktrees antigas que enchem o meu disco? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

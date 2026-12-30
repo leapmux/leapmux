@@ -32,6 +32,27 @@ func TestStartPinsTheUpdaterOff(t *testing.T) {
 	})
 }
 
+// The shared memory takes the place of the own memory of Claude Code. A profile that turns the own
+// memory on has no effect then. Without the shared memory, the launch leaves the choice of the user.
+func TestStart_TheOwnMemory(t *testing.T) {
+	start := func(shared bool) agent.StartFunc {
+		return func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+			opts.SharedMemory = shared
+			return Start(ctx, opts, sink)
+		}
+	}
+	t.Run("with the shared memory", func(t *testing.T) {
+		agenttest.RequireLaunchPins(t, agenttest.LaunchProbe{Binary: "claude", Start: start(true), Pins: []string{ownMemoryOff}})
+	})
+	t.Run("without it", func(t *testing.T) {
+		name, _, _ := strings.Cut(ownMemoryOff, "=")
+		t.Setenv(name, "of-the-user")
+		runs := agenttest.RunLaunch(t, agenttest.LaunchProbe{Binary: "claude", Start: start(false)})
+		require.Len(t, runs, 1)
+		assert.Equal(t, []string{"of-the-user"}, runs[0].Values(name))
+	})
+}
+
 // The program gets the LeapMux directory of its own working directory, through
 // the shell wrapper. A Worker that runs inside a LeapMux tab inherits the
 // directory of that tab, and the launch never passes it on.

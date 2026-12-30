@@ -104,6 +104,29 @@ func TestAgentMessage_TextLineStatesTheSender(t *testing.T) {
 	assert.Equal(t, `#12 user from agent ag-sende (claude-code): {"content":"Run the tests"}`, m.formatText(messageFormatOptions{raw: true}))
 }
 
+// The Worker marks the input that started a run. A reader must not take the instruction of an Automation for a message of
+// the user.
+func TestAgentMessage_StatesTheInputOfAnAutomation(t *testing.T) {
+	row := func(supplement string) agentMessage {
+		replyText := "Find the cause"
+		return renderAgentMessage(&leapmuxv1.AgentChatMessage{
+			Seq: 1, Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, Content: []byte(`{"content":"Find the cause"}`),
+			ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, ReplyText: &replyText,
+			SupplementalContent: []byte(supplement), SupplementalContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		})
+	}
+	marked := row(`{"metadata":{"` + contracts.MessageMetadataFieldAutomationInput + `":true}}`)
+	assert.Equal(t, "#1 user From the Automation: Find the cause", marked.TextLine())
+	encoded, err := json.Marshal(marked)
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), `"from_automation":true`)
+	for _, supplement := range []string{"", "{}", `{"metadata":{"` + contracts.MessageMetadataFieldAutomationInput + `":false}}`, `{"provider":{"` + contracts.MessageMetadataFieldAutomationInput + `":true}}`} {
+		other := row(supplement)
+		assert.Equal(t, "#1 user: Find the cause", other.TextLine(), supplement)
+		assert.False(t, other.FromAutomation, supplement)
+	}
+}
+
 // agentMessageInput is a queued agent message from the sender of these tests.
 func agentMessageInput(id, text string) *leapmuxv1.QueuedAgentInput {
 	item := queuedInput(id, text, 1)

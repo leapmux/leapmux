@@ -502,6 +502,9 @@ func (s *WorkerManagementService) DeregisterWorker(
 		if err != nil {
 			return err
 		}
+		if err := refuseLastAccountCopy(ctx, tx, user.ID, worker.ID, time.Now(), req.GetAcceptLastCopy()); err != nil {
+			return err
+		}
 		rows, err := tx.Workers().Deregister(ctx, store.DeregisterWorkerParams{
 			ID:           req.GetWorkerId(),
 			RegisteredBy: user.ID,
@@ -518,6 +521,9 @@ func (s *WorkerManagementService) DeregisterWorker(
 	}); err != nil {
 		if notFound {
 			return nil, connect.Errorf(connect.CodeNotFound, "worker not found")
+		}
+		if errors.Is(err, store.ErrLastAccountCopy) {
+			return nil, err
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}

@@ -1,6 +1,6 @@
 ---
 name: leapmux-artifacts
-description: Find, read, and download existing LeapMux artifacts and groups across Workers. Create, publish, and revise standalone documents (plans, design docs, reports), images (screenshots, SVG diagrams, PDFs, charts), interactive HTML (UI mockups, visualizations, animations), data tables, and downloadable files. Use when given an artifact ID, group ID, or exact version to retrieve, or when asked to write, show, or update one of these results. Check `$LEAPMUX_CONTROL_SOCK` before publishing. If unset, use ordinary Markdown or workspace files for new output. Do not use for a small diagram or table inside a reply, which LeapMux renders from Markdown.
+description: Find, read, and download existing LeapMux artifacts and groups across Workers. Create, publish, and revise standalone documents (plans, design docs, reports), images (screenshots, SVG diagrams, PDFs, charts), interactive HTML (UI mockups, visualizations, animations), data tables, and downloadable files. Use when given an artifact ID, group ID, or exact version to retrieve, or when asked to write, show, or update one of these results. Check `$LEAPMUX_CONTROL_SOCK` before publishing. If unset, use ordinary Markdown or files in your working folder for new output. Do not use for a small diagram or table inside a reply, which LeapMux renders from Markdown.
 user-invocable: true
 argument-hint: "<artifact or group to retrieve, document, mockup, report, image, or file to publish or revise>"
 ---
@@ -17,7 +17,7 @@ To read an existing artifact or group, go to [section 6](#6-find-read-and-hide).
 test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 ```
 
-- **The variable is not set:** do not call `leapmux` to publish. Answer with ordinary Markdown, or write a file in the workspace.
+- **The variable is not set:** do not call `leapmux` to publish. Answer with ordinary Markdown, or write a file in your working folder.
 - **The variable is set:** publish during your turn. When the shell does not find `leapmux`, use `"$LEAPMUX_CONTROL_CLI"`. A terminal tab can also publish, but the Quake terminal cannot.
 
 ## 2. Choose the form
@@ -33,7 +33,7 @@ test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 | Two or more related files, such as the screenshots and the report of one test run | Publish them as one [artifact group](#4-publish) |
 | A capture of a page in a browser tab | `leapmux browser screenshot --publish`, or `leapmux browser report --publish` |
 
-Publish each plan and each report that you write for the user, also when you saved it as a file in the workspace. Do not publish a file that is part of the project, such as a README or a docs page, unless the user asks.
+Publish each plan and each report that you write for the user, also when you saved it as a file in your working folder. Do not publish a file that is part of the project, such as a README or a docs page, unless the user asks.
 
 A source can hold at most 10 MiB. Before you write HTML, read [references/artifact-authoring.md](references/artifact-authoring.md) (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`). The preview supports only a part of HTML, CSS, and JavaScript.
 
@@ -59,7 +59,7 @@ leapmux artifact publish "$LEAPMUX_DIR/tmp/login.png" --title 'Login screen' --j
 
 - **Title:** a Markdown document that starts with a `# ` heading has it as its title. Pass `--title` for every other document, such as an HTML page, an image, or a PDF, or the card shows the file name.
 - **Kind:** the extension of the file decides. Pass `--kind` when it does not, and always with `--input -`, which reads from a pipe.
-- **Scratch files:** write a source that the user does not need in the workspace under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
+- **Scratch files:** write a source that the user does not need in your working folder under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 - **Links:** link files and lines as in a reply, such as `[src/auth.ts:42](src/auth.ts#L42)`. A relative path starts at your working directory.
 
 Publish two or more related files as one artifact group, with one command. The chat then shows one card for all of them, and the user steps through them in one tab:

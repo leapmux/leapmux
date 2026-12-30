@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
+	"github.com/leapmux/leapmux/internal/inputwait"
 	"github.com/leapmux/leapmux/tunnel"
 )
 
@@ -566,7 +567,7 @@ func (q *queueWatch) blocksWait(ctx context.Context, agentID string, requireInac
 	if err != nil {
 		return false, err
 	}
-	pending := queuedForDispatch(snapshot, q.now())
+	pending := inputwait.QueuedForDispatch(snapshot, q.now())
 	pause := leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED
 	if pending {
 		pause = snapshot.GetPauseReason()
@@ -581,36 +582,6 @@ func (q *queueWatch) blocksWait(ctx context.Context, agentID string, requireInac
 		}
 	}
 	return pending || (requireInactive && snapshot.GetActiveTurn()), nil
-}
-
-// queuedForDispatch reports whether the queue holds a message that the agent
-// will read without a decision of the user: one that waits, dispatches or
-// waits for its echo, and that is due. A failed message waits for the user,
-// and a message scheduled for later is not due yet.
-//
-// A paused queue still counts. A planned restart pauses it too, and that
-// pause ends by itself; the public snapshot does not say which pause it is.
-func queuedForDispatch(snapshot *leapmuxv1.AgentInputQueueSnapshot, now time.Time) bool {
-	for _, item := range snapshot.GetItems() {
-		switch item.GetState() {
-		case leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED,
-			leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING,
-			leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO:
-		default:
-			continue
-		}
-		if item.GetScheduledAt() == "" {
-			return true
-		}
-		// The Worker states a canonical UTC RFC 3339 time. One that does not
-		// parse counts as due, so a wait never ends on a message it cannot
-		// read the time of.
-		at, err := time.Parse(time.RFC3339Nano, item.GetScheduledAt())
-		if err != nil || !at.After(now) {
-			return true
-		}
-	}
-	return false
 }
 
 // agentWaitSpecOf reads the flags of `agent wait`.

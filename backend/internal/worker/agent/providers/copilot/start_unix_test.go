@@ -3,6 +3,7 @@
 package copilot
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -75,4 +76,22 @@ func TestCopilotProbeCatalogSignInAndMalformedModels(t *testing.T) {
 			assert.Equal(t, tc.wantSignIn, probe.SignIn)
 		})
 	}
+}
+
+// The start hands the decision of a run to the check of the folder. This fake states
+// no verdict about the folder, so it stays untrusted.
+func TestStartKeepsTheTrustOfARun(t *testing.T) {
+	folder := t.TempDir()
+	agenttest.WriteFixtureFile(t, filepath.Join(folder, ".mcp.json"), "{}")
+	agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+		Binary: "copilot", HelperRun: "TestHelperCopilotNativeConnection", WantEnv: "LEAPMUX_TEST_COPILOT_NATIVE",
+	})
+	sink := &agenttest.ControlSink{}
+	started, err := Start(t.Context(), agent.Options{
+		AgentID: "run-trust", WorkingDir: folder, Shell: testutil.TestShell(), APITimeout: 30 * time.Second, RunTrust: &agent.RunTrust{},
+	}, agent.NewProviderServices(sink))
+	require.NoError(t, err)
+	t.Cleanup(func() { started.Stop(); _ = started.Wait() })
+	require.Eventually(t, func() bool { return len(sink.UntrustedFolders()) == 1 }, offReaderWait, time.Millisecond)
+	assert.Zero(t, sink.PublishedControlCount())
 }

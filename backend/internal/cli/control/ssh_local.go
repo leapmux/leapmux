@@ -836,12 +836,11 @@ func (m *LocalSshManager) UpdateDisplayName(ctx context.Context, hostID, display
 // linked Worker on the Hub and/or stops the remote Worker daemon.
 // DeregisterWorker runs BEFORE StopRemoteWorker so a connected remote Worker
 // receives Deregister and clears its remote state.json before shutting down.
-func (m *LocalSshManager) Remove(ctx context.Context, host *leapmuxv1.SshHost, deregisterWorker, stopRemoteWorker bool) error {
+// acceptLastCopy is the one of HubClient.DeregisterWorker.
+func (m *LocalSshManager) Remove(ctx context.Context, host *leapmuxv1.SshHost, deregisterWorker, stopRemoteWorker, acceptLastCopy bool) error {
 	ownerID := m.ownerUserID(ctx)
 	if deregisterWorker && host.GetWorkerId() != "" {
-		if _, err := m.Client.WorkerManagementService().DeregisterWorker(ctx, &leapmuxv1.DeregisterWorkerRequest{
-			WorkerId: host.GetWorkerId(),
-		}); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
+		if err := m.Client.DeregisterWorker(ctx, host.GetWorkerId(), acceptLastCopy); err != nil && connect.CodeOf(err) != connect.CodeNotFound {
 			return err
 		}
 	}

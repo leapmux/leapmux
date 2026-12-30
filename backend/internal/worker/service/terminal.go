@@ -368,6 +368,16 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendInvalidArgument(sender, err.Error())
 				return
 			}
+			var callerRun *leapmuxv1.CallingRun
+			if command != "" {
+				var err error
+				callerRun, err = svc.runOfCaller(bgCtx(), caller)
+				if err != nil {
+					slog.Error("failed to resolve automation run of caller", "terminal_id", terminalID, "error", err)
+					sendInternalError(sender, "failed to verify the caller")
+					return
+				}
+			}
 
 			// Seed STARTING without git status — the goroutine fetches and
 			// re-broadcasts with branch/origin once it lands. Mirrors
@@ -393,12 +403,12 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// startup claim. After the claim, a concurrent close joins it.
 			live, open := requireExistingRow(sender, terminalID, "terminal", svc.Queries.GetTerminalForRestart)
 			if !open {
-				svc.TerminalStartup.retireInterrupted(terminalID, startupHandle, true, false)
+				svc.TerminalStartup.retireInterrupted(terminalID, startupHandle, interruptionFacts{closed: true})
 				svc.TerminalStartup.abandon(startupHandle)
 				return
 			}
 			if refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE, live.WorkspaceArchived, "terminal") {
-				svc.TerminalStartup.retireInterrupted(terminalID, startupHandle, false, true)
+				svc.TerminalStartup.retireInterrupted(terminalID, startupHandle, interruptionFacts{archived: true})
 				svc.TerminalStartup.abandon(startupHandle)
 				return
 			}
@@ -443,6 +453,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				TabID:      terminalID,
 				WorkingDir: dbTerm.WorkingDir,
 				Agents:     restartedShellAgents(caller, command, dbTerm.OpenedByAgents),
+				Run:        callerRun,
 			}
 			restartOpts := terminal.Options{
 				ID:                terminalID,
@@ -502,6 +513,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				case errors.Is(err, errStartupFailed),
 					errors.Is(err, errStartupWaitClosed),
 					errors.Is(err, errStartupWaitArchived),
+					errors.Is(err, errStartupWaitRunEnded),
 					errors.Is(err, errStartupWaitShutdown):
 					sendFailedPrecondition(sender, err.Error())
 				default:
@@ -834,6 +846,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ExitCode:        state.exitCode,
 				ShellInstanceId: state.shellInstanceID,
 				Shell:           row.Shell,
+				ScratchId:       row.ScratchID,
 			}
 			terminals = append(terminals, ti)
 		}
@@ -867,6 +880,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ExitCode:        state.exitCode,
 				ShellInstanceId: state.shellInstanceID,
 				Shell:           ts.Shell,
+				ScratchId:       ts.ScratchID,
 			}
 			terminals = append(terminals, ti)
 		}
@@ -1090,13 +1104,15 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 	}()
 
 	closedDuringSpawn, archivedDuringSpawn := svc.readInitialTerminalMetadata(terminalID, spawnInfo.IsQuake, startErr == nil)
-	switch svc.TerminalStartup.interruptionOf(h, closedDuringSpawn, archivedDuringSpawn) {
+	switch svc.TerminalStartup.interruptionOf(h, interruptionFacts{
+		closed: closedDuringSpawn, archived: archivedDuringSpawn, runEnded: errors.Is(startErr, errRunMayNotStart),
+	}) {
 	case interruptionClosed:
 		if startErr == nil {
 			svc.Terminals.RemoveTerminal(terminalID)
 			svc.clearTerminalBellCoalesce(terminalID)
 		}
-		svc.TerminalStartup.retireInterrupted(terminalID, h, true, false)
+		svc.TerminalStartup.retireInterrupted(terminalID, h, interruptionFacts{closed: true})
 		svc.finishStartupAfterClose(&svc.TerminalStartup.startupCore, h, terminalID, gm)
 		return
 	case interruptionArchived:
@@ -1108,7 +1124,10 @@ func (svc *Service) runTerminalStartup(ctx context.Context, opts terminal.Option
 		if startErr != nil {
 			slog.Warn("terminal startup stopped by workspace archival", "terminal_id", terminalID, "error", startErr)
 		}
-		svc.TerminalStartup.retireInterrupted(terminalID, h, false, true)
+		svc.TerminalStartup.retireInterrupted(terminalID, h, interruptionFacts{archived: true})
+		return
+	case interruptionRunEnded:
+		svc.stopTerminalStartOfEndedRun(terminalID, startErr, h)
 		return
 	case interruptionNone:
 	}
@@ -1230,13 +1249,16 @@ func (svc *Service) runTerminalRestart(
 	// same row is unused on the restart path (titles don't change
 	// across restart), so it's read-and-discarded.
 	postSpawn, fetchErr := svc.Queries.GetTerminalForReady(bgCtx(), terminalID)
-	switch svc.TerminalStartup.interruptionOf(h, fetchErr == nil && postSpawn.ClosedAt.Valid, fetchErr == nil && postSpawn.WorkspaceArchived) {
+	switch svc.TerminalStartup.interruptionOf(h, interruptionFacts{
+		closed: fetchErr == nil && postSpawn.ClosedAt.Valid, archived: fetchErr == nil && postSpawn.WorkspaceArchived,
+		runEnded: errors.Is(startErr, errRunMayNotStart),
+	}) {
 	case interruptionClosed:
 		if startErr == nil {
 			svc.Terminals.RemoveTerminal(terminalID)
 			svc.clearTerminalBellCoalesce(terminalID)
 		}
-		svc.TerminalStartup.retireInterrupted(terminalID, h, true, false)
+		svc.TerminalStartup.retireInterrupted(terminalID, h, interruptionFacts{closed: true})
 		return
 	case interruptionArchived:
 		if startErr == nil {
@@ -1247,7 +1269,10 @@ func (svc *Service) runTerminalRestart(
 		if startErr != nil {
 			slog.Warn("terminal restart stopped by workspace archival", "terminal_id", terminalID, "error", startErr)
 		}
-		svc.TerminalStartup.retireInterrupted(terminalID, h, false, true)
+		svc.TerminalStartup.retireInterrupted(terminalID, h, interruptionFacts{archived: true})
+		return
+	case interruptionRunEnded:
+		svc.stopTerminalStartOfEndedRun(terminalID, startErr, h)
 		return
 	case interruptionNone:
 	}
@@ -1261,6 +1286,20 @@ func (svc *Service) runTerminalRestart(
 
 	ownsIPCToken = false
 	svc.succeedTerminalStartup(terminalID, h)
+}
+
+// stopTerminalStartOfEndedRun is the shared tail of a start or a restart that the
+// end of the Automation run stopped. It records no failure. The creation of a new
+// terminal stays pending, so it starts when the user continues the run.
+func (svc *Service) stopTerminalStartOfEndedRun(terminalID string, startErr error, h *startupEntry) {
+	if startErr == nil {
+		svc.Terminals.StopTerminal(terminalID)
+		svc.Terminals.WaitForExit(terminalID)
+	} else if !errors.Is(startErr, errRunMayNotStart) {
+		slog.Warn("terminal startup stopped by the end of its run", "terminal_id", terminalID, "error", startErr)
+	}
+	svc.TerminalStartup.retireInterrupted(terminalID, h, interruptionFacts{runEnded: true})
+	svc.broadcastTerminalStatusAfterStartup(terminalID)
 }
 
 // succeedTerminalStartup is the shared tail of a successful start for
@@ -1759,7 +1798,7 @@ func (svc *Service) makeTerminalExitFn() terminal.ExitHandler {
 		svc.persistTerminalOnExit(tid, exitCode)
 		svc.Terminals.MarkExitOutputSettled(tid, shell.InstanceID)
 		svc.clearTerminalBellCoalesce(tid)
-		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, tid, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, new(int32(exitCode)))
+		svc.recordTabEnd(bgCtx(), leapmuxv1.TabType_TAB_TYPE_TERMINAL, tid, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_EXIT, new(int32(exitCode)))
 		svc.Watchers.PublishTerminalStatus(tid, &leapmuxv1.TerminalEvent{
 			TerminalId:      tid,
 			ShellInstanceId: shell.InstanceID,
@@ -1848,6 +1887,7 @@ func (svc *Service) adoptQuakeGeneration(sender channel.ResponseWriter, observed
 		TerminalId: existing.ID,
 		Title:      existing.Title,
 		Adopted:    true,
+		WorkingDir: existing.WorkingDir,
 	})
 	return true
 }
@@ -1862,6 +1902,9 @@ func (svc *Service) clearTerminalBellCoalesce(terminalID string) {
 
 // Keep the same proof across exclusion, shell setup and PTY dispatch.
 func (svc *Service) prepareTerminalLaunch(ctx context.Context, opts *terminal.Options, h *startupEntry) error {
+	if err := svc.checkProgramStart(ctx, opts.ID); err != nil {
+		return err
+	}
 	selection, err := svc.tabWorktreeForLaunch(ctx, leapmuxv1.TabType_TAB_TYPE_TERMINAL, opts.ID, opts.WorkingDir)
 	if err != nil {
 		return err
@@ -1872,11 +1915,13 @@ func (svc *Service) prepareTerminalLaunch(ctx context.Context, opts *terminal.Op
 	}
 	registration := v.VerifyDirectories
 	v.VerifyDirectories = func() error {
-		if err := h.launchDirectories.verify(); err != nil {
-			return err
-		}
-		if err := h.destinationGuards.verify(); err != nil {
-			return errors.Join(errSelectedWorktreeChanged, err)
+		if h != nil {
+			if err := h.launchDirectories.verify(); err != nil {
+				return err
+			}
+			if err := h.destinationGuards.verify(); err != nil {
+				return errors.Join(errSelectedWorktreeChanged, err)
+			}
 		}
 		if registration != nil {
 			return registration()

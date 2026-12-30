@@ -78,10 +78,11 @@ Check "agent providers" on the target Worker. Some providers must confirm suppor
 
 - smart: select the provider's safety-assisted approval policy.
 - bypass: skip routine approval prompts. Provider rules still apply.
+- default: start with the provider's own default permissions, ignoring any role or launch defaults setting.
 
 The command fails with invalid_argument when the provider offers no such preset, and when `--permission-mode` or `--option` sets one of the preset's axes to another value. "agent providers" lists the presets each provider registers. The agent's session determines which presets can apply.
 
-`--prefer-permissions` smart selects Smart when the provider can apply the complete preset. If the provider cannot select it, or an explicit option conflicts with it, the Worker uses the ordinary launch settings. Choose either `--prefer-permissions` or `--permissions`.
+Without explicit flags or a role setting, LeapMux applies your account launch defaults (`leapmux agent defaults`) for agent, model, effort, and permissions.
 
 `--request-id` makes a retry safe. A second run with the same request id and the same arguments opens no second agent: it prints the agent that the first run opened, and it queues the `--message` no second time. A run with the same request id and other arguments fails with conflict. A retry must reach the same Hub and Worker. A command in standalone no-Hub mode starts a temporary Hub and closes it when the command exits, so no later command can check or repeat its launch.
 
@@ -99,13 +100,16 @@ leapmux agent open [prompt] [flags]
 
 | Flag | Description |
 |---|---|
-| `--provider string` | agent provider. When both this flag and the variable are unset, uses the sole provider on the Worker. Run `leapmux agent providers` to list providers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
+| `--provider string` | agent provider. When unset, uses your account launch defaults (`leapmux agent defaults`), the environment variable, or the sole provider on the Worker. Run `leapmux agent providers` to list providers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
 | `--model string` | model |
 | `--effort string` | reasoning effort |
 | `--permission-mode string` | permission mode |
-| `--prefer-permissions string` | prefer Smart permissions when the provider can select them (one of: smart) |
+| `--permissions string` | a standard permission preset (smart, bypass), or default for the provider's own default (one of: smart, bypass, default) |
 | `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
 | `--title string` | tab title (default: the Worker picks one) |
+| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. "none" means no role, also for a fork of an agent with one. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
+| `--no-workspace-memory` | start without the instructions and the entries of the workspace. A fork does what its source does, unless you state the flag, also with =false |
+| `--role-agent int` | 1-based index of the agent to start from the role's agent list; requires `--role` and excludes `--provider` |
 
 **Session &amp; Input**
 
@@ -153,7 +157,7 @@ leapmux agent open [prompt] [flags]
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
 
-_Common: `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent open --scratch
@@ -165,8 +169,8 @@ A=$(leapmux agent open --provider claude --message "Run the tests" -q)
 # Start a Codex agent with the Bypass permission preset.
 leapmux agent open --provider codex --permissions bypass
 
-# Use Smart permissions when the provider offers them.
-leapmux agent open --prefer-permissions smart
+# Start with the provider's own default permissions.
+leapmux agent open --permissions default
 
 # Start an agent with a positional prompt.
 leapmux agent open --provider claude "Review the diff"
@@ -299,7 +303,7 @@ List the requests that agents wait on: permission prompts, plans to approve, que
 
 Each request prints with its handle. "agent approve", "agent deny" and "agent answer" take the agent and the handle, or a unique prefix of the handle. A request that the agent replaces gets a new handle, so an answer never reaches a request that you did not read.
 
-The text form prints each request in full, with the numbers that `--option` takes. It shows the Markdown of a request as plain text: the message and the context of a question, and the message, the description and the field descriptions of a form. A table shows in columns, and a code block or a Mermaid diagram as its source between fences. `--json` prints each prompt as data. It keeps the Markdown, and message_mime_type, context_mime_type, description_mime_type and field_description_mime_type state "text/markdown" beside the Markdown that they name.
+The text form prints each request in full, with the numbers that `--option` takes. For a call that changes files, it prints each file with its old and its new lines in place of the arguments. It shows the Markdown of a request as plain text: the message and the context of a question, and the message, the description and the field descriptions of a form. A table shows in columns, and a code block or a Mermaid diagram as its source between fences. `--json` prints each prompt as data. It keeps the Markdown, and message_mime_type, context_mime_type, description_mime_type and field_description_mime_type state "text/markdown" beside the Markdown that they name.
 
 _Aliases: `req`._
 
@@ -345,11 +349,55 @@ leapmux agent watch-requests --json
 leapmux agent watch-requests --notify self
 ```
 
+### `leapmux agent defaults`
+
+Show or set the account-wide launch defaults used when a new agent or Automation does not state its own agent, model, effort, or permissions and no role provides them.
+
+Three launch contexts are configured independently:
+
+- new-tabs: fresh agent tabs from the launcher and `leapmux agent open`
+- opened-by-agents: child or peer agents opened by another agent
+- new-automations: pre-filled settings for newly created Automations
+
+Pass no change flags to print all contexts (or filter with `--context`). When changing defaults, pass `--context` for one or more contexts along with `--provider`, `--model`, `--effort`, `--permissions`, or `--reset`. Use "none" to clear `--provider` (which also clears model and effort), `--model`, or `--effort`. When an agent changes defaults, the change applies at once and appears in Needs Attention for review and restore.
+
+_Does not support `-q` / `--quiet`._
+
+```text
+leapmux agent defaults [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--context string` | launch context to show or update (repeat or comma-separate: new-tabs, opened-by-agents, new-automations) (one of: new-tabs, opened-by-agents, new-automations; repeatable) |
+| `--provider string` | default agent provider, or "none" to clear agent, model, and effort |
+| `--model string` | default model for the default agent, or "none" to clear |
+| `--effort string` | default reasoning effort for the default agent, or "none" to clear |
+| `--permissions string` | default permissions (default, smart, bypass) (one of: default, smart, bypass) |
+| `--reset` | reset targeted context(s) to unset agent, model, and effort with smart permissions |
+| `--worker string` | the Worker that answers (id, unique prefix, or name:&lt;name&gt;; default: the Worker of the tab, else the first online one) |
+
+```sh
+leapmux agent defaults
+
+# Set Codex with gpt-5.5 and high effort for new tabs.
+leapmux agent defaults --context new-tabs --provider codex --model gpt-5.5 --effort high
+
+# Use the agent's own default permissions for agents opened by another agent.
+leapmux agent defaults --context opened-by-agents --permissions default
+
+# Clear the default agent for new tabs while keeping its permissions.
+leapmux agent defaults --context new-tabs --provider none
+
+# Reset new-automations to unset agent/model/effort and Smart permissions.
+leapmux agent defaults --context new-automations --reset
+```
+
 ### `leapmux agent approve`
 
 Approve a pending request:
 
-- A permission prompt: its one-time approval. Choose another option, such as an approval for the session, with `agent answer --option`.
+- A permission prompt: its one-time approval. Choose another option, such as an approval for the session, with `agent answer --option`. With `--permissions`, the agent then also gets that permission preset.
 - A plan: the approval. `--permission-mode` and `--clear-context` set how the agent implements it.
 - An MCP elicitation: the accept, with the form's default values. Fill a form with `agent answer --field`.
 - A confirm dialog: the confirmation.
@@ -372,6 +420,7 @@ leapmux agent approve <agent> [request] [flags]
 |---|---|
 | `--permission-mode string` | with a plan's approval, the permission mode to implement it in (default: the agent's own) |
 | `--clear-context` | with a plan's approval, implement it in a fresh context |
+| `--permissions string` | a standard permission preset, which the Worker turns into the settings of the agent's provider (one of: smart, bypass) |
 
 _Common: `[request]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -383,13 +432,16 @@ leapmux agent approve 87a19d5f
 
 # Approve a plan, and implement it in a fresh context.
 leapmux agent approve 87a19d5f 3kQ9 --permission-mode acceptEdits --clear-context
+
+# Approve a permission prompt, then switch the agent to its Smart permissions.
+leapmux agent approve 87a19d5f 3kQ9 --permissions smart
 ```
 
 ### `leapmux agent deny`
 
 Refuse a pending request:
 
-- A permission prompt: its one-time refusal, with `--message` as the reason.
+- A permission prompt: its one-time refusal, with `--message` as the reason. Some agents end their turn after a refusal without a reason.
 - A plan: the refusal, with `--message` as what to change.
 - A question: the refusal to answer, with `--message` as the reason.
 - An MCP elicitation: the decline.
@@ -580,9 +632,11 @@ leapmux agent compact 87a19d5f
 
 ### `leapmux agent set`
 
-Change an agent's model, effort, permission mode or another option.
+Change an agent's model, effort, permission mode, role or another option.
 
-An agent cannot change its own permissions or other options, or those of an agent that opened it. It can change its own model and effort, and every setting of another agent. A terminal that an agent opened has the same limits.
+A running agent gets the instructions and the entries of a new role with its next input. The model and the other choices of the role count only at the start of an agent. "`--role` none" removes the role.
+
+An agent cannot change its own permissions, role or other options, or those of an agent that opened it. It can change its own model and effort, and every setting of another agent. A terminal that an agent opened has the same limits.
 
 _Mutates state._
 
@@ -595,9 +649,11 @@ leapmux agent set <agent> [flags]
 | `--model string` | model id |
 | `--effort string` | effort id |
 | `--permission-mode string` | permission mode |
+| `--permissions string` | a standard permission preset, which the Worker turns into the settings of the agent's provider (one of: smart, bypass) |
 | `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
+| `--role string` | the role: its name, its id, or a unique prefix of its id; "none" removes the role |
 
-_Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent set 87a19d5f --model opus --effort high
@@ -607,6 +663,7 @@ leapmux agent set 87a19d5f --option permission_profile=:workspace
 
 # Select the agent's Bypass permission preset.
 leapmux agent set 87a19d5f --permissions bypass
+leapmux agent set 87a19d5f --role Reviewer
 ```
 
 ### `leapmux agent messages`
@@ -1376,7 +1433,9 @@ The fork requests access to the primary directory only. Repeat `--add-dir` for e
 
 Pass `--worktree` &lt;branch&gt; to fork the agent directly into a fresh git worktree, or override individual settings (`--model`, `--effort`, `--permission-mode`, `--permissions`, `--option`, `--dir`, `--title`).
 
-`--permissions` selects a standard permission preset in place of the source agent's settings for the axes that the preset sets.
+`--permissions` selects a standard permission preset in place of the source agent's settings for the axes that the preset sets. With `--fresh`, `--permissions` default starts with the provider's own default permissions.
+
+The fork keeps the role of the source agent. `--role` gives it another one, and the choices of that role replace the settings of the source agent.
 
 _Mutates state._
 
@@ -1395,8 +1454,11 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--model string` | override model id |
 | `--effort string` | override reasoning effort |
 | `--permission-mode string` | override permission mode |
+| `--permissions string` | a standard permission preset (smart, bypass), or default for the provider's own default (one of: smart, bypass, default) |
 | `--option string` | override provider option as key=value; repeat for more than one (repeatable) |
 | `--title string` | tab title (default: "&lt;source title&gt; (fork)") |
+| `--role string` | the role of the agent: its name, its id, or a unique prefix of its id. "none" means no role, also for a fork of an agent with one. The role fills each choice that no flag states. Run `leapmux role list` to list the roles |
+| `--no-workspace-memory` | start without the instructions and the entries of the workspace. A fork does what its source does, unless you state the flag, also with =false |
 
 **Session &amp; Input**
 
@@ -1444,7 +1506,7 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
 
-_Common: `<agent>`, `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<agent>`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent fork 87a19d5f
@@ -1646,12 +1708,6 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 | `[request]` | The request's handle, as "agent requests" prints it, or a unique prefix of it. |
 | `<input>` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. |
-
-**Agent**
-
-| Argument or flag | Description |
-|---|---|
-| `--permissions string` | a standard permission preset, which the Worker turns into the settings of the agent's provider (one of: smart, bypass) |
 
 **Session &amp; Input**
 

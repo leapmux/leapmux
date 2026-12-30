@@ -316,7 +316,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		var receipt agent.NativeInputReceipt
 		err := svc.Agents.CompactContext(item.AgentID)
 		if errors.Is(err, agent.ErrCompactionUnsupported) {
-			receipt, err = svc.Agents.SendInput(item.AgentID, text, attachments)
+			receipt, err = svc.Agents.SendInput(item.AgentID, agent.Input{Text: text, Attachments: attachments})
 		}
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
@@ -331,7 +331,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 				return inputqueue.DispatchResult{}, err
 			}
 		}
-		receipt, err := svc.sendResolvedInput(item.AgentID, resolvedInput, attachments)
+		receipt, err := svc.sendResolvedInput(item, resolvedInput, attachments)
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
@@ -344,7 +344,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		receipt, err := svc.sendResolvedInput(item.AgentID, resolvedInput, attachments)
+		receipt, err := svc.sendResolvedInput(item, resolvedInput, attachments)
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
@@ -399,11 +399,14 @@ func classifyQueueDeliveryError(err error) error {
 
 func queueDispatchOutcome(err error) inputqueue.DispatchOutcome {
 	switch {
-	case errors.Is(err, agent.ErrInputPending):
+	// The run ended while the input was on its way, or it did not start yet, or the Worker stops. The input
+	// goes back to the queue without a pause of its own. The next release of the queue delivers it, or the
+	// next Worker does.
+	case errors.Is(err, agent.ErrInputPending), errors.Is(err, errRunMayNotStart), errors.Is(err, errWorkerShuttingDown):
 		return inputqueue.DispatchPending
 	case errors.Is(err, agent.ErrAgentBusy):
 		return inputqueue.DispatchBusy
-	case errors.Is(err, agent.ErrChildRouteNotReady), errors.Is(err, agent.ErrAgentNotFound), errors.Is(err, errWorkerShuttingDown):
+	case errors.Is(err, agent.ErrChildRouteNotReady), errors.Is(err, agent.ErrAgentNotFound):
 		return inputqueue.DispatchNotReady
 	case errors.Is(err, agent.ErrDeliveryUncertain):
 		return inputqueue.DispatchUncertain
@@ -481,6 +484,7 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		if err := a.svc.ensureAgentReadyForInput(item.AgentID); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueSteerError(err)
 		}
+		request.Memory = a.svc.memoryBlockFor(item, request.Content)
 		receipt, err = a.svc.Agents.SteerInput(item.AgentID, request)
 	}
 	return inputqueue.DispatchResult{
@@ -512,7 +516,8 @@ func (a *agentInputQueueAdapter) AcceptsKind(agentID string, kind leapmuxv1.Agen
 }
 
 // childInputKind selects the kinds that a child agent's route delivers: a
-// message, from the user or from another agent, and control feedback.
+// message, from the user or from another agent, and control feedback. An
+// Automation starts a root agent and never writes to a child.
 func childInputKind(kind leapmuxv1.AgentInputKind) bool {
 	return kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE ||
 		kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE ||
@@ -676,6 +681,7 @@ func (a *agentInputQueueAdapter) QueueChanged(snapshot inputqueue.Snapshot) {
 	if a.svc.Usage != nil {
 		a.svc.Usage.RefreshRetryQueue(bgCtx())
 	}
+	a.svc.automations.noteQueue(snapshot)
 }
 
 func (a *agentInputQueueAdapter) InputAccepted(message inputqueue.AcceptedTranscript) {
@@ -742,9 +748,14 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentInputRecoveryHandlers(d, svc)
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.EnqueueAgentInputRequest, sender channel.ResponseWriter) {
-			if r.GetKind() == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {
+			switch r.GetKind() {
+			case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER:
 				sendQueueError(sender, fmt.Errorf("%w: the worker creates question-answer inputs", inputqueue.ErrInvalidInput))
 				return
+			case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION:
+				sendQueueError(sender, fmt.Errorf("%w: only an Automation creates its inputs", inputqueue.ErrInvalidInput))
+				return
+			default:
 			}
 			scheduledAt, err := parseQueueSchedule(r.GetScheduledAt())
 			if err != nil {
@@ -759,14 +770,14 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			if sendQueueError(sender, err) {
 				return
 			}
-			snapshot, receipt, err := svc.InputQueue.EnqueueWithReceipt(bgCtx(), inputqueue.NewItem{
+			snapshot, receipt, err := svc.enqueueForCaller(bgCtx(), caller, inputqueue.NewItem{
 				ID: r.GetInputId(), AgentID: r.GetAgentId(), Kind: r.GetKind(), Sender: from, Text: r.GetText(),
 				Attachments:           attachments,
 				ReclassifyOnEdit:      r.GetKind() == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
 				ScheduledAt:           scheduledAt,
 				RequireFutureSchedule: r.GetRequireFutureSchedule(),
 				RequireExisting:       r.GetRequireExisting(),
-			})
+			}, r.GetMustReachAgent())
 			if errors.Is(err, inputqueue.ErrInputNotRecorded) {
 				sendProtoResponse(sender, &leapmuxv1.EnqueueAgentInputResponse{ExistingInputMissing: true})
 				return
@@ -790,36 +801,11 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 				ActivityState: svc.Output.AgentActivitySnapshot(r.GetAgentId(), "").State,
 			}
 			if inputID := r.GetReplyInputId(); inputID != "" {
-				state, err := svc.Queries.GetInputReplyState(ctx, db.GetInputReplyStateParams{
-					AgentID: r.GetAgentId(), InputID: inputID, UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
-				})
-				switch {
-				case err == nil:
-					response.AcceptedSeq = state.AcceptedSeq
-					if state.NativeInputID == "" {
-						break
-					}
-					outcome := leapmuxv1.AgentInputTurnOutcome(state.Outcome)
-					canonical, err := svc.Queries.GetCanonicalInputReplyOutcome(ctx, db.GetCanonicalInputReplyOutcomeParams{
-						AgentID: r.GetAgentId(), InputID: inputID, UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
-					})
-					switch {
-					case err == nil:
-						outcome = canonical.Outcome
-						if canonical.MissingItems {
-							outcome = leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED
-						}
-					case !errors.Is(err, sql.ErrNoRows):
-						sendInternalError(sender, "failed to read the canonical input reply")
-						return
-					}
-					response.InputReply = &leapmuxv1.AgentInputTurnReply{
-						AcceptedSeq: state.AcceptedSeq, Outcome: outcome, WaitingForUser: outcome == 0 && svc.inputWaitingForUser(r.GetAgentId(), state),
-					}
-				case !errors.Is(err, sql.ErrNoRows):
-					sendQueueError(sender, err)
+				accepted, err := svc.inputOutcome(ctx, r.GetAgentId(), inputID)
+				if sendQueueError(sender, err) {
 					return
 				}
+				response.AcceptedSeq, response.InputReply = accepted.Seq, accepted.Reply
 			}
 			sendProtoResponse(sender, response)
 		})
@@ -852,7 +838,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			})
 		})
 
-	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, dispatchPlain,
+	registerAgentGuardedByID(d.userOnly(), leapmuxv1connect.WorkerAgentInputServiceBeginQueuedAgentInputEditProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.BeginQueuedAgentInputEditRequest, sender channel.ResponseWriter) {
 			snapshot, fullText, attachments, err := svc.InputQueue.BeginEdit(bgCtx(), r.GetAgentId(), r.GetInputId(), r.GetClientId(), r.GetTakeover())
 			if sendQueueError(sender, err) {
@@ -863,7 +849,7 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 			})
 		})
 
-	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, dispatchPlain,
+	registerAgentGuardedByID(d.userOnly(), leapmuxv1connect.WorkerAgentInputServiceUpdateQueuedAgentInputProcedure, dispatchPlain,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.UpdateQueuedAgentInputRequest, sender channel.ResponseWriter) {
 			schedule := inputqueue.KeepSchedule()
 			if r.ScheduledAt != nil {
@@ -921,8 +907,17 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceSetAgentInputQueuePausedProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.SetAgentInputQueuePausedRequest, sender channel.ResponseWriter) {
-			snapshot, err := svc.InputQueue.SetPaused(bgCtx(), r.GetAgentId(), r.GetPaused())
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.SetAgentInputQueuePausedRequest, sender channel.ResponseWriter) {
+			setPaused := func() (inputqueue.Snapshot, error) {
+				return svc.InputQueue.SetPaused(bgCtx(), r.GetAgentId(), r.GetPaused())
+			}
+			var snapshot inputqueue.Snapshot
+			var err error
+			if r.GetPaused() {
+				snapshot, err = setPaused()
+			} else {
+				snapshot, err = svc.actOnQueue(bgCtx(), caller, r.GetAgentId(), setPaused)
+			}
 			if sendQueueError(sender, err) {
 				return
 			}
@@ -950,9 +945,11 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceAdvanceAgentInputQueueProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.AdvanceAgentInputQueueRequest, sender channel.ResponseWriter) {
-			snapshot, err := svc.InputQueue.Advance(bgCtx(), r.GetAgentId(), func(agentID string) bool {
-				return svc.inputProcessRecovery(agentID) != nil
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.AdvanceAgentInputQueueRequest, sender channel.ResponseWriter) {
+			snapshot, err := svc.actOnQueue(bgCtx(), caller, r.GetAgentId(), func() (inputqueue.Snapshot, error) {
+				return svc.InputQueue.Advance(bgCtx(), r.GetAgentId(), func(agentID string) bool {
+					return svc.inputProcessRecovery(agentID) != nil
+				})
 			})
 			if sendQueueError(sender, err) {
 				return
@@ -961,8 +958,10 @@ func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceRetryQueuedAgentInputProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, r *leapmuxv1.RetryQueuedAgentInputRequest, sender channel.ResponseWriter) {
-			snapshot, err := svc.InputQueue.Retry(bgCtx(), r.GetAgentId(), r.GetInputId(), r.GetConfirmDeliveryUncertain())
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.RetryQueuedAgentInputRequest, sender channel.ResponseWriter) {
+			snapshot, err := svc.actOnQueue(bgCtx(), caller, r.GetAgentId(), func() (inputqueue.Snapshot, error) {
+				return svc.InputQueue.Retry(bgCtx(), r.GetAgentId(), r.GetInputId(), r.GetConfirmDeliveryUncertain())
+			})
 			if sendQueueError(sender, err) {
 				return
 			}
@@ -974,7 +973,10 @@ func sendQueueError(sender channel.ResponseWriter, err error) bool {
 	if err == nil {
 		return false
 	}
+	var status *rpcStatusError
 	switch {
+	case errors.As(err, &status):
+		sendStatusError(sender, status)
 	case errors.Is(err, inputqueue.ErrNotFound), errors.Is(err, sql.ErrNoRows):
 		sendNotFoundError(sender, err.Error())
 	case errors.Is(err, inputqueue.ErrPlannedRestart), errors.Is(err, inputqueue.ErrConflict), errors.Is(err, inputqueue.ErrEditOwned),
@@ -987,7 +989,7 @@ func sendQueueError(sender channel.ResponseWriter, err error) bool {
 		errors.Is(err, inputqueue.ErrPreemptionUnsupported), errors.Is(err, inputqueue.ErrPreemptionState),
 		errors.Is(err, inputqueue.ErrPreemptionInterrupt),
 		errors.Is(err, inputqueue.ErrScheduleOrder), errors.Is(err, inputqueue.ErrManagerStopped),
-		errors.Is(err, inputqueue.ErrAgentMessageEdit):
+		errors.Is(err, inputqueue.ErrAgentMessageEdit), errors.Is(err, errRunMayNotStart):
 		sendFailedPrecondition(sender, err.Error())
 	case errors.Is(err, inputqueue.ErrInvalidInput), errors.Is(err, inputqueue.ErrQueueFull),
 		errors.Is(err, inputqueue.ErrItemTooLarge), errors.Is(err, inputqueue.ErrQueueAttachmentsLarge):

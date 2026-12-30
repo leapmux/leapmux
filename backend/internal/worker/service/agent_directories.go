@@ -15,7 +15,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
-	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -165,25 +164,26 @@ func (dirs agentDirectories) checkPlannedPrimary(plannedDir string) error {
 	return nil
 }
 
-func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.Caller, req *leapmuxv1.OpenAgentRequest, pin *pinnedLocation) (agentDirectories, error) {
+func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.Caller, req *leapmuxv1.OpenAgentRequest, provider leapmuxv1.AgentProvider, pin *pinnedLocation) (agentDirectories, error) {
 	var roots agentDirectories
-	if req.Scratch {
+	launch := req.GetLaunch()
+	if launch.GetScratch() {
 		return agentDirectories{AdditionalDirs: []string{}}, nil
 	}
 	var err error
-	if pin != nil && req.GetGitSetup().GetUseWorktree() == nil {
+	if pin != nil && launch.GetGitSetup().GetUseWorktree() == nil {
 		roots.WorkingDir = pin.Path
 	} else {
-		roots.WorkingDir, err = svc.openGitWorkingDir(req.WorkingDir, req.GitSetup, caller)
+		roots.WorkingDir, err = svc.openGitWorkingDir(launch.GetWorkingDir(), launch.GetGitSetup(), caller)
 	}
 	if err != nil {
 		return roots, err
 	}
-	if len(req.AdditionalDirs) > 0 {
-		if strings.TrimSpace(req.WorkingDir) == "" {
+	if len(launch.GetAdditionalDirs()) > 0 {
+		if strings.TrimSpace(launch.GetWorkingDir()) == "" {
 			return roots, errors.New("choose a primary directory first")
 		}
-		reg, _ := svc.Agents.Registry().Registration(agent.ProviderOrDefault(req.AgentProvider))
+		reg, _ := svc.Agents.Registry().Registration(provider)
 		kind := agent.SessionInitFresh
 		if req.GetResumeSessionId() != "" {
 			kind = agent.SessionInitResume
@@ -191,23 +191,23 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 		if req.GetForkSource() != nil {
 			kind = agent.SessionInitFork
 		}
-		if err := reg.Directories.Validate(kind, req.AdditionalDirs); err != nil {
+		if err := reg.Directories.Validate(kind, launch.GetAdditionalDirs()); err != nil {
 			return roots, err
 		}
 	}
 	guards := &directoryGuards{}
 	defer func() { guards.close() }()
-	explicitPrimary := req.GetGitSetup().GetUseWorktree() == nil && pin == nil && req.WorkingDir != ""
+	explicitPrimary := launch.GetGitSetup().GetUseWorktree() == nil && pin == nil && launch.GetWorkingDir() != ""
 	roots.AdditionalDirs = []string{}
-	if explicitPrimary || len(req.AdditionalDirs) > 0 {
+	if explicitPrimary || len(launch.GetAdditionalDirs()) > 0 {
 		primary, err := guards.captureLaunchDirectory(roots.WorkingDir)
 		if err != nil {
 			return roots, err
 		}
 		roots.Selection.Primary = &primary
-		if len(req.AdditionalDirs) > 0 {
+		if len(launch.GetAdditionalDirs()) > 0 {
 			roots.WorkingDir = primary.Path
-			roots.Selection.Additional, err = guards.validateAdditionalDirs(primary, req.AdditionalDirs)
+			roots.Selection.Additional, err = guards.validateAdditionalDirs(primary, launch.GetAdditionalDirs())
 			if err != nil {
 				return roots, err
 			}
@@ -216,23 +216,25 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 			}
 		}
 	}
-	if roots.WorkingDir != "" && svc.DataDir != "" {
-		base := filepath.Join(pathutil.Canonicalize(svc.DataDir), "scratch")
-		selected := pathutil.Canonicalize(roots.WorkingDir)
-		if pathutil.SamePath(filepath.Dir(selected), base) || pathutil.SamePath(filepath.Dir(roots.WorkingDir), base) || pathutil.SamePath(filepath.Dir(roots.WorkingDir), filepath.Join(svc.DataDir, "scratch")) {
-			// A generated child ID selects its own database row. Never let a
-			// link inside the base choose the identity of a different child.
-			if filepath.Dir(selected) != base || filepath.Base(roots.WorkingDir) != filepath.Base(selected) {
-				return roots, errors.New("the selected Scratch folder was replaced")
-			}
-			roots.WorkingDir = selected
-			roots.ScratchID = filepath.Base(selected)
-			if req.GitSetup != nil || len(req.AdditionalDirs) > 0 {
-				return roots, errors.New("a retained Scratch folder cannot use Git setup or additional directories")
-			}
-			roots.guards, err = svc.guardScratchFolder(ctx, caller.UserID, roots.ScratchID, selected)
+	if scratchID, selected, isRoot, inScratch := svc.scratchFolderOf(roots.WorkingDir); inScratch {
+		if scratchID == "" {
+			return roots, errors.New("the selected Scratch folder was replaced")
+		}
+		roots.WorkingDir = selected
+		roots.ScratchID = scratchID
+		if isRoot && (launch.GetGitSetup() != nil || len(launch.GetAdditionalDirs()) > 0) {
+			return roots, errors.New("a retained Scratch folder cannot use Git setup or additional directories")
+		}
+		scratchGuards, err := svc.guardScratchFolder(ctx, caller.UserID, roots.ScratchID, selected)
+		if err != nil {
 			return roots, err
 		}
+		if err := scratchGuards.add(roots.AdditionalDirs...); err != nil {
+			scratchGuards.close()
+			return roots, err
+		}
+		roots.guards = scratchGuards
+		return roots, nil
 	}
 	roots.guards = guards
 	guards = nil
@@ -241,7 +243,20 @@ func (svc *Service) resolveAgentDirectories(ctx context.Context, caller channel.
 
 func (svc *Service) guardSavedAgentDestination(ctx context.Context, owner userid.UserID, row db.Agent) (*directoryGuards, error) {
 	if row.ScratchID != "" {
-		return svc.guardScratchFolder(ctx, owner, row.ScratchID, row.WorkingDir)
+		guards, err := svc.guardScratchFolder(ctx, owner, row.ScratchID, row.WorkingDir)
+		if err != nil {
+			return nil, err
+		}
+		extras, err := decodeAdditionalDirs(row.AdditionalDirs)
+		if err != nil {
+			guards.close()
+			return nil, err
+		}
+		if err := guards.add(extras...); err != nil {
+			guards.close()
+			return nil, err
+		}
+		return guards, nil
 	}
 	extras, err := decodeAdditionalDirs(row.AdditionalDirs)
 	if err != nil {
@@ -260,7 +275,12 @@ func (svc *Service) guardSavedAgentDestination(ctx context.Context, owner userid
 
 func (svc *Service) verifyAgentDirectories(ctx context.Context, roots agentDirectories) error {
 	if roots.ScratchID != "" {
-		return svc.verifyScratchFolder(ctx, svc.RegisteredBy(), roots.ScratchID, roots.WorkingDir)
+		if err := svc.verifyScratchFolder(ctx, svc.RegisteredBy(), roots.ScratchID, roots.WorkingDir); err != nil {
+			return err
+		}
+		if len(roots.AdditionalDirs) == 0 {
+			return nil
+		}
 	}
 	if len(roots.AdditionalDirs) == 0 {
 		_, err := canonicalGitDirectory(roots.WorkingDir)

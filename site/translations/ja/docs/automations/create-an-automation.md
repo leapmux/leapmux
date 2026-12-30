@@ -1,0 +1,85 @@
+---
+title: "オートメーションを作成する"
+description: "LeapMuxでオートメーションを作成します。スケジュールやチェック、ランダムな遅延、Only if条件、QuietとTell Meの設定、CLIからの実行方法を説明します。"
+type: docs
+weight: 1
+source_blob: d58d2e6894d016d07be2b48ba621a39a3293c36e
+---
+
+オートメーションは、スケジュールに従って、チェックコマンドが失敗したとき、または自分で手動実行したときに、いずれかのマシンでコーディングエージェントを起動します。このページでは、オートメーションの作成手順と各オプションの仕組みを説明します。
+
+## 始める前に {#before-you-begin}
+
+次のものが必要です。
+
+- エージェントのプログラムがインストールされ、サインイン済みのオンラインのマシン（Worker）
+- エージェント用のフォルダー、または実行ごとに空の新しいフォルダーを作る**Scratch**
+
+## アプリで作成する {#create-one-in-the-app}
+
+1. 左サイドバーの**Workspaces**の横にある\ **`⋯`**\ メニューを開いて**New Automation…**\ を選択するか、[コマンドパレット](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)から**New Automation…**\ を実行します。
+2. オートメーションの**Name**を入力します。保存すると、LeapMuxはこの名前でワークスペースを作成します。
+3. **Starts on**の下で、1つ以上のイベントを追加します。
+   - **Time:** `weekdays 09:00`や`0 */6 * * *`などのスケジュール、タイムゾーン、**Start**の遅延、マシンがオフだった場合の動作（**Missed**）を設定します。
+   - **Check:** コマンドと実行間隔を設定します。詳しくは、「[チェックと条件](/docs/automations/checks/)」を参照してください。
+4. **Each run starts**の下で、マシン、フォルダー、Gitモード、ロール、エージェント、権限を選択します。
+   - **Create New Worktree**と**Create New Branch**では、**Branch prefix**（ブランチの接頭辞）を入力します。実行ごとに、この接頭辞で始まる一意のブランチが作成されます。
+   - 新しいオートメーションは、新しいオートメーション用の[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)（エージェント、モデル、推論強度、権限）が初期値として選択されます。フォーム内で変更できます。
+   - ロールは、自分のアカウント、またはリポジトリの`.leapmux/conf/roles.yaml`から選べます。各実行では、新しく作成されるworktreeではなく、オートメーションの作業フォルダーから`.leapmux/conf/roles.yaml`を読み取ります。
+5. 指示欄にタスクを入力します。指示の先頭にスラッシュコマンドを書いても、コマンドとしては実行されません。
+6. **Run Options**の横にある**Change…**\ をクリックし、条件、制限時間、通知を設定します。
+7. **Create Automation**をクリックします。
+
+{{< screenshot src="automation-form" alt="オートメーションダイアログ。上部にNameとStarts onのイベント、下部にマシン、フォルダー、Scratch、Gitモード、Branch prefix、Base branch、指示を含むEach run startsが表示された画面" caption="オートメーションのフォームです。上部にNameとStarts onのイベント、下部にEach run startsがあります。" >}}
+
+オートメーションを後から編集するには、サイドバーにあるそのワークスペースの\ **`⋯`**\ メニューを開き、**Edit…**\ を選択してください。イベントを待たずに今すぐ実行を始めるには、同じメニューで**Run Now**または**Run Now with Text…**\ を選択してください。
+
+## スケジュール、チェック、条件を組み合わせる {#combine-schedules-checks-and-conditions}
+
+1つのオートメーションには、**Starts on**の下に複数のイベントを追加できます。また、**Run Options**の下に1つの**Only if**コマンドを設定できます。
+
+| やりたいこと | 設定方法 |
+| --- | --- |
+| 複数のイベントのいずれかが発火したときに起動する（**OR**） | **Starts on**の下に複数のイベントを追加します。各イベントがそれぞれ個別に実行を開始します。 |
+| 2つのチェックまたは条件の両方が満たされたときに限り起動する（**AND**） | 1つのチェックコマンドまたは**Only if**の中で、`&&`でつなげます。 |
+
+### Start（ランダムな遅延）で実行を分散する {#spread-runs-with-start-random-delay}
+
+時間イベントの**Start**では、予定時刻の後に**Up to 15 Minutes Later**などのランダムな遅延の幅を設定できます。LeapMuxは、実行ごとにその時間幅の中からランダムな開始時刻を選びます。これにより、正時に設定した複数のスケジュールが同時に外部サービスへアクセスするのを防ぎます。
+
+### Only ifで実行を制御する {#control-runs-with-only-if}
+
+**Only if**は、スケジュールまたはチェックによる各実行の前に実行されるコマンドです。終了コード`0`で実行を開始し、`1`で実行をスキップし、`2`以上はエラーとして扱います。
+
+- 条件は各実行の前に評価されるため、チェックイベントではチェック間隔ごとに実行されることがあります。
+- **Run Now**は条件を確認せず、そのまま実行を開始します。
+- エラーを隠さずに**Only if**コマンドを書く方法については、「[チェックと条件](/docs/automations/checks/)」を参照してください。
+
+## QuietとTell Meを選ぶ {#choose-quiet-or-tell-me}
+
+**Run Options**の**When a run ends**では、実行が問題なく終了したときの動作を設定します。
+
+- **Quiet**（デフォルト）: 終了した実行は「[対応が必要なタブ](/docs/workspace/attention/)」に表示されず、ターン終了音も鳴りません。エージェントは`leapmux notify`で通知を送ることはできます。
+- **Tell Me**: 終了した実行が**Tabs That Need You**に表示され、ターン終了音が鳴ります。
+
+どちらのモードでも、質問、承認リクエスト、失敗、制限時間に達した実行は通知されます。詳しくは、「[実行、クリーンアップ、エージェントによる変更](/docs/automations/runs/#notifications-and-attention)」を参照してください。
+
+## コマンドラインから作成してテストする {#create-and-test-from-the-command-line}
+
+オートメーションをYAMLファイルとして記述し、実行を作成せずにチェックコマンドをテストしてからWorkerに保存できます。
+
+```sh
+leapmux automation test --file ci-watch.yaml
+leapmux automation create ci-watch.yaml
+leapmux automation run "Watch CI on main"
+```
+
+既存のオートメーションを同じファイルから更新するには`leapmux automation apply ci-watch.yaml`を、既存のオートメーションをYAMLに書き出すには`leapmux automation export <automation>`を使用してください。[`leapmux-automations`スキル](/docs/cli/agent-skills/)を使えるエージェントに、オートメーションの作成、テスト、保存を任せることもできます。
+
+すべてのコマンドとフラグについては、[オートメーションのコマンド](/docs/reference/commands/automations/)を参照してください。
+
+## 関連ページ {#related}
+
+- [チェックと条件](/docs/automations/checks/): 終了コード、シェル、出力の上限、検証済みの使用例を確認します。
+- [実行、クリーンアップ、エージェントによる変更](/docs/automations/runs/): 実行のライフサイクル、worktreeのクリーンアップ、エージェントによる変更の復元方法を説明します。
+- [共有メモリとロール](/docs/workspace/shared-memory/#tidy-up-regularly): 共有メモリを定期的に整理するオートメーションを作成します。

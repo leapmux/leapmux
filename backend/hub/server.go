@@ -735,7 +735,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// the user-deletion cascade and Server.RetireLocalWorker -- so a worker
 	// torn down by any of the four is told to stop, loses its memoized
 	// delegation scope, and leaves its owner's client informed.
-	workerEffects := service.NewWorkerDeregisterEffects(scopeCache, notifierSvc, broadcaster)
+	workerEffects := service.NewWorkerDeregisterEffects(scopeCache, notifierSvc, broadcaster).WithAccountStore(st, reconcileNudger)
 	hubAuthorityID, err := settings.EnsureHubAuthority(context.Background(), st.Settings())
 	if err != nil {
 		return nil, acquired.close(err)
@@ -1399,6 +1399,7 @@ func (s *Server) RegisterWorker(ctx context.Context, registeredBy string, keys *
 			Domains: syncbus.DomainWorkers,
 		})
 	}
+	s.workerConnector.NudgeAccountStores(ctx, registrantUID)
 
 	return &WorkerCredentials{
 		WorkerID: workerID, AuthToken: authToken, HubAuthorityID: s.hubAuthorityID,

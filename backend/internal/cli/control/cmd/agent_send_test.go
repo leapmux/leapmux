@@ -153,7 +153,7 @@ func TestAgentSendOverIPC_SendsTheAttachmentsAndTheSchedule(t *testing.T) {
 	require.NotEmpty(t, inputID)
 	reqID, _ := data["request_id"].(string)
 	require.NotEmpty(t, reqID)
-	assert.Equal(t, map[string]any{"id": id, "input_id": inputID, "request_id": reqID, "scheduled_at": "2099-01-02T03:04:05.678Z"}, data, "the result states the time in UTC")
+	assert.Equal(t, map[string]any{"id": id, "input_id": inputID, "request_id": reqID, "scheduled_at": "2099-01-02T03:04:05.678Z", "delivery": "waits_for_time"}, data, "the result states the time in UTC")
 	requireRequests(t, w, &leapmuxv1.EnqueueAgentInputRequest{
 		AgentId: id, InputId: inputID, Text: "Why does the page look like this?",
 		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
@@ -264,7 +264,7 @@ func TestAgentSendOverIPC_ARetryWithTheRequestIDKeepsAnRFC3339Time(t *testing.T)
 	args := []string{"Check the deploy", "--at", "2099-01-02T12:00:00+09:00", "--request-id", "deploy-1"}
 
 	first := sendTo(t, id, args...).Data(t)
-	assert.Equal(t, map[string]any{"id": id, "input_id": requestScopedID("deploy-1", requestScopeAgentSend, id), "request_id": "deploy-1", "scheduled_at": "2099-01-02T03:00:00.000Z"}, first)
+	assert.Equal(t, map[string]any{"id": id, "input_id": requestScopedID("deploy-1", requestScopeAgentSend, id), "request_id": "deploy-1", "scheduled_at": "2099-01-02T03:00:00.000Z", "delivery": "waits_for_time"}, first)
 	assert.Equal(t, first, sendTo(t, id, args...).Data(t))
 	got := w.recorded()
 	require.Len(t, got, 2)
@@ -318,7 +318,7 @@ func TestAgentSendOverIPC_ARetryWithTheRequestIDSendsOnce(t *testing.T) {
 	wantID := requestScopedID("release-1", requestScopeAgentSend, id)
 
 	first := sendTo(t, id, "Run the release checklist", "--request-id", "release-1").Data(t)
-	assert.Equal(t, map[string]any{"id": id, "input_id": wantID, "request_id": "release-1"}, first)
+	assert.Equal(t, map[string]any{"id": id, "input_id": wantID, "request_id": "release-1", "delivery": "delivered"}, first)
 	again := sendTo(t, id, "Run the release checklist", "--request-id", "release-1").Data(t)
 	assert.Equal(t, first, again, "the retry prints the result of the first run")
 	assert.Equal(t, []string{wantID}, w.itemIDs(), "the queue holds one message")
@@ -359,7 +359,10 @@ func TestAgentSendOverIPC_ARetryAfterARemovalPrintsTheFirstResult(t *testing.T) 
 
 	again := sendTo(t, id, "Run the release checklist", "--request-id", "release-1")
 	assert.Equal(t, cli.ExitOK, again.Code)
-	assert.Equal(t, first, again.Data(t), "the retry prints the result of the first run")
+	retried := again.Data(t)
+	assert.NotContains(t, retried, "delivery", "neither the queue nor the transcript has the message, so nobody knows its delivery")
+	delete(first, "delivery")
+	assert.Equal(t, first, retried, "the retry prints the IDs of the first run")
 	var enqueued []string
 	for _, request := range w.recorded() {
 		if in, ok := request.(*leapmuxv1.EnqueueAgentInputRequest); ok {
@@ -711,10 +714,10 @@ func TestAgentSendOverIPC_PrintsAlignedKeyValueLines(t *testing.T) {
 	wantInputID := requestScopedID("req-text-1", requestScopeAgentSend, id)
 	out := runControlText(t, "agent", "send", id, "Ship the release", "--request-id", "req-text-1")
 	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
-	assert.Equal(t, "id:         "+id+"\ninput_id:   "+wantInputID+"\nrequest_id: req-text-1\n", out.Stdout)
+	assert.Equal(t, "id:         "+id+"\ninput_id:   "+wantInputID+"\nrequest_id: req-text-1\ndelivery:   delivered\n", out.Stdout)
 
 	wantScheduledID := requestScopedID("req-text-2", requestScopeAgentSend, id)
 	scheduled := runControlText(t, "agent", "send", id, "Check metrics", "--request-id", "req-text-2", "--at", "2099-01-02T03:04:05Z")
 	require.Equal(t, cli.ExitOK, scheduled.Code, "stderr: %s", scheduled.Stderr)
-	assert.Equal(t, "id:           "+id+"\ninput_id:     "+wantScheduledID+"\nrequest_id:   req-text-2\nscheduled_at: 2099-01-02T03:04:05.000Z\n", scheduled.Stdout)
+	assert.Equal(t, "id:           "+id+"\ninput_id:     "+wantScheduledID+"\nrequest_id:   req-text-2\nscheduled_at: 2099-01-02T03:04:05.000Z\ndelivery:     waits_for_time\n", scheduled.Stdout)
 }

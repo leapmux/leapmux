@@ -1,7 +1,9 @@
 import type { Component, JSX } from 'solid-js'
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { DiffStats } from '~/stores/repoGit'
+import CircleCheck from 'lucide-solid/icons/circle-check'
 import { Show } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { hasDiffStats } from '~/stores/repoGit'
@@ -19,6 +21,12 @@ export function getGitFileIconClass(entry: GitFileStatusEntry): { class: string,
     return { class: dtStyles.iconStaged, testId: 'git-status-staged' }
   return { class: dtStyles.iconUnstaged, testId: 'git-status-unstaged' }
 }
+
+/** The icon of a file that the user viewed in the review of its branch. */
+export const ViewedIcon: Component = () => <Icon icon={CircleCheck} size="sm" class={gsStyles.viewedIcon} />
+
+/** The word beside that icon, because a color and an icon alone say too little. */
+export const ViewedBadge: Component = () => <span class="badge compact" data-variant="success" data-testid="files-viewed">Viewed</span>
 
 /** Diff stats badge showing +N -M *U. */
 export const DiffStatsBadge: Component<{ stats: DiffStats, class?: string }> = (props) => {

@@ -71,16 +71,19 @@ export function agentMessageSenderOf(metadata: unknown): AgentMessageSender | nu
 }
 
 /**
- * The row with the sender that its metadata states, when the row is a message.
+ * The row with the origin that its metadata states, when the row is a message: the
+ * agent that sent it, or the Automation whose run got it.
  *
  * Every provider reads its user rows itself, so the entry into layer 1 adds the
- * sender after the provider's extraction, from the metadata that the Worker
- * wrote. The sender is LeapMux's own statement, so no provider reads it, and a
+ * origin after the provider's extraction, from the metadata that the Worker
+ * wrote. The origin is LeapMux's own statement, so no provider reads it, and a
  * new provider cannot drop it.
  */
-export function withAgentMessageSender(row: ChatRow, metadata: unknown): ChatRow {
+export function withMessageOrigin(row: ChatRow, metadata: unknown): ChatRow {
   if (row.kind !== 'user')
     return row
+  if (isObject(metadata) && metadata[MESSAGE_METADATA_FIELD.AutomationInput] === true)
+    return { ...row, fromAutomation: true }
   const sender = agentMessageSenderOf(metadata)
   return sender === null
     ? row

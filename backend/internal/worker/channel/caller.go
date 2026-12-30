@@ -71,6 +71,12 @@ type Caller struct {
 	// Like SourceTabID, it comes from the token store or from a sibling Worker,
 	// and never from the client.
 	Agents []CallingAgent
+	// Run is the Automation run that a sibling Worker states for a call that it
+	// relays, or nil. The rows of a run stand only on the Worker that runs it, so
+	// the handler of another Worker cannot find the run itself. A call from a shell
+	// that such a call started has it also, from its control token. Every other call
+	// from a tab of this Worker has no value here: Service.runOfCaller answers for both.
+	Run *leapmuxv1.CallingRun
 	// RelayWorkerID is the sibling Worker that opened this channel to relay
 	// the calls of the processes in its tabs, as the Hub announced it at the
 	// handshake (ChannelOpenRequest.relay_worker_id). It is empty for every
@@ -130,9 +136,11 @@ func (c Caller) withSource(source *leapmuxv1.CallSource) (Caller, error) {
 		if _, known := leapmuxv1.AgentProvider_name[int32(provider)]; !known || provider == leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED || stated.GetAgentId() == "" {
 			return Caller{}, fmt.Errorf("the call source states an unusable agent: %q with provider %d", stated.GetAgentId(), provider)
 		}
-		agents = append(agents, CallingAgent{ID: stated.GetAgentId(), Provider: provider})
+		agents = append(agents, CallingAgent{
+			ID: stated.GetAgentId(), Provider: provider, Title: stated.GetTitle(), WorkspaceID: stated.GetWorkspaceId(),
+		})
 	}
-	c.SourceTabID, c.Agents = source.GetTabId(), agents
+	c.SourceTabID, c.Agents, c.Run = source.GetTabId(), agents, source.GetRun()
 	return c, nil
 }
 
@@ -140,6 +148,12 @@ func (c Caller) withSource(source *leapmuxv1.CallSource) (Caller, error) {
 type CallingAgent struct {
 	ID       string                  `json:"id"`
 	Provider leapmuxv1.AgentProvider `json:"provider"`
+	// Title and WorkspaceID are set only in a call that a sibling Worker relays,
+	// because the receiving Worker has no row for the agent. No column and no
+	// stored creation keeps them. Both are empty for an agent that lives on a third
+	// Worker.
+	Title       string `json:"-"`
+	WorkspaceID string `json:"-"`
 }
 
 // CallingAgents is the form of Caller.Agents that the Worker stores with each tab that
@@ -168,15 +182,18 @@ func (a *CallingAgents) Scan(stored any) error {
 	return nil
 }
 
-// CallSourceOf states a tab and the agents that it acts for, for a call that is
-// relayed to a sibling Worker. It returns nil when there is nothing to state.
-func CallSourceOf(tabID string, agents []CallingAgent) *leapmuxv1.CallSource {
-	if tabID == "" && len(agents) == 0 {
+// CallSourceOf states the tab, the agents, and the run of c, for a call that is
+// relayed to a sibling Worker. withSource reads them there. It returns nil when
+// there is nothing to state.
+func CallSourceOf(c Caller) *leapmuxv1.CallSource {
+	if c.SourceTabID == "" && len(c.Agents) == 0 {
 		return nil
 	}
-	source := &leapmuxv1.CallSource{TabId: tabID}
-	for _, a := range agents {
-		source.Agents = append(source.Agents, &leapmuxv1.CallingAgent{AgentId: a.ID, AgentProvider: a.Provider})
+	source := &leapmuxv1.CallSource{TabId: c.SourceTabID, Run: c.Run}
+	for _, a := range c.Agents {
+		source.Agents = append(source.Agents, &leapmuxv1.CallingAgent{
+			AgentId: a.ID, AgentProvider: a.Provider, Title: a.Title, WorkspaceId: a.WorkspaceID,
+		})
 	}
 	return source
 }

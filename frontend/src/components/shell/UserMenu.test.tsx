@@ -1,7 +1,10 @@
 import type { PreferencesDialog } from '~/components/settings/PreferencesDialog'
-import { render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal, untrack } from 'solid-js'
+import type { MemoryStore } from '~/stores/memory.store'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal, Show, untrack } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { memoryTarget, openMemory } from '~/components/memory/memoryShell'
+import { provideMemory } from '~/stores/memory.store'
 import { deferred } from '~/test-support/async'
 import { _resetPreferencesDialogLoaderForTest, UserMenuDialogs } from './UserMenu'
 
@@ -26,6 +29,11 @@ vi.mock('~/components/common/Toast', () => ({
 vi.mock('~/components/settings/PreferencesDialog', () => ({
   PreferencesDialog: (props: { category: string }) => (
     <input aria-label={props.category} value="13" />
+  ),
+}))
+vi.mock('~/components/memory/MemoryDialog', () => ({
+  MemoryDialog: (props: { target: { entryId?: string }, onClose: () => void }) => (
+    <button type="button" onClick={() => props.onClose()}>{`memory at ${props.target.entryId ?? 'the start'}`}</button>
   ),
 }))
 vi.mock('./UserMenuState', () => ({
@@ -188,5 +196,53 @@ describe('UserMenuDialogs', () => {
 
     expect(mockShowWarnToast).not.toHaveBeenCalled()
     expect(mockClosePreferences).not.toHaveBeenCalled()
+  })
+})
+
+describe('the memory view beside the shell', () => {
+  // Only the identity of the store matters here.
+  const store = { name: 'store' } as unknown as MemoryStore
+
+  beforeEach(() => {
+    auth.isAuthenticated = () => true
+    auth.workerTrustScope = () => ({ userId: 'account-a' })
+    mockPreferencesCategory.current = () => null
+  })
+
+  it('opens at what the caller asks for, and closes', async () => {
+    render(() => {
+      provideMemory(store)
+      return <UserMenuDialogs />
+    })
+    expect(screen.queryByRole('button')).toBeNull()
+    openMemory({ entryId: 'e1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'memory at e1' }))
+    expect(memoryTarget()).toBeUndefined()
+    expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('closes with the account and with the shell', async () => {
+    const [scope, setScope] = createSignal({ userId: 'account-a' })
+    auth.workerTrustScope = scope
+    const [shell, setShell] = createSignal(true)
+    const Shell = () => {
+      provideMemory(store)
+      return null
+    }
+    render(() => (
+      <>
+        <Show when={shell()}><Shell /></Show>
+        <UserMenuDialogs />
+      </>
+    ))
+    openMemory()
+    await screen.findByRole('button', { name: 'memory at the start' })
+    setScope({ userId: 'account-b' })
+    expect(memoryTarget()).toBeUndefined()
+    openMemory()
+    await screen.findByRole('button', { name: 'memory at the start' })
+    setShell(false)
+    expect(memoryTarget()).toBeUndefined()
+    expect(screen.queryByRole('button')).toBeNull()
   })
 })

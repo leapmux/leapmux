@@ -710,7 +710,7 @@ func setupDirectOpenChannelEnv(t *testing.T) *directOpenChannelEnv {
 	}))
 	workspaceID := id.Generate()
 	require.NoError(t, st.Workspaces().Create(context.Background(), store.CreateWorkspaceParams{
-		ID: workspaceID, OwnerUserID: userid.MustNew(user.ID), Title: "ws", RootNodeID: id.Generate(),
+		ID: workspaceID, OwnerUserID: userid.MustNew(user.ID), RootNodeID: id.Generate(),
 	}))
 
 	wMgr := workermgr.New(service.NewWorkerReachAuthorizer(st))

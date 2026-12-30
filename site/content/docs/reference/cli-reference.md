@@ -13,7 +13,7 @@ This page lists the facts that hold for all `leapmux` commands. For the argument
 
 | Group | Commands | Reference |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspaces and tabs](/docs/reference/commands/workspaces-and-tabs/), [agents](/docs/reference/commands/agents/), [artifacts](/docs/reference/commands/artifacts/), [terminals](/docs/reference/commands/terminals/), [browser](/docs/reference/commands/browser/), [events](/docs/reference/commands/workers-and-events/), [usage](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Workspaces and tabs](/docs/reference/commands/workspaces-and-tabs/), [agents](/docs/reference/commands/agents/), [artifacts](/docs/reference/commands/artifacts/), [terminals](/docs/reference/commands/terminals/), [browser](/docs/reference/commands/browser/), [events](/docs/reference/commands/workers-and-events/), [usage](/docs/reference/commands/usage/), [shared memory and roles](/docs/reference/commands/memory/), [Automations](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git and files](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout and windows](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Auth and session](/docs/reference/commands/auth-and-session/), [Workers](/docs/reference/commands/workers-and-events/), [developer tools](/docs/reference/commands/devtools/) |
@@ -59,6 +59,7 @@ These names stay the same, so a script can use them. A name that you shorten you
 | `overview`, `ps` | `tree` |
 | `ls`, `mv`, `cat` | `list`, `move`, `read` |
 | `rm` | `close`, `delete`, or `remove`, whichever the group has |
+| `new` | `create` |
 | `agent req`, `agent msg`, `agent q` | `agent requests`, `agent messages`, `agent queue` |
 | `file grep`, `file find` | `file search`, `file glob` |
 | `tunnel fwd`, `tunnel nc` | `tunnel forward`, `tunnel connect` |
@@ -123,7 +124,7 @@ A command that runs on one Worker uses the first of these:
 4. The machine that you saved with `leapmux context use --ssh <host>` or `leapmux context use --worker <worker>`
 5. Your only online Worker
 
-`file put` and `file get` always need `--worker` or `--ssh`. Without either flag, `agent search`, `usage`, and [commands that search for artifacts or groups](/docs/workspace/artifacts/#read-from-another-worker) search all your online Workers.
+`file put` and `file get` always need `--worker` or `--ssh`. For `leapmux agent open --role <role>`, if the role is an account role whose agents all allow only one exact Worker and neither `--worker` nor `--ssh` is given, the command uses that Worker (repository roles do not change the selected Worker). Without `--worker` or `--ssh`, `agent search`, `usage`, and [commands that search for artifacts or groups](/docs/workspace/artifacts/#read-from-another-worker) search all your online Workers.
 
 ## Local services
 
@@ -255,7 +256,7 @@ LeapMux keeps its files for your operating system account below five folders:
 | `<data>/` | By default, the folder `<mode>` below the data folder of your account. `--data-dir` selects another one. |
 | `<data>/hub.db` | The database of a Hub with SQLite |
 | `<data>/encryption.key` | The key file of a Hub. Keep it secret. |
-| `<data>/worker.db` | The conversations, the queues, and the terminals of a Worker |
+| `<data>/worker.db` | The conversations, the queues, and the terminals of a Worker, the titles of all your workspaces, and the shared memory |
 | `<data>/credentials.json` | The registration of a Worker, with its private keys. Keep it secret. |
 | `<data>/lifecycle/` | Locks and the state of the running service. Do not edit it. |
 | `<state>/<mode>/service.yaml` | The saved settings of the service |

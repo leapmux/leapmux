@@ -26,6 +26,9 @@ interface ShellSelectorProps {
   state: ShellSelectorState
   variant?: 'field' | 'chip'
   onClose?: () => void
+  /** For the field, when somebody refused the shell. */
+  ariaInvalid?: boolean | undefined
+  ariaDescribedBy?: string | undefined
 }
 
 /**
@@ -83,6 +86,8 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
             loadingLabel={fieldLoadingLabel()}
             emptyLabel="No shells available"
             options={options()}
+            ariaInvalid={props.ariaInvalid}
+            ariaDescribedBy={props.ariaDescribedBy}
             data-testid="shell-select-menu"
           />
         </LabeledField>

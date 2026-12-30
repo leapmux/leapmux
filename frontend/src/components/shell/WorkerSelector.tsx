@@ -89,6 +89,8 @@ export interface WorkerSelectorState {
 interface WorkerSelectorProps {
   state: WorkerSelectorState
   variant?: 'field' | 'chip'
+  /** Why the user cannot select another Worker. The chip then only shows the present one. */
+  lockedReason?: string | undefined
   onClose?: () => void
 }
 
@@ -412,6 +414,8 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
               refreshing={props.state.workersRefreshing()}
               refreshTitle="Refresh Workers"
               data-testid="worker-select-menu"
+              disabled={props.lockedReason !== undefined}
+              disabledReason={props.lockedReason}
               onOpen={() => props.state.prefetchOnlineWorkerInfos()}
               ariaInvalid={Boolean(sshError())}
               ariaDescribedBy={sshError()

@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
+source_blob: 4900dfb9417f3dabd0bda37dcb403cc3a4c7aba6
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -42,16 +42,18 @@ source_blob: b7b42e05ff97e0a5bfc1580f24458d5306a6e24f
 
 訊息輸入框下方的控制項決定代理程式的執行方式。可用的控制項取決於代理程式與模型：
 
-- **代理程式與模型：**\ 在清單中搜尋，或在清單頂端選取最近使用的模型。
-- **推理強度：**\ 模型在回答之前思考的深入程度。新的代理程式會使用其自身設定中的推理強度。請參閱[推理強度](/docs/agents/chat/#effort)。
-- **模式：**\ 代理程式的工作方式，例如 Plan 模式。對於大多數代理程式，模式也決定代理程式不經詢問就會做哪些事。請參閱[新代理程式的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
+- **代理程式與模型：**\ 在清單中搜尋，或在清單頂端選取最近使用的模型。如果您在[啟動預設值](/docs/agents/permissions/#launch-defaults)中設定了預設代理程式與模型，只要目標 Worker 已安裝該代理程式與模型，新開啟的啟動器就會自動選取。
+- **推理強度：**\ 模型在回答之前思考的深入程度。如果已設定啟動預設值的推理強度，新的代理程式會使用該設定；否則使用其自身設定中的推理強度。請參閱[推理強度](/docs/agents/chat/#effort)。
+- **模式：**\ 代理程式的工作方式，例如 Plan 模式。對於大多數代理程式，模式也決定代理程式不經詢問就會做哪些事。新的代理程式會使用您在[啟動預設值](/docs/agents/permissions/#launch-defaults)中設定的權限啟動。
 - **More Agent Options**（**…** 按鈕）：**Smart permissions**、**Bypass permissions** 與代理程式的其他設定。在較窄的 tile 中，以及對於部分代理程式，模式也位於此處。
 
-除了代理程式本身，其他項目之後都可以在聊天中變更。
+訊息輸入框上方的 **No Role** 按鈕可從您的帳號或儲存庫中的 `.leapmux/conf/roles.yaml`，為代理程式指定[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，例如「Reviewer」（審查者）。只要至少有一個角色，或共享記憶已啟用，就會顯示此按鈕。角色包含給代理程式的指示，並會選取清單中第一個能在該機器上運作的代理程式；在角色選單中按一下 **Agents of** `<role>` 下方的項目，即可選擇該角色的其他代理程式。
+
+除了代理程式本身，其他項目之後都可以變更。角色位於分頁的選單中，其他設定則位於聊天中。
 
 ## 從同一份草稿啟動多個代理程式 {#start-several-agents-from-one-draft}
 
-**Keep Draft** 需要有工作空間。標題為 **Start a Workspace** 的第一個啟動器不會顯示此選項。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的啟動器也不會顯示。
+**Keep Draft** 需要有工作空間。用來建立工作空間的啟動器（標題為 **Start Working**）不會顯示此選項。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的啟動器也不會顯示。
 
 1. 傳送之前，選取 **Keep Draft**。
 2. 輸入第一項工作，然後按一下 **Send**。代理程式會在背景的分頁中啟動。啟動器會保持開啟，訊息輸入框會清空，資料夾、代理程式與設定則會保留。
@@ -76,9 +78,11 @@ Hermes、Pi 與 Grok Build 只能在一個資料夾中工作。如果您在新�
 
 ## 在沒有專案的情況下工作 {#work-without-a-project}
 
-若要在沒有專案的情況下做實驗，請展開啟動器的資料夾清單，然後選取 **Use Scratch Folder**。LeapMux 會為代理程式建立新的 Scratch 資料夾，並取消先前的資料夾選取。
+Scratch 資料夾是 LeapMux 為單一代理程式或單一終端機建立的全新資料夾。在啟動器中，按一下資料夾旁的 **Scratch**。這會取消選取您先前選擇的資料夾。如果您先前新增了資料夾或變更了 Git 模式，則會出現提供 **Undo** 的訊息。若要改回使用自己的資料夾，請再按一下 **Scratch**。
 
-關閉代理程式後，檔案仍會留在該機器上，即使刪除其工作空間也一樣。若要再次找到這些檔案，請在關閉代理程式時出現的訊息中按一下 **View Folders**，或在資料夾清單中選取 **Previous Scratch Folders**。LeapMux 絕不會刪除這些檔案。當您不再需要該資料夾時，請自行刪除。
+關閉分頁後，檔案仍會留在該機器上。若要再次找到這些檔案，請在關閉分頁時出現的訊息中按一下 **View Folders**，或在資料夾清單中選取 **Previous Scratch Folders**。清單會顯示每個資料夾是多久以前建立的。
+
+對於您自己開啟的分頁，只有在您要求時，LeapMux 才會刪除 Scratch 資料夾。請在 **Previous Scratch Folders** 中按一下資料夾旁的 **Delete**，或在[刪除工作空間](/docs/workspace/archive-and-delete/#decide-what-a-deletion-takes-with-it)時選取核取方塊。這兩種方式都會刪除資料夾中的所有檔案，且無法復原。對於由[自動化執行](/docs/automations/runs/#cleanup-of-old-runs)建立的 Scratch 資料夾，除非您接管了該次執行或釘選了該分頁，否則自動清理會隨該次執行一併刪除該資料夾。
 
 新資料夾中有一個 `.leapmux` 子資料夾。當您重新開啟 Scratch 資料夾時，LeapMux 會透過這個子資料夾來識別 Scratch 資料夾。如果工具需要空白資料夾，請為該工具另建一個子資料夾。
 
@@ -93,8 +97,9 @@ Scratch 資料夾沒有 Git 模式，您也無法在 Scratch 資料夾中繼續�
 - **Placement：**\ 選擇 **Top-level**，或選擇 **Child tab** 以在其他分頁之下開啟代理程式。
 - **Title：**\ 分頁的名稱。LeapMux 會建議一個名稱。
 - **Resume an existing session：**\ 繼續先前的對話。請參閱[繼續先前的工作階段](/docs/agents/restart-and-fork/#resume-an-old-session)。
+- **Start without the memory of the workspace：**\ 代理程式不會取得此工作空間的指示與條目。如果需要獨立的意見，請使用此選項。代理程式仍會取得儲存庫、其角色與 **You** 層級的指示與條目，也可以使用命令讀取其他指示與條目。只有在[共享記憶](/docs/workspace/shared-memory/)啟用時，才會顯示此核取方塊，但新工作空間的啟動器不會顯示。
 
-Muse Code 會在此處增加 **Workspace trust**，用來決定是否載入專案的設定。
+Muse Code 會在此處增加 **Folder trust**，用來決定是否載入專案的設定。
 
 ## 從命令列啟動代理程式 {#start-an-agent-from-the-command-line}
 
@@ -112,7 +117,7 @@ leapmux agent providers --options
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
 ```
 
-結果會顯示代理程式的 ID。其他命令（例如 `leapmux agent send`）會使用此 ID。如需所有旗標的說明，請參閱 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)。
+若要為代理程式指定角色，請加上 `--role <role>`；若要從角色的清單中選取特定的代理程式，請加上 `--role-agent <number>`。`leapmux agent open --role <role>` 會在標準錯誤輸出印出一則說明，列出實際啟動的程式、模型、推理強度、權限、選項與機器。結果會顯示代理程式的 ID。其他命令（例如 `leapmux agent send`）會使用此 ID。如需所有旗標的說明，請參閱 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)。
 
 ## 相關頁面 {#related}
 

@@ -194,7 +194,7 @@ leapmux context use [flags]
 | Flag | Description |
 |---|---|
 | `--worker string` | default Worker id or name |
-| `--workspace string` | default workspace id or title |
+| `--workspace string` | default workspace id or title; the command saves the id |
 | `--provider string` | default agent provider |
 
 ```sh
@@ -437,13 +437,14 @@ Inside a LeapMux tab, the socket of the tab relays these Hub procedures alone:
 - leapmux.v1.WorkspaceService/CreateWorkspace
 - leapmux.v1.WorkspaceService/DeleteWorkspace
 - leapmux.v1.WorkspaceService/GetWorkspace
+- leapmux.v1.WorkspaceService/ListArchivedWorkspaces
 - leapmux.v1.WorkspaceService/ListTabs
 - leapmux.v1.WorkspaceService/ListWorkspaces
 - leapmux.v1.WorkspaceService/LocateTab
 - leapmux.v1.WorkspaceService/LocateTile
 - leapmux.v1.WorkspaceService/MoveWorkspace
 - leapmux.v1.WorkspaceService/ReadLayoutEvents
-- leapmux.v1.WorkspaceService/RenameWorkspace
+- leapmux.v1.WorkspaceService/SetWorkspacePinned
 
 Pass `--hub` &lt;url&gt; to call another Hub procedure with your own login.
 

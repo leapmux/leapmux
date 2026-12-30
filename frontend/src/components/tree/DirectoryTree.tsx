@@ -5,7 +5,8 @@ import type { DirectoryTreeCacheJSON, PersistedTreeState, TreeNodeData } from '.
 import type { StorageAccount, SyncLocalKey } from '~/lib/browserStorage'
 import type { FileSortOrder } from '~/lib/fileSort'
 import type { PathFlavor } from '~/lib/paths'
-import type { createRepoGitStore, DiffStats } from '~/stores/repoGit.store'
+import type { GitStatusIndex } from '~/stores/gitStatusIndex'
+import type { DiffStats } from '~/stores/repoGit.store'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import File from 'lucide-solid/icons/file'
 import FolderClosed from 'lucide-solid/icons/folder-closed'
@@ -42,6 +43,7 @@ import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { emptyState, warningText } from '~/styles/shared.css'
+import { treeIndent } from '~/styles/tokens'
 import { createDirectoryListings } from './directoryListings'
 import { createDirectoryReveal, scrollRowIntoView } from './directoryReveal'
 import * as styles from './DirectoryTree.css'
@@ -57,7 +59,7 @@ import {
   TREE_SORT_FIELDS,
   visibleSortedChildren,
 } from './directoryTreeState'
-import { getGitFileIconClass, RowLabelWithStats } from './gitStatusUtils'
+import { getGitFileIconClass, RowLabelWithStats, ViewedBadge, ViewedIcon } from './gitStatusUtils'
 import { CHILDREN_TRANSITION_MS } from './sharedTree.css'
 import { menuTrigger, sidebarActionsSticky } from './sidebarActions.css'
 
@@ -77,6 +79,11 @@ const PERSIST_IDLE_TIMEOUT_MS = 1000
  * example inside a `display: none` ancestor.
  */
 const TRANSITION_FALLBACK_MS = CHILDREN_TRANSITION_MS + 100
+
+/** The left padding of a row on a level. The root has the level 0. */
+function indentAt(depth: number): string {
+  return `calc(8px + ${depth} * ${treeIndent})`
+}
 
 export interface DirectoryTreeHandle {
   collapseAll: () => void
@@ -135,7 +142,10 @@ export interface DirectoryTreeProps {
    *  best-effort sniff from homeDir/rootPath.
    */
   flavor?: PathFlavor
-  gitStatusStore: ReturnType<typeof createRepoGitStore>
+  /** What each row shows about its Git state. */
+  gitStatusStore: GitStatusIndex
+  /** Whether the user viewed the file in the review of the branch. */
+  isViewed?: ((path: string) => boolean) | undefined
   /**
    * When false, skip git change icons and diff-stat annotations on tree rows.
    * The directory picker passes false: the shared store is keyed to the
@@ -200,7 +210,8 @@ interface TreeContextValue {
   homeDir?: string | undefined
   flavor: () => PathFlavor
   scrollContainer?: HTMLDivElement
-  gitStatusStore: () => ReturnType<typeof createRepoGitStore>
+  gitStatusStore: () => GitStatusIndex
+  isViewed: (path: string) => boolean
   showGitStatus: boolean
   showHiddenFiles: boolean
   /** Comparator for the current sort order, shared by every node. */
@@ -694,7 +705,7 @@ const TreeNode: Component<{
     tree.consumeRevealCue(props.node.path, nodeRef)
   })
 
-  const indent = () => `${8 + props.depth * 16}px`
+  const indent = () => indentAt(props.depth)
   const gitIcon = createMemo<GitIconInfo>(() => {
     if (!tree.showGitStatus)
       return NO_GIT_ICON
@@ -714,6 +725,7 @@ const TreeNode: Component<{
       return null
     return tree.gitStatusStore().getNodeDiffStats(props.node.path, props.node.isDir)
   })
+  const viewed = createMemo(() => !props.node.isDir && tree.isViewed(props.node.path))
 
   return (
     <div ref={wrapperRef}>
@@ -770,7 +782,14 @@ const TreeNode: Component<{
         </Show>
         <Show
           when={props.node.isDir}
-          fallback={<Icon icon={File} size="sm" class={gitIcon().class || styles.fileIcon} data-testid={gitIcon().testId} />}
+          fallback={(
+            <Show
+              when={!viewed()}
+              fallback={<ViewedIcon />}
+            >
+              <Icon icon={File} size="sm" class={gitIcon().class || styles.fileIcon} data-testid={gitIcon().testId} />
+            </Show>
+          )}
         >
           <Show
             when={expanded()}
@@ -784,10 +803,13 @@ const TreeNode: Component<{
           // inside the row, and its items stay mounted after the menu first
           // opens, so they become part of the row's textContent. Anything
           // matching on the name needs this hook.
-          label={<span data-testid="tree-row-name" class={props.node.hidden ? styles.nodeNameMuted : styles.nodeName}>{props.node.displayName}</span>}
+          label={<span data-testid="tree-row-name" class={props.node.hidden || viewed() ? styles.nodeNameMuted : styles.nodeName}>{props.node.displayName}</span>}
           tooltipLabel={props.node.displayName}
-          stats={diffStats()}
+          stats={viewed() ? undefined : diffStats()}
         />
+        <Show when={viewed()}>
+          <ViewedBadge />
+        </Show>
         <div class={sidebarActionsSticky}>
           <TreeContextMenu
             contextMenuFor={nodeEl}
@@ -799,7 +821,7 @@ const TreeNode: Component<{
         </div>
       </div>
       <Show when={loading()}>
-        <div class={styles.loadingInline} style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}>
+        <div class={styles.loadingInline} style={{ 'padding-left': indentAt(props.depth + 1) }}>
           Loading…
         </div>
       </Show>
@@ -814,7 +836,7 @@ const TreeNode: Component<{
         {reason => (
           <div
             class={`${styles.emptyInline} ${warningText}`}
-            style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}
+            style={{ 'padding-left': indentAt(props.depth + 1) }}
             data-testid="tree-node-error"
           >
             {reason()}
@@ -838,12 +860,12 @@ const TreeNode: Component<{
             )}
           </For>
           <Show when={children().length === 0}>
-            <div class={styles.emptyInline} style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}>
+            <div class={styles.emptyInline} style={{ 'padding-left': indentAt(props.depth + 1) }}>
               Empty
             </div>
           </Show>
           <Show when={tree.isTruncated(props.node.path) && !tree.isVisible()}>
-            <div class={styles.emptyInline} style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}>
+            <div class={styles.emptyInline} style={{ 'padding-left': indentAt(props.depth + 1) }}>
               {tree.truncationNotice(props.node.path, children().length)}
             </div>
           </Show>
@@ -1731,6 +1753,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
     truncationNotice,
     unreadableReason,
     gitStatusStore: () => props.gitStatusStore,
+    isViewed: path => props.isViewed?.(path) ?? false,
     get showGitStatus() { return props.showGitStatus !== false },
     isVisible: () => props.isVisible,
     refreshVersion,
@@ -1788,7 +1811,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
                 data-reveal-cue={isRootRevealCued()
                   ? 'true'
                   : undefined}
-                style={{ 'padding-left': '8px' }}
+                style={{ 'padding-left': indentAt(0) }}
                 data-testid="tree-root-node"
                 role="treeitem"
                 // Always open: this row has no chevron, and it renders its
@@ -1834,7 +1857,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
                         )}
                       </For>
                       <Show when={isTruncated(rootPath()) && !props.isVisible}>
-                        <div class={styles.emptyInline} style={{ 'padding-left': '24px' }}>
+                        <div class={styles.emptyInline} style={{ 'padding-left': indentAt(1) }}>
                           {truncationNotice(rootPath(), rootChildren()!.length)}
                         </div>
                       </Show>

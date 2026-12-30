@@ -205,7 +205,7 @@ func (svc *Service) recoverAgentInputProcess(agentID string, approved *leapmuxv1
 		if err != nil {
 			return err
 		}
-		row, err := svc.readOpenAgentForLaunch(agentID)
+		row, err := svc.readAgentForStart(agentID)
 		if err != nil {
 			return err
 		}
@@ -258,12 +258,28 @@ func registerAgentInputRecoveryHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendProtoResponse(sender, &leapmuxv1.ListAgentInputRecoveriesResponse{Targets: targets})
 		})
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure, dispatchPlain,
-		func(_ context.Context, _ channel.Caller, request *leapmuxv1.RecoverAgentInputProcessRequest, sender channel.ResponseWriter) {
-			err := svc.recoverAgentInputProcess(request.GetAgentId(), request.GetRecovery())
+		func(_ context.Context, caller channel.Caller, request *leapmuxv1.RecoverAgentInputProcessRequest, sender channel.ResponseWriter) {
+			agentID := request.GetAgentId()
+			_, err := svc.actOnQueue(bgCtx(), caller, agentID, func() (inputqueue.Snapshot, error) {
+				// The program of an ended run is closed, so there is nothing to recover. A new program starts
+				// with the input that waits, and it signs in again.
+				may, err := svc.mayStartProgram(bgCtx(), agentID)
+				if err != nil {
+					return inputqueue.Snapshot{}, err
+				}
+				if !may {
+					waiting, err := svc.InputQueue.Snapshot(bgCtx(), agentID)
+					if err == nil && len(waiting.Items) == 0 {
+						err = svc.refuseProgramStart(bgCtx(), caller, agentID)
+					}
+					return waiting, err
+				}
+				return inputqueue.Snapshot{}, svc.recoverAgentInputProcess(agentID, request.GetRecovery())
+			})
 			if sendReplacementError(sender, err) || sendQueueError(sender, err) {
 				return
 			}
-			snapshot, err := svc.InputQueue.Snapshot(bgCtx(), request.GetAgentId())
+			snapshot, err := svc.InputQueue.Snapshot(bgCtx(), agentID)
 			if sendQueueError(sender, err) {
 				return
 			}

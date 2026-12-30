@@ -111,6 +111,10 @@ type startupEntry struct {
 	closeDisposition closeWorktreeDisposition
 	closeRaced       bool
 	archiveStopped   bool
+	// runEnded marks a startup that the end of its Automation run stopped. Like
+	// archiveStopped, it is no failure: the creation keeps its state, and the
+	// program starts when the user continues the run. See cancelForRunEnd.
+	runEnded bool
 	// shutdownStopped marks a startup that the worker shutdown cancelled at
 	// its deadline. Like archiveStopped, it keeps the failure that the
 	// cancellation causes out of the record; see cancelForShutdown.
@@ -631,7 +635,7 @@ func (r *startupCore) drainForShutdown(deadline *drain.Deadline) []string {
 // stamp and records nothing, so the next boot finds the tab as a process
 // that ended with the worker.
 func stampShutdownClaim(e *startupEntry) {
-	if !e.closeRaced && !e.archiveStopped {
+	if !e.closeRaced && !e.archiveStopped && !e.runEnded {
 		e.shutdownStopped = true
 	}
 }
@@ -702,7 +706,7 @@ func (r *startupCore) setPrompt(h *startupEntry, prompt *leapmuxv1.AgentStartupP
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.entries[h.id] != h || h.failed || h.closeRaced || h.archiveStopped || h.shutdownStopped {
+	if r.entries[h.id] != h || h.failed || h.closeRaced || h.archiveStopped || h.runEnded || h.shutdownStopped {
 		return nil, "", false
 	}
 	if r.promptsClosed || r.claimsClosed {
@@ -822,21 +826,24 @@ func (r *startupCore) succeed(id string, handle *startupEntry) {
 	entry.stopEviction()
 }
 
-// retireInterrupted stamps a DB-detected close or archive onto h before
+// retireInterrupted stamps an interruption that the database states onto h before
 // removing h from r.entries and closing h.done. Callers use it instead of
-// succeed when a startup ends due to a close or archive that did not arrive
-// through cancelAndClear or cancelForArchive, so WaitForStartup callers
-// observe the interruption rather than a clean completion.
-func (r *startupCore) retireInterrupted(id string, h *startupEntry, closed, archived bool) {
+// succeed when a startup ends due to a close, an archive, or the end of a run that
+// did not arrive through cancelAndClear, cancelForArchive, or cancelForRunEnd, so
+// WaitForStartup callers observe the interruption rather than a clean completion.
+func (r *startupCore) retireInterrupted(id string, h *startupEntry, stored interruptionFacts) {
 	if h == nil {
 		return
 	}
 	r.mu.Lock()
-	if closed {
+	if stored.closed {
 		h.closeRaced = true
 	}
-	if archived && !h.closeRaced {
+	if stored.archived && !h.closeRaced {
 		h.archiveStopped = true
+	}
+	if stored.runEnded && !h.closeRaced {
+		h.runEnded = true
 	}
 	entry := r.entries[id]
 	if entry == h {
@@ -880,7 +887,7 @@ func (r *startupCore) recordFailure(h *startupEntry, startupError string) bool {
 	r.mu.Lock()
 	prev, held := r.entries[id]
 	if held && prev != h || h.manualRestart && (r.inflight[id] != h || r.closeInProgress[id] > 0 ||
-		h.closeRaced || h.archiveStopped || h.shutdownStopped || r.promptsClosed) {
+		h.closeRaced || h.archiveStopped || h.runEnded || h.shutdownStopped || r.promptsClosed) {
 		// A canceled manual restart cannot report a failure. A newer claim
 		// owns its own outcome even if this startup still runs.
 		r.mu.Unlock()
@@ -937,17 +944,29 @@ func (r *startupCore) cancelForArchive(id string) *startupEntry {
 	})
 }
 
-// cancelStartup is the one detach-and-cancel body the two lifecycle
+// cancelForRunEnd stops an in-flight startup because the Automation run of its
+// tab ends. The tab stays and records no failure. The caller stored the end of
+// the run before, so a startup that this call does not find meets the rule
+// instead (see Service.mayStartProgram). It returns the startup handle, as
+// cancelForArchive does. After waitForFinished, the caller stops the program and
+// publishes the state of the tab.
+func (r *startupCore) cancelForRunEnd(id string) *startupEntry {
+	return r.cancelStartup(id, false, func(e *startupEntry) {
+		e.runEnded = !e.closeRaced
+	})
+}
+
+// cancelStartup is the one detach-and-cancel body the lifecycle
 // operations share: stamp the caller's disposition, drop the entry when it is
 // still the live one, then stop the evict timer and cancel the context outside
 // the lock. Sharing it is what keeps a close and an archive from drifting in
 // the ORDER they release `done`, stop the timer, and cancel.
 //
 // preferFinished picks which map answers first, and that is the only real
-// difference between the two callers. A close must reach a startup that
+// difference between the callers. A close must reach a startup that
 // already FAILED, because fail() installed a different entry under the same id
-// and the close's worktree decision belongs on that one; an archive must not,
-// because a failed startup owns no process for it to stop.
+// and the close's worktree decision belongs on that one; the others must not,
+// because a failed startup owns no process for them to stop.
 //
 // The entry that answers is not the only claim that the caller must reach. The
 // goroutine of an earlier claim can still run its tail behind it (see
@@ -1021,33 +1040,45 @@ const (
 	// interruptionArchived: the workspace was archived. The tab and all of its
 	// data survive; only the process stops.
 	interruptionArchived
+	// interruptionRunEnded: the Automation run of the tab ended, or the engine did
+	// not admit it yet. The tab and its creation survive; only the process stops.
+	interruptionRunEnded
 )
 
-// interruptionOf resolves the two dispositions against the two persisted flags
+// interruptionFacts states which lifecycle events the database, or the error of a
+// launch, holds for a tab.
+type interruptionFacts struct {
+	closed, archived, runEnded bool
+}
+
+// interruptionOf resolves the dispositions of the entry against the stored facts
 // and answers with the one that wins.
 //
 // A CLOSE BEATS AN ARCHIVE. A close is permanent and carries the user's
 // worktree decision; an archive is reversible and keeps every row. Reporting
 // the archive for a tab that was also closed would skip that decision and
-// leave the worktree on disk.
+// leave the worktree on disk. An archive beats the end of a run. Both keep the tab,
+// and the end of the run then decides about a start after the unarchive.
 //
 // This function is why that precedence is stated once. Four startup paths ask
 // it -- agent start, agent post-relaunch, terminal start, terminal restart --
 // and each of them used to spell the same two checks in sequence, so the order
 // was an invisible property of statement placement at four sites, and a fifth
 // path could get it backwards without contradicting anything.
-func (r *startupCore) interruptionOf(h *startupEntry, closedInDB, archivedInDB bool) startupInterruption {
-	closeRaced, archiveStopped := false, false
+func (r *startupCore) interruptionOf(h *startupEntry, stored interruptionFacts) startupInterruption {
+	var stamped interruptionFacts
 	if h != nil {
 		r.mu.Lock()
-		closeRaced, archiveStopped = h.closeRaced, h.archiveStopped
+		stamped = interruptionFacts{closed: h.closeRaced, archived: h.archiveStopped, runEnded: h.runEnded}
 		r.mu.Unlock()
 	}
 	switch {
-	case closeRaced || closedInDB:
+	case stamped.closed || stored.closed:
 		return interruptionClosed
-	case archiveStopped || archivedInDB:
+	case stamped.archived || stored.archived:
 		return interruptionArchived
+	case stamped.runEnded || stored.runEnded:
+		return interruptionRunEnded
 	default:
 		return interruptionNone
 	}
@@ -1061,6 +1092,16 @@ func (r *startupCore) archiveStopped(entry *startupEntry) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return entry.archiveStopped
+}
+
+// runEnded reports whether the end of its Automation run stopped this startup.
+func (r *startupCore) runEnded(entry *startupEntry) bool {
+	if entry == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return entry.runEnded
 }
 
 // shutdownStopped reports whether the worker shutdown cancelled this startup
@@ -1308,12 +1349,14 @@ var (
 	errStartupWaitShutdown = errors.New("startup interrupted by shutdown")
 	errStartupWaitClosed   = errors.New("closed during startup")
 	errStartupWaitArchived = errors.New("archived during startup")
+	errStartupWaitRunEnded = errors.New("stopped during startup by the end of its run")
 )
 
 // WaitForStartup blocks while a startup entry for id is in flight. It returns
 // nil once that startup succeeds or when no startup is tracked for id, returns
 // ctx.Err() if ctx ends while waiting, and returns a wrapped sentinel error
-// when startup fails or is stopped by close, archive, or worker shutdown.
+// when startup fails or is stopped by close, archive, the end of its run, or
+// worker shutdown.
 func (r *startupCore) WaitForStartup(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -1357,6 +1400,7 @@ func (r *startupCore) WaitForStartup(ctx context.Context, id string) error {
 	errMsg := h.startupError
 	closed := h.closeRaced
 	archived := h.archiveStopped
+	runEnded := h.runEnded
 	shutdown := h.shutdownStopped
 	r.mu.Unlock()
 	switch {
@@ -1366,6 +1410,8 @@ func (r *startupCore) WaitForStartup(ctx context.Context, id string) error {
 		return fmt.Errorf("%s %w", r.entityLabel(), errStartupWaitClosed)
 	case archived:
 		return fmt.Errorf("%s %w", r.entityLabel(), errStartupWaitArchived)
+	case runEnded:
+		return fmt.Errorf("%s %w", r.entityLabel(), errStartupWaitRunEnded)
 	case failed:
 		if errMsg == "" {
 			return fmt.Errorf("%s %w", r.entityLabel(), errStartupFailed)
@@ -1455,7 +1501,7 @@ func (r *startupCore) creationOutcome(handle *startupEntry) creationStartupOutco
 	if handle == nil {
 		return creationStartupOutcome{}
 	}
-	if handle.archiveStopped || handle.shutdownStopped || handle.closeRaced {
+	if handle.archiveStopped || handle.runEnded || handle.shutdownStopped || handle.closeRaced {
 		return creationStartupOutcome{kind: creationStartupInterrupted}
 	}
 	return handle.creationResult
@@ -1487,7 +1533,7 @@ func (r *startupCore) creationProcessOwns(entry *startupEntry) bool {
 func (r *startupCore) admitCreationProcess(entry *startupEntry, op *creationOperation) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if entry == nil || r.entries[entry.id] != entry || entry.creation != op || entry.failed || r.claimsClosed || entry.archiveStopped || entry.shutdownStopped || entry.closeRaced || r.closeInProgress[entry.id] > 0 {
+	if entry == nil || r.entries[entry.id] != entry || entry.creation != op || entry.failed || r.claimsClosed || entry.archiveStopped || entry.runEnded || entry.shutdownStopped || entry.closeRaced || r.closeInProgress[entry.id] > 0 {
 		return errors.New("the startup no longer owns its creation admission")
 	}
 	entry.creationHandedOff = true

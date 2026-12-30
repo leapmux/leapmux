@@ -3,7 +3,7 @@ title: "로그인과 데이터 문제 해결하기"
 description: "비밀번호가 거부되거나, 패스키가 작동하지 않거나, 제공자로 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, 워크스페이스가 사라졌거나, Hub가 시작되지 않을 때의 해결 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: 66f66e360c1cddb39a15c85e34ab7f1cbcb684a7
+source_blob: 5d1cef14b6621d53266047d14f934d143535ac6a
 ---
 
 로그인할 수 없거나, 앱이 접근 권한을 잃었거나, 데이터가 보이지 않을 때 이 페이지를 참고하세요. 일부 해결 방법은 Hub의 관리자가 실행해야 합니다. 관리자는 어느 컴퓨터에서나 `leapmux admin` 명령을 실행할 수 있으며, 방법은 [실행 중인 Hub 관리하기](/docs/self-hosting/admin-cli/)에 나와 있습니다.
@@ -176,13 +176,13 @@ Hub의 로그에 이유가 나옵니다.
 2. Hub의 데이터 디렉터리나 `encryption_key_path`에 지정된 경로에 넣으세요. Solo 모드에서는 데이터 디렉터리 안의 `hub/` 디렉터리입니다.
 3. Hub를 시작하세요.
 
-**키의 사본이 어디에도 없으면** 이 데이터베이스의 암호화된 데이터는 아무도 읽을 수 없으며, Hub도 이 데이터베이스로는 시작되지 않습니다. 이전 데이터베이스를 다른 곳으로 옮기고, 빈 데이터베이스로 Hub를 시작하세요. 계정을 다시 만드세요. 각 Worker를 중지하고, 그 Worker의 데이터 디렉터리에 있는 `credentials.json`을 삭제한 다음, [다시 등록하세요](/docs/machines/outbound-worker/). 이전 워크스페이스와 탭은 복원되지 않습니다.
+**키의 사본이 어디에도 없으면** 이 데이터베이스의 암호화된 데이터는 아무도 읽을 수 없으며, Hub도 이 데이터베이스로는 시작되지 않습니다. 이전 데이터베이스를 다른 곳으로 옮기고, 빈 데이터베이스로 Hub를 시작하세요. 계정을 다시 만드세요. 각 Worker를 중지하고, 그 Worker의 데이터 디렉터리에 있는 `credentials.json`을 삭제한 다음, [다시 등록하세요](/docs/machines/outbound-worker/). 이전 워크스페이스와 탭은 복원되지 않으며, 이전 계정의 공유 메모리도 마찬가지입니다. [메모리를 내보낸 파일](/docs/workspace/shared-memory/#keep-a-backup)이 있는 사용자는 그 파일을 가져올 수 있습니다.
 
 ## 브라우저 또는 앱의 로컬 저장소가 손상됨 {#local-browser-or-app-storage-is-corrupted}
 
 로컬 IndexedDB 저장소가 손상되면 이 기기의 환경설정, 초안, 캐시된 콘텐츠를 불러오지 못할 수 있습니다. Hub의 워크스페이스, 실행 중인 에이전트, 터미널은 그대로 유지됩니다.
 
-이 작업은 이 브라우저나 LeapMux Desktop에 있는 모든 계정의 로컬 전용 데이터를 삭제합니다. 보내지 않은 메시지 초안, 탭 초안, 닫은 탭 기록, 이 기기에서 따로 지정한 환경설정, 사이드바 레이아웃, 여러 Worker 간 사용량 연결이 포함됩니다.
+이 작업은 이 브라우저나 LeapMux Desktop에 있는 모든 계정의 로컬 전용 데이터를 삭제합니다. 보내지 않은 메시지 초안, 탭 초안, 닫은 탭 기록, 이 기기에서 따로 지정한 환경설정, 사이드바 레이아웃, 여러 Worker 간 사용량 연결이 포함됩니다. 아직 어떤 Worker에도 저장되지 않은 새 워크스페이스의 제목도 함께 사라집니다. 나머지 제목은 LeapMux가 Worker에서 다시 읽어 옵니다.
 
 1. **Menu** 버튼(☰)을 클릭하고 **Troubleshooting…**\ 을 선택하세요(macOS의 LeapMux Desktop에서는 **LeapMux Desktop → Troubleshooting…**\ 을 열 수도 있습니다).
 2. 신뢰하는 Worker 키 저장소 자체가 손상된 경우가 아니라면 **Also delete trusted Worker keys**는 선택하지 않은 채로 두세요. 이 항목을 선택하면 신뢰하는 Worker 키가 삭제되어 LeapMux가 처음 연결할 때 각 Worker를 다시 신뢰하게 됩니다.

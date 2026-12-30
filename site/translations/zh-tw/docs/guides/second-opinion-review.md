@@ -3,7 +3,7 @@ title: "取得第二意見"
 description: "在合併變更之前，讓另一家公司的代理程式進行審查：可以在應用程式中操作、使用 /leapmux-review 技能，或使用會檢查回覆的指令碼。"
 type: docs
 weight: 4
-source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
+source_blob: 5a52a44534999d542fad4486db3787be3dd329cf
 ---
 
 讓代理程式審查自己的變更，經常會再次漏掉同一個錯誤。本指南說明如何讓第二個代理程式使用其他公司的模型查看變更，並回報問題所在。
@@ -47,6 +47,12 @@ source_blob: b47b1d6bae3a7bacdadf07b4843d90a5806ba643
 /leapmux-review --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
 ```
 
+若要透過[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)使用您偏好的審查代理程式與指示，請傳入 `--role <role>`（可加上 `--reviewers <n>` 限制該角色最多開啟幾個就緒的代理程式）：
+
+```text
+/leapmux-review --role Reviewer --reviewers 2 Review the change on this branch against main. Look for wrong conditions, missing error handling, and race conditions.
+```
+
 ## 透過指令碼執行 {#from-a-script}
 
 指令碼需要可以讀取的回覆。使用 `--output-schema` 時，LeapMux 會依據 JSON Schema 檢查回覆。如果回覆不符合，LeapMux 會再次要求代理程式回覆，最多兩次。
@@ -87,7 +93,7 @@ leapmux agent open --provider codex --title change-review --no-focus \
   --message "Review the change on this branch against main, including the changes without a commit. Do not change any file."
 ```
 
-命令會顯示 JSON 格式的回覆，結束代碼為 `0`。如果執行逾時、負責審查的代理程式正在等待您的核准，或沒有任何回覆符合結構描述，結束代碼則為 `6`。在這種情況下，請查看該代理程式需要什麼：
+命令會顯示 JSON 格式的回覆，結束代碼為 `0`。未指定 `--provider`、`--model`、`--effort` 或 `--permissions` 時，`leapmux agent open` 會使用您的[啟動預設值](/docs/agents/permissions/#launch-defaults)。如果執行逾時、負責審查的代理程式正在等待您的核准，或沒有任何回覆符合結構描述，結束代碼則為 `6`。在這種情況下，請查看該代理程式需要什麼：
 
 ```sh
 leapmux agent requests title:change-review

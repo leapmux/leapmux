@@ -3,7 +3,7 @@ title: "Was ist LeapMux?"
 description: "LeapMux führt viele Coding-Agents nebeneinander auf Ihren eigenen Computern aus. Erfahren Sie, was es bietet, was es nicht ist und was Sie vorab benötigen."
 type: docs
 weight: 1
-source_blob: c1bbdb0606bf71db28d49e31ef36bcef74632587
+source_blob: b73b3fd866497ae93b4ca695c54ba916e0e5a9e3
 ---
 
 LeapMux führt mehrere Coding-Agents nebeneinander auf Computern aus, die Ihnen gehören. Sie steuern alle Agents aus einem einzigen Fenster: in der Desktop-App oder in einem Webbrowser.
@@ -21,7 +21,7 @@ Ein einzelner Coding-Agent in einem Terminal funktioniert gut. Drei oder vier Ag
 - **Ihre Tools neben dem Chat:** Terminals, Diffs, Browser-Tabs und gespeicherte Berichte öffnen sich in Kacheln, die Sie selbst anordnen.
 - **Arbeit, die erhalten bleibt:** Nach einem Neustart sind Ihre Tabs, Ihr Layout und Ihre Unterhaltungen noch da.
 - **Alle Ihre Rechner in einem Fenster:** Ein Agent kann auch auf einem Server oder einem anderen Computer laufen, und Sie können ihm von Ihrem Smartphone aus antworten. Der Datenverkehr zwischen Ihnen und Ihren Agents ist Ende-zu-Ende-verschlüsselt.
-- **Automatisierung:** Mit dem Befehl `leapmux` kann ein Skript oder ein Agent andere Agents starten, auf sie warten und ihre Antworten lesen.
+- **Automatisierungen und Befehlszeile:** Planen Sie Agents mit [Automatisierungen](/docs/automations/) oder starten Sie diese, wenn eine Prüfung fehlschlägt, oder steuern Sie Agents aus Skripten und CI mit dem Befehl `leapmux`.
 
 ## Was LeapMux nicht ist {#what-leapmux-is-not}
 

@@ -3,7 +3,7 @@ title: "重启、恢复与分叉"
 description: "更新或重新登录后在原标签页中重启智能体、在新标签页中恢复旧会话、分叉对话，以及解决智能体无法启动的问题。"
 type: docs
 weight: 5
-source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
+source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
 ---
 
 本页介绍如何加载智能体的新版本、如何继续旧的对话，以及如何从同一对话尝试另一个方向。
@@ -15,7 +15,7 @@ source_blob: 737d790d03cb051cc6a7757aba8c69eb3592a85d
 | 尝试另一个方向，并保留原来的方向 | [分叉](#fork-a-conversation) | 包含对话副本的新标签页 |
 | 放弃当前对话并重新开始 | 发送 `/clear` | 同一标签页，上下文为空 |
 
-LeapMux 也会自动恢复智能体。LeapMux 停止后再次启动时，每个智能体标签页都会显示其聊天，智能体会在您发送下一条消息时继续对话。[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)说明了哪些情况会使智能体停止。
+LeapMux 也会自动恢复智能体。LeapMux 停止后再次启动时，每个智能体标签页都会显示其聊天，智能体会在您发送下一条消息时继续对话，但已结束的[自动化运行](/docs/automations/runs/)中的智能体除外，LeapMux 不会自动恢复它。[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)说明了哪些情况会使智能体停止。
 
 ## 重启智能体 {#restart-an-agent}
 
@@ -75,7 +75,7 @@ leapmux agent restart <agent> <agent>
 4. 如需为分叉提供单独的文件，请点击显示 Git 模式的按钮，然后选择 **Create New Worktree**。
 5. 输入第一条消息并发送。
 
-分叉会保留智能体的上下文，并且可以使用其模型服务的提示词缓存。它不会沿用您为第一个智能体添加的文件夹。请在启动器中重新添加这些文件夹。
+分叉会保留智能体的上下文和[角色](/docs/workspace/shared-memory/#give-an-agent-a-role)，并且可以使用其模型服务的提示词缓存。它不会沿用您为第一个智能体添加的文件夹。请在启动器中重新添加这些文件夹。
 
 某些智能体只能将对话复制到同一文件夹中。当您选择其他文件夹或新的 worktree 时，启动器会说明这一点。如需在那里启动，请选择 **Settings only**。
 

@@ -362,6 +362,12 @@ func withClock(clock quartz.Clock) setupOption {
 	return func(c *setupConfig) { c.clock = clock }
 }
 
+// withDatabasePath stores the Worker database in a file, so a second service can open it after
+// the first one stopped.
+func withDatabasePath(path string) setupOption {
+	return func(c *setupConfig) { c.databasePath = path }
+}
+
 // withRemoteIPC wires the worker's RemoteIPC factory before handlers are
 // registered so tests can assert mint/release semantics for the
 // LEAPMUX_CONTROL_* token without poking svc.ControlIPC directly.
@@ -487,6 +493,9 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 	// one. Cleanups run last-in first-out, so this stop runs before the
 	// database close registered above.
 	t.Cleanup(svc.InputQueue.StopAndWait)
+	t.Cleanup(svc.tabSnooze.stop)
+	// Its goroutine does not run, so it is a machine that did not reach the Hub yet.
+	svc.SetUpAccountStore(AccountStoreParams{Connected: func() bool { return false }})
 	svc.ControlIPC = cfg.remoteIPC
 	svc.beforeArtifactDiscoveryWriteFn = cfg.beforeArtifactDiscoveryWrite
 	svc.BrowserEgress = cfg.browserEgress
@@ -1016,8 +1025,10 @@ func TestShutdown_BroadcastsDisconnectNoticeBeforeDraining(t *testing.T) {
 	}
 	wAgent := newTestWriter()
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, wAgent)
 	require.Empty(t, wAgent.errors)
 
@@ -1536,8 +1547,10 @@ func TestShutdown_RefusesNewTabs(t *testing.T) {
 	}{
 		{leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, &leapmuxv1.OpenTerminalRequest{WorkingDir: t.TempDir(), Shell: "/bin/zsh"}},
 		{leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-			WorkingDir:    t.TempDir(),
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Launch: &leapmuxv1.AgentLaunch{
+				WorkingDir:    t.TempDir(),
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			},
 		}},
 	} {
 		t.Run(tc.method, func(t *testing.T) {
@@ -1657,8 +1670,10 @@ func TestShutdown_ClosesStartupClaimsBeforeItsDrain(t *testing.T) {
 		return nil, nil
 	}
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 
 	shutdownDone := make(chan struct{})

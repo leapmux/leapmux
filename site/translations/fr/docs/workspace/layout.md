@@ -2,8 +2,8 @@
 title: "Tuiles et fenêtres flottantes"
 description: "Placez un agent, son diff et un terminal côte à côte : divisez une tuile, créez une grille, faites flotter un onglet et masquez les barres latérales."
 type: docs
-weight: 4
-source_blob: 48444649fb6dd794c9eb95fa7185fb251807c59f
+weight: 5
+source_blob: 25fa0839f238131072900bc358aa393b33304398
 ---
 
 Une tuile est une zone de la fenêtre dotée de sa propre barre d’onglets, et elle affiche un seul onglet à la fois. Cette page explique comment diviser la fenêtre en plusieurs tuiles et comment faire flotter un onglet au-dessus d’elles, afin de voir plusieurs onglets en même temps.

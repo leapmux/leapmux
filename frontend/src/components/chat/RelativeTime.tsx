@@ -48,6 +48,8 @@ interface RelativeTimeProps {
   timestamp: string | number
   fallback?: JSX.Element
   class?: string
+  /** The tooltip in place of the date and the time. */
+  tooltip?: string | undefined
   /**
    * Text appended after the relative time, INSIDE the validity guard, so an
    * unparseable timestamp never renders a bare suffix.
@@ -64,7 +66,7 @@ interface RelativeTimeProps {
 export function RelativeTime(props: RelativeTimeProps) {
   const parsed = createMemo(() => new Date(props.timestamp))
   const isValid = () => !Number.isNaN(parsed().getTime())
-  const fullText = () => formatLocalDateTime(parsed())
+  const fullText = () => props.tooltip ?? formatLocalDateTime(parsed())
   const hour12 = () => parsed().getHours() % 12
   const relative = () => {
     sharedTick.tick()

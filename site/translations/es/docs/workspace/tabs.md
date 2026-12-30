@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: da5e6e7d631732c592cb145764d7fb00073b43dc
+source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -48,9 +48,9 @@ Cuando una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab) usa un 
 
 Haga clic con el botón derecho en una pestaña de agente o de terminal y abra **Notifications** para elegir cómo le avisa LeapMux sobre esa pestaña:
 
-- **Normal:** Muestra el punto de actividad sin leer, la [lista de novedades](/docs/workspace/workspaces/#see-which-tabs-need-you) y las alertas de escritorio de las terminales, y reproduce el sonido de fin de turno. Las pestañas que abre en la aplicación se inician en este modo, incluidas las pestañas hijas.
+- **Normal:** Muestra el punto de actividad sin leer, la [lista de novedades](/docs/workspace/attention/) y las alertas de escritorio de las terminales, y reproduce el sonido de fin de turno. Las pestañas que abre en la aplicación se inician en este modo, incluidas las pestañas hijas.
 - **Delegated to Parent:** Disponible en una [pestaña hija](/docs/workspace/open-a-tab/#open-a-child-tab). Suprime el punto de actividad sin leer, la lista de novedades, el sonido de fin de turno y las alertas de escritorio de las terminales mientras la pestaña padre está activa. Si la pestaña hija espera respuesta a una solicitud de aprobación o a una pregunta y la pestaña padre se detiene o permanece inactiva, LeapMux le muestra a usted esa solicitud o pregunta. Si envía un mensaje o escribe en la pestaña, esta vuelve a **Normal**. Si la mueve al nivel superior o a otro espacio de trabajo sin su pestaña padre, también cambia a **Normal**.
-- **Muted:** Suprime todas las notificaciones de la pestaña, incluidas las solicitudes de aprobación y los mensajes de `leapmux notify` enviados desde esa pestaña, hasta que vuelva a cambiar el modo.
+- **Muted:** Suprime todas las notificaciones de la pestaña, incluidas las solicitudes de aprobación y los mensajes de `leapmux notify` enviados desde esa pestaña, hasta que vuelva a cambiar el modo. Una [tarjeta de revisión o pregunta sobre la memoria compartida, los roles o los valores predeterminados de inicio](/docs/workspace/attention/#review-changes-to-memory-roles-and-launch-defaults) y una [ejecución de una automatización](/docs/automations/runs/#notifications-and-attention) en espera siguen apareciendo en la lista, porque solo usted puede revisarlas o responder a ellas.
 
 Una pestaña silenciada muestra una campana tachada junto a su título en la barra lateral y en la barra de pestañas. Una pestaña delegada muestra una flecha de retorno junto a su título.
 
@@ -66,7 +66,7 @@ Ancle una pestaña para mantenerla al principio de su lista y protegerla contra 
 
 - **Orden:** Las pestañas ancladas permanecen al principio de la barra de pestañas, separadas de las no ancladas por una línea divisoria. También aparecen primero dentro de cada grupo y cada lista de pestañas hijas en la barra lateral izquierda. Al arrastrar una pestaña, esta se reordena solo dentro de su propio grupo, anclado o no anclado.
 - **Tiles estrechos:** Los tiles normales mantienen el título completo de la pestaña junto al icono de anclaje. Los tiles estrechos de solo iconos muestran tanto el icono de la pestaña como el icono de anclaje.
-- **Protección contra el cierre:** Las pestañas ancladas ocultan **×**, ignoran el clic con el botón central y `Delete`, y desactivan **Close** en el menú de la pestaña. LeapMux tampoco cierra una pestaña padre, un tile, una ventana flotante ni un worktree mientras alguna pestaña en su interior esté anclada. **Close All Viewers** omite las pestañas de visor ancladas. Al eliminar un espacio de trabajo, también se cierran las pestañas ancladas que contiene.
+- **Protección contra el cierre:** Las pestañas ancladas ocultan **×**, ignoran el clic con el botón central y `Delete`, y desactivan **Close** en el menú de la pestaña. LeapMux tampoco cierra una pestaña padre, un tile, una ventana flotante ni un worktree mientras alguna pestaña en su interior esté anclada, y la [limpieza automática de automatizaciones](/docs/automations/runs/#cleanup-of-old-runs) conserva las ejecuciones cuya pestaña esté anclada. **Close All Viewers** omite las pestañas de visor ancladas. Al eliminar un espacio de trabajo, también se cierran las pestañas ancladas que contiene.
 - **Mover pestañas:** Arrastre una pestaña anclada a otro tile o espacio de trabajo, o seleccione **Move Tabs** al cerrar un tile. La pestaña permanece anclada en el nuevo tile.
 
 Para desanclar una pestaña, haga clic con el botón derecho en ella y seleccione **Unpin Tab**, o presione la tecla asignada a **Toggle Pin Tab**. La pestaña pasa al principio de las pestañas no ancladas y puede volver a cerrarla.
@@ -125,6 +125,17 @@ Arrastre la pestaña a uno de estos lugares:
 - **Un espacio de trabajo de la barra lateral izquierda**, para moverla a ese espacio de trabajo
 
 El centro y los bordes de un tile no aceptan ninguna pestaña. Para colocar una pestaña junto a otra, divida primero el tile.
+
+### Mover un checkout a su propio espacio de trabajo {#move-a-checkout-to-its-own-workspace}
+
+Asigne a un checkout su propio espacio de trabajo cuando un mismo espacio de trabajo contenga dos trabajos distintos. Abra el menú **`⋯`** del checkout en la barra lateral y seleccione una de estas opciones:
+
+- **Move Checkout to New Workspace** mueve todas las pestañas del checkout a un espacio de trabajo nuevo y lo abre. El título es el nombre de la rama, o el de la carpeta del repositorio si el checkout está en la rama predeterminada o no está en ninguna rama.
+- **Archive Checkout Tabs…** también mueve las pestañas y, después, archiva el espacio de trabajo nuevo. Los agentes y las terminales de esas pestañas se detienen.
+
+El menú tiene estos comandos solo cuando el espacio de trabajo tiene también pestañas en otra ubicación. Si LeapMux no puede mover una pestaña, un mensaje indica cuántas pestañas no se movieron. En ese caso, el espacio de trabajo nuevo se abre, y LeapMux no lo archiva.
+
+En la línea de comandos, `leapmux workspace move-checkout <workspace> <path>` mueve las pestañas de un checkout. Añada `--archive` para archivar el espacio de trabajo nuevo.
 
 ## Si algo sale mal {#if-something-goes-wrong}
 

@@ -66,6 +66,24 @@ func TestFailStartup_OrdersPersistRegistryBroadcast(t *testing.T) {
 	}, rc.events, "failure tail must run in DB-then-registry-then-broadcast order")
 }
 
+// A startup that an archive or the end of its run stopped has no failure to report. A close still decides alone.
+func TestFailStartup_AnInterruptedStartupRecordsNoFailure(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	defer drainAllInFlight(svc)
+	for name, interrupt := range map[string]func(*startupCallbacks){
+		"archive":        func(cb *startupCallbacks) { cb.archiveStopped = func() bool { return true } },
+		"end of its run": func(cb *startupCallbacks) { cb.runEnded = func() bool { return true } },
+		"shutdown":       func(cb *startupCallbacks) { cb.shutdownStopped = func() bool { return true } },
+	} {
+		rc := &recordedCallbacks{}
+		callbacks := rc.hooks()
+		interrupt(&callbacks)
+		svc.failStartup(gitModeResult{}, context.Canceled, callbacks)
+		assert.Empty(t, rc.events, name)
+	}
+}
+
 // TestFailStartup_RollbackLabelBroadcastsBeforePersist verifies that a
 // gitModeResult with a partial mutation triggers a rollback-label
 // STARTING broadcast and the rollback itself before the failure tail.
@@ -183,8 +201,10 @@ func TestFailStartup_ListAgentsReportsTheFailureThatTheClientReceived(t *testing
 	}
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	}, w)
 	ids := collectAgentIDs(w)
 	require.Len(t, ids, 1)

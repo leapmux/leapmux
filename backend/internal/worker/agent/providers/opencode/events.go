@@ -388,6 +388,7 @@ func (s *openCodeToolStreams) observe(event openCodeEvent) (bool, error) {
 		s.sink.ReportProgress(agent.ModelTextProgress(tool.spanID+":input", *data.Delta))
 	case "session.tool.input.ended":
 	case contracts.OpenCodeNativeEventToolCalled:
+		tool.calledAgain = tool.calledAgain || tool.opened && len(tool.called) > 0 && !agent.JSONCanonicalEqual(tool.input, data.Input)
 		tool.input, tool.called = data.Input, event.Raw
 		if err := retained.failure(s.open(tool, event.Raw)); err != nil {
 			return true, err

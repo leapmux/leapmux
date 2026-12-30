@@ -447,6 +447,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       'docs/reference/commands/artifacts',
       'docs/workspace/artifacts',
       'skills/leapmux-artifacts/references',
+      'skills/leapmux-automations/references',
       'download',
       'changelog',
       'pagefind',
@@ -509,6 +510,7 @@ describe('verifyBuiltSiteArtifacts', () => {
     writeFileSync(join(dir, 'docs/reference/commands/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact publish`\n')
     writeFileSync(join(dir, 'docs/workspace/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact publish`\n')
     writeFileSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'), '# Artifact Authoring\n\n`leapmux artifact publish`\n')
+    writeFileSync(join(dir, 'skills/leapmux-automations/references/checks.md'), '# Check Commands\n\n`exit 126`\n')
     writeFileSync(join(dir, 'llms.txt'), [
       '# LeapMux',
       '- [Command Reference](https://leapmux.dev/docs/reference/commands/index.md)',
@@ -565,9 +567,11 @@ describe('verifyBuiltSiteArtifacts', () => {
     try {
       writeFileSync(join(dir, 'llms-small.txt'), '# LeapMux Core Index\n')
       rmSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'))
+      rmSync(join(dir, 'skills/leapmux-automations/references/checks.md'))
       expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([
         'llms-small.txt: missing /docs/workspace/artifacts/index.md entry',
         'skills/leapmux-artifacts/references/artifact-authoring.md: missing artifact publish command',
+        'skills/leapmux-automations/references/checks.md: missing automation checks reference',
       ])
     }
     finally {

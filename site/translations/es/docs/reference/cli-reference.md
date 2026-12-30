@@ -3,7 +3,7 @@ title: "Referencia de la CLI"
 description: "Consulte lo común a todos los comandos de leapmux: nombres cortos, opciones globales, códigos de salida, selección del Hub, variables de entorno y archivos."
 type: docs
 weight: 1
-source_blob: 48913c3eb443557811aaab5e832ee33884b526c4
+source_blob: 4cdf569b164f40976a77704a6e4a8c7cd9e18dfc
 ---
 
 Esta página reúne la información válida para todos los comandos de `leapmux`. Para conocer los argumentos y las opciones de un comando concreto, use la [Referencia de comandos](/docs/reference/commands/). Para aprender a usar el comando, empiece por [Usar la línea de comandos](/docs/cli/cli-guide/).
@@ -14,7 +14,7 @@ Esta página reúne la información válida para todos los comandos de `leapmux`
 
 | Grupo | Comandos | Referencia |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Espacios de trabajo y pestañas](/docs/reference/commands/workspaces-and-tabs/), [agentes](/docs/reference/commands/agents/), [artefactos](/docs/reference/commands/artifacts/), [terminales](/docs/reference/commands/terminals/), [navegador](/docs/reference/commands/browser/), [eventos](/docs/reference/commands/workers-and-events/), [uso](/docs/reference/commands/usage/) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Espacios de trabajo y pestañas](/docs/reference/commands/workspaces-and-tabs/), [agentes](/docs/reference/commands/agents/), [artefactos](/docs/reference/commands/artifacts/), [terminales](/docs/reference/commands/terminals/), [navegador](/docs/reference/commands/browser/), [eventos](/docs/reference/commands/workers-and-events/), [uso](/docs/reference/commands/usage/), [memoria compartida y roles](/docs/reference/commands/memory/), [automatizaciones](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git y archivos](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Disposición y ventanas](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Autenticación y sesión](/docs/reference/commands/auth-and-session/), [Workers](/docs/reference/commands/workers-and-events/), [herramientas de desarrollo](/docs/reference/commands/devtools/) |
@@ -60,6 +60,7 @@ Estos nombres no cambian, por lo que un script puede usarlos. Un nombre que uste
 | `overview`, `ps` | `tree` |
 | `ls`, `mv`, `cat` | `list`, `move`, `read` |
 | `rm` | `close`, `delete` o `remove`, el que tenga el grupo |
+| `new` | `create` |
 | `agent req`, `agent msg`, `agent q` | `agent requests`, `agent messages`, `agent queue` |
 | `file grep`, `file find` | `file search`, `file glob` |
 | `tunnel fwd`, `tunnel nc` | `tunnel forward`, `tunnel connect` |
@@ -124,7 +125,7 @@ Un comando que se ejecuta en un Worker usa el primero de estos valores:
 4. La máquina que guardó con `leapmux context use --ssh <host>` o `leapmux context use --worker <worker>`
 5. Su único Worker en línea
 
-`file put` y `file get` siempre necesitan `--worker` o `--ssh`. Si no indica ninguna de estas opciones, `agent search`, `usage` y los [comandos de búsqueda de artefactos o grupos](/docs/workspace/artifacts/#read-from-another-worker) buscan en todos sus Workers en línea.
+`file put` y `file get` siempre necesitan `--worker` o `--ssh`. En el caso de `leapmux agent open --role <role>`, si se trata de un rol de cuenta en el que todos sus agentes permiten solo un Worker exacto y no se indica ni `--worker` ni `--ssh`, el comando usa ese Worker (los roles de repositorio no cambian el Worker seleccionado). Sin `--worker` ni `--ssh`, `agent search`, `usage` y los [comandos de búsqueda de artefactos o grupos](/docs/workspace/artifacts/#read-from-another-worker) buscan en todos sus Workers en línea.
 
 ## Servicios locales {#local-services}
 
@@ -256,7 +257,7 @@ Para su cuenta del sistema operativo, LeapMux guarda sus propios archivos dentro
 | `<data>/` | De forma predeterminada, la carpeta `<mode>` dentro de la carpeta de datos de su cuenta. `--data-dir` selecciona otra. |
 | `<data>/hub.db` | La base de datos de un Hub con SQLite |
 | `<data>/encryption.key` | El archivo de claves de un Hub. Manténgalo en secreto. |
-| `<data>/worker.db` | Las conversaciones, las colas y las terminales de un Worker |
+| `<data>/worker.db` | Las conversaciones, las colas y las terminales de un Worker, los títulos de todos los espacios de trabajo de usted y la memoria compartida |
 | `<data>/credentials.json` | El registro de un Worker, con sus claves privadas. Manténgalo en secreto. |
 | `<data>/lifecycle/` | Los bloqueos y el estado del servicio en ejecución. No edite esta carpeta. |
 | `<state>/<mode>/service.yaml` | Los ajustes guardados del servicio |

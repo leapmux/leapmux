@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/automationfile"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -1491,4 +1492,43 @@ func TestSkillCLIRemotePartialResultPrintsOnceAndExitsNonzero(t *testing.T) {
 	require.Equal(t, cli.ExitFailure, quiet.Code, quiet.Stdout+quiet.Stderr)
 	assert.Equal(t, "leapmux-review\n", quiet.Stdout)
 	assert.Equal(t, "Could not write the second root.\n", quiet.Stderr)
+}
+
+func TestAutomationSkill_FilesAreValid(t *testing.T) {
+	t.Parallel()
+	s, ok := skills.Lookup("leapmux-automations")
+	require.True(t, ok)
+	ref, ok := s.Reference("checks")
+	require.True(t, ok)
+
+	var yamlBlocks []string
+	var cur strings.Builder
+	inYAML := false
+	for line := range strings.SplitSeq(ref.Content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !inYAML && trimmed == "```yaml" {
+			inYAML = true
+			cur.Reset()
+			continue
+		}
+		if inYAML {
+			if trimmed == "```" {
+				yamlBlocks = append(yamlBlocks, cur.String())
+				inYAML = false
+				continue
+			}
+			cur.WriteString(line)
+			cur.WriteByte('\n')
+		}
+	}
+	require.Len(t, yamlBlocks, 3, "references/checks.md must contain three complete YAML automation files")
+	for i, raw := range yamlBlocks {
+		read, err := automationfile.Read([]byte(raw))
+		require.NoError(t, err, "yaml block %d failed to read", i+1)
+		spec, err := read.Spec(func(string) (string, error) { return "", nil })
+		require.NoError(t, err, "yaml block %d failed to build spec", i+1)
+		assert.NotEmpty(t, spec.GetName(), "yaml block %d missing name", i+1)
+		assert.NotEmpty(t, spec.GetEvents(), "yaml block %d missing events", i+1)
+		assert.NotEmpty(t, spec.GetInstruction(), "yaml block %d missing instruction", i+1)
+	}
 }

@@ -1,4 +1,6 @@
 import { create } from '@bufbuild/protobuf'
+import { ALL_PROVIDERS } from '../src/generated/contracts/providers'
+import { AccountStoreLevelSchema, AccountStoreStatus } from '../src/generated/proto/leapmux/v1/account_store_pb'
 import {
   AgentEnvironmentVariableSchema,
   AgentExecutableSchema,
@@ -10,8 +12,13 @@ import {
   AvailableAgentProviderSchema,
   AvailableOptionGroupSchema,
   AvailableOptionSchema,
+  DefaultPermission,
   DiagnoseAgentProviderResponseSchema,
+  LaunchDefaultSchema,
+  LaunchDefaultsSchema,
   ListAvailableProvidersResponseSchema,
+  PermissionPresetKind,
+  PermissionPresetSchema,
 } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSchema } from '../src/generated/proto/leapmux/v1/worker_pb'
 
@@ -113,14 +120,114 @@ export const workerInfoStore = {
   },
 }
 
+const PROVIDERS_WITHOUT_SMART = new Set<AgentProvider>([
+  AgentProvider.COMMAND_CODE,
+  AgentProvider.HERMES,
+  AgentProvider.OH_MY_PI,
+  AgentProvider.OPENCODE,
+  AgentProvider.ZCODE,
+])
+
+const availableProviders = ALL_PROVIDERS.map((provider) => {
+  if (provider === AgentProvider.CLAUDE_CODE) {
+    return create(AvailableAgentProviderSchema, {
+      provider,
+      permissionPresets: [PermissionPresetKind.SMART, PermissionPresetKind.BYPASS].map(kind => create(PermissionPresetSchema, { kind })),
+      optionGroups: [
+        create(AvailableOptionGroupSchema, {
+          id: 'model',
+          label: 'Model',
+          defaultValue: 'opus',
+          options: [
+            create(AvailableOptionSchema, {
+              id: 'opus',
+              name: 'Opus',
+              subGroups: [
+                create(AvailableOptionGroupSchema, {
+                  id: 'effort',
+                  label: 'Effort',
+                  defaultValue: 'high',
+                  options: [
+                    create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                    create(AvailableOptionSchema, { id: 'high', name: 'High' }),
+                    create(AvailableOptionSchema, { id: 'max', name: 'Max' }),
+                  ],
+                }),
+              ],
+            }),
+            create(AvailableOptionSchema, {
+              id: 'sonnet',
+              name: 'Sonnet',
+              subGroups: [
+                create(AvailableOptionGroupSchema, {
+                  id: 'effort',
+                  label: 'Effort',
+                  defaultValue: 'medium',
+                  options: [
+                    create(AvailableOptionSchema, { id: 'low', name: 'Low' }),
+                    create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                    create(AvailableOptionSchema, { id: 'high', name: 'High' }),
+                  ],
+                }),
+              ],
+            }),
+            create(AvailableOptionSchema, { id: 'haiku', name: 'Haiku' }),
+          ],
+        }),
+      ],
+    })
+  }
+  if (provider === AgentProvider.CODEX) {
+    return create(AvailableAgentProviderSchema, {
+      provider,
+      permissionPresets: [PermissionPresetKind.SMART, PermissionPresetKind.BYPASS].map(kind => create(PermissionPresetSchema, { kind })),
+      optionGroups: [
+        create(AvailableOptionGroupSchema, {
+          id: 'model',
+          label: 'Model',
+          defaultValue: 'gpt-6.2-sol',
+          options: [
+            create(AvailableOptionSchema, {
+              id: 'gpt-6.2-sol',
+              name: 'GPT-6.2 Sol',
+              subGroups: [
+                create(AvailableOptionGroupSchema, {
+                  id: 'effort',
+                  label: 'Effort',
+                  defaultValue: 'high',
+                  options: [
+                    create(AvailableOptionSchema, { id: 'medium', name: 'Medium' }),
+                    create(AvailableOptionSchema, { id: 'high', name: 'High' }),
+                    create(AvailableOptionSchema, { id: 'xhigh', name: 'Extra High' }),
+                  ],
+                }),
+              ],
+            }),
+            create(AvailableOptionSchema, { id: 'gpt-6.2-mini', name: 'GPT-6.2 Mini' }),
+          ],
+        }),
+      ],
+    })
+  }
+  if (provider === AgentProvider.PI)
+    return create(AvailableAgentProviderSchema, { provider })
+  const kinds = PROVIDERS_WITHOUT_SMART.has(provider)
+    ? [PermissionPresetKind.BYPASS]
+    : [PermissionPresetKind.SMART, PermissionPresetKind.BYPASS]
+  return create(AvailableAgentProviderSchema, {
+    provider,
+    permissionPresets: kinds.map(kind => create(PermissionPresetSchema, { kind })),
+  })
+})
+
 export const workerAgent = {
   async listAvailableProviders() {
     return create(ListAvailableProvidersResponseSchema, {
-      providers: [
-        create(AvailableAgentProviderSchema, { provider: AgentProvider.CLAUDE_CODE }),
-        create(AvailableAgentProviderSchema, { provider: AgentProvider.CODEX }),
-      ],
+      providers: availableProviders,
     })
+  },
+  async refreshProviderOptionCatalog() {
+    return {}
   },
   async diagnoseAgentProvider(_workerId: string, req: { provider: AgentProvider }) {
     if (req.provider === AgentProvider.CLAUDE_CODE) {
@@ -160,3 +267,86 @@ export function preferencesTarget(category: string): string | null {
 }
 
 export function clearPreferencesTarget(): void {}
+
+export const workerPrivate = {
+  async setLaunchDefaults() {
+    return {}
+  },
+}
+
+export const workerSshHost = {
+  async listSshHosts() {
+    return { hosts: [] }
+  },
+}
+
+export const channelManager = {
+  fatalCloseInfo: () => null,
+  onFatalClose: () => () => {},
+  closeAll: () => {},
+}
+
+const sampleLaunchDefaults = {
+  newTabs: {
+    provider: AgentProvider.CODEX,
+    model: 'gpt-6.2-sol',
+    effort: 'high',
+    permission: DefaultPermission.SMART,
+  },
+  openedByAgents: {
+    provider: AgentProvider.UNSPECIFIED,
+    model: '',
+    effort: '',
+    permission: DefaultPermission.SMART,
+  },
+  newAutomations: {
+    provider: AgentProvider.CLAUDE_CODE,
+    model: 'sonnet',
+    effort: 'medium',
+    permission: DefaultPermission.BYPASS,
+  },
+}
+
+const buildBoxLevel = create(AccountStoreLevelSchema, {
+  status: AccountStoreStatus.READY,
+  launchDefaults: create(LaunchDefaultsSchema, {
+    newTabs: create(LaunchDefaultSchema, sampleLaunchDefaults.newTabs),
+    openedByAgents: create(LaunchDefaultSchema, sampleLaunchDefaults.openedByAgents),
+    newAutomations: create(LaunchDefaultSchema, sampleLaunchDefaults.newAutomations),
+  }),
+  launchDefaultsChangeId: 'site-fixture',
+})
+
+const buildBoxLevels = new Map([['build-box', buildBoxLevel]])
+
+export function memory() {
+  return undefined
+}
+
+export function normalizeDefaultPermission(value: DefaultPermission | undefined): DefaultPermission {
+  if (value === undefined || value === DefaultPermission.UNSPECIFIED)
+    return DefaultPermission.SMART
+  return value
+}
+
+export const accountStore = {
+  levels() {
+    return buildBoxLevels
+  },
+  source() {
+    return {
+      workerId: 'build-box',
+      level: buildBoxLevel,
+    }
+  },
+  launchDefaults() {
+    return sampleLaunchDefaults
+  },
+  launchDefaultsChangeId() {
+    return 'site-fixture'
+  },
+  applyLaunchDefaults() {},
+  async call(fn: (workerId: string) => Promise<void>) {
+    await fn('build-box')
+  },
+}

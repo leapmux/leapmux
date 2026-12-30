@@ -1,3 +1,4 @@
+import type { CheckoutTabActions } from './BranchContextMenu'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -103,6 +104,28 @@ async function openMenu(trigger: HTMLElement) {
 }
 
 describe('BranchContextMenu', () => {
+  describe('the tabs of the checkout', () => {
+    function renderTabActions(tabActions?: CheckoutTabActions) {
+      render(() => <BranchContextMenu isWorktree workerId="w-1" actions={stubBranchMenuActions()} tabActions={tabActions} />)
+      fireEvent.click(screen.getByRole('button'))
+    }
+
+    it('can move to a new workspace or be archived', () => {
+      const tabActions = { onMoveToNewWorkspace: vi.fn(), onArchiveTabs: vi.fn() }
+      renderTabActions(tabActions)
+      fireEvent.click(menuItem('Move Checkout to New Workspace'))
+      expect(tabActions.onMoveToNewWorkspace).toHaveBeenCalledOnce()
+      fireEvent.click(menuItem('Archive Checkout Tabs…'))
+      expect(tabActions.onArchiveTabs).toHaveBeenCalledOnce()
+    })
+
+    it('have no such item when the workspace holds nothing else', () => {
+      renderTabActions()
+      expect(screen.queryByTestId('branch-move-to-new-workspace')).toBeNull()
+      expect(screen.queryByTestId('branch-archive-tabs')).toBeNull()
+    })
+  })
+
   it('mounts provider buttons only while the branch menu is open', async () => {
     render(() => {
       const store = createAvailableProvidersStore()

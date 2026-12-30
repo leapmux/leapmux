@@ -132,6 +132,27 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(false)
   })
 
+  it('captures role, launch-defaults, and branch-review screenshots without the main workspace, SSH fixture, or video browser', () => {
+    const plan = parseMediaSelection([
+      'role-approval-dialog',
+      'site/static/images/docs/launch-defaults-approval-dialog-dark.png',
+      'branch-review-comments',
+    ])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots].toSorted()).toEqual([
+      'branch-review-comments',
+      'launch-defaults-approval-dialog',
+      'role-approval-dialog',
+    ])
+    expect([...plan.groups].toSorted()).toEqual(['branch-review', 'memory-proposals'])
+    expect(plan.clips).toEqual([])
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(false)
+  })
+
   it('selects Usage View screenshots in the usage group using the main workspace', () => {
     const plan = parseMediaSelection(['usage-overview', 'site/static/images/docs/usage-quick-popover-dark.png'])
     expect(plan.mode).toBe('run')

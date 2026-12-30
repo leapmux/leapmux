@@ -147,6 +147,7 @@ func prepareZCodeAgent(ctx context.Context, opts agent.Options, sink agent.Provi
 		Process:                   providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "zcode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		sink:                      sink,
 		workingDir:                opts.WorkingDir,
+		runTrust:                  opts.RunTrust,
 		workspace:                 zcodeWorkspaceFor(opts.WorkingDir),
 		additionalDirs:            opts.AdditionalDirs,
 		homeDir:                   accountEnvironment.home,

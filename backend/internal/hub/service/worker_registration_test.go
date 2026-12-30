@@ -175,7 +175,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 	if options.connectorStore != nil {
 		connectorSt = options.connectorStore(st)
 	}
-	effects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(st), notif, broadcaster)
+	effects := service.NewWorkerDeregisterEffects(auth.NewDelegationScopeCache(st), notif, broadcaster).WithAccountStore(st, service.NewReconcileNudger(wMgr, nil))
 	if options.deregisterEffects != nil {
 		effects = options.deregisterEffects(notif, broadcaster)
 	}

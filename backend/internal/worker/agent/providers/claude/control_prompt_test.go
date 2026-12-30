@@ -205,3 +205,20 @@ func TestAnswerControlRequest_AnElicitationAnswersWithItsActionAndContent(t *tes
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"control_response","response":{"subtype":"success","request_id":"req-1","response":{"action":"decline"}}}`, string(got.Content))
 }
+
+func TestReadControlRequest_SurfacesDecisionReasonAndUnknownRequestFields(t *testing.T) {
+	t.Parallel()
+	bashPayload := []byte(`{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"cat /etc/shadow"},"decision_reason":"Path is outside the working directory.","blocked_path":"/etc/shadow","tool_use_id":"tu-1"}}`)
+	bash := agenttest.ControlPromptOf(claudeProvider{}, bashPayload).GetPermission()
+	require.NotNil(t, bash)
+	assert.Equal(t, "Path is outside the working directory.", bash.GetReason())
+	require.NotNil(t, bash.GetCall())
+	assert.JSONEq(t, `{"command":"cat /etc/shadow","blocked_path":"/etc/shadow"}`, bash.GetCall().GetInputJson())
+
+	editPayload := []byte(`{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"/etc/hosts","old_string":"a","new_string":"b"},"decision_reason":"Protected file.","blocked_path":"/etc/hosts","sandbox_bypass":true}}`)
+	edit := agenttest.ControlPromptOf(claudeProvider{}, editPayload).GetPermission()
+	require.NotNil(t, edit)
+	assert.Equal(t, "Protected file.", edit.GetReason())
+	require.NotNil(t, edit.GetFileChanges())
+	assert.JSONEq(t, `{"blocked_path":"/etc/hosts","sandbox_bypass":true}`, edit.GetFileChanges().GetOtherArgumentsJson())
+}

@@ -130,6 +130,27 @@ func customValueNode(v reflect.Value) (node, bool) {
 	return node{}, false
 }
 
+// textNode returns the node of a result for the text and the TSV form. See TextMapper.
+func textNode(v any) node {
+	n := toNode(reflect.ValueOf(v))
+	if mapper, ok := v.(TextMapper); ok && !isNil(v) {
+		n.mapScalars(mapper.MapText)
+	}
+	return n
+}
+
+func (n *node) mapScalars(mapText func(string) string) {
+	if n.kind == nodeScalar {
+		n.scalar = mapText(n.scalar)
+	}
+	for i := range n.fields {
+		n.fields[i].value.mapScalars(mapText)
+	}
+	for i := range n.items {
+		n.items[i].mapScalars(mapText)
+	}
+}
+
 func toNode(v reflect.Value) node {
 	for v.IsValid() && (v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface) {
 		if v.IsNil() {

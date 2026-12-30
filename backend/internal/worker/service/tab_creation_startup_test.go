@@ -26,7 +26,7 @@ import (
 // Its caller supplies the Git checkpoint that an earlier Worker completed.
 func savedAgentCreation(t *testing.T, svc *Service, intent creationStartupIntent) *creationOperation {
 	t.Helper()
-	request := &leapmuxv1.OpenAgentRequest{Creation: creationIntent("saved"), WorkingDir: intent.Plan.WorkingDir}
+	request := &leapmuxv1.OpenAgentRequest{Creation: creationIntent("saved"), Launch: &leapmuxv1.AgentLaunch{WorkingDir: intent.Plan.WorkingDir}}
 	hash, err := tabcreation.Fingerprint(request)
 	require.NoError(t, err)
 	op := &creationOperation{coordinator: svc.creations, caller: channel.NewCaller(userid.MustNew("user-1"), authscope.NonAdminGrant()), request: request, publication: &leapmuxv1.TabPublication{Creation: proto.CloneOf(request.GetCreation()), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, hash: hash}

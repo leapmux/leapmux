@@ -60,6 +60,9 @@ type Factory struct {
 	Streams LocalStreams
 	// ArtifactRelayRefusal verifies the tab on this Worker before a relay.
 	ArtifactRelayRefusal func(context.Context, channel.Caller) *channelwire.RPCError
+	// CallSource is service.Service.CallSource. The router states the source of
+	// each call to a sibling Worker with it. nil turns these calls off.
+	CallSource CallSourceFunc
 	// LocalTunnels is the worker service.Service wearing its DialLocalTunnel
 	// hat. The router dials a tunnel target of this Worker through it. nil
 	// answers Unimplemented for a tunnel to this Worker.
@@ -153,6 +156,7 @@ type spawnCommon struct {
 	WorkingDir      string
 	AgentProvider   string
 	Agents          []channel.CallingAgent
+	Run             *leapmuxv1.CallingRun
 }
 
 func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func(), error) {
@@ -195,6 +199,7 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 		WorkingDir:      sc.WorkingDir,
 		AgentProvider:   sc.AgentProvider,
 		Agents:          sc.Agents,
+		Run:             sc.Run,
 	}
 	// Derived from the socket KIND rather than carried as another spawnCommon
 	// field, because SocketID already IS the spawned entity's own id -- so for
@@ -273,6 +278,7 @@ func (f *Factory) TerminalSpawning(info service.TerminalSpawnInfo) ([]string, fu
 		ControlLaunchID: launchID,
 		WorkingDir:      info.WorkingDir,
 		Agents:          info.Agents,
+		Run:             info.Run,
 	})
 }
 
@@ -342,6 +348,7 @@ func (f *Factory) newRouter(userID userid.UserID) *Router {
 		HubStreams:           f.HubStreams,
 		Streams:              f.Streams,
 		ArtifactRelayRefusal: f.ArtifactRelayRefusal,
+		CallSource:           f.CallSource,
 		LocalTunnels:         f.LocalTunnels,
 	}
 	if f.Dispatcher != nil {

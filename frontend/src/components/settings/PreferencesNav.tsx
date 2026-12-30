@@ -2,7 +2,9 @@ import type { Component, JSX } from 'solid-js'
 import type { NavGroup } from './navGroups'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { createMemo, For, Show } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
+import * as listStyles from '~/components/common/ListWithDetails.css'
 import { createKeyedElementRefs } from '~/lib/keyedElementRefs'
 import { nextRovingValue } from '~/lib/rovingFocus'
 import { fieldTriggerChevron, menuSectionHeader } from '~/styles/shared.css'
@@ -80,13 +82,13 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
 
   const compactSelect = (): JSX.Element => (
     <DropdownMenu
-      class={styles.navMenu}
+      class={listStyles.compactMenu}
       aria-label="Preferences Sections"
       data-testid="preferences-nav-menu"
       trigger={triggerProps => (
         <button
           type="button"
-          class={styles.navSelect}
+          class={listStyles.compactTrigger}
           aria-label="Preferences Sections"
           aria-description={attention(props.active)
             ? DEVTOOLS_ATTENTION_DESCRIPTION
@@ -97,9 +99,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
           onPointerDown={triggerProps.onPointerDown}
           onClick={triggerProps.onClick}
         >
-          <span class={styles.navSelectValue}>
-            {optionLabel(props.active, props.restartGroups().has(props.active.id))}
-          </span>
+          <ClippedText text={optionLabel(props.active, props.restartGroups().has(props.active.id))} />
           <Show when={attention(props.active)}><DevtoolsAttentionDot /></Show>
           <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
         </button>
@@ -142,7 +142,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
   return (
     <Show when={!props.compact} fallback={compactSelect()}>
       <>
-        <nav role="tablist" aria-label="Preferences Sections" class={styles.nav} onKeyDown={onKeyDown}>
+        <nav role="tablist" aria-label="Preferences Sections" class={listStyles.list} onKeyDown={onKeyDown}>
           <Show when={userGroups().length > 0}>
             <div class={styles.navDivider} role="separator" aria-label="Preferences">Preferences</div>
           </Show>
@@ -164,8 +164,8 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
                 <button
                   type="button"
                   role="tab"
-                  class={styles.navButton}
-                  classList={{ [styles.navButtonActive]: props.active.id === group.id }}
+                  class={listStyles.row}
+                  classList={{ [listStyles.rowActive]: props.active.id === group.id }}
                   aria-description={attention(group)
                     ? DEVTOOLS_ATTENTION_DESCRIPTION
                     : undefined}
@@ -201,7 +201,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
           </Show>
           <button
             type="button"
-            class={styles.navButton}
+            class={listStyles.row}
             data-testid="preferences-nav-unlock-admin"
             onClick={() => props.onUnlockAdmin?.()}
           >

@@ -230,6 +230,7 @@ func TestFailedAutomaticMuseAnswerKeepsOneManualFallback(t *testing.T) {
 	a.HandleOutput(nativePermissionRequest(t, "approval", 0))
 	require.Eventually(t, a.approvalWork.Idle, 30*time.Second, time.Millisecond)
 	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.True(t, sink.LastPublishedControl().AutomaticAnswerFailed)
 	a.queuePermissionApprovals()
 	require.Eventually(t, a.approvalWork.Idle, 30*time.Second, time.Millisecond)
 	mu.Lock()

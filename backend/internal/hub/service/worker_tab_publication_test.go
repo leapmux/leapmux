@@ -85,7 +85,7 @@ func TestWorkerTabPublication_ReceiptAndSQLCommitAtomically(t *testing.T) {
 	owner := storetest.SeedUser(t, st, "publication-owner")
 	ownerUID := userid.MustNew(owner.ID)
 	worker := storetest.SeedWorker(t, st, owner.ID)
-	workspace := storetest.SeedWorkspace(t, st, owner.ID, "publication")
+	workspace := storetest.SeedWorkspace(t, st, owner.ID)
 	rootNodeID := seedPublicationRootNode(t, st, ownerUID, workspace)
 
 	var fail atomic.Bool
@@ -137,7 +137,7 @@ func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.
 	owner := storetest.SeedUser(t, st, "first-tab-owner")
 	ownerUID := userid.MustNew(owner.ID)
 	worker, workerToken := hubtestutil.CreateTestWorker(t, st, owner.ID)
-	workspace := storetest.SeedWorkspace(t, st, owner.ID, "first-tab")
+	workspace := storetest.SeedWorkspace(t, st, owner.ID)
 	rootNodeID := seedPublicationRootNode(t, st, ownerUID, workspace)
 
 	engine := layout.NewEngine(st, nil, NewLayoutAuthChecker(st))
@@ -177,7 +177,7 @@ func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.
 	assert.True(t, proto.Equal(response, replay))
 
 	other := storetest.SeedUser(t, st, "foreign-publication-owner")
-	foreignWorkspace := storetest.SeedWorkspace(t, st, other.ID, "foreign")
+	foreignWorkspace := storetest.SeedWorkspace(t, st, other.ID)
 	foreignRoot := seedPublicationRootNode(t, st, userid.MustNew(other.ID), foreignWorkspace)
 	denied, err := client.PublishTab(ctx, &leapmuxv1.PublishTabRequest{Publication: storedPublicationRequest(foreignWorkspace, foreignRoot, "foreign")})
 	require.NoError(t, err)
@@ -197,4 +197,56 @@ func TestWorkerTabPublication_AuthenticatesFirstTabWithoutDelegation(t *testing.
 	}
 	_, err = client.CheckTabRetirement(ctx, &leapmuxv1.CheckTabRetirementRequest{Tabs: tooMany})
 	require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+}
+
+// A repeat cannot repair this refusal, so the Worker must be able to tell it from a fault of the Hub.
+func TestPublishTab_AnIDOfAnotherRequestIsAConflict(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	first := firstLeafPublication(f.createWorkspace(t), "one-id")
+	published, err := f.call(t.Context(), first)
+	require.NoError(t, err)
+	require.NotNil(t, published.GetPublished(), published)
+
+	other := firstLeafPublication(f.createWorkspace(t), "one-id")
+	_, err = f.call(t.Context(), other)
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err), err)
+	require.ErrorContains(t, err, layout.ErrTabPublicationConflict.Error())
+
+	replayed, err := f.call(t.Context(), first)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(published, replayed), "the refusal changes nothing for the first request")
+}
+
+func TestCancelTabPublication_ClosedByWorkerKeepsAPinnedTab(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	publication := firstLeafAgentPublication(f.createWorkspace(t), "old-run")
+	publishFixtureTab(t, f, f.workerToken, publication)
+	cancel := func(mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		response, err := f.client.CancelTabPublication(publicationConnectorContext(t.Context(), f.workerToken), &leapmuxv1.CancelTabPublicationRequest{Publication: publication, Mode: mode})
+		return response.GetOutcome(), err
+	}
+	setPinned := func(pinned bool) {
+		require.NotNil(t, f.exec(t, f.session(), "", &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SetTabPinned{
+			SetTabPinned: &leapmuxv1.SetTabPinnedCommand{Tab: &leapmuxv1.TabIdent{TabType: publication.GetTabType(), TabId: "old-run"}, Pinned: pinned},
+		}}).GetCommitted())
+	}
+	const closedByWorker = leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_CLOSED_BY_WORKER
+	setPinned(true)
+	outcome, err := cancel(closedByWorker)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_PINNED, outcome)
+	assert.Contains(t, snapTabs(f.snapshot(t)), "old-run")
+
+	for _, mode := range []leapmuxv1.TabPublicationCancellationMode{0, closedByWorker + 1} {
+		_, err := cancel(mode)
+		assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), mode)
+	}
+
+	setPinned(false)
+	outcome, err = cancel(closedByWorker)
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.TabPublicationCancellationOutcome_TAB_PUBLICATION_CANCELLATION_OUTCOME_ADMITTED, outcome)
+	assert.NotContains(t, snapTabs(f.snapshot(t)), "old-run")
 }

@@ -41,6 +41,8 @@ export interface FileEditBase {
   showLineNumbers?: boolean
   notice?: string
   originalFile?: string | DiffOriginalContext
+  /** The most lines that a view draws. Absent for a chat row, which keeps its own limit (see DiffInput). */
+  drawnLineLimit?: number
 }
 
 /** The BEFORE side of an edit, or `''` for one stated as a pre-computed patch. */
@@ -246,13 +248,17 @@ export function pickFileEditDiff(
  */
 export const fileEditDiffInput = memoizeByObject((source: FileEditDiff): DiffInput => {
   const patch = nonEmptyStructuredPatch(source)
+  const limit = source.drawnLineLimit === undefined
+    ? {}
+    : { drawnLineLimit: source.drawnLineLimit }
   return patch === null
     ? {
         kind: 'texts',
         oldText: fileEditOldStr(source),
         newText: fileEditNewStr(source),
+        ...limit,
       }
-    : { kind: 'hunks', hunks: patch }
+    : { kind: 'hunks', hunks: patch, ...limit }
 })
 
 /**

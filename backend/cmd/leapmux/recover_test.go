@@ -1076,7 +1076,7 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 	st := openTestStore(t, dir)
 	user := storetest.SeedUser(t, st, "rotuser")
 	sessID := createTestSession(t, st, user.ID, time.Now().UTC().Add(time.Hour))
-	wsID := storetest.SeedWorkspace(t, st, user.ID, "Encrypted Workspace")
+	wsID := storetest.SeedWorkspace(t, st, user.ID)
 	secID := id.Generate()
 	require.NoError(t, st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
 		ID:          secID,
@@ -1108,9 +1108,10 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 	// built-in oauth_clients ciphertext (it uses OpenWithoutMigrate).
 	err := runRecover(t, "encryption-key", "remove", "1", "--data-dir", dir)
 	require.Error(t, err)
-	for _, want := range []string{"still encrypts", "users", "workspaces", "OAuth clients", "hub settings"} {
+	for _, want := range []string{"still encrypts", "users", "workspace sections", "OAuth clients", "hub settings"} {
 		assert.Contains(t, err.Error(), want)
 	}
+	assert.NotContains(t, err.Error(), "workspaces", "the key of the Hub never encrypts a workspace title")
 	assert.Equal(t, beforeClientCT, readBuiltInClientCiphertext(t, dir),
 		"remove must not modify built-in oauth_clients ciphertext")
 
@@ -1132,9 +1133,8 @@ func TestRecoverEncryptionKey_ReencryptAndRemoveAcrossAllTables(t *testing.T) {
 	gotSess, err := st2.Sessions().GetByID(ctx, sessID, time.Now().UTC())
 	require.NoError(t, err)
 	assert.Equal(t, "127.0.0.1", gotSess.IPAddress)
-	gotWs, err := st2.Workspaces().GetByID(ctx, wsID)
+	_, err = st2.Workspaces().GetByID(ctx, wsID)
 	require.NoError(t, err)
-	assert.Equal(t, "Encrypted Workspace", gotWs.Title)
 	gotSec, err := st2.WorkspaceSections().GetByID(ctx, secID)
 	require.NoError(t, err)
 	assert.Equal(t, "Encrypted Section", gotSec.Name)

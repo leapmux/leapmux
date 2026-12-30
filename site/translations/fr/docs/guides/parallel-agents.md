@@ -3,7 +3,7 @@ title: "Exécuter des agents en parallèle"
 description: "Répartissez une tâche entre deux agents, chacun dans son worktree, répondez à leurs questions, relisez et fusionnez les résultats, puis supprimez les worktrees."
 type: docs
 weight: 1
-source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
+source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
 ---
 
 Ce guide montre comment répartir une même tâche entre deux agents qui travaillent en même temps. Chaque agent reçoit son propre worktree Git, c’est-à-dire un dossier séparé avec sa propre branche : aucun des agents n’écrase donc les fichiers de l’autre.
@@ -63,7 +63,11 @@ Un agent peut effectuer ces étapes à votre place. [Installez les Agent Skills]
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-Les nouveaux agents s’ouvrent dans des onglets enfants sous l’agent coordinateur. Celui-ci répond à leurs questions courantes, relit leurs modifications et vous demande votre accord avant toute action risquée.
+Les nouveaux agents s’ouvrent dans des onglets enfants sous l’agent coordinateur. Celui-ci répond à leurs questions courantes, relit leurs modifications et vous demande votre accord avant toute action risquée. Si vous avez défini un [rôle](/docs/workspace/shared-memory/#give-an-agent-a-role) avec plusieurs agents, vous pouvez aussi demander à plusieurs agents de comparer des approches avec ce rôle :
+
+```text
+/leapmux-council --role Architect Compare Redis and in-memory storage for the login rate limit.
+```
 
 {{< video-clip src="agent-team" alt="Un agent divise sa tuile en grille et démarre trois agents dans ses onglets enfants, chacun dans son propre worktree Git. Les onglets enfants apparaissent sous le sien dans la barre latérale. Chacun de ces agents modifie un fichier, et le premier agent présente leurs résultats." caption="Un agent en démarre trois autres, les attend et présente les résultats." >}}
 
@@ -74,13 +78,13 @@ Ouvrez un onglet de terminal de LeapMux dans le checkout principal, sur la branc
 Démarrez les deux agents et conservez leurs ID :
 
 ```sh
-A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
+A=$(leapmux agent open --provider claude --worktree rate-limit --base main -q \
   --message "Add a rate limit to the login endpoint in src/, with tests. Install the dependencies first, run npm test, and commit.")
-B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main --prefer-permissions smart -q \
+B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -q \
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-`--prefer-permissions smart` réduit le nombre de questions. La page [Autorisations et approbations](/docs/agents/permissions/) explique cette option.
+Chaque agent démarre avec vos [paramètres par défaut au démarrage](/docs/agents/permissions/#launch-defaults) (autorisations **Smart** par défaut), ce qui réduit le nombre de questions. La page [Autorisations et approbations](/docs/agents/permissions/) explique ce comportement.
 
 Attendez que chaque agent ait terminé ou ait besoin d’une réponse :
 

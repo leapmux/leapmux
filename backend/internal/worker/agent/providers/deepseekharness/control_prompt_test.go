@@ -50,6 +50,7 @@ func TestReadControlRequest_DeepseekHarnessApprovalOffersOnlyTheNativeChoices(t 
 	agenttest.RequireProto(t, &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: &leapmuxv1.PermissionPrompt{
 		Title:  "bash",
 		Reason: "Approve wider file access.",
+		Call:   &leapmuxv1.PermissionCall{Incomplete: true},
 		Options: []*leapmuxv1.PermissionOption{
 			{OptionId: "allow", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Allow once"},
 			{OptionId: "deny", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Deny"},
@@ -445,4 +446,16 @@ func TestPlanReviewLabel(t *testing.T) {
 	}
 	_, err := planReviewLabel(nativeQuestionOf(t, `{"options":[{"label":"Approve"}],"intent":{"kind":"plan-review","approve":"Approve"}}`), false, "")
 	assert.Error(t, err, "a review that offers no refusal")
+}
+
+func TestReadControlRequest_DeepseekHarnessSurfacesUnknownApprovalFields(t *testing.T) {
+	t.Parallel()
+	permission := deepseekHarnessPrompt(t, deepseekHarnessApproval(map[string]any{
+		"toolName": "bash", "callId": "native-call", "reason": "Needs review.",
+		"riskLevel": "high", "sandboxed": false,
+	})).GetPermission()
+	require.NotNil(t, permission)
+	require.NotNil(t, permission.GetCall())
+	assert.True(t, permission.GetCall().GetIncomplete())
+	assert.JSONEq(t, `{"riskLevel":"high","sandboxed":false}`, permission.GetCall().GetInputJson())
 }

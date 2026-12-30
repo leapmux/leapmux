@@ -93,7 +93,7 @@ func TestWorktreeRemovalSerializesTabAdmission(t *testing.T) {
 			go func() {
 				switch kind {
 				case leapmuxv1.TabType_TAB_TYPE_AGENT:
-					dispatch(fx.d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{WorkingDir: fx.wtDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}, fx.w)
+					dispatch(fx.d, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: fx.wtDir, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}}, fx.w)
 					if len(fx.w.errors) == 0 {
 						admitted <- nil
 					} else {

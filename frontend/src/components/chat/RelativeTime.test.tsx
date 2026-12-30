@@ -45,6 +45,13 @@ describe('RelativeTime', () => {
     expect(container.children).toHaveLength(0)
   })
 
+  it('shows the tooltip of the caller in place of the date', () => {
+    render(() => <RelativeTime timestamp={iso(90)} tooltip="Written on May 1, 2026." />)
+    fireEvent.mouseEnter(screen.getByText(/1m/))
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true }).textContent).toBe('Written on May 1, 2026.')
+  })
+
   it('updates the clock face and local tooltip when the hour changes', () => {
     const nine = new Date(2026, 4, 1, 9).toISOString()
     const ten = new Date(2026, 4, 1, 10).toISOString()

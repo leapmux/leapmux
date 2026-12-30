@@ -2,8 +2,10 @@ package opencode
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -22,7 +24,7 @@ import (
 //     (openCodeQuestionPrompt).
 //   - Any other `form.created` event is a form (openCodeElicitationPrompt).
 //   - A `permission.asked` event is a permission
-//     (readOpenCodePermissionPrompt).
+//     (readOpenCodePermissionPromptFrom).
 //   - Any other request reads as unrecognized. The registry publishes no
 //     other request, and the resolver refuses an answer to one.
 func (opencodeProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmuxv1.ControlPrompt {
@@ -39,11 +41,98 @@ func (opencodeProvider) ReadControlRequest(input agent.ControlRequestInput) *lea
 			return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: openCodeElicitationPrompt(form)}}
 		}
 	case contracts.OpenCodeNativeEventPermissionAsked:
-		if permission, ok := readOpenCodePermissionPromptFrom(event.Data); ok {
+		if permission, ok := readOpenCodePermissionPromptFrom(event.Data, openCodeCallOf(input, event)); ok {
 			return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: permission}}
 		}
 	}
 	return agent.UnrecognizedControlPrompt()
+}
+
+// ShellCommandOf returns the command of a permission of the shell tool, from the row of its call. The
+// resources of the permission do not count: OpenCode states there only the commands that it finds in
+// the command, without the text around them.
+func (opencodeProvider) ShellCommandOf(input agent.ControlRequestInput) (string, bool) {
+	event, err := decodeOpenCodeControlEnvelope(input.Payload)
+	if err != nil || event.Type != contracts.OpenCodeNativeEventPermissionAsked {
+		return "", false
+	}
+	permission, err := readOpenCodePermission(event.Data)
+	if err != nil || permission.requiresPerson() {
+		return "", false
+	}
+	if providerkit.StringField(event.Data, "action") != contracts.OpenCodeNativeToolShell {
+		return "", false
+	}
+	return providerkit.ShellCommandOfCall(openCodeCallOf(input, event).argumentsOf(contracts.OpenCodeNativeToolShell))
+}
+
+// openCodeCall is the call that a permission asks about, from the row of that call.
+type openCodeCall struct {
+	// tool is empty while the call has no row, and when the row does not state its tool.
+	tool      string
+	arguments json.RawMessage
+}
+
+// argumentsOf returns the arguments of a call of the tool, or nil for a call of another one. A permission can need an
+// action that has another name than its tool: the call of a script needs the shell for a command inside of the script.
+func (c openCodeCall) argumentsOf(tool string) json.RawMessage {
+	if c.tool != tool {
+		return nil
+	}
+	return c.arguments
+}
+
+// addTo adds the call to what its permission states, and reports whether the Worker knows the call.
+func (c openCodeCall) addTo(stated *providerkit.OrderedObject, action string) bool {
+	switch {
+	case c.tool == "" || c.arguments == nil:
+		return false
+	case c.tool == action:
+		stated.AddArguments(c.arguments)
+	default:
+		// The permission of a tool of a server has the arguments also.
+		isStated := stated.HasValue(c.arguments)
+		stated.SetBeside("tool", providerkit.JSONText(c.tool))
+		if !isStated {
+			stated.SetBeside("arguments", c.arguments)
+		}
+	}
+	return true
+}
+
+// RevisesCall reports whether OpenCode called the tool a second time with other arguments under one ID. The row keeps the
+// first event, and the supplement has the last one (openCodeToolStreams.supplement). Each such event states every
+// argument, so an additional one is another call also.
+func (opencodeProvider) RevisesCall(before, after agent.MessageContent) bool {
+	first, second := openCodeCalledInput(before), openCodeCalledInput(after)
+	return first != nil && second != nil && !agent.JSONCanonicalEqual(first, second)
+}
+
+// openCodeCalledInput returns the arguments of the last event that called the tool of a row, or nil for none.
+func openCodeCalledInput(row agent.MessageContent) json.RawMessage {
+	events, _ := providerkit.RawArray(row.Supplemental)
+	for _, event := range slices.Backward(append([]json.RawMessage{row.Original}, events...)) {
+		if providerkit.StringField(event, "type") == contracts.OpenCodeNativeEventToolCalled {
+			return providerkit.RawFields(providerkit.RawFields(event)["data"])["input"]
+		}
+	}
+	return nil
+}
+
+func openCodeCallOf(input agent.ControlRequestInput, event openCodeControlEnvelope) openCodeCall {
+	row, found := input.SpanRequest(providerkit.StringField(event.Request, "tool_use_id"))
+	if !found || providerkit.StringField(row.Original, "type") != contracts.OpenCodeNativeEventToolCalled {
+		return openCodeCall{}
+	}
+	call := openCodeCall{arguments: providerkit.RawFields(providerkit.RawFields(row.Original)["data"])["input"]}
+	// The call event states no tool. The start event, in the supplement, does.
+	events, _ := providerkit.RawArray(row.Supplemental)
+	for _, started := range events {
+		if providerkit.StringField(started, "type") == contracts.OpenCodeNativeEventToolInputStarted {
+			call.tool = providerkit.StringField(providerkit.RawFields(started)["data"], "name")
+		}
+	}
+	return call
 }
 
 // AnswerControlRequest answers the control requests of the native protocol
@@ -134,22 +223,35 @@ func answerOpenCodeQuestions(input agent.ControlAnswerInput) (agent.ControlAnswe
 	})}, nil
 }
 
-// readOpenCodePermissionPrompt reads a stored `permission.asked` event into a
+// openCodePermissionFields are the members of a permission that say nothing about the call, and the patterns that only
+// one of the options needs.
+var openCodePermissionFields = []string{"id", "sessionID", "source", "save"}
+
+// openCodeActionsWithoutTheirCall lists the actions of openCodeActionsWithoutChanges whose permission says only that the
+// tool runs: the script of execute, the task of a subagent, the to-do list, and the questions stand in the call. The
+// permission of each other one states the file, the pattern, the address, or the skill itself. The rest of such a call
+// says how much of it the agent gets.
+var openCodeActionsWithoutTheirCall = []string{"execute", "subagent", "todowrite", "question"}
+
+// readOpenCodePermissionPromptFrom reads a stored `permission.asked` event into a
 // permission prompt, and reports false for any other payload:
 //
 //   - The title is the event's action: the permission that the call needs.
-//   - A shell permission states its resources as the command, one on each
+//   - A shell permission states the whole command, from the arguments of its
+//     call. While the call has no row, it states its resources, one on each
 //     line.
 //   - The arguments are the event's metadata. A permission with no command
 //     also states its resources there. They replace a metadata member of the
 //     same name, because they are what the user approves.
+//   - The call has everything else that the permission or its call states.
+//     What the permission states wins (OrderedObject.AddArguments).
 //   - The reason is the event's message.
 //   - The options are the native decisions: allow once, always allow when
 //     the event states patterns to save, and reject.
 //
 // A member of the wrong type reads as absent, and the reader drops a
 // resource that is no string.
-func readOpenCodePermissionPromptFrom(rawData json.RawMessage) (*leapmuxv1.PermissionPrompt, bool) {
+func readOpenCodePermissionPromptFrom(rawData json.RawMessage, call openCodeCall) (*leapmuxv1.PermissionPrompt, bool) {
 	data, ok := providerkit.RawObject(rawData)
 	if !ok {
 		return nil, false
@@ -158,19 +260,146 @@ func readOpenCodePermissionPromptFrom(rawData json.RawMessage) (*leapmuxv1.Permi
 	resources := providerkit.RawStrings(data["resources"])
 	command := ""
 	if action == contracts.OpenCodeNativeToolShell {
-		command = strings.Join(resources, "\n")
+		command = cmp.Or(providerkit.StringField(call.argumentsOf(action), "command"), strings.Join(resources, "\n"))
 	}
 	arguments := providerkit.ReadOrderedObject(data["metadata"])
 	if command == "" {
 		arguments.Set("resources", providerkit.JSONText(resources))
 	}
-	return &leapmuxv1.PermissionPrompt{
+	permission := &leapmuxv1.PermissionPrompt{
 		Title:     action,
 		Reason:    providerkit.ObjectString(data, "message"),
 		Command:   command,
 		InputJson: string(arguments.Encode()),
 		Options:   openCodePermissionOptions(data["save"]),
-	}, true
+	}
+	whole := openCodeWholePermission(rawData, arguments, resources, command)
+	changesNoFile := slices.Contains(openCodeActionsWithoutChanges, action)
+	switch {
+	case action == openCodeActionEdit:
+		changes, isKnown := openCodeFileChanges(whole, resources, call)
+		permission.FileChanges, permission.Call = changes, providerkit.PermissionCall("", "", !isKnown)
+	case changesNoFile && !slices.Contains(openCodeActionsWithoutTheirCall, action):
+		if action == openCodeActionRead {
+			dropRepeatedPath(whole)
+		}
+		if text := whole.Text(); text != arguments.Text() {
+			permission.Call = &leapmuxv1.PermissionCall{InputJson: text}
+		}
+	default:
+		isKnown := call.addTo(whole, action)
+		permission.Call = &leapmuxv1.PermissionCall{InputJson: string(whole.Encode()), Incomplete: !isKnown}
+		if command == "" && !changesNoFile {
+			files := slices.DeleteFunc(resources, func(resource string) bool { return !providerkit.IsPossiblePath(resource) })
+			permission.FileChanges = providerkit.FileChangesWithFiles(providerkit.FileChangesOfUnknownTool(whole.Encode()), files, whole.Encode())
+		}
+	}
+	return permission, true
+}
+
+// dropRepeatedPath leaves the resources of a read out when their only one is the path that the read states. They are then
+// the pattern of the permission, and a line that stands below every read teaches the user to skip it. Any other resource
+// stays, because the permission is about it.
+func dropRepeatedPath(whole *providerkit.OrderedObject) {
+	if path, _ := providerkit.RawString(whole.Get("path")); path != "" {
+		whole.DeletePairs(map[string]string{"resources": string(providerkit.JSONText([]string{path}))})
+	}
+}
+
+// openCodeWholePermission returns everything that a permission itself states, except for the parts that a prompt shows
+// elsewhere. arguments, resources, and command are the ones of its prompt.
+func openCodeWholePermission(rawData json.RawMessage, arguments *providerkit.OrderedObject, resources []string, command string) *providerkit.OrderedObject {
+	whole, rest := providerkit.ReadOrderedObject(arguments.Encode()), providerkit.ReadOrderedObject(rawData)
+	// The resources of a command are parts of its text.
+	if slices.ContainsFunc(resources, func(resource string) bool { return command != "" && !strings.Contains(command, resource) }) {
+		whole.Set("resources", providerkit.JSONText(resources))
+	}
+	if elements, isList := providerkit.RawArray(rest.Get("resources")); isList && len(elements) == len(resources) {
+		rest.Delete("resources")
+	}
+	// The resources of the permission replaced the member of the metadata with this name.
+	metadata, _ := rest.TakeObject("metadata")
+	if hidden := metadata.Get("resources"); hidden != nil {
+		whole.SetBeside("resources", hidden)
+	}
+	rest.Delete(openCodePermissionFields...)
+	rest.TakeString("action")
+	rest.TakeString("message")
+	rest.DeleteEmpty()
+	whole.MergeBeside(rest)
+	return whole
+}
+
+// openCodeFileChanges returns the files of an edit permission. Its metadata has a unified diff of each one. Resources
+// that no change shows stay among the other arguments.
+//
+// The metadata of some tools states no file, such as the one that removes a worktree. The resources are then the files,
+// and only the call says what happens to them. isKnown is false when the Worker does not know that call.
+func openCodeFileChanges(whole *providerkit.OrderedObject, resources []string, call openCodeCall) (requested *leapmuxv1.RequestedFileChanges, isKnown bool) {
+	changes, isComplete := providerkit.ListedChanges(whole.Get("files"), openCodeFileChange)
+	if isComplete {
+		whole.Delete("files")
+		if len(changes) > 0 {
+			var joined strings.Builder
+			allHunks := true
+			for _, change := range changes {
+				hunks := change.GetHunks()
+				if hunks == "" {
+					allHunks = false
+					break
+				}
+				joined.WriteString(hunks)
+				joined.WriteByte('\n')
+			}
+			if allHunks {
+				if diff, ok := providerkit.RawString(whole.Get("diff")); ok && diff == joined.String() {
+					whole.Delete("diff")
+				}
+			}
+		}
+	}
+	isKnown = true
+	if len(changes) == 0 {
+		for _, path := range resources {
+			changes = append(changes, &leapmuxv1.RequestedFileChange{Path: path})
+		}
+		isKnown = call.addTo(whole, openCodeActionEdit)
+	}
+	requested = &leapmuxv1.RequestedFileChanges{Changes: changes}
+	isShown := func(path string) bool {
+		return slices.ContainsFunc(changes, func(change *leapmuxv1.RequestedFileChange) bool { return change.GetPath() == path })
+	}
+	if !slices.ContainsFunc(resources, func(path string) bool { return !isShown(path) }) {
+		whole.Delete("resources")
+		if fp, ok := providerkit.RawString(whole.Get("filepath")); ok && len(resources) > 0 && fp == strings.Join(resources, ", ") {
+			whole.Delete("filepath")
+		}
+	}
+	requested.OtherArgumentsJson = whole.Text()
+	return requested, isKnown
+}
+
+// openCodeFileChange reads one file of an edit permission: `{file, patch, status, additions, deletions}`.
+func openCodeFileChange(file *providerkit.OrderedObject) *leapmuxv1.RequestedFileChange {
+	path, _ := file.TakeString("file")
+	change := &leapmuxv1.RequestedFileChange{Path: path, Operation: leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_EDIT}
+	switch status, _ := file.TakeString("status"); status {
+	case "", "modified":
+	case "added":
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_ADD
+	case "deleted":
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_DELETE
+	default:
+		// Nobody knows what this status means, so it must stay visible.
+		change.Operation = leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_UNSPECIFIED
+		file.Set("status", providerkit.JSONText(status))
+	}
+	if hunks, _ := file.TakeString("patch"); hunks != "" {
+		change.Text = &leapmuxv1.RequestedFileChange_Hunks{Hunks: hunks}
+		// The numbers of the lines in the patch.
+		file.Delete("additions", "deletions")
+	}
+	return change
 }
 
 // openCodePermissionOptions are the native decisions of a permission. The
@@ -191,9 +420,10 @@ func openCodePermissionOptions(save json.RawMessage) []*leapmuxv1.PermissionOpti
 		})
 	}
 	return append(options, &leapmuxv1.PermissionOption{
-		OptionId: contracts.OpenCodeNativePermissionDecisionReject,
-		Kind:     leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE,
-		Name:     "Deny",
+		OptionId:                contracts.OpenCodeNativePermissionDecisionReject,
+		Kind:                    leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE,
+		Name:                    "Deny",
+		EndsTurnWithoutFeedback: true,
 	})
 }
 

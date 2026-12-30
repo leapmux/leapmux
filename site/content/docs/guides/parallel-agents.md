@@ -66,7 +66,11 @@ One agent can do these steps for you. [Install the Agent Skills](/docs/cli/agent
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-The new agents open as child tabs below the coordinator. It answers their routine questions, reviews their changes, and asks you before it does something risky.
+The new agents open as child tabs below the coordinator. It answers their routine questions, reviews their changes, and asks you before it does something risky. If you defined a [role](/docs/workspace/shared-memory/#give-an-agent-a-role) with several agents, you can also ask a council to compare approaches with that role:
+
+```text
+/leapmux-council --role Architect Compare Redis and in-memory storage for the login rate limit.
+```
 
 {{< video-clip src="agent-team" alt="One agent splits its tile into a grid and starts three agents as its child tabs, each in its own Git worktree. The child tabs appear below it in the sidebar. Each of them edits a file, and the first agent reports their results." caption="One agent starts three others, waits for them, and reports the results." >}}
 
@@ -81,13 +85,13 @@ Open a terminal tab of LeapMux in the main checkout, on the branch `main`. The c
 Start both agents, and keep their IDs:
 
 ```sh
-A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
+A=$(leapmux agent open --provider claude --worktree rate-limit --base main -q \
   --message "Add a rate limit to the login endpoint in src/, with tests. Install the dependencies first, run npm test, and commit.")
-B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main --prefer-permissions smart -q \
+B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -q \
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-`--prefer-permissions smart` lowers the number of questions. [Permissions and Approvals](/docs/agents/permissions/) explains it.
+Each agent starts with your [launch defaults](/docs/agents/permissions/#launch-defaults) (**Smart** permissions by default), which lowers the number of questions. [Permissions and Approvals](/docs/agents/permissions/) explains it.
 
 Wait until each agent finishes or needs an answer:
 

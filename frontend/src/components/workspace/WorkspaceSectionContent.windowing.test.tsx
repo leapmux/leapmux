@@ -39,7 +39,8 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
   render(withPreferences(() => (
     <DragDropProvider>
       <WorkspaceSectionContent
-        workspaces={order().map(id => create(WorkspaceSchema, { id, title: id }))}
+        workspaces={order().map(id => create(WorkspaceSchema, { id }))}
+        titleOf={ws => ({ kind: 'known', title: ws.id, changeId: '' })}
         sectionId="workspaces"
         sectionName="Workspaces"
         scroller={() => scroller}
@@ -54,6 +55,7 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
         isWorkerStreamOnline={() => true}
         isWorkspaceLoading={() => false}
         onRename={() => {}}
+        onSetPinned={() => {}}
         onArchive={() => {}}
         onUnarchive={() => {}}
         onDelete={() => {}}
@@ -64,7 +66,7 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
   )), { container: scroller })
   const tree = (id: string) => within(screen.getByTestId(`workspace-children-${id}`)).getByTestId('workspace-tab-tree')
   const trees = ids.map(tree)
-  const height = (i: number) => 28 * (tabs.get(ids[i]!)!.length + 2)
+  const height = (i: number) => 28 * (tabs.get(ids[i]!)!.length + 1)
   const reads = trees.map((el, i) => vi.spyOn(el, 'getBoundingClientRect').mockImplementation(() => {
     let top = 28 - scroller.scrollTop
     for (const sibling of screen.getAllByTestId('workspace-tab-tree')) {
@@ -95,7 +97,8 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
   scrollTo(height(count - 1) + 28 * 18)
   const leaf = (index: number) => trees[second]!.querySelector(`[data-tab-id="${ids[second]}-${index}"]`)
   expect(leaf(18)).toBeInTheDocument()
-  expect(leaf(0)).toBeNull()
+  // Index 0 stays pinned as the tree's first Tab boundary; index 1 unmounts once scrolled above the overscan window.
+  expect(leaf(1)).toBeNull()
   scrollTo(height(count - 1) + 28 * 40)
   expect(leaf(40)).toBeInTheDocument()
   expect(leaf(18)).toBeNull()

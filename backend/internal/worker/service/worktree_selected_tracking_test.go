@@ -49,7 +49,8 @@ func TestSelectedWorktreeRejectsReplacementDuringTrackingLookup(t *testing.T) {
 	}
 
 	dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, &pb.OpenAgentRequest{
-		Creation: creationIntent(tabID), WorkingDir: repo, GitSetup: useWorktreePathSetup(checkout),
+		Creation: creationIntent(tabID),
+		Launch:   &pb.AgentLaunch{WorkingDir: repo, GitSetup: useWorktreePathSetup(checkout)},
 	}, w)
 	requireNoRejection(t, w)
 	svc.AgentStartup.WaitForInFlight()

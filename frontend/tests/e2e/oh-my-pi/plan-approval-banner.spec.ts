@@ -8,7 +8,7 @@ import { currentNativeAgent, nativeAgentById, nativeModelContextText } from '../
 import { readNativeStoredControlDecision, readObservedNativeDecision, waitForOneNativeControl } from '../helpers/nativeStoredControlDecision'
 import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { answerPlanReview, assistantBubbles, chatScrollContainer, controlActions, controlBanner, enterControlFeedback, expectSettingsChip, messageContents, openWorkspace, planReviewButton, savedControlAnswer, sendMessage, userBubbles, visibleOnly, waitForAgentIdle } from '../helpers/ui'
+import { answerPlanReview, assistantBubbles, chatScrollContainer, controlActions, controlBanner, enterControlFeedback, expectSettingsChip, expectSettingsOptionChosen, messageContents, openWorkspace, planReviewButton, savedControlAnswer, sendMessage, userBubbles, visibleOnly, waitForAgentIdle } from '../helpers/ui'
 import { ohMyPiTest } from '../ohmypi-fixtures'
 
 ohMyPiTest('approves a native Oh My Pi plan, reads the full plan file, and executes in the same turn', async ({ native, page, leapmuxServer, modelScript }) => {
@@ -26,6 +26,7 @@ ohMyPiTest('approves a native Oh My Pi plan, reads the full plan file, and execu
     await sendMessage(page, '/plan')
     await expect(chatScrollContainer(page)).toContainText('Plan mode on.')
     await waitForAgentIdle(page)
+    await expectSettingsChip(page, 'Plan')
 
     const start = await modelScript.queue(
       {
@@ -52,6 +53,7 @@ ohMyPiTest('approves a native Oh My Pi plan, reads the full plan file, and execu
     await expect(assistantBubbles(page).filter({ hasText: 'OMP_PLAN_APPROVED' }).last()).toBeVisible()
     await waitForAgentIdle(page)
     await expect(savedControlAnswer(page)).toHaveText('Approve')
+    await expectSettingsChip(page, 'Default')
 
     const { decision } = await readObservedNativeDecision(native, agent, watch, observed)
     expect(decision.request).toMatchObject({
@@ -68,6 +70,7 @@ ohMyPiTest('approves a native Oh My Pi plan, reads the full plan file, and execu
 
     await page.reload()
     await expect(savedControlAnswer(page)).toHaveText('Approve')
+    await expectSettingsChip(page, 'Default')
     await expect(chatScrollContainer(page)).toContainText('FULL_PLAN_TAIL_MARKER')
   }, async () => watch.cancel())
 })
@@ -81,6 +84,7 @@ ohMyPiTest('rejects a native Oh My Pi plan with feedback and keeps planning', as
     await sendMessage(page, '/plan')
     await expect(chatScrollContainer(page)).toContainText('Plan mode on.')
     await waitForAgentIdle(page)
+    await expectSettingsChip(page, 'Plan')
 
     const start = await modelScript.queue(
       {
@@ -121,6 +125,7 @@ ohMyPiTest('rejects a native Oh My Pi plan with feedback and keeps planning', as
     })
 
     // Plan mode stayed active, so the follow-up turn proposed a refined plan.
+    await expectSettingsChip(page, 'Plan')
     await expect(banner).toContainText('Plan ready for review')
     await expect(chatScrollContainer(page)).toContainText('Refined Read-Only Plan')
     await answerPlanReview(page, 'approve')
@@ -128,6 +133,7 @@ ohMyPiTest('rejects a native Oh My Pi plan with feedback and keeps planning', as
     await modelScript.waitForSteps(start + 4)
     await expect(assistantBubbles(page).filter({ hasText: 'REFINED_PLAN_APPROVED' }).last()).toBeVisible()
     await waitForAgentIdle(page)
+    await expectSettingsChip(page, 'Default')
   }, async () => watch.cancel())
 })
 
@@ -139,6 +145,7 @@ ohMyPiTest('approves a native Oh My Pi plan with Clear Context into a fresh sess
   await sendMessage(page, '/plan')
   await expect(chatScrollContainer(page)).toContainText('Plan mode on.')
   await waitForAgentIdle(page)
+  await expectSettingsChip(page, 'Plan')
 
   const plan = modelScript.prompt('# Clear Context Plan\n\n- Complete without touching any file.')
   const start = await modelScript.queue(
@@ -166,17 +173,20 @@ ohMyPiTest('approves a native Oh My Pi plan with Clear Context into a fresh sess
   await expect(messageContents(page).filter({ hasText: 'Context cleared' })).toHaveCount(1)
   await expect(chatScrollContainer(page).getByText('OMP_FRESH_PLAN_DONE', { exact: true })).toHaveCount(1)
   await waitForAgentIdle(page)
+  await expectSettingsChip(page, 'Default')
   const freshRequest = await modelScript.requestAt(start + 1)
   expect(nativeModelContextText(freshRequest)).toContain('Clear Context Plan')
 })
 
 ohMyPiTest('approves a native Oh My Pi plan from Write mode into Bypass mode live', async ({ page, askingOhMyPiWorkspace, modelScript }) => {
   await openWorkspace(page, askingOhMyPiWorkspace.workspaceId)
-  await expectSettingsChip(page, 'Write')
+  await expectSettingsChip(page, 'Default')
+  await expectSettingsOptionChosen(page, 'permissionMode-write')
 
   await sendMessage(page, '/plan')
   await expect(chatScrollContainer(page)).toContainText('Plan mode on.')
   await waitForAgentIdle(page)
+  await expectSettingsChip(page, 'Plan')
 
   const start = await modelScript.queue(
     {
@@ -204,7 +214,8 @@ ohMyPiTest('approves a native Oh My Pi plan from Write mode into Bypass mode liv
   await modelScript.waitForSteps(start + 3)
   await expect(assistantBubbles(page).filter({ hasText: 'OMP_BYPASS_DONE' }).last()).toBeVisible()
   await waitForAgentIdle(page)
-  await expectSettingsChip(page, 'Yolo')
+  await expectSettingsChip(page, 'Default')
+  await expectSettingsOptionChosen(page, 'permissionMode-yolo')
   const bashResultRequest = await modelScript.requestAt(start + 2)
   expect(nativeModelContextText(bashResultRequest)).toContain('OMPBYPASS42')
 })

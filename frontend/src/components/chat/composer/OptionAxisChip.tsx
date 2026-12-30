@@ -1,10 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { ProviderSettingChangeHandler } from '~/components/chat/providerSettings'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
-import ChevronDown from 'lucide-solid/icons/chevron-down'
-import { Show } from 'solid-js'
-import { Icon } from '~/components/common/Icon'
-import { Tooltip } from '~/components/common/Tooltip'
+import { AxisChipTrigger } from './AxisChipTrigger'
 import * as styles from './composer.css'
 import { OptionGroupPopover } from './OptionGroupPopover'
 
@@ -69,26 +66,19 @@ export function OptionAxisChip(props: OptionAxisChipProps): JSX.Element {
         ? {}
         : { onClose: props.onClose })}
       trigger={(triggerProps, view) => (
-        <Tooltip text={view.label}>
-          <button
-            type="button"
-            class={props.size === 'bar'
-              ? styles.axisChipBar
-              : styles.axisChip}
-            data-testid={props.testIdPrefix
-              ? `${props.testIdPrefix}-trigger`
-              : undefined}
-            data-chip-optional={props.optional ? '' : undefined}
-            {...triggerProps}
-          >
-            {/* Fall back to the group label when no option resolves yet: an
-                unlabelled chip is a bare chevron the user cannot identify. */}
-            <span class={styles.axisChipLabel}>{view.currentLabel || view.label}</span>
-            <Show when={view.mutable}>
-              <Icon icon={ChevronDown} size="xs" />
-            </Show>
-          </button>
-        </Tooltip>
+        <AxisChipTrigger
+          triggerProps={triggerProps}
+          // Fall back to the group label when no option resolves yet: an
+          // unlabelled chip is a bare chevron the user cannot identify.
+          text={view.currentLabel || view.label}
+          tooltip={view.label}
+          mutable={view.mutable}
+          size={props.size}
+          optional={props.optional}
+          testId={props.testIdPrefix
+            ? `${props.testIdPrefix}-trigger`
+            : undefined}
+        />
       )}
     />
   )

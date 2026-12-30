@@ -58,8 +58,11 @@ func TestSelectedWorktreeLaunchGuardsExcludeWait(t *testing.T) {
 			_, err = svc.ensureTrackedWorktree(t.Context(), checkout)
 			require.NoError(t, err)
 			req := &pb.OpenAgentRequest{
-				Creation: creationIntent(tabID), WorkingDir: repo, AgentProvider: provider,
-				GitSetup: useWorktreePathSetup(checkout),
+				Creation: creationIntent(tabID),
+				Launch: &pb.AgentLaunch{
+					WorkingDir: repo, AgentProvider: provider,
+					GitSetup: useWorktreePathSetup(checkout),
+				},
 			}
 			if queued {
 				dispatch(d, rpc.WorkerAgentServiceOpenAgentProcedure, req, w)

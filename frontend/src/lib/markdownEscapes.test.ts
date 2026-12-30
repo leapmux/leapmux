@@ -19,6 +19,9 @@ describe('writeAsTyped', () => {
     ['a file name', 'blank-new\\.txt', 'blank-new.txt'],
     ['a URL', 'http\\://localhost:5173/a\\_b', 'http://localhost:5173/a_b'],
     ['an autolink', 'see <http://a.b/c>', 'see http://a.b/c'],
+    ['an autolink of an address', 'see <ops@x.test>', 'see ops@x.test'],
+    // Without the brackets, Markdown makes no link of it.
+    ['an autolink with another protocol', 'see <ftp://a.b/c>', 'see <ftp://a.b/c>'],
     ['an address', 'ops\\@example.com', 'ops@example.com'],
     ['a leading space', '&#x20;a', ' a'],
     ['arguments', 'fn(\\*args, \\*\\*kwargs)', 'fn(*args, **kwargs)'],
@@ -121,5 +124,14 @@ describe('dropNeedlessEscapes', () => {
     ['a backslash', 'a\\\\(b'],
   ])('keeps the escape of %s, because nobody typed it', (_name, markdown) => {
     expect(dropNeedlessEscapes(markdown)).toBe(markdown)
+  })
+
+  it.each([
+    ['emphasis after a letter', '&#x58;_em_'],
+    ['bold after a letter', '&#x58;__b__'],
+    ['emphasis before a letter', '_em_&#x58;'],
+    ['bold before a letter', '__b__&#x58;'],
+  ])('keeps character reference for %s in writeAsTyped so intraword underscore formatting survives', (_name, markdown) => {
+    expect(writeAsTyped(markdown)).toBe(markdown)
   })
 })

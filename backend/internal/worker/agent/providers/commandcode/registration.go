@@ -22,6 +22,9 @@ var permissionModeGroup = &leapmuxv1.AvailableOptionGroup{
 // Registration states the native launch metadata and safe default permission mode.
 func Registration() agent.Registration {
 	return agent.Registration{
+		Memory:              agent.MemorySupport{StartText: agent.MemoryStartNative},
+		OwnMemory:           agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
+		AgentDir:            new(agentDirSpec()),
 		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true, RequiresCompletedTurn: true},
 		Directories:         agent.DirectorySupport{Fresh: true, Resume: true, Fork: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE,

@@ -79,6 +79,7 @@ type sessionState struct {
 	// it runs its own auto, else the level that it runs.
 	ConfiguredThinkingLevel string `json:"configuredThinkingLevel"`
 	FastModeEnabled         *bool  `json:"fastModeEnabled"`
+	PlanModeEnabled         *bool  `json:"planModeEnabled"`
 	SessionID               string `json:"sessionId"`
 	SessionFile             string `json:"sessionFile"`
 }
@@ -105,6 +106,9 @@ func (a *Agent) applyState(raw json.RawMessage) sessionIdentityUpdate {
 	hasModel := state.Model != nil && state.Model.ID != ""
 	if state.FastModeEnabled != nil {
 		a.fastMode = *state.FastModeEnabled
+	}
+	if state.PlanModeEnabled != nil {
+		a.planMode = *state.PlanModeEnabled
 	}
 	if hasModel {
 		a.applyReportedModelLocked(joinModelID(state.Model.Provider, state.Model.ID))
@@ -169,7 +173,7 @@ func (a *Agent) applySessionIdentityLocked(sessionID, sessionFile string) sessio
 // omp's new_session answers with a cancellation flag alone, so a get_state
 // follows it for the new session's file. new_session also clears omp's own
 // subagent registry, so the subagents the replaced session ran end here too.
-func (a *Agent) ClearContext() (string, error) {
+func (a *Agent) ClearContext(string) (string, error) {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
 	raw, err := a.sendCommand(CommandNewSession, nil, a.APITimeout())
@@ -202,15 +206,24 @@ func (a *Agent) ClearContext() (string, error) {
 	a.persistIncompleteTools(root, agent.MessageCompletionInterrupted)
 	a.closeSubagents(subagentStatusForCompletion(agent.MessageCompletionInterrupted))
 	a.closeAllShells()
+	a.Mu.Lock()
+	prevModel, prevEffort := a.model, a.thinkingLevel
+	prevFastMode, prevPlanMode := a.fastMode, a.planMode
+	a.Mu.Unlock()
 	a.applyState(stateRaw)
 	a.Mu.Lock()
 	a.turn.clear()
 	root.closedSpans.Reset()
 	a.usage.reset()
 	sessionID, sessionFile := a.sessionIdentityLocked(), a.sessionFile
+	settingsChanged := a.model != prevModel || a.thinkingLevel != prevEffort || a.fastMode != prevFastMode || a.planMode != prevPlanMode
+	settings := a.currentSettingsLocked()
 	a.Mu.Unlock()
 	a.PublishTurnActive()
 	providerkit.ResetSpansAndProgress(a.sink)
+	if settingsChanged {
+		a.sink.PersistSettingsRefresh(settings)
+	}
 	// A goal belongs to the session it was set in, and the new session has none.
 	a.sink.ClearGoal(false)
 	if sessionID == "" {

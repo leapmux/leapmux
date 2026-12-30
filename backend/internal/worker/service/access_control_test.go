@@ -37,6 +37,7 @@ const (
 	codeNotFound           = int32(5)
 	codePermissionDenied   = int32(7)
 	codeFailedPrecondition = int32(9)
+	codeAborted            = int32(10)
 )
 
 // seedAgent and seedTerminal create minimal DB rows.
@@ -455,7 +456,7 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 			return &leapmuxv1.ListAgentInputRecoveriesRequest{AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, func() proto.Message {
-			return &leapmuxv1.OpenAgentRequest{WorkingDir: "/tmp"}
+			return &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: "/tmp"}}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, func() proto.Message {
 			return &leapmuxv1.OpenTerminalRequest{WorkingDir: "/tmp"}
@@ -555,6 +556,153 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure, func() proto.Message {
 			return &leapmuxv1.ListScratchFoldersRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure, leapmuxv1connect.WorkerPrivateServiceDeleteScratchFolderProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteScratchFolderRequest{ScratchId: "scratch-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure, leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure, func() proto.Message {
+			return &leapmuxv1.ListWorkspaceInfoRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceListAutomationsProcedure, leapmuxv1connect.WorkerAutomationServiceListAutomationsProcedure, func() proto.Message {
+			return &leapmuxv1.ListAutomationsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceGetAutomationProcedure, leapmuxv1connect.WorkerAutomationServiceGetAutomationProcedure, func() proto.Message {
+			return &leapmuxv1.GetAutomationRequest{AutomationId: "automation"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceListAutomationVersionsProcedure, leapmuxv1connect.WorkerAutomationServiceListAutomationVersionsProcedure, func() proto.Message {
+			return &leapmuxv1.ListAutomationVersionsRequest{AutomationId: "automation"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceListAutomationRunsProcedure, leapmuxv1connect.WorkerAutomationServiceListAutomationRunsProcedure, func() proto.Message {
+			return &leapmuxv1.ListAutomationRunsRequest{AutomationId: "automation"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceGetAutomationSettingsProcedure, leapmuxv1connect.WorkerAutomationServiceGetAutomationSettingsProcedure, func() proto.Message {
+			return &leapmuxv1.GetAutomationSettingsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServicePreviewAutomationTimeProcedure, leapmuxv1connect.WorkerAutomationServicePreviewAutomationTimeProcedure, func() proto.Message {
+			return &leapmuxv1.PreviewAutomationTimeRequest{Time: &leapmuxv1.AutomationSchedule{Expression: "daily 09:00"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceSaveAutomationProcedure, leapmuxv1connect.WorkerAutomationServiceSaveAutomationProcedure, func() proto.Message {
+			return &leapmuxv1.SaveAutomationRequest{AutomationId: "automation"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceChangeAutomationStateProcedure, leapmuxv1connect.WorkerAutomationServiceChangeAutomationStateProcedure, func() proto.Message {
+			return &leapmuxv1.ChangeAutomationStateRequest{AutomationId: "automation", Kind: leapmuxv1.AutomationChangeKind_AUTOMATION_CHANGE_KIND_PAUSE}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceRunAutomationProcedure, leapmuxv1connect.WorkerAutomationServiceRunAutomationProcedure, func() proto.Message {
+			return &leapmuxv1.RunAutomationRequest{AutomationId: "automation", RequestId: "request"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceStopAutomationRunProcedure, leapmuxv1connect.WorkerAutomationServiceStopAutomationRunProcedure, func() proto.Message {
+			return &leapmuxv1.StopAutomationRunRequest{RunId: "run"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceTestAutomationCommandProcedure, leapmuxv1connect.WorkerAutomationServiceTestAutomationCommandProcedure, func() proto.Message {
+			return &leapmuxv1.TestAutomationCommandRequest{Command: &leapmuxv1.TestAutomationCommandRequest_Check{Check: &leapmuxv1.AutomationCheck{Command: "exit 0"}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceRestoreAutomationProcedure, leapmuxv1connect.WorkerAutomationServiceRestoreAutomationProcedure, func() proto.Message {
+			return &leapmuxv1.RestoreAutomationRequest{AutomationId: "automation", ExpectedRevision: 1}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceRetryAutomationEventProcedure, leapmuxv1connect.WorkerAutomationServiceRetryAutomationEventProcedure, func() proto.Message {
+			return &leapmuxv1.RetryAutomationEventRequest{AutomationId: "automation"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure, leapmuxv1connect.WorkerAutomationServiceSetAutomationNoticeProcedure, func() proto.Message {
+			return &leapmuxv1.SetAutomationNoticeRequest{AutomationId: "automation", Change: &leapmuxv1.SetAutomationNoticeRequest_Dismiss{Dismiss: "news"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure, leapmuxv1connect.WorkerAutomationServiceSetAutomationSettingsProcedure, func() proto.Message {
+			return &leapmuxv1.SetAutomationSettingsRequest{Settings: &leapmuxv1.AutomationSettings{KeepRuns: 1}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceGetMemoryStateProcedure, leapmuxv1connect.WorkerMemoryServiceGetMemoryStateProcedure, func() proto.Message {
+			return &leapmuxv1.GetMemoryStateRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, func() proto.Message {
+			return &leapmuxv1.ListMemoryRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure, leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure, func() proto.Message {
+			return &leapmuxv1.GetMemoryEntryRequest{EntryId: "entry-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceListMemoryRequestsProcedure, leapmuxv1connect.WorkerMemoryServiceListMemoryRequestsProcedure, func() proto.Message {
+			return &leapmuxv1.ListMemoryRequestsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure, leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure, func() proto.Message {
+			return &leapmuxv1.ListMemoryRolesRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceListMemoryNoticesProcedure, leapmuxv1connect.WorkerMemoryServiceListMemoryNoticesProcedure, func() proto.Message {
+			return &leapmuxv1.ListMemoryNoticesRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceGetMemoryNoticeProcedure, leapmuxv1connect.WorkerMemoryServiceGetMemoryNoticeProcedure, func() proto.Message {
+			return &leapmuxv1.GetMemoryNoticeRequest{NoticeId: "settings"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceListMemoryNoticeVersionsProcedure, leapmuxv1connect.WorkerMemoryServiceListMemoryNoticeVersionsProcedure, func() proto.Message {
+			return &leapmuxv1.ListMemoryNoticeVersionsRequest{NoticeId: "settings"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceSetMemoryNoticeProcedure, leapmuxv1connect.WorkerMemoryServiceSetMemoryNoticeProcedure, func() proto.Message {
+			return &leapmuxv1.SetMemoryNoticeRequest{NoticeId: "settings", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceRestoreMemoryRoleProcedure, leapmuxv1connect.WorkerMemoryServiceRestoreMemoryRoleProcedure, func() proto.Message {
+			return &leapmuxv1.RestoreMemoryRoleRequest{RoleId: "role-1", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceRestoreMemoryNoticeTargetProcedure, leapmuxv1connect.WorkerMemoryServiceRestoreMemoryNoticeTargetProcedure, func() proto.Message {
+			return &leapmuxv1.RestoreMemoryNoticeTargetRequest{NoticeId: "settings", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure, leapmuxv1connect.WorkerMemoryServiceExportMemoryProcedure, func() proto.Message {
+			return &leapmuxv1.ExportMemoryRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceGetMemoryIncorporationPromptProcedure, leapmuxv1connect.WorkerMemoryServiceGetMemoryIncorporationPromptProcedure, func() proto.Message {
+			return &leapmuxv1.GetMemoryIncorporationPromptRequest{WorkingDir: "/"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure, leapmuxv1connect.WorkerMemoryServiceChangeMemoryEntriesProcedure, func() proto.Message {
+			return &leapmuxv1.ChangeMemoryEntriesRequest{ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure, leapmuxv1connect.WorkerMemoryServiceSetMemoryInstructionsProcedure, func() proto.Message {
+			return &leapmuxv1.SetMemoryInstructionsRequest{ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceMarkMemorySeenProcedure, leapmuxv1connect.WorkerMemoryServiceMarkMemorySeenProcedure, func() proto.Message {
+			return &leapmuxv1.MarkMemorySeenRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceSetMemorySettingsProcedure, leapmuxv1connect.WorkerMemoryServiceSetMemorySettingsProcedure, func() proto.Message {
+			return &leapmuxv1.SetMemorySettingsRequest{ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure, leapmuxv1connect.WorkerMemoryServiceDecideMemoryRequestProcedure, func() proto.Message {
+			return &leapmuxv1.DecideMemoryRequestRequest{RequestId: "request-1", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceSnoozeMemoryRequestProcedure, leapmuxv1connect.WorkerMemoryServiceSnoozeMemoryRequestProcedure, func() proto.Message {
+			return &leapmuxv1.SnoozeMemoryRequestRequest{RequestId: "request-1", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceLinkMemoryRepositoriesProcedure, leapmuxv1connect.WorkerMemoryServiceLinkMemoryRepositoriesProcedure, func() proto.Message {
+			return &leapmuxv1.LinkMemoryRepositoriesRequest{ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceUnlinkMemoryRepositoryProcedure, leapmuxv1connect.WorkerMemoryServiceUnlinkMemoryRepositoryProcedure, func() proto.Message {
+			return &leapmuxv1.UnlinkMemoryRepositoryRequest{ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceSaveMemoryRoleProcedure, leapmuxv1connect.WorkerMemoryServiceSaveMemoryRoleProcedure, func() proto.Message {
+			return &leapmuxv1.SaveMemoryRoleRequest{RoleId: "role-1", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceDeleteMemoryRoleProcedure, leapmuxv1connect.WorkerMemoryServiceDeleteMemoryRoleProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteMemoryRoleRequest{RoleId: "role-1", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceListMemoryProgramsProcedure, leapmuxv1connect.WorkerMemoryServiceListMemoryProgramsProcedure, func() proto.Message {
+			return &leapmuxv1.ListMemoryProgramsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceListImportableMemoriesProcedure, leapmuxv1connect.WorkerMemoryServiceListImportableMemoriesProcedure, func() proto.Message {
+			return &leapmuxv1.ListImportableMemoriesRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure, leapmuxv1connect.WorkerMemoryServiceImportMemoriesProcedure, func() proto.Message {
+			return &leapmuxv1.ImportMemoriesRequest{ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceNextMemoryTidyPageProcedure, leapmuxv1connect.WorkerMemoryServiceNextMemoryTidyPageProcedure, func() proto.Message {
+			return &leapmuxv1.NextMemoryTidyPageRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceCheckMemoryEntryProcedure, leapmuxv1connect.WorkerMemoryServiceCheckMemoryEntryProcedure, func() proto.Message {
+			return &leapmuxv1.CheckMemoryEntryRequest{EntryId: "entry-1", Look: &leapmuxv1.CheckMemoryEntryRequest_Path{Path: "README.md"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerMemoryServiceGetMemoryTidyStatusProcedure, leapmuxv1connect.WorkerMemoryServiceGetMemoryTidyStatusProcedure, func() proto.Message {
+			return &leapmuxv1.GetMemoryTidyStatusRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure, leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure, func() proto.Message {
+			return &leapmuxv1.SetWorkspaceTitleRequest{WorkspaceId: "workspace-1", Title: "Title", ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceSetLaunchDefaultsProcedure, leapmuxv1connect.WorkerPrivateServiceSetLaunchDefaultsProcedure, func() proto.Message {
+			return &leapmuxv1.SetLaunchDefaultsRequest{ChangeId: "change-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure, leapmuxv1connect.WorkerPrivateServiceGetAccountStoreProcedure, func() proto.Message {
+			return &leapmuxv1.GetAccountStoreRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.GetTabPayloadRequest{TabId: "tab-1"}
 		}},
@@ -652,6 +800,37 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, leapmuxv1connect.WorkerGitServiceInspectTabsCloseProcedure, func() proto.Message {
 			return &leapmuxv1.InspectTabsCloseRequest{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure, leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure, func() proto.Message {
+			return &leapmuxv1.ListGitBranchChangesRequest{Path: "/tmp"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, func() proto.Message {
+			return &leapmuxv1.ListReviewMarksRequest{Path: "/tmp"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, func() proto.Message {
+			return &leapmuxv1.MarkFileReviewedRequest{Path: "/tmp/file", Reviewed: true}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.ListReviewDraftCommentsRequest{Path: "/tmp"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, func() proto.Message {
+			return &leapmuxv1.SaveReviewDraftCommentRequest{Path: "/tmp", Comment: &leapmuxv1.ReviewDraftComment{
+				FilePath: "file", StartLine: 1, EndLine: 1, Side: leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, Body: "comment",
+			}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.ClaimReviewDraftCommentsRequest{Path: "/tmp", Ids: []string{"draft-1"}, AgentId: "agent-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceReleaseReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.ReleaseReviewDraftCommentsRequest{ClaimId: "claim-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, leapmuxv1connect.WorkerGitServiceDeleteReviewDraftCommentsProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteReviewDraftCommentsRequest{Ids: []string{"draft-1"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure, leapmuxv1connect.WorkerPrivateServiceSnoozeTabAttentionProcedure, func() proto.Message {
+			return &leapmuxv1.SnoozeTabAttentionRequest{
+				Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-1"}, ThroughSeq: 1, SnoozedUntilMs: 1,
+			}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure, leapmuxv1connect.WorkerGitServiceGetGitDiffProcedure, func() proto.Message {
 			return &leapmuxv1.GetGitDiffRequest{Path: "/tmp"}

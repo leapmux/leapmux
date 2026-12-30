@@ -4,6 +4,7 @@ import type { WorkerLiveCommandSchema, WorkerPrivateEvent, WorkerStateBatchSchem
 import { create, toBinary } from '@bufbuild/protobuf'
 import { createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { TabType, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
 import { QuakePanelAction, TabAttentionKind, TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -1062,6 +1063,35 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     stop()
   })
 
+  it('forwards where the account store stands', async () => {
+    const onAccountStore = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onAccountStore })
+    await completeBootstrap()
+
+    streams[0]!.emitMessage(stateUpdateEvent({ case: 'accountStore', value: { status: AccountStoreStatus.READY, position: 7n } }))
+
+    expect(onAccountStore).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: AccountStoreStatus.READY, position: 7n }),
+      { rev: 0n, ackedClientSeq: 0n },
+    )
+    stop()
+  })
+
+  it('forwards each Automation, its end, and the signal about its runs', async () => {
+    const [onAutomation, onAutomationRemoved, onAutomationRunsChanged] = [vi.fn(), vi.fn(), vi.fn()]
+    const { close: stop } = openWorkerPrivateEventStream({ workerId: 'w', onAutomation, onAutomationRemoved, onAutomationRunsChanged })
+    await completeBootstrap()
+
+    const meta = { rev: 0n, ackedClientSeq: 0n }
+    streams[0]!.emitMessage(stateUpdateEvent({ case: 'automation', value: { automationId: 'a-1', name: 'Disk space' } }))
+    expect(onAutomation).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ automationId: 'a-1', name: 'Disk space' }), meta)
+    streams[0]!.emitMessage(stateUpdateEvent({ case: 'automationRunsChanged', value: { automationId: 'a-1' } }))
+    expect(onAutomationRunsChanged).toHaveBeenCalledExactlyOnceWith('a-1', meta)
+    streams[0]!.emitMessage(stateUpdateEvent({ case: 'automationRemoved', value: { automationId: 'a-1' } }))
+    expect(onAutomationRemoved).toHaveBeenCalledExactlyOnceWith('a-1', meta)
+    stop()
+  })
+
   it('forwards an empty tab tunnel list', async () => {
     const onTabTunnelsChanged = vi.fn()
     const { close: stop } = openWorkerPrivateEventStream({
@@ -1217,6 +1247,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     const onAgentControls = vi.fn()
     const onTabAttention = vi.fn()
     const onGitRepo = vi.fn()
+    const onReviewChanged = vi.fn()
     const onAgentInputQueueRevision = vi.fn()
     const onArtifactHistoryChanged = vi.fn()
     const onQuakePanelCommand = vi.fn()
@@ -1236,6 +1267,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       onAgentControls,
       onTabAttention,
       onGitRepo,
+      onReviewChanged,
       onAgentInputQueueRevision,
       onArtifactHistoryChanged,
       onQuakePanelCommand,
@@ -1329,6 +1361,12 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
       },
     }, { rev: 16n, ackedClientSeq: 3n }))
 
+    s.emitMessage(stateUpdateEvent({
+      case: 'reviewChanged',
+      value: { repoRoot: '/repo', branch: 'feat' },
+    }, { rev: 17n, ackedClientSeq: 3n }))
+
+    expect(onReviewChanged).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ repoRoot: '/repo', branch: 'feat' }), { rev: 17n, ackedClientSeq: 3n })
     expect(onWorkerIdentity).toHaveBeenCalledWith(expect.objectContaining({ name: 'Build Box' }), { rev: 1n, ackedClientSeq: 0n })
     expect(onAgentState).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1', title: 'Agent 1', settleSeq: 3n }), { rev: 2n, ackedClientSeq: 1n })
     expect(onAgentRemoved).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a1' }), { rev: 3n, ackedClientSeq: 1n })
@@ -1357,7 +1395,7 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     expect(onAgentTurnEnd).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 14n, ackedClientSeq: 3n })
     expect(onAgentInputReplyChanged).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'a2' }), { rev: 15n, ackedClientSeq: 3n })
     expect(onTerminalSignal).toHaveBeenCalledWith(expect.objectContaining({ terminalId: 't2', isQuake: false }), { rev: 16n, ackedClientSeq: 3n })
-    expect(onEventMeta).toHaveBeenCalledTimes(19)
+    expect(onEventMeta).toHaveBeenCalledTimes(20)
     stop()
   })
 

@@ -20,6 +20,8 @@ import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { draftAttachmentKey, setAttachments } from '~/components/chat/attachments'
 import { openAgentRequestOptions } from '~/components/chat/providers/registry'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { isRepositoryRole } from '~/components/memory/roleMenu'
+import { RoleAgentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
@@ -60,6 +62,10 @@ export interface UseClosedTabReopenOpts {
   isWorkspaceMutatable: (workspaceId: string) => boolean
   workerOnlineState: (workerId: string) => boolean | undefined
   supportsAdditionalDirsOnResume: (workerId: string, provider: AgentProvider) => boolean
+  /** Whether a role does not exist any more. False while nobody knows it. */
+  isRoleGone: (roleId: string) => boolean
+  /** Check whether a repository role still exists in `.leapmux/conf/roles.yaml` of `workingDir` on `workerId`. */
+  hasRepositoryRole?: ((workerId: string, workingDir: string, roleId: string) => Promise<boolean>) | undefined
   openSubagentDeps: OpenSubagentTabDeps
   onAccountEnd: (fn: () => void) => () => void
 }
@@ -305,22 +311,24 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       ...(item.title
         ? { title: item.title, generatedTitle: false }
         : {}),
+      // The launcher shows a deleted role as none.
+      ...(item.roleId && { roleId: item.roleId }),
+      ...(item.withoutWorkspaceMemory && { withoutWorkspaceMemory: true }),
     }
     if (item.scratch && item.workingDir) {
-      patch.scratch = false
       patch.directoryChoice = 'retained'
       patch.additionalDirs = []
     }
     else if (item.scratch) {
       patch.workingDir = ''
       patch.directoryChoice = 'selected'
-      patch.scratch = true
       patch.additionalDirs = []
     }
     else if (item.additionalDirs && item.additionalDirs.length > 0) {
       patch.additionalDirs = [...item.additionalDirs]
     }
     opts.drafts.editForm(opened.id, 'agent', patch, false)
+    opts.drafts.update(opened.id, { scratch: Boolean(item.scratch && !item.workingDir) })
     return true
   }
 
@@ -467,18 +475,39 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
         const additionalDirs = item.additionalDirs?.length && opts.supportsAdditionalDirsOnResume(item.workerId, item.agentProvider)
           ? [...item.additionalDirs]
           : undefined
+        let keepRole = Boolean(item.roleId && !opts.isRoleGone(item.roleId))
+        if (keepRole && item.roleId && isRepositoryRole(item.roleId)) {
+          if (item.scratch || !item.workingDir) {
+            keepRole = false
+          }
+          else if (opts.hasRepositoryRole) {
+            try {
+              keepRole = await opts.hasRepositoryRole(item.workerId, item.workingDir, item.roleId)
+            }
+            catch {
+              keepRole = false
+            }
+          }
+        }
         ok = await opts.creation.openAgent({
           ...baseOrigin,
           request: {
-            agentProvider: item.agentProvider,
-            workingDir: item.workingDir,
             title: item.title,
-            ...(options
-              ? { options }
-              : {}),
-            ...(additionalDirs
-              ? { additionalDirs }
-              : {}),
+            launch: {
+              agentProvider: item.agentProvider,
+              workingDir: item.workingDir,
+              ...(options
+                ? { options }
+                : {}),
+              ...(additionalDirs
+                ? { additionalDirs }
+                : {}),
+              // The Worker refuses a role that somebody deleted meanwhile, and the agent matters more than its role.
+              ...(keepRole && item.roleId && { roleId: item.roleId }),
+              ...(item.withoutWorkspaceMemory && { withoutWorkspaceMemory: true }),
+            },
+            // A reopened tab sends an empty `role_agent`, so the role gives only its instructions and memory.
+            ...(keepRole && item.roleId && { roleAgent: create(RoleAgentSchema) }),
             sessionSource: { case: 'resumeSessionId', value: item.resumeSessionId! },
           },
         })
@@ -525,7 +554,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
             ? { presentation }
             : {}),
           request: {
-            payload: fileTabPayload(item.filePath, item.workingDir),
+            payload: fileTabPayload(item.filePath, item.workingDir, item.fileBaseRef),
           },
         })
         break

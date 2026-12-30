@@ -3,7 +3,7 @@ title: "Verschlüsselung und Daten"
 description: "Welche Daten LeapMux auf Hub, Worker und im Browser speichert, was davon verschlüsselt ist und wie Sie die Schlüsseldatei schützen und die Schlüssel rotieren."
 type: docs
 weight: 4
-source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
+source_blob: fdce946509838703157214bf0f68522c36732ebd
 ---
 
 Diese Seite führt die Daten auf, die LeapMux auf einem Datenträger speichert, beschreibt den Schutz jedes Teils und zeigt, wie Sie die Schlüssel eines Hubs wechseln. Zu Daten auf ihrem Weg durch den Hub siehe [Vertrauensmodell](/docs/security/trust-model/).
@@ -18,12 +18,19 @@ Der Hub speichert seine Daten in einer einzigen Datenbank. Standardmäßig ist d
 
 - Passwort-Hashes, öffentliche Schlüssel von Passkeys und Kontoeinstellungen
 - Die IP-Adresse und der Browser jeder Sitzung
-- Titel der Workspaces und der Verlauf der Layoutänderungen
+- Der Verlauf der Layoutänderungen
 - Anmeldeanbieter mit ihren Client-Secrets und registrierte Apps
 - Die Namen und Berechtigungen der Zugangsdaten von Apps
 - Alle Einstellungen des Hubs
 
 Der Hub hasht ein Passwort mit Argon2id, bevor er den Hash verschlüsselt.
+
+**Von Ihren Rechnern verschlüsselt,** sodass der Hub diese Daten nicht entschlüsseln kann, auch nicht mit `encryption.key`. Der Hub löscht sie, sobald sie {{< duration account-store-retention >}} alt sind, [mit einer Ausnahme](/docs/security/trust-model/#how-leapmux-protects-workspace-titles):
+
+- Jede Änderung eines Workspace-Titels oder des [gemeinsamen Gedächtnisses](/docs/workspace/shared-memory/), bis jeder Ihrer Rechner sie hat
+- Eine vollständige Kopie für einen Rechner, der auf eine solche Kopie wartet, mit allen Titeln, allen Einträgen und deren früheren Versionen
+
+Der Abschnitt [Wie LeapMux die Titel von Workspaces schützt](/docs/security/trust-model/#how-leapmux-protects-workspace-titles) beschreibt die Grenzen dieser Verschlüsselung.
 
 **Nur als Digest gespeichert,** sodass niemand das Secret daraus wiederherstellen kann. Der Digest ist HMAC-SHA256 mit dem Pepper aus `encryption.key`:
 
@@ -36,6 +43,7 @@ Der Hub hasht ein Passwort mit Argon2id, bevor er den Hash verschlüsselt.
 - Benutzernamen, Anzeigenamen, E-Mail-Adressen und Identitäten bei verknüpften Anbietern
 - IDs, Zeitstempel, Zähler und öffentliche Schlüssel von Workern
 - Das aktuelle Layout: der Typ, der Worker und die Position jedes Tabs, die Ansicht von Datei- und Artefakt-Tabs und die Größe von Kacheln und Fenstern
+- Die ID und die Versionsnummer jedes Titels und jedes Objekts im gemeinsamen Gedächtnis. Diese Angaben bleiben unbefristet gespeichert, auch nach dem Löschen.
 
 Gerätecodes, Codes neuer Worker und nicht abgeschlossene Anmeldungen existieren nur im Arbeitsspeicher. Ein Neustart des Hubs macht sie ungültig.
 
@@ -45,11 +53,11 @@ Zwei Secrets, die nur einmal funktionieren, haben einen Digest ohne Pepper (SHA-
 
 | Daten | Datei | Schutz |
 | --- | --- | --- |
-| Unterhaltungen, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten und die Liste der SSH-Rechner | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
+| Unterhaltungen, Terminalausgabe, Artefakte, Worktree-Einträge, Nutzungsdaten, die Liste der SSH-Rechner, die Titel **aller** Ihrer Workspaces und das vollständige gemeinsame Gedächtnis | `worker.db` im Datenverzeichnis | Nicht verschlüsselt. Nur das Konto des Workers kann die Datei lesen (Dateimodus `0600`). |
 | Der Schlüssel des Workers und seine Hub-Zugangsdaten | `credentials.json` im Datenverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. Behandeln Sie die Datei wie ein Passwort. |
 | Dieselben Secrets, solange eine Registrierung nicht abgeschlossen ist | `pending-registration.json` im Statusverzeichnis | Nicht verschlüsselt, Dateimodus `0600`. LeapMux löscht die Datei, wenn die Registrierung abgeschlossen ist oder wenn der Hub die Registrierung ablehnt. |
 
-Unterhaltungen und Terminalausgaben können Quellcode und Passwörter enthalten. Aktivieren Sie auf jedem Worker die Festplattenverschlüsselung des Betriebssystems.
+Unterhaltungen und Terminalausgaben können Quellcode und Passwörter enthalten. Aktivieren Sie auf jedem Worker die Festplattenverschlüsselung des Betriebssystems. Jeder Worker speichert außerdem die Titel und das gemeinsame Gedächtnis Ihres gesamten Kontos, wie der Abschnitt [Wo LeapMux das Gedächtnis und die Titel speichert](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) beschreibt.
 
 Ein Rechner, auf dem LeapMux einen Worker über SSH gestartet hat, speichert dieselben Dateien unter `~/.local/share/leapmux/ssh-worker/`. Die Liste der SSH-Rechner enthält Adressen, Optionen und die Pfade von Schlüsseldateien. Sie enthält nie einen privaten Schlüssel, eine Passphrase oder ein Passwort.
 
@@ -71,7 +79,7 @@ Ihr Webbrowser und LeapMux Desktop bewahren Daten auf, damit die App schnell sta
 | --- | --- |
 | Nachrichten und Code, die Sie angesehen haben | 7 Tage oder bis Ihre Sitzung endet oder sich jemand mit einem anderen Konto anmeldet |
 | Nicht gesendete Nachrichten | 7 Tage |
-| Titel von Tabs, geschlossene Tabs, Entwürfe neuer Tabs, Namen von Workern, Ordner, die Sie geöffnet haben, und Nutzungszahlen | 30 Tage |
+| Titel von Tabs und Workspaces, die Repositorys Ihrer Workspaces, geschlossene Tabs, Entwürfe neuer Tabs, Namen von Workern, Ordner, die Sie geöffnet haben, und Nutzungszahlen | 30 Tage |
 | Die Schlüssel Ihrer Worker und die Einstellungen dieses Browsers | 1 Jahr |
 
 Wenn Ihre Sitzung endet oder sich jemand mit einem anderen Konto anmeldet, löscht LeapMux die Nachrichten und den Code, die Sie angesehen haben. Die anderen Einträge bleiben gespeichert, bis ihre Zeit abgelaufen ist. LeapMux kann Daten nur löschen, während es geöffnet ist. In einem Browser, in dem Sie LeapMux nie wieder öffnen, bleibt deshalb alles länger gespeichert.
@@ -89,7 +97,7 @@ Mit **Don't ask again** wendet LeapMux Ihre Auswahl auf jedes spätere Abmelden 
 
 LeapMux fragt nur, wenn Sie sich selbst abmelden. Wenn Ihre Sitzung abläuft oder wenn Sie diese Sitzung von einem anderen Gerät aus beenden, löscht LeapMux nur die Nachrichten und den Code, die Sie angesehen haben.
 
-Um auch die Schlüssel und die Einstellungen zu löschen, löschen Sie im Browser die Websitedaten des Hubs. Löschen Sie bei LeapMux Desktop die Ordner seines Fensters, die der Abschnitt [Entfernen](/docs/getting-started/installation/#remove) aufführt.
+Um auch die Schlüssel Ihrer Worker und die Einstellungen zu löschen, löschen Sie im Browser die Websitedaten des Hubs. Löschen Sie bei LeapMux Desktop die Ordner seines Fensters, die der Abschnitt [Entfernen](/docs/getting-started/installation/#remove) aufführt.
 
 ## Die Schlüsseldatei des Hubs {#the-key-file-of-the-hub}
 
@@ -172,7 +180,7 @@ leapmux daemon hub restart
 Stellen Sie danach alles wieder her:
 
 1. Melden Sie sich erneut an, sowohl im Browser als auch mit `leapmux auth login`, und fordern Sie Ihre Benutzer auf, dasselbe zu tun. Passwörter und Passkeys funktionieren weiterhin.
-2. Registrieren Sie jeden Worker erneut. Entfernen Sie seinen alten Eintrag mit `leapmux admin worker deregister <worker>` und stoppen Sie den Worker. Löschen Sie `credentials.json` auf seinem Rechner und [registrieren Sie ihn erneut](/docs/machines/outbound-worker/). Er erhält eine neue ID. Im Solo-Modus und in LeapMux Desktop erledigt der Worker dies selbst.
+2. Registrieren Sie jeden Worker erneut. Entfernen Sie seinen alten Eintrag mit `leapmux admin worker deregister <worker>` und stoppen Sie den Worker. Wenn ein Konto nur diesen einen Rechner hat, fügen Sie `--remove-only-copy` hinzu. Die Workspace-Titel und das gemeinsame Gedächtnis des Kontos kommen mit dem Rechner zurück. Behalten Sie daher dessen `worker.db`. Löschen Sie `credentials.json` auf dem Rechner und [registrieren Sie den Worker erneut](/docs/machines/outbound-worker/). Er erhält eine neue ID. Im Solo-Modus und in LeapMux Desktop erledigt der Worker dies selbst.
 3. Stellen Sie mit [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) neue Token für Ihre Skripte aus.
 4. Registrieren Sie jede Confidential-App erneut, weil ihr Secret ungültig ist.
 

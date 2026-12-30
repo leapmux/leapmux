@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { CurrentTabRevealOptions } from './revealCurrentTabOnLoad'
+import type { ReviewDebt } from './reviewDebt'
 import type { PendingReason } from './workspaceTabTree.model'
 import type { LayoutCommandOutcome } from '~/lib/layout'
 import type { CheckoutPinsStore, ResolvedPin } from '~/stores/checkoutPins.store'
@@ -11,14 +12,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
-import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { KEY_EXPANDED_WORKSPACES, localStorageSet, onStorageAccountChange, resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutPins.store'
+import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
 import { deferred, settle } from '~/test-support/async'
 import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
+import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import { rowBadges } from '../tree/sharedTree.css'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
@@ -42,6 +44,7 @@ vi.mock('@thisbeyond/solid-dnd', () => ({
     transform: { x: 0, y: 0 },
   }),
   maybeTransformStyle: () => ({}),
+  useDragDropContext: () => null,
   SortableProvider: (props: { children: JSX.Element }) => <>{props.children}</>,
 }))
 
@@ -50,6 +53,7 @@ vi.mock('./WorkspaceContextMenu', () => ({
 }))
 
 vi.mock('./WorkspaceTabTree', () => ({
+  CheckoutTooltipRows: () => null,
   RolledUpNotificationDot: () => null,
   WorkspaceTabTree: (props: {
     tabs?: readonly Tab[]
@@ -99,22 +103,21 @@ interface RenderOptions {
   resolvePendingReason?: (workerId: string) => PendingReason
   scroller?: () => HTMLElement | undefined
   repoGitStore?: ReturnType<typeof createRepoGitStore>
+  reviewDebt?: ReviewDebt
 }
 
 function renderContent(options: RenderOptions = {}) {
   const workspaces = (options.workspaceIds ?? ['ws-1']).map((id, index) =>
-    create(WorkspaceSchema, {
-      id,
-      title: index === 0
-        ? 'Workspace One'
-        : `Workspace ${id}`,
-    }))
+    titledWorkspace(id, index === 0
+      ? 'Workspace One'
+      : `Workspace ${id}`))
   const activeWorkspaceId = options.activeWorkspaceId ?? (() => null)
   const getTabsForWorkspace = options.getTabsForWorkspace ?? (() => [])
 
   const content = () => (
     <WorkspaceSectionContent
       workspaces={workspaces}
+      titleOf={fakeTitleOf}
       sectionId="section-1"
       sectionName="Workspaces"
       activeWorkspaceId={activeWorkspaceId()}
@@ -123,6 +126,7 @@ function renderContent(options: RenderOptions = {}) {
       onArchive={noop}
       onUnarchive={noop}
       onDelete={noop}
+      onSetPinned={noop}
       isArchived={options.isArchived ?? (() => false)}
       isWorkspaceLoading={options.isWorkspaceLoading ?? (() => false)}
       getTabsForWorkspace={getTabsForWorkspace}
@@ -134,6 +138,7 @@ function renderContent(options: RenderOptions = {}) {
       {...(options.tabItemOps !== undefined
         ? { tabItemOps: options.tabItemOps }
         : {})}
+      reviewDebt={options.reviewDebt}
       {...(options.resolvePendingReason !== undefined
         ? { resolvePendingReason: options.resolvePendingReason }
         : {})}
@@ -190,6 +195,15 @@ describe('WorkspaceSectionContent', () => {
     expect(retryPinEdit).toHaveBeenCalledExactlyOnceWith('retained')
     expect(onSelect).not.toHaveBeenCalled()
   }))
+
+  it('says from three workspaces on that changes wait for a review', () => {
+    const debt = (ids: string[], lines: number): ReviewDebt => ({ lines, workspaces: ids.map(id => ({ workspace: titledWorkspace(id, id), lines: 1, checkout: repoKey('w1', id) })) })
+    renderContent({ reviewDebt: debt(['a', 'b'], 500) })
+    expect(screen.queryByTestId('workspace-review-debt')).toBeNull()
+    renderContent({ reviewDebt: debt(['a', 'b', 'c'], 318) })
+    expect(screen.getByTestId('workspace-review-debt')).toHaveTextContent('318 unreviewed lines in 3 workspaces')
+    expect(screen.getByText('318 unreviewed lines').tagName).toBe('STRONG')
+  })
 
   it('reports a current pin retry failure but drops the last account’s warning', () => withTestLayoutBridge(async () => {
     setStorageAccountForTests('retry-owner')
@@ -293,12 +307,9 @@ describe('WorkspaceSectionContent', () => {
     expect(noTabs).toHaveAttribute('data-variant', 'secondary')
     expect(noTabs.closest(`.${rowBadges}`)).not.toBeNull()
     expect(noTabs.closest(`.${sidebarActions}`)).toBeNull()
-    expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'false')
-    const title = screen.getByTestId('workspace-title').closest('button')!
-    title.focus()
-    title.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
-    expect(screen.getByTestId(`workspace-chevron-${workspaceId}`)).toHaveAttribute('aria-expanded', 'true')
-    expect(title).toHaveFocus()
+    // The only pinned folder shares the row, so nothing is left to disclose.
+    expect(screen.getByTestId('workspace-place')).toHaveTextContent('· /checkout')
+    expect(screen.queryByTestId(`workspace-chevron-${workspaceId}`)).not.toBeInTheDocument()
   })
 
   it('skips collapsed trees when many small workspaces share the section', () => {
@@ -447,7 +458,7 @@ describe('WorkspaceSectionContent', () => {
 
     // Outside user gesture commits cleanly.
     document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
-    expect(onRename).toHaveBeenCalledExactlyOnceWith('ws-1', 'Renamed One')
+    expect(onRename).toHaveBeenCalledExactlyOnceWith('ws-1', 'Renamed One', { title: 'Workspace One', changeId: 'change-of-Workspace One' })
     expect(registeredCheck?.()).toBe(false)
   })
 

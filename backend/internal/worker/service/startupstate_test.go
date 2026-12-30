@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -166,6 +167,85 @@ func TestStartupCore_ArchiveCancellationIsDistinctFromCloseAndFailure(t *testing
 	core.finishEntry(handle)
 	core.waitForFinished(handle)
 	core.WaitForInFlight()
+}
+
+// The end of a run stops a startup as an archive does: it is no close and no failure, and the creation stays open.
+func TestStartupCore_TheEndOfARunStopsAStartup(t *testing.T) {
+	t.Parallel()
+	core := newTestStartupCore(t)
+	cancelled := false
+	handle := core.begin("tab-of-run", func() { cancelled = true })
+	require.NotNil(t, handle)
+	op := &creationOperation{}
+	require.True(t, core.bindCreation(handle, op))
+	core.markPhase0Complete(handle)
+	assert.False(t, core.runEnded(handle))
+
+	require.Same(t, handle, core.cancelForRunEnd("tab-of-run"))
+	assert.True(t, core.runEnded(handle))
+	assert.True(t, cancelled)
+	assert.True(t, core.phase0Complete(handle))
+	assert.Equal(t, startupWait{settled: true}, core.awaitInFlight("tab-of-run", time.Hour), "nothing reports a close")
+	assert.Equal(t, creationStartupInterrupted, core.creationOutcome(handle).kind, "a later start continues the creation")
+	assert.Error(t, core.admitCreationProcess(handle, op), "the process of the creation does not start")
+	_, _, _, present := core.snapshot("tab-of-run")
+	assert.False(t, present, "no startup failure stays")
+	core.cancelForShutdown()
+	assert.False(t, core.shutdownStopped(handle), "the first interruption owns the startup")
+
+	core.finishEntry(handle)
+	core.waitForFinished(handle)
+	assert.Nil(t, core.cancelForRunEnd("tab-of-run"), "a startup that returned leaves nothing to wait for")
+	assert.False(t, core.runEnded(nil))
+	core.WaitForInFlight()
+}
+
+// A close carries the decision of the user about the worktree, in each order of the two.
+func TestStartupCore_ACloseBeatsTheEndOfARun(t *testing.T) {
+	t.Parallel()
+	for _, closeFirst := range []bool{true, false} {
+		core := newTestStartupCore(t)
+		handle := core.begin("tab-of-run", func() {})
+		require.NotNil(t, handle)
+		steps := []func(){
+			func() { core.cancelAndClear("tab-of-run", keepWorktreeOnClose) },
+			func() { core.cancelForRunEnd("tab-of-run") },
+		}
+		if !closeFirst {
+			slices.Reverse(steps)
+		}
+		for _, step := range steps {
+			step()
+		}
+		assert.Equal(t, interruptionClosed, core.interruptionOf(handle, interruptionFacts{}), "closeFirst=%t", closeFirst)
+		core.finishEntry(handle)
+	}
+}
+
+func TestStartupCore_InterruptionPrecedence(t *testing.T) {
+	t.Parallel()
+	core := newTestStartupCore(t)
+	for _, tc := range []struct {
+		facts interruptionFacts
+		want  startupInterruption
+	}{
+		{interruptionFacts{}, interruptionNone},
+		{interruptionFacts{runEnded: true}, interruptionRunEnded},
+		{interruptionFacts{archived: true, runEnded: true}, interruptionArchived},
+		{interruptionFacts{closed: true, archived: true, runEnded: true}, interruptionClosed},
+	} {
+		assert.Equal(t, tc.want, core.interruptionOf(nil, tc.facts), "stored: %+v", tc.facts)
+		handle := core.begin("tab", func() {})
+		require.NotNil(t, handle)
+		core.retireInterrupted("tab", handle, tc.facts)
+		assert.Equal(t, tc.want, core.interruptionOf(handle, interruptionFacts{}), "stamped: %+v", tc.facts)
+		core.finishEntry(handle)
+	}
+	stopped := core.begin("tab", func() {})
+	require.NotNil(t, stopped)
+	core.cancelForRunEnd("tab")
+	assert.Equal(t, interruptionArchived, core.interruptionOf(stopped, interruptionFacts{archived: true}), "the stored facts and the stamp count together")
+	core.finishEntry(stopped)
 }
 
 // TestStartupCore_ArchiveFindsNoHandleOnceTheStartupFinished pins the invariant
@@ -1753,6 +1833,14 @@ func TestStartupCore_PromptGuardsAndShutdownCancel(t *testing.T) {
 		_, _, ok = reg.setPrompt(h2, samplePrompt("p-failed"), "waiting", "")
 		assert.False(t, ok)
 
+		// The handle of an ended run rejects setPrompt.
+		ofRun := reg.begin("tab-of-run", func() {})
+		require.NotNil(t, ofRun)
+		reg.cancelForRunEnd("tab-of-run")
+		_, _, ok = reg.setPrompt(ofRun, samplePrompt("p-run"), "waiting", "")
+		assert.False(t, ok)
+		reg.finishEntry(ofRun)
+
 		// Closed handle rejects setPrompt.
 		h3 := reg.begin("tab-2", func() {})
 		require.NotNil(t, h3)
@@ -1839,7 +1927,7 @@ func TestStartupCore_PromptGuardsAndShutdownCancel(t *testing.T) {
 
 func TestManualRestartClaim(t *testing.T) {
 	t.Parallel()
-	for _, action := range []string{"close", "archive", "shutdown", "prompt", "success"} {
+	for _, action := range []string{"close", "archive", "end of its run", "shutdown", "prompt", "success"} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()
 			reg := newAgentStartupRegistry(testutil.NewQuartzMock(t))
@@ -1867,6 +1955,8 @@ func TestManualRestartClaim(t *testing.T) {
 				reg.cancelAndClear(id, keepWorktreeOnClose)
 			case "archive":
 				reg.cancelForArchive(id)
+			case "end of its run":
+				reg.cancelForRunEnd(id)
 			case "prompt":
 				_, _, ok := reg.setPrompt(h, &leapmuxv1.AgentStartupPrompt{PromptId: "p"}, "wait", "proceed")
 				require.True(t, ok)
@@ -1878,6 +1968,7 @@ func TestManualRestartClaim(t *testing.T) {
 			}
 			if action != "success" {
 				assert.ErrorIs(t, ctx.Err(), context.Canceled)
+				assert.False(t, reg.recordFailure(h, "context canceled"), "the interruption is no failure")
 			}
 			require.Nil(t, reg.beginManualRestart(id, func() {}))
 			reg.finishEntry(h)

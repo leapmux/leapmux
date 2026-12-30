@@ -1341,7 +1341,7 @@ describe('terminal bell via watch events', () => {
 })
 
 describe('useTerminalOperations.handleterminalclose', () => {
-  it('removes the terminal tab synchronously and fires closeTab with KEEP by default', () => {
+  it('removes the terminal tab synchronously and fires closeTab without an answer by default', () => {
     const { ops, view, add } = setup()
     add('term-close', { workerId: 'w-1' })
 
@@ -1353,7 +1353,7 @@ describe('useTerminalOperations.handleterminalclose', () => {
     expect(view.getTerminalTab('term-close')).toBeUndefined()
     expect(closeTabMock).toHaveBeenCalledWith('w-1', expect.objectContaining({
       tab: { tabType: TabType.TERMINAL, tabId: 'term-close' },
-      worktreeAction: WorktreeAction.KEEP,
+      worktreeAction: WorktreeAction.UNSPECIFIED,
     }))
   })
 

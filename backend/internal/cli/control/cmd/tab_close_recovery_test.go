@@ -154,7 +154,6 @@ func newTabCloseLayoutFixture(t *testing.T) tabCloseLayoutFixture {
 	require.NoError(t, st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
 		ID:          workspaceID,
 		OwnerUserID: owner,
-		Title:       "close workspace",
 		RootNodeID:  rootNodeID,
 	}))
 	require.NoError(t, st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
@@ -550,6 +549,6 @@ func TestTileCloseWithTabsSubmitsOneAdmittedCommand(t *testing.T) {
 	assert.Nil(t, snap.Nodes[right])
 	assert.ElementsMatch(t, []string{parent, child}, worker.closed())
 	for _, closeReq := range worker.recordedCloseReqs() {
-		assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP, closeReq.GetWorktreeAction())
+		assert.Equal(t, leapmuxv1.WorktreeAction_WORKTREE_ACTION_UNSPECIFIED, closeReq.GetWorktreeAction(), "nobody asked the user")
 	}
 }

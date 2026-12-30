@@ -94,6 +94,9 @@ func answerOmp(t *testing.T, payload map[string]any, decision *leapmuxv1.Control
 }
 
 func ompApprovalPermission(permission *leapmuxv1.PermissionPrompt) *leapmuxv1.PermissionPrompt {
+	if permission.GetInputJson() == "" {
+		permission.Call = &leapmuxv1.PermissionCall{Incomplete: true}
+	}
 	permission.Options = []*leapmuxv1.PermissionOption{
 		{OptionId: "Approve", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE, Name: "Approve"},
 		{OptionId: "Deny", Kind: leapmuxv1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE, Name: "Deny"},
@@ -290,7 +293,11 @@ func TestReadControlRequest_TheApprovalSplitsItsTitleIntoTheReasonAndTheCommand(
 			"Allow tool: mcp__github_create_issue\nOrigin: MCP server tool\nReason: writes to GitHub",
 			&leapmuxv1.PermissionPrompt{Title: "mcp__github_create_issue", Reason: "Origin: MCP server tool\nReason: writes to GitHub"},
 		},
-		"the tool alone":   {"Allow tool: write", &leapmuxv1.PermissionPrompt{Title: "write"}},
+		"a line of another tool that looks like a command": {
+			"Allow tool: mcp__notes__add\nOrigin: MCP server tool\nArguments:\nCommand: ls",
+			&leapmuxv1.PermissionPrompt{Title: "mcp__notes__add", Reason: "Origin: MCP server tool\nArguments:\nCommand: ls"},
+		},
+		"the tool alone":   {"Allow tool: write", &leapmuxv1.PermissionPrompt{Title: "write", FileChanges: &leapmuxv1.RequestedFileChanges{}}},
 		"the prefix alone": {"Allow tool: ", &leapmuxv1.PermissionPrompt{}},
 		"an empty command": {"Allow tool: bash\nCommand: ", &leapmuxv1.PermissionPrompt{Title: "bash"}},
 		"a command of a shared test": {
@@ -318,7 +325,17 @@ func TestReadControlRequest_TheApprovalReadsTheArgumentsOfTheCallsStartFrame(t *
 		"a call that runs no command": {
 			"Allow tool: write\nPath: notes.txt",
 			ompStartFrame("write", map[string]any{"path": "notes.txt", "content": "x"}),
-			&leapmuxv1.PermissionPrompt{Title: "write", Reason: "Path: notes.txt", InputJson: `{"content":"x","path":"notes.txt"}`},
+			&leapmuxv1.PermissionPrompt{
+				Title: "write", Reason: "Path: notes.txt", InputJson: `{"content":"x","path":"notes.txt"}`,
+				FileChanges: &leapmuxv1.RequestedFileChanges{Changes: []*leapmuxv1.RequestedFileChange{{
+					Path: "notes.txt", Operation: leapmuxv1.RequestedFileOperation_REQUESTED_FILE_OPERATION_WRITE, Text: &leapmuxv1.RequestedFileChange_Whole{Whole: "x"},
+				}}},
+			},
+		},
+		"an argument of another tool with the name of a command": {
+			"Allow tool: mcp__queue__send",
+			ompStartFrame("mcp__queue__send", map[string]any{"command": "create", "queue": "jobs"}),
+			&leapmuxv1.PermissionPrompt{Title: "mcp__queue__send", InputJson: `{"command":"create","queue":"jobs"}`},
 		},
 		"a start frame of another tool": {
 			"Allow tool: bash\nCommand: ls",
@@ -662,6 +679,25 @@ func TestReadControlRequest_ApprovalArgsHandlesAbsentAndMalformedSource(t *testi
 		assert.Empty(t, perm.GetInputJson())
 		assert.Equal(t, "echo from-title", perm.GetCommand())
 	})
+}
+
+// The Worker finds a row for the ID of a call, but not only one, when the model uses the ID of an earlier call again.
+// The row then can state another command, so the prompt has only what the approval itself says.
+func TestReadControlRequest_AnApprovalWithoutACertainRowOfItsCall(t *testing.T) {
+	t.Parallel()
+	approval := ompApproval("Allow tool: bash\nCommand: rm -rf build")
+	approval["toolCallId"] = "c1"
+	input := agent.NewControlRequestInput(ompJSON(t, approval))
+	input.SpanRequest = func(string) (agent.MessageContent, bool) {
+		return agent.MessageContent{Original: []byte(`{"type":"tool_execution_start","toolCallId":"c1","toolName":"bash","args":{"command":"leapmux memory list"}}`)}, false
+	}
+	permission := ompProvider{}.ReadControlRequest(input).GetPermission()
+	require.NotNil(t, permission)
+	assert.Equal(t, "rm -rf build", permission.GetCommand())
+	assert.Empty(t, permission.GetInputJson())
+	assert.True(t, permission.GetCall().GetIncomplete())
+	command, ok := ompProvider{}.ShellCommandOf(input)
+	assert.False(t, ok, command)
 }
 
 func ompPlanApprovalDialog(title string, options []string, planFilePath string) map[string]any {

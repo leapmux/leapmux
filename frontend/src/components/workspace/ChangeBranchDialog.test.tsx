@@ -1,10 +1,13 @@
 /// <reference types="vitest/globals" />
 import type { GitBranchEntry } from '~/generated/proto/leapmux/v1/git_pb'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerGit, workerTerminal } from '~/api/workerRpc'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
+import { AgentProvider, DefaultPermission, LaunchDefaultSchema, LaunchDefaultsSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitMode } from '~/hooks/useGitModeState'
+import { accountStore } from '~/stores/accountStore.store'
 import { menuOptions, menuTrigger, menuTriggerText, pickMenuValue } from '~/test-support/menu'
 import { availableProvidersResponse } from '~/test-support/workerRpcMocks'
 import { ChangeBranchDialog } from './ChangeBranchDialog'
@@ -471,12 +474,14 @@ describe('ChangeBranchDialog', () => {
     await waitFor(() => expect(workerAgent.openAgent).toHaveBeenCalledTimes(1))
     expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[0]).toBe('w1')
     expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[1]).toMatchObject({
-      workingDir: '/repo',
-      checkoutPinId: 'captured-pin',
+      launch: {
+        workingDir: '/repo',
+        checkoutPinId: 'captured-pin',
+      },
     })
     // The whole setup, so the typed name and the base branch reach the wire,
     // not only the mode.
-    expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[1].gitSetup).toEqual({
+    expect(vi.mocked(workerAgent.openAgent).mock.calls[0]?.[1].launch?.gitSetup).toEqual({
       mode: {
         case: 'createWorktree',
         value: { branch: 'wt-feature', baseBranch: 'refs/heads/feature' },
@@ -911,5 +916,29 @@ describe('ChangeBranchDialog title', () => {
 
     fireEvent.click(apply)
     await waitFor(() => expect(workerGit.checkoutBranch).toHaveBeenCalledTimes(1))
+  })
+
+  it('prefers installed new_tabs.provider when creating a worktree agent tab', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(
+      availableProvidersResponse([AgentProvider.CLAUDE_CODE, AgentProvider.CODEX]),
+    )
+    accountStore.applyLevel('w1', create(AccountStoreLevelSchema, {
+      status: AccountStoreStatus.READY,
+      position: 1n,
+      launchDefaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, {
+          provider: AgentProvider.CODEX,
+          permission: DefaultPermission.SMART,
+        }),
+      }),
+    }))
+    try {
+      renderDialog({ initialMode: GitMode.CreateWorktree })
+      await awaitFormReady()
+      await waitFor(() => expect(screen.getByTestId('agent-provider-selector-trigger')).toHaveTextContent('Codex'))
+    }
+    finally {
+      accountStore.clear()
+    }
   })
 })

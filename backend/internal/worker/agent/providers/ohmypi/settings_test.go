@@ -137,7 +137,7 @@ func TestFastModeLocalCommandRefreshesState(t *testing.T) {
 		}
 		return &rigReply{Data: json.RawMessage(`{"fastModeEnabled":true}`)}
 	})
-	_, err := r.agent.SendInput("/fast on", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "/fast on"})
 	require.NoError(t, err)
 	r.waitForCommand(CommandGetState, 1)
 	waitFor(t, func() bool { return r.agent.SettingsSnapshot().ConfirmedOptions()["fastMode"] == "true" })
@@ -262,7 +262,8 @@ func TestSettingsSnapshotConfirmsTheRunningValues(t *testing.T) {
 	result := r.agent.SettingsSnapshot()
 	assert.True(t, result.AppliedLive)
 	assert.Equal(t, optionmap.Map{
-		agent.OptionIDModel: "mock/mock-model", agent.OptionIDEffort: "high", agent.OptionIDPermissionMode: "write",
+		agent.OptionIDModel: "mock/mock-model", agent.OptionIDEffort: "high",
+		contracts.OhMyPiOptionMode: contracts.OhMyPiModeDefault, agent.OptionIDPermissionMode: "write",
 		OptionOutputStyle: "auto",
 		OptionFastMode:    "false",
 	}, result.ConfirmedOptions())

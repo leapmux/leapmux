@@ -194,7 +194,7 @@ func TestEventStream_ATabThatMoves(t *testing.T) {
 		assert.Equal(t, "ws-2", h.next().WorkspaceID, "the tab stays in the stream, in its new workspace")
 	})
 	t.Run("out of the watched workspace", func(t *testing.T) {
-		h := startStreamHarness(t, streamHarnessOptions{workspace: "ws-1"})
+		h := startStreamHarness(t, streamHarnessOptions{workspace: "ws-1", kinds: kindsWithoutTitles()})
 		hub := h.session()
 		hub.send(snapshotEvent([]string{"ws-1"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
 		a := h.worker("worker-A")
@@ -321,7 +321,7 @@ func TestEventStream_TheHubStreamThatDropsPrintsAGap(t *testing.T) {
 	gap := h.next()
 	assert.Equal(t, kindStreamGap, gap.Kind)
 	assert.Equal(t, "hub", gap.Source)
-	assert.Equal(t, []string{kindWorkspaceRenamed}, gap.Lost)
+	assert.Empty(t, gap.Lost)
 	assert.Empty(t, gap.TabIDs)
 
 	var got []string
@@ -749,19 +749,20 @@ func TestEventStream_EarlyLiveAgentEventDoesNotSuppressOtherFieldInAgentLevel(t 
 }
 
 func TestEventStream_KindFilterSkipsUnneededWorkerFeeds(t *testing.T) {
-	t.Run("workspace-only opens no worker feed and emits ready immediately", func(t *testing.T) {
+	t.Run("workspace-only opens the feed of one worker for the titles", func(t *testing.T) {
 		h := startStreamHarness(t, streamHarnessOptions{kinds: []string{"workspace"}})
 		h.session().send(snapshotEvent([]string{"ws-1"},
 			agentTabRecord("ag-1", "ws-1", "worker-A"),
 			terminalTabRecord("tm-1", "ws-1", "worker-B"),
 		))
-		notice := h.nextNotice()
-		assert.Contains(t, notice, " stream.ready watching 1 workspace and 2 tabs on 0 workers")
+		a := h.worker("worker-A")
+		req := receive(t, h.ctx, a.priv.opened)
+		assert.Equal(t, []leapmuxv1.WorkerStateDomain{leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ACCOUNT_STORE}, req.GetDomains())
+		h.bringLive(a)
+		assert.Contains(t, h.nextNotice(), " stream.ready watching 1 workspace and 2 tabs on 1 worker")
 		select {
-		case <-h.worker("worker-A").priv.opened:
-			t.Fatal("workspace-only filter opened a worker stream on worker-A")
 		case <-h.worker("worker-B").priv.opened:
-			t.Fatal("workspace-only filter opened a worker stream on worker-B")
+			t.Fatal("one worker has every title, so worker-B needs no stream")
 		default:
 		}
 	})
@@ -1000,4 +1001,139 @@ func TestEventStream_TabScopeReconnectWorkspaceDeletedEmitsWorkspaceDeleted(t *t
 	assert.Equal(t, "ws-1", closed.WorkspaceID)
 	assert.Equal(t, "its workspace was deleted", closed.Summary)
 	assert.True(t, closed.Reconciled)
+}
+
+// startArchiveStream brings a stream live that watches ag-1 of ws-1 on worker-A. ws-2 stays
+// active in every test, and ws-old is archived before the stream starts.
+func startArchiveStream(t *testing.T, opts streamHarnessOptions) (*streamHarness, *fakeHubSession) {
+	t.Helper()
+	opts.kinds = kindsWithoutTitles()
+	opts.titles = map[string]string{"ws-1": "ws-1", "ws-2": "ws-2", "ws-old": "ws-old"}
+	h := startStreamHarness(t, opts)
+	hub := h.session()
+	hub.send(archiveSnapshotEvent([]string{"ws-1", "ws-2"}, []string{"ws-old"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	a := h.worker("worker-A")
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
+	h.requireReady()
+	return h, hub
+}
+
+// An archive takes the workspace out of the snapshot, but its tabs still exist. So the
+// stream prints no tab event for them, and it stops their feeds.
+func TestEventStream_ArchiveUnarchiveAndDelete(t *testing.T) {
+	h, hub := startArchiveStream(t, streamHarnessOptions{})
+	a := h.worker("worker-A")
+
+	hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-old", "ws-1"}))
+	archived := h.next()
+	assert.Equal(t, kindWorkspaceArchived, archived.Kind, "summary: %s", archived.Summary)
+	assert.Equal(t, "ws-1", archived.WorkspaceID)
+	assert.Equal(t, "ws-1", archived.Title)
+	assert.False(t, archived.Reconciled)
+	receive(t, h.ctx, a.priv.cancelled)
+
+	hub.send(archiveDeltaEvent([]string{"ws-1", "ws-2"}, []string{"ws-old"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	unarchived := h.next()
+	assert.Equal(t, kindWorkspaceUnarchived, unarchived.Kind, "a tab event must not stand before it: %s", unarchived.Summary)
+	assert.Equal(t, "ws-1", unarchived.WorkspaceID)
+	assert.Equal(t, "ws-1", unarchived.Title)
+	receive(t, h.ctx, a.priv.opened)
+	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
+	assert.Equal(t, []string{kindAgentStatus, kindAgentActivity}, []string{h.next().Kind, h.next().Kind},
+		"the tab prints no tab.opened, but it prints the state that the archive hid")
+	a.priv.push(agentTurnEndPrivateEvent("ag-1"))
+	assert.Equal(t, kindAgentTurnEnd, h.next().Kind)
+
+	hub.send(archiveDeltaEvent([]string{"ws-1", "ws-2", "ws-old"}, nil, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	assert.Equal(t, kindWorkspaceUnarchived, h.next().Kind, "ws-old was archived when the stream started")
+
+	hub.send(archiveDeltaEvent([]string{"ws-1", "ws-2"}, []string{"ws-old"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	assert.Equal(t, kindWorkspaceArchived, h.next().Kind)
+	hub.send(archiveDeltaEvent([]string{"ws-1", "ws-2"}, nil, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	deleted := h.next()
+	assert.Equal(t, kindWorkspaceDeleted, deleted.Kind, "a deleted workspace has no sidebar item, also when it was archived")
+	assert.Equal(t, "ws-old", deleted.WorkspaceID)
+
+	hub.send(archiveDeltaEvent([]string{"ws-2"}, nil))
+	assert.Equal(t, kindTabClosed, h.next().Kind)
+	assert.Equal(t, kindWorkspaceDeleted, h.next().Kind, "an active workspace without an item was deleted")
+	h.requireQuiet()
+}
+
+// A delta can carry the layout without the workspaces. Its sections already state the archive.
+func TestEventStream_ALayoutThatArrivesBeforeTheWorkspacesPrintsNoTabClosed(t *testing.T) {
+	h, hub := startArchiveStream(t, streamHarnessOptions{})
+	event := archiveDeltaEvent([]string{"ws-2"}, []string{"ws-old", "ws-1"})
+	event.GetDelta().Workspaces = nil
+	hub.send(event)
+	assert.Equal(t, kindWorkspaceArchived, h.next().Kind)
+	hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-old", "ws-1"}))
+	hub.send(archiveDeltaEvent([]string{"ws-2", "ws-1"}, []string{"ws-old"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+	assert.Equal(t, kindWorkspaceUnarchived, h.next().Kind, "the second delta repeats the archive, so it prints nothing")
+}
+
+// --workspace and --tab stay with an archived workspace, and end when it is deleted.
+func TestEventStream_AScopeInAnArchivedWorkspace(t *testing.T) {
+	t.Run("--workspace", func(t *testing.T) {
+		h, hub := startArchiveStream(t, streamHarnessOptions{workspace: "ws-1"})
+		hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-old", "ws-1"}))
+		assert.Equal(t, kindWorkspaceArchived, h.next().Kind)
+		hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-1"}))
+		hub.send(archiveDeltaEvent([]string{"ws-1", "ws-2"}, nil, agentTabRecord("ag-1", "ws-1", "worker-A")))
+		assert.Equal(t, kindWorkspaceUnarchived, h.next().Kind, "the deletion of ws-old is outside the scope")
+		hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-1"}))
+		assert.Equal(t, kindWorkspaceArchived, h.next().Kind)
+		hub.send(archiveDeltaEvent([]string{"ws-2"}, nil))
+		assert.Equal(t, kindWorkspaceDeleted, h.next().Kind)
+		require.NoError(t, h.result())
+	})
+	t.Run("--workspace of a workspace that is already archived", func(t *testing.T) {
+		h := startStreamHarness(t, streamHarnessOptions{workspace: "ws-old"})
+		hub := h.session()
+		hub.send(archiveSnapshotEvent([]string{"ws-1"}, []string{"ws-old"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+		assert.Equal(t, 0, h.requireReady().Tabs)
+		hub.send(archiveDeltaEvent([]string{"ws-1", "ws-old"}, nil))
+		assert.Equal(t, kindWorkspaceUnarchived, h.next().Kind)
+	})
+	t.Run("--tab", func(t *testing.T) {
+		h, hub := startArchiveStream(t, streamHarnessOptions{tabID: "ag-1"})
+		a := h.worker("worker-A")
+		hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-old", "ws-1"}))
+		receive(t, h.ctx, a.priv.cancelled)
+		hub.send(archiveDeltaEvent([]string{"ws-1", "ws-2"}, []string{"ws-old"}, agentTabRecord("ag-1", "ws-1", "worker-A")))
+		receive(t, h.ctx, a.priv.opened)
+		h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
+		a.priv.push(agentTurnEndPrivateEvent("ag-1"))
+		// --tab prints only the events of the tab, so the archive itself prints nothing.
+		for _, want := range []string{kindAgentStatus, kindAgentActivity, kindAgentTurnEnd} {
+			assert.Equal(t, want, h.next().Kind)
+		}
+		hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-old", "ws-1"}))
+		receive(t, h.ctx, a.priv.cancelled)
+		hub.send(archiveDeltaEvent([]string{"ws-2"}, []string{"ws-old"}))
+		last := h.next()
+		assert.Equal(t, kindTabClosed, last.Kind)
+		assert.Equal(t, "ag-1", last.TabID)
+		assert.Equal(t, "its workspace was deleted", last.Summary)
+		require.NoError(t, h.result())
+	})
+}
+
+func TestEventStream_AnArchiveDuringAHubOutageIsReconciled(t *testing.T) {
+	var reconnect *quartz.Trap
+	h, hub := startArchiveStream(t, streamHarnessOptions{beforeRun: func(clock *quartz.Mock) {
+		reconnect = trapNewTimer(t, clock, hubReconnectTimerTag)
+	}})
+	hub.end(errors.New("hub drop"))
+	assert.Equal(t, kindStreamUnavailable, h.next().Kind)
+	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
+	h.session().send(archiveSnapshotEvent([]string{"ws-2", "ws-old"}, []string{"ws-1"}))
+	assert.Equal(t, kindStreamGap, h.next().Kind)
+	for _, want := range []struct{ kind, workspace string }{{kindWorkspaceUnarchived, "ws-old"}, {kindWorkspaceArchived, "ws-1"}} {
+		ev := h.next()
+		assert.Equal(t, want.kind, ev.Kind, ev.Summary)
+		assert.Equal(t, want.workspace, ev.WorkspaceID)
+		assert.True(t, ev.Reconciled)
+	}
 }

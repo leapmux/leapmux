@@ -3,7 +3,7 @@ title: "Preguntas frecuentes"
 description: "Respuestas breves a preguntas habituales: precio, suscripciones, telemetría, equipos y agentes compatibles, worktrees, teléfonos, otras máquinas y datos."
 type: docs
 weight: 5
-source_blob: 2a92f1816cbad3f3908517138c62c29758efb96b
+source_blob: 05dda64ec972fcbce79b75706a9f100e90b42e3f
 ---
 
 Esta página ofrece respuestas breves a preguntas habituales. Cada respuesta enlaza a la página con los detalles.
@@ -86,7 +86,7 @@ Un worktree nuevo contiene solo los archivos incluidos en sus commits, y LeapMux
 
 ### ¿Cómo envío al agente comentarios sobre un cambio? {#how-do-i-send-comments-on-a-change-to-the-agent}
 
-Abra el diff, seleccione las líneas y cítelas en su mensaje con una nota. La página [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/) muestra cada paso.
+Abra el diff, seleccione las líneas, haga clic en **Comment** y escriba su comentario. Un solo botón envía todos sus comentarios al agente. La página [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/) muestra cada paso.
 
 ### ¿Cómo muestro al agente un botón que no funciona? {#how-do-i-show-the-agent-a-broken-button}
 
@@ -98,7 +98,7 @@ LeapMux no tiene ninguna función para los pull requests. Pida al agente que abr
 
 ### ¿Cómo sé si un agente me necesita? {#how-do-i-know-that-an-agent-needs-me}
 
-La barra lateral izquierda enumera cada pestaña que espera una respuesta de usted, y `⇧⌘A` / `Ctrl+Shift+A` le lleva a la siguiente. LeapMux también reproduce un sonido cuando un agente termina o le pregunta algo. No envía notificaciones push a un teléfono. Consulte [Espacios de trabajo](/docs/workspace/workspaces/#see-which-tabs-need-you).
+La barra lateral izquierda enumera cada pestaña que espera una respuesta de usted, y `⇧⌘A` / `Ctrl+Shift+A` le lleva a la siguiente. LeapMux también reproduce un sonido cuando un agente termina o le pregunta algo. No envía notificaciones push a un teléfono. Consulte [Pestañas que requieren su atención](/docs/workspace/attention/).
 
 ### ¿Cómo elimino los worktrees antiguos que llenan mi disco? {#how-do-i-remove-old-worktrees-that-fill-my-disk}
 

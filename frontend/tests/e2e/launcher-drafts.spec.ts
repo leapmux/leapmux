@@ -22,7 +22,7 @@ import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
-import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspaceViaUI, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspace, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 
 const executeLayoutPath = procedureOf(LayoutService.method.executeLayoutCommands)
@@ -231,7 +231,7 @@ test('does not restore edited text or a delayed launch after the account changes
       await logoutViaUI(owner)
       await submitLoginForm(owner, 'newuser', 'password123')
       await expect(appMenuTrigger(owner)).toBeVisible()
-      await createEmptyWorkspaceViaUI(owner)
+      await createEmptyWorkspace(owner)
       expect(await owner.evaluate(() => performance.timeOrigin)).toBe(documentStart)
       const current = await activeWorkspaceId(owner)
       try {

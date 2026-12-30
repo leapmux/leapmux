@@ -39,11 +39,14 @@ func fastModeGroup(current string) *leapmuxv1.AvailableOptionGroup {
 func Registration() agent.Registration {
 	return viewerRegistration(agent.Registration{
 		SharedGateway:       newGatewayOperator(),
+		Memory:              agent.MemorySupport{StartText: agent.MemoryStartWithInput},
+		OwnMemory:           agent.OwnMemory{Notes: agent.NoteReaderFunc(readNotes)},
 		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES,
 		Plugin:              hermesProvider{},
 		Start:               Start,
 		ProbeCatalog:        ProbeCatalog,
+		UntrustFolder:       untrustFolder,
 		Locator:             hermesLocator,
 		OptionGroups:        []*leapmuxv1.AvailableOptionGroup{permissionModeGroup("")},
 		AdditionalOptionIDs: []string{agent.OptionIDEffort, contracts.HermesOptionFastMode},

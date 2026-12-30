@@ -28,6 +28,8 @@ func TestInterruptErrorPreservesTheFailureClass(t *testing.T) {
 		{"cancellation", context.Canceled, codes.Canceled, "context canceled"},
 		{"deadline", context.DeadlineExceeded, codes.DeadlineExceeded, "deadline exceeded"},
 		{"transport failure", errors.New("native stop transport failed"), codes.Internal, "native stop transport failed"},
+		{"closed tab", errAgentPublicationClosed, codes.NotFound, "the agent tab is closed"},
+		{"own text", &rpcStatusError{code: codes.FailedPrecondition, message: "press Interrupt again", cause: agent.ErrAgentNotFound}, codes.FailedPrecondition, "press Interrupt again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

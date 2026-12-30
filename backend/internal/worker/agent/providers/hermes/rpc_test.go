@@ -312,7 +312,7 @@ func TestTheAgentEndsWhenTheGatewayStaysUnreachable(t *testing.T) {
 	require.Len(t, ends, 1)
 	assert.Equal(t, agent.MessageCompletionError, ends[0].Completion)
 	assert.Empty(t, r.gateway.called(methodSessionInterrupt), "nothing reaches a gateway that is gone")
-	_, err = r.agent.SendInput("Hi", nil)
+	_, err = r.agent.SendInput(agent.Input{Text: "Hi"})
 	assert.ErrorIs(t, err, errAgentStopped)
 }
 

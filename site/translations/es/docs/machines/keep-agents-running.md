@@ -3,7 +3,7 @@ title: "Qué se detiene y qué sigue en marcha"
 description: "Qué ocurre con agentes, terminales y mensajes en cola al cerrar la ventana, salir, suspender el equipo o cerrar sesión, y dos formas de mantenerlos en marcha."
 type: docs
 weight: 1
-source_blob: 91c90e5380e0cfee897deefd32b744e56a11bb88
+source_blob: 504c227db7a932e3d93e84b06606bddc8314f3b2
 ---
 
 Esta página indica qué acciones detienen sus agentes y terminales, qué se recupera después y cómo mantenerlos en marcha.
@@ -58,6 +58,7 @@ Cuando LeapMux vuelve a iniciarse, restaura su trabajo:
 - **Mensajes en cola:** Permanecen en la cola del agente. Una cola que usted pausó sigue en pausa.
 - **Terminales:** La pestaña muestra su última pantalla. Presione `Enter` para iniciar un shell nuevo. LeapMux no vuelve a ejecutar el comando anterior.
 - **Pestañas de navegador:** La pestaña vuelve a abrir su última dirección cuando usted la usa. Sus demás páginas y las sesiones iniciadas se pierden. Ocurre lo mismo cuando nadie usa una pestaña de navegador en esa máquina durante 15 minutos. Consulte [Pestañas de navegador](/docs/workspace/browser/).
+- **Automatizaciones:** Las programaciones y comprobaciones se reanudan en el Worker cuando vuelve a iniciarse. El ajuste **Missed** de la automatización decide si una programación omitida inicia una ejecución. Consulte [Automatizaciones](/docs/automations/).
 - **Archivos:** Cuando LeapMux se detiene, no cambia ningún archivo. El trabajo de un agente permanece en su carpeta o worktree.
 
 LeapMux no inicia un agente cuyo último inicio falló. La pestaña del agente muestra el error. Consulte [Reiniciar, reanudar y bifurcar](/docs/agents/restart-and-fork/).

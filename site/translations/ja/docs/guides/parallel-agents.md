@@ -3,7 +3,7 @@ title: "エージェントを並列で実行する"
 description: "1つのタスクを2つのエージェントに分担させ、それぞれに専用のGit worktreeを用意します。質問に答え、両方の結果をレビューしてマージし、最後に後片付けをします。"
 type: docs
 weight: 1
-source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
+source_blob: 8ba5ffbf09d83589914692b9dff54338cafb7c75
 ---
 
 このガイドでは、1つのタスクを、同時に作業する2つのエージェントに分担させます。各エージェントは、専用のGit worktreeを使います。Git worktreeは、専用のブランチを持つ別のフォルダーです。そのため、エージェントが互いのファイルを上書きすることはありません。
@@ -63,7 +63,11 @@ source_blob: 83a72af62bc7e9dae5fd1e52486eafcaee251f11
 Check that npm test passes on the combined result. Tell me what is ready to merge.
 ```
 
-新しいエージェントは、調整役のエージェントの下に子タブとして開きます。調整役のエージェントは、新しいエージェントからの定型的な質問に答え、その変更をレビューし、リスクのある操作の前にはユーザーに確認します。
+新しいエージェントは、調整役のエージェントの下に子タブとして開きます。調整役のエージェントは、新しいエージェントからの定型的な質問に答え、その変更をレビューし、リスクのある操作の前にはユーザーに確認します。複数のエージェントを設定した[ロール](/docs/workspace/shared-memory/#give-an-agent-a-role)を定義している場合は、そのロールを使って複数のエージェントにアプローチを比較させることもできます。
+
+```text
+/leapmux-council --role Architect Compare Redis and in-memory storage for the login rate limit.
+```
 
 {{< video-clip src="agent-team" alt="1つのエージェントが自分のタイルをグリッドに分割し、3つのエージェントを子タブとして、それぞれ専用のGit worktreeで起動するアニメーション。子タブがサイドバーで最初のエージェントの下に並び、それぞれがファイルを編集し、最初のエージェントが結果を報告する様子" caption="1つのエージェントがほかの3つを起動し、完了を待って、結果を報告します。" >}}
 
@@ -74,13 +78,13 @@ Check that npm test passes on the combined result. Tell me what is ready to merg
 両方のエージェントを起動し、IDを保存します。
 
 ```sh
-A=$(leapmux agent open --provider claude --worktree rate-limit --base main --prefer-permissions smart -q \
+A=$(leapmux agent open --provider claude --worktree rate-limit --base main -q \
   --message "Add a rate limit to the login endpoint in src/, with tests. Install the dependencies first, run npm test, and commit.")
-B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main --prefer-permissions smart -q \
+B=$(leapmux agent open --provider codex --worktree rate-limit-docs --base main -q \
   --message "Describe the rate limit of the login endpoint in docs/login.md, and commit.")
 ```
 
-`--prefer-permissions smart`を付けると、エージェントからの質問が減ります。詳細については、「[権限と承認](/docs/agents/permissions/)」を参照してください。
+各エージェントは[起動時のデフォルト](/docs/agents/permissions/#launch-defaults)（デフォルトは**Smart**の権限）で起動するため、エージェントからの質問が減ります。詳細については、「[権限と承認](/docs/agents/permissions/)」を参照してください。
 
 各エージェントが作業を終えるか、回答を必要とするまで待ちます。
 

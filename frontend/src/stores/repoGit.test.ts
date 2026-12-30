@@ -1,9 +1,11 @@
+import type { GitBranchChange } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { GitRepoStatusSchema } from '~/generated/proto/leapmux/v1/common_pb'
-import { GetGitFileStatusResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GetGitFileStatusResponseSchema, GitBranchChangeSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   applyFullGitStatusUpsert,
+  byReviewRisk,
   findCanonicalRepoKey,
   focusedRepoKeyFromTab,
   gitStatusProbePath,
@@ -80,6 +82,7 @@ describe('hasPreservableRepoGitState', () => {
       branch: 'main',
       repoRoot: '',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 0,
       behind: 0,
@@ -108,6 +111,7 @@ describe('hasPreservableRepoGitState', () => {
       branchPinnedUntilRefresh: true,
       repoRoot: '',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 0,
       behind: 0,
@@ -268,6 +272,7 @@ describe('protoToRepoGitPatch', () => {
       toplevel: '/repo',
       branch: 'feature',
       originUrl: '',
+      repositoryKey: '',
       isWorktree: false,
       ahead: 2,
       behind: 0,
@@ -414,12 +419,14 @@ describe('upsertRepoGitFromProtoStatus', () => {
       toplevel: '/repo',
       branch: 'main',
       originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
       ahead: 2,
     }), { migrateErrorHintFrom: orphanKey })
 
     const key = repoKey('w1', '/repo')
     expect(store.get(key)?.errorHint).toBe('')
     expect(store.get(key)?.originUrl).toBe('git@example.com:o/r.git')
+    expect(store.get(key)?.repositoryKey).toBe('example.com/o/r')
 
     upsertRepoGitFromProtoStatus(store, 'w1', create(GitRepoStatusSchema, {
       toplevel: '/repo',
@@ -486,6 +493,7 @@ describe('repoGitView', () => {
       toplevel: '/repo',
       branch: 'main',
       originUrl: 'git@example.com:o/r.git',
+      repositoryKey: 'example.com/o/r',
       isWorktree: true,
       ahead: 2,
       behind: 1,
@@ -500,6 +508,7 @@ describe('repoGitView', () => {
     expect(view.key).toBe('w1\x00/repo')
     expect(view.branchLabel).toBe('main')
     expect(view.originUrl).toBe('git@example.com:o/r.git')
+    expect(view.repositoryKey).toBe('example.com/o/r')
     expect(view.isWorktree).toBe(true)
     expect(view.ahead).toBe(2)
     expect(view.behind).toBe(1)
@@ -529,6 +538,7 @@ describe('repoGitView', () => {
     expect(view.toplevel).toBe('/repo')
     expect(view.branchLabel).toBeUndefined()
     expect(view.originUrl).toBeUndefined()
+    expect(view.repositoryKey).toBeUndefined()
     expect(view.isGitRepo).toBe(false)
     expect(view.diffStats).toEqual({ added: 0, deleted: 0, untracked: 0 })
   })
@@ -587,5 +597,31 @@ describe('repoGitView', () => {
     const view = repoGitView({ workerId: 'w1', gitToplevel: '/work/app-wt' }, store)
     expect(view.branchLabel).toBe('hotfix-2')
     expect(view.repoRoot).toBe('/work/app')
+  })
+})
+
+describe('byReviewRisk', () => {
+  const file = (path: string, linesAdded = 1, linesDeleted = 0) => create(GitBranchChangeSchema, { path, linesAdded, linesDeleted })
+  const order = (files: GitBranchChange[]) => files.toSorted(byReviewRisk).map(f => f.path)
+
+  it('puts schemas first, then the build, the source, the tests, and the documents', () => {
+    const groups = [
+      ['db/00001_initial.sql', 'proto/v1/git.proto', 'contracts/wire.json'],
+      ['Taskfile.yaml', 'docker/Dockerfile.dev', '.github/workflows/ci.yaml', 'bun.lock', 'backend/go.sum', 'web/package-lock.json'],
+      ['src/app.ts', 'package.json', 'src/contest.go', 'src/latest.ts'],
+      ['src/app.test.ts', 'src/scope_test.go', 'tests/e2e/login.ts', 'testdata/case.json', 'pkg/test_login.py', 'src/app.spec.tsx'],
+      ['README.md', 'docs/guide.html', 'site/intro.mdx'],
+    ]
+    const paths = groups.flat()
+    const position = new Map(order(paths.toReversed().map(path => file(path))).map((path, i) => [path, i]))
+    let first = 0
+    for (const group of groups) {
+      expect(group.map(path => position.get(path)!).toSorted((a, b) => a - b)).toEqual(group.map((_, i) => first + i))
+      first += group.length
+    }
+  })
+
+  it('puts the file with more changed lines first in a group, and then the path', () => {
+    expect(order([file('b.ts', 3, 3), file('a.ts', 1), file('c.ts', 0, 9), file('Z.ts', 1)])).toEqual(['c.ts', 'b.ts', 'Z.ts', 'a.ts'])
   })
 })

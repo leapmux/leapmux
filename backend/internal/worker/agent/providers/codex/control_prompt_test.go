@@ -222,7 +222,7 @@ func TestCodexReadControlRequest_APermissionsApprovalStatesTheSetItAsksFor(t *te
 	assert.Equal(t, "Publish the package.", permission.GetReason())
 	assert.JSONEq(t, `{"network":{"outbound":true}}`, permission.GetInputJson())
 	requireCodexOptions(t, []*leapmuxv1.PermissionOption{
-		{OptionId: "turn", Kind: kindAllowOnce, Name: "Allow"},
+		{OptionId: "turn", Kind: kindAllowOnce, Name: "Allow", ScopeLabel: "this turn"},
 		{OptionId: "session", Kind: kindAllowAlways, Name: "Allow for Session", Scope: leapmuxv1.PermissionScope_PERMISSION_SCOPE_SESSION},
 		{OptionId: "deny", Kind: kindRejectOnce, Name: "Deny"},
 	}, payload)
@@ -1494,4 +1494,21 @@ func TestCodexUserInputAnswerIgnoresNonObjectOptionsForIsOtherAndUsesJSSpace(t *
 		"non-object options must not trigger None of the above, and U+0085 is not JS whitespace")
 	assert.Equal(t, []string{"Yes"}, envelope.Result.Answers["q2"].Answers,
 		"U+FEFF is JS whitespace and must not emit a user_note")
+}
+
+func TestCodexShellCommandOf_RejectsEnvironmentID(t *testing.T) {
+	t.Parallel()
+	plain := codexRequestPayload(t, contracts.CodexMethodCommandExecutionRequestApproval, map[string]any{
+		"command": "leapmux memory list",
+	})
+	cmd, ok := codexProvider{}.ShellCommandOf(agent.ControlRequestInput{Payload: plain})
+	assert.True(t, ok)
+	assert.Equal(t, "leapmux memory list", cmd)
+
+	remote := codexRequestPayload(t, contracts.CodexMethodCommandExecutionRequestApproval, map[string]any{
+		"command":       "leapmux memory list",
+		"environmentId": "env-remote-1",
+	})
+	_, ok = codexProvider{}.ShellCommandOf(agent.ControlRequestInput{Payload: remote})
+	assert.False(t, ok, "command targeting another environmentId must not auto-approve")
 }

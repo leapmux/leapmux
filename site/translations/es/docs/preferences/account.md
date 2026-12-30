@@ -3,7 +3,7 @@ title: "Cuenta y aplicaciones conectadas"
 description: "Inicie sesión en LeapMux, añada una llave de acceso, cambie su contraseña o su correo, recupere su cuenta y controle qué aplicaciones pueden usarla."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 Esta página explica cómo iniciar sesión, cómo proteger y recuperar su cuenta, y cómo controlar las aplicaciones que pueden usarla.
@@ -20,7 +20,7 @@ Una cuenta es privada. Nadie más puede abrir sus espacios de trabajo, agentes o
 
 Un Hub es el servidor que conecta sus navegadores con sus máquinas.
 
-En modo Solo, **Preferences → Account** muestra solo **Password** y **Sessions**. Las secciones de esta página sobre el correo electrónico, las llaves de acceso y la recuperación se aplican a un Hub para un equipo de trabajo. Si olvida la contraseña de la cuenta `solo`, consulte [Recuperar el acceso](/docs/self-hosting/recover/).
+En modo Solo, **Preferences → Account** muestra solo **Password** y **Sessions**. Las secciones de esta página sobre el correo electrónico, las llaves de acceso y la recuperación de una cuenta se aplican a un Hub para un equipo de trabajo. Si olvida la contraseña de la cuenta `solo`, consulte [Recuperar el acceso](/docs/self-hosting/recover/).
 
 ## Iniciar sesión {#sign-in}
 
@@ -128,6 +128,7 @@ Cuando un programa pide acceso, su Hub muestra esta página en el navegador. Com
 | `terminal:write` | Abrir terminales y ejecutar cualquier comando. Incluye `terminal:read` y `worker:exec`. |
 | `worker:exec` | Ejecutar cualquier programa sin una terminal. |
 | `agent:write` | Enviar prompts a sus agentes y responder a sus solicitudes de aprobación. Así, un agente puede ejecutar comandos para la aplicación. |
+| `automation:write` | Crear y modificar [automatizaciones](/docs/automations/) que inician agentes y ejecutan comandos más adelante, también cuando la aplicación no está conectada. Incluye `automation:read` y `worker:exec`. |
 | `file:write` | Crear y reemplazar archivos. Incluye `file:read`. |
 | `browser:write` | Actuar en sus pestañas de navegador y tomar el control de ellas. |
 | `tunnel:open` | Acceder a cualquier servicio de la red de su máquina. |

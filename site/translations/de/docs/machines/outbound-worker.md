@@ -3,7 +3,7 @@ title: "Einen Rechner ohne SSH-Zugang hinzufügen"
 description: "Führen Sie Agents hinter einer Firewall, unter Windows oder auf einem ständig laufenden Server aus: Rechner beim Hub registrieren und LeapMux dort starten."
 type: docs
 weight: 5
-source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
+source_blob: 33109230b5b24f4e5ce2c64132cc4b5665a398ac
 ---
 
 Fügen Sie einen Rechner hinzu, den Sie nicht mit `ssh` erreichen können, zum Beispiel eine Workstation im Büro oder einen Windows-Computer. Sie installieren LeapMux auf dem Rechner, und der Rechner verbindet sich von selbst mit Ihrem Hub. Sie müssen dort keinen Port öffnen.
@@ -103,6 +103,8 @@ Starten Sie einen neuen Agent. Klicken Sie im Launcher auf die Schaltfläche, di
 {{% /steps %}}
 
 Nach einem Netzwerkfehler oder einem Neustart verbindet sich der Rechner von selbst wieder.
+
+Ein neuer Rechner erhält [die Titel Ihrer Workspaces und das gemeinsame Gedächtnis](/docs/workspace/shared-memory/#where-leapmux-keeps-the-memory-and-the-titles) von einem Ihrer anderen Rechner. Lassen Sie einen davon online, bis **Preferences → Memory** den neuen Rechner als **Up to date** (aktuell) anzeigt.
 
 ## Über die Befehlszeile {#from-the-command-line}
 

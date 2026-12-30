@@ -126,6 +126,13 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 			isInterrupt := svc.Agents.Registry().IsInterrupt(dbAgent.AgentProvider, content)
+			// A raw message starts the program, and it is no input that continues an ended run.
+			if !isInterrupt {
+				if err := svc.refuseProgramStart(bgCtx(), caller, agentID); err != nil {
+					sendStatusError(sender, err)
+					return
+				}
+			}
 			var stop *agentStopRequest
 			target, err := func() (agent.StopTarget, error) {
 				unlock := svc.Agents.LockAgent(agentID)
@@ -323,14 +330,14 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		ended := svc.sessionTurnEnds(ctx, agents)
+		facts := svc.readAgentFacts(ctx, agents)
 		protoAgents := make([]*leapmuxv1.AgentInfo, 0, len(agents))
 		for i := range agents {
 			// agentToProto -> optionGroupsForAgent -> optionGroupsView already preloads the
 			// cached option-group catalog from the DB for an inactive agent (and decodes
 			// option_groups exactly once), so no separate PreloadCache is needed here -- a
 			// second one would decode and re-seed every closed agent's catalog redundantly.
-			protoAgents = append(protoAgents, svc.agentToProtoWithTurns(&agents[i], live[i], gitStatuses[i], ended))
+			protoAgents = append(protoAgents, svc.agentToProtoWithFacts(&agents[i], live[i], gitStatuses[i], facts))
 		}
 
 		sendProtoResponse(sender, &leapmuxv1.ListAgentsResponse{
@@ -819,6 +826,36 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				sendFailedPrecondition(sender, err.Error())
 				return
 			}
+			settings := r.GetSettings()
+			changesRole, repoRoleInstructions, err := svc.changesRole(bgCtx(), dbAgent, settings)
+			if err != nil {
+				sendMemoryError(sender, "change the role of an agent", err)
+				return
+			}
+			saveRole := func() bool {
+				if !changesRole {
+					return true
+				}
+				if err := svc.Queries.SetAgentRole(bgCtx(), db.SetAgentRoleParams{
+					RoleID:                     settings.GetRoleId(),
+					RepositoryRoleInstructions: repoRoleInstructions,
+					ID:                         agentID,
+				}); err != nil {
+					slog.Error("failed to save the role of an agent", "agent_id", agentID, "error", err)
+					sendInternalError(sender, "failed to save the role of the agent")
+					return false
+				}
+				return true
+			}
+			if settings.RoleId != nil && len(settings.GetOptions()) == 0 && settings.GetPermissionPreset() == leapmuxv1.PermissionPresetKind_PERMISSION_PRESET_KIND_UNSPECIFIED {
+				if !saveRole() {
+					return
+				}
+				unlock()
+				svc.publishAgentState(bgCtx(), agentID, "", 0)
+				sendProtoResponse(sender, &leapmuxv1.UpdateAgentSettingsResponse{})
+				return
+			}
 			provider := dbAgent.AgentProvider
 			// A permission preset is the provider's settings change under a standard
 			// name, so it joins the requested options before anything reads them.
@@ -887,13 +924,16 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// otherwise its first compare-and-swap is guaranteed to miss (the row already moved)
 			// and burns an extra re-read before converging.
 			pendingChanged := pending != dbAgent.PendingPermissionPreset
+			if !saveRole() {
+				return
+			}
 			dbAgent.Options = optimistic.options
 			dbAgent.PendingPermissionPreset = pending
 			unlock()
 
 			if !live {
 				svc.broadcastSettingsStatusChange(dbAgent)
-			} else if pendingChanged {
+			} else if pendingChanged || changesRole {
 				svc.publishAgentState(bgCtx(), agentID, "", 0)
 			}
 
@@ -981,95 +1021,14 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, dispatchTracked, svc.handleRestartAgent)
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure, dispatchTracked, svc.handleInspectAgentRestart)
 
-	// InterruptAgent sends a signal to the agent subprocess; the signal
-	// delivery must happen even if the requesting client disconnects mid-
-	// RPC. Dispatcher ctx is intentionally not threaded.
-	//
-	// The row read runs first, and the two halves of opening a stop follow it in
-	// the order each branch can supply them. A ROOT publishes the stop before it
-	// closes the queue, so no write stands between the press and the indicator
-	// stopping. A CHILD closes its queue first, because the id its stop publishes
-	// against is the OWNER's, which only the registry row below states.
-	//
-	// Only the missing-row exit opens neither half, and it is the one exit that
-	// needs neither: the handler's own existence probe passed, so a read that
-	// fails here means the row went away in between, and an agent with no row has
-	// no queue to close and no tab to publish to.
+	// The stop must reach the program even if the requesting client disconnects
+	// mid-RPC, so interruptAgentTurn gets bgCtx.
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure, dispatchPlain,
 		func(_ context.Context, _ channel.Caller, r *leapmuxv1.InterruptAgentRequest, sender channel.ResponseWriter) {
-			agentID := r.GetAgentId()
-			// A child agent: resolve its registry row, then interrupt the child
-			// conversation inside the owner process via ChildInterrupter.
-			dbAgent, err := svc.Queries.GetAgentByID(bgCtx(), agentID)
-			if err != nil {
-				sendNotFoundError(sender, "agent not found")
-				return
-			}
-			finish := svc.requireAgentMutation(sender, dbAgent)
-			if finish == nil {
-				return
-			}
-			defer finish()
-			if dbAgent.ParentAgentID.Valid {
-				if !svc.Agents.Registry().Plugin(dbAgent.AgentProvider).ChildCapabilities(parseOptions(dbAgent.Options)).AcceptsInterrupt {
-					sendFailedPrecondition(sender, "this subagent cannot be interrupted")
-					return
-				}
-				svc.pauseInputQueueForStop(agentID)
-				// Resolve the registry row and check the owner is running before
-				// calling InterruptChild: a not-running owner is a clean no-op
-				// (nothing to interrupt), distinct from a missing child.
-				row, rowErr := svc.resolveChildRegistryRow(agentID, sender, "this subagent cannot be interrupted")
-				if rowErr != nil {
-					return
-				}
-				target, targetErr := svc.Agents.CaptureStopTarget(row.OwnerAgentID)
-				if targetErr != nil {
-					sendInterruptError(sender, targetErr)
-					return
-				}
-				stop := svc.Output.NoteAgentStopRequested(agentID, row.OwnerAgentID)
-				if err := target.InterruptChild(row.RowKey, stop.Context()); err != nil {
-					stop.Failed()
-					slog.Warn("interrupt child failed", "agent_id", agentID, "error", err)
-					sendInterruptError(sender, err)
-					return
-				}
-				stop.Delivered(target)
-				stop.SettleIdleStop()
-				sendProtoResponse(sender, &leapmuxv1.InterruptAgentResponse{})
-				return
-			}
-			target, _ := svc.Agents.CaptureStopTarget(agentID)
-			stop := svc.Output.NoteAgentStopRequested(agentID, agentID)
-			// The escalation branch is the second press, for a provider that has
-			// PROVEN its own stop signal ineffective -- the running agent states
-			// that fact through the Manager's escalation probe, the same
-			// capability discovery steering uses, so no provider enum appears
-			// here. Only then may this press replace the process instead of
-			// signalling it. No pauseInputQueueForStop on this branch: the first
-			// press already set that pause, and the planned-restart guard inside
-			// the force stop owns the restart window.
-			if target.EscalationReady() {
-				if err := svc.forceStopAgentTurn(dbAgent, target, stop); err != nil {
-					stop.Failed()
-					slog.Warn("forced stop failed", "agent_id", agentID, "error", err)
-					sendFailedPrecondition(sender, "failed to interrupt the agent process; press Interrupt again")
-					return
-				}
-				stop.Delivered(target)
-				sendProtoResponse(sender, &leapmuxv1.InterruptAgentResponse{})
-				return
-			}
-			svc.pauseInputQueueForStop(agentID)
-			if err := target.Interrupt(stop.Context()); err != nil {
-				stop.Failed()
-				slog.Warn("interrupt failed", "agent_id", agentID, "error", err)
+			if _, err := svc.interruptAgentTurn(bgCtx(), r.GetAgentId()); err != nil {
 				sendInterruptError(sender, err)
 				return
 			}
-			stop.Delivered(target)
-			stop.SettleIdleRootStop()
 			sendProtoResponse(sender, &leapmuxv1.InterruptAgentResponse{})
 		})
 
@@ -1128,9 +1087,12 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 			if command != "" {
-				if sendQueueError(sender, svc.enqueueGoalCommand(agentID, command, agentMessageSender(caller))) {
+				if sendQueueError(sender, svc.enqueueGoalCommand(caller, agentID, command)) {
 					return
 				}
+			} else if _, err := svc.applyUserAction(bgCtx(), caller, agentID, userGoal); err != nil {
+				// The program has the goal already, so a refusal would be false.
+				slog.Warn("record a goal of the user for the run of the agent failed", "agent_id", agentID, "error", err)
 			}
 			sendProtoResponse(sender, &leapmuxv1.UpdateAgentGoalResponse{})
 		})
@@ -1301,6 +1263,11 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	registerCheckoutPinHandlers(d, svc)
 	registerScratchHandlers(d, svc)
+	registerAccountStoreHandlers(d, svc)
+	registerWorkspaceInfoHandlers(d, svc)
+	registerLaunchDefaultsHandlers(d, svc)
+	registerMemoryHandlers(d, svc)
+	registerAutomationHandlers(d, svc)
 
 	// GetTabPayload is a synchronous read-only handler: the response is
 	// the only side effect, so the inbound dispatcher ctx is threaded
@@ -1441,22 +1408,17 @@ func buildAvailableAgentProvider(
 	}
 }
 
-// resolveChildRegistryRow looks up the registry row for a child agent id and
-// classifies the lookup error the same way at every child-routing call site. A
+// resolveChildRegistryRow looks up the registry row for a child agent id. A
 // not-yet-seeded row (a worker restart where the child row exists but the
-// registry upsert hasn't replayed) is transient -> the caller tells the client
-// to retry; a genuine DB error is a hard failure. Returns the row and nil on
-// success; on failure it sends the classified error to sender and returns
-// (zero, err) so the caller returns immediately.
-func (svc *Service) resolveChildRegistryRow(agentID string, sender channel.ResponseWriter, hardMsg string) (db.AgentBackgroundTask, error) {
-	row, rowErr := svc.Queries.GetAgentBackgroundTaskByChildAgentID(bgCtx(), agentID)
-	if rowErr != nil {
-		if errors.Is(rowErr, sql.ErrNoRows) {
-			sendUnavailable(sender, "subagent registry not yet loaded; retry")
-		} else {
-			sendFailedPrecondition(sender, hardMsg)
-		}
-		return db.AgentBackgroundTask{}, rowErr
+// registry upsert hasn't replayed) is transient, so its error tells the client
+// to retry; a genuine DB error is a hard failure with the text hardMsg.
+func (svc *Service) resolveChildRegistryRow(ctx context.Context, agentID, hardMsg string) (db.AgentBackgroundTask, error) {
+	row, err := svc.Queries.GetAgentBackgroundTaskByChildAgentID(ctx, agentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.AgentBackgroundTask{}, &rpcStatusError{code: codes.Unavailable, message: "subagent registry not yet loaded; retry", cause: err}
+	}
+	if err != nil {
+		return db.AgentBackgroundTask{}, &rpcStatusError{code: codes.FailedPrecondition, message: hardMsg, cause: err}
 	}
 	return row, nil
 }
@@ -1891,12 +1853,26 @@ func (svc *Service) agentStartupFailed(a *db.Agent) bool {
 // agentToProto converts a DB Agent to a proto AgentInfo. Status,
 // startup_error, and startup_message are derived via deriveAgentStatus.
 func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.GitRepoStatus) *leapmuxv1.AgentInfo {
-	return svc.agentToProtoWithTurns(a, live, gs, svc.sessionTurnEnds(bgCtx(), []db.Agent{*a}))
+	return svc.agentToProtoWithFacts(a, live, gs, svc.readAgentFacts(bgCtx(), []db.Agent{*a}))
 }
-func (svc *Service) agentToProtoWithTurns(a *db.Agent, live agentLiveness, gs *leapmuxv1.GitRepoStatus, ended map[string]bool) *leapmuxv1.AgentInfo {
+
+// agentFacts holds what the messages about an agent state and its row lacks. One read covers a whole list, so a list
+// of agents needs no query for each one.
+type agentFacts struct {
+	// turnEnds is the result of sessionTurnEnds.
+	turnEnds map[string]bool
+	// quiet is the result of quietAgents.
+	quiet map[string]bool
+}
+
+func (svc *Service) readAgentFacts(ctx context.Context, rows []db.Agent) agentFacts {
+	return agentFacts{turnEnds: svc.sessionTurnEnds(ctx, rows), quiet: svc.quietAgents(ctx, rows)}
+}
+
+func (svc *Service) agentToProtoWithFacts(a *db.Agent, live agentLiveness, gs *leapmuxv1.GitRepoStatus, facts agentFacts) *leapmuxv1.AgentInfo {
 	isRunning := live.running
 	derived := deriveAgentStatus(a, live)
-	fork := svc.forkCapabilities(a, ended)
+	fork := svc.forkCapabilities(a, facts.turnEnds)
 	info := &leapmuxv1.AgentInfo{
 		Id:                a.ID,
 		Title:             a.Title,
@@ -1920,6 +1896,10 @@ func (svc *Service) agentToProtoWithTurns(a *db.Agent, live agentLiveness, gs *l
 		SupportsFork:         fork.UnavailableReason == "",
 		ForkCapabilities:     fork,
 		SupportsAgentRestart: svc.supportsAgentRestart(a),
+
+		RoleId:                 a.RoleID,
+		WithoutWorkspaceMemory: a.WithoutWorkspaceMemory,
+		QuietTurnEnd:           facts.quiet[a.ID],
 	}
 
 	if a.PendingPermissionPreset.Valid {
@@ -2289,7 +2269,10 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	if fetchErr == nil {
 		dbAgent = latest
 	}
-	switch svc.AgentStartup.interruptionOf(h, fetchErr == nil && dbAgent.ClosedAt.Valid, fetchErr == nil && dbAgent.WorkspaceArchived) {
+	switch svc.AgentStartup.interruptionOf(h, interruptionFacts{
+		closed: fetchErr == nil && dbAgent.ClosedAt.Valid, archived: fetchErr == nil && dbAgent.WorkspaceArchived,
+		runEnded: errors.Is(startErr, errRunMayNotStart),
+	}) {
 	case interruptionClosed:
 		if startErr == nil {
 			svc.Agents.StopAgent(agentID)
@@ -2309,6 +2292,17 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 			slog.Warn("agent startup stopped by workspace archival", "agent_id", agentID, "error", startErr)
 		}
 		svc.AgentStartup.succeed(agentID, h)
+		return
+	case interruptionRunEnded:
+		if startErr == nil {
+			svc.Agents.StopAndWaitAgent(agentID)
+		} else if !errors.Is(startErr, errRunMayNotStart) {
+			slog.Warn("agent startup stopped by the end of its run", "agent_id", agentID, "error", startErr)
+		}
+		// No failure, for the reason of an archive. The stamp keeps the creation pending, so it
+		// starts again when the user continues the run.
+		svc.AgentStartup.retireInterrupted(agentID, h, interruptionFacts{runEnded: true})
+		svc.broadcastAgentInactive(&dbAgent)
 		return
 	case interruptionNone:
 	}
@@ -2390,20 +2384,20 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	if latest, err := svc.getAgentByID(bgCtx(), agentID); err == nil {
 		activeDbAgent = latest
 	}
-	switch svc.AgentStartup.interruptionOf(h, activeDbAgent.ClosedAt.Valid, activeDbAgent.WorkspaceArchived) {
+	switch svc.AgentStartup.interruptionOf(h, interruptionFacts{closed: activeDbAgent.ClosedAt.Valid, archived: activeDbAgent.WorkspaceArchived}) {
 	case interruptionClosed:
 		if running {
 			svc.Agents.StopAndWaitAgent(agentID)
 		}
 		svc.finishStartupAfterClose(&svc.AgentStartup.startupCore, h, agentID, gm)
 		return
-	case interruptionArchived:
+	case interruptionArchived, interruptionRunEnded:
 		if running {
 			svc.Agents.StopAndWaitAgent(agentID)
 		}
 		// No broadcast here: succeed already ran above, so the client saw
-		// ACTIVE, and stopArchivedTabs broadcasts INACTIVE for every tab whose
-		// flag it changed once waitForFinished returns.
+		// ACTIVE, and the caller of the cancellation broadcasts INACTIVE for
+		// every tab that it stops once waitForFinished returns.
 		return
 	case interruptionNone:
 	}
@@ -2701,6 +2695,8 @@ func (svc *Service) broadcastStatusChange(dbAgent *db.Agent, sc *leapmuxv1.Agent
 		}
 	}
 	svc.publishAgentState(bgCtx(), dbAgent.ID, "", 0)
+	// A question at the start of a program comes and goes only here, and so does a start that failed.
+	svc.automations.note(dbAgent.ID)
 }
 
 // broadcastAgentStarting fans out a STARTING AgentStatusChange to all
@@ -2711,11 +2707,13 @@ func (svc *Service) broadcastAgentStarting(dbAgent *db.Agent, message string, gi
 }
 
 func (svc *Service) checkPromptInterruption(h *startupEntry, closedInDB, archivedInDB bool, ctx context.Context) error {
-	switch svc.AgentStartup.interruptionOf(h, closedInDB, archivedInDB) {
+	switch svc.AgentStartup.interruptionOf(h, interruptionFacts{closed: closedInDB, archived: archivedInDB}) {
 	case interruptionClosed:
 		return errAgentClosedDuringLaunch
 	case interruptionArchived:
 		return errAgentArchivedDuringLaunch
+	case interruptionRunEnded:
+		return errRunMayNotStart
 	case interruptionNone:
 	}
 	if svc.AgentStartup.shutdownStopped(h) || svc.shuttingDown.Load() {
@@ -2824,9 +2822,9 @@ func (svc *Service) handleRespondAgentStartupPrompt(_ context.Context, caller ch
 }
 
 // broadcastAgentFailed fans out a STARTUP_FAILED AgentStatusChange and records
-// durable ERROR Needs Attention for the agent tab.
+// durable ERROR Needs Attention for the agent tab (see recordTabEnd).
 func (svc *Service) broadcastAgentFailed(dbAgent *db.Agent, errMsg string, gitStatus *leapmuxv1.GitRepoStatus) {
-	svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, dbAgent.ID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, nil)
+	svc.recordTabEnd(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, dbAgent.ID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_ERROR, nil)
 	svc.broadcastStatusChange(dbAgent, buildAgentFailedStatus(dbAgent, errMsg, gitStatus))
 }
 
@@ -3441,8 +3439,19 @@ func isLaunchRowUnavailableError(err error) bool {
 	return errors.Is(err, errAgentClosedDuringLaunch) || errors.Is(err, errAgentArchivedDuringLaunch)
 }
 
+// isLaunchInterruptedError reports whether a lifecycle event stopped a launch. The
+// launch did not fail then: the caller records no failure, and it keeps the saved
+// session.
 func isLaunchInterruptedError(err error) bool {
-	return isLaunchRowUnavailableError(err) || errors.Is(err, errWorkerShuttingDown)
+	return isLaunchRowUnavailableError(err) || errors.Is(err, errRunMayNotStart) || errors.Is(err, errWorkerShuttingDown)
+}
+
+// launchInterruption states the lifecycle events that the error of a launch holds.
+func launchInterruption(err error) interruptionFacts {
+	return interruptionFacts{
+		closed: errors.Is(err, errAgentClosedDuringLaunch), archived: errors.Is(err, errAgentArchivedDuringLaunch),
+		runEnded: errors.Is(err, errRunMayNotStart),
+	}
 }
 
 func agentShuttingDownError(agentID string) error {
@@ -3453,11 +3462,13 @@ func (svc *Service) classifyHoldLaunchError(h *startupEntry, err error) error {
 	if err == nil || h == nil {
 		return err
 	}
-	switch svc.AgentStartup.interruptionOf(h, errors.Is(err, errAgentClosedDuringLaunch), errors.Is(err, errAgentArchivedDuringLaunch)) {
+	switch svc.AgentStartup.interruptionOf(h, launchInterruption(err)) {
 	case interruptionClosed:
 		return errAgentClosedDuringLaunch
 	case interruptionArchived:
 		return errAgentArchivedDuringLaunch
+	case interruptionRunEnded:
+		return errRunMayNotStart
 	case interruptionNone:
 	}
 	if svc.AgentStartup.shutdownStopped(h) || errors.Is(err, errWorkerShuttingDown) {
@@ -3466,8 +3477,24 @@ func (svc *Service) classifyHoldLaunchError(h *startupEntry, err error) error {
 	return err
 }
 
+// readAgentForStart is readOpenAgentForLaunch for a caller that starts a program. It
+// also refuses an agent whose Automation run does not allow the start. Such a caller
+// asks before it stops the old program, because startAgentWithTurnReset refuses the
+// new one.
+func (svc *Service) readAgentForStart(agentID string) (db.Agent, error) {
+	row, err := svc.readOpenAgentForLaunch(agentID)
+	if err != nil {
+		return row, err
+	}
+	if err := svc.checkProgramStart(bgCtx(), agentID); err != nil {
+		return db.Agent{}, err
+	}
+	return row, nil
+}
+
 // validateLaunchedAgent stops a process if close reached its tab while the
 // provider started. Manager.StartAgent registers the process before it returns.
+// The end of an Automation run needs no such check: it cancels each start.
 func (svc *Service) validateLaunchedAgent(agentID string) (db.Agent, error) {
 	row, err := svc.readOpenAgentForLaunch(agentID)
 	if err != nil {
@@ -3531,10 +3558,9 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		if currentStop != nil && !currentStop() {
 			return nil, false, errStopTargetChanged
 		}
-		current, readErr := svc.readOpenAgentForLaunch(agentID)
+		current, readErr := svc.readAgentForStart(agentID)
 		if readErr != nil {
-			rowUnavailable = isLaunchRowUnavailableError(readErr)
-			rowReadFailed = !rowUnavailable
+			rowUnavailable, rowReadFailed = isLaunchRowUnavailableError(readErr), !isLaunchInterruptedError(readErr)
 			return nil, false, readErr
 		}
 		// An escalation can become obsolete while it waits for lifecycle
@@ -3549,10 +3575,9 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		// entry is back. The hold ends before the lifecycle lock does.
 		hold := svc.holdRelaunch(agentID, current.AgentProvider)
 		defer hold.settle()
-		current, readErr = svc.readOpenAgentForLaunch(agentID)
+		current, readErr = svc.readAgentForStart(agentID)
 		if readErr != nil {
-			rowUnavailable = isLaunchRowUnavailableError(readErr)
-			rowReadFailed = !rowUnavailable
+			rowUnavailable, rowReadFailed = isLaunchRowUnavailableError(readErr), !isLaunchInterruptedError(readErr)
 			return nil, false, readErr
 		}
 		resumeSessionID = svc.resolveResumeSessionIDForAgent(agentID, current)
@@ -3579,8 +3604,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		// row during the launch. Never leave its new process serving a closed tab.
 		_, readErr = svc.validateLaunchedAgent(agentID)
 		if readErr != nil {
-			rowUnavailable = isLaunchRowUnavailableError(readErr)
-			rowReadFailed = !rowUnavailable
+			rowUnavailable, rowReadFailed = isLaunchRowUnavailableError(readErr), !isLaunchInterruptedError(readErr)
 			return nil, true, readErr
 		}
 		hold.keepContext()
@@ -3589,7 +3613,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 	if errors.Is(err, errStopTargetChanged) {
 		return "", err
 	}
-	if queueRestart == nil && !rowUnavailable && !rowReadFailed {
+	if queueRestart == nil && !rowReadFailed && !isLaunchInterruptedError(err) {
 		// Guard admission failed before any native lifecycle operation.
 		slog.Error(messages.pauseFailedLog, "agent_id", agentID, "error", err)
 		svc.Output.PersistLeapMuxNotification(agentID, provider, map[string]any{
@@ -3606,7 +3630,7 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 		if _, pauseErr := svc.InputQueue.Pause(bgCtx(), agentID, reason); pauseErr != nil {
 			slog.Error("failed to pause input after restart row changed", "agent_id", agentID, "error", pauseErr)
 		}
-	} else if err != nil && turnEnd == restartTurnEndObserved && !errors.Is(err, errWorkerShuttingDown) {
+	} else if err != nil && turnEnd == restartTurnEndObserved && !isLaunchInterruptedError(err) {
 		// The native callback already consumed the turn end. A failed restart
 		// cannot send queued input through the old process or wait for another
 		// end event that will never arrive.
@@ -4140,6 +4164,9 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	if dbAgent.WorkspaceArchived {
 		return nil, errAgentArchivedDuringLaunch
 	}
+	if err := svc.checkProgramStart(bgCtx(), agentID); err != nil {
+		return nil, err
+	}
 	if err := svc.requireCurrentHostedAgent(agentID); err != nil {
 		return nil, err
 	}
@@ -4216,7 +4243,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	}()
 	if err != nil {
 		slog.Error("clear context: failed to restart agent", "agent_id", agentID, "error", err)
-		switch svc.AgentStartup.interruptionOf(promptHandle, errors.Is(err, errAgentClosedDuringLaunch), errors.Is(err, errAgentArchivedDuringLaunch)) {
+		switch svc.AgentStartup.interruptionOf(promptHandle, launchInterruption(err)) {
 		case interruptionClosed:
 			// The close cancelled the launch. The tab is going away, so this
 			// is not a startup failure to record.
@@ -4228,6 +4255,11 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 			// failure that it had before this clear.
 			recovery.abandon(svc)
 			return nil, errAgentArchivedDuringLaunch
+		case interruptionRunEnded:
+			// The clear stays in the queue, and the program starts with it when
+			// the user continues the run.
+			recovery.abandon(svc)
+			return nil, errRunMayNotStart
 		case interruptionNone:
 		}
 		if svc.AgentStartup.shutdownStopped(promptHandle) || errors.Is(err, errWorkerShuttingDown) {
@@ -4571,6 +4603,11 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	if dbAgent.WorkspaceArchived {
 		return fmt.Errorf("agent %s belongs to an archived workspace; it takes no new process", agentID)
 	}
+	// startAgentWithTurnReset asks again. This check refuses the start before the tab
+	// shows STARTING.
+	if err := svc.checkProgramStart(bgCtx(), agentID); err != nil {
+		return err
+	}
 	// An agent whose last startup failed never gets a process from here. Every
 	// caller can arrive after that failure: queue dispatch and a control request
 	// through the in-flight join above, and the resume sweep from a row that it
@@ -4651,6 +4688,10 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 		// No process to keep alive, so release the startup context here rather
 		// than stranding it until the worker exits.
 		cancel()
+		if svc.AgentStartup.runEnded(handle) {
+			// The end of the run cancelled the start, so the input waits.
+			err = errRunMayNotStart
+		}
 		slog.Error("ensureAgentRunning: failed to start agent", "agent_id", agentID, "error", err)
 		// Revert the STARTING broadcast so the spinner clears. The caller
 		// keeps the failed queue item available for retry. Do not broadcast
@@ -4755,7 +4796,7 @@ func (svc *Service) handleControlRequestMessage(agentID string, provider leapmux
 //
 // Its partner is OutputHandler.NoteAgentStopRequested, which publishes the stop.
 // A root publishes first and pauses second, because this write must not stand
-// between the press and the indicator stopping. See the InterruptAgent handler
+// between the press and the indicator stopping. See interruptAgentTurn
 // for the one branch that cannot take that order.
 func (svc *Service) pauseInputQueueForStop(agentID string) {
 	if _, err := svc.InputQueue.Pause(bgCtx(), agentID, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED); err != nil {
@@ -4869,12 +4910,13 @@ func (svc *Service) setAgentPermissionModeWithAgent(dbAgent db.Agent, mode strin
 }
 
 // enqueueGoalCommand enqueues the command text of a goal update, for a provider
-// that takes a goal as text. The text holds the objective, so from, the agent that
-// set the goal, is its sender, and nil makes it a message of the user.
-func (svc *Service) enqueueGoalCommand(agentID, command string, from *inputqueue.AgentSender) error {
-	_, err := svc.InputQueue.Enqueue(bgCtx(), inputqueue.NewItem{
-		ID: id.Generate(), AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Sender: from, Text: command,
-	})
+// that takes a goal as text. The text holds the objective, so the agent that set the
+// goal is its sender. Without one, it is a message of the user.
+func (svc *Service) enqueueGoalCommand(caller channel.Caller, agentID, command string) error {
+	_, _, err := svc.enqueueForCaller(bgCtx(), caller, inputqueue.NewItem{
+		ID: id.Generate(), AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+		Sender: agentMessageSender(caller), Text: command,
+	}, false)
 	return err
 }
 
@@ -4932,7 +4974,7 @@ func (svc *Service) initiatePlanExecutionRestart(agentID, targetMode string) err
 // restartPlanContextLocked returns the created session even if later settings persistence fails.
 // The caller holds the lifecycle lock.
 func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string, error) {
-	dbAgent, err := svc.readOpenAgentForLaunch(agentID)
+	dbAgent, err := svc.readAgentForStart(agentID)
 	if err != nil {
 		return "", err
 	}

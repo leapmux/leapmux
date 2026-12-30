@@ -3,7 +3,7 @@ title: "Conta e aplicativos conectados"
 description: "Faça login no LeapMux, adicione uma chave de acesso, mude a senha ou o e-mail, recupere a sua conta e controle quais aplicativos podem usá-la."
 type: docs
 weight: 3
-source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
+source_blob: f1b4f53c51c99ec0e0e56ed1c65ebd37eec5753e
 ---
 
 Esta página mostra como fazer login, como proteger e recuperar a sua conta e como controlar os aplicativos que podem usá-la.
@@ -20,7 +20,7 @@ Uma conta é privada. Ninguém mais pode abrir os seus workspaces, agentes ou te
 
 Um Hub é o servidor que conecta os seus navegadores às suas máquinas.
 
-No modo Solo, **Preferences → Account** mostra somente **Password** e **Sessions**. As seções desta página sobre e-mail, chaves de acesso e recuperação se aplicam a um Hub para uma equipe. Se você esquecer a senha da conta `solo`, consulte [Recuperar o acesso](/docs/self-hosting/recover/).
+No modo Solo, **Preferences → Account** mostra somente **Password** e **Sessions**. As seções desta página sobre e-mail, chaves de acesso e recuperação de uma conta se aplicam a um Hub para uma equipe. Se você esquecer a senha da conta `solo`, consulte [Recuperar o acesso](/docs/self-hosting/recover/).
 
 ## Fazer login {#sign-in}
 
@@ -128,6 +128,7 @@ Quando um programa pede acesso, o seu Hub mostra esta página no navegador. Veri
 | `terminal:write` | Abrir terminais e rodar qualquer comando. Inclui `terminal:read` e `worker:exec`. |
 | `worker:exec` | Rodar qualquer programa sem um terminal. |
 | `agent:write` | Enviar prompts aos seus agentes e responder às solicitações de aprovação deles. Com isso, um agente pode rodar comandos para o aplicativo. |
+| `automation:write` | Criar e alterar [automações](/docs/automations/) que iniciam agentes e rodam comandos mais tarde, mesmo quando o aplicativo não está conectado. Inclui `automation:read` e `worker:exec`. |
 | `file:write` | Criar e substituir arquivos. Inclui `file:read`. |
 | `browser:write` | Agir nas suas abas de navegador e assumir o controle delas. |
 | `tunnel:open` | Acessar qualquer serviço na rede da sua máquina. |

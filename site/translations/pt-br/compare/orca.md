@@ -2,7 +2,7 @@
 title: "LeapMux e Orca"
 description: "Compare o LeapMux com o Orca, aplicativo de código aberto para desktop que roda agentes em paralelo: máquinas remotas, retransmissão e quando escolher cada um."
 weight: 2
-source_blob: d5ae464054c2f4102e58e12b2a9b2465575626a7
+source_blob: d7e9bab88d689f649e172200c66b512462d342c6
 ---
 
 O Orca é um aplicativo de código aberto para desktop que roda vários agentes de programação lado a lado, cada um na própria worktree do Git. O LeapMux faz o mesmo. A principal diferença é o servidor de retransmissão: com o LeapMux, você mesmo hospeda esse servidor, e ele conecta máquinas atrás de NAT ao aplicativo para desktop e a qualquer navegador.
@@ -25,7 +25,7 @@ As duas ferramentas rodam agentes no seu computador, preparam uma máquina remot
 
 - Você quer mais agentes. O Orca configura 42 agentes e tem um chat estruturado para 20 deles. O LeapMux é compatível com {{< agent-provider-count >}} agentes.
 - Você quer aplicativos para iOS e Android, com notificações push e ditado por voz. Os aplicativos do Orca estão em versão beta. O LeapMux não tem aplicativo para celular, mas funciona no navegador do celular.
-- Você quer bots que recebam tarefas do Slack, do Discord, do Telegram, do GitHub ou do Linear, de um webhook ou em horários programados.
+- Você quer bots que recebam tarefas do Slack, do Discord, do Telegram, do GitHub ou do Linear, ou de um webhook. O LeapMux tem [Automações](/docs/automations/) programadas e disparadas por verificações, mas não tem integrações de chat nem webhooks.
 - Você quer um editor, notas em linhas de diff, pull requests ou plugins no mesmo aplicativo.
 - Você quer que uma nova worktree rode um script de preparação ou receba arquivos ignorados, como `.env`. O LeapMux cria a worktree somente a partir do Git.
 - Você precisa de uma licença de código aberto. O Orca usa a licença MIT, e o LeapMux tem [código-fonte disponível (source-available)](/docs/reference/legal/).

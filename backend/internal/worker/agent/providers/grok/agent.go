@@ -11,6 +11,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -41,6 +42,9 @@ type Agent struct {
 	goal *grokGoalUpdate
 	// trust follows the repository trust of the current session (trust.go).
 	trust trustState
+	// runTrust is set for an agent of a run, which rejects a folder trust request
+	// instead of asking the user. configure sets it before the process starts.
+	runTrust *agent.RunTrust
 	// retryResolution folds the native retry rows of one turn and resolves
 	// them at the first genuine model output after the retry.
 	retryResolution providerkit.RetryResolution
@@ -70,7 +74,7 @@ var _ agent.ContextCompactor = (*Agent)(nil)
 // A steer that reaches an idle session is not lost: Grok runs it as a turn of
 // its own, which the queue notification then reports as an agent turn.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	content, attachments := request.Content, request.Attachments
+	content, attachments := providerkit.JoinInertMemory(request.Input(), memory.AnyReference), request.Attachments
 	if !a.PromptActive() {
 		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
 	}
@@ -166,6 +170,6 @@ func grokSteerContent(content string, attachments []agent.ClassifiedAttachment) 
 // makes the summary turn, and reports its size on an `auto_compact_completed`
 // notification.
 func (a *Agent) CompactContext() error {
-	_, err := a.SendInput(grokCompactCommand, nil)
+	_, err := a.SendInput(agent.Input{Text: grokCompactCommand})
 	return err
 }

@@ -6,7 +6,9 @@ import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { Spinner } from '~/components/common/Spinner'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
+import { formatErrorMessage } from '~/lib/errors'
 import { errorText } from '~/styles/shared.css'
+import { createWorkerRemoval, WorkerRemovalWarnings } from './workerRemoval'
 import * as styles from './WorkerSettingsDialog.css'
 
 interface WorkerSettingsDialogProps {
@@ -16,13 +18,17 @@ interface WorkerSettingsDialogProps {
 }
 
 export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props) => {
-  const { submitting, error: deregisterError, run } = useDialogSubmit({
-    fallback: 'Failed to deregister the Worker',
+  const removal = createWorkerRemoval(() => props.worker.id)
+  const { submitting, error: deregisterError, setError, run } = useDialogSubmit({
+    onError: (err) => {
+      if (!removal.isRefusal(err))
+        setError(formatErrorMessage(err, 'Failed to deregister the Worker'))
+    },
   })
 
   const handleDeregister = () => {
     void run(async () => {
-      await workerClient.deregisterWorker({ workerId: props.worker.id })
+      await workerClient.deregisterWorker({ workerId: props.worker.id, acceptLastCopy: removal.accepted() })
       props.onDeregistered()
     })
   }
@@ -35,6 +41,7 @@ export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props
       <div class={styles.warning} data-testid="deregister-warning">
         This stops every agent and terminal on this Worker. This action cannot be undone.
       </div>
+      <WorkerRemovalWarnings removal={removal} busy={submitting.loading()} />
       <Show when={deregisterError()}>
         <div class={errorText}>{deregisterError()}</div>
       </Show>
@@ -42,7 +49,7 @@ export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props
         <button type="button" class="outline" disabled={submitting.loading()} onClick={() => props.onClose()} data-testid="deregister-cancel">
           Cancel
         </button>
-        <button type="button" data-variant="danger" onClick={() => handleDeregister()} disabled={submitting.loading()} data-testid="deregister-confirm">
+        <button type="button" data-variant="danger" onClick={() => handleDeregister()} disabled={submitting.loading() || removal.blocked()} data-testid="deregister-confirm">
           <Show when={submitting.loading()}><Spinner /></Show>
           {submitting.loading()
             ? 'Deregistering…'

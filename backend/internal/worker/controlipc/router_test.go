@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 )
 
 // fakeLocalDispatcher records the last call. respPayload is what the
@@ -256,6 +257,7 @@ func TestRouter_CallInner_CrossWorker(t *testing.T) {
 	r := &controlipc.Router{
 		WorkerID:    "worker-A",
 		UserID:      userid.MustNew("user-1"),
+		CallSource:  controlipctest.SourceOfToken,
 		CrossWorker: cross,
 	}
 	resp, err := r.CallInner(context.Background(),
@@ -284,6 +286,7 @@ func TestRouter_CallInner_FilesystemMethodCrossWorkerDispatchesUnconditionally(t
 	r := &controlipc.Router{
 		WorkerID:    "worker-A",
 		UserID:      userid.MustNew("user-1"),
+		CallSource:  controlipctest.SourceOfToken,
 		CrossWorker: cross,
 	}
 	for _, procedure := range []string{
@@ -399,6 +402,7 @@ func TestRouter_CallInner_PreservesUpstreamCode(t *testing.T) {
 			r := &controlipc.Router{
 				UserID:      userid.MustNew("user-1"),
 				WorkerID:    "wkr-self",
+				CallSource:  controlipctest.SourceOfToken,
 				CrossWorker: cw,
 			}
 			_, err := r.CallInner(context.Background(),
@@ -433,6 +437,7 @@ func TestRouter_CallInner_CrossWorkerKeepsTheSiblingsInBandError(t *testing.T) {
 			r := &controlipc.Router{
 				UserID:      userid.MustNew("user-1"),
 				WorkerID:    "wkr-self",
+				CallSource:  controlipctest.SourceOfToken,
 				CrossWorker: cw,
 			}
 			resp, err := r.CallInner(context.Background(),
@@ -726,6 +731,7 @@ func TestRouter_UpdateStream_CrossWorkerDeliversToBoundController(t *testing.T) 
 	cross := &fakeCrossWorker{bindCtrl: ctrl, hold: hold}
 	r := &controlipc.Router{
 		WorkerID: "A", UserID: userid.MustNew("u"),
+		CallSource:  controlipctest.SourceOfToken,
 		CrossWorker: cross,
 	}
 	done := make(chan error, 1)
@@ -755,6 +761,7 @@ func TestRouter_UpdateStreamCancel_CrossWorkerCallsOnCancel(t *testing.T) {
 	cross := &fakeCrossWorker{bindCtrl: ctrl, hold: hold}
 	r := &controlipc.Router{
 		WorkerID: "A", UserID: userid.MustNew("u"),
+		CallSource:  controlipctest.SourceOfToken,
 		CrossWorker: cross,
 	}
 	done := make(chan error, 1)
@@ -1224,6 +1231,7 @@ func TestRouter_StreamInner_InBandErrorKeepsItsCodeAsAConnectError(t *testing.T)
 		"a sibling's error": {
 			router: &controlipc.Router{
 				WorkerID: "A", UserID: userid.MustNew("u"),
+				CallSource: controlipctest.SourceOfToken,
 				CrossWorker: &fakeCrossWorker{respErr: fmt.Errorf("cross-worker stream: %w",
 					&channelwire.RPCError{Code: int32(codes.NotFound), Message: "no such agent"})},
 			},
@@ -1462,6 +1470,7 @@ func TestRouter_StreamInner_CrossWorkerForwardsEachFrameUnchanged(t *testing.T) 
 	streamErr := errors.New("stream error (code 7): denied")
 	r := &controlipc.Router{
 		WorkerID: "A", UserID: userid.MustNew("u"),
+		CallSource:  controlipctest.SourceOfToken,
 		CrossWorker: &framesCrossWorker{frames: []*leapmuxv1.InnerStreamMessage{data, failure}, err: streamErr},
 	}
 
@@ -1590,6 +1599,7 @@ func TestRouter_StreamInner_EmptyClientReqIDAllowsBinding(t *testing.T) {
 		cross := &fakeCrossWorker{bindCtrl: ctrl, hold: hold}
 		r := &controlipc.Router{
 			WorkerID: "A", UserID: userid.MustNew("u"),
+			CallSource:  controlipctest.SourceOfToken,
 			CrossWorker: cross,
 		}
 		done := make(chan error, 1)
@@ -1668,6 +1678,7 @@ func TestRouter_StreamInner_CrossWorkerPlainErrorNormalizedToInternal(t *testing
 	transportErr := errors.New("dial sibling: connection refused")
 	r := &controlipc.Router{
 		WorkerID: "A", UserID: userid.MustNew("u"),
+		CallSource:  controlipctest.SourceOfToken,
 		CrossWorker: &fakeCrossWorker{respErr: transportErr},
 	}
 	err := r.StreamInner(context.Background(), controlipc.TokenInfo{},
@@ -1681,6 +1692,7 @@ func TestRouter_StreamInner_CrossWorkerPropagatesOnMsgError(t *testing.T) {
 	sendErr := errors.New("local stream closed")
 	r := &controlipc.Router{
 		WorkerID: "A", UserID: userid.MustNew("u"),
+		CallSource: controlipctest.SourceOfToken,
 		CrossWorker: &framesCrossWorker{
 			frames: []*leapmuxv1.InnerStreamMessage{
 				{Payload: []byte("one")},

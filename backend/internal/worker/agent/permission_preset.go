@@ -168,6 +168,48 @@ func (r *Registry) PermissionPresetKinds(provider leapmuxv1.AgentProvider) []lea
 	return slices.Sorted(maps.Keys(r.byProvider[provider].PermissionPresets))
 }
 
+// BelongsToPermissions reports whether optionID is a permission option of provider:
+// any option that a permission preset of provider sets, or OptionIDPermissionMode
+// when the provider declares no permission presets.
+func (r *Registry) BelongsToPermissions(provider leapmuxv1.AgentProvider, optionID string) bool {
+	presets := r.byProvider[provider].PermissionPresets
+	if len(presets) == 0 {
+		return optionID == OptionIDPermissionMode
+	}
+	for _, options := range presets {
+		if _, ok := options[optionID]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// PrimaryPermissionOption returns the primary permission option ID of a provider:
+// OptionIDPermissionMode when the provider's presets set it (or when it has no presets),
+// otherwise the permission option ID set by its presets (such as "permissions" for
+// DeepSeek Harness and OpenCode).
+func (r *Registry) PrimaryPermissionOption(provider leapmuxv1.AgentProvider) string {
+	presets := r.byProvider[provider].PermissionPresets
+	if len(presets) == 0 {
+		return OptionIDPermissionMode
+	}
+	var first string
+	for _, options := range presets {
+		if _, ok := options[OptionIDPermissionMode]; ok {
+			return OptionIDPermissionMode
+		}
+		for id := range options {
+			if first == "" || id < first {
+				first = id
+			}
+		}
+	}
+	if first != "" {
+		return first
+	}
+	return OptionIDPermissionMode
+}
+
 // ApplyPermissionPreset returns options with the provider's preset of kind
 // added, in a new map. UNSPECIFIED adds nothing and returns options itself.
 //

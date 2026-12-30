@@ -327,6 +327,9 @@ export interface ProviderConfigurationCapability {
    */
   effortGroupKey?: string
 
+  /** True when the program runs each tool without a question, and no setting of it changes this. Omit it for false. */
+  neverAsksForPermission?: boolean
+
   /**
    * True when a running agent of this provider permits direct child input.
    * Drives the composer gate for child tabs together with

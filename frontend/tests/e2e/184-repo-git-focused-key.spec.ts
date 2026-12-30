@@ -75,7 +75,7 @@ test.describe('Repo git focused key alignment', () => {
     await page.locator('[data-testid="files-filter-changed"]').click()
     await expect(page.locator('[data-testid="git-diff-stats"]').first()).toBeVisible()
 
-    await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to Branch…')
+    await clickBranchMenuItem(branchGroupRow(page), 'Switch to Branch…')
     const dialog = page.getByRole('dialog')
     await expect(dialog.getByRole('heading', { name: 'Change Branch' })).toBeVisible()
     await dialog.getByRole('radio', { name: 'Switch to Branch', exact: true }).click()

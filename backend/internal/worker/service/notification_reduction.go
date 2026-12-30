@@ -87,6 +87,9 @@ type notificationReductionResult struct {
 	state               agent.NotificationReductionState
 	completedCompaction bool
 	hasAgentError       bool
+	// endsCompaction: the incoming entry is the end of a compaction that succeeded. An entry that
+	// joins a thread with an earlier one does not repeat it.
+	endsCompaction bool
 }
 
 func rawJSONPresent(value json.RawMessage) bool {
@@ -144,7 +147,9 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 	providerEntries := map[string]reductionRaw{}
 
 	var keepAll []indexedRaw
+	endsCompaction := false
 	applyCompactionBoundary := func(i int, raw json.RawMessage, completed bool) {
+		endsCompaction = endsCompaction || (completed && i == priorCount)
 		status = indexedRaw{idx: -1}
 		if contextCleared.idx >= 0 && i > contextCleared.idx {
 			contextCleared = indexedRaw{idx: -1}
@@ -344,5 +349,6 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 		state:               updated,
 		completedCompaction: completedCompaction,
 		hasAgentError:       hasAgentError,
+		endsCompaction:      endsCompaction,
 	}, nil
 }

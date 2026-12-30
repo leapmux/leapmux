@@ -788,6 +788,9 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		"git_repo": {Update: &leapmuxv1.WorkerStateUpdate_GitRepo{
 			GitRepo: &leapmuxv1.GitRepoStateLevel{Toplevel: "/repo"},
 		}},
+		"review_changed": {Update: &leapmuxv1.WorkerStateUpdate_ReviewChanged{
+			ReviewChanged: &leapmuxv1.ReviewChanged{RepoRoot: "/repo", Branch: "feat"},
+		}},
 		"tab_payload_registered": {Update: &leapmuxv1.WorkerStateUpdate_TabPayloadRegistered{
 			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{TabId: "f1"},
 		}},
@@ -820,6 +823,18 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		}},
 		"usage_live_activity": {Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{
 			UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{},
+		}},
+		"account_store": {Update: &leapmuxv1.WorkerStateUpdate_AccountStore{
+			AccountStore: &leapmuxv1.AccountStoreLevel{Position: 1},
+		}},
+		"automation": {Update: &leapmuxv1.WorkerStateUpdate_Automation{
+			Automation: &leapmuxv1.Automation{AutomationId: "automation"},
+		}},
+		"automation_removed": {Update: &leapmuxv1.WorkerStateUpdate_AutomationRemoved{
+			AutomationRemoved: &leapmuxv1.AutomationRemoved{AutomationId: "automation"},
+		}},
+		"automation_runs_changed": {Update: &leapmuxv1.WorkerStateUpdate_AutomationRunsChanged{
+			AutomationRunsChanged: &leapmuxv1.AutomationRunsChanged{AutomationId: "automation"},
 		}},
 	}
 
@@ -860,6 +875,16 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 	assert.Equal(t, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, kUsageLive.domain)
 	assert.NotEqual(t, kUsageQuota.entityKey, kUsageLive.entityKey)
 
+	// The end of an Automation takes the place of its level, and the signal about its runs takes the place of neither.
+	kAutomation, _ := classifyWorkerStateUpdate(stateFixtures["automation"])
+	kAutomationRemoved, _ := classifyWorkerStateUpdate(stateFixtures["automation_removed"])
+	kAutomationRuns, _ := classifyWorkerStateUpdate(stateFixtures["automation_runs_changed"])
+	assert.Equal(t, kAutomation, kAutomationRemoved)
+	assert.NotEqual(t, kAutomation, kAutomationRuns)
+	assert.False(t, isRemovalOrOneShotStateUpdate(stateFixtures["automation"]))
+	assert.True(t, isRemovalOrOneShotStateUpdate(stateFixtures["automation_removed"]))
+	assert.True(t, isRemovalOrOneShotStateUpdate(stateFixtures["automation_runs_changed"]))
+
 	cmdFixtures := map[protoreflect.Name]*leapmuxv1.WorkerLiveCommand{
 		"quake_panel_command": {Command: &leapmuxv1.WorkerLiveCommand_QuakePanelCommand{
 			QuakePanelCommand: &leapmuxv1.QuakePanelCommand{WorkingDir: "/repo"},
@@ -881,6 +906,9 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		}},
 		"terminal_signal": {Command: &leapmuxv1.WorkerLiveCommand_TerminalSignal{
 			TerminalSignal: &leapmuxv1.TerminalSignalEvent{TerminalId: "t1"},
+		}},
+		"automation_notice": {Command: &leapmuxv1.WorkerLiveCommand_AutomationNotice{
+			AutomationNotice: &leapmuxv1.AutomationNotice{AutomationId: "automation"},
 		}},
 	}
 	cmdOneof := (&leapmuxv1.WorkerLiveCommand{}).ProtoReflect().Descriptor().Oneofs().ByName("command")

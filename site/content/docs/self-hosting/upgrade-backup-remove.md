@@ -45,7 +45,7 @@ The Hub does not have the conversations of your agents. They are on each Worker,
 | File | Without a backup |
 | --- | --- |
 | `credentials.json` | You must [register the machine again](/docs/machines/outbound-worker/), and it becomes a new Worker |
-| `worker.db` | The conversations, the terminal output, and the saved SSH hosts are lost |
+| `worker.db` | The conversations, the terminal output, and the saved SSH hosts are lost. When the account has no other machine, its workspace titles and its shared memory are lost too. |
 
 ```bash
 umask 077
@@ -89,13 +89,15 @@ You can restore on the same server or on a new one. On a new server, first [inst
 
 4. Sign in. When the Hub has the same address as before, its Workers connect again by themselves, within a few minutes.
 
+The backup of a Hub does not hold the workspace titles and the [shared memory](/docs/workspace/shared-memory/). The Workers have them. After the restore, they bring each other up to date through the Hub, and you do not have to do anything. When two machines changed the same entry before that, the later change counts. A workspace that somebody created after the backup is gone. Its entries stay in the shared memory, where you can move or delete them.
+
 Copy only these files, not a whole data directory of another account. The directory `lifecycle/` belongs to the account that created it, and another account cannot use it.
 
 - **PostgreSQL or MySQL:** Load your dump with the tool of the database, and restore `encryption.key`.
 - **A Worker that you registered after the backup:** The restored Hub does not know it, and refuses it with `HTTP 401`. [Remove its old registration, and register it again](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
 - **`another Hub is already running`:** The backup is less than 30 seconds old. Wait, and start the Hub again.
 
-To restore a Worker, stop it, move the old `worker.db*` files away, copy `credentials.json` and `worker.db` into its data directory, and start it. Never run the same `credentials.json` on two machines.
+To restore a Worker, stop it, move the old `worker.db*` files away, copy `credentials.json` and `worker.db` into its data directory, and start it. Never run the same `credentials.json` on two machines. Another machine of the same account brings the titles and the shared memory up to date, so keep one online. Without another machine, the state of the backup counts.
 
 ## Upgrade
 

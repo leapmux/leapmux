@@ -146,6 +146,7 @@ func newAdminUserCreate() *cobra.Command {
 	var emailVerified, admin bool
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "create <username>",
+		Aliases: []string{"new"},
 		Short:   "Create a user",
 		Mutates: true,
 		Examples: []cli.Example{

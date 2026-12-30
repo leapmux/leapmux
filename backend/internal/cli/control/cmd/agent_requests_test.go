@@ -454,6 +454,13 @@ request c2 of agent ag-1: dialog (the agent does not wait for it; answered, pend
 		encoded, err := json.Marshal(row.Permission.Options)
 		require.NoError(t, err)
 		assert.JSONEq(t, `[{"n":1,"id":"accept","kind":"allow_once","name":"Allow"},{"n":2,"id":"cancel","kind":"reject_once","name":"Cancel","ends_turn":true}]`, string(encoded))
+
+		reject := cancel.GetPermission().GetOptions()[1]
+		reject.Name, reject.EndsTurn, reject.EndsTurnWithoutFeedback = "Reject", false, true
+		assert.Contains(t, renderRequests(t, pendingRequest("c1", cancel)), "    2  reject_once (ends the turn without a message)  Reject\n")
+		encoded, err = json.Marshal(controlRequestRowOf("ag-1", pendingRequest("c1", cancel)).Permission.Options[1])
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"n":2,"id":"cancel","kind":"reject_once","name":"Reject","ends_turn_without_message":true}`, string(encoded))
 	})
 	// Codex keeps a command rule and a host rule in the user scope, so the scope
 	// alone cannot tell a script which option keeps which rule. The scope label
@@ -788,6 +795,14 @@ type controlWorker struct {
 	// refuseAnswer, when not empty, is the InvalidArgument message that
 	// AnswerControl sends instead.
 	refuseAnswer string
+	// settings records each UpdateAgentSettings request, and answersBeforeSettings
+	// how many answers the Worker had when it arrived.
+	settings              []*leapmuxv1.UpdateAgentSettingsRequest
+	answersBeforeSettings []int
+	// settlement answers UpdateAgentSettings, and refuseSettings, when not
+	// empty, is the message of the failure that it sends instead.
+	settlement     leapmuxv1.PermissionPresetSettlement
+	refuseSettings string
 }
 
 func (w *controlWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -814,6 +829,16 @@ func (w *controlWorker) DispatchWith(_ context.Context, _ channel.Caller, req *l
 			response = &leapmuxv1.AnswerControlResponse{State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED}
 		}
 		writeProtoResponse(rw, response)
+	case leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure:
+		var in leapmuxv1.UpdateAgentSettingsRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		w.settings = append(w.settings, &in)
+		w.answersBeforeSettings = append(w.answersBeforeSettings, len(w.answers))
+		if w.refuseSettings != "" {
+			_ = rw.SendError(int32(codes.FailedPrecondition), w.refuseSettings)
+			return
+		}
+		writeProtoResponse(rw, &leapmuxv1.UpdateAgentSettingsResponse{PermissionPresetSettlement: w.settlement})
 	default:
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}

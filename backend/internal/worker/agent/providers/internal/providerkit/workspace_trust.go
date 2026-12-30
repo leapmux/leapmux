@@ -31,6 +31,11 @@ import (
 //
 // An agent that raises its own trust request, such as Grok Build, answers that
 // request in its own protocol and does not use this.
+//
+// A run of an Automation has nobody to ask, and each run can have a new folder.
+// WorkspaceTrust.Run then replaces the question (decideForRun). The proof is an
+// entry of the agent's own list for the top folder of the Automation's checkout,
+// because the trust lets the agent run what the project configures.
 
 // WorkspaceTrustHost is the agent's own trusted-folder list. Each call runs off
 // the reader goroutine, while the provider holds its session lock for reading.
@@ -41,6 +46,15 @@ type WorkspaceTrustHost interface {
 	// loads the configuration that the trust controls. An error leaves the
 	// question answerable.
 	TrustWorkspace() error
+	// ListsWorkspace reports whether the agent's own list has the folder path.
+	// WorkspaceTrusted can also be true for a folder that holds nothing to trust,
+	// and such a folder proves nothing for another one. An agent returns false when
+	// no entry can prove the trust of another folder.
+	ListsWorkspace(path string) (bool, error)
+	// WorkspaceConfiguration lists the parts of the working directory that the
+	// trust controls, in words that fit into "the ... of the project". It is empty
+	// when the folder holds no such part, as far as LeapMux can tell.
+	WorkspaceConfiguration() []string
 }
 
 // workspaceTrustRequestPrefix starts the request ID of every workspace-trust
@@ -74,10 +88,14 @@ func WorkspaceTrustRequestKey(payload []byte, agentSessionID string) (string, bo
 
 // ErrWorkspaceTrustClosed refuses an answer to a question that is no longer
 // open: its session went away, or another answer retired it.
-var ErrWorkspaceTrustClosed = errors.New("the workspace-trust question is no longer open")
+var ErrWorkspaceTrustClosed = errors.New("the folder-trust question is no longer open")
 
 // WorkspaceTrust holds the open questions of one agent. The zero value is ready.
 type WorkspaceTrust struct {
+	// Run replaces the question for an agent of a run (agent.Options.RunTrust). nil
+	// asks. Set it before the first Ask.
+	Run *agent.RunTrust
+
 	mu   sync.Mutex
 	cond *sync.Cond
 	// declined is true once the reader rejected the trust.
@@ -121,13 +139,20 @@ type workspaceTrustRetirement struct {
 // trust path: once for each session, and not after the reader declined. A failed
 // or unreadable check asks nothing, because the agent then keeps the controlled
 // configuration unloaded, which is the safe side. configuration lists what the
-// trust controls, in words that the browser shows.
+// trust controls, in words that the browser shows. It reports whether it
+// published the question.
+//
+// For a run it publishes nothing and decides by itself (decideForRun).
 //
 // A question of no session is never asked. Its key derives from its session
 // (WorkspaceTrustRequestKey), and the Worker stores a request of no session
 // with the session that the sink holds, so the stored question would give
 // another key than its own, and the Worker would refuse every answer to it.
 func (w *WorkspaceTrust) Ask(sink agent.ProviderServices, host WorkspaceTrustHost, sessionID, path string, configuration []string) bool {
+	if w.Run != nil {
+		w.decideForRun(sink, host, path)
+		return false
+	}
 	if sessionID == "" {
 		slog.Warn("Ask no workspace-trust question without a session", "path", path)
 		return false
@@ -178,6 +203,47 @@ func (w *WorkspaceTrust) Ask(sink agent.ProviderServices, host WorkspaceTrustHos
 	}
 	w.finishRequestOperation(requestID, state)
 	return err == nil && !retired
+}
+
+// decideForRun decides the trust of the working directory path for a run. When the
+// agent does not trust the folder afterwards, it reports what does not load.
+func (w *WorkspaceTrust) decideForRun(sink agent.ProviderServices, host WorkspaceTrustHost, path string) {
+	if w.trustForRun(host, path) {
+		return
+	}
+	if configuration := host.WorkspaceConfiguration(); len(configuration) > 0 {
+		sink.NoteUntrustedFolder(path, configuration)
+	}
+}
+
+// trustForRun reports whether the agent trusts the working directory path of a
+// run. It adds the folder to the agent's list only when that list has the folder
+// w.Run.SameAs. A failure of any step gives no trust.
+func (w *WorkspaceTrust) trustForRun(host WorkspaceTrustHost, path string) bool {
+	trusted, err := host.WorkspaceTrusted()
+	if err != nil {
+		slog.Warn("Read the workspace trust of the agent of a run", "path", path, "error", err)
+		return false
+	}
+	if trusted {
+		return true
+	}
+	if w.Run.SameAs == "" {
+		return false
+	}
+	listed, err := host.ListsWorkspace(w.Run.SameAs)
+	if err != nil {
+		slog.Warn("Read the trusted folders of the agent of a run", "path", w.Run.SameAs, "error", err)
+		return false
+	}
+	if !listed {
+		return false
+	}
+	if err := host.TrustWorkspace(); err != nil {
+		slog.Warn("Trust the folder of a run", "path", path, "same_as", w.Run.SameAs, "error", err)
+		return false
+	}
+	return true
 }
 
 // beginPublication registers a question after every earlier sink call for its
@@ -298,7 +364,7 @@ func (w *WorkspaceTrust) Answer(sink agent.ProviderServices, host WorkspaceTrust
 		err = host.TrustWorkspace()
 	case contracts.WorkspaceTrustDecisionReject:
 	default:
-		err = fmt.Errorf("the workspace-trust answer states neither %s nor %s",
+		err = fmt.Errorf("the folder-trust answer states neither %s nor %s",
 			contracts.WorkspaceTrustDecisionTrust, contracts.WorkspaceTrustDecisionReject)
 	}
 	w.mu.Lock()

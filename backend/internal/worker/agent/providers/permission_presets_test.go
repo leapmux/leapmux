@@ -94,6 +94,10 @@ func TestPermissionPresets(t *testing.T) {
 			for _, preset := range registry.PermissionPresets(provider) {
 				got[preset.GetKind()] = preset.GetOptions()
 			}
+			assert.Equal(t, len(got[agent.PermissionPresetSmart]) > 0, contracts.ProviderHasSmartPermissions[provider],
+				"contracts/providers.json hasSmartPermissions must match the provider's Smart preset registration")
+			assert.Equal(t, len(got) == 0, contracts.ProviderNeverAsksForPermission[provider],
+				"contracts/providers.json neverAsksForPermission must match providers with no permission presets")
 			if len(expected) == 0 {
 				assert.Empty(t, got)
 				return

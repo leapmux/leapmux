@@ -47,6 +47,7 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
+import type { ReviewMarksStore } from '~/stores/reviewMarks.store'
 import type { AgentTab, ArtifactGroupTab, ArtifactTab, ArtifactViewMode, FileDisplayMode, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
@@ -83,6 +84,7 @@ import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
 import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
+import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { UsageTabView } from '~/components/usage/UsageTabView'
@@ -107,7 +109,11 @@ import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
+import { contentYieldsFocus } from '~/stores/focusRequest.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, hasMultipleLeaves } from '~/stores/layout.store'
+import { repoKeyFromTab } from '~/stores/repoGit'
+import { fileTabBaseOf, reviewBaseOf } from '~/stores/reviewBases'
+import { fileInCheckout } from '~/stores/reviewMarks.store'
 import { agentTabSupportsInterrupt, agentTabToInfo, isSteerableAgentTab, isSubagentTab, tabDetails, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { emitMergeTabsIntoTile, emitSetTabPresentation } from '~/stores/tabOps'
 import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGridWithLeafCommand } from '~/stores/tileOps'
@@ -171,6 +177,7 @@ interface TileRendererOpts {
     agentSessionStore: ReturnType<typeof createAgentSessionStore>
     agentActivityStore: AgentActivityStore
     repoGitStore: ReturnType<typeof createRepoGitStore>
+    reviewMarks: ReviewMarksStore
     workerOnline: WorkerOnlineStore
   }
   /**
@@ -332,6 +339,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     agentSessionStore,
     agentActivityStore,
     repoGitStore,
+    reviewMarks,
     workerOnline,
   } = opts.stores
   const drafts = layoutStore.drafts
@@ -2187,6 +2195,22 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 const source = selectionSource()
                 return source && resolveSelectionDestination(source)
               })
+              const fileCheckout = createMemo(() => repoKeyFromTab(selectionSource() ?? {}))
+              // Somebody can delete the base that the tab was opened with. The default base replaces it. A deleted
+              // choice of this browser is the task of `branchChanges`, because every view of the checkout has it.
+              const [goneBase, setGoneBase] = createSignal('')
+              const fileBaseRef = createMemo(() => {
+                const openedWith = ft()?.fileBaseRef
+                return fileTabBaseOf(fileCheckout(), openedWith === goneBase()
+                  ? undefined
+                  : openedWith)
+              })
+              const fileReview = createFileReview({
+                marks: reviewMarks,
+                branches: repoGitStore.branches,
+                checkout: fileCheckout,
+                filePath,
+              })
               const fileHomeDir = () => workerInfoStore.getHomeDir(ft()?.workerId ?? '')
               const fileLocalLinkContext = buildLocalLinkContext({
                 workerId: () => ft()?.workerId ?? '',
@@ -2195,11 +2219,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 homeDir: fileHomeDir,
                 activateSource: () => activateTabSource(ft()),
               })
-              // Single lookup shared by `gitFileStatus` and
-              // `hasStagedAndUnstaged` so both props read from one memo
-              // cell instead of walking the file-status map on every
-              // reactive tick.
-              const gitEntry = createMemo(() => repoGitStore.getFileStatus(filePath()))
+              // The status of the file in its own checkout, whichever checkout has the focus: null
+              // for a file without an uncommitted change, and undefined while nobody knows it.
+              // `gitFileStatus` and `hasStagedAndUnstaged` read this one memo cell instead of
+              // searching the changed files on every reactive tick.
+              const gitEntry = createMemo(() => {
+                const key = fileCheckout()
+                const file = key && fileInCheckout(key, filePath())
+                const git = key && repoGitStore.get(key)
+                return file && git?.filesSeen
+                  ? git.files.find(({ path }) => path === file) ?? null
+                  : undefined
+              })
               const hasStagedAndUnstaged = createMemo(() => {
                 const entry = gitEntry()
                 if (!entry)
@@ -2207,11 +2238,32 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 return entry.stagedStatus !== GitFileStatusCode.UNSPECIFIED
                   && entry.unstagedStatus !== GitFileStatusCode.UNSPECIFIED
               })
+              const shown = () => fileTab()?.id === fileTabId
+              const fileWorkerOnline = createMemo(() => {
+                const workerId = ft()?.workerId ?? ''
+                return workerOnline.isOnline(workerId) && (opts.branch?.isWorkerKnownOnline?.(workerId) ?? true)
+              })
+              // The app loads only the status of the checkout with the focus. Without these requests, one
+              // now and one after each Git event, the base of a diff would change when the user moves the
+              // focus to this tile.
+              createEffect(() => {
+                const key = fileCheckout()
+                if (key && shown() && fileWorkerOnline() && repoGitStore.focusedKey() !== key)
+                  repoGitStore.ensureFiles(key)
+              })
               return (
-                <div role="tabpanel" id={`panel-${fileTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: fileTab()?.id !== fileTabId }}>
+                <div
+                  role="tabpanel"
+                  id={`panel-${fileTabId}`}
+                  // The Files drawer of the phone gives the focus here when it closes over an opened file.
+                  tabIndex={-1}
+                  aria-label={basename(filePath())}
+                  class={styles.tilePane}
+                  classList={{ [styles.tilePaneHidden]: !shown() }}
+                >
                   <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
                     <FileViewer
-                      workerOnline={workerOnline.isOnline(ft()?.workerId ?? '') && (opts.branch?.isWorkerKnownOnline?.(ft()?.workerId ?? '') ?? true)}
+                      workerOnline={fileWorkerOnline()}
                       workerId={ft()?.workerId ?? ''}
                       filePath={filePath()}
                       visible={isPaneOnScreen(TabType.FILE, fileTabId)}
@@ -2251,6 +2303,16 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       {...optionalProp('fileViewMode', ft()?.fileViewMode)}
                       {...optionalProp('fileDiffBase', ft()?.fileDiffBase)}
                       {...optionalProp('gitFileStatus', gitEntry())}
+                      baseRef={fileBaseRef()}
+                      onBaseGone={(base) => {
+                        setGoneBase(base)
+                        const checkout = fileCheckout()
+                        if (checkout && reviewBaseOf(checkout) === base)
+                          void repoGitStore.branches.load(checkout)
+                      }}
+                      review={isActiveWorkspaceArchived()
+                        ? undefined
+                        : fileReview()}
                       navigationTarget={metadata.get(fileTabId)?.fileTarget ?? undefined}
                       onNavigationConsumed={(nonce) => {
                         if (metadata.get(fileTabId)?.fileTarget?.nonce === nonce)
@@ -2831,6 +2893,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
             !props.active()
             || isTabEditing()
             || isMobileOverlayOpen()
+            || contentYieldsFocus(agentId())
             || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
           onLayoutChange={() => {
             for (const entry of chatHandlers.values()) {

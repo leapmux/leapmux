@@ -1,8 +1,9 @@
 import type { JSX } from 'solid-js'
 import ClipboardPaste from 'lucide-solid/icons/clipboard-paste'
 import Copy from 'lucide-solid/icons/copy'
+import MessageSquarePlus from 'lucide-solid/icons/message-square-plus'
 import Quote from 'lucide-solid/icons/quote'
-import { For } from 'solid-js'
+import { For, Show } from 'solid-js'
 import { IconButton, IconButtonState } from './IconButton'
 import { selectionActionTitle } from './selectionDestination'
 import * as styles from './SelectionQuotePopover.css'
@@ -20,6 +21,11 @@ export function SelectionActions(props: {
   destinationTitle?: string | undefined
   testId: (action: SelectionAction) => string
   onAction: (action: SelectionAction, event: MouseEvent) => void
+  /** Adds the **Comment** action, for a file that the user can review. */
+  comment?: {
+    disabledReason: string | undefined
+    onStart: (event: MouseEvent) => void
+  } | undefined
 }): JSX.Element {
   return (
     <div class={styles.actions} role="group" aria-label={props.subject}>
@@ -46,6 +52,21 @@ export function SelectionActions(props: {
           )
         }}
       </For>
+      <Show when={props.comment}>
+        {comment => (
+          <IconButton
+            class={styles.actionButton}
+            icon={MessageSquarePlus}
+            title={comment().disabledReason ?? 'Comment'}
+            aria-label="Comment"
+            state={comment().disabledReason === undefined
+              ? IconButtonState.Enabled
+              : IconButtonState.Disabled}
+            data-testid="comment-selection-button"
+            onClick={event => comment().onStart(event)}
+          />
+        )}
+      </Show>
     </div>
   )
 }

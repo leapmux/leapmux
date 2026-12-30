@@ -61,7 +61,7 @@ func TestHermesCommands(t *testing.T) {
 			if tc.answer != nil {
 				r.gateway.reply(methodSlashExec, tc.answer)
 			}
-			_, err := r.agent.SendInput(tc.content, nil)
+			_, err := r.agent.SendInput(agent.Input{Text: tc.content})
 			prompts := r.gateway.called(methodPromptSubmit)
 			if tc.prompt != "" {
 				require.NoError(t, err)
@@ -93,7 +93,7 @@ func TestACatalogThatCannotBeReadKeepsThePrompt(t *testing.T) {
 	r.acceptPrompts()
 	r.gateway.refuse(methodSlashExec, reasonUnsupportedSlash)
 	r.gateway.refuse(methodCommandsCatalog, "busy")
-	_, err := r.agent.SendInput("/model x", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "/model x"})
 	require.NoError(t, err)
 	assert.Equal(t, "/model x", r.gateway.called(methodPromptSubmit)[0]["text"])
 }
@@ -114,7 +114,7 @@ func TestCompactContext(t *testing.T) {
 	value, ok := r.sink.LastSessionInfoValue(contracts.SessionInfoKeyCompaction)
 	assert.True(t, ok)
 	assert.Equal(t, object{contracts.CompactionFieldTrigger: "manual"}, value)
-	_, err := r.agent.SendInput("Hi", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 	require.ErrorIs(t, err, agent.ErrAgentBusy)
 	require.ErrorIs(t, r.agent.CompactContext(), agent.ErrAgentBusy)
 	close(finish)
@@ -130,7 +130,7 @@ func TestCompactContext(t *testing.T) {
 func TestCompressWithAFocus(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	_, err := r.agent.SendInput("/compress the API design", nil)
+	_, err := r.agent.SendInput(agent.Input{Text: "/compress the API design"})
 	require.NoError(t, err)
 	assert.Empty(t, r.gateway.called(methodSlashExec), "the gateway leaves this command to its clients")
 	assert.Equal(t, object{"focus": "the API design"}, r.gateway.called(methodSessionMutate)[0]["payload"])

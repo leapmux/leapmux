@@ -4,7 +4,7 @@ import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import { fromJson } from '@bufbuild/protobuf'
-import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
+import { CONTROL_DECISION_SOURCE, MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
 import { ControlDecisionSchema, ControlPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { isObject, pickString } from '~/lib/jsonPick'
 import { getCachedSettingsLabel } from '~/lib/settingsLabelCache'
@@ -27,6 +27,9 @@ export const CONTROL_RESPONSE_FEEDBACK_LEAD = 'Sent feedback:'
 /** The label of a row whose prompt and decision state no words. */
 const CONTROL_RESPONSE_GENERIC_LABEL = 'Responded'
 
+/** The label of an answer that LeapMux gave in place of the user. It does so for a plain memory command alone. */
+const LEAPMUX_ANSWER_LABEL = 'Allowed by LeapMux: it only uses the shared memory'
+
 /** A response resolved from the original message and its separate request context. */
 export interface PersistedControlResponse {
   requestId: string
@@ -46,6 +49,8 @@ export interface PersistedControlResponse {
    * not receive, and feedback that it delivered as a message of its own.
    */
   decision?: ControlDecision
+  /** Whether LeapMux gave this answer in place of the user. */
+  byLeapMux?: boolean
 }
 
 /** Resolve one control response without adding fields to either provider payload. */
@@ -71,6 +76,9 @@ export function parsePersistedControlResponse(
       : {}),
     ...(decision
       ? { decision }
+      : {}),
+    ...(parsed.messageMetadata[MESSAGE_METADATA_FIELD.ControlDecisionSource] === CONTROL_DECISION_SOURCE.LeapMux
+      ? { byLeapMux: true }
       : {}),
   }
 }
@@ -112,14 +120,17 @@ function persistedControlDecision(value: unknown): ControlDecision | undefined {
 /**
  * Resolve a persisted control response to its never-null display: the words of its
  * prompt and its decision, or the generic label for a row that states neither, or a
- * decision that does not answer the prompt. The transcript row and the timeline
- * landmark label both draw this one display.
+ * decision that does not answer the prompt. An answer that LeapMux gave says so in
+ * place of the chosen option, so that no reader takes it for a decision of the user.
+ * The transcript row and the timeline landmark label both draw this one display.
  *
  * A plan approval names the permission mode that it switches to by the label that
  * `provider`'s settings state for the mode. The read goes through the settings label
  * cache, which records it, so a cached row redraws when the labels arrive.
  */
 export function resolveControlResponseSummary(cr: PersistedControlResponse, provider: AgentProvider | undefined): ControlResponseSummary {
+  if (cr.byLeapMux)
+    return { kind: 'label', text: LEAPMUX_ANSWER_LABEL }
   const display = cr.prompt && cr.decision
     ? controlDecisionSummary(cr.prompt, cr.decision, mode => getCachedSettingsLabel(provider, OPTION_ID_PERMISSION_MODE, mode))
     : null

@@ -457,17 +457,19 @@ func (r *AgentResumer) resumeOne(ctx context.Context, agentID string) resumeOutc
 		slog.Warn("agent resume: fetch agent", "agent_id", agentID, "error", err)
 		return outcomeFailed
 	}
-	if reason := r.skipReason(dbAgent); reason != "" {
+	reason, err := r.skipReason(ctx, dbAgent)
+	if err != nil {
+		slog.Warn("agent resume: check the agent", "agent_id", agentID, "error", err)
+		return r.retryLater()
+	}
+	if reason != "" {
 		slog.Debug("agent resume: skipping agent", "agent_id", agentID, "reason", string(reason))
 		return outcomeSkipped
 	}
 	allowed, err := svc.currentHostedAgent(ctx, agentID)
 	if err != nil {
-		r.mu.Lock()
-		r.retrySweep = true
-		r.mu.Unlock()
 		slog.Warn("agent resume: check current hosting", "agent_id", agentID, "error", err)
-		return outcomeRetry
+		return r.retryLater()
 	}
 	if !allowed {
 		return outcomeSkipped
@@ -510,6 +512,15 @@ func (r *AgentResumer) resumeOne(ctx context.Context, agentID string) resumeOutc
 	return outcomeResumed
 }
 
+// retryLater makes the next sweep look at every agent again, because a question about this one had no
+// answer. The program of the agent did not start.
+func (r *AgentResumer) retryLater() resumeOutcome {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.retrySweep = true
+	return outcomeRetry
+}
+
 // resumeSkipReason states why the sweep passed an agent over, or "" to resume
 // it.
 //
@@ -526,6 +537,7 @@ const (
 	resumeSkipStartupFailed  resumeSkipReason = "previous startup failed"
 	resumeSkipArchived       resumeSkipReason = "workspace archived"
 	resumeSkipNeverStarted   resumeSkipReason = "never started and not created from a session"
+	resumeSkipRunEnded       resumeSkipReason = "its Automation run has ended"
 )
 
 // skipReason reports why this row identifies an agent NOT worth respawning, or
@@ -550,10 +562,14 @@ const (
 // nothing to keep in step with the truth. A "was running" flag would be a second
 // source of truth for the same fact, and a hard kill is exactly the case that
 // leaves it stale.
-func (r *AgentResumer) skipReason(dbAgent db.Agent) resumeSkipReason {
+//
+// Both producers pass here: the boot sweep, and Schedule for a workspace that
+// returns from the archive. So the rule about an ended Automation run holds for
+// both, although only the list of the sweep filters by it.
+func (r *AgentResumer) skipReason(ctx context.Context, dbAgent db.Agent) (resumeSkipReason, error) {
 	// Already running: a message that arrived during the sweep beat us to it.
 	if r.svc.Agents.HasAgent(dbAgent.ID) {
-		return resumeSkipAlreadyRunning
+		return resumeSkipAlreadyRunning, nil
 	}
 	// A virtual child agent is a subagent transcript: it has no process of its
 	// own, and ensureAgentRunning refuses one. The boot sweep never lists a
@@ -562,7 +578,7 @@ func (r *AgentResumer) skipReason(dbAgent db.Agent) resumeSkipReason {
 	// Without this the unarchive of a workspace holding one logs a failed start
 	// per subagent tab and spends a startup permit on each.
 	if dbAgent.ParentAgentID.Valid {
-		return resumeSkipSubagent
+		return resumeSkipSubagent, nil
 	}
 	// The candidate list is a SNAPSHOT: ListRootAgentIDsForResume ran once, and
 	// the sweep reaches a candidate at the back of a throttled queue much
@@ -577,7 +593,7 @@ func (r *AgentResumer) skipReason(dbAgent db.Agent) resumeSkipReason {
 	// refusal. The check stays here so the sweep can report the skip as a skip
 	// rather than as a failed start.
 	if dbAgent.ClosedAt.Valid {
-		return resumeSkipClosed
+		return resumeSkipClosed, nil
 	}
 	// Apply the same permanent-failure check as queue dispatch, through the
 	// same predicate. Respawning an agent whose last startup failed would burn a
@@ -586,13 +602,20 @@ func (r *AgentResumer) skipReason(dbAgent db.Agent) resumeSkipReason {
 	// it as well; the check stays here so the sweep reports a skip rather than a
 	// failed start.
 	if r.svc.agentStartupFailed(&dbAgent) {
-		return resumeSkipStartupFailed
+		return resumeSkipStartupFailed, nil
 	}
 	if dbAgent.WorkspaceArchived {
-		return resumeSkipArchived
+		return resumeSkipArchived, nil
 	}
 	if dbAgent.AgentSessionID == "" && dbAgent.Resumed == 0 {
-		return resumeSkipNeverStarted
+		return resumeSkipNeverStarted, nil
 	}
-	return ""
+	allowed, err := r.svc.mayStartProgram(ctx, dbAgent.ID)
+	if err != nil {
+		return "", err
+	}
+	if !allowed {
+		return resumeSkipRunEnded, nil
+	}
+	return "", nil
 }

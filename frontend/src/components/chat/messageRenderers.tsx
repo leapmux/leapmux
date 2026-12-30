@@ -10,16 +10,18 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import FileIcon from 'lucide-solid/icons/file'
 import FileImageIcon from 'lucide-solid/icons/file-image'
 import PlaneTakeoff from 'lucide-solid/icons/plane-takeoff'
+import Zap from 'lucide-solid/icons/zap'
 import { createMemo, createSignal, For, Show, untrack } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
+import { showHiddenCharacters } from '~/lib/hiddenCharacters'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { inlineFlex } from '~/styles/shared.css'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { MarkdownPrefetch, MarkdownText } from './MarkdownText'
 import { MarkdownTocHost } from './markdownToc/MarkdownTocHost'
-import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, controlResponseAttachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
+import { agentMessageSender, agentMessageSenderText, attachmentItem, attachmentList, automationEvent, controlResponseAttachmentList, controlResponseLabel, controlResponseMessage, thinkingChevron, thinkingChevronExpanded, thinkingContent, thinkingHeader } from './messageStyles.css'
 import { MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
 import { parseUserBrowserPickSegments } from './model/browserPickBlock'
 import { CONTROL_RESPONSE_FEEDBACK_LEAD } from './persistedControlResponse'
@@ -204,28 +206,61 @@ function MessageAttachmentList(props: { class: string, attachments: readonly Use
 }
 
 /**
+ * The line above an input of an Automation: its instruction, or its later events. It tells the reader that
+ * the Automation sent this message, not the user.
+ */
+function AutomationInputLine(): JSX.Element {
+  return (
+    <div class={agentMessageSender} data-testid="automation-input">
+      <Icon icon={Zap} size="xs" />
+      <span class={agentMessageSenderText}>From the Automation</span>
+    </div>
+  )
+}
+
+/** What started a run, as the Worker writes it into the first input. No text in it can end the block. */
+const EVENT_BLOCK = /^<leapmux-event>\n[\s\S]*?\n<\/leapmux-event>$/m
+
+/** An input of an Automation in parts, or `null` without an event. */
+function splitEvent(text: string): { kind: 'text' | 'event', text: string }[] | null {
+  const event = EVENT_BLOCK.exec(text)
+  if (!event)
+    return null
+  const [block] = event
+  return [
+    { kind: 'text' as const, text: text.slice(0, event.index).trim() },
+    { kind: 'event' as const, text: block },
+    { kind: 'text' as const, text: text.slice(event.index + block.length).trim() },
+  ].filter(part => part.text !== '')
+}
+
+/**
  * Provider-neutral renderer for user messages persisted as
  * `{"content":"...", "attachments":[...]}` by the LeapMux service layer.
  * Used by Claude, Codex, Pi, and every ACP-based provider
  * (such as Grok and Devin) so no plugin has to reinvent
  * attachment + markdown rendering. Renders nothing when the parsed body has
- * no usable text or attachments. A message that another agent sent states its
- * sender above its body.
+ * no usable text or attachments. A message that another agent or an Automation
+ * sent states this above its body.
  */
 export function UserContentMessage(props: {
   text: string
   attachments: UserMessageAttachment[]
   /** The agent that sent the message, or absent for the user's own message. */
   sender?: AgentMessageSender | undefined
+  /** An Automation sent the message. */
+  fromAutomation?: boolean | undefined
   context?: UserMessageRenderContext
 }): JSX.Element {
   const hasText = (): boolean => props.text.trim().length > 0
   const hasAttachments = (): boolean => props.attachments.length > 0
   const hasAny = (): boolean => hasText() || hasAttachments()
-  // Only human user messages (sender === undefined) render structured browser
-  // pick cards; messages relayed from another agent (sender !== undefined)
-  // always render as plain markdown so peer agents cannot forge pick cards.
-  const pickSegments = createMemo(() => {
+  // Only human user messages render structured browser pick cards. A message from
+  // another agent or from an Automation always renders as plain markdown, so neither
+  // one can forge a pick card.
+  const messageSegments = createMemo(() => {
+    if (props.fromAutomation)
+      return splitEvent(props.text)
     if (props.sender !== undefined || !hasText())
       return null
     const segments = parseUserBrowserPickSegments(props.text)
@@ -239,13 +274,16 @@ export function UserContentMessage(props: {
       <Show when={props.sender} keyed>
         {sender => <AgentMessageSenderLine sender={sender} context={props.context} />}
       </Show>
+      <Show when={props.fromAutomation}>
+        <AutomationInputLine />
+      </Show>
       <Show when={hasAttachments()}>
         <MessageAttachmentList class={attachmentList} attachments={props.attachments} />
       </Show>
       <Show when={hasText()}>
         <MarkdownTocHost context={props.context}>
           <Show
-            when={pickSegments()}
+            when={messageSegments()}
             fallback={<MarkdownText text={props.text} context={props.context} />}
           >
             {segments => (
@@ -260,12 +298,15 @@ export function UserContentMessage(props: {
                           onSavePickCrop={props.context?.onSavePickCrop}
                         />
                       )
-                    : (
-                        <MarkdownText
-                          text={seg.text}
-                          context={withBlockKeyScope(props.context, `pick-seg-${index()}:`)}
-                        />
-                      )
+                    : seg.kind === 'event'
+                      // A command or a stranger can write its texts, so it is plain text and never Markdown.
+                      ? <pre class={automationEvent} data-testid="automation-event">{showHiddenCharacters(seg.text)}</pre>
+                      : (
+                          <MarkdownText
+                            text={seg.text}
+                            context={withBlockKeyScope(props.context, `pick-seg-${index()}:`)}
+                          />
+                        )
                 )}
               </For>
             )}

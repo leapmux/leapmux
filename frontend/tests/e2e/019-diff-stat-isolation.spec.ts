@@ -3,17 +3,19 @@ import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
+import { createTestDirectory } from './helpers/runDirectory'
 import { agentTabs, branchGroupRow, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, loginViaToken, openWorkspace, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { createGitRepo } from './helpers/worktree'
+import { createGitRepo, git } from './helpers/worktree'
 
 /**
- * Wait until the sidebar shows the git state of the repository of workspace `workspaceId`: its repository row names
- * `repoName`. That row reads the git state that the diff badge of the workspace row reads, so a check after this wait
- * reads the state of that repository. A state that leaked from another repository names the other repository.
+ * Wait until the sidebar shows the git state of the repository of workspace `workspaceId`: its row shows `branch`.
+ * That row reads the git state that the diff badge of the row reads, so a check after this wait reads the state of that
+ * repository. Each repository has a branch of its own, so a state that leaked shows the other branch.
  */
-async function expectRepoRowOf(page: Page, workspaceId: string, repoName: string): Promise<void> {
-  await expect(branchGroupRow(workspaceChildren(page, workspaceId)), 'the sidebar shows the git state of the workspace').toContainText(repoName)
+async function expectCheckoutOf(page: Page, workspaceId: string, branch: string): Promise<void> {
+  await expect(branchGroupRow(page, workspaceId), 'the sidebar shows the git state of the workspace').toContainText(branch)
 }
 
 test.describe('Diff Stat Isolation', () => {
@@ -24,6 +26,8 @@ test.describe('Diff Stat Isolation', () => {
     // pins the settings that keep a second writer out of `.git`.
     const repoA = createGitRepo(dataDir, 'repo-a')
     const repoB = createGitRepo(dataDir, 'repo-b')
+    git(repoA, ['switch', '-c', 'branch-a'])
+    git(repoB, ['switch', '-c', 'branch-b'])
 
     // Make file changes only in repo-b so it has diff stats.
     // Modify the tracked README.md so git detects unstaged changes
@@ -31,9 +35,11 @@ test.describe('Diff Stat Isolation', () => {
     writeFileSync(join(repoB, 'README.md'), '# Test\n\nModified line 1\nModified line 2\nModified line 3\n')
     writeFileSync(join(repoB, 'new-file.txt'), 'hello\nworld\n')
 
-    // Create two workspaces, each pointing to a different repo.
+    // Create two workspaces, each pointing to a different repo. Add a second plain folder
+    // in Dirty WS so its checkout keeps a row of its own in the tab tree.
     const { workspaceId: wsA } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Clean WS', { workingDir: repoA })
     const { workspaceId: wsB } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Dirty WS', { workingDir: repoB })
+    await openAgentViaAPI(leapmuxServer, wsB, createTestDirectory('diff-stat-other-'))
 
     await loginViaToken(page, adminToken)
 
@@ -65,7 +71,7 @@ test.describe('Diff Stat Isolation', () => {
     // because the reactive effect applied stale git data during the switch.
     // The stale effect runs during the switch, so it ran once the sidebar
     // shows the git state of repo A itself.
-    await expectRepoRowOf(page, wsA, 'repo-a')
+    await expectCheckoutOf(page, wsA, 'branch-a')
     await expect(wsAItem.locator('[data-testid="git-diff-stats"]')).not.toBeVisible()
 
     // Switch back to workspace B — diff stats should reappear.
@@ -76,7 +82,7 @@ test.describe('Diff Stat Isolation', () => {
     // Switch to workspace A one more time — still no diff stats.
     await workspaceRowTitle(page, wsA).click()
     await waitForWorkspaceReady(page)
-    await expectRepoRowOf(page, wsA, 'repo-a')
+    await expectCheckoutOf(page, wsA, 'branch-a')
     await expect(wsAItem.locator('[data-testid="git-diff-stats"]')).not.toBeVisible()
   })
 })

@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
+source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -34,7 +34,7 @@ LeapMux 将大多数设置存储在两个位置之一。下面的表格在“适
 
 该设置随后会显示 **Overridden on this device**。如需重新使用账户的值，请点击设置下方的 **Reset**。
 
-**Account**、**Apps** 和 **Keyboard Shortcuts** 类别始终适用于整个账户，无法在单台设备上覆盖。
+**Account**、**Apps**、**Agents**、**Memory** 和 **Keyboard Shortcuts** 类别始终适用于整个账户，无法在单台设备上覆盖。
 
 删除浏览器的网站数据时，也会删除该设备的值。账户的值会保留。
 
@@ -50,6 +50,7 @@ LeapMux 将大多数设置存储在两个位置之一。下面的表格在“适
 | **Terminal theme** | 账户 | **Default (Dimidium)**、**Dark** | 设置终端的颜色。**Match UI** 跟随应用的主题。 |
 | **Syntax theme** | 账户 | **Match UI** | 设置聊天、差异和文件中代码的颜色。 |
 | **Diff view** | 账户 | **Unified** | 在聊天和您打开的文件标签页中，以一列（**Unified**）或两列（**Side by side**）显示差异。已打开的文件标签页会保留其布局。 |
+| **Compact indentation** | 账户 | 关闭 | 将侧边栏树形列表中每一级的缩进从 16 像素减为 8 像素，为较长的标题留出更多空间。 |
 | **Custom UI fonts** | 账户 | 关闭 | 在应用中使用您自己的字体。 |
 | **UI font stack** | 账户 | 空 | 列出这些字体。仅在 **Custom UI fonts** 开启时显示。 |
 | **Custom monospace fonts** | 账户 | 关闭 | 在终端和代码中使用您自己的字体。 |
@@ -101,9 +102,23 @@ composer 是聊天下方的消息输入框。
 
 ## 智能体（Agents） {#agents}
 
-此类别用于检查每个编程智能体能否在您的每台机器上启动（**Agents on your Workers**）。
+此类别用于设置新智能体的默认智能体、模型、推理强度和权限，并检查每个编程智能体能否在您的机器上启动。
 
-{{< screenshot src="preferences-agents" alt="Preferences 中的 Agents 面板，显示一台在线机器（其中 Claude Code 已就绪，Codex 未登录且已展开提示和详情）、Not installed 列表，以及一台离线机器" caption="展开在线机器，检查其已安装的智能体，并查看阻止智能体运行的原因。" >}}
+{{< screenshot src="preferences-agents" alt="Preferences 中的 Agents 面板，顶部显示 Launch defaults（包含 New agent tabs、Agents that an agent opens 和 New automations 行），下方显示 Agents on your Workers，其中有一台在线机器和一台离线机器" caption="在顶部设置启动默认值，并在下方展开在线机器以检查其已安装的智能体。" >}}
+
+### 启动默认值 {#launch-defaults}
+
+**Launch defaults** 设置新智能体在您所有机器上的初始智能体、模型、推理强度和权限。您的机器将这些值保存在共享账户存储中，因此必须至少有一台机器在线，才能更改它们。请参阅[启动默认值](/docs/agents/permissions/#launch-defaults)。
+
+| 设置 | 默认值 | 作用 |
+| --- | --- | --- |
+| **New agent tabs** | **Smart** 权限 | 设置您从启动器或使用 `leapmux agent open` 打开的智能体的默认智能体、模型、推理强度和权限。 |
+| **Agents that an agent opens** | **Smart** 权限 | 设置由其他智能体打开的子标签页中的智能体和审查智能体的默认值。 |
+| **New automations** | **Smart** 权限 | 预先填写 **New Automation** 表单中的智能体、模型、推理强度和权限。现有自动化不会更改。 |
+
+每一行都提供可选的智能体和模型选择器、可选的推理强度选项（选择智能体后启用），以及 **Agent’s Default**、**Smart** 或 **Bypass** 权限。当两台或更多机器在线时，通过 **Models from** 可以查看其他机器上的模型。选择 **Smart** 时，没有 **Smart** 模式的程序会以自身的默认模式启动。
+
+### Worker 上的智能体 {#agents-on-your-workers}
 
 - 展开在线机器以检查其已安装的智能体，或点击 **Check All** 检查每台在线机器。
 - 每个智能体所在的行都会显示其就绪状态、版本、shell 别名或可执行文件路径、登录状态、相关环境变量、可用模型，以及存在阻碍时的提示。
@@ -111,6 +126,16 @@ composer 是聊天下方的消息输入框。
 
 检查会启动每个智能体的程序并随即将其停止，不会向模型发送消息。检查 Hermes 可能会启动其网关，之后该网关会保持运行。
 
+## 记忆（Memory） {#memory}
+
+这些设置控制智能体的[共享记忆](/docs/workspace/shared-memory/)。设置由您的机器保存，因此必须至少有一台机器在线，才能更改它们。这些设置适用于整个账户。
+
+| 设置 | 默认值 | 作用 |
+| --- | --- | --- |
+| **Shared memory** | 关闭 | 让 LeapMux 中的智能体共用一套记忆。开启后，Claude Code、Codex 和 Muse Code 在 LeapMux 中启动时不使用自己的记忆。 |
+| **Their own memories** | | 导入智能体程序保存在您的机器上的笔记，或导入先前导出的文件。 |
+| **Where LeapMux keeps it** | | 显示每台机器，以及其副本是否为最新。 |
+| **Entries** | | 打开共享记忆。 |
 ## 开发者工具（Developer Tools） {#developer-tools}
 
 此类别会在您的每台机器上安装两项内容：

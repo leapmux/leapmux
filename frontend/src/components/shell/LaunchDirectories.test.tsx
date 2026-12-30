@@ -1,4 +1,5 @@
 import type { AdditionalDirectoryCapability } from './LaunchDirectories'
+import type { CheckoutLaunchBinding } from './useLauncher'
 import type { StatFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
@@ -12,7 +13,7 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
-import { ListScratchFoldersResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { DeleteScratchFolderResponseSchema, ListScratchFoldersResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
@@ -169,7 +170,8 @@ describe('LaunchDirectories', () => {
 
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
-    expect(launch.form).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
+    expect(launch.draft.scratch).toBe(true)
+    expect(launch.form).toMatchObject({ workingDir: '', additionalDirs: [] })
     expect(screen.queryByTestId('primary-directory')).not.toBeInTheDocument()
     expect(screen.queryByTestId('additional-directory')).not.toBeInTheDocument()
     expect(infoToast).toHaveBeenCalledWith(
@@ -177,8 +179,8 @@ describe('LaunchDirectories', () => {
       expect.objectContaining({ label: 'Undo' }),
     )
     infoToast.mock.calls[0]![1]!.run()
+    expect(launch.draft.scratch).toBe(false)
     expect(launch.form).toMatchObject({
-      scratch: false,
       workingDir: '/a',
       additionalDirs: ['/b'],
     })
@@ -602,19 +604,19 @@ describe('LaunchDirectories', () => {
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
-    expect(launch.form.scratch).toBe(true)
+    expect(launch.draft.scratch).toBe(true)
     expect(infoToast).toHaveBeenCalledOnce()
     const undo = infoToast.mock.calls[0]![1]!.run
 
     setEditing(false)
     undo()
-    expect(launch.form.scratch).toBe(true)
+    expect(launch.draft.scratch).toBe(true)
     expect(launch.form.workingDir).toBe('')
 
     setEditing(true)
     view.unmount()
     undo()
-    expect(launch.form.scratch).toBe(true)
+    expect(launch.draft.scratch).toBe(true)
     expect(launch.form.workingDir).toBe('')
   })
 
@@ -699,6 +701,182 @@ describe('LaunchDirectories', () => {
     expect(listScratch).toHaveBeenCalledTimes(2)
   })
 
+  function renderScratchHost(launch: CheckoutLaunchBinding) {
+    render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={{
+          workerId: () => 'host',
+          // A chosen folder ends Scratch, as in useLaunchLocation.
+          setLocation: (workingDir, patch) => {
+            launch.setScratch(false)
+            launch.edit({ workingDir, directoryChoice: 'selected', ...patch })
+          },
+          restoreLocation: vi.fn(),
+        }}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent={launch.mode === 'agent'}
+      />
+    ))
+  }
+
+  it.each(['agent', 'terminal'] as const)('turns the scratch folder on and off for a new %s with one button', (mode) => {
+    using _toast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    const launch: CheckoutLaunchBinding = mode === 'agent'
+      ? testLaunch('agent', 'host', '/work/repo')
+      : testLaunch('terminal', 'host', '/work/repo')
+    renderScratchHost(launch)
+    const button = screen.getByTestId('launcher-scratch')
+    expect(button).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(button)
+    expect(launch.draft.scratch).toBe(true)
+    expect(launch.form.workingDir).toBe('')
+    expect(screen.getByTestId('launcher-scratch')).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByTestId('launcher-scratch'))
+    expect(launch.draft.scratch).toBe(false)
+    // The launcher suggests a folder again, as it does for a new draft.
+    expect(launch.form.directoryChoice).toBe('suggested')
+  })
+
+  it('says Scratch once, and keeps the folder menu beside it', () => {
+    using _toast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    const launch = testLaunch('agent', 'host', '/work/repo')
+    renderScratchHost(launch)
+    const menu = screen.getByTestId('choose-primary')
+    expect(menu).toHaveTextContent('repo')
+    expect(screen.getAllByText('Scratch', { exact: true })).toHaveLength(1)
+
+    fireEvent.click(screen.getByTestId('launcher-scratch'))
+    expect(screen.getAllByText('Scratch', { exact: true })).toHaveLength(1)
+    // The same button stays, so it keeps the focus and an open menu. Now it has only its icon.
+    expect(screen.getByTestId('choose-primary')).toBe(menu)
+    expect(menu.textContent).toBe('')
+    expect(menu).toHaveAccessibleName('Choose Folder')
+
+    fireEvent.click(menu)
+    fireEvent.input(screen.getByLabelText('Folder path'), { target: { value: '/work/other' } })
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Folder', hidden: true }))
+    expect(launch.form.workingDir).toBe('/work/other')
+    expect(screen.getByTestId('choose-primary')).toHaveTextContent('other')
+    expect(screen.getByTestId('launcher-scratch')).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('keeps the folder chip and Add Folder joined in one chipItem while separating unselected Scratch into its own chipItem', () => {
+    const launch = testLaunch('agent', 'host', '/work/repo')
+    renderScratchHost(launch)
+    const primary = screen.getByTestId('choose-primary')
+    const addFolder = screen.getByRole('button', { name: 'Add Folder' })
+    const scratchBtn = screen.getByTestId('launcher-scratch')
+
+    const primaryItem = primary.closest(`.${contextCss.chipItem}`)
+    const addFolderItem = addFolder.closest(`.${contextCss.chipItem}`)
+    const scratchItem = scratchBtn.closest(`.${contextCss.chipItem}`)
+
+    expect(primaryItem).not.toBeNull()
+    expect(addFolderItem).toBe(primaryItem)
+    expect(scratchItem).not.toBeNull()
+    expect(scratchItem).not.toBe(primaryItem)
+    expect(primary).toHaveClass(contextCss.chipJoinedStart)
+    expect(addFolder).toHaveClass(contextCss.chipIconAddon)
+  })
+
+  it('hides Add Folder in Scratch mode even when workingDir is non-empty and joins Scratch with the folder menu', () => {
+    const launch = testLaunch('agent', 'host', '/work/repo')
+    launch.setScratch(true)
+    renderScratchHost(launch)
+
+    expect(screen.queryByRole('button', { name: 'Add Folder' })).toBeNull()
+
+    const primary = screen.getByTestId('choose-primary')
+    const scratchBtn = screen.getByTestId('launcher-scratch')
+    const primaryItem = primary.closest(`.${contextCss.chipItem}`)
+    const scratchItem = scratchBtn.closest(`.${contextCss.chipItem}`)
+
+    expect(primaryItem).not.toBeNull()
+    expect(scratchItem).toBe(primaryItem)
+    expect(scratchBtn).toHaveClass(contextCss.chipJoinedStart)
+    expect(primary).toHaveClass(contextCss.chipScratchMenu)
+  })
+
+  describe('a previous scratch folder', () => {
+    const DAY_MS = 24 * 60 * 60 * 1000
+    const folders = ['old', 'older'].map((id, i) => ({
+      scratchId: id,
+      path: `/data/scratch/${id}`,
+      createdAt: new Date(Date.now() - (i + 2) * DAY_MS - 1000).toISOString(),
+    }))
+
+    async function openInventory(launch: CheckoutLaunchBinding = testLaunch('terminal', 'host', '/work/repo')) {
+      const list = vi.spyOn(workerPrivate, 'listScratchFolders').mockResolvedValue(create(ListScratchFoldersResponseSchema, { folders }))
+      const remove = vi.spyOn(workerPrivate, 'deleteScratchFolder')
+      renderScratchHost(launch)
+      fireEvent.click(screen.getByTestId('choose-primary'))
+      fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Previous Scratch Folders', hidden: true }))
+      await screen.findByRole('button', { name: 'Delete /data/scratch/old' })
+      return { launch, list, remove }
+    }
+
+    async function confirmDelete() {
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
+      fireEvent.click(await within(dialog).findByRole('button', { name: 'Confirm?' }))
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks()
+    })
+
+    it('shows its age', async () => {
+      await openInventory()
+      expect(screen.getByText('2d ago', { exact: false })).toBeInTheDocument()
+      expect(screen.getByText('3d ago', { exact: false })).toBeInTheDocument()
+    })
+
+    it('stays when the user cancels the confirmation', async () => {
+      const { remove } = await openInventory()
+      fireEvent.click(screen.getByRole('button', { name: 'Delete /data/scratch/old' }))
+      const dialog = await screen.findByRole('dialog')
+      expect(dialog).toHaveTextContent('This deletes every file in the folder. You cannot undo it.')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+      expect(remove).not.toHaveBeenCalled()
+      expect(screen.getByRole('button', { name: 'Delete /data/scratch/old' })).toBeInTheDocument()
+    })
+
+    it('is deleted alone after the confirmation', async () => {
+      const { remove, launch } = await openInventory()
+      remove.mockResolvedValue(create(DeleteScratchFolderResponseSchema))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete /data/scratch/old' }))
+      await confirmDelete()
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete /data/scratch/old' })).toBeNull())
+      expect(remove).toHaveBeenCalledExactlyOnceWith('host', { scratchId: 'old' }, expect.anything())
+      expect(screen.getByRole('button', { name: 'Delete /data/scratch/older' })).toBeInTheDocument()
+      expect(launch.form.workingDir).toBe('/work/repo')
+    })
+
+    it('leaves the launcher when the launcher uses it', async () => {
+      const launch = testLaunch('terminal', 'host', '/data/scratch/old')
+      launch.edit({ directoryChoice: 'retained' }, false)
+      const { remove } = await openInventory(launch)
+      remove.mockResolvedValue(create(DeleteScratchFolderResponseSchema))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete /data/scratch/old' }))
+      await confirmDelete()
+      await waitFor(() => expect(launch.form.workingDir).toBe(''))
+      expect(launch.form.directoryChoice).toBe('suggested')
+    })
+
+    it('stays with the reason when the Worker refuses', async () => {
+      const { remove } = await openInventory()
+      remove.mockRejectedValue(new Error('a tab uses this folder'))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete /data/scratch/old' }))
+      await confirmDelete()
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('a tab uses this folder'))
+      expect(screen.getByRole('button', { name: 'Delete /data/scratch/old' })).toBeEnabled()
+    })
+  })
+
   it('switches to remembered directory or Worker homeDir on Worker switch and restores in-session pick on return', () => {
     resetBrowserStorageForTests()
     setStorageAccountForTests('launch-dir-user')
@@ -728,7 +906,7 @@ describe('LaunchDirectories', () => {
           exact: true,
           preselectedWorkerId: 'w-first',
           defaultWorkingDir: '',
-          suggestDefaultDir: () => binding.form.directoryChoice === 'suggested' && !binding.form.scratch,
+          suggestDefaultDir: () => binding.form.directoryChoice === 'suggested' && !binding.draft.scratch,
         },
       })
       location = useLaunchLocation(binding, dialog)
@@ -966,7 +1144,8 @@ describe('LaunchDirectories', () => {
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
     expect(infoToast).not.toHaveBeenCalled()
-    expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
+    expect(launch.draft.scratch).toBe(true)
+    expect(launch.form.workingDir).toBe('')
   })
 
   it('replaces a retained Scratch folder immediately via Scratch button or Worker switch and restores it on return', () => {
@@ -1017,8 +1196,45 @@ describe('LaunchDirectories', () => {
     // Clicking "Use Scratch folder" switches immediately without a modal or toast (no extra dirs/custom git).
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
-    expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
+    expect(launch.draft.scratch).toBe(true)
+    expect(launch.form.workingDir).toBe('')
     expect(infoToast).not.toHaveBeenCalled()
+  })
+
+  // **+ Scratch** chooses Scratch before the user chooses the Worker.
+  it.each(['agent', 'terminal'] as const)('keeps Scratch on for a new %s when the user chooses another Worker', (mode) => {
+    const launch: CheckoutLaunchBinding = mode === 'agent'
+      ? testLaunch('agent', 'host', '')
+      : testLaunch('terminal', 'host', '')
+    launch.setScratch(true)
+    rememberLastWorkerDirectory('other-worker', '/work/last')
+    let location!: ReturnType<typeof useLaunchLocation>
+    const registry = {
+      workers: () => [],
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn(),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+    function Harness() {
+      location = useLaunchLocation(launch, useWorkerDialog({ worker: { exact: true, preselectedWorkerId: 'host' } }))
+      return null
+    }
+    render(() => <WorkerRegistryProvider registry={registry}><Harness /></WorkerRegistryProvider>)
+    location.setWorkerId('other-worker', () => true)
+    expect(launch.form).toMatchObject({ workerId: 'other-worker', workingDir: '' })
+    expect(launch.draft.scratch).toBe(true)
+
+    // The choice for a Worker returns with that Worker.
+    launch.setScratch(false)
+    launch.edit({ workingDir: '/work/chosen', directoryChoice: 'selected' })
+    location.setWorkerId('host', () => true)
+    expect(launch.draft.scratch).toBe(true)
+    location.setWorkerId('other-worker', () => true)
+    expect(launch.draft.scratch).toBe(false)
+    expect(launch.form.workingDir).toBe('/work/chosen')
   })
 
   it('preserves Terminal per-Worker state across switches and offers Undo when Scratch clears custom Git options', () => {
@@ -1114,13 +1330,13 @@ describe('LaunchDirectories', () => {
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
     fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
-    expect(agentBinding.form.scratch).toBe(true)
+    expect(agentBinding.draft.scratch).toBe(true)
     expect(infoToast).toHaveBeenCalledWith('Switched to Scratch folder', expect.objectContaining({ label: 'Undo' }))
 
     // Undo restores custom Git mode and primary folder.
     infoToast.mock.calls[0]![1]!.run()
+    expect(agentBinding.draft.scratch).toBe(false)
     expect(agentBinding.form).toMatchObject({
-      scratch: false,
       workingDir: '/repo-a',
       git: {
         mode: GitMode.CreateWorktree,
@@ -1385,5 +1601,32 @@ describe('LaunchDirectories', () => {
     finally {
       mm.restore()
     }
+  })
+})
+
+describe('LaunchDirectories with a note about the scratch folder', () => {
+  it('shows the note, and offers no previous folder', () => {
+    const launch = testLaunch('agent', 'host')
+    const location = { workerId: () => 'host', setLocation: vi.fn() }
+    const view = (scratchNote?: string) => render(() => (
+      <LaunchDirectories
+        binding={launch}
+        location={location}
+        tree={createDirectoryTreeState()}
+        repoGitStore={createRepoGitStore()}
+        agent
+        scratchNote={scratchNote}
+      />
+    ))
+    const first = view('LeapMux deletes the folder together with the run.')
+    expect(screen.queryByText('Previous Scratch Folders')).toBeNull()
+    expect(screen.getByText('Use Scratch Folder')).toBeInTheDocument()
+    launch.setScratch(true)
+    expect(screen.getByText('LeapMux deletes the folder together with the run.')).toBeVisible()
+    expect(screen.queryByText('Previous Scratch Folders')).toBeNull()
+    first.unmount()
+    view()
+    expect(screen.getByText('Start in a new folder on this Worker. Files remain after you close the tab.')).toBeVisible()
+    expect(screen.getAllByText('Previous Scratch Folders')).not.toHaveLength(0)
   })
 })

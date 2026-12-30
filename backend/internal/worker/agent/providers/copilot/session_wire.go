@@ -29,6 +29,8 @@ type copilotSessionConfig struct {
 	EnableConfigDiscovery bool   `json:"enableConfigDiscovery"`
 	ContinuePendingWork   *bool  `json:"continuePendingWork,omitempty"`
 
+	SystemMessage *copilotSystemMessage `json:"systemMessage,omitempty"`
+
 	Filesystem  *copilotFilesystemOptions `json:"filesystem,omitempty"`
 	Inference   copilotInferenceOptions   `json:"inference"`
 	Skills      copilotSkillOptions       `json:"skills"`
@@ -38,6 +40,13 @@ type copilotSessionConfig struct {
 	Interaction copilotInteractionOptions `json:"interaction"`
 	Events      copilotEventOptions       `json:"events"`
 	Experiments copilotExperimentOptions  `json:"experiments"`
+}
+
+// copilotSystemMessage adds a text to the system prompt of the session. The runtime does not store
+// it, so a resume states it again.
+type copilotSystemMessage struct {
+	Mode    string `json:"mode"`
+	Content string `json:"content"`
 }
 
 type copilotFilesystemOptions struct {
@@ -54,7 +63,14 @@ type copilotSkillOptions struct {
 }
 
 type copilotStateOptions struct {
-	EnableCrossSessionStore bool `json:"enableCrossSessionStore"`
+	EnableCrossSessionStore bool                  `json:"enableCrossSessionStore"`
+	Memory                  *copilotMemoryOptions `json:"memory,omitempty"`
+}
+
+// copilotMemoryOptions states whether the session has the own memory of Copilot: its tools
+// store_memory and vote_memory, and the facts that it keeps on GitHub.
+type copilotMemoryOptions struct {
+	Enabled bool `json:"enabled"`
 }
 
 type copilotExtensionOptions struct {
@@ -107,6 +123,12 @@ func newCopilotSessionConfig(opts agent.Options, sessionID string, resume bool) 
 		// LeapMux offers Assisted mode and starts a new session in it, so each session,
 		// new, resumed or replaced, asks for the flag that the runtime requires for it.
 		Experiments: copilotExperimentOptions{Flags: map[string]bool{copilotFeatureAutoApproval: true}},
+	}
+	if opts.SharedMemory {
+		config.State.Memory = &copilotMemoryOptions{Enabled: false}
+	}
+	if opts.MemoryStartText != "" {
+		config.SystemMessage = &copilotSystemMessage{Mode: "append", Content: opts.MemoryStartText}
 	}
 	if len(opts.AdditionalDirs) > 0 {
 		config.Filesystem = &copilotFilesystemOptions{AdditionalDirectories: opts.AdditionalDirs}

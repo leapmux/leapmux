@@ -1,6 +1,8 @@
 package service
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -63,6 +65,62 @@ func closedControlResponseState(ctx context.Context, queries *db.Queries, agentI
 		return leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, nil
 	}
 	return state, err
+}
+
+// controlAnswerResponse reports state to the caller of r, and whose answer it describes. Another client can
+// store its answer at any moment before the claim of this call, so each state needs this second look.
+// ownDeliveryID: see answeredBefore.
+//
+// A failed read is no refusal of the call, because the agent can have the answer already. Nobody knows then
+// whose answer counts, so the response says that it is another one, and nothing follows it.
+func (svc *Service) controlAnswerResponse(dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest, ownDeliveryID string, state leapmuxv1.ControlResponseState, errText string) *leapmuxv1.AnswerControlResponse {
+	answeredBefore, err := svc.answeredBefore(dbAgent, r, ownDeliveryID)
+	if err != nil {
+		answeredBefore, errText = true, cmp.Or(errText, fmt.Sprintf("read whose answer counts: %v", err))
+	}
+	return &leapmuxv1.AnswerControlResponse{State: state, Error: errText, AnsweredBefore: answeredBefore}
+}
+
+// answeredBefore reports whether the request instance of the call r has a stored answer that is not the
+// one of this call (AnswerControlResponse.answered_before). ownDeliveryID is the delivery that this call
+// claimed, or "" for a call that claimed none.
+func (svc *Service) answeredBefore(dbAgent db.Agent, r *leapmuxv1.AnswerControlRequest, ownDeliveryID string) (bool, error) {
+	stored, err := svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
+		AgentID: dbAgent.ID, RequestID: r.GetRequestId(), ClaimToken: r.GetClaimToken(),
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return stored.DeliveryID != ownDeliveryID && !svc.isStoredAnswer(dbAgent, stored, r), nil
+}
+
+// isStoredAnswer reports whether the call r gives the stored answer again: the same client, and the same
+// answer. The Worker builds the answer of the call a second time and compares it, because it stores an
+// answer in the form of the provider, and a secret only as a placeholder. A client without an ID never
+// counts as the same one.
+func (svc *Service) isStoredAnswer(dbAgent db.Agent, stored db.ControlResponseAnswer, r *leapmuxv1.AnswerControlRequest) bool {
+	if stored.ByLeapmux || r.GetClientId() == "" || stored.ClientID != r.GetClientId() {
+		return false
+	}
+	plugin := svc.Agents.Registry().Plugin(stored.AgentProvider)
+	meta := storedAnswerRequestMetadata(stored)
+	request := controlRequestInput(svc.Queries, plugin, dbAgent.ID, meta.controlRequest())
+	chosen, err := chooseWorkerAnswer(plugin, meta, request, agent.ReadControlPrompt(plugin, request), r)
+	if err != nil {
+		return false
+	}
+	decision, err := encodeControlDecision(chosen.decision)
+	if err != nil {
+		return false
+	}
+	content := chosen.content
+	if chosen.nativeContent != nil {
+		content = chosen.nativeContent
+	}
+	return bytes.Equal(content, stored.ResponseContent) && bytes.Equal(decision, stored.Decision)
 }
 
 // recordControlResponse finishes recording a response that the Worker already

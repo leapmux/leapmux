@@ -113,4 +113,45 @@ func TestParseIDPrefix(t *testing.T) {
 		_, empty = pref.CursorAfter(&Cursor{ID: pref.Upper})
 		assert.True(t, empty)
 	})
+
+	t.Run("Range gives one half-open range for every filter", func(t *testing.T) {
+		in := func(f IDPrefixFilter, value string) bool {
+			lo, hi, empty := f.Range()
+			return !empty && value >= lo && (hi == "" || value < hi)
+		}
+		var none IDPrefixFilter
+		assert.True(t, in(none, "0"))
+		assert.True(t, in(none, "zzzz"))
+
+		whole := id.Generate()
+		exact, _, err := ParseIDPrefix(whole)
+		require.NoError(t, err)
+		assert.True(t, in(exact, whole))
+		assert.False(t, in(exact, whole+"0"), "a longer ID is another ID")
+		assert.False(t, in(exact, whole[:len(whole)-1]))
+		// MySQL pads the shorter string with spaces before it compares.
+		_, hi, _ := exact.Range()
+		padded := whole + strings.Repeat(" ", len(hi)-len(whole))
+		assert.Less(t, padded, hi, "MySQL finds the ID in its own range")
+
+		prefix, _, err := ParseIDPrefix("abc")
+		require.NoError(t, err)
+		for value, want := range map[string]bool{"abc": true, "abcz": true, "abd": false, "abb": false, "ab": false, "ABC": false} {
+			assert.Equal(t, want, in(prefix, value), value)
+		}
+
+		unlimited, _, err := ParseIDPrefix(string(utf8.MaxRune))
+		require.NoError(t, err)
+		_, _, empty := unlimited.Range()
+		assert.True(t, empty, "no generated ID starts with the last rune")
+	})
+
+	t.Run("OrderWorkspaces sorts by ID only under a prefix", func(t *testing.T) {
+		rows := func() []Workspace { return []Workspace{{ID: "b"}, {ID: "a"}, {ID: "c"}} }
+		assert.Equal(t, rows(), IDPrefixFilter{}.OrderWorkspaces(rows()))
+		prefix, _, err := ParseIDPrefix("x")
+		require.NoError(t, err)
+		assert.Equal(t, []Workspace{{ID: "a"}, {ID: "b"}, {ID: "c"}}, prefix.OrderWorkspaces(rows()))
+		assert.Empty(t, prefix.OrderWorkspaces(nil))
+	})
 }

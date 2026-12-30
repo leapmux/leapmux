@@ -128,13 +128,14 @@ var newlyDelegationReachable = map[string]string{
 	// reached through a named RPC instead of a layout command. workspace:write
 	// is the honest unit for both, and splitting them would need a scope whose
 	// only member is "delete a workspace", which no consent screen could explain.
-	leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure:  "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
-	leapmuxv1connect.WorkspaceServiceRenameWorkspaceProcedure:  "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
-	leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:    "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit, and the handler refuses a bearer a move across the archive boundary",
-	leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure:  "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
-	leapmuxv1connect.SectionServiceListSectionsProcedure:       "the sidebar is layout, which ExecuteLayoutCommands already reaches",
-	leapmuxv1connect.SectionServiceMoveSectionProcedure:        "the sidebar is layout, which ExecuteLayoutCommands already reaches",
-	leapmuxv1connect.LayoutServiceCloseArtifactViewerProcedure: "shares workspace:write with ExecuteLayoutCommands; the handler refuses delegation bearers (!user.Credential.IsDelegation()) and requires artifact:write",
+	leapmuxv1connect.WorkspaceServiceCreateWorkspaceProcedure:        "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
+	leapmuxv1connect.WorkspaceServiceSetWorkspacePinnedProcedure:     "shares workspace:write with ExecuteLayoutCommands; the handler refuses delegation bearers (rejectDelegationBearer)",
+	leapmuxv1connect.WorkspaceServiceListArchivedWorkspacesProcedure: "the other half of ListWorkspaces, which the former allowlist admitted with the archived workspaces in it",
+	leapmuxv1connect.WorkspaceServiceMoveWorkspaceProcedure:          "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit, and the handler refuses a bearer a move across the archive boundary",
+	leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure:        "ExecuteLayoutCommands already mutates the whole layout state; workspace:write is the honest unit",
+	leapmuxv1connect.SectionServiceListSectionsProcedure:             "the sidebar is layout, which ExecuteLayoutCommands already reaches",
+	leapmuxv1connect.SectionServiceMoveSectionProcedure:              "the sidebar is layout, which ExecuteLayoutCommands already reaches",
+	leapmuxv1connect.LayoutServiceCloseArtifactViewerProcedure:       "shares workspace:write with ExecuteLayoutCommands; the handler refuses delegation bearers (!user.Credential.IsDelegation()) and requires artifact:write",
 }
 
 // TestDelegationCeilingAdmitsTheFormerAllowlistAndOnlyRecordedAdditions is the

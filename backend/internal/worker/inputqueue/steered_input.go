@@ -18,6 +18,9 @@ type SteeredInput struct {
 	// Sender is the agent tab that sent an agent message, and nil for every
 	// other input.
 	Sender *AgentSender
+	// Automation reports that the input is the instruction of an Automation, or
+	// its later events.
+	Automation bool
 	// Text is the text of the input as its writer wrote it, without anything
 	// that the Worker adds for the provider, such as the prefix of control
 	// feedback.
@@ -63,7 +66,7 @@ func (s *Store) SteeredInput(ctx context.Context, agentID, inputID string) (Stee
 		if !lockedInputState(item.State) {
 			return SteeredInput{Held: true}, nil
 		}
-		return SteeredInput{Sender: item.Sender, Text: item.Text}, nil
+		return SteeredInput{Sender: item.Sender, Automation: item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, Text: item.Text}, nil
 	}
 	var removed bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM agent_input_queue_removed WHERE agent_id = ? AND id = ?)`,
@@ -108,7 +111,11 @@ func readInputTranscript(ctx context.Context, tx db.DBTX, agentID, inputID strin
 	if err != nil {
 		return SteeredInput{}, err
 	}
-	return SteeredInput{Sender: sender, Text: text}, nil
+	automation, err := isAutomationInput(supplemental)
+	if err != nil {
+		return SteeredInput{}, err
+	}
+	return SteeredInput{Sender: sender, Automation: automation, Text: text}, nil
 }
 
 // SteeredInput reads what the Worker still holds of an input that the queue

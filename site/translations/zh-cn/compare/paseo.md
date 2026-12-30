@@ -2,7 +2,7 @@
 title: "LeapMux 与 Paseo"
 description: "比较 LeapMux 与 Paseo（面向编程智能体的开源环境）：账户、中继服务器、SSH、智能体，以及各自更适合的情况。"
 weight: 6
-source_blob: df5df93fee28bc5b0f27f92b588f75dc503f86c7
+source_blob: e79b0caf241fb407aa574742f53db92066fa140a
 ---
 
 Paseo 是一款面向编程智能体的开源开发环境。它的守护进程在存放代码的机器上运行，桌面应用、Web 应用、手机应用和命令行都连接到该守护进程。在这些页面介绍的工具中，Paseo 与 LeapMux 最为接近：两者都让智能体在您选择的机器上运行，并且都有承载端到端加密流量的中继服务器。
@@ -28,7 +28,7 @@ Paseo 将您的设备连接到一个或多个守护进程。一个守护进程�
 - 您希望无需托管任何服务即可远程访问。Paseo 官方运营着一台不需要账户的中继服务器。
 - 您希望队友可以查看和使用相同的工作空间。LeapMux 的工作空间始终是私有的。
 - 您希望智能体所在的窗口提供编辑器、差异评论和拉取请求功能。
-- 您希望由 GitHub、Linear、Slack、Discord 或定时计划触发智能体，或者需要插件或 TypeScript SDK。
+- 您希望由 GitHub、Linear、Slack 或 Discord 触发智能体，或者需要插件或 TypeScript SDK。LeapMux 在您的机器上提供按计划和按检查触发的[自动化](/docs/automations/)，但没有 webhook 或聊天集成。
 - 您希望创建新 worktree 时运行设置脚本，或者自动复制被 Git 忽略的文件，例如 `.env`。LeapMux 仅根据 Git 中的内容创建 worktree。
 - 您需要开源许可证。Paseo 采用 Apache 2.0 许可证，LeapMux 则是[源码可用（source-available）](/docs/reference/legal/)。
 

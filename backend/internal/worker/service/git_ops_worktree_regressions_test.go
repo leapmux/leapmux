@@ -960,3 +960,73 @@ func TestSelectedWorktreeRejectsCaseSiblingTrackingRepository(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, tracked.DeletedAt.Valid)
 }
+
+// A caller inside the Worker, such as a cleanup, decides by the cause whether it tries again.
+func TestRemoveGitWorktree_SaysWhatLiftsARefusal(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	ctx := t.Context()
+	repo := initRepo(t)
+	request := func(dir string) *leapmuxv1.RemoveGitWorktreeRequest {
+		return &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, KeepBranch: true}
+	}
+
+	occupied := addLinkedWorktree(t, repo, "occupied")
+	createTerminalForPath(t, svc, "occupant", occupied)
+	_, err := svc.removeGitWorktree(ctx, request(occupied))
+	inUse, ok := errors.AsType[*folderInUseError](err)
+	require.True(t, ok, "%v", err)
+	assert.Contains(t, inUse.Error(), "1 live tab(s) still use it")
+
+	changed := addDetachedWorktree(t, repo)
+	commitWork(t, changed, 1)
+	require.NoError(t, os.WriteFile(filepath.Join(changed, "untracked.txt"), []byte("work\n"), 0o600))
+	_, err = svc.removeGitWorktree(ctx, request(changed))
+	force, ok := errors.AsType[*worktreeForceRequiredError](err)
+	require.True(t, ok, "%v", err)
+	require.Len(t, force.reasons, 2)
+	assert.Equal(t, worktreeForceReasonUncommittedChanges, force.reasons[0].kind)
+	assert.Equal(t, worktreeForceReasonCommitLoss, force.reasons[1].kind)
+
+	locked := addLinkedWorktree(t, repo, "locked")
+	run(t, repo, "git", "worktree", "lock", "--reason", "on a USB disk", locked)
+	_, err = svc.removeGitWorktree(ctx, request(locked))
+	status, ok := errors.AsType[*rpcStatusError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, codes.FailedPrecondition, status.code)
+	assert.Contains(t, status.message, "This worktree is locked (on a USB disk)")
+	_, passes := errors.AsType[*folderInUseError](err)
+	_, forceable := errors.AsType[*worktreeForceRequiredError](err)
+	assert.False(t, passes || forceable, "only the user lifts a lock")
+
+	for _, dir := range []string{occupied, changed, locked} {
+		assert.DirExists(t, dir)
+	}
+
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	free := addLinkedWorktree(t, repo, "free")
+	_, err = svc.removeGitWorktree(stopped, request(free))
+	require.Error(t, err)
+	_, refused := errors.AsType[*rpcStatusError](err)
+	assert.False(t, refused, "an interrupted Git command is no refusal: %v", err)
+	assert.DirExists(t, free)
+	response, err := svc.removeGitWorktree(ctx, request(free))
+	require.NoError(t, err)
+	assert.Nil(t, response.GetBranchCleanup())
+	assert.NoDirExists(t, free)
+	assert.True(t, localBranchExists(t, repo, "free"))
+}
+
+func TestRemoveGitWorktree_OutlivesItsClient(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	repo := initRepo(t)
+	dir := addLinkedWorktree(t, repo, "feat")
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	writer := newTestWriter()
+	svc.handleRemoveGitWorktree(gone, browserUserCaller(), &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}, writer)
+	requireNoRejection(t, writer)
+	assert.NoDirExists(t, dir)
+}

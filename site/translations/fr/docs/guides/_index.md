@@ -5,7 +5,7 @@ type: docs
 weight: 2
 sidebar:
   open: false
-source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
+source_blob: f51327a481879741b39d5972c5bdad6b04e2d2fe
 ---
 
 Chaque guide décrit une tâche du début à la fin. Si vous n’avez pas encore démarré d’agent dans LeapMux, commencez par la page [Démarrage rapide](/docs/getting-started/quick-start/).
@@ -23,6 +23,8 @@ Chaque guide décrit une tâche du début à la fin. Si vous n’avez pas encore
 ## Automatiser et héberger {#automate-and-host}
 
 {{< cards >}}
+  {{< card link="/docs/automations/create-an-automation/" title="Créer une automatisation" icon="clock" subtitle="Exécutez un agent selon un calendrier ou lorsqu’une vérification échoue sur vos propres machines." >}}
+  {{< card link="/docs/guides/automations-and-roles/" title="Automatiser les tâches récurrentes avec des rôles" icon="sparkles" subtitle="Combinez rôles de dépôt, paramètres par défaut au démarrage, mémoire partagée et automatisations pour la CI, les résumés et le tri des pull requests." >}}
   {{< card link="/docs/guides/run-in-ci/" title="Exécuter des agents depuis la CI" icon="refresh" subtitle="Compilez sur votre propre machine et obtenez la relecture d’un agent dans un job de CI." >}}
   {{< card link="/docs/guides/host-a-hub/" title="Héberger un Hub sur votre serveur" icon="server" subtitle="D’un serveur Linux vide à un Hub avec HTTPS, un administrateur et deux Workers." >}}
   {{< card link="/docs/guides/build-an-app/" title="Créer une application qui utilise LeapMux" icon="code" subtitle="Enregistrez votre propre application, obtenez un jeton et effectuez un premier appel." >}}

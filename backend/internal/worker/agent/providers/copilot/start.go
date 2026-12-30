@@ -85,8 +85,9 @@ func openCopilotCatalogSession(ctx context.Context, opts agent.Options, sink age
 	}
 	a := &Agent{
 		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
-		sink: agent.NewModelProgressResetSink(sink), opts: opts,
-		options: optionmap.Map{copilotOptionFleet: strconv.FormatBool(fleet)},
+		sink: agent.NewModelProgressResetSink(sink), opts: opts, memoryStartText: opts.MemoryStartText,
+		options:        optionmap.Map{copilotOptionFleet: strconv.FormatBool(fleet)},
+		workspaceTrust: providerkit.WorkspaceTrust{Run: opts.RunTrust},
 	}
 	// The open states a chosen level (newCopilotSessionConfig), so the level is the chosen
 	// effort from the start, and the first readback follows what the runtime runs for it. A

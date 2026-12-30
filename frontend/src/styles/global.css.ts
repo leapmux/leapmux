@@ -910,10 +910,39 @@ globalStyle('.toast', {
       backgroundColor: 'var(--overlay-surface)',
       WebkitBackdropFilter: 'var(--overlay-backdrop)',
       backdropFilter: 'var(--overlay-backdrop)',
-      borderColor: 'var(--overlay-border)',
-      borderInlineStartColor: 'var(--_variant-color, var(--overlay-border))',
+      // The shorthand also removes Oat's bar at the start.
+      border: '1px solid var(--overlay-border)',
       borderRadius: 'var(--radius-overlay)',
       boxShadow: 'var(--overlay-shadow)',
+    },
+  },
+})
+
+// The text shows a failure, because the border of a toast says nothing: the title of a notification,
+// or a message without one. The text below a title stays muted. Oat colors a title also, but with a
+// color that is too light for text.
+globalStyle('.toast[data-variant="danger"] :is(.toast-title, .toast-message:not(:has(.toast-title)))', {
+  '@layer': {
+    [oatOverride]: {
+      color: 'var(--danger-text)',
+    },
+  },
+})
+
+globalStyle('.toast[data-variant="success"] .toast-title', {
+  '@layer': {
+    [oatOverride]: {
+      color: 'var(--success-text)',
+    },
+  },
+})
+
+// Without a color of its own, the button takes the text color of a filled button, which nobody can
+// see on a toast. A toast that stays has no other way out.
+globalStyle('.toast > [data-close]', {
+  '@layer': {
+    [oatOverride]: {
+      color: 'var(--foreground)',
     },
   },
 })
@@ -938,23 +967,13 @@ globalStyle(`${TEXT_INPUT_SELECTOR}:is([aria-invalid="true"], :user-invalid):foc
   },
 })
 
-// Unified alerts: 1px neutral border + 3px semantic start bar, semantic subtle
-// background fill, and WCAG-AA derived semantic text color (including links).
+// Unified alerts: the same 1px neutral border on each side, a subtle semantic background, and a
+// WCAG-AA derived semantic text color (including links). The shorthand also removes Oat's bar at
+// the start, in every variant, because this layer comes after the one of Oat.
 globalStyle('[role="alert"]', {
   '@layer': {
     [oatOverride]: {
       border: '1px solid var(--border)',
-      borderInlineStartWidth: '3px',
-      borderInlineStartColor: 'var(--border)',
-    },
-  },
-})
-
-globalStyle('[role="alert"][data-variant]', {
-  '@layer': {
-    [oatOverride]: {
-      borderWidth: '1px',
-      borderInlineStartWidth: '3px',
     },
   },
 })
@@ -962,7 +981,6 @@ globalStyle('[role="alert"][data-variant]', {
 globalStyle('[role="alert"]:is([data-variant="danger"], [data-variant="error"])', {
   '@layer': {
     [oatOverride]: {
-      borderInlineStartColor: 'var(--_variant-color)',
       backgroundColor: 'var(--lm-danger-subtle)',
       color: 'var(--danger-text)',
     },
@@ -972,7 +990,6 @@ globalStyle('[role="alert"]:is([data-variant="danger"], [data-variant="error"])'
 globalStyle('[role="alert"][data-variant="success"]', {
   '@layer': {
     [oatOverride]: {
-      borderInlineStartColor: 'var(--_variant-color)',
       backgroundColor: 'var(--lm-success-subtle)',
       color: 'var(--success-text)',
     },
@@ -982,7 +999,6 @@ globalStyle('[role="alert"][data-variant="success"]', {
 globalStyle('[role="alert"][data-variant="warning"]', {
   '@layer': {
     [oatOverride]: {
-      borderInlineStartColor: 'var(--_variant-color)',
       backgroundColor: 'var(--lm-warning-subtle)',
       color: 'var(--warning-text)',
     },
@@ -1067,6 +1083,37 @@ globalStyle('*::-webkit-scrollbar-thumb:hover', { ...scrollbarThumbHover })
 
 globalStyle('*::-webkit-scrollbar-corner', {
   background: 'transparent',
+})
+
+// Oat has no look for a box whose rows are only partly checked: a dash takes the place of the check mark.
+globalStyle('input[type="checkbox"]:not([role="switch"]):indeterminate', {
+  '@layer': {
+    [oatOverride]: {
+      backgroundColor: 'var(--primary)',
+      borderColor: 'var(--primary)',
+    },
+  },
+})
+globalStyle('input[type="checkbox"]:not([role="switch"]):indeterminate::after', {
+  '@layer': {
+    [oatOverride]: {
+      content: '',
+      position: 'absolute',
+      inset: 0,
+      backgroundColor: 'var(--primary-foreground)',
+      maskImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' stroke='currentColor' stroke-width='4'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E")`,
+      maskPosition: 'center',
+      maskRepeat: 'no-repeat',
+      maskSize: '100%',
+    },
+  },
+})
+
+// A switch whose value nobody knows shows no position.
+globalStyle('input[type="checkbox"][role="switch"]:indeterminate::before', {
+  '@layer': {
+    [oatOverride]: { visibility: 'hidden' },
+  },
 })
 
 // Prevent radio/checkbox inputs from shrinking inside flex containers.

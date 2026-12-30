@@ -70,8 +70,11 @@ func TestOpenAgentAppliesSafePermissionDefaultsToNewSessions(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, opts := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    t.TempDir(),
-				AgentProvider: tc.provider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:         t.TempDir(),
+					AgentProvider:      tc.provider,
+					DefaultPermissions: true,
+				},
 			})
 			for id, value := range tc.want {
 				assert.Equal(t, value, opts.Get(id))
@@ -111,8 +114,10 @@ func TestOpenAgentDoesNotApplySafePermissionDefaultsToResumedSessions(t *testing
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, _, opts := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    t.TempDir(),
-				AgentProvider: tc.provider,
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    t.TempDir(),
+					AgentProvider: tc.provider,
+				},
 				SessionSource: &leapmuxv1.OpenAgentRequest_ResumeSessionId{ResumeSessionId: "resume-session"},
 			})
 			assert.Equal(t, tc.wantResumed, opts.Get(tc.option))
@@ -123,10 +128,12 @@ func TestOpenAgentDoesNotApplySafePermissionDefaultsToResumedSessions(t *testing
 
 func TestOpenAgentExplicitPermissionOptionsOverrideSafeDefaults(t *testing.T) {
 	_, _, opts := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
-		Options: map[string]string{
-			agent.OptionIDPermissionMode: contracts.CopilotPermissionModeAllowAll,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
+			Options: map[string]string{
+				agent.OptionIDPermissionMode: contracts.CopilotPermissionModeAllowAll,
+			},
 		},
 	})
 	assert.Equal(t, contracts.CopilotPermissionModeAllowAll, opts.Get(agent.OptionIDPermissionMode),
@@ -140,8 +147,10 @@ func openAgentWithoutEffort(t *testing.T, provider leapmuxv1.AgentProvider) (lau
 	t.Helper()
 	ctx := context.Background()
 	svc, w, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: provider,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: provider,
+		},
 	})
 	require.Len(t, w.responses, 1)
 
@@ -191,9 +200,11 @@ func TestOpenAgent_KeepsAnExplicitAutoEffort(t *testing.T) {
 			t.Setenv(tc.envKey, "high")
 
 			_, _, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
-				WorkingDir:    t.TempDir(),
-				AgentProvider: tc.provider,
-				Options:       map[string]string{agent.OptionIDEffort: agent.EffortAuto},
+				Launch: &leapmuxv1.AgentLaunch{
+					WorkingDir:    t.TempDir(),
+					AgentProvider: tc.provider,
+					Options:       map[string]string{agent.OptionIDEffort: agent.EffortAuto},
+				},
 			})
 			assert.Equal(t, agent.EffortAuto, captured.Effort(), "an explicit Auto wins over the operator default")
 		})
@@ -208,8 +219,10 @@ func TestOpenAgent_RespectsEnvOverride(t *testing.T) {
 	t.Setenv("LEAPMUX_CLAUDE_DEFAULT_EFFORT", "high")
 
 	_, _, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		},
 	})
 	assert.Equal(t, "high", captured.Effort(),
 		"env var LEAPMUX_CLAUDE_DEFAULT_EFFORT should fill the absent effort")
@@ -222,9 +235,11 @@ func TestOpenAgent_PreservesExplicitEffort(t *testing.T) {
 	t.Setenv("LEAPMUX_CLAUDE_DEFAULT_EFFORT", "high")
 
 	_, _, captured := openAgentAndCapture(t, &leapmuxv1.OpenAgentRequest{
-		WorkingDir:    t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-		Options:       map[string]string{agent.OptionIDEffort: "medium"},
+		Launch: &leapmuxv1.AgentLaunch{
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			Options:       map[string]string{agent.OptionIDEffort: "medium"},
+		},
 	})
 	assert.Equal(t, "medium", captured.Effort(),
 		"explicit effort in OpenAgent request should win over env var override")

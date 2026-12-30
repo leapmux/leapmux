@@ -8,7 +8,7 @@ import { isObject } from '~/lib/jsonPick'
 import { createLogger } from '~/lib/logger'
 import { protoJsonTodoToItem } from '~/stores/chatTodoStore'
 import { messageCompletionFromProto, parseAssembledMessage } from './assembledMessage'
-import { leapmuxUserRow, withAgentMessageSender, withControlAnswerAttachments } from './leapmuxRows'
+import { leapmuxUserRow, withControlAnswerAttachments, withMessageOrigin } from './leapmuxRows'
 import { dividerMetaFromMessage } from './model/divider'
 import { approvedReviewIdsOf, withApprovedReviews } from './model/notification'
 import { normalizeOutputFilePaths } from './model/outputFilePaths'
@@ -100,10 +100,10 @@ export function extractChatRow(
   let completion = recorded
   const row = (value: ChatRow): ChatRowExtraction => ({ kind: 'row', row: value, completion })
   const unsupported = (): ChatRowExtraction => ({ kind: 'unsupported', payload, completion })
-  // No provider reads what the Worker wrote into a message: the sender in the row's
-  // metadata, and the paths of the files that the user attached to an answer.
+  // No provider reads what the Worker wrote into a message: that another agent or an
+  // Automation sent it in the row's metadata, and the paths of the files that the user attached to an answer.
   const messageRow = (value: ChatRow): ChatRowExtraction =>
-    row(withControlAnswerAttachments(withAgentMessageSender(value, rowMetadata(parsed))))
+    row(withControlAnswerAttachments(withMessageOrigin(value, rowMetadata(parsed))))
 
   try {
     if (category.kind === 'artifact_publication')

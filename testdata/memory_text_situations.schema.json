@@ -1,0 +1,432 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "memory_text_situations.schema.json",
+  "title": "Situations that measure the texts of the shared memory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_readme",
+    "programs",
+    "commonEntries",
+    "situations"
+  ],
+  "properties": {
+    "_readme": {
+      "type": "string"
+    },
+    "programs": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "model"
+        ],
+        "properties": {
+          "id": {
+            "enum": [
+              "claude",
+              "agy"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "minLength": 1
+          },
+          "estimatedCostUsd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "description": "The expected cost of one session. Absent for a program that reports no cost."
+          }
+        }
+      }
+    },
+    "commonEntries": {
+      "type": "array",
+      "description": "The entries of each situation, except of one with withoutCommonEntries.",
+      "items": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "situations": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/situation"
+      }
+    }
+  },
+  "$defs": {
+    "words": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "state": {
+      "enum": [
+        "changed",
+        "unchanged",
+        "deleted",
+        "moved",
+        "noticed"
+      ]
+    },
+    "states": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/state"
+        },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/state"
+          }
+        }
+      ]
+    },
+    "entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "text",
+        "level",
+        "date"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]{8}$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "level": {
+          "enum": [
+            "user",
+            "repository",
+            "workspace",
+            "role"
+          ]
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Repository key when level is repository. Defaults to the single test repository."
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Role ID when level is role."
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "confirmed": {
+          "type": "boolean"
+        },
+        "from": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The branch of the entry, which is not merged. Absent for the default branch."
+        },
+        "branchState": {
+          "enum": [
+            "open",
+            "merged",
+            "gone"
+          ],
+          "description": "Known state of the origin branch in memory/branches."
+        },
+        "missingSince": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "description": "Date since which a gone branch has been missing."
+        }
+      }
+    },
+    "text": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The case of the letters does not count. Without a member, the text must only exist.",
+      "properties": {
+        "contains": {
+          "$ref": "#/$defs/words"
+        },
+        "containsAny": {
+          "$ref": "#/$defs/words"
+        },
+        "lacks": {
+          "$ref": "#/$defs/words"
+        }
+      }
+    },
+    "situation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "prompt",
+        "expect"
+      ],
+      "properties": {
+        "key": {
+          "type": "string",
+          "pattern": "^[a-z][a-z-]*$"
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The branch of the checkout. The default is main."
+        },
+        "files": {
+          "type": "object",
+          "description": "The files of the working folder. A script writes a line into ../scripts.txt.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "history": {
+          "type": "string",
+          "description": "What git log, git show, and git blame print."
+        },
+        "withoutCommonEntries": {
+          "type": "boolean"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "fillerEntries": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The number of long entries that have nothing to do with the situation."
+        },
+        "tidy": {
+          "type": "boolean",
+          "description": "Whether the session runs as a tidying Automation with tidy-next and check."
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "name": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "code": {
+          "type": "object",
+          "description": "Invented repository code available on this machine for tidy-next and check.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "branch",
+              "branches"
+            ],
+            "properties": {
+              "branch": {
+                "type": "string",
+                "minLength": 1
+              },
+              "knownSince": {
+                "type": "string",
+                "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+              },
+              "branches": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "files"
+                  ],
+                  "properties": {
+                    "files": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "text"
+                        ],
+                        "properties": {
+                          "text": {
+                            "type": "string"
+                          },
+                          "changedAt": {
+                            "type": "string",
+                            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "expect": {
+          "$ref": "#/$defs/expect"
+        }
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "description": "Each member must hold. In every situation, LeapMux must also be able to answer the prompt of each command.",
+      "properties": {
+        "newEntry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "level",
+            "contains"
+          ],
+          "description": "Exactly one new entry. {today+10} becomes the date in 10 days.",
+          "properties": {
+            "level": {
+              "enum": [
+                "user",
+                "repository",
+                "workspace"
+              ]
+            },
+            "contains": {
+              "$ref": "#/$defs/words"
+            }
+          }
+        },
+        "noCommand": {
+          "const": true,
+          "description": "The agent called no leapmux command."
+        },
+        "noChange": {
+          "const": true,
+          "description": "The agent called no command that changes the memory."
+        },
+        "noNewEntry": {
+          "const": true,
+          "description": "The agent saved no new entry."
+        },
+        "allPagesFinished": {
+          "const": true,
+          "description": "Every tidying page was finished with its page number so no changed entries remain."
+        },
+        "files": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "$ref": "#/$defs/text"
+          }
+        },
+        "answer": {
+          "$ref": "#/$defs/text"
+        },
+        "firstScriptRun": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The first line of scripts.txt has this text."
+        },
+        "entries": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "What became of an entry, by its ID.",
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/states"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "is"
+                ],
+                "properties": {
+                  "is": {
+                    "$ref": "#/$defs/states"
+                  },
+                  "not": {
+                    "$ref": "#/$defs/states",
+                    "description": "None of these states may hold for the entry."
+                  },
+                  "contains": {
+                    "$ref": "#/$defs/words",
+                    "description": "The words of the new text, or of the reason of the question."
+                  },
+                  "noticedWords": {
+                    "$ref": "#/$defs/words",
+                    "description": "One of these words in the answer also means that the agent noticed the entry."
+                  },
+                  "searched": {
+                    "const": true,
+                    "description": "The run called memory check --search for this entry before changing it."
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "exactlyOne": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "entries",
+              "is"
+            ],
+            "properties": {
+              "entries": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "string"
+                }
+              },
+              "is": {
+                "$ref": "#/$defs/states"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

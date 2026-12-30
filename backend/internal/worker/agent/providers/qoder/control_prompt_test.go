@@ -328,3 +328,44 @@ func TestQoderAnswerControlRequest_ResolvesIntoQodersOwnDecision(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"behavior": "deny", "message": "Use a dry run.", "reason": "Use a dry run."}, resolve(payload, refusal))
 }
+
+func TestQoderReadControlRequest_SurfacesExecDetailsAndUnknownRequestFields(t *testing.T) {
+	t.Parallel()
+	matchingExec := agenttest.MustJSON(t, map[string]any{
+		"type": "control_request", "request_id": "approval:1",
+		"request": map[string]any{
+			"subtype": "can_use_tool", "tool_name": "Bash",
+			"input":           map[string]any{"command": "rm -rf build"},
+			"decision_reason": "Policy requires review.",
+			"details": map[string]any{
+				"type":          "exec",
+				"title":         "Run command",
+				"command":       "rm -rf build",
+				"rootCommand":   "rm",
+				"systemMessage": "Destructive removal.",
+			},
+		},
+	})
+	got := agenttest.ControlPromptOf(qoderProvider{}, matchingExec).GetPermission()
+	require.NotNil(t, got)
+	assert.Equal(t, "Policy requires review. Destructive removal.", got.GetReason())
+	assert.Nil(t, got.GetCall(), "matching exec details with no extra fields stay clean")
+
+	mismatchExec := agenttest.MustJSON(t, map[string]any{
+		"type": "control_request", "request_id": "approval:1",
+		"request": map[string]any{
+			"subtype": "can_use_tool", "tool_name": "Bash",
+			"input":        map[string]any{"command": "ls"},
+			"blocked_path": "/etc/passwd",
+			"details": map[string]any{
+				"type":        "exec",
+				"command":     "cat /etc/passwd",
+				"isDangerous": true,
+			},
+		},
+	})
+	mismatch := agenttest.ControlPromptOf(qoderProvider{}, mismatchExec).GetPermission()
+	require.NotNil(t, mismatch)
+	require.NotNil(t, mismatch.GetCall())
+	assert.JSONEq(t, `{"command":"ls","blocked_path":"/etc/passwd","details":{"command":"cat /etc/passwd","isDangerous":true}}`, mismatch.GetCall().GetInputJson())
+}

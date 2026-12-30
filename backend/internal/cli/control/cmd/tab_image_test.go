@@ -62,10 +62,10 @@ func TestTabOpenImage_RejectsInvalidWorkspaceAndTileInsteadOfFallback(t *testing
 		tabAt("agent-2", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		st
 	hub := &recordingHub{
-		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
-		workers:    workerRows("worker-A"),
-		locateTab:  agentTab(),
-		layout:     state,
+		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}}, titles: map[string]string{"ws-1": "Main"},
+		workers:   workerRows("worker-A"),
+		locateTab: agentTab(),
+		layout:    state,
 	}
 	w := &imageOpenWorker{}
 	startSpawnIPC(t, hub, w)
@@ -101,7 +101,7 @@ func TestTabOpenImage_FocusSharesSingleWorkerChannel(t *testing.T) {
 		tabAt("agent-2", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		st
 	hub := &recordingHub{
-		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}},
 		workers:    workerRows("worker-A"),
 		locateTab:  agentTab(),
 		layout:     state,
@@ -135,7 +135,7 @@ func TestTabOpenImage_AmbientSshDoesNotHijackAndLocalDirDoesNotLeak(t *testing.T
 
 	t.Run("ambient LEAPMUX_SSH does not hijack placementWithDefaults on tab open-image", func(t *testing.T) {
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}},
 			workers:    workerRows("worker-A"),
 			locateTab:  agentTab(),
 			layout:     state,
@@ -159,7 +159,7 @@ func TestTabOpenImage_AmbientSshDoesNotHijackAndLocalDirDoesNotLeak(t *testing.T
 			Tab:         &leapmuxv1.TabIdent{TabId: "agent-2", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 		}
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}},
 			workers:    workerRows("worker-local", "worker-remote"),
 			locateTab:  remoteAgentTab,
 			layout:     state,
@@ -177,7 +177,7 @@ func TestTabOpenImage_AmbientSshDoesNotHijackAndLocalDirDoesNotLeak(t *testing.T
 
 	t.Run("same-worker LEAPMUX_CONTROL_WORKING_DIR is ignored and --dir flag is removed", func(t *testing.T) {
 		hub := &recordingHub{
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1"}},
 			workers:    workerRows("worker-A"),
 			locateTab:  agentTab(),
 			layout:     state,

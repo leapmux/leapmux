@@ -2,7 +2,7 @@
 title: "Close and Delete Worktrees"
 description: "Decide what happens to the work when you close the last tab of a Git worktree, delete a worktree without losing commits, and clean up old worktrees."
 type: docs
-weight: 6
+weight: 7
 ---
 
 This page shows what you can lose when you close or delete a [worktree](/docs/workspace/worktrees-and-branches/), and how to find and delete the ones that you do not need any more.
@@ -85,7 +85,7 @@ This works until Git removes the commits, some time after the deletion.
 Run `leapmux worktree list` in a terminal tab to find the worktrees that you forgot, and `leapmux worktree remove` to delete one.
 {{< /tip-of-the-day >}}
 
-LeapMux does not delete old worktrees by itself. A worktree stays on disk after you close its tabs with **Close Anyway**, and after you delete its workspace. The sidebar shows only the worktrees that have a tab or a pin.
+LeapMux does not delete old worktrees from your own tabs by itself. A worktree stays on disk after you close its tabs with **Close Anyway**, and after you delete its workspace. The sidebar shows only the worktrees that have a tab or a pin. For [Automation runs](/docs/automations/runs/#cleanup-of-old-runs), automatic cleanup keeps any worktree with changed or new files or unique commits, and deletes clean worktrees together with files that Git ignores, including plans and ledgers in `.leapmux`.
 
 To delete one old worktree in the app:
 
@@ -147,5 +147,5 @@ LeapMux cannot know if Git completed the work. Look at the remote branch or at t
 ## Related
 
 - [Worktrees and Branches](/docs/workspace/worktrees-and-branches/): create a worktree, and commit and push the work.
-- [Archive or delete a workspace](/docs/workspace/workspaces/#archive-or-delete-a-workspace): what a workspace keeps on the disk.
+- [Archive or Delete a Workspace](/docs/workspace/archive-and-delete/): what a workspace keeps on the disk.
 - [Git and file commands](/docs/reference/commands/git-and-files/): inspect and remove worktrees from a script.

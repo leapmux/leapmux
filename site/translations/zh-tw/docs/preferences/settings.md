@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 4538d77f34baf9054b9b2aa8fd57d52267115f81
+source_blob: 57559dbb9be0a0e535dbcc3d466577f3279d3293
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -34,7 +34,7 @@ LeapMux 將大多數設定儲存在下列其中一個位置。下方表格的「
 
 該設定隨即會顯示 **Overridden on this device**。若要再次使用帳號的值，請按一下設定下方的 **Reset**。
 
-**Account**、**Apps** 與 **Keyboard Shortcuts** 類別一律適用於整個帳號。您無法在單一裝置上覆寫這些類別。
+**Account**、**Apps**、**Agents**、**Memory** 與 **Keyboard Shortcuts** 類別一律適用於整個帳號。您無法在單一裝置上覆寫這些類別。
 
 刪除瀏覽器的網站資料時，也會刪除該裝置的值。帳號的值則會保留。
 
@@ -50,6 +50,7 @@ LeapMux 將大多數設定儲存在下列其中一個位置。下方表格的「
 | **Terminal theme** | 帳號 | **Default (Dimidium)**、**Dark** | 設定終端機的色彩。**Match UI** 會跟隨應用程式的佈景主題。 |
 | **Syntax theme** | 帳號 | **Match UI** | 設定聊天、差異與檔案中程式碼的色彩。 |
 | **Diff view** | 帳號 | **Unified** | 在聊天與您開啟的檔案分頁中，以單欄（**Unified**）或兩欄（**Side by side**）顯示差異。已開啟的檔案分頁會保留其版面配置。 |
+| **Compact indentation** | 帳號 | 關閉 | 將側邊欄樹狀清單每一層的縮排從 16 像素減為 8 像素，讓較長的標題有更多顯示空間。 |
 | **Custom UI fonts** | 帳號 | 關閉 | 在應用程式中使用您自己的字型。 |
 | **UI font stack** | 帳號 | 空白 | 列出這些字型。**Custom UI fonts** 啟用時才會顯示。 |
 | **Custom monospace fonts** | 帳號 | 關閉 | 在終端機與程式碼中使用您自己的字型。 |
@@ -101,9 +102,23 @@ composer 是聊天下方的訊息輸入框。
 
 ## 代理程式（Agents） {#agents}
 
-此類別會檢查每個程式開發代理程式是否能在您的每台機器上啟動（**Agents on your Workers**）。
+此類別會設定新代理程式的預設代理程式、模型、推理強度與權限，並檢查每個程式開發代理程式是否能在您的機器上啟動。
 
-{{< screenshot src="preferences-agents" alt="Preferences 中的 Agents 面板，顯示一台在線上的機器（包含已就緒的 Claude Code、已登出並展開提示與詳細資訊的 Codex，以及 Not installed 清單）與一台離線的機器" caption="展開在線上的機器，即可檢查其已安裝的代理程式，並查看代理程式無法運作的原因。" >}}
+{{< screenshot src="preferences-agents" alt="Preferences 中的 Agents 面板，上方顯示 Launch defaults（包含 New agent tabs、Agents that an agent opens 與 New automations 列），下方則是 Agents on your Workers，其中顯示一台在線上的機器與一台離線的機器" caption="在上方設定啟動預設值，並在下方展開在線上的機器以檢查其已安裝的代理程式。" >}}
+
+### 啟動預設值 {#launch-defaults}
+
+**Launch defaults** 會設定新代理程式在您所有機器上的初始代理程式、模型、推理強度與權限。您的機器會將這些值儲存在共用帳號儲存空間中，因此必須有一台機器在線上，您才能變更這些值。請參閱[啟動預設值](/docs/agents/permissions/#launch-defaults)。
+
+| 設定 | 預設值 | 作用 |
+| --- | --- | --- |
+| **New agent tabs** | **Smart** 權限 | 設定您從啟動器或使用 `leapmux agent open` 開啟的代理程式的預設代理程式、模型、推理強度與權限。 |
+| **Agents that an agent opens** | **Smart** 權限 | 設定由其他代理程式開啟的子分頁中的代理程式與審查代理程式的預設值。 |
+| **New automations** | **Smart** 權限 | 在 **New Automation** 表單中預先填入代理程式、模型、推理強度與權限。現有的自動化不會變更。 |
+
+每一列都提供選用的代理程式與模型選取器、選用的推理強度選項（選取代理程式後即可使用），以及 **Agent’s Default**、**Smart** 或 **Bypass** 權限。當有兩台以上的機器在線上時，透過 **Models from** 可以查看其他機器上的模型。選取 **Smart** 時，沒有 **Smart** 模式的程式會以本身的預設模式啟動。
+
+### Worker 上的代理程式（Agents on your Workers） {#agents-on-your-workers}
 
 - 展開在線上的機器即可檢查其已安裝的代理程式，或按一下 **Check All** 檢查每台在線上的機器。
 - 每個代理程式的列都會顯示就緒狀態、版本、shell 別名或執行檔路徑、登入狀態、相關環境變數、可用模型，以及受阻時的提示。
@@ -111,6 +126,16 @@ composer 是聊天下方的訊息輸入框。
 
 檢查會啟動每個代理程式的處理程序，隨後再將其停止，不會向模型傳送訊息。檢查 Hermes 時可能會啟動其閘道，且該閘道之後會繼續執行。
 
+## 共享記憶（Memory） {#memory}
+
+這些設定控制代理程式的[共享記憶](/docs/workspace/shared-memory/)。設定保存在您的機器上，因此必須有一台機器在線上，您才能變更設定。這些設定適用於整個帳號。
+
+| 設定 | 預設值 | 作用 |
+| --- | --- | --- |
+| **Shared memory** | 關閉 | 讓 LeapMux 中的代理程式使用同一份記憶。啟用後，在 LeapMux 中啟動的 Claude Code、Codex 與 Muse Code 不會使用自身的記憶功能。 |
+| **Their own memories** | | 匯入代理程式在您的機器上保存的筆記，或匯入先前匯出的檔案。 |
+| **Where LeapMux keeps it** | | 顯示每台機器，以及其副本是否為最新狀態。 |
+| **Entries** | | 開啟共享記憶。 |
 ## 開發者工具（Developer Tools） {#developer-tools}
 
 此類別會在您的每台機器上安裝兩個項目：

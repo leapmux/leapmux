@@ -266,10 +266,8 @@ func TestUserEventsHandler_RefusesTheConnectWhenTheBudgetCannotHoldTheBootstrap(
 	user := storetest.SeedUser(t, st, "tiny-budget-owner")
 	ownerUID := userid.MustNew(user.ID)
 	wsSvc := service.NewWorkspaceService(st, nil)
-	for i := range 20 {
-		_, err := wsSvc.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{
-			Title: strings.Repeat("W", 100) + string(rune('a'+i)),
-		})
+	for range 20 {
+		_, err := wsSvc.CreateWorkspace(auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 		require.NoError(t, err)
 	}
 	bearer := newScopedAPIBearer(t, st, user.ID, "workspace:read")
@@ -306,9 +304,9 @@ func TestUserEventsHandler_LayoutJournalTopic(t *testing.T) {
 
 	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
 	ownerCtx := auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID})
-	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Journaled"})
+	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	wsID := created.GetWorkspaceId()
+	wsID := created.GetWorkspace().GetId()
 	start, err := wsSvc.ReadLayoutEvents(ownerCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
 	require.NoError(t, err)
 
@@ -326,13 +324,22 @@ func TestUserEventsHandler_LayoutJournalTopic(t *testing.T) {
 		LayoutAfterCursor: start.GetCursor(),
 	})
 
-	_, err = wsSvc.RenameWorkspace(ownerCtx, &leapmuxv1.RenameWorkspaceRequest{WorkspaceId: wsID, Title: "Renamed"})
+	opened, err := layout.MarshalLayoutFacts([]*leapmuxv1.LayoutEventFact{{Event: &leapmuxv1.LayoutEventFact_Tab{Tab: &leapmuxv1.LayoutTabChange{
+		Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "script-tab"}, Kind: leapmuxv1.LayoutTabChangeKind_LAYOUT_TAB_CHANGE_KIND_OPENED,
+		After: &leapmuxv1.LayoutTabPlacement{WorkspaceId: wsID, TileId: "tile", WorkerId: "worker"},
+	}}}})
 	require.NoError(t, err)
+	require.NoError(t, st.RunInTransaction(ctx, func(tx store.Store) error {
+		return layout.AppendLayoutEvents(ctx, tx.LayoutEvents(), ownerUID, 100, opened, "")
+	}))
+	broadcaster.Publish(ownerUID, syncbus.Notification{Rev: 100, Domains: syncbus.DomainLayoutJournal})
 
 	evt := readWatchUserEvent(t, ctx, conn)
 	require.NotNil(t, evt.GetLayoutEvents())
 	require.Len(t, evt.GetLayoutEvents().GetRecords(), 1)
-	assert.Equal(t, "Renamed", evt.GetLayoutEvents().GetRecords()[0].GetFact().GetWorkspace().GetTitle())
+	change := evt.GetLayoutEvents().GetRecords()[0].GetFact().GetTab()
+	assert.Equal(t, leapmuxv1.LayoutTabChangeKind_LAYOUT_TAB_CHANGE_KIND_OPENED, change.GetKind())
+	assert.Equal(t, wsID, change.GetAfter().GetWorkspaceId())
 }
 
 func TestUserEventsHandler_LayoutJournalTopicClosesOnWorkspaceEnd(t *testing.T) {
@@ -348,9 +355,9 @@ func TestUserEventsHandler_LayoutJournalTopicClosesOnWorkspaceEnd(t *testing.T) 
 
 	wsSvc := service.NewWorkspaceService(st, nil).WithBroadcaster(broadcaster)
 	ownerCtx := auth.WithUser(t.Context(), &auth.UserInfo{ID: ownerUID})
-	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{Title: "Ephemeral"})
+	created, err := wsSvc.CreateWorkspace(ownerCtx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	wsID := created.GetWorkspaceId()
+	wsID := created.GetWorkspace().GetId()
 	start, err := wsSvc.ReadLayoutEvents(ownerCtx, &leapmuxv1.ReadLayoutEventsRequest{WorkspaceId: wsID})
 	require.NoError(t, err)
 
@@ -522,11 +529,11 @@ func TestUserEvents_UnifiedBootstrapAndCoalescedDeltas(t *testing.T) {
 	user := storetest.SeedUser(t, st, "acct-sync-owner")
 	ownerUID := userid.MustNew(user.ID)
 	wsSvc := service.NewWorkspaceService(st, nil)
-	ws1Resp, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Alpha"})
+	ws1Resp, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	ws2Resp, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Beta"})
+	ws2Resp, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	ws1, ws2 := ws1Resp.GetWorkspaceId(), ws2Resp.GetWorkspaceId()
+	ws1, ws2 := ws1Resp.GetWorkspace().GetId(), ws2Resp.GetWorkspace().GetId()
 
 	broadcaster := syncbus.NewMemoryBroadcaster()
 	t.Cleanup(broadcaster.Close)
@@ -710,9 +717,9 @@ func TestUserEvents_MultiHubSharedSQLSync(t *testing.T) {
 	engine1 := layout.NewEngine(st, sharedBroadcaster, service.NewLayoutAuthChecker(st))
 	t.Cleanup(engine1.Close)
 	wsSvc1 := service.NewWorkspaceService(st, nil).WithBroadcaster(sharedBroadcaster)
-	created, err := wsSvc1.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Shared WS"})
+	created, err := wsSvc1.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
-	wsID := created.GetWorkspaceId()
+	wsID := created.GetWorkspace().GetId()
 	wsRow, err := st.Workspaces().GetByID(ctx, wsID)
 	require.NoError(t, err)
 
@@ -1703,6 +1710,12 @@ func (s *postgresTxAbortWorkspaceStore) ListAccessible(ctx context.Context, p st
 	})
 }
 
+func (s *postgresTxAbortWorkspaceStore) ListActive(ctx context.Context, p store.ListAccessibleWorkspacesParams) ([]store.Workspace, error) {
+	return guardTx(s.parent, func() ([]store.Workspace, error) {
+		return s.WorkspaceStore.ListActive(ctx, p)
+	})
+}
+
 type postgresTxAbortUserSyncStore struct {
 	store.UserSyncStore
 	parent *postgresTxAbortStore
@@ -1846,7 +1859,7 @@ func TestUserEvents_ClampsMonotonicRevAcrossOutOfOrderNotifications(t *testing.T
 	user := storetest.SeedUser(t, st, "monotonic-rev-owner")
 	ownerUID := userid.MustNew(user.ID)
 	wsSvc := service.NewWorkspaceService(st, nil)
-	_, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{Title: "Alpha"})
+	_, err := wsSvc.CreateWorkspace(auth.WithUser(ctx, &auth.UserInfo{ID: ownerUID}), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 
 	broadcaster := syncbus.NewMemoryBroadcaster()
@@ -2001,9 +2014,9 @@ func TestUserEvents_LayoutSyncSerialization(t *testing.T) {
 			t.Cleanup(bus.Close)
 			engine := layout.NewEngine(st, bus, service.NewLayoutAuthChecker(st))
 			t.Cleanup(engine.Close)
-			created, err := service.NewWorkspaceService(st, nil).CreateWorkspace(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.CreateWorkspaceRequest{Title: "Workspace"})
+			created, err := service.NewWorkspaceService(st, nil).CreateWorkspace(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 			require.NoError(t, err)
-			ws, err := st.Workspaces().GetByID(ctx, created.WorkspaceId)
+			ws, err := st.Workspaces().GetByID(ctx, created.GetWorkspace().GetId())
 			require.NoError(t, err)
 			_, err = sections.EnsureDefaults(ctx, st, uid, nil)
 			require.NoError(t, err)
@@ -2091,7 +2104,7 @@ func TestUserEvents_LayoutCheckpoint(t *testing.T) {
 	ctx := utiltest.WallClockContext(t)
 	user := storetest.SeedUser(t, st, "layout-owner")
 	other := storetest.SeedUser(t, st, "other")
-	ws, err := service.NewWorkspaceService(st, nil).CreateWorkspace(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.CreateWorkspaceRequest{Title: "Private"})
+	ws, err := service.NewWorkspaceService(st, nil).CreateWorkspace(auth.WithUser(ctx, sessionCaller(user.ID)), &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
 	bus := syncbus.NewMemoryBroadcaster()
 	t.Cleanup(bus.Close)
@@ -2144,6 +2157,130 @@ func TestUserEvents_LayoutCheckpoint(t *testing.T) {
 		assert.Equal(t, map[string]uint64{"layout": seq}, boot.GetAckedClientSeqs())
 	}
 	extra := id.Generate()
-	filtered := open(url, owner, "full", ws.WorkspaceId, extra)
-	assert.Equal(t, filtered.SnapshotId, open(url, owner, filtered.SnapshotId, extra, ws.WorkspaceId).BaseId)
+	wsID := ws.GetWorkspace().GetId()
+	filtered := open(url, owner, "full", wsID, extra)
+	assert.Equal(t, filtered.SnapshotId, open(url, owner, filtered.SnapshotId, extra, wsID).BaseId)
+}
+
+// archiveEventsEnv is a workspace environment with a live /ws/userevents endpoint.
+type archiveEventsEnv struct {
+	moveWorkspaceEnv
+	broadcaster syncbus.SyncBroadcaster
+	bearer      testBearer
+	serverURL   string
+}
+
+func newArchiveEventsEnv(t *testing.T, username, scopes string) archiveEventsEnv {
+	t.Helper()
+	e := newMoveWorkspaceEnv(t, username)
+	broadcaster := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(broadcaster.Close)
+	engine := layout.NewEngine(e.st, broadcaster, service.NewLayoutAuthChecker(e.st))
+	t.Cleanup(engine.Close)
+	bearer := newScopedAPIBearer(t, e.st, e.owner.String(), scopes)
+	srv := httptest.NewServer(service.NewUserEventsHandler(
+		e.st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
+	).WithTokenValidator(bearer.tv))
+	t.Cleanup(srv.Close)
+	e.svc = e.svc.WithBroadcaster(broadcaster)
+	return archiveEventsEnv{moveWorkspaceEnv: e, broadcaster: broadcaster, bearer: bearer, serverURL: srv.URL}
+}
+
+func workspaceIDs(delta *leapmuxv1.WorkspacesDelta) []string {
+	return store.MapSlice(delta.GetWorkspaces(), (*leapmuxv1.Workspace).GetId)
+}
+
+func layoutWorkspaceIDs(snapshot *leapmuxv1.LayoutStateSnapshot) []string {
+	return store.MapSlice(snapshot.GetWorkspaces(), (*leapmuxv1.WorkspaceLayoutSummary).GetWorkspaceId)
+}
+
+// sectionsOfItems maps each placed workspace to its section.
+func sectionsOfItems(delta *leapmuxv1.SectionsDelta) map[string]string {
+	out := make(map[string]string, len(delta.GetItems()))
+	for _, item := range delta.GetItems() {
+		out[item.GetWorkspaceId()] = item.GetSectionId()
+	}
+	return out
+}
+
+func TestUserEvents_ArchivedWorkspacesLeaveTheLiveSnapshot(t *testing.T) {
+	t.Parallel()
+	e := newArchiveEventsEnv(t, "archived-snapshot", "workspace:read")
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+	var archived []string
+	for range 50 {
+		workspaceID := storetest.SeedWorkspace(t, e.st, e.owner.String())
+		placeWorkspaceInSection(t, e.st, e.owner.String(), workspaceID, e.archivedID)
+		archived = append(archived, workspaceID)
+	}
+
+	boot := readWatchUserEvent(t, ctx, dialUserEvents(t, ctx, e.serverURL, e.bearer, channelwire.UserEventsOptions{})).GetBootstrap()
+	require.NotNil(t, boot)
+	assert.Equal(t, []string{e.workspaceID}, workspaceIDs(boot.GetWorkspaces()))
+	assert.Equal(t, []string{e.workspaceID}, layoutWorkspaceIDs(boot.GetLayout()))
+	sections := sectionsOfItems(boot.GetSections())
+	for _, workspaceID := range archived {
+		assert.Equal(t, e.archivedID, sections[workspaceID], "a client tells an archived workspace from a deleted one by its item")
+	}
+
+	boot = readWatchUserEvent(t, ctx, dialUserEvents(t, ctx, e.serverURL, e.bearer, channelwire.UserEventsOptions{
+		WorkspaceIDs: []string{archived[7]},
+	})).GetBootstrap()
+	require.NotNil(t, boot)
+	require.Equal(t, []string{archived[7]}, workspaceIDs(boot.GetWorkspaces()))
+	assert.Equal(t, leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ARCHIVED, boot.GetWorkspaces().GetWorkspaces()[0].GetArchiveState())
+	assert.Equal(t, []string{archived[7]}, layoutWorkspaceIDs(boot.GetLayout()))
+}
+
+func TestUserEvents_ArchiveAndUnarchiveReachAConnectedClient(t *testing.T) {
+	t.Parallel()
+	e := newArchiveEventsEnv(t, "archive-delta", "workspace:read")
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+	other := storetest.SeedWorkspace(t, e.st, e.owner.String())
+	placeWorkspaceInSection(t, e.st, e.owner.String(), other, e.inProgressID)
+	conn := dialUserEvents(t, ctx, e.serverURL, e.bearer, channelwire.UserEventsOptions{})
+	boot := readWatchUserEvent(t, ctx, conn).GetBootstrap()
+	require.ElementsMatch(t, []string{e.workspaceID, other}, layoutWorkspaceIDs(boot.GetLayout()))
+	require.Len(t, boot.GetLayout().GetTabs(), 3)
+
+	require.NoError(t, e.move(e.ownerCtx(), e.archivedID, "", expectActive))
+	delta := readWatchUserEvent(t, ctx, conn).GetDelta()
+	assert.Equal(t, []string{other}, workspaceIDs(delta.GetWorkspaces()))
+	require.NotNil(t, delta.GetLayout(), "one delta removes the layout")
+	assert.Equal(t, []string{other}, layoutWorkspaceIDs(delta.GetLayout()))
+	assert.Empty(t, delta.GetLayout().GetTabs())
+	assert.Equal(t, e.archivedID, sectionsOfItems(delta.GetSections())[e.workspaceID])
+
+	require.NoError(t, e.move(e.ownerCtx(), e.inProgressID, "", expectArchived))
+	delta = readWatchUserEvent(t, ctx, conn).GetDelta()
+	assert.ElementsMatch(t, []string{e.workspaceID, other}, workspaceIDs(delta.GetWorkspaces()))
+	require.NotNil(t, delta.GetLayout(), "one delta brings the layout back")
+	assert.ElementsMatch(t, []string{e.workspaceID, other}, layoutWorkspaceIDs(delta.GetLayout()))
+	assert.Len(t, delta.GetLayout().GetTabs(), 3)
+	assert.Equal(t, e.inProgressID, sectionsOfItems(delta.GetSections())[e.workspaceID])
+}
+
+// A read can see an archive that committed but did not publish its notification yet. The
+// delta must then say where the workspace went, or a client takes it for a deletion.
+func TestUserEvents_AWorkspacesDeltaCarriesTheSectionsOfAnUnpublishedArchive(t *testing.T) {
+	t.Parallel()
+	e := newArchiveEventsEnv(t, "archive-race", "workspace:read")
+	ctx, cancel := context.WithCancel(utiltest.WallClockContext(t))
+	defer cancel()
+	conn := dialUserEvents(t, ctx, e.serverURL, e.bearer, channelwire.UserEventsOptions{})
+	require.NotNil(t, readWatchUserEvent(t, ctx, conn).GetBootstrap())
+
+	silent := e.moveWorkspaceEnv
+	silent.svc = service.NewWorkspaceService(e.st, nil)
+	require.NoError(t, silent.move(e.ownerCtx(), e.archivedID, "", expectActive))
+	rev, err := e.st.UserSync().GetRev(ctx, e.owner)
+	require.NoError(t, err)
+	e.broadcaster.Publish(e.owner, syncbus.Notification{Rev: rev, Domains: syncbus.DomainWorkspaces | syncbus.DomainLayoutJournal})
+	delta := readWatchUserEvent(t, ctx, conn).GetDelta()
+	require.NotNil(t, delta.GetWorkspaces())
+	assert.Empty(t, delta.GetWorkspaces().GetWorkspaces())
+	require.NotNil(t, delta.GetSections())
+	assert.Equal(t, e.archivedID, sectionsOfItems(delta.GetSections())[e.workspaceID])
 }
