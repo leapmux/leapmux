@@ -77,6 +77,7 @@ describe('WorkerAppearanceDialog', () => {
     expect(option('os:ubuntu')).toBeVisible()
     expect(option('platform:docker')).toBeVisible()
     expect(option('os:red-hat')).toBeVisible()
+    expect(option('platform:google-cloud')).toBeNull()
     expect(option('lucide:gpu')).toBeVisible()
     fireEvent.click(view.getByRole('radio', { name: 'OS & Devices' }))
     expect(option('os:nixos')).toBeVisible()
@@ -84,6 +85,7 @@ describe('WorkerAppearanceDialog', () => {
     fireEvent.click(view.getByRole('radio', { name: 'Server & Cloud' }))
     expect(option('os:nixos')).toBeNull()
     expect(option('platform:proxmox')).toBeVisible()
+    expect(option('platform:google-cloud')).toBeVisible()
     fireEvent.click(view.getByRole('radio', { name: 'All Icons' }))
     expect(option('os:nixos')).toBeVisible()
     expect(option('platform:proxmox')).toBeVisible()
@@ -94,7 +96,10 @@ describe('WorkerAppearanceDialog', () => {
       ['archlinux', 'os:arch-linux'],
       ['distro alpine', 'os:alpine-linux'],
       ['k8s', 'platform:kubernetes'],
-      ['gcp', 'lucide:cloud'],
+      ['GCP', 'platform:google-cloud'],
+      ['google cloud', 'platform:google-cloud'],
+      ['Google Cloud Platform', 'platform:google-cloud'],
+      ['gce', 'platform:google-cloud'],
       ['podman', 'lucide:container'],
       ['hetzner', 'lucide:square-letter-h'],
       ['truenas', 'lucide:server-nas'],

@@ -122,6 +122,11 @@ export const workerBrands = {
     aliases: 'microsoft azure cloud',
     load: () => import('./workerBrands/worker-brand-azure'),
   },
+  'platform:google-cloud': {
+    label: 'Google Cloud',
+    aliases: 'gcp gce googlecloud compute engine',
+    load: () => import('./workerBrands/worker-brand-google-cloud'),
+  },
   'platform:digitalocean': {
     label: 'DigitalOcean',
     aliases: 'digital ocean droplet vps',

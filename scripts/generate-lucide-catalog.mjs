@@ -26,7 +26,7 @@ export const WORKER_SYNONYMS = {
   'cpu': ['gpu', 'cuda', 'processor', 'compute', 'chip', 'cluster', 'ml', 'ai'],
   'microchip': ['gpu', 'cuda', 'chip', 'silicon', 'arm', 'hardware'],
   'terminal': ['shell', 'ssh', 'bash', 'zsh', 'cli', 'console'],
-  'cloud': ['gcp', 'google cloud', 'vultr', 'remote', 'saas', 'vm'],
+  'cloud': ['vultr', 'remote', 'saas', 'vm'],
   'square-letter-h': ['hetzner'],
   'server-nas': ['truenas'],
   'router': ['openwrt'],

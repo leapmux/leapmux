@@ -142,7 +142,7 @@ test.describe('Worker visual identity and customization', () => {
     })
   })
 
-  test('saves a distribution and a platform icon and restores their paths on reload', async ({ browser, multiWorker }) => {
+  test('saves distribution and platform icons and restores their paths on reload', async ({ browser, multiWorker }) => {
     await withTestWorkspace(multiWorker, 'Worker logos', async ({ workspaceId }) => {
       await withExtraClients(browser, multiWorker, 1, async ([page]) => {
         const loadedBrands: string[] = []
@@ -163,10 +163,12 @@ test.describe('Worker visual identity and customization', () => {
         for (const [tab, query, label, id] of [
           ['OS & Devices', 'ubuntu', 'Ubuntu', 'os:ubuntu'],
           ['Server & Cloud', 'k8s', 'Kubernetes', 'platform:kubernetes'],
+          ['Server & Cloud', 'gcp', 'Google Cloud', 'platform:google-cloud'],
         ] as const) {
           await row.getByTestId('worker-row-icon-button').click()
           await expect(dialog.getByTestId('worker-icon-option-os:ubuntu').locator('path')).toBeVisible()
           expect(loadedBrands).not.toContain('proxmox')
+          expect(loadedBrands).not.toContain('google-cloud')
           await dialog.getByRole('radio', { name: tab }).click()
           const choice = dialog.getByRole('radio', { name: label, exact: true })
           await expect(choice).toBeVisible()
@@ -185,6 +187,8 @@ test.describe('Worker visual identity and customization', () => {
             expect(drawing.inset, drawing.id!).toBeGreaterThanOrEqual(1.9)
             expect(drawing.size, drawing.id!).toBeGreaterThanOrEqual(16)
           }
+          if (id === 'platform:google-cloud')
+            await test.info().attach('server-and-cloud', { body: await dialog.screenshot(), contentType: 'image/png' })
           await dialog.getByTestId('worker-icon-search').fill(query)
           await choice.click()
           const path = await choice.locator('svg path').getAttribute('d')
