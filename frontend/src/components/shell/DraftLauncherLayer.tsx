@@ -1,6 +1,6 @@
 import type { Accessor, JSX } from 'solid-js'
 import type { DraftTab } from '~/stores/draftTabs.store'
-import { createEffect, createMemo, createSignal, For, onCleanup, untrack, useContext } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, For, onCleanup, untrack, useContext } from 'solid-js'
 import { createStableContext } from '~/lib/createStableContext'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './DraftLauncherLayer.css'
@@ -38,7 +38,10 @@ export function DraftLauncherSlot(props: {
   if (!layer)
     throw new Error('A draft launcher needs a layout root.')
   const [element, setElement] = createSignal<HTMLElement>()
-  createEffect(() => {
+  // Register in `createComputed` (the Updates phase) rather than `createEffect`
+  // so a promoted replacement slot registers before `DraftLauncherLayer`'s effect
+  // publishes `slots`, keeping the mounted editor DOM node and focus intact.
+  createComputed(() => {
     const el = element()
     const id = props.draft.id
     if (!el)

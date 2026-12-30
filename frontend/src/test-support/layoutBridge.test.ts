@@ -121,4 +121,45 @@ describe('test layout bridge', () => {
       expect(harness.speculativeState).toBe(harness.confirmedState)
     }),
   )
+
+  it('forwards EnqueueOptions onAllocated, preserves idempotencyKey, and resolves awaitPlacement on promoted tiles', () => withTestLayoutBridge(async (harness) => {
+    const { bridge, rootTileId, workspaceId } = harness
+    const allocated: Array<{ seq: number, key: string }> = []
+    const splitCmd = create(LayoutCommandSchema, { kind: { case: 'splitTile', value: {
+      tileId: rootTileId,
+      childAId: 'left',
+      childBId: 'right',
+      direction: SplitDirection.HORIZONTAL,
+      ratios: [0.5, 0.5],
+    } } })
+    bridge.enqueue(splitCmd, {
+      idempotencyKey: 'custom-split-key',
+      onAllocated: (seq, key) => {
+        allocated.push({ seq, key })
+      },
+    })
+    expect(allocated).toEqual([{ seq: 1, key: 'custom-split-key' }])
+    expect(bridge.steps()[0]?.idempotencyKey).toBe('custom-split-key')
+    harness.ackPending()
+
+    // Closing `left` promotes `right` back into `rootTileId`.
+    const ack = deferred<bigint>()
+    harness.onAwaitPlacement = (_wsId, _tileId, seq) => ack.promise.then((rev) => {
+      harness.ackPending(seq)
+      return rev
+    })
+    const closeCmd = create(LayoutCommandSchema, { kind: { case: 'closeTile', value: { tileId: 'left' } } })
+    bridge.enqueue(closeCmd)
+    const placement = bridge.awaitPlacement(workspaceId, rootTileId)
+    expect(placement).toBeDefined()
+    let settled = false
+    void placement!.then(() => {
+      settled = true
+    })
+    await Promise.resolve()
+    expect(settled).toBe(false)
+
+    ack.resolve(2n)
+    await expect(placement).resolves.toBe(2n)
+  }))
 })

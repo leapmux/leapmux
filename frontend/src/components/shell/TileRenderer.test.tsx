@@ -2453,6 +2453,33 @@ describe('TileRenderer close-tile flow', () => {
     expect(s.view.getById(moving.type, moving.id)?.tileId).toBe(accepted ? target : source)
   })
 
+  it('remaps focused tile to the promoted parent when Move Tabs closes a split leaf', async () => {
+    const s = createSetup()
+    const root = s.layoutStore.placementTileId()
+    const source = s.layoutStore.splitTile(root, 'horizontal')!
+    const survivor = s.layoutStore.getAllTileIds().find(id => id !== source)!
+    s.harness.ackPending()
+    s.addTerminal('moving', source)
+    s.addTerminal('staying', survivor)
+    s.layoutStore.setFocusedTile(source)
+    let move!: () => void
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], structure: StructuralClose) => {
+      move = structure.build(s.harness.speculativeState)!.onMove!
+      return false
+    })
+    renderRenderer(s, source, { closeTabTree })
+    fireEvent.click(screen.getByTestId('close-tile'))
+    await vi.waitFor(() => expect(move).toBeDefined())
+    move()
+    // Collapsing the split promotes `survivor` back into `root`. Focus must follow the promoted ID.
+    expect(s.harness.speculativeState.nodes[source]).toBeUndefined()
+    expect(s.harness.speculativeState.nodes[survivor]).toBeUndefined()
+    expect(s.harness.speculativeState.nodes[root]).toBeDefined()
+    expect(s.layoutStore.focusedTileIdFor(s.workspaceId)).toBe(root)
+    await settle()
+    expect(s.layoutStore.focusedTileIdFor(s.workspaceId)).toBe(root)
+  })
+
   it('closes an empty workspace-root grid by flipping its kind back to a leaf', async () => {
     const s = createSetup()
     const { gridId, cellTileIds } = s.layoutStore.makeGrid(s.layoutStore.focusedTileId(), 2, 2)

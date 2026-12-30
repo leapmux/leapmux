@@ -2,12 +2,14 @@ package layout_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -4620,5 +4622,147 @@ func TestSidebarDuplicateDelivery(t *testing.T) {
 		assert.True(t, proto.Equal(duplicate.Results[i], replay.Results[0]))
 		assert.Equal(t, entry.ClientSeq, replay.AckedClientSeq)
 		assert.Equal(t, duplicate.Rev, replay.Rev)
+	}
+}
+
+func TestMoveTabPinBorder(t *testing.T) {
+	t.Parallel()
+	newFixture := func(t *testing.T) *layoutFixture {
+		t.Helper()
+		f := newLayoutFixture(t, nil)
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "p1", "b", "")
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "p2", "d", "")
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "mp", "f", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "u1", "b", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "u2", "d", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "mu", "f", "")
+		return f
+	}
+	moveCmd := func(f *layoutFixture, tabID string, ins leapmuxv1.TabInsertion, relID string) *leapmuxv1.LayoutCommand {
+		return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+			Tab:               agentID(tabID),
+			SourceWorkspaceId: f.ws1,
+			TargetWorkspaceId: f.ws1,
+			SourceTileId:      f.ws1Root,
+			TargetTileId:      f.ws1Root,
+			Insertion:         ins,
+			RelativeTabId:     relID,
+		}}}
+	}
+
+	orderedTabIDs := func(t *testing.T, f *layoutFixture) []string {
+		t.Helper()
+		tabs, err := f.st.Layout().ListTabsByWorkspace(t.Context(), f.owner, f.ws1)
+		require.NoError(t, err)
+		slices.SortFunc(tabs, func(a, b store.LayoutTab) int {
+			if a.Pinned != b.Pinned {
+				if a.Pinned {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Or(cmp.Compare(a.Position, b.Position), cmp.Compare(a.TabID, b.TabID))
+		})
+		return store.MapSlice(tabs, func(tab store.LayoutTab) string { return tab.TabID })
+	}
+
+	t.Run("pinned tab BEFORE first unpinned tab lands at end of pinned partition", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.submit(t, moveCmd(f, "p1", leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, "u1"))
+		assert.Equal(t, []string{"p2", "mp", "p1", "u1", "u2", "mu"}, orderedTabIDs(t, f))
+	})
+
+	t.Run("unpinned tab AFTER last pinned tab lands at start of unpinned partition", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.submit(t, moveCmd(f, "mu", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, "mp"))
+		assert.Equal(t, []string{"p1", "p2", "mp", "mu", "u1", "u2"}, orderedTabIDs(t, f))
+	})
+
+	for _, tc := range []struct {
+		name string
+		tab  string
+		ins  leapmuxv1.TabInsertion
+		rel  string
+	}{
+		{name: "pinned BEFORE second unpinned tab", tab: "p1", ins: leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, rel: "u2"},
+		{name: "pinned AFTER first unpinned tab", tab: "p1", ins: leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, rel: "u1"},
+		{name: "unpinned AFTER earlier pinned tab", tab: "mu", ins: leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, rel: "p1"},
+		{name: "unpinned BEFORE last pinned tab", tab: "mu", ins: leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, rel: "mp"},
+	} {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.refuse(t, moveCmd(f, tc.tab, tc.ins, tc.rel))
+		})
+	}
+}
+
+func TestWriteLocationsWorkerRejectionOrderIsDeterministic(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	ws := f.ws1
+	f.seedTab(t, ws, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "a", "b", "")
+	foreignOwner := storetest.SeedUser(t, f.st, "foreign-deterministic-owner")
+	w1 := storetest.SeedWorker(t, f.st, foreignOwner.ID).ID
+	w2 := storetest.SeedWorker(t, f.st, foreignOwner.ID).ID
+	lowWorker, highWorker := w1, w2
+	if lowWorker > highWorker {
+		lowWorker, highWorker = highWorker, lowWorker
+	}
+	locA := bytes.Repeat([]byte{1}, 32)
+	locB := bytes.Repeat([]byte{2}, 32)
+	locC := bytes.Repeat([]byte{3}, 32)
+	makeCmd := func() *leapmuxv1.LayoutCommand {
+		inv := f.inventory(t, ws)
+		inv.AddedLocations = []*leapmuxv1.SidebarLocationRank{
+			{WorkerId: f.worker1, LocationId: locA},
+			{WorkerId: lowWorker, LocationId: locB},
+			{WorkerId: highWorker, LocationId: locC},
+		}
+		return orderLocations(ws, locC, locA, [][]byte{locA, locB, locC}, inv)
+	}
+	for _, tc := range []struct {
+		name           string
+		retiredWorker  string
+		deniedWorker   string
+		expectedReason leapmuxv1.LayoutCommandRejectionReason
+	}{
+		{
+			name:           "retired lower worker ID always triggers order conflict before denied higher worker ID",
+			retiredWorker:  lowWorker,
+			deniedWorker:   highWorker,
+			expectedReason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED,
+		},
+		{
+			name:           "denied lower worker ID always triggers forbidden before retired higher worker ID",
+			retiredWorker:  highWorker,
+			deniedWorker:   lowWorker,
+			expectedReason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 10 {
+				resp, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+					Owner:             f.owner,
+					PrincipalID:       f.owner.String(),
+					ClientID:          id.Generate(),
+					CanArrangeSidebar: true,
+					WorkerScope: func(wid string) bool {
+						return wid != tc.deniedWorker
+					},
+					WorkerRetired: func(_ context.Context, _ store.Store, wid string) (bool, error) {
+						return wid == tc.retiredWorker, nil
+					},
+					Commands: []*leapmuxv1.LayoutCommandEnvelope{env(1, id.Generate(), makeCmd())},
+				})
+				require.NoError(t, err)
+				require.Len(t, resp.Results, 1)
+				rej := resp.Results[0].GetRejected()
+				require.NotNil(t, rej)
+				assert.Equal(t, tc.expectedReason, rej.Reason)
+			}
+		})
 	}
 }

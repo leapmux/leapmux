@@ -27,7 +27,7 @@ function splitPrefixPair(id: string, prefix: string): { first: string, rest: str
     return null
   const value = id.slice(prefix.length)
   const colonIdx = value.indexOf(':')
-  if (colonIdx < 0)
+  if (colonIdx <= 0)
     return null
   return {
     first: value.slice(0, colonIdx),
@@ -58,7 +58,7 @@ export function parseSidebarDropTarget(id: string): SidebarDropTargetId | null {
     }
   }
   const parent = splitPrefixPair(id, SIDEBAR_PARENT_PREFIX)
-  if (parent && parent.first.length > 0)
+  if (parent)
     return { kind: 'tab', workspaceId: parent.first, parentId: parent.rest }
   return null
 }

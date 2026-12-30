@@ -7934,5 +7934,54 @@ describe('useTabOperations artifacts library tab', () => {
         }
       })
     })
+
+    it.each(['empty', 'reviewed'] as const)('aborts %s closeTabTree if superseded while prepareClose is pending', async (mode) => {
+      await createRoot(async (dispose) => {
+        try {
+          const s = setup()
+          const gate = deferred<boolean>()
+          if (mode === 'reviewed')
+            addTestTab({ type: TabType.AGENT, id: 'tile-root', tileId: 'tile-1', position: 'a', workerId: 'w-1', pinned: false })
+
+          const buildStructural = (prepareClose?: () => Promise<boolean>): StructuralClose => ({
+            workspaceId: 'ws-test',
+            build: state => ({
+              physicalTabs: Object.values(state.tabs)
+                .filter(t => t.tileId === 'tile-1')
+                .map(t => ({ tabType: t.tabType, tabId: t.tabId })),
+              prepareClose,
+              buildCommand: () => create(LayoutCommandSchema, {
+                kind: {
+                  case: 'closeTile',
+                  value: create(CloseTileCommandSchema, { tileId: 'tile-1' }),
+                },
+              }),
+            }),
+          })
+
+          const firstClose = s.ops.closeTabTree([], buildStructural(() => gate.promise), mode === 'reviewed')
+          let confirmPromise: Promise<string | undefined> | undefined
+          if (mode === 'reviewed') {
+            await vi.waitFor(() => expect(s.ops.closeTree()?.kind).toBe('close'))
+            const tree = s.ops.closeTree()!
+            if (tree.kind !== 'close')
+              throw new Error('expected close tree')
+            confirmPromise = tree.confirm(new Set())
+            await settle()
+          }
+
+          // Switch accounts while prepareClose is pending so isCurrent() becomes false.
+          s.harness.mutateConfirmed(st => ({ ...st, userId: 'other-account' as typeof st.userId }))
+          gate.resolve(true)
+          if (confirmPromise)
+            expect(await confirmPromise).toBeUndefined()
+          expect(await firstClose).toBe(false)
+          expect(s.harness.submittedCommands).toEqual([])
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
   })
 })

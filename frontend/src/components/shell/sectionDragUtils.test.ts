@@ -4,9 +4,16 @@ import {
   computeInsertPosition,
   findClosestSectionDroppable,
   isNearIndicator,
+  parseSidebarDraggable,
+  parseSidebarDropTarget,
   PROXIMITY_BUFFER,
   SECTION_DRAG_PREFIX,
+  SIDEBAR_LOCATION_PREFIX,
+  SIDEBAR_PARENT_PREFIX,
+  SIDEBAR_TAB_PREFIX,
+  SIDEBAR_TOP_LEVEL_PREFIX,
   SIDEBAR_ZONE_PREFIX,
+  WORKSPACE_DROP_PREFIX,
   X_TOLERANCE,
 } from '~/components/shell/sectionDragUtils'
 import { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
@@ -357,5 +364,58 @@ describe('computeInsertPosition', () => {
       ]
       expect(computeInsertPosition('a', 'b', sections)).toBe('before')
     })
+  })
+})
+
+describe('parseSidebarDraggable', () => {
+  it('parses tab and location draggables and preserves colons inside keys', () => {
+    expect(parseSidebarDraggable(`${SIDEBAR_TAB_PREFIX}ws-1:1:tab:extra`)).toEqual({
+      kind: 'tab',
+      workspaceId: 'ws-1',
+      key: '1:tab:extra',
+    })
+    expect(parseSidebarDraggable(`${SIDEBAR_LOCATION_PREFIX}ws-1:w-1:/repo:v2`)).toEqual({
+      kind: 'location',
+      workspaceId: 'ws-1',
+      key: 'w-1:/repo:v2',
+    })
+  })
+
+  it('returns null for unknown or malformed draggable IDs', () => {
+    expect(parseSidebarDraggable('')).toBeNull()
+    expect(parseSidebarDraggable(`${SECTION_DRAG_PREFIX}sec-1`)).toBeNull()
+    expect(parseSidebarDraggable(`${SIDEBAR_TAB_PREFIX}missing-separator`)).toBeNull()
+    expect(parseSidebarDraggable(`${SIDEBAR_TAB_PREFIX}:no-workspace`)).toBeNull()
+  })
+})
+
+describe('parseSidebarDropTarget', () => {
+  it('parses workspace, top-level location, and parent tab drop targets including extra colons', () => {
+    expect(parseSidebarDropTarget(`${WORKSPACE_DROP_PREFIX}ws-1`)).toEqual({
+      kind: 'workspace',
+      workspaceId: 'ws-1',
+    })
+    expect(parseSidebarDropTarget(`${SIDEBAR_TOP_LEVEL_PREFIX}ws-1`)).toEqual({
+      kind: 'location',
+      workspaceId: 'ws-1',
+      anchor: '',
+    })
+    expect(parseSidebarDropTarget(`${SIDEBAR_TOP_LEVEL_PREFIX}ws-1:w-1:/repo:v2`)).toEqual({
+      kind: 'location',
+      workspaceId: 'ws-1',
+      anchor: 'w-1:/repo:v2',
+    })
+    expect(parseSidebarDropTarget(`${SIDEBAR_PARENT_PREFIX}ws-1:parent:extra`)).toEqual({
+      kind: 'tab',
+      workspaceId: 'ws-1',
+      parentId: 'parent:extra',
+    })
+  })
+
+  it('returns null for unknown or malformed drop target IDs', () => {
+    expect(parseSidebarDropTarget('')).toBeNull()
+    expect(parseSidebarDropTarget(`${SIDEBAR_ZONE_PREFIX}left`)).toBeNull()
+    expect(parseSidebarDropTarget(`${SIDEBAR_PARENT_PREFIX}missing-separator`)).toBeNull()
+    expect(parseSidebarDropTarget(`${SIDEBAR_PARENT_PREFIX}:no-workspace`)).toBeNull()
   })
 })
