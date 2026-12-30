@@ -272,6 +272,17 @@ func (op *creationOperation) persistLocked(runtime creationRuntime, write func(c
 	}
 	defer func() { _ = tx.Rollback() }()
 	q := svc.Queries.WithTx(tx)
+	if parentID := op.publication.GetCreation().GetPlacement().GetParentTabId(); parentID != "" && svc.HubAuthorityID != "" {
+		_, err := q.FindActiveAgentFailoverForAttempt(c.ctx, db.FindActiveAgentFailoverForAttemptParams{
+			OwnerUserID: op.key().owner, WorkerID: svc.WorkerID, HubAuthorityID: svc.HubAuthorityID, AgentID: parentID,
+		})
+		if err == nil {
+			return &rpcStatusError{code: codes.FailedPrecondition, message: "the parent tab has a pending failover"}
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+	}
 	if err := write(c.ctx, q, tx); err != nil {
 		return err
 	}

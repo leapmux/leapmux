@@ -123,6 +123,7 @@ func (svc *Service) applyTabCloseEffects(ctx context.Context, key ownedTabKey, r
 		}
 		for _, id := range retirement.ClosedAgentIDs {
 			svc.Output.ForgetAgentGenerationState(id)
+			svc.failoverProcessExits.Delete(id)
 			if err := svc.InputQueue.RetireAgent(ctx, id); err != nil {
 				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("retire the input queue of agent %s: %w", id, err))
 			}
@@ -275,6 +276,8 @@ type retirementProof uint8
 const (
 	requireHubRetirement retirementProof = iota
 	requirePublicationRejection
+	requireFailoverRetirement
+	requireFailoverRollback
 )
 
 // closeRetiredTabIf admits teardown under the same key lock as creation. It
@@ -325,7 +328,8 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 		slog.Warn("read tab identity before retirement", "tab_id", tabID, "error", err)
 		return teardownResult(teardownPending, "The Worker could not verify the tab's registered identity"), retirementRetry, nil
 	}
-	if (stillCurrent != nil && !stillCurrent()) || row.State == creationCancelRequested {
+	if (stillCurrent != nil && !stillCurrent()) || row.State == creationCancelRequested ||
+		(tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && proofKind == requireHubRetirement && svc.hasFailoverAttempt(attemptCtx, userID, tabID)) {
 		unlock()
 		return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementDeferred, nil
 	}
@@ -354,12 +358,23 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 			return teardownResult(teardownPending, "The Worker could not verify the tab's resource"), retirementRetry, nil
 		}
 		if !finishedBefore && !preproved {
+			unlock()
 			proofs, err := svc.CheckTabRetirement(attemptCtx, []*leapmuxv1.TabIdent{tab})
-			if err != nil {
+			unlock = c.lock(key)
+			current, readErr := svc.readTabCreationIdentity(attemptCtx, db.GetTabCreationParams{UserID: userID, WorkerID: svc.WorkerID, TabID: tabID})
+			if readErr != nil || current.TabType != row.TabType || current.State != row.State ||
+				(stillCurrent != nil && !stillCurrent()) ||
+				(tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && svc.hasFailoverAttempt(attemptCtx, userID, tabID)) {
+				unlock()
+				return teardownResult(teardownPending, "The tab has a pending lifecycle operation"), retirementDeferred, nil
+			}
+			row = current
+			finishedBefore, readErr = svc.tabCloseFinished(attemptCtx, row)
+			if readErr != nil || (err != nil && !finishedBefore) {
 				unlock()
 				return teardownResult(teardownPending, "The Worker could not verify tab retirement"), retirementRetry, nil
 			}
-			if !slices.ContainsFunc(proofs, func(proof *leapmuxv1.TabIdent) bool { return proto.Equal(proof, tab) }) {
+			if !finishedBefore && !slices.ContainsFunc(proofs, func(proof *leapmuxv1.TabIdent) bool { return proto.Equal(proof, tab) }) {
 				unlock()
 				if row.TeardownPending {
 					return teardownResult(teardownPending, "The Hub has not confirmed this tab's retirement"), retirementRetry, nil
@@ -462,7 +477,7 @@ func (svc *Service) closeRetiredTabWithCaller(ctx context.Context, userID string
 	// slow removal cannot expire them.
 	finishCtx, cancelFinish := svc.clockTimeout(ctx, svc.creationAttemptTimeout(), closeFinishTimerTag)
 	defer cancelFinish()
-	if proofKind == requireHubRetirement && tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && svc.RetireNativeAgentTabs != nil {
+	if (proofKind == requireHubRetirement || proofKind == requireFailoverRetirement) && tabType == leapmuxv1.TabType_TAB_TYPE_AGENT && svc.RetireNativeAgentTabs != nil {
 		if err := svc.RetireNativeAgentTabs(finishCtx, tab); err != nil {
 			result.TeardownState = teardownPending
 			if result.GetFailureMessage() == "" {

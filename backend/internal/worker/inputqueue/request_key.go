@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"hash"
+	"strings"
 
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -112,6 +113,18 @@ func inputIdempotencyKey(input NewItem) string {
 
 func writeHashHeader(h hash.Hash) {
 	_, _ = h.Write([]byte("leapmux.input.idempotency.v1\x00"))
+}
+
+// matchesInputRequest compares repetitions against the immutable content of
+// the first request. A moved receipt carries its original destination after @,
+// so a retry stays comparable even after the original agent is purged.
+func matchesInputRequest(storedKey, incomingKey string, input NewItem) bool {
+	firstKey, originalAgentID, moved := strings.Cut(storedKey, "@")
+	if !moved {
+		return firstKey == incomingKey
+	}
+	input.AgentID = originalAgentID
+	return firstKey == inputIdempotencyKey(input)
 }
 
 type storedInputRequest struct {

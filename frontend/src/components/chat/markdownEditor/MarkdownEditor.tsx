@@ -44,7 +44,7 @@ export { clearDraft }
  * two props can change the id and forget the marker, and the symptom is Cmd+J
  * inside a dialog sending a chat message.
  */
-export type MarkdownEditorSurface = 'automation' | 'chat' | 'comment' | 'goal' | 'launcher' | 'memory'
+export type MarkdownEditorSurface = 'automation' | 'chat' | 'comment' | 'goal' | 'launcher' | 'memory' | 'side-question'
 
 /**
  * Every surface's markers.
@@ -71,12 +71,13 @@ const SURFACE_MARKERS: Record<MarkdownEditorSurface, {
   /** Whether the form or the dialog around the editor acts on Escape. The editor itself cancels the key otherwise. */
   leavesEscape: boolean
 }> = {
-  automation: { testIdPrefix: 'automation-text', chatInput: false, enter: 'new-line', leavesEscape: true },
-  chat: { testIdPrefix: 'composer', chatInput: true, enter: 'preference', leavesEscape: false },
-  comment: { testIdPrefix: 'draft-comment', chatInput: false, enter: 'new-line', leavesEscape: true },
-  goal: { testIdPrefix: 'goal', chatInput: false, enter: 'preference', leavesEscape: true },
-  launcher: { testIdPrefix: 'launcher', chatInput: false, enter: 'preference', leavesEscape: false },
-  memory: { testIdPrefix: 'memory-text', chatInput: false, enter: 'new-line', leavesEscape: true },
+  'automation': { testIdPrefix: 'automation-text', chatInput: false, enter: 'new-line', leavesEscape: true },
+  'chat': { testIdPrefix: 'composer', chatInput: true, enter: 'preference', leavesEscape: false },
+  'comment': { testIdPrefix: 'draft-comment', chatInput: false, enter: 'new-line', leavesEscape: true },
+  'goal': { testIdPrefix: 'goal', chatInput: false, enter: 'preference', leavesEscape: true },
+  'launcher': { testIdPrefix: 'launcher', chatInput: false, enter: 'preference', leavesEscape: false },
+  'memory': { testIdPrefix: 'memory-text', chatInput: false, enter: 'new-line', leavesEscape: true },
+  'side-question': { testIdPrefix: 'side-question', chatInput: false, enter: 'preference', leavesEscape: true },
 }
 
 /**

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -250,4 +251,60 @@ func TestAskSideQuestionReportsProcessExitAfterPartialOutput(t *testing.T) {
 	assert.False(t, frames[0].GetEnd())
 	assert.True(t, frames[1].GetEnd())
 	assert.EqualValues(t, codes.Unavailable, frames[1].GetError().GetCode())
+}
+
+type slowSideQuestionWriter struct {
+	*testResponseWriter
+	reading chan struct{}
+	once    sync.Once
+}
+
+func (w *slowSideQuestionWriter) SendStream(ctx context.Context, frame *v1.InnerStreamMessage) error {
+	if frame.GetError() != nil {
+		return w.testResponseWriter.SendStream(ctx, frame)
+	}
+	w.once.Do(func() { close(w.reading) })
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestAskSideQuestionJoinsSlowReaderOnWorkerShutdown(t *testing.T) {
+	t.Parallel()
+
+	process := &sideQuestionTestAgent{RunningAgent: agenttest.NewRunningAgent("isolated")}
+	registry := sideQuestionTestRegistry(t, func(_ context.Context, opts agent.Options, _ agent.ProviderServices) (agent.Agent, error) {
+		process.send = func(agent.Input) error {
+			opts.SideQuestionText("The answer is ready.")
+			return nil
+		}
+		return process, nil
+	})
+	svc, dispatcher, writer := setupTestService(t, withRegistry(registry))
+	seedAgent(t, svc, "source")
+	slow := &slowSideQuestionWriter{testResponseWriter: writer, reading: make(chan struct{})}
+	finished := make(chan struct{})
+	caller := directOwnerCaller(t, "agent:write file:read")
+	payload, err := proto.Marshal(&v1.AskSideQuestionRequest{AgentId: "source", Question: "What changed?"})
+	require.NoError(t, err)
+	go func() {
+		defer close(finished)
+		dispatchTestRequest(dispatcher, t.Context(), caller, &v1.InnerRpcRequest{
+			Method:  rpc.WorkerAgentServiceAskSideQuestionProcedure,
+			Payload: payload,
+		}, slow)
+	}()
+
+	ctx := testutil.WallClockContext(t)
+	select {
+	case <-slow.reading:
+	case <-ctx.Done():
+		t.Fatal("the stream never reached the slow reader")
+	}
+	svc.Shutdown()
+	select {
+	case <-finished:
+	case <-ctx.Done():
+		t.Fatal("Worker shutdown did not release the side question stream")
+	}
+	assert.True(t, process.IsStopped())
 }

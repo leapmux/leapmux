@@ -906,6 +906,15 @@ func (c *Client) PublishTab(ctx context.Context, token string, request *leapmuxv
 	return c.connector.PublishTab(ctx, &leapmuxv1.PublishTabRequest{Publication: request})
 }
 
+// ReplacePublishedTab atomically publishes a successor using this Worker's credential.
+func (c *Client) ReplacePublishedTab(ctx context.Context, token string, request *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+	ctx, err := withWorkerCredential(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	return c.connector.ReplacePublishedTab(ctx, request)
+}
+
 // CancelTabPublication prevents late publication with this Worker's credential.
 func (c *Client) CancelTabPublication(ctx context.Context, token string, request *leapmuxv1.TabPublication, mode leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
 	ctx, err := withWorkerCredential(ctx, token)

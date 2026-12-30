@@ -92,6 +92,11 @@ func deduplicateNonEmpty(ids []string) []string {
 
 // registerAgentHandlers registers all agent-related inner RPC handlers.
 func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
+	failoverRule := d.r.agentRule(leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, dispatchTracked,
+		func(ctx context.Context, caller channel.Caller, req *leapmuxv1.FailoverAgentRequest, sender channel.ResponseWriter) {
+			svc.handleFailoverAgent(ctx, caller, req, failoverRule, sender)
+		})
 	registerUserOnly(d, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, dispatchTracked,
 		svc.handleAskSideQuestion)
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
@@ -384,9 +389,24 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// ctx is threaded through every DB read. A mid-call client disconnect
 	// cancels the remaining page query instead of wasting DB load.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			// Return empty for closed agents.
-			if agentRow.ClosedAt.Valid {
+		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			if r.GetHistoricalAttempt() {
+				creation, err := svc.Queries.GetTabCreation(ctx, db.GetTabCreationParams{
+					UserID: caller.UserID.String(), WorkerID: svc.WorkerID, TabID: agentRow.ID,
+				})
+				if err != nil || creation.TabType != int64(leapmuxv1.TabType_TAB_TYPE_AGENT) {
+					sendNotFoundError(sender, "the historical agent attempt is unavailable")
+					return
+				}
+			} else if agentRow.ReplacedByAgentID != "" {
+				resolved, err := svc.resolveSideQuestionAgent(ctx, agentRow.ID)
+				if err != nil {
+					sendNotFoundError(sender, "the replacement agent is unavailable")
+					return
+				}
+				agentRow = resolved
+			}
+			if agentRow.ClosedAt.Valid && !r.GetHistoricalAttempt() {
 				sendProtoResponse(sender, &leapmuxv1.ListAgentMessagesResponse{})
 				return
 			}
@@ -1407,7 +1427,7 @@ func buildAvailableAgentProvider(
 		PermissionPresets:              registry.PermissionPresets(provider),
 		OptionGroups:                   optionGroups,
 		OptionGroupsUpdatedAt:          updatedAt,
-		SupportsSideQuestion:           registry.SupportsSideQuestion(provider),
+		SupportsSideQuestion:           registry.OffersSideQuestion(provider),
 	}
 }
 
@@ -1887,9 +1907,10 @@ func (svc *Service) agentToProtoWithFacts(a *db.Agent, live agentLiveness, gs *l
 		CreatedAt:            timefmt.Format(a.CreatedAt.Time),
 		GitStatus:            gs,
 		AgentProvider:        a.AgentProvider,
-		SupportsSideQuestion: svc.Agents.Registry().SupportsSideQuestion(a.AgentProvider),
-		OptionGroups:         svc.optionGroupsForAgent(a),
-		PermissionPresets:    svc.Agents.Registry().PermissionPresets(a.AgentProvider),
+		SupportsSideQuestion: svc.Agents.Registry().OffersSideQuestion(a.AgentProvider),
+		ReplacesAgentId:      a.ReplacesAgentID, ReplacedByAgentId: a.ReplacedByAgentID, AttemptNumber: uint32(a.AttemptNumber),
+		OptionGroups:      svc.optionGroupsForAgent(a),
+		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),
 
 		StartupError:         derived.startupError,
 		StartupMessage:       derived.startupMessage,
@@ -2192,7 +2213,9 @@ func (svc *Service) runAgentStartup(ctx context.Context, dbAgent db.Agent, plan 
 	} else {
 		slog.Warn("agent startup: failed to refresh settings before start", "agent_id", agentID, "error", err)
 	}
-	agentOpts.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, h, gitStatus)
+	if agentOpts.ConfirmStartupPrompt == nil {
+		agentOpts.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, h, gitStatus)
+	}
 
 	// Phase 2: spawn the subprocess and run the init handshake.
 	phase2Msg := agentStartupLabel("Starting", agentOpts.AgentProvider)

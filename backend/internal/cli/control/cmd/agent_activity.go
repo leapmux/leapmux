@@ -2,8 +2,10 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +36,7 @@ const (
 	activityInputChanged
 	// activityRequests carries a live snapshot of requests ready for an answer.
 	activityRequests
+	activityReplaced
 	// activityClosed reports that the Worker holds no open agent with the id.
 	activityClosed
 	// activityFailed ends the feed, because it cannot observe the agents.
@@ -42,8 +45,9 @@ const (
 
 // activityEvent is one observation of an activity feed.
 type activityEvent struct {
-	kind    activityEventKind
-	agentID string
+	kind          activityEventKind
+	agentID       string
+	replacementID string
 	// state is the published activity of an activityLevel or an
 	// activityChange.
 	state leapmuxv1.AgentActivityState
@@ -59,7 +63,8 @@ type activityFeedSource struct {
 	// The function that it returns releases the transport.
 	openTransport func(ctx context.Context) (streamevents.PrivateTransport, func(), error)
 	// includeRequests subscribes to controls on the same stream as activity.
-	includeRequests bool
+	includeRequests   bool
+	lookupReplacement func(context.Context, string) (string, error)
 	// clock supplies the backoff and bootstrap timeout timers.
 	clock quartz.Clock
 }
@@ -111,6 +116,8 @@ const (
 	activityReconnectTimerTag = "activity-feed-reconnect"
 	activityBootstrapTimerTag = "activity-feed-bootstrap"
 )
+
+var errActivityTargetChanged = errors.New("the watched attempt was replaced")
 
 // errActivityBootstrapTimeout is returned when a WatchWorkerPrivateEvents
 // session does not deliver WorkerBootstrapComplete within activityBootstrapTimeout.
@@ -201,6 +208,9 @@ func (f *activityFeed) connect(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if errors.Is(err, errActivityTargetChanged) {
+			continue
+		}
 		if (err != nil && !subscribed.Load()) || refusedForGood(err) {
 			f.send(ctx, activityEvent{kind: activityFailed, err: err})
 			return
@@ -238,6 +248,24 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 	)
 	emit := func(ev activityEvent) bool {
 		return f.send(sessionCtx, ev)
+	}
+
+	redirect := make(chan activityEvent, len(f.agentIDs))
+	reportClosed := func(id string) bool {
+		if f.source.lookupReplacement != nil {
+			successor, err := f.source.lookupReplacement(sessionCtx, id)
+			if err != nil {
+				return emit(activityEvent{kind: activityFailed, err: err})
+			}
+			if successor != "" {
+				select {
+				case redirect <- activityEvent{kind: activityReplaced, agentID: id, replacementID: successor}:
+				case <-sessionCtx.Done():
+				}
+				return false
+			}
+		}
+		return emit(activityEvent{kind: activityClosed, agentID: id})
 	}
 
 	inputChanged := func(id string) {
@@ -318,7 +346,7 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 					return
 				}
 				delivered.Store(true)
-				emit(activityEvent{kind: activityClosed, agentID: id})
+				reportClosed(id)
 			case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
 				inputChanged(u.AgentInputQueueRevision.GetAgentId())
 			case *leapmuxv1.WorkerStateUpdate_BootstrapComplete:
@@ -335,9 +363,7 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 							return
 						}
 					} else {
-						if !emit(activityEvent{kind: activityClosed, agentID: id}) {
-							return
-						}
+						reportClosed(id)
 					}
 				}
 				bootRequests = nil
@@ -389,6 +415,24 @@ func (f *activityFeed) subscribeOnce(ctx context.Context, clock quartz.Clock, de
 		select {
 		case <-ctx.Done():
 			return nil
+		case change := <-redirect:
+			sessionCancel()
+			stream.Cancel()
+			<-stream.Done()
+			delete(f.watched, change.agentID)
+			if f.watched[change.replacementID] {
+				f.agentIDs = slices.DeleteFunc(f.agentIDs, func(id string) bool { return id == change.agentID })
+			} else {
+				for i, id := range f.agentIDs {
+					if id == change.agentID {
+						f.agentIDs[i] = change.replacementID
+						break
+					}
+				}
+				f.watched[change.replacementID] = true
+			}
+			f.send(ctx, change)
+			return errActivityTargetChanged
 		case <-stream.Done():
 			return inBandError(stream.EndErr())
 		case <-booted:

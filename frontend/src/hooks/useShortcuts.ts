@@ -40,6 +40,7 @@ export interface UseShortcutsProps {
   tabOps: Pick<ReturnType<typeof useTabOperations>, 'handleTabClose' | 'handleTabSelect' | 'handleTogglePin'>
 
   launcher?: Launcher
+  onToggleOverview?: () => void
   onReopenClosedTab?: () => void | Promise<boolean>
   onOpenUsageTab?: () => void | Promise<boolean>
   openAgentDraft: (target: NewTabTarget) => void
@@ -210,6 +211,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
   cmd('app.newAgent', 'New Agent', () => openOrSwitchDraft('agent', openAgentDraft), 'App')
   cmd('app.newTerminal', 'New Terminal', () => openOrSwitchDraft('terminal', openTerminalDraft), 'App')
   cmd('app.configureBrowserTab', 'Configure Browser Tab', () => openOrSwitchDraft('browser', openBrowserDraft), 'App')
+  cmd('app.toggleOverview', 'Toggle Overview', () => props.onToggleOverview?.(), 'View')
   cmd('app.toggleLauncherFullView', 'Toggle Launcher Full View', () => {
     const draft = activeDraftIncludingImplicit()
     if (!draft || !props.launcher)

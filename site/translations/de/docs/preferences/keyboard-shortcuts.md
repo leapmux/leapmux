@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
+source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -145,6 +145,7 @@ Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen A
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Erzeugt zwei Spalten. |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Zeigt arbeitende Agents, Einträge, die Ihre Aufmerksamkeit brauchen, und die Zusammenfassung. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Für Agent-Tabs und Terminal-Tabs. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Für Agent-Tabs und Terminal-Tabs. |
 

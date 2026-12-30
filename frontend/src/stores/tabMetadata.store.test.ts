@@ -2546,3 +2546,22 @@ describe('the members of an agent', () => {
     }
   })
 })
+
+it('tracks and clears the current todo and in-progress count from Worker state', () => {
+  createRoot((dispose) => {
+    const metadata = createTabMetadataStore()
+    metadata.applyAgentStateLevel('worker', create(AgentStateLevelSchema, {
+      agentId: 'agent',
+      todoInProgress: 2,
+      todoCurrent: 'Verify the replacement',
+    }))
+    expect(metadata.get('agent')).toMatchObject({ todoInProgress: 2, todoCurrent: 'Verify the replacement' })
+    metadata.applyAgentStateLevel('worker', create(AgentStateLevelSchema, {
+      agentId: 'agent',
+      todoInProgress: 0,
+      todoCurrent: '',
+    }))
+    expect(metadata.get('agent')).toMatchObject({ todoInProgress: 0, todoCurrent: '' })
+    dispose()
+  })
+})

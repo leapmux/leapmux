@@ -12,10 +12,11 @@ import (
 )
 
 const (
-	cleanupInterval   = 1 * time.Hour
-	cleanupRetention  = 7 * 24 * time.Hour
-	cleanupJitter     = 5 * time.Minute
-	maxCleanupBatches = 100
+	cleanupInterval         = 1 * time.Hour
+	cleanupRetention        = 7 * 24 * time.Hour
+	tabReplacementRetention = 30 * 24 * time.Hour
+	cleanupJitter           = 5 * time.Minute
+	maxCleanupBatches       = 100
 )
 
 // StartLoop starts a background goroutine that periodically hard-deletes
@@ -66,6 +67,9 @@ func run(ctx context.Context, st store.Store) {
 	drainStep("expired sessions", func() (int64, error) { return cs.HardDeleteExpiredSessions(ctx, now) })
 	drainStep("expired checkout pin reservations", func() (int64, error) {
 		return cs.ExpirePinReservations(ctx, now.UnixMilli())
+	})
+	step("expired tab replacements", func() (int64, error) {
+		return st.Layout().DeleteExpiredTabReplacements(ctx, now.Add(-tabReplacementRetention))
 	})
 	// Before the workspaces: a row of a deleted workspace stays while its title is not deleted.
 	drainStep("account stores", func() (int64, error) { return store.CleanAccountStores(ctx, st, now) })

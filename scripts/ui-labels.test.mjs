@@ -53,6 +53,8 @@ const NOT_AN_ACTION = new Set([
   'p1',
   'vs Staged',
   'vs Working',
+  // The exact slash command that the button opens.
+  '/btw',
   // The header of a table column. Its button sorts the column.
   'Cache hit',
   'Est. cost',

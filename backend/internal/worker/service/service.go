@@ -328,8 +328,9 @@ type Service struct {
 
 	// Native tool changes can require a replacement before queued input runs.
 	// The lifecycle mutex makes restart and cleanup admission atomic with shutdown.
-	lifecycleMu   sync.Mutex
-	sideQuestions map[string]context.CancelCauseFunc
+	lifecycleMu          sync.Mutex
+	sideQuestions        map[string]context.CancelCauseFunc
+	failoverProcessExits sync.Map // agent ID to unexpected exit sequence
 	// shutdownDone closes when the one cleanup owner returns. lifecycleMu
 	// protects publication, and every later shutdown caller joins this signal.
 	shutdownDone       chan struct{}
@@ -814,6 +815,8 @@ type Config struct {
 	SetupCommandSource string
 
 	ResolveTabPublication func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error)
+	HubAuthorityID        string
+	ReplacePublishedTab   func(context.Context, *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error)
 	// PublishTab and CancelTabPublication use this Worker's captured Hub credential.
 	PublishTab            func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error)
 	CancelTabPublication  func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error)
@@ -1017,15 +1020,15 @@ func New(cfg Config) *Service {
 	queueAdapter := &agentInputQueueAdapter{svc: svc}
 	svc.creations = newTabCreationCoordinator(svc)
 	queueStore := inputqueue.NewStore(cfg.DB, cfg.Clock)
-	queueStore.SetCreationScope(func() (string, string, bool) {
+	queueStore.SetCreationScope(func() (string, string, string, bool) {
 		if svc.WorkerID == "" {
-			return "", "", false
+			return "", "", "", false
 		}
 		owner, ok := userid.OwnerFilter(svc.RegisteredBy())
 		if !ok {
-			return "", "", false
+			return "", "", "", false
 		}
-		return owner, svc.WorkerID, true
+		return owner, svc.WorkerID, svc.HubAuthorityID, true
 	})
 	queueStore.SetSpanLinesSnapshot(func(agentID string) string {
 		return svc.Output.snapshotSpanLines(agentID, "")
@@ -1270,6 +1273,7 @@ func (svc *Service) startAgentWithTurnReset(ctx context.Context, opts agent.Opti
 	}
 	// A new process owns no turn. See NoteAgentProcessStarted for why this does
 	// not wait for the old process's exit handler to have said so.
+	svc.failoverProcessExits.Delete(opts.AgentID)
 	svc.Output.NoteAgentProcessStarted(opts.AgentID)
 	svc.abandonUnownedTurn(opts.AgentID)
 	opts.MemoryStartText = svc.memoryStartText(context.WithoutCancel(ctx), opts)
@@ -1584,6 +1588,10 @@ func (svc *Service) HandleAgentProcessExit(exit agent.ProcessExit) {
 	// is also the only signal a client gets that a CRASHED agent stopped working:
 	// this handler broadcasts no AgentStatusChange, so without it a lost process
 	// left every watching tab showing work that had already died.
+	if !stopped && !svc.shuttingDown.Load() {
+		// Set the high bit to keep exit events distinct from transcript rows.
+		svc.failoverProcessExits.Store(agentID, uint64(1)<<63|svc.queueObservation.Add(1))
+	}
 	svc.Output.NoteAgentProcessExited(agentID, exit.Output)
 	svc.finishRejectedResume(exit)
 }

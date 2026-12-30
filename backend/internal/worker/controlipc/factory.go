@@ -318,6 +318,15 @@ func (f *Factory) makeCleanup(socketKind SocketKind, sc spawnCommon, srv *Server
 	}
 }
 
+// RewriteCallingAgent updates the caller ancestry of this owner's live child processes.
+func (f *Factory) RewriteCallingAgent(owner userid.UserID, workerID, sourceID string, replacement channel.CallingAgent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for server := range f.servers {
+		server.tokens.RewriteCallingAgent(owner, workerID, sourceID, replacement)
+	}
+}
+
 // HoldDelegation takes one reference on userID's delegation and returns the
 // release, so a caller that retires a spawn and mints its replacement keeps the
 // reference count off zero across the swap.

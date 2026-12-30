@@ -685,6 +685,10 @@ Replaying an already published attempt keeps its original agent ID.`,
 		cli.SetCommandGroup(newTabRenameLeafFor(resolve.KindAgent), "Core"),
 		cli.SetCommandGroup(newTabRevealLeafFor(resolve.KindAgent), "Core"),
 	), "ag")
+	cmd.AddCommand(
+		cli.SetCommandGroup(newAgentBtwCommand(), "Core"),
+		cli.SetCommandGroup(newAgentFailoverCommand(), "Core"),
+	)
 	return cmd
 }
 

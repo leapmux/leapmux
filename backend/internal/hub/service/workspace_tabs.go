@@ -10,6 +10,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store"
 )
 
@@ -87,7 +88,7 @@ func (s *WorkspaceService) LocateTab(
 	if req.GetTabId() == "" {
 		return nil, connect.NewError(connect.CodeInvalidArgument, "tab_id is required")
 	}
-	row, err := s.store.Layout().LocateTab(ctx, store.LocateLayoutTabParams{
+	row, err := s.locateTab(ctx, user, store.LocateLayoutTabParams{
 		UserID:  user.ID,
 		TabType: req.GetTabType(),
 		TabID:   req.GetTabId(),
@@ -101,6 +102,65 @@ func (s *WorkspaceService) LocateTab(
 	return &leapmuxv1.LocateTabResponse{
 		Tab: layoutTabToWorkspaceTabProto(row),
 	}, nil
+}
+
+func (s *WorkspaceService) locateTab(ctx context.Context, user *auth.UserInfo, lookup store.LocateLayoutTabParams) (*store.LayoutTab, error) {
+	ls := s.store.Layout()
+	row, err := ls.LocateTab(ctx, lookup)
+	if !errors.Is(err, store.ErrNotFound) {
+		return row, err
+	}
+	agentType := leapmuxv1.TabType_TAB_TYPE_AGENT
+	if lookup.TabType != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED && lookup.TabType != agentType {
+		return nil, store.ErrNotFound
+	}
+	lookup.TabType = agentType
+	const maxReplacementHops = 16
+	seen := map[string]bool{lookup.TabID: true}
+	var workerID string
+	for range maxReplacementHops {
+		// The lookup above filters by type and visibility. Any live identity at
+		// this ID takes precedence over a retired mapping.
+		if _, err := ls.GetTab(ctx, lookup.UserID, lookup.TabID); !errors.Is(err, store.ErrNotFound) {
+			if err == nil {
+				return nil, store.ErrNotFound
+			}
+			return nil, err
+		}
+		link, err := ls.GetTabReplacement(ctx, lookup.UserID, lookup.TabID)
+		if err != nil {
+			return nil, err
+		}
+		if seen[link.NewTabID] || workerID != "" && workerID != link.WorkerID {
+			return nil, store.ErrNotFound
+		}
+		if workerID == "" {
+			// All links must stay on this Worker. Apply the same reach check as
+			// a channel open before exposing any successor.
+			workerID = link.WorkerID
+			err := NewWorkerReachAuthorizer(s.store).AuthorizeWorkerReach(ctx, user, workerID)
+			if code := connect.CodeOf(err); code == connect.CodeNotFound || code == connect.CodePermissionDenied {
+				return nil, store.ErrNotFound
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+
+		lookup.TabID = link.NewTabID
+		seen[lookup.TabID] = true
+		row, err := ls.LocateTab(ctx, lookup)
+		if err == nil {
+			if row.WorkerID == workerID && layout.IsOrdinaryTab(*row) {
+				return row, nil
+			}
+			return nil, store.ErrNotFound
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
+	}
+	return nil, store.ErrNotFound
 }
 
 // LocateTile resolves a tile_id to its workspace_id directly via layout_nodes

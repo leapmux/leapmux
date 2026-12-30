@@ -619,8 +619,8 @@ func TestStorePrepareDispatchScopesTabCreationCheckByOwnerAndWorker(t *testing.T
 
 	database, store := newStoreFixture(t)
 	ctx := t.Context()
-	store.SetCreationScope(func() (string, string, bool) {
-		return "cur-user", "cur-worker", true
+	store.SetCreationScope(func() (string, string, string, bool) {
+		return "cur-user", "cur-worker", "current-hub", true
 	})
 	_, err := store.Enqueue(ctx, NewItem{
 		ID: "input-1", AgentID: "agent-1",
@@ -667,8 +667,8 @@ func TestStorePrepareDispatchScopesTabCreationCheckByOwnerAndWorker(t *testing.T
 		UPDATE tab_creations SET state = ? WHERE user_id = 'cur-user' AND worker_id = 'cur-worker' AND tab_id = 'agent-1'`,
 		leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED)
 	require.NoError(t, err)
-	store.SetCreationScope(func() (string, string, bool) {
-		return "", "", false
+	store.SetCreationScope(func() (string, string, string, bool) {
+		return "", "", "", false
 	})
 	blockedPreReg, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)

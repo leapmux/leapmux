@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
+source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -145,6 +145,7 @@ Estas teclas funcionan en el lanzador, el formulario que abre un agente, una ter
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Crea dos columnas. |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Muestra los agentes que están trabajando, los elementos que requieren su atención y el resumen. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Para pestañas de agente y de terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Para pestañas de agente y de terminal. |
 

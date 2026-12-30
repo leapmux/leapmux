@@ -680,3 +680,11 @@ export const editorPanelWrapper = style({
   flexShrink: 0,
   backgroundColor: 'var(--background)',
 })
+
+export const infoAttemptLink = style({
+  padding: 0,
+  color: 'var(--primary)',
+  background: 'transparent',
+  border: 'none',
+  textDecoration: 'underline',
+})

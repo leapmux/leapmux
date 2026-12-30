@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { AppShellDialogStates, ChangeBranchState, CommandPaletteState, ConfirmPayload, DeleteAutomationPayload, DeleteBranchState, DeleteWorkspacePayload, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, OpenChildArtifactState, OpenChildFileState, PromptReviewState, WorkspaceConfirmPayload } from './AppShellDialogs'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { LaunchLocation } from './launchContext'
+import type { OverviewSelection } from './OverviewOverlay'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
 import type { ClosedTabReopener } from './useClosedTabReopen'
@@ -35,7 +36,7 @@ import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { WorkspaceDraftComment } from '~/stores/draftComments.store'
-import type { ArtifactViewMode, FileDiffBase, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
+import type { AgentTab, ArtifactViewMode, FileDiffBase, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
@@ -55,6 +56,7 @@ import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
+import { FailoverAgentDialog } from '~/components/chat/FailoverAgentDialog'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -70,7 +72,7 @@ import { createMemoryNotices, snoozeMemoryNotice } from '~/components/memory/mem
 import { answerQuestion, createMemoryQuestions } from '~/components/memory/memoryQuestions'
 import { checkoutOf, repositoriesOf } from '~/components/memory/memoryRepositories'
 import { openMemory, openNoticeReview, openQuestion, provideMemoryShell } from '~/components/memory/memoryShell'
-import { isRoleGone, roleMenuOf } from '~/components/memory/roleMenu'
+import { isRoleGone, roleDisplayName, roleMenuOf } from '~/components/memory/roleMenu'
 import { createWorkspaceMemory } from '~/components/memory/workspaceMemory'
 import { DraftCommentsDrawer } from '~/components/review/DraftCommentsDrawer'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
@@ -168,6 +170,7 @@ import { CheckoutPinsContext, createCheckoutPinsStore } from '~/stores/checkoutP
 import { createClosedTabsPersistence } from '~/stores/closedTabs.persistence'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createControlStore, requestInstanceId } from '~/stores/control.store'
+import { startOverviewVisit } from '~/stores/digest.store'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
@@ -182,8 +185,8 @@ import { reviewBaseOf } from '~/stores/reviewBases'
 import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/stores/reviewMarks.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
-import { tabScratchId } from '~/stores/tab.types'
+import { agentTabToInfo, isTabReadyForGitStatus, isTabWorking, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { isAgentTab, tabScratchId } from '~/stores/tab.types'
 import { attentionTabKindFromProto, createTabAttentionAckStore } from '~/stores/tabAttentionAck.store'
 import { createTabMetadataStore, tabPayloadMetadata, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { commitTabParent, emitSetTabAttentionMode, hasLiveTabRecord, promoteTabToNormalWithAck, submitTabOrder, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
@@ -221,6 +224,7 @@ import { createLocalLinkActivator } from './localLinkActivation'
 import { createMobileOverlayState, MobileLayout } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import { openSubagentTab } from './openSubagentTab'
+import { OverviewOverlay } from './OverviewOverlay'
 import { openPinnedCheckoutDialog, usePinnedCheckoutDialogGuard } from './pinnedCheckoutDialogGuard'
 import { QuakeTerminalPanel } from './QuakeTerminalPanel'
 import { RecoveredDrafts } from './RecoveredDrafts'
@@ -3469,6 +3473,39 @@ export const AppShell: Component = () => {
   onCleanup(auth.onAccountEnd(restart.reset))
   onCleanup(restart.reset)
   const tileMoves = useTileMove({ view: tabView, selection, layoutStore, floatingWindowStore })
+  const [failoverTarget, setFailoverTarget] = createSignal<AgentTab>()
+  let selectReplacedAgent = false
+  const [replacementFocus, setReplacementFocus] = createSignal<{ id: string, workspaceId: string }>()
+  onCleanup(auth.onAccountEnd(() => {
+    setFailoverTarget(undefined)
+    setReplacementFocus(undefined)
+  }))
+  createEffect(on(activeTab, (next, previous) => {
+    if (!previous || previous.id === next?.id || !isAgentTab(previous)
+      || tabView.get(tabKey(previous)) || workspace.activeWorkspaceId() !== previous.workspaceId) {
+      return
+    }
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    void layoutRuntime.locateReplacement(previous.id, abort.signal).then((id) => {
+      if (id && !abort.signal.aborted)
+        setReplacementFocus({ id, workspaceId: previous.workspaceId })
+    }).catch(() => {})
+  }, { defer: true }))
+  createEffect(() => {
+    const pending = replacementFocus()
+    if (!pending)
+      return
+    if (workspace.activeWorkspaceId() !== pending.workspaceId) {
+      setReplacementFocus(undefined)
+      return
+    }
+    const tab = tabView.get(tabKey({ type: TabType.AGENT, id: pending.id }))
+    if (tab) {
+      setReplacementFocus(undefined)
+      revealTab(tab)
+    }
+  })
   const sharedTabActions = {
     destinations: (tab) => {
       const ws = projection()?.workspaces.get(tab.workspaceId)
@@ -3489,6 +3526,12 @@ export const AppShell: Component = () => {
           tileMoves.moveTabToTile(tab, destination.tileId)
         },
       }))
+    },
+    onFailover: (tab: AgentTab) => {
+      if (isWorkspaceMutatableById(tab.workspaceId) && tab.workerId && isWorkerAvailableForLaunch(tab.workerId)) {
+        selectReplacedAgent = activeTab()?.id === tab.id
+        setFailoverTarget(tab)
+      }
     },
     restartAction: restart.actionFor,
     onTogglePin: tabOps.handleTogglePin,
@@ -3858,7 +3901,34 @@ export const AppShell: Component = () => {
     handleSelectAttentionItem(next)
   }
 
+  const [overviewOpen, setOverviewOpen] = createSignal(false)
+  // Moving to another layout while Overview is open is part of the same visit.
+  const [overviewSelection, setOverviewSelection] = createStore<OverviewSelection>({
+    scope: 'current',
+    interval: 'last',
+    openedAt: 0,
+    lastVisit: 0,
+  })
+  function toggleOverview() {
+    if (overviewOpen()) {
+      setOverviewOpen(false)
+      return
+    }
+    const expanded = launcher.expandedDraft()
+    if (expanded)
+      launcher.collapse(expanded.id)
+    const openedAt = Date.now()
+    setOverviewSelection({ scope: 'current', interval: 'last', openedAt, lastVisit: startOverviewVisit(openedAt) })
+    setOverviewOpen(true)
+  }
+  createEffect(() => {
+    if (launcher.expandedDraft())
+      setOverviewOpen(false)
+  })
+  onCleanup(auth.onAccountEnd(() => setOverviewOpen(false)))
+
   useShortcuts({
+    onToggleOverview: toggleOverview,
     view: tabView,
     selection,
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
@@ -4214,6 +4284,54 @@ export const AppShell: Component = () => {
 
   // One declaration for both shell layers: the desktop and mobile mounts differ
   // only in WHERE the panel hangs, never in what it is given.
+  const overviewWorking = createMemo(() => {
+    if (!overviewOpen())
+      return []
+    return tabView.all().filter(isAgentTab).filter(tab => isTabWorking(tab, id => isWorkerKnownOnline(workerSection.workers(), id))).map((tab) => {
+      const metadata = tabMetadata.get(tab.id)
+      const git = repoGitView(tab, repoGitStore)
+      return {
+        tab,
+        workspaceTitle: workspaceTitle(tab.workspaceId) || tab.workspaceId,
+        role: roleDisplayName(memoryStore.roles(), tab.roleId ?? ''),
+        todoCurrent: metadata?.todoCurrent,
+        todoCompleted: metadata?.todoCompleted ?? 0,
+        todoTotal: metadata?.todoTotal ?? 0,
+        background: metadata?.bgTaskActive ?? 0,
+        branch: git.branchLabel,
+        added: git.diffStats.added,
+        deleted: git.diffStats.deleted,
+      }
+    })
+  })
+  const OverviewOverlaySlot = () => (
+    <OverviewOverlay
+      open={overviewOpen()}
+      selection={overviewSelection}
+      workspaceId={workspace.activeWorkspaceId()}
+      workspaceCount={liveWorkspaces().length}
+      workers={usageWorkers()}
+      working={overviewWorking()}
+      attention={{
+        get items() { return attentionItems() },
+        actions: attentionActions,
+        onSelect: (item) => {
+          setOverviewOpen(false)
+          handleSelectAttentionItem(item)
+        },
+        onDismiss: handleDismissAttentionItem,
+      }}
+      onClose={() => setOverviewOpen(false)}
+      onScopeChange={scope => setOverviewSelection('scope', scope)}
+      onIntervalChange={interval => setOverviewSelection('interval', interval)}
+      onJump={(tab) => {
+        setOverviewOpen(false)
+        revealTab(tab)
+      }}
+      onInterrupt={tab => void agentOps.handleInterrupt(tab.id)}
+    />
+  )
+
   const LauncherFullViewSlot = () => (
     <LauncherFullViewOverlay
       launcher={launcher}
@@ -4408,6 +4526,7 @@ export const AppShell: Component = () => {
       }
       editorPanel={<tileRenderer.FocusedAgentEditorPanel containerHeight={0} />}
       launcherFullView={<LauncherFullViewSlot />}
+      overviewOverlay={<OverviewOverlaySlot />}
       quakePanel={<QuakeTerminalPanelSlot />}
     />
   )
@@ -4455,6 +4574,7 @@ export const AppShell: Component = () => {
           fileDropMode={tileRenderer.fileDropMode()}
           editorPanel={<tileRenderer.FocusedAgentEditorPanel containerHeight={centerPanelHeight()} />}
           launcherFullView={<LauncherFullViewSlot />}
+          overviewOverlay={<OverviewOverlaySlot />}
           quakePanel={<QuakeTerminalPanelSlot />}
           floatingWindowLayer={(
             <FloatingWindowLayer
@@ -4592,6 +4712,27 @@ export const AppShell: Component = () => {
           <TunnelProvider store={workerSection.tunnelStore}>
             <TabTunnelProvider actions={tabTunnelActions}>
               <UntrustedLinkConfirmProvider value={untrustedLinkHandler}>
+                <Show when={failoverTarget()} keyed>
+                  {tab => (
+                    <FailoverAgentDialog
+                      tab={tab}
+                      roleName={roleDisplayName(memoryStore.roles(), tab.roleId ?? '')}
+                      roleChoices={memoryStore.roles().find(role => role.roleId === tab.roleId)?.role?.agents}
+                      childCount={tabView.forWorkspace(tab.workspaceId).filter(child => child.parentTabId === tab.id).length}
+                      queuedCount={agentInputQueueStore.get(tab.id)?.items.length ?? 0}
+                      onClose={() => setFailoverTarget(undefined)}
+                      onFailover={(request, signal) => agentOps.failoverAgent(tab.workerId!, request, { signal })}
+                      onReplaced={(response) => {
+                        const id = response.agent?.id
+                        if (id && selectReplacedAgent)
+                          setReplacementFocus({ id, workspaceId: tab.workspaceId })
+                        if (response.undeliveredQueueItems > 0)
+                          showWarnToast(`Undelivered inputs on the previous attempt: ${response.undeliveredQueueItems}`)
+                        setFailoverTarget(undefined)
+                      }}
+                    />
+                  )}
+                </Show>
                 <DesktopResetRecovery />
                 {/*
           Workspace selection lives inside the shell. When there is no valid

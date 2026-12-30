@@ -37,6 +37,7 @@ func (s *Suite) Run(t *testing.T) {
 	t.Run("workspaces", s.testWorkspaces)
 	t.Run("account_store", s.testAccountStore)
 	t.Run("layout", s.testLayout)
+	t.Run("tab_replacements", s.testTabReplacements)
 	t.Run("worker_tab_publications", s.testWorkerTabPublications)
 	t.Run("worker_tab_publications_retired", s.testRetiredWorkerTabPublications)
 	t.Run("artifact_viewer_lifetimes", s.testArtifactViewerLifetimes)

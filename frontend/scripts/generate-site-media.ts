@@ -58,6 +58,7 @@ import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, launcherPrompt, visibleLauncher, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
+import { runCommand } from './e2eCommand'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { attentionRules, captureAttention } from './site-media/attention'
 import { automationsRules, captureAutomations } from './site-media/automations'
@@ -1913,7 +1914,20 @@ async function main(runDir: string): Promise<void> {
       await captureAgentsViews(recordedClips)
     if (plan.groups.has('devtools'))
       await captureDevtoolsViews(recordedClips)
-    if (!plan.clips.length && [...plan.groups].every(g => g === 'agents' || g === 'devtools'))
+    if (plan.groups.has('phase2')) {
+      // The native scenario already creates the live turns and failover state these pages show.
+      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase2-btw-failover-overview.spec.ts', '--workers=1'], {
+        cwd: join(ROOT, 'frontend'),
+        env: {
+          ...process.env,
+          LEAPMUX_PHASE2_SITE_MEDIA: [...plan.screenshots].join(','),
+          LEAPMUX_TEST_REQUIRE_BROWSER: '1',
+        },
+      })
+      if (code !== 0)
+        throw new Error(`Part A site media capture exited with status ${code}`)
+    }
+    if (!plan.clips.length && [...plan.groups].every(g => g === 'agents' || g === 'devtools' || g === 'phase2'))
       return
     console.log(`Creating deterministic fixture repos in ${runDir} ...`)
     const repos = createFixtureRepos(runDir)

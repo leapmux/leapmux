@@ -388,6 +388,12 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		})
 	}
 	probes = append(probes,
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, func() proto.Message {
+			return &leapmuxv1.GetWorkerDigestRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure, func() proto.Message {
+			return &leapmuxv1.FailoverAgentRequest{AgentId: "agent-1", RequestId: "failover", TargetProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, func() proto.Message {
 			return &leapmuxv1.AskSideQuestionRequest{AgentId: "agent-1", Question: "What is the current task?"}
 		}},

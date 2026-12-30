@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -487,10 +488,28 @@ func (svc *Service) agentStateLevelWithFacts(ctx context.Context, a *db.Agent, i
 			inputs.presets[a.AgentProvider] = catalog
 		}
 	}
+	var failedTurnSeq uint64
+	var failedTurnSummary string
+	if !a.ParentAgentID.Valid && !svc.Output.TurnActive(a.ID) {
+		if startupError != "" {
+			failedTurnSummary = strings.Join(strings.Fields(startupError), " ")
+		} else if exited, ok := svc.failoverProcessExits.Load(a.ID); ok {
+			failedTurnSeq, failedTurnSummary = exited.(uint64), "The agent process stopped unexpectedly."
+		} else if signal, err := svc.Queries.GetLatestAgentTurnSignal(ctx, db.GetLatestAgentTurnSignalParams{
+			AgentID: a.ID, AgentError: workerdb.OptionalStorageEnum(leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR),
+			TurnEnd: workerdb.OptionalStorageEnum(leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END),
+			Failed:  workerdb.OptionalStorageEnum(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR), UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		}); err == nil && ((signal.Completion != nil && *signal.Completion == leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR) ||
+			signal.LandmarkKind != nil && *signal.LandmarkKind == leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR) {
+			failedTurnSeq, failedTurnSummary = uint64(signal.Seq), "The agent turn failed."
+		}
+	}
 	level := &leapmuxv1.AgentStateLevel{
-		AgentId:                a.ID,
-		Provider:               a.AgentProvider,
-		SupportsSideQuestion:   svc.Agents.Registry().SupportsSideQuestion(a.AgentProvider),
+		FailedTurnSeq: failedTurnSeq, FailedTurnSummary: failedTurnSummary,
+		AgentId:              a.ID,
+		Provider:             a.AgentProvider,
+		SupportsSideQuestion: svc.Agents.Registry().OffersSideQuestion(a.AgentProvider),
+		ReplacesAgentId:      a.ReplacesAgentID, ReplacedByAgentId: a.ReplacedByAgentID, AttemptNumber: uint32(a.AttemptNumber),
 		Status:                 derived.status,
 		PublishedActivityState: publishedState,
 		SettleSeq:              settleSeq,

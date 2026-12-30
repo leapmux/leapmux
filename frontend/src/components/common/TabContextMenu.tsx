@@ -47,6 +47,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'restartAction'?: AgentRestartAction
   'role'?: TabRoleMenu
   'onFork'?: () => void
+  'onFailover'?: () => void
   'onJumpToSourceAgent'?: () => void
   /** Current per-tab notification mode shown in the Notifications submenu. */
   'attentionMode'?: TabAttentionMode
@@ -89,6 +90,9 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
     ...pinState,
     ...(actions.destinations && { destinations: () => actions.destinations!(tab) }),
     ...(isOrdinary && {
+      ...(isAgentTab(tab) && !isSubagentTab(tab) && actions.onFailover && {
+        onFailover: () => actions.onFailover?.(tab),
+      }),
       ...optionalProp('restartAction', isAgentTab(tab)
         ? actions.restartAction?.(tab)
         : undefined),
@@ -262,7 +266,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onSetAttentionMode,
   )
   const hasAnyItem = () => hasPrimaryItems()
-    || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
+    || Boolean(props.restartAction || props.onFailover || props.onReopenClosedTab || props.onClose)
     || (!props.isClosing && (props.destinations?.().length ?? 0) > 0)
 
   return (
@@ -295,6 +299,12 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
               />
             </button>
           )}
+        </Show>
+
+        <Show when={props.onFailover}>
+          <button type="button" role="menuitem" data-testid="tab-menu-failover" onClick={() => props.onFailover?.()}>
+            Failover to Another Provider…
+          </button>
         </Show>
 
         <Show when={props.onRename}>

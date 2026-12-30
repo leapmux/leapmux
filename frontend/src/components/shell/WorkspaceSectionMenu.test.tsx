@@ -152,6 +152,7 @@ describe('WorkspaceSectionMenu', () => {
       'TabsManual',
       'Collapse All',
       'Expand All',
+      'Overview',
       'Memory…',
     ])
   })
@@ -173,7 +174,7 @@ describe('WorkspaceSectionMenu', () => {
     renderMenu({ hasActiveWorkspace: () => true, hasActiveTab: true })
     openMenu()
     const items = inProgressItems()
-    expect(items.slice(-2)).toEqual(['Locate Active Tab', 'Memory…'])
+    expect(items.slice(-3)).toEqual(['Locate Active Tab', 'Overview', 'Memory…'])
     const item = screen.getByTestId('sidebar-open-memory')
     expect(item.previousElementSibling?.tagName).toBe('HR')
     expect(memoryTarget()).toBeUndefined()

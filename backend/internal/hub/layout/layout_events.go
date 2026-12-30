@@ -112,6 +112,12 @@ func TabClosedFact(tab store.LayoutTab) *leapmuxv1.LayoutEventFact {
 	}
 }
 
+func tabReplacedFact(before store.LayoutTab, replacement *leapmuxv1.TabIdent) *leapmuxv1.LayoutEventFact {
+	fact := TabClosedFact(before)
+	fact.GetTab().ReplacementTab = replacement
+	return fact
+}
+
 // TabMovedFact builds a LAYOUT_TAB_CHANGE_KIND_MOVED fact.
 func TabMovedFact(before, after store.LayoutTab) *leapmuxv1.LayoutEventFact {
 	return &leapmuxv1.LayoutEventFact{

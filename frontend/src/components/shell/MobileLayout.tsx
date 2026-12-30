@@ -116,6 +116,7 @@ interface MobileLayoutProps {
   editorPanel: JSX.Element | false
   /** Center-area Full view overlay for `TabLauncher`, mounted below the mobile top tab bar. */
   launcherFullView?: JSX.Element
+  overviewOverlay?: JSX.Element
   /**
    * See DesktopLayoutProps.quakePanel.
    *
@@ -233,6 +234,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
         </div>
         {props.editorPanel}
         {props.launcherFullView}
+        {props.overviewOverlay}
         {props.quakePanel}
 
         {/* Both panels stay mounted and slide by transform, so an E2E spec

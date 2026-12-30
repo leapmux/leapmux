@@ -2,6 +2,7 @@ package controlipc_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -882,4 +883,51 @@ func TestFactory_ResumeAuthority(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []byte("terminal"), reply.GetPayload())
 	assert.EqualValues(t, 3, recorder.local.Load())
+}
+
+func TestFactory_RewritesCallingAgentForOwnerAndWorker(t *testing.T) {
+	t.Parallel()
+
+	const method = "/leapmux.v1.WorkerAgentService/ListAgents"
+	const worker = "worker-A"
+	old := channel.CallingAgent{ID: "source", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE}
+	replacement := channel.CallingAgent{ID: "replacement", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}
+	owner := userid.MustNew("owner")
+	dispatcher := channel.NewDispatcher()
+	dispatcher.Handle(method, channel.Registration{}, func(_ context.Context, caller channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		payload, err := json.Marshal(caller.Agents)
+		if err != nil {
+			panic(err)
+		}
+		_ = w.SendResponse(channelwire.NewPayloadResponse(payload))
+	})
+
+	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: worker, Dispatcher: dispatcher}
+	t.Cleanup(func() { require.NoError(t, f.Close()) })
+
+	caller := func(user userid.UserID, tab, host string) func() []channel.CallingAgent {
+		t.Helper()
+		envs, cleanup, err := f.TerminalSpawning(service.TerminalSpawnInfo{
+			UserID: user, WorkerID: host, TabID: tab, Agents: []channel.CallingAgent{old},
+		})
+		require.NoError(t, err)
+		t.Cleanup(cleanup)
+		client := ipcServiceClient(t, envValue(t, envs, "LEAPMUX_CONTROL_SOCK"), envValue(t, envs, "LEAPMUX_CONTROL_TOKEN"), unaryTestClient)
+		return func() []channel.CallingAgent {
+			t.Helper()
+			out, err := client.CallInner(t.Context(), &leapmuxv1.CallInnerRequest{Method: "worker." + method})
+			require.NoError(t, err)
+			var agents []channel.CallingAgent
+			require.NoError(t, json.Unmarshal(out.GetPayload(), &agents))
+			return agents
+		}
+	}
+	target := caller(owner, "same", worker)
+	foreign := caller(userid.MustNew("other"), "foreign", worker)
+	remote := caller(owner, "remote", "worker-B")
+	assert.Equal(t, []channel.CallingAgent{old}, target())
+	f.RewriteCallingAgent(owner, worker, old.ID, replacement)
+	assert.Equal(t, []channel.CallingAgent{replacement}, target())
+	assert.Equal(t, []channel.CallingAgent{old}, foreign())
+	assert.Equal(t, []channel.CallingAgent{old}, remote())
 }

@@ -16,19 +16,19 @@ Use `leapmux` (alias `lmx`) on any connected Worker. Each Worker runs agents and
 ## 1. Check the connection
 
 ```sh
-leapmux whoami --json                     # which Hub answers, and as whom
-leapmux tree                              # the workspaces, tabs, and agents
-leapmux worker list                       # the machines
-leapmux agent providers --json            # the agents that this Worker can start
+leapmux whoami --json
+leapmux tree
+leapmux worker list
+leapmux agent providers --json
 ```
 
 - **Inside a tab in LeapMux:** `$LEAPMUX_CONTROL_SOCK` is set, and each command signs in with the credentials of the tab.
-- **Outside a tab:** the CLI uses the first of these: `--hub`, `$LEAPMUX_HUB`, the saved Hub, the only saved sign-in, a local Hub that runs. `leapmux context show` prints the defaults, and `leapmux doctor` checks the connection.
+- **Outside a tab:** the CLI tries `--hub`, `$LEAPMUX_HUB`, the saved Hub, the only saved sign-in, then a running local Hub. See `leapmux context show` for defaults and `leapmux doctor` for connection checks.
 - **No Hub answers:** stop, and tell the user. Do not guess an address.
 
 ## 2. Common operations
 
-For a tab status request or assigned milestones, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`). Only the agent running the assignment in its own LeapMux tab reports progress.
+For status and milestones, follow [Tab status](references/tab-status.md) (`leapmux guide tab-status`). Report progress only for your own tab.
 
 | Goal | Command |
 |---|---|
@@ -39,6 +39,9 @@ For a tab status request or assigned milestones, follow [Tab status](references/
 | Wait for the first of several agents | `leapmux agent wait "$A" "$B" --any --timeout 20m --json` |
 | Read and answer what an agent asks | `leapmux agent requests "$A"`, then `leapmux agent approve "$A" <request>` |
 | Read the last replies | `leapmux agent messages "$A" --limit 3 --markdown` |
+| Ask a read-only side question as owner | `leapmux agent btw <agent> "<question>"` |
+| Replace a provider in place | `leapmux agent failover <agent> --provider <provider>` |
+| Summarize recent work | `leapmux digest --since 24h` |
 | Run a command in a terminal | `leapmux terminal run "$T" 'npm test; echo DONE' --wait --regex '^DONE$' --timeout 10m` |
 | Use a web page | `leapmux browser open <url>`, then `leapmux browser snapshot -i` |
 | Close an agent, and keep its checkout | `leapmux agent close "$A" --worktree keep` |
@@ -140,7 +143,7 @@ The watcher sends you one message for each request of the tabs that you open or 
 
 **JSON replies.** Pass `--output-schema <file>` with `--wait` on `agent send`, `agent open`, or `agent fork`. The CLI checks the reply against the JSON Schema, and asks the agent to correct it.
 
-**Retries.** `agent send`, `agent open`, `agent fork`, and `terminal run` give each request an ID. When one of them fails, the message states the ID and a disposition: `not_sent`, `in_progress`, or `outcome_unknown`. Do not repeat the work as a new request. For a message, run `leapmux agent request-status <agent> <request-id>`. For an `agent open` or an `agent fork`, run the status command that the message prints. A second run with the same `--request-id` and the same arguments starts nothing new.
+**Retries.** `agent send`, `agent open`, `agent fork`, and `terminal run` give each request an ID. When one of them fails, the message states the ID and a disposition: `not_sent`, `in_progress`, or `outcome_unknown`. Do not repeat the work as a new request. For a message, run `leapmux agent request-status <agent> <request-id>`. For an `agent open` or an `agent fork`, run the status command that the message prints. Repeat the same arguments and `--request-id` to recover that result.
 
 **Exit codes.** `0` success, `1` failure or conflict, `2` wrong command line, `3` no sign-in or no permission, `4` no match or several matches, `5` refused, and the message gives the reason, `6` the wait ended first, `7` not available now, `8` a stopped local instance, `130` interrupted. [Command details](references/command-details.md) gives the causes.
 
@@ -224,7 +227,7 @@ LeapMux opens a link to a local path in its file viewer, so link each path that 
 
 - **Paths:** An absolute path, `~/`, and `file:///` also work. Never write a variable, such as `$LEAPMUX_DIR`. Write a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.
 - **Other Workers:** Do not link a path on another Worker. Share published artifacts by ID.
-- **Images:** LeapMux blocks every remote image (`![...](https://...)`). Save the image to disk, and link the local path.
+- **Images:** LeapMux blocks every remote image (`![...](https://...)`). Save and link a local copy.
 - **External links:** A plain `https://` URL opens in one click. LeapMux asks the user to confirm a link whose text differs from its address, and an `http://` link to another machine. It shows every other scheme, such as `mailto:`, as plain text.
 
 ### Draw diagrams with Mermaid

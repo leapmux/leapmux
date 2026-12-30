@@ -384,6 +384,21 @@ describe('channelRpc', () => {
     expect(released()).toEqual([handle.requestId])
   })
 
+  it('delivers a final payload before ending the stream', () => {
+    const ch = makeChannel()
+    const { mux } = makeMux()
+    const handle = mux.beginStream(ch, 'SideQuestion', new Uint8Array())
+    const events: string[] = []
+    handle.onMessage(message => events.push(`payload:${message.payload[0]}`))
+    handle.onEnd(() => events.push('end'))
+    mux.deliverStream(ch, handle.requestId, create(InnerStreamMessageSchema, {
+      end: true,
+      payload: new Uint8Array([8]),
+    }) as InnerStreamMessage)
+    expect(events).toEqual(['payload:8', 'end'])
+    expect(ch.streamListeners.has(handle.requestId)).toBe(false)
+  })
+
   it('throws a send error from beginStream, and leaves no listener', () => {
     const ch = makeChannel()
     const onSendFailure = vi.fn()

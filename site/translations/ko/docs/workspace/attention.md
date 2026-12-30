@@ -3,7 +3,7 @@ title: "확인이 필요한 탭"
 description: "여러 워크스페이스에서 응답을 기다리는 에이전트를 찾고, 사이드바에서 승인 요청에 응답하고, 변경 사항을 검토하고, 한 기기에서만 턴 종료 알림음을 끄는 방법을 설명합니다."
 type: docs
 weight: 4
-source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
+source_blob: cd60f9f576e4fadfc8bff90015a4da6c9f33e64a
 ---
 
 왼쪽 사이드바의 **Workspaces** 아래에서 어떤 에이전트가 응답을 기다리는지 확인하세요. 지금 보고 있는 채팅을 그대로 둔 채 사이드바에서 명령 실행을 승인할 수 있습니다.
@@ -31,6 +31,16 @@ source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 
 - 위임된 하위 탭이 권한이나 답변을 기다리는 동안 상위 탭이 중지되거나 유휴 상태로 남아 있는 경우
 - [자동화 실행](/docs/automations/runs/#notifications-and-attention)이 사용자의 답변을 기다리는 경우. 해당 탭을 음소거했어도 마찬가지입니다.
+
+## Overview 열기 {#open-overview}
+
+`⇧⌘M` / `Ctrl+Shift+M`을 누르거나 명령 팔레트에서 **Toggle Overview**를 선택하세요. 워크스페이스 섹션 메뉴에서 **Overview**를 선택해도 됩니다. 표시 범위를 바꾸려면 **Current Workspace** 또는 **All Workspaces**를 선택하세요.
+
+Overview에는 확인이 필요한 항목, 작업 중인 에이전트, 최근 작업 요약이 한곳에 표시됩니다. **Since You Were Away (Digest)**\ 에서 **Last Visit**, **1h**, **24h**, **7d** 중 하나를 선택하세요. 요약에는 온라인 Worker에서 완료된 턴 수, 할 일 수, 자동화 실행 횟수, 기록된 사용량이 표시됩니다.
+
+{{< screenshot src="workspace-overview" alt="Needs Attention, Active & Working, Since You Were Away 섹션을 보여 주는 Overview." >}}
+
+명령줄에서 현재 상태를 확인하려면 `leapmux tree`를, 최근 작업을 확인하려면 `leapmux digest --since 24h`를 실행하세요.
 
 ## 에이전트에 응답하기 {#answer-an-agent}
 

@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
+source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -145,6 +145,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | 左右の2列に分割します。 |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | 作業中のエージェント、対応が必要な項目、アクティビティの集計を表示します。 |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | エージェントとターミナルのタブで使用できます。 |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | エージェントとターミナルのタブで使用できます。 |
 

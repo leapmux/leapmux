@@ -51,6 +51,18 @@ leapmux agent restart <agent> <agent>
 
 The command refuses a busy agent, unless you add `--allow-busy`. It restarts one agent after another, and it stops at the first failure. The error then states which agents restarted and which ones did not.
 
+## Switch providers with failover
+
+Open the agent tab’s menu and choose **Failover to Another Provider…**. Choose the replacement provider, add a handoff note if needed, and click **Fail Over**. A failed turn also offers **Failover…** above the composer.
+
+LeapMux starts the replacement before it stops the previous agent. The replacement keeps the tile, worktree, role, and portable queued messages. Inputs tied to a native approval or question stay with the previous attempt. LeapMux reports those inputs as undelivered.
+
+Open **Info** and click **Previous Attempt** to read the earlier transcript. A live lookup of the earlier agent ID leads to the replacement while LeapMux retains the link. A fork creates a separate tab with its own session.
+
+{{< screenshot src="agent-failover" alt="The Failover to Another Provider dialog with the current tab, replacement choices, handoff note, and Fail Over button." >}}
+
+To switch from the command line, run `leapmux agent failover <agent> --provider codex`.
+
 ## Resume an old session
 
 {{< tip-of-the-day >}}

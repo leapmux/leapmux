@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
+source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -145,6 +145,7 @@ Ces raccourcis fonctionnent dans le lanceur, le formulaire qui ouvre un agent, u
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Crée deux colonnes. |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | Affiche les agents au travail, les éléments qui requièrent votre attention et le résumé. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Pour les onglets d’agent et de terminal. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Pour les onglets d’agent et de terminal. |
 

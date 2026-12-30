@@ -84,7 +84,7 @@ func (w *retryWorker) DispatchWith(ctx context.Context, caller channel.Caller, r
 		w.mu.Unlock()
 		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: snapshot, InputReply: exactReply})
 		select {
-		case w.queueRead <- struct{}{}:
+		case w.queueRead <- in.GetAgentId():
 		default:
 		}
 	case leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure:

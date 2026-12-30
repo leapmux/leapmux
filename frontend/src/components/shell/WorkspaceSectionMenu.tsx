@@ -21,6 +21,7 @@ import { GIT_MODE_LABELS } from '~/hooks/useGitModeState'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename } from '~/lib/paths'
+import { executeCommand } from '~/lib/shortcuts/commands'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { dangerMenuItem, menuSectionHeader } from '~/styles/shared.css'
 import { sectionTypeTestId } from './sectionUtils'
@@ -303,6 +304,9 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
 
             {/* It stands here also while the shared memory is off, because the view says how to turn it on. */}
             <Show when={!isArchived()}>
+              <button type="button" role="menuitem" data-testid="workspace-section-overview" onClick={() => executeCommand('app.toggleOverview')}>
+                <DropdownMenuItemContent label="Overview" {...optionalProp('detail', getShortcutHintsText('app.toggleOverview'))} />
+              </button>
               <hr />
               <button type="button" role="menuitem" data-testid="sidebar-open-memory" onClick={() => openMemory()}>
                 Memory…

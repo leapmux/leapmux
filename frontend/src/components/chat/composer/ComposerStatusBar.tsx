@@ -6,6 +6,7 @@ import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import { Show } from 'solid-js'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { groupHasOptions, OPTION_ID_EFFORT, OPTION_ID_MODEL } from '~/components/chat/settingsGroups'
+import { Tooltip } from '~/components/common/Tooltip'
 import * as styles from './composer.css'
 import { OptionAxisChip } from './OptionAxisChip'
 import { WorkingTreeChip } from './WorkingTreeChip'
@@ -61,6 +62,7 @@ export interface ComposerStatusBarProps {
    * truthiness memo below absorbs everything except an actual appear/disappear.
    */
   infoTrigger?: () => JSX.Element
+  onAskSideQuestion?: (() => void) | undefined
 }
 
 /** A group is present and offers at least one option. */
@@ -144,6 +146,13 @@ export function ComposerStatusBar(props: ComposerStatusBarProps): JSX.Element {
         </Show>
       </div>
       <div class={styles.statusBarRight}>
+        <Show when={props.onAskSideQuestion}>
+          <Tooltip text={props.agent?.supportsSideQuestion ? 'Ask a read-only side question' : 'Read-only side questions are unavailable for this agent.'}>
+            <span>
+              <button type="button" class={styles.axisChip} data-testid="composer-btw" disabled={!props.agent?.supportsSideQuestion} onClick={() => props.onAskSideQuestion?.()}>/btw</button>
+            </span>
+          </Tooltip>
+        </Show>
         <Show when={props.infoTrigger}>
           {render => render()()}
         </Show>

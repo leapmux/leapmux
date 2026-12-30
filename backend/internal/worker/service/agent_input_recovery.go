@@ -323,6 +323,13 @@ func (svc *Service) hostedAgentForRegistration(ctx context.Context, agentID stri
 		(row.State != creationCommitted && row.State != creationPublished) {
 		return false, nil
 	}
+	if root.ReplacesAgentID != "" {
+		if svc.ListOwnedTabs == nil || svc.hasFailoverAttempt(ctx, owner.String(), rootID) {
+			return false, nil
+		}
+		hosted, err := svc.failoverInventory(ctx, owner, rootID)
+		return hosted.GetArchiveState() == leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, err
+	}
 	publication := &leapmuxv1.TabPublication{}
 	if err := proto.Unmarshal(row.PublicationPayload, publication); err != nil {
 		return false, err

@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
+source_blob: 0dba0224916b1e63110f037e4262c87444b54a3b
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -19,6 +19,16 @@ Le composer est la zone de saisie des messages, située sous la discussion. Sais
 - Un message qui commence par `/` exécute une commande de l’agent. Deux commandes fonctionnent avec tous les agents : `/clear` démarre une nouvelle session dans le même onglet avec un contexte vide, et `/compact` demande à l’agent de résumer la conversation pour libérer du contexte. La discussion conserve les messages précédents.
 
 Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) explique à quel moment l’agent le lit.
+
+## Poser une question en parallèle {#ask-a-side-question}
+
+Saisissez `/btw <question>` dans le composer et envoyez la question, ou cliquez sur **/btw** sous le composer. La réponse s’affiche au fur et à mesure dans un panneau au-dessus du composer, pendant que l’agent poursuit son tour. Cliquez sur **Copy** pour copier la réponse, sur **Insert into Draft** pour l’ajouter au brouillon en cours ou sur **Dismiss** pour fermer le panneau.
+
+Le Worker démarre une session distincte en lecture seule. La question et la réponse restent en dehors de l’historique de la discussion et de la file d’attente des messages. Pour l’instant, le Worker permet de poser des questions en parallèle avec Claude Code 2.1.358 ou version ultérieure si l’environnement du Worker fournit `ANTHROPIC_API_KEY` ou `ANTHROPIC_AUTH_TOKEN`.
+
+{{< screenshot src="side-question" alt="Panneau de question en parallèle au-dessus du composer, avec une réponse affichée au fur et à mesure et les boutons Copy, Insert into Draft et Dismiss." >}}
+
+Le propriétaire du Worker peut aussi exécuter `leapmux agent btw <agent> "<question>"`.
 
 ## Joindre des fichiers {#attach-files}
 

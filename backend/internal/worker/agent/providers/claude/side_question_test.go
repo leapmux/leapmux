@@ -140,3 +140,11 @@ data: {"type":"message_stop"}
 	assert.Equal(t, "fixture text", string(content))
 	assert.NoFileExists(t, filepath.Join(work, "hook-ran"))
 }
+
+func TestSideQuestionVersionSupported(t *testing.T) {
+	t.Parallel()
+	assert.False(t, sideQuestionVersionSupported("2.1.357"))
+	assert.False(t, sideQuestionVersionSupported("unknown"))
+	assert.True(t, sideQuestionVersionSupported("2.1.358"))
+	assert.True(t, sideQuestionVersionSupported("2.1.359"))
+}

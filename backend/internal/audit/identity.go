@@ -111,6 +111,7 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/layout.BuildSnapshotWithPreloaded":                "TestEngine_SecurityChecks",
 	"internal/hub/layout.(*batchExecContext).lockAndCacheWorkspace": "TestEngine_SecurityChecks",
 	"internal/hub/layout.(*batchExecContext).checkWorkspaceAccess":  "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*Engine).ReplacePublishedTab":             "TestReplacePublishedTab_PreservesPlacementAndReplaysAfterRetirement",
 	"internal/hub/layout.(*Engine).PublishTab":                      "TestEngine_PublicationAndInventory",
 	"internal/hub/layout.(*Engine).CancelTabPublication":            "TestEngine_PublicationAndInventory",
 	"internal/hub/layout.(*Engine).PlaceNativeAgentTab":             "TestEngine_PublicationAndInventory",

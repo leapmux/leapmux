@@ -26,16 +26,18 @@ const defaultBrowserWatchEndTimeout = 250 * time.Millisecond
 
 // browserUse tracks a resolved call so closure, archive, or shutdown can cancel it.
 type browserUse struct {
+	delegated       bool
 	owner           userid.UserID
 	cancelOnArchive bool
 	cancel          context.CancelCauseFunc
 }
 
 // beginUse registers a call while it still holds the tab lock.
-func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, tabID string, scope leapmuxv1.Scope, refuseArchivedRead bool) (context.Context, func()) {
+func (b *browserTabState) beginUse(ctx context.Context, owner userid.UserID, tabID string, scope leapmuxv1.Scope, refuseArchivedRead bool, delegated ...bool) (context.Context, func()) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	use := &browserUse{
 		owner:           owner,
+		delegated:       len(delegated) != 0 && delegated[0],
 		cancelOnArchive: scope != leapmuxv1.Scope_SCOPE_BROWSER_READ || refuseArchivedRead,
 		cancel:          cancel,
 	}

@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
+source_blob: 1b5a1aea888d4463d451c76a4e7dd60ea02f2718
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -145,6 +145,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | 두 열로 나눕니다. |
 | Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
 | Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Toggle Overview | `⇧⌘M` | `Ctrl+Shift+M` | 작업 중인 에이전트, 확인이 필요한 항목, 최근 작업 요약을 표시합니다. |
 | Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
 | Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | 에이전트 탭과 터미널 탭에서 사용할 수 있습니다. |
 

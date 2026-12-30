@@ -31,3 +31,15 @@ UPDATE agent_failovers
 SET state = sqlc.arg(next_state), publication_request = sqlc.arg(publication_request),
     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 WHERE id = sqlc.arg(id) AND state = sqlc.arg(previous_state);
+
+-- name: FinishAgentFailover :execrows
+UPDATE agent_failovers
+SET state = sqlc.arg(completed_state), response_payload = sqlc.arg(response_payload),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id = sqlc.arg(id) AND state = sqlc.arg(previous_state);
+
+-- name: RecordAgentFailoverTransfer :execrows
+UPDATE agent_failovers
+SET response_payload = sqlc.arg(response_payload),
+    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+WHERE id = sqlc.arg(id) AND state = sqlc.arg(expected_state) AND response_payload IS NULL;

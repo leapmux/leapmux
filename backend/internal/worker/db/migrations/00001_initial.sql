@@ -2090,6 +2090,7 @@ CREATE TABLE agent_failovers (
   state INTEGER NOT NULL CHECK (typeof(state) = 'integer') CHECK (state BETWEEN 1 AND 6),
   request_payload BLOB NOT NULL,
   publication_request BLOB,
+  response_payload BLOB,
   error_text TEXT NOT NULL DEFAULT '',
   created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -154,6 +156,7 @@ var userOnlyProcedures = map[string]string{
 // registrar.register panics when such a procedure stands in neither list, so a new one cannot
 // forget it.
 var agentRules = map[string]agentRule{
+	leapmuxv1connect.WorkerAgentServiceFailoverAgentProcedure:             {callers: notItself, refusal: msgSettings, startsProgram: everyRequest},
 	leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure:             {callers: notItself, refusal: msgDecision},
 	leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure:        {callers: notItself, refusal: msgDecision},
 	leapmuxv1connect.WorkerAgentServiceRecordControlResponseProcedure:     {callers: notItself, refusal: msgDecision},
@@ -286,6 +289,27 @@ func (svc *Service) refuseAgentCall(caller channel.Caller, rule agentRule, reque
 func (svc *Service) standsBehind(ctx context.Context, caller channel.Caller, agentIDs ...string) (bool, error) {
 	if slices.ContainsFunc(agentIDs, caller.ActsFor) {
 		return true, nil
+	}
+	// An in-flight RPC or a call relayed from a sibling Worker can still
+	// describe the caller with an older attempt identity.
+	for _, agentID := range agentIDs {
+		current := agentID
+		for hop := 0; current != ""; hop++ {
+			if hop > maxAgentReplacementHops {
+				return true, nil
+			}
+			row, err := svc.getAgentByID(ctx, current)
+			if errors.Is(err, sql.ErrNoRows) {
+				break
+			}
+			if err != nil {
+				return false, err
+			}
+			current = row.ReplacesAgentID
+			if current != "" && caller.ActsFor(current) {
+				return true, nil
+			}
+		}
 	}
 	run, err := svc.runOfCaller(ctx, caller)
 	return slices.ContainsFunc(agentIDs, func(id string) bool { return slices.Contains(run.GetAgentIds(), id) }), err

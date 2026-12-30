@@ -3,7 +3,7 @@ title: "Pestañas que requieren su atención"
 description: "Vea qué agentes esperan en sus espacios de trabajo, apruebe o deniegue en la barra lateral, revise cambios y silencie el sonido de fin de turno por dispositivo."
 type: docs
 weight: 4
-source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
+source_blob: cd60f9f576e4fadfc8bff90015a4da6c9f33e64a
 ---
 
 Debajo de **Workspaces**, en la barra lateral izquierda, puede ver qué agentes esperan una respuesta. Allí puede aprobar un comando sin salir del chat que está leyendo.
@@ -31,6 +31,16 @@ Por lo general, la lista omite las [pestañas silenciadas y delegadas](/docs/wor
 
 - Una pestaña hija delegada espera un permiso o una respuesta y su pestaña padre se detiene o permanece inactiva.
 - Una [ejecución de una automatización](/docs/automations/runs/#notifications-and-attention) espera su respuesta, incluso si ha silenciado la pestaña de esa ejecución.
+
+## Abrir Overview {#open-overview}
+
+Presione `⇧⌘M` / `Ctrl+Shift+M`, seleccione **Toggle Overview** en la paleta de comandos o seleccione **Overview** en el menú de la sección de espacios de trabajo. Seleccione **Current Workspace** o **All Workspaces** para cambiar el alcance de la vista.
+
+Overview reúne los elementos que requieren su atención, los agentes que están trabajando y un resumen de la actividad reciente. En **Since You Were Away (Digest)**, seleccione **Last Visit**, **1h**, **24h** o **7d**. El resumen cuenta los turnos completados, las tareas pendientes y las ejecuciones de automatizaciones, e incluye el uso registrado por los Workers conectados.
+
+{{< screenshot src="workspace-overview" alt="Overview con las secciones Needs Attention, Active & Working y Since You Were Away." >}}
+
+Desde la línea de comandos, use `leapmux tree` para ver el estado actual y `leapmux digest --since 24h` para ver la actividad reciente.
 
 ## Responder a un agente {#answer-an-agent}
 

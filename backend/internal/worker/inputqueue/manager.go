@@ -1730,6 +1730,9 @@ func (m *Manager) beginRestart(ctx context.Context, agentID string, kind restart
 			refusal = ErrConflict
 		}
 	}
+	if refusal == nil {
+		refusal = m.store.checkFailoverRestartAdmission(ctx, agentID)
+	}
 	if refusal != nil {
 		c.mu.Unlock()
 		m.endActivity()
@@ -2232,4 +2235,66 @@ func (m *Manager) SettleUnsentChild(ctx context.Context, agentID string) error {
 	}
 	m.unlockAndPublish(c)
 	return err
+}
+
+// AdmitFailover excludes dispatch and restart while the Worker records ownership
+// of the source. The durable failover record protects the queue after admission.
+func (m *Manager) AdmitFailover(ctx context.Context, sourceID string, claim func() error) error {
+	if !m.beginActivity() {
+		return ErrManagerStopped
+	}
+	defer m.endActivity()
+	c := m.coordinator(sourceID)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.retired || c.restart != nil || c.forkReaders != 0 || c.advancing || c.preempting != 0 {
+		return ErrConflict
+	}
+	select {
+	case <-c.dispatches.DoneChan():
+	default:
+		return ErrConflict
+	}
+	state, err := m.store.restartState(ctx, sourceID)
+	if err != nil {
+		return err
+	}
+	if state.Dispatching {
+		return ErrConflict
+	}
+	return claim()
+}
+
+// MigrateQueueForFailover commits the queue with the caller's other attempt
+// updates while both coordinator locks exclude dispatch.
+func (m *Manager) MigrateQueueForFailover(ctx context.Context, sourceID, successorID string, finish func(*sql.Tx, FailoverQueueTransfer) error) error {
+	if sourceID == successorID {
+		return ErrInvalidInput
+	}
+	if !m.beginActivity() {
+		return ErrManagerStopped
+	}
+	defer m.endActivity()
+	firstID, secondID := sourceID, successorID
+	if firstID > secondID {
+		firstID, secondID = secondID, firstID
+	}
+	first, second := m.coordinator(firstID), m.coordinator(secondID)
+	first.mu.Lock()
+	defer first.mu.Unlock()
+	second.mu.Lock()
+	defer second.mu.Unlock()
+	tx, err := m.store.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	transfer, err := m.store.MigrateQueueForFailover(ctx, tx, sourceID, successorID)
+	if err != nil {
+		return err
+	}
+	if err := finish(tx, transfer); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

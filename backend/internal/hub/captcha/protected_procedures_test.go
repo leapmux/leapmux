@@ -45,6 +45,7 @@ var protectedAuthenticatedRationale = map[string]string{
 // unprotected.
 var captchaExemptRationale = map[string]string{
 	leapmuxv1connect.WorkerConnectorServicePublishTabProcedure:                     "caller is an authenticated Worker publishing a tab, not a human form",
+	leapmuxv1connect.WorkerConnectorServiceReplacePublishedTabProcedure:            "caller is an authenticated Worker replacing an agent tab, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceCancelTabPublicationProcedure:           "caller is an authenticated Worker canceling its tab creation, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceResolveTabPublicationProcedure:          "caller is an authenticated Worker resolving its tab publication, not a human form",
 	leapmuxv1connect.WorkerConnectorServiceCheckTabRetirementProcedure:             "caller is an authenticated Worker proving that its own tab retired, not a human form",

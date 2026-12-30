@@ -15,6 +15,7 @@ import (
 // registerWorkerPrivateCommandHandlers registers the notification, reveal,
 // and status commands. Their events go to the caller's subscribers.
 func registerWorkerPrivateCommandHandlers(d ownerOnlyRegistrar, svc *Service) {
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure, dispatchPlain, svc.handleGetWorkerDigest)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceNotifyProcedure, dispatchPlain, svc.handleNotify)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceListNotificationsProcedure, dispatchPlain, svc.handleListNotifications)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceClearNotificationProcedure, dispatchPlain, svc.handleClearNotification)

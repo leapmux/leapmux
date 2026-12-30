@@ -23,6 +23,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Shift+t', command: 'app.reopenClosedTab', when: '!dialogOpen' },
   { key: '$mod+Shift+n', command: 'app.reopenClosedTab', when: '!dialogOpen' },
   { key: '$mod+Shift+b', command: 'app.configureBrowserTab', when: '!dialogOpen' },
+  { key: '$mod+Shift+m', command: 'app.toggleOverview', when: '!dialogOpen && !browserFocused' },
   { key: '$mod+Shift+f', command: 'app.toggleLauncherFullView', when: 'launcherExpandable && !dialogOpen' },
   { key: '$mod+Alt+n', command: 'app.newWorkspace', when: '!dialogOpen' },
   { key: '$mod+u', command: 'app.openUsage', when: '!dialogOpen && (!terminalFocused || platform == "mac")' },

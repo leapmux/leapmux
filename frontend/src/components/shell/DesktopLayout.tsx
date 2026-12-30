@@ -172,6 +172,7 @@ interface DesktopLayoutProps {
   editorPanel: JSX.Element | false
   /** Center-area Full view overlay for `TabLauncher`, beside the quake panel. */
   launcherFullView?: JSX.Element
+  overviewOverlay?: JSX.Element
   /**
    * The quake terminal panel, mounted inside the centre area so it spans every
    * tile and stops at the sidebars. A sibling of the tiling layout rather than
@@ -612,6 +613,7 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
             </ChatDropZone>
           </Show>
           {props.launcherFullView}
+          {props.overviewOverlay}
           {/* Outside the centre-ready gate: the panel belongs to an agent tab
               that already exists, and the fallback is the no-workspace empty
               state, which has no tab to own a panel. */}

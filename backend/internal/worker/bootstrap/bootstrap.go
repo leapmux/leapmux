@@ -322,6 +322,10 @@ func Wire(p Params) *Wiring {
 		ResolveTabPublication: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 			return p.Client.ResolveTabPublication(ctx, p.AuthToken, request)
 		},
+		HubAuthorityID: p.HubAuthorityID,
+		ReplacePublishedTab: func(ctx context.Context, request *leapmuxv1.ReplacePublishedTabRequest) (*leapmuxv1.ReplacePublishedTabResponse, error) {
+			return p.Client.ReplacePublishedTab(ctx, p.AuthToken, request)
+		},
 		PublishTab: func(ctx context.Context, request *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
 			return p.Client.PublishTab(ctx, p.AuthToken, request)
 		},

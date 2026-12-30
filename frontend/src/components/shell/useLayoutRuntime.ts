@@ -12,9 +12,10 @@ import type { EnqueueOptions, FlushNowOptions, SyncCommandEnvelope, SyncDispatch
 import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import { clone, create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
-import { layoutClient, layoutUnloadClient } from '~/api/clients'
+import { layoutClient, layoutUnloadClient, workspaceClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
 import { showWarnToast } from '~/components/common/Toast'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   AddCheckoutPinCommandSchema,
   ExecuteLayoutCommandsRequestSchema,
@@ -93,6 +94,7 @@ export interface UseLayoutRuntimeOpts {
 }
 
 export interface LayoutRuntime {
+  locateReplacement: (agentId: string, signal: AbortSignal) => Promise<string | undefined>
   retryablePinEdits: () => readonly RetryablePinEdit[]
   retryPinEdit: (idempotencyKey: string) => Promise<LayoutCommandOutcome>
   recordUnknownPinCommand: (entry: PendingPinCommand) => void
@@ -1082,6 +1084,11 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   })
 
   return {
+    async locateReplacement(agentId, signal) {
+      const resolved = await workspaceClient.locateTab({ tabId: agentId, tabType: TabType.AGENT }, { signal })
+      const successor = resolved.tab?.tab?.tabId
+      return successor && successor !== agentId ? successor : undefined
+    },
     retryablePinEdits,
     retryPinEdit: (idempotencyKey: string) => retryPendingPin(idempotencyKey, { background: false }),
     recordUnknownPinCommand,

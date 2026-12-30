@@ -878,7 +878,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		icon:        "collection",
 		subtitle:    "Manage workspaces, sidebar sections, tabs, and the tree overview.",
 		weight:      4,
-		commands:    []string{"workspace", "section", "tab", "tree"},
+		commands:    []string{"workspace", "section", "tab", "tree", "digest"},
 	},
 	{
 		slug:        "layout-and-windows",

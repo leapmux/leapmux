@@ -48,7 +48,7 @@ type activityWorker struct {
 	enqueued chan *leapmuxv1.EnqueueAgentInputRequest
 	// queueRead receives one value for each read of the queue, while a test
 	// waits for one.
-	queueRead chan struct{}
+	queueRead chan string
 	// queueReadCode, when set, refuses each read of the queue with this code.
 	queueReadCode codes.Code
 	// deliveryRefusal, when set, refuses each steer and each preemption.
@@ -76,7 +76,7 @@ func newActivityWorker(agents map[string]leapmuxv1.AgentActivityState) *activity
 		queue:     &leapmuxv1.AgentInputQueueSnapshot{},
 		watched:   make(chan struct{}, 8),
 		enqueued:  make(chan *leapmuxv1.EnqueueAgentInputRequest, 8),
-		queueRead: make(chan struct{}, 8),
+		queueRead: make(chan string, 8),
 	}
 }
 
@@ -206,7 +206,7 @@ func (w *activityWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 		}
 		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: snapshot, AcceptedSeq: acceptedSeq})
 		select {
-		case w.queueRead <- struct{}{}:
+		case w.queueRead <- in.GetAgentId():
 		default:
 		}
 	case leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure:
@@ -309,6 +309,17 @@ func (w *activityWorker) setState(agentID string, state leapmuxv1.AgentActivityS
 	w.mu.Unlock()
 	for _, frames := range streams {
 		frames <- activityAgentStateEvent(agentID, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, state, seq)
+	}
+}
+
+func (w *activityWorker) replaceAttempt(previousID, replacementID string, state leapmuxv1.AgentActivityState) {
+	w.mu.Lock()
+	delete(w.agents, previousID)
+	w.agents[replacementID] = state
+	streams := slices.Clone(w.streams)
+	w.mu.Unlock()
+	for _, frames := range streams {
+		frames <- activityAgentRemovedEvent(previousID)
 	}
 }
 
@@ -581,6 +592,36 @@ func TestAgentWaitOverIPC_WaitsForTheChange(t *testing.T) {
 	assert.Equal(t, []any{map[string]any{"id": id, "state": "waiting_for_user", "reached": true, "reason": "waiting_for_user", "requests": []any{}}}, o.Data(t)["agents"])
 }
 
+func startAgentReplacementWorker(t *testing.T, previousID, replacementID string, w *activityWorker) {
+	t.Helper()
+	located := func(id string) *leapmuxv1.WorkspaceTab {
+		return &leapmuxv1.WorkspaceTab{
+			Tab:    &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: id},
+			TileId: "root-1", WorkerId: "worker-A", WorkspaceId: "ws-1",
+		}
+	}
+	startSpawnIPC(t, &recordingHub{
+		workers: workerRows("worker-A"), locateTab: located(previousID), relocatedTab: located(replacementID),
+	}, w)
+}
+
+func TestAgentWaitOverIPC_FollowsReplacementAndChecksItsQueue(t *testing.T) {
+	previousID, replacementID := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{previousID: working})
+	startAgentReplacementWorker(t, previousID, replacementID, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "wait", previousID, "--until", "idle", "--timeout", "2s", "--json")
+	receive(t, ctx, w.watched)
+	w.replaceAttempt(previousID, replacementID, idle)
+
+	out := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+	assert.Equal(t, []any{map[string]any{
+		"id": replacementID, "state": "idle", "reached": true, "reason": "idle", "requests": []any{},
+	}}, out.Data(t)["agents"])
+	assert.Contains(t, w.called(), leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure)
+}
+
 // `agent open --message` enqueues the first message, and the starting agent
 // reports idle until it reads it. The wait goes on until that turn ends: here
 // the agent then stops at a prompt, so a wait that ended at the first idle
@@ -671,6 +712,37 @@ func TestAgentSendWaitOverIPC_PrintsTheReplyAfterTheAgentSettles(t *testing.T) {
 	assert.Equal(t, "delivered", data["message"])
 	assert.Equal(t, "idle", data["state"])
 	assert.Equal(t, []any{"All 12 tests pass."}, data["replies"])
+}
+
+func TestAgentSendWaitOverIPC_ReceivesAReplyToMigratedInput(t *testing.T) {
+	previousID, replacementID := fullTestID("ag-2"), fullTestID("ag-3")
+	w := newActivityWorker(map[string]leapmuxv1.AgentActivityState{previousID: working})
+	startAgentReplacementWorker(t, previousID, replacementID, w)
+	ctx := testutil.DeadlineContext(t)
+	run := runControlLive(t, "agent", "send", previousID, "Run the tests", "--wait", "--timeout", "3s", "--json")
+	input := receive(t, ctx, w.enqueued)
+	w.replaceAttempt(previousID, replacementID, working)
+	select {
+	case <-w.watched:
+	case <-ctx.Done():
+		t.Fatal("the Worker did not open the first activity stream")
+	}
+	select {
+	case <-w.watched:
+	case <-ctx.Done():
+		t.Fatal("the CLI did not watch the replacement")
+	}
+	for receive(t, ctx, w.queueRead) != replacementID {
+		// The original attempt may also have a receipt lookup.
+	}
+	w.deliver(input.GetInputId(), false, replyRow(0, "The replacement finished the tests."))
+	w.setState(replacementID, idle)
+
+	out := finishLiveRun(t, ctx, run)
+	require.Equal(t, cli.ExitOK, out.Code, "stderr: %s", out.Stderr)
+	assert.Equal(t, replacementID, out.Data(t)["id"])
+	assert.Equal(t, []any{"The replacement finished the tests."}, out.Data(t)["replies"])
+	assert.Empty(t, w.enqueued, "the CLI must wait for the migrated input without sending it again")
 }
 
 func TestAgentSendWaitOverIPC_PrintsEveryReplyWithAll(t *testing.T) {

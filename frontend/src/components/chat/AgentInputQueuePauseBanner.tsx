@@ -55,6 +55,7 @@ export interface AgentInputQueuePauseBannerProps {
   recoveryRequired?: boolean
   providerLabel?: string
   onRecover?: (() => void) | undefined
+  onFailover?: (() => void) | undefined
 }
 
 /**
@@ -109,6 +110,9 @@ export const AgentInputQueuePauseBanner: Component<AgentInputQueuePauseBannerPro
               ? 'Recover Login'
               : 'Resume'}
           </button>
+        </Show>
+        <Show when={recovery() && props.onFailover}>
+          <button class={`outline ${styles.resume}`} type="button" onClick={() => props.onFailover?.()}>Failover…</button>
         </Show>
       </Show>
     </div>

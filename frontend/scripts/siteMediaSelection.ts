@@ -64,6 +64,7 @@ export type ScreenshotGroup
     | 'attention'
     | 'automations'
     | 'usage'
+    | 'phase2'
 
 /** Every screenshot base name written by generate-site-media.ts, grouped by capture stage. */
 export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string[]>> = {
@@ -188,6 +189,11 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'usage-sessions',
     'usage-quick-popover',
   ],
+  'phase2': [
+    'side-question',
+    'agent-failover',
+    'workspace-overview',
+  ],
 }
 
 const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
@@ -217,6 +223,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'attention': false,
   'automations': false,
   'usage': true,
+  'phase2': false,
 }
 
 const SCREENSHOT_TO_GROUP = new Map<string, ScreenshotGroup>()

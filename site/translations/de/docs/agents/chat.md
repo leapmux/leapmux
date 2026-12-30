@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
+source_blob: 0dba0224916b1e63110f037e4262c87444b54a3b
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -19,6 +19,16 @@ Der Composer ist das Nachrichtenfeld unter dem Chat. Geben Sie Ihre Nachricht ei
 - Eine Nachricht, die mit `/` beginnt, führt einen Befehl des Agents aus. Zwei Befehle funktionieren bei jedem Agent: `/clear` startet im selben Tab eine neue Sitzung mit leerem Kontext, und `/compact` weist den Agent an, die Unterhaltung zusammenzufassen, um Kontext freizugeben. Die früheren Nachrichten bleiben im Chat erhalten.
 
 Sie können auch eine Nachricht senden, während der Agent arbeitet. Die Seite [Nachrichten einreihen, planen und zum Nachsteuern nutzen](/docs/agents/input-queue/) erklärt, wann der Agent sie liest.
+
+## Eine Nebenfrage stellen {#ask-a-side-question}
+
+Geben Sie `/btw <question>` in den Composer ein und senden Sie die Frage, oder klicken Sie unter dem Composer auf **/btw**. Die Antwort erscheint Stück für Stück in einem Bereich über dem Composer, während der Agent seinen Durchgang fortsetzt. Klicken Sie auf **Copy**, um die Antwort zu kopieren, auf **Insert into Draft**, um sie in den aktuellen Entwurf einzufügen, oder auf **Dismiss**, um den Bereich zu schließen.
+
+Der Worker startet eine separate Sitzung mit reinem Lesezugriff. Frage und Antwort gelangen weder in den Chatverlauf noch in die Eingabewarteschlange. Der Worker ermöglicht derzeit Nebenfragen für Claude Code ab Version 2.1.358, wenn die Worker-Umgebung `ANTHROPIC_API_KEY` oder `ANTHROPIC_AUTH_TOKEN` bereitstellt.
+
+{{< screenshot src="side-question" alt="Der Bereich für die Nebenfrage über dem Composer mit der gestreamten Antwort und den Schaltflächen Copy, Insert into Draft und Dismiss." >}}
+
+Der Besitzer des Workers kann auch `leapmux agent btw <agent> "<question>"` ausführen.
 
 ## Dateien anhängen {#attach-files}
 

@@ -3,7 +3,7 @@ title: "Reiniciar, reanudar y bifurcar"
 description: "Reinicie un agente tras una actualización o un nuevo inicio de sesión, reanude una sesión, bifurque una conversación y repare un agente que no se inicia."
 type: docs
 weight: 5
-source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
+source_blob: adddea28c38b887d9779682b55f84a30f292d15d
 ---
 
 Esta página explica cómo cargar una versión nueva de un agente, cómo continuar una conversación anterior y cómo probar un segundo enfoque a partir de la misma conversación.
@@ -47,6 +47,18 @@ leapmux agent restart <agent> <agent>
 ```
 
 El comando rechaza un agente ocupado, a menos que usted añada `--allow-busy`. Reinicia los agentes uno tras otro y se detiene en el primer error. En ese caso, el mensaje de error indica qué agentes se reiniciaron y cuáles no.
+
+## Cambiar de proveedor en la misma pestaña {#switch-providers-with-failover}
+
+Abra el menú de la pestaña del agente y seleccione **Failover to Another Provider…**. Seleccione el nuevo proveedor, añada una nota de traspaso si hace falta y haga clic en **Fail Over**. Si un turno falla, también aparece **Failover…** encima del composer.
+
+LeapMux inicia el agente de reemplazo antes de detener el agente del proveedor anterior. El nuevo agente mantiene el tile, el worktree, el rol y los mensajes de la cola que se pueden transferir. Las entradas ligadas a una aprobación o una pregunta en la sesión nativa del proveedor anterior quedan en el intento anterior. LeapMux indica que esas entradas no se entregaron.
+
+Abra **Info** y haga clic en **Previous Attempt** para leer el historial anterior. Una búsqueda de la pestaña por el identificador anterior del agente devuelve el agente de reemplazo mientras LeapMux mantenga esa asociación. Una bifurcación crea una pestaña aparte con su propia sesión.
+
+{{< screenshot src="agent-failover" alt="El diálogo Failover to Another Provider con la pestaña actual, las opciones de reemplazo, la nota de traspaso y el botón Fail Over." >}}
+
+Para cambiar de proveedor desde la línea de comandos, ejecute `leapmux agent failover <agent> --provider codex`.
 
 ## Reanudar una sesión anterior {#resume-an-old-session}
 

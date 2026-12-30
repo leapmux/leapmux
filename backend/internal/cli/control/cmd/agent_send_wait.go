@@ -376,6 +376,10 @@ func channelReplyReader(ch *persistentWorkerChannel, agentID string) replyReader
 }
 
 func buildReplyReader(call func(ctx context.Context, method string, in, out proto.Message) error, agentID string) replyReader {
+	return buildAttemptReplyReader(call, agentID, false)
+}
+
+func buildAttemptReplyReader(call func(context.Context, string, proto.Message, proto.Message) error, agentID string, historical bool) replyReader {
 	return replyReader{
 		readQueue: func(ctx context.Context, inputID string) (*leapmuxv1.ListAgentInputQueueResponse, error) {
 			var resp leapmuxv1.ListAgentInputQueueResponse
@@ -387,7 +391,7 @@ func buildReplyReader(call func(ctx context.Context, method string, in, out prot
 		},
 		readRowsAfter: func(ctx context.Context, afterSeq int64, replyInputID string) ([]*leapmuxv1.AgentChatMessage, error) {
 			list := func(req *leapmuxv1.ListAgentMessagesRequest) (*leapmuxv1.ListAgentMessagesResponse, error) {
-				req.AgentId, req.IncludeReplyText = agentID, true
+				req.AgentId, req.IncludeReplyText, req.HistoricalAttempt = agentID, true, historical
 				req.ReplyInputId = replyInputID
 				var resp leapmuxv1.ListAgentMessagesResponse
 				if err := call(ctx, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, req, &resp); err != nil {
@@ -830,13 +834,13 @@ wait:
 			if spec.onActivity != nil {
 				spec.onActivity(ev)
 			}
-			if finished && (ev.kind == activityFailed || ev.kind == activityClosed) {
+			if finished && (ev.kind == activityFailed || ev.kind == activityClosed || ev.kind == activityReplaced) {
 				return result(verdict), outcome, nil
 			}
 			switch ev.kind {
 			case activityFailed:
 				return agentReplyResult{}, 0, ev.err
-			case activityClosed:
+			case activityClosed, activityReplaced:
 				return agentReplyResult{}, 0, cli.Newf(cli.CodeNotFound, "agent %s closed before it settled after the message", spec.agentID).
 					WithExitCode(cli.ExitWaitEnded)
 			case activityLevel, activityChange:
@@ -896,7 +900,7 @@ func awaitFirstLevel(ctx context.Context, events <-chan activityEvent, agentID s
 			switch ev.kind {
 			case activityFailed:
 				return 0, ev.err
-			case activityClosed:
+			case activityClosed, activityReplaced:
 				return 0, cli.Newf(cli.CodeNotFound, "agent %s is closed", agentID)
 			case activityLevel:
 				return ev.state, nil
@@ -1138,7 +1142,7 @@ func (ws *replyWaitSession) drainEvents() error {
 			switch ev.kind {
 			case activityFailed:
 				return ev.err
-			case activityClosed:
+			case activityClosed, activityReplaced:
 				return cli.Newf(cli.CodeNotFound, "agent %s is closed", ws.agentID)
 			case activityLevel, activityChange:
 				ws.state = ev.state
@@ -1263,7 +1267,73 @@ func sendAndWait(s *session, req sendAndWaitRequest) (agentReplyResult, replyWai
 		return agentReplyResult{}, 0, retryStageBeforeSend, err
 	}
 	defer ws.Close()
-	return ws.sendAndWaitOne(s, req.target, req.message, req.inputID, req.delivery, req.all, req.timeout)
+	started := time.Now()
+	res, outcome, stage, err := ws.sendAndWaitOne(s, req.target, req.message, req.inputID, req.delivery, req.all, req.timeout)
+	if err == nil || cli.FromError(err).Code != cli.CodeNotFound || stage == retryStageBeforeSend {
+		return res, outcome, stage, err
+	}
+	readCtx, cancel := rpcDeadline(s.ctx)
+	successorID, locateErr := locatedReplacement(readCtx, resolveDeps(s.c).LocateTab, req.target.WorkerID, req.target.ID)
+	cancel()
+	if locateErr != nil || successorID == "" {
+		return res, outcome, stage, err
+	}
+	target := req.target
+	// Acceptance belongs to the previous attempt even if the replacement
+	// later accepts other input. Read that reply with the historical flag.
+	historical := buildAttemptReplyReader(ws.ch.Call, target.ID, true)
+	readCtx, cancel = rpcDeadline(s.ctx)
+	receipt, readErr := historical.readQueue(readCtx, req.inputID)
+	if readErr != nil {
+		cancel()
+		return res, outcome, stage, readErr
+	}
+	if accepted := max(receipt.GetAcceptedSeq(), receipt.GetInputReply().GetAcceptedSeq()); accepted > 0 {
+		var rows []*leapmuxv1.AgentChatMessage
+		if receipt.GetInputReply() != nil {
+			rows, readErr = historical.readRowsAfter(readCtx, accepted, req.inputID)
+		} else {
+			rows, readErr = historical.readRowsAfter(readCtx, accepted-1, "")
+		}
+		cancel()
+		if readErr != nil {
+			return res, outcome, stage, readErr
+		}
+		replies := replyTexts(rows, req.all)
+		res = agentReplyResult{ID: target.ID, InputID: req.inputID, Message: messageDelivered, State: agentStateClosed, Replies: replies}
+		if len(replies) == 0 {
+			return res, 0, stage, cli.Newf(cli.CodeNotFound, "agent %s ended its attempt without a reply", target.ID).WithExitCode(cli.ExitWaitEnded)
+		}
+		return res, replyWaitSettled, stage, nil
+	}
+	cancel()
+	target.ID = successorID
+	remaining := req.timeout
+	if remaining > 0 {
+		remaining -= time.Since(started)
+		if remaining <= 0 {
+			return res, replyWaitTimedOut, stage, nil
+		}
+	}
+	next, err := openReplyWaitSession(s, target)
+	if err != nil {
+		return res, outcome, stage, err
+	}
+	defer next.Close()
+	receipt, err = next.reader.readQueue(next.ctx, req.inputID)
+	if err != nil {
+		return res, outcome, stage, err
+	}
+	if receipt.GetAcceptedSeq() == 0 && receipt.GetInputReply() == nil && !queueHolds(receipt.GetSnapshot(), req.inputID) {
+		return res, 0, stage, cli.Newf(cli.CodeNotFound, "the input was not delivered before the previous attempt ended").WithExitCode(cli.ExitWaitEnded)
+	}
+	evaluator := &replyEvaluator{
+		reader: next.reader,
+		spec:   replyWaitSpec{agentID: target.ID, inputID: req.inputID, all: req.all, timeout: remaining, acceptedSeq: receipt.GetAcceptedSeq()},
+		notice: func(format string, args ...any) { _ = s.inv.Printer.Notice(format, args...) },
+	}
+	res, outcome, err = awaitReply(next.ctx, quartz.NewReal(), next.events, evaluator, next.state)
+	return res, outcome, stage, err
 }
 
 // newInputWhileWaiting refuses a new message to agentID while the agent waits

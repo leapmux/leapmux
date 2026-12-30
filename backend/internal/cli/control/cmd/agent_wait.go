@@ -260,6 +260,14 @@ wait:
 				}
 			case activityInputChanged, activityRequests:
 				// Neither a queue revision nor a request changes activity.
+			case activityReplaced:
+				delete(index, ev.agentID)
+				index[ev.replacementID] = i
+				rows[i] = agentWaitRow{ID: ev.replacementID, State: agentStateUnknown, Requests: waitRequests{}}
+				if spec.onActivity != nil {
+					spec.onActivity(ev)
+				}
+				continue
 			case activityClosed:
 				rows[i].State = agentStateClosed
 				continue
@@ -366,6 +374,7 @@ func runAgentWait(inv *cli.Invocation) (any, error) {
 	defer cancel()
 	events := make(chan activityEvent, 16)
 	workerOf := map[string]string{}
+	locateLiveTab := resolveDeps(s.c).LocateTab
 	if slices.Contains(spec.until, waitUntilRequest) {
 		spec.readRequests = func(ctx context.Context, agentID string) (waitRequests, error) {
 			callCtx, cancel := rpcDeadline(ctx)
@@ -378,6 +387,9 @@ func runAgentWait(inv *cli.Invocation) (any, error) {
 	}
 	for _, group := range byWorker {
 		source := workerActivitySource(s.c, group.workerID)
+		source.lookupReplacement = func(ctx context.Context, id string) (string, error) {
+			return locatedReplacement(ctx, locateLiveTab, group.workerID, id)
+		}
 		source.includeRequests = spec.readRequests != nil
 		stopFeed := startActivityFeed(ctx, source, group.agentIDs, events)
 		defer stopFeed()
@@ -393,6 +405,15 @@ func runAgentWait(inv *cli.Invocation) (any, error) {
 	defer spin.Stop()
 	extraOnActivity := agentWaitHooks.onActivity
 	spec.onActivity = func(ev activityEvent) {
+		if ev.kind == activityReplaced {
+			workerOf[ev.replacementID] = workerOf[ev.agentID]
+			delete(workerOf, ev.agentID)
+			for i, id := range agentIDs {
+				if id == ev.agentID {
+					agentIDs[i] = ev.replacementID
+				}
+			}
+		}
 		state := agentStateToken(ev.state)
 		if len(agentIDs) == 1 {
 			spin.Update(fmt.Sprintf("waiting for agent %s (%s; now %s)", cli.ShortID(agentIDs[0]), spec.until.description(), state))

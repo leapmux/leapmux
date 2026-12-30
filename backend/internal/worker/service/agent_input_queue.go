@@ -746,8 +746,27 @@ func queueSnapshotProto(snapshot inputqueue.Snapshot) *leapmuxv1.AgentInputQueue
 
 func registerAgentInputQueueHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentInputRecoveryHandlers(d, svc)
-	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, dispatchPlain,
-		func(_ context.Context, caller channel.Caller, r *leapmuxv1.EnqueueAgentInputRequest, sender channel.ResponseWriter) {
+	enqueueRule := d.r.agentRule(leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, dispatchPlain,
+		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.EnqueueAgentInputRequest, sender channel.ResponseWriter) {
+			if r.GetAgentId() == "" {
+				sendInvalidArgument(sender, "agent_id is required")
+				return
+			}
+			resolved, err := svc.resolveSideQuestionAgent(ctx, r.GetAgentId())
+			if errors.Is(err, sql.ErrNoRows) {
+				sendNotFoundError(sender, "agent not found")
+				return
+			}
+			if err != nil {
+				sendInternalError(sender, err.Error())
+				return
+			}
+			if refuseArchivedWrite(sender, leapmuxv1.Scope_SCOPE_AGENT_WRITE, resolved.WorkspaceArchived, "agent") ||
+				svc.refuseAgentCall(caller, enqueueRule, r, resolved.ID, sender) {
+				return
+			}
+			r.AgentId = resolved.ID
 			switch r.GetKind() {
 			case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER:
 				sendQueueError(sender, fmt.Errorf("%w: the worker creates question-answer inputs", inputqueue.ErrInvalidInput))

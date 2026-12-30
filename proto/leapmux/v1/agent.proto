@@ -2227,4 +2227,5 @@ message FailoverAgentResponse {
   string replaced_agent_id = 2;
   uint32 migrated_queue_items = 3;
   uint32 reparented_children = 4;
+  uint32 undelivered_queue_items = 5;
 }

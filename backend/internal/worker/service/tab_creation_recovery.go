@@ -71,6 +71,9 @@ func (svc *Service) resolvePendingTabCreations(ctx context.Context, waitForClean
 	if !ownerOK {
 		return errCreationOwnerMissing
 	}
+	if err := svc.recoverAgentFailovers(ctx, validatedOwner); err != nil {
+		return err
+	}
 	rows, err := svc.Queries.ListPendingTabCreations(ctx, db.ListPendingTabCreationsParams{UserID: validatedOwner, WorkerID: svc.WorkerID, PendingState: creationPending, CancelRequestedState: creationCancelRequested, PublishedState: creationPublished, CanceledState: creationCanceled, RejectedState: creationRejected})
 	if err != nil {
 		return err

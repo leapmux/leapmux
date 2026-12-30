@@ -101,10 +101,11 @@ var unguardedOwnerFilterQueries = map[string]string{
 // repo-wide, and an exemption table that size is a rubber stamp rather than a
 // reviewed list.
 var unscopedOwnerKeyedQueries = map[string]string{
-	"ListLiveTabWorkingDirs":      "Worktree safety checks require every owner's live tabs. The payload join matches tab type, tab ID, and owner.",
-	"GetOpenTabIDForMint":         "Worker-global delegation mint picker; returns any live root agent, terminal, or BROWSER tab on this single-owner Worker and accepts no caller ID.",
-	"DeleteClosedAgentsBefore":    "agents are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain an agent longer, never select or delete another owner's resource",
-	"DeleteClosedTerminalsBefore": "terminals are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain a terminal longer, never select or delete another owner's resource",
+	"DeleteExpiredTabReplacements": "Hub maintenance expires mappings for every owner by creation time.",
+	"ListLiveTabWorkingDirs":       "Worktree safety checks require every owner's live tabs. The payload join matches tab type, tab ID, and owner.",
+	"GetOpenTabIDForMint":          "Worker-global delegation mint picker; returns any live root agent, terminal, or BROWSER tab on this single-owner Worker and accepts no caller ID.",
+	"DeleteClosedAgentsBefore":     "agents are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain an agent longer, never select or delete another owner's resource",
+	"DeleteClosedTerminalsBefore":  "terminals are Worker-global and their ids are globally unique; the owner-blind tab_creations check can only retain a terminal longer, never select or delete another owner's resource",
 
 	// ---- deliberately cross-owner sweeps ----
 	//

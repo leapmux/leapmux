@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
+source_blob: 0dba0224916b1e63110f037e4262c87444b54a3b
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -19,6 +19,16 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 - 以 `/` 开头的消息会运行智能体的命令。有两个命令适用于所有智能体：`/clear` 在同一标签页中启动上下文为空的新会话，`/compact` 让智能体总结对话以释放上下文。聊天中仍会保留之前的消息。
 
 智能体工作时，也可以发送消息。[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
+
+## 通过只读会话提问 {#ask-a-side-question}
+
+在 composer 中输入 `/btw <question>` 并发送，也可以点击 composer 下方的 **/btw**。如果智能体正在工作，当前轮次会继续。回答会在 composer 上方的面板中逐步显示。点击 **Copy** 可以复制回答，点击 **Insert into Draft** 可以将回答添加到当前草稿，点击 **Dismiss** 可以关闭面板。
+
+Worker 会启动一个单独的只读会话。问题和回答都不会进入对话记录或输入队列。目前，仅当 Worker 的环境提供 `ANTHROPIC_API_KEY` 或 `ANTHROPIC_AUTH_TOKEN` 时，Worker 才会为 Claude Code 2.1.358 或更高版本启用此功能。
+
+{{< screenshot src="side-question" alt="composer 上方的提问面板，显示逐步传回的回答，以及 Copy、Insert into Draft 和 Dismiss 按钮。" >}}
+
+Worker 的所有者也可以运行 `leapmux agent btw <agent> "<question>"`。
 
 ## 附加文件 {#attach-files}
 

@@ -281,7 +281,7 @@ func (svc *Service) resolveBrowserTabCore(ctx context.Context, caller channel.Ca
 			routed: row.payload.GetNetworkWorkerId() != "",
 		})
 	}
-	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, tabID, scope, refuseArchivedRead)
+	callCtx, release := svc.browserTabs.beginUse(ctx, caller.UserID, tabID, scope, refuseArchivedRead, !caller.IsDirectAccount())
 	return &browserCall{ctx: callCtx, release: release, owner: caller.UserID, actor: actor, tabID: tabID, session: session, stored: row}, row.row.WorkingDir, nil
 }
 

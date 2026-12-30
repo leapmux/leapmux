@@ -108,6 +108,14 @@ export interface SharedMeta {
 }
 
 export interface AgentMeta {
+  replacesAgentId?: string | undefined
+  replacedByAgentId?: string | undefined
+  attemptNumber?: number | undefined
+  supportsSideQuestion?: boolean | undefined
+  failedTurnSeq?: bigint | undefined
+  failedTurnSummary?: string | undefined
+  todoInProgress?: number | undefined
+  todoCurrent?: string | undefined
   agentProvider?: AgentProvider | undefined
   agentStatus?: AgentStatus | undefined
   publishedActivityState?: AgentActivityState | undefined
@@ -776,6 +784,14 @@ export function agentStateLevelMetadata(
     readSeq: level.readSeq,
     readAtMs: level.readAtMs,
     goal: level.goal ?? null,
+    replacesAgentId: level.replacesAgentId,
+    replacedByAgentId: level.replacedByAgentId,
+    attemptNumber: level.attemptNumber,
+    supportsSideQuestion: level.supportsSideQuestion,
+    failedTurnSeq: level.failedTurnSeq,
+    failedTurnSummary: level.failedTurnSummary,
+    todoInProgress: level.todoInProgress,
+    todoCurrent: level.todoCurrent,
     todoTotal: level.todoTotal,
     todoCompleted: level.todoCompleted,
     bgTaskTotal: level.bgTaskTotal,

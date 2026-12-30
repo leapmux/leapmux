@@ -67,6 +67,7 @@ func Registration() agent.Registration {
 		Plugin:              claudeProvider{},
 		Start:               Start,
 		SideQuestionOptions: sideQuestionOptions,
+		SideQuestionReady:   sideQuestionReady,
 		ProbeCatalog:        ProbeCatalog,
 		CheckSignIn:         CheckSignIn,
 		CredentialVariables: []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"},

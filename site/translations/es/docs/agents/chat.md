@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 5273741293fc3dbed965d202f8517903eed67fa8
+source_blob: 0dba0224916b1e63110f037e4262c87444b54a3b
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -19,6 +19,16 @@ El composer es el campo de mensaje situado debajo del chat. Escriba su mensaje y
 - Un mensaje que empieza por `/` ejecuta un comando del agente. Dos comandos funcionan en todos los agentes: `/clear` inicia una sesión nueva en la misma pestaña con un contexto vacío, y `/compact` pide al agente que resuma la conversación para liberar contexto. El chat conserva los mensajes anteriores.
 
 También puede enviar un mensaje mientras el agente trabaja. La página [Poner en cola y programar mensajes, y reorientar al agente](/docs/agents/input-queue/) explica cuándo lo lee el agente.
+
+## Hacer una pregunta en paralelo {#ask-a-side-question}
+
+Escriba `/btw <question>` en el composer y envíe la pregunta, o haga clic en **/btw** debajo del composer. La respuesta aparece a medida que llega en un panel encima del composer, mientras el agente continúa el turno. Haga clic en **Copy** para copiar la respuesta, en **Insert into Draft** para añadirla al borrador actual o en **Dismiss** para cerrar el panel.
+
+El Worker inicia una sesión aparte de solo lectura. La pregunta y la respuesta quedan fuera del historial del agente y de la cola de entrada. Por ahora, el Worker admite preguntas en paralelo con Claude Code 2.1.358 o posterior si el entorno del Worker proporciona `ANTHROPIC_API_KEY` o `ANTHROPIC_AUTH_TOKEN`.
+
+{{< screenshot src="side-question" alt="El panel de preguntas en paralelo encima del composer, con una respuesta transmitida en tiempo real y los botones Copy, Insert into Draft y Dismiss." >}}
+
+El propietario del Worker también puede ejecutar `leapmux agent btw <agent> "<question>"`.
 
 ## Adjuntar archivos {#attach-files}
 

@@ -1,0 +1,66 @@
+import { style } from '@vanilla-extract/css'
+import { slidePanelTransition } from '~/styles/slidePanel'
+
+export const panel = style({
+  position: 'absolute',
+  zIndex: 12,
+  inset: 'var(--space-3)',
+  marginInline: 'auto',
+  maxWidth: '960px',
+  height: 'fit-content',
+  maxHeight: 'calc(100% - var(--space-3) - var(--space-3))',
+  minWidth: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  overflow: 'hidden',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-large)',
+  background: 'var(--background)',
+  boxShadow: 'var(--shadow-large)',
+  transform: 'translateY(-105%)',
+  transition: slidePanelTransition(),
+  selectors: {
+    '&[data-open="true"]': { transform: 'translateY(0)' },
+  },
+})
+
+export const header = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-3) var(--space-4)',
+  background: 'var(--card)',
+})
+
+export const title = style({ margin: 0, fontSize: 'var(--text-5)' })
+export const controls = style({ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-2)' })
+export const body = style({ overflowY: 'auto', minHeight: 0, padding: 'var(--space-4)', display: 'grid', alignContent: 'start', gap: 'var(--space-4)' })
+export const section = style({ display: 'grid', gap: 'var(--space-2)' })
+export const sectionTitle = style({ fontSize: 'var(--text-8)', color: 'var(--muted-foreground)', margin: 0 })
+export const subtext = style({ fontSize: 'var(--text-8)', color: 'var(--muted-foreground)', margin: 0, overflowWrap: 'anywhere' })
+export const sectionHeader = style({ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 'var(--space-2)' })
+export const row = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+  overflowWrap: 'anywhere',
+  padding: 'var(--space-2) var(--space-3)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+})
+
+export const rowMain = style({ flex: '1 1 16rem', minWidth: 0 })
+export const badge = style({ color: 'var(--primary)', fontSize: 'var(--text-8)' })
+export const stats = style({ display: 'grid', gap: 'var(--space-2)', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))' })
+export const stat = style({
+  display: 'grid',
+  padding: 'var(--space-2) var(--space-3)',
+  background: 'var(--card)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-medium)',
+})

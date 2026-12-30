@@ -35,6 +35,7 @@ const AuthHeader = "X-LeapMux-Token"
 // server is a thin wrapper that owns the listener lifetime and
 // dispatches authenticated requests to a Router.
 type Server struct {
+	tokens   *TokenStore
 	url      string
 	listener net.Listener
 	httpSrv  *http.Server
@@ -126,6 +127,7 @@ func Listen(opts Options) (*Server, error) {
 		},
 	}
 	s := &Server{
+		tokens:   tokens,
 		url:      opts.SocketURL,
 		listener: ln,
 		httpSrv:  srv,

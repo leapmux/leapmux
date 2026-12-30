@@ -441,6 +441,8 @@ export class ChannelRpcMux {
       }
       else if (streamMsg.end) {
         this.unregisterRequest(ch, correlationId)
+        if (streamMsg.payload.length > 0)
+          this.deps.safeCall(() => listener.onMessage(streamMsg), 'stream onMessage listener')
         this.deps.safeCall(() => listener.onEnd(), 'stream onEnd listener')
       }
       else {

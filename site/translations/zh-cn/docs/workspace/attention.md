@@ -3,7 +3,7 @@ title: "需要您处理的标签页"
 description: "查找各个工作空间中等待您回应的智能体，在侧边栏中处理审批请求，审查更改，并了解如何仅在一台设备上关闭轮次结束提示音。"
 type: docs
 weight: 4
-source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
+source_blob: cd60f9f576e4fadfc8bff90015a4da6c9f33e64a
 ---
 
 左侧边栏的 **Workspaces** 下方列出了正在等待您回应的智能体。可以直接在这里批准智能体的命令执行请求，无需离开当前聊天。
@@ -31,6 +31,16 @@ source_blob: ee8c8fae90e9e352897517f1fcdd43c3d94b9028
 
 - 已委派的子标签页正在等待授权或回答，而父标签页已停止或持续处于空闲状态。
 - [自动化运行](/docs/automations/runs/#notifications-and-attention)正在等待您的回应，即使您已将其标签页静音。
+
+## 打开概览 {#open-overview}
+
+按 `⇧⌘M` / `Ctrl+Shift+M`，在命令面板中选择 **Toggle Overview**，或在工作空间分区菜单中选择 **Overview**。选择 **Current Workspace** 或 **All Workspaces** 可以更改显示范围。
+
+概览汇集了需要您处理的条目、正在工作的智能体和近期活动摘要。在 **Since You Were Away (Digest)** 中选择 **Last Visit**、**1h**、**24h** 或 **7d**。摘要统计在线 Worker 的活动，包括已完成的轮次、待办事项、自动化运行和已记录的用量。
+
+{{< screenshot src="workspace-overview" alt="Overview 中的 Needs Attention、Active & Working 和 Since You Were Away 分区。" >}}
+
+在命令行中，可以用 `leapmux tree` 查看当前状态，用 `leapmux digest --since 24h` 查看近期活动。
 
 ## 回应智能体 {#answer-an-agent}
 

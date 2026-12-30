@@ -3,7 +3,7 @@ title: "Redémarrage, reprise et fork"
 description: "Redémarrez un agent après une mise à jour ou une nouvelle authentification, reprenez une session, créez un fork et dépannez un agent qui ne démarre pas."
 type: docs
 weight: 5
-source_blob: a173e480a2fa94b1ef648e02dd6fe99a4513e1fb
+source_blob: adddea28c38b887d9779682b55f84a30f292d15d
 ---
 
 Cette page explique comment charger une nouvelle version d’un agent, comment poursuivre une ancienne conversation et comment explorer une seconde piste à partir de la même conversation.
@@ -47,6 +47,18 @@ leapmux agent restart <agent> <agent>
 ```
 
 La commande refuse un agent occupé, sauf si vous ajoutez `--allow-busy`. Elle redémarre les agents l’un après l’autre et s’arrête au premier échec. L’erreur indique alors quels agents ont redémarré et lesquels n’ont pas redémarré.
+
+## Changer de fournisseur dans le même onglet {#switch-providers-with-failover}
+
+Ouvrez le menu de l’onglet de l’agent et choisissez **Failover to Another Provider…**. Choisissez le nouveau fournisseur, ajoutez une note de passation si nécessaire, puis cliquez sur **Fail Over**. Si un tour échoue, **Failover…** apparaît aussi au-dessus du composer.
+
+LeapMux démarre l’agent de remplacement avant d’arrêter l’agent de l’ancien fournisseur. Le nouvel agent conserve la tuile, le worktree, le rôle et les messages transférables de la file d’attente. Les entrées liées à une approbation ou à une question dans la session native de l’ancien fournisseur restent associées à la tentative précédente. LeapMux signale que ces entrées n’ont pas été livrées.
+
+Ouvrez **Info** et cliquez sur **Previous Attempt** pour lire l’historique de la discussion précédente. Une recherche d’onglet par l’ancien identifiant de l’agent renvoie l’agent de remplacement tant que LeapMux conserve le lien. Un fork crée un onglet distinct avec sa propre session.
+
+{{< screenshot src="agent-failover" alt="Boîte de dialogue Failover to Another Provider avec l’onglet actuel, les options de remplacement, la note de passation et le bouton Fail Over." >}}
+
+Pour changer de fournisseur en ligne de commande, exécutez `leapmux agent failover <agent> --provider codex`.
 
 ## Reprendre une ancienne session {#resume-an-old-session}
 
