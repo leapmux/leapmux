@@ -39,6 +39,9 @@ jobs:
           - arch: amd64
             role: web
             runner_suffix: ''
+          - arch: amd64
+            role: store
+            runner_suffix: ''
           - arch: arm64
             role: native
             runner_suffix: '-arm'
@@ -82,18 +85,18 @@ jobs:
         run: task validate-site-tools
 
       - name: Install the pinned Renovate packages
-        if: matrix.arch == 'amd64' && matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'lint' || matrix.role == 'web'
         run: task install-renovate-packages
 
       - name: Setup Node.js for Renovate
-        if: matrix.arch == 'amd64' && matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'lint' || matrix.role == 'web'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # The pinned Renovate release supports Node 24, while the app toolchain is testing Node 26.
           node-version: 24
 
       - name: Select Renovate Node.js
-        if: matrix.arch == 'amd64' && matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'lint' || matrix.role == 'web'
         run: |
           renovate_node="$(command -v node)"
           echo "RENOVATE_NODE=$renovate_node" >> "$GITHUB_ENV"
@@ -105,7 +108,7 @@ jobs:
       # sources, toolchain, and recipe match, and rebuilds it otherwise.
       - name: Compute the Renovate RE2 snapshot key
         id: re2-key
-        if: matrix.arch == 'amd64' && matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'lint' || matrix.role == 'web'
         env:
           CACHE_HASH: ${{ hashFiles('.github/renovate/bun.lock') }}-${{ hashFiles('Taskfile.yaml', 'scripts/task-state.mjs') }}
         run: |
@@ -121,7 +124,7 @@ jobs:
         # A writer on main publishes through the explicit save below, after
         # the extraction validated the engine; it passes no fallback.
         id: re2-restore
-        if: matrix.arch == 'amd64' && matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'lint' || matrix.role == 'web'
         uses: ./.github/actions/build-output-cache
         with:
           kind: renovate-re2
@@ -141,7 +144,7 @@ jobs:
           key: ${{ steps.re2-key.outputs.key }}
 
       - name: Restore project Node.js
-        if: matrix.arch == 'amd64' && matrix.role != 'test'
+        if: matrix.role == 'build' || matrix.role == 'lint' || matrix.role == 'web'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -165,6 +168,10 @@ jobs:
       - name: Verify native CLI service lifecycle
         if: matrix.role == 'build' || matrix.role == 'native'
         run: node scripts/run-test-suite.mjs native-cli node scripts/native-cli-ci.mjs
+
+      - name: Test the desktop with the build outputs
+        if: matrix.role == 'build'
+        run: node scripts/run-test-suite.mjs desktop task test-desktop-run
 
       - name: Save the Tauri tool snapshot
         # The packaging build completed; the trimmed tool cache is ready to
@@ -266,9 +273,17 @@ jobs:
         if: matrix.role == 'web'
         run: node scripts/run-test-suite.mjs web task test-ci-web
 
-      - name: Test the backend with Docker and the desktop
+      - name: Test the backend outside the Hub store
         if: matrix.role == 'test' && matrix.arch == 'amd64'
-        run: node scripts/run-test-suite.mjs native task test-ci-native
+        env:
+          LEAPMUX_BACKEND_TEST_SHARD: non-store
+        run: node scripts/run-test-suite.mjs backend task test-backend-run
+
+      - name: Test the Hub store with Docker
+        if: matrix.role == 'store'
+        env:
+          LEAPMUX_BACKEND_TEST_SHARD: store
+        run: node scripts/run-test-suite.mjs store task test-backend-run
 
       - name: Test native modules and cross-platform Go analysis
         if: matrix.role == 'test' && matrix.arch == 'arm64'
@@ -474,7 +489,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [core, backend, slow-1-of-8, slow-2-of-8, slow-3-of-8, slow-4-of-8, slow-5-of-8, slow-6-of-8, slow-7-of-8, slow-8-of-8]
+        shard:
+          - core
+          - backend
+          - slow-1-of-12
+          - slow-2-of-12
+          - slow-3-of-12
+          - slow-4-of-12
+          - slow-5-of-12
+          - slow-6-of-12
+          - slow-7-of-12
+          - slow-8-of-12
+          - slow-9-of-12
+          - slow-10-of-12
+          - slow-11-of-12
+          - slow-12-of-12
     permissions:
       contents: read
       actions: write

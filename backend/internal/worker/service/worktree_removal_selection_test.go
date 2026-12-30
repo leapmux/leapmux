@@ -1008,13 +1008,15 @@ type reviewedRemovalWait struct {
 
 func setupReviewedRemovalWait(t *testing.T, branch string, opts ...setupOption) reviewedRemovalWait {
 	t.Helper()
-	ctx := testutil.DeadlineContext(t)
 	clock := testutil.NewQuartzMock(t)
 	svc, dispatcher, _ := setupTestService(t, append([]setupOption{withClock(clock)}, opts...)...)
 	trap := clock.Trap().NewTimer(reviewedRemovalPollTag)
 	t.Cleanup(trap.Close)
 	repo := initRepo(t)
 	worktree := createWorktreeForTest(t, svc, repo, branch)
+	// The mock clock controls the poll timers. The checks before removal
+	// and the removal itself run real Git commands.
+	ctx := testutil.WallClockContext(t)
 	info, err := queryGitPathInfo(ctx, worktree.WorkingDir)
 	require.NoError(t, err)
 	return reviewedRemovalWait{

@@ -90,12 +90,20 @@ export function repositoryInputEnv(checkout, run = spawnSync) {
 export function selectBackendTestShard(packages, shard) {
   if (!shard)
     return { packages, flags: [] }
+  if (shard === 'store' || shard === 'non-store') {
+    const store = './internal/hub/store'
+    const selected = packages.filter(pkg => (pkg === store || pkg.startsWith(`${store}/`)) === (shard === 'store'))
+    if (selected.length === 0)
+      throw new Error(`Backend test shard "${shard}" is empty.`)
+    return { packages: selected, flags: [] }
+  }
+
   const numbered = /^slow-([1-9]\d*)-of-([1-9]\d*)$/.exec(shard)
   const index = Number(numbered?.[1])
   const count = Number(numbered?.[2])
   // Go's regexp package permits at most 1000 repetitions.
   if (shard !== 'core' && shard !== 'backend' && (!numbered || index > count || count > 1000))
-    throw new Error(`Unknown backend test shard: ${shard}. Expected core, backend, or slow-I-of-N.`)
+    throw new Error(`Unknown backend test shard: ${shard}. Expected store, non-store, core, backend, or slow-I-of-N.`)
 
   const assigned = new Set([...corePackages, ...slowPackages])
   const missing = [...assigned].filter(pkg => !packages.includes(pkg))

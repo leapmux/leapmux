@@ -386,6 +386,16 @@ func main() {
   const other = ['.', './alpha']
   const packages = [...core, ...slow, ...other]
 
+  it('splits the Linux store tests at the package boundary without losing tests', () => {
+    const store = ['./internal/hub/store', './internal/hub/store/mysql', './internal/hub/store/new/db']
+    const remaining = [...packages, './internal/hub/storeopen', './internal/worker/accountstore']
+    const all = [...remaining, ...store]
+    expect(selectBackendTestShard(all, 'store')).toEqual({ packages: store, flags: [] })
+    expect(selectBackendTestShard(all, 'non-store')).toEqual({ packages: remaining, flags: [] })
+    expect(() => selectBackendTestShard(remaining, 'store')).toThrow('empty')
+    expect(() => selectBackendTestShard(store, 'non-store')).toThrow('empty')
+  })
+
   it('keeps the browser packages together and includes new packages in the backend shard', () => {
     for (const pkg of [...core, ...slow]) {
       const directory = resolve(import.meta.dirname, '..', 'backend', pkg)

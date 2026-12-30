@@ -88,21 +88,33 @@ func TestSendInput_ReturnsTheOffsetOfTheOutputBeforeTheInput(t *testing.T) {
 		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
 		return resp.GetScreenOffset()
 	}
+	// Replay keeps the restored title and modes separate from the bytes
+	// that count toward the offset. A snapshot prepends them to the output.
+	output := func() []byte {
+		replay, ok := svc.Terminals.ScreenReplaySince(id, "", 0, 0)
+		if !ok || replay.Timeline.StartOffset != 0 {
+			return nil
+		}
+		return replay.Data
+	}
 	printed := func(marker string, offset int64) func() bool {
 		return func() bool {
-			output, _, _, _ := svc.Terminals.ScreenSnapshotSince(id, offset)
-			return bytes.Contains(output, []byte(marker))
+			data := output()
+			return offset <= int64(len(data)) && bytes.Contains(data[offset:], []byte(marker))
 		}
 	}
 
 	send("offset_first", "")
-	testutil.AssertEventually(t, printed("offset_first", 0), "the first command runs")
+	testutil.RequireEventually(t, printed("offset_first", 0), "the first command runs")
 	for marker, requestID := range map[string]string{"offset_plain": "", "offset_keyed": "req-offset"} {
 		offset := send(marker, requestID)
 		require.Positive(t, offset, "the first command printed output")
-		testutil.AssertEventually(t, printed(marker, offset), "the output of the command comes after the offset")
-		screen, end, _, _ := svc.Terminals.ScreenSnapshotSince(id, 0)
-		before := screen[:len(screen)-int(end-offset)]
+		testutil.RequireEventually(t, printed(marker, offset), "the output of the command comes after the offset")
+		// ConPTY can put the command in the current window title.
+		require.True(t, svc.Terminals.AppendOutput(id, []byte("\x1b]0;"+marker+"\a")))
+		screen := output()
+		require.GreaterOrEqual(t, int64(len(screen)), offset)
+		before := screen[:offset]
 		assert.Contains(t, string(before), "offset_first")
 		assert.NotContains(t, string(before), marker, "nothing of the input comes before the offset")
 		if requestID != "" {

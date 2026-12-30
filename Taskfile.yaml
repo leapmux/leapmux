@@ -1544,7 +1544,8 @@ tasks:
     desc: Run the Linux amd64 CI tests without repeating lint
     cmds:
       - task: test-ci-web
-      - task: test-ci-native
+      - task: test-backend-run
+      - task: test-desktop-run
 
   test-ci-web:
     desc: Validate schemas and test scripts and the frontend
@@ -1552,12 +1553,6 @@ tasks:
       - task: validate-json
       - task: test-scripts
       - task: test-frontend-run
-
-  test-ci-native:
-    desc: Test the backend with Docker and the desktop on Linux amd64
-    cmds:
-      - task: test-backend-run
-      - task: test-desktop-run
 
   test-scripts:
     desc: Test repository scripts

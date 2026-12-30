@@ -190,6 +190,7 @@ describe('native CLI per-commit verification', () => {
       { arch: 'amd64', role: 'test' },
       { arch: 'amd64', role: 'lint' },
       { arch: 'amd64', role: 'web' },
+      { arch: 'amd64', role: 'store' },
       { arch: 'arm64', role: 'native' },
       { arch: 'arm64', role: 'test' },
     ])

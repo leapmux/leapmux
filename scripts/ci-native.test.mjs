@@ -325,12 +325,16 @@ describe('native CI validation', () => {
     const condition = run => steps.find(step => step.run === run)?.if
     expect(condition('task lint')).toBe('matrix.role == \'lint\'')
     expect(condition('node scripts/run-test-suite.mjs web task test-ci-web')).toBe('matrix.role == \'web\'')
-    expect(condition('node scripts/run-test-suite.mjs native task test-ci-native')).toBe('matrix.role == \'test\' && matrix.arch == \'amd64\'')
+    expect(condition('node scripts/run-test-suite.mjs desktop task test-desktop-run')).toBe('matrix.role == \'build\'')
+    const backend = steps.filter(step => step.run?.endsWith(' task test-backend-run'))
+    expect(backend.map(step => [step.if, step.env.LEAPMUX_BACKEND_TEST_SHARD])).toEqual([
+      ['matrix.role == \'test\' && matrix.arch == \'amd64\'', 'non-store'],
+      ['matrix.role == \'store\'', 'store'],
+    ])
     expect(condition('task build-backend')).toBe('matrix.role == \'test\'')
     const tasks = readYaml('Taskfile.yaml').tasks
-    expect(tasks['test-ci'].cmds.map(cmd => cmd.task)).toEqual(['test-ci-web', 'test-ci-native'])
+    expect(tasks['test-ci'].cmds.map(cmd => cmd.task)).toEqual(['test-ci-web', 'test-backend-run', 'test-desktop-run'])
     expect(tasks['test-ci-web'].cmds.map(cmd => cmd.task)).toEqual(['validate-json', 'test-scripts', 'test-frontend-run'])
-    expect(tasks['test-ci-native'].cmds.map(cmd => cmd.task)).toEqual(['test-backend-run', 'test-desktop-run'])
   })
 
   it.each(['environment', 'command line'])('passes the shard from the %s to Go and prepares only the required assets', (source) => {
@@ -365,7 +369,7 @@ appendFileSync('executed', (process.argv[2] ?? process.env.LEAPMUX_BACKEND_TEST_
 
   it('runs every native shard and keeps a single build cache writer per platform', () => {
     const { jobs } = readYaml('.github/workflows/ci.yaml')
-    for (const [os, count] of [['macos', 3], ['windows', 8]]) {
+    for (const [os, count] of [['macos', 3], ['windows', 12]]) {
       const numbered = Array.from({ length: count }, (_, i) => `slow-${i + 1}-of-${count}`)
       expect(jobs[os].strategy.matrix.shard).toEqual(['core', 'backend', ...numbered])
       const steps = jobs[os].steps

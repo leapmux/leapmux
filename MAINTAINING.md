@@ -15,7 +15,7 @@ read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Each job in the CI workflow has a 30-minute timeout. This includes the jobs that build and publish a prerelease. The separate release workflow keeps its own limits.
 
-- **Linux amd64** runs four jobs. The build job also checks the site and Renovate. The lint job runs full lint. The web job validates schemas and runs the script and frontend tests. The native test job runs the backend tests with Docker and the desktop tests.
+- **Linux amd64** runs five jobs. The build job tests the desktop and checks the site and Renovate. The lint job runs full lint. The web job validates schemas and runs the script and frontend tests. One job tests the Hub store with Docker. Another runs the remaining backend tests.
 - **Linux arm64** runs the native build and `task test-native-linux` in separate jobs. The latter includes cross-platform Go checks.
 - **macOS and Windows** run the native build and `task test-native` in the core job. Only this job installs the test browser. It runs the Go backend tests for `cmd/leapmux` and `internal/worker/browser`.
 
