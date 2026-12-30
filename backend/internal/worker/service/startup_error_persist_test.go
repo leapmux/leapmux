@@ -153,7 +153,7 @@ func TestOpenAgent_PersistsStartupErrorOnFailure(t *testing.T) {
 	// Wait until the registry records STARTUP_FAILED — by construction
 	// (see the reorder in runAgentStartup's failure path) this is the
 	// last step of the goroutine, so the DB write has already landed.
-	waitForStartupFailure(t, svc, agentID)
+	waitForStartupFailure(t, svc.AgentStartup, agentID)
 
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
@@ -231,7 +231,7 @@ func TestListAgents_ReportsStartupFailedFromDBColumnAfterRegistryWipe(t *testing
 	agentID := resp.GetAgent().GetId()
 	require.NotEmpty(t, agentID)
 
-	waitForStartupFailure(t, svc, agentID)
+	waitForStartupFailure(t, svc.AgentStartup, agentID)
 	// Wait for runAgentStartup's deferred finishEntry before replacing the registry.
 	svc.AgentStartup.WaitForInFlight()
 
@@ -314,7 +314,7 @@ func TestWatchEvents_CatchUpBroadcastsStartupFailedFromDBColumn(t *testing.T) {
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
 	agentID := resp.GetAgent().GetId()
 	require.NotEmpty(t, agentID)
-	waitForStartupFailure(t, svc, agentID)
+	waitForStartupFailure(t, svc.AgentStartup, agentID)
 	// Wait for runAgentStartup's deferred finishEntry before replacing the registry.
 	svc.AgentStartup.WaitForInFlight()
 
@@ -363,7 +363,7 @@ func TestOpenTerminal_PersistsStartupErrorOnFailure(t *testing.T) {
 	require.Len(t, ids, 1)
 	terminalID := ids[0]
 
-	waitForStartupFailure(t, svc, terminalID)
+	waitForStartupFailure(t, svc.TerminalStartup, terminalID)
 
 	row, err := svc.Queries.GetTerminal(ctx, terminalID)
 	require.NoError(t, err)
@@ -392,7 +392,7 @@ func TestListTerminals_ReportsStartupFailedFromDBColumnAfterRegistryWipe(t *test
 	ids := collectTerminalIDs(w)
 	require.Len(t, ids, 1)
 	terminalID := ids[0]
-	waitForStartupFailure(t, svc, terminalID)
+	waitForStartupFailure(t, svc.TerminalStartup, terminalID)
 	// Wait for runTerminalStartup's deferred finishEntry before replacing the registry.
 	svc.TerminalStartup.WaitForInFlight()
 

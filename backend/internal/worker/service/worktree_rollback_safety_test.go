@@ -114,7 +114,7 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 				})
 			}
 			releaseStartup()
-			waitForStartupFailure(t, svc, ids[0])
+			waitForStartupFailure(t, svc.TerminalStartup, ids[0])
 			if condition == "unchanged" {
 				_, err = os.Stat(workingDir)
 				assert.ErrorIs(t, err, os.ErrNotExist)
@@ -378,7 +378,9 @@ func TestCreatedWorktreeRollbackKeepsReplacement(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, run(t, dir, "git", "status", "--porcelain"))
 	resume()
-	waitForStartupFailure(t, svc, collectTerminalIDs(w)[0])
+	ids := collectTerminalIDs(w)
+	require.Len(t, ids, 1)
+	waitForStartupFailure(t, svc.TerminalStartup, ids[0])
 	assert.DirExists(t, dir)
 	assert.True(t, localBranchExists(t, repo, "topic"))
 }

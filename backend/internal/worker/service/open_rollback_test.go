@@ -22,20 +22,22 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 )
 
-// waitForStartupFailure blocks until the agent or terminal startup
-// registry reports STARTUP_FAILED for id, so tests can synchronize on
-// the async startup goroutine's post-rollback work before asserting.
-func waitForStartupFailure(t *testing.T, svc *Service, id string) {
+// The registry reports failure after the Git rollback and the database write.
+// Wait on that transition so real Git commands can finish on a busy runner.
+func waitForStartupFailure[S ~int32](t *testing.T, registry *startupRegistry[S], id string) string {
 	t.Helper()
-	testutil.RequireEventually(t, func() bool {
-		if status, _, _, ok := svc.AgentStartup.status(id); ok && status == leapmuxv1.AgentStatus_AGENT_STATUS_STARTUP_FAILED {
-			return true
-		}
-		if status, _, _, ok := svc.TerminalStartup.status(id); ok && status == leapmuxv1.TerminalStatus_TERMINAL_STATUS_STARTUP_FAILED {
-			return true
-		}
-		return false
-	}, "startup never reached STARTUP_FAILED for id=%s", id)
+	err := registry.WaitForStartup(testutil.WallClockContext(t), id)
+	require.ErrorIs(t, err, errStartupFailed, "startup of %s", id)
+	status, message, _, ok := registry.status(id)
+	require.True(t, ok)
+	require.Equal(t, registry.failedStatus, status)
+	return message
+}
+
+func requireForcedStartFailure[S ~int32](t *testing.T, registry *startupRegistry[S], ids []string) {
+	t.Helper()
+	require.Len(t, ids, 1)
+	require.Contains(t, waitForStartupFailure(t, registry, ids[0]), "forced start failure")
 }
 
 func TestOpenAgent_RollsBackCreatedWorktreeOnStartFailure(t *testing.T) {
@@ -60,13 +62,9 @@ func TestOpenAgent_RollsBackCreatedWorktreeOnStartFailure(t *testing.T) {
 	}, w)
 
 	require.Empty(t, w.errors)
-	// waitForStartupFailure syncs on AgentStartup.fail(), which the runAgentStartup
-	// goroutine calls AFTER rollbackGitMode completes its worktree and conditional branch deletion.
-	// Assert on git/DB state only once that's done — otherwise branch cleanup may
-	// still be running when the earlier `directoryExists == false` poll fires.
-	for _, id := range collectAgentIDs(w) {
-		waitForStartupFailure(t, svc, id)
-	}
+	// The directory can disappear while branch cleanup still runs.
+	// Check Git and the database only after the registry reports failure.
+	requireForcedStartFailure(t, svc.AgentStartup, collectAgentIDs(w))
 	assert.False(t, directoryExists(worktreePath))
 	assert.False(t, localBranchExists(t, repoDir, branchName))
 
@@ -104,9 +102,7 @@ func TestOpenAgent_RollsBackCreatedBranchOnStartFailure(t *testing.T) {
 	// finished rollbackGitMode, then assert. Polling git while rollback's
 	// checkout and branch cleanup still hold the repo races Windows mandatory locks
 	// on .git/config ("Permission denied").
-	for _, id := range collectAgentIDs(w) {
-		waitForStartupFailure(t, svc, id)
-	}
+	requireForcedStartFailure(t, svc.AgentStartup, collectAgentIDs(w))
 	assert.Equal(t, originalBranch, currentBranchName(t, repoDir))
 	assert.False(t, localBranchExists(t, repoDir, branchName))
 }
@@ -136,9 +132,7 @@ func TestOpenAgent_RollsBackCreatedBranchToDetachedHEADOnStartFailure(t *testing
 	require.Empty(t, w.errors)
 	// See TestOpenAgent_RollsBackCreatedBranchOnStartFailure for why the
 	// wait-for-fail synchronization precedes the git asserts.
-	for _, id := range collectAgentIDs(w) {
-		waitForStartupFailure(t, svc, id)
-	}
+	requireForcedStartFailure(t, svc.AgentStartup, collectAgentIDs(w))
 	assert.Equal(t, "HEAD", currentBranchName(t, repoDir))
 	assert.Equal(t, originalCommit, strings.TrimSpace(mustGitOutput(t, ctx, repoDir, "rev-parse", "HEAD")))
 	assert.False(t, localBranchExists(t, repoDir, branchName))
@@ -167,9 +161,7 @@ func TestOpenTerminal_RollsBackCreatedWorktreeOnStartFailure(t *testing.T) {
 	require.Empty(t, w.errors)
 	// See TestOpenAgent_RollsBackCreatedWorktreeOnStartFailure for why the
 	// wait-for-fail synchronization precedes the git/DB asserts.
-	for _, id := range collectTerminalIDs(w) {
-		waitForStartupFailure(t, svc, id)
-	}
+	requireForcedStartFailure(t, svc.TerminalStartup, collectTerminalIDs(w))
 	assert.False(t, directoryExists(worktreePath))
 	assert.False(t, localBranchExists(t, repoDir, branchName))
 
@@ -199,9 +191,7 @@ func TestOpenTerminal_RollsBackCreatedBranchOnStartFailure(t *testing.T) {
 	require.Empty(t, w.errors)
 	// See TestOpenAgent_RollsBackCreatedBranchOnStartFailure for why the
 	// wait-for-fail synchronization precedes the git asserts.
-	for _, id := range collectTerminalIDs(w) {
-		waitForStartupFailure(t, svc, id)
-	}
+	requireForcedStartFailure(t, svc.TerminalStartup, collectTerminalIDs(w))
 	assert.Equal(t, originalBranch, currentBranchName(t, repoDir))
 	assert.False(t, localBranchExists(t, repoDir, branchName))
 }
@@ -327,10 +317,8 @@ func TestOpenTerminal_DoesNotRollBackSwitchBranchOnStartFailure(t *testing.T) {
 
 	require.Empty(t, w.errors)
 	// Switching to an existing branch should NOT be rolled back on failure.
-	// Poll for the async startup to complete, then verify branch unchanged.
-	for _, id := range collectTerminalIDs(w) {
-		waitForStartupFailure(t, svc, id)
-	}
+	// Wait for the startup failure before checking the branch.
+	requireForcedStartFailure(t, svc.TerminalStartup, collectTerminalIDs(w))
 	assert.Equal(t, "feature/existing", currentBranchName(t, repoDir))
 }
 
