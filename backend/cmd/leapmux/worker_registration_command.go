@@ -174,7 +174,7 @@ func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
 	cli.MarkRequired(fs, "hub")
 	fs.StringVar(&f.name, "name", "", "Worker display name (default: hostname)")
 	fs.StringVar(&f.icon, "icon", "", "Worker icon ID, such as os:linux, os:ubuntu, platform:docker, or lucide:rocket (default: OS icon)")
-	fs.StringVar(&f.color, "icon-color", "", "Worker icon color ("+contracts.WorkerColorAcceptedTokens+"). The default is a random color except neutral.")
+	fs.StringVar(&f.color, "icon-color", "", "Worker icon color: "+contracts.WorkerColorAcceptedTokens+" (default: random color except neutral)")
 	f.credential = registerWorkerCredentialFlags(fs, hub.DefaultRegistrationDeadline)
 	return f
 }
