@@ -707,6 +707,10 @@ test('pauses, resumes, renames, archives, and deletes an Automation from the UI'
   const viewport = page.viewportSize()!
   const snapshot = async (name: string) => {
     expect(await empty.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const headingBox = (await summary.getByRole('heading').boundingBox())!
+    const footerBox = (await footer.boundingBox())!
+    expect(headingBox.x).toBeCloseTo(footerBox.x)
+    expect(headingBox.width).toBeCloseTo(footerBox.width)
     expect((await summary.boundingBox())!.y - (await empty.boundingBox())!.y).toBeLessThanOrEqual(32)
     for (const button of await summary.getByRole('button').all())
       await expect(button).toBeInViewport({ ratio: 1 })

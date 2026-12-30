@@ -64,7 +64,7 @@ export const AutomationEmptyState: Component<{ automation: AutomationRef, isOnli
 
   return (
     <div class={launcher.panel} data-testid="automation-empty">
-      <div class={launcher.content} data-testid="automation-summary">
+      <div class={launcher.footerAlignedContent} data-testid="automation-summary">
         <header>
           <div class={styles.label}>
             <Icon icon={Zap} size="sm" />

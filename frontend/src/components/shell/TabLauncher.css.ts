@@ -31,22 +31,21 @@ export const panel = style({
   animation: 'none',
 })
 
-export const content = style({
+const contentLayout = style({
   'display': 'flex',
   'flexDirection': 'column',
   'alignItems': 'stretch',
   'gap': 'var(--space-3)',
   'margin': 'clamp(0px, 3vh, 32px) auto var(--space-3)',
-  'width': 'min(100%, 720px)',
-  'padding': 'var(--space-4) var(--space-3)',
+  'paddingBlock': 'var(--space-4)',
   '@container': {
     [narrowLauncher]: {
-      padding: 'var(--space-3) var(--space-2)',
+      paddingBlock: 'var(--space-3)',
       marginBlock: 'var(--space-1)',
     },
     [compactLauncher]: {
       gap: 'var(--space-2)',
-      padding: 'var(--space-2)',
+      paddingBlock: 'var(--space-2)',
     },
   },
   'selectors': {
@@ -56,6 +55,20 @@ export const content = style({
     },
   },
 })
+
+export const content = style([contentLayout, {
+  'width': 'min(100%, 720px)',
+  'paddingInline': 'var(--space-3)',
+  '@container': { [narrowLauncher]: { paddingInline: 'var(--space-2)' } },
+}])
+
+const footerColumn = style({
+  'width': 'min(100%, 700px)',
+  'paddingInline': 'var(--space-4)',
+  '@container': { [narrowLauncher]: { paddingInline: 'var(--space-2)' } },
+})
+
+export const footerAlignedContent = style([contentLayout, footerColumn])
 
 globalStyle(`${content} [data-testid="launcher-send-hint"], ${content} [data-testid="terminal-send-hint"]`, {
   '@container': {
@@ -799,20 +812,15 @@ export const pendingTitle = style({
 })
 
 /** Bottom band anchoring the Tip of the Day strip directly above the quiet utility footer. */
-export const bottomBand = style({
+export const bottomBand = style([footerColumn, {
   'margin': 'auto auto 0',
-  'width': 'min(100%, 700px)',
-  'padding': 'var(--space-2) var(--space-4) var(--space-4)',
+  'paddingBlock': 'var(--space-2) var(--space-4)',
   'display': 'flex',
   'flexDirection': 'column',
   'gap': 'var(--space-2)',
   'minWidth': 0,
-  '@container': {
-    [narrowLauncher]: {
-      padding: 'var(--space-2) var(--space-2) var(--space-3)',
-    },
-  },
-})
+  '@container': { [narrowLauncher]: { paddingBottom: 'var(--space-3)' } },
+}])
 
 /** Hide Tip of the Day on narrow workspace split tiles while keeping it on the welcome screen. */
 export const workspaceTip = style({
