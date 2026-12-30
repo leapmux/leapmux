@@ -3528,6 +3528,10 @@ export const AppShell: Component = () => {
     workspace: {
       activeWorkspace,
       warmWorkspaceIds,
+      automationOf: (workspaceId) => {
+        const owner = workspaceTitles.automationOf({ id: workspaceId })
+        return owner && { ...owner, workspaceId, name: workspaceTitleText(workspaceTitles.titleOf({ id: workspaceId })) }
+      },
       isWorkspaceArchived,
       isWorkspaceMutatable: isWorkspaceMutatableById,
     },

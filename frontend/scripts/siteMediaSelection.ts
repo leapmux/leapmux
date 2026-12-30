@@ -180,6 +180,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'automation-form',
     'automation-runs',
     'automations-in-the-sidebar',
+    'automation-workspace',
   ],
   'usage': [
     'usage-overview',

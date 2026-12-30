@@ -3,7 +3,7 @@ title: "執行、清理與代理程式的變更"
 description: "了解自動化執行的運作方式：時間限制、通知、worktree 與分支清理、資料夾信任，以及還原代理程式對自動化所做的變更。"
 type: docs
 weight: 3
-source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+source_blob: 5d0a98061b50867b8a7c047921e17088197fb1ac
 ---
 
 每當自動化啟動時，LeapMux 會在該自動化的工作空間中開啟一次執行。本頁說明一次執行包含哪些項目、清理作業如何處理其檔案與分支、通知的運作方式，以及如何檢視或復原代理程式對自動化所做的變更。
@@ -13,6 +13,10 @@ source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
 在左側邊欄中，每個自動化都有專屬的工作空間列。開啟該工作空間的 **`⋯`** 選單並選擇 **Show Runs…**（或在[需要您處理的分頁](/docs/workspace/attention/)中按一下自動化卡片上的 **Show Runs**），即可開啟執行對話方塊。
 
 {{< screenshot src="automations-in-the-sidebar" alt="左側邊欄，顯示一個自動化工作空間列、其執行分頁，以及 Workspaces 下方的自動化通知卡片" caption="每個自動化在側邊欄中都有專屬的工作空間，並在 Workspaces 下方顯示通知。" >}}
+
+如果工作空間沒有分頁，請按一下工作空間名稱，查看排程與下次執行或檢查的時間。按一下 **Run Now** 可立即執行，按一下 **Show Runs…** 可開啟執行記錄，按一下 **Edit…** 可修改自動化。
+
+{{< screenshot src="automation-workspace" alt="Run Now、Show Runs… 與 Edit… 按鈕上方顯示的 Review Dependabot PRs 排程與下次執行時間" caption="選取工作空間不會觸發執行。" >}}
 
 {{< screenshot src="automation-runs" alt="Automation Runs 對話方塊，列出近期的執行及其狀態、經過時間，以及開啟、停止、暫停或立即執行的按鈕" caption="查看近期的執行、暫停或恢復自動化，或立即啟動一次執行。" >}}
 

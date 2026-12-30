@@ -3,7 +3,7 @@ title: "Ausführungen, Bereinigung und Änderungen durch Agents"
 description: "Ausführungen von Automatisierungen: Zeitlimits, Benachrichtigungen, Bereinigung von Worktrees und Branches, Ordnervertrauen und Wiederherstellung."
 type: docs
 weight: 3
-source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+source_blob: 5d0a98061b50867b8a7c047921e17088197fb1ac
 ---
 
 Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung im Workspace der Automatisierung. Diese Seite erklärt, was zu einer Ausführung gehört, wie die Bereinigung mit ihren Dateien und Branches umgeht, wie Benachrichtigungen funktionieren und wie Sie Änderungen prüfen oder rückgängig machen, die ein Agent an einer Automatisierung vorgenommen hat.
@@ -13,6 +13,10 @@ Jedes Mal, wenn eine Automatisierung startet, öffnet LeapMux eine Ausführung i
 In der linken Seitenleiste hat jede Automatisierung eine eigene Workspace-Zeile. Öffnen Sie das Menü **`⋯`** des Workspaces und wählen Sie **Show Runs…** (oder klicken Sie auf einer Automatisierungskarte unter [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/) auf **Show Runs**), um den Dialog mit den Ausführungen zu öffnen.
 
 {{< screenshot src="automations-in-the-sidebar" alt="Die linke Seitenleiste mit der Workspace-Zeile einer Automatisierung, den Tabs ihrer Ausführungen und einer Hinweiskarte der Automatisierung unter Workspaces" caption="Jede Automatisierung hat ihren eigenen Workspace in der Seitenleiste und Hinweise unter Workspaces." >}}
+
+Wenn der Workspace keine Tabs enthält, klicken Sie auf seinen Namen. Sie sehen dann den Zeitplan und den Zeitpunkt der nächsten Ausführung oder Prüfung. Mit **Run Now** starten Sie eine Ausführung, mit **Show Runs…** öffnen Sie den Verlauf und mit **Edit…** ändern Sie die Automatisierung.
+
+{{< screenshot src="automation-workspace" alt="Zeitplan und nächste Ausführung von Review Dependabot PRs über den Schaltflächen Run Now, Show Runs… und Edit…" caption="Die Auswahl des Workspaces startet keine Ausführung." >}}
 
 {{< screenshot src="automation-runs" alt="Dialog Automation Runs mit einer Liste der letzten Ausführungen samt Status, Laufzeit und Schaltflächen zum Öffnen, Stoppen, Anhalten oder sofortigen Starten" caption="Prüfen Sie die letzten Ausführungen, halten Sie die Automatisierung an, setzen Sie diese fort oder starten Sie sofort eine Ausführung." >}}
 

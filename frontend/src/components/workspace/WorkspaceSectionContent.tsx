@@ -21,6 +21,7 @@ import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { createDroppable, SortableProvider, useDragDropContext } from '@thisbeyond/solid-dnd'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
+import Dot from 'lucide-solid/icons/dot'
 import Zap from 'lucide-solid/icons/zap'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { isAutomationDeleting } from '~/components/automation/automationActions'
@@ -695,7 +696,14 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             ? 'true'
             : 'false'}
         >
-          <Show when={expandable()}>
+          <Show
+            when={expandable()}
+            fallback={(
+              <span class={childDisclosure} aria-hidden="true">
+                <Icon icon={Dot} size="sm" strokeWidth={4} />
+              </span>
+            )}
+          >
             <button
               type="button"
               class={childDisclosure}

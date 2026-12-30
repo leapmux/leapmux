@@ -3,7 +3,7 @@ title: "Execuções, limpeza e alterações feitas por agentes"
 description: "Como funcionam as execuções de automação: limites de tempo, notificações, limpeza de worktrees e branches, confiança em pastas e restauração de alterações."
 type: docs
 weight: 3
-source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+source_blob: 5d0a98061b50867b8a7c047921e17088197fb1ac
 ---
 
 Cada vez que uma automação começa, o LeapMux abre uma execução no workspace dessa automação. Esta página explica o que pertence a uma execução, como a limpeza trata os arquivos e branches dela, como funcionam as notificações e como revisar ou desfazer alterações feitas por um agente em uma automação.
@@ -13,6 +13,10 @@ Cada vez que uma automação começa, o LeapMux abre uma execução no workspace
 Na barra lateral esquerda, cada automação tem a própria linha de workspace. Abra o menu **`⋯`** do workspace e escolha **Show Runs…** (ou clique em **Show Runs** em um cartão de automação em [Abas que precisam de você](/docs/workspace/attention/)) para abrir a caixa de diálogo de execuções.
 
 {{< screenshot src="automations-in-the-sidebar" alt="Barra lateral esquerda com uma linha de workspace de automação, as abas das execuções dela e um cartão de alerta de automação abaixo de Workspaces" caption="Cada automação tem o próprio workspace na barra lateral e alertas abaixo de Workspaces." >}}
+
+Se o workspace não tiver abas, clique no nome dele para ver a programação e o horário da próxima execução ou verificação. Clique em **Run Now** para iniciar uma execução, em **Show Runs…** para abrir o histórico ou em **Edit…** para alterar a automação.
+
+{{< screenshot src="automation-workspace" alt="Programação e próxima execução de Review Dependabot PRs acima dos botões Run Now, Show Runs… e Edit…" caption="Selecionar o workspace não inicia uma execução." >}}
 
 {{< screenshot src="automation-runs" alt="Caixa de diálogo Automation Runs listando execuções recentes com o estado, o tempo decorrido e botões para abrir, parar, pausar ou rodar agora" caption="Inspecione execuções recentes, pause ou retome a automação ou inicie uma execução agora." >}}
 

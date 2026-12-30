@@ -152,7 +152,12 @@ test('creates an Automation with Up to 15 Minutes Later delay, runs manually sho
   // 2. Run Now, open the run tab via Show Runs…, and verify chat shows "From the Automation" and the reply.
   const created = (await listAutomationsViaAPI(leapmuxServer)).find(a => a.name === 'Morning Digest')!
   expect(created).toBeDefined()
-  await clickWorkspaceMenuItem(page, created.workspaceId, 'Run Now')
+  await workspaceRowTitle(page, created.workspaceId).click()
+  const empty = page.getByTestId('automation-empty').filter({ visible: true })
+  await empty.getByRole('button', { name: 'Run Now', exact: true }).click()
+  await expect(empty).toHaveCount(0)
+  await expect(autoRow.locator('.lucide-dot')).toHaveCount(0)
+  await expect(autoRow.getByTestId(`workspace-chevron-${created.workspaceId}`)).toBeVisible()
   await clickWorkspaceMenuItem(page, created.workspaceId, 'Show Runs…')
   const runsDialog = page.getByRole('dialog', { name: 'Morning Digest' })
   await expect(runsDialog).toBeVisible()
@@ -680,22 +685,83 @@ test('pauses, resumes, renames, archives, and deletes an Automation from the UI'
   await expectSidebarBadgeAtRight(row, time)
   await expectSidebarBadgeOverlay(row, time, row.getByTestId('workspace-row-menu-trigger'))
 
-  // Selecting the empty workspace opens the launcher without starting a run.
+  // Opening the Automation shows its schedule without launching a tab or starting a run.
+  await expect(row.locator('.lucide-dot')).toBeVisible()
   await expect(visibleLauncher(page)).toHaveCount(0)
   await workspaceRowTitle(page, wsId).click()
   await expect(row).toHaveAttribute('data-active', 'true')
-  await expect(visibleLauncher(page)).toBeVisible()
+  const empty = page.getByTestId('automation-empty').filter({ visible: true })
+  await expect(empty.getByRole('heading', { name: 'Lifecycle Watch' })).toBeVisible()
+  await expect(visibleLauncher(page)).toHaveCount(0)
+  await expect(empty).toContainText(`Daily at ${hour}:00`)
+  await expect(empty).toContainText('UTC')
+  await expect(empty).toContainText('Next run')
+  await expect(empty).toContainText((await time.textContent())!.slice(-5))
   expect((await listAutomationRunsViaAPI(leapmuxServer, auto.automationId)).runs).toHaveLength(0)
+  await page.mouse.move(0, 0)
+  const summary = empty.getByTestId('automation-summary')
+  const footer = empty.getByTestId('launcher-footer')
+  await expect(empty.getByTestId('launcher-tip')).toBeVisible()
+  await expect(footer.getByTestId('theme-chooser')).toBeVisible()
+  await expect(footer.getByRole('link', { name: 'GitHub' })).toHaveAttribute('href', 'https://github.com/leapmux/leapmux')
+  const viewport = page.viewportSize()!
+  const snapshot = async (name: string) => {
+    expect(await empty.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    expect((await summary.boundingBox())!.y - (await empty.boundingBox())!.y).toBeLessThanOrEqual(32)
+    for (const button of await summary.getByRole('button').all())
+      await expect(button).toBeInViewport({ ratio: 1 })
+    await test.info().attach(name, { body: await empty.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+  }
+  await snapshot('automation-workspace')
+  const section = sidebarSectionHeader(page, 'workspaces_in_progress')
+  const top = (await section.boundingBox())!
+  const last = (await row.boundingBox())!
+  await test.info().attach('automation-sidebar', {
+    body: await page.screenshot({ clip: { ...top, height: last.y + last.height - top.y + 8 }, animations: 'disabled' }),
+    contentType: 'image/png',
+  })
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await snapshot('automation-dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.setViewportSize({ width: 320, height: 740 })
+  await expect(footer).toBeInViewport({ ratio: 1 })
+  await snapshot('automation-phone')
+  await page.setViewportSize({ width: 320, height: 360 })
+  await footer.getByRole('button', { name: 'About' }).scrollIntoViewIfNeeded()
+  await expect(footer.getByRole('button', { name: 'About' })).toBeInViewport({ ratio: 1 })
+  await page.setViewportSize(viewport)
+  await empty.evaluate(el => el.scrollTop = 0)
+  await footer.getByRole('button', { name: 'Appearance' }).click()
+  const preferences = page.getByRole('dialog', { name: 'Preferences' })
+  await expect(preferences).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(preferences).toBeHidden()
+  await expect(row).toBeVisible()
+  await empty.getByRole('button', { name: 'Show Runs…' }).click()
+  const runs = page.getByRole('dialog', { name: 'Lifecycle Watch' })
+  await expect(runs).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(runs).toBeHidden()
+  await empty.getByRole('button', { name: 'Edit…' }).click()
+  const form = page.getByTestId('automation-dialog')
+  await expect(form.getByLabel('Name', { exact: true })).toHaveValue('Lifecycle Watch')
+  await page.keyboard.press('Escape')
+  await expect(form).toBeHidden()
 
   // Pause
   await clickWorkspaceMenuItem(page, wsId, 'Pause')
   await expect(time).toHaveText('Paused')
+  await expect(empty).toContainText('Paused')
+  await expect(empty.getByRole('button', { name: 'Run Now' })).toBeEnabled()
+  await test.info().attach('automation-paused', { body: await empty.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
   await expect(time).not.toHaveAttribute('data-variant', 'secondary')
 
   // Resume
   await clickWorkspaceMenuItem(page, wsId, 'Resume')
   await expect(time).toContainText(/\d{2}:\d{2}/)
   await expect(time).toHaveAttribute('data-variant', 'secondary')
+  await expect(empty).not.toContainText('Paused')
 
   // Rename
   await clickWorkspaceMenuItem(page, wsId, 'Rename')
@@ -703,6 +769,7 @@ test('pauses, resumes, renames, archives, and deletes an Automation from the UI'
   await renameInput.fill('Lifecycle Watch Renamed')
   await renameInput.press('Enter')
   await expect(workspaceRowTitle(page, wsId)).toHaveText('Lifecycle Watch Renamed')
+  await expect(empty.getByRole('heading', { name: 'Lifecycle Watch Renamed' })).toBeVisible()
 
   // Archive
   await archiveWorkspaceViaUI(page, wsId)

@@ -46,7 +46,7 @@ export function isPaused({ pauseReason }: Automation): boolean {
 }
 
 /** The first event that is due, with its time. */
-function nextEvent({ events }: Automation, now: Date): { event: AutomationEventState, at: Date } | undefined {
+export function nextEvent({ events }: Automation, now: Date): { event: AutomationEventState, at: Date } | undefined {
   const due = events.flatMap((event) => {
     const at = nextDueAt(event, now)
     return at ? [{ event, at }] : []

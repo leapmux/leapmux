@@ -4,7 +4,6 @@ import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
-import ArrowUpRight from 'lucide-solid/icons/arrow-up-right'
 import Lock from 'lucide-solid/icons/lock'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
@@ -16,27 +15,23 @@ import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
 import { RefreshButton } from '~/components/common/RefreshButton'
-import { ThemeChooser } from '~/components/common/ThemeChooser'
 import { Tooltip } from '~/components/common/Tooltip'
-import { useThemeChooser } from '~/components/common/useThemeChooser'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
-import { themeStore } from '~/lib/themeStore'
 import { accountStore } from '~/stores/accountStore.store'
 import { draftFormError, draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { srOnly } from '~/styles/shared.css'
 import { AgentLaunchFields } from './AgentLaunchFields'
 import { ForkLaunchFields } from './ForkLaunchFields'
+import { LauncherFooter } from './LauncherFooter'
 import { findFolderCancelButton, LAUNCH_MODE_ICONS, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
 import * as css from './TabLauncher.css'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
 import { TerminalLaunchFields } from './TerminalLaunchFields'
-import { TipOfTheDay } from './TipOfTheDay'
 import { launcherModes } from './useLauncher'
-import { openPreferences, setShowAboutDialog } from './UserMenuState'
 
 const CRAMPED_MIN_WIDTH_PX = 440
 const CRAMPED_MIN_HEIGHT_PX = 420
@@ -70,7 +65,6 @@ export const TabLauncher: Component<{
   /** True while the center-area overlay is playing its slide-out animation. */
   closing?: boolean
 }> = (props) => {
-  const themeBinding = useThemeChooser()
   const registry = useWorkerRegistry()
   // The keyed launcher owns one draft for its entire lifetime.
   const { draft, launcher } = untrack(() => ({ draft: props.draft, launcher: props.launcher }))
@@ -730,49 +724,8 @@ export const TabLauncher: Component<{
               </Show>
               <PendingLaunches launcher={launcher} />
             </div>
-            <Show when={isWelcomeScreen() || showTipOfTheDay()}>
-              <div class={css.bottomBand}>
-                <Show when={showTipOfTheDay()}>
-                  <div class={isWelcomeScreen()
-                    ? undefined
-                    : css.workspaceTip}
-                  >
-                    <TipOfTheDay />
-                  </div>
-                </Show>
-                <Show when={isWelcomeScreen()}>
-                  <footer class={css.footer} data-testid="launcher-footer">
-                    <div class={css.footerInner}>
-                      <ThemeChooser
-                        value={themeBinding.value()}
-                        onChange={themeBinding.onChange}
-                        showLabel={false}
-                        compact
-                        systemMode={themeStore.systemMode()}
-                      />
-                      <nav class={css.footerLinks} aria-label="Quick links">
-                        <button type="button" class={css.footerLink} onClick={() => openPreferences('appearance')}>
-                          Appearance
-                        </button>
-                        <button type="button" class={css.footerLink} onClick={() => openPreferences('devtools')}>
-                          Dev Tools
-                        </button>
-                        <a class={css.footerLink} href="https://leapmux.dev/" target="_blank" rel="noopener noreferrer">
-                          Homepage
-                          <Icon icon={ArrowUpRight} size="xs" class={css.footerExternalIcon} aria-hidden="true" />
-                        </a>
-                        <a class={css.footerLink} href="https://github.com/leapmux/leapmux" target="_blank" rel="noopener noreferrer">
-                          GitHub
-                          <Icon icon={ArrowUpRight} size="xs" class={css.footerExternalIcon} aria-hidden="true" />
-                        </a>
-                        <button type="button" class={css.footerLink} onClick={() => setShowAboutDialog(true)}>
-                          About
-                        </button>
-                      </nav>
-                    </div>
-                  </footer>
-                </Show>
-              </div>
+            <Show when={showTipOfTheDay()}>
+              <LauncherFooter showLinks={isWelcomeScreen()} />
             </Show>
           </>
         </Show>

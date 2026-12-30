@@ -452,6 +452,21 @@ describe('the keys and the rename of a workspace', () => {
   const chevron = () => screen.getByTestId('workspace-chevron-ws-1')
   const tabs = () => [folderTab('a', '/notes'), folderTab('b', '/other')]
 
+  it('replaces the decorative dot with a disclosure only while the workspace has children', () => {
+    const [children, setChildren] = createSignal<ReturnType<typeof tabs>>([])
+    renderSection({ getTabsForWorkspace: children })
+    const dot = () => screen.getByTestId('workspace-item-ws-1').querySelector('.lucide-dot')
+    expect(dot()).toBeInTheDocument()
+    expect(dot()!.closest('[aria-hidden="true"]')).not.toBeNull()
+    expect(dot()!.closest('button')).toBeNull()
+    expect(screen.queryByTestId('workspace-chevron-ws-1')).toBeNull()
+    setChildren(tabs())
+    expect(dot()).toBeNull()
+    expect(chevron()).toBeInTheDocument()
+    setChildren([])
+    expect(dot()).toBeInTheDocument()
+  })
+
   it('opens the row with ArrowRight, goes to its tabs with the next one, and closes it with ArrowLeft', () => {
     renderSection({ getTabsForWorkspace: tabs })
     label().focus()

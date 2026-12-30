@@ -3,7 +3,7 @@ title: "运行、清理与智能体的更改"
 description: "了解自动化运行的工作方式：时间限制、通知、worktree 与分支清理、文件夹信任，以及如何还原智能体对自动化所做的更改。"
 type: docs
 weight: 3
-source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+source_blob: 5d0a98061b50867b8a7c047921e17088197fb1ac
 ---
 
 每次自动化启动时，LeapMux 都会在该自动化的工作空间中打开一次运行。本页说明一次运行包含哪些内容、清理如何处理其文件和分支、通知如何工作，以及如何审查或撤销智能体对自动化所做的更改。
@@ -13,6 +13,10 @@ source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
 在左侧边栏中，每个自动化都有自己的工作空间行。打开该工作空间的 **`⋯`** 菜单并选择 **Show Runs…**（或在[需要您处理的标签页](/docs/workspace/attention/)中的自动化卡片上点击 **Show Runs**），即可打开运行对话框。
 
 {{< screenshot src="automations-in-the-sidebar" alt="左侧边栏中显示一个自动化工作空间行、其运行标签页，以及 Workspaces 下方的自动化提醒卡片" caption="每个自动化在侧边栏中都有自己的工作空间，并在 Workspaces 下方显示提醒。" >}}
+
+如果工作空间没有标签页，请点击工作空间的名称，查看计划和下次运行或检查的时间。点击 **Run Now** 可立即运行，点击 **Show Runs…** 可打开运行历史记录，点击 **Edit…** 可修改自动化。
+
+{{< screenshot src="automation-workspace" alt="Run Now、Show Runs… 和 Edit… 按钮上方显示的 Review Dependabot PRs 的计划和下次运行时间" caption="选择工作空间不会触发运行。" >}}
 
 {{< screenshot src="automation-runs" alt="Automation Runs 对话框，列出最近的运行及其状态、已运行时间，以及打开、停止、暂停或立即运行的按钮" caption="查看最近的运行、暂停或恢复自动化，或者立即启动一次运行。" >}}
 

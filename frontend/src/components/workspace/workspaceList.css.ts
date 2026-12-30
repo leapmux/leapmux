@@ -445,7 +445,11 @@ export const dragOverlay = style([
   },
 ])
 
-globalStyle(`${itemActive} > ${childDisclosure} svg`, {
+globalStyle(`${workspaceItem} > ${childDisclosure}[aria-hidden="true"]`, {
+  pointerEvents: 'none',
+})
+
+globalStyle(`${itemActive} > button${childDisclosure} svg`, {
   color: 'var(--sidebar-icon)',
   strokeWidth: 3,
 })

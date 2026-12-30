@@ -3,7 +3,7 @@ title: "Exécutions, nettoyage et modifications par les agents"
 description: "Exécutions d’automatisation : limites de durée, notifications, nettoyage des worktrees et branches, confiance et restauration des modifications d’un agent."
 type: docs
 weight: 3
-source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+source_blob: 5d0a98061b50867b8a7c047921e17088197fb1ac
 ---
 
 Chaque fois qu’une automatisation démarre, LeapMux ouvre une exécution dans l’espace de travail de cette automatisation. Cette page explique ce qui appartient à une exécution, comment le nettoyage traite ses fichiers et ses branches, comment fonctionnent les notifications et comment examiner ou annuler les modifications qu’un agent a apportées à une automatisation.
@@ -13,6 +13,10 @@ Chaque fois qu’une automatisation démarre, LeapMux ouvre une exécution dans 
 Dans la barre latérale gauche, chaque automatisation dispose de sa propre ligne d’espace de travail. Ouvrez le menu **`⋯`** de l’espace de travail et choisissez **Show Runs…** (ou cliquez sur **Show Runs** sur une carte d’automatisation dans [Onglets qui ont besoin de vous](/docs/workspace/attention/)) pour ouvrir la boîte de dialogue des exécutions.
 
 {{< screenshot src="automations-in-the-sidebar" alt="La barre latérale gauche avec la ligne d’espace de travail d’une automatisation, ses onglets d’exécution et une carte d’alerte d’automatisation sous Workspaces" caption="Chaque automatisation dispose de son propre espace de travail dans la barre latérale et de ses alertes sous Workspaces." >}}
+
+Si l’espace de travail ne contient aucun onglet, cliquez sur son nom pour voir le calendrier ainsi que la date et l’heure de la prochaine exécution ou vérification. Cliquez sur **Run Now** pour lancer une exécution, sur **Show Runs…** pour ouvrir l’historique ou sur **Edit…** pour modifier l’automatisation.
+
+{{< screenshot src="automation-workspace" alt="Calendrier et prochaine exécution de Review Dependabot PRs au-dessus des boutons Run Now, Show Runs… et Edit…" caption="Sélectionner l’espace de travail ne lance aucune exécution." >}}
 
 {{< screenshot src="automation-runs" alt="La boîte de dialogue Automation Runs répertoriant les exécutions récentes avec leur état, la durée écoulée et les boutons pour ouvrir, arrêter, mettre en pause ou exécuter maintenant" caption="Consultez les exécutions récentes, mettez l’automatisation en pause ou reprenez-la, ou démarrez une exécution immédiatement." >}}
 

@@ -39,7 +39,7 @@ test.describe('workspace navigation', () => {
       const tip = visibleLauncher(welcome).getByTestId('launcher-tip')
       await expect(tip).toBeVisible()
       await expect(tip.getByTestId('launcher-tip-link')).toHaveAttribute('href', url)
-      await expect(tip).toContainText('Choose Use Scratch Folder in the folder list to give an agent a new folder for a quick experiment.')
+      await expect(tip).toContainText(SITE_TIPS[index]!.text)
     }
     finally {
       await welcome.close()

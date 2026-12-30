@@ -3,7 +3,7 @@ title: "실행, 정리, 에이전트의 변경 사항"
 description: "자동화 실행의 작동 방식을 설명합니다. 제한 시간, 알림, 워크트리와 브랜치 정리, 폴더 신뢰, 에이전트가 변경한 자동화 복원을 다룹니다."
 type: docs
 weight: 3
-source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
+source_blob: 5d0a98061b50867b8a7c047921e17088197fb1ac
 ---
 
 자동화가 시작될 때마다 LeapMux는 해당 자동화의 워크스페이스에서 실행을 하나 엽니다. 이 페이지에서는 실행에 속하는 항목, 정리 과정에서 파일과 브랜치를 처리하는 방식, 알림의 작동 방식, 그리고 에이전트가 자동화를 변경했을 때 검토하거나 되돌리는 방법을 설명합니다.
@@ -13,6 +13,10 @@ source_blob: fdb54404ac6a25ed01b933aafdc59331dcb96051
 왼쪽 사이드바에서 각 자동화는 자체 워크스페이스 행을 가집니다. 실행 대화 상자를 열려면 워크스페이스의 **`⋯`** 메뉴에서 **Show Runs…**\ 를 선택하거나, [확인이 필요한 탭](/docs/workspace/attention/)의 자동화 카드에서 **Show Runs**를 클릭하세요.
 
 {{< screenshot src="automations-in-the-sidebar" alt="왼쪽 사이드바에 표시된 자동화 워크스페이스 행과 실행 탭, 그리고 Workspaces 아래의 자동화 알림 카드" caption="각 자동화는 사이드바에 자체 워크스페이스를 가지며, Workspaces 아래에 알림이 표시됩니다." >}}
+
+워크스페이스에 탭이 없으면 워크스페이스 이름을 클릭해 일정과 다음 실행 또는 검사 시각을 확인하세요. **Run Now**를 클릭하면 바로 실행할 수 있습니다. **Show Runs…**\ 를 클릭하면 실행 기록이 열리고, **Edit…**\ 를 클릭하면 자동화를 수정할 수 있습니다.
+
+{{< screenshot src="automation-workspace" alt="Run Now, Show Runs…, Edit… 버튼 위에 표시된 Review Dependabot PRs의 일정과 다음 실행 시각" caption="워크스페이스를 선택해도 자동화가 실행되지는 않습니다." >}}
 
 {{< screenshot src="automation-runs" alt="최근 실행의 상태와 경과 시간, 열기·중지·일시 정지·지금 실행 버튼이 표시된 Automation Runs 대화 상자" caption="최근 실행을 확인하고, 자동화를 일시 정지하거나 재개하거나, 지금 바로 실행을 시작할 수 있습니다." >}}
 
