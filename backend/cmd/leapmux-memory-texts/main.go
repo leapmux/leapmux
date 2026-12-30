@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/spf13/pflag"
 
 	"github.com/leapmux/leapmux/util/procutil"
@@ -42,7 +43,7 @@ func main() {
 		<-signals
 		close(stopNow)
 	}()
-	t := &tool{out: os.Stdout, stop: stop, stopNow: stopNow, lookPath: exec.LookPath, environ: os.Environ(), goos: runtime.GOOS, timeout: 5 * time.Minute}
+	t := &tool{out: os.Stdout, stop: stop, stopNow: stopNow, lookPath: exec.LookPath, environ: os.Environ(), goos: runtime.GOOS, timeout: 5 * time.Minute, clock: quartz.NewReal()}
 	if err := t.main(context.Background(), os.Args[1:]); err != nil {
 		if !errors.Is(err, pflag.ErrHelp) {
 			_, _ = fmt.Fprintln(os.Stderr, "error:", err)
@@ -61,6 +62,8 @@ type tool struct {
 	goos          string
 	// timeout ends a program that waits for something, such as a sign-in.
 	timeout time.Duration
+	// clock drives timeout; nil falls back to quartz.NewReal().
+	clock quartz.Clock
 }
 
 // options are the flags of one call.

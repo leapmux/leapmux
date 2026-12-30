@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/coder/quartz"
+
 	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/execfile"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -144,7 +146,7 @@ func (t *tool) session(ctx context.Context, r *run, j job, path string, maxCostU
 	cmd := exec.Command(path, p.args(launch{folder: folder, model: j.program.Model, start: start, prompt: prompt, maxCostUSD: maxCostUSD})...)
 	cmd.Dir = filepath.Join(folder, workFolder)
 	cmd.Env = append(sessionEnviron(t.environ, folder), p.environ...)
-	runErr := runProgram(ctx, cmd, folder, t.timeout)
+	runErr := runProgram(ctx, cmd, folder, t.timeout, t.clock)
 	stdout, readErr := os.ReadFile(filepath.Join(folder, "stdout.txt"))
 	a, parseErr := p.read(stdout)
 	end.CostUSD = a.costUSD
@@ -317,9 +319,14 @@ func sessionEnviron(environ []string, folder string) []string {
 
 var errTimeout = errors.New("it did not end in time")
 
+const sessionTimeoutTag = "session-timeout"
+
 // runProgram runs a program until it ends, until its time is over, or until ctx ends. Its output goes to two
 // files of the folder.
-func runProgram(ctx context.Context, cmd *exec.Cmd, folder string, timeout time.Duration) (err error) {
+func runProgram(ctx context.Context, cmd *exec.Cmd, folder string, timeout time.Duration, clock quartz.Clock) (err error) {
+	if clock == nil {
+		clock = quartz.NewReal()
+	}
 	stdout, err := os.Create(filepath.Join(folder, "stdout.txt"))
 	if err != nil {
 		return err
@@ -343,8 +350,8 @@ func runProgram(ctx context.Context, cmd *exec.Cmd, folder string, timeout time.
 	}
 	ended := make(chan error, 1)
 	go func() { ended <- owner.Wait() }()
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
+	timer := clock.NewTimer(timeout, sessionTimeoutTag)
+	defer timer.Stop(sessionTimeoutTag)
 	select {
 	case err = <-ended:
 		if err != nil {
