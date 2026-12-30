@@ -26,6 +26,7 @@ import { hoverForTooltip } from '~/test-support/clipStub'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
+import { rowBadges } from '../tree/sharedTree.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import { LEVEL_VAR } from './workspaceIndent'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
@@ -622,13 +623,21 @@ describe('the row of an Automation', () => {
     expect(row().querySelector('[data-tab-count]')).toHaveTextContent('1')
   })
 
-  it('keeps each notice outside of the name, which gets shorter, and the next start inside of it, which goes first', () => {
+  it('keeps notices and the next start beside the title, and leaves the event count inside it', () => {
     send({ runAlerts: [waitingRun()] })
     open()
     const label = () => within(row()).getByTestId('workspace-title').closest('button')!
     expect(label()).not.toContainElement(state())
+    expect(state()).not.toHaveClass('badge')
     send({ events: [monday] })
+    expect(state()).toHaveClass('badge', 'compact')
+    expect(state()).toHaveAttribute('data-variant', 'secondary')
+    expect(state()!.closest(`.${rowBadges}`)).not.toBeNull()
+    expect(label()).toHaveAccessibleDescription('Mon, 09:00')
+    send({ events: [timeState(), checkState()] })
     expect(label()).toContainElement(state())
+    expect(state()).not.toHaveClass('badge')
+    expect(label()).not.toHaveAttribute('aria-describedby')
   })
 
   it('stays and says "Offline" without any list of its machine', () => {
@@ -665,6 +674,7 @@ describe('the row of an Automation', () => {
     send({ events: [checkState({ nextDueAt: at(new Date(2026, 11, 24, 10, 17).toISOString()) })] })
     open()
     expect(state()).toHaveTextContent('10:17')
+    expect(state()).toHaveClass('badge', 'compact')
     vi.advanceTimersByTime(6 * 60_000)
     expect(state()).toHaveTextContent('10:22')
   })

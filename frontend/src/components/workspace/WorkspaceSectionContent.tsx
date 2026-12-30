@@ -487,6 +487,19 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       return own !== undefined && isAutomationDeleting(own.automationId)
     }
     const isLoading = () => props.isWorkspaceLoading(id) || isDeleting()
+    const stateId = createUniqueId()
+    // Keep the next time visible beside a long title. The event count can
+    // still yield its space to the title and stay available in the tooltip.
+    const rowState = () => {
+      const state = ownState()
+      return state?.isNotice || (state?.kind === 'next' && !isLoading() && !isRenaming())
+        ? state
+        : undefined
+    }
+    const eventCount = () => {
+      const state = ownState()
+      return state?.kind === 'events' ? state.text : undefined
+    }
     const title = createMemo(() => props.titleOf(workspace()))
     const unavailable = () => title().kind === 'unavailable'
     const tabs = () => props.getTabsForWorkspace(id)
@@ -599,7 +612,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       const count = tabCount()
       // The state of an Automation says more than the number of its tabs, and only one of them fits beside its name.
       if (automation())
-        return ownState()?.kind === 'events' && count ? String(count) : undefined
+        return eventCount() && count ? String(count) : undefined
       if (count)
         return String(count)
       if (mergedOffline())
@@ -753,6 +766,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                 aria-current={isActive()
                   ? 'page'
                   : undefined}
+                aria-describedby={rowState() ? stateId : undefined}
                 class={styles.itemLabel}
                 classList={{ [styles.automationLabel]: automation() !== undefined }}
               >
@@ -794,8 +808,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                   <Show when={placeText()}>
                     {text => <span class={styles.placeLabel} data-testid="workspace-place">{` · ${text()}`}</span>}
                   </Show>
-                  <Show when={!notice() && !isLoading() && ownState()}>
-                    {state => <span class={styles.automationState} data-testid="workspace-automation-state">{state().text}</span>}
+                  <Show when={!isLoading() && eventCount()}>
+                    {text => <span class={styles.automationEvents} data-testid="workspace-automation-state">{text()}</span>}
                   </Show>
                 </span>
                 <Show when={!automation() && isActive()}><CurrentMark /></Show>
@@ -833,16 +847,21 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
           </For>
           <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
 
-          <Show when={notice() || tabSummary() || isLoading() || mergedOffline() || (!isRenaming() && hasDiffStats(stats()))}>
+          <Show when={rowState() || tabSummary() || isLoading() || mergedOffline() || (!isRenaming() && hasDiffStats(stats()))}>
             <div class={shared.rowBadges}>
               <Show when={!isRenaming() && hasDiffStats(stats()) && stats()}>
                 {counts => <DiffStatsBadge stats={counts()} />}
               </Show>
-              <Show when={notice()}>
+              <Show when={rowState()}>
                 {state => (
                   <span
+                    id={stateId}
                     class={styles.itemHint}
-                    classList={{ [styles.automationWarning]: state().kind === 'waits' || state().kind === 'blocked' }}
+                    classList={{
+                      'badge compact': state().kind === 'next',
+                      [styles.automationWarning]: state().kind === 'waits' || state().kind === 'blocked',
+                    }}
+                    data-variant={state().kind === 'next' ? 'secondary' : undefined}
                     data-testid="workspace-automation-state"
                   >
                     {state().text}

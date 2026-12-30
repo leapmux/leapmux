@@ -187,10 +187,10 @@ export const automationIcon = style({ flexShrink: 0, color: 'var(--sidebar-meta)
 export const automationWorks = style({ flexShrink: 0, color: 'var(--primary)' })
 
 /**
- * The next start or the number of the events. It shows only beside the complete name. Otherwise it wraps to the second line,
+ * The event count shows only beside the complete name. Otherwise it wraps to the second line,
  * which the box of the title cuts off, and the tooltip of the row has it.
  */
-export const automationState = style({
+export const automationEvents = style({
   marginInlineStart: 'auto',
   flexShrink: 0,
   whiteSpace: 'nowrap',

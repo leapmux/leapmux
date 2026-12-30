@@ -42,6 +42,8 @@ import {
   clickRowMenuItem,
   clickWorkspaceMenuItem,
   controlButton,
+  expectSidebarBadgeAtRight,
+  expectSidebarBadgeOverlay,
   gotoWorkspace,
   needsAttentionRows,
   openAppAs,
@@ -50,6 +52,7 @@ import {
   sendMessage,
   sidebarSectionHeader,
   userBubbles,
+  visibleLauncher,
   waitForControlBanner,
   waitForWorkspaceReady,
   workspaceRow,
@@ -647,8 +650,9 @@ test('runs with text as data and delivers a second text to the working run as a 
   }
 })
 
-test('pauses, resumes, renames, archives, and deletes an Automation from the UI', async ({ page, leapmuxServer, modelScript }) => {
-  const { adminToken } = leapmuxServer
+test('pauses, resumes, renames, archives, and deletes an Automation from the UI', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  // Keep the scheduled start away from the check that selecting the row starts no run.
+  const hour = String((new Date().getUTCHours() + 2) % 24).padStart(2, '0')
   const repo = realpathSync(createGitRepo(createTestDirectory('auto-crud-'), 'crud-repo'))
 
   const auto = await saveAutomationViaAPI(leapmuxServer, {
@@ -659,22 +663,39 @@ test('pauses, resumes, renames, archives, and deletes an Automation from the UI'
       permissionPreset: PermissionPresetKind.SMART,
     },
     instruction: modelScript.prompt('Lifecycle check.'),
-    events: [{ title: 'Daily', kind: { case: 'time', value: { expression: 'daily 09:00', timeZone: 'UTC' } } }],
+    events: [{ title: 'Daily', kind: { case: 'time', value: { expression: `daily ${hour}:00`, timeZone: 'UTC' } } }],
     runLimitMs: BigInt(30 * 60 * 1000),
   })
   const wsId = auto.response.automation!.workspaceId
 
-  await openAppAs(page, adminToken)
+  await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toHaveAttribute('data-active', 'true')
   const row = workspaceRow(page, wsId)
-  await expect(row).toBeVisible()
+  await expect(row).toHaveAttribute('data-active', 'false')
+
+  const time = row.getByTestId('workspace-automation-state')
+  await expect(time).toContainText(/\d{2}:\d{2}/)
+  await page.mouse.move(0, 0)
+  await test.info().attach('automation-schedule', { body: await row.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+  await expect(time).toHaveAttribute('data-variant', 'secondary')
+  await expectSidebarBadgeAtRight(row, time)
+  await expectSidebarBadgeOverlay(row, time, row.getByTestId('workspace-row-menu-trigger'))
+
+  // Selecting the empty workspace opens the launcher without starting a run.
+  await expect(visibleLauncher(page)).toHaveCount(0)
+  await workspaceRowTitle(page, wsId).click()
+  await expect(row).toHaveAttribute('data-active', 'true')
+  await expect(visibleLauncher(page)).toBeVisible()
+  expect((await listAutomationRunsViaAPI(leapmuxServer, auto.automationId)).runs).toHaveLength(0)
 
   // Pause
   await clickWorkspaceMenuItem(page, wsId, 'Pause')
-  await expect(row.getByTestId('workspace-automation-state')).toHaveText('Paused')
+  await expect(time).toHaveText('Paused')
+  await expect(time).not.toHaveAttribute('data-variant', 'secondary')
 
   // Resume
   await clickWorkspaceMenuItem(page, wsId, 'Resume')
-  await expect(row.getByTestId('workspace-automation-state')).not.toHaveText('Paused')
+  await expect(time).toContainText(/\d{2}:\d{2}/)
+  await expect(time).toHaveAttribute('data-variant', 'secondary')
 
   // Rename
   await clickWorkspaceMenuItem(page, wsId, 'Rename')
