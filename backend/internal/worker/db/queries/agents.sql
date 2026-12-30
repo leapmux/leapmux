@@ -716,3 +716,11 @@ SELECT EXISTS (
                OR src.agent_session_id <> '' AND src.agent_session_id IN (a.selected_file_session_id, a.pending_resume_session_id))
            OR a.agent_session_id <> '' AND a.agent_session_id = sqlc.arg(handle))
 ) AS newer;
+
+-- name: SetAgentPredecessor :execrows
+UPDATE agents SET replaces_agent_id = ?, attempt_number = ?
+WHERE id = ? AND closed_at IS NULL;
+
+-- name: SetAgentSuccessor :execrows
+UPDATE agents SET replaced_by_agent_id = ?
+WHERE id = ? AND replaced_by_agent_id = '';

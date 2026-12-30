@@ -86,6 +86,9 @@ service WorkerConnectorService {
   rpc PublishTab(PublishTabRequest) returns (PublishTabResponse) {
     option (leapmux.v1.access) = { public: {} };
   }
+  rpc ReplacePublishedTab(ReplacePublishedTabRequest) returns (ReplacePublishedTabResponse) {
+    option (leapmux.v1.access) = { public: {} };
+  }
   // Fence an exact creation attempt or resolve its retirement admission.
   // Cancellation and publication serialize on the same canonical writer.
   rpc CancelTabPublication(CancelTabPublicationRequest) returns (CancelTabPublicationResponse) {
@@ -741,4 +744,14 @@ message DeregisterAck {}
 // attempting to reconnect, giving the Hub time to fully stop.
 message HubShuttingDownNotification {
   int32 retry_delay_seconds = 1;
+}
+
+message ReplacePublishedTabRequest {
+  string old_tab_id = 1;
+  TabPublication publication = 2;
+}
+
+message ReplacePublishedTabResponse {
+  PublishedTab tab = 1;
+  uint32 reparented_children = 2;
 }

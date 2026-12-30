@@ -265,6 +265,30 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
+			name:  "ListDigestLandmarks",
+			index: "idx_messages_landmark_time",
+			seek:  "SEARCH m USING COVERING INDEX idx_messages_landmark_time (created_at>?)",
+			run: func(t *testing.T) {
+				rows, err := q.ListDigestLandmarks(t.Context(), queries.ListDigestLandmarksParams{
+					Since:       sqltime.SQLiteTime{Time: time.Unix(1, 0).UTC()},
+					WorkspaceID: "workspace",
+				})
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
+			name:  "ListActiveAgentFailovers",
+			index: "idx_agent_failovers_open_source",
+			run: func(t *testing.T) {
+				rows, err := q.ListActiveAgentFailovers(t.Context(), queries.ListActiveAgentFailoversParams{
+					OwnerUserID: "owner", WorkerID: "worker", HubAuthorityID: "hub",
+				})
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
+		{
 			name:  "GetControlResponseSourcesForInput",
 			index: "idx_control_response_input",
 			run: func(t *testing.T) {

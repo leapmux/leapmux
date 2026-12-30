@@ -77,6 +77,8 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 			int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
 		{"tab_creations.cancel_action", "UPDATE tab_creations SET cancel_action = ?1, cancel_mode = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_action), cancel_action FROM tab_creations", 1, 2, nil, true},
 		{"tab_creations.cancel_mode", "UPDATE tab_creations SET cancel_mode = ?1, cancel_action = CASE WHEN ?1 IS NULL THEN NULL ELSE 1 END", "SELECT typeof(cancel_mode), cancel_mode FROM tab_creations", 1, 4, nil, true},
+		{"agent_failovers.target_provider", "UPDATE agent_failovers SET target_provider = ?", "SELECT typeof(target_provider), target_provider FROM agent_failovers", 1, slices.Max(providers), providers, false},
+		{"agent_failovers.state", "UPDATE agent_failovers SET state = ?", "SELECT typeof(state), state FROM agent_failovers", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AgentFailoverState_name)), nil, false},
 		{"agents.agent_provider", "UPDATE agents SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM agents", 1, slices.Max(providers), providers, false},
 		{"provider_option_catalogs.agent_provider", "UPDATE provider_option_catalogs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM provider_option_catalogs", 1, slices.Max(providers), providers, false},
 		{"agents.goal_status", "UPDATE agents SET goal_status = ?", "SELECT typeof(goal_status), goal_status FROM agents", 0, 5, nil, false},
@@ -148,6 +150,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 	require.NoError(t, workerdb.Migrate(t.Context(), store))
 	for _, statement := range []string{
 		"INSERT INTO agents (id) VALUES ('enum-owner')",
+		"INSERT INTO agent_failovers (id, request_id, owner_user_id, worker_id, hub_authority_id, old_agent_id, new_agent_id, target_provider, state, request_payload) VALUES ('enum-failover', 'enum-request', 'user', 'worker', 'hub', 'enum-owner', 'enum-successor', 1, 1, X'')",
 		"INSERT INTO tab_creations(user_id,worker_id,tab_id,tab_type,request_hash,request_payload,publication_payload,runtime_payload,state) VALUES ('user','worker','tab',1,zeroblob(32),X'',X'',X'',1)",
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, payload) VALUES ('user', 'payload-tab', 3, X'')",
 		"INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size) VALUES ('snapshot', 1, 1, 'text/plain', X'01', 1, 1)",
@@ -1350,4 +1353,43 @@ func TestReviewDraftCommentsSchemaConstraints(t *testing.T) {
 	var attCount int
 	require.NoError(t, store.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM review_draft_comment_attachments WHERE comment_id = 'art-1'`).Scan(&attCount))
 	assert.Equal(t, 0, attCount, "deleting a draft comment must cascade-delete its attachments")
+}
+
+func TestDigestLandmarkIndexOrdinal(t *testing.T) {
+	t.Parallel()
+
+	wantTerm := fmt.Sprintf("landmark_kind IS NOT NULL OR completion = %d", leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR)
+	_, declaration, found := strings.Cut(statementsOfMigration(t), "CREATE INDEX idx_messages_landmark_time")
+	require.True(t, found)
+	declaration, _, found = strings.Cut(declaration, ";")
+	require.True(t, found)
+	assert.Contains(t, declaration, wantTerm)
+
+	queries, err := os.ReadFile(filepath.Join("queries", "digest.sql"))
+	require.NoError(t, err)
+	assert.Contains(t, string(queries), fmt.Sprintf("m.landmark_kind IS NOT NULL OR m.completion = %d",
+		leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR))
+}
+
+func TestOpenAgentFailoverIndexOrdinals(t *testing.T) {
+	t.Parallel()
+
+	wantRange := fmt.Sprintf("state BETWEEN %d AND %d",
+		leapmuxv1.AgentFailoverState_AGENT_FAILOVER_STATE_PENDING,
+		leapmuxv1.AgentFailoverState_AGENT_FAILOVER_STATE_HUB_REPLACED)
+	_, declaration, found := strings.Cut(statementsOfMigration(t), "CREATE UNIQUE INDEX idx_agent_failovers_open_source")
+	require.True(t, found)
+	declaration, _, found = strings.Cut(declaration, ";")
+	require.True(t, found)
+	assert.Contains(t, declaration, wantRange)
+
+	queries, err := os.ReadFile(filepath.Join("queries", "agent_failovers.sql"))
+	require.NoError(t, err)
+	for _, name := range []string{"ListActiveAgentFailovers", "FindActiveAgentFailoverForAttempt"} {
+		_, query, found := strings.Cut(string(queries), "-- name: "+name+" ")
+		require.True(t, found, name)
+		query, _, found = strings.Cut(query, ";")
+		require.True(t, found, name)
+		assert.Contains(t, query, wantRange, name)
+	}
 }

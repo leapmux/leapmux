@@ -201,6 +201,10 @@ CREATE TABLE agents (
     -- that the user opened. It serves the index below.
     spawned_by_agent_id  TEXT NOT NULL GENERATED ALWAYS AS (coalesce(json_extract(opened_by_agents, '$[0].id'), '')) VIRTUAL,
     forked_from_agent_id TEXT NOT NULL DEFAULT '',
+    replaces_agent_id TEXT NOT NULL DEFAULT '',
+    replaced_by_agent_id TEXT NOT NULL DEFAULT '',
+    attempt_number INTEGER NOT NULL DEFAULT 1
+        CHECK (typeof(attempt_number) = 'integer') CHECK (attempt_number >= 1),
     -- The agents that opened this one, as a JSON array of {id, provider}, the
     -- nearest first, then the agent that opened that one, and so on. The list never
     -- changes. It is stored whole, because an agent of another Worker has no row
@@ -429,6 +433,10 @@ CREATE INDEX idx_messages_span_id ON messages(agent_id, agent_session_id, span_i
 -- (agent_id, ORDER BY seq ASC) scan of landmarks from the index alone.
 -- The literal 3 is MESSAGE_COMPLETION_ERROR; TestLandmarkIndexOrdinal pins it.
 CREATE INDEX idx_messages_landmark ON messages(agent_id, seq, landmark_kind, completion, created_at)
+    WHERE landmark_kind IS NOT NULL OR completion = 3;
+-- Serves time-window queries across all agents. TestDigestLandmarkIndexOrdinal pins the predicate.
+CREATE INDEX idx_messages_landmark_time
+    ON messages(created_at, agent_id, seq, landmark_kind, completion)
     WHERE landmark_kind IS NOT NULL OR completion = 3;
 CREATE UNIQUE INDEX idx_messages_idempotency_key
     ON messages(agent_id, agent_session_id, idempotency_key) WHERE idempotency_key <> '';
@@ -2069,7 +2077,29 @@ CREATE TABLE usage_quota_refresh_state (
     updated_at           DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+CREATE TABLE agent_failovers (
+  id TEXT PRIMARY KEY CHECK (id <> ''),
+  request_id TEXT NOT NULL CHECK (request_id <> ''),
+  owner_user_id TEXT NOT NULL CHECK (owner_user_id <> ''),
+  worker_id TEXT NOT NULL CHECK (worker_id <> ''),
+  hub_authority_id TEXT NOT NULL CHECK (hub_authority_id <> ''),
+  old_agent_id TEXT NOT NULL CHECK (old_agent_id <> ''),
+  new_agent_id TEXT NOT NULL UNIQUE CHECK (new_agent_id <> ''),
+  -- AgentProvider and AgentFailoverState ordinals. TestEnumColumnsRejectFractionalOrdinals verifies the columns.
+  target_provider INTEGER NOT NULL CHECK (typeof(target_provider) = 'integer') CHECK (target_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+  state INTEGER NOT NULL CHECK (typeof(state) = 'integer') CHECK (state BETWEEN 1 AND 6),
+  request_payload BLOB NOT NULL,
+  publication_request BLOB,
+  error_text TEXT NOT NULL DEFAULT '',
+  created_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  updated_at DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+  UNIQUE (owner_user_id, worker_id, hub_authority_id, request_id)
+);
+CREATE UNIQUE INDEX idx_agent_failovers_open_source
+  ON agent_failovers(owner_user_id, worker_id, hub_authority_id, old_agent_id) WHERE state BETWEEN 1 AND 4;
+
 -- +goose Down
+DROP TABLE IF EXISTS agent_failovers;
 DROP TABLE IF EXISTS usage_quota_refresh_state;
 DROP TABLE IF EXISTS usage_price_overrides;
 DROP TABLE IF EXISTS usage_provider_scan_prefs;

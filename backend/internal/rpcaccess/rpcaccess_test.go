@@ -144,6 +144,7 @@ func TestLookupKeepsAnAbsentAccessOptionAbsent(t *testing.T) {
 // new one.
 func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
 	private := []string{
+		leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure,
 		leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure,
 		leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure,
 		leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure,

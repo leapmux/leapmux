@@ -388,6 +388,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		})
 	}
 	probes = append(probes,
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, func() proto.Message {
+			return &leapmuxv1.AskSideQuestionRequest{AgentId: "agent-1", Question: "What is the current task?"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure, func() proto.Message {
 			return &leapmuxv1.PublishArtifactRequest{RequestId: "unauthorized", Source: []byte("source")}
 		}},

@@ -152,6 +152,7 @@ message LayoutTabChange {
   LayoutTabChangeKind kind = 2;
   LayoutTabPlacement before = 3;
   LayoutTabPlacement after = 4;
+  TabIdent replacement_tab = 5;
 }
 
 message LayoutTabPlacement {

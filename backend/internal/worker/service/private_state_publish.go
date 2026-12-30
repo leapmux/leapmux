@@ -490,6 +490,7 @@ func (svc *Service) agentStateLevelWithFacts(ctx context.Context, a *db.Agent, i
 	level := &leapmuxv1.AgentStateLevel{
 		AgentId:                a.ID,
 		Provider:               a.AgentProvider,
+		SupportsSideQuestion:   svc.Agents.Registry().SupportsSideQuestion(a.AgentProvider),
 		Status:                 derived.status,
 		PublishedActivityState: publishedState,
 		SettleSeq:              settleSeq,

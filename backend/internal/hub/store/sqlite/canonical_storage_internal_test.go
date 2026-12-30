@@ -11,6 +11,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	gendb "github.com/leapmux/leapmux/internal/hub/store/sqlite/generated/db"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
@@ -51,6 +52,14 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	worker := storetest.SeedWorker(t, st, user.ID)
 	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
 	provider := storetest.SeedOAuthProvider(t, st, "canon-provider")
+
+	// tab_replacements.created_at uses the table default.
+	require.NoError(t, testable.(*testableSQLiteStore).conn.q.InsertTabReplacement(ctx, gendb.InsertTabReplacementParams{
+		OwnerUserID: user.ID,
+		OldTabID:    id.Generate(),
+		NewTabID:    id.Generate(),
+		WorkerID:    worker.ID,
+	}))
 
 	// delegation_tokens: expires_at on Create (created_at via its column
 	// DEFAULT); last_used_at and revoked_at are exercised by the Touch/Revoke

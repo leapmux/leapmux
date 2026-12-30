@@ -158,6 +158,27 @@ func (m *Manager) SetStartupConcurrency(n int) {
 // errAgentDirsPrepared refuses a second PrepareAgentDirs.
 var errAgentDirsPrepared = errors.New("agent: the agent directories are prepared already")
 
+// StartSideQuestion starts an ephemeral provider without adding it to the live
+// agent registry. The caller owns the resulting process and joins it after use.
+func (m *Manager) StartSideQuestion(ctx context.Context, opts Options, sink ProviderServices) (Agent, error) {
+	reg := m.registry.byProvider[opts.AgentProvider]
+	if reg.SideQuestionOptions == nil {
+		return nil, errors.New("this agent does not support read-only side questions")
+	}
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil, ErrManagerClosed
+	}
+	opts.AgentDirs = m.agentDirs
+	m.mu.Unlock()
+	opts.SideQuestion = true
+	opts.SkipGitExclude = true
+	opts.LoginShell = false
+	opts.Options = reg.SideQuestionOptions(opts.Options)
+	return reg.Start(ctx, opts, sink)
+}
+
 // PrepareAgentDirs prepares the private directories of this worker's agents,
 // with the spec of each provider that the registry states one for, and with a
 // base under dataDir. It starts the sweep of the directories that ended

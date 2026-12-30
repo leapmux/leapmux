@@ -222,3 +222,37 @@ func TestOwnMemory_TheListsOfTheContract(t *testing.T) {
 	assert.ElementsMatch(t, contracts.MemoryOwnMemoryPrograms, startWithout)
 	assert.ElementsMatch(t, contracts.MemoryImportPrograms, haveNotes)
 }
+
+func TestRegisteredSideQuestionOptions(t *testing.T) {
+	t.Parallel()
+
+	registry := Registry()
+	source := map[string]string{
+		agent.OptionIDModel:          "model-id",
+		agent.OptionIDEffort:         "high",
+		agent.OptionIDPermissionMode: "bypass",
+		agent.OptionIDPrimaryAgent:   "custom",
+	}
+	providers := registry.Providers()
+	assert.Len(t, providers, 15)
+	for _, provider := range providers {
+		t.Run(provider.String(), func(t *testing.T) {
+			options := registry.SideQuestionOptions(provider, source)
+			if provider != leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE {
+				assert.False(t, registry.SupportsSideQuestion(provider))
+				assert.Nil(t, options)
+				return
+			}
+			assert.True(t, registry.SupportsSideQuestion(provider))
+			assert.Equal(t, map[string]string{
+				agent.OptionIDModel:  "model-id",
+				agent.OptionIDEffort: "high",
+			}, options)
+			options[agent.OptionIDModel] = "different-model"
+			assert.Equal(t, "model-id", source[agent.OptionIDModel])
+			assert.Empty(t, registry.SideQuestionOptions(provider, nil))
+		})
+	}
+	assert.False(t, registry.SupportsSideQuestion(leapmuxv1.AgentProvider(99)))
+	assert.Nil(t, registry.SideQuestionOptions(leapmuxv1.AgentProvider(99), source))
+}

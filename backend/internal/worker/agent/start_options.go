@@ -167,6 +167,11 @@ type Options struct {
 	ScratchID      string
 	// SkipGitExclude preserves the Git exclude file during an explicit restart.
 	SkipGitExclude bool `json:"-"`
+	// SideQuestion requires the adapter to start an isolated, read-only session
+	// and verify its effective restrictions before accepting input.
+	SideQuestion bool `json:"-"`
+	// SideQuestionText receives ordered native answer deltas for a side question.
+	SideQuestionText func(string) `json:"-"`
 	// LaunchVerification belongs to the startup caller. Providers never receive it.
 	LaunchVerification *launch.Verification `json:"-"`
 	// Session specifies whether this launch starts fresh, resumes an existing

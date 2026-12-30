@@ -92,6 +92,8 @@ func deduplicateNonEmpty(ids []string) []string {
 
 // registerAgentHandlers registers all agent-related inner RPC handlers.
 func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
+	registerUserOnly(d, leapmuxv1connect.WorkerAgentServiceAskSideQuestionProcedure, dispatchTracked,
+		svc.handleAskSideQuestion)
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceReconcileAgentMessagesProcedure, svc.reconcileAgentMessages)
 	registerAgentInputQueueHandlers(d, svc)
 	registerAgentSearchHandlers(d, svc)
@@ -1405,6 +1407,7 @@ func buildAvailableAgentProvider(
 		PermissionPresets:              registry.PermissionPresets(provider),
 		OptionGroups:                   optionGroups,
 		OptionGroupsUpdatedAt:          updatedAt,
+		SupportsSideQuestion:           registry.SupportsSideQuestion(provider),
 	}
 }
 
@@ -1874,18 +1877,19 @@ func (svc *Service) agentToProtoWithFacts(a *db.Agent, live agentLiveness, gs *l
 	derived := deriveAgentStatus(a, live)
 	fork := svc.forkCapabilities(a, facts.turnEnds)
 	info := &leapmuxv1.AgentInfo{
-		Id:                a.ID,
-		Title:             a.Title,
-		Status:            derived.status,
-		WorkingDir:        a.WorkingDir,
-		AgentSessionId:    a.AgentSessionID,
-		ResumeHandle:      a.ResumeHandle,
-		WorkerId:          svc.WorkerID,
-		CreatedAt:         timefmt.Format(a.CreatedAt.Time),
-		GitStatus:         gs,
-		AgentProvider:     a.AgentProvider,
-		OptionGroups:      svc.optionGroupsForAgent(a),
-		PermissionPresets: svc.Agents.Registry().PermissionPresets(a.AgentProvider),
+		Id:                   a.ID,
+		Title:                a.Title,
+		Status:               derived.status,
+		WorkingDir:           a.WorkingDir,
+		AgentSessionId:       a.AgentSessionID,
+		ResumeHandle:         a.ResumeHandle,
+		WorkerId:             svc.WorkerID,
+		CreatedAt:            timefmt.Format(a.CreatedAt.Time),
+		GitStatus:            gs,
+		AgentProvider:        a.AgentProvider,
+		SupportsSideQuestion: svc.Agents.Registry().SupportsSideQuestion(a.AgentProvider),
+		OptionGroups:         svc.optionGroupsForAgent(a),
+		PermissionPresets:    svc.Agents.Registry().PermissionPresets(a.AgentProvider),
 
 		StartupError:         derived.startupError,
 		StartupMessage:       derived.startupMessage,

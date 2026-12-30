@@ -12,6 +12,12 @@ import "leapmux/v1/git.proto";
 // an E2EE channel.
 service WorkerAgentService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+  rpc AskSideQuestion(AskSideQuestionRequest) returns (stream AskSideQuestionChunk) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc FailoverAgent(FailoverAgentRequest) returns (FailoverAgentResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
   rpc OpenAgent(OpenAgentRequest) returns (OpenAgentResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
@@ -593,6 +599,10 @@ message AgentInfo {
   // Worker records none, and the app makes no sound. An agent of a run of an Automation has it until the user
   // writes to the run, except the own agent of a run with notify_when_done.
   bool quiet_turn_end = 39;
+  string replaces_agent_id = 40;
+  string replaced_by_agent_id = 41;
+  uint32 attempt_number = 42;
+  bool supports_side_question = 43;
 }
 
 // Conditions for copying native history. The Worker checks them again at creation.
@@ -1244,6 +1254,7 @@ message ListAgentMessagesRequest {
   // pre-publication seq page (false). When false and the turn has since become
   // canonical, the Worker ignores the seq cursor and returns canonical page 1.
   optional bool reply_cursor_canonical = 8;
+  bool historical_attempt = 9;
 }
 
 message ListAgentMessagesResponse {
@@ -1879,6 +1890,7 @@ message AvailableAgentProvider {
   // When the Worker last read option_groups from the agent, RFC3339. Empty when
   // option_groups holds the static defaults.
   string option_groups_updated_at = 8;
+  bool supports_side_question = 9;
 }
 
 // AgentSignInState states whether an agent has an account or a key. It never
@@ -2177,4 +2189,42 @@ message LaunchDefaults {
   LaunchDefault new_tabs = 1;
   LaunchDefault opened_by_agents = 2;
   LaunchDefault new_automations = 3;
+}
+
+message AskSideQuestionRequest {
+  string agent_id = 1;
+  string question = 2;
+  uint32 timeout_seconds = 3; // Optional; default 90, max 300.
+}
+
+message AskSideQuestionChunk {
+  oneof payload {
+    string text_delta = 1;
+    AskSideQuestionDone done = 2;
+  }
+}
+
+message AskSideQuestionDone {
+  string full_text = 1;
+  AgentProvider provider = 2;
+  string model = 3;
+  uint64 duration_ms = 4;
+}
+
+message FailoverAgentRequest {
+  string agent_id = 1;
+  AgentProvider target_provider = 2;
+  map<string, string> options = 3;
+  PermissionPresetKind permission_preset = 4;
+  bool default_permissions = 5;
+  string handoff_note = 6;
+  string request_id = 7; // Idempotency key.
+  repeated string default_options = 8;
+}
+
+message FailoverAgentResponse {
+  AgentInfo agent = 1;
+  string replaced_agent_id = 2;
+  uint32 migrated_queue_items = 3;
+  uint32 reparented_children = 4;
 }

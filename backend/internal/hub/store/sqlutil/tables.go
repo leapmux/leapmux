@@ -12,6 +12,7 @@ import (
 var SQLTruncateTableOrder = []string{
 	"artifact_viewer_lifetimes",
 	"worker_tab_publications",
+	"tab_replacements",
 	"oauth_authorization_codes",
 	"oauth_user_links", "oauth_providers",
 	"altcha_used_salts", "hub_settings",

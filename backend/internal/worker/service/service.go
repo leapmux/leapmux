@@ -328,7 +328,8 @@ type Service struct {
 
 	// Native tool changes can require a replacement before queued input runs.
 	// The lifecycle mutex makes restart and cleanup admission atomic with shutdown.
-	lifecycleMu sync.Mutex
+	lifecycleMu   sync.Mutex
+	sideQuestions map[string]context.CancelCauseFunc
 	// shutdownDone closes when the one cleanup owner returns. lifecycleMu
 	// protects publication, and every later shutdown caller joins this signal.
 	shutdownDone       chan struct{}
@@ -1661,6 +1662,9 @@ func (svc *Service) Shutdown() {
 	// join completion rather than inferring completion from the latch.
 	svc.shuttingDown.Store(true)
 	svc.checkoutRoots.cancel()
+	for _, cancelSideQuestion := range svc.sideQuestions {
+		cancelSideQuestion(context.Canceled)
+	}
 	svc.lifecycleMu.Unlock()
 	svc.workerLifecycle.invalidate()
 	svc.gatewayRestart.shutdown()
@@ -2234,6 +2238,11 @@ func (svc *Service) SetRegisteredBy(userID userid.UserID) {
 func (svc *Service) publishOwner(next *workerOwner, changed bool) {
 	if changed {
 		svc.workerLifecycle.invalidate()
+		svc.lifecycleMu.Lock()
+		for _, cancelSideQuestion := range svc.sideQuestions {
+			cancelSideQuestion(context.Canceled)
+		}
+		svc.lifecycleMu.Unlock()
 	}
 	svc.scratchMu.Lock()
 	defer svc.scratchMu.Unlock()

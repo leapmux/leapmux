@@ -854,7 +854,20 @@ CREATE TABLE artifact_viewer_lifetimes (
 
 CREATE INDEX idx_artifact_viewer_lifetimes_workspace ON artifact_viewer_lifetimes(user_id, workspace_id);
 
+CREATE TABLE tab_replacements (
+  old_tab_id TEXT COLLATE "C" NOT NULL CHECK (old_tab_id <> ''),
+  new_tab_id TEXT COLLATE "C" NOT NULL CHECK (new_tab_id <> ''),
+  owner_user_id TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  worker_id TEXT COLLATE "C" NOT NULL REFERENCES workers(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (owner_user_id, old_tab_id)
+);
+CREATE INDEX idx_tab_replacements_owner_new ON tab_replacements(owner_user_id, new_tab_id);
+CREATE INDEX idx_tab_replacements_created ON tab_replacements(created_at);
+CREATE INDEX idx_tab_replacements_worker ON tab_replacements(worker_id);
+
 -- +goose Down
+DROP TABLE IF EXISTS tab_replacements;
 DROP TABLE IF EXISTS artifact_viewer_lifetimes;
 DROP TABLE IF EXISTS worker_tab_publications;
 DROP TABLE IF EXISTS oauth_authorization_codes;
