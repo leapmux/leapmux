@@ -104,7 +104,9 @@ initial_command. A file tab takes path, working_dir, display_mode, view_mode,
 and diff_base.
 
 Every tab also takes tile_ref, title, worker_id, and pinned. A tab with
-pinned: true gets its pin after all tabs are open.
+pinned: true gets its pin after all tabs are open. Each entry in
+floating_windows uses fractions of the parent workspace (width and height > 0,
+opacity from 0.0 to 1.0).
 
 The file holds one document. An unknown key, a key that a tab of this type
 does not use, or a choice that contradicts another one stops the command
@@ -633,11 +635,8 @@ func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
 			return nil, cli.Usagef("floating_windows[%d]: width and height must be > 0", i)
 		}
 		if fw.Opacity != nil {
-			if err := validateFiniteFloat(*fw.Opacity, fmt.Sprintf("floating_windows[%d].opacity", i)); err != nil {
+			if err := validateWindowOpacity(*fw.Opacity, fmt.Sprintf("floating_windows[%d].opacity", i)); err != nil {
 				return nil, err
-			}
-			if *fw.Opacity < 0 || *fw.Opacity > 1 {
-				return nil, cli.Usagef("floating_windows[%d]: opacity must be between 0.0 and 1.0; got %v", i, *fw.Opacity)
 			}
 		}
 		if fw.Tree == nil {

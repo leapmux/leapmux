@@ -15,12 +15,58 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 )
 
+const (
+	// Fractional defaults matching frontend/src/stores/floatingWindow.store.ts.
+	defaultFloatingWindowX       = 0.2
+	defaultFloatingWindowY       = 0.15
+	defaultFloatingWindowWidth   = 0.4
+	defaultFloatingWindowHeight  = 0.5
+	defaultFloatingWindowOpacity = 1.0
+	minFloatingWindowDimension   = 0.05
+)
+
+// validateWindowCoord checks a fractional floating-window position (x or y).
+// Positions are fractions of the parent workspace width or height in [0.0, 1.0).
+func validateWindowCoord(v float64, label string) error {
+	if err := validateFiniteFloat(v, label); err != nil {
+		return err
+	}
+	if v < 0 || v >= 1 {
+		return cli.Usagef("%s must be a fraction of the parent size >= 0.0 and < 1.0 (got %g)", label, v)
+	}
+	return nil
+}
+
+// validateWindowDimension checks a fractional floating-window size (width or height).
+// Dimensions match the browser minimum (0.05) and cap at the full parent workspace (1.0).
+func validateWindowDimension(v float64, label string) error {
+	if err := validateFiniteFloat(v, label); err != nil {
+		return err
+	}
+	if v < minFloatingWindowDimension || v > 1 {
+		return cli.Usagef("%s must be a fraction of the parent size from %.2f to 1.0 (got %g)", label, minFloatingWindowDimension, v)
+	}
+	return nil
+}
+
+// validateWindowOpacity checks a floating-window opacity in [0.0, 1.0].
+func validateWindowOpacity(v float64, label string) error {
+	if err := validateFiniteFloat(v, label); err != nil {
+		return err
+	}
+	if v < 0 || v > 1 {
+		return cli.Usagef("%s must be between 0.0 and 1.0 (got %g)", label, v)
+	}
+	return nil
+}
+
 func newWindowCommand() *cobra.Command {
 	return cli.SetAliases(cli.Group("window", "List, create, position, resize, and close floating windows",
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list [workspace]",
 			Aliases: []string{"ls"},
 			Short:   "List live floating windows (default: all workspaces)",
+			Long:    "List live floating windows (default: all workspaces). Positions (x, y) and sizes (width, height) are fractions of the parent workspace area.",
 			Examples: []cli.Example{
 				{Command: "leapmux window list"},
 				{Command: "leapmux window list self"},
@@ -38,14 +84,15 @@ func newWindowCommand() *cobra.Command {
 				"leapmux terminal open --tile <root_node_id>",
 			},
 			Examples: []cli.Example{
-				{Command: "leapmux window create self --x 120 --y 80 --width 640 --height 420"},
+				{Command: "leapmux window create self"},
+				{Command: "leapmux window create self --x 0.1 --y 0.1 --width 0.5 --height 0.6"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Float64("x", 100, "horizontal position in pixels")
-				fs.Float64("y", 100, "vertical position in pixels")
-				fs.Float64("width", 640, "width in pixels (must be > 0)")
-				fs.Float64("height", 420, "height in pixels (must be > 0)")
-				fs.Float64("opacity", 1.0, "window opacity from 0.0 to 1.0")
+				fs.Float64("x", defaultFloatingWindowX, "horizontal position as a fraction of the parent width (0.0 <= x < 1.0)")
+				fs.Float64("y", defaultFloatingWindowY, "vertical position as a fraction of the parent height (0.0 <= y < 1.0)")
+				fs.Float64("width", defaultFloatingWindowWidth, "width as a fraction of the parent width (0.05 to 1.0)")
+				fs.Float64("height", defaultFloatingWindowHeight, "height as a fraction of the parent height (0.05 to 1.0)")
+				fs.Float64("opacity", defaultFloatingWindowOpacity, "window opacity from 0.0 to 1.0")
 			},
 			Complete: completeTargets,
 			Run:      runWindowCreate,
@@ -56,12 +103,12 @@ func newWindowCommand() *cobra.Command {
 			Short:   "Move a floating window to new coordinates or another workspace",
 			Mutates: true,
 			Examples: []cli.Example{
-				{Command: "leapmux window move 7aB1c2d3 --x 200 --y 150"},
+				{Command: "leapmux window move 7aB1c2d3 --x 0.25 --y 0.2"},
 				{Command: `leapmux window move 7aB1c2d3 --workspace "Release 1.4"`},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Float64("x", 0, "new horizontal position in pixels")
-				fs.Float64("y", 0, "new vertical position in pixels")
+				fs.Float64("x", 0, "new horizontal position as a fraction of the parent width (0.0 <= x < 1.0)")
+				fs.Float64("y", 0, "new vertical position as a fraction of the parent height (0.0 <= y < 1.0)")
 				fs.String("workspace", "", "move the window to this workspace")
 			},
 			Complete: completeWindows,
@@ -72,11 +119,11 @@ func newWindowCommand() *cobra.Command {
 			Short:   "Resize a floating window",
 			Mutates: true,
 			Examples: []cli.Example{
-				{Command: "leapmux window resize 7aB1c2d3 --width 800 --height 600"},
+				{Command: "leapmux window resize 7aB1c2d3 --width 0.6 --height 0.7"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Float64("width", 0, "new width in pixels (must be > 0)")
-				fs.Float64("height", 0, "new height in pixels (must be > 0)")
+				fs.Float64("width", 0, "new width as a fraction of the parent width (0.05 to 1.0)")
+				fs.Float64("height", 0, "new height as a fraction of the parent height (0.05 to 1.0)")
 			},
 			Complete: completeWindows,
 			Run:      runWindowResize,
@@ -240,30 +287,36 @@ func runWindowCreate(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateWindowCoord(x, "--x"); err != nil {
+		return nil, err
+	}
 	y, err := floatFlag(inv, "y")
 	if err != nil {
+		return nil, err
+	}
+	if err := validateWindowCoord(y, "--y"); err != nil {
 		return nil, err
 	}
 	width, err := floatFlag(inv, "width")
 	if err != nil {
 		return nil, err
 	}
-	if width <= 0 {
-		return nil, cli.Usagef("--width must be greater than 0")
+	if err := validateWindowDimension(width, "--width"); err != nil {
+		return nil, err
 	}
 	height, err := floatFlag(inv, "height")
 	if err != nil {
 		return nil, err
 	}
-	if height <= 0 {
-		return nil, cli.Usagef("--height must be greater than 0")
+	if err := validateWindowDimension(height, "--height"); err != nil {
+		return nil, err
 	}
 	opacity, err := floatFlag(inv, "opacity")
 	if err != nil {
 		return nil, err
 	}
-	if opacity < 0 || opacity > 1 {
-		return nil, cli.Usagef("--opacity must be between 0.0 and 1.0")
+	if err := validateWindowOpacity(opacity, "--opacity"); err != nil {
+		return nil, err
 	}
 
 	s, err := openSession(inv)
@@ -320,9 +373,15 @@ func runWindowMove(inv *cli.Invocation) (any, error) {
 		if x, err = floatFlag(inv, "x"); err != nil {
 			return nil, err
 		}
+		if err := validateWindowCoord(x, "--x"); err != nil {
+			return nil, err
+		}
 	}
 	if inv.Changed("y") {
 		if y, err = floatFlag(inv, "y"); err != nil {
+			return nil, err
+		}
+		if err := validateWindowCoord(y, "--y"); err != nil {
 			return nil, err
 		}
 	}
@@ -370,16 +429,16 @@ func runWindowResize(inv *cli.Invocation) (any, error) {
 		if width, err = floatFlag(inv, "width"); err != nil {
 			return nil, err
 		}
-		if width <= 0 {
-			return nil, cli.Usagef("--width must be greater than 0")
+		if err := validateWindowDimension(width, "--width"); err != nil {
+			return nil, err
 		}
 	}
 	if inv.Changed("height") {
 		if height, err = floatFlag(inv, "height"); err != nil {
 			return nil, err
 		}
-		if height <= 0 {
-			return nil, cli.Usagef("--height must be greater than 0")
+		if err := validateWindowDimension(height, "--height"); err != nil {
+			return nil, err
 		}
 	}
 	s, lc, fw, err := openFloatingWindow(inv)

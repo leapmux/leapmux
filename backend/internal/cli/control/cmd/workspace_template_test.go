@@ -67,7 +67,7 @@ func TestParseWorkspaceTemplate_RejectsUnknownFields(t *testing.T) {
 		},
 		{
 			name: "unknown floating window key",
-			yaml: "version: 1\ntitle: Demo\nfloating_windows:\n  - x: 10\n    y: 20\n    width: 400\n    height: 300\n    extra: 1\n",
+			yaml: "version: 1\ntitle: Demo\nfloating_windows:\n  - x: 0.1\n    y: 0.2\n    width: 0.4\n    height: 0.3\n    extra: 1\n",
 		},
 	}
 	for _, tc := range cases {
@@ -189,14 +189,14 @@ func TestParseWorkspaceTemplate_FloatingWindowValidationAndOpacity(t *testing.T)
 version: 1
 title: Floating
 floating_windows:
-  - x: 10
-    y: 20
-    width: 640
-    height: 480
-  - x: 50
-    y: 60
-    width: 320
-    height: 240
+  - x: 0.1
+    y: 0.15
+    width: 0.5
+    height: 0.6
+  - x: 0.2
+    y: 0.25
+    width: 0.4
+    height: 0.3
     opacity: 0.0
 `
 		tmpl, err := parseWorkspaceTemplate([]byte(raw))
@@ -217,35 +217,39 @@ floating_windows:
 	}{
 		{
 			name: "opacity below 0",
-			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 100\n    height: 100\n    opacity: -0.1\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 0.4\n    height: 0.5\n    opacity: -0.1\n",
 		},
 		{
 			name: "opacity above 1",
-			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 100\n    height: 100\n    opacity: 1.5\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 0.4\n    height: 0.5\n    opacity: 1.5\n",
 		},
 		{
 			name: "NaN x",
-			yaml: "version: 1\nfloating_windows:\n  - x: .nan\n    y: 0\n    width: 100\n    height: 100\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: .nan\n    y: 0\n    width: 0.4\n    height: 0.5\n",
 		},
 		{
 			name: "Inf y",
-			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: .inf\n    width: 100\n    height: 100\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: .inf\n    width: 0.4\n    height: 0.5\n",
 		},
 		{
 			name: "Inf width",
-			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: .inf\n    height: 100\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: .inf\n    height: 0.5\n",
 		},
 		{
 			name: "NaN height",
-			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 100\n    height: .nan\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 0.4\n    height: .nan\n",
 		},
 		{
 			name: "NaN opacity",
-			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 100\n    height: 100\n    opacity: .nan\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 0.4\n    height: 0.5\n    opacity: .nan\n",
 		},
 		{
 			name: "zero width",
-			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 0\n    height: 100\n",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 0\n    height: 0.5\n",
+		},
+		{
+			name: "negative height",
+			yaml: "version: 1\nfloating_windows:\n  - x: 0\n    y: 0\n    width: 0.4\n    height: -0.1\n",
 		},
 	}
 	for _, tc := range invalidCases {
@@ -431,7 +435,7 @@ func TestWorkspaceExport_UsesLayoutSnapshotAndSingleWorkerPass(t *testing.T) {
 		leafNode(rootID, "", "a0").
 		leafNode(fwRootID, "", "a0").
 		tabOnWorker(fileTabID, rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
-		floatingWindow("fw-1", "ws-1", fwRootID, 10, 20, 500, 400, 0.0)
+		floatingWindow("fw-1", "ws-1", fwRootID, 0.1, 0.15, 0.5, 0.4, 0.0)
 	b.tabRecord(fileTabID).FileViewMode = leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF.Enum()
 	b.tabRecord(fileTabID).FileDiffBase = leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED.Enum()
 
@@ -465,6 +469,36 @@ func TestWorkspaceExport_UsesLayoutSnapshotAndSingleWorkerPass(t *testing.T) {
 	require.Len(t, fws, 1)
 	fwMap := fws[0].(map[string]any)
 	assert.Equal(t, float64(0), fwMap["opacity"], "explicit 0.0 floating window opacity must be preserved")
+}
+
+func TestWorkspaceExport_PartlyOffscreenBrowserWindowRemainsReapplicable(t *testing.T) {
+	rootID := fullTestID("root-offscreen")
+	fwRootID := fullTestID("fw-offscreen")
+	b := newStateBuilder().
+		workspace("ws-1", rootID).
+		leafNode(rootID, "", "a0").
+		leafNode(fwRootID, "", "a0").
+		floatingWindow("fw-offscreen", "ws-1", fwRootID, -0.1, -0.05, 1.15, 1.05, 0.8)
+
+	hub := &recordingHub{
+		workers: workerRows("worker-A"),
+		layout:  b.st,
+	}
+	startSpawnIPC(t, hub, nil)
+
+	data := runControl(t, "workspace", "export", "id:ws-1").Data(t)
+	raw, err := json.Marshal(data)
+	require.NoError(t, err)
+
+	parsed, err := parseWorkspaceTemplate(raw)
+	require.NoError(t, err, "exported partly offscreen / oversized browser floating window must remain reapplicable")
+	require.Len(t, parsed.FloatingWindows, 1)
+	fw := parsed.FloatingWindows[0]
+	assert.InDelta(t, -0.1, fw.X, 1e-9)
+	assert.InDelta(t, -0.05, fw.Y, 1e-9)
+	assert.InDelta(t, 1.15, fw.Width, 1e-9)
+	assert.InDelta(t, 1.05, fw.Height, 1e-9)
+	assert.InDelta(t, 0.8, fw.effectiveOpacity(), 1e-9)
 }
 
 func TestWorkspaceExport_RejectsBlankOutputAndAutoExcludesLeapMuxTmp(t *testing.T) {

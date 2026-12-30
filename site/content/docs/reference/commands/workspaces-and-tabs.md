@@ -286,7 +286,7 @@ An agent tab takes the choices of "agent open":
 
 A terminal tab takes working_dir or scratch, the same Git keys, shell, and initial_command. A file tab takes path, working_dir, display_mode, view_mode, and diff_base.
 
-Every tab also takes tile_ref, title, worker_id, and pinned. A tab with pinned: true gets its pin after all tabs are open.
+Every tab also takes tile_ref, title, worker_id, and pinned. A tab with pinned: true gets its pin after all tabs are open. Each entry in floating_windows uses fractions of the parent workspace (width and height &gt; 0, opacity from 0.0 to 1.0).
 
 The file holds one document. An unknown key, a key that a tab of this type does not use, or a choice that contradicts another one stops the command before it changes something, and the message gives the line.
 

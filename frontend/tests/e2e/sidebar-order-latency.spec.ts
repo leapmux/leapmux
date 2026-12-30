@@ -571,7 +571,7 @@ test.describe('projected order on a phone', () => {
 test('keeps the projected floating strip stable through a settings update and confirmation', async ({ page, emptyWorkspace, leapmuxServer }) => {
   const { workspaceId } = emptyWorkspace
   const cli = await mintCLITokenForAdmin(leapmuxServer)
-  const win = await runCLI(cli, ['window', 'create', workspaceId, '--x', '0.1', '--y', '0.1', '--width', '0.5', '--height', '0.5']) as { root_node_id: string }
+  const win = await runCLI(cli, ['window', 'create', workspaceId]) as { root_node_id: string }
   const ids: string[] = []
   for (const title of ['Top', 'Bottom']) {
     const tab = await runCLI(cli, ['terminal', 'open', '--tile', win.root_node_id, '--worker', leapmuxServer.workerId, '--title', title]) as { id: string }
