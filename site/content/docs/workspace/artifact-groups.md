@@ -19,7 +19,9 @@ Ask an agent to publish a folder of screenshots as one artifact group. You get o
    Take screenshots of each checkout step on a desktop and on a phone, and publish them as one artifact group.
    ```
 
-2. One card for the whole group appears in the chat, with small pictures of its first images. Click **Open in Tab** to see the gallery, or click a picture to open that image.
+2. One card for the whole group appears in the chat, with small pictures of its first images. Click a picture to preview it over the chat. To preview another file, click **View Contents**, then click the file name. Click **Open in Tab** on the card to see the gallery.
+
+In the preview, click **Previous Item** or **Next Item**, or press `[` or `]` to move through the whole group, including subgroups. Press `Esc` to return to the chat.
 
 When the agent changes a file and publishes the folder again, the file gets a new version, and the group stays the same. An open tab shows the change without a reload.
 

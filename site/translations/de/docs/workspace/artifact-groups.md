@@ -3,7 +3,7 @@ title: "Artefakt-Gruppen"
 description: "Bündeln Sie Screenshots, Berichte und Tabellen eines Agents in einer Gruppe: Galerie durchblättern, als ZIP-Datei herunterladen und Ordner veröffentlichen."
 type: docs
 weight: 12
-source_blob: 09abc3f0854b61418b5707f74590221388b9e049
+source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
 ---
 
 Eine **Artefakt-Gruppe** ist ein Ordner mit zusammengehörigen [Artefakten](/docs/workspace/artifacts/), zum Beispiel den Screenshots und dem Bericht eines Testlaufs. Sie kann Untergruppen enthalten, und jedes Artefakt darin behält seine eigenen Versionen.
@@ -16,7 +16,9 @@ Eine **Artefakt-Gruppe** ist ein Ordner mit zusammengehörigen [Artefakten](/doc
    Take screenshots of each checkout step on a desktop and on a phone, and publish them as one artifact group.
    ```
 
-2. Im Chat erscheint eine Karte für die gesamte Gruppe mit kleinen Vorschaubildern der ersten Bilder. Klicken Sie auf **Open in Tab**, um die Galerie zu sehen, oder klicken Sie auf ein Vorschaubild, um dieses Bild zu öffnen.
+2. Im Chat erscheint eine Karte für die gesamte Gruppe mit kleinen Vorschaubildern der ersten Bilder. Klicken Sie auf ein Vorschaubild, um das Bild über dem Chat anzuzeigen. Für die Vorschau einer anderen Datei klicken Sie auf **View Contents** und dann auf den Dateinamen. Klicken Sie auf der Karte auf **Open in Tab**, um die Galerie zu sehen.
+
+In der Vorschau können Sie durch die gesamte Gruppe einschließlich der Untergruppen blättern. Klicken Sie dazu auf **Previous Item** oder **Next Item** oder drücken Sie `[` oder `]`. Mit `Esc` kehren Sie zum Chat zurück.
 
 Wenn der Agent eine Datei ändert und den Ordner erneut veröffentlicht, erhält die Datei eine neue Version, und die Gruppe bleibt dieselbe. Ein geöffneter Tab zeigt die Änderung ohne Neuladen an.
 

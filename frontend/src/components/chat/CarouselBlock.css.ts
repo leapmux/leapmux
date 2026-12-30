@@ -138,6 +138,8 @@ globalStyle(`${expandedContainer} ${slideBody}`, {
 
 export const dialogNavigation = style({
   display: 'flex',
+  flexWrap: 'wrap',
+  maxWidth: '100%',
   alignItems: 'center',
   gap: 'var(--space-2)',
   outline: 'none',

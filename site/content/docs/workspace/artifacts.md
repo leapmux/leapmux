@@ -60,6 +60,7 @@ Click **Turn into Artifact** on the drawing to keep it. When a later reply holds
 
 - **Change the version:** Open the menu beside the title, such as **Version 1**. The tab stays on your version until you choose another.
 - **Compare two images:** Click **Compare**, choose the other version, and choose **Swipe**, **Overlay**, or **Split**. This button appears when an image or an SVG has two versions.
+- **Move between slides:** In a carousel tab or the expanded viewer, press `[` for the previous slide or `]` for the next one.
 - **Zoom an image or a diagram:** Hold `⌘` or `Ctrl` and turn the scroll wheel, or pinch. Drag to move it.
 - **Go back to the chat:** Click **Message** to see the message that published the artifact.
 - **Jump between Markdown headings:** In **Preview**, a long Markdown artifact with two or more headings shows a floating **Contents** panel at the top right. Click a heading to jump to it, or use **Minimize Table of Contents** and **Show Table of Contents** to collapse or expand the panel.

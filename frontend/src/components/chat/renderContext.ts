@@ -23,6 +23,8 @@ import type { ToolProgressEntry } from '~/stores/chatToolProgress'
  */
 export interface MarkdownRenderContext {
   artifact?: ArtifactInlineContext | undefined
+  /** A standalone slide deck in the focused tile can take bracket keys from the tab strip. */
+  carouselTabActive?: boolean | undefined
   sourceViewInParent?: boolean
   /** Open a diagram from this document or its published version. */
   openMermaidInTab?: ((diagram: MarkdownMermaidSegment) => void) | undefined

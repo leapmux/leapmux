@@ -3,7 +3,7 @@ title: "Grupos de artefatos"
 description: "Guarde capturas de tela, relatórios e tabelas relacionados de um agente em um só grupo. Navegue pela galeria, baixe-o como arquivo ZIP e publique uma pasta."
 type: docs
 weight: 12
-source_blob: 09abc3f0854b61418b5707f74590221388b9e049
+source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
 ---
 
 Um **grupo de artefatos** é uma pasta de [artefatos](/docs/workspace/artifacts/) relacionados, como as capturas de tela e o relatório de uma execução de testes. Ele pode conter subgrupos, e cada artefato nele mantém as próprias versões.
@@ -16,7 +16,9 @@ Um **grupo de artefatos** é uma pasta de [artefatos](/docs/workspace/artifacts/
    Take screenshots of each checkout step on a desktop and on a phone, and publish them as one artifact group.
    ```
 
-2. Um único cartão para o grupo inteiro aparece no chat, com miniaturas das primeiras imagens dele. Clique em **Open in Tab** para ver a galeria, ou clique em uma miniatura para abrir essa imagem.
+2. Um único cartão para o grupo inteiro aparece no chat, com miniaturas das primeiras imagens dele. Clique em uma miniatura para abrir uma pré-visualização da imagem sobre o chat. Para pré-visualizar outro arquivo, clique em **View Contents** e depois no nome do arquivo. Para ver a galeria, clique em **Open in Tab** no cartão.
+
+Na pré-visualização, clique em **Previous Item** ou **Next Item**, ou pressione `[` ou `]`. Assim, você pode percorrer todos os artefatos do grupo, inclusive os dos subgrupos. Pressione `Esc` para voltar ao chat.
 
 Quando o agente altera um arquivo e publica a pasta novamente, o arquivo recebe uma nova versão e o grupo continua o mesmo. Uma aba aberta mostra a alteração sem precisar recarregar.
 

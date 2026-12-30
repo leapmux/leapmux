@@ -3,7 +3,7 @@ title: "Artefacts"
 description: "Conservez un plan, un diagramme, un rapport, un tableau ou une image d’un agent : comparez ses versions, citez un passage, exportez-le ou publiez vos fichiers."
 type: docs
 weight: 11
-source_blob: c52db540b15c652774445af678147f019c817ba1
+source_blob: 68b449d717cdda39a4c72f72bf7e1e29e106ece2
 ---
 
 Un **artefact** est un résultat que vous conservez, comme un plan, un diagramme, un tableau, un rapport ou une capture d’écran. Il s’ouvre dans son propre onglet et conserve chaque version. Vous pouvez le retrouver après une longue discussion, ou après une modification du fichier sur le disque.
@@ -53,6 +53,7 @@ Cliquez sur **Turn into Artifact** sur le dessin pour le conserver. Lorsqu’une
 
 - **Changer de version :** ouvrez le menu à côté du titre, par exemple **Version 1**. L’onglet conserve votre version jusqu’à ce que vous en choisissiez une autre.
 - **Comparer deux images :** cliquez sur **Compare**, choisissez l’autre version, puis **Swipe**, **Overlay** ou **Split**. Ce bouton apparaît lorsqu’une image ou un SVG a deux versions.
+- **Changer de diapositive :** dans l’onglet d’un carrousel ou dans la visionneuse agrandie, appuyez sur `[` pour afficher la diapositive précédente ou sur `]` pour la suivante.
 - **Zoomer sur une image ou un diagramme :** maintenez la touche `⌘` ou `Ctrl` enfoncée et tournez la molette de la souris, ou pincez avec deux doigts. Faites glisser le contenu pour le déplacer.
 - **Revenir à la discussion :** cliquez sur **Message** pour voir le message qui a publié l’artefact.
 - **Naviguer entre les titres Markdown :** dans **Preview**, un long artefact Markdown comportant au moins deux titres affiche un panneau flottant **Contents** en haut à droite. Cliquez sur un titre pour y accéder, ou utilisez **Minimize Table of Contents** et **Show Table of Contents** pour replier ou déplier le panneau.

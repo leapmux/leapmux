@@ -2423,6 +2423,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           workspaceArchived={workspaceArchived()}
                           address={address()}
                           visible={visible()}
+                          focused={layoutStore.focusedTileId() === tileId}
                           viewMode={artifact()?.artifactViewMode}
                           onViewModeChange={(artifactViewMode) => {
                             if (workspaceArchived())

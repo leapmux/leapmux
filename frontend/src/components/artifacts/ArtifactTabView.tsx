@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
+import type { ArtifactStepping } from './ArtifactStepping'
 import type { RevealMessage } from './createBackToMessage'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
@@ -8,8 +9,6 @@ import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/pro
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import { Code, ConnectError } from '@connectrpc/connect'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
-import ChevronLeft from 'lucide-solid/icons/chevron-left'
-import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CodeXml from 'lucide-solid/icons/code-xml'
 import Columns2 from 'lucide-solid/icons/columns-2'
 import Copy from 'lucide-solid/icons/copy'
@@ -65,8 +64,8 @@ import {
   artifactReaderStage,
   artifactScroll,
   artifactSource,
-  artifactStepping,
 } from './artifacts.css'
+import { ArtifactSteppingControls } from './ArtifactStepping'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
 import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { createBackToMessage } from './createBackToMessage'
@@ -90,23 +89,13 @@ export interface ArtifactViewerHandlers {
   onOpenInOfflineBrowserTab?: ((info: { address: ArtifactAddress, title: string }) => void) | undefined
 }
 
-/** The place of an artifact in the list that the user steps through. */
-export interface ArtifactStepping {
-  /** The zero-based place in the list. */
-  index: number
-  total: number
-  hasPrev: boolean
-  hasNext: boolean
-  onPrev: () => void
-  onNext: () => void
-}
-
 interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   workerId: string
   workspaceId: string
   workspaceArchived?: boolean | undefined
   address: ArtifactAddress
   visible: boolean
+  focused?: boolean
   viewMode?: ArtifactViewMode | undefined
   onViewModeChange?: (mode: ArtifactViewMode) => void
   onRevision: (address: ArtifactAddress) => void
@@ -803,6 +792,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                         document={document()}
                         workerId={props.workerId}
                         visible={scrollVisible()}
+                        carouselTabActive={!embedded() && props.focused !== false}
                         dataOnly={view() === 'data'}
                         readiness={contentReadiness}
                         onStaticMount={setStaticRegion}
@@ -860,33 +850,6 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         </div>
       </section>
     </SelectionQuotePopover>
-  )
-}
-
-/** The buttons that step through the artifacts of a group, with the place between them. */
-export function ArtifactSteppingControls(props: { stepping: ArtifactStepping }) {
-  return (
-    <span class={artifactStepping}>
-      <IconButton
-        icon={ChevronLeft}
-        size="lg"
-        title="Previous Item"
-        state={props.stepping.hasPrev
-          ? IconButtonState.Enabled
-          : IconButtonState.Disabled}
-        onClick={() => props.stepping.onPrev()}
-      />
-      <span>{`${props.stepping.index + 1} / ${props.stepping.total}`}</span>
-      <IconButton
-        icon={ChevronRight}
-        size="lg"
-        title="Next Item"
-        state={props.stepping.hasNext
-          ? IconButtonState.Enabled
-          : IconButtonState.Disabled}
-        onClick={() => props.stepping.onNext()}
-      />
-    </span>
   )
 }
 

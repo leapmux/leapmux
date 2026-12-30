@@ -3,7 +3,7 @@ title: "Artefatos"
 description: "Guarde um plano, diagrama, relatório, tabela ou imagem de um agente. Compare versões, cite um trecho ao agente, exporte o artefato ou publique seus arquivos."
 type: docs
 weight: 11
-source_blob: c52db540b15c652774445af678147f019c817ba1
+source_blob: 68b449d717cdda39a4c72f72bf7e1e29e106ece2
 ---
 
 Um **artefato** é um resultado que você guarda, como um plano, um diagrama, uma tabela, um relatório ou uma captura de tela. Ele é aberto em uma aba própria e mantém todas as versões. Você pode encontrá-lo de novo mesmo depois de um chat longo ou de uma alteração do arquivo no disco.
@@ -53,6 +53,7 @@ Para guardar o desenho, clique em **Turn into Artifact** nele. Quando uma respos
 
 - **Mudar a versão:** Abra o menu ao lado do título, como **Version 1**. A aba permanece na sua versão até que você escolha outra.
 - **Comparar duas imagens:** Clique em **Compare**, escolha a outra versão e selecione **Swipe**, **Overlay** ou **Split**. Esse botão aparece quando uma imagem ou um SVG tem duas versões.
+- **Navegar entre slides:** Em uma aba de carrossel ou no visualizador expandido, pressione `[` para ir ao slide anterior ou `]` para ir ao próximo.
 - **Ajustar o zoom de uma imagem ou de um diagrama:** Mantenha `⌘` ou `Ctrl` pressionado e gire a roda do mouse, ou faça o gesto de pinça. Arraste para mover a imagem ou o diagrama.
 - **Voltar ao chat:** Clique em **Message** para ver a mensagem que publicou o artefato.
 - **Navegar entre títulos Markdown:** Em **Preview**, um artefato Markdown longo com dois ou mais títulos exibe um painel flutuante **Contents** no canto superior direito. Clique em um título para ir até ele, ou use **Minimize Table of Contents** e **Show Table of Contents** para recolher ou expandir o painel.

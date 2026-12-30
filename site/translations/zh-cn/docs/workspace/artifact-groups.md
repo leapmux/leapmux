@@ -3,7 +3,7 @@ title: "Artifact 分组"
 description: "将智能体生成的相关屏幕截图、报告和表格保存在同一个分组中。可以在画廊中逐项浏览、将其下载为 ZIP 文件，以及发布文件夹。"
 type: docs
 weight: 12
-source_blob: 09abc3f0854b61418b5707f74590221388b9e049
+source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
 ---
 
 **artifact 分组**是由相关 [artifact](/docs/workspace/artifacts/) 组成的文件夹，例如一次测试运行的屏幕截图和报告。它可以包含子分组，其中的每个 artifact 都会保留各自的版本。
@@ -16,7 +16,9 @@ source_blob: 09abc3f0854b61418b5707f74590221388b9e049
    Take screenshots of each checkout step on a desktop and on a phone, and publish them as one artifact group.
    ```
 
-2. 聊天中会出现一张代表整个分组的卡片，并显示前几张图片的缩略图。点击 **Open in Tab** 查看画廊，或点击缩略图打开对应的图片。
+2. 聊天中会出现一张代表整个分组的卡片，并显示前几张图片的缩略图。点击缩略图，即可在聊天界面上预览图片。要预览其他文件，请点击 **View Contents**，然后点击文件名。要查看画廊，请点击卡片上的 **Open in Tab**。
+
+在预览中，点击 **Previous Item** 或 **Next Item** 即可逐项浏览整个分组，包括子分组中的内容。也可以按 `[` 或 `]` 切换。按 `Esc` 返回聊天。
 
 当智能体更改文件并重新发布该文件夹时，该文件会生成新版本，而分组保持不变。已打开的标签页无需重新加载即可显示更改。
 

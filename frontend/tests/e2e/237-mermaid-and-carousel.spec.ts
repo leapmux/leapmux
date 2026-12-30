@@ -172,8 +172,15 @@ test.describe('carousel touch navigation', () => {
     await swipe(dialog, -110)
     await expectSlide(dialog, 2)
     await test.info().attach('mobile-carousel', { body: await dialog.screenshot(), contentType: 'image/png' })
+    // A new touch during vertical momentum stops that scroll before it can move the deck.
+    const slide = dialog.locator('[data-carousel-slide="1"]')
+    const scroll = await slide.evaluateHandle(el => ({
+      done: new Promise<void>(resolve => el.addEventListener('scrollend', () => resolve(), { once: true })),
+    }))
     await swipe(dialog, 4, -170)
-    await expect.poll(() => dialog.locator('[data-carousel-slide="1"]').evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await expect.poll(() => slide.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    await scroll.evaluate(state => state.done)
+    await scroll.dispose()
     await expectSlide(dialog, 2)
     await swipe(dialog, 110)
     await expectSlide(dialog, 1)

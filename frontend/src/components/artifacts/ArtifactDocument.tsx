@@ -103,6 +103,7 @@ export function ArtifactDocument(props: {
   body: ArtifactBody
   document: ArtifactDocumentValue | undefined
   visible: boolean
+  carouselTabActive?: boolean
   dataOnly?: boolean
   inline?: boolean | undefined
   premeasureMode?: boolean | undefined
@@ -211,6 +212,9 @@ export function ArtifactDocument(props: {
                 : undefined}
               context={{
                 blockKeyPrefix: 'document:',
+                get carouselTabActive() {
+                  return props.body.revision.kind === ArtifactKind.CAROUSEL && props.visible && props.carouselTabActive
+                },
                 imageScope: revisionId()
                   ? `artifact:${revisionId()}`
                   : `artifact-instance:${fallbackScopeId}`,

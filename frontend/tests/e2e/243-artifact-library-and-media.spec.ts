@@ -172,6 +172,44 @@ test('plays long GIFs on request in chat, in a tab and when comparing two revisi
   await checkPlayback(visibleOnly(page.getByTestId('artifact-raster-compare')), 2)
 })
 
+test('steps through a published carousel with brackets in the tab and expanded viewer', async ({ page, authenticatedWorkspace, agentWorkingDir, modelScript }) => {
+  void authenticatedWorkspace
+  await writeFile(join(agentWorkingDir, 'deck.md'), 'Intro\n<!-- slide -->\nSecond slide\n<!-- slide -->\nConclusion')
+  const step = await modelScript.queue({
+    toolCalls: [
+      bashToolCall(AgentProvider.CLAUDE_CODE, 'publish-deck', `${executable} artifact publish deck.md --kind carousel --title "Review slides"`),
+    ],
+  }, { text: 'Published the slides.' })
+  await sendMessage(page, modelScript.prompt('Publish the review slides.'))
+  await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+  await modelScript.waitForSteps(step + 2)
+  await waitForAgentIdle(page)
+  const viewer = artifactViewer(page, 'Review slides')
+  await viewer.getByRole('button', { name: 'Open in Tab', exact: true }).click()
+  await expect(viewer.getByTestId('artifact-tab-header')).toBeVisible()
+  const deck = viewer.getByRole('region', { name: 'Slide carousel' })
+  await expect(deck).toContainText('1 / 3')
+  await page.keyboard.press(']')
+  await expect(deck).toContainText('2 / 3')
+  await deck.getByRole('button', { name: 'Expand Slides' }).click()
+  const dialog = page.getByTestId('carousel-expand-dialog')
+  await expect(dialog).toContainText('2 / 3')
+  await page.keyboard.press('[')
+  await expect(dialog).toContainText('1 / 3')
+  await page.keyboard.press(']')
+  await expect(dialog).toContainText('2 / 3')
+  await dialog.getByRole('button', { name: 'Search Slides' }).click()
+  await page.keyboard.press(']')
+  await expect(dialog.getByRole('searchbox')).toHaveValue(']')
+  await expect(dialog).toContainText('2 / 3')
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByRole('searchbox')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await page.keyboard.press('[')
+  await expect(deck).toContainText('1 / 3')
+})
+
 test('opens the published Mermaid version from its expanded preview', async ({ page, authenticatedWorkspace, agentWorkingDir, modelScript }) => {
   void authenticatedWorkspace
   await writeFile(join(agentWorkingDir, 'flow.mmd'), 'graph LR\n  Build --> Deploy')

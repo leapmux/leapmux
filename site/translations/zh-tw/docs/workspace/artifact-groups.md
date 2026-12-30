@@ -3,7 +3,7 @@ title: "Artifact 群組"
 description: "將代理程式產生的相關螢幕擷取畫面、報告與表格保留在同一個群組中。您可以依序瀏覽圖庫、下載為 ZIP 檔案，以及發布資料夾。"
 type: docs
 weight: 12
-source_blob: 09abc3f0854b61418b5707f74590221388b9e049
+source_blob: 746bdeb6b7be52530ecd413f2475172ad96e201e
 ---
 
 **artifact 群組**是存放相關 [artifact](/docs/workspace/artifacts/) 的資料夾，例如一次測試執行的螢幕擷取畫面與報告。群組中可以包含子群組，其中的每個 artifact 都會保留各自的版本。
@@ -16,7 +16,9 @@ source_blob: 09abc3f0854b61418b5707f74590221388b9e049
    Take screenshots of each checkout step on a desktop and on a phone, and publish them as one artifact group.
    ```
 
-2. 聊天中會出現一張代表整個群組的卡片，並顯示前幾張圖片的縮圖。按一下 **Open in Tab** 即可檢視圖庫，或按一下縮圖以開啟該圖片。
+2. 聊天中會出現一張代表整個群組的卡片，並顯示前幾張圖片的縮圖。按一下縮圖，即可在聊天畫面上預覽圖片。若要預覽其他檔案，請按一下 **View Contents**，再按一下檔案名稱。若要檢視圖庫，請按一下卡片上的 **Open in Tab**。
+
+在預覽中，按一下 **Previous Item** 或 **Next Item**，即可依序瀏覽整個群組，包括子群組中的項目。也可以按 `[` 或 `]` 切換項目。按 `Esc` 返回聊天。
 
 代理程式變更檔案並再次發布該資料夾時，該檔案會產生新版本，而群組維持不變。已開啟的分頁不需要重新載入，就會顯示這項變更。
 
