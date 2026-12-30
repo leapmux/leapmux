@@ -24,13 +24,13 @@ Click a row to see the [tunnels](/docs/machines/tunnels/) to that machine. Open 
 
 ### Change a machine's icon and color
 
-{{< screenshot src="worker-appearance-dialog" alt="The Customize Worker dialog for gpu-devbox showing a live preview with a sample checkout row, thirteen theme color swatches with orange selected, a Random button, icon category tabs, a search box, and a grid of icons" caption="Pick a theme color and any OS or Lucide icon for a machine." >}}
+{{< screenshot src="worker-appearance-dialog" alt="The Customize Worker dialog for gpu-devbox showing a live preview with a sample checkout row, thirteen theme color swatches with orange selected, a Random button, icon category tabs, a search box, and a grid of icons" caption="Pick a theme color and an icon for a machine." >}}
 
 1. Click the machine's icon in **Workers**, or open its `⋯` menu and choose **Change Icon & Color…**.
 2. Pick a color from the theme palette, or click **Random** for another color.
-3. Choose an operating system icon or search for any Lucide icon, then click **Save**.
+3. Choose an icon, then click **Save**. **OS & Devices** includes Linux distributions such as Ubuntu, Debian, and Fedora. **Server & Cloud** includes platforms such as Docker and Kubernetes. The search box searches all categories, including the full Lucide collection.
 
-The choice is stored on the machine and adapts automatically when you switch themes. You can also pass `--icon` and `--icon-color` to `leapmux daemon worker register`.
+The choice is stored on the machine and adapts automatically when you switch themes. You can also pass `--icon` and `--icon-color` to `leapmux daemon worker register`. For example, use `--icon os:ubuntu`, `--icon platform:docker`, or `--icon lucide:rocket`.
 
 When you start an agent, a terminal, or a browser tab, the **Worker** menu of the launcher selects the machine.
 

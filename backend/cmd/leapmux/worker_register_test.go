@@ -807,6 +807,19 @@ func TestRegisterWorkerPersistsDefaultAndExplicitAppearance(t *testing.T) {
 		assert.Contains(t, stdout.String(), `"color":"orange"`)
 	})
 
+	t.Run("accepts distribution and platform icons", func(t *testing.T) {
+		t.Parallel()
+		for _, icon := range []string{"os:ubuntu", "platform:docker"} {
+			_, options, err := loadWorkerRegisterCommand([]string{
+				"--hub", "https://hub.example",
+				"--data-dir", t.TempDir(),
+				"--icon", icon,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, icon, options.icon)
+		}
+	})
+
 	t.Run("explicit --icon-color neutral is accepted", func(t *testing.T) {
 		t.Parallel()
 		_, options, err := loadWorkerRegisterCommand([]string{

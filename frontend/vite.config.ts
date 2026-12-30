@@ -48,7 +48,23 @@ export default defineConfig({
   // 4096 kB: the (app) chunk (the whole one-route SPA) and lazy syntax/diff
   // chunks legitimately exceed the 500 kB default. The one-route SPA has no
   // route boundaries to split along, so the default limit only reports noise.
-  build: { sourcemap: true, chunkSizeWarningLimit: 4096 },
+  build: {
+    sourcemap: true,
+    chunkSizeWarningLimit: 4096,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Every Lucide icon has a dynamic entry in the Worker picker. Combine
+          // the icons the app also imports so startup never requests each one.
+          groups: [{
+            name: 'lucide-shared',
+            test: /lucide-solid[\\/]dist[\\/][^\\/]+[\\/]icons[\\/]/,
+            minShareCount: 2,
+          }],
+        },
+      },
+    },
+  },
   // The preview Worker loads QuickJS only after Run, via a separate ESM chunk.
   // Reject any worker chunk that imports back from its own entry chunk
   // (WebKit Bug #324459 evaluates module worker entries twice in Safari / WKWebView).

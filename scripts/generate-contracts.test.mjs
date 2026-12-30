@@ -49,6 +49,7 @@ import {
   checkValidate,
   checkWire,
   checkWordSlugs,
+  checkWorkerAppearance,
   checkWorkerVocab,
   ContractError,
   deriveWire,
@@ -4272,6 +4273,19 @@ describe('checkSessionInfo', () => {
 } as const
 
 export type TurnRetryOfferField = typeof TURN_RETRY_OFFER_FIELD[keyof typeof TURN_RETRY_OFFER_FIELD]`)
+  })
+})
+
+describe('checkWorkerAppearance', () => {
+  it('checks the full built-in icon ID against the limit, including its prefix', () => {
+    const contract = readContract('worker-appearance')
+    const colors = Object.keys(contract.colors)
+    const prefix = contract.prefixes.platform
+    const id = prefix + 'a'.repeat(contract.maxIconLength - prefix.length)
+    contract.customIcons.push(id)
+    expect(() => checkWorkerAppearance(contract, colors)).not.toThrow()
+    contract.customIcons.push(`${id}b`)
+    expectContractError(() => checkWorkerAppearance(contract, colors), 'exceeds maxIconLength')
   })
 })
 

@@ -11,10 +11,11 @@
     "prefixes": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["os", "lucide"],
+      "required": ["os", "platform", "lucide"],
       "properties": {
-        "os": { "type": "string", "pattern": "^[a-z]+:$" },
-        "lucide": { "type": "string", "pattern": "^[a-z]+:$" }
+        "os": { "const": "os:" },
+        "platform": { "const": "platform:" },
+        "lucide": { "const": "lucide:" }
       }
     },
     "osIcons": {
@@ -32,7 +33,7 @@
       "type": "array",
       "minItems": 1,
       "uniqueItems": true,
-      "items": { "type": "string", "pattern": "^os:[a-z0-9-]+$" }
+      "items": { "type": "string", "pattern": "^(os|platform):[a-z][a-z0-9-]*$" }
     },
     "maxIconLength": { "type": "integer", "minimum": 16, "maximum": 128 },
     "colors": {

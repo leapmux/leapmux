@@ -9,6 +9,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createComponent, createMemo, createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerBrands } from '~/components/common/workerBrands'
 import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
 import { RpcErrorReason, RpcErrorSchema } from '~/generated/proto/leapmux/v1/channel_pb'
 import { SshBinarySource, SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -108,7 +109,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
     fetchWorkerInfo: (...a: unknown[]) => mockFetchWorkerInfo(...a),
     getName: (id: string) => (mockWorkerInfo(id) as { name?: string } | null)?.name ?? '',
     getOs: (id: string) => (mockWorkerInfo(id) as { os?: string } | null)?.os ?? '',
-    getAppearance: () => null,
+    getAppearance: (id: string) => mockWorkerInfo(id),
     applyIdentity: (...a: unknown[]) => mockApplyRenamed(...a),
     removeName: (...a: unknown[]) => mockRemoveName(...a),
     pruneNames: (...a: unknown[]) => mockPruneNames(...a),
@@ -244,6 +245,28 @@ describe('useWorkerSection', () => {
       expect(mockListWorkers).toHaveBeenCalledTimes(1)
       expect(s.workers().map(w => w.id)).toEqual(['w1'])
       dispose()
+    })
+  })
+
+  it('preloads the assigned icon of a listed Worker before the sidebar renders', async () => {
+    const assigned = vi.spyOn(workerBrands['os:nixos'], 'load')
+    const unused = vi.spyOn(workerBrands['os:debian'], 'load')
+    const [appearance, setAppearance] = createSignal<{ icon: string }>()
+    mockWorkerInfo.mockImplementation(appearance)
+    await createRoot(async (dispose) => {
+      try {
+        mount()
+        await flush()
+        expect(assigned).not.toHaveBeenCalled()
+        setAppearance({ icon: 'os:nixos' })
+        expect(assigned).toHaveBeenCalledOnce()
+        expect(unused).not.toHaveBeenCalled()
+      }
+      finally {
+        assigned.mockRestore()
+        unused.mockRestore()
+        dispose()
+      }
     })
   })
 

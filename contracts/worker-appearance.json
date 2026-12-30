@@ -1,7 +1,8 @@
 {
-  "_readme": "Single source of truth for Worker icon and theme-palette color vocabulary shared across Go and TypeScript. Every Worker icon ID uses an explicit pack prefix (`os:{linux,macos,windows}` for built-in OS icons, `lucide:<kebab-name>` for Lucide icons) so future icon packs can be added without collisions. `colors` follows the display order of the swatches. It maps every WorkerColor proto enum value to its slug, human label, and whether registration may assign it randomly; `task generate-contracts` verifies 1:1 coverage against the WorkerColor enum in worker_system.proto.",
+  "_readme": "Single source of truth for Worker icon and theme-palette color vocabulary shared across Go and TypeScript. The built-in icons use `os:` for operating systems and distributions and `platform:` for infrastructure. Only the IDs in `customIcons` belong to these packs. The Lucide catalog uses `lucide:<kebab-name>`. `colors` follows the display order of the swatches. It maps every WorkerColor proto enum value to its slug, human label, and whether registration may assign it randomly; `task generate-contracts` verifies 1:1 coverage against the WorkerColor enum in worker_system.proto.",
   "prefixes": {
     "os": "os:",
+    "platform": "platform:",
     "lucide": "lucide:"
   },
   "osIcons": {
@@ -13,7 +14,27 @@
   "customIcons": [
     "os:linux",
     "os:macos",
-    "os:windows"
+    "os:windows",
+    "os:ubuntu",
+    "os:debian",
+    "os:fedora",
+    "os:arch-linux",
+    "os:alpine-linux",
+    "os:linux-mint",
+    "os:nixos",
+    "os:red-hat",
+    "os:rocky-linux",
+    "os:opensuse",
+    "os:gentoo",
+    "os:manjaro",
+    "os:pop-os",
+    "os:raspberry-pi",
+    "platform:docker",
+    "platform:kubernetes",
+    "platform:proxmox",
+    "platform:aws",
+    "platform:azure",
+    "platform:digitalocean"
   ],
   "maxIconLength": 71,
   "colors": {

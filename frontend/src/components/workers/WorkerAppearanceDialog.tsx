@@ -13,16 +13,20 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { Tooltip } from '~/components/common/Tooltip'
+import { workerBrands } from '~/components/common/workerBrands'
 import { defaultIconForOs, getLoadedLucideCatalog, loadLucideCatalog, WorkerIcon } from '~/components/common/WorkerIcon'
 import {
   WORKER_COLOR_LABEL,
   WORKER_COLORS_ORDERED,
   WORKER_COLORS_RANDOM_ELIGIBLE,
+  WORKER_ICON_PREFIX_OS,
+  WORKER_ICON_PREFIX_PLATFORM,
   WORKER_OS_ICON_DARWIN,
   WORKER_OS_ICON_LINUX,
   WORKER_OS_ICON_WINDOWS,
 } from '~/generated/contracts/worker-appearance'
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { createRevealed } from '~/hooks/createRevealed'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { nextRovingValue } from '~/lib/rovingFocus'
 import { matchesWords, searchWords } from '~/lib/wordSearch'
@@ -42,17 +46,28 @@ interface PickerIconItem {
 const MAX_VISIBLE_ICONS = 200
 
 const OS_ITEMS: readonly PickerIconItem[] = [
-  { id: WORKER_OS_ICON_LINUX, label: 'Linux', searchText: 'linux tux ubuntu debian fedora arch penguin os' },
+  { id: WORKER_OS_ICON_LINUX, label: 'Linux', searchText: 'linux tux penguin os' },
   { id: WORKER_OS_ICON_DARWIN, label: 'macOS', searchText: 'macos mac apple darwin osx os' },
   { id: WORKER_OS_ICON_WINDOWS, label: 'Windows', searchText: 'windows win win32 microsoft os' },
 ]
+
+const brands = Object.entries(workerBrands).map(([id, brand]) => ({
+  id,
+  label: brand.label,
+  searchText: `${id} ${brand.aliases}`,
+  suggested: 'suggested' in brand && brand.suggested,
+}))
+const builtInItems = [...OS_ITEMS, ...brands]
+const suggestedItems = [...OS_ITEMS, ...brands.filter(item => item.suggested)]
+const deviceItems = builtInItems.filter(item => item.id.startsWith(WORKER_ICON_PREFIX_OS))
+const platformItems = brands.filter(item => item.id.startsWith(WORKER_ICON_PREFIX_PLATFORM))
 
 const SUGGESTED_LUCIDE_NAMES = [
   'server',
   'laptop',
   'monitor',
   'cpu',
-  'microchip',
+  'gpu',
   'terminal',
   'cloud',
   'container',
@@ -107,6 +122,7 @@ const OS_DEVICE_LUCIDE_NAMES = [
 const SERVER_CLOUD_LUCIDE_NAMES = [
   'server',
   'server-cog',
+  'server-nas',
   'cloud',
   'cloud-cog',
   'container',
@@ -182,7 +198,7 @@ function getIndexedLucideCatalog(entries: readonly LucideCatalogEntry[] | null):
   }
   const built: IndexedLucideCatalog = {
     byName,
-    allItems: [...OS_ITEMS, ...lucideItems],
+    allItems: [...builtInItems, ...lucideItems],
   }
   indexedCatalogCache.set(entries, built)
   return built
@@ -232,7 +248,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
 
   const catalogLoaded = () => getLoadedLucideCatalog() !== null
   const indexedCatalog = createMemo(() => getIndexedLucideCatalog(getLoadedLucideCatalog()))
-  const allItems = (): readonly PickerIconItem[] => indexedCatalog()?.allItems ?? OS_ITEMS
+  const allItems = (): readonly PickerIconItem[] => indexedCatalog()?.allItems ?? builtInItems
 
   const categoryItems = createMemo<readonly PickerIconItem[]>(() => {
     const map = indexedCatalog()?.byName
@@ -249,11 +265,11 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
     }
     switch (category()) {
       case 'suggested':
-        return [...OS_ITEMS, ...pick(SUGGESTED_LUCIDE_NAMES)]
+        return [...suggestedItems, ...pick(SUGGESTED_LUCIDE_NAMES)]
       case 'os-devices':
-        return [...OS_ITEMS, ...pick(OS_DEVICE_LUCIDE_NAMES)]
+        return [...deviceItems, ...pick(OS_DEVICE_LUCIDE_NAMES)]
       case 'server-cloud':
-        return pick(SERVER_CLOUD_LUCIDE_NAMES)
+        return [...platformItems, ...pick(SERVER_CLOUD_LUCIDE_NAMES)]
       case 'all':
         return allItems()
     }
@@ -263,7 +279,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
     const words = searchWords(query())
     if (words.length === 0)
       return categoryItems()
-    // Searching always searches across all icons (OS + full Lucide catalog).
+    // Search every pack even when a category is selected.
     return allItems().filter(item => matchesWords(words, item.label, item.searchText))
   })
 
@@ -531,11 +547,13 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                   >
                     <For each={visibleItems()}>
                       {(item, index) => {
+                        const { observe, revealed } = createRevealed({ waitForViewport: true })
                         const isSelected = () => selectedIcon() === item.id
                         return (
                           <Tooltip text={item.label} showWhen="always">
                             <button
                               ref={(el) => {
+                                observe(el)
                                 tileRefs.set(item.id, el)
                                 onCleanup(() => {
                                   if (tileRefs.get(item.id) === el)
@@ -555,11 +573,9 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                               onClick={() => setSelectedIcon(item.id)}
                               onKeyDown={e => handleGridKeyDown(e, index())}
                             >
-                              <WorkerIcon
-                                icon={item.id}
-                                color={selectedColor()}
-                                size="md"
-                              />
+                              <Show when={revealed()}>
+                                <WorkerIcon icon={item.id} color={selectedColor()} size="md" />
+                              </Show>
                             </button>
                           </Tooltip>
                         )

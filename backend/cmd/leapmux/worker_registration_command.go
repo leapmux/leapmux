@@ -173,7 +173,7 @@ func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
 	fs.StringVar(&f.hubURL, "hub", "", "URL of the Hub to register with: http[s]://..., unix:<socket-path>, or npipe:<pipe-name>")
 	cli.MarkRequired(fs, "hub")
 	fs.StringVar(&f.name, "name", "", "Worker display name (default: hostname)")
-	fs.StringVar(&f.icon, "icon", "", "Worker icon ID (default: OS icon, e.g. os:linux, os:macos, os:windows, or lucide:rocket)")
+	fs.StringVar(&f.icon, "icon", "", "Worker icon ID, such as os:linux, os:ubuntu, platform:docker, or lucide:rocket (default: OS icon)")
 	fs.StringVar(&f.color, "icon-color", "", "Worker icon color ("+contracts.WorkerColorAcceptedTokens+"). The default is a random color except neutral.")
 	f.credential = registerWorkerCredentialFlags(fs, hub.DefaultRegistrationDeadline)
 	return f
@@ -194,7 +194,7 @@ func (f *workerRegisterFlags) load(fs *pflag.FlagSet) (*config.Config, workerReg
 	}
 	if fs.Changed("icon") {
 		if err := workerdb.ValidateWorkerIcon(f.icon); err != nil {
-			return nil, options, cli.Usagef("--icon: %v", err).WithHint("use os:linux, os:macos, os:windows, or lucide:<icon-name>")
+			return nil, options, cli.Usagef("--icon: %v", err).WithHint("use a built-in icon such as os:ubuntu or platform:docker, or use lucide:<icon-name>")
 		}
 		options.icon = f.icon
 	}

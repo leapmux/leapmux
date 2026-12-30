@@ -2105,6 +2105,8 @@ export function checkWorkerAppearance(c, colorEnumValues) {
       eligibleCount++
   }
   mustBe(eligibleCount > 0, 'worker-appearance.json', 'at least one color must be randomEligible')
+  for (const icon of c.customIcons)
+    mustBe(icon.length <= c.maxIconLength, 'worker-appearance.json', `icon ${icon} exceeds maxIconLength`)
   const customSet = new Set(c.customIcons)
   for (const key of ['linux', 'darwin', 'windows'])
     mustBe(customSet.has(c.osIcons[key]), 'worker-appearance.json', `osIcons.${key} (${c.osIcons[key]}) must appear in customIcons`)
@@ -2149,8 +2151,9 @@ import leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 // Worker icon pack prefixes, OS defaults, and WorkerColor wire vocabulary,
 // generated from contracts/worker-appearance.json.
 const (
-\tWorkerIconPrefixOS     = ${jsonString(c.prefixes.os)}
-\tWorkerIconPrefixLucide = ${jsonString(c.prefixes.lucide)}
+\tWorkerIconPrefixOS       = ${jsonString(c.prefixes.os)}
+\tWorkerIconPrefixPlatform = ${jsonString(c.prefixes.platform)}
+\tWorkerIconPrefixLucide   = ${jsonString(c.prefixes.lucide)}
 
 \tWorkerOSIconLinux    = ${jsonString(c.osIcons.linux)}
 \tWorkerOSIconDarwin   = ${jsonString(c.osIcons.darwin)}
@@ -2162,7 +2165,7 @@ const (
 \tWorkerColorAcceptedTokens = ${jsonString(accepted)}
 )
 
-// WorkerCustomIcons lists the built-in OS icon IDs.
+// WorkerCustomIcons lists the built-in OS and platform icon IDs.
 var WorkerCustomIcons = []string{
 ${c.customIcons.map(id => `\t${jsonString(id)},`).join('\n')}
 }
@@ -2202,6 +2205,7 @@ import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 export type WorkerColorSlug = ${slugUnion}
 
 export const WORKER_ICON_PREFIX_OS = ${jsonString(c.prefixes.os)} as const
+export const WORKER_ICON_PREFIX_PLATFORM = ${jsonString(c.prefixes.platform)} as const
 export const WORKER_ICON_PREFIX_LUCIDE = ${jsonString(c.prefixes.lucide)} as const
 
 export const WORKER_OS_ICON_LINUX = ${jsonString(c.osIcons.linux)} as const

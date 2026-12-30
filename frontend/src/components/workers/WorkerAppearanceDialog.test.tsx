@@ -71,6 +71,43 @@ describe('WorkerAppearanceDialog', () => {
     })
   })
 
+  it('groups the built-in marks and searches by distribution and platform aliases', () => {
+    const view = render(() => <WorkerAppearanceDialog workerId="w1" workerName="GPU Box" online onClose={vi.fn()} />)
+    const option = (id: string) => view.queryByTestId(`worker-icon-option-${id}`)
+    expect(option('os:ubuntu')).toBeVisible()
+    expect(option('platform:docker')).toBeVisible()
+    expect(option('os:red-hat')).toBeVisible()
+    expect(option('lucide:gpu')).toBeVisible()
+    fireEvent.click(view.getByRole('radio', { name: 'OS & Devices' }))
+    expect(option('os:nixos')).toBeVisible()
+    expect(option('platform:docker')).toBeNull()
+    fireEvent.click(view.getByRole('radio', { name: 'Server & Cloud' }))
+    expect(option('os:nixos')).toBeNull()
+    expect(option('platform:proxmox')).toBeVisible()
+    fireEvent.click(view.getByRole('radio', { name: 'All Icons' }))
+    expect(option('os:nixos')).toBeVisible()
+    expect(option('platform:proxmox')).toBeVisible()
+    const search = view.getByTestId('worker-icon-search')
+    for (const [query, id] of [
+      ['debian', 'os:debian'],
+      ['RHEL', 'os:red-hat'],
+      ['archlinux', 'os:arch-linux'],
+      ['distro alpine', 'os:alpine-linux'],
+      ['k8s', 'platform:kubernetes'],
+      ['gcp', 'lucide:cloud'],
+      ['podman', 'lucide:container'],
+      ['hetzner', 'lucide:square-letter-h'],
+      ['truenas', 'lucide:server-nas'],
+      ['ec2', 'platform:aws'],
+      ['azure', 'platform:azure'],
+      ['docker', 'platform:docker'],
+    ] as const) {
+      fireEvent.input(search, { target: { value: query } })
+      expect(option(id), query).toBeVisible()
+      expect(view.container.querySelectorAll('[data-testid^="worker-icon-option-"]'), query).toHaveLength(1)
+    }
+  })
+
   it('shows empty state on unmatched search, picks a different chromatic color on Random, and surfaces save errors', async () => {
     mockSyncAppearance.mockRejectedValueOnce(new Error('network down'))
     const onClose = vi.fn()
@@ -143,10 +180,7 @@ describe('WorkerAppearanceDialog', () => {
     // Failed catalog load surfaces Retry button and recovers when clicked.
     const loader = vi.fn()
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({
-        catalog: [{ id: 'lucide:rocket', name: 'rocket', aliases: 'launch' }],
-        nodes: new Map([['lucide:rocket', [['path', { d: 'M1 1h2v2z' }]]]]),
-      })
+      .mockResolvedValueOnce([{ id: 'lucide:rocket', name: 'rocket', aliases: 'launch', load: () => import('lucide-solid/icons/rocket') }])
     setLucideCatalogLoaderForTests(loader)
     try {
       const view = render(() => (
@@ -161,6 +195,9 @@ describe('WorkerAppearanceDialog', () => {
       await waitFor(() => {
         expect(view.getByTestId('worker-icon-retry')).toBeTruthy()
       })
+      fireEvent.input(view.getByTestId('worker-icon-search'), { target: { value: 'ubuntu' } })
+      expect(view.getByTestId('worker-icon-option-os:ubuntu')).toBeVisible()
+      fireEvent.input(view.getByTestId('worker-icon-search'), { target: { value: 'rocket' } })
       fireEvent.click(view.getByTestId('worker-icon-retry'))
       await waitFor(() => {
         expect(view.getByTestId('worker-icon-option-lucide:rocket')).toBeTruthy()

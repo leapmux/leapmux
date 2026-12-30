@@ -1512,7 +1512,7 @@ async function captureSshHostViews(
         const icon = row.locator('[data-testid="worker-icon"]').first()
         const actualIcon = await icon.getAttribute('data-worker-icon')
         const actualColor = await icon.getAttribute('data-worker-color')
-        return actualIcon === iconId && actualColor === colorSlug
+        return actualIcon === iconId && actualColor === colorSlug && await icon.getAttribute('data-worker-icon-ready') === 'true'
       }, 10_000)
     }
     await customizeWorker('Local', 'os:macos', 'teal')
@@ -1553,6 +1553,7 @@ async function captureSshHostViews(
     const appearanceDialog = p.locator('[data-testid="worker-appearance-dialog"]').first()
     await appearanceDialog.waitFor({ state: 'visible', timeout: 10_000 })
     await appearanceDialog.locator('[data-testid="worker-icon-option-lucide:cpu"]').waitFor({ state: 'visible', timeout: 15_000 })
+    await appearanceDialog.locator('[data-testid^="worker-icon-option-"]:not(:has([data-worker-icon-ready="true"]))').first().waitFor({ state: 'detached', timeout: 15_000 })
     // Move focus off the search input so the dialog looks balanced without an active caret ring.
     await appearanceDialog.locator('[data-testid="worker-color-swatch-orange"]').focus()
     await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
