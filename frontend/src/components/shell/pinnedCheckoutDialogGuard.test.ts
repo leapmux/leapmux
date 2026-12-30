@@ -3,8 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { workerPrivate } from '~/api/workerRpc'
-import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
-import { CheckoutPinState, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { CheckoutPinGitDetailsSchema, CheckoutPinState, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { generateId } from '~/lib/sync/id'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
@@ -23,15 +22,16 @@ vi.mock('~/api/workerRpc', () => ({
     resolveCheckoutPins: vi.fn(),
   },
   workerGit: {
-    getGitInfo: vi.fn(async () => create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/repo',
-      repoDirName: 'repo',
-      currentBranch: 'main',
-    })),
+    resolveCheckoutRoots: vi.fn(),
     getGitFileStatus: vi.fn(),
   },
 }))
+
+const repoGit = create(CheckoutPinGitDetailsSchema, {
+  repoRoot: '/repo',
+  repoLabel: 'repo',
+  branchName: 'main',
+})
 
 function addConfirmedPin(
   harness: Parameters<typeof seedWorkspace>[0],
@@ -68,7 +68,7 @@ describe('openPinnedCheckoutDialog and usePinnedCheckoutDialogGuard', () => {
     addConfirmedPin(harness, workspaceId, pinId, workerId)
 
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo' }],
+      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo', git: repoGit }],
     })
     const recheck = deferred<typeof ready>()
     vi.mocked(workerPrivate.resolveCheckoutPins)
@@ -110,7 +110,7 @@ describe('openPinnedCheckoutDialog and usePinnedCheckoutDialogGuard', () => {
     const [visible, setVisible] = createSignal(true)
 
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo' }],
+      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo', git: repoGit }],
     })
     const recheck = deferred<typeof ready>()
     vi.mocked(workerPrivate.resolveCheckoutPins)
@@ -151,7 +151,7 @@ describe('openPinnedCheckoutDialog and usePinnedCheckoutDialogGuard', () => {
     addConfirmedPin(harness, workspaceId, pinId, workerId)
 
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo' }],
+      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo', git: repoGit }],
     })
     const replaced = create(ResolveCheckoutPinsResponseSchema, {
       locations: [{ pinId, state: CheckoutPinState.REPLACED, path: '/repo' }],
@@ -192,7 +192,7 @@ describe('openPinnedCheckoutDialog and usePinnedCheckoutDialogGuard', () => {
     addConfirmedPin(harness, workspaceId, pinId, workerId)
 
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo' }],
+      locations: [{ pinId, state: CheckoutPinState.READY, path: '/repo', git: repoGit }],
     })
     const refreshed = deferred<typeof ready>()
     const failingRecheck = deferred<typeof ready>()
@@ -250,7 +250,7 @@ describe('openPinnedCheckoutDialog and usePinnedCheckoutDialogGuard', () => {
     vi.mocked(workerPrivate.resolveCheckoutPins).mockResolvedValueOnce(create(ResolveCheckoutPinsResponseSchema, {
       locations: [
         { pinId: missingPin, state: CheckoutPinState.MISSING, path: '/missing' },
-        { pinId: readyPin, state: CheckoutPinState.READY, path: '/repo' },
+        { pinId: readyPin, state: CheckoutPinState.READY, path: '/repo', git: repoGit },
       ],
     }))
 

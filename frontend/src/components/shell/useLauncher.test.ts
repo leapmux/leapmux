@@ -4,16 +4,15 @@ import { createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { sectionClient, workspaceClient } from '~/api/clients'
-import { workerAgent, workerGit, workerPrivate, workerTerminal } from '~/api/workerRpc'
+import { workerAgent, workerPrivate, workerTerminal } from '~/api/workerRpc'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import * as toast from '~/components/common/Toast'
 import { rememberStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { AgentStatus, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { CheckoutPinState, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { CheckoutPinGitDetailsSchema, CheckoutPinState, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
@@ -1613,19 +1612,22 @@ describe('launch eligibility', () => {
     const workerId = generateId()
     const pinId = generateId()
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+      locations: [{
+        pinId,
+        state: CheckoutPinState.READY,
+        path: '/srv/leapmux',
+        git: create(CheckoutPinGitDetailsSchema, {
+          repoRoot: '/srv/leapmux',
+          repoLabel: 'leapmux',
+          branchName: 'main',
+        }),
+      }],
     })
     const recheck = deferred<typeof ready>()
     vi.spyOn(workerPrivate, 'resolveCheckoutPins')
       .mockResolvedValueOnce(ready)
       .mockRejectedValueOnce(new Error('transient reconnect failure'))
       .mockReturnValueOnce(recheck.promise)
-    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/srv/leapmux',
-      repoDirName: 'leapmux',
-      currentBranch: 'main',
-    }))
 
     harness.mutateConfirmed(state => ({
       ...state,
@@ -1663,7 +1665,16 @@ describe('launch eligibility', () => {
     const workerId = generateId()
     const pinId = generateId()
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+      locations: [{
+        pinId,
+        state: CheckoutPinState.READY,
+        path: '/srv/leapmux',
+        git: create(CheckoutPinGitDetailsSchema, {
+          repoRoot: '/srv/leapmux',
+          repoLabel: 'leapmux',
+          branchName: 'main',
+        }),
+      }],
     })
     const replaced = create(ResolveCheckoutPinsResponseSchema, {
       locations: [{ pinId, state: CheckoutPinState.REPLACED, path: '/srv/leapmux' }],
@@ -1671,12 +1682,6 @@ describe('launch eligibility', () => {
     vi.spyOn(workerPrivate, 'resolveCheckoutPins')
       .mockResolvedValueOnce(replaced)
       .mockResolvedValueOnce(ready)
-    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/srv/leapmux',
-      repoDirName: 'leapmux',
-      currentBranch: 'main',
-    }))
 
     harness.mutateConfirmed(state => ({
       ...state,
@@ -1718,7 +1723,16 @@ describe('launch eligibility', () => {
     const workerId = generateId()
     const pinId = generateId()
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+      locations: [{
+        pinId,
+        state: CheckoutPinState.READY,
+        path: '/srv/leapmux',
+        git: create(CheckoutPinGitDetailsSchema, {
+          repoRoot: '/srv/leapmux',
+          repoLabel: 'leapmux',
+          branchName: 'main',
+        }),
+      }],
     })
     vi.spyOn(workerPrivate, 'resolveCheckoutPins')
       .mockResolvedValueOnce(ready)
@@ -1726,12 +1740,6 @@ describe('launch eligibility', () => {
       .mockResolvedValueOnce(ready)
       .mockRejectedValueOnce(new Error('transient 2'))
       .mockResolvedValueOnce(ready)
-    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/srv/leapmux',
-      repoDirName: 'leapmux',
-      currentBranch: 'main',
-    }))
 
     harness.mutateConfirmed(state => ({
       ...state,

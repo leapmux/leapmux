@@ -360,7 +360,7 @@ async function expectCreationButtons(header: Locator, form: 'words' | 'icons'): 
   await expect(scratch.locator('.lucide-box')).toBeVisible()
   await expect(workspace.getByText('New Workspace', { exact: true })).toBeVisible({ visible: words })
   await expect(workspace.locator('.lucide-plus')).toBeVisible()
-  const title = header.getByText('Workspaces', { exact: true })
+  const title = header.locator(':scope > span', { hasText: /^Workspaces$/ })
   expect(await title.evaluate(el => el.scrollWidth <= el.clientWidth), 'the Workspaces title fits').toBe(true)
 }
 

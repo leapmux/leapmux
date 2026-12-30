@@ -342,7 +342,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     if (existing)
       return existing
     if (state === 'loading' || state === 'unknown')
-      return resolvePins([id])
+      return resolvePins([id], true)
     return Promise.resolve()
   }
 

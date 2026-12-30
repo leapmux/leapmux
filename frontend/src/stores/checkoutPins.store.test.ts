@@ -665,7 +665,16 @@ describe('pin inspection', () => {
     function readyResponse() {
       return create(ResolveCheckoutPinsResponseSchema, {
         locations: [
-          { pinId, state: CheckoutPinState.READY, path: '/repo' },
+          {
+            pinId,
+            state: CheckoutPinState.READY,
+            path: '/repo',
+            git: create(CheckoutPinGitDetailsSchema, {
+              repoRoot: '/repo',
+              repoLabel: 'repo',
+              branchName: 'main',
+            }),
+          },
         ],
       })
     }
@@ -674,19 +683,6 @@ describe('pin inspection', () => {
       .mockResolvedValueOnce(readyResponse())
       .mockRejectedValueOnce(new Error('transient reconnect error'))
       .mockReturnValueOnce(recovery.promise)
-    vi.mocked(workerGit.getGitInfo)
-      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
-        isGitRepo: true,
-        repoRoot: '/repo',
-        repoDirName: 'repo',
-        currentBranch: 'main',
-      }))
-      .mockResolvedValueOnce(create(GetGitInfoResponseSchema, {
-        isGitRepo: true,
-        repoRoot: '/repo',
-        repoDirName: 'repo',
-        currentBranch: 'main',
-      }))
 
     const pins = createCheckoutPinsStore({
       online: () => true,
@@ -736,7 +732,16 @@ describe('pin inspection', () => {
     function readyResponse() {
       return create(ResolveCheckoutPinsResponseSchema, {
         locations: [
-          { pinId, state: CheckoutPinState.READY, path: '/repo' },
+          {
+            pinId,
+            state: CheckoutPinState.READY,
+            path: '/repo',
+            git: create(CheckoutPinGitDetailsSchema, {
+              repoRoot: '/repo',
+              repoLabel: 'repo',
+              branchName: 'main',
+            }),
+          },
         ],
       })
     }
@@ -744,12 +749,6 @@ describe('pin inspection', () => {
     vi.mocked(workerPrivate.resolveCheckoutPins)
       .mockResolvedValueOnce(readyResponse())
       .mockReturnValueOnce(pending.promise)
-    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/repo',
-      repoDirName: 'repo',
-      currentBranch: 'main',
-    }))
 
     const pins = createCheckoutPinsStore({
       online: () => true,
@@ -832,7 +831,16 @@ describe('pin inspection', () => {
 
     const readyResponse = create(ResolveCheckoutPinsResponseSchema, {
       locations: [
-        { pinId, state: CheckoutPinState.READY, path: '/repo' },
+        {
+          pinId,
+          state: CheckoutPinState.READY,
+          path: '/repo',
+          git: create(CheckoutPinGitDetailsSchema, {
+            repoRoot: '/repo',
+            repoLabel: 'repo',
+            branchName: 'main',
+          }),
+        },
       ],
     })
     const held = deferred<typeof readyResponse>()
@@ -842,12 +850,6 @@ describe('pin inspection', () => {
       .mockRejectedValueOnce(new Error('transient error'))
       .mockResolvedValueOnce(readyResponse)
       .mockReturnValueOnce(held.promise)
-    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/repo',
-      repoDirName: 'repo',
-      currentBranch: 'main',
-    }))
 
     const pins = createCheckoutPinsStore({
       online: () => true,
@@ -898,19 +900,22 @@ describe('pin inspection', () => {
 
     const readyResponse = create(ResolveCheckoutPinsResponseSchema, {
       locations: [
-        { pinId, state: CheckoutPinState.READY, path: '/repo' },
+        {
+          pinId,
+          state: CheckoutPinState.READY,
+          path: '/repo',
+          git: create(CheckoutPinGitDetailsSchema, {
+            repoRoot: '/repo',
+            repoLabel: 'repo',
+            branchName: 'main',
+          }),
+        },
       ],
     })
     vi.mocked(workerPrivate.resolveCheckoutPins)
       .mockResolvedValueOnce(readyResponse)
       .mockRejectedValueOnce(new Error('transient'))
       .mockResolvedValueOnce(readyResponse)
-    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/repo',
-      repoDirName: 'repo',
-      currentBranch: 'main',
-    }))
 
     const pins = createCheckoutPinsStore({
       online: () => true,
@@ -938,7 +943,16 @@ describe('pin inspection', () => {
 
     const readyResponse = create(ResolveCheckoutPinsResponseSchema, {
       locations: [
-        { pinId, state: CheckoutPinState.READY, path: '/repo' },
+        {
+          pinId,
+          state: CheckoutPinState.READY,
+          path: '/repo',
+          git: create(CheckoutPinGitDetailsSchema, {
+            repoRoot: '/repo',
+            repoLabel: 'repo',
+            branchName: 'main',
+          }),
+        },
       ],
     })
     const first = deferred<typeof readyResponse>()
@@ -953,12 +967,6 @@ describe('pin inspection', () => {
       .mockReturnValueOnce(second.promise)
       .mockReturnValueOnce(third.promise)
       .mockReturnValueOnce(fourth.promise)
-    vi.mocked(workerGit.getGitInfo).mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/repo',
-      repoDirName: 'repo',
-      currentBranch: 'main',
-    }))
 
     const pins = createCheckoutPinsStore({
       online: () => true,
