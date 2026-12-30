@@ -110,6 +110,37 @@ func TestDenyDecision(t *testing.T) {
 	requireUsage(t, err, "takes no refusal")
 }
 
+func TestAnswerDecision_SelectsIndexedOptionAndChoiceEvenWithEmptyID(t *testing.T) {
+	t.Parallel()
+	perm := &leapmuxv1.ControlPrompt{
+		Kind: &leapmuxv1.ControlPrompt_Permission{
+			Permission: &leapmuxv1.PermissionPrompt{
+				Options: []*leapmuxv1.PermissionOption{
+					{OptionId: "once", Name: "Allow once"},
+					{OptionId: "", Name: "Blank ID option"},
+				},
+			},
+		},
+	}
+	gotPerm, err := answerDecision(perm, answerSpec{options: []string{"2"}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.PermissionDecision{OptionId: ""}), gotPerm)
+
+	plan := &leapmuxv1.ControlPrompt{
+		Kind: &leapmuxv1.ControlPrompt_Plan{
+			Plan: &leapmuxv1.PlanPrompt{
+				Choices: []*leapmuxv1.PlanChoice{
+					{Id: "", Label: "Approve blank", Effect: leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_APPROVE},
+					{Id: "", Label: "Refuse blank", Effect: leapmuxv1.PlanChoiceEffect_PLAN_CHOICE_EFFECT_REFUSE},
+				},
+			},
+		},
+	}
+	gotPlan, err := answerDecision(plan, answerSpec{options: []string{"2"}})
+	require.NoError(t, err)
+	requireDecision(t, decisionOf(&leapmuxv1.PlanDecision{ChoiceId: "", Approve: false}), gotPlan)
+}
+
 // writeAnswerFile writes a file for --attach, and returns its path.
 func writeAnswerFile(t *testing.T, name, content string) string {
 	t.Helper()

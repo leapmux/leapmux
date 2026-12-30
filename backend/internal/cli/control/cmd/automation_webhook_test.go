@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -407,4 +408,54 @@ func TestAutomationRelayRequiresBearerPrefix(t *testing.T) {
 
 	assert.Equal(t, http.StatusUnauthorized, postWithAuth(secretToken), "raw token without Bearer prefix must be rejected")
 	assert.Equal(t, http.StatusAccepted, postWithAuth("Bearer "+secretToken))
+}
+
+func TestAutomationEventsJSON_ExplicitHasSecretOnlyForWebhook(t *testing.T) {
+	t.Parallel()
+	spec := &v1.AutomationSpec{
+		Events: []*v1.AutomationEvent{
+			{
+				EventId: "ev-hook",
+				Title:   "Hook",
+				Kind: &v1.AutomationEvent_Webhook{
+					Webhook: &v1.AutomationWebhook{Mode: v1.AutomationWebhookMode_AUTOMATION_WEBHOOK_MODE_MAILBOX},
+				},
+			},
+			{
+				EventId: "ev-time",
+				Title:   "Cron",
+				Kind: &v1.AutomationEvent_Time{
+					Time: &v1.AutomationSchedule{Expression: "0 * * * *", TimeZone: "UTC"},
+				},
+			},
+		},
+	}
+	level := &v1.Automation{
+		Events: []*v1.AutomationEventState{
+			{
+				EventId: "ev-hook",
+				Kind: &v1.AutomationEventState_Webhook{
+					Webhook: &v1.AutomationWebhookState{HasSecret: false},
+				},
+			},
+			{EventId: "ev-time"},
+		},
+	}
+	events := automationEventsOf(level, spec)
+	require.Len(t, events, 2)
+
+	hookRaw, err := json.Marshal(events[0])
+	require.NoError(t, err)
+	var hookObj map[string]any
+	require.NoError(t, json.Unmarshal(hookRaw, &hookObj))
+	val, present := hookObj["has_secret"]
+	assert.True(t, present, "webhook event must serialize has_secret even when false")
+	assert.Equal(t, false, val)
+
+	timeRaw, err := json.Marshal(events[1])
+	require.NoError(t, err)
+	var timeObj map[string]any
+	require.NoError(t, json.Unmarshal(timeRaw, &timeObj))
+	_, present = timeObj["has_secret"]
+	assert.False(t, present, "non-webhook event must omit has_secret")
 }

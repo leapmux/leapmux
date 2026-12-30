@@ -227,4 +227,64 @@ describe('useTabDeepLink', () => {
     await Promise.resolve()
     expect(clearAfterDispose).not.toHaveBeenCalled()
   })
+
+  it('follows a failover replacement returned by loadArchivedWorkspaceOfTab', async () => {
+    let dispose!: () => void
+    const replacement = makeTab('tab-new', 'ws-arch')
+    const loadedTabs = new Map<string, Tab>()
+    const revealTab = vi.fn()
+    const clearTabParam = vi.fn()
+    const loadArchivedWorkspaceOfTab = vi.fn(async (id: string) => {
+      if (id === 'tab-old') {
+        loadedTabs.set(replacement.id, replacement)
+        return replacement.id
+      }
+      return undefined
+    })
+
+    createRoot((d) => {
+      dispose = d
+      useTabDeepLink({
+        tabId: () => 'tab-old',
+        ready: () => true,
+        findTab: id => loadedTabs.get(id),
+        loadArchivedWorkspaceOfTab,
+        revealTab,
+        clearTabParam,
+      })
+    })
+
+    await Promise.resolve()
+    expect(loadArchivedWorkspaceOfTab).toHaveBeenCalledExactlyOnceWith('tab-old')
+    expect(revealTab).toHaveBeenCalledExactlyOnceWith(replacement)
+    expect(clearTabParam).toHaveBeenCalledOnce()
+    dispose()
+  })
+
+  it('follows a failover replacement returned by resolveTabId when not in active or archived lookup', async () => {
+    let dispose!: () => void
+    const successor = makeTab('tab-successor', 'ws-active')
+    const loadedTabs = new Map<string, Tab>([['tab-successor', successor]])
+    const revealTab = vi.fn()
+    const clearTabParam = vi.fn()
+    const resolveTabId = vi.fn(async (id: string) => (id === 'tab-retired' ? 'tab-successor' : undefined))
+
+    createRoot((d) => {
+      dispose = d
+      useTabDeepLink({
+        tabId: () => 'tab-retired',
+        ready: () => true,
+        findTab: id => loadedTabs.get(id),
+        resolveTabId,
+        revealTab,
+        clearTabParam,
+      })
+    })
+
+    await Promise.resolve()
+    expect(resolveTabId).toHaveBeenCalledExactlyOnceWith('tab-retired')
+    expect(revealTab).toHaveBeenCalledExactlyOnceWith(successor)
+    expect(clearTabParam).toHaveBeenCalledOnce()
+    dispose()
+  })
 })

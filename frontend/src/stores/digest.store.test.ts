@@ -1,5 +1,7 @@
 import { create } from '@bufbuild/protobuf'
+import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { expect, it, vi } from 'vitest'
+import { AutomationRunStatus } from '~/generated/proto/leapmux/v1/automation_pb'
 import { GetWorkerDigestResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { deferred } from '~/test-support/async'
 import { createDigestStore, digestCutoff } from './digest.store'
@@ -44,4 +46,29 @@ it('measures presets from the start of the visit', () => {
   const now = Date.parse('2026-12-30T04:00:00Z')
   expect(digestCutoff('last', 500, now)).toEqual(new Date(500))
   expect(digestCutoff('hour', 500, now)).toEqual(new Date('2026-12-30T03:00:00Z'))
+})
+
+it('sorts active automation runs using startedAt when endedAt is absent', async () => {
+  const olderEnded = new Date('2026-12-30T01:00:00Z')
+  const newerActiveStart = new Date('2026-12-30T02:00:00Z')
+  const call = vi.fn().mockResolvedValueOnce(create(GetWorkerDigestResponseSchema, {
+    automationRuns: [
+      {
+        runId: 'run-old',
+        automationName: 'Old Done',
+        status: AutomationRunStatus.FINISHED,
+        endedAt: timestampFromDate(olderEnded),
+      },
+      {
+        runId: 'run-active',
+        automationName: 'Active Now',
+        status: AutomationRunStatus.WORKING,
+        startedAt: timestampFromDate(newerActiveStart),
+      },
+    ],
+  }))
+  const store = createDigestStore(call)
+  await store.load([{ id: 'w1', name: 'W1', online: true }], new Date('2026-12-30T00:00:00Z'), '')
+  expect(store.result()?.automations.map(r => r.runId)).toEqual(['run-active', 'run-old'])
+  expect(timestampDate(store.result()!.automations[0]!.startedAt!)).toEqual(newerActiveStart)
 })

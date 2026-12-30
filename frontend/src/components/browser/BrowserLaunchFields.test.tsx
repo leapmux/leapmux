@@ -14,6 +14,13 @@ const names = vi.hoisted(() => new Map<string, string>())
 const fetchWorkerInfo = vi.hoisted(() => vi.fn(async (_workerId: string, _opts?: { force?: boolean }) => null))
 const shouldPrefetchOnline = vi.hoisted(() => vi.fn((_workerId: string) => true))
 const resetOnlinePrefetch = vi.hoisted(() => vi.fn())
+const refreshBrowserProfiles = vi.hoisted(() => vi.fn(async (_workerId: string) => {}))
+vi.mock('~/stores/browserProfiles.store', () => ({
+  browserProfilesStore: {
+    get: () => [],
+    refresh: refreshBrowserProfiles,
+  },
+}))
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
     fetchWorkerInfo,
@@ -59,6 +66,7 @@ beforeEach(() => {
   names.set('w-laptop', 'laptop.local')
   names.set('w-build', 'build-box')
   fetchWorkerInfo.mockClear()
+  refreshBrowserProfiles.mockClear()
   shouldPrefetchOnline.mockReset()
   shouldPrefetchOnline.mockReturnValue(true)
 })
@@ -412,5 +420,26 @@ describe('BrowserLaunchFields', () => {
     await pending
 
     expect(fetchWorkerInfo).toHaveBeenCalledTimes(1)
+  })
+
+  it('invokes onPickerClose when the profile menu closes and refreshes browser profiles via refreshRef', async () => {
+    const onPickerClose = vi.fn()
+    const launch = testLaunch('browser', 'w-laptop')
+    let refresh: (() => Promise<void>) | undefined
+    render(() => (
+      <BrowserLaunchFields
+        launch={launch}
+        workers={() => online('w-laptop', 'w-build')}
+        onPickerClose={onPickerClose}
+        refreshRef={(fn) => { refresh = fn }}
+        onOpen={vi.fn()}
+      />
+    ))
+    pickMenuValue('new-browser-tab-profile', '')
+    expect(onPickerClose).toHaveBeenCalledOnce()
+
+    refreshBrowserProfiles.mockClear()
+    await refresh?.()
+    expect(refreshBrowserProfiles).toHaveBeenCalledExactlyOnceWith('w-laptop')
   })
 })

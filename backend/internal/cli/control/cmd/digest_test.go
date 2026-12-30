@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -53,6 +54,28 @@ func TestDigestMerge_AccumulatesWorkerTotals(t *testing.T) {
 	require.EqualValues(t, 661, result.TotalCostUSDMicros)
 	require.EqualValues(t, 2, result.TotalAutomationRuns)
 	require.EqualValues(t, 1, result.FailedAutomationRuns)
+}
+
+func TestDigestAutomationSort_ActiveRunFallsBackToStartedAt(t *testing.T) {
+	t.Parallel()
+	olderEnded := time.Date(2026, 12, 30, 1, 0, 0, 0, time.UTC)
+	newerStarted := time.Date(2026, 12, 30, 2, 0, 0, 0, time.UTC)
+	older := &v1.DigestAutomationEntry{
+		RunId:          "run-older",
+		AutomationName: "Old Done",
+		Status:         v1.AutomationRunStatus_AUTOMATION_RUN_STATUS_FINISHED,
+		EndedAt:        timestamppb.New(olderEnded),
+	}
+	active := &v1.DigestAutomationEntry{
+		RunId:          "run-active",
+		AutomationName: "Active Run",
+		Status:         v1.AutomationRunStatus_AUTOMATION_RUN_STATUS_WORKING,
+		StartedAt:      timestamppb.New(newerStarted),
+	}
+	require.Equal(t, olderEnded, digestAutomationTime(older))
+	require.Equal(t, newerStarted, digestAutomationTime(active))
+	require.True(t, digestAutomationTime(active).After(digestAutomationTime(older)))
+	require.True(t, digestAutomationTime(&v1.DigestAutomationEntry{}).IsZero())
 }
 
 func TestDigestOverIPC_MergesOnlineWorkersAndReportsAnOfflineWorker(t *testing.T) {

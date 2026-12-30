@@ -168,3 +168,33 @@ it('shows waiting and error counts, detailed Digest rows, and an explicit tab ac
   expect(digest.getByText(/1 compaction.*Waiting on git push approval/)).toBeInTheDocument()
   expect(digest.getByText(/\+142 −38 across 6 files/)).toBeInTheDocument()
 })
+
+it('does not refetch digests when workers rebuilds with the same online worker IDs', async () => {
+  load.mockClear()
+  const [workers, setWorkers] = createSignal([{ id: 'w1', name: 'Worker 1', online: true }])
+  const noop = () => {}
+  render(() => (
+    <OverviewOverlay
+      open
+      selection={{ scope: 'current', interval: 'hour', openedAt: Date.now(), lastVisit: 0 }}
+      workspaceId="workspace"
+      workspaceCount={1}
+      workers={workers()}
+      working={[]}
+      attention={{ items: [], actions: {} as Parameters<typeof OverviewOverlay>[0]['attention']['actions'], onSelect: noop, onDismiss: noop }}
+      onClose={noop}
+      onScopeChange={noop}
+      onIntervalChange={noop}
+      onInterrupt={noop}
+      onJump={noop}
+    />
+  ))
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+  // New array instance with the same online worker IDs must not trigger a refetch.
+  setWorkers([{ id: 'w1', name: 'Worker 1 renamed', online: true }, { id: 'w2', name: 'Offline', online: false }])
+  await Promise.resolve()
+  expect(load).toHaveBeenCalledTimes(1)
+  // Bringing a second worker online triggers a refetch.
+  setWorkers([{ id: 'w1', name: 'Worker 1 renamed', online: true }, { id: 'w2', name: 'Online', online: true }])
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
+})

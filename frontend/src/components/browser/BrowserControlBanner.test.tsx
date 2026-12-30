@@ -234,6 +234,27 @@ describe('BrowserControlBanner', () => {
     expect(button).toBe(screen.getByTestId('browser-take-control'))
   })
 
+  it('hands its Take control button to the pane when controller switches from user to agent', () => {
+    const [controller, setController] = createSignal(BrowserController.USER)
+    let button: HTMLButtonElement | undefined
+    render(() => (
+      <BrowserControlBanner
+        controller={controller()}
+        picking={false}
+        disabledReason={undefined}
+        busy={false}
+        onTakeControl={() => {}}
+        onHandBack={() => {}}
+        takeControlRef={(el) => {
+          button = el
+        }}
+      />
+    ))
+    expect(button).toBeUndefined()
+    setController(BrowserController.AGENT)
+    expect(button).toBe(screen.getByTestId('browser-take-control'))
+  })
+
   it('states a line below the controller', () => {
     render(() => (
       <BrowserControlBanner controller={BrowserController.AGENT} picking={false} disabledReason={undefined} busy={false} onTakeControl={() => {}} onHandBack={() => {}}>

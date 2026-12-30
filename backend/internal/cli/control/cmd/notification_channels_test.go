@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -77,4 +78,31 @@ func TestNotificationCommandExposesPushAndChannelSubgroups(t *testing.T) {
 		require.NoError(t, findErr)
 		assert.Equal(t, leaf, cmd.Name())
 	}
+}
+
+func TestMessagingChannelRowJSON_ExplicitHasAppTokenOnlyForSlack(t *testing.T) {
+	t.Parallel()
+	slackJSON, err := json.Marshal(messagingChannelRowOf(&v1.MessagingChannel{
+		Id:          "ch-slack",
+		Kind:        v1.MessagingChannelKind_MESSAGING_CHANNEL_KIND_SLACK,
+		HasBotToken: true,
+		HasAppToken: false,
+	}))
+	require.NoError(t, err)
+	var slackObj map[string]any
+	require.NoError(t, json.Unmarshal(slackJSON, &slackObj))
+	val, present := slackObj["has_app_token"]
+	assert.True(t, present, "Slack channels must serialize has_app_token even when false")
+	assert.Equal(t, false, val)
+
+	discordJSON, err := json.Marshal(messagingChannelRowOf(&v1.MessagingChannel{
+		Id:          "ch-discord",
+		Kind:        v1.MessagingChannelKind_MESSAGING_CHANNEL_KIND_DISCORD,
+		HasBotToken: true,
+	}))
+	require.NoError(t, err)
+	var discordObj map[string]any
+	require.NoError(t, json.Unmarshal(discordJSON, &discordObj))
+	_, present = discordObj["has_app_token"]
+	assert.False(t, present, "non-Slack channels must omit has_app_token")
 }

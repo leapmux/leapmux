@@ -105,6 +105,30 @@ func TestResolve_KeepsTheRowThatLocateTabAnswered(t *testing.T) {
 	assert.Equal(t, "ws-1", got.WorkspaceID)
 }
 
+func TestResolve_AdoptsFailoverReplacementTabID(t *testing.T) {
+	t.Parallel()
+	replacement := &leapmuxv1.WorkspaceTab{
+		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "agent-new"},
+		WorkspaceId: "ws-1",
+		TileId:      "tile-1",
+		WorkerId:    "worker-A",
+	}
+	deps := stubDeps{
+		locateTab: func(_ context.Context, _ leapmuxv1.TabType, tabID string) (*leapmuxv1.WorkspaceTab, error) {
+			assert.Equal(t, "agent-old", tabID)
+			return replacement, nil
+		},
+	}.toDeps()
+
+	got, err := resolve.Resolve(t.Context(), deps,
+		resolve.Need{TabID: true, WorkspaceID: true, WorkerID: true},
+		resolve.Inputs{TabID: "agent-old", ExplicitTabID: true, FixedTabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+	)
+	require.NoError(t, err)
+	assert.Equal(t, "agent-new", got.TabID)
+	assert.Same(t, replacement, got.Tab)
+}
+
 // The resolved fields are the AGREED values, so they can differ from the row:
 // an explicit --workspace-id shadows the workspace that an ambient tab id
 // derives, without a conflict. Resolved.Tab still holds the hub's row, which
