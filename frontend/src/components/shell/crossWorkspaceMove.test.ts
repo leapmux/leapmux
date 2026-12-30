@@ -138,7 +138,10 @@ describe('useCrossWorkspaceMove', () => {
           value: expect.objectContaining({
             tab: expect.objectContaining({ tabType: TabType.AGENT, tabId: 'parent' }),
             targetTileId: TARGET_TILE,
-            position: expect.any(String),
+            sourceWorkspaceId: ACTIVE_WS,
+            sourceTileId: ACTIVE_TILE,
+            targetWorkspaceId: TARGET_WS,
+            insertion: 0,
             clearSeparatedParents: true,
           }),
         })
@@ -146,7 +149,7 @@ describe('useCrossWorkspaceMove', () => {
         reply.resolve(result === 'committed'
           ? {
               kind: 'committed',
-              value: create(LayoutCommandCommittedSchema, {}),
+              value: create(LayoutCommandCommittedSchema, { detachedLinkCount: 2 }),
             }
           : {
               kind: 'rejected',
@@ -294,7 +297,7 @@ describe('useCrossWorkspaceMove', () => {
       const h = setup()
       h.add(TabType.AGENT, 'a1', OTHER_TILE)
 
-      h.move('__active__', key(TabType.AGENT, 'a1'))
+      h.move(ACTIVE_WS, key(TabType.AGENT, 'a1'))
       await flush()
 
       expect(h.view.forWorkspace(ACTIVE_WS).map(t => t.id)).toEqual(['a1'])
@@ -333,7 +336,7 @@ describe('useCrossWorkspaceMove', () => {
     })
   })
 
-  it('lands on an explicit target tile when one is given', async () => {
+  it('uses the focused tile in the target workspace', async () => {
     await createRoot(async (dispose) => {
       const h = setup()
       // `h.layoutStore` projects the ACTIVE workspace, so it cannot address a
@@ -343,7 +346,8 @@ describe('useCrossWorkspaceMove', () => {
       const secondTile = createTestLayoutStore(TARGET_WS).splitTile(TARGET_TILE, 'horizontal')!
       h.add(TabType.AGENT, 'a1', ACTIVE_TILE)
 
-      h.move(TARGET_WS, key(TabType.AGENT, 'a1'), undefined, secondTile)
+      h.layoutStore.setFocusedTile(secondTile, TARGET_WS)
+      h.move(TARGET_WS, key(TabType.AGENT, 'a1'))
       await flush()
 
       expect(h.view.getById(TabType.AGENT, 'a1')?.tileId).toBe(secondTile)
@@ -481,7 +485,7 @@ describe('useCrossWorkspaceMove', () => {
         h.metadata.patch('child', { attentionSeq: 11n })
         commitReply.resolve({
           kind: 'committed' as const,
-          value: create(LayoutCommandCommittedSchema, { rev: 2n }),
+          value: create(LayoutCommandCommittedSchema, { rev: 2n, detachedLinkCount: 1 }),
         })
         await settle()
         expect(h.view.getById(TabType.AGENT, 'child')?.workspaceId).toBe(TARGET_WS)
@@ -556,7 +560,7 @@ describe('useCrossWorkspaceMove', () => {
         // Now commit: only the detached DELEGATED child is acked on confirmation.
         h.harness.onCommit = vi.fn(async () => ({
           kind: 'committed' as const,
-          value: create(LayoutCommandCommittedSchema, { rev: 2n }),
+          value: create(LayoutCommandCommittedSchema, { rev: 2n, detachedLinkCount: 2 }),
         }))
         h.move(TARGET_WS, key(TabType.AGENT, 'parent'))
         await flush()
@@ -574,7 +578,7 @@ describe('useCrossWorkspaceMove', () => {
     })
   })
 
-  it('emits an empty position so MoveTabCommand appends within the dragged tab partition', async () => {
+  it('omits insertion so MoveTabCommand appends within the dragged tab partition', async () => {
     await createRoot(async (dispose) => {
       const h = setup()
       addTestTab({ type: TabType.AGENT, id: 'dst-pin', tileId: TARGET_TILE, position: 'b', workerId: 'w1', pinned: true })
@@ -587,7 +591,7 @@ describe('useCrossWorkspaceMove', () => {
       const cmd = h.harness.submittedCommands.at(-1)
       expect(cmd?.kind.case).toBe('moveTab')
       if (cmd?.kind.case === 'moveTab')
-        expect(cmd.kind.value.position).toBe('')
+        expect(cmd.kind.value.insertion).toBe(0)
       expect(h.view.forTile(TARGET_TILE).map(t => [t.id, t.pinned])).toEqual([
         ['dst-pin', true],
         ['src-pin', true],

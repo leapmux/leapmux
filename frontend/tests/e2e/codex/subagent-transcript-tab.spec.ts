@@ -12,14 +12,15 @@ import { decompressContentToString } from '../../../src/lib/decompress'
 import { codexTest } from '../codex-fixtures'
 import { createWorkspaceViaAPI, getTestChannel } from '../helpers/api'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
-import { boxCenter, mouseDragOnto } from '../helpers/drag'
+import { dragSidebarLeafTo } from '../helpers/drag'
 import { stepRequest } from '../helpers/mockModelScript'
 import { nativeAgentById, selectedAgentTabId } from '../helpers/nativeScenario'
 import { nativeToolResult } from '../helpers/nativeToolResult'
 import { codexWaitAgentToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { backgroundTaskRows, expectNoRegistryRows, expectRegistryRow, openChildTabFromRow, registryRowChildAgentId, requireRegistryRow } from '../helpers/subagentRegistry'
-import { assistantBubbles, composerEditor, openWorkspace, queuePauseButton, sendMessage, tabById, workspaceRow } from '../helpers/ui'
+import { tabIdSelector } from '../helpers/tabSelectors'
+import { assistantBubbles, composerEditor, openWorkspace, queuePauseButton, sendMessage, sidebarLeaves, tabById, workspaceRow } from '../helpers/ui'
 import { expectReadOnlySubagentReason } from '../helpers/unsupportedSubagent'
 import { openProviderAgent } from '../helpers/workspace'
 import { CODEX_AGENT } from './scenarios'
@@ -231,10 +232,7 @@ codexTest.describe('codex subagent lifecycle', () => {
 
     // The first transcript moves to another workspace. The root stays in the
     // first one, so the second transcript has no parent tile to open beside.
-    await mouseDragOnto(page, {
-      from: await boxCenter(tabById(page, firstTabId)),
-      to: workspaceRow(page, destination),
-    })
+    await dragSidebarLeafTo(sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(firstTabId))), workspaceRow(page, destination))
     await expect.poll(() => tilesOf(destination)).toEqual({
       [firstTabId]: expect.any(String),
     })

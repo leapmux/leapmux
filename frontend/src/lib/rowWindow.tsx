@@ -65,7 +65,11 @@ function observeViewport(scroller: HTMLElement) {
       }
     })
   }
-  return { subscribe, measure }
+  return { subscribe, measure, scroll }
+}
+
+export function syncRowWindowScroll(scroller: HTMLElement): void {
+  viewports.get(scroller)?.scroll()
 }
 
 /** A keyed move can change a list's position without changing any size. */

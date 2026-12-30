@@ -17,7 +17,7 @@ var SQLTruncateTableOrder = []string{
 	"altcha_used_salts", "hub_settings",
 	"hub_runtime_lease", "revocation_events", "revocation_event_sequence",
 	"initial_setup_lock",
-	"workspace_checkout_pins", "native_agent_tab_lineages", "layout_tabs",
+	"workspace_location_order", "workspace_checkout_pins", "native_agent_tab_lineages", "layout_tabs",
 	"layout_floating_windows", "layout_nodes", "user_command_receipts",
 	"layout_event_entries", "layout_workspace_ends", "layout_event_heads",
 	"workspace_section_items", "workspace_sections",

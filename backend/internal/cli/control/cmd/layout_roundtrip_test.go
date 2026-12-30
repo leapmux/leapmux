@@ -227,6 +227,9 @@ func TestBuildRewriteLayoutCommand_PreservesFloatingWindowTabs(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			state := tc.setup()
+			for i, tab := range state.Tabs {
+				tab.Position = string(rune('c' + i))
+			}
 			cmd, rootID, firstLeaf, _, _, err := buildRewriteLayoutCommand(&LayoutBootstrap{State: indexLayoutSnapshot(state)}, "ws-1", tc.target, nil, false)
 			require.NoError(t, err)
 			assert.Equal(t, "R", rootID)
@@ -234,6 +237,9 @@ func TestBuildRewriteLayoutCommand_PreservesFloatingWindowTabs(t *testing.T) {
 
 			next := validateCommandsAgainstSnapshot(t, state, []*leapmuxv1.LayoutCommand{cmd})
 			assert.Equal(t, firstLeaf, next.Tabs["main-1"].GetTileId())
+			for _, tab := range state.Tabs {
+				assert.Equal(t, tab.Position, next.Tabs[tab.Tab.TabId].Position)
+			}
 			assert.Equal(t, "fw-root", next.Tabs["float-1"].GetTileId())
 			if next.Tabs["float-2"] != nil {
 				assert.Equal(t, "fw-b", next.Tabs["float-2"].GetTileId())

@@ -1,4 +1,5 @@
 import type { DraftTabStore } from './draftTabs.store'
+import type { Tab } from './tab.types'
 import type { LayoutBridge } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import {
@@ -6,14 +7,16 @@ import {
   LayoutCommandSchema,
   UpdateFloatingWindowCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { descendantsLeavesFirst, parentOf, withLayoutBridgeAndState } from '~/lib/layout'
+import { projectLayoutCommand } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
-import { emitReplaceGridWithLeaf, remapRemovedNodes, submitLayout } from './layoutOps'
-import { buildCloseFloatingWindowCommand } from './tileOps'
+import { submitLayout } from './layoutOps'
+import { buildSourceCleanup } from './tileOps'
 
 export function emitAddFloatingWindow(
   bridge: LayoutBridge,
   geometry: { x: number, y: number, width: number, height: number, opacity?: number },
+  initialTab?: Tab,
+  drafts?: DraftTabStore,
 ): { windowId: string, rootTileId: string } | null {
   const wsId = bridge.workspaceId()
   if (!wsId)
@@ -21,13 +24,23 @@ export function emitAddFloatingWindow(
   const windowId = generateId()
   const rootTileId = generateId()
   const opacity = geometry.opacity ?? 1
-  bridge.enqueue(create(LayoutCommandSchema, {
+  const state = bridge.speculativeState()
+  if (!state || (initialTab && (!initialTab.tileId || initialTab.workspaceId !== wsId)))
+    return null
+  const source = initialTab?.tileId
+  const cleanup = source && buildSourceCleanup(state, source, 'main', !!drafts?.hasLiveDraftsOnTile(source))
+  const cmd = create(LayoutCommandSchema, {
     kind: {
       case: 'addFloatingWindow',
       value: create(AddFloatingWindowCommandSchema, {
         windowId,
         workspaceId: wsId,
         rootNodeId: rootTileId,
+        ...(source && initialTab && {
+          sourceTileId: source,
+          initialTab: { tabId: initialTab.id, tabType: initialTab.type },
+          ...(cleanup && { cleanup }),
+        }),
         x: geometry.x,
         y: geometry.y,
         width: geometry.width,
@@ -35,28 +48,17 @@ export function emitAddFloatingWindow(
         opacity,
       }),
     },
-  }))
+  })
+  if (initialTab) {
+    const projected = projectLayoutCommand(state, cmd)
+    if (!projected.accepted)
+      return null
+    submitLayout(bridge, cmd, drafts, new Map(projected.effects?.promotions.map(p => [p.fromTileId, p.toTileId])))
+  }
+  else {
+    bridge.enqueue(cmd)
+  }
   return { windowId, rootTileId }
-}
-
-export function emitRemoveFloatingWindow(
-  bridge: LayoutBridge,
-  windowId: string,
-  drafts?: DraftTabStore,
-  destination?: string,
-): void {
-  withLayoutBridgeAndState(bridge, (state) => {
-    const fw = state.floatingWindows[windowId]
-    if (!fw)
-      return
-    const removedNodeIds = fw.rootNodeId
-      ? descendantsLeavesFirst(state, fw.rootNodeId)
-      : []
-    const cmd = buildCloseFloatingWindowCommand(windowId)
-    submitLayout(bridge, cmd, drafts, destination
-      ? remapRemovedNodes(removedNodeIds, destination)
-      : new Map())
-  }, undefined as void)
 }
 
 function emitUpdateFloatingWindow(
@@ -90,10 +92,4 @@ export function emitUpdateGeometry(
 
 export function emitUpdateOpacity(bridge: LayoutBridge, windowId: string, opacity: number): void {
   emitUpdateFloatingWindow(bridge, windowId, 'fw-opacity', { opacity })
-}
-
-export function emitFwReplaceGridWithLeaf(bridge: LayoutBridge, gridId: string, drafts?: DraftTabStore): string | null {
-  return withLayoutBridgeAndState(bridge, state => parentOf(state, gridId) === ''
-    ? null
-    : emitReplaceGridWithLeaf(bridge, gridId, drafts), null)
 }

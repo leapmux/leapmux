@@ -3,6 +3,7 @@ import type { EdgeScroller } from '~/lib/dragAutoScroll'
 import { useDragDropContext } from '@thisbeyond/solid-dnd'
 import { batch, createSignal, onCleanup, onMount } from 'solid-js'
 import { scrollableAncestor, startEdgeScroll } from '~/lib/dragAutoScroll'
+import { syncRowWindowScroll } from '~/lib/rowWindow'
 import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
 import { motion } from '~/styles/tokens'
 
@@ -90,7 +91,7 @@ const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover]`
  * ~/components/chat/AgentInputQueue.tsx, and the role editor's, in
  * ~/components/memory/RoleDialog.tsx.
  */
-export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
+export function GuardedPointerSensor(props: { onCancel?: () => void, onPointer?: (event: PointerEvent) => void } = {}) {
   const context = useDragDropContext()
   // `DragDropProvider` is always an ancestor at every mount site, but the hook is
   // typed as nullable and a test tree could render this bare.
@@ -204,6 +205,7 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
       // Only the targets move, so solid-dnd sees no drag transform change
       // that would trigger a collision check.
       edgeScroller = startEdgeScroll(scroller, () => {
+        syncRowWindowScroll(scroller)
         recomputeLayouts()
         detectCollisions()
       })
@@ -274,6 +276,7 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
 
     if (isActiveSensor()) {
       event.preventDefault()
+      props.onPointer?.(event)
       sensorMove(coordinates)
       edgeScroller?.track(coordinates.y)
     }
@@ -287,6 +290,11 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
     try {
       if (isActiveSensor()) {
         event.preventDefault()
+        if (props.onPointer) {
+          props.onPointer(event)
+          recomputeLayouts()
+          detectCollisions()
+        }
         dragEnd()
         sensorEnd()
       }

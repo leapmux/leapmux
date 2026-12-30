@@ -49,6 +49,7 @@ func startLaunches(t *testing.T) (*fakeMemory, launchWorker, *recordingHub) {
 	hub.onExecuteCommand = func(*leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
 		return &leapmuxv1.LayoutCommandResult{}, nil
 	}
+	recordTemplateCalls(hub, &agents.creationPublicationDispatcher)
 	return machine, worker, hub
 }
 
@@ -163,16 +164,20 @@ func TestWorkspaceExport_AnAgentComesBackTheSame(t *testing.T) {
 	assert.Contains(t, file, "role: Code reviewer\n", "a person reads the name")
 	assert.Contains(t, file, "workspace_memory: false\n")
 	applyTabs(t, file).Data(t)
+	hub.layoutOf = nil
 	assert.True(t, proto.Equal(want, worker.lastOpen(t).GetLaunch()), "%v", worker.lastOpen(t).GetLaunch())
 
 	// The same in JSON.
 	out := runControlText(t, "workspace", "export", "id:"+ciWorkspace, "--style", "json")
+	recordTemplateCalls(hub, &worker.creationPublicationDispatcher)
 	applyTabs(t, out.Stdout).Data(t)
+	hub.layoutOf = nil
 	assert.True(t, proto.Equal(want, worker.lastOpen(t).GetLaunch()), "%v", worker.lastOpen(t).GetLaunch())
 
 	machine.set(func() { machine.roles = machine.roles[1:] })
 	file = export()
 	assert.NotContains(t, file, "role:", "nobody can start an agent with a role that is gone")
+	recordTemplateCalls(hub, &worker.creationPublicationDispatcher)
 	applyTabs(t, file).Data(t)
 	assert.Nil(t, worker.lastOpen(t).GetLaunch().RoleId)
 }

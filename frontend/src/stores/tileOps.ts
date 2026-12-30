@@ -6,7 +6,10 @@ import {
   CloseFloatingWindowCommandSchema,
   CloseTileCommandSchema,
   LayoutCommandSchema,
+  MoveTabsAndCloseCommandSchema,
+  NodeKind,
   ReplaceGridWithLeafCommandSchema,
+  SourceCleanupSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   buildChildrenIndex,
@@ -65,6 +68,7 @@ export function buildCloseTileCommand(
   state: LayoutState,
   tileId: string,
   opts?: {
+    expectedWorkspaceId?: string
     recursive?: boolean
     migrateTabsToTileId?: string
     close?: StructuralTabClosePayload
@@ -77,6 +81,7 @@ export function buildCloseTileCommand(
       case: 'closeTile',
       value: create(CloseTileCommandSchema, {
         tileId,
+        ...(opts?.expectedWorkspaceId !== undefined && { expectedWorkspaceId: opts.expectedWorkspaceId }),
         recursive: opts?.recursive ?? false,
         ...(opts?.migrateTabsToTileId
           ? { migrateTabsToTileId: opts.migrateTabsToTileId }
@@ -128,14 +133,65 @@ export function buildReplaceGridWithLeafCommand(
 export function buildCloseFloatingWindowCommand(
   windowId: string,
   close?: StructuralTabClosePayload,
+  sweep?: { expectedWorkspaceId: string, expectedRootTileId: string },
 ): LayoutCommand {
   return create(LayoutCommandSchema, {
     kind: {
       case: 'closeFloatingWindow',
       value: create(CloseFloatingWindowCommandSchema, {
         windowId,
+        ...sweep,
         ...structuralCloseFields(close),
       }),
     },
   })
+}
+
+export function buildSourceCleanup(state: LayoutState, tileId: string, kind: 'window' | 'main', hasDraft: boolean) {
+  const node = state.nodes[tileId]
+  if (hasDraft || !node || node.kind !== NodeKind.LEAF || Object.values(state.tabs).filter(t => t.tileId === tileId).length !== 1)
+    return undefined
+  if (kind === 'window') {
+    const win = Object.values(state.floatingWindows).find(w => w.rootNodeId === tileId && w.workspaceId === node.workspaceId)
+    return win && create(SourceCleanupSchema, { source: { case: 'floatingWindowId', value: win.windowId } })
+  }
+  if (state.nodes[node.parentId]?.kind !== NodeKind.SPLIT)
+    return undefined
+  return create(SourceCleanupSchema, { source: { case: 'mainParentSplitId', value: node.parentId } })
+}
+
+/** Capture the physical membership of every reviewed leaf, including empty ones. */
+export function buildMoveTabsAndCloseCommand(
+  state: LayoutState,
+  workspaceId: string,
+  kind: 'tile' | 'window' | 'grid',
+  id: string,
+  destination?: string | null,
+): LayoutCommand | undefined {
+  const root = kind === 'window' ? state.floatingWindows[id]?.rootNodeId : id
+  if (!root || state.nodes[root]?.workspaceId !== workspaceId)
+    return
+  const leaves = new Map<string, { tabId: string, tabType: number }[]>()
+  for (const tileId of descendantsLeavesFirst(state, root)) {
+    if (state.nodes[tileId]?.kind === NodeKind.LEAF)
+      leaves.set(tileId, [])
+  }
+  for (const row of Object.values(state.tabs))
+    leaves.get(row.tileId)?.push({ tabId: row.tabId, tabType: row.tabType })
+  const targetTileId = kind === 'grid'
+    ? buildReplaceGridWithLeafCommand(state, root).survivingLeafId
+    : destination
+  if (!targetTileId || !leaves.size)
+    return
+  return create(LayoutCommandSchema, { kind: {
+    case: 'moveTabsAndClose',
+    value: create(MoveTabsAndCloseCommandSchema, {
+      workspaceId,
+      source: kind === 'grid'
+        ? { case: 'gridNodeId', value: id }
+        : kind === 'window' ? { case: 'floatingWindowId', value: id } : { case: 'tileId', value: id },
+      leaves: Array.from(leaves, ([tileId, tabs]) => ({ tileId, tabs })),
+      targetTileId,
+    }),
+  } })
 }

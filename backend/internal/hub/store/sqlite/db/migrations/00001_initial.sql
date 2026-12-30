@@ -93,7 +93,9 @@ CREATE INDEX idx_users_is_admin ON users(created_at) WHERE is_admin = 1 AND dele
 
 CREATE TABLE user_sync_heads (
     user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    rev     BIGINT NOT NULL DEFAULT 0 CHECK (rev >= 0)
+    rev     BIGINT NOT NULL DEFAULT 0 CHECK (rev >= 0),
+    last_layout_rev BIGINT NOT NULL DEFAULT 0,
+    CHECK (last_layout_rev >= 0 AND last_layout_rev <= rev)
 );
 
 CREATE TABLE user_client_acks (
@@ -285,6 +287,7 @@ CREATE TABLE workspaces (
     -- delete only such a workspace.
     for_automation INTEGER NOT NULL DEFAULT 0 CHECK (for_automation IN (0, 1)),
     root_node_id  TEXT NOT NULL CHECK (root_node_id <> ''),
+    locations_arranged INTEGER NOT NULL DEFAULT 0 CHECK (locations_arranged IN (0, 1)),
     created_at    DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     deleted_at    DATETIME,
     -- The parent key of the composite foreign keys that tie a placement and a
@@ -404,6 +407,7 @@ CREATE TABLE workspace_section_items (
     -- A workspace without an explicit section still has a rank.
     section_id   TEXT,
     position     TEXT NOT NULL,
+    archived_layout_rev BIGINT NOT NULL DEFAULT 0 CHECK (archived_layout_rev >= 0),
     -- The placement's user must own both the workspace and the section.
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
     FOREIGN KEY (section_id, user_id) REFERENCES workspace_sections(id, user_id) ON DELETE CASCADE
@@ -430,6 +434,7 @@ CREATE TABLE layout_nodes (
     workspace_id    TEXT NOT NULL CHECK (workspace_id <> ''),
     -- NodeKind ordinal: 1=LEAF, 2=SPLIT, 3=GRID.
     kind            INTEGER NOT NULL CHECK (typeof(kind) = 'integer') CHECK (kind BETWEEN 1 AND 3),
+    leaf_rev        BIGINT NOT NULL DEFAULT 0 CHECK (leaf_rev >= 0),
     parent_id       TEXT NOT NULL DEFAULT '',
     position        TEXT NOT NULL DEFAULT '',
     -- SplitDirection ordinal (SPLIT only): 1=HORIZONTAL, 2=VERTICAL.
@@ -472,6 +477,7 @@ CREATE TABLE layout_tabs (
     position           TEXT NOT NULL,
     parent_tab_id      TEXT NOT NULL DEFAULT '',
     parent_rev         BIGINT NOT NULL DEFAULT 0 CHECK (parent_rev >= 0),
+    created_rev        BIGINT NOT NULL DEFAULT 0 CHECK (created_rev >= 0),
     -- Internal Hub sync rev stamped on every insert/update for Worker inventory admission checks.
     updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
     -- TabDisplayMode ordinal (1..3, FILE only).
@@ -504,6 +510,17 @@ CREATE TABLE native_agent_tab_lineages (
 );
 CREATE INDEX idx_native_agent_tab_lineages_root
     ON native_agent_tab_lineages(user_id, worker_id, root_agent_id);
+
+CREATE TABLE workspace_location_order (
+    user_id      TEXT NOT NULL,
+    workspace_id TEXT NOT NULL,
+    worker_id    TEXT NOT NULL CHECK (worker_id <> ''),
+    location_id  BLOB NOT NULL CHECK (length(location_id) = 32),
+    ordinal      INTEGER NOT NULL CHECK (ordinal >= 0),
+    PRIMARY KEY (user_id, workspace_id, location_id),
+    UNIQUE (user_id, workspace_id, ordinal),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+);
 
 CREATE TABLE workspace_checkout_pins (
     user_id      TEXT NOT NULL,
@@ -992,6 +1009,7 @@ DROP TABLE IF EXISTS oauth_providers;
 DROP TABLE IF EXISTS layout_workspace_ends;
 DROP TABLE IF EXISTS layout_event_entries;
 DROP TABLE IF EXISTS layout_event_heads;
+DROP TABLE IF EXISTS workspace_location_order;
 DROP TABLE IF EXISTS workspace_checkout_pins;
 DROP TABLE IF EXISTS native_agent_tab_lineages;
 DROP TABLE IF EXISTS layout_tabs;

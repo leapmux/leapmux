@@ -32,6 +32,7 @@ import { deferred, settle } from '~/test-support/async'
 import { automationSpec } from '~/test-support/automationForm'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { fakeWorkspaceTitles, setFakeTitle, titledWorkspace } from '~/test-support/workspaceTitles'
+import { createWorkspaceMoves } from './useWorkspaceLoader'
 import { readWorkspaceMru } from './workspaceSwitcher'
 
 interface TabRefLike { tabType: TabType, tabId: string }
@@ -2082,6 +2083,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
         activeWorkspaceId: () => null,
         sectionStore,
         loadSections,
+        onPendingWorkspaceMove: createWorkspaceMoves(sectionStore, loadSections).submit,
         onSelectWorkspace: () => {},
         onRefreshWorkspaces: () => {},
         onDeleteWorkspace: () => {},
@@ -2147,19 +2149,34 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     h.dispose()
   })
 
-  it('ignores a drag failure after reset and releases the original loading count', async () => {
+  it('keeps actions available and ignores a drag failure after reset', async () => {
     const held = deferred<unknown>()
     const reload = vi.fn(async () => {})
     mockMoveWorkspace.mockReturnValueOnce(held.promise)
     const h = dragHarness(reload)
     drop(h, 'a', 's-progress', 'c', 's-progress')
-    expect(h.ops.isWorkspaceLoading('a')).toBe(true)
+    expect(h.ops.isWorkspaceLoading('a')).toBe(false)
     h.sectionStore.reset()
     held.reject(new Error('old account'))
     await settle()
     expect(h.ops.isWorkspaceLoading('a')).toBe(false)
     expect(reload).not.toHaveBeenCalled()
     expect(mockShowWarnToast).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('discards a queued reorder when both peers become pinned', async () => {
+    const first = deferred<unknown>()
+    mockMoveWorkspace.mockReturnValueOnce(first.promise)
+    const pinned: string[] = []
+    const h = dragHarness(undefined, pinned)
+    drop(h, 'a', 's-progress', 'b', 's-progress')
+    drop(h, 'b', 's-progress', 'c', 's-progress')
+    pinned.push('b', 'c')
+    first.resolve({})
+    await settle()
+    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
+    expect(mockMoveWorkspace.mock.calls[0]![0]).toMatchObject({ expectedPinned: false })
     h.dispose()
   })
 
@@ -2244,6 +2261,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       workspaceId: 'a',
       sectionId: 's-progress',
       anchorWorkspaceId: 'b',
+      expectedPinned: false,
       expectedArchiveState: WorkspaceArchiveState.ACTIVE,
     }))
     h.dispose()
@@ -2260,7 +2278,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     })
     drop(h, 'a', 's-progress', 'b', 's-progress')
     await vi.waitFor(() => expect(reloads).toBe(1))
-    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to reorder workspace', expect.any(Error))
+    expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('The Hub did not confirm the workspace order. Check the sidebar.')
     expect(h.ops.isWorkspaceLoading('a')).toBe(false)
     h.dispose()
   })

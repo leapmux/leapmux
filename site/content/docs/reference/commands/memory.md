@@ -591,10 +591,10 @@ leapmux memory incorporate [entry]... [flags]
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
-| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
-| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
-| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
+| `--first` | put the new tab first in manual workspace order. Pinned tabs stay first |
+| `--last` | put the new tab last in manual workspace order. Pinned tabs stay first |
+| `--before string` | put the new tab before this tab in manual workspace order. Pinned tabs stay first |
+| `--after string` | put the new tab after this tab in manual workspace order. Pinned tabs stay first |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |

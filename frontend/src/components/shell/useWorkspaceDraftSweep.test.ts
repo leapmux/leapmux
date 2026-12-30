@@ -65,7 +65,7 @@ function setup() {
       agentProvider: AgentProvider.CLAUDE_CODE,
       title: 'Closed',
     }] })
-    return { dispose, drafts, closedTabs, sectionStore, place, dropLayout, addDraft, addClosedTab, setBootstrapped, titled }
+    return { harness, layout: stores.layoutStore, dispose, drafts, closedTabs, sectionStore, place, dropLayout, addDraft, addClosedTab, setBootstrapped, titled }
   })
 }
 
@@ -73,6 +73,16 @@ describe('useWorkspaceDraftSweep', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     setLayoutBridge(null)
+  })
+
+  it('does not relocate a draft to a speculative leaf before its split commits', () => {
+    const h = setup()
+    const id = h.addDraft('ws-1')
+    h.layout.splitTile('tile-1', 'horizontal')
+    expect(h.drafts.get(id)?.tileId).toBe('tile-1')
+    h.harness.ackPending()
+    expect(h.drafts.get(id)?.tileId).toBe(h.layout.firstLeafIdFor('ws-1'))
+    h.dispose()
   })
 
   it('keeps the drafts, the closed tabs, and the title of a workspace that another device archives', () => {

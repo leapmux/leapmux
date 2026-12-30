@@ -228,14 +228,16 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     explicitFile?: PayloadTabCreation['explicitFile']
     observer?: PayloadOpenObserver | undefined
     presentation?: MessageInitShape<typeof TabPresentationSchema>
-    origin?: { workspaceId: string, tileId: string } | PayloadOpenOrigin | undefined
+    origin?: { workspaceId: string, tileId: string, expectedLeafRev?: bigint | undefined } | PayloadOpenOrigin | undefined
   }) => {
     const workspaceId = open.origin?.workspaceId ?? open.workspaceId ?? getActiveWorkspaceId() ?? ''
     const tileId = open.origin && 'tileId' in open.origin
       ? open.origin.tileId
       : undefined
     if (open.explicitFile) {
+      const expectedLeafRev = open.origin && 'expectedLeafRev' in open.origin ? open.origin.expectedLeafRev : undefined
       return creation.registerPayload({
+        ...(expectedLeafRev !== undefined && { expectedLeafRev }),
         workspaceId,
         workerId: open.workerId,
         retryKey: 'payload-open',
@@ -931,7 +933,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
      * the focused tile's context, which is what it means. A chat row supplies
      * the agent's own, because the file it names lives on that agent's machine.
      */
-    at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined },
+    at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined, tileId?: string | undefined, expectedLeafRev?: bigint | undefined },
     target?: FileNavigationRequest,
     observer?: PayloadOpenObserver & { signal?: AbortSignal },
   ) => {
@@ -1052,6 +1054,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           return false
         return await persistPayloadTab({
           ...open,
+          ...(at?.tileId && { origin: { workspaceId, tileId: at.tileId, expectedLeafRev: at.expectedLeafRev } }),
           explicitFile: {
             checkoutRoot,
             requestKey: JSON.stringify([checkoutKey, filePath]),

@@ -15,6 +15,96 @@ import (
 )
 
 func (s *Suite) testLayout(t *testing.T) {
+	t.Run("workspace ranks and leaf revisions", func(t *testing.T) {
+		st := s.NewStore(t)
+		owner := userid.MustNew(SeedUser(t, st, "rank-owner").ID)
+		other := userid.MustNew(SeedUser(t, st, "other-owner").ID)
+		worker := SeedWorker(t, st, owner.String())
+		a, b := SeedWorkspace(t, st, owner.String()), SeedWorkspace(t, st, owner.String())
+		ls := st.Layout()
+		for _, tile := range []string{"left", "right"} {
+			for _, rev := range []uint64{1, 3} {
+				require.NoError(t, ls.UpsertNode(ctx, store.UpsertLayoutNodeParams{UserID: owner, NodeID: tile, WorkspaceID: a, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, LeafRev: rev}))
+				node, err := ls.GetNode(ctx, owner, tile)
+				require.NoError(t, err)
+				assert.Equal(t, rev, node.LeafRev)
+			}
+			tab := store.UpsertLayoutTabParams{UserID: owner, TabID: tile, WorkspaceID: a, TileID: tile, WorkerID: worker.ID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, CreatedRev: 4, UpdatedRev: 4, Position: "n"}
+			require.NoError(t, ls.UpsertTab(ctx, tab))
+			tab.CreatedRev = 6
+			require.NoError(t, ls.UpsertTab(ctx, tab))
+			rank := store.UpdateTabRankParams{UserID: owner, WorkspaceID: a, TabID: tile, Position: "z", UpdatedRev: 7}
+			n, err := ls.UpdateTabRank(ctx, rank)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), n)
+			rank.WorkspaceID = b
+			n, err = ls.UpdateTabRank(ctx, rank)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			rank.WorkspaceID, rank.TabID = a, "missing"
+			n, err = ls.UpdateTabRank(ctx, rank)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			got, err := ls.GetTab(ctx, owner, tile)
+			require.NoError(t, err)
+			assert.Equal(t, tile, got.TileID)
+			assert.Equal(t, "z", got.Position)
+			assert.Equal(t, uint64(4), got.CreatedRev)
+			assert.Equal(t, uint64(7), got.UpdatedRev)
+		}
+		rank := func(ws string, ordinal int32, token byte) store.LocationRank {
+			location := make([]byte, 32)
+			location[0] = token
+			return store.LocationRank{UserID: owner, WorkspaceID: ws, WorkerID: worker.ID, Ordinal: ordinal, LocationID: location}
+		}
+		err := st.RunInTransaction(ctx, func(tx store.Store) error {
+			if err := tx.Layout().MarkLocationsArranged(ctx, owner, a); err != nil {
+				return err
+			}
+			if err := tx.Layout().InsertLocationRank(ctx, rank(a, 0, 1)); err != nil {
+				return err
+			}
+			return tx.Layout().InsertLocationRank(ctx, rank(a, 0, 2))
+		})
+		require.Error(t, err)
+		for _, ws := range []string{a, b} {
+			initial, err := st.Workspaces().GetByID(ctx, ws)
+			require.NoError(t, err)
+			assert.False(t, initial.LocationsArranged)
+			require.NoError(t, ls.MarkLocationsArranged(ctx, owner, ws))
+			require.NoError(t, ls.InsertLocationRank(ctx, rank(ws, 1, 2)))
+			require.NoError(t, ls.InsertLocationRank(ctx, rank(ws, 0, 1)))
+			require.Error(t, ls.InsertLocationRank(ctx, rank(ws, 2, 1)))
+			bad := rank(ws, 2, 3)
+			bad.LocationID = bad.LocationID[:31]
+			require.Error(t, ls.InsertLocationRank(ctx, bad))
+		}
+		ids := []string{a, b}
+		both, err := ls.ListLocationRanksByWorkspaces(ctx, owner, ids)
+		require.NoError(t, err)
+		require.Len(t, both, 4)
+		for i, row := range both {
+			assert.True(t, row.UserID.MatchesUser(owner))
+			assert.Equal(t, worker.ID, row.WorkerID)
+			assert.Equal(t, int32(i%2), row.Ordinal)
+			assert.Equal(t, byte(i%2+1), row.LocationID[0])
+		}
+		assert.NotEqual(t, both[0].WorkspaceID, both[2].WorkspaceID)
+		none, err := ls.ListLocationRanksByWorkspaces(ctx, other, ids)
+		require.NoError(t, err)
+		require.Empty(t, none)
+		none, err = ls.ListLocationRanksByWorkspaces(ctx, owner, nil)
+		require.NoError(t, err)
+		require.Empty(t, none)
+		require.NoError(t, ls.DeleteLocationRanksByWorkspace(ctx, owner, a))
+		remaining, err := ls.ListLocationRanksByWorkspaces(ctx, owner, ids)
+		require.NoError(t, err)
+		require.Len(t, remaining, 2)
+		assert.Equal(t, b, remaining[0].WorkspaceID)
+		empty, err := st.Workspaces().GetByID(ctx, a)
+		require.NoError(t, err)
+		assert.True(t, empty.LocationsArranged)
+	})
 	t.Run("rejects invalid enum ordinals on layout_nodes and layout_tabs", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "layout-enum-user")

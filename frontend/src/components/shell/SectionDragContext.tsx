@@ -1,11 +1,13 @@
 import type { CollisionDetector, DragEvent, DragEventHandler, Draggable, Droppable } from '@thisbeyond/solid-dnd'
 import type { Accessor, JSX } from 'solid-js'
 import type { DroppableLayout } from './sectionDragUtils'
+import type { SidebarHit } from './sidebarDropIntent'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import { closestCenter, DragDropProvider, DragOverlay } from '@thisbeyond/solid-dnd'
-import { createSignal, onCleanup, useContext } from 'solid-js'
+import { createSignal, useContext } from 'solid-js'
 import { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { createStableContext } from '~/lib/createStableContext'
+import { scrollableAncestor } from '~/lib/dragAutoScroll'
 import { mid } from '~/lib/lexorank'
 import { dragOverlayAboveFloating } from './FloatingWindowContainer.css'
 import { GuardedPointerSensor } from './guardedPointerSensor'
@@ -14,7 +16,6 @@ import {
   findClosestSectionDroppable,
   findTabDroppableUnderPointer,
   isNearIndicator as isNearIndicatorFn,
-  isParentZone,
   SECTION_DRAG_PREFIX,
   SIDEBAR_ZONE_PREFIX,
 } from './sectionDragUtils'
@@ -30,6 +31,7 @@ export interface DropIndicator {
 }
 
 interface SectionDragState {
+  hit: Accessor<SidebarHit | undefined>
   draggedSectionId: () => string | null
   /** Current drop indicator position (null when not dragging a section). */
   dropIndicator: () => DropIndicator | null
@@ -104,6 +106,8 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   // and for proximity-based indicator visibility.
   let lastPointerX: number | null = null
   let lastPointerY: number | null = null
+  const [hit, setHit] = createSignal<SidebarHit>()
+  let anchor: { x: number, y: number, scrollTop: number, id: string } | undefined
   let dragCancelled = false
 
   // The current droppable target (set by handleDragOver).
@@ -152,38 +156,32 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
       return closestCenter(draggable, filtered, context)
     }
 
-    // Tab drags (tabKey format: "type:id") — filter to tab-related droppables
-    // only (other tabs, tab-bar zones, workspace drop targets).
-    if (!dragId.startsWith(SECTION_DRAG_PREFIX) && !dragId.startsWith('ws-')) {
-      const zone = lastPointerX !== null && lastPointerY !== null
-        ? findTabDroppableUnderPointer(dragId, visibleDroppables, { x: lastPointerX, y: lastPointerY })
-        : null
-      if (zone)
-        return zone
-      const filtered = visibleDroppables.filter((d) => {
-        const id = String(d.id)
-        return !id.startsWith(SECTION_DRAG_PREFIX)
-          && !id.startsWith(SIDEBAR_ZONE_PREFIX)
-          && !id.startsWith('ws-')
-          && !id.startsWith('section-')
-          && !isParentZone(id)
-      })
-      const target = closestCenter(draggable, filtered, context)
-      const { tileId, pinned } = draggable.data
-      if (!target || target.data.tileId !== tileId || target.data.pinned === pinned)
-        return target
-      // A drop keeps a tab in its own pinned or unpinned group, so
-      // `partitionedInsertPosition` moves a drop on the other group to the border.
-      // `SortableProvider` previews a move to the row that this function returns.
-      // The nearest row of the tab's own group makes the preview and the drop agree.
-      return closestCenter(
-        draggable,
-        filtered.filter(({ data }) => data.tileId === tileId && data.pinned === pinned),
-        context,
-      )
+    const pointer = lastPointerX === null || lastPointerY === null ? undefined : { x: lastPointerX, y: lastPointerY }
+    const target = pointer && findTabDroppableUnderPointer(visibleDroppables, pointer)
+    if (!target || !pointer || !target.node.isConnected || target.node.closest('[hidden], [inert], [aria-hidden="true"]')) {
+      setHit(undefined)
+      return null
     }
-
-    return closestCenter(draggable, droppables, context)
+    const scroller = scrollableAncestor(target.node)
+    const clip = scroller?.getBoundingClientRect()
+    if (clip && (pointer.x < clip.left || pointer.x >= clip.right || pointer.y < clip.top || pointer.y >= clip.bottom)) {
+      setHit(undefined)
+      return null
+    }
+    // A peer can delete the hovered row. Only movement or scrolling can
+    // transfer the drop to the row that takes its place.
+    const id = String(target.id)
+    const scrollTop = scroller?.scrollTop ?? 0
+    if (!anchor || anchor.x !== pointer.x || anchor.y !== pointer.y || anchor.scrollTop !== scrollTop)
+      anchor = { ...pointer, scrollTop, id }
+    setHit({
+      id,
+      replaced: anchor.id !== id,
+      fraction: (pointer.y - target.layout.top) / target.layout.height,
+      tabKey: target.node.dataset.tabKey,
+      label: target.node.dataset.dropLabel,
+    })
+    return target
   }
 
   /** Check if the cursor is within the proximity zone of the drop indicator line. */
@@ -257,13 +255,10 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     setDropIndicator(null)
     lastPointerX = null
     lastPointerY = null
+    anchor = undefined
     currentDropTarget = null
-    document.addEventListener('pointermove', onPointerMove, true)
+    setHit(undefined)
   }
-
-  onCleanup(() => {
-    document.removeEventListener('pointermove', onPointerMove, true)
-  })
 
   const handleDragOver = ({ draggable, droppable }: DragEvent) => {
     if (!draggable || !droppable) {
@@ -330,7 +325,6 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     const dragId = String(draggable?.id ?? '')
     const lastIndicator = dropIndicator()
 
-    document.removeEventListener('pointermove', onPointerMove, true)
     currentDropTarget = null
     setDropIndicator(null)
 
@@ -458,6 +452,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   }
 
   const ctxValue: SectionDragState = {
+    hit,
     draggedSectionId,
     dropIndicator,
     addExternalDragHandler: h => addToArray(externalHandlers, h),
@@ -485,7 +480,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
             and only presses that start on the row itself
             (~/lib/dragActivators.ts), so a swipe scrolls the list and a
             hold opens the 500ms context menu. */}
-        <GuardedPointerSensor onCancel={() => { dragCancelled = true }} />
+        <GuardedPointerSensor onPointer={onPointerMove} onCancel={() => { dragCancelled = true }} />
         {props.children}
         <DragOverlay class={dragOverlayAboveFloating}>
           {(draggable) => {

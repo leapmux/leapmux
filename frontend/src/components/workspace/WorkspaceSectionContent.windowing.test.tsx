@@ -6,11 +6,13 @@ import { createSignal } from 'solid-js'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { spaced } from '~/lib/lexorank'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { installControllableResizeObserver, triggerResizeObservers } from '~/test-support/resizeObserverStub'
 import { setWorkspacesExpanded } from './expandedWorkspaces'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
+import { createWorkspaceTabOrder } from './workspaceTabOrder'
 
 it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a resize', async (count) => {
   const original = globalThis.ResizeObserver
@@ -20,6 +22,7 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
   })
   const sizes = new Map([['short', 60], ['long', 150], ['middle', 240]] as const)
   const ids = [...sizes.keys()].slice(0, count)
+  const ranks = spaced(240)
   const tabs = new Map<string, Tab[]>(ids.map(id => [id, Array.from({ length: sizes.get(id)! }, (_, i): Tab => ({
     type: TabType.AGENT,
     id: `${id}-${i}`,
@@ -27,7 +30,7 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
     workspaceId: id,
     workingDir: '/repo',
     tileId: 'tile',
-    position: String(i).padStart(3, '0'),
+    position: ranks[i]!,
   }))]))
   const [order, reorder] = createSignal(ids)
   const scroller = document.createElement('div')
@@ -47,7 +50,7 @@ it.each([2, 3])('remeasures %i keyed workspace trees after a reorder without a r
         activeWorkspaceId={null}
         displayedTabKey={null}
         getTabsForWorkspace={id => tabs.get(id)!}
-        getTileOrderForWorkspace={() => ['tile']}
+        getWorkspaceTabOrder={id => createWorkspaceTabOrder({ workspaceId: id, get tabs() { return tabs.get(id)! }, repoGitStore: git })}
         getTabMru={() => undefined}
         repoGitStore={git}
         isArchived={() => false}

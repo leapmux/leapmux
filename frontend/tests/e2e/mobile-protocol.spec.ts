@@ -8,6 +8,7 @@ import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worke
 import { test } from './fixtures'
 import { getTestChannel, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { measureLocationMoves } from './helpers/locationMeasurements'
 import { readAllAgentMessages } from './helpers/nativeMessages'
 import { observeProtocol, protocolSummary } from './helpers/protocolMetrics'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
@@ -115,6 +116,7 @@ test('measures checkout discovery and compact layout across 64 directories', asy
   expect(metrics.peakCheckoutRequests).toBe(1)
   // Priority delivery can precede the batch containing the other 63 directories.
   expect(metrics.requests.ResolveCheckoutRoots).toBeLessThanOrEqual(2)
+  await measureLocationMoves(page, info, leapmuxServer, workspaceId, ids.length)
 })
 
 test('protocol timing waits for visible chat content', async ({ page }) => {

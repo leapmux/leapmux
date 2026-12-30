@@ -66,12 +66,18 @@ func Validate(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType) error {
 	default:
 		return errors.New("an explicit tab destination is required")
 	}
+	if placement.ExpectedLeafRev != nil && (placement.GetTileId() == "" || placement.GetExpectedLeafRev() == 0) {
+		return errors.New("a leaf revision requires an explicit tile and a positive revision")
+	}
 	switch placement.GetInsertion() {
 	case leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, leapmuxv1.TabInsertion_TAB_INSERTION_LAST:
-		if placement.GetRelativeTabId() != "" {
+		if placement.GetRelativeTabId() != "" || placement.GetPreferRelativeTab() {
 			return errors.New("first and last insertion cannot specify a reference tab")
 		}
 	case leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER:
+		if placement.GetPreferRelativeTab() && placement.GetRelativeTabId() == creation.GetTabId() {
+			return errors.New("a new tab cannot prefer itself as a neighbor")
+		}
 		if placement.GetRelativeTabId() == "" {
 			return errors.New("before and after insertion require a reference tab")
 		}

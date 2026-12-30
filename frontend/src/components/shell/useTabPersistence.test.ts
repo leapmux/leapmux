@@ -127,6 +127,39 @@ describe('useTabPersistence', () => {
     expect(localStorageGet<string>(activeTabKey(WS))).toBe(`${TabType.AGENT}:second`)
   })
 
+  it('keeps confirmed focus and selection in storage while a split is pending', async () => {
+    localStorageSet(focusedTileKey(WS), 'main-tile')
+    localStorageSet(tileActiveTabsKey(WS), JSON.stringify({ 'main-tile': '1:a' }))
+    await withPersistence(({ selection, rootTileId, layoutStore }) => {
+      addTestTab({ type: TabType.AGENT, id: 'a', tileId: rootTileId })
+      selection.setActiveById(TabType.AGENT, 'a')
+      const other = layoutStore.splitTile(rootTileId, 'horizontal')!
+      layoutStore.setFocusedTile(other)
+    })
+    expect(localStorageGet(focusedTileKey(WS))).toBe('main-tile')
+    expect(localStorageGet(tileActiveTabsKey(WS))).toBe(JSON.stringify({ 'main-tile': '1:a' }))
+  })
+
+  it('retains the initially displayed tab when a new row sorts ahead of it', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      const stores = createTestTabStores(WS)
+      const tileId = harness.rootTileId
+      addTestTab({ type: TabType.AGENT, id: 'initial', tileId, position: 'n' })
+      useTabPersistence({
+        ...stores,
+        getActiveWorkspaceId: () => WS,
+        hasWorkspace: () => true,
+        hasProjectedTree: () => true,
+        isBootstrapped: () => true,
+        isSettled: () => true,
+      })
+      await flushAnimationFrame()
+      expect(stores.selection.activeKeyForTile(tileId)).toBe('1:initial')
+      addTestTab({ type: TabType.AGENT, id: 'new', tileId, position: 'b' })
+      expect(stores.selection.activeKeyForTile(tileId)).toBe('1:initial')
+    }, { workspaceId: WS })
+  })
+
   it('persists per-tile active tabs', async () => {
     await withPersistence(({ selection, rootTileId }) => {
       addTestTab({
@@ -404,6 +437,7 @@ describe('useTabPersistence', () => {
       selection.setActiveById(TabType.AGENT, 'stays')
       selection.setActiveById(TabType.AGENT, 'moves')
       emitMoveTabToWorkspace(TabType.AGENT, 'moves', elsewhere)
+      harness.ackPending()
       expect(view.get(`${TabType.AGENT}:moves`)?.workspaceId, 'the tab really did move').toBe('other-ws')
       expect(selection.state.activeByWorkspace[WS], 'the pointer still names the departed tab')
         .toBe(`${TabType.AGENT}:moves`)
@@ -493,8 +527,9 @@ describe('useTabPersistence', () => {
   // them, so a window reopened on its first tab after a reload.
   it('persists a floating window tile active tab', async () => {
     let windowTileId = ''
-    await withPersistence(({ selection, floatingWindowStore, rootTileId }) => {
+    await withPersistence(({ selection, floatingWindowStore, rootTileId, harness }) => {
       const win = floatingWindowStore.addWindow()
+      harness.ackPending()
       expect(win, 'the test bridge must mint a floating window').toBeTruthy()
       windowTileId = win!.tileId
       addTestTab({

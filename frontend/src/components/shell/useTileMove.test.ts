@@ -3,22 +3,13 @@ import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useTileMove } from '~/components/shell/useTileMove'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { setLayoutBridge } from '~/lib/layout'
+import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { tabKey } from '~/stores/tab.helpers'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 
 afterEach(() => setLayoutBridge(null))
 
-/**
- * useTileMove is the shared move+activate+follow+cleanup helper that
- * the detach/attach/cross-tile-drag flows all rely on. Each option
- * combination has a distinct user-visible outcome — focus carrying
- * with the dragged tab, leaving an empty floating window vs. keeping
- * it, and the no-op behaviour when the source tile is in the main
- * tree. These tests pin each axis so a future tweak to one flag
- * doesn't silently regress another caller.
- */
 describe('useTileMove.moveTabToTile', () => {
   function setup() {
     installTestLayoutBridge({ rootTileId: 'root-leaf' })
@@ -48,7 +39,7 @@ describe('useTileMove.moveTabToTile', () => {
     return view.getAgentTab(id)!
   }
 
-  it('happy path: takeFocus=true + cleanupSource=true moves tab, follows focus, removes empty floating source', () => {
+  it('moves the selected tab and removes its empty floating source', () => {
     createRoot((dispose) => {
       const { view, selection, layoutStore, floatingWindowStore, ops } = setup()
       const win = floatingWindowStore.addWindow()!
@@ -60,7 +51,7 @@ describe('useTileMove.moveTabToTile', () => {
       selection.setActiveById(TabType.AGENT, 'agent-1')
       layoutStore.setFocusedTile(floatingTile)
 
-      ops.moveTabToTile(tab, mainTile, { takeFocus: true, cleanupSource: true })
+      ops.moveTabToTile(tab, mainTile)
 
       // Tab moved.
       expect(view.get(tabKey(tab))?.tileId).toBe(mainTile)
@@ -74,7 +65,7 @@ describe('useTileMove.moveTabToTile', () => {
     })
   })
 
-  it('leaves focus on the original tile when takeFocus=false', () => {
+  it('leaves focus on the original tile when moving an inactive tab', () => {
     createRoot((dispose) => {
       const { view, selection, layoutStore, ops } = setup()
       const toTile = layoutStore.splitTile('root-leaf', 'horizontal')!
@@ -90,7 +81,7 @@ describe('useTileMove.moveTabToTile', () => {
       selection.setActiveById(TabType.AGENT, 'a-active')
       layoutStore.setFocusedTile(fromTile)
 
-      ops.moveTabToTile(tab, toTile, { takeFocus: false, cleanupSource: true })
+      ops.moveTabToTile(tab, toTile)
 
       expect(view.get(tabKey(tab))?.tileId).toBe(toTile)
       expect(selection.activeKeyForTile(toTile)).toBe(tabKey(tab))
@@ -108,7 +99,7 @@ describe('useTileMove.moveTabToTile', () => {
    * background drag that claimed it would badge the tab the user is reading and
    * seed the next agent from the dragged one.
    */
-  it('does not reassign the workspace active tab when takeFocus=false', () => {
+  it('does not reassign the workspace active tab when moving an inactive tab', () => {
     createRoot((dispose) => {
       const { view, selection, layoutStore, ops } = setup()
       const toTile = layoutStore.splitTile('root-leaf', 'horizontal')!
@@ -124,7 +115,7 @@ describe('useTileMove.moveTabToTile', () => {
       selection.setActiveById(TabType.AGENT, 'a-active')
       expect(selection.activeKeyForWorkspace('ws-test')).toBe(tabKey(reading))
 
-      ops.moveTabToTile(dragged, toTile, { takeFocus: false, cleanupSource: true })
+      ops.moveTabToTile(dragged, toTile)
 
       expect(selection.activeKeyForTile(toTile), 'destination tile fronts it').toBe(tabKey(dragged))
       expect(
@@ -135,7 +126,7 @@ describe('useTileMove.moveTabToTile', () => {
     })
   })
 
-  it('does reassign the workspace active tab when takeFocus=true', () => {
+  it('does reassign the workspace active tab when moving the focused tab', () => {
     createRoot((dispose) => {
       const { view, selection, layoutStore, ops } = setup()
       const toTile = layoutStore.splitTile('root-leaf', 'horizontal')!
@@ -150,35 +141,36 @@ describe('useTileMove.moveTabToTile', () => {
       place(view, 'a-active', fromTile, 'b')
       selection.setActiveById(TabType.AGENT, 'a-active')
 
-      ops.moveTabToTile(dragged, toTile, { takeFocus: true, cleanupSource: true })
+      selection.setActive(dragged)
+      layoutStore.setFocusedTile(fromTile)
+      ops.moveTabToTile(dragged, toTile)
+      expect(layoutStore.focusedTileId()).toBe(toTile)
 
       expect(selection.activeKeyForWorkspace('ws-test')).toBe(tabKey(dragged))
       dispose()
     })
   })
 
-  it('keeps the source floating window alive, even when emptied, when cleanupSource=false', () => {
+  it('preserves focus and the draft when moving the tab it covers', async () => {
+    const { createDraftTabStore } = await import('~/stores/draftTabs.store')
     createRoot((dispose) => {
-      const { view, layoutStore, floatingWindowStore, ops } = setup()
-      const win = floatingWindowStore.addWindow()!
-      const { windowId, tileId: floatingTile } = win
-      const mainTile = rootTile(layoutStore)
-      const tab = place(view, 'agent-1', floatingTile, 'a')
-
-      // detach passes cleanupSource=false because its source is in
-      // the MAIN tree; this test pins the FALSE branch directly so
-      // a future refactor that always sweeps can't silently break
-      // detach.
-      ops.moveTabToTile(tab, mainTile, { takeFocus: true, cleanupSource: false })
-
-      // Tab still moved, but the now-empty floating window stays.
-      expect(view.get(tabKey(tab))?.tileId).toBe(mainTile)
-      expect(floatingWindowStore.getWindow(windowId)).not.toBeNull()
+      const { view, layoutStore, selection, ops } = setup()
+      const destination = layoutStore.splitTile('root-leaf', 'horizontal')!
+      const source = layoutStore.getAllTileIds().find(id => id !== destination)!
+      const tab = place(view, 'covered', source, 'n')
+      layoutStore.drafts = createDraftTabStore()
+      selection.setActive(tab)
+      layoutStore.setFocusedTile(source)
+      const draft = layoutStore.drafts.openDraft({ workspaceId: 'ws-test', tileId: source }, view.forTile(source))
+      ops.moveTabToTile(tab, destination)
+      expect(layoutStore.focusedTileId()).toBe(source)
+      expect(layoutStore.drafts.selected(source)).toBe(draft)
+      expect(view.getAgentTab('covered')).toMatchObject({ tileId: destination, position: 'n' })
       dispose()
     })
   })
 
-  it('is a safe no-op for cleanupSource=true when the source tile lives in the main tree', () => {
+  it('preserves an empty main tile on a membership change', () => {
     createRoot((dispose) => {
       const { view, layoutStore, ops } = setup()
       const toTile = layoutStore.splitTile('root-leaf', 'horizontal')!
@@ -196,7 +188,7 @@ describe('useTileMove.moveTabToTile', () => {
       // so this must complete without throwing or mutating the main
       // tree.
       const beforeMainTiles = layoutStore.getAllTileIds().slice().sort()
-      ops.moveTabToTile(tab, toTile, { takeFocus: false, cleanupSource: true })
+      ops.moveTabToTile(tab, toTile)
 
       expect(view.get(tabKey(tab))?.tileId).toBe(toTile)
       // Main layout structure preserved — fromTile still exists (it
@@ -232,12 +224,11 @@ describe('useTileMove.moveTabToTile', () => {
         workerId: 'w-1',
       }
 
-      ops.moveTabToTile(tab, mainTile, { takeFocus: true, cleanupSource: true })
+      ops.moveTabToTile(tab, mainTile)
 
-      // The move op still landed — emitting it is what places the tab, so
-      // it arrives in the projection on the destination tile.
-      expect(view.get(tabKey(tab))?.tileId).toBe(mainTile)
-      expect(selection.activeKeyForTile(mainTile)).toBe(tabKey(tab))
+      expect(view.get(tabKey(tab))?.tileId).not.toBe(mainTile)
+      expect(selection.activeKeyForTile(mainTile)).toBeNull()
+      expect(getLayoutBridge()!.steps()).toHaveLength(0)
       dispose()
     })
   })

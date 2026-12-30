@@ -1,16 +1,22 @@
 import type { LayoutState } from './state'
-import type { LayoutCommand, LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { CommitOutcome, EnqueueOptions, FlushNowOptions } from '~/lib/sync/syncEngine'
+import type { LayoutCommand, LayoutCommandCommitted, LayoutEffects } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { CommitOptions, CommitOutcome, EnqueueOptions, FlushNowOptions, PendingStep } from '~/lib/sync/syncEngine'
 import { createSignal } from 'solid-js'
 
 export type LayoutCommandOutcome = CommitOutcome<LayoutCommandCommitted>
 
-export interface LayoutCommitOptions {
+export type LayoutStep = PendingStep<LayoutCommand, LayoutEffects | undefined>
+
+export interface LayoutCommitOptions extends CommitOptions {
+  onSettled?: (outcome: LayoutCommandOutcome) => void
   idempotencyKey?: string
   reportRejection?: boolean
 }
 
 export interface LayoutBridge {
+  readonly steps: () => readonly LayoutStep[]
+  /** No wait for a confirmed leaf. A dependent caller must keep the returned revision. */
+  awaitPlacement: (workspaceId: string, tileId: string) => Promise<bigint> | undefined
   readonly workspaceId: () => string | null
   readonly confirmedState: () => LayoutState | null
   readonly speculativeState: () => LayoutState | null
@@ -86,10 +92,37 @@ export function extractCreatedTileIds(cmd: LayoutCommand): string[] {
       return [cmd.kind.value.replacementLeafId || cmd.kind.value.gridNodeId].filter(Boolean)
     case 'rewriteWorkspaceLayout':
       return cmd.kind.value.nodes.map(n => n.nodeId).filter(Boolean)
+    case 'moveTabsAndClose':
+      return cmd.kind.value.source.case === 'gridNodeId' ? [cmd.kind.value.targetTileId] : []
     case 'addFloatingWindow':
       return cmd.kind.value.rootNodeId
         ? [cmd.kind.value.rootNodeId]
         : []
+    default:
+      return []
+  }
+}
+
+export function placementInputs(cmd: LayoutCommand): string[] {
+  const { kind } = cmd
+  switch (kind.case) {
+    case 'moveTab':
+      return [kind.value.sourceTileId, kind.value.targetTileId]
+    case 'addFloatingWindow':
+      return [kind.value.sourceTileId]
+    case 'moveTabsAndClose':
+      return [...kind.value.leaves.map(l => l.tileId), kind.value.targetTileId]
+    case 'closeTile':
+      return [kind.value.tileId, kind.value.migrateTabsToTileId ?? '']
+    case 'closeFloatingWindow':
+      return [kind.value.expectedRootTileId ?? '']
+    case 'replaceGridWithLeaf':
+      return [kind.value.migrateTabsToLeafId]
+    case 'splitTile':
+    case 'makeGrid':
+      return [kind.value.tileId]
+    case 'swapTiles':
+      return [kind.value.tileAId, kind.value.tileBId]
     default:
       return []
   }

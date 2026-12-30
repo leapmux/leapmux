@@ -5,6 +5,7 @@ import { assertNever } from '~/lib/assertNever'
 import { attachHorizontalSwipe } from '~/lib/horizontalSwipe'
 import { cancelSoftKeyboardTransfer, isSoftKeyboardTarget, isSoftKeyboardVisible } from '~/lib/softKeyboard'
 import * as styles from './AppShell.css'
+import { DraftLauncherLayer } from './DraftLauncherLayer'
 
 /**
  * Which mobile overlay is up. One state owns the exclusion between the two
@@ -216,7 +217,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
       <div class={styles.mobileCenter} data-launcher-center="" data-testid="mobile-swipe-band" ref={armSwipe}>
         {props.setupInvitation}
         <div class={styles.mobileTilePaneSlot}>
-          {props.tileContent}
+          <DraftLauncherLayer>{props.tileContent}</DraftLauncherLayer>
         </div>
         {props.editorPanel}
         {props.launcherFullView}

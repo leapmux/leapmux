@@ -1,6 +1,8 @@
 import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import { createEffect, on } from 'solid-js'
+import { createEffect, createMemo, on } from 'solid-js'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { getLayoutBridge } from '~/lib/layout'
 import { containsTileId, firstLeafId } from '~/stores/layout.store'
 
 /**
@@ -18,8 +20,8 @@ import { containsTileId, firstLeafId } from '~/stores/layout.store'
  * fall back to the main tree's first leaf (matching the previous
  * "tile closed by a peer" recovery behaviour).
  *
- * Reactivity scope: explicit `on([focusedTileId, root, hasProjectedTree])` so
- * the effect only re-runs when one of those three signals changes — not on every
+ * Keep the focus during a pending removal. Track confirmed leaf membership
+ * separately so confirmation can repair the pointer without reacting to every
  * unrelated layoutStore mutation (ratio updates during a drag, focus cycles
  * within the same root, etc.). Without this narrowing, every tile-resize tick
  * triggered a tree walk that almost always exited at the `containsTileId` check.
@@ -31,15 +33,21 @@ export interface UseFocusInvariantArgs {
 
 export function useFocusInvariant(args: UseFocusInvariantArgs): void {
   const { layoutStore, floatingWindowStore } = args
+  const confirmedLeaf = createMemo(() => {
+    const bridge = getLayoutBridge()
+    const node = bridge?.confirmedState()?.nodes[layoutStore.state.focusedTileId ?? '']
+    return node?.kind === NodeKind.LEAF && node.workspaceId === bridge?.workspaceId()
+  })
   createEffect(
     on(
       [
         () => layoutStore.state.focusedTileId,
         () => layoutStore.state.root,
         () => layoutStore.hasProjectedTree(),
+        confirmedLeaf,
       ],
-      ([f, root, hasProjectedTree]) => {
-        if (!hasProjectedTree)
+      ([f, root, hasProjectedTree, stillOwned]) => {
+        if (!hasProjectedTree || stillOwned)
           return
         if (!f)
           return

@@ -2825,6 +2825,21 @@ export async function openStartLauncher(page: Page): Promise<Locator> {
   return launcher
 }
 
+export async function launcherForTile(tile: Locator): Promise<Locator> {
+  const slot = tile.locator('[data-launcher-slot]:visible')
+  await expect(slot).toHaveCount(1)
+  const draft = await slot.getAttribute('data-launcher-slot')
+  const id = await tile.getAttribute('data-tile-id')
+  if (!draft || !id)
+    throw new Error('The visible launcher needs a draft and a tile.')
+  const host = tile.page().locator(`[data-draft-id="${cssAttributeValue(draft)}"][data-launcher-tile-id="${cssAttributeValue(id)}"]:visible`)
+  await expect.poll(async () => {
+    const [a, b] = await Promise.all([boxOf(slot), boxOf(host)])
+    return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.width - b.width), Math.abs(a.height - b.height))
+  }).toBeLessThanOrEqual(1)
+  return host.getByTestId('tab-launcher')
+}
+
 export function visibleLauncher(page: Page): Locator {
   return page.locator('[data-testid="tab-launcher"]:visible')
 }

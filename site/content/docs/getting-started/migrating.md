@@ -57,7 +57,7 @@ On the tab bar, click **New Terminal**, select a folder, and click **Open Termin
 
 ### Arrange the tiles
 
-Click **Split Vertically** at the right of the tab bar for two tiles side by side, or **Split Horizontally** for one above the other. The new tile is empty. Drag a tab to its tab bar, or click the tile and open a new tab in it.
+Click **Split Vertically** at the right of the tab bar for two tiles side by side, or **Split Horizontally** for one above the other. The new tile is empty. Right-click a tab, choose **Move to Tile**, and select the empty tile. You can also click the tile and open a new tab in it.
 
 ### Close the old session
 

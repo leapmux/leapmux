@@ -1,6 +1,6 @@
 import { createRoot } from 'solid-js'
 import { expect, it, vi } from 'vitest'
-import { createRowWindow } from './rowWindow'
+import { createRowWindow, syncRowWindowScroll } from './rowWindow'
 
 it('shares the scroller and moves windows without reading each list on every scroll', () => {
   const scroller = document.createElement('div')
@@ -26,7 +26,12 @@ it('shares the scroller and moves windows without reading each list on every scr
     expect(second.rows.keys()).toEqual([])
     first.measure.mockClear()
     second.measure.mockClear()
+    scroller.scrollTop = 2600
+    syncRowWindowScroll(scroller)
+    const beforeEvent = second.rows.keys()
+    expect(beforeEvent).toContain('30')
     scroll(2600)
+    expect(second.rows.keys()).toEqual(beforeEvent)
     expect(second.rows.keys()).toContain('30')
     expect(first.rows.keys()).toEqual([])
     expect(added.mock.calls.filter(([type]) => type === 'scroll')).toHaveLength(1)
@@ -42,4 +47,6 @@ it('shares the scroller and moves windows without reading each list on every scr
     second.dispose()
   }
   expect(removed).toHaveBeenCalledOnce()
+  syncRowWindowScroll(scroller)
+  syncRowWindowScroll(document.createElement('div'))
 })

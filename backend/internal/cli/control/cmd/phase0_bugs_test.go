@@ -269,7 +269,15 @@ func TestRunTabMove_FirstAndLastWithoutTileFlag(t *testing.T) {
 		tabOnWorker(tab2, tileID, workerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	b.tabRecord(tab1).Position = "a0"
 	b.tabRecord(tab2).Position = "b0"
-	hub := &recordingHub{layout: b.st, onExecuteCommands: tabCloseHub().onExecuteCommands}
+	hub := &recordingHub{layout: b.st, onExecuteCommand: func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		move := env.Command.GetMoveTab()
+		if move.GetTab().GetTabId() == tab2 {
+			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, move.Insertion)
+			return movedResult("c", 0), nil
+		}
+		assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_LAST, move.Insertion)
+		return movedResult("z", 2), nil
+	}}
 	startSpawnIPC(t, hub, nil)
 
 	data := runControl(t, "tab", "move", tab2, "--first").Data(t)
@@ -279,6 +287,10 @@ func TestRunTabMove_FirstAndLastWithoutTileFlag(t *testing.T) {
 	dataLast := runControl(t, "tab", "move", tab1, "--last").Data(t)
 	assert.Equal(t, tab1, dataLast["id"])
 	assert.Equal(t, tileID, dataLast["tile_id"])
+	assert.Equal(t, "c", data["position"])
+	assert.Equal(t, "z", dataLast["position"])
+	assert.Equal(t, float64(2), dataLast["cleared_parent_links"])
+	runControl(t, "tab", "move", tab1, "--last=false").requireFailure(t, cli.CodeUsage)
 
 	runControl(t, "tab", "move", tab1).requireFailure(t, cli.CodeUsage)
 }

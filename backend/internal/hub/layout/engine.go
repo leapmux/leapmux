@@ -3,6 +3,7 @@ package layout
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"log/slog"
@@ -47,6 +48,7 @@ type ExecuteInput struct {
 	Commands                []*leapmuxv1.LayoutCommandEnvelope
 	WorkerScope             func(string) bool
 	CanEditCheckoutPins     bool
+	CanArrangeSidebar       bool
 	WorkerRetired           func(ctx context.Context, tx store.Store, workerID string) (bool, error)
 	TabCloseScopeAllowed    func(tabType leapmuxv1.TabType) bool
 	CanCloseArtifactViewers bool
@@ -212,6 +214,11 @@ func (e *Engine) runUserLayoutTx(
 			if err != nil {
 				return fmt.Errorf("bump user sync head: %w", err)
 			}
+			if res.domains&syncbus.DomainLayout != 0 {
+				if err := tx.UserSync().MarkLayoutRev(ctx, owner); err != nil {
+					return fmt.Errorf("mark layout revision: %w", err)
+				}
+			}
 			finalRev = bumped
 			committed = res
 		} else if len(res.nudgedWorkers) > 0 {
@@ -238,9 +245,9 @@ func (e *Engine) runUserLayoutTx(
 }
 
 // BuildSnapshotFromTx reads a consistent LayoutStateSnapshot inside an active
-// transaction (or read store) for the caller's already-authorized workspaceIDs.
+// transaction for the caller's already-authorized workspaceIDs.
 func BuildSnapshotFromTx(ctx context.Context, tx store.Store, owner userid.UserID, workspaceIDs []string) (*leapmuxv1.LayoutStateSnapshot, error) {
-	rev, err := tx.UserSync().GetRev(ctx, owner)
+	rev, err := tx.UserSync().EnsureAndLockRev(ctx, owner)
 	if err != nil {
 		return nil, fmt.Errorf("read sync rev: %w", err)
 	}
@@ -309,6 +316,14 @@ func BuildSnapshotWithPreloaded(ctx context.Context, tx store.Store, owner useri
 		return nil, fmt.Errorf("list snapshot checkout pins: %w", err)
 	}
 
+	ranks, err := layoutStore.ListLocationRanksByWorkspaces(ctx, owner, allowedIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list sidebar locations: %w", err)
+	}
+	ranksByWS := make(map[string][]*leapmuxv1.SidebarLocationRank)
+	for _, rank := range ranks {
+		ranksByWS[rank.WorkspaceID] = append(ranksByWS[rank.WorkspaceID], &leapmuxv1.SidebarLocationRank{WorkerId: rank.WorkerID, LocationId: rank.LocationID})
+	}
 	pinsByWS := make(map[string][]*leapmuxv1.CheckoutPinRecord)
 	for _, p := range pins {
 		pinsByWS[p.WorkspaceID] = append(pinsByWS[p.WorkspaceID], &leapmuxv1.CheckoutPinRecord{
@@ -320,9 +335,11 @@ func BuildSnapshotWithPreloaded(ctx context.Context, tx store.Store, owner useri
 	snap.Workspaces = make([]*leapmuxv1.WorkspaceLayoutSummary, 0, len(ownedWS))
 	for _, ws := range ownedWS {
 		snap.Workspaces = append(snap.Workspaces, &leapmuxv1.WorkspaceLayoutSummary{
-			WorkspaceId: ws.ID,
-			RootNodeId:  ws.RootNodeID,
-			Pins:        pinsByWS[ws.ID],
+			WorkspaceId:       ws.ID,
+			RootNodeId:        ws.RootNodeID,
+			Pins:              pinsByWS[ws.ID],
+			LocationsArranged: ws.LocationsArranged,
+			LocationRanks:     ranksByWS[ws.ID],
 		})
 	}
 	snap.Nodes = make([]*leapmuxv1.LayoutNodeRecord, 0, len(nodes))
@@ -416,7 +433,7 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 		keys[i] = env.GetIdempotencyKey()
 	}
 
-	finalRev, err := e.runUserLayoutTx(ctx, input.Owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
+	finalRev, err := e.runUserLayoutTx(ctx, input.Owner, func(tx store.Store, now time.Time, curRev uint64, nextRev uint64) (layoutTxResult, error) {
 		// Reset per-attempt state so retryable SQL conflicts never accumulate.
 		results := make([]*leapmuxv1.LayoutCommandResult, len(input.Commands))
 		pending := make([]bool, len(input.Commands))
@@ -453,6 +470,13 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 						c.ClosedArtifactPlacements = nil
 					}
 				}
+				if effects := stored.GetCommitted().GetEffects(); effects.GetLocationOrder() != nil {
+					if !input.CanArrangeSidebar || slices.ContainsFunc(effects.LocationOrder.Locations, func(rank *leapmuxv1.SidebarLocationRank) bool {
+						return input.WorkerScope != nil && !input.WorkerScope(rank.WorkerId)
+					}) {
+						effects.LocationOrder = nil
+					}
+				}
 				results[i] = &stored
 				continue
 			}
@@ -483,12 +507,38 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 				return layoutTxResult{}, err
 			}
 
-			// Step 5: execute each newly evaluated command and store its receipt.
+			previous, err := tx.UserSync().GetLastLayoutRev(ctx, input.Owner)
+			if err != nil {
+				return layoutTxResult{}, fmt.Errorf("read previous layout revision: %w", err)
+			}
+			var orderSeq uint64
+			if input.ClientID != "" {
+				for i, env := range input.Commands {
+					if pending[i] && relativeOrder(env) {
+						orderSeq, err = tx.UserSync().GetClientAck(ctx, input.Owner, input.ClientID)
+						if err != nil {
+							return layoutTxResult{}, err
+						}
+						break
+					}
+				}
+			}
+			stamps := make(map[string]uint64)
+			changedArchives := make(map[string]struct{})
+			// Defer receipt storage until every result shares the actual commit revision.
 			for i, env := range input.Commands {
 				if !pending[i] {
 					continue
 				}
-				outcome, err := execCtx.executeOne(ctx, env)
+				var outcome cmdOutcome
+				if input.ClientID != "" && relativeOrder(env) && env.ClientSeq <= orderSeq {
+					outcome = orderChanged()
+				} else {
+					if relativeOrder(env) {
+						orderSeq = env.ClientSeq
+					}
+					outcome, err = execCtx.executeOne(ctx, env)
+				}
 				if err != nil {
 					return layoutTxResult{}, err
 				}
@@ -496,14 +546,35 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 				if outcome.rejectedReason != leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_UNSPECIFIED {
 					res = rejectedResult(env, outcome.rejectedReason, outcome.rejectedMessage)
 				} else {
-					mutatedAny = true
+					mutatedAny = mutatedAny || !outcome.unchanged
+					var previousArchive *uint64
+					if ws := outcome.orderWorkspaceID; ws != "" && execCtx.archivedWS[ws] {
+						stamp, ok := stamps[ws]
+						if !ok {
+							item, err := tx.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: input.Owner, WorkspaceID: ws})
+							if err != nil {
+								return layoutTxResult{}, err
+							}
+							stamp = item.ArchivedLayoutRev
+							stamps[ws] = stamp
+						}
+						previousArchive = &stamp
+						if !outcome.unchanged {
+							changedArchives[ws] = struct{}{}
+						}
+					}
 					res = &leapmuxv1.LayoutCommandResult{
 						ClientSeq:      env.GetClientSeq(),
 						IdempotencyKey: env.GetIdempotencyKey(),
 						Outcome: &leapmuxv1.LayoutCommandResult_Committed{
 							Committed: &leapmuxv1.LayoutCommandCommitted{
-								Rev:                      nextRev,
-								ClosedArtifactPlacements: outcome.closedArtifactPlacements,
+								Rev:                       curRev,
+								PreviousLayoutRev:         previous,
+								PreviousArchivedLayoutRev: previousArchive,
+								Effects:                   outcome.effects,
+								MovedTabPosition:          outcome.movedTabPosition,
+								DetachedLinkCount:         outcome.detachedLinkCount,
+								ClosedArtifactPlacements:  outcome.closedArtifactPlacements,
 							},
 						},
 					}
@@ -524,6 +595,19 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 					}
 				}
 
+				results[i] = res
+			}
+			if err := markArchivedLayouts(ctx, tx, input.Owner, changedArchives, nextRev); err != nil {
+				return layoutTxResult{}, err
+			}
+			for i, env := range input.Commands {
+				if !pending[i] {
+					continue
+				}
+				res := results[i]
+				if committed := res.GetCommitted(); mutatedAny && committed != nil {
+					committed.Rev = nextRev
+				}
 				encoded, err := proto.Marshal(res)
 				if err != nil {
 					return layoutTxResult{}, fmt.Errorf("encode command receipt: %w", err)
@@ -538,7 +622,6 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 				}); err != nil {
 					return layoutTxResult{}, fmt.Errorf("store command receipt: %w", err)
 				}
-				results[i] = res
 			}
 
 			if len(batchFacts) > 0 {
@@ -628,4 +711,26 @@ func rejectedResult(env *leapmuxv1.LayoutCommandEnvelope, reason leapmuxv1.Layou
 			},
 		},
 	}
+}
+
+// markArchivedLayouts invalidates only the loaded archives whose layout changed.
+// The user revision lock keeps membership stable until commit.
+func markArchivedLayouts(ctx context.Context, tx store.Store, owner userid.UserID, workspaces map[string]struct{}, rev uint64) error {
+	for ws := range workspaces {
+		archived, err := workspaceArchived(ctx, tx, owner, ws)
+		if err != nil {
+			return err
+		}
+		if !archived {
+			continue
+		}
+		n, err := tx.WorkspaceSectionItems().SetArchivedLayoutRev(ctx, owner, ws, rev)
+		if err != nil {
+			return fmt.Errorf("mark archived layout: %w", err)
+		}
+		if n != 1 {
+			return errors.New("missing archived workspace placement")
+		}
+	}
+	return nil
 }

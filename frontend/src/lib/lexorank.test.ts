@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { after, appendPosition, first, isValidRank, mid, positionAtInsertIdx } from '~/lib/lexorank'
+import { after, appendPosition, first, insertAt, isValidRank, mid, positionAtInsertIdx, spaced } from '~/lib/lexorank'
 
 describe('lexorank', () => {
   describe('first', () => {
@@ -231,5 +231,29 @@ describe('mid with a descending pair', () => {
   it('does not depend on the argument order', () => {
     for (const [hi, lo] of descending)
       expect(mid(hi, lo)).toBe(mid(lo, hi))
+  })
+})
+
+describe('insertAt', () => {
+  it('reproduces ordinary and respaced Hub ranks without mutating the input', () => {
+    expect(insertAt([], 0)).toEqual({ rank: 'n', respaced: [] })
+    expect(insertAt(['n', 'o'], 0).rank).toBe('g')
+    expect(insertAt(['b', 'y'], 1).rank).toBe('m')
+    expect(insertAt(['n', 'o'], 2).rank).toBe('p')
+    expect(insertAt(['n', 'n'], 1)).toEqual({ rank: 'mn', respaced: ['gn', 'sn'] })
+    expect(insertAt(['a', 'b'], 0)).toEqual({ rank: 'gn', respaced: ['mn', 'sn'] })
+    expect(insertAt(['é'], 0)).toEqual({ rank: 'in', respaced: ['qn'] })
+    for (const count of [1, 12, 13, 500]) {
+      const ranks = Object.freeze(spaced(count))
+      for (let i = 0; i <= count; i++) {
+        const { rank, respaced } = insertAt(ranks, i)
+        expect(respaced).toEqual([])
+        expect(rank > (ranks[i - 1] ?? '') && (i === count || rank < ranks[i]!)).toBe(true)
+      }
+    }
+    expect(() => spaced(0)).toThrow()
+    expect(() => spaced(-1)).toThrow()
+    expect(() => insertAt([], 1)).toThrow()
+    expect(() => insertAt([], -1)).toThrow()
   })
 })

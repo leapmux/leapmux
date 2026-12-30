@@ -33,7 +33,7 @@ import {
   LayoutCommandRejectionReason,
   LayoutCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabFileDiffBase, TabFileViewMode, TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -604,7 +604,7 @@ describe('useTabOperations', () => {
                 },
               },
               creation: {
-                placement: { relativeTabId: 'agent-a' },
+                placement: { insertion: TabInsertion.LAST, relativeTabId: '' },
               },
             })
             expect(view.all().filter(t => t.type === TabType.BROWSER)).toHaveLength(1)
@@ -4068,7 +4068,11 @@ describe('useTabOperations.handleTabClose floating-window cleanup', () => {
         response.resolve()
         await expect(close).resolves.toBe(true)
 
-        expect(submit).toHaveBeenCalledTimes(1)
+        expect(submit).toHaveBeenCalledTimes(2)
+        expect(harness.submittedCommands.at(-1)?.kind).toMatchObject({
+          case: 'closeFloatingWindow',
+          value: { windowId: moved.windowId, expectedRootTileId: moved.tileId, expectedWorkspaceId: viewer.workspaceId, enforceExpectedPhysicalTabs: true },
+        })
         expect(floatingWindowStore.getWindow(original.windowId)).toBeDefined()
         expect(floatingWindowStore.getWindow(moved.windowId)).toBeNull()
         expect(mockCloseTab).not.toHaveBeenCalled()

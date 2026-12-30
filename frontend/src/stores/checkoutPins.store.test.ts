@@ -294,6 +294,7 @@ describe('checkoutPins', () => {
     expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({
       path: '/checkout',
       state: 'offline',
+      classified: true,
       gitToplevel: '/checkout',
       repoLabel: 'checkout',
       branchName: 'main',

@@ -16,7 +16,7 @@ import { applySimulatedSafeArea } from './helpers/safeArea'
 import { readEntry } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createEmptyWorkspace, directoryGroupRow, expandWorkspaceRow, expectPrimaryDirectory, loginViaToken, openAgentLauncher, openFileInDiffMode, openWorkspace, PLATFORM_MOD, selectScratchFolder, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createEmptyWorkspace, directoryGroupRow, expandWorkspaceRow, expectPrimaryDirectory, launcherForTile, loginViaToken, openAgentLauncher, openFileInDiffMode, openWorkspace, PLATFORM_MOD, selectScratchFolder, setInitialBrowserPref, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI, waitForAgentStatusViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, createGitRepo, initGitRepo, managedWorktreePath } from './helpers/worktree'
@@ -338,11 +338,17 @@ test.describe('launcher reflow at four physical pixels per CSS pixel', () => {
     deviceScaleFactor: 4,
   })
 
-  test('opens Browser from stacked actions above the software keyboard after rotation', async ({ page, authenticatedEmptyWorkspace }) => {
-    void authenticatedEmptyWorkspace
+  test('opens Browser from stacked actions above the software keyboard after rotation', async ({ page, emptyWorkspace, leapmuxServer }) => {
+    // At this zoom the setup banner leaves less height than a single action.
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await page.goto('/icons/leapmux-icon-16.png')
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'showDevtoolsReminders', false)
+    await openWorkspace(page, emptyWorkspace.workspaceId)
     const launcher = visibleLauncher(page)
     await waitForWorker(page)
-    await launcher.getByRole('radio', { name: 'Browser' }).press('Space')
+    const browser = launcher.getByRole('radio', { name: 'Browser' })
+    await browser.press('Space')
+    await expect(browser).toBeChecked()
     const portrait = {
       top: 9,
       right: 12,
@@ -453,7 +459,7 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   await page.getByTestId('grid-size-cell-1-1').click()
   await expect(tiles(page)).toHaveCount(4)
   await tiles(page).nth(1).click()
-  await expect(tiles(page).nth(1).getByTestId('launcher-compact')).toBeVisible()
+  await expect((await launcherForTile(tiles(page).nth(1))).getByTestId('launcher-compact')).toBeVisible()
   await page.getByTestId('close-grid').click()
   const closeTabs = page.getByRole('dialog', { name: 'Close Tabs' })
   await expect(closeTabs).toBeVisible()
@@ -467,7 +473,7 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
 
   const crampedTile = tiles(page).nth(1)
   await crampedTile.click()
-  const tileLauncher = crampedTile.getByTestId('tab-launcher')
+  const tileLauncher = await launcherForTile(crampedTile)
   await expect(tileLauncher).toHaveAttribute('data-full', 'false')
   await expect(tileLauncher.getByTestId('launcher-compact')).toBeVisible()
 
@@ -504,13 +510,13 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   // Top-right "Exit full view" collapses Full view back to the compact card in the tile.
   await expect(overlay.getByTestId('launcher-full-view-close')).toContainText('Exit Full View')
   await overlay.getByTestId('launcher-full-view-close').click()
-  await expect(crampedTile.getByTestId('launcher-compact')).toBeVisible()
+  await expect((await launcherForTile(crampedTile)).getByTestId('launcher-compact')).toBeVisible()
   await expect(overlay).toHaveCount(0)
 
   // Opening a fresh explicit draft in a cramped tile opens Full view automatically.
   const otherCrampedTile = tiles(page).nth(2)
   await otherCrampedTile.click()
-  await expect(otherCrampedTile.getByTestId('launcher-compact')).toBeVisible()
+  await expect((await launcherForTile(otherCrampedTile)).getByTestId('launcher-compact')).toBeVisible()
   const newTab = otherCrampedTile.locator('[data-testid="new-tab-button"]:visible')
   if (await newTab.count()) {
     await newTab.first().click()
@@ -523,10 +529,10 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
 
   // Collapsing an explicit draft shows the compact card with a Close button.
   await overlay.getByTestId('launcher-full-view-close').click()
-  await expect(otherCrampedTile.getByTestId('launcher-compact').getByRole('button', { name: 'Close', exact: true })).toBeVisible()
+  await expect((await launcherForTile(otherCrampedTile)).getByTestId('launcher-compact').getByRole('button', { name: 'Close', exact: true })).toBeVisible()
 
   // Re-expanding and clicking an existing tab in the left sidebar auto-dismisses Full view.
-  await otherCrampedTile.getByTestId('launcher-open-full').click()
+  await (await launcherForTile(otherCrampedTile)).getByTestId('launcher-open-full').click()
   await expect(overlay).toHaveAttribute('data-launcher-overlay-open', 'true')
   await expandWorkspaceRow(page, workspaceId)
   await sidebarLeaves(page, workspaceId).first().click()
@@ -561,7 +567,7 @@ test('covers the floating toolbar of a file in another tile with the center-area
 
     const crampedTile = tiles(page).nth(1)
     await crampedTile.click()
-    await crampedTile.getByTestId('launcher-quick-terminal').click()
+    await (await launcherForTile(crampedTile)).getByTestId('launcher-quick-terminal').click()
     const overlay = page.getByTestId('launcher-full-view')
     await expect(overlay).toHaveAttribute('data-launcher-overlay-open', 'true')
     await expect.poll(() => takesClicks(headButton)).toBe(false)
@@ -723,6 +729,9 @@ test('falls back to the home folder when the folder of the active tab is gone', 
     await expectPrimaryDirectory(visibleLauncher(page), home)
     await closeDraftTab(page)
 
+    // A draft closes to its next neighbor, which may belong to a different folder.
+    await tabById(page, agentId).getByRole('tab').click()
+    await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', folder)
     // The icons of the arrow menu open the launcher instead of a tab that fails.
     const tabs = await page.getByTestId('tab').count()
     await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()

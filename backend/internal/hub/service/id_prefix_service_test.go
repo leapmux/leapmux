@@ -51,6 +51,20 @@ type idPrefixSpyStore struct {
 	listSectionItemsCalls int
 }
 
+func (s *idPrefixSpyStore) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	// DoubleRunStore rolls back the first attempt. Count only the committed read.
+	var attempt *idPrefixSpyStore
+	err := s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		attempt = &idPrefixSpyStore{Store: tx}
+		return fn(attempt)
+	})
+	if err == nil {
+		s.listAccessibleCalls += attempt.listAccessibleCalls
+		s.listSectionItemsCalls += attempt.listSectionItemsCalls
+	}
+	return err
+}
+
 func (s *idPrefixSpyStore) Workspaces() store.WorkspaceStore {
 	return idPrefixSpyWorkspaces{WorkspaceStore: s.Store.Workspaces(), parent: s}
 }

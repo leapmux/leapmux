@@ -479,6 +479,31 @@ func TestSectionService_ListSectionsReportsAMovedWorkspace(t *testing.T) {
 	// Verify the item appears in the list.
 	listResp2, _ := env.client.ListSections(authedReq(context.Background(),
 		&leapmuxv1.ListSectionsRequest{}, env.token))
+
+	require.Greater(t, listResp2.GetRev(), listResp.GetRev())
+	for _, prefix := range []string{inProgressID, "missing"} {
+		filtered, err := env.client.ListSections(authedReq(t.Context(), &leapmuxv1.ListSectionsRequest{IdPrefix: prefix}, env.token))
+		require.NoError(t, err)
+		assert.Equal(t, listResp2.Rev, filtered.Rev)
+		if prefix == "missing" {
+			assert.Empty(t, filtered.Items)
+		} else {
+			require.Len(t, filtered.Items, 1)
+			assert.Equal(t, workspaceID, filtered.Items[0].WorkspaceId)
+		}
+	}
+	for _, section := range listResp2.GetSections() {
+		if section.GetSectionType() != leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED {
+			continue
+		}
+		_, err := env.workspaceClient.MoveWorkspace(authedReq(t.Context(), &leapmuxv1.MoveWorkspaceRequest{WorkspaceId: workspaceID, SectionId: section.GetId(), ExpectedArchiveState: expectActive}, env.token))
+		require.NoError(t, err)
+		archived, err := env.client.ListSections(authedReq(t.Context(), &leapmuxv1.ListSectionsRequest{}, env.token))
+		require.NoError(t, err)
+		require.Len(t, archived.Items, 1)
+		assert.Greater(t, archived.Rev, listResp2.Rev)
+		assert.Equal(t, archived.Rev, archived.Items[0].ArchivedLayoutRev)
+	}
 	items := listResp2.GetItems()
 	require.Len(t, items, 1)
 	assert.Equal(t, inProgressID, items[0].GetSectionId())
@@ -623,4 +648,30 @@ func TestMoveSectionDeniesZeroCallerOnBlankOwnedSection(t *testing.T) {
 	section, getErr := env.store.WorkspaceSections().GetByID(ctx, sectionID)
 	require.NoError(t, getErr)
 	assert.Equal(t, before.Position, section.Position, "the denied move must not have written")
+}
+
+type failedSectionLock struct{ store.Store }
+
+func (s failedSectionLock) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error { return fn(failedSectionLock{tx}) })
+}
+func (s failedSectionLock) UserSync() store.UserSyncStore {
+	return deniedSectionHead{s.Store.UserSync()}
+}
+
+type deniedSectionHead struct{ store.UserSyncStore }
+
+func (deniedSectionHead) EnsureAndLockRev(context.Context, userid.UserID) (uint64, error) {
+	return 0, store.ErrInvalidArgument
+}
+
+func TestSectionService_RejectsFailedReadLock(t *testing.T) {
+	t.Parallel()
+	env := setupSectionTest(t)
+	svc := service.NewSectionService(failedSectionLock{env.store})
+	for _, prefix := range []string{"", "missing"} {
+		response, err := svc.ListSections(auth.WithUser(t.Context(), sessionCaller(env.userID)), &leapmuxv1.ListSectionsRequest{IdPrefix: prefix})
+		require.Error(t, err)
+		assert.Nil(t, response)
+	}
 }

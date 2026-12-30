@@ -1,4 +1,4 @@
-import type { LayoutFloatingWindow, LayoutNode, LayoutState, LayoutTab } from './state'
+import type { LayoutFloatingWindow, LayoutLocation, LayoutNode, LayoutState, LayoutTab } from './state'
 import type { TabIdent } from '~/generated/proto/leapmux/v1/common_pb'
 import type {
   AddCheckoutPinCommand,
@@ -7,34 +7,41 @@ import type {
   CloseTabsCommand,
   CloseTileCommand,
   LayoutCommand,
+  LayoutEffects,
   MakeGridCommand,
+  MoveLocationCommand,
   MoveTabCommand,
+  MoveTabsAndCloseCommand,
   RemoveCheckoutPinCommand,
   ReorderTabsCommand,
   ReplaceGridWithLeafCommand,
   RewriteWorkspaceLayoutCommand,
+  SetLocationOrderCommand,
   SetTabAttentionModeCommand,
   SetTabParentCommand,
   SetTabPinnedCommand,
   SetTabPresentationCommand,
+  SidebarTabRef,
   SplitTileCommand,
   SwapTilesCommand,
   UpdateFloatingWindowCommand,
   UpdateGridRatiosCommand,
   UpdateSplitRatiosCommand,
 } from '~/generated/proto/leapmux/v1/layout_pb'
+import { create } from '@bufbuild/protobuf'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { CloseFloatingWindowCommandSchema, CloseTileCommandSchema, LayoutEffectsSchema, NodeKind, ReplaceGridWithLeafCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   TabArtifactViewMode,
   TabAttentionMode,
   TabDisplayMode,
   TabFileDiffBase,
   TabFileViewMode,
+  TabInsertion,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { isValidRank, after as lexoAfter, mid as lexoMid } from '~/lib/lexorank'
+import { insertAt } from '~/lib/lexorank'
 import { cmpStr } from '~/lib/sync/id'
-import { comparePinnedFirst } from './state'
+import { locationKey } from './state'
 
 export const MAX_GRID_DIMENSION = 20
 const RATIO_TOLERANCE = 1e-9
@@ -235,68 +242,71 @@ export function findInverseSplitCollapse(
   return { siblingId, destId, intermediates }
 }
 
-function sortTabsDeterministically(tabs: LayoutTab[]): void {
-  tabs.sort((a, b) =>
-    cmpStr(a.tileId, b.tileId)
-    || comparePinnedFirst(a, b)
-    || cmpStr(a.position, b.position)
-    || cmpStr(a.tabId, b.tabId))
+function validLayoutId(id: string) {
+  return !!id && !id.includes('\0')
 }
 
-/** Returns a rank after every tab of one pin partition. */
-function nextTileTabPosition(existing: readonly LayoutTab[], pinned: boolean): string {
-  let maxPos = ''
-  for (const t of existing) {
-    if (t.pinned === pinned && cmpStr(t.position, maxPos) > 0)
-      maxPos = t.position
+function migrateTabsOntoTile(tabs: Record<string, LayoutTab>, workspaceId: string, tileId: string, moving: readonly LayoutTab[]) {
+  for (const row of moving)
+    tabs[row.tabId] = { ...row, workspaceId, tileId }
+}
+
+function compareRank(a: LayoutTab, b: LayoutTab) {
+  return cmpStr(a.position, b.position) || cmpStr(a.tabId, b.tabId)
+}
+
+function placeTab(state: LayoutState, row: LayoutTab, insertion: TabInsertion, relativeId = ''): Record<string, LayoutTab> | undefined {
+  const moving = state.tabs[row.tabId]!
+  if (insertion === TabInsertion.UNSPECIFIED) {
+    if (relativeId)
+      return undefined
+    if (row.workspaceId === moving.workspaceId)
+      return { ...state.tabs, [row.tabId]: row }
+    insertion = TabInsertion.LAST
   }
-  return lexoMid(maxPos, '')
-}
-
-/** Returns a rank before every tab of one pin partition. */
-function firstTileTabPosition(existing: readonly LayoutTab[], pinned: boolean): string {
-  let minPos = ''
-  for (const t of existing) {
-    if (t.pinned === pinned && (minPos === '' || cmpStr(t.position, minPos) < 0))
-      minPos = t.position
+  const others = Object.values(state.tabs).filter(t => t.workspaceId === row.workspaceId && t.tabId !== row.tabId)
+  const peers = others.filter(t => t.pinned === row.pinned).sort(compareRank)
+  let index: number
+  if (insertion === TabInsertion.FIRST || insertion === TabInsertion.LAST) {
+    if (relativeId)
+      return undefined
+    index = insertion === TabInsertion.FIRST ? 0 : peers.length
   }
-  return lexoMid('', minPos)
-}
-
-function listTabsByTile(tabs: Readonly<Record<string, LayoutTab>>, tileId: string): LayoutTab[] {
-  const out: LayoutTab[] = []
-  for (const t of Object.values(tabs)) {
-    if (t.tileId === tileId)
-      out.push(t)
-  }
-  return out
-}
-
-/**
- * Appends `moving` to `destTileId` in order. Each tab goes to the end of its own
- * pin partition.
- */
-function migrateTabsOntoTile(
-  tabs: Record<string, LayoutTab>,
-  workspaceId: string,
-  destTileId: string,
-  moving: readonly LayoutTab[],
-  existingOnDest: readonly LayoutTab[],
-): void {
-  const nextPos = new Map([
-    [true, nextTileTabPosition(existingOnDest, true)],
-    [false, nextTileTabPosition(existingOnDest, false)],
-  ])
-  for (const t of moving) {
-    const pos = nextPos.get(t.pinned)!
-    nextPos.set(t.pinned, lexoAfter(pos))
-    tabs[t.tabId] = {
-      ...t,
-      workspaceId,
-      tileId: destTileId,
-      position: pos,
+  else if (insertion === TabInsertion.BEFORE || insertion === TabInsertion.AFTER) {
+    const ref = state.tabs[relativeId]
+    if (!ref || ref.workspaceId !== row.workspaceId || ref.tabId === row.tabId)
+      return undefined
+    const after = insertion === TabInsertion.AFTER
+    if (ref.pinned === row.pinned) {
+      const anchor = peers.indexOf(ref)
+      if (anchor < 0)
+        return undefined
+      index = anchor + Number(after)
+    }
+    else {
+      const opposite = others.filter(t => t.pinned !== row.pinned).sort(compareRank)
+      if (after === row.pinned || opposite.at(after ? -1 : 0) !== ref)
+        return undefined
+      index = row.pinned ? peers.length : 0
     }
   }
+  else {
+    return undefined
+  }
+  const tabs = { ...state.tabs, [row.tabId]: row }
+  if (moving.workspaceId === row.workspaceId && moving.pinned === row.pinned
+    && (!index || compareRank(peers[index - 1]!, moving) < 0)
+    && (index === peers.length || compareRank(moving, peers[index]!) < 0)) {
+    return tabs
+  }
+  const { rank, respaced } = insertAt(peers.map(t => t.position), index)
+  tabs[row.tabId] = { ...row, position: rank }
+  for (const [i, position] of respaced.entries()) {
+    const peer = peers[i]!
+    if (peer.position !== position)
+      tabs[peer.tabId] = { ...peer, position }
+  }
+  return tabs
 }
 
 function attentionModeAfterDetach(mode: TabAttentionMode): TabAttentionMode {
@@ -321,7 +331,7 @@ function applyTabCloseMutations(
 ): boolean {
   for (const rp of reparents) {
     const cid = rp.tab?.tabId ?? ''
-    if (!cid || closedIds.has(cid))
+    if (!cid || rp.expectedParent || closedIds.has(cid))
       return false
     const child = tabs[cid]
     if (!isOrdinaryTab(child))
@@ -354,7 +364,7 @@ function applyTabCloseMutations(
 }
 
 /**
- * Pure deterministic reducer mirroring all 20 Hub commands in
+ * Pure deterministic reducer mirroring the Hub commands in
  * `backend/internal/hub/layout/commands.go`.
  *
  * When a target entity (`node_id`, `window_id`, `tab_id`, or `workspace_id`) is
@@ -389,6 +399,12 @@ export function applyLayoutCommand(state: LayoutState | null, cmd: LayoutCommand
       return reduceCloseFloatingWindow(state, cmd.kind.value)
     case 'moveTab':
       return reduceMoveTab(state, cmd.kind.value)
+    case 'moveLocation':
+      return reduceMoveLocation(state, cmd.kind.value)
+    case 'setLocationOrder':
+      return reduceSetLocationOrder(state, cmd.kind.value)
+    case 'moveTabsAndClose':
+      return reduceMoveTabsAndClose(state, cmd.kind.value)
     case 'reorderTabs':
       return reduceReorderTabs(state, cmd.kind.value)
     case 'setTabParent':
@@ -414,7 +430,7 @@ export function applyLayoutCommand(state: LayoutState | null, cmd: LayoutCommand
 
 function reduceSplitTile(state: LayoutState, cmd: SplitTileCommand): LayoutState {
   const { tileId, childAId, childBId, direction } = cmd
-  if (!tileId || !childAId || !childBId || childAId === childBId || childAId === tileId || childBId === tileId)
+  if (!tileId || !validLayoutId(childAId) || !validLayoutId(childBId) || childAId === childBId || childAId === tileId || childBId === tileId)
     return state
   if (direction !== SplitDirection.HORIZONTAL && direction !== SplitDirection.VERTICAL)
     return state
@@ -511,7 +527,7 @@ function reduceMakeGrid(state: LayoutState, cmd: MakeGridCommand): LayoutState {
   let firstCellId = ''
   for (const cell of cells) {
     const cid = cell.nodeId
-    if (!cid || cid === tileId || seenIds.has(cid) || state.nodes[cid])
+    if (!validLayoutId(cid) || cid === tileId || seenIds.has(cid) || state.nodes[cid])
       return state
     const idx = parseGridCellPosition(cell.position, rows, cols)
     if (idx === null || seenCoords.has(idx))
@@ -586,8 +602,20 @@ function makeLeafNode(nodeId: string, workspaceId: string, parentId = '', positi
 function collectStructuralClosedIds(
   state: LayoutState,
   physicalTabs: LayoutTab[],
-  additionalCloseTabs: { tabId: string }[],
+  command: CloseTileCommand | CloseFloatingWindowCommand | ReplaceGridWithLeafCommand,
 ): Set<string> | null {
+  const { additionalCloseTabs, expectedPhysicalTabs } = command
+  if (command.enforceExpectedPhysicalTabs) {
+    const remaining = new Map(physicalTabs.map(tab => [tab.tabId, tab.tabType]))
+    if (remaining.size !== expectedPhysicalTabs.length)
+      return null
+    for (const { tabId, tabType } of expectedPhysicalTabs) {
+      const actual = remaining.get(tabId)
+      if (actual === undefined || (tabType !== TabType.UNSPECIFIED && tabType !== actual))
+        return null
+      remaining.delete(tabId)
+    }
+  }
   const closedIds = new Set<string>()
   const physicalOrdinary = new Set<string>()
   for (const t of physicalTabs) {
@@ -710,13 +738,21 @@ function reduceSwapTiles(state: LayoutState, cmd: SwapTilesCommand): LayoutState
 
 function reduceAddFloatingWindow(state: LayoutState, cmd: AddFloatingWindowCommand): LayoutState {
   const { windowId, workspaceId, rootNodeId, x, y, width, height, opacity } = cmd
-  if (!windowId || !workspaceId || !rootNodeId || !validFloatingGeometry(x, y, width, height, opacity))
+  if (!validLayoutId(windowId) || !workspaceId || !validLayoutId(rootNodeId) || !validFloatingGeometry(x, y, width, height, opacity))
     return state
   if (!state.workspaces[workspaceId] || state.floatingWindows[windowId] || state.nodes[rootNodeId])
     return state
 
-  return {
+  const tab = cmd.initialTab && resolveCommandTab(state, cmd.initialTab)
+  if (cmd.initialTab || cmd.sourceTileId || cmd.cleanup) {
+    if (!tab || !cmd.initialTab?.tabType || !cmd.sourceTileId || tab.tileId !== cmd.sourceTileId || tab.workspaceId !== workspaceId)
+      return state
+    if (cmd.cleanup && (cmd.cleanup.source.case !== 'mainParentSplitId' || !cmd.cleanup.source.value))
+      return state
+  }
+  const next: LayoutState = {
     ...state,
+    tabs: tab ? { ...state.tabs, [tab.tabId]: { ...tab, tileId: rootNodeId } } : state.tabs,
     nodes: {
       ...state.nodes,
       [rootNodeId]: makeLeafNode(rootNodeId, workspaceId),
@@ -735,6 +771,19 @@ function reduceAddFloatingWindow(state: LayoutState, cmd: AddFloatingWindowComma
       },
     },
   }
+  if (cmd.cleanup?.source.case !== 'mainParentSplitId')
+    return next
+  const parent = cmd.cleanup.source.value
+  if (state.nodes[cmd.sourceTileId]?.parentId !== parent || state.nodes[parent]?.kind !== NodeKind.SPLIT
+    || !isAncestor(state.nodes, state.workspaces[workspaceId]!.rootNodeId, cmd.sourceTileId)
+    || (buildChildrenIndex(state.nodes).get(parent)?.length ?? 0) < 2) {
+    return next
+  }
+  return reduceCloseTile(next, create(CloseTileCommandSchema, {
+    tileId: cmd.sourceTileId,
+    expectedWorkspaceId: workspaceId,
+    enforceExpectedPhysicalTabs: true,
+  }))
 }
 
 function reduceUpdateFloatingWindow(state: LayoutState, cmd: UpdateFloatingWindowCommand): LayoutState {
@@ -797,6 +846,13 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
   if (!fw || !state.workspaces[fw.workspaceId])
     return state
 
+  if (cmd.expectedWorkspaceId !== undefined && cmd.expectedWorkspaceId !== fw.workspaceId)
+    return state
+  if (cmd.expectedRootTileId !== undefined && (!cmd.expectedWorkspaceId || cmd.expectedRootTileId !== fw.rootNodeId
+    || state.nodes[fw.rootNodeId]?.kind !== NodeKind.LEAF || !cmd.enforceExpectedPhysicalTabs
+    || cmd.expectedPhysicalTabs.length || cmd.additionalCloseTabs.length || cmd.tabGuards.length || cmd.reparents.length)) {
+    return state
+  }
   const children = buildChildrenIndex(state.nodes)
   const subtree = collectSubtree(children, fw.rootNodeId)
 
@@ -805,7 +861,7 @@ function reduceCloseFloatingWindow(state: LayoutState, cmd: CloseFloatingWindowC
     if (subtree.has(t.tileId))
       physicalTabs.push(t)
   }
-  const closedIds = collectStructuralClosedIds(state, physicalTabs, cmd.additionalCloseTabs)
+  const closedIds = collectStructuralClosedIds(state, physicalTabs, cmd)
   if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0)
     return state
 
@@ -836,6 +892,8 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
   if (!tile || !state.workspaces[tile.workspaceId])
     return state
 
+  if (cmd.expectedWorkspaceId !== undefined && cmd.expectedWorkspaceId !== tile.workspaceId)
+    return state
   const isRoot = tile.parentId === ''
   if (isRoot && !recursive)
     return state
@@ -852,7 +910,6 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
     if (subtree.has(t.tileId))
       subtreeTabs.push(t)
   }
-  sortTabsDeterministically(subtreeTabs)
 
   const migrateTo = cmd.migrateTabsToTileId ?? ''
   const migrating = migrateTo !== ''
@@ -871,65 +928,33 @@ function reduceCloseTile(state: LayoutState, cmd: CloseTileCommand): LayoutState
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
-    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
+    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd)
     if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0 || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
 
   const nodes: Record<string, LayoutNode> = { ...state.nodes }
 
-  if (isRoot) {
-    if (tile.kind !== NodeKind.LEAF) {
-      nodes[tileId] = makeLeafNode(tileId, tile.workspaceId)
-    }
-    if (migrating && subtreeTabs.length > 0) {
-      if (migrateTo === tileId) {
-        if (tile.kind !== NodeKind.LEAF)
-          migrateTabsOntoTile(tabs, tile.workspaceId, tileId, subtreeTabs, [])
-      }
-      else {
-        const existingDest = listTabsByTile(tabs, migrateTo)
-        migrateTabsOntoTile(tabs, tile.workspaceId, migrateTo, subtreeTabs, existingDest)
-      }
-    }
-    for (const nid of subtree) {
-      if (nid !== tileId)
-        delete nodes[nid]
-    }
-    return { ...state, nodes, tabs }
-  }
-
   const collapse = findInverseSplitCollapse(state.nodes, children, tileId)
+  if (isRoot && tile.kind !== NodeKind.LEAF)
+    nodes[tileId] = makeLeafNode(tileId, tile.workspaceId)
   if (collapse) {
-    const destNode = state.nodes[collapse.destId]!
-    nodes[collapse.destId] = makeLeafNode(destNode.nodeId, destNode.workspaceId, destNode.parentId, destNode.position)
-    const siblingTabs = listTabsByTile(tabs, collapse.siblingId)
-    for (const t of siblingTabs) {
-      tabs[t.tabId] = { ...t, workspaceId: destNode.workspaceId, tileId: collapse.destId }
+    const dest = nodes[collapse.destId]!
+    nodes[dest.nodeId] = makeLeafNode(dest.nodeId, dest.workspaceId, dest.parentId, dest.position)
+    for (const row of Object.values(tabs)) {
+      if (row.tileId === collapse.siblingId)
+        tabs[row.tabId] = { ...row, tileId: dest.nodeId }
     }
-    if (migrating && subtreeTabs.length > 0) {
-      if (migrateTo === collapse.siblingId) {
-        migrateTabsOntoTile(tabs, destNode.workspaceId, collapse.destId, subtreeTabs, siblingTabs)
-      }
-      else {
-        const existingDest = listTabsByTile(tabs, migrateTo)
-        migrateTabsOntoTile(tabs, tile.workspaceId, migrateTo, subtreeTabs, existingDest)
-      }
-    }
-    for (const nid of subtree)
-      delete nodes[nid]
     delete nodes[collapse.siblingId]
-    for (const inter of collapse.intermediates)
-      delete nodes[inter]
-    return { ...state, nodes, tabs }
+    for (const id of collapse.intermediates)
+      delete nodes[id]
   }
-
-  if (migrating && subtreeTabs.length > 0) {
-    const existingDest = listTabsByTile(tabs, migrateTo)
-    migrateTabsOntoTile(tabs, tile.workspaceId, migrateTo, subtreeTabs, existingDest)
+  if (migrating)
+    migrateTabsOntoTile(tabs, tile.workspaceId, collapse?.siblingId === migrateTo ? collapse.destId : migrateTo, subtreeTabs)
+  for (const id of subtree) {
+    if (!isRoot || id !== tileId)
+      delete nodes[id]
   }
-  for (const nid of subtree)
-    delete nodes[nid]
   return { ...state, nodes, tabs }
 }
 
@@ -947,7 +972,7 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
       return state
   }
   else {
-    if (!replacementLeafId || state.nodes[replacementLeafId])
+    if (!validLayoutId(replacementLeafId) || state.nodes[replacementLeafId])
       return state
   }
 
@@ -959,7 +984,6 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
     if (subtree.has(t.tileId))
       subtreeTabs.push(t)
   }
-  sortTabsDeterministically(subtreeTabs)
 
   const survivingLeafId = isRoot ? gridNodeId : replacementLeafId
   const migrateTo = cmd.migrateTabsToLeafId
@@ -979,7 +1003,7 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
 
   const tabs: Record<string, LayoutTab> = { ...state.tabs }
   if (!migrating) {
-    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd.additionalCloseTabs)
+    const closedIds = collectStructuralClosedIds(state, subtreeTabs, cmd)
     if (!closedIds || pinnedCloseBlockers(state, closedIds).length > 0 || !applyTabCloseMutations(tabs, closedIds, cmd.reparents))
       return state
   }
@@ -993,10 +1017,7 @@ function reduceReplaceGridWithLeaf(state: LayoutState, cmd: ReplaceGridWithLeafC
   }
 
   if (migrating && subtreeTabs.length > 0) {
-    const existingDest = migrateTo === survivingLeafId
-      ? []
-      : listTabsByTile(tabs, migrateTo)
-    migrateTabsOntoTile(tabs, gridNode.workspaceId, migrateTo, subtreeTabs, existingDest)
+    migrateTabsOntoTile(tabs, gridNode.workspaceId, migrateTo, subtreeTabs)
   }
 
   for (const nid of subtree) {
@@ -1036,7 +1057,7 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
   const newNodes = new Map<string, LayoutNode>()
   for (const rec of cmd.nodes) {
     const nid = rec.nodeId
-    if (!nid || (rec.workspaceId && rec.workspaceId !== workspaceId))
+    if (!validLayoutId(nid) || (rec.workspaceId && rec.workspaceId !== workspaceId))
       return state
     if (newNodes.has(nid) || preservedNodes.has(nid))
       return state
@@ -1097,7 +1118,7 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
     for (const fw of cmd.floatingWindows) {
       const wid = fw.windowId
       const rid = fw.rootNodeId
-      if (!wid || !rid || (fw.workspaceId && fw.workspaceId !== workspaceId))
+      if (!validLayoutId(wid) || !validLayoutId(rid) || (fw.workspaceId && fw.workspaceId !== workspaceId))
         return state
       if (!validFloatingGeometry(fw.x, fw.y, fw.width, fw.height, fw.opacity))
         return state
@@ -1177,7 +1198,7 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
   const seenTabs = new Set<string>()
   for (const p of cmd.tabPlacements) {
     const tid = p.tab?.tabId ?? ''
-    if (!tid || !p.tileId || !isValidRank(p.position) || seenTabs.has(tid))
+    if (!tid || !p.tileId || seenTabs.has(tid))
       return state
     const existing = requiredTabs.get(tid)
     if (!existing)
@@ -1213,7 +1234,6 @@ function reduceRewriteWorkspaceLayout(state: LayoutState, cmd: RewriteWorkspaceL
       ...tabs[tid]!,
       workspaceId,
       tileId: p.tileId,
-      position: p.position,
     }
   }
 
@@ -1236,14 +1256,16 @@ function resolveCommandTab(state: LayoutState, ident: TabIdent | undefined): Lay
 }
 
 function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
-  if (cmd.position && !isValidRank(cmd.position))
-    return state
   const tab = resolveCommandTab(state, cmd.tab)
   const targetTileId = cmd.targetTileId
   const targetNode = state.nodes[targetTileId]
   if (!tab || !targetNode || targetNode.kind !== NodeKind.LEAF || !state.workspaces[targetNode.workspaceId])
     return state
 
+  if (!cmd.tab?.tabType || cmd.sourceTileId !== tab.tileId || cmd.sourceWorkspaceId !== tab.workspaceId || cmd.targetWorkspaceId !== targetNode.workspaceId)
+    return state
+  if (cmd.cleanup && (cmd.cleanup.source.case !== 'floatingWindowId' || !cmd.cleanup.source.value || tab.tileId === targetTileId))
+    return state
   const crossWorkspace = tab.workspaceId !== targetNode.workspaceId
   let clearOwnParent = false
   const separatedChildren: LayoutTab[] = []
@@ -1261,23 +1283,30 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
       return state
   }
 
-  const pos = cmd.position || nextTileTabPosition(listTabsByTile(state.tabs, targetTileId), tab.pinned)
-  const tabs: Record<string, LayoutTab> = {
-    ...state.tabs,
-    [tab.tabId]: {
-      ...tab,
-      workspaceId: targetNode.workspaceId,
-      tileId: targetTileId,
-      position: pos,
-      parentTabId: clearOwnParent ? '' : tab.parentTabId,
-      parentRev: clearOwnParent
-        ? tab.parentRev + 1n
-        : tab.parentRev,
-      attentionMode: clearOwnParent
-        ? attentionModeAfterDetach(tab.attentionMode)
-        : tab.attentionMode,
-    },
+  const expected = cmd.expectedHierarchy
+  if (expected) {
+    if (!crossWorkspace || !cmd.clearSeparatedParents || !isOrdinaryTab(tab) || expected.parentTabId !== tab.parentTabId || expected.parentRev !== tab.parentRev)
+      return state
+    const children = new Map(separatedChildren.map(row => [row.tabId, row]))
+    if (children.size !== expected.children.length)
+      return state
+    for (const ref of expected.children) {
+      const child = children.get(ref.tab?.tabId ?? '')
+      if (!child || child.workspaceId !== tab.workspaceId || !matchesRef(child, ref))
+        return state
+      children.delete(child.tabId)
+    }
   }
+  const tabs = placeTab(state, {
+    ...tab,
+    workspaceId: targetNode.workspaceId,
+    tileId: targetTileId,
+    parentTabId: clearOwnParent ? '' : tab.parentTabId,
+    parentRev: clearOwnParent ? tab.parentRev + 1n : tab.parentRev,
+    attentionMode: clearOwnParent ? attentionModeAfterDetach(tab.attentionMode) : tab.attentionMode,
+  }, cmd.insertion, cmd.relativeTabId)
+  if (!tabs)
+    return state
   for (const ch of separatedChildren) {
     tabs[ch.tabId] = {
       ...ch,
@@ -1286,48 +1315,42 @@ function reduceMoveTab(state: LayoutState, cmd: MoveTabCommand): LayoutState {
       attentionMode: attentionModeAfterDetach(ch.attentionMode),
     }
   }
-  return { ...state, tabs }
+  const next = { ...state, tabs }
+  if (cmd.cleanup?.source.case !== 'floatingWindowId')
+    return next
+  return reduceCloseFloatingWindow(next, create(CloseFloatingWindowCommandSchema, {
+    windowId: cmd.cleanup.source.value,
+    expectedWorkspaceId: tab.workspaceId,
+    expectedRootTileId: tab.tileId,
+    enforceExpectedPhysicalTabs: true,
+  }))
+}
+
+function matchesRef(tab: LayoutTab, ref: SidebarTabRef) {
+  return tab.tabId === ref.tab?.tabId && tab.tabType === ref.tab.tabType
+    && tab.parentTabId === ref.parentTabId && tab.parentRev === ref.parentRev && tab.nativeRootAgentId === ref.nativeRootAgentId
 }
 
 function reduceReorderTabs(state: LayoutState, cmd: ReorderTabsCommand): LayoutState {
-  const { tileId, placements } = cmd
-  if (!tileId || placements.length === 0)
+  const source = resolveCommandTab(state, cmd.source?.tab)
+  const anchor = resolveCommandTab(state, cmd.anchor?.tab)
+  if (!source || !anchor || source === anchor || !cmd.source || !cmd.anchor
+    || !matchesRef(source, cmd.source) || !matchesRef(anchor, cmd.anchor)
+    || source.workspaceId !== cmd.workspaceId || anchor.workspaceId !== cmd.workspaceId
+    || source.pinned !== cmd.pinned || anchor.pinned !== cmd.pinned
+    || (!source.nativeRootAgentId && !anchor.nativeRootAgentId && source.parentTabId !== anchor.parentTabId)) {
     return state
-  const tile = state.nodes[tileId]
-  if (!tile || tile.kind !== NodeKind.LEAF || !state.workspaces[tile.workspaceId])
-    return state
-
-  const seen = new Set<string>()
-  for (const p of placements) {
-    const tid = p.tab?.tabId ?? ''
-    if (!tid || !isValidRank(p.position) || seen.has(tid))
-      return state
-    if (p.tileId && p.tileId !== tileId)
-      return state
-    const existing = state.tabs[tid]
-    if (!existing || existing.tileId !== tileId)
-      return state
-    if (p.tab!.tabType !== TabType.UNSPECIFIED && existing.tabType !== p.tab!.tabType)
-      return state
-    seen.add(tid)
   }
-
-  const tabs: Record<string, LayoutTab> = { ...state.tabs }
-  for (const p of placements) {
-    const tid = p.tab!.tabId
-    tabs[tid] = {
-      ...tabs[tid]!,
-      workspaceId: tile.workspaceId,
-      tileId,
-      position: p.position,
-    }
-  }
-  return { ...state, tabs }
+  const tabs = placeTab(state, source, cmd.after ? TabInsertion.AFTER : TabInsertion.BEFORE, anchor.tabId)
+  return tabs ? { ...state, tabs } : state
 }
 
 function reduceSetTabParent(state: LayoutState, cmd: SetTabParentCommand): LayoutState {
   const child = resolveCommandTab(state, cmd.tab)
   if (!isOrdinaryTab(child))
+    return state
+  const expected = cmd.expectedParent
+  if (!expected || expected.workspaceId !== child.workspaceId || expected.parentTabId !== child.parentTabId || expected.parentRev !== child.parentRev)
     return state
   const tid = child.tabId
 
@@ -1348,20 +1371,15 @@ function reduceSetTabParent(state: LayoutState, cmd: SetTabParentCommand): Layou
     }
   }
 
-  return {
-    ...state,
-    tabs: {
-      ...state.tabs,
-      [tid]: {
-        ...child,
-        parentTabId: parentId,
-        parentRev: child.parentRev + 1n,
-        attentionMode: parentId
-          ? child.attentionMode
-          : attentionModeAfterDetach(child.attentionMode),
-      },
-    },
-  }
+  if (parentId === child.parentTabId)
+    return { ...state }
+  const tabs = placeTab(state, {
+    ...child,
+    parentTabId: parentId,
+    parentRev: child.parentRev + 1n,
+    attentionMode: parentId ? child.attentionMode : attentionModeAfterDetach(child.attentionMode),
+  }, TabInsertion.LAST)
+  return tabs ? { ...state, tabs } : state
 }
 
 function reduceSetTabAttentionMode(state: LayoutState, cmd: SetTabAttentionModeCommand): LayoutState {
@@ -1468,25 +1486,13 @@ function reduceSetTabPinned(state: LayoutState, cmd: SetTabPinnedCommand): Layou
   if (!tab)
     return state
 
+  if (cmd.expectedWorkspaceId !== undefined && cmd.expectedWorkspaceId !== tab.workspaceId)
+    return state
   const { pinned } = cmd
-  let position = tab.position
-  if (tab.pinned !== pinned) {
-    // A newly pinned tab goes last in its partition, and a newly unpinned tab
-    // goes first.
-    const tileTabs = listTabsByTile(state.tabs, tab.tileId)
-    position = pinned
-      ? nextTileTabPosition(tileTabs, true)
-      : firstTileTabPosition(tileTabs, false)
-  }
-  // An accepted command returns a new object, also when it changes nothing. The
-  // same object means that the command was rejected.
-  return {
-    ...state,
-    tabs: {
-      ...state.tabs,
-      [tab.tabId]: { ...tab, pinned, position },
-    },
-  }
+  if (tab.pinned === pinned)
+    return { ...state }
+  const tabs = placeTab(state, { ...tab, pinned }, pinned ? TabInsertion.LAST : TabInsertion.FIRST)
+  return tabs ? { ...state, tabs } : state
 }
 
 function reduceCloseTabs(state: LayoutState, cmd: CloseTabsCommand): LayoutState {
@@ -1553,4 +1559,236 @@ function reduceRemoveCheckoutPin(state: LayoutState, cmd: RemoveCheckoutPinComma
       },
     },
   }
+}
+
+function reduceMoveTabsAndClose(state: LayoutState, cmd: MoveTabsAndCloseCommand): LayoutState {
+  const { workspaceId, targetTileId, source } = cmd
+  if (!state.workspaces[workspaceId] || !source.value || !validLayoutId(targetTileId))
+    return state
+  const window = source.case === 'floatingWindowId' ? state.floatingWindows[source.value] : undefined
+  const root = source.case === 'floatingWindowId' ? window?.rootNodeId : source.value
+  const node = root && state.nodes[root]
+  if (!node || node.workspaceId !== workspaceId)
+    return state
+  const children = buildChildrenIndex(state.nodes)
+  const subtree = collectSubtree(children, node.nodeId)
+  const leaves = new Set([...subtree].filter(id => state.nodes[id]?.kind === NodeKind.LEAF))
+  if (!leaves.size || cmd.leaves.length !== leaves.size)
+    return state
+  const moving = Object.values(state.tabs).filter(t => subtree.has(t.tileId))
+  const remaining = new Map(moving.map(t => [t.tabId, t]))
+  for (const leaf of cmd.leaves) {
+    if (!leaves.delete(leaf.tileId))
+      return state
+    for (const tab of leaf.tabs) {
+      const row = remaining.get(tab.tabId)
+      if (!row || row.tileId !== leaf.tileId || row.tabType !== tab.tabType)
+        return state
+      remaining.delete(tab.tabId)
+    }
+  }
+  if (remaining.size)
+    return state
+  if (source.case === 'gridNodeId') {
+    if (!node.parentId && targetTileId !== node.nodeId)
+      return state
+    return reduceReplaceGridWithLeaf(state, create(ReplaceGridWithLeafCommandSchema, {
+      gridNodeId: node.nodeId,
+      replacementLeafId: node.parentId ? targetTileId : '',
+      migrateTabsToLeafId: targetTileId,
+    }))
+  }
+  const dest = state.nodes[targetTileId]
+  if (!dest || dest.kind !== NodeKind.LEAF || dest.workspaceId !== workspaceId || subtree.has(targetTileId))
+    return state
+  if (source.case === 'tileId') {
+    if (state.nodes[node.parentId]?.kind !== NodeKind.SPLIT || (children.get(node.parentId)?.length ?? 0) < 2)
+      return state
+    return reduceCloseTile(state, create(CloseTileCommandSchema, { tileId: source.value, migrateTabsToTileId: targetTileId }))
+  }
+  if (!window || window.workspaceId !== workspaceId)
+    return state
+  const tabs = { ...state.tabs }
+  migrateTabsOntoTile(tabs, workspaceId, targetTileId, moving)
+  const placed = { ...state, tabs }
+  const result = reduceCloseFloatingWindow(placed, create(CloseFloatingWindowCommandSchema, {
+    windowId: window.windowId,
+    enforceExpectedPhysicalTabs: true,
+    expectedWorkspaceId: workspaceId,
+  }))
+  return result === placed ? state : result
+}
+
+function sameLocations(a: readonly LayoutLocation[], b: readonly LayoutLocation[]) {
+  return a.length === b.length && a.every((rank, i) => {
+    const other = b[i]!
+    return rank.workerId === other.workerId && other.locationId.length === 32
+      && locationKey(rank.locationId) === locationKey(other.locationId)
+  })
+}
+
+function reconcileLocations(state: LayoutState, cmd: SetLocationOrderCommand): LayoutLocation[] | undefined {
+  const ws = state.workspaces[cmd.workspaceId]
+  if (!ws || ws.locationsArranged !== cmd.expectedArranged || !sameLocations(ws.locationRanks, cmd.expectedLocations))
+    return undefined
+  const roots = new Map(Object.values(state.tabs).filter(t => t.workspaceId === ws.workspaceId && !t.parentTabId).map(t => [t.tabId, t]))
+  const pins = new Map(ws.pins.map(p => [p.pinId, p.workerId]))
+  const capacity = new Map<string, number>()
+  for (const { workerId, tab, parentRev } of cmd.expectedRoots) {
+    const row = roots.get(tab?.tabId ?? '')
+    if (!row || row.workerId !== workerId || row.tabType !== tab?.tabType || row.parentRev !== parentRev)
+      return undefined
+    roots.delete(row.tabId)
+    capacity.set(workerId, (capacity.get(workerId) ?? 0) + 1)
+  }
+  for (const { workerId, pinId } of cmd.expectedPins) {
+    if (pins.get(pinId) !== workerId)
+      return undefined
+    pins.delete(pinId)
+    capacity.set(workerId, (capacity.get(workerId) ?? 0) + 1)
+  }
+  if (roots.size || pins.size || cmd.removedLocationIds.some(id => id.length !== 32))
+    return undefined
+  const removed = new Set(cmd.removedLocationIds.map(locationKey))
+  if (removed.size !== cmd.removedLocationIds.length)
+    return undefined
+  const known = new Set(ws.locationRanks.map(r => locationKey(r.locationId)))
+  const rows = ws.locationRanks.filter(r => !removed.delete(locationKey(r.locationId)))
+  if (removed.size)
+    return undefined
+  for (const { workerId } of rows) {
+    if (!capacity.has(workerId))
+      return undefined
+    capacity.set(workerId, capacity.get(workerId)! - 1)
+  }
+  for (const { workerId, locationId } of cmd.addedLocations) {
+    const available = capacity.get(workerId) ?? 0
+    if (!workerId || locationId.length !== 32 || known.has(locationKey(locationId)) || available < 1)
+      return undefined
+    known.add(locationKey(locationId))
+    capacity.set(workerId, available - 1)
+    rows.push({ workerId, locationId })
+  }
+  return rows
+}
+
+function assignLocations(state: LayoutState, workspaceId: string, locationRanks: LayoutLocation[]) {
+  const ws = state.workspaces[workspaceId]!
+  if (ws.locationsArranged && sameLocations(ws.locationRanks, locationRanks))
+    return { ...state }
+  return { ...state, workspaces: { ...state.workspaces, [workspaceId]: { ...ws, locationsArranged: true, locationRanks } } }
+}
+
+function reduceSetLocationOrder(state: LayoutState, cmd: SetLocationOrderCommand) {
+  if (!cmd.expectedArranged)
+    return state
+  const rows = reconcileLocations(state, cmd)
+  return rows ? assignLocations(state, cmd.workspaceId, rows) : state
+}
+
+function reduceMoveLocation(state: LayoutState, cmd: MoveLocationCommand) {
+  const ws = state.workspaces[cmd.workspaceId]
+  if (!ws || (!ws.locationsArranged && !cmd.inventory) || (cmd.inventory && cmd.inventory.workspaceId !== ws.workspaceId))
+    return state
+  const rows = cmd.inventory ? reconcileLocations(state, cmd.inventory) : [...ws.locationRanks]
+  if (!rows || cmd.locationId.length !== 32 || cmd.anchorLocationId.length !== 32 || cmd.movableLocationIds.some(id => id.length !== 32))
+    return state
+  const mask = new Set(cmd.movableLocationIds.map(locationKey))
+  if (mask.size !== cmd.movableLocationIds.length)
+    return state
+  const indices: number[] = []
+  const selected = rows.filter((rank, i) => {
+    if (!mask.has(locationKey(rank.locationId)))
+      return false
+    indices.push(i)
+    return true
+  })
+  const source = locationKey(cmd.locationId)
+  const anchor = locationKey(cmd.anchorLocationId)
+  if (source === anchor || selected.length !== mask.size || !mask.has(source) || !mask.has(anchor))
+    return state
+  const from = selected.findIndex(rank => locationKey(rank.locationId) === source)
+  const [moved] = selected.splice(from, 1)
+  const to = selected.findIndex(rank => locationKey(rank.locationId) === anchor)
+  selected.splice(to + Number(cmd.after), 0, moved!)
+  for (const [i, slot] of indices.entries())
+    rows[slot] = selected[i]!
+  return assignLocations(state, cmd.workspaceId, rows)
+}
+
+export interface LayoutTransition {
+  state: LayoutState
+  accepted: boolean
+  effects?: LayoutEffects
+}
+
+/** Only the current command's compact effects survive a speculative fold. */
+export function projectLayoutCommand(state: LayoutState, cmd: LayoutCommand): LayoutTransition {
+  const next = applyLayoutCommand(state, cmd)
+  if (next === state)
+    return { state, accepted: false }
+  const { kind } = cmd
+  const effects = create(LayoutEffectsSchema)
+  let closedTile: string | undefined
+  switch (kind.case) {
+    case 'splitTile':
+      effects.destinationTileId = kind.value.childAId
+      break
+    case 'makeGrid':
+      effects.destinationTileId = kind.value.cells.find(c => c.position === '0,0')?.nodeId ?? ''
+      break
+    case 'addFloatingWindow':
+      effects.destinationTileId = kind.value.rootNodeId
+      closedTile = kind.value.sourceTileId
+      break
+    case 'moveTabsAndClose':
+      effects.destinationTileId = kind.value.targetTileId
+      if (kind.value.source.case === 'tileId')
+        closedTile = kind.value.source.value
+      break
+    case 'moveTab':
+      effects.destinationTileId = kind.value.targetTileId
+      break
+    case 'closeTile':
+      closedTile = kind.value.tileId
+      effects.destinationTileId = kind.value.migrateTabsToTileId ?? ''
+      break
+    case 'replaceGridWithLeaf':
+      effects.destinationTileId = kind.value.migrateTabsToLeafId
+      break
+    case 'setLocationOrder':
+    case 'moveLocation': {
+      const ws = next.workspaces[kind.value.workspaceId]!
+      if (ws !== state.workspaces[ws.workspaceId]) {
+        return { state: next, accepted: true, effects: create(LayoutEffectsSchema, {
+          locationOrder: { workspaceId: ws.workspaceId, locations: [...ws.locationRanks] },
+        }) }
+      }
+      break
+    }
+    default:
+      break
+  }
+  if (state.nodes !== next.nodes)
+    effects.removedNodeIds = Object.keys(state.nodes).filter(id => !next.nodes[id]).sort()
+  if (state.floatingWindows !== next.floatingWindows)
+    effects.removedWindowIds = Object.keys(state.floatingWindows).filter(id => !next.floatingWindows[id]).sort()
+  if (closedTile && !next.nodes[closedTile]) {
+    const promotion = findInverseSplitCollapse(state.nodes, buildChildrenIndex(state.nodes), closedTile)
+    if (promotion) {
+      effects.promotions = create(LayoutEffectsSchema, { promotions: [{ fromTileId: promotion.siblingId, toTileId: promotion.destId }] }).promotions
+      if (effects.destinationTileId === promotion.siblingId)
+        effects.destinationTileId = promotion.destId
+    }
+  }
+  if (state.tabs !== next.tabs) {
+    const changes = Object.values(next.tabs).filter(t => state.tabs[t.tabId]?.position !== t.position)
+    if (changes.length) {
+      changes.sort((a, b) => cmpStr(a.tabId, b.tabId))
+      effects.rankChanges = create(LayoutEffectsSchema, {
+        rankChanges: changes.map(({ tabId, tabType, position }) => ({ tab: { tabId, tabType }, position })),
+      }).rankChanges
+    }
+  }
+  return { state: next, accepted: true, effects }
 }

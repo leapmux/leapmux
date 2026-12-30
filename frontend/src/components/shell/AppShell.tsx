@@ -17,6 +17,7 @@ import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { AutomationDeletionResult, WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
 import type { ReviewDebtActions, WorkspaceReviewDebt } from '~/components/workspace/reviewDebt'
 import type { WorkspaceStartActions, WorkspaceStartAt } from '~/components/workspace/workspaceStartActions'
+import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import type { BranchRef, PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -36,7 +37,7 @@ import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab, Us
 import type { TabView } from '~/stores/tabView'
 import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
-import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
@@ -87,6 +88,7 @@ import { reviewScratchFolders } from '~/components/workspace/scratchFolders'
 import { createSnoozeClock } from '~/components/workspace/snoozeClock'
 import { sectionFilterQuery, setSectionFilterQuery } from '~/components/workspace/workspaceListState'
 import { createWorkspaceRepositories } from '~/components/workspace/workspaceRepositories'
+import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import { evictWorkspaceTreeCollapse } from '~/components/workspace/workspaceTabTreeCollapse'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
@@ -175,7 +177,7 @@ import { agentTabToInfo, isTabReadyForGitStatus, rootAgentIdFor, tabDisplayLabel
 import { tabScratchId } from '~/stores/tab.types'
 import { attentionTabKindFromProto, createTabAttentionAckStore } from '~/stores/tabAttentionAck.store'
 import { createTabMetadataStore, tabPayloadMetadata, useMetadataSweep } from '~/stores/tabMetadata.store'
-import { emitSetTabAttentionMode, hasLiveTabRecord, promoteTabToNormalWithAck, setTabParent, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
+import { emitSetTabAttentionMode, hasLiveTabRecord, promoteTabToNormalWithAck, setTabParent, submitTabOrder, useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
@@ -220,6 +222,7 @@ import { SectionDragProvider } from './SectionDragContext'
 import { bootstrapWatchdogKey, isShellReady } from './shellReady'
 import { createLeftSidebarElement, createRightSidebarElement } from './SidebarElements'
 import { createTabBusyProbe } from './tabBusyProbe'
+import { tabDestinations } from './tabDestinations'
 import { TabDragProvider } from './TabDragContext'
 import { focusTile as focusTileShared } from './tileLifecycle'
 import { createTileRenderer } from './TileRenderer'
@@ -240,7 +243,7 @@ import { useTabHydrators } from './useTabHydrators'
 import { useTabOperations } from './useTabOperations'
 import { useTabPersistence } from './useTabPersistence'
 import { useTerminalOperations } from './useTerminalOperations'
-import { useTileDragDrop } from './useTileDragDrop'
+import { useTileMove } from './useTileMove'
 import { useUserEvents } from './useUserEvents'
 import { useVisibleFocusedAttentionAutoAck } from './useVisibleFocusedAttentionAutoAck'
 import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
@@ -290,6 +293,9 @@ export const AppShell: Component = () => {
     deferInitialLoadToSync: () => true,
   })
 
+  const [tabLocationStatus, setLocationStatus] = createSignal<{ text: string }>()
+  const setTabLocationStatus = (text: string) => setLocationStatus({ text })
+
   // Workspace & section loading. Keyed by `auth.storageAccount()` (Hub origin
   // + user ID) rather than raw `hubUserId()` so switching between two Hubs
   // with a colliding user ID resets `workspaceStore` and `sectionStore` before
@@ -300,10 +306,10 @@ export const AppShell: Component = () => {
     applyWorkspacesDelta,
     applySectionsDelta,
     recordPendingWorkspaceMove,
-    dropPendingWorkspaceMove,
     handleMoveSection,
     handleMoveSectionServer,
   } = useWorkspaceLoader({
+    announceReorder: () => setTabLocationStatus('Workspace moved.'),
     userId: () => auth.storageAccount() ?? undefined,
     workspaceStore,
     sectionStore,
@@ -353,7 +359,9 @@ export const AppShell: Component = () => {
   // The Hub pushes the active workspaces only. The archive loads when the user opens it. It
   // reads the live layout, and the runtime reads its layouts, so a signal joins the two.
   const [liveLayoutState, setLiveLayoutState] = createSignal<() => LayoutState | null>(() => null)
+  const [pendingArchiveOrder, setPendingArchiveOrder] = createSignal<(id: string) => boolean>(() => false)
   const archivedWorkspaces = createArchivedWorkspacesStore({
+    orderPending: id => pendingArchiveOrder()(id),
     userId: hubUserId,
     sectionStore,
     liveWorkspaces: () => workspaceStore.state.workspaces,
@@ -361,9 +369,13 @@ export const AppShell: Component = () => {
     activeWorkspaceId: () => workspace.activeWorkspaceId(),
   })
   /** Every workspace that this browser holds: the live ones, then the archived ones. */
-  const allWorkspaces = createMemo<readonly Workspace[]>(() => (archivedWorkspaces.rows().length === 0
-    ? workspaceStore.state.workspaces
-    : [...workspaceStore.state.workspaces, ...archivedWorkspaces.rows()]))
+  const allWorkspaces = createMemo<readonly Workspace[]>(() => {
+    const archived = archivedWorkspaces.archivedIds()
+    const live = workspaceStore.state.workspaces
+    if (!archived?.size && !archivedWorkspaces.rows().length)
+      return live
+    return [...live.filter(row => !archived?.has(row.id)), ...archivedWorkspaces.rows()]
+  })
 
   // The titles of the workspaces, which the Workers keep and the Hub never sees.
   const workspaceTitles = createWorkspaceTitlesStore({
@@ -380,14 +392,18 @@ export const AppShell: Component = () => {
     return row && workspaceTitleText(workspaceTitles.titleOf(row))
   }
 
+  let reconnectUserEvents: () => Promise<void>
   const layoutRuntime = useLayoutRuntime({
     storageAccount: auth.storageAccount,
     onAccountEnd: auth.onAccountEnd,
     getWorkspaceId: () => workspace.activeWorkspaceId() ?? null,
     canWriteWorkspace: isWorkspaceMutatableById,
     archivedLayouts: archivedWorkspaces.layouts,
+    archive: archivedWorkspaces,
+    reconnect: () => reconnectUserEvents(),
   })
   setLiveLayoutState(() => layoutRuntime.liveLayoutState)
+  setPendingArchiveOrder(() => layoutRuntime.archiveOrderPending)
   const {
     layoutState,
     confirmedLayoutState,
@@ -406,19 +422,24 @@ export const AppShell: Component = () => {
     showStickyWarnToast(fatalCloseMessage(info))
   }
 
+  const [registeredWorkers, setRegisteredWorkers] = createSignal<ReadonlySet<string>>()
+  onCleanup(auth.onAccountEnd(() => setRegisteredWorkers(undefined)))
   const applyAccountSync = (msg: UserSyncBootstrap | UserSyncDelta) => {
     if (msg.workspaces)
-      applyWorkspacesDelta(msg.workspaces.workspaces, Number(msg.ackedClientSeqs.workspaces ?? 0n))
+      applyWorkspacesDelta(msg.workspaces.workspaces)
     if (msg.sections) {
       applySectionsDelta(
         msg.sections.sections,
         msg.sections.items,
+        msg.sections.rev,
         Number(msg.ackedClientSeqs.sections ?? 0n),
-        Number(msg.ackedClientSeqs.workspaces ?? 0n),
+        msg.ackedClientSeqs['workspace-order'] ?? 0n,
       )
     }
-    if (msg.workers)
+    if (msg.workers) {
       workerSection.applyWorkersDelta(msg.workers.workers)
+      setRegisteredWorkers(new Set(msg.workers.workers.map(worker => worker.id)))
+    }
     if (msg.userSettings) {
       emitUserSettingsPush({
         accountKey: auth.storageAccount() ?? '',
@@ -457,6 +478,7 @@ export const AppShell: Component = () => {
       announceFatalClose(info)
     },
   })
+  reconnectUserEvents = userEvents.reconnect
   onCleanup(channelManager.onFatalClose(announceFatalClose))
 
   // Stores for what the Hub layout does NOT carry. Tab metadata is keyed by tab id —
@@ -552,7 +574,9 @@ export const AppShell: Component = () => {
     isWorkerStreamReady: workerStreamStatus.isReady,
     isWorkspaceArchived,
   })
+  const [workspaceOrder, provideWorkspaceOrder] = createSignal<(id: string) => WorkspaceTabOrder>()
   const tabView = createTabView({
+    orderedKeys: (id, tile) => workspaceOrder()?.(id).keysForTile(tile),
     projection,
     state: layoutState,
     confirmedState: confirmedLayoutState,
@@ -592,7 +616,6 @@ export const AppShell: Component = () => {
     projection,
   })
   const floatingWindowStore = createFloatingWindowStore({
-    mainLeaf: id => layoutStore.firstLeafIdFor(id),
     drafts,
     getWorkspaceId: () => workspace.activeWorkspaceId(),
     projection,
@@ -1548,7 +1571,8 @@ export const AppShell: Component = () => {
 
   createEffect(() => {
     const workspaceId = workspaceCreation.workspaceToReveal()
-    if (!workspaceId || sectionStore.state.loading || workspaceStore.state.loading || sectionStore.state.error || workspaceStore.state.error)
+    // The user stream can deliver the assignment while a section read is pending.
+    if (!workspaceId || !sectionStore.getSectionForWorkspace(workspaceId) || workspaceStore.state.loading || sectionStore.state.error || workspaceStore.state.error)
       return
     const row = allWorkspaces().find(w => w.id === workspaceId)
     if (!row || workspace.activeWorkspaceId() !== workspaceId)
@@ -1801,6 +1825,74 @@ export const AppShell: Component = () => {
     && layoutState()?.userId === hubUserId(),
   )
 
+  const resolvePendingReason = (workerId: string): PendingReason => {
+    const hubState = workerOnlineState(workerSection.workers(), workerId)
+    if (hubState === false)
+      return 'offline'
+    if (workerSection.workersLoaded() && hubState === undefined)
+      return 'unavailable'
+    const streamStatus = privateStreams.workerStreamStatus(workerId)
+    if (streamStatus === 'key_pin_rejected')
+      return 'key_pin_rejected'
+    const notice = workerSection.buildNoticeFor(workerId)
+    if (notice)
+      return notice
+    if (streamStatus === 'stalled')
+      return 'stalled'
+    if (privateStreams.isWorkerStreamPersistentlyDisconnected(workerId) && !channelManager.fatalCloseInfo())
+      return 'disconnected'
+    return 'loading'
+  }
+
+  // Both sidebar copies and the tile views share one owner for each workspace.
+  const orders = new Map<string, { order: WorkspaceTabOrder, dispose: () => void }>()
+  function clearOrders() {
+    for (const entry of orders.values())
+      entry.dispose()
+    orders.clear()
+  }
+  onCleanup(clearOrders)
+  onCleanup(auth.onAccountEnd(clearOrders))
+  createEffect(() => {
+    const workspaces = new Set(allWorkspaces().map(row => row.id))
+    for (const [id, entry] of orders) {
+      if (!workspaces.has(id)) {
+        entry.dispose()
+        orders.delete(id)
+      }
+    }
+  })
+  function getWorkspaceTabOrder(id: string): WorkspaceTabOrder {
+    const found = orders.get(id)
+    if (found)
+      return found.order
+    const entry = createRoot((dispose) => {
+      const resolvedPins = () => pins.forWorkspace(id)
+      const order = createWorkspaceTabOrder({
+        workspaceId: id,
+        get tabs() { return tabView.forWorkspace(id) },
+        repoGitStore,
+        workerInfoFn: workerSection.workerInfoFn,
+        resolvePendingReason,
+        pins: resolvedPins,
+      }, {
+        synced: isBootstrapped,
+        workers: registeredWorkers,
+        online: worker => isWorkerKnownOnline(workerSection.workers(), worker),
+        pinsPending: () => pins.pendingAddition(id) || retryablePinEdits().some(edit => edit.workspaceId === id),
+        pins: resolvedPins,
+        hydrated: tab => tabMetadata.get(tab)?.hydrated === true,
+        checkoutRoot: tab => tabMetadata.get(tab)?.checkoutRoot,
+        setRoot: (tab, checkoutRoot) => tabMetadata.patch(tab, { checkoutRoot }),
+        refreshPins: pins.resolvePins,
+      })
+      return { order, dispose }
+    })
+    orders.set(id, entry)
+    return entry.order
+  }
+  provideWorkspaceOrder(() => getWorkspaceTabOrder)
+
   delegatedFailOpen.useAlerts({
     isLayoutBootstrapped: isBootstrapped,
     isWorkerBootstrapped: workerStreamStatus.hasBootstrapped,
@@ -1832,6 +1924,8 @@ export const AppShell: Component = () => {
     selectWorkspace: handleSelectWorkspace,
     selectTab: tabOps.handleTabSelect,
     openChildFile: target => openChildFileDialog.open({
+      tileId: target.tileId,
+      expectedLeafRev: target.expectedLeafRev,
       workspaceId: target.workspaceId,
       workerId: target.workerId,
       workingDir: target.workingDir,
@@ -2156,15 +2250,6 @@ export const AppShell: Component = () => {
     isSettled: tabSelectionRestorer.isSettled,
   })
 
-  // Tile drag-and-drop
-  const tileDrag = useTileDragDrop({
-    view: tabView,
-    selection,
-    layoutStore,
-    floatingWindowStore,
-    drafts,
-  })
-
   const focusTile = (tileId: string, workspaceId?: string) =>
     focusTileShared(layoutStore, floatingWindowStore, tileId, workspaceId)
 
@@ -2178,7 +2263,6 @@ export const AppShell: Component = () => {
       drafts,
     })
 
-  const [tabLocationStatus, setTabLocationStatus] = createSignal('')
   const { move: handleCrossWorkspaceMove } = useCrossWorkspaceMove({
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     view: tabView,
@@ -2187,9 +2271,11 @@ export const AppShell: Component = () => {
     floatingWindowStore,
     focusTile,
     announceDetachedLinks: (count) => {
-      setTabLocationStatus(count === 1
-        ? 'Moving the tab detached 1 parent link.'
-        : `Moving the tab detached ${count} parent links.`)
+      setTabLocationStatus(count === 0
+        ? 'Tab moved.'
+        : count === 1
+          ? 'Moving the tab detached 1 parent link.'
+          : `Moving the tab detached ${count} parent links.`)
     },
   })
 
@@ -2198,9 +2284,8 @@ export const AppShell: Component = () => {
     sectionStore,
     view: tabView,
     selection,
-    repoGitStore,
+    tree: id => getWorkspaceTabOrder(id).tree(),
     layoutStore,
-    floatingWindowStore,
     focusTile,
     selectWorkspace: handleSelectWorkspace,
   })
@@ -3295,7 +3380,28 @@ export const AppShell: Component = () => {
   })
   onCleanup(auth.onAccountEnd(restart.reset))
   onCleanup(restart.reset)
+  const tileMoves = useTileMove({ view: tabView, selection, layoutStore, floatingWindowStore })
   const sharedTabActions = {
+    destinations: (tab) => {
+      const ws = projection()?.workspaces.get(tab.workspaceId)
+      if (!tab.tileId || !ws || !isWorkspaceMutatableById(tab.workspaceId))
+        return []
+      const activeTitle = (id: string) => {
+        const selected = selection.activeTabForTile(id)
+        const item = drafts.displayedItem(id, selected, tabView.forTile(id))
+        return item?.kind === 'draft' ? 'New Tab' : selected && tabDisplayLabel(selected)
+      }
+      const title = workspaceTitle(tab.workspaceId)
+      return tabDestinations(ws, tab.tileId, activeTitle).map(destination => ({
+        ...destination,
+        workspaceTitle: title,
+        move: () => {
+          if (!isWorkspaceMutatableById(tab.workspaceId) || tabOps.closingTabKeys().has(tabKey(tab)))
+            return
+          tileMoves.moveTabToTile(tab, destination.tileId)
+        },
+      }))
+    },
     restartAction: restart.actionFor,
     onTogglePin: tabOps.handleTogglePin,
     roleMenu: tab => roleMenuOf(memoryStore, tab, roleId => void agentOps.handleAgentRoleChange(tab.id, roleId)),
@@ -3808,7 +3914,6 @@ export const AppShell: Component = () => {
       }
     },
     onPendingWorkspaceMove: recordPendingWorkspaceMove,
-    onDropPendingWorkspaceMove: dropPendingWorkspaceMove,
     isSyncConnected: userEvents.bootstrapped,
     onConfirmDelete: handleConfirmDeleteWorkspace,
     onConfirmArchive: handleConfirmArchiveWorkspace,
@@ -3888,24 +3993,7 @@ export const AppShell: Component = () => {
         closeMobileOverlay()
       void tabOps.handleOpenUsageTab(undefined, mode)
     },
-    resolvePendingReason: (workerId: string): PendingReason => {
-      const hubState = workerOnlineState(workerSection.workers(), workerId)
-      if (hubState === false)
-        return 'offline'
-      if (workerSection.workersLoaded() && hubState === undefined)
-        return 'unavailable'
-      const streamStatus = privateStreams.workerStreamStatus(workerId)
-      if (streamStatus === 'key_pin_rejected')
-        return 'key_pin_rejected'
-      const notice = workerSection.buildNoticeFor(workerId)
-      if (notice)
-        return notice
-      if (streamStatus === 'stalled')
-        return 'stalled'
-      if (privateStreams.isWorkerStreamPersistentlyDisconnected(workerId) && !channelManager.fatalCloseInfo())
-        return 'disconnected'
-      return 'loading'
-    },
+    resolvePendingReason,
     pendingActions: {
       onUpdateWorker: workerSection.openWorkerRemediation,
       onRetryStream: (workerId: string) => {
@@ -3955,7 +4043,7 @@ export const AppShell: Component = () => {
     // workspace's tree is in the projection. Returns `[]` when no layout is
     // projected yet (the layout bootstrap hasn't landed); the tree then sorts
     // by pinned state, and then by position.
-    getTileOrderForWorkspace: (wsId: string) => layoutStore.tileOrderFor(wsId),
+    getWorkspaceTabOrder,
     branchActions,
     reviewDebtActions,
     get branchReview() { return branchReview() },
@@ -4156,8 +4244,28 @@ export const AppShell: Component = () => {
           onMoveSectionServer={handleMoveSectionServer}
         >
           <TabDragProvider
-            onIntraTileReorder={tileDrag.handleIntraTileReorder}
-            onCrossTileMove={tileDrag.handleCrossTileMove}
+            getOrder={getWorkspaceTabOrder}
+            archived={isWorkspaceArchived}
+            announce={setTabLocationStatus}
+            onReorder={(workspaceId, kind, key, anchor, after) => {
+              const order = getWorkspaceTabOrder(workspaceId)
+              const current = sectionStore.captureSectionAccount()
+              const source = tabView.get(key)
+              const target = tabView.get(anchor)
+              const result = kind === 'location'
+                ? order.locations?.move(key, anchor, after)
+                : source && target && order.row(key)?.siblings.includes(anchor)
+                  ? submitTabOrder(workspaceId, source.id, target.id, after)
+                  : undefined
+              if (!result) {
+                setTabLocationStatus('The rows changed. Try moving the row again.')
+                return
+              }
+              void result.then((outcome) => {
+                if (current() && outcome.kind === 'committed')
+                  setTabLocationStatus(kind === 'location' ? 'Location moved.' : 'Tab moved.')
+              })
+            }}
             onCrossWorkspaceMove={handleCrossWorkspaceMove}
             createReparentEligibility={(workspaceId, key) => {
               const tab = tabView.get(key)
@@ -4174,11 +4282,8 @@ export const AppShell: Component = () => {
               if (tab?.workspaceId === workspaceId)
                 void moveTabInSidebar(tab, parentId)
             }}
-            lookupTileIdForTab={tileDrag.lookupTileIdForTab}
-            lookupWorkspaceIdForTab={key => tabView.get(key)?.workspaceId}
-            renderDragOverlay={tileDrag.renderDragOverlay}
           >
-            <div role="status" class={srOnly}>{tabLocationStatus()}</div>
+            <div role="status" class={srOnly}><Show when={tabLocationStatus()} keyed>{entry => <span>{entry.text}</span>}</Show></div>
             <div class={styles.workspaceShellContent}>
               <ContextSelectionComposer.Provider value={tileRenderer.resolveSelectionDestination}>
                 <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>

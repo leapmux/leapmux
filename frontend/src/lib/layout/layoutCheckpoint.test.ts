@@ -19,7 +19,7 @@ afterEach(() => {
 
 function graph(letter = 'T', position = 'n') {
   const records = create(LayoutRecordsSchema, {
-    workspaces: [{ workspaceId: 'w', rootNodeId: 't', pins: [{ pinId: 'p', workerId: 'worker' }] }],
+    workspaces: [{ workspaceId: 'w', rootNodeId: 't', locationsArranged: true, locationRanks: letter === 'B' ? [] : [{ workerId: 'worker', locationId: new Uint8Array(32).fill(7) }], pins: [{ pinId: 'p', workerId: 'worker' }] }],
     nodes: [{ nodeId: 't', workspaceId: 'w', kind: NodeKind.LEAF }],
     groups: [{
       workspaceId: 'w',
@@ -29,6 +29,7 @@ function graph(letter = 'T', position = 'n') {
       tabs: ['a', 'b'].map((tabId, i) => ({
         tab: { tabId, tabType: TabType.FILE },
         position: i ? 'b' : position,
+        createdRev: 9007199254740993n + BigInt(i),
         displayMode: 0,
       })),
     }],

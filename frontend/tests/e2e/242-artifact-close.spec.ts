@@ -1,6 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { LayoutCommand, LayoutCommandEnvelope } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutBridge } from '~/lib/layout'
+import type { LayoutCommandEnvelope } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import { create, fromJson, toJson } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
@@ -15,11 +14,11 @@ import {
   LayoutService,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { layoutStateFromSnapshot } from '~/lib/layout'
+import { layoutStateFromSnapshot, planTabClose } from '~/lib/layout'
 import { applyLayoutRecords, decodeLayoutRecords } from '~/lib/layout/layoutSync'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { generateId } from '~/lib/sync/id'
-import { emitRemoveFloatingWindow } from '~/stores/floatingWindowOps'
+import { buildCloseFloatingWindowCommand } from '~/stores/tileOps'
 import { getTestChannel } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
@@ -304,29 +303,11 @@ async function submitWindowCloseFromStore(page: Page, workspaceId: string, worke
   if (!snapshot)
     throw new Error('The offline window close requires a Hub layout snapshot.')
   const state = layoutStateFromSnapshot(snapshot)
-  const commands: LayoutCommand[] = []
-  const stubBridge: LayoutBridge = {
-    workspaceId: () => workspaceId,
-    confirmedState: () => state,
-    speculativeState: () => state,
-    enqueue: (cmd) => {
-      commands.push(cmd)
-      return commands.length
-    },
-    commit: async () => ({
-      kind: 'unknown',
-      idempotencyKey: generateId(),
-    }),
-    submitConfirmed: async () => ({
-      kind: 'unknown',
-      idempotencyKey: generateId(),
-    }),
-    flushThrough: async () => {},
-    flushNow: () => {},
-    latestSeqForTile: () => 0,
-  }
-  emitRemoveFloatingWindow(stubBridge, windowId)
-  expect(commands).toHaveLength(1)
+  const expectedPhysicalTabs = Object.values(state.tabs)
+    .filter(row => row.workspaceId === workspaceId && row.tileId === tileId)
+    .map(({ tabType, tabId }) => ({ tabType, tabId }))
+  const { guards } = planTabClose(state, expectedPhysicalTabs.map(tab => tab.tabId), false)
+  const commands = [buildCloseFloatingWindowCommand(windowId, { enforceExpectedPhysicalTabs: true, expectedPhysicalTabs, tabGuards: guards })]
   const response = await page.request.post(EXECUTE_LAYOUT_COMMANDS, {
     headers,
     data: toJson(ExecuteLayoutCommandsRequestSchema, create(ExecuteLayoutCommandsRequestSchema, {

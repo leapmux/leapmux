@@ -13,7 +13,7 @@ import {
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
+import { dragSidebarLeafTo } from './helpers/drag'
 import { openLocalDraft } from './helpers/localDraft'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { archiveWorkspaceViaUI, clickWorkspaceMenuItem, expandWorkspaceRow, loginViaToken, openWorkspace, sidebarLeaves, sidebarSectionHeader, tabById, workspaceRow } from './helpers/ui'
@@ -122,10 +122,7 @@ moveTest('announces the two detached links only after the workspace move commits
     route => route.continue(),
   )
   try {
-    await mouseDragOnto(page, {
-      from: await boxCenter(tabById(page, parent)),
-      to: workspaceRow(page, destination),
-    })
+    await dragSidebarLeafTo(sidebarLeaves(page, workspace).and(page.locator(tabIdSelector(parent))), workspaceRow(page, destination))
     await expect(firstRow).not.toHaveAttribute('data-parent-tab-id', /./)
     await expect(secondRow).not.toHaveAttribute('data-parent-tab-id', /./)
     await move.submitted
@@ -138,6 +135,21 @@ moveTest('announces the two detached links only after the workspace move commits
   finally {
     move.release()
   }
+})
+
+moveTest('announces consecutive identical reorders with distinct status children', async ({ page, tabs }) => {
+  const { workspace, firstChild, secondChild } = tabs
+  const first = row(page, workspace, firstChild)
+  const second = row(page, workspace, secondChild)
+  await expect(second).toHaveAccessibleName('Second linked shell')
+  const notice = page.getByRole('status').filter({ hasText: 'Tab moved.' })
+  await second.press('Alt+ArrowUp')
+  await expect(notice).toBeVisible()
+  const previous = await notice.locator('span').elementHandle()
+  await first.press('Alt+ArrowUp')
+  await expect.poll(() => previous!.evaluate(el => el.isConnected)).toBe(false)
+  await expect(notice).toBeVisible()
+  await expect(first).toBeFocused()
 })
 
 moveTest('reports no success when a repeated speculative reparent is refused', async ({ page, tabs }) => {

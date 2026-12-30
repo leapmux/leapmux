@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"cmp"
 	"fmt"
 	"path"
 	"slices"
@@ -29,7 +28,9 @@ the branch as its title, or the folder of the repository when the checkout is on
 the default branch or has a detached HEAD. A tab moves together with the tabs that belong to it.
 
 --archive also archives the new workspace after every tab moved, which stops its
-agents and terminals. When a tab does not move, the command archives nothing.`,
+agents and terminals. When a tab does not move or the Hub does not confirm a
+move or parent change, the command archives nothing. Check both workspaces
+before trying again if the outcome is unknown.`,
 		Args: map[string]string{
 			"path": "The checkout, or a file or a folder in it: an absolute path on the Worker.",
 		},
@@ -124,6 +125,9 @@ func runWorkspaceMoveCheckout(inv *cli.Invocation) (any, error) {
 	result := checkoutMoveResult{ID: created.id, Title: created.shownTitle(), Moved: move.moved, Stayed: move.stayed}
 	for _, notice := range move.notices {
 		_ = inv.Printer.Notice("%s", notice)
+	}
+	if len(move.uncertain) > 0 {
+		return nil, move.unknownOutcome(source.ID)
 	}
 	if len(result.Stayed) > 0 {
 		if err := inv.Printer.Result(result); err != nil {
@@ -291,6 +295,7 @@ func (s *session) checkoutOnWorker(workerID string, tabs []layoutTabRef, locatio
 type tabTree struct {
 	row      *leapmuxv1.LayoutTabRecord
 	children []*tabTree
+	detached bool
 }
 
 func countTabTrees(trees []*tabTree) int {
@@ -301,8 +306,8 @@ func countTabTrees(trees []*tabTree) int {
 	return count
 }
 
-// checkoutTabTrees returns the root tabs of the checkout with every tab below them, in the order
-// of the tab bar. A tab below a root moves with it, whatever its own checkout is. So a tab of
+// checkoutTabTrees returns the root tabs of the checkout with every tab below them, in manual
+// workspace order. A tab below a root moves with it, whatever its own checkout is. So a tab of
 // the checkout whose root works in another checkout stays there.
 func checkoutTabTrees(state *layoutSnapshot, tabs []layoutTabRef, inCheckout map[string]bool) []*tabTree {
 	parentOf := func(row *leapmuxv1.LayoutTabRecord) string {
@@ -319,12 +324,13 @@ func checkoutTabTrees(state *layoutSnapshot, tabs []layoutTabRef, inCheckout map
 	for id, node := range nodes {
 		if parent := nodes[parentOf(node.row)]; parent != nil {
 			parent.children = append(parent.children, node)
+			node.detached = ordinaryTabRecord(node.row)
 		} else if inCheckout[id] {
 			roots = append(roots, node)
 		}
 	}
 	byPosition := func(a, b *tabTree) int {
-		return cmp.Or(strings.Compare(a.row.GetPosition(), b.row.GetPosition()), strings.Compare(a.row.GetTab().GetTabId(), b.row.GetTab().GetTabId()))
+		return compareLayoutTabs(a.row, b.row)
 	}
 	for _, node := range nodes {
 		slices.SortFunc(node.children, byPosition)
@@ -335,8 +341,10 @@ func checkoutTabTrees(state *layoutSnapshot, tabs []layoutTabRef, inCheckout map
 
 // checkoutMove moves tabs to the first tile of a new workspace.
 type checkoutMove struct {
-	layout *layoutCall
-	tileID string
+	layout      *layoutCall
+	workspaceID string
+	uncertain   []string
+	tileID      string
 
 	moved, stayed, notices []string
 }
@@ -350,31 +358,85 @@ func (s *session) openCheckoutMove(workspaceID string) (*checkoutMove, error) {
 	if tileID == "" {
 		return nil, cli.Newf(cli.CodeConflict, "the new workspace %s has no tile", workspaceID)
 	}
-	return &checkoutMove{layout: layout, tileID: tileID, moved: []string{}}, nil
+	return &checkoutMove{layout: layout, workspaceID: workspaceID, tileID: tileID, moved: []string{}}, nil
 }
 
-// moveTree moves a tab, and then the tabs below it. Each move is its own command, so a refused
-// move leaves only its tab and the tabs below it. It reports whether the tab moved.
-func (m *checkoutMove) moveTree(tree *tabTree) bool {
-	tab := tree.row.GetTab()
-	if err := m.layout.submitCommands(&leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{
-		MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: m.tileID, ClearSeparatedParents: true},
-	}}); err != nil {
-		m.stay(tree)
-		m.notices = append(m.notices, fmt.Sprintf("tab %s did not move: %s", tab.GetTabId(), cli.FromError(err).Message))
-		return false
+func (m *checkoutMove) unknownOutcome(source string) *cli.Error {
+	failure := cli.Newf(cli.CodeConflict, "the Hub did not confirm changes to tabs %s. Check workspaces %s and %s before trying again", strings.Join(m.uncertain, ", "), source, m.workspaceID)
+	snapshot, err := fetchLayoutSnapshot(m.layout.ctx, m.layout.c, []string{source, m.workspaceID})
+	if err != nil || snapshot == nil {
+		return failure
 	}
-	m.moved = append(m.moved, tab.GetTabId())
-	for _, child := range tree.children {
-		// The move of the parent cleared the link of the child, because the two were in two
-		// workspaces for a moment. A subagent keeps its link, which its provider owns.
-		if !m.moveTree(child) || !ordinaryTabRecord(child.row) {
+	current := indexLayoutSnapshot(snapshot)
+	for _, id := range m.uncertain {
+		row := current.Tabs[id]
+		if row == nil {
+			failure = failure.WithHint("Tab %s is absent from both workspaces.", id)
 			continue
 		}
-		if err := m.layout.submitCommands(&leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SetTabParent{
-			SetTabParent: &leapmuxv1.SetTabParentCommand{Tab: child.row.GetTab(), ParentTabId: tab.GetTabId()},
-		}}); err != nil {
-			m.notices = append(m.notices, fmt.Sprintf("tab %s moved, but it no longer belongs to tab %s: %s", child.row.GetTab().GetTabId(), tab.GetTabId(), cli.FromError(err).Message))
+		if row.ParentTabId != "" {
+			failure = failure.WithHint("Tab %s is currently in workspace %s under tab %s.", id, row.WorkspaceId, row.ParentTabId)
+		} else {
+			failure = failure.WithHint("Tab %s is currently in workspace %s with no ordinary parent.", id, row.WorkspaceId)
+		}
+	}
+	return failure
+}
+
+// The parent move verifies the complete set of ordinary children before
+// clearing their links. Each child must still have that exact detached state.
+func (tree *tabTree) expectedHierarchy() *leapmuxv1.ExpectedTabHierarchy {
+	if !ordinaryTabRecord(tree.row) {
+		return nil
+	}
+	expected := &leapmuxv1.ExpectedTabHierarchy{ParentRev: tree.row.ParentRev, ParentTabId: tree.row.ParentTabId}
+	if tree.detached {
+		expected.ParentTabId = ""
+		expected.ParentRev++
+	}
+	for _, child := range tree.children {
+		if ordinaryTabRecord(child.row) {
+			expected.Children = append(expected.Children, &leapmuxv1.SidebarTabRef{Tab: child.row.Tab, ParentTabId: child.row.ParentTabId, ParentRev: child.row.ParentRev})
+		}
+	}
+	return expected
+}
+
+func (m *checkoutMove) moveTree(tree *tabTree) bool {
+	row := tree.row
+	tab := row.GetTab()
+	move := &leapmuxv1.MoveTabCommand{
+		Tab: tab, TargetTileId: m.tileID, ClearSeparatedParents: true,
+		SourceWorkspaceId: row.WorkspaceId, SourceTileId: row.TileId, TargetWorkspaceId: m.workspaceID,
+		ExpectedHierarchy: tree.expectedHierarchy(),
+	}
+	results, err := m.layout.placementReceipts([]*leapmuxv1.LayoutCommand{{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: move}}})
+	if err != nil {
+		m.uncertain = append(m.uncertain, tab.TabId)
+		return false
+	}
+	if err := layoutCommandError(results[0]); err != nil {
+		m.stay(tree)
+		m.notices = append(m.notices, fmt.Sprintf("tab %s did not move: %s", tab.TabId, err))
+		return false
+	}
+	m.moved = append(m.moved, tab.TabId)
+	for _, child := range tree.children {
+		unknownBefore := len(m.uncertain)
+		if !m.moveTree(child) || !ordinaryTabRecord(child.row) || len(m.uncertain) != unknownBefore {
+			continue
+		}
+		restore := &leapmuxv1.SetTabParentCommand{
+			Tab: child.row.Tab, ParentTabId: tab.TabId,
+			ExpectedParent: &leapmuxv1.ExpectedTabParent{WorkspaceId: m.workspaceID, ParentRev: child.row.ParentRev + 1},
+		}
+		results, err := m.layout.placementReceipts([]*leapmuxv1.LayoutCommand{{Kind: &leapmuxv1.LayoutCommand_SetTabParent{SetTabParent: restore}}})
+		if err != nil {
+			m.uncertain = append(m.uncertain, child.row.Tab.TabId)
+			continue
+		}
+		if err := layoutCommandError(results[0]); err != nil {
+			m.notices = append(m.notices, fmt.Sprintf("tab %s moved, but it no longer belongs to tab %s: %s", child.row.Tab.TabId, tab.TabId, err))
 		}
 	}
 	return true

@@ -6,27 +6,8 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 )
 
-// runTabMove writes a new tile_id and position on a tab. The
-// destination tile may live in a different workspace — cross-workspace
-// moves are a single MoveTab layout command at this layer.
-//
-// Destination tile resolution:
-//
-//  1. --tile, when set.
-//  2. --workspace alone → first live leaf (DFS, by position) of that
-//     workspace's tile tree.
-//  3. --before <tab> / --after <tab> → the reference tab's tile (and the
-//     workspace that owns it).
-//
-// Placement within the destination tile is determined by the
-// --first / --last / --before / --after flags (mutually exclusive;
-// --last is the default). --before / --after take a tab, not a
-// LexoRank — the rank is computed against the sibling tabs already on
-// the destination tile.
-//
-// There is no worker-side bookkeeping to pair this with: a Worker stores no
-// workspace id, so the Hub MoveTab command is the entire move -- which is also
-// why it lands with the tab's Worker offline.
+// runTabMove keeps the source tile unless the caller selects a destination.
+// The Hub resolves insertion against the current workspace under its lock.
 func runTabMove(inv *cli.Invocation) (any, error) {
 	rawSpec, err := parsePositionSpec(
 		boolFlag(inv, "first"),
@@ -38,7 +19,7 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("%s", err.Error())
 	}
 	specUsesRefTab := rawSpec.kind == positionBefore || rawSpec.kind == positionAfter
-	hasPlacement := inv.Changed("first") || inv.Changed("last") || specUsesRefTab
+	hasPlacement := boolFlag(inv, "first") || boolFlag(inv, "last") || specUsesRefTab
 	if !inv.Changed("tile") && !inv.Changed("workspace") && !hasPlacement {
 		return nil, cli.Usagef("give the destination: --tile, --workspace, --first, --last, --before or --after")
 	}
@@ -70,7 +51,7 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if destTileID == "" && destWorkspaceID == "" && !specUsesRefTab {
+	if destTileID == "" && destWorkspaceID == "" {
 		destTileID = got.TileID
 	}
 	tt := got.Type
@@ -96,10 +77,7 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 	if err := preflightTab(lc.bs.State, got.WorkspaceID, got.ID, tt); err != nil {
 		return nil, err
 	}
-	// Derive the destination tile from --workspace when the caller only
-	// specified a workspace and the placement spec doesn't itself carry a
-	// tile (--before / --after).
-	if destTileID == "" && destWorkspaceID != "" && !specUsesRefTab {
+	if destTileID == "" && destWorkspaceID != "" {
 		ws, ok := lc.bs.State.Workspaces[destWorkspaceID]
 		if !ok || ws == nil {
 			return nil, cli.Newf(cli.CodeNotFound, "no such workspace: %s", destWorkspaceID)
@@ -110,7 +88,7 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 		}
 		destTileID = leaf
 	}
-	resolvedTileID, resolvedPos, err := resolvePositionSpec(lc.bs.State, destTileID, got.ID, spec)
+	resolvedTileID, err := resolvePositionSpec(lc.bs.State, destTileID, got.ID, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -122,20 +100,25 @@ func runTabMove(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("tile %s does not belong to workspace %s", resolvedTileID, destWorkspaceID)
 	}
 	separated := separatedParentLinks(lc.bs.State, map[string]string{got.ID: destWS})
-	clearedCount := len(separated)
-	tabIdent := &leapmuxv1.TabIdent{TabType: tt, TabId: got.ID}
-	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
-		Kind: &leapmuxv1.LayoutCommand_MoveTab{
-			MoveTab: &leapmuxv1.MoveTabCommand{
-				Tab:                   tabIdent,
-				TargetTileId:          resolvedTileID,
-				Position:              resolvedPos,
-				ClearSeparatedParents: true,
-			},
-		},
-	}); err != nil {
-		return nil, err
+	move := &leapmuxv1.MoveTabCommand{
+		Tab:          &leapmuxv1.TabIdent{TabType: tt, TabId: got.ID},
+		SourceTileId: got.TileID, SourceWorkspaceId: got.WorkspaceID, TargetWorkspaceId: destWS,
+		TargetTileId: resolvedTileID, ClearSeparatedParents: true,
 	}
+	if hasPlacement {
+		move.Insertion = spec.insertion()
+		move.RelativeTabId = spec.refID
+	}
+	receipts, err := lc.placementReceipts([]*leapmuxv1.LayoutCommand{{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: move}}})
+	if err != nil {
+		return nil, cli.Wrap(cli.CodeConflict, err, "the Hub did not confirm the move. Check the tab before trying again")
+	}
+	receipt := receipts[0]
+	if err := layoutCommandError(receipt); err != nil {
+		return nil, cli.Wrap(cli.CodeConflict, err, "")
+	}
+	resolvedPos := receipt.GetCommitted().GetMovedTabPosition()
+	clearedCount := int(receipt.GetCommitted().GetDetachedLinkCount())
 	var detachedDelegated []*leapmuxv1.LayoutTabRecord
 	for _, child := range separated {
 		if child.GetAttentionMode() == leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED {

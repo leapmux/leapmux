@@ -762,6 +762,11 @@ async function captureDialogsAndMenus(
   await newWsMenuItem.waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(150)
   const sectionMenu = page.locator('menu[popover]:visible').first()
+  for (const level of ['workspace', 'location', 'tab']) {
+    const choice = sectionMenu.getByTestId(`sidebar-sort-${level}`)
+    await choice.waitFor({ state: 'visible' })
+    await choice.getByText('Manual', { exact: true }).waitFor({ state: 'visible' })
+  }
   const sectionBtnBox = await requireBox(inProgressMenuBtn, 'in-progress section menu trigger')
   const sectionMenuBox = await requireBox(sectionMenu, 'in-progress section menu')
   const sectionUnion = unionRects(sectionBtnBox, sectionMenuBox)

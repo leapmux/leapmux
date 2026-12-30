@@ -1,8 +1,9 @@
+import type { DraftTabStore } from './draftTabs.store'
 import type { ArtifactViewerTabType, ArtifactViewMode, BaseTab, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
 import type { AttentionTabKind, TabAttentionAckStore } from './tabAttentionAck.store'
 import type { TabMetadataStore } from './tabMetadata.store'
-import type { LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutCommandOutcome, LayoutState } from '~/lib/layout'
+import type { ExpectedTabHierarchy, ExpectedTabParent, LayoutCommand, LayoutCommandCommitted, MoveLocationCommand, SourceCleanup } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutCommandOutcome, LayoutState, LayoutTab } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { batch, createComputed, untrack } from 'solid-js'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -11,24 +12,22 @@ import {
   LayoutCommandRejectionReason,
   LayoutCommandSchema,
   MoveTabCommandSchema,
+  NodeKind,
   ReorderTabsCommandSchema,
   SetTabAttentionModeCommandSchema,
   SetTabParentCommandSchema,
   SetTabPinnedCommandSchema,
   SetTabPresentationCommandSchema,
-  TabPlacementTargetSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabAttentionMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import {
   canSetTabParent,
   getLayoutBridge,
-  ordinaryTabRecord,
-  tabWorkspaces,
+  projectLayoutCommand,
 } from '~/lib/layout'
 import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
-import { positionAtInsertIdx } from '~/lib/lexorank'
-import { tabKey } from './tab.helpers'
+
 import {
   encodeArtifactViewMode,
   encodeDisplayMode,
@@ -36,30 +35,45 @@ import {
   encodeFileViewMode,
 } from './tabPresentation'
 
-/**
- * The command carries no position, so the reducer and the Hub each append the tab
- * to its own pinned or unpinned partition of the target tile. A rank that this
- * client calculates can equal the rank of a tab that another client adds to the
- * tile at the same time.
- */
-function makeMoveTabCommand(
-  type: TabType,
-  id: string,
-  targetTileId: string,
-  clearSeparatedParents = false,
-) {
+export interface MoveOptions {
+  sourceWorkspaceId?: string
+  sourceTileId?: string
+  targetWorkspaceId?: string
+  cleanup?: SourceCleanup | undefined
+  expectedHierarchy?: ExpectedTabHierarchy | undefined
+}
+
+function makeMoveTabCommand(state: LayoutState | null | undefined, tabType: TabType, tabId: string, targetTileId: string, opts: MoveOptions = {}) {
+  const source = state?.tabs[tabId]
+  const target = state?.nodes[targetTileId]
+  if (!source || source.tabType !== tabType || !target || target.kind !== NodeKind.LEAF || source.tileId === targetTileId
+    || (opts.sourceTileId !== undefined && source.tileId !== opts.sourceTileId)
+    || (opts.sourceWorkspaceId !== undefined && source.workspaceId !== opts.sourceWorkspaceId)
+    || (opts.targetWorkspaceId !== undefined && target.workspaceId !== opts.targetWorkspaceId)) {
+    return undefined
+  }
   return create(LayoutCommandSchema, {
     kind: {
       case: 'moveTab',
       value: create(MoveTabCommandSchema, {
-        tab: create(TabIdentSchema, { tabType: type, tabId: id }),
+        tab: { tabType, tabId },
+        sourceTileId: source.tileId,
+        sourceWorkspaceId: source.workspaceId,
         targetTileId,
-        ...(clearSeparatedParents
-          ? { clearSeparatedParents: true }
-          : {}),
+        targetWorkspaceId: target.workspaceId,
+        clearSeparatedParents: source.workspaceId !== target.workspaceId,
+        ...(opts.cleanup && { cleanup: opts.cleanup }),
+        ...(opts.expectedHierarchy && { expectedHierarchy: opts.expectedHierarchy }),
       }),
     },
   })
+}
+
+const arrangementOptions = { reportRejection: true, requeueOnBootChange: false, retryOnceOnUnknown: true }
+const relativeOptions = { ...arrangementOptions, batchRelativeMoves: true }
+
+function unavailable(): LayoutCommandOutcome {
+  return { kind: 'rejected', reason: new Error('The layout changed. Try moving the row again.') }
 }
 
 export function emitRemoveTab(type: TabType, id: string): number {
@@ -112,33 +126,40 @@ export function emitRemoveTabs(type: TabType, ids: readonly string[]): number {
   }))
 }
 
-/**
- * No coalesce key, here and in {@link emitSetTabPinned}: a pin and an unpin
- * calculate a position from the state before them. A merge would drop an older
- * command and move the newer one past the commands that were queued between them.
- */
-export function emitSetTabPosition(type: TabType, id: string, position: string): number {
+export function sidebarTabRef(row: LayoutTab) {
+  const { tabType, tabId, parentRev, parentTabId, nativeRootAgentId } = row
+  return { tab: { tabType, tabId }, parentRev, parentTabId, nativeRootAgentId }
+}
+
+export async function submitTabOrder(workspaceId: string, sourceId: string, anchorId: string, after: boolean): Promise<LayoutCommandOutcome> {
   const bridge = getLayoutBridge()
-  if (!bridge)
-    return 0
-  const tileId = bridge.speculativeState()?.tabs[id]?.tileId
-  if (!tileId)
-    return 0
-  return bridge.enqueue(create(LayoutCommandSchema, {
-    kind: {
-      case: 'reorderTabs',
-      value: create(ReorderTabsCommandSchema, {
-        tileId,
-        placements: [
-          create(TabPlacementTargetSchema, {
-            tab: create(TabIdentSchema, { tabType: type, tabId: id }),
-            tileId,
-            position,
-          }),
-        ],
-      }),
-    },
-  }))
+  const state = bridge?.speculativeState()
+  const source = state?.tabs[sourceId]
+  const anchor = state?.tabs[anchorId]
+  if (!bridge || !state || !source || !anchor)
+    return unavailable()
+  const cmd = create(LayoutCommandSchema, { kind: {
+    case: 'reorderTabs',
+    value: create(ReorderTabsCommandSchema, {
+      workspaceId,
+      source: sidebarTabRef(source),
+      anchor: sidebarTabRef(anchor),
+      after,
+      pinned: source.pinned,
+    }),
+  } })
+  if (!projectLayoutCommand(state, cmd).accepted)
+    return unavailable()
+  return bridge.commit(cmd, relativeOptions)
+}
+
+export async function submitLocationOrder(move: MoveLocationCommand): Promise<LayoutCommandOutcome> {
+  const bridge = getLayoutBridge()
+  const state = bridge?.speculativeState()
+  const cmd = create(LayoutCommandSchema, { kind: { case: 'moveLocation', value: move } })
+  if (!state || !bridge || !projectLayoutCommand(state, cmd).accepted)
+    return unavailable()
+  return bridge.commit(cmd, relativeOptions)
 }
 
 export interface TabPresentationPatch {
@@ -258,74 +279,46 @@ export function emitSetTabPinned(type: TabType, id: string, pinned: boolean): nu
     },
   }))
 }
-function tabPositionView(tab: Tab): { position?: string } {
-  return tab.position === undefined
-    ? {}
-    : { position: tab.position }
-}
-
-/**
- * Returns the LexoRank position for `draggedTab` on a tile that shows
- * `targetTabs`. `targetTabs` must be in display order, as `TabView.forTile`
- * returns it.
- *
- * - Drop from another tile (`targetTabs` omits `draggedTab`): the dragged tab
- *   takes the slot of the near tab and moves that tab right.
- * - Reorder inside one tile (`targetTabs` holds `draggedTab`): a leftward drag
- *   lands before the near tab, and a rightward drag lands after it.
- * - No near tab in `targetTabs`: the dragged tab goes to the end.
- *
- * The dragged tab stays in its pinned or unpinned partition. A drop on the
- * other partition lands at the boundary between the two.
- */
-export function partitionedInsertPosition(
-  targetTabs: readonly Tab[],
-  draggedTab: Tab,
-  nearTabKey?: string,
-): string {
-  const draggedKey = tabKey(draggedTab)
-  const others = targetTabs.filter(t => tabKey(t) !== draggedKey)
-  const nearIdx = targetTabs.findIndex(t => tabKey(t) === nearTabKey)
-  // `nearIdx` counts the dragged tab and `others` does not, so a rightward drag
-  // lands after the near tab.
-  const insertIdx = nearIdx === -1
-    ? others.length
-    : nearIdx
-  const isPeer = (t: Tab) => Boolean(t.pinned) === Boolean(draggedTab.pinned)
-  return positionAtInsertIdx(
-    others.filter(isPeer).map(tabPositionView),
-    others.slice(0, insertIdx).filter(isPeer).length,
-  )
-}
 
 export function emitMoveTabToTile(type: TabType, id: string, tileId: string): number {
   const bridge = getLayoutBridge()
-  if (!bridge)
+  const state = bridge?.speculativeState()
+  const cmd = makeMoveTabCommand(state, type, id, tileId)
+  if (!bridge || !cmd || state?.tabs[id]?.workspaceId !== state?.nodes[tileId]?.workspaceId)
     return 0
-  const current = bridge.speculativeState()?.tabs[id]?.tileId
-  if (current === tileId)
-    return 0
-  return bridge.enqueue(makeMoveTabCommand(type, id, tileId))
+  return bridge.enqueue(cmd)
 }
 
-export function emitReorderTabs(tabsInTile: Tab[], fromKey: string, toKey: string): number {
-  const fromIdx = tabsInTile.findIndex(t => tabKey(t) === fromKey)
-  const toIdx = tabsInTile.findIndex(t => tabKey(t) === toKey)
-  if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx)
-    return 0
-  const moved = tabsInTile[fromIdx]
-  if (moved === undefined)
-    return 0
-  const newPosition = partitionedInsertPosition(tabsInTile, moved, toKey)
-  return emitSetTabPosition(moved.type, moved.id, newPosition)
-}
-
-/** Moves `sourceTabs` to the end of `targetTileId`, in order. */
-export function emitMergeTabsIntoTile(sourceTabs: readonly Tab[], targetTileId: string): number {
-  let lastSeq = 0
-  for (const tab of sourceTabs)
-    lastSeq = emitMoveTabToTile(tab.type, tab.id, targetTileId)
-  return lastSeq
+export function submitMoveTabsAndClose(
+  cmd: LayoutCommand,
+  drafts?: DraftTabStore,
+  committed?: (destination: string) => void,
+) {
+  const bridge = getLayoutBridge()
+  const state = bridge?.speculativeState()
+  const { kind } = cmd
+  if (!bridge || !state || kind.case !== 'moveTabsAndClose' || kind.value.workspaceId !== bridge.workspaceId())
+    return
+  const { effects, accepted } = projectLayoutCommand(state, cmd)
+  if (!accepted || !effects?.destinationTileId)
+    return
+  const destination = effects.destinationTileId
+  const moves = new Map(effects.promotions.map(p => [p.fromTileId, p.toTileId]))
+  for (const { tileId } of kind.value.leaves)
+    moves.set(tileId, destination)
+  const settle = (outcome: LayoutCommandOutcome) => {
+    if (outcome.kind !== 'committed' || getLayoutBridge() !== bridge)
+      return
+    const actual = outcome.value.effects
+    if (!actual?.destinationTileId)
+      return
+    for (const p of actual.promotions)
+      drafts?.remap(p.fromTileId, p.toTileId)
+    committed?.(actual.destinationTileId)
+  }
+  const options = drafts?.bindPlacement(moves, settle) ?? { ...arrangementOptions, onSettled: settle }
+  batch(() => void bridge.commit(cmd, options))
+  return destination
 }
 
 /** Minimal ack-store interface accepted by `ackTabPriorAttention` and `promoteTabToNormalWithAck`. */
@@ -438,79 +431,60 @@ export function useConfirmedAttentionPromotionAck(opts: ConfirmedAttentionPromot
   })
 }
 
-function separatedParentLinkCount(
-  state: NonNullable<ReturnType<NonNullable<ReturnType<typeof getLayoutBridge>>['speculativeState']>>,
-  tabId: string,
-  targetWorkspaceId: string,
-): number {
-  const workspaceOf = tabWorkspaces(state)
-  const moved = state.tabs[tabId]
-  if (!ordinaryTabRecord(moved))
-    return 0
-  let count = 0
-  if (moved.parentTabId) {
-    const parent = state.tabs[moved.parentTabId]
-    if (ordinaryTabRecord(parent) && workspaceOf(parent.tileId) !== targetWorkspaceId)
-      count++
-  }
-  for (const child of Object.values(state.tabs)) {
-    if (ordinaryTabRecord(child) && child.parentTabId === tabId && workspaceOf(child.tileId) !== targetWorkspaceId)
-      count++
-  }
-  return count
-}
-
 export function emitMoveTabToWorkspace(
   type: TabType,
   id: string,
   tileId: string,
   onDetachedLinks?: (count: number) => void,
+  opts: MoveOptions = {},
 ): number {
   const bridge = getLayoutBridge()
-  if (!bridge)
+  const cmd = makeMoveTabCommand(bridge?.speculativeState(), type, id, tileId, opts)
+  if (!bridge || !cmd)
     return 0
-  const state = bridge.speculativeState()
-  const targetWorkspace = state
-    ? tabWorkspaces(state)(tileId)
-    : undefined
-  const detachedCount = state && targetWorkspace
-    ? separatedParentLinkCount(state, id, targetWorkspace)
-    : 0
-  const cmd = makeMoveTabCommand(type, id, tileId, true)
-  if (!onDetachedLinks || detachedCount === 0)
+  if (!onDetachedLinks && !opts.cleanup)
     return bridge.enqueue(cmd)
-  void bridge.commit(cmd, { reportRejection: true }).then((result) => {
+  let sequence = 0
+  void bridge.commit(cmd, { ...arrangementOptions, onAllocated: (seq) => {
+    sequence = seq
+  } }).then((result) => {
     if (result.kind === 'committed' && getLayoutBridge() === bridge)
-      onDetachedLinks(detachedCount)
+      onDetachedLinks?.(result.value.detachedLinkCount)
   })
-  return 1
+  return sequence
 }
 
-/**
- * Move one tab to the end of a tile, also in another workspace, and wait for the answer of
- * the Hub. The move clears each parent link that then crosses two workspaces.
- */
-export async function commitMoveTab(tab: Pick<Tab, 'type' | 'id'>, tileId: string): Promise<LayoutCommandOutcome> {
+export async function commitMoveTab(tab: Pick<Tab, 'type' | 'id'>, tileId: string, opts: MoveOptions = {}): Promise<LayoutCommandOutcome> {
   const bridge = getLayoutBridge()
-  if (!bridge)
-    return { kind: 'rejected', reason: new Error('The layout is not connected.') }
-  return bridge.commit(makeMoveTabCommand(tab.type, tab.id, tileId, true))
+  const cmd = makeMoveTabCommand(bridge?.speculativeState(), tab.type, tab.id, tileId, opts)
+  if (!bridge || !cmd)
+    return unavailable()
+  return bridge.commit(cmd, { ...arrangementOptions, reportRejection: opts.sourceWorkspaceId === opts.targetWorkspaceId })
+}
+
+export async function commitTabParent(tab: Tab, parentId: string, expected?: ExpectedTabParent): Promise<LayoutCommandOutcome> {
+  const bridge = getLayoutBridge()
+  const state = bridge?.speculativeState()
+  const row = state?.tabs[tab.id]
+  if (!bridge || !state || !row || row.tabType !== tab.type || row.workspaceId !== tab.workspaceId
+    || !canSetTabParent(state, tab.id, parentId)) {
+    return unavailable()
+  }
+  const expectedParent = expected ?? { workspaceId: row.workspaceId, parentTabId: tab.parentTabId ?? '', parentRev: row.parentRev }
+  if (expectedParent.workspaceId !== row.workspaceId || expectedParent.parentRev !== row.parentRev || expectedParent.parentTabId !== row.parentTabId)
+    return unavailable()
+  const command = create(LayoutCommandSchema, { kind: {
+    case: 'setTabParent',
+    value: create(SetTabParentCommandSchema, {
+      tab: { tabType: tab.type, tabId: tab.id },
+      parentTabId: parentId,
+      expectedParent,
+    }),
+  } })
+  const result = await bridge.commit(command, { ...arrangementOptions, reportRejection: !expected })
+  return getLayoutBridge() === bridge ? result : unavailable()
 }
 
 export async function setTabParent(tab: Tab, parentId: string): Promise<boolean> {
-  const bridge = getLayoutBridge()
-  const state = bridge?.speculativeState()
-  if (!bridge || !state || !canSetTabParent(state, tab.id, parentId))
-    return false
-  const cmd = create(LayoutCommandSchema, {
-    kind: {
-      case: 'setTabParent',
-      value: create(SetTabParentCommandSchema, {
-        tab: create(TabIdentSchema, { tabType: tab.type, tabId: tab.id }),
-        parentTabId: parentId,
-      }),
-    },
-  })
-  const result = await bridge.commit(cmd)
-  return result.kind === 'committed' && getLayoutBridge() === bridge
+  return (await commitTabParent(tab, parentId)).kind === 'committed'
 }

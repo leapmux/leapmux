@@ -1,0 +1,244 @@
+package layout
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/store"
+)
+
+// A removal contains only validated changes. No refusal may follow the first write.
+type structuralRemoval struct {
+	workspaceID string
+	windowID    string
+	remove      []string
+	leaf        *store.UpsertLayoutNodeParams
+	promoted    string
+}
+
+func replacement(sub structuralSubtreeSnapshot, root store.LayoutNode, leafID string) *structuralRemoval {
+	remove := slices.DeleteFunc(slices.Clone(sub.postOrder), func(id string) bool { return id == leafID })
+	return &structuralRemoval{workspaceID: root.WorkspaceID, remove: remove, leaf: &store.UpsertLayoutNodeParams{
+		NodeID: leafID, WorkspaceID: root.WorkspaceID, Kind: pb.NodeKind_NODE_KIND_LEAF, ParentID: root.ParentID, Position: root.Position,
+	}}
+}
+
+func removeTile(sub structuralSubtreeSnapshot, tile store.LayoutNode) *structuralRemoval {
+	if tile.ParentID == "" {
+		if tile.Kind == pb.NodeKind_NODE_KIND_LEAF {
+			return &structuralRemoval{workspaceID: tile.WorkspaceID}
+		}
+		return replacement(sub, tile, tile.NodeID)
+	}
+	collapse, ok := findInverseSplitCollapse(sub.nodesByID, sub.children, tile.NodeID)
+	if !ok {
+		return &structuralRemoval{workspaceID: tile.WorkspaceID, remove: sub.postOrder}
+	}
+	dest := sub.nodesByID[collapse.destID]
+	plan := replacement(sub, dest, dest.NodeID)
+	plan.promoted = collapse.siblingID
+	plan.remove = append(plan.remove, collapse.siblingID)
+	plan.remove = append(plan.remove, collapse.intermediates...)
+	return plan
+}
+
+func (c *batchExecContext) prepareSourceCleanup(ctx context.Context, row store.LayoutTab, cleanup *pb.SourceCleanup) (*structuralRemoval, error) {
+	if cleanup == nil {
+		return nil, nil
+	}
+	sub, err := c.loadSubtreeForStructuralClose(ctx, row.WorkspaceID, row.TileID)
+	if err != nil {
+		return nil, err
+	}
+	tile := sub.nodesByID[row.TileID]
+	if tile.Kind != pb.NodeKind_NODE_KIND_LEAF || len(sub.subtreeTabs) != 1 || sub.subtreeTabs[0].TabID != row.TabID || sub.subtreeTabs[0].TabType != row.TabType {
+		return nil, nil
+	}
+	if windowID := cleanup.GetFloatingWindowId(); windowID != "" {
+		window, err := c.tx.Layout().GetFloatingWindow(ctx, c.input.Owner, windowID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if window.WorkspaceID != row.WorkspaceID || window.RootNodeID != row.TileID || tile.ParentID != "" {
+			return nil, nil
+		}
+		return &structuralRemoval{workspaceID: row.WorkspaceID, windowID: windowID, remove: sub.postOrder}, nil
+	}
+	parent := sub.nodesByID[tile.ParentID]
+	ws := c.lockedWorkspaces[row.WorkspaceID]
+	if parent.Kind != pb.NodeKind_NODE_KIND_SPLIT || parent.NodeID != cleanup.GetMainParentSplitId() || len(sub.children[parent.NodeID]) < 2 || !isAncestor(sub.nodesByID, ws.RootNodeID, row.TileID) {
+		return nil, nil
+	}
+	return removeTile(sub, tile), nil
+}
+
+// Verify emptiness before a cascading delete. This also covers a promoted sibling.
+func (c *batchExecContext) removeEmptyNodes(ctx context.Context, plan *structuralRemoval, effects *pb.LayoutEffects) error {
+	if len(plan.remove) == 0 {
+		return nil
+	}
+	ls, owner := c.tx.Layout(), c.input.Owner
+	tabs, err := ls.ListTabsByWorkspace(ctx, owner, plan.workspaceID)
+	if err != nil {
+		return err
+	}
+	removed := make(map[string]bool, len(plan.remove))
+	for _, id := range plan.remove {
+		removed[id] = true
+	}
+	for _, row := range tabs {
+		if removed[row.TileID] {
+			return errors.New("the source still contains tabs after the move")
+		}
+	}
+	if plan.windowID != "" {
+		if err := ls.DeleteFloatingWindow(ctx, owner, plan.windowID); err != nil {
+			return err
+		}
+		effects.RemovedWindowIds = []string{plan.windowID}
+	}
+	if err := ls.DeleteNodesByIDs(ctx, owner, plan.remove); err != nil {
+		return err
+	}
+	effects.RemovedNodeIds = slices.Sorted(slices.Values(plan.remove))
+	return nil
+}
+
+func (c *batchExecContext) finishRemoval(ctx context.Context, plan *structuralRemoval, tabs []store.LayoutTab, target string, out cmdOutcome) (cmdOutcome, error) {
+	effects := out.effects
+	if effects == nil {
+		effects = &pb.LayoutEffects{}
+		out.effects = effects
+	}
+	effects.DestinationTileId = target
+	// Create a grid replacement before repointing its tabs. For a split,
+	// repoint the sibling separately so it retains its original ranks.
+	if plan.leaf != nil {
+		leaf := *plan.leaf
+		leaf.UserID, leaf.LeafRev = c.input.Owner, c.newRev
+		if err := c.tx.Layout().UpsertNode(ctx, leaf); err != nil {
+			return cmdOutcome{}, err
+		}
+		if plan.promoted != "" {
+			if err := c.tx.Layout().RepointTabsTileBulk(ctx, store.RepointTabsTileBulkParams{
+				UserID: c.input.Owner, FromTileIDs: []string{plan.promoted}, ToWorkspaceID: plan.workspaceID, ToTileID: leaf.NodeID, UpdatedRev: c.newRev,
+			}); err != nil {
+				return cmdOutcome{}, err
+			}
+			effects.Promotions = []*pb.TilePromotion{{FromTileId: plan.promoted, ToTileId: leaf.NodeID}}
+			if target == plan.promoted {
+				effects.DestinationTileId = leaf.NodeID
+			}
+		}
+	}
+	if target != "" {
+		if err := c.migrateTabsOntoTile(ctx, plan.workspaceID, effects.DestinationTileId, tabs); err != nil {
+			return cmdOutcome{}, err
+		}
+	}
+	return out, c.removeEmptyNodes(ctx, plan, effects)
+}
+
+func matchesReview(sub structuralSubtreeSnapshot, leaves []*pb.ReviewedLeaf) bool {
+	expected := make(map[string]map[string]pb.TabType)
+	for id := range sub.subtree {
+		if sub.nodesByID[id].Kind == pb.NodeKind_NODE_KIND_LEAF {
+			expected[id] = make(map[string]pb.TabType)
+		}
+	}
+	if len(expected) == 0 || len(leaves) != len(expected) {
+		return false
+	}
+	for _, row := range sub.subtreeTabs {
+		byID := expected[row.TileID]
+		if byID == nil {
+			return false
+		}
+		byID[row.TabID] = row.TabType
+	}
+	for _, leaf := range leaves {
+		byID, ok := expected[leaf.GetTileId()]
+		if !ok || len(byID) != len(leaf.Tabs) {
+			return false
+		}
+		for _, tab := range leaf.Tabs {
+			if tab.GetTabType() == 0 || byID[tab.TabId] != tab.TabType {
+				return false
+			}
+			delete(byID, tab.TabId)
+		}
+		delete(expected, leaf.TileId)
+	}
+	return true
+}
+
+func (c *batchExecContext) execMoveTabsAndClose(ctx context.Context, cmd *pb.MoveTabsAndCloseCommand) (cmdOutcome, error) {
+	ws, reason, msg, err := c.checkWorkspaceWritable(ctx, cmd.GetWorkspaceId())
+	if err != nil || reason != 0 {
+		return rejectOutcome(reason, msg), err
+	}
+	target := cmd.GetTargetTileId()
+	if !validLayoutID(target) {
+		return orderChanged(), nil
+	}
+	root := cmd.GetTileId()
+	switch cmd.GetSource().(type) {
+	case *pb.MoveTabsAndCloseCommand_GridNodeId:
+		root = cmd.GetGridNodeId()
+	case *pb.MoveTabsAndCloseCommand_FloatingWindowId:
+		window, err := c.tx.Layout().GetFloatingWindow(ctx, c.input.Owner, cmd.GetFloatingWindowId())
+		if errors.Is(err, store.ErrNotFound) {
+			return orderChanged(), nil
+		}
+		if err != nil {
+			return cmdOutcome{}, err
+		}
+		if window.WorkspaceID != ws.ID {
+			return orderChanged(), nil
+		}
+		root = window.RootNodeID
+	}
+	if !validLayoutID(root) {
+		return orderChanged(), nil
+	}
+	sub, err := c.loadSubtreeForStructuralClose(ctx, ws.ID, root)
+	if err != nil {
+		return cmdOutcome{}, err
+	}
+	node, ok := sub.nodesByID[root]
+	if !ok || !matchesReview(sub, cmd.Leaves) {
+		return orderChanged(), nil
+	}
+	var plan *structuralRemoval
+	if cmd.GetGridNodeId() != "" {
+		if node.Kind != pb.NodeKind_NODE_KIND_GRID {
+			return orderChanged(), nil
+		}
+		if node.ParentID == "" {
+			if target != root {
+				return orderChanged(), nil
+			}
+		} else if _, err := c.tx.Layout().GetNode(ctx, c.input.Owner, target); !errors.Is(err, store.ErrNotFound) {
+			return orderChanged(), err
+		}
+		plan = replacement(sub, node, target)
+	} else {
+		if sub.subtree[target] || sub.nodesByID[target].Kind != pb.NodeKind_NODE_KIND_LEAF {
+			return orderChanged(), nil
+		}
+		if cmd.GetFloatingWindowId() != "" {
+			plan = &structuralRemoval{workspaceID: ws.ID, windowID: cmd.GetFloatingWindowId(), remove: sub.postOrder}
+		} else {
+			if node.Kind != pb.NodeKind_NODE_KIND_LEAF || sub.nodesByID[node.ParentID].Kind != pb.NodeKind_NODE_KIND_SPLIT || len(sub.children[node.ParentID]) < 2 {
+				return orderChanged(), nil
+			}
+			plan = removeTile(sub, node)
+		}
+	}
+	return c.finishRemoval(ctx, plan, sub.subtreeTabs, target, cmdOutcome{})
+}

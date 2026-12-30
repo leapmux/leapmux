@@ -41,6 +41,7 @@ var errPinChanged = errors.New("the pinned location changed or is unavailable. I
 
 func registerCheckoutPinHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, dispatchTracked, svc.prepareCheckoutPin)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceResolveSidebarLocationsProcedure, dispatchPlain, svc.resolveSidebarLocations)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, dispatchPlain, svc.resolveCheckoutPins)
 }
 

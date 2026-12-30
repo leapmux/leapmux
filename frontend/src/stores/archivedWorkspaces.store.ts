@@ -21,6 +21,7 @@ interface ArchivedWorkspacesDeps {
   liveWorkspaces: () => readonly Workspace[]
   liveLayout: () => LayoutState | null
   activeWorkspaceId: () => string | null | undefined
+  orderPending?: (workspaceId: string) => boolean
 }
 
 /** An answer of the Hub, which the state takes in once. */
@@ -42,6 +43,7 @@ interface ArchiveState {
   openLayout: { workspaceId: string, state: LayoutState } | undefined
   /** The members that entered the archive, and whose data nothing here holds. */
   missing: ReadonlySet<string>
+  lifetimes: ReadonlyMap<string, symbol>
   answered: number
 }
 
@@ -52,6 +54,7 @@ const EMPTY: ArchiveState = {
   lastRows: new Map(),
   openLayout: undefined,
   missing: new Set(),
+  lifetimes: new Map(),
   answered: 0,
 }
 
@@ -68,7 +71,7 @@ interface Inputs {
 
 /**
  * The next state of the archive. A section item decides which workspaces exist, and the live
- * state always wins. So a late answer cannot bring back a deleted workspace, and an entry
+ * state wins once it covers that membership. So a late answer cannot bring back a deleted workspace, and an entry
  * stays until the live state holds the workspace again.
  */
 function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
@@ -82,9 +85,14 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
       archivedIds.add(item.workspaceId)
   }
 
+  const lifetimes = new Map<string, symbol>()
+  for (const id of archivedIds) {
+    lifetimes.set(id, prev.lifetimes.get(id) ?? Symbol('archive lifetime'))
+    live.delete(id)
+  }
   const rows = new Map<string, Workspace>()
   const layouts = new Map<string, LayoutState>()
-  const lacksLiveLayout = (id: string) => liveLayout?.workspaces[id] === undefined
+  const lacksLiveLayout = (id: string) => archivedIds.has(id) || liveLayout?.workspaces[id] === undefined
   for (const [id, row] of prev.rows) {
     if (placed.has(id) && !live.has(id))
       rows.set(id, row)
@@ -104,7 +112,7 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
         rows.set(row.id, row)
     }
     for (const id of Object.keys(answer.layout?.workspaces ?? {})) {
-      if (archivedIds.has(id) && lacksLiveLayout(id))
+      if (archivedIds.has(id) && (layouts.get(id)?.rev ?? 0n) <= answer.layout!.rev)
         layouts.set(id, answer.layout!)
     }
   }
@@ -140,7 +148,7 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
     if (!lastRows.has(id) && placed.has(id))
       lastRows.set(id, row)
   }
-  return { archivedIds, rows, layouts, lastRows, openLayout, missing, answered }
+  return { archivedIds, rows, layouts, lastRows, openLayout, missing, answered, lifetimes }
 }
 
 function isNotFound(err: unknown): boolean {
@@ -183,7 +191,12 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     return () => captured === generation
   }
 
+  let lastGeneration = generation
   const state = createMemo<ArchiveState>((prev) => {
+    if (lastGeneration !== generation) {
+      lastGeneration = generation
+      prev = EMPTY
+    }
     const { sectionStore } = deps
     if (!deps.userId() || !sectionStore.state.loaded)
       return EMPTY
@@ -198,6 +211,8 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     })
   }, EMPTY)
 
+  const lifetime = (id: string) => state().lifetimes.get(id)
+  const marker = (id: string) => deps.sectionStore.assignments().get(id)?.archivedLayoutRev ?? 0n
   const rows = createMemo(() => [...state().rows.values()], [], { equals: shallowEqualArrays })
   const layouts = createMemo(() => [...state().layouts.values()], [], { equals: shallowEqualArrays })
 
@@ -244,7 +259,7 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
    * when the Hub does not send it.
    */
   function loadRow(workspaceId: string): Promise<void> {
-    if (untrack(state).rows.has(workspaceId) || untrack(deps.liveWorkspaces).some(row => row.id === workspaceId))
+    if (untrack(state).rows.has(workspaceId) || (!lifetime(workspaceId) && untrack(deps.liveWorkspaces).some(row => row.id === workspaceId)))
       return Promise.resolve()
     const running = rowReads.get(workspaceId)
     if (running)
@@ -277,20 +292,72 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
    * rejects when the Hub does not send it.
    */
   function loadLayout(workspaceId: string): Promise<void> {
-    if (untrack(state).layouts.has(workspaceId) || untrack(deps.liveLayout)?.workspaces[workspaceId])
+    const cached = untrack(state).layouts.get(workspaceId)
+    if (!lifetime(workspaceId) || (cached && cached.rev >= marker(workspaceId)))
+      return Promise.resolve()
+    return refreshLayout(workspaceId)
+  }
+
+  function acceptOrderResult(workspaceId: string, token: symbol, layout: LayoutState): boolean {
+    if (lifetime(workspaceId) !== token || layout.userId !== deps.userId() || !layout.workspaces[workspaceId]
+      || layout.rev < marker(workspaceId) || (state().layouts.get(workspaceId)?.rev ?? 0n) > layout.rev) {
+      return false
+    }
+    receive([], sliceLayoutState(layout, workspaceId))
+    return true
+  }
+
+  function refreshLayout(workspaceId: string): Promise<void> {
+    const token = lifetime(workspaceId)
+    if (!token)
       return Promise.resolve()
     const running = layoutReads.get(workspaceId)
     if (running)
       return running
     const current = captureAccount()
     const reads = layoutReads
-    const read = layoutClient.getLayoutSnapshot({ workspaceIds: [workspaceId] }).then((reply) => {
-      if (current() && reply.snapshot)
-        receive([], layoutStateFromSnapshot(reply.snapshot))
-    }).finally(() => reads.delete(workspaceId))
-    reads.set(workspaceId, read)
-    return read
+    const read = async () => {
+      for (;;) {
+        const required = marker(workspaceId)
+        const { snapshot } = await layoutClient.getLayoutSnapshot({ workspaceIds: [workspaceId] })
+        if (!current() || lifetime(workspaceId) !== token)
+          return
+        if (!snapshot || snapshot.userId !== deps.userId() || !snapshot.workspaces.some(ws => ws.workspaceId === workspaceId))
+          throw new Error('The archived workspace is unavailable.')
+        if (snapshot.rev < required)
+          throw new Error('The archived workspace changed. Open it again.')
+        if (snapshot.rev < marker(workspaceId))
+          continue
+        acceptOrderResult(workspaceId, token, layoutStateFromSnapshot(snapshot))
+        return
+      }
+    }
+    const pending = read().finally(() => {
+      if (reads.get(workspaceId) === pending)
+        reads.delete(workspaceId)
+    })
+    reads.set(workspaceId, pending)
+    return pending
   }
+
+  createComputed(() => {
+    const current = state()
+    for (const id of layoutReads.keys()) {
+      if (!current.archivedIds?.has(id))
+        layoutReads.delete(id)
+    }
+  })
+
+  createEffect(() => {
+    for (const [workspaceId, cached] of state().layouts) {
+      if (!lifetime(workspaceId) || cached.rev >= marker(workspaceId) || deps.orderPending?.(workspaceId))
+        continue
+      void refreshLayout(workspaceId).catch((err: unknown) => {
+        if (lifetime(workspaceId))
+          setError(formatErrorMessage(err, 'Failed to refresh the archived workspace'))
+      })
+    }
+  })
 
   /**
    * Load one workspace of the archive, before a link or a command opens it. The other archived
@@ -343,6 +410,12 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     rows,
     /** One layout for each archived workspace that the user opened. */
     layouts,
+    archivedIds: () => state().archivedIds,
+    layout: (id: string) => state().layouts.get(id),
+    lifetime,
+    marker,
+    acceptOrderResult,
+    refreshLayout,
     load,
     loadLayout,
     loadWorkspace,

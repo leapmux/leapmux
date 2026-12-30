@@ -26,6 +26,8 @@ export interface ResolvedPin {
   pinId: string
   path: string
   state: 'ready' | 'missing' | 'replaced' | 'offline' | 'inaccessible' | 'unknown' | 'loading'
+  /** The Worker confirmed the kind of this path before disconnecting. */
+  classified?: boolean
   mismatch?: string
   gitToplevel?: string
   repoLabel?: string
@@ -275,10 +277,11 @@ export function createCheckoutPinsStore(opts: PinOptions) {
                 return { ...base, state: 'unknown' }
               }
               if (!git.isGitRepo)
-                return { ...base, state: 'ready' }
+                return { ...base, state: 'ready', classified: true }
               return {
                 ...base,
                 state: 'ready',
+                classified: true,
                 gitToplevel: path,
                 repoRoot: git.repoRoot,
                 originUrl: git.originUrl,

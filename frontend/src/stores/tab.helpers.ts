@@ -792,6 +792,21 @@ export function tabKey(tab: { type: TabType, id: string }): string {
   return `${tab.type}:${tab.id}`
 }
 
+export function tabTypeDisplayLabel(type: TabType): string | undefined {
+  switch (type) {
+    case TabType.AGENT: return 'Agent'
+    case TabType.TERMINAL: return 'Terminal'
+    case TabType.FILE: return 'File'
+    case TabType.IMAGE: return 'Image'
+    case TabType.BROWSER: return 'Browser'
+    case TabType.ARTIFACT: return 'Artifact'
+    case TabType.ARTIFACT_GROUP: return 'Artifact Group'
+    case TabType.ARTIFACTS: return 'Artifacts Library'
+    case TabType.USAGE: return 'Usage'
+    default: return undefined
+  }
+}
+
 /**
  * Human-readable label for a tab. Prefer `tab.title` (server-set or
  * user-renamed); for terminals fall back to `ptyTitle` (live OSC) before the
@@ -803,29 +818,14 @@ export function tabDisplayLabel(tab: Tab): string {
     return tab.title
   if (tab.type === TabType.TERMINAL && tab.ptyTitle)
     return tab.ptyTitle
-  if (tab.type === TabType.FILE) {
-    return (tab.filePath
-      ? basename(tab.filePath)
-      : '') || tab.cachedTitle || 'File'
-  }
-  // An IMAGE tab's name comes from its payload, which the tab strip reads as
-  // `title` above; this is the pre-hydration placeholder.
-  if (tab.type === TabType.IMAGE)
-    return tab.cachedTitle || 'Image'
-  if (tab.type === TabType.ARTIFACT)
-    return tab.cachedTitle || 'Artifact'
-  if (tab.type === TabType.ARTIFACT_GROUP)
-    return tab.cachedTitle || 'Artifact Group'
-  if (tab.type === TabType.ARTIFACTS)
-    return 'Artifacts Library'
-  if (tab.type === TabType.USAGE)
-    return 'Usage'
-  // A Browser tab with no page title shows the host from its private payload.
+  if (tab.type === TabType.FILE && tab.filePath && basename(tab.filePath))
+    return basename(tab.filePath)
+  const fallback = tabTypeDisplayLabel(tab.type) ?? ''
+  if (tab.type === TabType.ARTIFACTS || tab.type === TabType.USAGE)
+    return fallback
   if (isBrowserTab(tab))
-    return browserUrlHost(tab.url) || tab.cachedTitle || 'Browser'
-  return tab.cachedTitle || (tab.type === TabType.AGENT
-    ? 'Agent'
-    : 'Terminal')
+    return browserUrlHost(tab.url) || tab.cachedTitle || fallback
+  return tab.cachedTitle || fallback
 }
 
 /**

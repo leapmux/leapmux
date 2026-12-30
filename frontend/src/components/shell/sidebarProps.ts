@@ -2,6 +2,7 @@ import type { Accessor } from 'solid-js'
 import type { WorkerReconnect } from './createWorkerReconnect'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { StartWorkspaceArgs } from './useWorkspaceCreation'
+import type { WorkspaceReorder } from './useWorkspaceLoader'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
 import type { useCheckoutTabMove } from '~/components/shell/useCheckoutTabMove'
@@ -17,6 +18,7 @@ import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDi
 import type { ReviewDebt, ReviewDebtActions } from '~/components/workspace/reviewDebt'
 import type { WorkspaceRepositories } from '~/components/workspace/workspaceRepositories'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
+import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import type { PendingPlaceActions } from '~/components/workspace/WorkspaceTabTree'
 import type { PendingReason } from '~/components/workspace/workspaceTabTree.model'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -161,8 +163,7 @@ export interface SidebarSectionWiringProps {
   view: TabView
   displayedTabKey: string | null
   onTabClick: (type: number, id: string) => void
-  /** Tile ids in top-left-first traversal order for `workspaceId`. */
-  getTileOrderForWorkspace: (workspaceId: string) => readonly string[]
+  getWorkspaceTabOrder: (workspaceId: string) => WorkspaceTabOrder
   onFileOpen: (path: string, openSource?: GitFilterTab) => void
   hasActiveFileTab: boolean
   /** Signal bumped on agent turn-end; drives directory tree refresh. */
@@ -194,8 +195,7 @@ export interface SidebarWorkspaceListProps {
   onRefreshWorkspaces: () => void | Promise<void>
   onDeleteWorkspace: (deletedId: string) => void
   onPostArchiveWorkspace?: (workspaceId: string) => void
-  onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
-  onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
+  onPendingWorkspaceMove?: (move: WorkspaceReorder) => void
   /** Move the tabs of a checkout to a new workspace. See `useCheckoutTabMove`. */
   moveCheckout?: ReturnType<typeof useCheckoutTabMove>['moveCheckout'] | undefined
   isSyncConnected?: () => boolean

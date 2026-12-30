@@ -328,7 +328,8 @@ export const dragPreviewTooltip = style({
   borderRadius: 'var(--radius-medium) var(--radius-medium) 0 0',
   boxShadow: 'var(--shadow-medium)',
   whiteSpace: 'nowrap',
-  maxWidth: '180px',
+  width: 'max-content',
+  maxWidth: 'min(320px, 80vw)',
   overflow: 'hidden',
   // No `text-overflow` here: this box is a flex container, and the property
   // acts on a block container's own inline content, never on a flex item. The

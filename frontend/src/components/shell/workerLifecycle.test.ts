@@ -526,6 +526,7 @@ describe('createWorkerLifecycle', () => {
       parentTabId: '',
       nativeRootAgentId: '',
       attentionMode: 1,
+      createdRev: 0n,
       parentRev: 1n,
     }
     const tab = {

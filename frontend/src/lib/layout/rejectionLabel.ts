@@ -33,7 +33,9 @@ export function layoutRejectionLabel(reason: unknown, fallback = 'The Hub reject
       case LayoutCommandRejectionReason.IDEMPOTENCY_CONFLICT:
         return 'The Hub refused this layout change. Try again.'
       case LayoutCommandRejectionReason.WORKSPACE_ARCHIVED:
-        return 'This workspace is archived and cannot be modified.'
+        return 'This action is unavailable in Archived.'
+      case LayoutCommandRejectionReason.ORDER_CHANGED:
+        return 'The order changed. Try moving the row again.'
       case LayoutCommandRejectionReason.FLOATING_MOVE_WITH_DESCENDANTS:
         return 'Close or move tabs out of the floating window before moving it to another workspace.'
       case LayoutCommandRejectionReason.DUPLICATE_ID:

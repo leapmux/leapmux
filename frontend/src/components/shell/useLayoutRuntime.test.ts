@@ -9,6 +9,7 @@ import { create, toBinary, toJsonString } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createComputed, createMemo, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { layoutClient } from '~/api/clients'
 import { SplitDirection, TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   AddCheckoutPinCommandSchema,
@@ -16,6 +17,7 @@ import {
   CloseTabsCommandSchema,
   ExecuteLayoutCommandsRequestSchema,
   ExecuteLayoutCommandsResponseSchema,
+  GetLayoutSnapshotResponseSchema,
   LayoutCommandCommittedSchema,
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
@@ -33,6 +35,7 @@ import {
   WorkspaceLayoutSummarySchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { SectionItemSchema, SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import {
   UserSyncBootstrapSchema,
   UserSyncDeltaSchema,
@@ -52,11 +55,14 @@ import {
   storageAccountFor,
   TEST_HUB,
 } from '~/lib/browserStorage'
-import { getLayoutBridge, layoutStateFromSnapshot, setLayoutBridge } from '~/lib/layout'
+import { getLayoutBridge, layoutStateFromSnapshot, projectLayoutCommand, setLayoutBridge } from '~/lib/layout'
 import { handOffLayoutCheckpoint, loadLayoutCheckpoint, saveLayoutCheckpoint } from '~/lib/layout/layoutCheckpoint'
 import { resetTabInstanceIdForTest } from '~/lib/sync/clientId'
 import { createArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import { createSectionStore } from '~/stores/section.store'
+import { emitSetTabAttentionMode, submitTabOrder } from '~/stores/tabOps'
+import { deferred } from '~/test-support/async'
+import { snapshotFromLayoutState } from '~/test-support/layoutState'
 import { rehydrateTestStorageAccount, useTestStorage } from '~/test-support/persistentStorage'
 import { rejectionLabel, useLayoutRuntime } from './useLayoutRuntime'
 
@@ -120,6 +126,318 @@ describe('useLayoutRuntime', () => {
 
   afterEach(() => {
     setLayoutBridge(null)
+  })
+
+  function controlledLayout() {
+    const requests: { request: ExecuteLayoutCommandsRequest, reply: ReturnType<typeof deferred<ExecuteLayoutCommandsResponse>> }[] = []
+    const executeLayoutCommands = (request: ExecuteLayoutCommandsRequest) => {
+      const reply = deferred<ExecuteLayoutCommandsResponse>()
+      requests.push({ request, reply })
+      return reply.promise
+    }
+    const reconnect = vi.fn(async () => {})
+    const [account, setAccount] = createSignal<StorageAccount | null>(ACCOUNT)
+    const client = { executeLayoutCommands } as never
+    const runtime = useLayoutRuntime({
+      storageAccount: account,
+      onAccountEnd: () => () => {},
+      getWorkspaceId: () => 'ws-1',
+      client,
+      unloadClient: client,
+      reconnect,
+    })
+    const snapshot = makeSnapshot({ rev: 10n, tabs: [...'abcd'].map(tabId => ({ tabId })) })
+    snapshot.tabs.forEach((tab, index) => {
+      tab.position = 'dhlt'[index]!
+    })
+    let server = layoutStateFromSnapshot(snapshot)
+    function push(rev: bigint, layout = 0n) {
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, { userId: USER_ID, ackedClientSeqs: { layout } }), { id: 'B'.repeat(48), state: { ...server, rev } })
+    }
+    push(10n)
+    const bridge = getLayoutBridge()!
+    function answer(index: number, rev: bigint, previousLayoutRev: bigint, refused = -1) {
+      const { request } = requests[index]!
+      const results = request.commands.map(({ command, clientSeq, idempotencyKey }, i) => {
+        if (i === refused)
+          return create(LayoutCommandResultSchema, { clientSeq, idempotencyKey, outcome: { case: 'rejected', value: { reason: LayoutCommandRejectionReason.NOT_FOUND } } })
+        const result = projectLayoutCommand(server, command!)
+        expect(result.accepted).toBe(true)
+        server = result.state
+        return create(LayoutCommandResultSchema, { clientSeq, idempotencyKey, outcome: { case: 'committed', value: { rev, previousLayoutRev, effects: result.effects! } } })
+      })
+      return create(ExecuteLayoutCommandsResponseSchema, { results, rev, ackedClientSeq: results.at(-1)!.clientSeq })
+    }
+    const order = (confirmed = false) => Object.values((confirmed ? bridge.confirmedState() : bridge.speculativeState())!.tabs)
+      .sort((a, b) => a.position.localeCompare(b.position))
+      .map(tab => tab.tabId)
+      .join('')
+    return { bridge, requests, reconnect, runtime, answer, push, order, setAccount }
+  }
+
+  it.each(['pin', 'parent', 'order'])('keeps layout coverage unchanged for a satisfied %s after an unrelated settings write', async (kind) => {
+    await createRoot(async (dispose) => {
+      const { bridge, push, answer, requests, reconnect } = controlledLayout()
+      const tab = { tabId: 'a', tabType: TabType.AGENT }
+      const command = create(LayoutCommandSchema, {
+        kind: kind === 'parent'
+          ? { case: 'setTabParent', value: { tab, expectedParent: { workspaceId: 'ws-1' } } }
+          : { case: 'setTabPinned', value: { tab, pinned: false } },
+      })
+      const done = kind === 'order' ? submitTabOrder('ws-1', 'a', 'b', false) : bridge.commit(command)
+      requests[0]!.reply.resolve(answer(0, 12n, 10n))
+      expect((await done).kind).toBe('committed')
+      push(11n)
+      expect(bridge.confirmedState()?.rev).toBe(11n)
+      expect(reconnect).not.toHaveBeenCalled()
+      dispose()
+    })
+  })
+
+  it.each([0, 1])('replays the remaining relative intent after refusal at index %i', async (refused) => {
+    await createRoot(async (dispose) => {
+      const { requests, runtime, answer, order, reconnect, push } = controlledLayout()
+      const first = submitTabOrder('ws-1', 'a', 'b', false)
+      const second = submitTabOrder('ws-1', 'd', 'a', false)
+      const third = submitTabOrder('ws-1', 'c', 'b', false)
+      expect(order()).toBe('dacb')
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, { rev: 11n }))
+      requests[0]!.reply.resolve(answer(0, 11n, 10n))
+      await first
+      expect(requests[1]!.request.commands).toHaveLength(2)
+      const result = answer(1, 12n, 10n, refused)
+      requests[1]!.reply.resolve(result)
+      const outcomes = await Promise.all([second, third])
+      expect(outcomes[refused]?.kind).toBe('rejected')
+      expect(outcomes[1 - refused]?.kind).toBe('committed')
+      expect(order(true)).toBe(refused === 0 ? 'acbd' : 'dabc')
+      expect(reconnect).not.toHaveBeenCalled()
+      push(12n, result.ackedClientSeq)
+      expect(order()).toBe(order(true))
+      dispose()
+    })
+  })
+
+  it.each(['gap', 'historical', 'missing effects', 'extra result', 'settings'])('checks HTTP coverage for %s', async (scenario) => {
+    await createRoot(async (dispose) => {
+      const { requests, bridge, answer, order, reconnect, push, runtime } = controlledLayout()
+      const cmd = create(LayoutCommandSchema, { kind: { case: 'reorderTabs', value: {
+        workspaceId: 'ws-1',
+        source: { tab: { tabType: TabType.AGENT, tabId: 'd' } },
+        anchor: { tab: { tabType: TabType.AGENT, tabId: 'a' } },
+      } } })
+      const pending = bridge.commit(cmd, scenario === 'historical' ? { idempotencyKey: 'restored' } : {})
+      runtime.applySyncDelta(create(UserSyncDeltaSchema, { rev: 12n }))
+      const response = answer(0, 12n, scenario === 'gap' ? 11n : 10n)
+      const result = response.results[0]!
+      if (scenario === 'missing effects' && result.outcome.case === 'committed')
+        delete result.outcome.value.effects
+      if (scenario === 'extra result')
+        response.results.push(create(LayoutCommandResultSchema, { clientSeq: result.clientSeq + 1n, idempotencyKey: 'other' }))
+      requests[0]!.reply.resolve(response)
+      await pending
+      expect(order(true)).toBe(scenario === 'settings' ? 'dabc' : 'abcd')
+      expect(reconnect).toHaveBeenCalledTimes(scenario === 'settings' ? 0 : 1)
+      push(12n, response.ackedClientSeq)
+      expect(order()).toBe('dabc')
+      expect(bridge.steps()).toHaveLength(0)
+      dispose()
+    })
+  })
+
+  it.each([false, true])('retries the exact original order once and reconciles a lost receipt (lost %s)', async (lost) => {
+    await createRoot(async (dispose) => {
+      const { requests, answer, order, reconnect, push } = controlledLayout()
+      const pending = submitTabOrder('ws-1', 'd', 'a', false)
+      requests[0]!.reply.reject(new ConnectError('lost', Code.Unavailable))
+      await flushMicrotasks()
+      expect(requests[1]!.request).toEqual(requests[0]!.request)
+      if (lost)
+        requests[1]!.reply.reject(new ConnectError('lost', Code.Unavailable))
+      else
+        requests[1]!.reply.resolve(answer(1, 11n, 10n))
+      expect((await pending).kind).toBe(lost ? 'unknown' : 'committed')
+      expect(reconnect).toHaveBeenCalledTimes(Number(lost))
+      expect(warnToastSpy).toHaveBeenCalledTimes(Number(lost))
+      if (lost) {
+        push(10n)
+        expect(order()).toBe('abcd')
+        const late = answer(0, 11n, 10n)
+        push(11n, late.ackedClientSeq)
+      }
+      expect(order()).toBe('dabc')
+      expect(requests).toHaveLength(2)
+      dispose()
+    })
+  })
+
+  it.each(['early', 'reset', 'refusal', 'gap'])('requires a correlated producer revision through %s', async (scenario) => {
+    await createRoot(async (dispose) => {
+      const { bridge, requests, answer, push, setAccount } = controlledLayout()
+      const settled = vi.fn()
+      const split = bridge.commit(create(LayoutCommandSchema, { kind: { case: 'splitTile', value: {
+        tileId: 'root-1',
+        childAId: 'left',
+        childBId: 'right',
+        direction: SplitDirection.HORIZONTAL,
+        ratios: [0.5, 0.5],
+      } } }), { onSettled: settled })
+      const placement = bridge.awaitPlacement('ws-1', 'right')!.catch(() => undefined)
+      const move = bridge.commit(create(LayoutCommandSchema, { kind: { case: 'moveTab', value: {
+        sourceWorkspaceId: 'ws-1',
+        sourceTileId: 'left',
+        targetWorkspaceId: 'ws-1',
+        targetTileId: 'right',
+        tab: { tabId: 'a', tabType: TabType.AGENT },
+      } } }))
+      const reply = answer(0, 12n, scenario === 'gap' ? 11n : 10n, scenario === 'refusal' ? 0 : -1)
+      if (scenario === 'early' || scenario === 'reset')
+        push(12n, reply.ackedClientSeq)
+      if (scenario === 'reset')
+        setAccount(null)
+      expect(requests).toHaveLength(1)
+      requests[0]!.reply.resolve(reply)
+      await split
+      if (scenario === 'gap') {
+        expect(requests).toHaveLength(1)
+        push(12n, reply.ackedClientSeq)
+        await flushMicrotasks()
+      }
+      expect(settled).toHaveBeenCalledOnce()
+      if (scenario === 'early' || scenario === 'gap') {
+        expect(await placement).toBe(12n)
+        expect(requests[1]!.request.commands[0]!.command!.expectedLeaves).toMatchObject([
+          { tileId: 'left', workspaceId: 'ws-1', leafRev: 12n },
+          { tileId: 'right', workspaceId: 'ws-1', leafRev: 12n },
+        ])
+        requests[1]!.reply.resolve(answer(1, 13n, 12n))
+        expect((await move).kind).toBe('committed')
+      }
+      else {
+        expect(await placement).toBeUndefined()
+        expect((await move).kind).toBe(scenario === 'reset' ? 'unknown' : 'rejected')
+        expect(requests).toHaveLength(1)
+      }
+      dispose()
+    })
+  })
+
+  it.each(['ack', 'receipt', 'new marker'])('keeps the archived preview through a live %s', async (order) => {
+    await createRoot(async (dispose) => {
+      const sections = createSectionStore()
+      sections.setSections([create(SectionSchema, { id: 'archive', sectionType: SectionType.WORKSPACES_ARCHIVED })])
+      const mark = (archivedLayoutRev: bigint) => sections.setItems(['ws-1', 'cold'].map(workspaceId =>
+        create(SectionItemSchema, { workspaceId, sectionId: 'archive', position: 'n', archivedLayoutRev })))
+      mark(10n)
+      sections.markLoaded()
+      const [runtime, setRuntime] = createSignal<LayoutRuntime>()
+      const archive = createArchivedWorkspacesStore({
+        userId: () => USER_ID,
+        sectionStore: sections,
+        activeWorkspaceId: () => null,
+        liveWorkspaces: () => [],
+        liveLayout: () => runtime()?.liveLayoutState() ?? null,
+        orderPending: id => runtime()?.archiveOrderPending(id) ?? false,
+      })
+      const snapshot = makeSnapshot({ rev: 10n, tabs: [{ tabId: 'a' }, { tabId: 'b' }] })
+      snapshot.tabs[1]!.position = 'y'
+      archive.acceptOrderResult('ws-1', archive.lifetime('ws-1')!, layoutStateFromSnapshot(snapshot))
+      const read = deferred<ReturnType<typeof create<typeof GetLayoutSnapshotResponseSchema>>>()
+      using getLayout = vi.spyOn(layoutClient, 'getLayoutSnapshot').mockReturnValue(read.promise)
+      const reply = deferred<ExecuteLayoutCommandsResponse>()
+      const executeLayoutCommands = vi.fn((_req: ExecuteLayoutCommandsRequest) => reply.promise)
+      const layout = useLayoutRuntime({
+        storageAccount: () => ACCOUNT,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'ws-1',
+        archive,
+        archivedLayouts: archive.layouts,
+        client: { executeLayoutCommands } as never,
+      })
+      setRuntime(layout)
+      layout.applySyncBootstrap(create(UserSyncBootstrapSchema, { userId: USER_ID, layout: { userId: USER_ID, rev: 11n } }))
+      const move = submitTabOrder('ws-1', 'b', 'a', false)
+      const sent = executeLayoutCommands.mock.calls[0]![0].commands[0]!
+      const transition = projectLayoutCommand(archive.layout('ws-1')!, sent.command!)
+      const moved = () => layout.layoutState()!.tabs.b!.position < layout.layoutState()!.tabs.a!.position
+      expect(moved()).toBe(true)
+      const push = () => batch(() => {
+        mark(order === 'new marker' ? 13n : 12n)
+        layout.applySyncDelta(create(UserSyncDeltaSchema, {
+          layout: { userId: USER_ID, rev: 13n },
+          ackedClientSeqs: { layout: sent.clientSeq },
+        }))
+      })
+      if (order !== 'receipt')
+        push()
+      expect(moved()).toBe(true)
+      expect(getLayout).not.toHaveBeenCalled()
+      reply.resolve(create(ExecuteLayoutCommandsResponseSchema, {
+        results: [{ clientSeq: sent.clientSeq, idempotencyKey: sent.idempotencyKey, outcome: { case: 'committed', value: {
+          rev: 12n,
+          previousLayoutRev: 11n,
+          previousArchivedLayoutRev: 10n,
+          effects: transition.effects!,
+        } } }],
+      }))
+      expect((await move).kind).toBe('committed')
+      if (order === 'receipt')
+        push()
+      expect(moved()).toBe(true)
+      if (order === 'new marker') {
+        expect(getLayout).toHaveBeenCalledExactlyOnceWith({ workspaceIds: ['ws-1'] })
+        expect(archive.layout('ws-1')!.rev).toBe(10n)
+        const latest = snapshotFromLayoutState({ ...transition.state, rev: 13n })!
+        latest.workspaces[0]!.locationsArranged = true
+        read.resolve(create(GetLayoutSnapshotResponseSchema, { snapshot: latest }))
+        await flushMicrotasks()
+        expect(archive.layout('ws-1')!.workspaces['ws-1']!.locationsArranged).toBe(true)
+      }
+      else {
+        expect(getLayout).not.toHaveBeenCalled()
+        expect(archive.layout('ws-1')!.rev).toBe(12n)
+      }
+      expect(moved()).toBe(true)
+      expect(archive.layout('cold')).toBeUndefined()
+      expect(getLayoutBridge()!.steps()).toHaveLength(0)
+      expect(executeLayoutCommands).toHaveBeenCalledOnce()
+      dispose()
+    })
+  })
+
+  it('keeps the exposed muted edit ahead of later coalesced normal edits', async () => {
+    await createRoot(async (dispose) => {
+      const { requests, bridge, answer, push, reconnect } = controlledLayout()
+      const mute = (id: string, mode: TabAttentionMode) => emitSetTabAttentionMode(TabType.AGENT, id, mode)
+      mute('a', TabAttentionMode.MUTED)
+      bridge.flushNow()
+      mute('b', TabAttentionMode.MUTED)
+      bridge.flushNow({ unload: true })
+      const duplicate = requests[1]!.request
+      expect(duplicate.clientId).toBe('')
+      expect(duplicate.commands).toHaveLength(2)
+      const receipt = answer(1, 11n, 10n)
+      mute('b', TabAttentionMode.MUTED)
+      mute('b', TabAttentionMode.NORMAL)
+      requests[0]!.reply.resolve(create(ExecuteLayoutCommandsResponseSchema, { results: receipt.results.slice(0, 1) }))
+      await flushMicrotasks()
+      expect(reconnect).toHaveBeenCalledOnce()
+      expect(bridge.confirmedState()!.tabs.a!.attentionMode).not.toBe(TabAttentionMode.MUTED)
+      const pending = requests[2]!.request.commands
+      expect(pending).toHaveLength(2)
+      expect(pending[0]!.idempotencyKey).toBe(duplicate.commands[1]!.idempotencyKey)
+      expect(pending[1]!.idempotencyKey).not.toBe(pending[0]!.idempotencyKey)
+      push(11n)
+      const last = answer(2, 12n, 11n)
+      requests[2]!.reply.resolve(last)
+      await flushMicrotasks()
+      push(12n, last.ackedClientSeq)
+      requests[1]!.reply.resolve(receipt)
+      await flushMicrotasks()
+      expect(bridge.confirmedState()!.tabs.b!.attentionMode).toBe(TabAttentionMode.NORMAL)
+      expect(bridge.steps()).toHaveLength(0)
+      dispose()
+    })
   })
 
   it('refuses bootstrap for another tenant and adopts matching tenant bootstrap', async () => {
@@ -411,7 +729,7 @@ describe('useLayoutRuntime', () => {
     expect(rejectionLabel(create(LayoutCommandRejectedSchema, {
       reason: LayoutCommandRejectionReason.WORKSPACE_ARCHIVED,
       message: 'ignored raw message',
-    }))).toBe('This workspace is archived and cannot be modified.')
+    }))).toBe('This action is unavailable in Archived.')
     expect(rejectionLabel(create(LayoutCommandRejectedSchema, {
       reason: LayoutCommandRejectionReason.FLOATING_MOVE_WITH_DESCENDANTS,
     }))).toBe('Close or move tabs out of the floating window before moving it to another workspace.')
@@ -735,7 +1053,7 @@ describe('useLayoutRuntime', () => {
             idempotencyKey: sentReq.commands[0]!.idempotencyKey,
             outcome: {
               case: 'committed',
-              value: create(LayoutCommandCommittedSchema, { rev: 11n }),
+              value: create(LayoutCommandCommittedSchema, { rev: 11n, previousLayoutRev: 10n, effects: { destinationTileId: 'child-a' } }),
             },
           }),
         ],

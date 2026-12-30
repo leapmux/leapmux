@@ -472,9 +472,9 @@ tab owns or is bound to. If there is none, it creates one. Use --tab to
 target an existing browser tab explicitly. The --new, --after, --tile,
 and --network flags create a new tab.
 
-By default, the new tab follows the calling tab. Use --after to place it
-after another tab or --tile to place it in a specific tile, including a tile
-in a floating window. Outside a LeapMux tab, give --tab to navigate an
+With no destination, the new tab follows the calling tab in manual order
+when possible. Use --after to choose a reference tab. Use --tile to choose
+another tile in the same workspace, including one in a floating window. Outside a LeapMux tab, give --tab to navigate an
 existing tab, or --after or --tile to create one. Open prints the new tab's
 id. It opens in the background unless you pass --focus. It runs on this
 tab's Worker or on --worker, and reaches that Worker's network unless you
@@ -500,7 +500,7 @@ localhost is a server on that Worker's machine.`,
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("new", false, "open a new browser tab even when you have one")
 			fs.Bool("focus", false, "reveal and focus the browser tab in open LeapMux windows")
-			fs.String("after", "", "when open creates a browser tab, put it right after this tab; pinned tabs stay before the unpinned tabs (default: the tab that runs this command)")
+			fs.String("after", "", "when open creates a browser tab, put it after this tab in manual workspace order. Pinned tabs stay first (default: the tab that runs this command)")
 			addTabTileFlag(fs)
 			for _, name := range []string{"new", "focus", "after"} {
 				cli.SetFlagGroup(fs, name, "Placement")
@@ -641,6 +641,9 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 	creation, err := resolveTabCreation(s.ctx, s.c, id.Generate(), dest.WorkspaceID, dest.TileID, dest.ParentTabID, dest.AttentionMode, dest.Position)
 	if err != nil {
 		return nil, err
+	}
+	if !inv.Changed("after") && !inv.Changed("tile") {
+		creation.Placement.PreferRelativeTab = true
 	}
 	payload := &leapmuxv1.TabPayload{
 		WorkingDir: s.tabWorkingDir(workerID),

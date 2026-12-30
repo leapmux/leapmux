@@ -50,7 +50,7 @@ type layoutSnapshot struct {
 	Nodes           map[string]*leapmuxv1.LayoutNodeRecord
 	FloatingWindows map[string]*leapmuxv1.LayoutFloatingWindowRecord
 	Tabs            map[string]*leapmuxv1.LayoutTabRecord
-	// TabsByTile holds the tabs of each tile in tab bar order.
+	// TabsByTile holds the tabs of each tile in manual order.
 	TabsByTile map[string][]*leapmuxv1.LayoutTabRecord
 	Children   map[string][]string
 }
@@ -67,7 +67,7 @@ func compareTrueFirst(a, b bool) int {
 	}
 }
 
-// compareLayoutTabs orders the tabs of one tile as the tab bar does: pinned tabs
+// compareLayoutTabs orders tabs by manual workspace rank, with pinned tabs
 // first, then by position. The tab ID breaks a tie.
 func compareLayoutTabs(a, b *leapmuxv1.LayoutTabRecord) int {
 	return cmp.Or(
@@ -320,6 +320,26 @@ func (lc *layoutCall) executeEnvelopes(envelopes []*leapmuxv1.LayoutCommandEnvel
 		return nil, fmt.Errorf("execute layout commands: expected %d results, got %d", len(envelopes), len(resp.GetResults()))
 	}
 	return &resp, nil
+}
+
+// A placement may have committed even if its reply is incomplete. Keep a
+// missing confirmation separate from an explicit rejection.
+func (lc *layoutCall) placementReceipts(commands []*leapmuxv1.LayoutCommand) ([]*leapmuxv1.LayoutCommandResult, error) {
+	envelopes := lc.wrapCommands(commands)
+	response, err := lc.executeEnvelopes(envelopes)
+	if err != nil {
+		return nil, err
+	}
+	for i, env := range envelopes {
+		result := response.Results[i]
+		if result.GetClientSeq() != env.ClientSeq || result.GetIdempotencyKey() != env.IdempotencyKey {
+			return nil, errors.New("the Hub returned a result for another command")
+		}
+		if result.GetRejected() == nil && (result.GetCommitted() == nil || env.Command.GetMoveTab() != nil && result.GetCommitted().GetMovedTabPosition() == "") {
+			return nil, errors.New("the Hub returned an incomplete placement")
+		}
+	}
+	return response.Results, nil
 }
 
 // submitCommands executes cmds and returns nil when every command commits, or a

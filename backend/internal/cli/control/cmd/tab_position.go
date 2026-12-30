@@ -14,9 +14,8 @@ import (
 	"github.com/leapmux/leapmux/internal/util/lexorank"
 )
 
-// positionKind enumerates the four placement modes tab open / tab move
-// accept. The zero value (positionLast) matches the documented default
-// so callers that never touch the flags get "append at end" behaviour.
+// The default creation placement is last. A move without a position flag
+// keeps the rank inside its workspace.
 type positionKind uint8
 
 const (
@@ -27,7 +26,7 @@ const (
 )
 
 // positionSpec describes where a new (or moved) tab should land
-// relative to its sibling tabs on a tile. Exactly one of the four
+// in the manual workspace order. Exactly one of the four
 // flag forms is captured per spec; `refID` is the tab id supplied to
 // --before / --after and is empty for --first / --last.
 type positionSpec struct {
@@ -36,7 +35,7 @@ type positionSpec struct {
 }
 
 // rankedItem pairs an entity ID with its LexoRank position for ordered
-// placement calculations across tabs, sections, and workspaces.
+// placement calculations for sections and workspaces.
 type rankedItem struct {
 	ID       string
 	Position string
@@ -46,11 +45,11 @@ type rankedItem struct {
 // tab-placement command shares: --first, --last, --before <tab> and
 // --after <tab>. positionSpec reads them back.
 func addPositionFlags(fs *pflag.FlagSet, verb string) {
-	const limit = "pinned tabs stay before the unpinned tabs"
-	fs.Bool("first", false, fmt.Sprintf("%s first on the destination tile; %s", verb, limit))
-	fs.Bool("last", false, fmt.Sprintf("%s last on the destination tile; %s (default)", verb, limit))
-	fs.String("before", "", fmt.Sprintf("%s right before this tab; %s", verb, limit))
-	fs.String("after", "", fmt.Sprintf("%s right after this tab; %s", verb, limit))
+	const limit = "in manual workspace order. Pinned tabs stay first"
+	fs.Bool("first", false, fmt.Sprintf("%s first %s", verb, limit))
+	fs.Bool("last", false, fmt.Sprintf("%s last %s", verb, limit))
+	fs.String("before", "", fmt.Sprintf("%s before this tab %s", verb, limit))
+	fs.String("after", "", fmt.Sprintf("%s after this tab %s", verb, limit))
 }
 
 // positionSpec reads the placement flags of the invocation. A tab that
@@ -208,110 +207,55 @@ func computeRankedPosition(peers []rankedItem, movingID string, spec positionSpe
 	}
 }
 
-// resolvePositionSpec converts a spec into a (tileID, lexorank) pair
-// against the bootstrapped state.
-//
-// destTileID is the caller-preferred destination tile (e.g. via
-// --tile, or "" when the spec is allowed to
-// derive it from a ref tab). For --first / --last destTileID is
-// required; for --before / --after the tile is taken from the ref
-// tab's record and, if destTileID is also set, the two must agree.
-//
-// movingTabID is the tab being moved (empty for `tab open`). When set,
-// it is excluded from the sibling-position scan so the moving tab
-// doesn't influence its own destination rank, and it is rejected as a
-// --before / --after target (a tab cannot reposition relative to
-// itself in a single op).
-func resolvePositionSpec(
-	state *layoutSnapshot,
-	destTileID, movingTabID string,
-	spec positionSpec,
-) (resolvedTileID, position string, err error) {
-	movingPinned := movingTabID != "" && state != nil && state.Tabs[movingTabID].GetPinned()
+func (spec positionSpec) insertion() leapmuxv1.TabInsertion {
 	switch spec.kind {
-	case positionFirst, positionLast:
+	case positionFirst:
+		return leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
+	case positionLast:
+		return leapmuxv1.TabInsertion_TAB_INSERTION_LAST
+	case positionBefore:
+		return leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE
+	case positionAfter:
+		return leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+	default:
+		return leapmuxv1.TabInsertion_TAB_INSERTION_UNSPECIFIED
+	}
+}
+
+// resolvePositionSpec checks the reference independently of the tile.
+// Only a creation without a destination can take the reference's tile.
+func resolvePositionSpec(state *layoutSnapshot, destTileID, movingTabID string, spec positionSpec) (string, error) {
+	if spec.kind == positionFirst || spec.kind == positionLast {
 		if destTileID == "" {
-			return "", "", cli.Usagef("%s needs a destination tile", flagLabelForPositionKind(spec.kind))
+			return "", cli.Usagef("%s needs a destination tile", flagLabelForPositionKind(spec.kind))
 		}
-		pos, err := computeRankedPosition(liveTabPeersOnTile(state, destTileID, movingPinned), movingTabID, spec, "tab")
-		if err != nil {
-			return "", "", err
-		}
-		return destTileID, pos, nil
-	case positionBefore, positionAfter:
-		flag := flagLabelForPositionKind(spec.kind)
-		if spec.refID == "" {
-			return "", "", cli.Usagef("%s needs a tab", flag)
-		}
-		if spec.refID == movingTabID {
-			return "", "", cli.Usagef("%s points at the tab being moved", flag)
-		}
-		ref, ok := state.Tabs[spec.refID]
-		if !ok || ref == nil {
-			return "", "", cli.Newf(cli.CodeNotFound, "no such tab: %s", spec.refID)
-		}
-		refTile := ref.GetTileId()
-		if refTile == "" {
-			return "", "", cli.Newf(cli.CodeNotFound, "tab %s has no tile placement", spec.refID)
-		}
-		if destTileID != "" && destTileID != refTile {
-			return "", "", cli.Usagef("%s refers to tab %s on tile %s, but destination tile is %s", flag, spec.refID, refTile, destTileID)
-		}
-		if ref.GetPinned() != movingPinned {
-			// The Hub puts a new tab at the pin border for every pinned reference tab.
-			if movingTabID != "" && !isPinBorder(state.TabsByTile[refTile], spec) {
-				if movingPinned {
-					return "", "", cli.Usagef("cannot place a pinned tab after an unpinned tab")
-				}
-				return "", "", cli.Usagef("cannot place an unpinned tab before a pinned tab")
-			}
-			spec = positionSpec{kind: positionFirst}
-			if movingPinned {
-				spec = positionSpec{kind: positionLast}
-			}
-		}
-		pos, err := computeRankedPosition(liveTabPeersOnTile(state, refTile, movingPinned), movingTabID, spec, "tab")
-		if err != nil {
-			return "", "", err
-		}
-		return refTile, pos, nil
+		return destTileID, nil
 	}
-	return "", "", cli.Usagef("unknown position kind")
-}
-
-// isPinBorder reports whether spec asks for the place between the last pinned
-// tab and the first unpinned tab of tileTabs, which are in tab bar order. A
-// pinned tab can go there as the last pinned tab, and an unpinned tab as the
-// first unpinned tab.
-func isPinBorder(tileTabs []*leapmuxv1.LayoutTabRecord, spec positionSpec) bool {
-	place := slices.IndexFunc(tileTabs, func(t *leapmuxv1.LayoutTabRecord) bool {
-		return t.GetTab().GetTabId() == spec.refID
-	})
-	if spec.kind == positionAfter {
-		place++
+	if spec.kind != positionBefore && spec.kind != positionAfter {
+		return "", cli.Usagef("unknown position kind")
 	}
-	pinnedCount := 0
-	for pinnedCount < len(tileTabs) && tileTabs[pinnedCount].GetPinned() {
-		pinnedCount++
+	flag := flagLabelForPositionKind(spec.kind)
+	if spec.refID == "" {
+		return "", cli.Usagef("%s needs a tab", flag)
 	}
-	return place == pinnedCount
-}
-
-// liveTabPeersOnTile returns the live tabs anchored to tileID in the given pin
-// partition as ranked items.
-func liveTabPeersOnTile(state *layoutSnapshot, tileID string, pinned bool) []rankedItem {
-	if state == nil || tileID == "" {
-		return nil
+	if spec.refID == movingTabID {
+		return "", cli.Usagef("%s points at the tab being moved", flag)
 	}
-	var out []rankedItem
-	for _, t := range state.Tabs {
-		if t.GetTileId() != tileID || t.GetPinned() != pinned {
-			continue
+	ref := state.Tabs[spec.refID]
+	if ref == nil {
+		return "", cli.Newf(cli.CodeNotFound, "no such tab: %s", spec.refID)
+	}
+	if ref.TileId == "" {
+		return "", cli.Newf(cli.CodeNotFound, "tab %s has no tile placement", spec.refID)
+	}
+	if destTileID == "" {
+		if movingTabID == "" {
+			return ref.TileId, nil
 		}
-		out = append(out, rankedItem{
-			ID:       t.GetTab().GetTabId(),
-			Position: t.GetPosition(),
-		})
+		destTileID = state.Tabs[movingTabID].GetTileId()
 	}
-	return out
+	if destTileID == "" || nodeWorkspaceFromState(state, destTileID) != ref.GetWorkspaceId() {
+		return "", cli.Usagef("%s requires a tab in the same workspace as tile %s", flag, destTileID)
+	}
+	return destTileID, nil
 }

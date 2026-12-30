@@ -1,8 +1,9 @@
 import { expect } from '@playwright/test'
+import { deferred } from '~/test-support/async'
 import { test } from './fixtures'
 import { openLocalDraft } from './helpers/localDraft'
 import { tabbarLabels } from './helpers/tabLabels'
-import { agentTabs, expectAgentTabCount, tiles } from './helpers/ui'
+import { agentTabs, expectAgentTabCount, launcherForTile, tiles } from './helpers/ui'
 
 /**
  * Regression: closing one of two SPLIT children used to leave the
@@ -13,11 +14,11 @@ import { agentTabs, expectAgentTabCount, tiles } from './helpers/ui'
  * returned [] and the user saw an empty tile, even though the sidebar
  * still listed the tab.
  *
- * Fix: `emitCloseTile` emits a `CloseTileCommand` that collapses a parent
+ * `buildCloseTileCommand` builds a `CloseTileCommand` that collapses a parent
  * SPLIT left with one surviving LEAF sibling back to a LEAF in place. The unit
  * tests in `src/stores/layout.store.layout.test.ts` pin the command shape;
  * this spec exercises the user-visible behaviour through the actual
- * Tile close button so the full chain (UI handler → emitCloseTile →
+ * Tile close button so the full chain (UI handler → buildCloseTileCommand →
  * hub broadcast → reconciler → render) is covered.
  *
  * Adds a `page.reload()` checkpoint to confirm the LEAF collapse committed
@@ -74,7 +75,7 @@ test.describe('Tile close undo-split', () => {
     await expect(tiles(page).first().getByTestId('draft-tab')).toHaveCount(1)
     await expect(local).toHaveCount(1)
     await local.getByRole('tab').click()
-    await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Keep this draft during split collapse')
+    await expect((await launcherForTile(tiles(page).first())).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText('Keep this draft during split collapse')
 
     // Reload checkpoint — the undo-split batch flipped the parent's
     // NodeKind back to LEAF. If that op were dropped on the wire (or
@@ -96,3 +97,66 @@ test.describe('Tile close undo-split', () => {
     expect(reloadTabId).toBe(seededTabId)
   })
 })
+
+for (const accept of [true, false]) {
+  test(`keeps the same composing editor when the Hub ${accept ? 'accepts' : 'refuses'} an empty sibling close`, async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await page.setViewportSize({ width: 1800, height: 1300 })
+    const parent = await tiles(page).first().getAttribute('data-tile-id')
+    const endpoint = '**/leapmux.v1.LayoutService/ExecuteLayoutCommands'
+    const saved = page.waitForResponse(endpoint)
+    await tiles(page).first().getByTestId('split-horizontal').click()
+    await saved
+    await expect(tiles(page)).toHaveCount(2)
+    const draft = await openLocalDraft(page, 'Initial', tiles(page).first())
+    const text = () => page.locator('[data-testid="launcher-editor"] .ProseMirror:visible').first()
+    const editor = await text().elementHandle()
+    const release = deferred<void>()
+    const blocked = deferred<void>()
+    await page.route(endpoint, async (route) => {
+      blocked.resolve()
+      await release.promise
+      if (accept)
+        await route.continue()
+      else
+        await route.fulfill({ status: 400, json: { code: 'failed_precondition', message: 'Changed layout' } })
+    }, { times: 1 })
+    const input = await page.context().newCDPSession(page)
+    const connected = async () => {
+      expect(await editor!.evaluate(el => ({
+        connected: el.isConnected,
+        focused: el === document.activeElement,
+        active: document.activeElement?.tagName,
+        count: document.querySelectorAll('[data-launcher-tile-id][data-draft-id]').length,
+      }))).toMatchObject({ connected: true, focused: true })
+      expect(await page.evaluate(() => document.getSelection()?.toString())).toBe('af')
+      await expect(draft).toHaveCount(1)
+    }
+    try {
+      await text().press('End')
+      await input.send('Input.imeSetComposition', { text: 'draft', selectionStart: 2, selectionEnd: 4 })
+      await connected()
+      await tiles(page).nth(1).getByTestId('close-tile').dispatchEvent('click')
+      await blocked.promise
+      expect(await tiles(page).count()).toBe(1)
+      await expect(tiles(page).first()).toHaveAttribute('data-tile-id', parent!)
+      await connected()
+      const reply = page.waitForResponse(endpoint)
+      release.resolve()
+      await reply
+      await expect(tiles(page)).toHaveCount(accept ? 1 : 2)
+      await connected()
+      await input.send('Input.insertText', { text: 'Done' })
+      await expect(text()).toHaveText('InitialDone')
+      await page.reload()
+      await expect(tiles(page)).toHaveCount(accept ? 1 : 2)
+      await expect(draft).toHaveCount(1)
+      await draft.getByRole('tab').click()
+      await expect(text()).toHaveText('InitialDone')
+    }
+    finally {
+      release.resolve()
+      await input.detach()
+    }
+  })
+}

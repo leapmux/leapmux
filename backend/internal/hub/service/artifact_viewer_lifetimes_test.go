@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -143,7 +145,7 @@ func testArtifactViewerCloseProof(t *testing.T, artifactKind leapmuxv1.TabType) 
 			}
 			moveCmd := func(tab *leapmuxv1.TabIdent, tileID string) *leapmuxv1.LayoutCommand {
 				return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{
-					MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: tileID, Position: "m"},
+					MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: tileID, SourceTileId: original, SourceWorkspaceId: ws0, TargetWorkspaceId: ws1},
 				}}
 			}
 			closeCmd := func(tabs ...*leapmuxv1.TabIdent) *leapmuxv1.LayoutCommand {
@@ -255,6 +257,20 @@ func testArtifactViewerCloseProof(t *testing.T, artifactKind leapmuxv1.TabType) 
 			// Moving nonexistent artifact tab is rejected.
 			require.NotNil(t, execCmd(direct, "fake", moveCmd(&leapmuxv1.TabIdent{TabId: "fake", TabType: artifactKind}, original)).GetRejected())
 
+			for _, anchor := range []string{"missing", fileID} {
+				before, err := engine.GetSnapshot(ctx, owner, workspaces)
+				require.NoError(t, err)
+				cmd := moveCmd(viewer, moved)
+				cmd.GetMoveTab().Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+				cmd.GetMoveTab().RelativeTabId = anchor
+				require.NotNil(t, execCmd(direct, "bad-anchor-"+anchor, cmd).GetRejected())
+				after, err := engine.GetSnapshot(ctx, owner, workspaces)
+				require.NoError(t, err)
+				assert.True(t, proto.Equal(before, after))
+				unchanged, err := st.ArtifactViewerLifetimes().Get(ctx, owner, viewerID)
+				require.NoError(t, err)
+				assert.Equal(t, lifetime, unchanged)
+			}
 			// Cross-workspace move updates artifact_viewer_lifetimes.workspace_id.
 			require.NotNil(t, execCmd(direct, "move", moveCmd(viewer, moved)).GetCommitted())
 			lifetime, err = st.ArtifactViewerLifetimes().Get(ctx, owner, viewerID)

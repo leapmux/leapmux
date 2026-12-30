@@ -493,12 +493,8 @@ test.describe('Workspace Context Menu', () => {
       await touchTap(page, { x: drawerBox.x + 12, y: drawerBox.y + drawerBox.height - 12 })
       await expect(renameItem).toBeHidden()
 
-      // Tapping the unselected row's trailing edge where the desktop kebab sits
-      // must select the workspace rather than opening its context menu.
-      await touchTap(page, {
-        x: unselectedBox.x + unselectedBox.width - 12,
-        y: unselectedBox.y + unselectedBox.height / 2,
-      })
+      // The grip owns the trailing column. Tap the workspace title.
+      await unselected.getByTestId('workspace-title').tap()
       await expect(unselected.locator('menu:popover-open')).toHaveCount(0)
       await expect(unselected).toHaveAttribute('data-active', 'true')
       await expect(unselected.getByTestId('workspace-row-menu-trigger')).toBeHidden()

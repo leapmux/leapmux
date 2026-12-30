@@ -702,3 +702,66 @@ func TestWorkerRetiresPinnedNativeTranscript(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, snapTabs(f.snapshot(t)), view.GetTab().GetTabId())
 }
+
+func TestWorkerTabPublication_RelativeAndLeafExpectations(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createWorkspace(t)
+	root := snapWorkspaces(f.snapshot(t))[ws].RootNodeId
+	split := func(a, b string) *leapmuxv1.LayoutCommandCommitted {
+		result := f.exec(t, f.session(), id.Generate(), &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SplitTile{SplitTile: &leapmuxv1.SplitTileCommand{
+			TileId: root, ChildAId: a, ChildBId: b, Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+		}}})
+		require.NotNil(t, result.GetCommitted())
+		return result.GetCommitted()
+	}
+	collapse := func(tile string) uint64 {
+		result := f.exec(t, f.session(), id.Generate(), &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTile{CloseTile: &leapmuxv1.CloseTileCommand{
+			TileId: tile, ExpectedWorkspaceId: &ws, EnforceExpectedPhysicalTabs: true,
+		}}})
+		require.NotNil(t, result.GetCommitted())
+		return result.GetCommitted().Rev
+	}
+	split("a", "b")
+	old := collapse("a")
+	split("c", "d")
+	current := collapse("d")
+	for _, prefer := range []bool{true, false} {
+		for _, scenario := range []string{"reference", "parent", "tile", "stale leaf", "current leaf"} {
+			request := firstLeafPublication(ws, id.Generate())
+			p := request.Creation.Placement
+			p.PreferRelativeTab = prefer
+			p.RelativeTabId = "gone"
+			p.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+			p.Destination = &leapmuxv1.TabPlacement_TileId{TileId: root}
+			switch scenario {
+			case "parent":
+				p.ParentTabId = "absent"
+			case "tile":
+				p.Destination = &leapmuxv1.TabPlacement_TileId{TileId: "absent"}
+			case "stale leaf":
+				p.ExpectedLeafRev = &old
+			case "current leaf":
+				p.ExpectedLeafRev = &current
+			}
+			before := f.snapshot(t)
+			response, err := f.call(t.Context(), request)
+			require.NoError(t, err)
+			after := f.snapshot(t)
+			if prefer && (scenario == "reference" || scenario == "current leaf") {
+				require.NotNil(t, response.GetPublished())
+				assert.Equal(t, after.Rev, snapTabs(after)[request.Creation.TabId].CreatedRev)
+				for _, prev := range before.Tabs {
+					assert.Greater(t, response.GetPublished().Position, prev.Position)
+				}
+			} else {
+				require.NotNil(t, response.GetRejected())
+				assert.True(t, proto.Equal(before, after))
+			}
+			again, err := f.call(t.Context(), request)
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(response, again))
+			assert.True(t, proto.Equal(after, f.snapshot(t)))
+		}
+	}
+}

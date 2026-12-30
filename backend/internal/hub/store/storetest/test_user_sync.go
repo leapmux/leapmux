@@ -17,6 +17,34 @@ import (
 func (s *Suite) testUserSync(t *testing.T) {
 	ctx := context.Background()
 
+	t.Run("only committed layout writes advance the layout revision", func(t *testing.T) {
+		st := s.NewStore(t)
+		owner := userid.MustNew(SeedUser(t, st, "layout-owner").ID)
+		other := userid.MustNew(SeedUser(t, st, "other-owner").ID)
+		_, err := st.UserSync().EnsureAndLockRev(ctx, other)
+		require.NoError(t, err)
+		for i := range 3 {
+			_, err := st.UserSync().EnsureAndBumpRev(ctx, owner)
+			require.NoError(t, err)
+			if i == 1 {
+				err = st.RunInTransaction(ctx, func(tx store.Store) error {
+					if err := tx.UserSync().MarkLayoutRev(ctx, owner); err != nil {
+						return err
+					}
+					return store.ErrInvalidArgument
+				})
+				require.ErrorIs(t, err, store.ErrInvalidArgument)
+			} else {
+				require.NoError(t, st.UserSync().MarkLayoutRev(ctx, owner))
+			}
+			rev, err := st.UserSync().GetLastLayoutRev(ctx, owner)
+			require.NoError(t, err)
+			assert.Equal(t, []uint64{1, 1, 3}[i], rev)
+		}
+		rev, err := st.UserSync().GetLastLayoutRev(ctx, other)
+		require.NoError(t, err)
+		assert.Zero(t, rev)
+	})
 	t.Run("monotonic rev and concurrent bumps", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "sync-rev-user")

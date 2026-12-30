@@ -1,3 +1,8 @@
+-- name: SetArchivedLayoutRev :execrows
+UPDATE workspace_section_items
+SET archived_layout_rev = sqlc.arg(archived_layout_rev)
+WHERE user_id = sqlc.arg(user_id) AND workspace_id = sqlc.arg(workspace_id);
+
 -- name: SetWorkspaceSectionItem :exec
 -- One placement per workspace, so the primary key is workspace_id alone and
 -- ON DUPLICATE KEY matches it. The update branch takes user_id from the

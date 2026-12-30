@@ -2,9 +2,9 @@ import { createContainer, globalStyle, style } from '@vanilla-extract/css'
 import { base as iconButton } from '~/components/common/IconButton.css'
 import { collapsibleTrigger, sidebarHeaderActions } from '~/components/shell/CollapsibleSidebar.css'
 import { childrenWrapper, node, rowBadges } from '~/components/tree/sharedTree.css'
-import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
+import { actionSlotResting, menuTrigger, primaryAction, sidebarActions } from '~/components/tree/sidebarActions.css'
 import { clippedText, warningBanner } from '~/styles/shared.css'
-import { iconSize, sidebarRowSurface } from '~/styles/tokens'
+import { iconSize, sidebarActionRight, sidebarRowSurface } from '~/styles/tokens'
 import { bell } from './needsAttentionSection.css'
 import { CONTENT_START_VAR, contentStart, GROUP_LEVEL_VAR } from './workspaceIndent'
 import { childDisclosure, leafNode, placeRow } from './workspaceTabTree.css'
@@ -490,5 +490,36 @@ globalStyle(`${item}[data-located="true"], ${leafNode}[data-located="true"]`, {
 globalStyle(`${repositoryGroup}`, {
   '@media': {
     '(pointer: coarse)': { minHeight: '36px' },
+  },
+})
+
+export const sortHint = style({
+  padding: 'var(--space-2)',
+  maxWidth: '30ch',
+  color: 'var(--muted-foreground)',
+  whiteSpace: 'normal',
+})
+
+const withGrip = `:is(${workspaceItem}, ${placeRow}, ${leafNode}):has(> [data-drag-handle])`
+
+globalStyle(withGrip, {
+  '@media': {
+    'not (any-pointer: fine)': { paddingRight: `calc(${sidebarActionRight} + 36px + var(--space-1))` },
+  },
+})
+globalStyle(`${withGrip} > ${sidebarActions}`, {
+  '@media': {
+    'not (any-pointer: fine)': { position: 'static', marginLeft: 'auto', flexShrink: 0 },
+  },
+})
+
+globalStyle(`${withGrip} > ${sidebarActions}:not(:has(${primaryAction}, ${actionSlotResting}))`, {
+  '@media': {
+    'not (any-pointer: fine)': { display: 'contents' },
+  },
+})
+globalStyle(`${withGrip} > ${rowBadges}:not(:empty) + ${sidebarActions}`, {
+  '@media': {
+    'not (any-pointer: fine)': { marginLeft: 0 },
   },
 })

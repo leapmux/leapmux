@@ -206,9 +206,9 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 		tabOnWorker(fileID, rightID, "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE)
 	b.nodeRecord(rootID).Direction = leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL
 	b.nodeRecord(rootID).Ratios = []float64{0.6, 0.4}
-	b.tabRecord(agID).Position = "a0"
-	b.tabRecord(termID).Position = "a0"
-	b.tabRecord(fileID).Position = "a1"
+	b.tabRecord(agID).Position = "n"
+	b.tabRecord(termID).Position = "b"
+	b.tabRecord(fileID).Position = "v"
 	state := b.st
 
 	var openedAgents, openedTerms, openedFiles int
@@ -230,6 +230,11 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 			case leapmuxv1connect.LayoutServiceGetLayoutSnapshotProcedure:
 				return &leapmuxv1.GetLayoutSnapshotResponse{Snapshot: state}, nil
 			case leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure:
+				var request leapmuxv1.ExecuteLayoutCommandsRequest
+				if err := proto.Unmarshal(body, &request); err != nil {
+					return nil, err
+				}
+				state = validateCommandsAgainstSnapshot(t, state, []*leapmuxv1.LayoutCommand{request.Commands[0].Command}).Raw
 				return &leapmuxv1.ExecuteLayoutCommandsResponse{
 					Results: []*leapmuxv1.LayoutCommandResult{{
 						Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1}},
@@ -284,6 +289,7 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 					return nil, err
 				}
 				openedAgents++
+				recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_AGENT)
 				return &leapmuxv1.OpenAgentResponse{
 					Agent: &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-A", Title: req.GetTitle()},
 					Publication: &leapmuxv1.PublishedTab{
@@ -299,6 +305,7 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 					return nil, err
 				}
 				openedTerms++
+				recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 				return &leapmuxv1.OpenTerminalResponse{
 					TerminalId: req.GetCreation().GetTabId(),
 					Title:      req.GetTitle(),
@@ -315,6 +322,7 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 					return nil, err
 				}
 				openedFiles++
+				recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_FILE)
 				return &leapmuxv1.RegisterTabPayloadResponse{
 					Publication: &leapmuxv1.PublishedTab{
 						Tab:         &leapmuxv1.TabIdent{TabId: req.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_FILE},
@@ -338,6 +346,14 @@ func TestPhase4_WorkspaceExportAndApply(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(rawYAML), "title: Dev Template")
 	assert.Contains(t, string(rawYAML), "provider: claude-code")
+	template, err := parseWorkspaceTemplate(rawYAML)
+	require.NoError(t, err)
+	require.Len(t, template.Tabs, 3)
+	assert.Equal(t, "terminal", template.Tabs[0].Type)
+	assert.Equal(t, "agent", template.Tabs[1].Type)
+	assert.Equal(t, "file", template.Tabs[2].Type)
+	assert.Equal(t, template.Tabs[0].TileRef, template.Tabs[2].TileRef)
+	assert.NotEqual(t, template.Tabs[0].TileRef, template.Tabs[1].TileRef)
 
 	// Dry-run apply does not open any tabs.
 	dry := runControl(t, "workspace", "apply", outFile, "--dry-run").Data(t)

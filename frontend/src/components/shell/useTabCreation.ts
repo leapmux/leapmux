@@ -18,6 +18,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createComputed, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
 import { layoutClient } from '~/api/clients'
 import { workerAgent, workerPrivate, workerTerminal } from '~/api/workerRpc'
+import { effectiveTabDirectory } from '~/components/workspace/workspaceTabTree.model'
 import { OpenAgentRequestSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -46,6 +47,7 @@ import { LaunchFolderGoneError } from './launchFolder'
 import { focusTile } from './tileLifecycle'
 
 export interface TabCreationOrigin {
+  expectedLeafRev?: bigint
   draftOrigin?: DraftOrigin | undefined
   parentTabId?: string | undefined
   tileId?: string | undefined
@@ -411,6 +413,20 @@ export function useTabCreation(options: UseTabCreationOptions) {
     }
   }
 
+  // Capture the producer before beforeSend or an asynchronous payload picker
+  // can observe a different leaf with the same ID.
+  const placementProofs = new WeakMap<TabPlacement, Promise<bigint>>()
+  function captureDependency(placement: TabPlacement) {
+    if (placement.destination.case !== 'tileId' || placement.expectedLeafRev !== undefined || placementProofs.has(placement))
+      return
+    const proof = getLayoutBridge()?.awaitPlacement(placement.workspaceId, placement.destination.value)
+    if (proof) {
+      placementProofs.set(placement, proof)
+      // A picker may close without ever submitting this placement.
+      void proof.catch(() => {})
+    }
+  }
+
   function capturePlacement(origin: Pick<TabCreationOrigin, 'workspaceId' | 'parentTabId' | 'tileId' | 'afterTabId' | 'draftOrigin'>): TabPlacement {
     const { workspaceId, parentTabId, tileId: sourceTileId, draftOrigin: draft } = origin
     const currentAccount = options.userId()
@@ -421,31 +437,54 @@ export function useTabCreation(options: UseTabCreationOptions) {
       : options.layoutStore.focusedLeafIdFor(workspaceId) ?? options.layoutStore.firstLeafIdFor(workspaceId))
     if (!tileId)
       throw new Error('The workspace is not ready for a new tab yet.')
-    if (draft) {
-      const tabs = options.view.forTile(tileId)
-      const left = tabs.find(tab => tab.id === draft.leftId)
-      const right = tabs.find(tab => tab.id === draft.rightId)
-      return create(TabPlacementSchema, {
-        workspaceId,
-        destination: { case: 'tileId', value: tileId },
-        insertion: left
-          ? TabInsertion.AFTER
-          : right ? TabInsertion.BEFORE : TabInsertion.LAST,
-        relativeTabId: left?.id ?? right?.id ?? '',
-        parentTabId: parentTabId ?? '',
-      })
-    }
     const selected = options.selection.activeKeyForTile(tileId)
-    const anchorId = origin.afterTabId ?? (selected
-      ? parseTabKey(selected)?.id
-      : undefined)
+    const anchor = origin.afterTabId ?? (selected ? parseTabKey(selected)?.id : undefined)
     return create(TabPlacementSchema, {
       workspaceId,
       destination: { case: 'tileId', value: tileId },
-      insertion: anchorId ? TabInsertion.AFTER : TabInsertion.LAST,
-      relativeTabId: anchorId ?? '',
+      insertion: TabInsertion.LAST,
+      relativeTabId: anchor ?? '',
       parentTabId: parentTabId ?? '',
     })
+  }
+
+  function siblingPlacement(
+    origin: TabCreationOrigin,
+    directory: string | undefined,
+    captured = capturePlacement(origin),
+    viewer = false,
+  ) {
+    const placement = clone(TabPlacementSchema, captured)
+    const proof = placementProofs.get(captured)
+    if (proof)
+      placementProofs.set(placement, proof)
+    const draft = origin.draftOrigin
+    const parent = origin.parentTabId ?? ''
+    const candidates = draft ? [draft.leftId, draft.rightId] : [placement.relativeTabId]
+    placement.parentTabId = parent
+    placement.relativeTabId = ''
+    for (const [index, id] of candidates.entries()) {
+      if (!id)
+        continue
+      const tab = options.view.forWorkspace(origin.workspaceId).find(t => t.id === id)
+      if (!tab || tab.pinned || (tab.parentTabId ?? '') !== parent || tab.nativeRootAgentId)
+        continue
+      if (!parent) {
+        if (tab.workerId !== origin.workerId)
+          continue
+        const sameSettings = origin.afterTabId === id && directory === undefined
+        if (!sameSettings && (viewer
+          ? !!effectiveTabDirectory(tab) || ![TabType.IMAGE, TabType.ARTIFACT, TabType.ARTIFACT_GROUP, TabType.ARTIFACTS, TabType.USAGE].includes(tab.type)
+          : !directory || (effectiveTabDirectory(tab) !== directory && tab.gitToplevel !== directory))) {
+          continue
+        }
+      }
+      placement.relativeTabId = id
+      placement.insertion = index === 0 ? TabInsertion.AFTER : TabInsertion.BEFORE
+      placement.preferRelativeTab = true
+      break
+    }
+    return placement
   }
 
   function attemptEnded(attempt: CreationContext) {
@@ -461,16 +500,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
       return true
     attempt.seenLive = true
     return false
-  }
-
-  function tileBarrier(placement: TabPlacement): Promise<void> | undefined {
-    if (placement.destination.case !== 'tileId')
-      return undefined
-    const bridge = getLayoutBridge()
-    const seq = bridge?.latestSeqForTile(placement.destination.value) ?? 0
-    if (bridge && seq > 0)
-      return bridge.flushThrough(seq)
-    return undefined
   }
 
   function validatePublication(attempt: CreationContext, publication: PublishedTab | undefined): PublishedTab {
@@ -829,12 +858,23 @@ export function useTabCreation(options: UseTabCreationOptions) {
         observers: new Set(),
         fileViews: new Map(),
       }
+      const target = context.creation.placement
+      if (origin.expectedLeafRev !== undefined)
+        target.expectedLeafRev = origin.expectedLeafRev
+      captureDependency(target)
+      const proof = placementProofs.get(target)
       const send = prepare(context)
       const { beforeSend } = origin
       const attempt: PreparedTabCreation = Object.assign(context, {
-        send: beforeSend
-          ? () => beforeSend().then(send)
-          : send,
+        send: async () => {
+          if (proof && target.expectedLeafRev === undefined)
+            target.expectedLeafRev = await proof
+          if (beforeSend)
+            await beforeSend()
+          if (!accountIsCurrent(frame) || context.signal.aborted)
+            throw new Error('The account changed.')
+          return send()
+        },
       })
       operation.stage = { kind: 'tab_pending', prepared: attempt }
       origin.draftOrigin?.onPrepared(tabId, operation.type, operation.workerId, () => {
@@ -906,7 +946,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       origin: input,
       frame,
       operation,
-      placement: () => capturePlacement(input),
+      placement: () => siblingPlacement(input, request.launch?.gitSetup || request.launch?.scratch ? '' : request.launch?.workingDir),
       prepare: (prepared) => {
         if (request.initialMessage || request.initialAttachments.length > 0)
           request.initialMessageId = generateId()
@@ -927,9 +967,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
         })
         seedGit(prepared, launch?.workingDir ?? '', seedFromActive)
         return async () => {
-          const barrier = tileBarrier(prepared.creation.placement)
-          if (barrier)
-            await barrier
           const response = await workerAgent.openAgent(prepared.operation.workerId, request, { signal: prepared.signal })
           const publication = validatePublication(prepared, response.publication)
           if (!response.agent || response.agent.id !== prepared.creation.tabId || response.agent.workerId !== prepared.operation.workerId)
@@ -988,7 +1025,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         operation,
         origin: input,
         frame,
-        placement: () => capturePlacement(input),
+        placement: () => siblingPlacement(input, request.gitSetup || request.scratch ? '' : request.shellStartDir || request.workingDir),
         prepare: (prepared) => {
           prepared.expectedWorktreeBranch = expectedWorktreeBranch
           request.target = { case: 'creation', value: prepared.creation }
@@ -1008,9 +1045,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
           })
           seedGit(prepared, request.workingDir, seedFromActive, request.shellStartDir || undefined)
           return async () => {
-            const barrier = tileBarrier(prepared.creation.placement)
-            if (barrier)
-              await barrier
             const response = await workerTerminal.openTerminal(prepared.operation.workerId, request, { signal: prepared.signal })
             const publication = validatePublication(prepared, response.publication)
             if (response.terminalId !== prepared.creation.tabId)
@@ -1053,6 +1087,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
     if (!frame)
       return undefined
     const placement = capturePlacement({ workspaceId })
+    captureDependency(placement)
     const isCurrent = () => accountIsCurrent(frame)
     return {
       workspaceId,
@@ -1102,7 +1137,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         origin: input,
         frame,
         presentation,
-        placement: () => placement ?? capturePlacement(input),
+        placement: () => siblingPlacement(input, explicitFile?.checkoutRoot || payload.workingDir, placement, payload.kind !== 'file' && payload.kind !== 'browser'),
         prepare: (prepared) => {
           request.creation = prepared.creation
           // Artifact requests carry the caller's source. The Worker's payload
@@ -1123,9 +1158,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
               options.metadata.patch(prepared.creation.tabId, { checkoutRoot: explicitFile.checkoutRoot })
           }
           return async () => {
-            const barrier = tileBarrier(prepared.creation.placement)
-            if (barrier)
-              await barrier
             const response = await workerPrivate.registerTabPayload(prepared.operation.workerId, request, { signal: prepared.signal })
             return validatePublication(prepared, response.publication)
           }

@@ -7,7 +7,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
-import { dragSidebarLeafTo } from './helpers/drag'
+import { dragSidebarLeafTo, moveToTile } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
@@ -160,8 +160,8 @@ test('places a child in a different repository and changes its parent without re
     tabs: { id: string, parent_tab_id: string, tile_id: string, position: string, type: string }[]
   }>
   const initial = await readTabs()
-  const originalPhysical = initial.tabs.map(tab => [tab.id, tab.tile_id, tab.position]).sort()
   const childId = child.id
+  const originalPhysical = initial.tabs.map(tab => [tab.id, tab.tile_id, tab.id === childId ? '' : tab.position]).sort()
   const parentId = parent.id
   const attemptedID = child.id
   const workerID = workerId
@@ -249,7 +249,9 @@ test('places a child in a different repository and changes its parent without re
     await expandWorkspaceRow(client, workspaceId)
     const mirroredChild = sidebarLeaves(client, workspaceId).and(client.locator(tabIdSelector(childId))).first()
     await expect(mirroredChild).toHaveAttribute('data-parent-tab-id', parentId)
-    expect((await readTabs()).tabs.map(tab => [tab.id, tab.tile_id, tab.position]).sort()).toEqual(originalPhysical)
+    const { tabs } = await readTabs()
+    expect(tabs.map(tab => [tab.id, tab.tile_id, tab.id === childId ? '' : tab.position]).sort()).toEqual(originalPhysical)
+    expect(tabs.findLast(tab => tab.parent_tab_id === parentId)?.id).toBe(childId)
   })
 
   const initialTile = initial.tabs.find(tab => tab.id === childId)!.tile_id
@@ -265,8 +267,11 @@ test('places a child in a different repository and changes its parent without re
   const destinationTile = layout.tree.children.find(tile => tile.node_id !== beforeLayoutDrop.tile_id)!.node_id
   const emptyStrip = page.locator(`[data-tile-id="${cssAttributeValue(destinationTile)}"]`).getByTestId('tab-list')
   await dragSidebarLeafTo(childRow, emptyStrip)
+  expect((await readTabs()).tabs.find(tab => tab.id === childId)).toEqual(beforeLayoutDrop)
+  await moveToTile(tabById(page, childId), destinationTile)
   await expect.poll(async () => (await readTabs()).tabs.find(tab => tab.id === childId)).toMatchObject({
     tile_id: destinationTile,
+    position: beforeLayoutDrop.position,
     parent_tab_id: parentId,
   })
 

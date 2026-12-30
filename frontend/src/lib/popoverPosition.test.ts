@@ -35,6 +35,17 @@ describe('calcPopoverPosition', () => {
     expect(calcPopoverPosition(trigger, popover)).toEqual({ top: 100, left: 600, flipped: true })
   })
 
+  it('places a submenu beside its trigger when either side has room', () => {
+    vi.stubGlobal('innerHeight', 400)
+    vi.stubGlobal('innerWidth', 800)
+    const menu = mockElement({ width: 200, height: 150 })
+    const trigger = { top: 300, bottom: 330, left: 100, right: 400 }
+    const options = { placement: 'beside', offset: 8 } as const
+    expect(calcPopoverPosition(trigger, menu, options)).toEqual({ top: 250, left: 408, flipped: false })
+    expect(calcPopoverPosition({ ...trigger, left: 400, right: 760 }, menu, options)).toEqual({ top: 250, left: 192, flipped: false })
+    expect(calcPopoverPosition({ ...trigger, left: 50, right: 760 }, menu, options)).toEqual({ top: 142, left: 50, flipped: true })
+  })
+
   it('positions below trigger when enough space', () => {
     vi.stubGlobal('innerHeight', 800)
     vi.stubGlobal('innerWidth', 1200)

@@ -1,4 +1,5 @@
 import type { Accessor, Component, JSX } from 'solid-js'
+import type { WorkspaceTabOrder } from './workspaceTabOrder'
 import type {
   CheckoutDescriptor,
   CheckoutPlace,
@@ -50,7 +51,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
 import { useAgentTabHover } from '~/components/shell/agentTabHover'
-import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
+import { SIDEBAR_LOCATION_PREFIX, SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, SIDEBAR_TOP_LEVEL_PREFIX } from '~/components/shell/sectionDragUtils'
 import { useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { TabType as CommonTabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { buildNoticeLabels } from '~/lib/buildComparison'
@@ -83,6 +84,7 @@ import { FolderContextMenu } from './FolderContextMenu'
 import { CheckoutBranchMenu, DirectoryMenu, folderMenuActionsFor, newTabHere, NewTabHereButton, offlineReason, pinExplanation, retryPins, unpinLocation, usePlaceActions } from './placeMenus'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
 import { LEVEL_VAR } from './workspaceIndent'
+import { locationSortOrder, tabSortOrder } from './workspaceListState'
 import * as css from './workspaceTabTree.css'
 import {
   anyTabHasNotification,
@@ -313,7 +315,7 @@ const TabLeaf: Component<{
       }}
       style={{
         [LEVEL_VAR]: String(props.depth),
-        ...dragRow.style(),
+        ...sel.cueStyle(`tab:${tabKey(props.tab)}`),
       }}
       role="group"
       tabIndex={0}
@@ -346,6 +348,8 @@ const TabLeaf: Component<{
       data-contains-current={props.containsCurrent || undefined}
       aria-current={props.isActive ? 'true' : undefined}
       data-active={props.isActive ? 'true' : 'false'}
+      data-insert={sel.cue(`tab:${tabKey(props.tab)}`)}
+      data-drop-label={tabDisplayLabel(props.tab)}
       data-tab-key={tabKey(props.tab)}
       data-tab-id={props.tab.id}
       data-parent-tab-id={props.tab.parentTabId || undefined}
@@ -358,7 +362,7 @@ const TabLeaf: Component<{
         ? true
         : undefined}
       aria-label={becomingParent()
-        ? `Make child of ${tabDisplayLabel(props.tab)}`
+        ? `Make Child of ${tabDisplayLabel(props.tab)}`
         : tabDisplayLabel(props.tab)}
       aria-description={details().description}
     >
@@ -388,7 +392,7 @@ const TabLeaf: Component<{
       </Show>
       <Show when={becomingParent()}>
         <span class={css.parentDropHint}>
-          Make child of
+          Make Child of
           {' '}
           {tabDisplayLabel(props.tab)}
         </span>
@@ -435,7 +439,6 @@ const TabLeaf: Component<{
         </Show>
         <TabStatusBadge details={details()} layout="sidebar" disableTooltip={!!bindHover} />
       </div>
-      <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
       {/* A double click on the row renames the tab, and one on a button is only two clicks on it. */}
       <div class={sidebarActions} onDblClick={e => e.stopPropagation()}>
         <Show when={canCloseLeaf()}>
@@ -487,6 +490,9 @@ const TabLeaf: Component<{
           />
         </div>
       </div>
+      <Show when={!props.archived || (tabSortOrder().key === 'manual' && (sel.order()?.row(tabKey(props.tab))?.siblings.length ?? 0) > 1)}>
+        <DragHandle class={css.sidebarGrip} activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
+      </Show>
     </div>
   )
 }
@@ -494,6 +500,9 @@ const TabLeaf: Component<{
 // --- Shared Row Contexts ---
 
 interface RowSelectionContextValue {
+  order: Accessor<WorkspaceTabOrder | undefined>
+  cue: (key: string) => 'before' | 'after' | undefined
+  cueStyle: (key: string) => Record<string, string>
   windowed: Accessor<boolean>
   repoGitStore: ReturnType<typeof createRepoGitStore>
   allLiveTabs: () => Tab[]
@@ -614,16 +623,30 @@ const PlaceRowShell: Component<{
   const [row, setRow] = createSignal<HTMLElement>()
   const dragDrop = useDragDropContext()
   const tabDrag = useOptionalTabDrag()
+  const movable = () => locationSortOrder().key === 'manual' && sel.order()?.locations?.movable(props.place.key)
   const dropId = () => `${SIDEBAR_TOP_LEVEL_PREFIX}${sel.workspaceId()}:${props.place.key}`
   if (dragDrop) {
     // solid-dnd reads the element once on mount. Create and attach the
     // droppable together after the row ref runs, with the same owner lifetime.
     createEffect(() => {
       const el = row()
-      if (el && expandable())
+      if (el && (expandable() || movable()))
         createDroppable(dropId())(el)
     })
   }
+
+  const dragRow = createMemo(() => {
+    const el = row()
+    if (!el || !movable())
+      return
+    const drag = createGuardedDraggableRow(`${SIDEBAR_LOCATION_PREFIX}${sel.workspaceId()}:${props.place.key}`, {
+      get title() { return props.place.displayLabel },
+    }, 'y')
+    drag.ref(el)
+    return drag
+  })
+  // oxlint-disable-next-line solid/reactivity -- attachDragActivators reads both accessors in its effect
+  attachDragActivators(row, () => dragRow()?.bodyActivators(), { touch: 'block' })
   const containsCurrent = () => sel.currentAncestor() === props.place.key
   const actions = usePlaceActions()
   const location = () => {
@@ -664,11 +687,14 @@ const PlaceRowShell: Component<{
           [rowWithRestingAction]: hasRolledUpNotification() && !hasStart(),
         }}
         data-place={props.place.key}
+        data-drop-label={props.place.displayLabel}
+        data-insert={sel.cue(props.place.key)}
+        style={sel.cueStyle(props.place.key)}
         data-contains-current={containsCurrent() || undefined}
         tabIndex={!expandable() && pinned() && props.onRowEl
           ? 0
           : undefined}
-        onClick={() => expandable() && sel.toggleCollapsed(props.place.key)}
+        onClick={() => !dragRow()?.isActiveDraggable && expandable() && sel.toggleCollapsed(props.place.key)}
         onKeyDown={(e) => {
           if (e.shiftKey && e.key === 'F10') {
             e.preventDefault()
@@ -732,6 +758,9 @@ const PlaceRowShell: Component<{
               </div>
             </Show>
           </div>
+        </Show>
+        <Show when={dragRow()}>
+          {drag => <DragHandle class={css.sidebarGrip} activators={drag().gripActivators} testId="sidebar-location-drag-handle" />}
         </Show>
       </div>
     </>
@@ -1048,6 +1077,7 @@ export function isTreeArrow(event: KeyboardEvent) {
 
 /** The tabs of one workspace. The menus of its places read the `PlaceActionsContext` of the caller. */
 export interface WorkspaceTabTreeProps {
+  order?: WorkspaceTabOrder
   scroller?: Accessor<HTMLElement | undefined> | undefined
   largeSection?: boolean
   /** The places of `tabs`, from `createWorkspaceTree`. */
@@ -1124,6 +1154,49 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     return byKey
   })
 
+  const visibleKeys = createMemo(() => {
+    const keys: string[] = []
+    const places = props.merged ? props.tree.places.slice(0, 1) : props.tree.places
+    for (const place of places) {
+      if (!props.merged)
+        keys.push(place.key)
+      if (!props.merged && windowed() && isCollapsed(place.key))
+        continue
+      const stack = place.nodes.slice().reverse()
+      while (stack.length) {
+        const node = stack.pop()!
+        const key = `tab:${tabKey(node.tab)}`
+        keys.push(key)
+        if (!isCollapsed(key)) {
+          for (let i = node.children.length - 1; i >= 0; i--)
+            stack.push(node.children[i]!)
+        }
+      }
+    }
+    return keys
+  })
+  const drag = useOptionalTabDrag()
+  const boundary = createMemo(() => {
+    const intent = drag?.intent?.()
+    if (!intent || (intent.kind !== 'insert' && intent.kind !== 'location') || drag?.sourceWorkspaceId?.() !== props.workspaceId)
+      return
+    const tab = intent.kind === 'insert'
+    const start = tab ? `tab:${intent.anchor}` : intent.anchor
+    const keys = visibleKeys()
+    let index = keys.indexOf(start)
+    if (index < 0)
+      return
+    const depth = tab ? displayLocations().get(intent.anchor)?.depth ?? 0 : 0
+    if (intent.after && !isCollapsed(start)) {
+      while (index + 1 < keys.length) {
+        const next = keys[index + 1]!
+        if (!next.startsWith('tab:') || (tab && (displayLocations().get(next.slice(4))?.depth ?? 0) <= depth))
+          break
+        index++
+      }
+    }
+    return { key: keys[index]!, depth, edge: intent.after ? 'after' as const : 'before' as const }
+  })
   let treeElement: HTMLDivElement | undefined
   const tabRow = (key: string) => treeElement?.querySelector<HTMLElement>(`[data-tab-key="${CSS.escape(key)}"]`)
 
@@ -1138,11 +1211,37 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     // Place keys can contain NUL, which cannot appear in a CSS selector.
     const group = Array.from(treeElement?.querySelectorAll<HTMLElement>('[data-place]') ?? [])
       .find(el => el.dataset.place === key)
-    group?.querySelector<HTMLElement>('[data-disclosure]')?.focus()
+    ;(group?.querySelector<HTMLElement>('[data-disclosure]') ?? group)?.focus()
   }
 
   function navigateTabTree(event: KeyboardEvent & { currentTarget: HTMLDivElement }) {
     const target = event.target
+    if (drag && event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented
+      && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && target instanceof HTMLElement
+      && target.matches('[data-disclosure], [data-tab-key], [data-place]')) {
+      const row = target.closest<HTMLElement>('[data-tab-key], [data-place]')
+      const key = row?.dataset.tabKey ?? row?.dataset.place
+      if (!row || !key)
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      const tab = !!row.dataset.tabKey
+      const peers = tab
+        ? props.order?.row(key)?.siblings
+        : props.tree.places.filter(p =>
+            props.order?.locations?.movable(p.key)).map(p => p.key)
+      const index = peers?.indexOf(key) ?? -1
+      const after = event.key === 'ArrowDown'
+      const anchor = peers?.[index + (after ? 1 : -1)]
+      if (index >= 0 && anchor) {
+        drag.reorder(props.workspaceId, tab ? 'tab' : 'location', key, anchor, after)
+        if (tab)
+          focusTab(key)
+        else
+          focusGroup(key)
+      }
+      return
+    }
     if (!isTreeArrow(event) || !(target instanceof HTMLElement) || !target.matches('[data-disclosure], [data-tab-key], [data-place]'))
       return
     const row = target.closest<HTMLElement>('[data-place], [data-tab-key]')
@@ -1214,6 +1313,9 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     : undefined)
 
   const selection: RowSelectionContextValue = {
+    order: () => props.order,
+    cue: key => boundary()?.key === key ? boundary()?.edge : undefined,
+    cueStyle: key => boundary()?.key === key ? { '--drop-depth': String(boundary()!.depth) } : {},
     windowed,
     get repoGitStore() {
       return props.repoGitStore
@@ -1283,28 +1385,6 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
     </Switch>
   )
 
-  const visibleKeys = createMemo(() => {
-    const keys: string[] = []
-    const places = props.merged ? props.tree.places.slice(0, 1) : props.tree.places
-    for (const place of places) {
-      if (!props.merged)
-        keys.push(place.key)
-      if (!props.merged && windowed() && isCollapsed(place.key))
-        continue
-      const stack = place.nodes.slice().reverse()
-      while (stack.length) {
-        const node = stack.pop()!
-        const key = `tab:${tabKey(node.tab)}`
-        keys.push(key)
-        if (!isCollapsed(key)) {
-          for (let i = node.children.length - 1; i >= 0; i--)
-            stack.push(node.children[i]!)
-        }
-      }
-    }
-    return keys
-  })
-  const drag = useOptionalTabDrag()
   const rowHeight = isCoarsePointerDevice() ? 36 : 28
   const rows = createRowWindow({
     keys: visibleKeys,
@@ -1322,6 +1402,7 @@ export const WorkspaceTabTree: Component<WorkspaceTabTreeProps> = (props) => {
         request?.workspaceId === props.workspaceId && request.tabKey ? `tab:${request.tabKey}` : undefined,
         editing && `tab:${editing}`,
         dragged && `tab:${dragged}`,
+        drag?.draggedLocation?.(),
       ]
     },
   })

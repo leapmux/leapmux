@@ -212,10 +212,7 @@ func TestFirstLiveLeaf_EmptyRootReturnsEmpty(t *testing.T) {
 	assert.Empty(t, firstLiveLeaf(state, ""))
 }
 
-// TestParsePositionSpec_DefaultIsLast pins the documented default:
-// when no placement flag is set, the spec is positionLast. Without
-// this, callers running bare `tab open --type=agent` would land at
-// `lexorank.First()` and overlap whatever else is on the tile.
+// A new tab defaults to the last position. A move handles omission separately.
 func TestParsePositionSpec_DefaultIsLast(t *testing.T) {
 	spec, err := parsePositionSpec(false, false, "", "")
 	require.NoError(t, err)
@@ -276,173 +273,44 @@ func TestParsePositionSpec_RejectsMutualExclusion(t *testing.T) {
 	}
 }
 
-// resolvePositionSpec test helper that wraps captureEmit so test
-// authors can assert against the structured envelope instead of the
-// raw error.
-func runResolvePositionSpec(t *testing.T, state *layoutSnapshot, destTileID, movingTabID string, spec positionSpec) (tileID, position, code, message string) {
-	t.Helper()
-	code, message = captureEmit(t, func() error {
-		var rTile, rPos string
-		var err error
-		rTile, rPos, err = resolvePositionSpec(state, destTileID, movingTabID, spec)
-		tileID, position = rTile, rPos
-		return err
-	})
-	return tileID, position, code, message
+func movedResult(position string, links uint32) *leapmuxv1.LayoutCommandResult {
+	return &leapmuxv1.LayoutCommandResult{Outcome: &leapmuxv1.LayoutCommandResult_Committed{Committed: &leapmuxv1.LayoutCommandCommitted{Rev: 1, MovedTabPosition: position, DetachedLinkCount: links}}}
 }
 
-// TestResolvePositionSpec_LastOnEmptyTileSeedsFirstRank pins the
-// empty-tile case: `--last` on a tile with no live tabs returns
-// `lexorank.First()` so the very first tab on a tile gets a
-// well-defined rank.
-func TestResolvePositionSpec_LastOnEmptyTileSeedsFirstRank(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "").indexed()
-	tile, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "", positionSpec{kind: positionLast})
-	assert.Empty(t, code)
-	assert.Equal(t, "root-1", tile)
-	assert.Equal(t, "n", pos)
-}
-
-// TestResolvePositionSpec_LastAppendsAfterLastTab pins the happy
-// "append" path: with two existing tabs, --last must produce a rank
-// strictly greater than the larger existing position.
-func TestResolvePositionSpec_LastAppendsAfterLastTab(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		tabAt("a", "root-1", "b", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tabAt("b", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	_, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "", positionSpec{kind: positionLast})
-	assert.Empty(t, code)
-	assert.Greater(t, pos, "n", "--last must produce a rank greater than the current max")
-}
-
-// TestResolvePositionSpec_FirstPrependsBeforeFirstTab mirrors the
-// last-tab test for the other end.
-func TestResolvePositionSpec_FirstPrependsBeforeFirstTab(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		tabAt("a", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	_, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "", positionSpec{kind: positionFirst})
-	assert.Empty(t, code)
-	assert.Less(t, pos, "n", "--first must produce a rank less than the current min")
-}
-
-// TestResolvePositionSpec_BeforeDerivesTileFromRef pins the docstring
-// behaviour: --before without an explicit dest tile inherits the
-// ref tab's tile. Without this, --before would refuse to run unless
-// the caller redundantly typed --tile-id.
-func TestResolvePositionSpec_BeforeDerivesTileFromRef(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		tabAt("ref", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	tile, pos, code, _ := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionBefore, refID: "ref"})
-	assert.Empty(t, code)
-	assert.Equal(t, "root-1", tile)
-	assert.Less(t, pos, "n")
-}
-
-// TestResolvePositionSpec_AfterBetweenSiblings pins the
-// "insert between two siblings" math: --after a should yield a rank
-// strictly between a's and b's positions on the same tile.
-func TestResolvePositionSpec_AfterBetweenSiblings(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		tabAt("a", "root-1", "b", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tabAt("b", "root-1", "x", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	_, pos, code, _ := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionAfter, refID: "a"})
-	assert.Empty(t, code)
-	assert.Greater(t, pos, "b", "rank must be greater than ref tab a's position")
-	assert.Less(t, pos, "x", "rank must be less than next tab b's position")
-}
-
-// TestResolvePositionSpec_BeforeRejectsCrossTileMismatch pins the
-// consistency guard for the "before tab X on tile T" case when the
-// caller also names a different tile via --target-tile-id. Silently
-// overriding either input is worse than erroring.
-func TestResolvePositionSpec_BeforeRejectsCrossTileMismatch(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		leafNode("other-tile", "", "").
-		tabAt("ref", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	_, _, code, msg := runResolvePositionSpec(t, state, "other-tile", "", positionSpec{kind: positionBefore, refID: "ref"})
-	assert.Equal(t, "usage", code)
-	assert.Contains(t, msg, "other-tile")
-}
-
-// TestResolvePositionSpec_BeforeRejectsMissingRef covers the simple
-// "typoed tab id" case.
-func TestResolvePositionSpec_BeforeRejectsMissingRef(t *testing.T) {
-	state := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "").indexed()
-	_, _, code, msg := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionBefore, refID: "ghost"})
-	assert.Equal(t, "not_found", code)
-	assert.Contains(t, msg, "ghost")
-}
-
-// TestResolvePositionSpec_BeforeRejectsUnplacedRef pins that a ref tab
-// with no tile placement is rejected rather than landing at an empty tile.
-func TestResolvePositionSpec_BeforeRejectsUnplacedRef(t *testing.T) {
+func TestResolvePositionSpec(t *testing.T) {
 	t.Parallel()
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		tabAt("unplaced", "", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	_, _, code, msg := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionAfter, refID: "unplaced"})
-	assert.Equal(t, "not_found", code)
-	assert.Contains(t, msg, "no tile placement")
-}
-
-// TestResolvePositionSpec_BeforeRejectsSelfMove pins that `tab move`
-// can't reference itself in --before / --after.
-func TestResolvePositionSpec_BeforeRejectsSelfMove(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		tabAt("mover", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	_, _, code, msg := runResolvePositionSpec(t, state, "", "mover", positionSpec{kind: positionBefore, refID: "mover"})
-	assert.Equal(t, "usage", code)
-	assert.Contains(t, msg, "tab being moved")
-}
-
-// TestResolvePositionSpec_LastWithoutDestTileErrors covers the
-// caller-side contract: --first / --last need a destination tile to
-// scan for siblings, and we error rather than guess.
-func TestResolvePositionSpec_LastWithoutDestTileErrors(t *testing.T) {
-	state := newStateBuilder().indexed()
-	_, _, code, _ := runResolvePositionSpec(t, state, "", "", positionSpec{kind: positionLast})
-	assert.Equal(t, "usage", code)
-}
-
-// TestResolvePositionSpec_LastExcludesMovingTab pins the move-time
-// optimization: the moving tab's current position must not influence
-// its own destination rank. With three tabs at b/n/x on the same
-// tile, moving the last tab to --last should produce a rank above
-// `n` but should not also count its existing `x` as a sibling.
-func TestResolvePositionSpec_LastExcludesMovingTab(t *testing.T) {
-	state := newStateBuilder().
-		workspace("ws-1", "root-1").
-		leafNode("root-1", "", "").
-		tabAt("a", "root-1", "b", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tabAt("b", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		tabAt("c", "root-1", "x", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		indexed()
-	_, pos, code, _ := runResolvePositionSpec(t, state, "root-1", "c", positionSpec{kind: positionLast})
-	assert.Empty(t, code)
-	// After excluding the moving tab "c" (at "x"), the surviving max
-	// is "n" — the new rank must beat that, not "x".
-	assert.Greater(t, pos, "n")
-	assert.Less(t, pos, "x", "moving tab's own position must not influence the new rank")
+	state := newStateBuilder().workspace("ws", "root").splitNode("root", "", "").leafNode("left", "root", "a").leafNode("right", "root", "b").
+		workspace("other", "foreign").leafNode("foreign", "", "").tabAt("ref", "right", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabAt("moving", "left", "g", leapmuxv1.TabType_TAB_TYPE_FILE).tabAt("unplaced", "", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).indexed()
+	for _, kind := range []positionKind{positionFirst, positionLast} {
+		tile, err := resolvePositionSpec(state, "foreign", "moving", positionSpec{kind: kind})
+		require.NoError(t, err)
+		assert.Equal(t, "foreign", tile)
+		_, err = resolvePositionSpec(state, "", "", positionSpec{kind: kind})
+		require.Error(t, err)
+	}
+	for _, kind := range []positionKind{positionBefore, positionAfter} {
+		spec := positionSpec{kind: kind, refID: "ref"}
+		tile, err := resolvePositionSpec(state, "", "", spec)
+		require.NoError(t, err)
+		assert.Equal(t, "right", tile)
+		for _, dest := range []string{"", "left"} {
+			tile, err = resolvePositionSpec(state, dest, "moving", spec)
+			require.NoError(t, err)
+			assert.Equal(t, "left", tile)
+		}
+		_, err = resolvePositionSpec(state, "foreign", "moving", spec)
+		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+		for _, ref := range []string{"missing", "unplaced", "moving", ""} {
+			_, err = resolvePositionSpec(state, "left", "moving", positionSpec{kind: kind, refID: ref})
+			require.Error(t, err)
+			if ref == "missing" || ref == "unplaced" {
+				assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
+			} else {
+				assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+			}
+		}
+	}
 }
 
 // TestParseTabCloseWorktree_KnownValues pins keep / push / discard as the
@@ -1450,6 +1318,10 @@ func TestTabSetParent_AttachesAndDetachesTheSameTab(t *testing.T) {
 			return nil, assert.AnError
 		}
 		assert.Equal(t, child, cmd.GetTab().GetTabId())
+		assert.Equal(t, b.tabRecord(child).WorkspaceId, cmd.GetExpectedParent().GetWorkspaceId())
+		assert.Equal(t, b.tabRecord(child).ParentRev, cmd.GetExpectedParent().GetParentRev())
+		assert.Equal(t, b.tabRecord(child).ParentTabId, cmd.GetExpectedParent().GetParentTabId())
+		b.tabRecord(child).ParentRev++
 		parents = append(parents, cmd.GetParentTabId())
 		b.tabRecord(child).ParentTabId = cmd.GetParentTabId()
 		return &leapmuxv1.LayoutCommandResult{}, nil
@@ -1600,6 +1472,8 @@ func TestTabSetAttentionAndMoveAckWorkerAttentionOnPromotion(t *testing.T) {
 			rec.TileId = cmd.MoveTab.GetTargetTileId()
 			rec.ParentTabId = ""
 			rec.AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_NORMAL
+			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_UNSPECIFIED, cmd.MoveTab.Insertion)
+			return movedResult("n", 0), nil
 		}
 		return &leapmuxv1.LayoutCommandResult{}, nil
 	}
@@ -2111,4 +1985,46 @@ func TestTabListKeepsTheHubOrder(t *testing.T) {
 	getData := runControl(t, "tab", "get", pinnedID).Data(t)
 	assert.Equal(t, pinnedID, getData["id"])
 	assert.Equal(t, true, getData["pinned"])
+}
+
+func TestTabMove_Receipt(t *testing.T) {
+	for _, scenario := range []string{"missing", "no outcome", "empty rank", "wrong key", "wrong sequence", "rejected", "replay"} {
+		t.Run(scenario, func(t *testing.T) {
+			client, requests := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+				env := req.Commands[0]
+				result := movedResult("s", 3)
+				result.ClientSeq, result.IdempotencyKey = env.ClientSeq, env.IdempotencyKey
+				switch scenario {
+				case "missing":
+					return &leapmuxv1.ExecuteLayoutCommandsResponse{}, nil
+				case "no outcome":
+					result.Outcome = nil
+				case "empty rank":
+					result.GetCommitted().MovedTabPosition = ""
+				case "wrong key":
+					result.IdempotencyKey = "wrong"
+				case "wrong sequence":
+					result.ClientSeq++
+				case "rejected":
+					result.Outcome = &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{Message: "refused"}}
+				}
+				return &leapmuxv1.ExecuteLayoutCommandsResponse{Rev: 3, Results: []*leapmuxv1.LayoutCommandResult{result}}, nil
+			})
+			call := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{ClientID: "test:layout"}}
+			results, err := call.placementReceipts([]*leapmuxv1.LayoutCommand{{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{TargetTileId: "target"}}}})
+			require.Len(t, requests, 1)
+			switch scenario {
+			case "replay":
+				require.NoError(t, err)
+				assert.Equal(t, "s", results[0].GetCommitted().MovedTabPosition)
+				assert.Equal(t, uint32(3), results[0].GetCommitted().DetachedLinkCount)
+			case "rejected":
+				require.NoError(t, err)
+				assert.ErrorContains(t, layoutCommandError(results[0]), "refused")
+			default:
+				require.Error(t, err)
+				assert.Empty(t, results)
+			}
+		})
+	}
 }

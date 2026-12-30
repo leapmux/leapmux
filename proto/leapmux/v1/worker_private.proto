@@ -26,6 +26,9 @@ service WorkerPrivateService {
   rpc PrepareCheckoutPin(PrepareCheckoutPinRequest) returns (PrepareCheckoutPinResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
+  rpc ResolveSidebarLocations(ResolveSidebarLocationsRequest) returns (ResolveSidebarLocationsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
   rpc ResolveCheckoutPins(ResolveCheckoutPinsRequest) returns (ResolveCheckoutPinsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
   }
@@ -243,6 +246,18 @@ message WatchWorkerPrivateEventsRequest {
   string priority_tab_id = 6;
   string checkpoint_id = 7;
   string worker_boot_id = 8;
+}
+
+message SidebarLocationKey {
+  string path = 1;
+  bool checkout = 2;
+}
+message ResolveSidebarLocationsRequest {
+  string workspace_id = 1;
+  repeated SidebarLocationKey locations = 2;
+}
+message ResolveSidebarLocationsResponse {
+  repeated bytes location_ids = 1;
 }
 
 message PrepareCheckoutPinRequest { string path = 1; }

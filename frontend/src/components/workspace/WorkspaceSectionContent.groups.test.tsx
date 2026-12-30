@@ -14,6 +14,7 @@ import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expand
 import { resetWorkspaceListStateForTests, setSectionFilterQuery, toggleSectionFilter } from './workspaceListState'
 import { isWorkspaceGroupCollapsed, setWorkspaceGroupCollapsed } from './workspaceRepositories'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
+import { createWorkspaceTabOrder } from './workspaceTabOrder'
 
 const drag = vi.hoisted(() => ({ ids: [] as readonly string[], active: undefined as undefined | (() => unknown), data: new Map<string, any>(), mounted: [] as string[] }))
 vi.mock('@thisbeyond/solid-dnd', () => ({
@@ -64,7 +65,7 @@ function open(first: Record<string, WorkspaceGroupKey>, more: Partial<WorkspaceS
       getTabsForWorkspace={id => tabs.filter(tab => tab.workspaceId === id)}
       getTabMru={() => undefined}
       displayedTabKey={null}
-      getTileOrderForWorkspace={() => []}
+      getWorkspaceTabOrder={id => createWorkspaceTabOrder({ workspaceId: id, get tabs() { return props.getTabsForWorkspace?.(id) ?? tabs.filter(tab => tab.workspaceId === id) }, repoGitStore: props.repoGitStore ?? createRepoGitStore() })}
       onTabClick={noop}
       tabItemOps={{ get sidebarFocusRequest() { return focusRequest() } }}
       isLocalWorkerFn={() => false}

@@ -4,8 +4,8 @@ import { readViewportRect } from '~/lib/visualViewport'
 export { readViewportRect, type ViewportRect } from '~/lib/visualViewport'
 
 export interface PopoverPositionOptions {
-  /** 'auto' = flip upward if clipped; 'above' = always position above trigger */
-  placement?: 'auto' | 'above'
+  /** Prefer below, force above, or use a free side for a submenu. */
+  placement?: 'auto' | 'above' | 'beside'
   /** The edge of the anchor that the same edge of the popover lines up with: its left ('start', the default) or its right ('end'). */
   align?: 'start' | 'end'
   /** Pixel gap between trigger and popover (default: 0) */
@@ -64,6 +64,19 @@ export function calcPopoverPosition(
   const width = Math.max(rect.width, popover.offsetWidth)
   const height = Math.max(rect.height, popover.offsetHeight)
   const viewport = readViewportRect()
+
+  if (placement === 'beside') {
+    const right = triggerRect.right + offset
+    const left = triggerRect.left - width - offset
+    if (right + width <= viewport.right || left >= viewport.left) {
+      const side = right + width <= viewport.right ? right : left
+      return {
+        left: clampToSpan(side + xOffset, width, viewport.left, viewport.right),
+        top: clampToSpan(triggerRect.top + yOffset, height, viewport.top, viewport.bottom),
+        flipped: false,
+      }
+    }
+  }
 
   let top: number
   let flipped = false

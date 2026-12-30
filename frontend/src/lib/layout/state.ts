@@ -21,7 +21,18 @@ export interface LayoutCheckoutPin {
   readonly workerId: string
 }
 
+export interface LayoutLocation {
+  readonly workerId: string
+  readonly locationId: Uint8Array
+}
+
+export function locationKey(id: Uint8Array): string {
+  return String.fromCharCode(...id)
+}
+
 export interface LayoutWorkspace {
+  readonly locationsArranged: boolean
+  readonly locationRanks: readonly LayoutLocation[]
   readonly workspaceId: string
   readonly rootNodeId: string
   readonly pins: readonly LayoutCheckoutPin[]
@@ -61,6 +72,7 @@ export interface LayoutTab {
   readonly position: string
   readonly pinned: boolean
   readonly parentTabId: string
+  readonly createdRev: bigint
   readonly parentRev: bigint
   readonly nativeRootAgentId: string
   readonly attentionMode: TabAttentionMode
@@ -106,6 +118,8 @@ export function workspaceFromProto(rec: WorkspaceLayoutSummary): LayoutWorkspace
   return {
     workspaceId: rec.workspaceId,
     rootNodeId: rec.rootNodeId,
+    locationsArranged: rec.locationsArranged,
+    locationRanks: rec.locationRanks.map(({ workerId, locationId }) => ({ workerId, locationId })),
     pins: rec.pins.map(p => ({ pinId: p.pinId, workerId: p.workerId })),
   }
 }
@@ -152,6 +166,7 @@ export function tabFromProto(rec: LayoutTabRecord): LayoutTab | null {
     position: rec.position,
     pinned: rec.pinned,
     parentTabId: rec.parentTabId,
+    createdRev: rec.createdRev,
     parentRev: rec.parentRev,
     nativeRootAgentId: rec.nativeRootAgentId,
     attentionMode: effectiveTabAttentionMode({ attentionMode: rec.attentionMode }),
@@ -214,24 +229,25 @@ export function sliceLayoutState(state: LayoutState, workspaceId: string): Layou
   }
 }
 
-/**
- * The live layout with the layouts of archived workspaces, which the Hub does not push. The
- * live layout wins for a workspace that both hold. Without an archived layout, the result is
- * the live layout itself.
- */
-export function withArchivedLayouts(live: LayoutState | null, archived: readonly LayoutState[]): LayoutState | null {
-  const added = live === null
-    ? []
-    : archived.filter(layout => layout.userId === live.userId && !Object.keys(layout.workspaces).some(id => live.workspaces[id]))
-  if (live === null || added.length === 0)
+/** A newer section list can archive a workspace before the stream removes its old graph. */
+export function withArchivedLayouts(live: LayoutState | null, archived: readonly LayoutState[], archivedIds?: ReadonlySet<string>): LayoutState | null {
+  if (!live)
+    return null
+  const stale = archivedIds && Object.keys(live.workspaces).some(id => archivedIds.has(id))
+  const active = <T extends { workspaceId: string }>(rows: Readonly<Record<string, T>>) => stale
+    ? Object.fromEntries(Object.entries(rows).filter(([, row]) => !archivedIds.has(row.workspaceId)))
+    : rows
+  const workspaces = active(live.workspaces)
+  const added = archived.filter(layout => layout.userId === live.userId && !Object.keys(layout.workspaces).some(id => workspaces[id]))
+  if (!stale && added.length === 0)
     return live
-  const all = [...added, live]
+  // A transferred tab always belongs to the live destination.
   return {
     userId: live.userId,
     rev: live.rev,
-    workspaces: Object.assign({}, ...all.map(layout => layout.workspaces)),
-    nodes: Object.assign({}, ...all.map(layout => layout.nodes)),
-    floatingWindows: Object.assign({}, ...all.map(layout => layout.floatingWindows)),
-    tabs: Object.assign({}, ...all.map(layout => layout.tabs)),
+    workspaces: Object.assign({}, ...added.map(layout => layout.workspaces), workspaces),
+    nodes: Object.assign({}, ...added.map(layout => layout.nodes), active(live.nodes)),
+    floatingWindows: Object.assign({}, ...added.map(layout => layout.floatingWindows), active(live.floatingWindows)),
+    tabs: Object.assign({}, ...added.map(layout => layout.tabs), active(live.tabs)),
   }
 }

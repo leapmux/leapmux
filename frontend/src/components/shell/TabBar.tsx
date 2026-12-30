@@ -4,12 +4,10 @@ import type { TileActions } from './TileActionsMenu'
 import type { Launcher } from './useLauncher'
 import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { DragAxis, GuardedDragRow } from '~/lib/dragRow'
 import type { StartInlineRenameOptions } from '~/lib/inlineRenameSession'
 import type { StripItem } from '~/stores/draftStrip'
 import type { Tab, TabItemOps } from '~/stores/tab.types'
 import type { WorkerBrowserInfo } from '~/stores/workerBrowserInfo.store'
-import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Check from 'lucide-solid/icons/check'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
@@ -20,8 +18,7 @@ import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show } from 'solid-js'
-import { DragHandle } from '~/components/common/DragHandle'
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { createContextMenuAnchor, DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { TabRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
@@ -38,8 +35,6 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { attachDragActivators } from '~/lib/dragActivators'
-import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createInlineRenameSession } from '~/lib/inlineRenameSession'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import { optionalProp } from '~/lib/optionalProp'
@@ -52,10 +47,8 @@ import { menuSectionHeader } from '~/styles/shared.css'
 import { useAgentTabHover } from './agentTabHover'
 import { LAUNCH_MODE_ICONS } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
-import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import { PanelLeftFilled, PanelRightFilled } from './SidebarIcons'
 import * as styles from './TabBar.css'
-import { useTabDrag } from './TabDragContext'
 import { TabSheet } from './TabSheet'
 import { terminalStatusClassList } from './terminalStatus'
 import { TileActionsMenu } from './TileActionsMenu'
@@ -165,21 +158,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const browserDisabledReason = () => browserUnavailableReason(props.newTab.browserInfo)
   const moreMenuLoading = () => Boolean(props.newTab.newShellLoading || props.newTab.newAgentLoadingProvider)
 
-  // Cross-tile drag context (may not be available on mobile single-tile layout)
-  let crossTileDrag: ReturnType<typeof useTabDrag> | undefined
-  try {
-    crossTileDrag = useTabDrag()
-  }
-  catch { /* not wrapped in provider */ }
-
-  const isDropTarget = () => {
-    if (!crossTileDrag)
-      return false
-    const overTile = crossTileDrag.dragOverTileId()
-    const srcTile = crossTileDrag.dragSourceTileId()
-    return overTile === props.tileId && srcTile !== props.tileId
-  }
-
   let tabListRef: HTMLDivElement | undefined
   const tapController = createTabTapController()
   onCleanup(() => tapController.dispose())
@@ -189,9 +167,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
    *
    * This strip is where that matters most: a row holds the inline rename
    * `<input>`, so remounting it mid-rename destroys the element the user is
-   * typing into, and it holds `createSortable`'s drag handle.
+   * typing into.
    */
-  const { keys: ids, byKey: tabByKey } = createKeyedRows(() => props.tabs, tabKey)
+  const { byKey: tabByKey } = createKeyedRows(() => props.tabs, tabKey)
 
   const realSelection = createMemo(() => {
     const key = props.activeTabKey
@@ -252,7 +230,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
     scroller: sheetScroller,
     rowHeight: styles.sheetRowHeight,
     // Always include the pinned divider so its height stays in the document.
-    retain: () => [selectedKey(), roving(), lastPinnedKey(), renameSession.editingKey(), crossTileDrag?.draggedTabKey()],
+    retain: () => [selectedKey(), roving(), lastPinnedKey(), renameSession.editingKey()],
   })
   // Scroll only this tile. scrollIntoView on a tab can also move the
   // surrounding workspace or floating window.
@@ -347,70 +325,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
     onCleanup(() => tabListRef?.removeEventListener('wheel', handleWheel))
   })
 
-  // Zone droppable for cross-tile drops (drop target for the whole tab bar area)
-  // May fail if DragDropProvider context isn't available (e.g. during rapid tab creation)
-  let zoneDroppable: ReturnType<typeof createDroppable> | undefined
-  try {
-    // oxlint-disable-next-line solid/reactivity -- stable identifier for createDroppable
-    zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`, {
-      get workspaceId() {
-        return props.workspaceId
-      },
-    })
-  }
-  catch { /* DragDropProvider context not available */ }
-
-  /**
-   * Per-row DnD wiring, created by `rowSetup` in the FOR-ROW owner — outside
-   * the `<Show>` — because the guarded body activators are a `createEffect`
-   * and an effect created inside the Show's children evaluation is torn down
-   * by a lookup flicker, mid-gesture. (The grip's activators live in the
-   * `DragHandle` component, which owns its own scope and is safe.)
-   *
-   * The drag row itself comes from the guarded factory (`~/lib/dragRow.ts`),
-   * which owns the activation-split protocol; the context-menu anchor is
-   * created unconditionally so the ErrorBoundary fallbacks keep their menus
-   * even when the sortable context is unavailable.
-   */
-  interface TabRowDnd {
-    /** The guarded drag row: node-only ref, split activators, transform style. */
-    row: GuardedDragRow
-    /** Row-element anchor: the context menu and the guarded body activators. */
-    rowEl: () => HTMLElement | undefined
-    setRowEl: (el: HTMLElement) => void
-  }
-
-  // ONE factory serves two surfaces of different axes: the desktop strip is a
-  // row and the mobile sheet is a column, so each passes its own. A row that
-  // travelled on both would reach past its container and raise the scrollbar of
-  // the other axis.
-  const setupTabRowDnd = (axis: DragAxis) => (key: string): TabRowDnd | undefined => {
-    if (key.startsWith('draft:'))
-      return undefined
-    const [rowEl, setRowEl] = createContextMenuAnchor()
-    // The key is the row's identity for the whole of its life now, so the
-    // sortable id is fixed at creation rather than re-derived from a `Tab`
-    // the row no longer owns. Created HERE, in the for-row owner, so it
-    // outlives a tick where the lookup misses.
-    // `SectionDragContext` reads this data to keep a drag in its own pin group.
-    // Getters, because the row stays mounted when the user pins the tab.
-    const row = createGuardedSortableRow(key, {
-      get tileId() {
-        return props.tileId
-      },
-      get workspaceId() {
-        return props.workspaceId
-      },
-      get pinned() {
-        return Boolean(tabByKey().get(key)?.pinned)
-      },
-    }, axis)
-    // Mouse-only activation on the row body; the grip carries the raw
-    // handlers, so touch drags start there and nowhere else.
-    attachDragActivators(rowEl, row.bodyActivators, { touch: 'block' })
-    return { row, rowEl, setRowEl }
-  }
-
   function restoreFocusAfterClose(trigger: HTMLElement) {
     if (document.activeElement !== trigger)
       return () => {}
@@ -447,9 +361,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
     layout: 'strip' | 'sheet'
     rowClass: string
     rowTestId: string
-    gripTestId: string
-    /** The sheet shows its grip standing; the strip hides it under a fine pointer. */
-    gripVisibility: 'auto' | 'always'
     menuTestId: string
     /** What a click or Enter does: select the tab, and on the sheet close it too. */
     activate: () => void
@@ -460,7 +371,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   }
 
   // `tab` is an ACCESSOR, not a value: the row outlives any single `Tab` object
-  // now that the `<For>` keys on `ids()`, so every field has to be read through
+  // now that the list groups rows by tab key, so every field has to be read through
   // it to stay live. Reading it once here would freeze the row at whatever the
   // tab looked like when it mounted.
   const renderTabIcon = (tab: () => Tab, closing: () => boolean) => (
@@ -473,54 +384,31 @@ export const TabBar: Component<TabBarProps> = (props) => {
     </span>
   )
 
-  const renderTabRow = (tab: () => Tab, dnd: TabRowDnd | undefined, surface: TabRowSurface) => {
+  const renderTabRow = (tab: () => Tab, surface: TabRowSurface) => {
     const [keyboardTarget, setKeyboardTarget] = createSignal<HTMLButtonElement>()
-    const row = dnd?.row
+    const [rowEl, setRowEl] = createContextMenuAnchor()
     const details = createMemo(() => tabDetails(tab(), props.childCount(tab())))
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
     const bindHover = useAgentTabHover(tab, details, surface.layout, () =>
-      isClosing() || !!row?.isActiveDraggable || renameSession.editingKey() === tabKey(tab())
+      isClosing() || renameSession.editingKey() === tabKey(tab())
       || (surface.layout === 'sheet' && props.mobile?.overlay() !== 'sheet'))
-    // Suppress the trailing click that fires on pointerup after a drag. On the
-    // mobile sheet and touch-grip drags this prevents selecting the dropped tab
-    // or closing the sheet; on desktop strips it avoids duplicate click handling
-    // after pointerdown activation.
-    let wasDragging = false
-    createEffect(() => {
-      if (row?.isActiveDraggable)
-        wasDragging = true
-    })
     const tapHandlers = bindTabRowTapHandlers(tapController, {
       key: () => tabKey(tab()),
       canRename,
       activateOnPointerDown: () => surface.activateOnPointerDown && !renameSession.editingKey(),
-      shouldSuppressClick: () => {
-        if (!wasDragging)
-          return false
-        wasDragging = false
-        return true
-      },
       activate: surface.activate,
       onDoubleTap: () => startEditing(tab(), { focusSync: true }),
     })
     return (
       <div
         ref={(el) => {
-          dnd?.setRowEl(el)
+          setRowEl(el)
           bindHover?.(el)
-          // Node registration only — activation is on the guarded body and
-          // the grip above, never attached wholesale: a touch press on the
-          // row must not reach the drag sensor at all.
-          row?.ref(el)
         }}
         data-selected={selectedKey() === tabKey(tab())}
         aria-selected={selectedKey() === tabKey(tab())}
         class={surface.rowClass}
-        classList={{ [styles.tabDragging]: row?.isActiveDraggable }}
-        style={dnd
-          ? dnd.row.style()
-          : undefined}
         role="group"
         aria-label={details().title}
         data-testid={surface.rowTestId}
@@ -542,15 +430,14 @@ export const TabBar: Component<TabBarProps> = (props) => {
         onAuxClick={surface.onAuxClick}
         onDblClick={tapHandlers.onDblClick}
       >
-        <DragHandle visibility={surface.gripVisibility} activators={() => row?.gripActivators()} testId={surface.gripTestId} />
         <Show
           when={renameSession.editingKey() === tabKey(tab())}
           fallback={(
             <button
               type="button"
               ref={setKeyboardTarget}
-              role="tab"
               data-drag-row-body=""
+              role="tab"
               class={styles.selectTab}
               tabIndex={tabStop(tabKey(tab()))}
               aria-selected={selectedKey() === tabKey(tab())}
@@ -637,9 +524,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
             so it costs the row no layout either way. The optional props are
             omitted, not undefined: absent is what hides each item. */}
         <TabContextMenu
-          {...(dnd?.rowEl !== undefined
-            ? { contextMenuFor: dnd.rowEl, contextMenuKeyboardTarget: keyboardTarget }
-            : {})}
+          contextMenuFor={rowEl}
+          contextMenuKeyboardTarget={keyboardTarget}
           data-testid={surface.menuTestId}
           {...(props.tabItemOps?.onLocateTab
             ? {
@@ -677,12 +563,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
   }
 
   /** A row of the desktop strip. */
-  const renderStripRow = (tab: () => Tab, dnd?: TabRowDnd) => renderTabRow(tab, dnd, {
+  const renderStripRow = (tab: () => Tab) => renderTabRow(tab, {
     layout: 'strip',
     rowClass: styles.tab,
     rowTestId: 'tab',
-    gripTestId: 'tab-drag-handle',
-    gripVisibility: 'auto',
     menuTestId: 'tab-bar-tab-menu',
     activate: () => handleTabChange(tabKey(tab())),
     activateOnPointerDown: true,
@@ -697,12 +581,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
   })
 
   /** A row of the mobile tab sheet. */
-  const renderSheetRow = (tab: () => Tab, dnd?: TabRowDnd) => renderTabRow(tab, dnd, {
+  const renderSheetRow = (tab: () => Tab) => renderTabRow(tab, {
     layout: 'sheet',
     rowClass: styles.sheetRow,
     rowTestId: 'tab-sheet-row',
-    gripTestId: 'tab-sheet-drag-handle',
-    gripVisibility: 'always',
     menuTestId: 'tab-sheet-row-menu',
     activate: () => {
       props.mobile?.onCloseSheet()
@@ -711,7 +593,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
     activateOnPointerDown: false,
   })
 
-  const renderItem = (item: () => StripItem, axis: DragAxis, dnd?: TabRowDnd) => {
+  const renderItem = (item: () => StripItem, axis: 'x' | 'y') => {
     const current = item()
     if (current.kind === 'crdt') {
       const tab = () => (item() as Extract<StripItem, { kind: 'crdt' }>).tab
@@ -719,8 +601,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
       return (
         <>
           {axis === 'x'
-            ? renderStripRow(tab, dnd)
-            : renderSheetRow(tab, dnd)}
+            ? renderStripRow(tab)
+            : renderSheetRow(tab)}
           <Show when={lastPinnedKey() === key}>
             <div
               class={axis === 'x'
@@ -761,9 +643,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
           }
         }}
       >
-        <Show when={axis === 'y'}>
-          <span class={styles.sheetGripSpacer} aria-hidden="true" />
-        </Show>
         <button
           class={styles.selectTab}
           type="button"
@@ -812,9 +691,9 @@ export const TabBar: Component<TabBarProps> = (props) => {
 
   const SheetRows = () => (
     <>
-      <KeyedFor each={sheet.keys()} lookup={key => rows.byKey().get(key)} rowSetup={setupTabRowDnd('y')}>
-        {(tab, key, dnd) => {
-          const row = renderItem(tab, 'y', dnd)
+      <KeyedFor each={sheet.keys()} lookup={key => rows.byKey().get(key)}>
+        {(tab, key) => {
+          const row = renderItem(tab, 'y')
           return (
             <>
               <RowGap height={sheet.before(key)} />
@@ -946,12 +825,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
               role="tablist"
               ref={(el) => {
                 tabListRef = el
-                zoneDroppable?.(el)
               }}
               class={styles.tabList}
-              classList={{
-                [styles.tabListDropTarget]: isDropTarget(),
-              }}
               data-testid="tab-list"
               onDblClick={(e: MouseEvent) => {
                 const target = e.target as HTMLElement
@@ -960,25 +835,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
                 props.newTab.onNewAgentAdvanced?.()
               }}
             >
-              <ErrorBoundary fallback={(
-                // No sortable: this fallback exists to render the strip when the drag
-                // machinery is what threw, so it must not touch it. The menu
-                // anchor survives — setupTabRowDnd creates it unconditionally.
-                <KeyedFor each={rows.keys()} lookup={key => rows.byKey().get(key)} rowSetup={setupTabRowDnd('x')}>
-                  {(tab, _key, dnd) => renderItem(tab, 'x', dnd)}
-                </KeyedFor>
-              )}
-              >
-                <SortableProvider ids={ids()}>
-                  <KeyedFor
-                    each={rows.keys()}
-                    lookup={key => rows.byKey().get(key)}
-                    rowSetup={setupTabRowDnd('x')}
-                  >
-                    {(tab, _key, dnd) => renderItem(tab, 'x', dnd)}
-                  </KeyedFor>
-                </SortableProvider>
-              </ErrorBoundary>
+              <KeyedFor each={rows.keys()} lookup={key => rows.byKey().get(key)}>
+                {tab => renderItem(tab, 'x')}
+              </KeyedFor>
+
             </div>
 
             <Show when={props.newTab.showAddButton}>
@@ -1220,7 +1080,15 @@ export const TabBar: Component<TabBarProps> = (props) => {
           <TabSheet
             open={() => mobile().overlay() === 'sheet'}
             onClose={mobile().onCloseSheet}
-            tileId={props.tileId}
+            onArrange={chipTab() && props.tabItemOps?.onLocateTab
+              ? () => {
+                  const tab = chipTab()
+                  if (tab) {
+                    mobile().onCloseSheet()
+                    props.tabItemOps?.onLocateTab?.(tab)
+                  }
+                }
+              : undefined}
             tabCount={() => items().length}
             scrollerRef={setSheetScroller}
             recovery={props.launcher && <PendingLaunches launcher={props.launcher} />}
@@ -1229,11 +1097,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               when={items().length > 0}
               fallback={<div class={styles.sheetEmpty}>No tabs</div>}
             >
-              <ErrorBoundary fallback={<SheetRows />}>
-                <SortableProvider ids={sheet.keys().filter(key => !key.startsWith('draft:'))}>
-                  <SheetRows />
-                </SortableProvider>
-              </ErrorBoundary>
+              <SheetRows />
             </Show>
           </TabSheet>
         )}

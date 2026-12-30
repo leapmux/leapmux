@@ -46,8 +46,8 @@ function baseState(): LayoutState {
     ...emptyLayoutState('user-1'),
     rev: 1n,
     workspaces: {
-      'ws-1': { workspaceId: 'ws-1', rootNodeId: 'root-1', pins: [] },
-      'ws-2': { workspaceId: 'ws-2', rootNodeId: 'root-2', pins: [] },
+      'ws-1': { workspaceId: 'ws-1', rootNodeId: 'root-1', pins: [], locationsArranged: false, locationRanks: [] },
+      'ws-2': { workspaceId: 'ws-2', rootNodeId: 'root-2', pins: [], locationsArranged: false, locationRanks: [] },
     },
     nodes: {
       'root-1': {
@@ -87,6 +87,44 @@ function baseState(): LayoutState {
 }
 
 describe('applyLayoutCommand', () => {
+  it.each(['tile', 'grid', 'window', 'split window'])('preserves a changed %s after an empty review', (source) => {
+    const split = (tileId: string) => create(LayoutCommandSchema, { kind: {
+      case: 'splitTile',
+      value: { tileId, direction: SplitDirection.HORIZONTAL, childAId: 'left', childBId: 'right', ratios: [0.5, 0.5] },
+    } })
+    let state = { ...baseState(), tabs: {} } as LayoutState
+    let command
+    let tileId = 'left'
+    if (source === 'tile') {
+      state = applyLayoutCommand(state, split('root-1'))!
+      command = create(LayoutCommandSchema, { kind: { case: 'closeTile', value: { tileId, enforceExpectedPhysicalTabs: true } } })
+    }
+    else if (source === 'grid') {
+      state = applyLayoutCommand(state, create(LayoutCommandSchema, { kind: {
+        case: 'makeGrid',
+        value: { tileId: 'root-1', rows: 1, cols: 2, cells: [{ nodeId: 'left', position: '0,0' }, { nodeId: 'right', position: '0,1' }] },
+      } }))!
+      command = create(LayoutCommandSchema, { kind: { case: 'replaceGridWithLeaf', value: { gridNodeId: 'root-1', enforceExpectedPhysicalTabs: true } } })
+    }
+    else {
+      tileId = 'floating'
+      state = applyLayoutCommand(state, create(LayoutCommandSchema, { kind: {
+        case: 'addFloatingWindow',
+        value: { windowId: 'window', workspaceId: 'ws-1', rootNodeId: tileId, width: 400, height: 300, opacity: 1 },
+      } }))!
+      command = create(LayoutCommandSchema, { kind: { case: 'closeFloatingWindow', value: { windowId: 'window', expectedWorkspaceId: 'ws-1', expectedRootTileId: tileId, enforceExpectedPhysicalTabs: true } } })
+    }
+    expect(state.nodes[tileId]?.kind).toBe(NodeKind.LEAF)
+    if (source === 'split window') {
+      state = applyLayoutCommand(state, split(tileId))!
+      expect(state.nodes[tileId]?.kind).toBe(NodeKind.SPLIT)
+    }
+    else {
+      state = { ...state, tabs: { arrival: makeLayoutTab({ tabId: 'arrival', tileId, workspaceId: 'ws-1' }) } }
+    }
+    expect(applyLayoutCommand(state, command)).toBe(state)
+  })
+
   it('returns null when state is null', () => {
     const cmd = create(LayoutCommandSchema, {
       kind: {
@@ -261,8 +299,8 @@ describe('applyLayoutCommand', () => {
     expect(collapsed.tabs['t-2']?.tileId).toBe('root-1')
     expect(collapsed.tabs['t-1']?.tileId).toBe('root-1')
     expect(collapsed.tabs['t-3']?.tileId).toBe('root-1')
-    expect(collapsed.tabs['t-2']!.position < collapsed.tabs['t-3']!.position).toBe(true)
-    expect(collapsed.tabs['t-3']!.position < collapsed.tabs['t-1']!.position).toBe(true)
+    for (const tab of Object.values(state.tabs))
+      expect(collapsed.tabs[tab.tabId]?.position).toBe(tab.position)
   })
 
   it('supports enclosing-root recursive closeTile with migrateTabsToTileId equal to tileId', () => {
@@ -608,7 +646,6 @@ describe('applyLayoutCommand', () => {
             create(TabPlacementTargetSchema, {
               tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
               tileId: 'new-b',
-              position: 'n',
             }),
           ],
         }),
@@ -645,12 +682,10 @@ describe('applyLayoutCommand', () => {
             create(TabPlacementTargetSchema, {
               tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
               tileId: 'root-1',
-              position: 'n',
             }),
             create(TabPlacementTargetSchema, {
               tab: create(TabIdentSchema, { tabType: TabType.TERMINAL, tabId: 'fw-tab' }),
               tileId: 'fw2-root',
-              position: 'n',
             }),
           ],
         }),
@@ -745,6 +780,7 @@ describe('applyLayoutCommand', () => {
       ...baseState(),
       tabs: {
         ...baseState().tabs,
+        'peer': makeLayoutTab({ tabId: 'peer', parentTabId: 't-1', position: 'n' }),
         't-2': makeLayoutTab({
           tabId: 't-2',
           tabType: TabType.FILE,
@@ -758,6 +794,7 @@ describe('applyLayoutCommand', () => {
         case: 'setTabParent',
         value: create(SetTabParentCommandSchema, {
           tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
+          expectedParent: { workspaceId: 'ws-1', parentRev: 1n, parentTabId: '' },
           parentTabId: 't-1',
         }),
       },
@@ -814,14 +851,9 @@ describe('applyLayoutCommand', () => {
       kind: {
         case: 'reorderTabs',
         value: create(ReorderTabsCommandSchema, {
-          tileId: 'root-1',
-          placements: [
-            create(TabPlacementTargetSchema, {
-              tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
-              tileId: 'root-1',
-              position: 'g',
-            }),
-          ],
+          workspaceId: 'ws-1',
+          source: { tab: { tabType: TabType.FILE, tabId: 't-2' }, parentTabId: 't-1', parentRev: 2n },
+          anchor: { tab: { tabType: TabType.AGENT, tabId: 'peer' }, parentTabId: 't-1', parentRev: 1n },
         }),
       },
     }))!
@@ -833,6 +865,9 @@ describe('applyLayoutCommand', () => {
         case: 'moveTab',
         value: create(MoveTabCommandSchema, {
           tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
+          sourceWorkspaceId: 'ws-1',
+          sourceTileId: 'root-1',
+          targetWorkspaceId: 'ws-2',
           targetTileId: 'root-2',
           clearSeparatedParents: false,
         }),
@@ -845,6 +880,9 @@ describe('applyLayoutCommand', () => {
         case: 'moveTab',
         value: create(MoveTabCommandSchema, {
           tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
+          sourceWorkspaceId: 'ws-1',
+          sourceTileId: 'root-1',
+          targetWorkspaceId: 'ws-2',
           targetTileId: 'root-2',
           clearSeparatedParents: true,
         }),
@@ -944,7 +982,6 @@ describe('applyLayoutCommand', () => {
             create(TabPlacementTargetSchema, {
               tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
               tileId: 'a',
-              position: 'n',
             }),
           ],
         }),
@@ -987,7 +1024,6 @@ describe('applyLayoutCommand', () => {
             create(TabPlacementTargetSchema, {
               tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 't-1' }),
               tileId: 'g-a',
-              position: 'n',
             }),
           ],
         }),
@@ -1034,6 +1070,7 @@ describe('applyLayoutCommand', () => {
           position: 'p',
           pinned: false,
           parentTabId: 't-1',
+          createdRev: 0n,
           parentRev: 1n,
           nativeRootAgentId: '',
           attentionMode: TabAttentionMode.NORMAL,
@@ -1047,6 +1084,7 @@ describe('applyLayoutCommand', () => {
           position: 'q',
           pinned: false,
           parentTabId: 't-1',
+          createdRev: 0n,
           parentRev: 1n,
           nativeRootAgentId: '',
           attentionMode: TabAttentionMode.MUTED,
@@ -1060,6 +1098,7 @@ describe('applyLayoutCommand', () => {
           position: 'r',
           pinned: false,
           parentTabId: '',
+          createdRev: 0n,
           parentRev: 0n,
           nativeRootAgentId: 't-1',
           attentionMode: TabAttentionMode.NORMAL,
@@ -1105,6 +1144,7 @@ describe('applyLayoutCommand', () => {
         case: 'setTabParent',
         value: create(SetTabParentCommandSchema, {
           tab: create(TabIdentSchema, { tabType: TabType.AGENT, tabId: 'c-del' }),
+          expectedParent: { workspaceId: 'ws-1', parentRev: 1n, parentTabId: 't-1' },
           parentTabId: '',
         }),
       },
@@ -1116,6 +1156,7 @@ describe('applyLayoutCommand', () => {
         case: 'setTabParent',
         value: create(SetTabParentCommandSchema, {
           tab: create(TabIdentSchema, { tabType: TabType.TERMINAL, tabId: 'c-mut' }),
+          expectedParent: { workspaceId: 'ws-1', parentRev: 1n, parentTabId: 't-1' },
           parentTabId: '',
         }),
       },

@@ -43,6 +43,33 @@ func (s *userSyncStore) EnsureAndBumpRev(ctx context.Context, userID userid.User
 	return uint64(rev), nil
 }
 
+func (s *userSyncStore) GetLastLayoutRev(ctx context.Context, userID userid.UserID) (uint64, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return 0, store.ErrInvalidArgument
+	}
+	rev, err := s.conn.q.GetLastLayoutRev(ctx, owner)
+	if err != nil {
+		return 0, mapErr(err)
+	}
+	return uint64(rev), nil
+}
+
+func (s *userSyncStore) MarkLayoutRev(ctx context.Context, userID userid.UserID) error {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok {
+		return store.ErrInvalidArgument
+	}
+	n, err := s.conn.q.MarkLayoutRev(ctx, owner)
+	if err != nil {
+		return mapErr(err)
+	}
+	if n != 1 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 func (s *userSyncStore) GetRev(ctx context.Context, userID userid.UserID) (uint64, error) {
 	owner, ok := userid.OwnerFilter(userID)
 	if !ok {

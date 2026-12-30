@@ -39,7 +39,7 @@ async function listed(page: Page): Promise<string[]> {
 
 async function chooseSortBy(page: Page, testId: string): Promise<void> {
   const header = section(page)
-  const sortBy = page.getByTestId('sidebar-sort-by').filter({ visible: true })
+  const sortBy = page.getByTestId('sidebar-sort-workspace').filter({ visible: true })
   await clickRowMenuItem(null, header.getByTestId('sidebar-section-menu-workspaces_in_progress'), sortBy)
   await page.getByTestId(testId).click()
   await page.keyboard.press('Escape')

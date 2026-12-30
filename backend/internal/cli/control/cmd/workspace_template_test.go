@@ -22,7 +22,10 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
+	"github.com/leapmux/leapmux/internal/util/lexorank"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -574,6 +577,38 @@ func TestWorkspaceApplyRejectsDirectoryAliasesOnWorkerOverride(t *testing.T) {
 	}
 }
 
+// A successful Worker publication appears in the next layout snapshot.
+func recordTemplatePublication(state *leapmuxv1.LayoutStateSnapshot, creation *leapmuxv1.TabCreation, kind leapmuxv1.TabType) {
+	var last string
+	for _, row := range state.Tabs {
+		if row.WorkspaceId == creation.Placement.WorkspaceId && !row.Pinned {
+			last = max(last, row.Position)
+		}
+	}
+	state.Tabs = append(state.Tabs, &leapmuxv1.LayoutTabRecord{
+		Tab: &leapmuxv1.TabIdent{TabId: creation.TabId, TabType: kind}, WorkerId: "worker-A",
+		WorkspaceId: creation.Placement.WorkspaceId, TileId: creation.Placement.GetTileId(),
+		Position: lexorank.After(last),
+	})
+}
+
+func recordTemplateCalls(hub *recordingHub, dispatcher *creationPublicationDispatcher) {
+	hub.layoutOf = func([]string) (*leapmuxv1.LayoutStateSnapshot, error) {
+		state := proto.CloneOf(hub.layout)
+		for _, call := range dispatcher.recorded() {
+			switch req := call.in.(type) {
+			case *leapmuxv1.OpenAgentRequest:
+				recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_AGENT)
+			case *leapmuxv1.OpenTerminalRequest:
+				recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+			case *leapmuxv1.RegisterTabPayloadRequest:
+				recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_FILE)
+			}
+		}
+		return state, nil
+	}
+}
+
 func TestWorkspaceApplyUsesTheOverrideWorkersDirectoryCatalog(t *testing.T) {
 	const workspaceID = "ws-1"
 	state := newStateBuilder().workspace(workspaceID, "root-1").leafNode("root-1", "", "m").st
@@ -599,6 +634,7 @@ func TestWorkspaceApplyUsesTheOverrideWorkersDirectoryCatalog(t *testing.T) {
 				return nil, err
 			}
 			opens++
+			recordTemplatePublication(state, request.Creation, leapmuxv1.TabType_TAB_TYPE_AGENT)
 			assert.Equal(t, []string{"/extra one ", "/extra,two"}, request.GetLaunch().GetAdditionalDirs())
 			return &leapmuxv1.OpenAgentResponse{
 				Agent:       &leapmuxv1.AgentInfo{Id: request.GetCreation().GetTabId(), WorkerId: "worker-A"},
@@ -776,6 +812,7 @@ func TestWorkspaceApply_PopulatesTabAttentionMode(t *testing.T) {
 		},
 	}
 	worker := &creationPublicationDispatcher{}
+	recordTemplateCalls(hub, worker)
 	startSpawnIPC(t, hub, worker)
 
 	const template = `tabs:
@@ -801,8 +838,7 @@ func TestWorkspaceApply_PopulatesTabAttentionMode(t *testing.T) {
 	}
 }
 
-// The template opens its tabs in order, so the order must be that of the tab
-// bar. A pinned tab comes first there, whatever its position is.
+// A template exports pinned tabs first, regardless of their ranks.
 func TestWorkspaceExport_ListsPinnedTabsFirst(t *testing.T) {
 	first, pinned := fullTestID("export-unpinned"), fullTestID("export-pinned")
 	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
@@ -844,11 +880,28 @@ func TestWorkspaceApplyPinsTabs(t *testing.T) {
   - {type: terminal, title: First pin, pinned: true}
   - {type: terminal, title: Second pin, pinned: true}
 `
-	setup := func(t *testing.T, onPin func(pin int) *leapmuxv1.LayoutCommandResult) (f tabCloseLayoutFixture, args []string, titles map[string]string) {
+	setup := func(t *testing.T, race string, onPin func(pin int) *leapmuxv1.LayoutCommandResult) (f tabCloseLayoutFixture, args []string, titles map[string]string) {
 		t.Helper()
 		f = newTabCloseLayoutFixture(t)
 		workerID := storetest.SeedWorker(t, f.store, f.owner.String()).ID
 		titles = map[string]string{}
+		var peer string
+		if race != "" {
+			peer = f.addWorkspace(t, "peer-root")
+		}
+		transfer := func(tab *leapmuxv1.TabIdent) error {
+			result, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+				Owner: f.owner, PrincipalID: f.owner.String(), ClientID: "other:layout",
+				Commands: []*leapmuxv1.LayoutCommandEnvelope{{ClientSeq: 1, IdempotencyKey: "transfer", Command: &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, SourceWorkspaceId: f.workspaceID, SourceTileId: f.rootNodeID, TargetWorkspaceId: peer, TargetTileId: "peer-root"}}}}},
+			})
+			if err != nil {
+				return err
+			}
+			if result.GetResults()[0].GetCommitted() == nil {
+				return errors.New("the Hub refused the peer transfer")
+			}
+			return nil
+		}
 		hub, _ := f.engineHub(t, workerID)
 		execute := hub.onExecuteCommand
 		pins := 0
@@ -856,11 +909,20 @@ func TestWorkspaceApplyPinsTabs(t *testing.T) {
 			if env.GetCommand().GetSetTabPinned() != nil {
 				assert.Len(t, titles, 3, "the pins wait until every tab is open")
 				pins++
+				if race == "before pin" && pins == 1 {
+					if err := transfer(env.GetCommand().GetSetTabPinned().GetTab()); err != nil {
+						return nil, err
+					}
+				}
 				if result := onPin(pins); result != nil {
 					return result, nil
 				}
 			}
-			return execute(env)
+			result, err := execute(env)
+			if err == nil && race == "after pin" && pins == 2 && env.GetCommand().GetSetTabPinned() != nil {
+				err = transfer(env.GetCommand().GetSetTabPinned().GetTab())
+			}
+			return result, err
 		}
 		worker := &phase3bWorker{fn: func(method string, body []byte) (proto.Message, error) {
 			if method != leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure {
@@ -878,6 +940,11 @@ func TestWorkspaceApplyPinsTabs(t *testing.T) {
 				return nil, err
 			}
 			titles[request.GetCreation().GetTabId()] = request.GetTitle()
+			if race == "unpinned" {
+				if err := transfer(&leapmuxv1.TabIdent{TabId: request.GetCreation().GetTabId(), TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL}); err != nil {
+					return nil, err
+				}
+			}
 			return &leapmuxv1.OpenTerminalResponse{
 				TerminalId: request.GetCreation().GetTabId(), Title: request.GetTitle(), Publication: response.GetPublished(),
 			}, nil
@@ -887,8 +954,24 @@ func TestWorkspaceApplyPinsTabs(t *testing.T) {
 	}
 	commit := func(int) *leapmuxv1.LayoutCommandResult { return nil }
 
+	for _, phase := range []string{"before pin", "after pin", "unpinned"} {
+		t.Run(phase, func(t *testing.T) {
+			f, args, titles := setup(t, phase, commit)
+			input := template
+			if phase == "unpinned" {
+				input = "tabs: [{type: terminal, title: Plain}]"
+			}
+			out := runControlIn(t, input, append(args, "--json")...)
+			assert.Equal(t, cli.ExitCode(cli.CodeConflict), out.Code)
+			rows, err := f.store.Layout().ListTabsByTile(t.Context(), f.owner, "peer-root")
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			assert.Equal(t, phase == "after pin", rows[0].Pinned)
+			assert.Contains(t, titles, rows[0].TabID)
+		})
+	}
 	t.Run("in the order of the template, after every tab is open", func(t *testing.T) {
-		f, args, titles := setup(t, commit)
+		f, args, titles := setup(t, "", commit)
 
 		data := runControlIn(t, template, append(args, "--json")...).Data(t)
 
@@ -909,7 +992,7 @@ func TestWorkspaceApplyPinsTabs(t *testing.T) {
 	})
 
 	t.Run("a refused pin keeps the open tabs and says which step failed", func(t *testing.T) {
-		f, args, _ := setup(t, func(pin int) *leapmuxv1.LayoutCommandResult {
+		f, args, _ := setup(t, "", func(pin int) *leapmuxv1.LayoutCommandResult {
 			if pin == 1 {
 				return nil
 			}
@@ -955,6 +1038,7 @@ func TestWorkspaceTemplateCarriesAScratchTerminal(t *testing.T) {
 				return nil, err
 			}
 			mu.Lock()
+			recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 			opened = append(opened, &req)
 			mu.Unlock()
 			return &leapmuxv1.OpenTerminalResponse{
@@ -1010,6 +1094,7 @@ func TestWorkspaceApply_ResolvesLaunchDefaultProvider(t *testing.T) {
 			},
 		},
 	}
+	recordTemplateCalls(hub, disp.creationPublicationDispatcher)
 	startSpawnIPC(t, hub, disp)
 
 	const template = `tabs:
@@ -1066,6 +1151,7 @@ func TestWorkspaceApply_ResolvesLaunchDefaultProviderWithAdditionalDirs(t *testi
 			if err := proto.Unmarshal(body, &req); err != nil {
 				return nil, err
 			}
+			recordTemplatePublication(state, req.GetCreation(), leapmuxv1.TabType_TAB_TYPE_AGENT)
 			opened = append(opened, &req)
 			return &leapmuxv1.OpenAgentResponse{
 				Agent:       &leapmuxv1.AgentInfo{Id: req.GetCreation().GetTabId(), WorkerId: "worker-A"},
@@ -1096,4 +1182,47 @@ func TestWorkspaceApply_ResolvesLaunchDefaultProviderWithAdditionalDirs(t *testi
 	require.Len(t, opened, 1)
 	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, opened[0].GetLaunch().GetAgentProvider())
 	assert.Equal(t, []string{"/extra"}, opened[0].GetLaunch().GetAdditionalDirs())
+}
+
+func TestWorkspaceApplyInterleavedWorkers(t *testing.T) {
+	for _, pinned := range []bool{false, true} {
+		t.Run(fmt.Sprintf("pinned=%t", pinned), func(t *testing.T) {
+			f := newTabCloseLayoutFixture(t)
+			a := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+			b := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+			f.commit(t, cmdSplitTile(f.rootNodeID, leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL, "left", "right", []float64{.5, .5}))
+			hub, _ := f.engineHub(t, a, b)
+			startSpawnIPC(t, hub, nil)
+			client, err := control.NewClientFromEnv("")
+			require.NoError(t, err)
+			call := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{ClientID: "template:layout"}}
+			opened := []openedTab{
+				{ID: "a1", Type: "terminal", WorkspaceID: f.workspaceID, WorkerID: a, TileID: "left"},
+				{ID: "b1", Type: "terminal", WorkspaceID: f.workspaceID, WorkerID: b, TileID: "right"},
+				{ID: "a2", Type: "terminal", WorkspaceID: f.workspaceID, WorkerID: a, TileID: "left"},
+			}
+			for _, i := range []int{1, 0, 2} {
+				row := &opened[i]
+				creation := f.creation(row.ID, "")
+				creation.Placement.Destination = &leapmuxv1.TabPlacement_TileId{TileId: row.TileID}
+				pub, err := f.engine.PublishTab(t.Context(), f.owner, row.WorkerID, &leapmuxv1.TabPublication{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, Creation: creation, InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}}, allowTabCloseFixtureReach)
+				require.NoError(t, err)
+				require.NotNil(t, pub.GetPublished())
+				row.Position = pub.GetPublished().Position
+			}
+			require.Less(t, opened[1].Position, opened[0].Position)
+			template := []templateTab{{Pinned: pinned}, {Pinned: pinned}, {}}
+			require.NoError(t, pinTemplateTabs(call, f.workspaceID, template, opened))
+			snapshot := indexLayoutSnapshot(f.snapshot(t))
+			for i, tab := range opened {
+				record := snapshot.Tabs[tab.ID]
+				assert.Equal(t, tab.TileID, record.TileId)
+				assert.Equal(t, template[i].Pinned, record.Pinned)
+				assert.Equal(t, tab.Position, record.Position)
+				if i > 0 && template[i-1].Pinned == template[i].Pinned {
+					assert.Less(t, opened[i-1].Position, tab.Position)
+				}
+			}
+		})
+	}
 }

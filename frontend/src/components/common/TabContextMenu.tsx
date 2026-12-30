@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
-import type { AgentRestartAction, Tab, TabItemOps, TabRoleMenu, TabRoleMenuGroup } from '~/stores/tab.types'
+import type { AgentRestartAction, Tab, TabDestination, TabItemOps, TabRoleMenu, TabRoleMenuGroup } from '~/stores/tab.types'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
@@ -37,6 +37,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onTogglePin'?: () => void
   /** Reveal this tab in the sidebar without selecting it. */
   'onLocate'?: () => void
+  'destinations'?: () => readonly TabDestination[]
   /** Start the inline rename. Omit to hide the item. */
   'onRename'?: () => void
   'onChooseParent'?: () => void
@@ -86,6 +87,7 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
   )
   return {
     ...pinState,
+    ...(actions.destinations && { destinations: () => actions.destinations!(tab) }),
     ...(isOrdinary && {
       ...optionalProp('restartAction', isAgentTab(tab)
         ? actions.restartAction?.(tab)
@@ -226,6 +228,8 @@ const RoleSubMenu: Component<{ role: TabRoleMenu, disabled: boolean }> = (props)
  * a right-click that falls through to the browser's own.
  */
 export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
+  const [open, setOpen] = createSignal(false)
+  const destinations = createMemo(() => open() ? props.destinations?.() ?? [] : [])
   const [heldRestart, setHeldRestart] = createSignal<AgentRestartAction>()
   const canRestart = () => {
     const held = heldRestart()
@@ -244,6 +248,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     props.onTogglePin
     || props.onRename
     || props.onLocate
+    || props.destinations
     || props.pop
     || props.onNewWithSameSettings
     || props.onOpenChild
@@ -261,7 +266,10 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     <Show when={hasAnyItem()}>
       <DropdownMenu
         trigger={props.trigger}
-        onBeforeToggle={opening => setHeldRestart(opening ? props.restartAction : undefined)}
+        onBeforeToggle={(opening) => {
+          setOpen(opening)
+          setHeldRestart(opening ? props.restartAction : undefined)
+        }}
         {...optionalProp('contextMenuKeyboardTarget', props.contextMenuKeyboardTarget)}
         {...(props.contextMenuFor !== undefined
           ? { contextMenuFor: props.contextMenuFor }
@@ -294,6 +302,20 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
 
         <Show when={props.onLocate}>
           {locate => <button type="button" role="menuitem" data-testid="tab-menu-locate" onClick={() => locate()()}>Locate in Sidebar</button>}
+        </Show>
+        <Show when={!props.isClosing && destinations().length}>
+          <SubMenu label="Move to Tile" placement={{ placement: 'beside', offset: 8 }} data-testid="tab-menu-move-to-tile" popoverTestId="tab-destinations">
+            <Show when={destinations()[0]?.workspaceTitle}>
+              {title => <DropdownMenuSectionHeader>{title()}</DropdownMenuSectionHeader>}
+            </Show>
+            <For each={destinations()}>
+              {destination => (
+                <button type="button" role="menuitem" data-tile-destination={destination.tileId} onClick={destination.move}>
+                  <DropdownMenuItemContent label={destination.label} detail={destination.detail} />
+                </button>
+              )}
+            </For>
+          </SubMenu>
         </Show>
         <Show when={props.pop}>
           {pop => (

@@ -22,7 +22,8 @@ import { openLocalDraft } from './helpers/localDraft'
 import { withExtraClients } from './helpers/multiClient'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
-import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspace, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
+import { installRpcListeners } from './helpers/timingFixture'
+import { activeWorkspaceId, appMenuTrigger, archiveWorkspaceViaUI, clickWorkspaceMenuItem, createEmptyWorkspace, launcherForTile, loginViaToken, logoutViaUI, openWorkspace, PLATFORM_MOD, primaryDirectoryPath, queuePauseButton, selectScratchFolder, sendMessage, submitLoginForm, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceRow } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
 
 const executeLayoutPath = procedureOf(LayoutService.method.executeLayoutCommands)
@@ -342,19 +343,19 @@ test('keeps separate edits through split, promotion, grid replacement and floati
   await prompt.fill(first)
   await page.getByTestId('split-horizontal').first().click()
   await expect(tiles(page)).toHaveCount(2)
-  await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
+  await expect((await launcherForTile(tiles(page).first())).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
   await tiles(page).nth(1).getByTestId('close-tile').click()
   await expect(tiles(page)).toHaveCount(1)
   await expect(prompt).toHaveText(first)
   await page.getByTestId('make-grid').first().click()
   await page.getByTestId('grid-size-cell-1-1').click()
   await expect(tiles(page)).toHaveCount(4)
-  await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
+  await expect((await launcherForTile(tiles(page).first())).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
   await page.getByTestId('close-grid').click()
   await page.getByRole('button', { name: 'Move Drafts to Surviving Tile' }).click()
   await page.getByRole('dialog', { name: 'Close Tabs' }).getByRole('button', { name: 'Move Tabs' }).click()
   await expect(tiles(page)).toHaveCount(1)
-  await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
+  await expect((await launcherForTile(tiles(page).first())).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
   await expect(tiles(page).first().getByTestId('tab')).toHaveAttribute('data-tab-id', authenticatedWorkspace.agentId)
   const cli = await mintCLITokenForAdmin(leapmuxServer)
   await runCLI(cli, [
@@ -381,7 +382,7 @@ test('keeps separate edits through split, promotion, grid replacement and floati
   for (const row of await rows.all()) {
     await row.getByRole('tab').click()
     const tile = tiles(page).filter({ has: row })
-    values.push(((await tile.locator('[data-testid="launcher-editor"] .ProseMirror').textContent()) ?? '').trim())
+    values.push(((await (await launcherForTile(tile)).locator('[data-testid="launcher-editor"] .ProseMirror').textContent()) ?? '').trim())
   }
   expect(new Set(values)).toEqual(new Set([first, second]))
   expect((await listAgentsViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)).map(a => a.id)).toEqual([authenticatedWorkspace.agentId])
@@ -390,6 +391,7 @@ test('keeps separate edits through split, promotion, grid replacement and floati
 test('restores a draft and its selection when the Hub rejects a speculative split', async ({ page, authenticatedWorkspace }) => {
   const { agentId } = authenticatedWorkspace
   const originalTileId = await tiles(page).first().getAttribute('data-tile-id')
+  await page.setViewportSize({ width: 1700, height: 1300 })
   const text = 'Preserve the original tile and selection'
   const local = await openLocalDraft(page, text)
   const blocked = deferred<void>()
@@ -428,7 +430,7 @@ test('restores a draft and its selection when the Hub rejects a speculative spli
     await page.getByTestId('split-horizontal').click()
     await blocked.promise
     await expect(tiles(page)).toHaveCount(2)
-    await expect(visibleLauncher(page).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(text)
+    await expect((await launcherForTile(tiles(page).filter({ has: local }))).locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(text)
     release.resolve()
     await expect(tiles(page)).toHaveCount(1)
     await expect(tiles(page).first()).toHaveAttribute('data-tile-id', originalTileId!)
@@ -644,3 +646,65 @@ test('persists pre-launch Model, Effort, and Mode selections onto the spawned li
   await expect(statusBar.getByTestId('composer-effort-trigger')).toContainText('High')
   await expect(statusBar.getByTestId('composer-mode-trigger')).toContainText('Plan')
 })
+
+for (const accepted of [false, true]) {
+  test(`checks placement before a dependent terminal launch when the promotion is ${accepted ? 'confirmed' : 'refused'}`, async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await page.setViewportSize({ width: 1800, height: 1300 })
+    const endpoint = '**/leapmux.v1.LayoutService/ExecuteLayoutCommands'
+    const split = page.waitForResponse(endpoint)
+    await tiles(page).first().getByTestId('split-horizontal').click()
+    await split
+    const top = tiles(page).first()
+    await top.getByTestId('new-tab-button').filter({ visible: true }).click()
+    const form = await launcherForTile(top)
+    await form.getByRole('radio', { name: 'Terminal', exact: true }).click()
+    const initial = 'pwd'
+    await form.getByTestId('terminal-initial-command').fill(initial)
+    await expect(form.getByTestId('launch-terminal')).toBeEnabled()
+    const blocked = deferred<void>()
+    const release = deferred<void>()
+    await page.route(endpoint, async (route) => {
+      blocked.resolve()
+      await release.promise
+      if (accepted)
+        await route.continue()
+      else
+        await route.fulfill({ status: 400, json: { code: 'failed_precondition', message: 'Layout changed' } })
+    }, { times: 1 })
+    await installRpcListeners(page)
+    const sends = () => page.evaluate(() => {
+      const events = Reflect.get(window, '__rpcMarks') as { type: string, method: string }[]
+      return events.filter(event => event.type === 'rpc-send' && event.method.endsWith('/OpenTerminal')).length
+    })
+    try {
+      await tiles(page).nth(1).getByTestId('close-tile').click()
+      await blocked.promise
+      await expect(tiles(page)).toHaveCount(1)
+      const preview = await launcherForTile(top)
+      await preview.getByTestId('launch-terminal').evaluate((button: HTMLButtonElement) => {
+        button.click()
+        button.click()
+      })
+      await expect(preview.getByTestId('terminal-initial-command')).toBeEditable()
+      expect(await sends()).toBe(0)
+      const result = page.waitForResponse(endpoint)
+      release.resolve()
+      await result
+      if (accepted) {
+        await expect(top.locator('[data-testid="tab"][data-tab-type="terminal"]')).toHaveCount(1)
+        expect(await sends()).toBe(1)
+      }
+      else {
+        await expect(tiles(page)).toHaveCount(2)
+        const restored = await launcherForTile(top)
+        await expect(restored.getByRole('button', { name: 'Use This Tile' })).toBeVisible()
+        await expect(restored.getByTestId('terminal-initial-command')).toHaveValue(initial)
+        expect(await sends()).toBe(0)
+      }
+    }
+    finally {
+      release.resolve()
+    }
+  })
+}

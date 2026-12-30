@@ -358,7 +358,8 @@ export function buildSectionDef(
             getTabsForWorkspace={(wsId: string) => ctx.view?.forWorkspace(wsId) ?? []}
             getTabMru={getTabMru}
             displayedTabKey={ctx.displayedTabKey ?? null}
-            getTileOrderForWorkspace={(wsId: string) => ctx.getTileOrderForWorkspace?.(wsId) ?? []}
+            onReorderWorkspace={ctx.wsOps.reorderWorkspace}
+            getWorkspaceTabOrder={ctx.getWorkspaceTabOrder!}
             onTabClick={ctx.onTabClick ?? (() => {})}
             {...(ctx.tabItemOps !== undefined
               ? { tabItemOps: ctx.tabItemOps }

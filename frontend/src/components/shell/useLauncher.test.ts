@@ -18,6 +18,7 @@ import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/works
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import { getLayoutBridge } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
@@ -850,6 +851,50 @@ describe('launch eligibility', () => {
     const [snapshot, savedAttachments] = onDraftClosed.mock.calls[0]!
     expect(snapshot.forms.agent.attachments).toHaveLength(1)
     expect(savedAttachments.map((att: { filename: string }) => att.filename)).toEqual(['clip.png'])
+  }))
+
+  it.each(['agent', 'terminal'] as const)('awaits a promotion once before a background %s launch', mode => withLauncher(async ({ first, drafts, launcher, creation, layout }) => {
+    const tileId = layout.firstLeafIdFor(first)!
+    const draft = drafts.openDraft({ workspaceId: first, tileId, mode, workerId: 'host', workingDir: '/repo' })
+    const proof = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValue(proof.promise)
+    const send = vi.fn((origin: Parameters<typeof creation.openAgent>[0] | Parameters<typeof creation.openTerminal>[0]) => {
+      origin.draftOrigin?.onPrepared('launched', mode === 'agent' ? TabType.AGENT : TabType.TERMINAL, 'host', async () => false)
+      return Promise.resolve(true)
+    })
+    vi.spyOn(creation, 'openAgent').mockImplementation(send)
+    vi.spyOn(creation, 'openTerminal').mockImplementation(send)
+    const submit = () => launcher.submit(draft, { workerId: 'host', request: {} as never, onError: vi.fn() }, undefined, { background: true })
+    const result = submit()
+    expect(submit()).toBe(result)
+    expect(send).not.toHaveBeenCalled()
+    expect(drafts.all().some(item => item.detached)).toBe(false)
+    expect(draft.phase).toBe('editing')
+    proof.resolve(42n)
+    expect(await result).toBe(true)
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedLeafRev: 42n, select: false }))
+  }))
+
+  it.each(['edit', 'account', 'refusal'])('cancels a dependent background launch on %s', scenario => withLauncher(async ({ a, drafts, launcher, creation }) => {
+    drafts.update(a.id, { mode: 'agent' })
+    drafts.edit(a.id, { prompt: 'hold' })
+    const proof = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValue(proof.promise)
+    const send = vi.spyOn(creation, 'openAgent')
+    const result = launcher.submit(a, { workerId: 'host', request: {} as never, onError: vi.fn() }, undefined, { background: true })
+    if (scenario === 'account')
+      drafts.clearAccount()
+    if (scenario === 'edit')
+      drafts.edit(a.id, { prompt: 'changed' })
+    if (scenario === 'refusal')
+      proof.reject(new Error('rejected'))
+    else
+      proof.resolve(42n)
+    expect(await result).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    expect(drafts.all().some(item => item.detached)).toBe(false)
+    if (scenario !== 'account')
+      expect(a.forms.agent.prompt).toBe(scenario === 'edit' ? 'changed' : 'hold')
   }))
 
   it('runs background launches with select:false, unique retryKey, skip cross-mode confirm, and clean failure routing', () => withLauncher(async ({ first, drafts, launcher, creation, layout }) => {

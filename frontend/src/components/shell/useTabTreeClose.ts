@@ -185,8 +185,11 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             : 'The original close target is no longer available.')
           return undefined
         }
+        const review = await buildReview(replacement, true)
+        if (!isCurrent())
+          return undefined
         current = replacement
-        updateReview(await buildReview(current, true))
+        updateReview(review)
         refreshRequired = isPinBlocked(current)
         // The dialog shows its own alert for a pinned tab.
         return refreshRequired
@@ -197,11 +200,12 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         kind: 'close',
         review: initialReview,
         cancel: () => finish(false),
-        ...(structure?.onMove
+        ...(current.plan?.onMove
           ? {
               move: () => {
+                if (isCurrent())
+                  current.plan?.onMove?.()
                 finish(false)
-                structure.onMove?.()
               },
             }
           : {}),
@@ -440,7 +444,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             if (tab.type === TabType.AGENT)
               deps.retireAgentTabLocally(tab.id)
             if (tab.tileId)
-              removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
+              void removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
             finish(true)
             return undefined
           },

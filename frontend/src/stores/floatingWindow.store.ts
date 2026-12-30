@@ -1,15 +1,15 @@
 import type { DraftTabStore } from './draftTabs.store'
-import type { CloseTileResult, GridAxis, LayoutNodeLocal, SplitOrientation } from './layout.store'
+import type { GridAxis, LayoutNodeLocal, SplitOrientation } from './layout.store'
 import type { LayoutOwner } from './layoutOwner'
-import type { LayoutBridge, LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/layout'
+import type { Tab } from './tab.types'
+import type { LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/layout'
 import { createComputed, createEffect, createMemo, createSignal, mapArray, on, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
-import { renderTreeToLocal, withLayoutBridge } from '~/lib/layout'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { getLayoutBridge, renderTreeToLocal, withLayoutBridge } from '~/lib/layout'
 import { sameKeys } from '~/lib/sameKeys'
 import {
   emitAddFloatingWindow,
-  emitFwReplaceGridWithLeaf,
-  emitRemoveFloatingWindow,
   emitUpdateGeometry,
   emitUpdateOpacity,
   emitUpdatePosition,
@@ -20,15 +20,14 @@ import {
   findHeirTileId,
   firstLeafId,
   getAllTileIds,
-  hasMultipleLeaves,
 } from './layout.store'
 import {
-  emitCloseTile,
   emitMakeGrid,
   emitSplitTile,
   emitUpdateGridRatios,
   emitUpdateRatios,
 } from './layoutOps'
+import { buildCloseFloatingWindowCommand } from './tileOps'
 
 export interface FloatingWindowState {
   id: string
@@ -211,7 +210,6 @@ export function createKeyedOverrides<T>(): KeyedOverrides<T> {
  */
 export interface CreateFloatingWindowStoreOpts {
   drafts?: DraftTabStore
-  mainLeaf?: (workspaceId: string) => string | null
   /** Which workspace is on screen; its windows are the ones RENDERED. */
   getWorkspaceId: () => string | null | undefined
   /**
@@ -664,7 +662,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
   // deleting on the next membership change exactly what the cross-workspace
   // path just wrote.
   const liveWindowIds = createMemo<ReadonlySet<string>>(
-    () => new Set(floatingTileIndex().trees.keys()),
+    () => new Set([...floatingTileIndex().trees.keys(), ...Object.keys(getLayoutBridge()?.confirmedState()?.floatingWindows ?? {})]),
     new Set(),
     { equals: sameKeys },
   )
@@ -717,30 +715,6 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       : projectedWindows()[idx] ?? null
   }
 
-  // disposeWindowLocally is the teardown sequence shared by every
-  // path that removes a window (explicit remove, last-tile close,
-  // empty-after-pop-back). The CRDT op tells the projection to drop
-  // the record; the local z-order and per-window focus map are
-  // purely client-side overlays, so they need explicit cleanup or
-  // we leak stale entries.
-  function disposeWindowLocally(bridge: LayoutBridge, id: string) {
-    const workspaceId = bridge.speculativeState()?.floatingWindows[id]?.workspaceId
-    emitRemoveFloatingWindow(bridge, id, opts.drafts, workspaceId
-      ? opts.mainLeaf?.(workspaceId) ?? undefined
-      : undefined)
-    // Short-circuit when `id` isn't in the local overlays — Solid's
-    // `setSignal` only suppresses the notify when the updater returns
-    // the same reference. The hot path here (removeIfEmpty on a
-    // window the user never brought to front or focused) hits this
-    // common case; without the guards, every empty-window cleanup
-    // would re-trigger `projectedWindows` even when nothing changed.
-    // (`focusByWindow.clear` carries its own; only zOrder needs one here.)
-    setZOrder(z => z.includes(id)
-      ? z.filter(x => x !== id)
-      : z)
-    focusByWindow.clear(id)
-  }
-
   const splitTile = (windowId: string, tileId: string, direction: SplitOrientation): string | null =>
     withLayoutBridge((bridge) => {
       const win = findWindow(windowId)
@@ -756,13 +730,6 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       if (!win || !containsTileId(win.layoutRoot, tileId))
         return null
       return emitMakeGrid(bridge, tileId, rows, cols, opts.drafts)
-    }, null)
-
-  const replaceGridWithLeaf = (windowId: string, gridId: string): string | null =>
-    withLayoutBridge((bridge) => {
-      if (!findWindow(windowId))
-        return null
-      return emitFwReplaceGridWithLeaf(bridge, gridId, opts.drafts)
     }, null)
 
   function buildOwner(windowId: string): LayoutOwner {
@@ -790,7 +757,6 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
       },
       splitTile: (tileId, direction) => { splitTile(windowId, tileId, direction) },
       makeGrid: (tileId, rows, cols) => { makeGrid(windowId, tileId, rows, cols) },
-      replaceGridWithLeaf: gridId => replaceGridWithLeaf(windowId, gridId),
     }
   }
 
@@ -815,17 +781,17 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
      * non-bootstrap test harness) — callers MUST guard, otherwise a
      * tab move into the would-be window silently routes nowhere.
      */
-    addWindow(opts?: { x?: number, y?: number, width?: number, height?: number }): { windowId: string, tileId: string } | null {
+    addWindow(windowOptions?: { initialTab?: Tab, x?: number, y?: number, width?: number, height?: number }): { windowId: string, tileId: string } | null {
       return withLayoutBridge<{ windowId: string, tileId: string } | null>((bridge) => {
         // Cascade only when no explicit coordinate is given.
-        const slot = opts?.x === undefined && opts?.y === undefined
+        const slot = windowOptions?.x === undefined && windowOptions?.y === undefined
           ? projectedWindows().length % CASCADE_WRAP
           : 0
-        const x = opts?.x ?? (DEFAULT_FW_GEOMETRY.x + slot * CASCADE_STEP)
-        const y = opts?.y ?? (DEFAULT_FW_GEOMETRY.y + slot * CASCADE_STEP)
-        const width = opts?.width ?? DEFAULT_FW_GEOMETRY.width
-        const height = opts?.height ?? DEFAULT_FW_GEOMETRY.height
-        const result = emitAddFloatingWindow(bridge, { x, y, width, height, opacity: 1 })
+        const x = windowOptions?.x ?? (DEFAULT_FW_GEOMETRY.x + slot * CASCADE_STEP)
+        const y = windowOptions?.y ?? (DEFAULT_FW_GEOMETRY.y + slot * CASCADE_STEP)
+        const width = windowOptions?.width ?? DEFAULT_FW_GEOMETRY.width
+        const height = windowOptions?.height ?? DEFAULT_FW_GEOMETRY.height
+        const result = emitAddFloatingWindow(bridge, { x, y, width, height, opacity: 1 }, windowOptions?.initialTab, opts.drafts)
         if (!result)
           return null
         setZOrder((z) => {
@@ -835,14 +801,6 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
         })
         return { windowId: result.windowId, tileId: result.rootTileId }
       }, null)
-    },
-
-    removeWindow(id: string) {
-      withLayoutBridge((bridge) => {
-        if (findWindowIndex(id) < 0)
-          return
-        disposeWindowLocally(bridge, id)
-      }, undefined as void)
     },
 
     /**
@@ -1037,25 +995,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
 
     splitTile,
 
-    closeTile(windowId: string, tileId: string): CloseTileResult {
-      return withLayoutBridge((bridge) => {
-        const win = findWindow(windowId)
-        if (!win || !containsTileId(win.layoutRoot, tileId))
-          return { kind: 'noop' } as CloseTileResult
-        // Closing the only tile in a window disposes the whole window.
-        if (!hasMultipleLeaves(win.layoutRoot)) {
-          const tileIds = new Set(getAllTileIds(win.layoutRoot))
-          disposeWindowLocally(bridge, windowId)
-          return { kind: 'disposed', tileIds } as CloseTileResult
-        }
-        emitCloseTile(bridge, tileId, opts.drafts)
-        return { kind: 'changed' } as CloseTileResult
-      }, { kind: 'noop' } as CloseTileResult)
-    },
-
     makeGrid,
-
-    replaceGridWithLeaf,
 
     updateGridRatios(windowId: string, gridId: string, axis: GridAxis, ratios: number[]): boolean {
       return withLayoutBridge((bridge) => {
@@ -1138,26 +1078,30 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
      * that was not on screen left a phantom empty window behind it, with this
      * as its only collector.
      */
-    removeIfEmpty(
+    async removeIfEmpty(
       windowId: string,
+      workspaceId: string,
+      tileId: string,
       getTabsForTile: (tileId: string) => unknown[],
       onRemoved?: (removedTileId: string) => void,
-    ): boolean {
-      return withLayoutBridge<boolean>((bridge) => {
-        const root = layoutRootForWindow(windowId)
-        if (!root)
-          return false
-        if (hasMultipleLeaves(root))
-          return false
-        const removedTileId = firstLeafId(root)
-        if (!removedTileId)
-          return false
-        if (getTabsForTile(removedTileId).length !== 0 || opts.drafts?.hasLiveDraftsOnTile(removedTileId))
-          return false
-        disposeWindowLocally(bridge, windowId)
-        onRemoved?.(removedTileId)
-        return true
-      }, false)
+    ): Promise<boolean> {
+      const bridge = getLayoutBridge()
+      const state = bridge?.speculativeState()
+      const win = state?.floatingWindows[windowId]
+      if (!bridge || !state || !win || win.workspaceId !== workspaceId || win.rootNodeId !== tileId
+        || state.nodes[tileId]?.kind !== NodeKind.LEAF || state.nodes[tileId]?.workspaceId !== workspaceId
+        || getTabsForTile(tileId).length || opts.drafts?.hasLiveDraftsOnTile(tileId)) {
+        return false
+      }
+      const cmd = buildCloseFloatingWindowCommand(windowId, { enforceExpectedPhysicalTabs: true }, {
+        expectedWorkspaceId: workspaceId,
+        expectedRootTileId: tileId,
+      })
+      const result = await bridge.commit(cmd, { reportRejection: true, requeueOnBootChange: false })
+      if (bridge !== getLayoutBridge() || result.kind !== 'committed' || !result.value.effects?.removedWindowIds.includes(windowId))
+        return false
+      onRemoved?.(tileId)
+      return true
     },
 
   }

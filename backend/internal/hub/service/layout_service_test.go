@@ -1,14 +1,20 @@
 package service_test
 
 import (
+	"bytes"
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/layout"
@@ -106,12 +112,26 @@ func TestLayoutService_SnapshotACLAndCloseArtifactViewer(t *testing.T) {
 
 	// GetLayoutSnapshot silently drops unreadable foreign workspace_ids.
 	ctx := sessionCtx(env.owner, "sess-1")
+
+	for _, rank := range []store.LocationRank{
+		{UserID: env.owner, WorkspaceID: env.ws1, WorkerID: env.worker1, LocationID: make([]byte, 32)},
+		{UserID: env.other, WorkspaceID: env.otherWS, WorkerID: "hidden", LocationID: make([]byte, 32)},
+	} {
+		require.NoError(t, env.st.Layout().MarkLocationsArranged(ctx, rank.UserID, rank.WorkspaceID))
+		require.NoError(t, env.st.Layout().InsertLocationRank(ctx, rank))
+	}
 	snapResp, err := env.svc.GetLayoutSnapshot(ctx, &leapmuxv1.GetLayoutSnapshotRequest{
 		WorkspaceIds: []string{env.ws1, env.otherWS, "missing-ws"},
 	})
 	require.NoError(t, err)
 	require.Len(t, snapResp.GetSnapshot().GetWorkspaces(), 1)
 	assert.Equal(t, env.ws1, snapResp.GetSnapshot().GetWorkspaces()[0].GetWorkspaceId())
+
+	summary := snapResp.GetSnapshot().GetWorkspaces()[0]
+	assert.True(t, summary.LocationsArranged)
+	require.Len(t, summary.LocationRanks, 1)
+	assert.Equal(t, env.worker1, summary.LocationRanks[0].WorkerId)
+	assert.Equal(t, make([]byte, 32), summary.LocationRanks[0].LocationId)
 	assert.Equal(t, "session:sess-1", snapResp.GetSubscriberClientId())
 
 	// Seed an artifact viewer tab and verify CloseArtifactViewer refuses
@@ -303,4 +323,99 @@ func TestLayoutService_CloseArtifactViewer_PinnedTab(t *testing.T) {
 	})
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 	assert.ErrorContains(t, err, "workspace is archived; unarchive it first")
+}
+
+func TestLayoutService_SidebarOrder(t *testing.T) {
+	t.Parallel()
+	for _, retirement := range []string{"offline", "removed", "deregistered"} {
+		t.Run(retirement, func(t *testing.T) {
+			t.Parallel()
+			e := newLayoutServiceEnv(t)
+			ctx := sessionCtx(e.owner, "direct")
+			workers := []string{e.worker1, storetest.SeedWorker(t, e.st, e.owner.String()).ID, storetest.SeedWorker(t, e.st, e.owner.String()).ID, e.worker1}
+			inv := &leapmuxv1.SetLocationOrderCommand{WorkspaceId: e.ws1}
+			for i, worker := range workers {
+				row := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: id.Generate()}
+				require.NoError(t, e.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{UserID: e.owner, WorkspaceID: e.ws1, TileID: e.ws1Root, TabID: row.TabId, TabType: row.TabType, WorkerID: worker, Position: string(rune('b' + i))}))
+				inv.ExpectedRoots = append(inv.ExpectedRoots, &leapmuxv1.LocationRoot{Tab: row, WorkerId: worker})
+				inv.AddedLocations = append(inv.AddedLocations, &leapmuxv1.SidebarLocationRank{WorkerId: worker, LocationId: bytes.Repeat([]byte{byte(i)}, 32)})
+			}
+			if retirement == "deregistered" {
+				pin := id.Generate()
+				require.NoError(t, e.st.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{UserID: e.owner, WorkspaceID: e.ws1, WorkerID: workers[1], PinID: pin}))
+				inv.ExpectedPins = []*leapmuxv1.CheckoutPinRecord{{WorkerId: workers[1], PinId: pin}}
+			}
+			a, b, c, d := inv.AddedLocations[0], inv.AddedLocations[1], inv.AddedLocations[2], inv.AddedLocations[3]
+			op := &leapmuxv1.MoveLocationCommand{WorkspaceId: e.ws1, LocationId: a.LocationId, AnchorLocationId: d.LocationId, MovableLocationIds: [][]byte{a.LocationId, d.LocationId}, Inventory: inv}
+			command := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveLocation{MoveLocation: op}}
+			submit := func(caller context.Context, key string, cmd *leapmuxv1.LayoutCommand) *leapmuxv1.LayoutCommandResult {
+				t.Helper()
+				response, err := e.svc.ExecuteLayoutCommands(caller, &leapmuxv1.ExecuteLayoutCommandsRequest{Commands: []*leapmuxv1.LayoutCommandEnvelope{{IdempotencyKey: key, Command: cmd}}})
+				require.NoError(t, err)
+				return response.Results[0]
+			}
+			delegated := auth.WithUser(ctx, &auth.UserInfo{ID: e.owner, Credential: auth.DelegationCredential("delegated", e.worker1), Scopes: authscope.DelegationCeiling()})
+			restricted := auth.WithUser(ctx, &auth.UserInfo{ID: e.owner, Credential: auth.APICredential("limited"), Scopes: authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE)})
+			key := id.Generate()
+			for _, caller := range []context.Context{delegated, restricted, sessionCtx(e.other, "stranger")} {
+				require.NotNil(t, submit(caller, id.Generate(), command).GetRejected())
+			}
+			committed := submit(ctx, key, command)
+			require.NotNil(t, committed.GetCommitted(), committed)
+			for _, caller := range []context.Context{delegated, restricted} {
+				result := submit(caller, key, command)
+				require.Equal(t, committed.GetCommitted().Rev, result.GetCommitted().GetRev())
+				assert.Nil(t, result.GetCommitted().GetEffects().GetLocationOrder())
+			}
+			assert.True(t, proto.Equal(committed, submit(ctx, key, command)))
+			update := proto.CloneOf(inv)
+			update.ExpectedArranged = true
+			update.ExpectedLocations = update.AddedLocations
+			update.AddedLocations = nil
+			want := []*leapmuxv1.SidebarLocationRank{d, c, a}
+			switch retirement {
+			case "offline":
+				want = []*leapmuxv1.SidebarLocationRank{d, b, c, a}
+			case "removed":
+				require.NoError(t, e.st.Layout().DeleteTabsByIDs(ctx, e.owner, []string{update.ExpectedRoots[1].Tab.TabId}))
+				update.ExpectedRoots = append(update.ExpectedRoots[:1], update.ExpectedRoots[2:]...)
+			case "deregistered":
+				_, err := e.st.Workers().ForceDeregister(ctx, workers[1])
+				require.NoError(t, err)
+			}
+			if retirement != "offline" {
+				update.RemovedLocationIds = [][]byte{b.LocationId}
+			}
+			op.Inventory, op.LocationId, op.AnchorLocationId = update, d.LocationId, a.LocationId
+			result := submit(ctx, id.Generate(), command)
+			require.NotNil(t, result.GetCommitted(), result)
+			order := result.GetCommitted().GetEffects().GetLocationOrder()
+			require.True(t, proto.Equal(&leapmuxv1.LocationOrderResult{WorkspaceId: e.ws1, Locations: want}, order))
+			stored, err := e.st.Layout().ListLocationRanksByWorkspaces(ctx, e.owner, []string{e.ws1})
+			require.NoError(t, err)
+			require.Len(t, stored, len(want))
+			for i, row := range stored {
+				assert.Equal(t, want[i].LocationId, row.LocationID)
+			}
+		})
+	}
+}
+
+func TestLayoutService_RejectsReadOnlyArrangement(t *testing.T) {
+	t.Parallel()
+	e := newLayoutServiceEnv(t)
+	bearer := newScopedAPIBearer(t, e.st, e.owner.String(), "workspace:read worker:read")
+	interceptor, cache := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{SessionHasher: hubtestutil.TestSecretHasher(), Store: e.st, TokenValidator: bearer.tv})
+	t.Cleanup(cache.Stop)
+	server := connect.NewServer(interceptor)
+	leapmuxv1connect.RegisterLayoutServiceHandler(server, e.svc)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, server)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	client := leapmuxv1connect.NewLayoutServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
+	ctx, info := connect.NewClientContext(t.Context())
+	info.RequestHeader().Set("Authorization", bearer.authHeader().Get("Authorization"))
+	_, err := client.ExecuteLayoutCommands(ctx, &leapmuxv1.ExecuteLayoutCommandsRequest{Commands: []*leapmuxv1.LayoutCommandEnvelope{{IdempotencyKey: id.Generate(), Command: &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{WorkspaceId: e.ws1}}}}}})
+	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 }

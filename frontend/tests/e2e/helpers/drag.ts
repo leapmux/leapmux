@@ -1,7 +1,8 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
+import { cssAttributeValue } from './cssAttribute'
 import { settleFrames } from './frames'
-import { boxOf } from './ui'
+import { boxOf, clickContextMenuItem } from './ui'
 
 /**
  * Pointer drags for the E2E specs. The touch drag lives in `./touch.ts` as `touchDragGripOnto`.
@@ -22,6 +23,20 @@ export interface ViewportPoint {
 export async function boxCenter(locator: Locator): Promise<ViewportPoint> {
   const box = await boxOf(locator)
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
+
+export async function rowPoint(row: Locator, fraction: number): Promise<ViewportPoint> {
+  if (!(fraction >= 0 && fraction < 1))
+    throw new RangeError('The point must be inside the row.')
+  const box = await boxOf(row)
+  return { x: box.x + box.width / 2, y: box.y + box.height * fraction }
+}
+
+export async function moveToTile(tab: Locator, tileId: string): Promise<void> {
+  const page = tab.page()
+  const trigger = page.getByTestId('tab-menu-move-to-tile').filter({ visible: true })
+  await clickContextMenuItem(tab, trigger)
+  await page.locator(`[data-tile-destination="${cssAttributeValue(tileId)}"]:visible`).click()
 }
 
 /**
@@ -105,10 +120,8 @@ export async function mouseDragOnto(page: Page, opts: {
 /**
  * Drag a sidebar tab leaf onto `target` with synthetic pointer events, dispatched in the page.
  *
- * The real mouse cannot press a leaf: the workspace row above it is a sortable item with a `translate3d` transform,
- * which makes a stacking context that covers the leaf, so the press would hit the row. The sensor listens for its
- * moves and its release on `document`, and it starts the drag by travel, so synthetic events drive it the same way.
- * The press is 10px inside the leaf's left edge, where the label starts.
+ * Accept a location header or a leaf. Synthetic events preserve fractional coordinates during stationary
+ * edge scrolling. Use mouseDragOnto for real pointer hit tests on the visible labels.
  *
  * `beforeRelease` runs after the pointer reaches the target and before the release. The button stays down until it
  * returns, so a layout revision can land under a held drag. A failure in it still releases the button.

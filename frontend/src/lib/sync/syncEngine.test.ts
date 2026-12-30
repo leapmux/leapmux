@@ -1,6 +1,7 @@
 import type { SyncCommandEnvelope, SyncDispatchOutcome } from './syncEngine'
 import { batch, createEffect, createRoot, createSignal, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { deferred } from '~/test-support/async'
 import { floorLaneClientSeq, getTabInstanceId, laneClientId, nextLaneClientSeq, resetTabInstanceIdForTest } from './clientId'
 import { cmpStr, generateId } from './id'
 import { createSyncEngine, SyncFlushRejectedError } from './syncEngine'
@@ -93,6 +94,24 @@ describe('createSyncEngine', () => {
         send: async entries => entries.map(() => ({ kind: 'committed', value: undefined })),
       })
     }
+
+    it('publishes a placement and its projected command together', async () => {
+      const engine = counterEngine()
+      const [allocated, setAllocated] = createSignal(false)
+      const observed: number[] = []
+      const dispose = createRoot((dispose) => {
+        createEffect(() => {
+          if (allocated())
+            observed.push(engine.speculative().value)
+        })
+        return dispose
+      })
+      const done = engine.commit({ type: 'add', delta: 3 }, { onAllocated: () => setAllocated(true) })
+      expect(observed).toEqual([3])
+      dispose()
+      await done
+      engine.dispose()
+    })
 
     it('updates speculative() on the line after enqueue() in an effect', () => {
       const engine = counterEngine()
@@ -678,6 +697,77 @@ describe('createSyncEngine', () => {
       expect(engine.pendingCount()).toBe(0)
       engine.dispose()
     })
+  })
+
+  it.each(['reset', 'dispose'] as const)('settles an acknowledged request once on %s before its reply', async (end) => {
+    const reply = deferred<SyncDispatchOutcome[]>()
+    const completed = vi.fn()
+    let sent!: SyncCommandEnvelope<CounterCmd>
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      send: (entries) => {
+        sent = entries[0]!
+        return reply.promise
+      },
+    })
+    void engine.submitConfirmed({ type: 'add', delta: 1 }).then(completed)
+    engine.applyAuthoritative({ value: 1, label: '' }, sent.clientSeq)
+    expect(engine.pendingCount()).toBe(0)
+    if (end === 'reset')
+      engine.reset({ value: 0, label: 'new' })
+    else
+      engine.dispose()
+    reply.resolve([{ kind: 'committed', value: undefined }])
+    await vi.runAllTimersAsync()
+    expect(completed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'unknown', idempotencyKey: sent.idempotencyKey }))
+    if (end === 'reset') {
+      expect(engine.confirmed()).toEqual({ value: 0, label: 'new' })
+      engine.dispose()
+    }
+  })
+
+  it('preserves a queued label and its key after a page hide exposes it', async () => {
+    const first = deferred<void>()
+    const duplicate = deferred<void>()
+    const requests: SyncCommandEnvelope<CounterCmd>[][] = []
+    const keys = new Set<string>()
+    let saved = { value: 0, label: '' }
+    const engine = createSyncEngine<CounterState, CounterCmd>({
+      lane: 'layout',
+      initialState: saved,
+      reducer: reduceCounter,
+      send: async (entries) => {
+        requests.push([...entries])
+        if (requests.length === 1)
+          await first.promise
+        else if (requests.length === 2)
+          await duplicate.promise
+        return entries.map((entry) => {
+          if (!keys.has(entry.idempotencyKey)) {
+            keys.add(entry.idempotencyKey)
+            saved = reduceCounter(saved, entry.cmd)
+          }
+          return { kind: 'committed' as const, value: undefined }
+        })
+      },
+    })
+    engine.enqueue({ type: 'add', delta: 1 })
+    engine.flushNow()
+    engine.enqueue({ type: 'label', label: 'old' }, { coalesceKey: 'label' })
+    engine.flushNow({ unload: true })
+    expect(requests[1]).toHaveLength(2)
+    engine.enqueue({ type: 'label', label: 'new' }, { coalesceKey: 'label' })
+    first.resolve()
+    await vi.runAllTimersAsync()
+    const normal = requests.slice(2).flat()
+    expect.soft(normal[0]?.idempotencyKey).toBe(requests[1]![1]!.idempotencyKey)
+    expect.soft(normal.map(entry => entry.cmd)).toEqual([{ type: 'label', label: 'old' }, { type: 'label', label: 'new' }])
+    duplicate.resolve()
+    await vi.runAllTimersAsync()
+    expect(saved).toEqual({ value: 1, label: 'new' })
+    engine.dispose()
   })
 
   // The browser cancels an ordinary request of a page that goes away.

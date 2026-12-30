@@ -7,23 +7,26 @@ import { openAgentViaAPI } from './helpers/api'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './helpers/drag'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
+import { settleTransitions } from './helpers/frames'
 import { selectedAgentTab } from './helpers/nativeScenario'
 import { createTestDirectory } from './helpers/runDirectory'
 import { readEntry, webStorageKeys } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { agentTabs, closeDraftTab, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openAgentLauncher, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, agentTabs, closeDraftTab, collapseWorkspaceRow, expandWorkspaceRow, expectAgentTabCount, loginViaToken, openAgentLauncher, openWorkspace, sidebarLeaves, waitForLayoutSave, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { maxVisibleCountDuring } from './helpers/visibleCountRecorder'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 
-/**
- * Drag the first agent tab of the tab bar onto the sidebar row of `workspaceId`.
- * The tab leaves the page with the move, so the drag checks no dragging class after the release.
- */
 async function dragFirstAgentTabOnto(page: Page, workspaceId: string): Promise<void> {
-  await mouseDragOnto(page, {
-    from: await boxCenter(agentTabs(page).first()),
-    to: workspaceRow(page, workspaceId),
-  })
+  const sourceId = await activeWorkspaceId(page)
+  await expandWorkspaceRow(page, sourceId)
+  const id = await agentTabs(page).first().getAttribute('data-tab-id')
+  if (!id)
+    throw new Error('The source agent has no tab ID.')
+  const source = sidebarLeaves(page, sourceId).and(page.locator(tabIdSelector(id)))
+  await expect(source).toHaveAccessibleName(/^Agent /)
+  await expect(source).toBeInViewport()
+  await settleTransitions(workspaceChildren(page, sourceId))
+  await dragSidebarLeafTo(source, workspaceRow(page, workspaceId))
 }
 
 test.describe('Multi-Workspace', () => {
@@ -240,7 +243,9 @@ test.describe('Multi-Workspace', () => {
       el.style.display = 'none'
     })
     const target = workspaceRow(page, ws2)
-    const from = await boxCenter(agentTabs(page).first())
+    const source = sidebarLeaves(page, ws1).first()
+    await expect(source).toHaveAccessibleName(/^Agent /)
+    const from = await boxCenter(source.getByTestId('sidebar-tab-label'))
     await Promise.all([
       waitForLayoutSave(page),
       mouseDragOnto(page, {
@@ -263,7 +268,7 @@ test.describe('Multi-Workspace', () => {
     await expectAgentTabCount(page, 2)
   })
 
-  test('cross-workspace drag: sidebar tab to active tabbar', async ({ page, leapmuxServer }) => {
+  test('moves a sidebar tab only when dropped on a workspace row', async ({ page, leapmuxServer }) => {
     const { workspaceId: ws1 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Active WS')
     // ws2 has 2 agents so it keeps one
     const { workspaceId: ws2 } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'Sidebar WS', { agentCount: 2 })
@@ -285,12 +290,14 @@ test.describe('Multi-Workspace', () => {
     // Set up layout save listener
     const saved = waitForLayoutSave(page)
 
-    // Drag the first leaf of ws2 onto the active tab bar. See `dragSidebarLeafTo`
-    // for why a sidebar leaf takes synthetic pointer events.
+    // Only the workspace row can accept this transfer. Check the bar first.
     // Hydration moves a pending leaf to its directory and replaces its drag registration.
     const source = sidebarLeaves(page, ws2).first()
     await expect(source).toHaveAccessibleName(/^Agent /)
     await dragSidebarLeafTo(source, agentTabs(page).first())
+    await expectAgentTabCount(page, 1)
+    await expect(sidebarLeaves(page, ws2)).toHaveCount(2)
+    await dragSidebarLeafTo(source, workspaceRow(page, ws1))
 
     // ws1 should now have 2 agent tabs (the original + the moved one)
     await expectAgentTabCount(page, 2)
@@ -467,7 +474,7 @@ test.describe('Multi-Workspace', () => {
     // Set up layout save listener
     const saved = waitForLayoutSave(page)
 
-    // Drag the first agent tab from ws1's tabbar to ws2 in the sidebar
+    // Drag the first agent tab from the sidebar of ws1 to ws2 in the sidebar
     await dragFirstAgentTabOnto(page, ws2)
     await expectAgentTabCount(page, 1)
     await saved
@@ -502,7 +509,7 @@ test.describe('Multi-Workspace', () => {
     // ws1 has 1 agent tab
     await expectAgentTabCount(page, 1)
 
-    // Drag tab 1 from ws1's tabbar to ws2 in the sidebar.
+    // Drag tab 1 from the sidebar of ws1 to ws2 in the sidebar.
     // Do NOT wait for layout save — test the race condition where the
     // user clicks the moved tab before persistence completes.
     await dragFirstAgentTabOnto(page, ws2)

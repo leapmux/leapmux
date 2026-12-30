@@ -1,47 +1,16 @@
 import type { Component, JSX } from 'solid-js'
-import { createDroppable } from '@thisbeyond/solid-dnd'
+import ChevronRight from 'lucide-solid/icons/chevron-right'
 import { createEffect, onCleanup, Show } from 'solid-js'
 import { centerUnlessVisible } from '~/components/workspace/revealWorkspaceRow'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { pluralize } from '~/lib/plural'
-import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import * as styles from './TabBar.css'
-
-/**
- * The sheet's list. A component of its own so the zone droppable's
- * registration follows the list's mount: a closed sheet holds no droppable
- * whose clipped-invisible layout could win a collision during an unrelated
- * drag.
- */
-const TabSheetList: Component<{ tileId: string, children: JSX.Element }> = (props) => {
-  // Zone droppable for cross-tile drops. May fail if the DragDropProvider
-  // context is not available.
-  let zoneDroppable: ReturnType<typeof createDroppable> | undefined
-  try {
-    // oxlint-disable-next-line solid/reactivity -- stable identifier for createDroppable
-    zoneDroppable = createDroppable(`${TABBAR_ZONE_PREFIX}${props.tileId}`)
-  }
-  catch { /* DragDropProvider context not available */ }
-  return (
-    <div
-      class={styles.sheetList}
-      role="tablist"
-      ref={(el) => {
-        zoneDroppable?.(el)
-      }}
-      data-testid="tab-sheet-list"
-    >
-      {props.children}
-    </div>
-  )
-}
 
 interface TabSheetProps {
   /** Whether the sheet is open — the shell's overlay state owns this. */
   open: () => boolean
   onClose: () => void
-  /** The tile whose zone the list registers as a drop target. */
-  tileId: string
+  onArrange?: (() => void) | undefined
   /** How many tabs the header counts. */
   tabCount: () => number
   scrollerRef?: ((el: HTMLElement | undefined) => void) | undefined
@@ -58,9 +27,7 @@ interface TabSheetProps {
  *
  * The panel is always mounted (class-flipped, like the mobile drawers, so
  * the drop-down transition runs). The LIST is not: rows mount when the sheet
- * opens and unmount after the slide-out, so a closed sheet holds no
- * invisible droppables, no keyboard-focusable rows, and no per-row drag
- * state for the whole session.
+ * opens and unmount after the slide-out to remove keyboard stops.
  */
 export const TabSheet: Component<TabSheetProps> = (props) => {
   let panelRef: HTMLDivElement | undefined
@@ -145,12 +112,20 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
             <span class={styles.sheetTitle} data-testid="tab-sheet-title">
               {pluralize(props.tabCount(), 'tab')}
             </span>
+            <Show when={props.onArrange}>
+              {arrange => (
+                <button type="button" class={styles.arrange} data-testid="tab-sheet-arrange" onClick={() => arrange()()}>
+                  Arrange in Sidebar
+                  <ChevronRight size={14} />
+                </button>
+              )}
+            </Show>
           </div>
           <Show when={slide.present()}>
             <div ref={el => attachScroller(el)} class={styles.sheetContent}>
-              <TabSheetList tileId={props.tileId}>
+              <div class={styles.sheetList} role="tablist" data-testid="tab-sheet-list">
                 {props.children}
-              </TabSheetList>
+              </div>
               {props.recovery}
             </div>
           </Show>

@@ -269,7 +269,6 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 				{"--parent", "id:" + parentID, "--workspace", "id:ws-2"},
 				{"--parent", "id:" + parentID, "--tile", "id:other-tile"},
 				{"--parent", "id:" + parentID, "--before", "id:" + otherID},
-				{"--parent", "id:" + parentID, "--tile", "id:first-tile", "--after", "id:" + parentID},
 			} {
 				runControl(t, append(slices.Clone(base), flags...)...).requireFailure(t, cli.CodeUsage)
 			}
@@ -292,6 +291,13 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, request.GetCreation().GetPlacement().GetInsertion())
 			assert.Equal(t, leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SOURCE, request.GetCreation().GetPresentation().GetDisplayMode())
 			assert.Equal(t, leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD, request.GetCreation().GetPresentation().GetFileViewMode())
+			runControl(t, append(slices.Clone(base), "--parent", "id:"+parentID, "--tile", "id:first-tile", "--after", "id:"+parentID)...).ok(t)
+			calls = dispatcher.recorded()
+			require.Len(t, calls, 2)
+			cross := calls[1].in.(*leapmuxv1.RegisterTabPayloadRequest).GetCreation().GetPlacement()
+			assert.Equal(t, "first-tile", cross.GetTileId())
+			assert.Equal(t, parentID, cross.RelativeTabId)
+			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, cross.Insertion)
 			assert.NotContains(t, hub.called(), leapmuxv1connect.LayoutServiceExecuteLayoutCommandsProcedure)
 		})
 	}

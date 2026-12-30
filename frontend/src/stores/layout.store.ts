@@ -3,14 +3,12 @@ import type { LayoutOwner } from './layoutOwner'
 import type { Projection } from '~/lib/layout'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { makeIdGenerator } from '~/lib/idGenerator'
-import { renderTreeToLocal, sharedTrees, withLayoutBridge } from '~/lib/layout'
+import { getLayoutBridge, renderTreeToLocal, sharedTrees, withLayoutBridge } from '~/lib/layout'
 import { memoizeByObject } from '~/lib/memoizeByObject'
 import { sameKeys } from '~/lib/sameKeys'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import {
-  emitCloseTile,
   emitMakeGrid,
-  emitReplaceGridWithLeaf,
   emitSplitTile,
   emitUpdateGridRatios,
   emitUpdateRatios,
@@ -373,13 +371,6 @@ function walkPredicates(
   }
 }
 
-// --- Close-tile result shape (consumed by floatingWindow.store) ---
-
-export type CloseTileResult
-  = | { kind: 'noop' }
-    | { kind: 'changed' }
-    | { kind: 'disposed', tileIds: ReadonlySet<string> }
-
 // --- Store ---
 
 /**
@@ -568,9 +559,6 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     }, empty)
   }
 
-  const replaceGridWithLeaf = (gridId: string): string | null =>
-    withLayoutBridge(bridge => emitReplaceGridWithLeaf(bridge, gridId, opts.drafts), null)
-
   const layoutOwner: LayoutOwner = {
     collectTileIdsInGrid: (gridId) => {
       const grid = findGridById(projectedRoot(), gridId)
@@ -582,7 +570,6 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     firstLeafId: () => firstLeafId(projectedRoot()) ?? null,
     splitTile: (tileId, direction) => { splitTile(tileId, direction) },
     makeGrid: (tileId, rows, cols) => { makeGrid(tileId, rows, cols) },
-    replaceGridWithLeaf,
   }
 
   return {
@@ -771,22 +758,8 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
 
     makeGrid,
 
-    replaceGridWithLeaf,
-
     updateGridRatios(gridId: string, axis: GridAxis, ratios: number[]): boolean {
       return withLayoutBridge(bridge => emitUpdateGridRatios(bridge, gridId, axis, ratios), false)
-    },
-
-    closeTile(tileId: string) {
-      withLayoutBridge((bridge) => {
-        // Don't close the workspace root — the hub validator rejects
-        // root_node_protected and the user-visible behavior is "the
-        // workspace's last tile stays open".
-        const root = projectedRoot()
-        if (root.id === tileId && !hasMultipleLeaves(root))
-          return
-        emitCloseTile(bridge, tileId, opts.drafts)
-      }, undefined as void)
     },
 
     updateRatios(splitId: string, ratios: number[]): boolean {
@@ -851,7 +824,7 @@ export function useLayoutFocusSweep(
       return null
     const proj = projection()
     return proj
-      ? new Set(proj.workspaces.keys())
+      ? new Set([...proj.workspaces.keys(), ...Object.keys(getLayoutBridge()?.confirmedState()?.workspaces ?? {})])
       : null
   }, null, {
     // Membership only: the projection is rebuilt every tick, but which

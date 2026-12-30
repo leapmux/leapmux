@@ -160,6 +160,8 @@ export interface EmptyArchiveConfirmPayload {
 }
 
 export interface OpenChildFileState {
+  tileId?: string
+  expectedLeafRev?: bigint | undefined
   path: string
   openSource?: FileOpenSource | undefined
   workspaceId: string
@@ -578,6 +580,8 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
                   workerId,
                   workingDir,
                   workspaceId: draft.workspaceId,
+                  tileId: draft.tileId,
+                  expectedLeafRev: draft.expectedLeafRev,
                   parentTabId: parentTabId ?? '',
                 }, undefined, {
                   ...observation,

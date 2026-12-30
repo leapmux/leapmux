@@ -29,6 +29,45 @@ func (s *Suite) testWorkspaceSectionItems(t *testing.T) {
 		return secID
 	}
 
+	t.Run("archived layout revision survives rank changes", func(t *testing.T) {
+		st := s.NewStore(t)
+		owner := userid.MustNew(SeedUser(t, st, "archive-owner").ID)
+		other := userid.MustNew(SeedUser(t, st, "other-owner").ID)
+		ws := SeedWorkspace(t, st, owner.String())
+		items := st.WorkspaceSectionItems()
+		placement := store.SetWorkspaceSectionItemParams{UserID: owner, WorkspaceID: ws, Position: "b"}
+		require.NoError(t, items.Set(ctx, placement))
+		for _, u := range []userid.UserID{owner, other} {
+			key := ws
+			if u.MatchesUser(owner) {
+				key = "missing"
+			}
+			n, err := items.SetArchivedLayoutRev(ctx, u, key, 1)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+		}
+		for _, rev := range []uint64{8, 0} {
+			n, err := items.SetArchivedLayoutRev(ctx, owner, ws, rev)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), n)
+			placement.Position += "d"
+			require.NoError(t, items.Set(ctx, placement))
+			err = st.RunInTransaction(ctx, func(tx store.Store) error {
+				if _, err := tx.WorkspaceSectionItems().SetArchivedLayoutRev(ctx, owner, ws, 99); err != nil {
+					return err
+				}
+				return store.ErrInvalidArgument
+			})
+			require.ErrorIs(t, err, store.ErrInvalidArgument)
+			rows, err := items.ListByUser(ctx, owner)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			item, err := items.Get(ctx, store.GetWorkspaceSectionItemParams{UserID: owner, WorkspaceID: ws})
+			require.NoError(t, err)
+			assert.Equal(t, *item, rows[0])
+			assert.Equal(t, rev, item.ArchivedLayoutRev)
+		}
+	})
 	t.Run("set and get", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "wsi-user")

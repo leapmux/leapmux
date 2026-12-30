@@ -296,7 +296,9 @@ describe('launcher lifetime', () => {
       workerId: 'host',
       workingDir: '/checkout',
     } as const
-    const { openChildFile, setTabs } = setup('agent', true, [original], original.id)
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema))
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const { openChildFile, setTabs, tileId } = setup('agent', true, [original], original.id)
     setTabs([])
     await settle()
     fireEvent.click(screen.getByRole('radio', { name: 'File' }))
@@ -306,6 +308,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(action).toBeEnabled())
     fireEvent.click(action)
     expect(openChildFile).toHaveBeenCalledExactlyOnceWith({
+      tileId,
       workspaceId: 'ws-test',
       parentTabId: null,
       workerId: 'host',
@@ -1314,6 +1317,7 @@ describe('launcher lifetime', () => {
     const center = document.createElement('div')
     center.setAttribute('data-launcher-center', '')
     const tileHost = document.createElement('div')
+    const [slot, setSlot] = createSignal(tileHost)
     center.append(tileHost)
     document.body.append(center)
     let centerSize = { width: 900, height: 800 }
@@ -1397,6 +1401,7 @@ describe('launcher lifetime', () => {
           }}
         >
           <TabLauncher
+            slot={slot}
             draft={draft}
             launcher={launcher}
             view={stores.view}
@@ -1408,6 +1413,18 @@ describe('launcher lifetime', () => {
 
       await triggerResizeObserverFor(tileHost)
       await triggerResizeObserverFor(center)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+
+      const replacement = document.createElement('div')
+      center.append(replacement)
+      const replacementRect = { width: 850, height: 750 }
+      vi.spyOn(replacement, 'getBoundingClientRect').mockImplementation(() => makeRect(replacementRect))
+      setSlot(replacement)
+      await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
+      await triggerResizeObserverFor(tileHost)
+      expect(screen.queryByTestId('launcher-compact')).toBeNull()
+      Object.assign(replacementRect, tileRect)
+      await triggerResizeObserverFor(replacement)
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
 
       // Shrinking [data-launcher-center] to match the tile (388x375) exits cramped mode because Full View gains no room.

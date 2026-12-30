@@ -4,6 +4,7 @@ import type { createLayoutStore } from '~/stores/layout.store'
 import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { batch } from 'solid-js'
 import { firstLeafId } from '~/stores/layout.store'
 import { focusTile as focusTileShared } from './tileLifecycle'
 import { useTileMove } from './useTileMove'
@@ -38,6 +39,7 @@ export interface FloatingWindowOps {
 export function useFloatingWindowOps(args: UseFloatingWindowOpsArgs): FloatingWindowOps {
   const { layoutStore, floatingWindowStore, view, selection, drafts } = args
   const tileMove = useTileMove({
+    drafts,
     view,
     selection,
     layoutStore,
@@ -49,22 +51,12 @@ export function useFloatingWindowOps(args: UseFloatingWindowOpsArgs): FloatingWi
   }
 
   const handleDetachTab = (tab: Tab): void => {
-    const sourceTileId = tab.tileId
-    const created = floatingWindowStore.addWindow()
-    if (!created)
-      return
-    // cleanupSource=false here because detach's source is in the MAIN
-    // tree, not a floating window — `removeEmptyFloatingWindow` would
-    // no-op, and the empty-main-tile sweep below is detach-specific.
-    tileMove.moveTabToTile(tab, created.tileId, { takeFocus: true, cleanupSource: false })
-    // Close the source tile if it's now empty and the main layout has
-    // multiple tiles — a popped-out tab leaves a hole otherwise.
-    if (sourceTileId
-      && view.forTile(sourceTileId).length === 0
-      && !drafts?.hasLiveDraftsOnTile(sourceTileId)
-      && layoutStore.hasMultipleTiles()) {
-      layoutStore.closeTile(sourceTileId)
-    }
+    const follow = tileMove.follows(tab)
+    batch(() => {
+      const created = floatingWindowStore.addWindow({ initialTab: tab })
+      if (created)
+        tileMove.selectDestination(tab, created.tileId, follow)
+    })
   }
 
   const handleAttachTab = (tab: Tab): void => {
@@ -76,7 +68,7 @@ export function useFloatingWindowOps(args: UseFloatingWindowOpsArgs): FloatingWi
     if (!targetTileId)
       return
 
-    tileMove.moveTabToTile(tab, targetTileId, { takeFocus: true, cleanupSource: true })
+    tileMove.moveTabToTile(tab, targetTileId)
   }
 
   const handleToggleFloatingTab = (): void => {

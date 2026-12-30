@@ -481,7 +481,7 @@ type layoutTab struct {
 
 // buildLayoutTreeForWorkspace projects one workspace's main tile tree, its
 // live floating windows, and the live tabs placed on nodes belonging to that
-// workspace, in tab bar order.
+// workspace, in manual order within each tile.
 func buildLayoutTreeForWorkspace(state *layoutSnapshot, wsID string) layoutTree {
 	rec := state.Workspaces[wsID]
 	out := layoutTree{

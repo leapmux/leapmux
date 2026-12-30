@@ -70,7 +70,7 @@ function compare(a: string, b: string) {
 function encode(baseline: LayoutBaseline) {
   const { id, state } = baseline
   const records = create(LayoutRecordsSchema, {
-    workspaces: Object.values(state.workspaces).map(ws => ({ ...ws, pins: [...ws.pins] })),
+    workspaces: Object.values(state.workspaces).map(ws => ({ ...ws, pins: [...ws.pins], locationRanks: [...ws.locationRanks] })),
     nodes: Object.values(state.nodes).map(n => ({
       ...n,
       ratios: [...n.ratios],

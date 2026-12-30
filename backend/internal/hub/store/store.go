@@ -439,6 +439,11 @@ type LayoutStore interface {
 	ListOwnedTabsByWorker(ctx context.Context, userID userid.UserID, workerID string) ([]OwnedTab, error)
 	GetOwnedTabState(ctx context.Context, userID userid.UserID, workerID, tabID string) (*OwnedTab, error)
 	UpsertTab(ctx context.Context, p UpsertLayoutTabParams) error
+	MarkLocationsArranged(ctx context.Context, userID userid.UserID, workspaceID string) error
+	UpdateTabRank(ctx context.Context, p UpdateTabRankParams) (int64, error)
+	ListLocationRanksByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]LocationRank, error)
+	DeleteLocationRanksByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error
+	InsertLocationRank(ctx context.Context, p LocationRank) error
 	RepointTabsTile(ctx context.Context, p RepointTabTileParams) error
 	RepointTabsTileBulk(ctx context.Context, p RepointTabsTileBulkParams) error
 	UpdateTabParent(ctx context.Context, p UpdateTabParentParams) error
@@ -475,6 +480,8 @@ type CommandReceiptStore interface {
 
 // UserSyncStore manages monotonic per-user sync revisions and lane-scoped client ack watermarks.
 type UserSyncStore interface {
+	GetLastLayoutRev(ctx context.Context, userID userid.UserID) (uint64, error)
+	MarkLayoutRev(ctx context.Context, userID userid.UserID) error
 	// EnsureAndLockRev locks the user's sync head row (creating it at rev 0 if
 	// absent) inside the active transaction without advancing rev. Callers use
 	// this to acquire the per-user serialization lock in strict lock order
@@ -890,6 +897,7 @@ type WorkspaceSectionStore interface {
 }
 
 type WorkspaceSectionItemStore interface {
+	SetArchivedLayoutRev(ctx context.Context, userID userid.UserID, workspaceID string, rev uint64) (int64, error)
 	Set(ctx context.Context, p SetWorkspaceSectionItemParams) error
 	Get(ctx context.Context, p GetWorkspaceSectionItemParams) (*WorkspaceSectionItem, error)
 	ListByUser(ctx context.Context, userID userid.UserID) ([]WorkspaceSectionItem, error)

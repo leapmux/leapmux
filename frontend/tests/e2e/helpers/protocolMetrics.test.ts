@@ -1,11 +1,14 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { WS_CHANNEL_ROUTE } from '../../../src/generated/contracts/wire'
+import { WS_CHANNEL_ROUTE, WS_USER_EVENTS_ROUTE } from '../../../src/generated/contracts/wire'
 import { ListAgentMessagesRequestSchema, ListAgentMessagesResponseSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { InnerMessageSchema, InnerRpcResponseSchema, InnerStreamMessageSchema } from '../../../src/generated/proto/leapmux/v1/channel_pb'
 import { ResolveCheckoutRootsRequestSchema } from '../../../src/generated/proto/leapmux/v1/git_pb'
+import { NodeKind } from '../../../src/generated/proto/leapmux/v1/layout_pb'
+import { WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_sync_pb'
 import { WatchEventsRequestSchema, WatchEventsResponseSchema, WatchRejectionReason } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import { frameBytes } from '../../../src/lib/channelFraming'
 import { protocolActionStatistics, protocolCounters } from './protocolMetrics'
 
 function encode(kind: NonNullable<MessageInitShape<typeof InnerMessageSchema>['kind']>) {
@@ -13,6 +16,45 @@ function encode(kind: NonNullable<MessageInitShape<typeof InnerMessageSchema>['k
 }
 
 describe('protocolCounters', () => {
+  it('compares a location-only patch on the matching graph without disclosing identifiers', async () => {
+    const { zstdCompressSync } = await import('node:zlib')
+    const previous = globalThis.window
+    vi.stubGlobal('window', {
+      compressProtocolRecords: async (data: number[]) => Array.from(zstdCompressSync(Uint8Array.from(data))),
+    })
+    try {
+      const { frame, summary, decoded } = protocolCounters()
+      const start = 2n ** 60n
+      for (const [index, code] of ['A', 'B', 'C', 'D'].entries()) {
+        const payload = create(WatchUserEventSchema, { event: { case: 'delta', value: { layoutSync: {
+          userId: 'owner',
+          rev: start + BigInt(index),
+          baseId: index ? ['', 'A', 'B', 'X'][index]!.repeat(48) : '',
+          snapshotId: code.repeat(48),
+          body: { case: 'records', value: index === 1
+            ? {}
+            : {
+                nodes: index ? [] : [{ nodeId: 'leaf', workspaceId: 'workspace', kind: NodeKind.LEAF }],
+                workspaces: [{ workspaceId: 'workspace', rootNodeId: 'leaf', locationsArranged: true, locationRanks: index ? [1, 2].map(n => ({ workerId: 'private-worker', locationId: new Uint8Array(32).fill(n) })) : [] }],
+              } },
+        } } } })
+        frame(WS_USER_EVENTS_ROUTE, 'received', frameBytes(toBinary(WatchUserEventSchema, payload)))
+      }
+      await decoded()
+      expect(summary.layouts).toMatchObject([
+        { rev: String(start), locations: 0, encodingsMatch: true },
+        { rev: String(start + 1n), raw: 0, tabs: 0, patch: 1, encodingsMatch: null },
+        { rev: String(start + 2n), workspaces: 1, locations: 2, tabs: 0, patch: 1, encodingsMatch: true },
+        { rev: String(start + 3n), locations: 2, encodingsMatch: null },
+      ])
+      expect(JSON.stringify(summary)).not.toContain('private-worker')
+    }
+    finally {
+      vi.unstubAllGlobals()
+      expect(globalThis.window).toBe(previous)
+    }
+  })
+
   it('ignores unrelated sockets and counts framed bytes in each direction', () => {
     const { summary, frame } = protocolCounters()
     frame('/other', 'received', new Uint8Array(4))

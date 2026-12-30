@@ -26,6 +26,7 @@ function baseRecords() {
       tabs: ids.map((tabId, i) => ({
         tab: { tabId, tabType: TabType.FILE },
         position: i ? 'b' : 'n',
+        createdRev: BigInt(i + 1),
         displayMode: 0,
       })),
       sharedPrefixLengths: [0, 1, 2],
@@ -38,6 +39,31 @@ function full() {
 }
 
 describe('applyLayoutRecords', () => {
+  it('validates opaque ranks by value and keeps arranged empty summaries', () => {
+    const sync = full()
+    const base = applyLayoutRecords(sync, baseRecords(), 'u')
+    const rank = { workerId: 'worker', locationId: new Uint8Array(32) }
+    const patch = { ...sync, baseId: a, snapshotId: b, rev: 2n }
+    const changes = (locationRanks: typeof rank[], locationsArranged = true) => create(LayoutRecordsSchema, {
+      workspaces: [{ workspaceId: 'ws', rootNodeId: 'tile', locationsArranged, locationRanks }],
+    })
+    for (const records of [
+      changes([rank], false),
+      changes([rank, { ...rank, locationId: rank.locationId.slice() }]),
+      changes([{ ...rank, workerId: '' }]),
+      changes([{ ...rank, locationId: new Uint8Array(31) }]),
+    ]) {
+      expect(() => applyLayoutRecords(patch, records, 'u', base)).toThrow('Invalid layout update')
+      expect(base.state.workspaces.ws?.locationsArranged).toBe(false)
+    }
+    const arranged = applyLayoutRecords(patch, changes([rank]), 'u', base)
+    expect(arranged.state.tabs).toBe(base.state.tabs)
+    expect(arranged.state.tabs[a]?.createdRev).toBe(3n)
+    expect(arranged.state.workspaces.ws?.locationRanks).toEqual([rank])
+    const cleared = applyLayoutRecords({ ...sync, baseId: b, rev: 3n }, changes([]), 'u', arranged)
+    expect(cleared.state.workspaces.ws).toMatchObject({ locationsArranged: true, locationRanks: [] })
+  })
+
   it('advances a revision without walking an unchanged graph', () => {
     const sync = full()
     const original = applyLayoutRecords(sync, baseRecords(), 'u')

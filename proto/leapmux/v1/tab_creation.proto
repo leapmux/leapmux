@@ -34,6 +34,8 @@ message TabPlacement {
   TabInsertion insertion = 4;
   string relative_tab_id = 5;
   string parent_tab_id = 6;
+  bool prefer_relative_tab = 7;
+  optional uint64 expected_leaf_rev = 8;
 }
 
 enum TabInsertion {

@@ -33,6 +33,7 @@ import { decodeArtifactViewMode, decodeDisplayMode, decodeFileDiffBase, decodeFi
  */
 
 export interface CreateTabViewOpts {
+  orderedKeys?: (workspaceId: string, tileId: string) => readonly string[] | undefined
   /**
    * The shared user-wide projection; null before the layout bootstrap arrives.
    *
@@ -472,6 +473,7 @@ export function createTabView(opts: CreateTabViewOpts) {
       tileId: r.tileId,
       position: r.position,
       pinned: r.pinned,
+      createdRev: r.createdRev,
       workerId: r.workerId || undefined,
       parentTabId: r.parentTabId,
       nativeRootAgentId: r.nativeRootAgentId,
@@ -760,6 +762,7 @@ export function createTabView(opts: CreateTabViewOpts) {
         tileId: '',
         position: '',
         pinned: false,
+        createdRev: 0n,
         parentRev: 0n,
         attentionMode: TabAttentionMode.NORMAL,
       }),
@@ -786,6 +789,9 @@ export function createTabView(opts: CreateTabViewOpts) {
     ...detachedById().values(),
   ])
 
+  // Keep one array for each current pair of placements and ordered keys.
+  // The selection store uses its identity to share the MRU scan.
+  const ordered = new WeakMap<Tab[], { keys: readonly string[], rows: Tab[] }>()
   const byTile = createMemo<Map<string, Tab[]>>(() => {
     const m = new Map<string, Tab[]>()
     for (const list of byWorkspace().values()) {
@@ -809,9 +815,22 @@ export function createTabView(opts: CreateTabViewOpts) {
     forWorkspace(workspaceId: string): Tab[] {
       return byWorkspace().get(workspaceId) ?? []
     },
-    /** Tabs anchored to one tile: pinned tabs first, then by position. */
+    /** Resolve the workspace tree's keys against the current metadata. */
     forTile(tileId: string): Tab[] {
-      return byTile().get(tileId) ?? []
+      const tabs = byTile().get(tileId)
+      const first = tabs?.[0]
+      if (!tabs || !first)
+        return []
+      const keys = opts.orderedKeys?.(first.workspaceId, tileId)
+      if (!keys)
+        return tabs
+      const previous = ordered.get(tabs)
+      if (previous?.keys === keys)
+        return previous.rows
+      const current = byKey()
+      const rows = keys.map(key => current.get(key)!)
+      ordered.set(tabs, { keys, rows })
+      return rows
     },
     get(key: string): Tab | undefined {
       return byKey().get(key)

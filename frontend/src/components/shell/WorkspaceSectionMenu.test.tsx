@@ -147,7 +147,9 @@ describe('WorkspaceSectionMenu', () => {
       'New Scratch Agent',
       'New Scratch Terminal',
       'New Automation…',
-      'Sort By',
+      'WorkspacesManual',
+      'Checkouts and FoldersManual',
+      'TabsManual',
       'Collapse All',
       'Expand All',
       'Memory…',
@@ -243,6 +245,41 @@ describe('WorkspaceSectionMenu', () => {
   })
 
   describe('the Sort By submenu', () => {
+    it('keeps grouping and all three choices independent', () => {
+      renderMenu()
+      openMenu()
+      fireEvent.click(screen.getByTestId('sidebar-sort-workspace'))
+      fireEvent.click(screen.getByTestId('workspace-group-by-repository'))
+      fireEvent.click(screen.getByTestId('workspace-sort-key-created'))
+      fireEvent.click(screen.getByTestId('workspace-sort-direction-desc'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-location'))
+      fireEvent.click(screen.getByTestId('location-sort-key-worker'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-tab'))
+      fireEvent.click(screen.getByTestId('tab-sort-key-title'))
+      expect(screen.getByTestId('sidebar-sort-location')).toHaveTextContent('Worker')
+      expect(screen.getByTestId('sidebar-sort-tab')).toHaveTextContent('Title')
+      expect(workspaceSortOrder()).toEqual({ key: 'created', direction: 'desc', groupByRepository: true })
+    })
+
+    it('uses Back on a phone and restores focus to the chosen sort', async () => {
+      const width = window.innerWidth
+      try {
+        window.innerWidth = 390
+        renderMenu()
+        openMenu()
+        fireEvent.click(screen.getByTestId('sidebar-sort-tab'))
+        await Promise.resolve()
+        expect(screen.queryByTestId('sidebar-sort-workspace')).toBeNull()
+        fireEvent.click(screen.getByTestId('tab-sort-key-title'))
+        fireEvent.click(screen.getByText('Back'))
+        await Promise.resolve()
+        expect(screen.getByTestId('sidebar-sort-tab')).toHaveFocus()
+      }
+      finally {
+        window.innerWidth = width
+      }
+    })
+
     it('mounts its items only once it is opened', () => {
       // `DropdownMenu` renders children eagerly and the parent's keyboard
       // navigation queries the whole subtree, so a closed submenu's items would
@@ -251,19 +288,22 @@ describe('WorkspaceSectionMenu', () => {
       openMenu()
       expect(screen.queryByTestId('workspace-sort-key-name')).not.toBeInTheDocument()
 
-      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-workspace'))
       expect(screen.getByTestId('workspace-sort-key-name')).toBeInTheDocument()
     })
 
     it('carries the criterion and the order as two independent radio groups', () => {
       renderMenu()
       openMenu()
-      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-workspace'))
 
-      const popover = screen.getByTestId('sidebar-sort-by-popover')
+      const popover = screen.getByTestId('sidebar-sort-workspace-popover')
+      expect(screen.getByTestId('workspace-sort-key-manual')).toHaveAttribute('aria-checked', 'true')
+      expect(screen.queryByTestId('workspace-sort-direction-asc')).toBeNull()
+      fireEvent.click(screen.getByTestId('workspace-sort-key-recent'))
+      expect(workspaceSortOrder()).toEqual({ key: 'recent', direction: 'desc' })
       expect(within(popover).getAllByRole('group', { hidden: true })
         .map(g => g.getAttribute('aria-label'))).toEqual(['Sort By', 'Order'])
-      expect(screen.getByTestId('workspace-sort-key-manual')).toHaveAttribute('aria-checked', 'true')
     })
 
     it('picks a criterion WITHOUT closing, so the order is still reachable', () => {
@@ -271,7 +311,7 @@ describe('WorkspaceSectionMenu', () => {
       // on any click inside it.
       renderMenu()
       openMenu()
-      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-workspace'))
 
       fireEvent.click(screen.getByTestId('workspace-sort-key-name'))
       expect(workspaceSortOrder().key).toBe('name')
@@ -284,7 +324,7 @@ describe('WorkspaceSectionMenu', () => {
     it('groups the active workspaces by repository, and keeps the order', () => {
       renderMenu()
       openMenu()
-      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-workspace'))
       const item = () => screen.getByTestId('workspace-group-by-repository')
       expect(item()).toHaveTextContent('Group by Repository')
       expect(item().previousElementSibling?.tagName).toBe('HR')
@@ -300,7 +340,7 @@ describe('WorkspaceSectionMenu', () => {
     it('offers no groups in the archive', () => {
       renderMenu({ section: ARCHIVED })
       openMenu(ARCHIVED)
-      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-workspace'))
       expect(screen.getByTestId('workspace-sort-key-name')).toBeInTheDocument()
       expect(screen.queryByTestId('workspace-group-by-repository')).toBeNull()
     })
@@ -308,7 +348,7 @@ describe('WorkspaceSectionMenu', () => {
     it('words the order radios for the criterion in force', () => {
       renderMenu()
       openMenu()
-      fireEvent.click(screen.getByTestId('sidebar-sort-by'))
+      fireEvent.click(screen.getByTestId('sidebar-sort-workspace'))
       fireEvent.click(screen.getByTestId('workspace-sort-key-created'))
 
       expect(screen.getByTestId('workspace-sort-direction-desc').textContent).toContain('Newest first')
@@ -490,7 +530,9 @@ describe('WorkspaceSectionMenu', () => {
       openMenu(ARCHIVED)
 
       expect(itemsOf('sidebar-section-menu-workspaces_archived-popover')).toEqual([
-        'Sort By',
+        'WorkspacesManual',
+        'Checkouts and FoldersManual',
+        'TabsManual',
         'Collapse All',
         'Expand All',
         'Unarchive All',

@@ -130,9 +130,6 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     ...(props.onPendingWorkspaceMove !== undefined
       ? { onPendingWorkspaceMove: props.onPendingWorkspaceMove }
       : {}),
-    ...(props.onDropPendingWorkspaceMove !== undefined
-      ? { onDropPendingWorkspaceMove: props.onDropPendingWorkspaceMove }
-      : {}),
     ...(props.isSyncConnected !== undefined
       ? { isSyncConnected: props.isSyncConnected }
       : {}),
@@ -210,7 +207,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get onTabClick() { return props.onTabClick },
     get onOpenUsageTab() { return props.onOpenUsageTab },
     get tabItemOps() { return props.tabItemOps },
-    get getTileOrderForWorkspace() { return props.getTileOrderForWorkspace },
+    get getWorkspaceTabOrder() { return props.getWorkspaceTabOrder },
     get branchActions() { return props.branchActions },
     get workspaceStartActions() { return props.workspaceStartActions },
     get workerId() { return props.workerId },

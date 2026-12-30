@@ -108,14 +108,14 @@ var identityComparisonSites = map[string]string{
 
 	// Layout snapshot, command execution, and Worker tab publication/close
 	// operations refuse zero and foreign owners on every workspace ownership check.
-	"internal/hub/layout.BuildSnapshotWithPreloaded":                 "TestEngine_SecurityChecks",
-	"internal/hub/layout.(*batchExecContext).lockAndCacheWorkspace":  "TestEngine_SecurityChecks",
-	"internal/hub/layout.(*batchExecContext).checkWorkspaceWritable": "TestEngine_SecurityChecks",
-	"internal/hub/layout.(*Engine).PublishTab":                       "TestEngine_PublicationAndInventory",
-	"internal/hub/layout.(*Engine).CancelTabPublication":             "TestEngine_PublicationAndInventory",
-	"internal/hub/layout.(*Engine).PlaceNativeAgentTab":              "TestEngine_PublicationAndInventory",
-	"internal/hub/layout.(*Engine).CloseArtifactViewer":              "TestEngine_PublicationAndInventory",
-	"internal/hub/layout.revokeArtifactViewerInTx":                   "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.BuildSnapshotWithPreloaded":                "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*batchExecContext).lockAndCacheWorkspace": "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*batchExecContext).checkWorkspaceAccess":  "TestEngine_SecurityChecks",
+	"internal/hub/layout.(*Engine).PublishTab":                      "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.(*Engine).CancelTabPublication":            "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.(*Engine).PlaceNativeAgentTab":             "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.(*Engine).CloseArtifactViewer":             "TestEngine_PublicationAndInventory",
+	"internal/hub/layout.revokeArtifactViewerInTx":                  "TestEngine_PublicationAndInventory",
 
 	// ---- hub/store ----
 

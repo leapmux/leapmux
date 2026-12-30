@@ -2,10 +2,39 @@ import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
+import { buildCloseTileCommand } from '~/stores/tileOps'
+import { deferred, settle } from '~/test-support/async'
 import { testAttachment } from '~/test-support/attachments'
+import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createDraftTabStore, draftTabLabel, hasAuthoredFormContent, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { emitSplitTile, submitLayout } from './layoutOps'
 
 describe('draftTabs', () => {
+  it('persists the confirmed tile while showing a draft on the promoted leaf', async () => {
+    await withTestLayoutBridge(async (h) => {
+      const drafts = createDraftTabStore()
+      const { childA, childB } = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', drafts)!
+      h.ackPending()
+      const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: childB })
+      drafts.edit(draft.id, { prompt: 'first' })
+      const reply = deferred<{ kind: 'rejected', reason: Error }>()
+      h.onCommit = () => reply.promise
+      const promoted = new Map<string, string>()
+      submitLayout(h.bridge, buildCloseTileCommand(h.speculativeState, childA, {
+        promoted,
+        expectedWorkspaceId: h.workspaceId,
+        close: { enforceExpectedPhysicalTabs: true },
+      }), drafts, promoted)
+      expect(drafts.stripForTile(h.rootTileId, [])).toMatchObject([{ kind: 'draft', draft: { id: draft.id } }])
+      expect.soft(drafts.exportPersisted().items[0]?.tileId).toBe(childB)
+      drafts.edit(draft.id, { prompt: 'second' })
+      reply.resolve({ kind: 'rejected', reason: new Error('changed') })
+      await settle()
+      expect(drafts.selected(childB)?.id).toBe(draft.id)
+      expect(drafts.exportPersisted().items).toMatchObject([{ tileId: childB, forms: { agent: { prompt: 'second' } } }])
+    })
+  })
+
   it('keeps a repeated draft reveal after a stale completion and cancels it on logout', () => {
     const drafts = createDraftTabStore()
     const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile' })

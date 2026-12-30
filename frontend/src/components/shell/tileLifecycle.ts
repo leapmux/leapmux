@@ -61,53 +61,33 @@ export function refocusToFirstMainTile(layoutStore: LayoutStore, workspaceId?: s
 export function cleanupAfterWindowDisposal(
   layoutStore: LayoutStore,
   disposedTileIds: ReadonlySet<string> | string[],
+  workspaceId: string,
 ): void {
   const idSet: ReadonlySet<string> = disposedTileIds instanceof Set
     ? disposedTileIds
     : new Set(disposedTileIds)
-  const focusedId = layoutStore.focusedTileId()
+  const focusedId = layoutStore.focusedTileIdFor(workspaceId)
   if (focusedId !== null && idSet.has(focusedId))
-    refocusToFirstMainTile(layoutStore)
+    refocusToFirstMainTile(layoutStore, workspaceId)
 }
 
-/**
- * Drop the floating window that owns `tileId` if it has no remaining tabs.
- * Wraps the standard "resolve windowId → removeIfEmpty + refocus" sequence
- * so callers in tab-close, tab-attach, and cross-tile/-workspace drag
- * handlers don't reimplement it. No-op when the tile lives in the main
- * layout or `floatingWindowStore` is absent.
- *
- * `workspaceId` names the workspace the tile belongs to, and the
- * cross-workspace drag path passes the SOURCE workspace — which is not the one
- * on screen. Both halves need it: the window itself is resolved account-wide,
- * and so is the focus pointer repaired afterwards. Comparing the ACTIVE
- * workspace's focus against a removed tile in another one never matches, so
- * that workspace kept a pointer at a disposed floating tile until the user
- * switched back into it.
- */
-export function removeEmptyFloatingWindow(
+// Only a confirmed empty sweep may repair the focus of its source workspace.
+export async function removeEmptyFloatingWindow(
   layoutStore: LayoutStore,
   floatingWindowStore: FloatingWindowStore | undefined,
   view: TabView,
   tileId: string | undefined,
-  workspaceId?: string,
-): boolean {
+  workspaceId: string,
+): Promise<boolean> {
   if (!tileId || !floatingWindowStore)
     return false
   const windowId = floatingWindowStore.getWindowForTile(tileId)
   if (!windowId)
     return false
-  return floatingWindowStore.removeIfEmpty(
-    windowId,
-    tId => view.forTile(tId),
-    (removedTileId) => {
-      const focused = workspaceId === undefined
-        ? layoutStore.focusedTileId()
-        : layoutStore.focusedTileIdFor(workspaceId)
-      if (focused === removedTileId)
-        refocusToFirstMainTile(layoutStore, workspaceId)
-    },
-  )
+  return floatingWindowStore.removeIfEmpty(windowId, workspaceId, tileId, id => view.forTile(id), (removedTileId) => {
+    if (layoutStore.focusedTileIdFor(workspaceId) === removedTileId)
+      refocusToFirstMainTile(layoutStore, workspaceId)
+  })
 }
 
 /** Restore keyboard focus to a surviving tab or tab-bar control after close. */

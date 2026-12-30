@@ -38,13 +38,15 @@ import { rejectionLabel } from './useLayoutRuntime'
 export interface StructuralClosePlan {
   physicalTabs: readonly { tabType: TabType, tabId: string }[]
   buildCommand: (topology: TabCloseTopology, reparents: readonly SetTabParentCommand[]) => LayoutCommand
-  onCommitted?: (() => void) | undefined
+  /** Only an empty leaf can disappear without a review of its contents. */
+  projectedPromotions?: ReadonlyMap<string, string>
+  onCommitted?: ((promotions?: Map<string, string>) => void) | undefined
+  onMove?: (() => void) | undefined
 }
 
 export interface StructuralClose {
   workspaceId: string
   build: (state: LayoutState) => StructuralClosePlan | undefined
-  onMove?: (() => void) | undefined
 }
 
 export interface WorktreeTabReview {
@@ -391,7 +393,14 @@ export async function commitTabTopology(
   const closedByWorkspace = deps.onTabsClosed
     ? captureRecordableClosedTabs(topology, tabs, worktreeOf, history?.excludeTabIds, deps.metadata)
     : undefined
-  const response = await bridge.submitConfirmed(cmd)
+  const moves = structure?.projectedPromotions
+  const projected = moves && deps.layoutStore.drafts?.bindPlacement(moves, (result, effects) => {
+    if (result.kind === 'committed' && getLayoutBridge() === bridge && closeState()?.userId === topologyAccount)
+      structure.onCommitted?.(new Map(effects?.promotions.map(p => [p.fromTileId, p.toTileId])))
+  })
+  const response = projected
+    ? await bridge.commit(cmd, { ...projected, reportRejection: false })
+    : await bridge.submitConfirmed(cmd)
   if (response.kind !== 'committed') {
     const rejectedReason = response.kind === 'rejected'
       && typeof response.reason === 'object'
@@ -413,7 +422,8 @@ export async function commitTabTopology(
   }
   if (getLayoutBridge() !== bridge || closeState()?.userId !== topologyAccount)
     return { status: 'unknown' as const, error: 'The account changed before the close result arrived.' }
-  structure?.onCommitted?.()
+  if (!projected)
+    structure?.onCommitted?.()
   const ordinary = new Set(topology.ordinary.map(tab => tab.tabId))
   const results = new Map(tabs.map(tab => [
     tab.id,
@@ -426,7 +436,7 @@ export async function commitTabTopology(
             deps.retireAgentTabLocally(tab.id)
             if (!deps.ownerWorkspaceFor(tab))
               deps.migrateFocusAfterTabClose(tab.tileId)
-            removeEmptyFloatingWindow(deps.layoutStore, deps.floatingWindowStore, deps.view, tab.tileId, tab.workspaceId)
+            void removeEmptyFloatingWindow(deps.layoutStore, deps.floatingWindowStore, deps.view, tab.tileId, tab.workspaceId)
           }
         }
         catch (error) {

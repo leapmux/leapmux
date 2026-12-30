@@ -50,6 +50,19 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 				s.Nodes = nil
 				s.Workspaces = nil
 			}
+
+			if n > 0 {
+				s.Workspaces[0].LocationsArranged = true
+				s.Workspaces[0].LocationRanks = []*leapmuxv1.SidebarLocationRank{{WorkerId: "worker", LocationId: make([]byte, 32)}, {WorkerId: "other", LocationId: []byte(strings.Repeat("x", 32))}}
+				for i, row := range s.Tabs {
+					row.CreatedRev = uint64(i + 1)
+					row.Pinned = i%3 == 0
+					if i%2 == 1 {
+						row.TileId = "second"
+						row.WorkerId = "other"
+					}
+				}
+			}
 			original := proto.CloneOf(s)
 			encoded, base, err := encodeLayoutSync(nil, s)
 			require.NoError(t, err)
@@ -61,11 +74,20 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 			}
 			assert.True(t, proto.Equal(s, original))
 			tabs := map[string]*leapmuxv1.LayoutTabRecord{}
+
+			var summary *leapmuxv1.WorkspaceLayoutSummary
 			apply := func(sync *leapmuxv1.LayoutSync) {
 				if sync.BaseId == "" {
 					clear(tabs)
 				}
 				records := unpackLayout(t, sync)
+				if sync.BaseId == "" {
+					summary = nil
+				}
+				if len(records.Workspaces) > 0 {
+					summary = records.Workspaces[0]
+				}
+
 				for _, id := range records.RemovedTabIds {
 					delete(tabs, id)
 				}
@@ -85,6 +107,32 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 				}
 			}
 			apply(encoded)
+
+			if n > 0 {
+				for turn := range 3 {
+					next := proto.CloneOf(base.snapshot)
+					next.Rev++
+					switch turn {
+					case 0:
+						ranks := next.Workspaces[0].LocationRanks
+						ranks[0], ranks[1] = ranks[1], ranks[0]
+					case 1:
+						next.Workspaces[0].LocationRanks = nil
+					}
+					update, advanced, err := encodeLayoutSync(base, next)
+					require.NoError(t, err)
+					records := unpackLayout(t, update)
+					if update.BaseId != "" {
+						assert.Empty(t, records.Groups)
+					}
+					if turn == 2 {
+						assert.Zero(t, proto.Size(records))
+					}
+					apply(update)
+					assert.True(t, proto.Equal(summary, next.Workspaces[0]))
+					base = advanced
+				}
+			}
 			random := rand.New(rand.NewPCG(42, 3))
 			for turn := range 10 {
 				next := proto.CloneOf(base.snapshot)
@@ -94,6 +142,11 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 					tab.Pinned = !tab.Pinned
 					tab.DisplayMode = new(leapmuxv1.TabDisplayMode(0))
 					tab.ParentRev = next.Rev
+
+					if turn == 1 && n > 1 {
+						next.Tabs[0].Position = "nnnnnb"
+						next.Tabs[1].Position = "nnnnnc"
+					}
 					if turn == 2 {
 						next.Tabs = next.Tabs[1:]
 					}
@@ -138,6 +191,16 @@ func TestLayoutSyncLimitsAndRemovals(t *testing.T) {
 	assert.Len(t, diff.FloatingWindows, 1)
 	assert.Len(t, diff.Nodes, 1)
 	assert.Empty(t, diff.Groups)
+
+	next.Workspaces[0].LocationsArranged = true
+	next.Workspaces[0].LocationRanks = []*leapmuxv1.SidebarLocationRank{{WorkerId: "worker", LocationId: make([]byte, 32)}}
+	empty := proto.CloneOf(next)
+	empty.Workspaces[0].LocationRanks = nil
+	patch := diffLayout(next, empty)
+	require.Len(t, patch.Workspaces, 1)
+	assert.True(t, patch.Workspaces[0].LocationsArranged)
+	assert.Empty(t, patch.Workspaces[0].LocationRanks)
+	assert.Empty(t, patch.Groups)
 	before.Tabs[0].Position = strings.Repeat("z", contracts.MaxMessageSize+1)
 	_, _, err := encodeLayoutSync(nil, before)
 	require.Error(t, err)

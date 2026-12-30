@@ -5,6 +5,8 @@ import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { Projection } from '~/lib/layout'
 import { createEffect, createMemo } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { getLayoutBridge } from '~/lib/layout'
 import { sameKeys } from '~/lib/sameKeys'
 import { tabKey } from './tab.helpers'
 
@@ -368,6 +370,16 @@ export function useSelectionSweep(
         tiles.add(id)
       for (const id of tileOwners.getAllTileIdsFor(wsId))
         tiles.add(id)
+    }
+    const bridge = getLayoutBridge()
+    const confirmed = bridge?.confirmedState()
+    if (confirmed && confirmed.nodes !== bridge?.speculativeState()?.nodes) {
+      for (const node of Object.values(confirmed.nodes)) {
+        if (node.kind === NodeKind.LEAF) {
+          workspaces.add(node.workspaceId)
+          tiles.add(node.nodeId)
+        }
+      }
     }
     return { workspaces, tiles }
   }, null, {

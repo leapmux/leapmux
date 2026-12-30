@@ -142,6 +142,22 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "stale", 1)
 	env.seedTab(t, env.aliceID, env.aliceWS, env.workerID, "moved", 0)
 	env.seedTab(t, env.bobID, env.bobWS, env.bobWorkerID, "stale", 1)
+	ctx := t.Context()
+	archives := []string{"missing-root", "native-view"}
+	const section = "archive"
+	require.NoError(t, env.st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{ID: section, UserID: env.aliceID, SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Name: "Archived", Position: "n", Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT}))
+	for _, ws := range archives {
+		require.NoError(t, env.st.Workspaces().Create(ctx, store.CreateWorkspaceParams{ID: ws, OwnerUserID: env.aliceID, RootNodeID: "root-" + ws}))
+		require.NoError(t, env.st.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{UserID: env.aliceID, WorkspaceID: ws, NodeID: "root-" + ws, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF}))
+		require.NoError(t, env.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{UserID: env.aliceID, WorkspaceID: ws, SectionID: section, Position: "n"}))
+	}
+	env.seedTab(t, env.aliceID, archives[0], env.workerID, "absent", 0)
+	require.NoError(t, env.st.Layout().UpsertNativeAgentLineage(ctx, store.UpsertNativeAgentLineageParams{UserID: env.aliceID, TabID: "native", RootAgentID: "absent", WorkerID: env.workerID}))
+	env.seedTab(t, env.aliceID, archives[1], env.workerID, "native", 0)
+	require.NoError(t, env.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+		UserID: env.aliceID, WorkspaceID: archives[0], TileID: "root-" + archives[0], TabID: "survivor", WorkerID: env.workerID,
+		ParentTabID: "absent", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, Position: "z",
+	}))
 	svc := &WorkerConnectorService{
 		hasher:       hubtestutil.TestSecretHasher(),
 		store:        env.st,
@@ -151,7 +167,7 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	require.NoError(t, err)
 	var sent atomic.Int32
 	conn := workermgrtest.NewConnWithWrite(t, env.workerID, func(*leapmuxv1.ConnectResponse) error { sent.Add(1); return nil })
-	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "present"}}}, inventory))
+	require.NoError(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Tabs: []*leapmuxv1.TabIdent{{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "present"}, {TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "survivor"}}}, inventory))
 	_, err = env.st.Layout().GetTab(t.Context(), env.aliceID, "stale")
 	require.NoError(t, err)
 	require.Zero(t, sent.Load())
@@ -171,7 +187,7 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 					MoveTab: &leapmuxv1.MoveTabCommand{
 						Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "moved"},
 						TargetTileId: "root-" + env.aliceWS,
-						Position:     "n",
+						SourceTileId: "root-" + env.aliceWS, SourceWorkspaceId: env.aliceWS, TargetWorkspaceId: env.aliceWS, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
 					},
 				},
 			},
@@ -195,6 +211,22 @@ func TestWorkerInventorySegments_ReconcilesOnlyOnCompletion(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.st.Layout().GetTab(t.Context(), env.bobID, "stale")
 	require.NoError(t, err)
+	for _, tab := range []string{"native", "absent"} {
+		_, err := env.st.Layout().GetTab(ctx, env.aliceID, tab)
+		require.ErrorIs(t, err, store.ErrNotFound)
+	}
+	child, err := env.st.Layout().GetTab(ctx, env.aliceID, "survivor")
+	require.NoError(t, err)
+	assert.Empty(t, child.ParentTabID)
+	assert.Equal(t, uint64(1), child.ParentRev)
+	head, err := env.st.UserSync().GetLastLayoutRev(ctx, env.aliceID)
+	require.NoError(t, err)
+	require.Greater(t, head, moveResp.GetRev())
+	for _, ws := range archives {
+		item, err := env.st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: env.aliceID, WorkspaceID: ws})
+		require.NoError(t, err)
+		assert.Equal(t, head, item.ArchivedLayoutRev)
+	}
 	testutil.AssertEventually(t, func() bool { return sent.Load() == 1 })
 	require.Error(t, svc.handleWorkspaceTabsSync(t.Context(), conn, "", &leapmuxv1.WorkerTabInventory{Complete: true}, inventory))
 }

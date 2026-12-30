@@ -10,7 +10,7 @@ import { LayoutRecordsSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { isValidRank } from '~/lib/lexorank'
 import { decompressZstdFrame } from '~/lib/zstd'
 import { canParentTab, isOrdinaryTab, MAX_GRID_DIMENSION, parseGridCellPosition, validFloatingGeometry, validRatios } from './reducer'
-import { emptyLayoutState, floatingWindowFromProto, nodeFromProto, tabFromProto, workspaceFromProto } from './state'
+import { emptyLayoutState, floatingWindowFromProto, locationKey, nodeFromProto, tabFromProto, workspaceFromProto } from './state'
 
 export interface LayoutBaseline {
   id: string
@@ -123,6 +123,14 @@ function validateLayout(state: LayoutState) {
   }
   for (const ws of Object.values(state.workspaces)) {
     root(ws.rootNodeId, ws.workspaceId)
+    check(ws.locationsArranged || ws.locationRanks.length === 0)
+    const locations = new Set<string>()
+    for (const rank of ws.locationRanks) {
+      check(validId(rank.workerId) && rank.locationId.length === 32)
+      const key = locationKey(rank.locationId)
+      check(!locations.has(key))
+      locations.add(key)
+    }
     const pins = new Set<string>()
     for (const pin of ws.pins) {
       check(validId(pin.pinId) && validId(pin.workerId) && !pins.has(pin.pinId))

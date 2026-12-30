@@ -43,6 +43,8 @@ describe('layout bridge', () => {
         submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: 'k' }),
         flushThrough: async () => {},
         flushNow: () => {},
+        steps: () => [],
+        awaitPlacement: () => undefined,
         latestSeqForTile: () => 0,
       }
       setLayoutBridge(stub)

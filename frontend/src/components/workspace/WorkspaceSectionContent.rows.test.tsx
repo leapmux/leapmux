@@ -30,6 +30,7 @@ import { rowBadges } from '../tree/sharedTree.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import { LEVEL_VAR } from './workspaceIndent'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
+import { createWorkspaceTabOrder } from './workspaceTabOrder'
 
 // The row, its tab tree, and its menus together. `WorkspaceSectionContent.test.tsx` replaces
 // the tree and the menu, and tests what the row does alone.
@@ -95,7 +96,7 @@ function renderSection(allOptions: SectionOptions) {
           getTabsForWorkspace={getTabsForWorkspace ?? (() => [])}
           getTabMru={() => undefined}
           displayedTabKey={null}
-          getTileOrderForWorkspace={() => []}
+          getWorkspaceTabOrder={id => createWorkspaceTabOrder({ workspaceId: id, get tabs() { return getTabsForWorkspace?.(id) ?? [] }, repoGitStore: options.repoGitStore ?? createRepoGitStore(), isWorkerKnownOnline: options.isWorkerKnownOnline })}
           onTabClick={noop}
           isLocalWorkerFn={() => false}
           isWorkerStreamOnline={() => true}

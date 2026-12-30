@@ -16,7 +16,7 @@ import { repoKey } from './repoGit'
 // failed a 5s test on a cold Vite cache. `./tab.helpers` already pulls
 // `./repoGit` into the static graph, so nothing here forces the dynamic form.
 import { createRepoGitStore } from './repoGit.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, isTabWorking, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDetails, tabDisplayLabel, tabProgressView, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, isTabWorking, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDetails, tabDisplayLabel, tabProgressView, tabTypeDisplayLabel, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
 import { TERMINAL_DISCONNECTED } from './tab.types'
 import { createTabMetadataStore } from './tabMetadata.store'
 
@@ -63,6 +63,13 @@ function browser(overrides: Partial<Extract<Tab, { type: TabType.BROWSER }>> = {
     ...overrides,
   }
 }
+
+describe('tabTypeDisplayLabel', () => {
+  it('keeps the type independent of the title and leaves unknown types unclassified', () => {
+    expect([TabType.AGENT, TabType.TERMINAL, TabType.FILE, TabType.IMAGE, TabType.BROWSER, TabType.ARTIFACT, TabType.ARTIFACT_GROUP, TabType.ARTIFACTS, TabType.USAGE, TabType.UNSPECIFIED].map(tabTypeDisplayLabel))
+      .toEqual(['Agent', 'Terminal', 'File', 'Image', 'Browser', 'Artifact', 'Artifact Group', 'Artifacts Library', 'Usage', undefined])
+  })
+})
 
 describe('tabDisplayLabel', () => {
   it('prefers an explicit title over every fallback', () => {

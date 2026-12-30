@@ -3362,6 +3362,7 @@ func TestPrivateDiagnosticsStayOffTheDebugLog(t *testing.T) {
 	const marker = "private-path-diagnostic"
 	methods := []string{sender.method,
 		leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure,
+		leapmuxv1connect.WorkerPrivateServiceResolveSidebarLocationsProcedure,
 		leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure,
 		leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure,
 		leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure,

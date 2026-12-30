@@ -10,7 +10,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetLayoutSnapshotResponseSchema, NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { SectionItemSchema, SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { GetWorkspaceResponseSchema, ListArchivedWorkspacesResponseSchema, LocateTabResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { emptyLayoutState, layoutStateFromSnapshot } from '~/lib/layout'
+import { emptyLayoutState, layoutStateFromSnapshot, withArchivedLayouts } from '~/lib/layout'
 import { createSectionStore } from '~/stores/section.store'
 import { deferred, settle } from '~/test-support/async'
 import { createArchivedWorkspacesStore } from './archivedWorkspaces.store'
@@ -383,6 +383,44 @@ describe('the open workspace', () => {
 })
 
 describe('loadLayout', () => {
+  it.each([true, false])('protects a loaded archive from a buffered active graph with read first %s', async (readFirst) => {
+    const h = setup({ active: ['live'], archived: ['x', 'cold'] })
+    listPage.mockResolvedValueOnce(page(['x', 'cold']))
+    await h.archive.load()
+    await h.archive.loadLayout('x')
+    const held = deferred<ReturnType<typeof snapshot>>()
+    getLayout.mockReturnValueOnce(held.promise)
+    const next = snapshot(['x', 'foreign'])
+    next.snapshot!.rev = 13n
+    next.snapshot!.tabs[0]!.position = 'z'
+    h.sectionStore.setItems(['x', 'cold'].map(workspaceId =>
+      create(SectionItemSchema, { workspaceId, sectionId: 'archive', archivedLayoutRev: 13n })))
+    await settle()
+    expect(getLayout).toHaveBeenCalledTimes(2)
+    expect(getLayout).toHaveBeenLastCalledWith({ workspaceIds: ['x'] })
+    if (readFirst) {
+      held.resolve(next)
+      await settle()
+    }
+    const stale = { ...layoutOf(['x', 'live']), rev: 12n }
+    h.setLiveRows([row('x'), row('live')])
+    h.setLiveLayout(stale)
+    expect(h.layouts()).toEqual(['x'])
+    expect(h.rows()).toEqual(['cold', 'x'])
+    if (!readFirst) {
+      held.resolve(next)
+      await settle()
+    }
+    const combined = withArchivedLayouts(stale, h.archive.layouts(), h.archive.archivedIds())
+    expect(combined?.tabs['tab-x']?.position).toBe('z')
+    expect(stale.tabs['tab-x']?.position).toBe('n')
+    expect(combined?.workspaces.foreign).toBeUndefined()
+    h.setLiveLayout({ ...layoutOf(['live']), rev: 13n })
+    expect(h.layouts()).toEqual(['x'])
+    expect(getLayout).toHaveBeenCalledTimes(2)
+    h.dispose()
+  })
+
   it('shares one request, and asks nothing for a layout that is there', async () => {
     listPage.mockResolvedValueOnce(page(['x']))
     const h = setup({ active: ['a'], archived: ['x'] })

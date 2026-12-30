@@ -31,6 +31,7 @@ import (
 	"github.com/leapmux/leapmux/internal/launchspec"
 	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/lexorank"
 	"github.com/leapmux/leapmux/internal/util/yamlfile"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/repopaths"
@@ -47,7 +48,8 @@ into a declarative YAML or JSON template that "workspace apply" can reproduce.
 
 A Scratch tab exports the intent to create a fresh folder. The private
 Scratch ID, path and files stay on the Worker. Templates omit pinned
-checkouts and local drafts.`,
+checkouts, location order and local drafts. The tabs follow the manual order
+across tiles, with pinned tabs first. Each device applies its own sort choices.`,
 		Examples: []cli.Example{
 			{Command: "leapmux workspace export self > workspace.yaml"},
 			{Command: "leapmux workspace export 9f3kQ2aB --output team-dev.yaml"},
@@ -264,7 +266,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 
 	// Assign stable human-readable tile_ref labels ("t1", "t2", ...) in traversal order.
 	tileRefByID := map[string]string{}
-	tileOrder := []string{}
+
 	leafSeq := 0
 	var convertNode func(n *layoutNode) *templateLayoutNode
 	convertNode = func(n *layoutNode) *templateLayoutNode {
@@ -284,7 +286,6 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 			leafSeq++
 			ref := fmt.Sprintf("t%d", leafSeq)
 			tileRefByID[n.NodeID] = ref
-			tileOrder = append(tileOrder, n.NodeID)
 			out.TileRef = ref
 		}
 		for _, ch := range n.Children {
@@ -315,8 +316,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 		})
 	}
 
-	// Build the workspace tab list directly from the layout snapshot (sorted by
-	// TabID) and hydrate agents, terminals, and file payloads in one Worker pass.
+	// Hydrate each Worker once, then export in the manual order across tiles.
 	var wsTabs []*leapmuxv1.WorkspaceTab
 	for _, t := range lc.bs.State.Tabs {
 		if t == nil {
@@ -334,68 +334,62 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 		})
 	}
 	slices.SortFunc(wsTabs, func(a, b *leapmuxv1.WorkspaceTab) int {
-		return strings.Compare(a.GetTab().GetTabId(), b.GetTab().GetTabId())
+		return compareLayoutTabs(lc.bs.State.Tabs[a.Tab.TabId], lc.bs.State.Tabs[b.Tab.TabId])
 	})
 	details := fetchTabDetails(s.ctx, s.c, wsTabs)
 
 	roleNames := map[string]map[string]string{} // By the Worker of the agent, because another machine can lack a new role.
 
-	// Emit tabs ordered by numeric leaf traversal order then in tab bar order.
-	for _, tid := range tileOrder {
-		for _, ltTab := range lt.TabsByTile[tid] {
-			rec := lc.bs.State.Tabs[ltTab.ID]
-			workerID := ""
-			if rec != nil {
-				workerID = rec.GetWorkerId()
-			}
-			det := details[ltTab.ID]
-			tabDef := templateTab{
-				TileRef:  tileRefByID[tid],
-				Type:     ltTab.Type,
-				Title:    det.Title,
-				Pinned:   ltTab.Pinned,
-				WorkerID: workerID,
-			}
-			switch ltTab.Type {
-			case "agent":
-				if det.Agent == nil {
-					return nil, cli.Newf(cli.CodeUnavailable, "agent tab %s could not be read from its Worker; cannot export a valid template", cli.ShortID(ltTab.ID))
-				}
-				if _, read := roleNames[workerID]; !read && det.Agent.GetRoleId() != "" {
-					roleNames[workerID] = s.roleNames(workerID)
-				}
-				tabDef.Spec = specOfAgent(det.Agent, roleNames[workerID])
-			case "terminal":
-				launch := &leapmuxv1.AgentLaunch{Scratch: det.Terminal.GetScratchId() != ""}
-				if !launch.Scratch {
-					launch.WorkingDir = det.Terminal.GetWorkingDir()
-				}
-				tabDef.Spec = launchspec.FromLaunch(launch, nil)
-			case "file":
-				if det.Payload != nil {
-					tabDef.Spec = launchspec.FromLaunch(&leapmuxv1.AgentLaunch{WorkingDir: det.Payload.GetWorkingDir()}, nil)
-					tabDef.Path = det.Payload.GetFile().GetFilePath()
-				}
-				if tabDef.Path == "" {
-					return nil, cli.Newf(cli.CodeUnavailable, "file tab %s has no readable path on its Worker; cannot export a valid template", cli.ShortID(ltTab.ID))
-				}
-				if rec != nil {
-					if dm := rec.GetDisplayMode(); dm != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
-						tabDef.DisplayMode = enumToken(dm)
-					}
-					if vm := rec.GetFileViewMode(); vm != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
-						tabDef.ViewMode = enumToken(vm)
-					}
-					if db := rec.GetFileDiffBase(); db != leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED {
-						tabDef.DiffBase = enumToken(db)
-					}
-				}
-			default:
-				// Skip image tabs that refer to transient message seqs.
-				continue
-			}
-			tmpl.Tabs = append(tmpl.Tabs, tabDef)
+	for _, row := range wsTabs {
+		rec := lc.bs.State.Tabs[row.Tab.TabId]
+		workerID := row.WorkerId
+		det := details[row.Tab.TabId]
+		tabDef := templateTab{
+			TileRef:  tileRefByID[row.TileId],
+			Type:     resolve.TabTypeWireName(row.Tab.TabType),
+			Title:    det.Title,
+			Pinned:   rec.Pinned,
+			WorkerID: workerID,
 		}
+		switch tabDef.Type {
+		case "agent":
+			if det.Agent == nil {
+				return nil, cli.Newf(cli.CodeUnavailable, "agent tab %s could not be read from its Worker; cannot export a valid template", cli.ShortID(row.Tab.TabId))
+			}
+			if _, read := roleNames[workerID]; !read && det.Agent.GetRoleId() != "" {
+				roleNames[workerID] = s.roleNames(workerID)
+			}
+			tabDef.Spec = specOfAgent(det.Agent, roleNames[workerID])
+		case "terminal":
+			launch := &leapmuxv1.AgentLaunch{Scratch: det.Terminal.GetScratchId() != ""}
+			if !launch.Scratch {
+				launch.WorkingDir = det.Terminal.GetWorkingDir()
+			}
+			tabDef.Spec = launchspec.FromLaunch(launch, nil)
+		case "file":
+			if det.Payload != nil {
+				tabDef.Spec = launchspec.FromLaunch(&leapmuxv1.AgentLaunch{WorkingDir: det.Payload.GetWorkingDir()}, nil)
+				tabDef.Path = det.Payload.GetFile().GetFilePath()
+			}
+			if tabDef.Path == "" {
+				return nil, cli.Newf(cli.CodeUnavailable, "file tab %s has no readable path on its Worker; cannot export a valid template", cli.ShortID(row.Tab.TabId))
+			}
+			if rec != nil {
+				if dm := rec.GetDisplayMode(); dm != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
+					tabDef.DisplayMode = enumToken(dm)
+				}
+				if vm := rec.GetFileViewMode(); vm != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
+					tabDef.ViewMode = enumToken(vm)
+				}
+				if db := rec.GetFileDiffBase(); db != leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED {
+					tabDef.DiffBase = enumToken(db)
+				}
+			}
+		default:
+			// Skip image tabs that refer to transient message seqs.
+			continue
+		}
+		tmpl.Tabs = append(tmpl.Tabs, tabDef)
 	}
 
 	if outPath != "" {
@@ -1183,33 +1177,59 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 	}, nil
 }
 
-// pinTemplateTabs pins the opened tabs that the template pins. The Hub creates
-// each tab unpinned and puts a newly pinned tab last among the pinned tabs, so one
-// batch in template order keeps that order, also across Workers. A pin changes the
-// position, so the function reads the positions again.
+// The Workers publish concurrently. Restore template order within each
+// partition only after all Workers finish, then check every opened tab.
 func pinTemplateTabs(lc *layoutCall, wsID string, tabs []templateTab, opened []openedTab) error {
-	var pins []*leapmuxv1.LayoutCommand
-	for i, tab := range tabs {
-		if tab.Pinned {
-			tabType, _ := resolve.ParseTabType(opened[i].Type)
-			pins = append(pins, cmdSetTabPinned(tabType, opened[i].ID, true))
-		}
-	}
-	if len(pins) == 0 {
+	if len(opened) == 0 {
 		return nil
 	}
-	if err := lc.submitCommands(pins...); err != nil {
-		return err
+	multiple := slices.ContainsFunc(opened, func(row openedTab) bool { return row.WorkerID != opened[0].WorkerID })
+	var commands []*leapmuxv1.LayoutCommand
+	for i, row := range opened {
+		kind, ok := resolve.ParseTabType(row.Type)
+		if !ok {
+			return fmt.Errorf("unknown tab type %q", row.Type)
+		}
+		if tabs[i].Pinned {
+			pin := cmdSetTabPinned(kind, row.ID, true)
+			pin.GetSetTabPinned().ExpectedWorkspaceId = &wsID
+			commands = append(commands, pin)
+		} else if multiple {
+			commands = append(commands, &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+				Tab:               &leapmuxv1.TabIdent{TabId: row.ID, TabType: kind},
+				SourceWorkspaceId: wsID, SourceTileId: row.TileID, TargetWorkspaceId: wsID, TargetTileId: row.TileID,
+				Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
+			}}})
+		}
 	}
-	bs, err := layoutBootstrap(lc.ctx, lc.c, []string{wsID})
+	if len(commands) > 0 {
+		results, err := lc.placementReceipts(commands)
+		if err != nil {
+			return err
+		}
+		for _, result := range results {
+			if err := layoutCommandError(result); err != nil {
+				return cli.Wrap(cli.CodeConflict, err, "")
+			}
+		}
+	}
+	final, err := layoutBootstrap(lc.ctx, lc.c, []string{wsID})
 	if err != nil {
 		return err
 	}
-	for i := range opened {
-		if rec := bs.State.Tabs[opened[i].ID]; rec != nil {
-			opened[i].Position = rec.GetPosition()
-			opened[i].Pinned = rec.GetPinned()
+	last := make(map[bool]*leapmuxv1.LayoutTabRecord)
+	for i, row := range opened {
+		rec := final.State.Tabs[row.ID]
+		if rec == nil || rec.WorkspaceId != wsID || rec.TileId != row.TileID || rec.WorkerId != row.WorkerID ||
+			resolve.TabTypeWireName(rec.GetTab().GetTabType()) != row.Type || rec.Pinned != tabs[i].Pinned || !lexorank.Valid(rec.Position) ||
+			final.State.Nodes[rec.TileId].GetKind() != leapmuxv1.NodeKind_NODE_KIND_LEAF || nodeWorkspaceFromState(final.State, rec.TileId) != wsID {
+			return cli.Newf(cli.CodeConflict, "tab %s is missing or its placement changed", row.ID)
 		}
+		if prev := last[rec.Pinned]; prev != nil && compareLayoutTabs(prev, rec) >= 0 {
+			return cli.Newf(cli.CodeConflict, "tab %s is out of template order", row.ID)
+		}
+		last[rec.Pinned] = rec
+		opened[i].Position, opened[i].Pinned = rec.Position, rec.Pinned
 	}
 	return nil
 }

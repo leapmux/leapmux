@@ -4,7 +4,7 @@ import type { LayoutTabPlacement } from '~/generated/proto/leapmux/v1/workspace_
 import type { HubUserId } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
-import { createRoot, createSignal } from 'solid-js'
+import { batch, createRoot, createSignal } from 'solid-js'
 import { SplitDirection } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   LayoutCommandCommittedSchema,
@@ -16,6 +16,7 @@ import {
   applyLayoutCommand,
   emptyLayoutState,
   extractCreatedTileIds,
+  projectLayoutCommand,
   setLayoutBridge,
   tabWorkspaces,
 } from '~/lib/layout'
@@ -83,6 +84,8 @@ export function seedWorkspace(
         workspaceId,
         rootNodeId: rootTileId,
         pins: [],
+        locationsArranged: false,
+        locationRanks: [],
       },
     },
     nodes: {
@@ -153,6 +156,7 @@ export function addTestTab(params: {
   tileId: string
   position?: string
   pinned?: boolean
+  createdRev?: bigint
   workerId?: string
   workspaceId?: string
   parentTabId?: string
@@ -182,6 +186,7 @@ export function addTestTab(params: {
           parentTabId: params.nativeRootAgentId
             ? ''
             : (params.parentTabId ?? ''),
+          createdRev: params.createdRev ?? 0n,
           parentRev: 0n,
           nativeRootAgentId: params.nativeRootAgentId ?? '',
           attentionMode: effectiveTabAttentionMode({ attentionMode: params.attentionMode }),
@@ -301,6 +306,25 @@ export function installTestLayoutBridge(opts?: {
       version()
       return speculative
     },
+    steps: () => {
+      version()
+      let state = confirmed
+      return pending.map(({ seq, cmd }) => {
+        const transition = projectLayoutCommand(state, cmd)
+        state = transition.state
+        return { cmd, clientSeq: seq, idempotencyKey: String(seq), effect: transition.effects }
+      })
+    },
+    awaitPlacement: (workspaceId, tileId) => {
+      const seq = createdTileSeqs.get(tileId)
+      if (!seq)
+        return undefined
+      return bridge.flushThrough(seq).then(() => {
+        if (speculative.nodes[tileId]?.workspaceId !== workspaceId)
+          throw new Error('The tile is unavailable.')
+        return BigInt(seq)
+      })
+    },
     enqueue: (cmd) => {
       const seq = ++nextSeq
       pending.push({ seq, cmd })
@@ -312,6 +336,7 @@ export function installTestLayoutBridge(opts?: {
     },
     commit: async (cmd, commitOpts) => {
       const seq = ++nextSeq
+      commitOpts?.onAllocated?.(seq, String(seq))
       const entry: PendingEntry = { seq, cmd }
       pending.push(entry)
       submittedCommands.push(cmd)
@@ -319,26 +344,36 @@ export function installTestLayoutBridge(opts?: {
       recompute()
       if (handle.onCommit) {
         const outcome = await handle.onCommit(cmd, commitOpts)
-        pending = pending.filter(e => e !== entry)
-        if (outcome.kind === 'committed') {
-          confirmed = applyLayoutCommand(confirmed, cmd)
+        batch(() => {
+          const alreadyCovered = !pending.includes(entry)
+          pending = pending.filter(e => e !== entry)
+          if (!alreadyCovered && outcome.kind === 'committed') {
+            handle.ackPending(seq - 1)
+            confirmed = applyLayoutCommand(confirmed, cmd)
+          }
           pruneCreatedTileSeqs(seq)
-        }
-        recompute()
+          commitOpts?.onSettled?.(outcome)
+          recompute()
+        })
         return outcome
       }
+      handle.ackPending(seq - 1)
       const closedArtifactPlacements = collectClosedArtifactPlacements(confirmed, cmd)
       pending = pending.filter(e => e !== entry)
-      confirmed = applyLayoutCommand(confirmed, cmd)
-      pruneCreatedTileSeqs(seq)
-      recompute()
-      return {
+      const transition = projectLayoutCommand(confirmed, cmd)
+      confirmed = transition.state
+      const outcome: LayoutCommandOutcome = {
         kind: 'committed',
         value: create(LayoutCommandCommittedSchema, {
           rev: BigInt(seq),
           closedArtifactPlacements,
+          ...(transition.effects && { effects: transition.effects }),
         }),
       }
+      commitOpts?.onSettled?.(outcome)
+      pruneCreatedTileSeqs(seq)
+      recompute()
+      return outcome
     },
     submitConfirmed: async (cmd, commitOpts) => {
       const seq = ++nextSeq
@@ -346,11 +381,13 @@ export function installTestLayoutBridge(opts?: {
       if (handle.onCommit) {
         const outcome = await handle.onCommit(cmd, commitOpts)
         if (outcome.kind === 'committed') {
+          handle.ackPending(seq - 1)
           confirmed = applyLayoutCommand(confirmed, cmd)
           recompute()
         }
         return outcome
       }
+      handle.ackPending(seq - 1)
       const closedArtifactPlacements = collectClosedArtifactPlacements(confirmed, cmd)
       confirmed = applyLayoutCommand(confirmed, cmd)
       recompute()

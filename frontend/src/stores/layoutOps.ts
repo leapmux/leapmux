@@ -14,44 +14,32 @@ import {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { equalRatios, withLayoutBridgeAndState } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
-import { buildCloseTileCommand, buildReplaceGridWithLeafCommand } from './tileOps'
 
-/**
- * Move local draft tabs in the same reactive update as the speculative layout.
- * Restores previous draft tile bindings if the command does not commit
- * (`rejected`, `unknown`, or thrown error).
- */
+/** Keep draft content on the original tile until the Hub confirms the structural change. */
 export function submitLayout(
   bridge: LayoutBridge,
   cmd: LayoutCommand,
   drafts: DraftTabStore | undefined,
   moves: ReadonlyMap<string, string>,
 ): void {
-  if (!drafts?.all().some(d => moves.has(d.tileId))) {
-    bridge.enqueue(cmd)
+  if (!drafts || !moves.size) {
+    if (cmd.kind.case === 'addFloatingWindow')
+      void bridge.commit(cmd, { reportRejection: true, retryOnceOnUnknown: true, requeueOnBootChange: false })
+    else
+      bridge.enqueue(cmd)
     return
   }
-  batch(() => {
-    const undo = Array.from(moves, ([from, to]) => drafts.remap(from, to))
-    const restore = () => batch(() => undo.toReversed().forEach(revert => revert()))
-    try {
-      void bridge.commit(cmd, { reportRejection: true }).then((outcome) => {
-        if (outcome.kind !== 'committed')
-          restore()
-      }, restore)
-    }
-    catch (error) {
-      restore()
-      throw error
-    }
+  const generation = drafts.generation()
+  const options = drafts.bindPlacement(moves, (outcome, effects) => {
+    if (drafts.generation() !== generation || outcome.kind !== 'committed')
+      return
+    const actual = (cmd.kind.case === 'closeTile' || cmd.kind.case === 'addFloatingWindow') && effects
+      ? effects.promotions.map(p => [p.fromTileId, p.toTileId] as const)
+      : moves
+    for (const [from, to] of actual)
+      drafts.remap(from, to)
   })
-}
-
-export function remapRemovedNodes(removedNodeIds: readonly string[], destination: string): Map<string, string> {
-  const moves = new Map<string, string>()
-  for (const nodeId of removedNodeIds)
-    moves.set(nodeId, destination)
-  return moves
+  batch(() => void bridge.commit(cmd, options))
 }
 
 export function emitSplitTile(
@@ -125,14 +113,6 @@ export function emitMakeGrid(
   }, null)
 }
 
-export function emitCloseTile(bridge: LayoutBridge, tileId: string, drafts?: DraftTabStore): void {
-  withLayoutBridgeAndState(bridge, (state) => {
-    const moves = new Map<string, string>()
-    const cmd = buildCloseTileCommand(state, tileId, { promoted: moves })
-    submitLayout(bridge, cmd, drafts, moves)
-  }, undefined as void)
-}
-
 export function emitUpdateRatios(bridge: LayoutBridge, splitId: string, ratios: number[]): boolean {
   bridge.enqueue(create(LayoutCommandSchema, {
     kind: {
@@ -164,14 +144,4 @@ export function emitUpdateGridRatios(
     },
   }), { coalesceKey: `grid-ratios:${gridId}:${axis}` })
   return true
-}
-
-export function emitReplaceGridWithLeaf(bridge: LayoutBridge, gridId: string, drafts?: DraftTabStore): string | null {
-  return withLayoutBridgeAndState(bridge, (state) => {
-    const { command, survivingLeafId, removedNodeIds } = buildReplaceGridWithLeafCommand(state, gridId, {
-      migrateTabs: true,
-    })
-    submitLayout(bridge, command, drafts, remapRemovedNodes(removedNodeIds, survivingLeafId))
-    return survivingLeafId
-  }, null)
 }

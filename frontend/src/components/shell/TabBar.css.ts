@@ -301,17 +301,6 @@ export const attentionModeIndicator = style({
   marginTop: '2px',
 })
 
-export const tabDragging = style({
-  opacity: 0.4,
-})
-
-export const tabListDropTarget = style({
-  backgroundColor: 'var(--secondary)',
-  outline: '2px dashed var(--primary)',
-  outlineOffset: '-2px',
-  borderRadius: 'var(--radius-small)',
-})
-
 export const tabEditInput = style({
   'width': '100px',
   'padding': '0 2px',
@@ -685,6 +674,20 @@ export const sheetHeader = style({
   padding: 'var(--space-2) var(--space-4) var(--space-2)',
 })
 
+export const arrange = style({
+  'color': 'var(--foreground)',
+  'background': 'transparent',
+  'border': 'none',
+  'display': 'inline-flex',
+  'alignItems': 'center',
+  'gap': 'var(--space-1)',
+  'minHeight': '36px',
+  'marginLeft': 'auto',
+  'padding': '0 var(--space-1)',
+  ':hover': { background: 'var(--hover-veil)' },
+  ':focus-visible': { outline: '2px solid var(--ring)' },
+})
+
 export const sheetTitle = style({
   fontSize: 'var(--text-7)',
   fontWeight: 'var(--font-bold)',
@@ -696,8 +699,6 @@ export const sheetContent = style({
   overflowY: 'auto',
   overscrollBehavior: 'contain',
   WebkitOverflowScrolling: 'touch',
-  // Swipe = native vertical scroll. The drag grips opt out with their own
-  // `touch-action: none`, which is what keeps scroll and drag from racing.
   touchAction: 'pan-y',
 })
 
@@ -812,12 +813,6 @@ export const selectTab = style({
   'minWidth': 0,
   'cursor': 'pointer',
   ':focus-visible': { outline: '2px solid var(--ring)', outlineOffset: '-2px' },
-})
-
-/** Matches DragHandle's 24px slot so non-draggable draft rows align with real tabs in TabSheet. */
-export const sheetGripSpacer = style({
-  width: '24px',
-  flexShrink: 0,
 })
 
 export const draftTabIcon = style({

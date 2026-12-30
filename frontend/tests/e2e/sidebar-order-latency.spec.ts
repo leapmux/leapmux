@@ -1,0 +1,385 @@
+import type { Page } from '@playwright/test'
+import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
+import { expect } from '@playwright/test'
+import { deferred } from '~/test-support/async'
+import { ExecuteLayoutCommandsRequestSchema } from '../../src/generated/proto/leapmux/v1/layout_pb'
+import { test } from './fixtures'
+import { createWorkspaceViaAPI, deleteWorkspaceViaAPI } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { boxCenter, mouseDragOnto, moveToTile, rowPoint } from './helpers/drag'
+import { settleFrames } from './helpers/frames'
+import { createTestDirectory } from './helpers/runDirectory'
+import { tabIdSelector } from './helpers/tabSelectors'
+import { clickContextMenuItem, gotoWorkspace, launcherForTile, loginViaToken, openWorkspace, setInitialBrowserPref, sidebarLeafIds, sidebarLeaves, tabById, tiles, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+
+async function hold(page: Page, kind: string) {
+  const blocked = deferred<void>()
+  const release = deferred<void>()
+  const keys: string[] = []
+  await page.route('**/leapmux.v1.LayoutService/ExecuteLayoutCommands', async (route) => {
+    const request = route.request()
+    const body = request.postDataBuffer()!
+    const batch = request.headers()['content-type']?.includes('json')
+      ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString('utf8'))
+      : fromBinary(ExecuteLayoutCommandsRequestSchema, body)
+    const matching = batch.commands.filter(env => env.command?.kind.case === kind)
+    if (matching.length) {
+      keys.push(...matching.map(env => env.idempotencyKey))
+      blocked.resolve()
+      await release.promise
+    }
+    await route.fallback()
+  })
+  return { blocked: blocked.promise, release: () => release.resolve(), keys }
+}
+
+async function observeFrames(page: Page, event: 'pointerup' | 'keydown' | 'click', selector = '[data-testid="tab"]') {
+  await page.evaluate(({ type, selector }) => {
+    const frames: string[][] = []
+    const rows: string[][] = []
+    Reflect.set(window, 'sidebarGeometry', rows)
+    Reflect.set(window, 'sidebarOrderFrames', frames)
+    const sample = () => {
+      const tabs = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(row => row.getClientRects().length && !row.closest('[inert]'))
+      const sidebar = Array.from(document.querySelectorAll<HTMLElement>('[data-testid="tab-tree-leaf"]'))
+        .filter(row => row.getClientRects().length && !row.closest('[inert]'))
+        .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+      rows.push(sidebar.map(el => el.dataset.tabId!))
+      frames.push(tabs.map(row => row.dataset.tabId ?? row.dataset.testid!.slice('workspace-item-'.length)))
+      if (frames.length < 2)
+        requestAnimationFrame(sample)
+    }
+    function record(event: Event) {
+      if (event instanceof KeyboardEvent && event.key === 'Alt')
+        return
+      document.removeEventListener(type, record, true)
+      requestAnimationFrame(sample)
+    }
+    document.addEventListener(type, record, true)
+  }, { type: event, selector })
+}
+
+test('shows consecutive pointer and keyboard changes before the first request reaches the Hub', async ({ page, emptyWorkspace, leapmuxServer }, info) => {
+  const { workspaceId } = emptyWorkspace
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const ids: string[] = []
+  for (const title of ['A', 'B', 'C', 'D']) {
+    const { id } = await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', leapmuxServer.workerId, '--title', title]) as { id: string }
+    ids.push(id)
+  }
+  const [a, b, c, d] = ids as [string, string, string, string]
+  await gotoWorkspace(page, leapmuxServer.adminToken, workspaceId)
+  const row = (id: string) => sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(id)))
+  await expect(row(d)).toHaveAccessibleName('D')
+  const held = await hold(page, 'reorderTabs')
+  const check = async (expected: string[]) => {
+    await settleFrames(page)
+    const frames = await page.evaluate(() => Reflect.get(window, 'sidebarOrderFrames') as string[][])
+    expect(frames).toEqual([expected, expected])
+    expect(await page.evaluate(() => Reflect.get(window, 'sidebarGeometry'))).toEqual([expected, expected])
+    expect(await sidebarLeafIds(page, workspaceId)).toEqual(expected)
+    await info.attach('tab order in the first two frames', { body: JSON.stringify(frames.map(frame => frame.map(id => ids.indexOf(id)))), contentType: 'application/json' })
+  }
+  try {
+    await observeFrames(page, 'pointerup')
+    await mouseDragOnto(page, { from: await boxCenter(row(d).getByTestId('sidebar-tab-label')), to: await rowPoint(row(a), 0.125) })
+    await check([d, a, b, c])
+    await held.blocked
+    await row(c).focus()
+    await observeFrames(page, 'keydown')
+    await page.keyboard.press('Alt+ArrowUp')
+    await check([d, a, c, b])
+    await expect(row(c)).toBeFocused()
+    expect(held.keys).toHaveLength(1)
+  }
+  finally {
+    held.release()
+  }
+  await expect.poll(() => held.keys.length).toBe(2)
+  expect(new Set(held.keys).size).toBe(2)
+  await expect.poll(async () => {
+    const list = await runCLI(cli, ['tab', 'list', '--workspace', workspaceId]) as { tabs: { id: string }[] }
+    return list.tabs.map(t => t.id)
+  }).toEqual([d, a, c, b])
+})
+
+test('moves to another tile and pops out without waiting for the Hub', async ({ page, authenticatedWorkspace }) => {
+  const { agentId } = authenticatedWorkspace
+  await page.getByTestId('split-horizontal').first().click()
+  await expect(tiles(page)).toHaveCount(2)
+  const right = tiles(page).nth(1)
+  const id = await right.getAttribute('data-tile-id')
+  const moved = await hold(page, 'moveTab')
+  try {
+    await clickContextMenuItem(tabById(page, agentId), page.getByTestId('tab-menu-move-to-tile').filter({ visible: true }))
+    const destination = page.locator(`[data-tile-destination="${id}"]:visible`)
+    await expect(destination).toContainText('Bottom tile')
+    await test.info().attach('tile menu', { body: await page.screenshot(), contentType: 'image/png' })
+    await observeFrames(page, 'click', `[data-tile-id="${id}"] [data-testid="tab"]`)
+    await destination.click()
+    await settleFrames(page)
+    expect(await page.evaluate(() => Reflect.get(window, 'sidebarOrderFrames'))).toEqual([[agentId], [agentId]])
+    await expect(right.getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
+    await moved.blocked
+    expect(moved.keys).toHaveLength(1)
+  }
+  finally {
+    moved.release()
+  }
+  const pop = await hold(page, 'addFloatingWindow')
+  try {
+    await right.getByTestId('pop-out-button').click()
+    await expect(page.getByTestId('floating-window').getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
+    await pop.blocked
+    expect(pop.keys).toHaveLength(1)
+  }
+  finally {
+    pop.release()
+  }
+})
+
+test('keeps a composing editor connected across a speculative split', async ({ page, authenticatedWorkspace }) => {
+  void authenticatedWorkspace
+  await page.setViewportSize({ width: 1800, height: 1300 })
+  await page.getByTestId('new-tab-button').first().click()
+  const draft = await launcherForTile(tiles(page).first())
+  const input = draft.locator('.ProseMirror').first()
+  await input.fill('Keep this text')
+  const editor = await input.elementHandle()
+  const held = await hold(page, 'splitTile')
+  const cdp = await page.context().newCDPSession(page)
+  try {
+    await cdp.send('Input.imeSetComposition', { text: 'draft', selectionStart: 2, selectionEnd: 4 })
+    await page.getByTestId('split-horizontal').first().dispatchEvent('click')
+    await expect(tiles(page)).toHaveCount(2)
+    await held.blocked
+    expect(await editor!.evaluate(el => el.isConnected && el === document.activeElement)).toBe(true)
+    expect(await page.evaluate(() => document.getSelection()?.toString())).toBe('af')
+  }
+  finally {
+    held.release()
+  }
+  await cdp.send('Input.insertText', { text: 'Done' })
+  await cdp.detach()
+  await expect((await launcherForTile(tiles(page).first())).locator('.ProseMirror').first()).toContainText('Done')
+})
+
+for (const keyboardFirst of [false, true]) {
+  test(`orders two workspace moves with ${keyboardFirst ? 'keyboard' : 'mouse'} first while delivery waits`, async ({ page, emptyWorkspace, leapmuxServer }) => {
+    const { hubUrl, adminToken } = leapmuxServer
+    await loginViaToken(page, adminToken)
+    await page.goto('/icons/leapmux-icon-16.png')
+    await setInitialBrowserPref(page, leapmuxServer.adminUserId, 'showDevtoolsReminders', false)
+    await openWorkspace(page, emptyWorkspace.workspaceId)
+    const created: string[] = []
+    const release = deferred<void>()
+    const delivered: string[] = []
+    try {
+      for (const name of ['One', 'Two', 'Three'])
+        created.push(await createWorkspaceViaAPI(hubUrl, adminToken, name))
+      const group = [emptyWorkspace.workspaceId, ...created]
+      const rows = page.locator('[data-testid^="workspace-item-"][data-active]:visible')
+      const sequence = () => rows.evaluateAll((els, ids) => els.map(el => el.getAttribute('data-testid')!.slice('workspace-item-'.length)).filter(id => ids.includes(id)), group)
+      await expect.poll(sequence).toHaveLength(4)
+      const [a, b, c, d] = await sequence() as [string, string, string, string]
+      const body = (id: string) => workspaceRow(page, id).locator('[data-drag-row-body]').first()
+      await page.route('**/leapmux.v1.WorkspaceService/MoveWorkspace', async (route) => {
+        const request = route.request().postDataJSON() as { workspaceId: string }
+        delivered.push(request.workspaceId)
+        if (delivered.length === 1) {
+          await release.promise
+          if (keyboardFirst) {
+            await route.fulfill({ status: 400, json: { code: 'failed_precondition', message: 'Order changed' } })
+            return
+          }
+        }
+        await route.continue()
+      })
+      const move = async (keyboard: boolean, id: string, target: string, expected: string[]) => {
+        const row = body(id)
+        if (keyboard)
+          await row.focus()
+        await observeFrames(page, keyboard ? 'keydown' : 'pointerup', '[data-testid^="workspace-item-"][data-active]')
+        if (keyboard)
+          await page.keyboard.press('Alt+ArrowUp')
+        else
+          await mouseDragOnto(page, { from: await boxCenter(workspaceRowTitle(page, id)), to: await boxCenter(workspaceRow(page, target)), dragged: { row: workspaceRow(page, id), draggingClass: /itemDragging/ } })
+        await settleFrames(page)
+        const frames = await page.evaluate(() => Reflect.get(window, 'sidebarOrderFrames') as string[][])
+        expect(frames.map(frame => frame.filter(id => group.includes(id)))).toEqual([expected, expected])
+        expect(await sequence()).toEqual(expected)
+        if (keyboard)
+          await expect(row).toBeFocused()
+        await expect(row).toBeEnabled()
+        await expect(workspaceRow(page, id).getByRole('status')).toHaveCount(0)
+      }
+      await move(keyboardFirst, d, c, [a, b, d, c])
+      await expect.poll(() => delivered).toEqual([d])
+      await move(!keyboardFirst, b, a, [b, a, d, c])
+      expect(delivered).toEqual([d])
+      const saved = page.waitForResponse(res => res.url().endsWith('.WorkspaceService/MoveWorkspace') && res.ok())
+      release.resolve()
+      await saved
+      await expect.poll(() => delivered).toEqual([d, b])
+      const result = keyboardFirst ? [b, a, c, d] : [b, a, d, c]
+      await expect.poll(sequence).toEqual(result)
+      await page.reload()
+      await expect.poll(sequence).toEqual(result)
+    }
+    finally {
+      release.resolve()
+      for (const id of created)
+        await deleteWorkspaceViaAPI(hubUrl, adminToken, id)
+    }
+  })
+}
+
+for (const source of ['tile', 'window', 'grid'] as const) {
+  test(`shows the reviewed ${source} merge before sending it`, async ({ page, authenticatedWorkspace }) => {
+    const { agentId } = authenticatedWorkspace
+    const first = tiles(page).first()
+    if (source === 'grid') {
+      await first.getByTestId('make-grid').click()
+      await page.getByTestId('grid-size-cell-1-1').click()
+      await expect(tiles(page)).toHaveCount(4)
+    }
+    else if (source === 'window') {
+      await first.getByTestId('pop-out-button').click()
+      await expect(page.getByTestId('floating-window').getByTestId('tab')).toBeVisible()
+    }
+    else {
+      await first.getByTestId('split-horizontal').click()
+      await expect(tiles(page)).toHaveCount(2)
+    }
+    const button = source === 'window' ? 'floating-window-close' : `close-${source}`
+    await page.getByTestId(button).first().click()
+    const move = page.getByRole('dialog', { name: 'Close Tabs' }).getByRole('button', { name: 'Move Tabs' })
+    await expect(move).toBeVisible()
+    const held = await hold(page, 'moveTabsAndClose')
+    try {
+      await move.click()
+      await expect(tiles(page)).toHaveCount(1)
+      await expect(page.getByTestId('floating-window')).toHaveCount(0)
+      await expect(first.getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
+      await held.blocked
+      expect(held.keys).toHaveLength(1)
+    }
+    finally {
+      held.release()
+    }
+    await expect(page.getByRole('dialog', { name: 'Close Tabs' })).toHaveCount(0)
+  })
+}
+
+test('projects both location gestures while the first move is waiting for delivery', async ({ page, emptyWorkspace, leapmuxServer }) => {
+  const { workspaceId } = emptyWorkspace
+  const { adminToken, workerId } = leapmuxServer
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  for (const name of ['a', 'b', 'c']) {
+    const dir = createTestDirectory(`order-${name}-`)
+    await runCLI(cli, ['terminal', 'open', '--worker', workerId, '--workspace', workspaceId, '--dir', dir, '--title', name])
+  }
+  await gotoWorkspace(page, adminToken, workspaceId)
+  const headers = workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group')
+  await expect(headers.getByTestId('sidebar-location-drag-handle')).toHaveCount(3)
+  const [a, b, c] = await sidebarLeafIds(page, workspaceId) as [string, string, string]
+  const held = await hold(page, 'moveLocation')
+  const check = async (expected: string[]) => {
+    await settleFrames(page)
+    expect(await page.evaluate(() => Reflect.get(window, 'sidebarOrderFrames'))).toEqual([expected, expected])
+    expect(await page.evaluate(() => Reflect.get(window, 'sidebarGeometry'))).toEqual([expected, expected])
+    expect(await sidebarLeafIds(page, workspaceId)).toEqual(expected)
+  }
+  try {
+    await observeFrames(page, 'pointerup')
+    await mouseDragOnto(page, { from: await boxCenter(headers.nth(2)), to: await rowPoint(headers.first(), 0.2) })
+    await check([c, a, b])
+    await held.blocked
+    await headers.nth(2).getByRole('button', { name: 'Toggle Group' }).focus()
+    await observeFrames(page, 'keydown')
+    await page.keyboard.press('Alt+ArrowUp')
+    await check([c, b, a])
+    expect(held.keys).toHaveLength(1)
+  }
+  finally {
+    held.release()
+  }
+  await expect.poll(() => held.keys.length).toBe(2)
+  await expect(page.getByRole('status').filter({ hasText: /moved/i })).toBeVisible()
+  await page.reload()
+  await expect.poll(() => sidebarLeafIds(page, workspaceId)).toEqual([c, b, a])
+})
+
+for (const bulk of [false, true]) {
+  test(`a concurrent arrival ${bulk ? 'refuses the reviewed merge' : 'keeps the window while docking its original tab'}`, async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const { agentId, workspaceId } = authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const main = await tiles(page).first().getAttribute('data-tile-id')
+    const endpoint = '**/leapmux.v1.LayoutService/ExecuteLayoutCommands'
+    const saved = page.waitForResponse(endpoint)
+    await tiles(page).first().getByTestId('pop-out-button').click()
+    await saved
+    const win = page.getByTestId('floating-window')
+    const source = await win.getByTestId('tile').getAttribute('data-tile-id')
+    const held = await hold(page, bulk ? 'moveTabsAndClose' : 'moveTab')
+    let incoming: string
+    try {
+      if (bulk) {
+        await win.getByTestId('floating-window-close').click()
+        await page.getByRole('dialog', { name: 'Close Tabs' }).getByRole('button', { name: 'Move Tabs' }).click()
+      }
+      else {
+        await moveToTile(tabById(page, agentId), main!)
+      }
+      await expect(win).toHaveCount(0)
+      await expect(tiles(page).first().getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
+      await held.blocked
+      const arrival = await runCLI(cli, ['terminal', 'open', '--worker', leapmuxServer.workerId, '--tile', source!, '--title', 'Concurrent']) as { id: string }
+      incoming = arrival.id
+      await expect(win.locator(tabIdSelector(incoming))).toBeVisible()
+      const response = page.waitForResponse(endpoint)
+      held.release()
+      await response
+    }
+    finally {
+      held.release()
+    }
+    const placements = async () => {
+      const { tabs } = await runCLI(cli, ['tab', 'list', '--workspace', workspaceId]) as { tabs: { id: string, tile_id: string }[] }
+      return Object.fromEntries(tabs.map(t => [t.id, t.tile_id]))
+    }
+    await expect.poll(placements).toEqual({ [agentId]: bulk ? source : main, [incoming]: source })
+    await page.reload()
+    await expect(win.locator(tabIdSelector(incoming))).toBeVisible()
+    await expect(win.locator(tabIdSelector(agentId))).toHaveCount(bulk ? 1 : 0)
+    expect(held.keys).toHaveLength(1)
+  })
+}
+
+test('keeps a tab in a peer workspace when an old tile move arrives late', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const { hubUrl, adminToken } = leapmuxServer
+  const { agentId } = authenticatedWorkspace
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const peer = await createWorkspaceViaAPI(hubUrl, adminToken, 'New owner')
+  const endpoint = '**/leapmux.v1.LayoutService/ExecuteLayoutCommands'
+  const saved = page.waitForResponse(endpoint)
+  await tiles(page).first().getByTestId('split-horizontal').click()
+  await saved
+  const destination = await tiles(page).nth(1).getAttribute('data-tile-id')
+  const held = await hold(page, 'moveTab')
+  try {
+    await moveToTile(tabById(page, agentId), destination!)
+    await held.blocked
+    await runCLI(cli, ['tab', 'move', agentId, '--workspace', peer])
+    const response = page.waitForResponse(endpoint)
+    held.release()
+    await response
+    await expect(tabById(page, agentId)).toHaveCount(0)
+    const list = await runCLI(cli, ['tab', 'list', '--workspace', peer]) as { tabs: { id: string }[] }
+    expect(list.tabs.map(t => t.id)).toEqual([agentId])
+  }
+  finally {
+    held.release()
+    await deleteWorkspaceViaAPI(hubUrl, adminToken, peer)
+  }
+})

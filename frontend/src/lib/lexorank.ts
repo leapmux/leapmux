@@ -159,3 +159,37 @@ function trimTrailing(s: string, c: string): string {
     end--
   return s.slice(0, end)
 }
+
+/** Reserve at least one gap between consecutive ranks, as the Hub does. */
+export function spaced(count: number): string[] {
+  if (!Number.isSafeInteger(count) || count <= 0)
+    throw new RangeError('A positive item count is required.')
+  let width = 1
+  let capacity = 26
+  while (capacity < 2 * (count + 1)) {
+    capacity *= 26
+    width++
+  }
+  const step = Math.floor(capacity / (count + 1))
+  return Array.from({ length: count }, (_, i) => {
+    let value = (i + 1) * step
+    let rank = MID_CHAR
+    for (let j = 0; j < width; j++) {
+      rank = String.fromCharCode(MIN_CHAR.charCodeAt(0) + value % 26) + rank
+      value = Math.floor(value / 26)
+    }
+    return rank
+  })
+}
+
+export function insertAt(positions: readonly string[], index: number) {
+  if (!Number.isInteger(index) || index < 0 || index > positions.length)
+    throw new RangeError('The insertion index is outside the list.')
+  const lower = positions[index - 1] ?? ''
+  const upper = positions[index] ?? ''
+  const rank = mid(lower, upper)
+  if (isValidRank(rank) && lower < rank && (index === positions.length || rank < upper))
+    return { rank, respaced: [] as string[] }
+  const respaced = spaced(positions.length + 1)
+  return { rank: respaced.splice(index, 1)[0]!, respaced }
+}

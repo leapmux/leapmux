@@ -3,8 +3,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fromJson } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { LayoutCommandSchema, LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
-import { applyLayoutCommand } from './reducer'
+import { LayoutCommandSchema, LayoutEffectsSchema, LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { projectLayoutCommand } from './reducer'
 import { layoutStateFromSnapshot } from './state'
 
 interface LayoutParityCase {
@@ -12,6 +12,7 @@ interface LayoutParityCase {
   initial: JsonValue
   commands: JsonValue[]
   expectRejectedIndices?: number[]
+  expectedEffects?: JsonValue[]
   expected: JsonValue
 }
 
@@ -31,7 +32,13 @@ describe('layout command Go/TS parity', () => {
 
       for (let i = 0; i < tc.commands.length; i++) {
         const cmd = fromJson(LayoutCommandSchema, tc.commands[i]!)
-        const next = applyLayoutCommand(state, cmd)
+        const { state: next, accepted, effects } = projectLayoutCommand(state, cmd)
+        expect(accepted).toBe(!rejectedSet.has(i))
+        if (tc.expectedEffects) {
+          expect(tc.expectedEffects).toHaveLength(tc.commands.length)
+          const expected = tc.expectedEffects[i] ?? null
+          expect(effects).toEqual(expected === null ? undefined : fromJson(LayoutEffectsSchema, expected))
+        }
         if (rejectedSet.has(i)) {
           expect(next, `command ${i} must be rejected (no-op)`).toBe(state)
         }

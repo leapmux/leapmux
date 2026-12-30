@@ -25,8 +25,10 @@ const SURVIVORS = [
   'deleted-data-generation:',
   'key-pins',
   'key-pins-removal-revision',
+  'location-sort',
   'pending-pin-commands',
   'preferred-external-app',
+  'tab-sort',
   'workspace-sort',
 ]
 
@@ -291,6 +293,16 @@ describe('deleteAccountData', () => {
             e: Date.now() + 60_000,
           },
           {
+            k: key(tab.KEY_LOCATION_SORT),
+            v: { key: 'worker', direction: 'asc' },
+            e: Date.now() + 60_000,
+          },
+          {
+            k: key(tab.KEY_TAB_SORT),
+            v: { key: 'created', direction: 'desc' },
+            e: Date.now() + 60_000,
+          },
+          {
             k: key(tab.KEY_WORKSPACE_SORT),
             v: 'name',
             e: Date.now() + 60_000,
@@ -301,6 +313,8 @@ describe('deleteAccountData', () => {
       third.close()
 
       expect(changed).toHaveBeenCalledExactlyOnceWith(new Set([
+        key(tab.KEY_LOCATION_SORT),
+        key(tab.KEY_TAB_SORT),
         key(tab.KEY_WORKSPACE_SORT),
       ]))
       expect(tab.localStorageGet(tab.KEY_TAB_TITLES)).toBeUndefined()

@@ -36,13 +36,14 @@ WHERE n.user_id = sqlc.arg(user_id)
 
 -- name: UpsertLayoutNode :exec
 INSERT INTO layout_nodes (
-    user_id, node_id, workspace_id, kind, parent_id, position,
+    user_id, node_id, workspace_id, kind, leaf_rev, parent_id, position,
     direction, ratios_json, grid_rows, grid_cols, row_ratios_json, col_ratios_json
 ) VALUES (
     sqlc.arg(user_id),
     sqlc.arg(node_id),
     sqlc.arg(workspace_id),
     sqlc.arg(kind),
+    sqlc.arg(leaf_rev),
     sqlc.arg(parent_id),
     sqlc.arg(position),
     sqlc.arg(direction),
@@ -55,6 +56,7 @@ INSERT INTO layout_nodes (
 ON DUPLICATE KEY UPDATE
     workspace_id    = VALUES(workspace_id),
     kind            = VALUES(kind),
+    leaf_rev        = VALUES(leaf_rev),
     parent_id       = VALUES(parent_id),
     position        = VALUES(position),
     direction       = VALUES(direction),
@@ -301,7 +303,7 @@ WHERE t.user_id = sqlc.arg(user_id)
 -- name: UpsertLayoutTab :exec
 INSERT INTO layout_tabs (
     user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position,
-    parent_tab_id, parent_rev, updated_rev,
+    parent_tab_id, parent_rev, created_rev, updated_rev,
     display_mode, file_view_mode, file_diff_base, artifact_view_mode, attention_mode, pinned
 ) VALUES (
     sqlc.arg(user_id),
@@ -313,6 +315,7 @@ INSERT INTO layout_tabs (
     sqlc.arg(position),
     sqlc.arg(parent_tab_id),
     sqlc.arg(parent_rev),
+    sqlc.arg(created_rev),
     sqlc.arg(updated_rev),
     sqlc.arg(display_mode),
     sqlc.arg(file_view_mode),
@@ -336,6 +339,26 @@ ON DUPLICATE KEY UPDATE
     artifact_view_mode = VALUES(artifact_view_mode),
     attention_mode     = VALUES(attention_mode),
     pinned             = VALUES(pinned);
+
+-- name: UpdateLayoutTabRank :execrows
+UPDATE layout_tabs SET position = sqlc.arg(position), updated_rev = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id) AND workspace_id = sqlc.arg(workspace_id) AND tab_id = sqlc.arg(tab_id);
+
+-- name: ListLocationRanksByWorkspaces :many
+SELECT * FROM workspace_location_order
+WHERE user_id = sqlc.arg(user_id) AND workspace_id IN (sqlc.slice('workspace_ids'))
+ORDER BY workspace_id, ordinal;
+
+-- name: MarkLocationsArranged :exec
+UPDATE workspaces SET locations_arranged = TRUE
+WHERE owner_user_id = sqlc.arg(user_id) AND id = sqlc.arg(workspace_id);
+
+-- name: DeleteLocationRanksByWorkspace :exec
+DELETE FROM workspace_location_order WHERE user_id = sqlc.arg(user_id) AND workspace_id = sqlc.arg(workspace_id);
+
+-- name: InsertLocationRank :exec
+INSERT INTO workspace_location_order (user_id, workspace_id, worker_id, location_id, ordinal)
+VALUES (sqlc.arg(user_id), sqlc.arg(workspace_id), sqlc.arg(worker_id), sqlc.arg(location_id), sqlc.arg(ordinal));
 
 -- name: RepointLayoutTabTile :exec
 UPDATE layout_tabs

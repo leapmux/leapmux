@@ -8,6 +8,7 @@ import type { WorkspaceStartActions } from './workspaceStartActions'
 import type { PendingPlaceActions } from './WorkspaceTabTree'
 import type { CheckoutPlace, PendingReason } from './workspaceTabTree.model'
 import type { AutomationState } from '~/components/automation/automationState'
+import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import type { Automation } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
@@ -77,9 +78,8 @@ import {
 } from './workspaceListState'
 import { isWorkspaceGroupCollapsed, setWorkspaceGroupCollapsed } from './workspaceRepositories'
 import { CheckoutTooltipRows, isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
-import { childDisclosure } from './workspaceTabTree.css'
+import { childDisclosure, sidebarGrip } from './workspaceTabTree.css'
 import { checkoutPlaceStats, directoryTooltipText, isPendingCandidateTab, mergedPlace, sumDiffStatsFromTabs, tabBuildKey, workspacePlaceText } from './workspaceTabTree.model'
-import { createWorkspaceTree } from './workspaceTree'
 
 /** solid-dnd directives are callable but typed as objects; this wraps the unsafe cast. */
 function applyDirective(directive: { ref: unknown }, el: HTMLElement) {
@@ -114,14 +114,8 @@ export interface WorkspaceSectionContentProps {
   /** Monotonic activation counter lookup for a tab, or undefined when untouched. */
   getTabMru: (tabId: string) => number | undefined
   displayedTabKey: string | null
-  /**
-   * Tile ids in their top-left-first traversal order for the given
-   * workspace. Drives the in-tree leaf ordering so it tracks the live
-   * tiling layout. Returns `[]` when no layout is projected yet (the layout
-   * bootstrap hasn't landed); the tree then sorts by pinned state, and then by
-   * position.
-   */
-  getTileOrderForWorkspace: (workspaceId: string) => readonly string[]
+  onReorderWorkspace?: (id: string, sectionId: string, targetId: string, groupRows: () => readonly string[] | undefined) => void
+  getWorkspaceTabOrder: (workspaceId: string) => WorkspaceTabOrder
   onTabClick: (type: TabType, id: string) => void
   tabItemOps?: TabItemOps
   // No `readOnly` prop: this component derives it per workspace from
@@ -495,15 +489,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     const unavailable = () => title().kind === 'unavailable'
     const tabs = () => props.getTabsForWorkspace(id)
     const label = () => workspaceLabel(title(), tabs)
-    const tree = createWorkspaceTree({
-      workspaceId: id,
-      repoGitStore: props.repoGitStore,
-      get tabs() { return tabs() },
-      get tileOrder() { return props.getTileOrderForWorkspace(id) },
-      get workerInfoFn() { return props.workerInfoFn },
-      get isWorkerKnownOnline() { return props.isWorkerKnownOnline },
-      get resolvePendingReason() { return props.resolvePendingReason },
-    })
+    const order = props.getWorkspaceTabOrder(id)
+    const tree = order.tree
     // The only place of the workspace, which shares the row of the workspace.
     const merged = createMemo(() => mergedPlace(tree()))
     const mergedCheckout = () => {
@@ -614,8 +601,25 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         ? 'No tabs'
         : 'Empty'
     })
+    const currentGroupRows = () => groupRowsOf(id)
     const navigate = (e: KeyboardEvent) => {
-      if (e.key === 'F2') {
+      if (!e.defaultPrevented && !e.isComposing && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey
+        && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault()
+        const peers = groupRowsOf(id) ?? props.workspaces.filter(w => w.pinned === workspace().pinned).map(w => w.id)
+        const index = peers.indexOf(id)
+        const target = peers[index + (e.key === 'ArrowUp' ? -1 : 1)]
+        if (index >= 0 && target && !isDeleting()) {
+          const focused = e.currentTarget
+          props.onReorderWorkspace?.(id, props.sectionId, target, currentGroupRows)
+          // Reordering DOM nodes can blur the key target. Keep a later focus change.
+          queueMicrotask(() => {
+            if (document.activeElement === document.body && focused instanceof HTMLElement && focused.isConnected)
+              focused.focus()
+          })
+        }
+      }
+      else if (e.key === 'F2') {
         startWorkspaceRename(workspace(), { focusSync: true })
       }
       else if (e.key === ' ' && expandable()) {
@@ -671,6 +675,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             dragRow.ref(el)
             applyDirective(wsDroppable, el)
           }}
+          data-drop-label={label()}
           data-place-kind={merged()?.kind}
           class={styles.workspaceItem}
           classList={{
@@ -843,7 +848,6 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               </button>
             )}
           </For>
-          <DragHandle activators={dragRow.gripActivators} testId="workspace-drag-handle" />
 
           <Show when={rowState() || tabSummary() || isLoading() || mergedOffline() || (!isRenaming() && hasDiffStats(stats()))}>
             <div class={shared.rowBadges}>
@@ -930,6 +934,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               />
             </div>
           </Show>
+          <DragHandle class={sidebarGrip} activators={dragRow.gripActivators} testId="workspace-drag-handle" />
         </div>
         <div
           onKeyDown={(e) => {
@@ -952,6 +957,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
               <WorkerDisplayScope workerId={rowWorkerId()}>
                 <WorkspaceTabTree
                   tree={tree()}
+                  order={order}
                   merged={merged() !== undefined}
                   tabs={tabs()}
                   scroller={props.scroller}

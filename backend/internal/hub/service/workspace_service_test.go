@@ -477,6 +477,61 @@ func TestWorkspaceService_DeleteWorkspace_RequireArchived(t *testing.T) {
 	assert.Len(t, resp.GetWorkerTabs(), 2)
 }
 
+func TestWorkspaceService_MoveWorkspace_StaleOrder(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"sequence", "source", "anchor", "both"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			e := newMoveWorkspaceEnv(t, "order-"+scenario)
+			ctx := e.ownerCtx()
+			anchor, err := e.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
+			require.NoError(t, err)
+			req := &leapmuxv1.MoveWorkspaceRequest{WorkspaceId: e.workspaceID, SectionId: e.inProgressID, ExpectedArchiveState: expectActive, AnchorWorkspaceId: anchor.GetWorkspace().GetId(), ClientId: "device:workspace-order", ClientSeq: 1, ExpectedPinned: new(false)}
+			if scenario == "sequence" {
+				req.ClientSeq, req.AfterAnchor = 2, true
+				_, err = e.svc.MoveWorkspace(ctx, req)
+				require.NoError(t, err)
+				req.ClientSeq, req.AfterAnchor = 1, false
+			} else {
+				for part, ws := range map[string]string{"source": e.workspaceID, "anchor": req.AnchorWorkspaceId} {
+					if part == scenario || scenario == "both" {
+						_, err = e.svc.SetWorkspacePinned(ctx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: ws, Pinned: true})
+						require.NoError(t, err)
+					}
+				}
+			}
+			type order struct {
+				items    []store.WorkspaceSectionItem
+				rev, ack uint64
+			}
+			read := func() order {
+				t.Helper()
+				items, err := e.st.WorkspaceSectionItems().ListByUser(ctx, e.owner)
+				require.NoError(t, err)
+				rev, err := e.st.UserSync().GetRev(ctx, e.owner)
+				require.NoError(t, err)
+				ack, err := e.st.UserSync().GetClientAck(ctx, e.owner, req.ClientId)
+				require.NoError(t, err)
+				return order{items, rev, ack}
+			}
+			before := read()
+			_, err = e.svc.MoveWorkspace(ctx, req)
+			assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+			assert.Equal(t, before, read())
+		})
+	}
+}
+
+func assertLayoutHead(t *testing.T, st store.Store, owner userid.UserID) uint64 {
+	t.Helper()
+	head, err := st.UserSync().GetRev(t.Context(), owner)
+	require.NoError(t, err)
+	marker, err := st.UserSync().GetLastLayoutRev(t.Context(), owner)
+	require.NoError(t, err)
+	require.Positive(t, head)
+	assert.Equal(t, head, marker)
+	return head
+}
 func TestWorkspaceService_MoveWorkspace_SharedOrder(t *testing.T) {
 	t.Parallel()
 	env := newMoveWorkspaceEnv(t, "shared-order")
@@ -485,6 +540,8 @@ func TestWorkspaceService_MoveWorkspace_SharedOrder(t *testing.T) {
 	require.NoError(t, err)
 	last, err := env.svc.CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{WorkspaceId: id.Generate()})
 	require.NoError(t, err)
+
+	assertLayoutHead(t, env.st, env.owner)
 	req := &leapmuxv1.MoveWorkspaceRequest{
 		WorkspaceId: env.workspaceID, SectionId: env.inProgressID, ExpectedArchiveState: expectActive,
 		AnchorWorkspaceId: first.GetWorkspace().GetId(), AfterAnchor: true,
@@ -627,6 +684,9 @@ func TestWorkspaceService_MoveWorkspace_ArchivesAndUnarchivesByTheSectionTypeAnd
 
 	require.NoError(t, env.move(env.ownerCtx(), env.archivedID, "", expectActive))
 	archived := env.item(t)
+	stamp := assertLayoutHead(t, env.st, env.owner)
+	assert.Equal(t, stamp, archived.ArchivedLayoutRev)
+
 	assert.Equal(t, env.archivedID, archived.SectionID, "into Archived archives the workspace")
 	// The rank sorts after the destination's tail; its exact spelling carries a
 	// per-workspace tie-break, so assert the ORDER rather than the literal.
@@ -637,12 +697,20 @@ func TestWorkspaceService_MoveWorkspace_ArchivesAndUnarchivesByTheSectionTypeAnd
 	// must not move the workspace again, or every repeat would reorder the
 	// sidebar.
 	require.NoError(t, env.move(env.ownerCtx(), env.archivedID, "", expectArchived))
+
+	assert.Equal(t, stamp, env.item(t).ArchivedLayoutRev)
+	current, err := env.st.UserSync().GetLastLayoutRev(ctx, env.owner)
+	require.NoError(t, err)
+	assert.Equal(t, stamp, current)
 	assert.Len(t, env.nudges.snapshot(), 2, "a repeat adds no nudge")
 	assert.Equal(t, archived.Position, env.item(t).Position, "a repeat keeps the workspace's rank")
 
 	require.NoError(t, env.move(env.ownerCtx(), env.inProgressID, "", expectArchived))
 	assert.Len(t, env.nudges.snapshot(), 4, "out of Archived nudges every affected Worker too")
 	unarchived := env.item(t)
+	assert.Zero(t, unarchived.ArchivedLayoutRev)
+	assert.Greater(t, assertLayoutHead(t, env.st, env.owner), stamp)
+
 	assert.Equal(t, env.inProgressID, unarchived.SectionID, "out of Archived unarchives the workspace")
 	assert.Greater(t, unarchived.Position, "y")
 }
@@ -870,11 +938,13 @@ type archiveFailureStore struct {
 	store.Store
 	failMove bool
 	failTabs bool
+	failAck  bool
 }
 
 func (s archiveFailureStore) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
 	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
-		return fn(archiveFailureStore{Store: tx, failMove: s.failMove, failTabs: s.failTabs})
+		s.Store = tx
+		return fn(s)
 	})
 }
 
@@ -1558,6 +1628,14 @@ func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
 			return err
 		}
 
+		for _, ws := range []string{wsID, siblingWSID} {
+			if err := tx.Layout().MarkLocationsArranged(ctx, owner, ws); err != nil {
+				return err
+			}
+			if err := tx.Layout().InsertLocationRank(ctx, store.LocationRank{UserID: owner, WorkspaceID: ws, WorkerID: worker1.ID, LocationID: make([]byte, 32)}); err != nil {
+				return err
+			}
+		}
 		// Sibling workspace rows that must survive wsID deletion untouched.
 		if err := tx.Layout().UpsertNode(ctx, store.UpsertLayoutNodeParams{
 			UserID: owner, NodeID: sibFloatRootID, WorkspaceID: siblingWSID, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
@@ -1583,10 +1661,15 @@ func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
 
 	// DeleteWorkspace atomically returns worker_tabs, revokes
 	// artifact_viewer_lifetimes, sets deleted_at, and deletes all child
-	// rows from all four normalized layout tables.
+	// rows from the normalized layout tables.
 	delResp, err := svc.DeleteWorkspace(ownerCtx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: wsID})
 	require.NoError(t, err)
 
+	ranks, err := st.Layout().ListLocationRanksByWorkspaces(ctx, owner, []string{wsID, siblingWSID})
+	require.NoError(t, err)
+	require.Len(t, ranks, 1)
+	assert.Equal(t, siblingWSID, ranks[0].WorkspaceID)
+	assertLayoutHead(t, st, owner)
 	// Collect returned worker_tabs by worker_id and verify native subagent tab is excluded.
 	gotTabsByWorker := make(map[string]map[string]leapmuxv1.TabType)
 	for _, wt := range delResp.GetWorkerTabs() {
@@ -1649,4 +1732,68 @@ func TestWorkspaceService_AtomicLifecycleAndSoftDeleteCleanup(t *testing.T) {
 	sibNodes, err := st.Layout().ListNodesByWorkspace(ctx, owner, siblingWSID)
 	require.NoError(t, err)
 	assert.Len(t, sibNodes, 2)
+}
+
+type failingOrderAck struct{ store.UserSyncStore }
+
+func (failingOrderAck) GetClientAck(context.Context, userid.UserID, string) (uint64, error) {
+	return 0, errors.New("failed to read the order acknowledgment")
+}
+func (s archiveFailureStore) UserSync() store.UserSyncStore {
+	if s.failAck {
+		return failingOrderAck{s.Store.UserSync()}
+	}
+	return s.Store.UserSync()
+}
+
+func TestWorkspaceService_MoveWorkspace_RelativeGuards(t *testing.T) {
+	t.Parallel()
+	e := newMoveWorkspaceEnv(t, "order-guards")
+	ctx := e.ownerCtx()
+	anchor := storetest.SeedWorkspace(t, e.st, e.owner.String())
+	placeWorkspaceInSection(t, e.st, e.owner.String(), anchor, e.inProgressID)
+	req := &leapmuxv1.MoveWorkspaceRequest{WorkspaceId: e.workspaceID, SectionId: e.inProgressID, ExpectedArchiveState: expectActive, AnchorWorkspaceId: anchor}
+	move := func(code connect.Code) {
+		t.Helper()
+		_, err := e.svc.MoveWorkspace(ctx, req)
+		if code == 0 {
+			require.NoError(t, err)
+		} else {
+			require.Equal(t, code, connect.CodeOf(err))
+		}
+	}
+	move(0)
+	req.ClientId, req.ClientSeq = "first", 2
+	move(connect.CodeInvalidArgument)
+	req.ExpectedPinned = new(false)
+	move(0)
+	move(connect.CodeFailedPrecondition)
+	req.ClientSeq = 3
+	move(0)
+	req.ClientId, req.ClientSeq = "second", 1
+	move(0)
+	req.ClientId, req.ClientSeq, req.ExpectedPinned = "", 0, nil
+	for _, ws := range []string{anchor, e.workspaceID} {
+		_, err := e.svc.SetWorkspacePinned(ctx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: ws, Pinned: true})
+		require.NoError(t, err)
+		if ws == anchor {
+			move(connect.CodeFailedPrecondition)
+		}
+	}
+	move(0)
+	req.ExpectedPinned = new(true)
+	req.ClientId, req.ClientSeq = "first", 4
+	move(0)
+	for _, ws := range []string{anchor, e.workspaceID} {
+		_, err := e.svc.SetWorkspacePinned(ctx, &leapmuxv1.SetWorkspacePinnedRequest{WorkspaceId: ws})
+		require.NoError(t, err)
+	}
+	req.ClientSeq++
+	move(connect.CodeFailedPrecondition)
+	e.svc = service.NewWorkspaceService(archiveFailureStore{Store: e.st, failAck: true}, nil)
+	req.ExpectedPinned = new(false)
+	before := e.item(t)
+	_, err := e.svc.MoveWorkspace(ctx, req)
+	require.ErrorContains(t, err, "order acknowledgment")
+	assert.Equal(t, before, e.item(t))
 }

@@ -17,6 +17,7 @@ import { readStickyGitMode, rememberStickyGitMode } from '~/components/workspace
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
+import { getLayoutBridge } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
 import { rememberLastWorkerDirectory, resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import {
@@ -84,6 +85,8 @@ export function launcherModes(origin: Pick<DraftSeed, 'forkId' | 'parentTabId'>)
 }
 
 interface FileLaunchTarget {
+  tileId: string
+  expectedLeafRev?: bigint
   workspaceId: string
   workerId: string
   workingDir: string
@@ -209,7 +212,7 @@ export function useLauncher(opts: LauncherOptions) {
     if (!d.workspaceId)
       return false
     const tiles = layout.tileOrderFor(d.workspaceId)
-    return tiles.length > 1 || !tiles.includes(d.tileId)
+    return tiles.length > 1 || !tiles.includes(drafts.effectiveTileId(d))
   }
   function expand(id: string) {
     if (drafts.get(id))
@@ -232,13 +235,13 @@ export function useLauncher(opts: LauncherOptions) {
       return
     }
     if (draft.workspaceId) {
-      if (opts.activeWorkspace() !== draft.workspaceId || layout.focusedTileId() !== draft.tileId) {
+      if (opts.activeWorkspace() !== draft.workspaceId || layout.focusedTileId() !== drafts.effectiveTileId(draft)) {
         setExpandedDraftId(null)
         return
       }
-      const tabs = view.forTile(draft.tileId)
-      const activeTab = selection.activeTabForTile(draft.tileId)
-      const displayed = drafts.displayedItem(draft.tileId, activeTab, tabs)
+      const tabs = view.forTile(drafts.effectiveTileId(draft))
+      const activeTab = selection.activeTabForTile(drafts.effectiveTileId(draft))
+      const displayed = drafts.displayedItem(drafts.effectiveTileId(draft), activeTab, tabs)
       const stillVisible = draft.implicit
         ? !displayed && tabs.length === 0
         : displayed?.kind === 'draft' && displayed.draft.id === draft.id
@@ -269,13 +272,33 @@ export function useLauncher(opts: LauncherOptions) {
     const parent = selectedParent(draft)
     if (draft.sharedParent.placement === 'child' && !parent?.workerId)
       return false
-    opts.openChildFile({
+    const tileId = drafts.effectiveTileId(draft)
+    const open = (expectedLeafRev?: bigint) => opts.openChildFile({
       workspaceId: draft.workspaceId,
+      tileId,
+      ...(expectedLeafRev !== undefined && { expectedLeafRev }),
       workerId: parent?.workerId ?? draft.origin.workerId ?? '',
       workingDir: parent
         ? parent.workingDir ?? ''
         : draft.origin.workingDir ?? '',
       parentTabId: parent?.id ?? null,
+    })
+    const proof = getLayoutBridge()?.awaitPlacement(draft.workspaceId, tileId)
+    if (!proof) {
+      open()
+      return true
+    }
+    const version = drafts.editVersion(draft.id)
+    const choice = drafts.selectionRevision()
+    void proof.then((rev) => {
+      if (drafts.get(draft.id) === draft && drafts.effectiveTileId(draft) === tileId
+        && version === drafts.editVersion(draft.id) && choice === drafts.selectionRevision()
+        && !workspaceBlock(draft) && selectedParent(draft)?.id === parent?.id) {
+        open(rev)
+      }
+    }, () => {
+      if (drafts.get(draft.id) === draft)
+        drafts.update(draft.id, { review: 'The tile changed. Review the destination before launching.' })
     })
     return true
   }
@@ -398,7 +421,7 @@ export function useLauncher(opts: LauncherOptions) {
       ? () => {
           const focused = document.activeElement
           if (focused === document.body || !focused?.isConnected)
-            focusTabBarAfterClose(d.tileId)
+            focusTabBarAfterClose(drafts.effectiveTileId(d))
         }
       : undefined)
     const shouldRecord = d.phase === 'editing' && isDraftDirty(d) && Boolean(d.workspaceId)
@@ -414,7 +437,7 @@ export function useLauncher(opts: LauncherOptions) {
     drafts.closeDraft(
       d.id,
       selectSibling
-        ? view.forTile(d.tileId)
+        ? view.forTile(drafts.effectiveTileId(d))
         : [],
       selectSibling ? opts.selectTab : undefined,
     )
@@ -431,7 +454,7 @@ export function useLauncher(opts: LauncherOptions) {
   function workspaceBlock(d: DraftTab) {
     if (!opts.ready())
       return 'Workspace access is being checked. Refresh to try again.'
-    if (!d.workspaceId && d.tileId === NO_WORKSPACE_TILE_ID && opts.ensureWorkspace)
+    if (!d.workspaceId && drafts.effectiveTileId(d) === NO_WORKSPACE_TILE_ID && opts.ensureWorkspace)
       return undefined
     return newTabBlockedReason(d.workspaceId, opts.writable(d.workspaceId), id => layout.hasProjectedTreeFor(id))
   }
@@ -460,7 +483,7 @@ export function useLauncher(opts: LauncherOptions) {
       form,
       isEditing,
       shortcutsActive: () => isEditing() && (d.workspaceId
-        ? opts.activeWorkspace() === d.workspaceId && layout.focusedTileId() === d.tileId
+        ? opts.activeWorkspace() === d.workspaceId && layout.focusedTileId() === drafts.effectiveTileId(d)
         : !opts.activeWorkspace()),
       isPinReady: (id: string) => opts.pins.ready(id),
       isFolderPending: () => !!d.workspaceId && view.forWorkspace(d.workspaceId).some(tab =>
@@ -518,6 +541,7 @@ export function useLauncher(opts: LauncherOptions) {
     if (waiting.length !== pending.length)
       setPendingDirectories(waiting)
   })
+  const waiting = new Map<string, Promise<boolean>>()
   function submit(
     d: DraftTab,
     input?: AgentCreationSubmission | TerminalCreationSubmission,
@@ -545,7 +569,7 @@ export function useLauncher(opts: LauncherOptions) {
             label: 'Open Draft',
             run: () => {
               opts.selectWorkspace(targetDraft.workspaceId)
-              focusLauncherTile(targetDraft.tileId, targetDraft.workspaceId)
+              focusLauncherTile(drafts.effectiveTileId(targetDraft), targetDraft.workspaceId)
               drafts.selectDraft(targetDraft.id)
             },
           },
@@ -598,7 +622,7 @@ export function useLauncher(opts: LauncherOptions) {
           id: generateId(),
           generation: drafts.generation(),
           workspaceId: targetDraft.workspaceId,
-          tileId: targetDraft.tileId,
+          tileId: drafts.effectiveTileId(targetDraft),
           ...(targetDraft.leftId !== undefined
             ? { leftId: targetDraft.leftId }
             : {}),
@@ -638,6 +662,7 @@ export function useLauncher(opts: LauncherOptions) {
       }
     }
 
+    let expectedLeafRev: bigint | undefined
     const buildOrigin = (
       targetDraft: DraftTab,
       overrides: Pick<TabCreationOrigin, 'retryKey' | 'select' | 'onParentInvalid' | 'onError'>,
@@ -646,6 +671,7 @@ export function useLauncher(opts: LauncherOptions) {
         workspaceId: targetDraft.workspaceId,
         workerId,
         draftOrigin: drafts.originFor(targetDraft),
+        ...(expectedLeafRev && { expectedLeafRev }),
         parentTabId: sharedParent
           ? parentChoiceTabId(targetDraft.sharedParent)
           : input?.parentTabId,
@@ -833,7 +859,29 @@ export function useLauncher(opts: LauncherOptions) {
             ...origin,
           })
     }
-    return run()
+    const tileId = drafts.effectiveTileId(d)
+    const existing = waiting.get(d.id)
+    if (existing)
+      return existing
+    const dependency = getLayoutBridge()?.awaitPlacement(d.workspaceId, tileId)
+    if (!dependency)
+      return run()
+    const version = drafts.editVersion(d.id)
+    const selected = drafts.selectionRevision()
+    const pending = dependency.then((rev) => {
+      if (generation !== drafts.generation() || drafts.get(d.id) !== d || drafts.effectiveTileId(d) !== tileId
+        || version !== drafts.editVersion(d.id) || selected !== drafts.selectionRevision()) {
+        return false
+      }
+      expectedLeafRev = rev
+      return run()
+    }, () => {
+      if (drafts.get(d.id) === d)
+        drafts.update(d.id, { review: 'The tile changed. Review the destination before launching.' })
+      return false
+    }).finally(() => waiting.delete(d.id))
+    waiting.set(d.id, pending)
+    return pending
   }
   function restorableDraft(d: DraftTab): RestorableDraftOffer | undefined {
     if (!opts.closedTabs || d.phase !== 'editing' || !d.workspaceId || d.origin.forkId || d.mode === 'file')

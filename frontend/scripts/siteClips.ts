@@ -18,7 +18,9 @@ import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, getTestChannel, openAgent
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_NEXT_PROMPT, EPISODE_HEADER_PREVIOUS_PROMPT, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanupInOrder, withCleanup } from '../tests/e2e/helpers/cleanup'
+import { cssAttributeValue } from '../tests/e2e/helpers/cssAttribute'
 import { deliberateWorkingDir } from '../tests/e2e/helpers/providerWorkingDir'
+import { quotePosixShellArgument } from '../tests/e2e/helpers/shellArguments'
 import { queuedInputRow } from '../tests/e2e/helpers/steer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { assistantBubbles, chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
@@ -786,28 +788,17 @@ const TILING_BRANCH = 'tiling-layout'
  */
 const TILING_QUAKE_COMMAND = 'go test -count=1 -v ./internal/retry/'
 
-/**
- * Drag `tab` onto the tab bar of `targetTile`, which moves the tab into that tile. A tab drag starts
- * only after the pointer moves 10 px (GuardedPointerSensor), so the drag passes that distance first,
- * and the recorder measures the smoothness of the glide after it.
- */
-async function dragTabToTile(recorder: SiteVideoRecorder, p: Page, tab: Locator, targetTile: Locator): Promise<void> {
-  const tabBox = await requireBox(tab, 'dragged tab')
-  const barBox = await requireBox(targetTile.locator('[data-testid="tab-bar"]:visible').first(), 'target tab bar')
-  const startX = tabBox.x + tabBox.width / 2
-  const startY = tabBox.y + tabBox.height / 2
-  const dropX = barBox.x + Math.min(90, barBox.width / 3)
-  const dropY = barBox.y + barBox.height / 2
-  const saved = waitForLayoutSaved(p)
-  await recorder.movePointer(startX, startY, 12, 280)
+async function moveTabToTile(recorder: SiteVideoRecorder, page: Page, tab: Locator, targetTile: Locator): Promise<void> {
+  const id = await requireTileId(targetTile, 'destination tile')
+  await recorder.hoverLocator(tab, 360)
   await recorder.wait(180)
-  await p.mouse.down()
-  await recorder.movePointer(startX + 16, startY + 6, 8, 160)
-  await recorder.markMotionWindow('drag-tab', async () => {
-    await recorder.movePointer(dropX, dropY, 24, 620)
-  })
-  await recorder.wait(260)
-  await p.mouse.up()
+  await tab.click({ button: 'right' })
+  await recorder.clickLocator(page.locator('[data-testid="tab-menu-move-to-tile"]:visible'))
+  const choice = page.locator(`[data-tile-destination="${cssAttributeValue(id)}"]:visible`)
+  await recorder.hoverLocator(choice)
+  await recorder.wait(450)
+  const saved = waitForLayoutSaved(page)
+  await recorder.clickAtPointer(choice)
   await saved
 }
 
@@ -829,7 +820,7 @@ async function readTerminalText(p: Page, termId: string): Promise<string> {
 
 /**
  * The tiling clip: one tile with an agent and three files becomes a split with a nested split, by
- * the split buttons and by tab drags. The agent then floats above the tiles, translucent, and docks
+ * the split buttons and Move to Tile. The agent then floats above the tiles, translucent, and docks
  * again. Last, the Quake terminal drops down over the workspace and runs the tests.
  *
  * The agent works in a new worktree in a workspace of its own, with the Bypass preset.
@@ -919,7 +910,9 @@ export async function captureTilingFloatingClip(
         // The Quake terminal of the clip runs in this worktree. Start its shell now, so the clip shows a
         // shell that is ready, with the prompt of the demo.
         const quake = await openQuakeTerminal(p)
-        await sendTerminalLine(p, quake, `${demoPromptCommand(TILING_BRANCH)} && clear`)
+        // The shell can outlive the previous take. Its working directory disappears
+        // when the fixture recreates the worktree at the same path.
+        await sendTerminalLine(p, quake, `cd -P -- ${quotePosixShellArgument(worktree)} && ${demoPromptCommand(TILING_BRANCH)} && clear`)
         await waitFor('the quake shell shows the demo prompt only', async () => {
           const text = await quake.locator('.xterm-rows').textContent() ?? ''
           return text.includes(`(${TILING_BRANCH})`) && !text.includes('LM_QUAKE_READY')
@@ -938,7 +931,7 @@ export async function captureTilingFloatingClip(
         })
         await recorder.wait(1000)
 
-        // Split the tile side by side, and drag backoff.go into the new tile.
+        // Split the tile side by side, and move backoff.go into the new tile.
         await recorder.zoomToRect(
           {
             x: Math.max(0, splitBtnBox.x - 180),
@@ -959,17 +952,17 @@ export async function captureTilingFloatingClip(
         await splitSaved
         await recorder.zoomOut({ transitionMs: 550, settleMs: 250 })
         const rightTile = tiles.nth(1)
-        await dragTabToTile(recorder, p, fileTab(files.backoff.name), rightTile)
+        await moveTabToTile(recorder, p, fileTab(files.backoff.name), rightTile)
         await rightTile.locator('[data-testid="tab"]:visible').filter({ hasText: files.backoff.name }).first().waitFor({ state: 'visible', timeout: 10_000 })
         await recorder.wait(700)
 
-        // Split the right tile into a top and a bottom tile, and drag the tests into the bottom one.
+        // Split the right tile into a top and a bottom tile, and move the tests into the bottom one.
         const splitSaved2 = waitForLayoutSaved(p)
         await recorder.clickLocator(rightTile.locator('[data-testid="split-horizontal"]:visible').first())
         await waitFor('the right tile split in two', async () => await tiles.count() === 3, 10_000)
         await splitSaved2
         const bottomRightTile = tiles.nth(2)
-        await dragTabToTile(recorder, p, fileTab(files.test.name), bottomRightTile)
+        await moveTabToTile(recorder, p, fileTab(files.test.name), bottomRightTile)
         await bottomRightTile.locator('[data-testid="tab"]:visible').filter({ hasText: files.test.name }).first().waitFor({ state: 'visible', timeout: 10_000 })
         await recorder.wait(1000)
 
@@ -1034,13 +1027,12 @@ export async function captureTilingFloatingClip(
         await opacitySaved
         await recorder.wait(1300)
 
-        // Dock the agent again: drag its tab into the tile that holds README.md. The floating window
-        // closes when its last tab leaves.
+        // Dock the agent in the tile with README.md. Its empty window closes.
         const floatingTab = floatWin.locator(`[data-testid="tab"]${tabIdSelector(agentTabId)}:visible`).first()
         const readmeTile = tiles.filter({
           has: p.locator('[data-testid="tab"]', { hasText: files.readme.name }),
         }).first()
-        await dragTabToTile(recorder, p, floatingTab, readmeTile)
+        await moveTabToTile(recorder, p, floatingTab, readmeTile)
         await floatWin.waitFor({ state: 'hidden', timeout: 5_000 })
         await readmeTile.locator(`[data-testid="tab"]${tabIdSelector(agentTabId)}:visible`).waitFor({ state: 'visible', timeout: 10_000 })
         await recorder.wait(900)

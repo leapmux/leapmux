@@ -1392,6 +1392,7 @@ describe('useTabCreation captured placement', () => {
     const s = setup()
     s.publisher.publish(TabType.AGENT, 'first', { workerId: 'worker', position: 'a' })
     s.publisher.publish(TabType.AGENT, 'last', { workerId: 'worker', position: 'z' })
+    s.metadata.patch('first', { workingDir: '/repo' })
     s.selection.setActive(s.view.getAgentTab('first')!)
     const enqueue = vi.spyOn(getLayoutBridge()!, 'enqueue')
     const held = deferred<unknown>()
@@ -1437,6 +1438,10 @@ describe('useTabCreation captured placement', () => {
     const first = deferred<unknown>()
     const second = deferred<unknown>()
     mockOpenTerminal.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    for (const id of ['left', 'right']) {
+      s.publisher.publish(TabType.TERMINAL, id, { workerId: 'worker' })
+      s.metadata.patch(id, { workingDir: '/repo' })
+    }
     const open = (afterTabId: string) => openKind(s, 'terminal', { afterTabId })
     const launches = [
       open('left'),
@@ -1831,6 +1836,7 @@ describe('draft creation', () => {
   it('anchors before a surviving right neighbor and never focuses a hidden draft', async () => {
     const s = setup()
     s.publisher.publish(TabType.AGENT, 'right', { workerId: 'worker', workspaceId: 'ws', tileId: s.harness.rootTileId })
+    s.metadata.patch('right', { workingDir: '/repo' })
     const onObserved = vi.fn()
     mockOpenAgent.mockImplementationOnce((_w, req) => s.agentReply(req, true))
     await s.coordinator.openAgent({
@@ -1955,6 +1961,7 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     expect(mockFor(kind)).toHaveBeenCalledOnce()
     const creation = sentCreation(kind)
     expect(creation.placement?.destination).toMatchObject({ case: 'tileId', value: newTileId })
+    expect(creation.placement?.expectedLeafRev).toBe(BigInt(expectedSeq))
     if (kind === 'agent') {
       rpcReply.resolve(s.agentReply(sentAgent(), true))
     }
@@ -1976,6 +1983,7 @@ describe('useTabCreation Worker Open* tile barrier', () => {
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await openKind(s, 'agent')).toBe(true)
     expect(onFlushThrough).not.toHaveBeenCalled()
+    expect(sentCreation('agent').placement?.expectedLeafRev).toBeUndefined()
     expect(mockOpenAgent).toHaveBeenCalledOnce()
   })
 

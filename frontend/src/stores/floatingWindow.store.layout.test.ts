@@ -2,11 +2,14 @@ import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandSchema, UpdateFloatingWindowCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
-import { getLayoutBridge, renderTreeToLocal, setLayoutBridge, sharedTrees } from '~/lib/layout'
+import { applyLayoutCommand, getLayoutBridge, renderTreeToLocal, setLayoutBridge, sharedTrees } from '~/lib/layout'
 import { createFloatingWindowStore, createKeyedOverrides, MIN_WINDOW_DIMENSION } from '~/stores/floatingWindow.store'
+import { deferred } from '~/test-support/async'
 import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestFloatingWindowStore, projectionMemo } from '~/test-support/tabStores'
+import { emitMoveTabToTile } from './tabOps'
 
 function moveFloatingWindowWorkspace(windowId: string, workspaceId: string) {
   const bridge = getLayoutBridge()!
@@ -77,23 +80,23 @@ describe('createFloatingWindowStore (projection-driven)', () => {
     }, { rootTileId: 'main' })
   })
 
-  it('tombstones the window and clears it from the projection when removeWindow runs', () => {
+  it('tombstones the window and clears it from the projection after a guarded sweep', () => {
     withTestLayoutBridge((_harness) => {
       const store = createTestFloatingWindowStore()
       const created = store.addWindow()
       expect(created).not.toBeNull()
       const { windowId } = created!
       expect(store.state.windows).toHaveLength(1)
-      store.removeWindow(windowId)
+      void store.removeIfEmpty(windowId, _harness.workspaceId, created!.tileId, () => [])
       expect(store.state.windows).toHaveLength(0)
     }, { rootTileId: 'main' })
   })
 
-  it('makes removeWindow a no-op on an unknown id (no batch enqueued)', () => {
+  it('skips an empty sweep on an unknown id (no batch enqueued)', () => {
     withTestLayoutBridge((harness) => {
       const store = createTestFloatingWindowStore()
       const before = harness.pendingCommands.length
-      store.removeWindow('does-not-exist')
+      void store.removeIfEmpty('does-not-exist', harness.workspaceId, 'missing', () => [])
       expect(harness.pendingCommands).toHaveLength(before)
     }, { rootTileId: 'main' })
   })
@@ -929,7 +932,7 @@ describe('createFloatingWindowStore (projection-driven)', () => {
         // surviving windows still reflect membership correctly. The
         // memo's whole-Map invalidation on size change is expected
         // — only the no-change case promises ref stability.
-        store.removeWindow(a.windowId)
+        void store.removeIfEmpty(a.windowId, 'ws-test', a.tileId, () => [])
         await new Promise<void>(queueMicrotask)
         expect(store.getWindowTileIdSet(a.windowId)).toBeNull()
         expect(store.getWindowTileIdSet(b.windowId)?.size).toBe(1)
@@ -1209,8 +1212,63 @@ describe('cross-workspace floating tile lookups', () => {
     })
   })
 
-  it('disposes an emptied single-tile window in a NON-active workspace', () => {
-    withWorkspaces(() => {
+  it('keeps focus and stacking when the Hub refuses cleanup after a move', async () => {
+    await withWorkspacesAsync(async (harness) => {
+      const store = createTestFloatingWindowStore()
+      const source = store.addWindow()!
+      const peer = store.addWindow()!
+      harness.ackPending()
+      addTestTab({ id: 'moving', type: TabType.AGENT, tileId: source.tileId, workerId: 'worker' })
+      store.bringToFront(source.windowId)
+      const order = () => store.state.windows.map(w => w.id)
+      expect(order()).toEqual([peer.windowId, source.windowId])
+      emitMoveTabToTile(TabType.AGENT, 'moving', 'main')
+      harness.ackPending()
+      expect(harness.confirmedState.tabs.moving?.tileId).toBe('main')
+      const onRemoved = vi.fn()
+      const reply = deferred<{ kind: 'rejected', reason: Error }>()
+      harness.onCommit = () => reply.promise
+      const submitted = store.removeIfEmpty(source.windowId, harness.workspaceId, source.tileId, () => [], onRemoved)
+      expect(order()).toEqual([peer.windowId])
+      reply.resolve({ kind: 'rejected', reason: new Error('changed') })
+      await submitted
+      expect.soft(onRemoved).not.toHaveBeenCalled()
+      expect.soft(order()).toEqual([peer.windowId, source.windowId])
+      expect(store.getWindow(source.windowId)?.focusedTileId).toBe(source.tileId)
+    })
+  })
+
+  it('requires an empty source when removing a floating window', () => {
+    withWorkspaces((harness) => {
+      const store = createTestFloatingWindowStore()
+      const win = store.addWindow()!
+      void store.removeIfEmpty(win.windowId, harness.workspaceId, win.tileId, () => [])
+      expect(harness.submittedCommands.at(-1)?.kind).toMatchObject({
+        case: 'closeFloatingWindow',
+        value: { enforceExpectedPhysicalTabs: true, expectedPhysicalTabs: [] },
+      })
+    })
+  })
+
+  it('preserves an empty window transferred before a cleanup arrives', () => {
+    withWorkspaces((harness) => {
+      const store = createTestFloatingWindowStore()
+      const win = store.addWindow()!
+      harness.ackPending()
+      const before = harness.confirmedState
+      void store.removeIfEmpty(win.windowId, harness.workspaceId, win.tileId, () => [])
+      const sweep = harness.submittedCommands.at(-1)!
+      expect(sweep.kind.case).toBe('closeFloatingWindow')
+      const transferred = applyLayoutCommand(before, create(LayoutCommandSchema, {
+        kind: { case: 'updateFloatingWindow', value: { windowId: win.windowId, workspaceId: 'ws-elsewhere' } },
+      }))!
+      expect(transferred.floatingWindows[win.windowId]?.workspaceId).toBe('ws-elsewhere')
+      expect(applyLayoutCommand(transferred, sweep)).toBe(transferred)
+    })
+  })
+
+  it('disposes an emptied single-tile window in a NON-active workspace', async () => {
+    await withWorkspacesAsync(async () => {
       const store = createTestFloatingWindowStore()
       const created = store.addWindow({
         x: 0.1,
@@ -1221,7 +1279,7 @@ describe('cross-workspace floating tile lookups', () => {
       moveWindowToWorkspace(created.windowId, 'ws-elsewhere')
       expect(store.state.windows, 'it has left the rendered slice').toEqual([])
 
-      const removed = store.removeIfEmpty(created.windowId, () => [])
+      const removed = await store.removeIfEmpty(created.windowId, 'ws-elsewhere', created.tileId, () => [])
 
       expect(removed, 'the sweep must fire for an off-screen window too').toBe(true)
       expect(
@@ -1231,8 +1289,8 @@ describe('cross-workspace floating tile lookups', () => {
     })
   })
 
-  it('keeps a background window alive while its tile still holds tabs', () => {
-    withWorkspaces(() => {
+  it('keeps a background window alive while its tile still holds tabs', async () => {
+    await withWorkspacesAsync(async () => {
       const store = createTestFloatingWindowStore()
       const created = store.addWindow({
         x: 0.1,
@@ -1242,7 +1300,7 @@ describe('cross-workspace floating tile lookups', () => {
       })!
       moveWindowToWorkspace(created.windowId, 'ws-elsewhere')
 
-      const removed = store.removeIfEmpty(created.windowId, () => [
+      const removed = await store.removeIfEmpty(created.windowId, 'ws-elsewhere', created.tileId, () => [
         { id: 'a-tab' },
       ])
 
@@ -1278,7 +1336,7 @@ describe('cross-workspace floating tile lookups', () => {
         height: 0.2,
       })!
       await new Promise<void>(queueMicrotask)
-      store.removeWindow(onscreen.windowId)
+      void store.removeIfEmpty(onscreen.windowId, harness.workspaceId, onscreen.tileId, () => [])
       await new Promise<void>(queueMicrotask)
 
       harness.setWorkspaceId('ws-elsewhere')

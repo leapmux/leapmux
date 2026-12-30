@@ -6,11 +6,15 @@ import { equals } from '@bufbuild/protobuf'
 import { batch, createComputed, createEffect, on, onCleanup, untrack } from 'solid-js'
 import { sectionClient, workspaceClient } from '~/api/clients'
 import { showWarnToast, showWarnToastUnlessDisconnected } from '~/components/common/Toast'
+import { WorkspaceArchiveState } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { createKeyedQueue } from '~/lib/keyedQueue'
+import { insertAt } from '~/lib/lexorank'
 import { laneClientId, nextLaneClientSeq } from '~/lib/sync/clientId'
+import { classifySyncRpcError } from '~/lib/sync/errorClassification'
+import { compareSectionItems } from '~/stores/section.store'
 
 const sectionsLaneQueue = createKeyedQueue()
 
@@ -26,11 +30,134 @@ interface PendingSectionMove {
   position: string
 }
 
-interface PendingWorkspaceMove {
-  clientSeq: bigint
+export interface WorkspaceReorder {
   workspaceId: string
   sectionId: string
-  position: string
+  anchorWorkspaceId: string
+  afterAnchor: boolean
+  expectedPinned: boolean
+  archived: boolean
+  eligible: () => boolean
+  connected: () => boolean
+}
+
+interface PendingWorkspaceMove extends WorkspaceReorder {
+  seq?: bigint
+  uncertain?: boolean
+}
+
+/** The two sidebars share one sender and one sequence of relative placements. */
+export function createWorkspaceMoves(store: ReturnType<typeof createSectionStore>, refresh: () => Promise<void>, announce?: () => void) {
+  let pending: PendingWorkspaceMove[] = []
+  let baseline: SectionItem[] | undefined
+  let active: PendingWorkspaceMove | undefined
+  let successful = 0n
+
+  function reset() {
+    pending = []
+    active = undefined
+    baseline = undefined
+    successful = 0n
+  }
+  onCleanup(reset)
+
+  function project() {
+    if (!baseline)
+      return
+    const archive = store.getArchivedSection()?.id
+    let rows = baseline
+    for (const move of pending) {
+      const source = rows.find(item => item.workspaceId === move.workspaceId)
+      if (!source || (source.sectionId === archive) !== move.archived)
+        continue
+      const peers = rows.filter(item => item !== source && (item.sectionId === archive) === move.archived).sort(compareSectionItems)
+      const target = peers.findIndex(item => item.workspaceId === move.anchorWorkspaceId)
+      if (target < 0)
+        continue
+      const { rank, respaced } = insertAt(peers.map(row => row.position), target + Number(move.afterAnchor))
+      const updates = new Map([[source, rank]])
+      respaced.forEach((position, i) => updates.set(peers[i]!, position))
+      rows = rows.map(item => updates.has(item) ? { ...item, position: updates.get(item)! } : item)
+    }
+    store.setItems(rows)
+    if (!pending.length)
+      baseline = undefined
+  }
+
+  function coverage() {
+    return { successful, uncertain: new Set(pending.filter(move => move.uncertain)) }
+  }
+
+  function accept(items: SectionItem[], ack: bigint, read?: ReturnType<typeof coverage>) {
+    pending = pending.filter(move => move.seq === undefined || (move.seq > (read?.successful ?? ack)
+      && !(read ? read.uncertain.has(move) : move.uncertain)))
+    baseline = items
+    project()
+  }
+
+  async function drain() {
+    if (active)
+      return
+    const move = pending.find(item => item.seq === undefined)
+    if (!move)
+      return
+    active = move
+    const current = store.captureSectionAccount()
+    try {
+      if (!move.eligible()) {
+        pending = pending.filter(item => item !== move)
+        project()
+        showWarnToast('The workspace changed. Try moving the row again.')
+        return
+      }
+      move.seq = nextLaneClientSeq('workspace-order')
+      await workspaceClient.moveWorkspace({
+        workspaceId: move.workspaceId,
+        sectionId: move.sectionId,
+        anchorWorkspaceId: move.anchorWorkspaceId,
+        afterAnchor: move.afterAnchor,
+        expectedPinned: move.expectedPinned,
+        expectedArchiveState: move.archived ? WorkspaceArchiveState.ARCHIVED : WorkspaceArchiveState.ACTIVE,
+        clientId: laneClientId('workspace-order'),
+        clientSeq: move.seq,
+      })
+      if (active !== move || !current())
+        return
+      successful = move.seq
+      announce?.()
+      if (!move.connected() && pending.includes(move))
+        void refresh()
+    }
+    catch (err) {
+      if (active !== move || !current())
+        return
+      if (classifySyncRpcError(err) === 'unknown') {
+        move.uncertain = true
+        showWarnToast('The Hub did not confirm the workspace order. Check the sidebar.')
+      }
+      else {
+        pending = pending.filter(item => item !== move)
+        project()
+        showWarnToast('Failed to reorder workspace', err)
+      }
+      void refresh()
+    }
+    finally {
+      if (active === move) {
+        active = undefined
+        if (current())
+          void drain()
+      }
+    }
+  }
+
+  function submit(move: WorkspaceReorder) {
+    baseline ??= store.state.items.map(item => ({ ...item }))
+    pending.push(move)
+    project()
+    void drain()
+  }
+  return { submit, accept, reset, coverage }
 }
 
 function prunePendingMoves<T extends { clientSeq: bigint }>(list: T[], ackedClientSeq: number | undefined): void {
@@ -46,6 +173,7 @@ function prunePendingMoves<T extends { clientSeq: bigint }>(list: T[], ackedClie
 }
 
 interface UseWorkspaceLoaderOpts {
+  announceReorder?: () => void
   userId: () => string | undefined
   workspaceStore: ReturnType<typeof createWorkspaceStore>
   sectionStore: ReturnType<typeof createSectionStore>
@@ -73,18 +201,21 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     keyOf: i => `${i.sectionId}\u0000${i.workspaceId}`,
   })
 
-  // Both loaders are fired from several places at once -- mount, the workspace
+  // Both loaders run from several places at once, including mount, the workspace
   // lifecycle stream, the create/delete dialogs, useWorkspaceOperations -- so
   // two requests are routinely in flight together. Without a sequence number
   // whichever ANSWERS last wins regardless of which was ASKED last, so a slow
   // earlier response resurrects a just-deleted workspace (or drops a
   // just-created one) until the next lifecycle event, and the first response
   // to land clears `loading` while another request is still outstanding. Each
-  // load stamps itself and only writes back if it is still the newest.
+  // workspace load only writes back if it is still the newest. Sections use
+  // the revision read with the data. The request sequence owns loading and errors.
   let workspaceSeq = 0
   let sectionSeq = 0
   const pendingSectionMoves: PendingSectionMove[] = []
-  const pendingWorkspaceMoves: PendingWorkspaceMove[] = []
+  let sectionRevision = 0n
+  let acceptedLists = 0
+  const moves = createWorkspaceMoves(sectionStore, loadSections, opts.announceReorder)
 
   let generation = 0
   let disposed = false
@@ -92,7 +223,9 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     opts.userId()
     generation++
     pendingSectionMoves.length = 0
-    pendingWorkspaceMoves.length = 0
+    moves.reset()
+    sectionRevision = 0n
+    acceptedLists = 0
     untrack(() => {
       workspaceStore.reset()
       sectionStore.reset()
@@ -159,22 +292,24 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     const isCurrent = captureLifetime()
     if (!isCurrent())
       return
+    const coverage = moves.coverage()
+    const accepted = acceptedLists
     sectionStore.setLoading(true)
     try {
       const resp = await sectionClient.listSections({})
       if (!isCurrent())
         return
+      acceptSections(resp.sections, resp.items, resp.rev, undefined, 0n, coverage, seq === sectionSeq)
       if (seq !== sectionSeq)
         return await latestSectionLoad
-      sectionStore.setError(null)
-      sectionStore.setSections(sectionIdentity.stabilize(resp.sections))
-      sectionStore.setItems(sectionItemIdentity.stabilize(resp.items))
     }
     catch (err) {
       if (!isCurrent())
         return
       if (seq !== sectionSeq)
         return await latestSectionLoad
+      if (acceptedLists !== accepted)
+        return
       sectionStore.setError(formatErrorMessage(err, 'Failed to load sections'))
       showWarnToastUnlessDisconnected('Failed to load sections', err)
     }
@@ -188,31 +323,10 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     }
   }
 
-  const recordPendingWorkspaceMove = (
-    clientSeq: bigint,
-    workspaceId: string,
-    sectionId: string,
-    position: string,
-  ) => {
-    pendingWorkspaceMoves.push({
-      clientSeq,
-      workspaceId,
-      sectionId,
-      position,
-    })
-  }
-
-  const dropPendingWorkspaceMove = (clientSeq: bigint) => {
-    const idx = pendingWorkspaceMoves.findIndex(m => m.clientSeq === clientSeq)
-    if (idx >= 0)
-      pendingWorkspaceMoves.splice(idx, 1)
-  }
-
-  const applyWorkspacesDelta = (workspaces: readonly Workspace[], ackedClientSeq?: number) => {
+  const applyWorkspacesDelta = (workspaces: readonly Workspace[]) => {
     if (disposed || !untrack(opts.userId))
       return
     ++workspaceSeq
-    prunePendingMoves(pendingWorkspaceMoves, ackedClientSeq)
     batch(() => {
       workspaceStore.setError(null)
       workspaceStore.setWorkspaces(workspaceIdentity.stabilize(workspaces))
@@ -221,18 +335,21 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     })
   }
 
-  const applySectionsDelta = (
+  function acceptSections(
     sections: readonly Section[],
     items: readonly SectionItem[],
+    rev: bigint,
     ackedClientSeq?: number,
-    workspacesAckedClientSeq?: number,
-  ) => {
-    if (disposed || !untrack(opts.userId))
+    orderAck = 0n,
+    read?: ReturnType<typeof moves.coverage>,
+    ownsError = true,
+  ) {
+    if (disposed || !untrack(opts.userId) || rev < sectionRevision)
       return
-    ++sectionSeq
-    latestSectionLoad = Promise.resolve()
+    sectionRevision = rev
+    if (ownsError)
+      acceptedLists++
     prunePendingMoves(pendingSectionMoves, ackedClientSeq)
-    prunePendingMoves(pendingWorkspaceMoves, workspacesAckedClientSeq)
     const stableSections = sectionIdentity.stabilize(sections)
     const displaySections = pendingSectionMoves.length === 0
       ? stableSections
@@ -244,21 +361,17 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
             : { ...sec, sidebar: move.sidebar, position: move.position }
         })
     const stableItems = sectionItemIdentity.stabilize(items)
-    const displayItems = pendingWorkspaceMoves.length === 0
-      ? stableItems
-      : stableItems.map((item) => {
-          const move = pendingWorkspaceMoves.findLast(pending => pending.workspaceId === item.workspaceId)
-          return move === undefined
-            ? item
-            : { ...item, sectionId: move.sectionId, position: move.position }
-        })
     batch(() => {
-      sectionStore.setError(null)
+      if (ownsError)
+        sectionStore.setError(null)
       sectionStore.setSections(displaySections)
-      sectionStore.setItems(displayItems)
-      sectionStore.setLoading(false)
+      moves.accept(stableItems, orderAck, read)
       sectionStore.markLoaded()
     })
+  }
+
+  function applySectionsDelta(sections: readonly Section[], items: readonly SectionItem[], rev: bigint, sectionAck?: number, orderAck?: bigint) {
+    acceptSections(sections, items, rev, sectionAck, orderAck)
   }
 
   createEffect(on(opts.userId, (account) => {
@@ -325,8 +438,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     loadSections,
     applyWorkspacesDelta,
     applySectionsDelta,
-    recordPendingWorkspaceMove,
-    dropPendingWorkspaceMove,
+    recordPendingWorkspaceMove: moves.submit,
     handleMoveSection,
     handleMoveSectionServer,
   }
