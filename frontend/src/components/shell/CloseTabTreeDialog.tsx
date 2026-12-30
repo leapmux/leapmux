@@ -336,7 +336,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
 
   return (
     <Dialog title="Close Tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
-      <div class={styles.content}>
+      <section class={styles.content}>
         <PinnedTabsAlert count={pinnedCount()} canMove={Boolean(props.onMove)} data-testid="close-tab-tree-pinned-alert" />
         <Show when={props.review.tabs.length > 0}>
           <section class={styles.sectionBlock}>
@@ -407,7 +407,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
         <Show when={message()}>
           <p role="status">{message()}</p>
         </Show>
-      </div>
+      </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
         <Show when={props.onMove}>

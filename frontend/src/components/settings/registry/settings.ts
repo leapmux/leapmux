@@ -592,9 +592,9 @@ export const browserSettings: BrowserSettingDecl[] = [
   {
     id: 'memory.import',
     category: 'memory',
-    label: 'Their own memories',
+    label: 'Agent memories',
     help: [
-      'Most agent programs keep notes of their own on your machines. Other agents see them only after you import them.',
+      'Import notes from an agent program or an exported file into shared memory.',
       MEMORY_NO_IMPORT_PROGRAMS && `LeapMux has no import for the notes of ${MEMORY_NO_IMPORT_PROGRAMS} yet.`,
     ].filter(Boolean).join(' '),
     keywords: ['import', 'notes', 'export', 'file', 'backup'],

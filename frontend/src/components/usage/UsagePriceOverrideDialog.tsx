@@ -280,180 +280,181 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
       busy={saving()}
       data-testid="usage-price-override-dialog"
     >
-      <form class={styles.dialogForm} onSubmit={handleSubmit}>
-        <p class={styles.dialogHint}>
-          Applies on all online Workers to tokens whose price LeapMux does not know or only estimates. A cost that the agent reports, and use that is paid with credits, do not change.
-          <Show when={offlineCount() > 0}>
-            {' '}
-            (
-            {offlineCount()}
-            {' '}
-            offline Worker
-            {offlineCount() === 1
-              ? ''
-              : 's'}
-            {' '}
-            will be skipped.)
-          </Show>
-        </p>
+      <form onSubmit={handleSubmit}>
+        <section class={styles.dialogForm}>
+          <p class={styles.dialogHint}>
+            Applies on all online Workers to tokens whose price LeapMux does not know or only estimates. A cost that the agent reports, and use that is paid with credits, do not change.
+            <Show when={offlineCount() > 0}>
+              {' '}
+              (
+              {offlineCount()}
+              {' '}
+              offline Worker
+              {offlineCount() === 1
+                ? ''
+                : 's'}
+              {' '}
+              will be skipped.)
+            </Show>
+          </p>
 
-        <div class={styles.dialogField}>
-          <label class={styles.dialogLabel} for="usage-override-pattern">Model</label>
-          <input
-            id="usage-override-pattern"
-            type="text"
-            class={styles.mono}
-            value={modelPattern()}
-            onInput={e => setModelPattern(e.currentTarget.value)}
-            placeholder="e.g. GLM-5.3-Flash"
-            disabled={saving()}
-            data-testid="usage-override-pattern-input"
-          />
-          <Show when={patternPrice()}>
-            {found => (
-              <span class={styles.dialogHint} data-testid="usage-override-pattern-price">
-                Price list:
-                {' '}
-                {describePrice(found())}
+          <div class={styles.dialogField}>
+            <label class={styles.dialogLabel} for="usage-override-pattern">Model</label>
+            <input
+              id="usage-override-pattern"
+              type="text"
+              class={styles.mono}
+              value={modelPattern()}
+              onInput={e => setModelPattern(e.currentTarget.value)}
+              placeholder="e.g. GLM-5.3-Flash"
+              disabled={saving()}
+              data-testid="usage-override-pattern-input"
+            />
+            <Show when={patternPrice()}>
+              {found => (
+                <span class={styles.dialogHint} data-testid="usage-override-pattern-price">
+                  Price list:
+                  {' '}
+                  {describePrice(found())}
+                </span>
+              )}
+            </Show>
+          </div>
+
+          <div class={styles.dialogField}>
+            <span class={styles.dialogLabel}>Use the price of this model (optional)</span>
+            <SelectMenu
+              options={aliasOptions()}
+              value={aliasTarget()}
+              onChange={setAliasTarget}
+              ariaLabel="Use the price of this model"
+              emptyLabel="No models"
+              filter
+              filterPlaceholder="Search models…"
+              query={aliasQuery}
+              setQuery={setAliasQuery}
+              onClose={() => setAliasQuery('')}
+              disabled={saving()}
+              optionTestIdPrefix="usage-override-alias-option"
+              filterTestId="usage-override-alias-filter"
+              data-testid="usage-override-alias"
+            />
+            <Show when={aliasTarget() && prices() && !isListed(aliasTarget())}>
+              <span class={styles.dialogHint} data-testid="usage-override-alias-price">
+                <Show when={aliasPrice()} fallback="The price list has no model with exactly this name.">
+                  {found => <>{describePrice(found())}</>}
+                </Show>
               </span>
+            </Show>
+            <span class={styles.dialogHint}>The list shows the input and the output price in USD per 1 million tokens. Without a model, enter your own prices below.</span>
+          </div>
+
+          <div class={styles.dialogGrid}>
+            <div class={styles.dialogField}>
+              <label class={styles.dialogLabel} for="usage-override-input">Input ($ / 1M)</label>
+              <input
+                id="usage-override-input"
+                type="text"
+                inputMode="decimal"
+                class={styles.tabular}
+                value={inputRate()}
+                onInput={e => setInputRate(e.currentTarget.value)}
+                placeholder="3.00"
+                disabled={saving()}
+                data-testid="usage-override-input-rate"
+              />
+            </div>
+            <div class={styles.dialogField}>
+              <label class={styles.dialogLabel} for="usage-override-cache-read">Cache read ($ / 1M)</label>
+              <input
+                id="usage-override-cache-read"
+                type="text"
+                inputMode="decimal"
+                class={styles.tabular}
+                value={cacheReadRate()}
+                onInput={e => setCacheReadRate(e.currentTarget.value)}
+                placeholder="0.30"
+                disabled={saving()}
+                data-testid="usage-override-cache-read-rate"
+              />
+            </div>
+            <div class={styles.dialogField}>
+              <label class={styles.dialogLabel} for="usage-override-cache-write">Cache write ($ / 1M)</label>
+              <input
+                id="usage-override-cache-write"
+                type="text"
+                inputMode="decimal"
+                class={styles.tabular}
+                value={cacheWriteRate()}
+                onInput={e => setCacheWriteRate(e.currentTarget.value)}
+                placeholder="3.75"
+                disabled={saving()}
+                data-testid="usage-override-cache-write-rate"
+              />
+            </div>
+            <div class={styles.dialogField}>
+              <label class={styles.dialogLabel} for="usage-override-output">Output ($ / 1M)</label>
+              <input
+                id="usage-override-output"
+                type="text"
+                inputMode="decimal"
+                class={styles.tabular}
+                value={outputRate()}
+                onInput={e => setOutputRate(e.currentTarget.value)}
+                placeholder="15.00"
+                disabled={saving()}
+                data-testid="usage-override-output-rate"
+              />
+            </div>
+            <div class={styles.dialogField}>
+              <label class={styles.dialogLabel} for="usage-override-reasoning">Reasoning ($ / 1M)</label>
+              <input
+                id="usage-override-reasoning"
+                type="text"
+                inputMode="decimal"
+                class={styles.tabular}
+                value={reasoningRate()}
+                onInput={e => setReasoningRate(e.currentTarget.value)}
+                placeholder="15.00"
+                disabled={saving()}
+                data-testid="usage-override-reasoning-rate"
+              />
+            </div>
+          </div>
+
+          <Show when={prices()}>
+            {loaded => (
+              <div class={styles.priceListRow} data-testid="usage-price-list">
+                <span class={styles.dialogHint}>
+                  Price list of
+                  {' '}
+                  {formatDay(loaded().status.updatedAt)}
+                </span>
+                <Show when={loaded().status.refreshEnabled}>
+                  <Tooltip text="Download the newest prices on every online Worker. Each Worker also does this once a day.">
+                    <button
+                      type="button"
+                      class={styles.outlineToggle}
+                      disabled={checkingPrices() || saving()}
+                      onClick={() => void handleCheckPrices()}
+                      data-testid="usage-check-prices-btn"
+                    >
+                      <Icon icon={RefreshCw} size="xs" />
+                      {checkingPrices()
+                        ? 'Checking…'
+                        : 'Check for New Prices'}
+                    </button>
+                  </Tooltip>
+                </Show>
+              </div>
             )}
           </Show>
-        </div>
 
-        <div class={styles.dialogField}>
-          <span class={styles.dialogLabel}>Use the price of this model (optional)</span>
-          <SelectMenu
-            options={aliasOptions()}
-            value={aliasTarget()}
-            onChange={setAliasTarget}
-            ariaLabel="Use the price of this model"
-            emptyLabel="No models"
-            filter
-            filterPlaceholder="Search models…"
-            query={aliasQuery}
-            setQuery={setAliasQuery}
-            onClose={() => setAliasQuery('')}
-            disabled={saving()}
-            optionTestIdPrefix="usage-override-alias-option"
-            filterTestId="usage-override-alias-filter"
-            data-testid="usage-override-alias"
-          />
-          <Show when={aliasTarget() && prices() && !isListed(aliasTarget())}>
-            <span class={styles.dialogHint} data-testid="usage-override-alias-price">
-              <Show when={aliasPrice()} fallback="The price list has no model with exactly this name.">
-                {found => <>{describePrice(found())}</>}
-              </Show>
-            </span>
+          <Show when={validationError()}>
+            <p class={errorText} role="alert">{validationError()}</p>
           </Show>
-          <span class={styles.dialogHint}>The list shows the input and the output price in USD per 1 million tokens. Without a model, enter your own prices below.</span>
-        </div>
-
-        <div class={styles.dialogGrid}>
-          <div class={styles.dialogField}>
-            <label class={styles.dialogLabel} for="usage-override-input">Input ($ / 1M)</label>
-            <input
-              id="usage-override-input"
-              type="text"
-              inputMode="decimal"
-              class={styles.tabular}
-              value={inputRate()}
-              onInput={e => setInputRate(e.currentTarget.value)}
-              placeholder="3.00"
-              disabled={saving()}
-              data-testid="usage-override-input-rate"
-            />
-          </div>
-          <div class={styles.dialogField}>
-            <label class={styles.dialogLabel} for="usage-override-cache-read">Cache read ($ / 1M)</label>
-            <input
-              id="usage-override-cache-read"
-              type="text"
-              inputMode="decimal"
-              class={styles.tabular}
-              value={cacheReadRate()}
-              onInput={e => setCacheReadRate(e.currentTarget.value)}
-              placeholder="0.30"
-              disabled={saving()}
-              data-testid="usage-override-cache-read-rate"
-            />
-          </div>
-          <div class={styles.dialogField}>
-            <label class={styles.dialogLabel} for="usage-override-cache-write">Cache write ($ / 1M)</label>
-            <input
-              id="usage-override-cache-write"
-              type="text"
-              inputMode="decimal"
-              class={styles.tabular}
-              value={cacheWriteRate()}
-              onInput={e => setCacheWriteRate(e.currentTarget.value)}
-              placeholder="3.75"
-              disabled={saving()}
-              data-testid="usage-override-cache-write-rate"
-            />
-          </div>
-          <div class={styles.dialogField}>
-            <label class={styles.dialogLabel} for="usage-override-output">Output ($ / 1M)</label>
-            <input
-              id="usage-override-output"
-              type="text"
-              inputMode="decimal"
-              class={styles.tabular}
-              value={outputRate()}
-              onInput={e => setOutputRate(e.currentTarget.value)}
-              placeholder="15.00"
-              disabled={saving()}
-              data-testid="usage-override-output-rate"
-            />
-          </div>
-          <div class={styles.dialogField}>
-            <label class={styles.dialogLabel} for="usage-override-reasoning">Reasoning ($ / 1M)</label>
-            <input
-              id="usage-override-reasoning"
-              type="text"
-              inputMode="decimal"
-              class={styles.tabular}
-              value={reasoningRate()}
-              onInput={e => setReasoningRate(e.currentTarget.value)}
-              placeholder="15.00"
-              disabled={saving()}
-              data-testid="usage-override-reasoning-rate"
-            />
-          </div>
-        </div>
-
-        <Show when={prices()}>
-          {loaded => (
-            <div class={styles.priceListRow} data-testid="usage-price-list">
-              <span class={styles.dialogHint}>
-                Price list of
-                {' '}
-                {formatDay(loaded().status.updatedAt)}
-              </span>
-              <Show when={loaded().status.refreshEnabled}>
-                <Tooltip text="Download the newest prices on every online Worker. Each Worker also does this once a day.">
-                  <button
-                    type="button"
-                    class={styles.outlineToggle}
-                    disabled={checkingPrices() || saving()}
-                    onClick={() => void handleCheckPrices()}
-                    data-testid="usage-check-prices-btn"
-                  >
-                    <Icon icon={RefreshCw} size="xs" />
-                    {checkingPrices()
-                      ? 'Checking…'
-                      : 'Check for New Prices'}
-                  </button>
-                </Tooltip>
-              </Show>
-            </div>
-          )}
-        </Show>
-
-        <Show when={validationError()}>
-          <p class={errorText} role="alert">{validationError()}</p>
-        </Show>
-
-        <div class={styles.dialogFooter}>
+        </section>
+        <footer class={styles.dialogFooter}>
           <Show when={existing() !== undefined}>
             <ConfirmButton
               class="outline"
@@ -485,7 +486,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
                 : 'Save Override'}
             </button>
           </div>
-        </div>
+        </footer>
       </form>
     </Dialog>
   )

@@ -39,7 +39,7 @@ export const RemoveStaleTabDialog: Component<RemoveStaleTabDialogProps> = (props
 
   return (
     <Dialog title="Remove Stale Tab" busy={pending()} onClose={() => !pending() && props.onCancel()}>
-      <div class={styles.content}>
+      <section class={styles.content}>
         <ul class={styles.tabs}>
           <For each={props.tabs}>
             {tab => <li>{tabDisplayLabel(props.lookupTab?.(tab.type, tab.id) ?? tab)}</li>}
@@ -51,7 +51,7 @@ export const RemoveStaleTabDialog: Component<RemoveStaleTabDialogProps> = (props
         <Show when={message()}>
           <p role="status">{message()}</p>
         </Show>
-      </div>
+      </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
         <button type="button" disabled={pending()} onClick={() => void submit()}>Remove Tab from Layout</button>

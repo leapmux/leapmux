@@ -521,13 +521,13 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
     <Dialog
       title={fromFile()
         ? 'Import a File'
-        : 'Import Their Memories'}
+        : 'Import Memories'}
       class={styles.dialog}
       busy={busy()}
       onClose={props.onClose}
       data-testid="memory-import"
     >
-      <div class={styles.body}>
+      <section class={styles.body}>
         <input
           ref={fileInput}
           type="file"
@@ -645,7 +645,7 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
         </Show>
         <Index each={groups()}>{group => <Group group={group()} />}</Index>
         <For each={crowded()}>{text => <NoticeBox warning>{text}</NoticeBox>}</For>
-      </div>
+      </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={busy()} onClick={() => props.onClose()}>Cancel</button>
         <Tooltip text={selected().length > 0 ? block() : undefined}>

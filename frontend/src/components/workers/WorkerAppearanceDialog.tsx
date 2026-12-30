@@ -364,234 +364,235 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
       initialFocus={() => searchInputRef}
       data-testid="worker-appearance-dialog"
     >
-      <form class={styles.form} onSubmit={handleSubmit}>
-        <div class={styles.previewCard} data-testid="worker-appearance-preview">
-          <div class={styles.previewIdentity}>
-            <WorkerRef
-              workerId={props.workerId}
-              icon={selectedIcon()}
-              color={selectedColor()}
-              label={props.workerName}
-              size="md"
-              labelClass={styles.previewWorkerName}
-            />
-            <span class={styles.previewSampleRow}>
-              <CheckoutRef
-                kind="worktree"
+      <form onSubmit={handleSubmit}>
+        <section class={styles.form}>
+          <div class={styles.previewCard} data-testid="worker-appearance-preview">
+            <div class={styles.previewIdentity}>
+              <WorkerRef
                 workerId={props.workerId}
-                workerIconOverride={selectedIcon()}
-                workerColorOverride={selectedColor()}
-                label="feature/auth"
-                size="xs"
-                showWorker
+                icon={selectedIcon()}
+                color={selectedColor()}
+                label={props.workerName}
+                size="md"
+                labelClass={styles.previewWorkerName}
               />
-            </span>
-          </div>
-          <button
-            type="button"
-            class={`outline small ${styles.inlineButton}`}
-            disabled={submit.pending() || selectedIcon() === osDefaultIcon()}
-            onClick={handleResetOsDefault}
-            data-testid="worker-appearance-reset-os"
-          >
-            <Icon icon={RotateCcw} size="xs" />
-            Reset to OS Default
-          </button>
-        </div>
-
-        <div class={styles.section}>
-          <div class={styles.sectionHeader}>
-            <span class={styles.sectionLabel}>Color</span>
+              <span class={styles.previewSampleRow}>
+                <CheckoutRef
+                  kind="worktree"
+                  workerId={props.workerId}
+                  workerIconOverride={selectedIcon()}
+                  workerColorOverride={selectedColor()}
+                  label="feature/auth"
+                  size="xs"
+                  showWorker
+                />
+              </span>
+            </div>
             <button
               type="button"
               class={`outline small ${styles.inlineButton}`}
-              disabled={submit.pending()}
-              onClick={handleRandomColor}
-              data-testid="worker-appearance-random-color"
+              disabled={submit.pending() || selectedIcon() === osDefaultIcon()}
+              onClick={handleResetOsDefault}
+              data-testid="worker-appearance-reset-os"
             >
-              <Icon icon={Shuffle} size="xs" />
-              Random
+              <Icon icon={RotateCcw} size="xs" />
+              Reset to OS Default
             </button>
           </div>
-          <div
-            class={styles.swatchRow}
-            role="radiogroup"
-            aria-label="Worker color"
-            onKeyDown={handleSwatchKeyDown}
-          >
-            <For each={WORKER_COLORS_ORDERED}>
-              {(color) => {
-                const slug = workerColorSlug(color)
-                const label = WORKER_COLOR_LABEL[color]
-                const isSelected = () => selectedColor() === color
-                return (
-                  <Tooltip text={label} showWhen="always">
-                    <button
-                      ref={(el) => {
-                        swatchRefs.set(color, el)
-                        onCleanup(() => {
-                          if (swatchRefs.get(color) === el)
-                            swatchRefs.delete(color)
-                        })
-                      }}
-                      type="button"
-                      role="radio"
-                      aria-checked={isSelected()}
-                      aria-label={label}
-                      tabIndex={isSelected()
-                        ? 0
-                        : -1}
-                      disabled={submit.pending()}
-                      class={`${styles.swatch} ${styles.swatchBg[slug]}`}
-                      data-testid={`worker-color-swatch-${slug}`}
-                      onClick={() => setSelectedColor(color)}
-                    >
-                      <Show when={isSelected()}>
-                        <Icon icon={Check} size="xs" />
-                      </Show>
-                    </button>
-                  </Tooltip>
-                )
-              }}
-            </For>
-          </div>
-        </div>
 
-        <div class={styles.section}>
-          <div class={styles.sectionHeader}>
-            <span class={styles.sectionLabel}>Icon</span>
-            <Show when={query().trim() === ''}>
-              <PillGroup
-                label="Icon category"
-                options={CATEGORY_OPTIONS}
-                selectedKey={category()}
-                onSelect={setCategory}
-                small
-                subtle
+          <div class={styles.section}>
+            <div class={styles.sectionHeader}>
+              <span class={styles.sectionLabel}>Color</span>
+              <button
+                type="button"
+                class={`outline small ${styles.inlineButton}`}
                 disabled={submit.pending()}
-              />
-            </Show>
+                onClick={handleRandomColor}
+                data-testid="worker-appearance-random-color"
+              >
+                <Icon icon={Shuffle} size="xs" />
+                Random
+              </button>
+            </div>
+            <div
+              class={styles.swatchRow}
+              role="radiogroup"
+              aria-label="Worker color"
+              onKeyDown={handleSwatchKeyDown}
+            >
+              <For each={WORKER_COLORS_ORDERED}>
+                {(color) => {
+                  const slug = workerColorSlug(color)
+                  const label = WORKER_COLOR_LABEL[color]
+                  const isSelected = () => selectedColor() === color
+                  return (
+                    <Tooltip text={label} showWhen="always">
+                      <button
+                        ref={(el) => {
+                          swatchRefs.set(color, el)
+                          onCleanup(() => {
+                            if (swatchRefs.get(color) === el)
+                              swatchRefs.delete(color)
+                          })
+                        }}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected()}
+                        aria-label={label}
+                        tabIndex={isSelected()
+                          ? 0
+                          : -1}
+                        disabled={submit.pending()}
+                        class={`${styles.swatch} ${styles.swatchBg[slug]}`}
+                        data-testid={`worker-color-swatch-${slug}`}
+                        onClick={() => setSelectedColor(color)}
+                      >
+                        <Show when={isSelected()}>
+                          <Icon icon={Check} size="xs" />
+                        </Show>
+                      </button>
+                    </Tooltip>
+                  )
+                }}
+              </For>
+            </div>
           </div>
 
-          <div class={styles.iconBrowser}>
-            <div class={styles.searchWrap}>
-              <Icon icon={Search} size="xs" class={styles.searchIcon} />
-              <input
-                ref={(el) => { searchInputRef = el }}
-                type="search"
-                class={styles.searchInput}
-                placeholder="Search icons…"
-                aria-label="Search icons"
-                value={query()}
-                disabled={submit.pending()}
-                data-testid="worker-icon-search"
-                onInput={e => setQuery(e.currentTarget.value)}
-              />
-              <Show when={query().length > 0}>
-                <IconButton
-                  icon={X}
-                  iconSize="xs"
-                  size="md"
-                  class={styles.clearButton}
-                  title="Clear Search"
-                  state={submit.pending()
-                    ? IconButtonState.Disabled
-                    : IconButtonState.Enabled}
-                  onClick={() => {
-                    setQuery('')
-                    searchInputRef?.focus()
-                  }}
+          <div class={styles.section}>
+            <div class={styles.sectionHeader}>
+              <span class={styles.sectionLabel}>Icon</span>
+              <Show when={query().trim() === ''}>
+                <PillGroup
+                  label="Icon category"
+                  options={CATEGORY_OPTIONS}
+                  selectedKey={category()}
+                  onSelect={setCategory}
+                  small
+                  subtle
+                  disabled={submit.pending()}
                 />
               </Show>
             </div>
 
-            <div class={styles.iconGridScroll}>
-              <Show
-                when={visibleItems().length > 0}
-                fallback={(
-                  <div class={styles.emptyState} data-testid="worker-icon-empty">
-                    <Show
-                      when={catalogError()}
-                      fallback={catalogLoaded()
-                        ? 'No icons match your search.'
-                        : 'Loading icons…'}
-                    >
-                      <span>Failed to load icon catalog.</span>
-                      {' '}
-                      <button
-                        type="button"
-                        class="outline small"
-                        onClick={requestCatalog}
-                        data-testid="worker-icon-retry"
-                      >
-                        Retry
-                      </button>
-                    </Show>
-                  </div>
-                )}
-              >
-                <div
-                  ref={(el) => { iconGridRef = el }}
-                  class={styles.iconGrid}
-                  role="radiogroup"
-                  aria-label="Worker icon"
-                >
-                  <For each={visibleItems()}>
-                    {(item, index) => {
-                      const isSelected = () => selectedIcon() === item.id
-                      return (
-                        <Tooltip text={item.label} showWhen="always">
-                          <button
-                            ref={(el) => {
-                              tileRefs.set(item.id, el)
-                              onCleanup(() => {
-                                if (tileRefs.get(item.id) === el)
-                                  tileRefs.delete(item.id)
-                              })
-                            }}
-                            type="button"
-                            role="radio"
-                            aria-checked={isSelected()}
-                            aria-label={item.label}
-                            tabIndex={isSelected() || (index() === 0 && !visibleItems().some(i => i.id === selectedIcon()))
-                              ? 0
-                              : -1}
-                            disabled={submit.pending()}
-                            class={styles.iconTile}
-                            data-testid={`worker-icon-option-${item.id}`}
-                            onClick={() => setSelectedIcon(item.id)}
-                            onKeyDown={e => handleGridKeyDown(e, index())}
-                          >
-                            <WorkerIcon
-                              icon={item.id}
-                              color={selectedColor()}
-                              size="md"
-                            />
-                          </button>
-                        </Tooltip>
-                      )
+            <div class={styles.iconBrowser}>
+              <div class={styles.searchWrap}>
+                <Icon icon={Search} size="xs" class={styles.searchIcon} />
+                <input
+                  ref={(el) => { searchInputRef = el }}
+                  type="search"
+                  class={styles.searchInput}
+                  placeholder="Search icons…"
+                  aria-label="Search icons"
+                  value={query()}
+                  disabled={submit.pending()}
+                  data-testid="worker-icon-search"
+                  onInput={e => setQuery(e.currentTarget.value)}
+                />
+                <Show when={query().length > 0}>
+                  <IconButton
+                    icon={X}
+                    iconSize="xs"
+                    size="md"
+                    class={styles.clearButton}
+                    title="Clear Search"
+                    state={submit.pending()
+                      ? IconButtonState.Disabled
+                      : IconButtonState.Enabled}
+                    onClick={() => {
+                      setQuery('')
+                      searchInputRef?.focus()
                     }}
-                  </For>
-                </div>
-                <Show when={truncatedCount() > 0}>
-                  <div class={styles.gridHint} data-testid="worker-icon-truncated">
-                    {`Showing first ${MAX_VISIBLE_ICONS} of ${matchingItems().length} icons — type to narrow search.`}
-                  </div>
+                  />
                 </Show>
-              </Show>
+              </div>
+
+              <div class={styles.iconGridScroll}>
+                <Show
+                  when={visibleItems().length > 0}
+                  fallback={(
+                    <div class={styles.emptyState} data-testid="worker-icon-empty">
+                      <Show
+                        when={catalogError()}
+                        fallback={catalogLoaded()
+                          ? 'No icons match your search.'
+                          : 'Loading icons…'}
+                      >
+                        <span>Failed to load icon catalog.</span>
+                        {' '}
+                        <button
+                          type="button"
+                          class="outline small"
+                          onClick={requestCatalog}
+                          data-testid="worker-icon-retry"
+                        >
+                          Retry
+                        </button>
+                      </Show>
+                    </div>
+                  )}
+                >
+                  <div
+                    ref={(el) => { iconGridRef = el }}
+                    class={styles.iconGrid}
+                    role="radiogroup"
+                    aria-label="Worker icon"
+                  >
+                    <For each={visibleItems()}>
+                      {(item, index) => {
+                        const isSelected = () => selectedIcon() === item.id
+                        return (
+                          <Tooltip text={item.label} showWhen="always">
+                            <button
+                              ref={(el) => {
+                                tileRefs.set(item.id, el)
+                                onCleanup(() => {
+                                  if (tileRefs.get(item.id) === el)
+                                    tileRefs.delete(item.id)
+                                })
+                              }}
+                              type="button"
+                              role="radio"
+                              aria-checked={isSelected()}
+                              aria-label={item.label}
+                              tabIndex={isSelected() || (index() === 0 && !visibleItems().some(i => i.id === selectedIcon()))
+                                ? 0
+                                : -1}
+                              disabled={submit.pending()}
+                              class={styles.iconTile}
+                              data-testid={`worker-icon-option-${item.id}`}
+                              onClick={() => setSelectedIcon(item.id)}
+                              onKeyDown={e => handleGridKeyDown(e, index())}
+                            >
+                              <WorkerIcon
+                                icon={item.id}
+                                color={selectedColor()}
+                                size="md"
+                              />
+                            </button>
+                          </Tooltip>
+                        )
+                      }}
+                    </For>
+                  </div>
+                  <Show when={truncatedCount() > 0}>
+                    <div class={styles.gridHint} data-testid="worker-icon-truncated">
+                      {`Showing first ${MAX_VISIBLE_ICONS} of ${matchingItems().length} icons — type to narrow search.`}
+                    </div>
+                  </Show>
+                </Show>
+              </div>
             </div>
           </div>
-        </div>
 
-        <Show when={submit.error()}>
-          {err => (
-            <p class={styles.errorText} role="alert" data-testid="worker-appearance-error">
-              {err()}
-            </p>
-          )}
-        </Show>
-
-        <div class={actionsFooter}>
+          <Show when={submit.error()}>
+            {err => (
+              <p class={styles.errorText} role="alert" data-testid="worker-appearance-error">
+                {err()}
+              </p>
+            )}
+          </Show>
+        </section>
+        <footer class={actionsFooter}>
           <button
             type="button"
             class="outline"
@@ -607,7 +608,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
           >
             Save
           </button>
-        </div>
+        </footer>
       </form>
     </Dialog>
   )

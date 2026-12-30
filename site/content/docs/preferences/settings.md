@@ -152,7 +152,7 @@ These settings control the [shared memory](/docs/workspace/shared-memory/) of yo
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Shared memory** | Off | Gives the agents in LeapMux one memory. Claude Code, Codex, and Muse Code then start without their own memories in LeapMux. |
-| **Their own memories** | | Imports the notes that the agent programs keep on your machines, or an exported file. |
+| **Agent memories** | | Imports the notes that the agent programs keep on your machines, or an exported file. |
 | **Where LeapMux keeps it** | | Shows each machine, and whether its copy is up to date. |
 | **Entries** | | Opens the memory. |
 ## Developer Tools

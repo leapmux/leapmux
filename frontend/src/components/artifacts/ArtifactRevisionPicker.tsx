@@ -10,6 +10,7 @@ import { Code } from '@connectrpc/connect'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
@@ -23,7 +24,6 @@ import {
   artifactActionOutline,
   artifactActionPrimary,
   artifactStack,
-  artifactToolbar,
 } from './artifacts.css'
 
 export interface PendingArtifactCandidate {
@@ -421,7 +421,7 @@ export function ArtifactRevisionPicker(props: {
 
   return (
     <Dialog title="Save as Version" busy={saving()} onClose={props.close}>
-      <div class={artifactStack}>
+      <section class={artifactStack}>
         <p>{targetDescription()}</p>
         <Show
           when={!loadingChoices() || choices().length > 0 || Boolean(search().trim())}
@@ -497,11 +497,11 @@ export function ArtifactRevisionPicker(props: {
         </Show>
         <Show when={loadingBase()}><p role="status">Loading the current base version…</p></Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
-        <div class={artifactToolbar}>
-          <button type="button" class={artifactActionOutline} disabled={saving()} onClick={() => props.close()}>Cancel</button>
-          <button type="button" class={artifactActionPrimary} disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save Version</button>
-        </div>
-      </div>
+      </section>
+      <footer class={actionsFooter}>
+        <button type="button" class={artifactActionOutline} disabled={saving()} onClick={() => props.close()}>Cancel</button>
+        <button type="button" class={artifactActionPrimary} disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save Version</button>
+      </footer>
     </Dialog>
   )
 }

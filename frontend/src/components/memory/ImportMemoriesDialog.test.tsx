@@ -384,7 +384,7 @@ describe('an exported file', () => {
     const { offline } = await open(machine, [])
     await chooseFile(new Uint8Array(8 * 1024 * 1024 + 1), 'big.md')
     expect(within(dialog()).getByText('big.md is longer than 8.0 MiB, so LeapMux does not read it.')).toBeVisible()
-    expect(screen.getByRole('dialog', { name: 'Import Their Memories' })).toBeVisible()
+    expect(screen.getByRole('dialog', { name: 'Import Memories' })).toBeVisible()
     await chooseFile('<!-- leapmux-memory-export 1 -->\n')
     await offline('mac-mini')
     expect(within(dialog()).getByText('No machine is online. Start one of your machines, because it reads the file.')).toBeVisible()

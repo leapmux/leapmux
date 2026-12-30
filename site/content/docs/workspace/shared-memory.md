@@ -147,7 +147,7 @@ Repository roles can set **Bypass permissions** without extra confirmation. See 
 
 Many agent programs keep notes of their own. Other agents see them only after you import them.
 
-1. Open **Preferences → Memory**, and click **Import Their Memories…**.
+1. Click **Import Memories…** in the **Memory** dialog or in **Preferences → Memory**.
 2. Choose the machine and the program.
 3. Select the notes, choose a level for each one, and click **Import**.
 
@@ -211,7 +211,7 @@ Each of your machines keeps the complete shared memory and the titles of all you
 
 A second machine is a backup of everything. If you have only one, do one of these from time to time:
 
-- **Save the memory to a file.** Choose **Export All…** in the **`⋯`** menu of any level. The file holds the entries, the instructions, the roles, and the linked repositories. It does not hold earlier versions, deleted entries, or titles. To read it back, click **Import Their Memories…**, and choose **Exported File…** in the list of programs.
+- **Save the memory to a file.** Choose **Export All…** in the **`⋯`** menu of any level. The file holds the entries, the instructions, the roles, and the linked repositories. It does not hold earlier versions, deleted entries, or titles. To read it back, click **Import Memories…**, and choose **Exported File…** in the list of programs.
 - **[Back up the Worker](/docs/self-hosting/upgrade-backup-remove/).** Only a copy of `worker.db` also holds the titles of your workspaces.
 
 ## Limits of single agents

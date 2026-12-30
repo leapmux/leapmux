@@ -15,7 +15,6 @@ globalStyle(`${palette} > header + div`, {
   display: 'flex',
   flexDirection: 'column',
   padding: 0,
-  overflow: 'hidden',
 })
 globalStyle(`${palette} [role="menu"]`, { maxHeight: 'min(60vh, 480px)' })
 

@@ -147,7 +147,7 @@ export const AutomationRunsSettingDialog: Component<AutomationRunsSettingDialogP
       onClose={props.onClose}
       data-testid="automation-runs-setting-dialog"
     >
-      <div class={styles.settingBody}>
+      <section class={styles.settingBody}>
         <div class={styles.settingTitle}>
           <WorkerIcon workerId={props.workerId} size="sm" />
           <span>{name()}</span>
@@ -221,7 +221,7 @@ export const AutomationRunsSettingDialog: Component<AutomationRunsSettingDialogP
             </Show>
           </Show>
         </Show>
-      </div>
+      </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={saving()} onClick={() => props.onClose()}>Cancel</button>
         <button

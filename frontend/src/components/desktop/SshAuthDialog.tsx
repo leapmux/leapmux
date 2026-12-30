@@ -169,106 +169,107 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
       data-testid="ssh-auth-dialog"
       onClose={handleCancel}
     >
-      <form class={styles.form} onSubmit={e => void handleSubmit(e)}>
-        <div class={styles.contextBox} data-testid="ssh-auth-context">
-          <Show when={isServerSecret() && props.prompt.hopLabel.trim()}>
-            <div class={styles.contextRow}>
-              <Icon icon={ShieldCheck} size="sm" />
-              <span class={styles.contextLabel}>Verified hop:</span>
-              <span class={styles.contextValue}>{props.prompt.hopLabel.trim()}</span>
+      <form onSubmit={e => void handleSubmit(e)}>
+        <section class={styles.form}>
+          <div class={styles.contextBox} data-testid="ssh-auth-context">
+            <Show when={isServerSecret() && props.prompt.hopLabel.trim()}>
+              <div class={styles.contextRow}>
+                <Icon icon={ShieldCheck} size="sm" />
+                <span class={styles.contextLabel}>Verified hop:</span>
+                <span class={styles.contextValue}>{props.prompt.hopLabel.trim()}</span>
+              </div>
+            </Show>
+            <Show when={!isServerSecret() && hostSummary()}>
+              <div class={styles.contextRow}>
+                <Icon icon={Lock} size="sm" />
+                <span class={styles.contextLabel}>Host:</span>
+                <span class={styles.contextValue}>{hostSummary()}</span>
+              </div>
+            </Show>
+            <Show when={isKeyPassphrase() && keyPath()}>
+              <div class={styles.contextRow}>
+                <Icon icon={KeyRound} size="sm" />
+                <span class={styles.contextLabel}>Key:</span>
+                <span class={styles.contextValue}>
+                  {keyPath()}
+                  <Show when={keyFingerprint()}>
+                    {fingerprint => (
+                      <>
+                        {' '}
+                        (
+                        <KeyMaterialValue value={fingerprint()} />
+                        )
+                      </>
+                    )}
+                  </Show>
+                </span>
+              </div>
+            </Show>
+          </div>
+
+          <Show when={isServerSecret() && props.prompt.remoteNotice.trim()}>
+            <div class={styles.remoteNoticeBox} data-testid="ssh-auth-remote-notice">
+              <div class={styles.remoteNoticeHeader}>Message from remote server</div>
+              <pre class={styles.remoteNoticeBody}>{props.prompt.remoteNotice}</pre>
             </div>
           </Show>
-          <Show when={!isServerSecret() && hostSummary()}>
-            <div class={styles.contextRow}>
-              <Icon icon={Lock} size="sm" />
-              <span class={styles.contextLabel}>Host:</span>
-              <span class={styles.contextValue}>{hostSummary()}</span>
+
+          <Show when={isSecurityKeyTouch()}>
+            <div class={styles.touchBody} data-testid="ssh-auth-touch-prompt">
+              <Spinner size="sm" />
+              <div class={styles.touchText}>
+                <div>{props.prompt.promptText.trim() || 'Confirm user presence for your security key'}</div>
+                <div class={styles.helperNote}>Touch your security key to continue.</div>
+              </div>
             </div>
           </Show>
-          <Show when={isKeyPassphrase() && keyPath()}>
-            <div class={styles.contextRow}>
-              <Icon icon={KeyRound} size="sm" />
-              <span class={styles.contextLabel}>Key:</span>
-              <span class={styles.contextValue}>
-                {keyPath()}
-                <Show when={keyFingerprint()}>
-                  {fingerprint => (
-                    <>
-                      {' '}
-                      (
-                      <KeyMaterialValue value={fingerprint()} />
-                      )
-                    </>
-                  )}
-                </Show>
-              </span>
-            </div>
-          </Show>
-        </div>
 
-        <Show when={isServerSecret() && props.prompt.remoteNotice.trim()}>
-          <div class={styles.remoteNoticeBox} data-testid="ssh-auth-remote-notice">
-            <div class={styles.remoteNoticeHeader}>Message from remote server</div>
-            <pre class={styles.remoteNoticeBody}>{props.prompt.remoteNotice}</pre>
-          </div>
-        </Show>
-
-        <Show when={isSecurityKeyTouch()}>
-          <div class={styles.touchBody} data-testid="ssh-auth-touch-prompt">
-            <Spinner size="sm" />
-            <div class={styles.touchText}>
-              <div>{props.prompt.promptText.trim() || 'Confirm user presence for your security key'}</div>
-              <div class={styles.helperNote}>Touch your security key to continue.</div>
-            </div>
-          </div>
-        </Show>
-
-        <Show when={!isSecurityKeyTouch()}>
-          <div class={styles.fieldGroup}>
-            <label for={inputId} class={styles.fieldLabel}>
-              {inputLabel()}
-            </label>
-            <SecretInput
-              id={inputId}
-              ref={(input) => { secretInputRef = input }}
-              ariaLabel={inputLabel()}
-              value={secret()}
-              onInput={setSecret}
-              disabled={Boolean(props.busy)}
-              revealed={revealed()}
-              onRevealedChange={setRevealed}
-              testId="ssh-auth-secret-input"
-            />
-          </div>
-        </Show>
-
-        <Show when={persistenceOptions()}>
-          {options => (
-            <div class={styles.fieldGroup} data-testid="ssh-auth-persistence">
-              <span class={styles.fieldLabel}>Remember</span>
-              <PillGroup
-                label="Remember"
-                options={options()}
-                selectedKey={persistence()}
+          <Show when={!isSecurityKeyTouch()}>
+            <div class={styles.fieldGroup}>
+              <label for={inputId} class={styles.fieldLabel}>
+                {inputLabel()}
+              </label>
+              <SecretInput
+                id={inputId}
+                ref={(input) => { secretInputRef = input }}
+                ariaLabel={inputLabel()}
+                value={secret()}
+                onInput={setSecret}
                 disabled={Boolean(props.busy)}
-                onSelect={key => setPersistence(key)}
+                revealed={revealed()}
+                onRevealedChange={setRevealed}
+                testId="ssh-auth-secret-input"
               />
             </div>
-          )}
-        </Show>
+          </Show>
 
-        <Show when={isHardwarePin()}>
-          <p class={styles.helperNote} data-testid="ssh-auth-pin-note">
-            PINs are used once and never saved.
-          </p>
-        </Show>
+          <Show when={persistenceOptions()}>
+            {options => (
+              <div class={styles.fieldGroup} data-testid="ssh-auth-persistence">
+                <span class={styles.fieldLabel}>Remember</span>
+                <PillGroup
+                  label="Remember"
+                  options={options()}
+                  selectedKey={persistence()}
+                  disabled={Boolean(props.busy)}
+                  onSelect={key => setPersistence(key)}
+                />
+              </div>
+            )}
+          </Show>
 
-        <Show when={props.prompt.inlineError.trim()}>
-          <Alert variant="error" data-testid="ssh-auth-inline-error">
-            {props.prompt.inlineError}
-          </Alert>
-        </Show>
+          <Show when={isHardwarePin()}>
+            <p class={styles.helperNote} data-testid="ssh-auth-pin-note">
+              PINs are used once and never saved.
+            </p>
+          </Show>
 
+          <Show when={props.prompt.inlineError.trim()}>
+            <Alert variant="error" data-testid="ssh-auth-inline-error">
+              {props.prompt.inlineError}
+            </Alert>
+          </Show>
+        </section>
         <footer class={actionsFooter}>
           <button
             type="button"

@@ -30,8 +30,10 @@ export const SetTabParentDialog: Component<{
   const [error, setError] = createSignal('')
   return (
     <Dialog title={props.tab.parentTabId ? 'Change Tab Parent' : 'Make Child Tab'} onClose={props.onCancel} busy={pending()}>
-      <TabParentPicker draft={draft} hidePlacement disabled={pending()} />
-      <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
+      <section>
+        <TabParentPicker draft={draft} hidePlacement disabled={pending()} />
+        <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
+      </section>
       <footer class={actionsFooter}>
         <button type="button" class="outline" onClick={() => props.onCancel()} disabled={pending()}>Cancel</button>
         <button
@@ -136,8 +138,10 @@ const ChildOpenDialogShell: Component<{
   children: JSX.Element
 }> = props => (
   <Dialog title={props.title} onClose={props.onCancel} busy={props.pending}>
-    {props.children}
-    <Show when={props.error}>{message => <p role="alert">{message()}</p>}</Show>
+    <section>
+      {props.children}
+      <Show when={props.error}>{message => <p role="alert">{message()}</p>}</Show>
+    </section>
     <footer class={actionsFooter}>
       <button type="button" class="outline" disabled={props.pending} onClick={() => props.onCancel()}>Cancel</button>
       <button type="button" disabled={!props.canSubmit} onClick={() => props.onSubmit()}>

@@ -80,7 +80,7 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
 
   return (
     <Dialog title={`History of “${title()}”`} class={styles.dialog} onClose={props.onClose} data-testid="memory-history">
-      <div class={styles.dialogBody}>
+      <section class={styles.dialogBody}>
         <UnconfirmedNotice />
         <Show when={failure()}>
           {reason => (
@@ -155,7 +155,7 @@ export const MemoryHistory: Component<{ entryId: string, onClose: () => void }> 
           )}
         </Show>
         <p class={styles.muted}>{`LeapMux keeps each version for ${MEMORY_LIMITS.recoverDays} days.`}</p>
-      </div>
+      </section>
     </Dialog>
   )
 }

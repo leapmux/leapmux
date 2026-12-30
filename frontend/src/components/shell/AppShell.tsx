@@ -54,6 +54,7 @@ import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
+import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { BootSplash } from '~/components/common/BootSplash'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
@@ -4244,22 +4245,26 @@ export const AppShell: Component = () => {
           */}
                   <Show when={artifactLinkFailure()}>
                     <Dialog title="Cannot open the artifact link" onClose={dismissArtifactLink}>
-                      <p>Check that the workspace and its Worker are available, then try again.</p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setArtifactLinkFailure(false)
-                          if (workspaceStore.state.error !== null)
-                            void loadWorkspaces()
-                          if (sectionStore.state.error !== null)
-                            void loadSections()
-                          if (workerSection.registry.error() !== null)
-                            void workerSection.refetchWorkers()
-                          setArtifactLinkAttempt(attempt => attempt + 1)
-                        }}
-                      >
-                        Retry
-                      </button>
+                      <section>
+                        <p>Check that the workspace and its Worker are available, then try again.</p>
+                      </section>
+                      <footer class={actionsFooter}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setArtifactLinkFailure(false)
+                            if (workspaceStore.state.error !== null)
+                              void loadWorkspaces()
+                            if (sectionStore.state.error !== null)
+                              void loadSections()
+                            if (workerSection.registry.error() !== null)
+                              void workerSection.refetchWorkers()
+                            setArtifactLinkAttempt(attempt => attempt + 1)
+                          }}
+                        >
+                          Retry
+                        </button>
+                      </footer>
                     </Dialog>
                   </Show>
                   <tileRenderer.RecoveryDialog />

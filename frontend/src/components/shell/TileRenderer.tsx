@@ -3180,16 +3180,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <Show when={draftClose()} keyed>
           {review => (
             <Dialog title="Edited drafts in this layout" onClose={() => { setDraftClose(undefined) }}>
-              <p>
-                {review.count}
-                {' '}
-                edited drafts will lose their tile. Pending launches stay available for recovery.
-              </p>
-              <div class={actionsFooter}>
+              <section>
+                <p>
+                  {review.count}
+                  {' '}
+                  edited drafts will lose their tile. Pending launches stay available for recovery.
+                </p>
+              </section>
+              <footer class={actionsFooter}>
                 <button type="button" class="outline" onClick={() => setDraftClose(undefined)}>Cancel</button>
                 <button type="button" class="outline" data-variant="danger" onClick={() => review.choose(true)}>Discard Edited Drafts</button>
                 <button type="button" onClick={() => review.choose(false)}>Move Drafts to Surviving Tile</button>
-              </div>
+              </footer>
             </Dialog>
           )}
         </Show>

@@ -307,108 +307,109 @@ export const BrowserFileChooserDialog: Component<BrowserFileChooserDialogProps> 
         return false
       }}
     >
-      <p class={styles.dialogMessage} data-testid="browser-file-chooser-request">{request()}</p>
-      <div class={styles.chooserSourceSwitcher}>
-        <PillGroup<ChooserTab>
-          label="Upload source"
-          small
-          disabled={busy()}
-          selectedKey={activeTab()}
-          options={[
-            { key: 'device', label: 'From this device' },
-            { key: 'artifacts', label: 'From Artifacts' },
-          ]}
-          onSelect={(tab) => {
-            setRefusal(undefined)
-            setActiveTab(tab)
+      <section>
+        <p class={styles.dialogMessage} data-testid="browser-file-chooser-request">{request()}</p>
+        <div class={styles.chooserSourceSwitcher}>
+          <PillGroup<ChooserTab>
+            label="Upload source"
+            small
+            disabled={busy()}
+            selectedKey={activeTab()}
+            options={[
+              { key: 'device', label: 'From this device' },
+              { key: 'artifacts', label: 'From Artifacts' },
+            ]}
+            onSelect={(tab) => {
+              setRefusal(undefined)
+              setActiveTab(tab)
+            }}
+          />
+        </div>
+
+        <input
+          ref={input}
+          type="file"
+          hidden
+          multiple={props.chooser.multiple}
+          accept={props.chooser.accept}
+          data-testid="browser-file-chooser-input"
+          onChange={(e) => {
+            const files = Array.from(e.currentTarget.files ?? [])
+            // The same files chosen again must fire the next change too.
+            e.currentTarget.value = ''
+            choose(files)
           }}
         />
-      </div>
 
-      <input
-        ref={input}
-        type="file"
-        hidden
-        multiple={props.chooser.multiple}
-        accept={props.chooser.accept}
-        data-testid="browser-file-chooser-input"
-        onChange={(e) => {
-          const files = Array.from(e.currentTarget.files ?? [])
-          // The same files chosen again must fire the next change too.
-          e.currentTarget.value = ''
-          choose(files)
-        }}
-      />
-
-      <Show when={activeTab() === 'artifacts'}>
-        <div class={styles.chooserArtifactPane} data-testid="browser-file-chooser-artifacts-pane">
-          <input
-            type="search"
-            class={styles.chooserSearchInput}
-            aria-label="Search Worker artifacts"
-            placeholder="Search Worker artifacts…"
-            value={search()}
-            data-testid="browser-file-chooser-artifact-search"
-            onInput={e => setSearch(e.currentTarget.value)}
-          />
-          <div class={styles.chooserArtifactList} role="listbox" aria-label="Worker artifacts" aria-multiselectable={props.chooser.multiple}>
-            <Show when={loadingArtifacts()}>
-              <div class={styles.chooserEmpty}>Loading artifacts…</div>
-            </Show>
-            <Show when={!loadingArtifacts() && artifactLoadError()}>
-              {msg => <div class={`${errorText} ${styles.chooserEmpty}`}>{msg()}</div>}
-            </Show>
-            <Show when={!loadingArtifacts() && !artifactLoadError() && artifacts().length === 0}>
-              <div class={styles.chooserEmpty}>No artifacts found on this Worker.</div>
-            </Show>
-            <Show when={!loadingArtifacts() && !artifactLoadError()}>
-              <For each={artifacts()}>
-                {(item) => {
-                  const rev = () => item.latest?.revision
-                  const key = () => artifactKey(item)
-                  const selected = () => selectedByKey().has(key())
-                  const matches = () => artifactMatchesAccept(rev()?.mediaType ?? '', rev()?.fileName ?? '', props.chooser.accept)
-                  const label = () => rev()?.fileName || rev()?.title || rev()?.ref?.artifactId || 'Artifact'
-                  const sizeText = () => formatBytes(Number(rev()?.sourceSize ?? 0n))
-                  return (
-                    <button
-                      type="button"
-                      role="option"
-                      aria-selected={selected()}
-                      class={joinClassNames(styles.chooserArtifactRow, selected() && styles.chooserArtifactRowSelected)}
-                      data-testid={`browser-file-chooser-artifact-${rev()?.ref?.artifactId ?? ''}`}
-                      disabled={busy()}
-                      onClick={() => toggleArtifact(item)}
-                    >
-                      <span class={styles.chooserArtifactMeta}>
-                        <span class={styles.chooserArtifactTitle}>{label()}</span>
-                        <span class={styles.chooserArtifactSub}>
-                          {`${rev()?.title && rev()?.fileName
-                            ? `${rev()?.title} · `
-                            : ''}${sizeText()}`}
+        <Show when={activeTab() === 'artifacts'}>
+          <div class={styles.chooserArtifactPane} data-testid="browser-file-chooser-artifacts-pane">
+            <input
+              type="search"
+              class={styles.chooserSearchInput}
+              aria-label="Search Worker artifacts"
+              placeholder="Search Worker artifacts…"
+              value={search()}
+              data-testid="browser-file-chooser-artifact-search"
+              onInput={e => setSearch(e.currentTarget.value)}
+            />
+            <div class={styles.chooserArtifactList} role="listbox" aria-label="Worker artifacts" aria-multiselectable={props.chooser.multiple}>
+              <Show when={loadingArtifacts()}>
+                <div class={styles.chooserEmpty}>Loading artifacts…</div>
+              </Show>
+              <Show when={!loadingArtifacts() && artifactLoadError()}>
+                {msg => <div class={`${errorText} ${styles.chooserEmpty}`}>{msg()}</div>}
+              </Show>
+              <Show when={!loadingArtifacts() && !artifactLoadError() && artifacts().length === 0}>
+                <div class={styles.chooserEmpty}>No artifacts found on this Worker.</div>
+              </Show>
+              <Show when={!loadingArtifacts() && !artifactLoadError()}>
+                <For each={artifacts()}>
+                  {(item) => {
+                    const rev = () => item.latest?.revision
+                    const key = () => artifactKey(item)
+                    const selected = () => selectedByKey().has(key())
+                    const matches = () => artifactMatchesAccept(rev()?.mediaType ?? '', rev()?.fileName ?? '', props.chooser.accept)
+                    const label = () => rev()?.fileName || rev()?.title || rev()?.ref?.artifactId || 'Artifact'
+                    const sizeText = () => formatBytes(Number(rev()?.sourceSize ?? 0n))
+                    return (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={selected()}
+                        class={joinClassNames(styles.chooserArtifactRow, selected() && styles.chooserArtifactRowSelected)}
+                        data-testid={`browser-file-chooser-artifact-${rev()?.ref?.artifactId ?? ''}`}
+                        disabled={busy()}
+                        onClick={() => toggleArtifact(item)}
+                      >
+                        <span class={styles.chooserArtifactMeta}>
+                          <span class={styles.chooserArtifactTitle}>{label()}</span>
+                          <span class={styles.chooserArtifactSub}>
+                            {`${rev()?.title && rev()?.fileName
+                              ? `${rev()?.title} · `
+                              : ''}${sizeText()}`}
+                          </span>
                         </span>
-                      </span>
-                      <Show when={matches()}>
-                        <span class="badge compact" data-variant="secondary" data-testid="browser-file-chooser-match-badge">Matches</span>
-                      </Show>
-                    </button>
-                  )
-                }}
-              </For>
-            </Show>
+                        <Show when={matches()}>
+                          <span class="badge compact" data-variant="secondary" data-testid="browser-file-chooser-match-badge">Matches</span>
+                        </Show>
+                      </button>
+                    )
+                  }}
+                </For>
+              </Show>
+            </div>
+            <p class={styles.chooserSelectionSummary} aria-live="polite" data-testid="browser-file-chooser-selection-summary">
+              {`Selected: ${selectedArtifacts().length} / ${maxArtifactFiles()} ${maxArtifactFiles() === 1
+                ? 'file'
+                : 'files'} (${formatBytes(selectedArtifactBytes())} / ${formatBytes(BROWSER_PROVIDED_BYTES_MAX)})`}
+            </p>
           </div>
-          <p class={styles.chooserSelectionSummary} aria-live="polite" data-testid="browser-file-chooser-selection-summary">
-            {`Selected: ${selectedArtifacts().length} / ${maxArtifactFiles()} ${maxArtifactFiles() === 1
-              ? 'file'
-              : 'files'} (${formatBytes(selectedArtifactBytes())} / ${formatBytes(BROWSER_PROVIDED_BYTES_MAX)})`}
-          </p>
-        </div>
-      </Show>
+        </Show>
 
-      <Show when={refusal()}>
-        {message => <p class={`${errorText} ${styles.chooserError}`} role="alert" data-testid="browser-file-chooser-refusal">{message()}</p>}
-      </Show>
-
+        <Show when={refusal()}>
+          {message => <p class={`${errorText} ${styles.chooserError}`} role="alert" data-testid="browser-file-chooser-refusal">{message()}</p>}
+        </Show>
+      </section>
       <footer class={actionsFooter}>
         <button
           type="button"

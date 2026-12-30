@@ -80,7 +80,7 @@ describe('the switch', () => {
     expect(toggle().checked).toBe(true)
     expect(toggle()).toBeEnabled()
     expect(machine.requestsOf('setMemorySettings')[0]).toMatchObject({ enabled: true })
-    expect(screen.getByText('The own memory of 1 running agent changes at its next start.')).toBeVisible()
+    expect(screen.getByText('The memory setting takes effect for 1 running agent when it restarts.')).toBeVisible()
   })
 
   it('goes back when the machine refuses', async () => {
@@ -209,8 +209,8 @@ describe('the other rows', () => {
   it('opens the import', async () => {
     memoryMachine('mac-mini')
     await show(MemoryImportEditor)
-    await press('Import Their Memories…')
-    expect(screen.getByRole('dialog', { name: 'Import Their Memories' })).toBeVisible()
+    await press('Import Memories…')
+    expect(screen.getByRole('dialog', { name: 'Import Memories' })).toBeVisible()
     await press('Cancel')
     expect(screen.queryByRole('dialog')).toBeNull()
   })

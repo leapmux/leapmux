@@ -764,6 +764,7 @@ Write for the person who uses the app, with the words of [site/WRITING.md](site/
 ### Component & Code Patterns
 
 - **Direct imports:** Prefer direct imports over re-export aliases (`export { foo as bar } from '...'`). Import canonical exports directly, and rename a canonical export if it is too generic. Leave existing aliases untouched unless you are already editing that file.
+- **Dialog scrolling:** Use `<Dialog>` from `~/components/common/Dialog`. Put the content in one `<section>` and the actions in a sibling `<footer class={actionsFooter}>`. For a submit action, wrap both in the same `<form>`. The section scrolls and the footer stays visible. Let the shared component handle height and overflow. A viewer or split pane may scroll its own panels. Never clip content or put the only way to submit inside a scrolling list. Test long content in short desktop and phone viewports. Scroll to the last item and check that the footer buttons stay visible and clickable.
 - **Tooltips (`<Tooltip>`):** Hover text on an interactive element uses `<Tooltip>` (`~/components/common/Tooltip`), never a bare DOM `title` attribute. Pass `ariaLabel` when the control has no visible text so the tooltip also serves as its accessible name:
 
   ```tsx

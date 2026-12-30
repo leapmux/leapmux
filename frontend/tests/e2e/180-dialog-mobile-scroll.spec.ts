@@ -47,6 +47,70 @@ test.describe('launcher and dialog on a phone', () => {
     await expect(prompt).toBeInViewport()
   })
 
+  test('keeps long content and actions reachable without a section, with and without a form', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
+    await page.locator('[data-testid="sidebar-connect-ssh"]:visible').click()
+    const dialog = page.getByTestId('ssh-host-dialog')
+    await expect(dialog).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 360 })
+    // Use the shipped dialog shell and styles. Substitute the content shapes
+    // that have no dedicated scroller, including an unwrapped group of fields.
+    for (const form of [false, true]) {
+      for (const wrapped of [false, true]) {
+        const metrics = await dialog.evaluate((source, shape) => {
+          const panel = source.cloneNode(false) as HTMLDialogElement
+          panel.removeAttribute('open')
+          panel.removeAttribute('data-testid')
+          panel.style.transition = 'none'
+          // History can include a 200-byte entry title in its heading.
+          const header = source.querySelector(':scope > header')!.cloneNode(false) as HTMLElement
+          const heading = document.createElement('h2')
+          heading.textContent = 'W'.repeat(200)
+          header.append(heading)
+          const body = source.querySelector(':scope > div')!.cloneNode(false) as HTMLElement
+          panel.append(header, body)
+          const fields = shape.form ? document.createElement('form') : body
+          if (shape.form)
+            body.append(fields)
+          const content = shape.wrapped ? document.createElement('div') : fields
+          if (shape.wrapped)
+            fields.append(content)
+          for (let i = 0; i < 100; i++) {
+            const p = document.createElement('p')
+            p.textContent = String(i)
+            content.append(p)
+          }
+          const last = content.lastElementChild!
+          const footer = document.createElement('footer')
+          const button = document.createElement('button')
+          button.textContent = 'Save'
+          footer.append(button)
+          fields.append(footer)
+          document.body.append(panel)
+          panel.showModal()
+          const before = button.getBoundingClientRect().top
+          content.scrollTop = content.scrollHeight
+          const rect = button.getBoundingClientRect()
+          const result = {
+            scroll: content.scrollTop,
+            lastVisible: last.getBoundingClientRect().bottom <= rect.top,
+            pinned: before === rect.top,
+            clickable: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === button,
+          }
+          panel.close()
+          panel.remove()
+          return result
+        }, { form, wrapped })
+        expect(metrics.scroll, JSON.stringify({ form, wrapped, metrics })).toBeGreaterThan(0)
+        expect(metrics.lastVisible).toBe(true)
+        expect(metrics.clickable).toBe(true)
+        if (wrapped)
+          expect(metrics.pinned).toBe(true)
+      }
+    }
+  })
+
   test('overflowing dialog scrolls as one container with pinned footer, stacked columns, and edge-aligned scrollbar', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
