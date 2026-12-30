@@ -1,5 +1,7 @@
-import { style, styleVariants } from '@vanilla-extract/css'
+import { globalStyle, style, styleVariants } from '@vanilla-extract/css'
+import { pillOption, selectionLabel } from '~/components/common/PillGroup.css'
 import { overlineProperties } from '~/styles/shared.css'
+import { breakpoints } from '~/styles/tokens'
 
 export const form = style({
   display: 'flex',
@@ -137,28 +139,48 @@ export const iconBrowser = style({
   padding: 'var(--space-2)',
 })
 
+// Search covers every category. Keep the space for the tabs so the
+// search field stays under the pointer as the user types.
+export const categories = style({
+  display: 'flex',
+  minWidth: 0,
+})
+
+// The sliding selection paints a copy of each label. Give both the
+// same space and wrap between words on phones.
+globalStyle(`${categories} :is(.${pillOption}, .${selectionLabel})`, {
+  '@media': {
+    [`(max-width: ${breakpoints.sm - 1}px)`]: {
+      paddingInline: 'var(--space-1)',
+      minWidth: 'min-content',
+      overflowWrap: 'normal',
+    },
+  },
+})
+
+const tileSize = '40px'
+const tileGap = 'var(--space-1)'
+
 export const iconGridScroll = style({
-  maxHeight: '240px',
+  // Four rows, three gaps and half a gap of padding at either end.
+  height: `calc(4 * (${tileSize} + ${tileGap}))`,
   overflowY: 'auto',
-  padding: '2px',
+  scrollbarGutter: 'stable',
+  paddingBlock: `calc(${tileGap} / 2)`,
 })
 
 export const iconGrid = style({
-  'display': 'grid',
-  'gridTemplateColumns': 'repeat(8, minmax(0, 1fr))',
-  'gap': 'var(--space-1)',
-  '@media': {
-    '(max-width: 520px)': {
-      gridTemplateColumns: 'repeat(6, minmax(0, 1fr))',
-    },
-  },
+  display: 'grid',
+  gridTemplateColumns: `repeat(auto-fill, ${tileSize})`,
+  gridAutoRows: tileSize,
+  justifyContent: 'center',
+  gap: tileGap,
 })
 
 export const iconTile = style({
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
-  height: '36px',
   padding: 0,
   border: '1px solid transparent',
   borderRadius: 'var(--radius-small)',

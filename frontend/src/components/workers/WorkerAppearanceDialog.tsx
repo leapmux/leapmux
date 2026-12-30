@@ -5,7 +5,7 @@ import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import Search from 'lucide-solid/icons/search'
 import Shuffle from 'lucide-solid/icons/shuffle'
 import X from 'lucide-solid/icons/x'
-import { createMemo, createSignal, For, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { CheckoutRef, WorkerRef } from '~/components/common/EntityRef'
@@ -40,7 +40,6 @@ interface PickerIconItem {
 }
 
 const MAX_VISIBLE_ICONS = 200
-const GRID_COLUMNS = 8
 
 const OS_ITEMS: readonly PickerIconItem[] = [
   { id: WORKER_OS_ICON_LINUX, label: 'Linux', searchText: 'linux tux ubuntu debian fedora arch penguin os' },
@@ -189,18 +188,6 @@ function getIndexedLucideCatalog(entries: readonly LucideCatalogEntry[] | null):
   return built
 }
 
-function measureGridColumns(gridEl: HTMLElement | undefined): number {
-  if (!gridEl || typeof getComputedStyle !== 'function')
-    return GRID_COLUMNS
-  const cols = getComputedStyle(gridEl).gridTemplateColumns.trim()
-  if (!cols || cols === 'none')
-    return GRID_COLUMNS
-  const count = cols.split(/\s+/).filter(Boolean).length
-  return count > 0
-    ? count
-    : GRID_COLUMNS
-}
-
 export interface WorkerAppearanceDialogProps {
   workerId: string
   workerName: string
@@ -224,7 +211,8 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
   const [catalogError, setCatalogError] = createSignal(false)
 
   let searchInputRef: HTMLInputElement | undefined
-  let iconGridRef: HTMLDivElement | undefined
+  let iconScroll!: HTMLDivElement
+  let iconGridRef!: HTMLDivElement
   const swatchRefs = new Map<WorkerColor, HTMLButtonElement>()
   const tileRefs = new Map<string, HTMLButtonElement>()
 
@@ -282,6 +270,10 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
   const visibleItems = createMemo(() => matchingItems().slice(0, MAX_VISIBLE_ICONS))
   const truncatedCount = () => Math.max(0, matchingItems().length - visibleItems().length)
 
+  createEffect(on([category, query], () => {
+    iconScroll.scrollTop = 0
+  }))
+
   const handleRandomColor = () => {
     const pool = WORKER_COLORS_RANDOM_ELIGIBLE.filter(c => c !== selectedColor())
     const choices = pool.length > 0
@@ -308,7 +300,8 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
     const items = visibleItems()
     if (items.length === 0)
       return
-    const columns = measureGridColumns(iconGridRef)
+    // CSS resolves auto-fill into one track per column.
+    const columns = () => getComputedStyle(iconGridRef).gridTemplateColumns.trim().split(/\s+/).length
     let nextIndex: number
     switch (event.key) {
       case 'ArrowRight':
@@ -318,10 +311,10 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
         nextIndex = Math.max(0, index - 1)
         break
       case 'ArrowDown':
-        nextIndex = Math.min(items.length - 1, index + columns)
+        nextIndex = Math.min(items.length - 1, index + columns())
         break
       case 'ArrowUp':
-        nextIndex = Math.max(0, index - columns)
+        nextIndex = Math.max(0, index - columns())
         break
       case 'Home':
         nextIndex = 0
@@ -358,7 +351,6 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
   return (
     <Dialog
       title="Customize Worker"
-      wide
       busy={submit.pending()}
       onClose={props.onClose}
       initialFocus={() => searchInputRef}
@@ -461,7 +453,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
           <div class={styles.section}>
             <div class={styles.sectionHeader}>
               <span class={styles.sectionLabel}>Icon</span>
-              <Show when={query().trim() === ''}>
+              <div class={styles.categories} style={{ visibility: query().trim() ? 'hidden' : undefined }}>
                 <PillGroup
                   label="Icon category"
                   options={CATEGORY_OPTIONS}
@@ -471,7 +463,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                   subtle
                   disabled={submit.pending()}
                 />
-              </Show>
+              </div>
             </div>
 
             <div class={styles.iconBrowser}>
@@ -506,7 +498,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                 </Show>
               </div>
 
-              <div class={styles.iconGridScroll}>
+              <div ref={iconScroll} class={styles.iconGridScroll}>
                 <Show
                   when={visibleItems().length > 0}
                   fallback={(
@@ -532,7 +524,7 @@ export const WorkerAppearanceDialog: Component<WorkerAppearanceDialogProps> = (p
                   )}
                 >
                   <div
-                    ref={(el) => { iconGridRef = el }}
+                    ref={iconGridRef}
                     class={styles.iconGrid}
                     role="radiogroup"
                     aria-label="Worker icon"

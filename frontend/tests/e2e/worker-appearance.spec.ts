@@ -5,7 +5,7 @@ import { withCleanup } from './helpers/cleanup'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { withExtraClients } from './helpers/multiClient'
 import { startMultiWorkerHarness } from './helpers/multiWorker'
-import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader } from './helpers/ui'
+import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader, stableBox } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 
 const test = base.extend<{ multiWorker: MultiWorkerHarness }, { multiWorkerHarness: MultiWorkerHarness }>({
@@ -127,6 +127,73 @@ test.describe('Worker visual identity and customization', () => {
         await expect(reloadedA).toHaveAttribute('data-worker-color', 'blue')
         await expect(reloadedB).toHaveAttribute('data-worker-icon', 'lucide:cpu')
         await expect(reloadedB).toHaveAttribute('data-worker-color', 'teal')
+      })
+    })
+  })
+
+  test('keeps the icon tiles compact and the footer stationary across categories and searches', async ({ browser, multiWorker }) => {
+    await withTestWorkspace(multiWorker, 'icon grid', async ({ workspaceId }) => {
+      await withExtraClients(browser, multiWorker, 1, async ([page]) => {
+        await loginViaToken(page, multiWorker.adminToken)
+        await openWorkspace(page, workspaceId)
+        const workers = sidebarSectionHeader(page, 'workers')
+        await expandSidebarSection(workers)
+        await workers.getByTestId('worker-row-icon-button').first().click()
+        const dialog = page.getByTestId('worker-appearance-dialog')
+        const search = dialog.getByTestId('worker-icon-search')
+        const save = dialog.getByTestId('worker-appearance-save')
+        const tiles = dialog.getByRole('radiogroup', { name: 'Worker icon' }).getByRole('radio')
+        await expect(dialog.getByTestId('worker-icon-option-lucide:cpu')).toBeVisible()
+        for (const width of [1280, 390, 320]) {
+          await page.setViewportSize({ width, height: 800 })
+          const measure = async () => {
+            const box = await stableBox(dialog)
+            const footer = await save.boundingBox()
+            return { height: box.height, saveY: footer!.y }
+          }
+          const initial = await measure()
+          const suggested = dialog.getByRole('radio', { name: 'Suggested', exact: true })
+          const lines = await suggested.evaluate((button) => {
+            const range = document.createRange()
+            range.selectNodeContents(button)
+            return range.getClientRects().length
+          })
+          expect(lines, `Suggested at ${width}px`).toBe(1)
+          for (const name of ['Suggested', 'OS & Devices', 'Server & Cloud', 'All Icons']) {
+            await dialog.getByRole('radio', { name, exact: true }).click()
+            const geometry = await measure()
+            const layout = await tiles.evaluateAll((buttons) => {
+              const boxes = buttons.map(button => button.getBoundingClientRect())
+              const first = boxes[0]!
+              return {
+                width: first.width,
+                height: first.height,
+                columnStep: boxes[1]!.x - first.x,
+                rowStep: boxes.find(box => box.y > first.y)!.y - first.y,
+              }
+            })
+            expect(geometry, `${name} at ${width}px`).toEqual(initial)
+            expect(layout.columnStep).toBeCloseTo(layout.rowStep)
+            expect(layout.width).toBeCloseTo(layout.height)
+            expect(layout.width).toBeGreaterThanOrEqual(36)
+            await expect(save).toBeInViewport({ ratio: 1 })
+          }
+          const first = tiles.first()
+          const start = await stableBox(first)
+          await first.press('ArrowDown')
+          const focused = await stableBox(dialog.locator('[role="radio"]:focus'))
+          expect(focused.x).toBeCloseTo(start.x)
+          expect(focused.y).toBeGreaterThan(start.y)
+          await tiles.last().scrollIntoViewIfNeeded()
+          await suggested.click()
+          await expect(first, 'the category opens at the first row').toBeInViewport({ ratio: 1 })
+          for (const query of ['rocket', 'zzzz-no-such-icon-xyz', '']) {
+            await search.fill(query)
+            expect(await measure(), `Search for "${query}" at ${width}px`).toEqual(initial)
+          }
+          await expect(dialog.getByRole('radiogroup', { name: 'Icon category' })).toBeVisible()
+          await test.info().attach(`icon-grid-${width}`, { body: await dialog.screenshot(), contentType: 'image/png' })
+        }
       })
     })
   })
