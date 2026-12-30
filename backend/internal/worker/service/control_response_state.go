@@ -11,6 +11,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
 func controlResponseState(ctx context.Context, output *OutputHandler, agentID, requestID, claimToken string) (leapmuxv1.ControlResponseState, error) {
@@ -198,6 +199,13 @@ func (svc *Service) reportControlResponseState(currentAgent db.Agent, requestID,
 	var errText string
 	if err := errors.Join(operationErr, stateErr); err != nil {
 		errText = err.Error()
+	}
+	if stateErr == nil && state >= leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN {
+		svc.Notifications.ResolvePrompt(
+			svc.agentPublicationOwner(currentAgent.ID),
+			notify.Claim{AgentID: currentAgent.ID, RequestID: requestID, Token: claimToken},
+			state,
+		)
 	}
 	svc.publishAgentControls(bgCtx(), currentAgent.ID)
 	return state, errText

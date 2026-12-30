@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerNotificationChannel } from '~/api/workerRpc'
 import {
@@ -102,13 +105,75 @@ describe('webPush', () => {
     expect(workerPushScope('w/1 2')).toBe('/push-workers/w%2F1%202/')
   })
 
-  it('accepts only same-origin LeapMux notification click URLs', () => {
+  it('accepts only same-origin LeapMux root tab deep links', () => {
     expect(sanitizePushTargetUrl('/?tab=agent-1', 'https://app.example.test')).toBe('https://app.example.test/?tab=agent-1')
-    expect(sanitizePushTargetUrl('https://app.example.test/workspace/w1', 'https://app.example.test')).toBe('https://app.example.test/workspace/w1')
-    expect(sanitizePushTargetUrl('https://evil.example.test/phish', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('https://app.example.test/?tab=agent-1', 'https://app.example.test')).toBe('https://app.example.test/?tab=agent-1')
+    expect(sanitizePushTargetUrl('/?tab=tab%2Fwith%20space', 'https://app.example.test')).toBe('https://app.example.test/?tab=tab%2Fwith%20space')
+    expect(sanitizePushTargetUrl('/', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('/?tab=', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('/?tab=%20', 'https://app.example.test')).toBe('https://app.example.test/')
+    // Reject non-tab same-origin routes, extra query params, and hashes.
+    expect(sanitizePushTargetUrl('/oauth/authorize?client_id=evil', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('/workspaces/ws-demo?tab=tab-demo-42', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('https://app.example.test/workspace/w1', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('/?registerWorker=evil', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('/?tab=agent-1&registerWorker=evil', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('/?tab=agent-1#section', 'https://app.example.test')).toBe('https://app.example.test/')
+    // Reject cross-origin and non-HTTP(S) URLs.
+    expect(sanitizePushTargetUrl('https://evil.example.test/?tab=agent-1', 'https://app.example.test')).toBe('https://app.example.test/')
     expect(sanitizePushTargetUrl('javascript:alert(1)', 'https://app.example.test')).toBe('https://app.example.test/')
-    expect(sanitizePushTargetUrl('//evil.example.test/a', 'https://app.example.test')).toBe('https://app.example.test/')
+    expect(sanitizePushTargetUrl('//evil.example.test/?tab=a', 'https://app.example.test')).toBe('https://app.example.test/')
     expect(sanitizePushTargetUrl('', 'https://app.example.test')).toBe('https://app.example.test/')
+  })
+
+  it('restricts /push-sw.js notification click routing to same-origin LeapMux root tab links', async () => {
+    const swPath = resolve(import.meta.dirname, '../../public/push-sw.js')
+    const swSource = readFileSync(swPath, 'utf8')
+    const origin = 'https://app.example.test'
+    const listeners: Record<string, Array<(event: unknown) => void>> = {}
+    const openedUrls: string[] = []
+    const fakeSelf = {
+      location: { origin },
+      registration: {
+        showNotification: async () => {},
+      },
+      clients: {
+        matchAll: async () => [],
+        openWindow: async (u: string) => {
+          openedUrls.push(u)
+          return null
+        },
+      },
+      addEventListener: (type: string, fn: (event: unknown) => void) => {
+        listeners[type] = [...(listeners[type] ?? []), fn]
+      },
+    }
+    runInNewContext(swSource, { self: fakeSelf, URL })
+
+    const pending: Promise<unknown>[] = []
+    for (const url of [
+      '/?tab=tab-demo-42',
+      '/oauth/authorize?client_id=evil',
+      '/workspaces/ws-demo?tab=tab-demo-42',
+      '/?tab=tab-demo-42&registerWorker=evil',
+      'https://evil.example.test/?tab=tab-demo-42',
+    ]) {
+      for (const fn of listeners.notificationclick ?? []) {
+        fn({
+          notification: { data: { url }, close: () => {} },
+          waitUntil: (p: Promise<unknown>) => pending.push(p),
+        })
+      }
+    }
+    await Promise.all(pending)
+
+    expect(openedUrls).toEqual([
+      `${origin}/?tab=tab-demo-42`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+      `${origin}/`,
+    ])
   })
 
   it('formats concise device labels from user agents', () => {

@@ -22,9 +22,11 @@ import (
 )
 
 const (
-	dispatchDepth   = 32
-	deliveryTimeout = 10 * time.Second
-	actionTTL       = 24 * time.Hour
+	dispatchDepth       = 32
+	deliveryTimeout     = 10 * time.Second
+	actionTTL           = 24 * time.Hour
+	actionReapInterval  = time.Hour
+	actionReapTickerTag = "notify-action-reap"
 )
 
 type channelSender struct {
@@ -51,9 +53,30 @@ type Dispatcher struct {
 
 func NewDispatcher(ctx context.Context, database *sql.DB, clock quartz.Clock, workerID string, owner func() userid.UserID) *Dispatcher {
 	ctx, cancel := context.WithCancel(ctx)
-	return &Dispatcher{
+	d := &Dispatcher{
 		ctx: ctx, cancel: cancel, db: database, queries: db.New(database), clock: clock, workerTag: WorkerTag(workerID),
 		owner: owner, senders: make(map[string]*channelSender), pending: make(map[Claim]v1.ControlResponseState),
+	}
+	if d.db != nil && d.clock != nil {
+		d.wg.Go(d.reapExpiredActionTokens)
+	}
+	return d
+}
+
+func (d *Dispatcher) reapExpiredActionTokens() {
+	ticker := d.clock.NewTicker(actionReapInterval, actionReapTickerTag)
+	defer ticker.Stop(actionReapTickerTag)
+	for {
+		select {
+		case <-d.ctx.Done():
+			return
+		case <-ticker.C:
+			reapCtx, cancel := context.WithTimeout(d.ctx, deliveryTimeout)
+			if _, err := d.queries.DeleteExpiredMessagingActionTokens(reapCtx, sqltime.NewSQLiteTime(d.clock.Now())); err != nil && d.ctx.Err() == nil {
+				slog.Debug("reap expired messaging action tokens failed", "error", err)
+			}
+			cancel()
+		}
 	}
 }
 
@@ -112,6 +135,41 @@ func (d *Dispatcher) publishLocked(event Event) {
 	}
 }
 
+func isFinalControlResponseState(state v1.ControlResponseState) bool {
+	switch state {
+	case v1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN,
+		v1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+		v1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED:
+		return true
+	default:
+		return false
+	}
+}
+
+// ResolvePrompt publishes an exact-claim settlement event for state even when
+// claim is not tracked in memory (for example, after a Worker restart).
+func (d *Dispatcher) ResolvePrompt(owner userid.UserID, claim Claim, state v1.ControlResponseState) {
+	if d == nil || owner.IsZero() || claim.AgentID == "" || claim.RequestID == "" || claim.Token == "" {
+		return
+	}
+	if state < v1.ControlResponseState_CONTROL_RESPONSE_STATE_UNCERTAIN {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	before, known := d.pending[claim]
+	if known && (before == state || isFinalControlResponseState(before)) {
+		return
+	}
+	d.publishLocked(Event{Kind: Settlement, Owner: owner, Claim: claim, State: state})
+	if known {
+		// Record the settled state for tracked claims so a subsequent ObservePrompts
+		// without this claim deletes the entry instead of emitting CANCELED.
+		// Untracked claims (such as pre-restart cards) are not retained in d.pending.
+		d.pending[claim] = state
+	}
+}
+
 // ObservePrompts publishes each ready claim once and settles its exact card
 // when the Worker records a response or the provider cancels the request.
 func (d *Dispatcher) ObservePrompts(owner userid.UserID, agentID, title, url string, prompts []*v1.AgentControlRequest) {
@@ -129,6 +187,12 @@ func (d *Dispatcher) ObservePrompts(owner userid.UserID, agentID, title, url str
 		seen[claim] = true
 		state := prompt.GetResponseState()
 		before, known := d.pending[claim]
+		if known && isFinalControlResponseState(before) {
+			continue
+		}
+		if known && before == v1.ControlResponseState_CONTROL_RESPONSE_STATE_DELIVERED && state < before {
+			continue
+		}
 		if !known && state == v1.ControlResponseState_CONTROL_RESPONSE_STATE_READY {
 			eventTitle, body := title, "An agent is waiting for your response in LeapMux."
 			if controlprompt.AsksSecret(prompt.GetPrompt()) {
@@ -186,7 +250,16 @@ func (d *Dispatcher) deliver(ctx context.Context, ch Channel, event Event) error
 				continue
 			}
 			if event.Kind == Settlement {
-				return ch.Settle(ctx, Card{DestinationID: row.ExternalChannelID, MessageID: row.ExternalMessageID}, event.State)
+				if err := ch.Settle(ctx, Card{DestinationID: row.ExternalChannelID, MessageID: row.ExternalMessageID}, event.State); err != nil {
+					return err
+				}
+				if isFinalControlResponseState(event.State) {
+					_, err = d.queries.DeleteMessagingSentCard(ctx, db.DeleteMessagingSentCardParams{
+						ChannelID: ch.ID(), AgentID: claim.AgentID, RequestID: claim.RequestID, ClaimToken: claim.Token,
+					})
+					return err
+				}
+				return nil
 			}
 			return nil
 		}

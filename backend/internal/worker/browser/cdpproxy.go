@@ -1155,7 +1155,7 @@ func (c *cdpClient) setDownloadBehavior(params json.RawMessage) error {
 	if err := decodeParams(params, &p); err != nil {
 		return err
 	}
-	if p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
+	if c.proc.profileDir == "" && p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
 		return cdpRefusal(cdpbrowser.CommandSetDownloadBehavior, " for another browser context")
 	}
 	return nil
@@ -1588,7 +1588,7 @@ func (c *cdpClient) createTarget(ctx context.Context, params json.RawMessage) (a
 	if err := decodeParams(params, &p); err != nil {
 		return nil, "", err
 	}
-	if p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
+	if c.proc.profileDir == "" && p.BrowserContextID != "" && p.BrowserContextID != c.contextID {
 		return nil, "", cdpRefusal(target.CommandCreateTarget, " in another browser context")
 	}
 	url := p.URL

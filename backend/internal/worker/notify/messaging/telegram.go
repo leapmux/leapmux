@@ -7,14 +7,25 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
+const defaultTelegramCallbackTimeout = 5 * time.Second
+
 type telegramAdapter struct {
 	transport
-	config *v1.MessagingChannelConfig
+	config          *v1.MessagingChannelConfig
+	callbackTimeout time.Duration
+}
+
+func (a telegramAdapter) resolveTimeout() time.Duration {
+	if a.callbackTimeout > 0 {
+		return a.callbackTimeout
+	}
+	return defaultTelegramCallbackTimeout
 }
 
 type telegramMessage struct {
@@ -124,16 +135,21 @@ func (a telegramAdapter) listen(ctx context.Context, handler listener) error {
 				return err
 			}
 			if callback := update.Callback; callback != nil {
-				result := handler.resolve(ctx, Callback{
+				resolveCtx, cancelResolve := context.WithTimeout(ctx, a.resolveTimeout())
+				result := handler.resolve(resolveCtx, Callback{
 					Token: callback.Data, UserID: strconv.FormatInt(callback.From.ID, 10),
 					DestinationID: strconv.FormatInt(callback.Message.Chat.ID, 10),
 				})
-				if err := handler.check(ctx); err != nil {
+				cancelResolve()
+				replyCtx, cancelReply := context.WithTimeout(ctx, replyTimeout)
+				if err := handler.check(replyCtx); err != nil {
+					cancelReply()
 					return err
 				}
-				_ = a.telegram(ctx, "answerCallbackQuery", map[string]any{
+				_ = a.telegram(replyCtx, "answerCallbackQuery", map[string]any{
 					"callback_query_id": callback.ID, "text": fitLabel(result.Message, 160),
 				}, nil)
+				cancelReply()
 				if !result.Final {
 					// The pending update and every update behind it remain unconfirmed.
 					return errors.New("the Telegram listener is waiting for a durable callback result")

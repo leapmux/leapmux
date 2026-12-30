@@ -4,19 +4,36 @@ const DEFAULT_TITLE = 'LeapMux'
 
 function resolveSameOriginUrl(raw) {
   const origin = self.location.origin
+  const fallback = `${origin}/`
   if (typeof raw !== 'string')
-    return `${origin}/`
+    return fallback
   const trimmed = raw.trim()
   if (!trimmed)
-    return `${origin}/`
+    return fallback
   try {
     const parsed = new URL(trimmed, origin)
-    if (parsed.origin !== origin || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:'))
-      return `${origin}/`
-    return parsed.href
+    if (
+      parsed.origin !== origin
+      || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
+      || parsed.username !== ''
+      || parsed.password !== ''
+      || parsed.pathname !== '/'
+      || parsed.hash !== ''
+    ) {
+      return fallback
+    }
+    const keys = [...parsed.searchParams.keys()]
+    if (keys.length === 0)
+      return fallback
+    if (keys.length !== 1 || keys[0] !== 'tab')
+      return fallback
+    const tab = (parsed.searchParams.get('tab') ?? '').trim()
+    if (!tab)
+      return fallback
+    return `${origin}/?tab=${encodeURIComponent(tab)}`
   }
   catch {
-    return `${origin}/`
+    return fallback
   }
 }
 

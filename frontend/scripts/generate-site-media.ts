@@ -1927,7 +1927,20 @@ async function main(runDir: string): Promise<void> {
       if (code !== 0)
         throw new Error(`Part A site media capture exited with status ${code}`)
     }
-    if (!plan.clips.length && [...plan.groups].every(g => g === 'agents' || g === 'devtools' || g === 'phase2'))
+    if (plan.groups.has('phase3')) {
+      // The Phase 3 spec already creates persistent browser profiles, saved webhook events, and notification channels.
+      const code = await runCommand(process.execPath, ['run', 'test:e2e', 'tests/e2e/phase3-browser-profiles-webhooks-notifications.spec.ts', '--workers=1'], {
+        cwd: join(ROOT, 'frontend'),
+        env: {
+          ...process.env,
+          LEAPMUX_PHASE3_SITE_MEDIA: [...plan.screenshots].join(','),
+          LEAPMUX_TEST_REQUIRE_BROWSER: '1',
+        },
+      })
+      if (code !== 0)
+        throw new Error(`Part B site media capture exited with status ${code}`)
+    }
+    if (!plan.clips.length && [...plan.groups].every(g => g === 'agents' || g === 'devtools' || g === 'phase2' || g === 'phase3'))
       return
     console.log(`Creating deterministic fixture repos in ${runDir} ...`)
     const repos = createFixtureRepos(runDir)

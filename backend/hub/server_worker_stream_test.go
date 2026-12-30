@@ -117,7 +117,8 @@ func TestServer_ShutdownTellsAConnectedWorkerAndEndsItsStream(t *testing.T) {
 			assert.Equal(t, int32(10), notification.GetHubShuttingDown().GetRetryDelaySeconds())
 			break
 		}
-		require.NotNil(t, notification.GetWorkerIdentity(), "only an identity redelivery may precede shutdown")
+		require.True(t, notification.GetWorkerIdentity() != nil || notification.GetMessagingListenerAssignment() != nil,
+			"only an identity redelivery or messaging listener assignment may precede shutdown")
 	}
 	_, err = stream.Receive(ctx)
 	require.Error(t, err)

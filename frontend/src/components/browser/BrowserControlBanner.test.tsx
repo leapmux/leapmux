@@ -287,4 +287,72 @@ describe('BrowserControlBanner', () => {
     setController(BrowserController.USER)
     expect(screen.getByTestId('extra')).toBe(childBefore)
   })
+
+  it('disables Hand Back with tooltip explanation when handBackDisabledReason is set', () => {
+    const reason = 'Bind an agent and open the browser before handing it back.'
+    const props = renderBanner({
+      controller: BrowserController.USER,
+      handBackDisabledReason: reason,
+    })
+    const button = screen.getByTestId('browser-hand-back')
+    expect(button).toBeDisabled()
+    expect(button).not.toHaveAttribute('title')
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toBe(reason)
+    fireEvent.click(button)
+    expect(props.onHandBack).not.toHaveBeenCalled()
+  })
+
+  it('does not apply handBackDisabledReason to Take Control while an agent controls', () => {
+    const props = renderBanner({
+      controller: BrowserController.AGENT,
+      handBackDisabledReason: 'Bind an agent and open the browser before handing it back.',
+    })
+    const button = screen.getByTestId('browser-take-control')
+    expect(button).toBeEnabled()
+    expect(button).not.toHaveAttribute('aria-describedby')
+    fireEvent.click(button)
+    expect(props.onTakeControl).toHaveBeenCalledOnce()
+  })
+
+  it('prefers disabledReason over handBackDisabledReason when both are set', () => {
+    renderBanner({
+      controller: BrowserController.USER,
+      disabledReason: 'This workspace is archived.',
+      handBackDisabledReason: 'Bind an agent and open the browser before handing it back.',
+    })
+    const button = screen.getByTestId('browser-hand-back')
+    expect(button).toBeDisabled()
+    expect(document.getElementById(button.getAttribute('aria-describedby')!)?.textContent).toBe('This workspace is archived.')
+  })
+
+  it('names the bound agent in Hand Back aria-label when handBackTarget is set', () => {
+    const first = render(() => (
+      <BrowserControlBanner
+        controller={BrowserController.USER}
+        picking={false}
+        disabledReason={undefined}
+        handBackTarget="Claude Code · fix-auth"
+        busy={false}
+        onTakeControl={() => {}}
+        onHandBack={() => {}}
+      />
+    ))
+    const handBack = screen.getByTestId('browser-hand-back')
+    expect(handBack).toHaveTextContent('Hand Back')
+    expect(handBack).toHaveAttribute('aria-label', 'Hand back to Claude Code · fix-auth')
+    first.unmount()
+
+    render(() => (
+      <BrowserControlBanner
+        controller={BrowserController.AGENT}
+        picking={false}
+        disabledReason={undefined}
+        handBackTarget="Claude Code · fix-auth"
+        busy={false}
+        onTakeControl={() => {}}
+        onHandBack={() => {}}
+      />
+    ))
+    expect(screen.getByTestId('browser-take-control')).not.toHaveAttribute('aria-label')
+  })
 })

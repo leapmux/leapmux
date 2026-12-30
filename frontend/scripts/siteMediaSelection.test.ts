@@ -267,6 +267,29 @@ describe('parseMediaSelection', () => {
     expect(plan.needsMainWorkspace).toBe(true)
   })
 
+  it('selects Part B phase3 screenshots without the main workspace, SSH fixture, or video browser', () => {
+    const plan = parseMediaSelection([
+      'browser-profiles',
+      'site/static/images/docs/automation-webhook-dark.png',
+      'preferences-notifications',
+    ])
+    expect(plan).toMatchObject({
+      mode: 'run',
+      clips: [],
+      needsMainWorkspace: false,
+      needsSshFixture: false,
+      needsVideoBrowser: false,
+    })
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots].toSorted()).toEqual([
+      'automation-webhook',
+      'browser-profiles',
+      'preferences-notifications',
+    ])
+    expect([...plan.groups]).toEqual(['phase3'])
+  })
+
   it('rejects unknown targets and unknown flags clearly', () => {
     expect(() => parseMediaSelection(['not-a-real-screenshot'])).toThrow(/Unknown site media target/)
     expect(() => parseMediaSelection(['--bogus'])).toThrow(/Unknown flag/)

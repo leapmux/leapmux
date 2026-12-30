@@ -3,7 +3,7 @@ title: "자동화 만들기"
 description: "LeapMux에서 자동화를 만들고 일정이나 검사를 설정하는 방법을 설명합니다. 무작위 지연, Only if 조건, Quiet·Tell Me 선택, CLI 실행도 다룹니다."
 type: docs
 weight: 1
-source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
+source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 ---
 
 자동화는 일정에 따라, 검사 명령이 실패할 때, 또는 사용자가 직접 시작할 때 컴퓨터에서 코딩 에이전트를 시작합니다. 이 페이지에서는 자동화를 만드는 방법과 각 옵션의 작동 방식을 설명합니다.
@@ -71,9 +71,9 @@ source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
 
 - **Doorbell:** 빈 알림을 보내 온라인 상태인 Worker를 깨웁니다. 자동화가 `gh`나 `git fetch`를 실행하는 등 최신 상태를 직접 읽어 올 때 사용하세요.
 - **Sealed Mailbox:** 요청 본문과 헤더를 Hub로 보내기 전에 Worker의 공개 키로 암호화하므로, Hub는 암호문만 저장하고 Worker가 오프라인인 동안 이벤트를 대기열에 보관합니다. 각 Worker의 메일함은 대기 중인 이벤트를 최대 256개 또는 16 MiB까지 보관합니다.
-- **서명 시크릿:** 각 웹훅 이벤트는 Worker에서 HMAC-SHA256 서명을 검증할 수 있습니다. Worker는 시크릿을 자동화 YAML 파일 밖에 저장합니다. 양식이나 `leapmux automation webhook secret set`, `rotate`, `clear` 명령으로 관리하세요.
+- **서명 시크릿:** 각 **Sealed Mailbox** 웹훅 이벤트는 Worker에서 HMAC-SHA256 서명을 검증할 수 있습니다(Doorbell 이벤트는 본문이 비어 있으며 서명 시크릿을 사용하지 않습니다). Worker는 시크릿을 자동화 YAML 파일 밖에 저장합니다. 양식이나 `leapmux automation webhook secret set`, `rotate`, `clear` 명령으로 관리하세요.
 - **요청 횟수 제한과 중복 제거:** 이벤트에서 **Max runs per hour**를 설정하고, 재시도 시 중복 실행을 막으려면 발신 측의 전달 ID 헤더를 함께 보내세요. 최근 전달 기록은 `leapmux automation webhook deliveries <automation>`으로 확인할 수 있습니다.
-- **스크립트나 릴레이에서 트리거하기:** Doorbell에는 `leapmux automation fire`를, 페이로드를 암호화해 메일함으로 보내려면 `leapmux automation fire --seal`을 실행하세요. 외부 웹훅 발신 측 옆에서 `leapmux automation relay`를 실행하면 이벤트를 자동으로 검증하고 암호화해 전달할 수 있습니다. CLI가 Worker의 공개 키를 고정할 수 있도록 Worker가 온라인일 때 한 번 연결해 두세요. 그러면 그다음부터는 Worker가 오프라인일 때도 이벤트를 암호화할 수 있습니다.
+- **스크립트나 릴레이에서 트리거하기:** Doorbell에는 `leapmux automation fire`를, 페이로드를 암호화해 메일함으로 보내려면 `leapmux automation fire --seal`을 실행하세요. 외부 웹훅 발신 측 옆에서 `leapmux automation relay`를 실행하면 원본 본문과 서명 헤더를 고정된 Worker 공개 키로 암호화하여 Worker에서 검증할 수 있도록 Hub 메일함으로 전달합니다. CLI가 Worker의 공개 키를 고정할 수 있도록 Worker가 온라인일 때 한 번 연결해 두세요. 그러면 그다음부터는 Worker가 오프라인일 때도 이벤트를 암호화할 수 있습니다.
 
 ## Quiet과 Tell Me 중 선택하기 {#choose-quiet-or-tell-me}
 

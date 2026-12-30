@@ -351,8 +351,8 @@ func runAutomationRelay(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer func() { _ = listener.Close() }()
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /{$}", func(w http.ResponseWriter, r *http.Request) {
+	relayMux := http.NewServeMux()
+	relayMux.HandleFunc("POST /{$}", func(w http.ResponseWriter, r *http.Request) {
 		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		if token != "" && !hmac.Equal([]byte(token), []byte(bearer)) {
 			http.Error(w, "a valid bearer is required", http.StatusUnauthorized)
@@ -385,7 +385,7 @@ func runAutomationRelay(inv *cli.Invocation) (any, error) {
 		}
 		w.WriteHeader(http.StatusAccepted)
 	})
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second}
+	server := &http.Server{Handler: relayMux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second}
 	stop := context.AfterFunc(inv.Context, func() { _ = server.Close() })
 	defer stop()
 	_, _ = fmt.Fprintf(inv.Command.OutOrStdout(), "Webhook relay listening on %s\n", listener.Addr())

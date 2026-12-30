@@ -924,7 +924,7 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 		state, _ := svc.reportControlResponseState(dbAgent, actionRow.RequestID, actionRow.ClaimToken, opErr)
 		return &leapmuxv1.ResolveMessagingActionResponse{
 			ResolvedSummary: messagingResolvedSummary(state),
-			AnsweredBefore:  existing.ClientID != messagingAnswerClientID,
+			AnsweredBefore:  svc.messagingAnsweredBefore(dbAgent, existing, actionRow),
 			State:           state,
 		}, codes.OK, nil
 	} else if !errors.Is(answerErr, sql.ErrNoRows) {
@@ -978,11 +978,45 @@ func (svc *Service) resolveMessagingAction(ctx context.Context, listenerWorkerID
 		}
 		return nil, codes.Unavailable, errors.New("could not apply the messaging action")
 	}
+	state := answerResp.GetState()
+	if state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY ||
+		state == leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNSPECIFIED {
+		return nil, codes.FailedPrecondition, errors.New(sanitizeMessagingActionError(answerResp.GetError()))
+	}
 	return &leapmuxv1.ResolveMessagingActionResponse{
-		ResolvedSummary: messagingResolvedSummary(answerResp.GetState()),
+		ResolvedSummary: messagingResolvedSummary(state),
 		AnsweredBefore:  answerResp.GetAnsweredBefore(),
-		State:           answerResp.GetState(),
+		State:           state,
 	}, codes.OK, nil
+}
+
+func (svc *Service) messagingAnsweredBefore(dbAgent db.Agent, existing db.ControlResponseAnswer, actionRow db.MessagingActionToken) bool {
+	if existing.ByLeapmux || existing.ClientID != messagingAnswerClientID {
+		return true
+	}
+	plugin := svc.Agents.Registry().Plugin(existing.AgentProvider)
+	meta := storedAnswerRequestMetadata(existing)
+	prompt := controlRequestPrompt(svc.Queries, plugin, dbAgent.ID, meta.controlRequest())
+	decision, err := buildMessagingControlDecision(prompt, actionRow.Action, actionRow.OptionValue)
+	if err != nil {
+		return true
+	}
+	answerReq := &leapmuxv1.AnswerControlRequest{
+		AgentId:    dbAgent.ID,
+		RequestId:  actionRow.RequestID,
+		ClaimToken: actionRow.ClaimToken,
+		Decision:   decision,
+		ClientId:   messagingAnswerClientID,
+	}
+	return !svc.isStoredAnswer(dbAgent, existing, answerReq)
+}
+
+func sanitizeMessagingActionError(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || !utf8.ValidString(trimmed) || strings.ContainsFunc(trimmed, unicode.IsControl) || utf8.RuneCountInString(trimmed) > 256 {
+		return "this prompt cannot be answered from a messaging channel"
+	}
+	return trimmed
 }
 
 func buildMessagingControlDecision(prompt *leapmuxv1.ControlPrompt, action, optionValue string) (*leapmuxv1.ControlDecision, error) {

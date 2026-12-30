@@ -25,18 +25,19 @@ import {
   capturePreferencesNotificationsMedia,
 } from '../../scripts/site-media/phase3'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { AutomationWebhookMode } from '../../src/generated/proto/leapmux/v1/automation_pb'
 import { WorkerNotificationChannelService } from '../../src/generated/proto/leapmux/v1/notification_channels_pb'
+import { AutomationWebhookDeliveryStatus } from '../../src/generated/proto/leapmux/v1/storage_pb'
 import { test } from './fixtures'
 import { deregisterWorkerViaAPI, getTestChannel } from './helpers/api'
 import { browserCLI, browserEval, browserPane, openNewBrowserTabMenu, waitForBrowserFrame } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI, runCLIBinary, spawnCLILive } from './helpers/cli'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
-import { openPreferencesAs } from './helpers/preferences'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
-import { clickRowMenuItem, openAppAs, sidebarSectionHeader, tabById, visibleLauncher } from './helpers/ui'
+import { clickRowMenuItem, openAppAs, openSettingsAt, sidebarSectionHeader, tabById, visibleLauncher } from './helpers/ui'
 import { createGitRepo } from './helpers/worktree'
 
 test.use({ deviceScaleFactor: 2 })
@@ -309,7 +310,7 @@ test.describe('part b browser profiles, automation webhooks, and notification ch
       respond: { text: 'Processed the webhook event cleanly.' },
     })
 
-    // 1. Open New Automation dialog, add a Webhook event, capture desktop & mobile + 2x site screenshots.
+    // 1. Open New Automation dialog, verify a Webhook event can be added, then discard the draft.
     const section = sidebarSectionHeader(page, 'workspaces_in_progress')
     await clickRowMenuItem(
       null,
@@ -322,14 +323,6 @@ test.describe('part b browser profiles, automation webhooks, and notification ch
     await page.getByRole('menuitem', { name: 'Webhook' }).click()
     const webhookEvent = autoDialog.getByTestId('automation-event-webhook')
     await expect(webhookEvent).toBeVisible()
-    await capturePartB(autoDialog, 'b02-automation-webhook-desktop')
-    await captureAutomationWebhookMedia(page, autoDialog)
-
-    const desktopViewport = page.viewportSize()
-    await page.setViewportSize({ width: 390, height: 844 })
-    await capturePartB(autoDialog, 'b02-automation-webhook-mobile')
-    if (desktopViewport)
-      await page.setViewportSize(desktopViewport)
     await autoDialog.getByRole('button', { name: 'Cancel' }).click()
     const discardDialog = page.getByRole('dialog', { name: 'Discard Your Changes' })
     await expect(discardDialog).toBeVisible()
@@ -373,7 +366,7 @@ stop_after: 15m
     expect(doorbellEvent?.id).toBeTruthy()
     expect(mailboxEvent?.id).toBeTruthy()
 
-    // 3. automation webhook secret set | rotate | clear (never echo entered secret on set).
+    // 3. automation webhook secret set | rotate (assert has_secret and never echo entered secret on set).
     const initialSecret = 'phase3-test-secret-0123456789abcdef'
     const setRes = await runCLIBinary(
       cli,
@@ -381,7 +374,13 @@ stop_after: 15m
       Buffer.from(`${initialSecret}\n`, 'utf8'),
     )
     expect(setRes.code, setRes.stderr.toString('utf8')).toBe(0)
-    expect(setRes.stdout.toString('utf8')).not.toContain(initialSecret)
+    const setStdout = setRes.stdout.toString('utf8')
+    expect(setStdout).not.toContain(initialSecret)
+    const setEnvelope = JSON.parse(setStdout.trim()) as {
+      data?: { has_secret?: boolean, generated_secret?: string }
+    }
+    expect(setEnvelope.data?.has_secret).toBe(true)
+    expect(setEnvelope.data?.generated_secret ?? '').toBe('')
 
     const rotated = await runCLI(cli, [
       'automation',
@@ -392,9 +391,63 @@ stop_after: 15m
       '--event',
       mailboxEvent!.id,
     ]) as { generated_secret?: string, secret?: string, has_secret?: boolean }
+    expect(rotated.has_secret).toBe(true)
     const rotatedSecret = rotated.generated_secret ?? rotated.secret ?? ''
     expect(rotatedSecret.length).toBeGreaterThanOrEqual(16)
     expect(rotatedSecret).not.toBe(initialSecret)
+
+    // 3b. Open Edit Automation on the saved Webhook E2E automation with Release Mailbox expanded,
+    // capturing the saved Sealed Mailbox endpoint URL, signature header, rate limit, and secret controls.
+    const autoRow = page.locator('[data-testid^="workspace-item-"]:visible').filter({ hasText: 'Webhook E2E' }).first()
+    await expect(autoRow).toBeVisible({ timeout: 15_000 })
+    await autoRow.click({ button: 'right' })
+    await page.getByRole('menuitem', { name: 'Edit…' }).click()
+    await expect(autoDialog).toBeVisible()
+    const mailboxCard = autoDialog.getByRole('group', { name: 'Release Mailbox' })
+    await expect(mailboxCard).toBeVisible()
+    await mailboxCard.getByRole('button', { name: 'Edit Event' }).click()
+    await expect(mailboxCard.getByRole('radio', { name: 'Webhook' })).toHaveAttribute('aria-checked', 'true')
+    await expect(mailboxCard.getByRole('radio', { name: 'Sealed Mailbox' })).toHaveAttribute('aria-checked', 'true')
+    const endpointBox = mailboxCard.getByRole('textbox', { name: 'Webhook endpoint URL' })
+    await expect(endpointBox).toBeVisible()
+    await expect(endpointBox).toHaveValue(new RegExp(`/automations/${created.id}/webhooks/${mailboxEvent!.id}/events$`))
+    await expect(mailboxCard.getByLabel('Signature header')).toHaveValue('X-Hub-Signature-256')
+    await expect(mailboxCard.getByLabel('Max runs per hour')).toHaveValue('30')
+    await expect(mailboxCard.getByText('Signing secret configured')).toBeVisible()
+    await expect(mailboxCard.getByRole('button', { name: 'Rotate Secret' })).toBeVisible()
+    await expect(mailboxCard.getByRole('button', { name: 'Clear' })).toBeVisible()
+
+    const desktopViewport = page.viewportSize()
+    try {
+      await page.setViewportSize({ width: 1280, height: 1120 })
+      const startsOn = autoDialog.getByRole('group', { name: 'Starts on' })
+      const footer = autoDialog.locator('footer').first()
+      const [dialogBox, startsOnBox, footerBox] = await Promise.all([
+        autoDialog.boundingBox(),
+        startsOn.boundingBox(),
+        footer.boundingBox(),
+      ])
+      if (dialogBox && startsOnBox && footerBox) {
+        // Place the dialog section clip edge in the gap right below Starts on
+        // so Each run starts does not clip mid-control above the footer.
+        const bodyBottomPadding = 24
+        const desiredDialogHeight = Math.ceil((startsOnBox.y + startsOnBox.height - dialogBox.y) + 8 + footerBox.height + bodyBottomPadding)
+        if (desiredDialogHeight > 0 && desiredDialogHeight < 820)
+          await page.setViewportSize({ width: 1280, height: Math.ceil(desiredDialogHeight / 0.88) })
+      }
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+      await capturePartB(autoDialog, 'b02-automation-webhook-desktop')
+      await captureAutomationWebhookMedia(page, autoDialog)
+
+      await page.setViewportSize({ width: 390, height: 844 })
+      await capturePartB(autoDialog, 'b02-automation-webhook-mobile')
+    }
+    finally {
+      if (desktopViewport)
+        await page.setViewportSize(desktopViewport)
+    }
+    await autoDialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(autoDialog).toBeHidden()
 
     // 4. automation fire (Doorbell) and automation fire --seal (Mailbox with valid HMAC).
     const firedDoorbell = await runCLI(cli, [
@@ -481,15 +534,45 @@ stop_after: 15m
       await relay.stop()
     }
 
-    // 6. Verify `automation webhook deliveries` records the accepted webhook deliveries, then clear secret.
+    // 6. Verify `automation webhook deliveries` records the Doorbell and Sealed Mailbox deliveries
+    // with accepted audit status, then clear the secret and verify has_secret is false.
+    interface WebhookDeliveryRow {
+      id?: string
+      event_id?: string
+      delivery_key?: string
+      mode?: number
+      status?: number
+      detail?: string
+      run_id?: string
+    }
+    let deliveries: WebhookDeliveryRow[] = []
     await expect.poll(async () => {
       const list = await runCLI(cli, ['automation', 'webhook', 'deliveries', created.id]) as {
-        deliveries?: Array<{ delivery_id?: string, status?: string }>
+        deliveries?: WebhookDeliveryRow[]
       }
-      return (list.deliveries ?? []).length
-    }, { message: 'Worker records accepted webhook deliveries' }).toBeGreaterThanOrEqual(2)
+      deliveries = list.deliveries ?? []
+      const hasDoorbell = deliveries.some(d => d.event_id === doorbellEvent!.id && d.mode === AutomationWebhookMode.DOORBELL)
+      const hasFire = deliveries.some(d => d.event_id === mailboxEvent!.id && d.delivery_key === 'delivery-fire-1')
+      const hasRelay = deliveries.some(d => d.event_id === mailboxEvent!.id && d.delivery_key === 'delivery-relay-1')
+      return hasDoorbell && hasFire && hasRelay
+    }, { message: 'Worker records Doorbell, delivery-fire-1, and delivery-relay-1 deliveries' }).toBe(true)
 
-    await runCLI(cli, [
+    const doorbellDelivery = deliveries.find(d => d.event_id === doorbellEvent!.id && d.mode === AutomationWebhookMode.DOORBELL)
+    expect(doorbellDelivery?.status).toBe(AutomationWebhookDeliveryStatus.STARTED)
+    expect(doorbellDelivery?.run_id).toBeTruthy()
+
+    const fireDelivery = deliveries.find(d => d.event_id === mailboxEvent!.id && d.delivery_key === 'delivery-fire-1')
+    expect(fireDelivery?.mode).toBe(AutomationWebhookMode.MAILBOX)
+    expect(fireDelivery?.status).toBe(AutomationWebhookDeliveryStatus.STARTED)
+    expect(fireDelivery?.run_id).toBeTruthy()
+
+    const relayDelivery = deliveries.find(d => d.event_id === mailboxEvent!.id && d.delivery_key === 'delivery-relay-1')
+    expect(relayDelivery?.mode).toBe(AutomationWebhookMode.MAILBOX)
+    expect([AutomationWebhookDeliveryStatus.STARTED, AutomationWebhookDeliveryStatus.SKIPPED]).toContain(relayDelivery?.status)
+    if (relayDelivery?.status === AutomationWebhookDeliveryStatus.SKIPPED)
+      expect(relayDelivery.detail).toContain('already in progress')
+
+    const cleared = await runCLI(cli, [
       'automation',
       'webhook',
       'secret',
@@ -497,7 +580,9 @@ stop_after: 15m
       created.id,
       '--event',
       mailboxEvent!.id,
-    ])
+    ]) as { has_secret?: boolean, generated_secret?: string }
+    expect(cleared.has_secret ?? false).toBe(false)
+    expect(cleared.generated_secret ?? '').toBe('')
     await runCLI(cli, ['automation', 'delete', created.id])
   })
 
@@ -609,7 +694,7 @@ stop_after: 15m
       runInNewContext(swSource, { self: fakeSelf, URL })
 
       const pending: Promise<unknown>[] = []
-      const tabPath = '/workspaces/ws-demo?tab=tab-demo-42'
+      const tabPath = '/?tab=tab-demo-42'
       for (const fn of listeners.push ?? []) {
         fn({
           data: {
@@ -632,6 +717,14 @@ stop_after: 15m
           waitUntil: (p: Promise<unknown>) => clickPending.push(p),
         })
         fn({
+          notification: { data: { url: '/oauth/authorize?client_id=evil' }, close: () => {} },
+          waitUntil: (p: Promise<unknown>) => clickPending.push(p),
+        })
+        fn({
+          notification: { data: { url: '/workspaces/ws-demo?tab=tab-demo-42' }, close: () => {} },
+          waitUntil: (p: Promise<unknown>) => clickPending.push(p),
+        })
+        fn({
           notification: { data: { url: 'https://evil.example/phish' }, close: () => {} },
           waitUntil: (p: Promise<unknown>) => clickPending.push(p),
         })
@@ -640,7 +733,7 @@ stop_after: 15m
 
       expect(shown).toHaveLength(1)
       expect(shown[0]!.title).toBe('Approval required')
-      expect(openedUrls).toEqual([`${origin}${tabPath}`, `${origin}/`])
+      expect(openedUrls).toEqual([`${origin}${tabPath}`, `${origin}/`, `${origin}/`, `${origin}/`])
 
       // 2. Web Push CLI: subscribe via RPC to loopback fixture, then list, test (capture encrypted send), remove.
       const ecdh = createECDH('prime256v1')
@@ -726,34 +819,59 @@ stop_after: 15m
       expect(String(sendMessages.at(-1)!.body.chat_id)).toBe('84729103')
 
       // 4. Preferences -> Notifications UI: verify live data & capture desktop/mobile + 2x site screenshots.
-      const prefsDialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'notifications')
-      const webPushSection = prefsDialog.getByTestId('web-push-control')
-      const messagingSection = prefsDialog.getByTestId('messaging-channels-control')
-      await expect(webPushSection).toBeVisible()
-      await expect(messagingSection).toBeVisible()
-      await expect(messagingSection).toContainText('Ops Alerts Updated')
-      // Select notify-alpha so the active Playwright Chromium Web Push subscription row is shown.
-      await webPushSection.getByRole('button', { name: 'Web Push Worker' }).click()
-      await page.getByRole('menuitemradio', { name: /notify-alpha/ }).click()
-      await expect(webPushSection).toContainText('Playwright Chromium')
-      await webPushSection.scrollIntoViewIfNeeded()
-      await capturePartB(prefsDialog, 'b03-preferences-notifications-desktop')
-      await capturePreferencesNotificationsMedia(page, prefsDialog)
-
-      await prefsDialog.getByTestId('messaging-channel-add-button').click()
-      const channelDialog = page.getByTestId('messaging-channel-dialog')
-      await expect(channelDialog).toBeVisible()
-      await capturePartB(channelDialog, 'b03b-messaging-channel-dialog-desktop')
-
+      // Grant notifications permission so Web Push shows the active device state without a blocked-permission warning.
+      await page.context().grantPermissions(['notifications'])
       const desktopViewport = page.viewportSize()
-      await page.setViewportSize({ width: 390, height: 844 })
-      await capturePartB(channelDialog, 'b03b-messaging-channel-dialog-mobile')
-      await channelDialog.getByRole('button', { name: 'Cancel' }).click()
-      await expect(channelDialog).toBeHidden()
-      await capturePartB(prefsDialog, 'b03-preferences-notifications-mobile')
-      if (desktopViewport)
-        await page.setViewportSize(desktopViewport)
-      await prefsDialog.getByLabel('Close').click()
+      try {
+        await page.setViewportSize({ width: 1280, height: 1120 })
+        await openAppAs(page, leapmuxServer.adminToken)
+        // Incognito Chromium contexts report Notification.permission === 'denied' even after grantPermissions;
+        // override the getter on this document only so Preferences renders the granted Web Push state cleanly.
+        await page.evaluate(() => {
+          Object.defineProperty(Notification, 'permission', { configurable: true, get: () => 'granted' })
+        })
+        const prefsDialog = await openSettingsAt(page, 'notifications')
+        expect(await page.evaluate(() => Notification.permission)).toBe('granted')
+        const webPushSection = prefsDialog.getByTestId('web-push-control')
+        const messagingSection = prefsDialog.getByTestId('messaging-channels-control')
+        await expect(webPushSection).toBeVisible()
+        await expect(webPushSection).not.toContainText('Notification permission is blocked')
+        await expect(messagingSection).toBeVisible()
+        await expect(messagingSection).toContainText('Ops Alerts Updated')
+        await expect(messagingSection.getByTestId('messaging-channel-add-button')).toBeVisible()
+        // Select notify-alpha so the active Playwright Chromium Web Push subscription row is shown.
+        await webPushSection.getByRole('button', { name: 'Web Push Worker' }).click()
+        await page.getByRole('menuitemradio', { name: /notify-alpha/ }).click()
+        await expect(webPushSection).toContainText('Playwright Chromium')
+        await messagingSection.scrollIntoViewIfNeeded()
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+        const [prefsBox, pushBox, msgBox] = await Promise.all([
+          prefsDialog.boundingBox(),
+          webPushSection.boundingBox(),
+          messagingSection.boundingBox(),
+        ])
+        expect(prefsBox && pushBox && msgBox).toBeTruthy()
+        expect(pushBox!.y).toBeGreaterThanOrEqual(prefsBox!.y)
+        expect(msgBox!.y + msgBox!.height).toBeLessThanOrEqual(prefsBox!.y + prefsBox!.height)
+        await capturePartB(prefsDialog, 'b03-preferences-notifications-desktop')
+        await capturePreferencesNotificationsMedia(page, prefsDialog)
+
+        await prefsDialog.getByTestId('messaging-channel-add-button').click()
+        const channelDialog = page.getByTestId('messaging-channel-dialog')
+        await expect(channelDialog).toBeVisible()
+        await capturePartB(channelDialog, 'b03b-messaging-channel-dialog-desktop')
+
+        await page.setViewportSize({ width: 390, height: 844 })
+        await capturePartB(channelDialog, 'b03b-messaging-channel-dialog-mobile')
+        await channelDialog.getByRole('button', { name: 'Cancel' }).click()
+        await expect(channelDialog).toBeHidden()
+        await capturePartB(prefsDialog, 'b03-preferences-notifications-mobile')
+        await prefsDialog.getByLabel('Close').click()
+      }
+      finally {
+        if (desktopViewport)
+          await page.setViewportSize(desktopViewport)
+      }
 
       // 5. Clean up Web Push subscription & Messaging Channel via CLI and confirm removal.
       await runCLI(cli, ['notification', 'push', 'remove', subId, '--worker', workerA.workerId])

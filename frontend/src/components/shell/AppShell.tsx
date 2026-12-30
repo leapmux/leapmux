@@ -254,6 +254,7 @@ import { useLauncher } from './useLauncher'
 import { useLayoutRuntime } from './useLayoutRuntime'
 import { reviewedCheckouts, useReviewedCheckouts } from './useReviewedCheckouts'
 import { useTabCreation } from './useTabCreation'
+import { useTabDeepLink } from './useTabDeepLink'
 import { useTabHydrators } from './useTabHydrators'
 import { useTabOperations } from './useTabOperations'
 import { useTabPersistence } from './useTabPersistence'
@@ -2812,6 +2813,19 @@ export const AppShell: Component = () => {
         showWorkspace(tab.workspaceId)
     })
   }
+
+  useTabDeepLink({
+    tabId: () => stringParam(searchParams.tab),
+    ready: () => isWorkspaceRoute()
+      && storageAligned()
+      && userEvents.bootstrapped()
+      && workspaceStore.state.loaded && !workspaceStore.state.loading
+      && sectionStore.state.loaded && !sectionStore.state.loading,
+    findTab: id => tabView.all().find(candidate => candidate.id === id),
+    loadArchivedWorkspaceOfTab: archivedWorkspaces.loadWorkspaceOfTab,
+    revealTab,
+    clearTabParam: () => setSearchParams({ tab: undefined }, { replace: true }),
+  })
 
   const [artifactLinkFailure, setArtifactLinkFailure] = createSignal(false)
   const [artifactLinkAttempt, setArtifactLinkAttempt] = createSignal(0)

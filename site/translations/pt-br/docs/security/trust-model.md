@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 1ef00ec56471c83568833c817c66ba441beb8418
+source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -163,7 +163,7 @@ Em um Worker que não se conecta a nenhuma outra máquina, desative o gateway co
   - Um agente pode gravar `.leapmux/conf/roles.yaml` e, em seguida, iniciar outro agente com uma função desse arquivo. A solicitação de aprovação desse comando mostra o nome da função, e não as permissões da função.
 - **Automações.** A saída de um comando de verificação e o texto de **Run Now with Text…** chegam ao agente marcados como dados. Essa marcação não protege o agente contra uma instrução oculta em texto não confiável; por isso, uma verificação não deve exibir texto de terceiros. Consulte [Verificações e condições](/docs/automations/checks/).
 - **Páginas da web e perfis persistentes.** Uma aba de navegador roda na máquina do Worker e acessa a rede dessa máquina. Quando você faz login em uma página nessa aba, um agente pode ler o que você envia, inclusive [a senha](/docs/workspace/browser/#sign-in-for-an-agent). Um agente não pode observar nem controlar uma aba de navegador que usa um perfil persistente até que você ceda o controle a ele; depois que você devolve a aba, o agente pode acessar as páginas e os cookies desse perfil até que você retome o controle ou feche a aba.
-- **Integrações externas de notificação.** Quando você inscreve um dispositivo em **Web Push**, cada Worker inscrito envia payloads push criptografados conforme a RFC 8291 diretamente ao endpoint de push do fornecedor do seu navegador; o Hub não vê o texto da notificação. Quando você ativa um **Messaging channel** para Slack, Discord ou Telegram, o Worker de escuta ativo envia os títulos de alerta configurados, os resumos e as solicitações de aprovação e perguntas que não pedem segredos diretamente a essa plataforma externa, e apenas os IDs de usuário incluídos na lista de autorização dessa plataforma podem responder a elas. Solicitações que pedem um segredo nunca incluem botões de aprovação e enviam apenas um link.
+- **Integrações externas de notificação.** Quando você inscreve um dispositivo em **Web Push**, cada Worker inscrito envia payloads push criptografados conforme a RFC 8291 diretamente ao endpoint de push do fornecedor do seu navegador; o Hub não vê o texto da notificação. Quando você ativa um **Messaging channel** para Slack, Discord ou Telegram, cada Worker online envia diretamente por HTTPS REST à plataforma externa os próprios títulos de alerta configurados, resumos e solicitações de aprovação e perguntas que não pedem segredos, enquanto o único Worker de escuta ativo recebe as respostas recebidas dos IDs de usuário incluídos na lista de autorização dessa plataforma e as encaminha ao Worker proprietário da solicitação. Solicitações que pedem um segredo nunca incluem botões de aprovação e enviam apenas um link.
 
 ## Páginas relacionadas {#related}
 

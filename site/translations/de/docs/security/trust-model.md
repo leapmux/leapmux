@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 1ef00ec56471c83568833c817c66ba441beb8418
+source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -163,7 +163,7 @@ Schalten Sie das Gateway auf einem Worker, der sich mit keinem anderen Rechner v
   - Ein Agent kann `.leapmux/conf/roles.yaml` schreiben und anschließend einen anderen Agent mit einer Rolle aus dieser Datei starten. Die Genehmigungsanfrage für diesen Befehl zeigt den Namen der Rolle, nicht deren Berechtigungen.
 - **Automatisierungen.** Die Ausgabe eines Prüfbefehls und der Text von **Run Now with Text…** erreichen den Agent als Daten gekennzeichnet. Diese Kennzeichnung schützt den Agent nicht vor einer Anweisung, die in nicht vertrauenswürdigem Text versteckt ist. Eine Prüfung darf daher keinen Text von Fremden ausgeben. Siehe [Prüfungen und Bedingungen](/docs/automations/checks/).
 - **Webseiten und persistente Profile.** Ein Browser-Tab läuft auf dem Rechner des Workers und erreicht das Netzwerk dieses Rechners. Wenn Sie sich dort anmelden, kann ein Agent lesen, was Sie senden, auch [das Passwort](/docs/workspace/browser/#sign-in-for-an-agent). Ein Agent kann einen Browser-Tab mit einem persistenten Profil erst beobachten oder steuern, wenn Sie ihm die Kontrolle übergeben; nachdem Sie den Tab zurückgegeben haben, kann der Agent auf die Seiten und Cookies dieses Profils zugreifen, bis Sie die Kontrolle wieder übernehmen oder den Tab schließen.
-- **Externe Benachrichtigungsintegrationen.** Wenn Sie **Web Push** auf einem Gerät abonnieren, sendet jeder abonnierte Worker nach RFC 8291 verschlüsselte Push-Nutzdaten direkt an den Push-Endpunkt Ihres Browseranbieters; der Hub sieht den Text der Benachrichtigung nicht. Wenn Sie einen **Messaging channel** für Slack, Discord oder Telegram aktivieren, sendet der aktive Listener-Worker die konfigurierten Benachrichtigungstitel, Zusammenfassungen sowie Genehmigungsanfragen und Fragen, die kein Secret verlangen, direkt an diese externe Plattform, und nur Benutzer-IDs aus der Allowlist auf dieser Plattform können diese beantworten. Anfragen, die ein Secret verlangen, enthalten niemals Genehmigungsschaltflächen und senden nur einen Link.
+- **Externe Benachrichtigungsintegrationen.** Wenn Sie **Web Push** auf einem Gerät abonnieren, sendet jeder abonnierte Worker nach RFC 8291 verschlüsselte Push-Nutzdaten direkt an den Push-Endpunkt Ihres Browseranbieters; der Hub sieht den Text der Benachrichtigung nicht. Wenn Sie einen **Messaging channel** für Slack, Discord oder Telegram aktivieren, sendet jeder online befindliche Worker seine eigenen konfigurierten Benachrichtigungstitel, Zusammenfassungen sowie Genehmigungsanfragen und Fragen, die kein Secret verlangen, direkt über HTTPS REST an diese externe Plattform, während der einzelne aktive Listener-Worker eingehende Antworten von Benutzer-IDs aus der Allowlist auf dieser Plattform entgegennimmt und an den Worker weiterleitet, dem die Anfrage gehört. Anfragen, die ein Secret verlangen, enthalten niemals Genehmigungsschaltflächen und senden nur einen Link.
 
 ## Verwandte Seiten {#related}
 

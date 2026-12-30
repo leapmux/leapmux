@@ -17,10 +17,20 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
+const defaultDiscordCallbackTimeout = 5 * time.Second
+
 type discordAdapter struct {
 	transport
-	config *v1.MessagingChannelConfig
-	resume discordResume
+	config          *v1.MessagingChannelConfig
+	resume          discordResume
+	callbackTimeout time.Duration
+}
+
+func (a *discordAdapter) resolveTimeout() time.Duration {
+	if a.callbackTimeout > 0 {
+		return a.callbackTimeout
+	}
+	return defaultDiscordCallbackTimeout
 }
 
 type discordResume struct {
@@ -254,14 +264,19 @@ func (a *discordAdapter) interaction(ctx context.Context, handler listener, data
 	if userID == "" {
 		userID = click.User.ID
 	}
-	resolveCtx, end := context.WithTimeout(ctx, 5*time.Second)
-	defer end()
+	resolveCtx, end := context.WithTimeout(ctx, a.resolveTimeout())
 	result := handler.resolve(resolveCtx, Callback{Token: click.Data.Value, UserID: userID, DestinationID: click.ChannelID})
-	if result.Message == "" || handler.check(resolveCtx) != nil || click.ApplicationID == "" {
+	end()
+	if result.Message == "" || click.ApplicationID == "" {
+		return
+	}
+	replyCtx, stop := context.WithTimeout(ctx, replyTimeout)
+	defer stop()
+	if handler.check(replyCtx) != nil {
 		return
 	}
 	endpoint = a.discordURL + "/webhooks/" + url.PathEscape(click.ApplicationID) + "/" + url.PathEscape(click.Token)
-	_ = a.call(resolveCtx, http.MethodPost, endpoint, "", map[string]any{
+	_ = a.call(replyCtx, http.MethodPost, endpoint, "", map[string]any{
 		"content": result.Message, "flags": 64,
 	}, nil)
 }

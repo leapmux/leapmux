@@ -146,4 +146,15 @@ func TestSenderRefusesRedirectsAndRemovesGoneSubscription(t *testing.T) {
 	rows, err := q.ListWebPushSubscriptions(t.Context(), "owner")
 	require.NoError(t, err)
 	require.Empty(t, rows)
+
+	notFoundSub, err := q.UpsertWebPushSubscription(t.Context(), db.UpsertWebPushSubscriptionParams{
+		ID: "subscription-not-found", OwnerUserID: "owner", Endpoint: "https://push.example.test/missing",
+		P256dh: receiver.PublicKey().Bytes(), Auth: make([]byte, 16),
+	})
+	require.NoError(t, err)
+	status = http.StatusNotFound
+	require.ErrorIs(t, s.Send(t.Context(), notFoundSub, Payload{Title: "Test"}), errSubscriptionGone)
+	rows, err = q.ListWebPushSubscriptions(t.Context(), "owner")
+	require.NoError(t, err)
+	require.Empty(t, rows)
 }

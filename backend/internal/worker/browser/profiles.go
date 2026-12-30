@@ -144,16 +144,25 @@ func (m *Manager) launchProfileProcess(ctx context.Context, slot *profileProcess
 	if err := verifyProfileInactive(ctx, dir); err != nil {
 		return err
 	}
-	exe, err := m.executable(ctx)
-	if err != nil {
-		return err
-	}
-	proc, err := m.window.start(func(windowed bool, ozonePlatform string) (*browserProcess, error) {
-		return startBrowser(ctx, processConfig{
-			exe: exe, dataDir: m.cfg.Locate.DataDir, profileDir: dir, proxyURL: proxyURL,
-			noSandbox: m.cfg.NoSandbox, clock: m.clock, windowed: windowed, ozonePlatform: ozonePlatform,
+	var (
+		proc *browserProcess
+		err  error
+	)
+	if m.profileStartFn != nil {
+		proc, err = m.profileStartFn(ctx, dir, proxyURL)
+	} else {
+		var exe Executable
+		exe, err = m.executable(ctx)
+		if err != nil {
+			return err
+		}
+		proc, err = m.window.start(func(windowed bool, ozonePlatform string) (*browserProcess, error) {
+			return startBrowser(ctx, processConfig{
+				exe: exe, dataDir: m.cfg.Locate.DataDir, profileDir: dir, proxyURL: proxyURL,
+				noSandbox: m.cfg.NoSandbox, clock: m.clock, windowed: windowed, ozonePlatform: ozonePlatform,
+			})
 		})
-	})
+	}
 	if err != nil {
 		return err
 	}

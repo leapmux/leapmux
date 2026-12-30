@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -12,8 +13,10 @@ import (
 	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/automation"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
 // The lines of the list that say why an event started no run.
@@ -81,8 +84,36 @@ func (e *AutomationEngine) decide(r *round, found finding, answer *leapmuxv1.Aut
 	}
 	if made.notice != noNotice {
 		e.notice(made.notice, r.key.automationID, r.key.eventID, made.lineID)
+		e.notifyDecisionFailure(r, made, found, answer)
 	}
 	return false, nil
+}
+
+func (e *AutomationEngine) notifyDecisionFailure(r *round, made roundResult, found finding, answer *leapmuxv1.AutomationCommandOutcome) {
+	var title, body, tag string
+	switch made.notice {
+	case leapmuxv1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_CHECK_FAILED:
+		title = "An Automation check failed"
+		body = automation.FailureText(found.look)
+		tag = r.key.automationID + ":check:" + r.key.eventID
+	case leapmuxv1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_CONDITION_FAILED:
+		title = "An Automation condition failed"
+		body = automation.FailureText(answer)
+		tag = cmp.Or(made.lineID, r.key.automationID+":condition:"+r.key.eventID)
+	default:
+		return
+	}
+	var owner userid.UserID
+	if r.automation != nil {
+		owner, _ = userid.New(r.automation.OwnerUserID)
+	}
+	if owner.IsZero() {
+		owner = e.svc.RegisteredBy()
+	}
+	e.svc.Notifications.Publish(notify.Event{
+		Kind: notify.AutomationFailure, Owner: owner,
+		Title: title, Body: body, URL: notificationTabLink(""), Tag: tag,
+	})
 }
 
 const noNotice = leapmuxv1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_UNSPECIFIED

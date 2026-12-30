@@ -171,6 +171,9 @@ type Manager struct {
 	// startFn starts a browser process; a test replaces it with an
 	// in-process fake.
 	startFn func(ctx context.Context) (*browserProcess, error)
+	// profileStartFn starts a dedicated profile browser process; a test
+	// replaces it with an in-process fake.
+	profileStartFn func(ctx context.Context, dir, proxyURL string) (*browserProcess, error)
 	// Test seams for download reader and rename concurrency tests.
 	onBeforeDownloadRename func()
 	onDownloadRead         func()

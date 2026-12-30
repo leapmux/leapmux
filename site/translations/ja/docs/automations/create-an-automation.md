@@ -3,7 +3,7 @@ title: "オートメーションを作成する"
 description: "LeapMuxでオートメーションを作成します。スケジュールやチェック、ランダムな遅延、Only if条件、QuietとTell Meの設定、CLIからの実行方法を説明します。"
 type: docs
 weight: 1
-source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
+source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 ---
 
 オートメーションは、スケジュールに従って、チェックコマンドが失敗したとき、または自分で手動実行したときに、いずれかのマシンでコーディングエージェントを起動します。このページでは、オートメーションの作成手順と各オプションの仕組みを説明します。
@@ -71,9 +71,9 @@ Webhookイベントは、外部のスクリプト、CIジョブ、またはサ�
 
 - **Doorbell:** オンラインのWorkerを起こすための空の通知を送ります。`gh`や`git fetch`の実行など、オートメーション自身が最新の状態を読み取る場合に使ってください。
 - **Sealed Mailbox:** リクエストのボディとヘッダーをWorkerの公開鍵で暗号化してからHubに送ります。そのため、Hubには暗号文だけが保存され、Workerがオフラインの間はイベントがキューに保持されます。各Workerのメールボックスは、未処理のイベントを最大256件、または最大16 MiB保持できます。
-- **署名シークレット:** 各Webhookイベントでは、Worker上でHMAC-SHA256署名を検証できます。Workerは、このシークレットをオートメーションのYAMLとは別の場所に保存します。管理はフォームで行うか、`leapmux automation webhook secret set`、`rotate`、`clear`で行ってください。
+- **署名シークレット:** 各**Sealed Mailbox** Webhookイベントでは、Worker上でHMAC-SHA256署名を検証できます（Doorbellイベントの本文は空であり、署名シークレットは使用しません）。Workerは、このシークレットをオートメーションのYAMLとは別の場所に保存します。管理はフォームで行うか、`leapmux automation webhook secret set`、`rotate`、`clear`で行ってください。
 - **レート制限と重複排除:** イベントに**Max runs per hour**を設定し、再試行による重複実行を防ぐため送信元の配信IDヘッダーを送信してください。最近の配信履歴は、`leapmux automation webhook deliveries <automation>`で確認できます。
-- **スクリプトまたはリレーから起動する:** Doorbellの場合は`leapmux automation fire`を、ペイロードを暗号化して預ける場合は`leapmux automation fire --seal`を実行してください。外部のWebhook送信元のそばで`leapmux automation relay`を実行すると、イベントの検証、暗号化、転送を自動で行えます。Workerがオンラインの間に一度そのWorkerへ接続しておくと、CLIがWorkerの公開鍵をピン留めします。その後は、Workerがオフラインのときでもイベントを暗号化できます。
+- **スクリプトまたはリレーから起動する:** Doorbellの場合は`leapmux automation fire`を、ペイロードを暗号化して預ける場合は`leapmux automation fire --seal`を実行してください。外部のWebhook送信元のそばで`leapmux automation relay`を実行すると、生の本文と署名ヘッダーをWorkerのピン留め済み公開鍵で暗号化し、Worker側で検証できるようにHubのメールボックスへ転送します。Workerがオンラインの間に一度そのWorkerへ接続しておくと、CLIがWorkerの公開鍵をピン留めします。その後は、Workerがオフラインのときでもイベントを暗号化できます。
 
 ## QuietとTell Meを選ぶ {#choose-quiet-or-tell-me}
 

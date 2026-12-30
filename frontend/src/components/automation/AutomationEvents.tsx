@@ -114,6 +114,7 @@ export const AutomationEvents: Component<AutomationEventsProps> = (props) => {
               {event => (
                 <WebhookEventFields
                   value={event()}
+                  faultAt={faultAt}
                   workerId={props.workerId}
                   automationId={props.automationId ?? ''}
                   eventId={key}

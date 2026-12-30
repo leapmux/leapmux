@@ -8,7 +8,7 @@ export function workerPushScope(workerId: string): string {
   return `/push-workers/${encodeURIComponent(workerId)}/`
 }
 
-/** Validates that a push notification deep link stays on the exact same LeapMux origin. */
+/** Validates that a push notification deep link stays on the same-origin LeapMux root tab route (`/` or `/?tab=<id>`). */
 export function sanitizePushTargetUrl(raw: unknown, origin: string): string {
   const fallback = `${origin}/`
   if (typeof raw !== 'string')
@@ -18,9 +18,25 @@ export function sanitizePushTargetUrl(raw: unknown, origin: string): string {
     return fallback
   try {
     const parsed = new URL(trimmed, origin)
-    if (parsed.origin !== origin || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:'))
+    if (
+      parsed.origin !== origin
+      || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')
+      || parsed.username !== ''
+      || parsed.password !== ''
+      || parsed.pathname !== '/'
+      || parsed.hash !== ''
+    ) {
       return fallback
-    return parsed.href
+    }
+    const keys = [...parsed.searchParams.keys()]
+    if (keys.length === 0)
+      return fallback
+    if (keys.length !== 1 || keys[0] !== 'tab')
+      return fallback
+    const tab = (parsed.searchParams.get('tab') ?? '').trim()
+    if (!tab)
+      return fallback
+    return `${origin}/?tab=${encodeURIComponent(tab)}`
   }
   catch {
     return fallback

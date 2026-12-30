@@ -1,7 +1,8 @@
 import type { Component } from 'solid-js'
 import type { WebhookDraft } from './automationForm'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, createUniqueId, Show } from 'solid-js'
 import { workerAutomation } from '~/api/workerRpc'
+import { LabeledField } from '~/components/common/LabeledField'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { PillGroup } from '~/components/common/PillGroup'
 import { AUTOMATION_DOORBELL_PATH, AUTOMATION_MAILBOX_PATH } from '~/generated/contracts/wire'
@@ -9,20 +10,30 @@ import { AutomationWebhookMode } from '~/generated/proto/leapmux/v1/automation_p
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { hubPageUrl } from '~/lib/hubSite'
 import { automationsStore } from '~/stores/automations.store'
+import { errorText } from '~/styles/shared.css'
 import * as styles from './automation.css'
 
-export const WebhookEventFields: Component<{
+export interface WebhookEventFieldsProps {
   value: WebhookDraft
   eventId: string
   automationId: string
   workerId: string
+  /** The fault of a value, by its key in the file. */
+  faultAt: (key: string) => string | undefined
   onChange: (patch: Partial<Omit<WebhookDraft, 'kind'>>) => void
-}> = (props) => {
+}
+
+export const WebhookEventFields: Component<WebhookEventFieldsProps> = (props) => {
+  const ids = { signatureHeader: createUniqueId(), maxRuns: createUniqueId() }
   const [generated, setGenerated] = createSignal('')
   const [configured, setConfigured] = createSignal<boolean>()
   const [working, setWorking] = createSignal(false)
   const [error, setError] = createSignal('')
   const mailbox = () => props.value.mode === AutomationWebhookMode.MAILBOX
+  const modeFault = () => props.faultAt('webhook.mode')
+  const signatureHeaderFault = () => props.faultAt('webhook.signature_header')
+  const maxRunsFault = () => props.faultAt('webhook.max_runs_per_hour')
+  const dedupFault = () => props.faultAt('webhook.dedup_window_seconds')
   const current = () => automationsStore.find(props.automationId)
   const state = () => current()?.automation.events.find(({ eventId }) => eventId === props.eventId)?.kind
   const saved = () => {
@@ -76,6 +87,9 @@ export const WebhookEventFields: Component<{
         onSelect={mode => props.onChange({ mode })}
         small
       />
+      <Show when={modeFault()}>
+        {text => <div role="alert" tabIndex={-1} data-fault class={errorText}>{text()}</div>}
+      </Show>
       <p class={styles.note}>
         {mailbox()
           ? 'The Hub queues sealed events for up to 24 hours while the Worker is offline.'
@@ -90,18 +104,49 @@ export const WebhookEventFields: Component<{
         )}
       </Show>
       <p class={styles.note}>{`Requires a bearer with the ${mailbox() ? 'automation:deposit' : 'automation:fire'} permission.`}</p>
-      <div class={styles.webhookRow}>
+      <div class={styles.row}>
         <Show when={mailbox()}>
-          <label class={styles.webhookField}>
-            Signature header
-            <input value={props.value.signatureHeader} placeholder="X-Hub-Signature-256" onInput={e => props.onChange({ signatureHeader: e.currentTarget.value })} />
-          </label>
+          <LabeledField
+            class={styles.webhookField}
+            label="Signature header"
+            error={signatureHeaderFault() ?? null}
+            errorId={ids.signatureHeader}
+          >
+            <input
+              aria-label="Signature header"
+              value={props.value.signatureHeader}
+              placeholder="X-Hub-Signature-256"
+              aria-invalid={signatureHeaderFault() !== undefined}
+              aria-describedby={signatureHeaderFault() === undefined ? undefined : ids.signatureHeader}
+              onInput={e => props.onChange({ signatureHeader: e.currentTarget.value })}
+            />
+          </LabeledField>
         </Show>
-        <label class={styles.webhookField}>
-          Max runs per hour
-          <input type="number" min={0} max={4294967295} value={props.value.maxRunsPerHour || ''} placeholder="12" onInput={e => props.onChange({ maxRunsPerHour: Math.min(4294967295, Math.max(0, Math.floor(e.currentTarget.valueAsNumber || 0))) })} />
-        </label>
+        <LabeledField
+          class={styles.webhookField}
+          label="Max runs per hour"
+          error={maxRunsFault() ?? null}
+          errorId={ids.maxRuns}
+        >
+          <input
+            aria-label="Max runs per hour"
+            type="number"
+            min={0}
+            max={4294967295}
+            value={props.value.maxRunsPerHour || ''}
+            placeholder="12"
+            aria-invalid={maxRunsFault() !== undefined}
+            aria-describedby={maxRunsFault() === undefined ? undefined : ids.maxRuns}
+            onInput={e => props.onChange({ maxRunsPerHour: Math.min(4294967295, Math.max(0, Math.floor(e.currentTarget.valueAsNumber || 0))) })}
+          />
+        </LabeledField>
       </div>
+      <Show when={!mailbox() && signatureHeaderFault()}>
+        {text => <div role="alert" tabIndex={-1} data-fault class={errorText}>{text()}</div>}
+      </Show>
+      <Show when={dedupFault()}>
+        {text => <div role="alert" tabIndex={-1} data-fault class={errorText}>{text()}</div>}
+      </Show>
       <Show when={mailbox() && props.value.signatureHeader.trim()}>
         <div class={styles.webhookRow}>
           <span>{hasSecret() ? 'Signing secret configured' : 'Signing secret required'}</span>

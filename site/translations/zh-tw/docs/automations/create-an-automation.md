@@ -3,7 +3,7 @@ title: "建立自動化"
 description: "在 LeapMux 中建立自動化：設定排程或檢查、新增隨機延遲或 Only if 條件、選擇 Quiet 或 Tell Me，並從命令列執行。"
 type: docs
 weight: 1
-source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
+source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 ---
 
 自動化會依排程、在檢查命令失敗時，或由您手動啟動時，在您的其中一台機器上啟動程式開發代理程式。本頁說明如何建立自動化，以及各項選項的運作方式。
@@ -71,9 +71,9 @@ source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
 
 - **Doorbell：**\ 傳送空白通知以喚醒在線上的 Worker。當自動化會自行讀取最新狀態（例如執行 `gh` 或 `git fetch`）時，請使用此模式。
 - **Sealed Mailbox：**\ 在將請求主體與標頭傳送至 Hub 之前，先以 Worker 的公開金鑰加密，因此 Hub 只會儲存密文，並在 Worker 離線時將事件排入佇列。每個 Worker 的信箱最多可保存 256 個待處理事件或 16 MiB。
-- **簽章機密資訊：**\ 每個 webhook 事件都可以在 Worker 上驗證 HMAC-SHA256 簽章。Worker 會將該機密資訊儲存在自動化 YAML 檔案之外。您可以在表單中管理，或使用 `leapmux automation webhook secret set`、`rotate` 與 `clear` 命令管理。
+- **簽章機密資訊：**\ 每個 **Sealed Mailbox** webhook 事件都可以在 Worker 上驗證 HMAC-SHA256 簽章（Doorbell 事件僅傳送空主體，不使用簽章機密資訊）。Worker 會將該機密資訊儲存在自動化 YAML 檔案之外。您可以在表單中管理，或使用 `leapmux automation webhook secret set`、`rotate` 與 `clear` 命令管理。
 - **速率限制與去除重複：**\ 在事件上設定 **Max runs per hour**，並附上來源端提供的傳送 ID 標頭，以防止重試時重複啟動執行。若要查看近期的傳送記錄，請執行 `leapmux automation webhook deliveries <automation>`。
-- **使用指令碼或中繼程式觸發：**\ 執行 `leapmux automation fire` 可觸發 Doorbell，執行 `leapmux automation fire --seal` 可加密並投遞酬載，或在外部 webhook 來源旁執行 `leapmux automation relay`，以自動驗證、密封並轉送事件。當 Worker 在線上時，先連線至該 Worker 一次，讓 CLI 釘選其公開金鑰；之後即使該 Worker 離線，也可以密封事件。
+- **使用指令碼或中繼程式觸發：**\ 執行 `leapmux automation fire` 可觸發 Doorbell，執行 `leapmux automation fire --seal` 可加密並投遞酬載，或在外部 webhook 來源旁執行 `leapmux automation relay`，使用該 Worker 釘選的公開金鑰密封原始主體與簽章標頭，並轉送至 Hub 信箱供 Worker 端驗證。當 Worker 在線上時，先連線至該 Worker 一次，讓 CLI 釘選其公開金鑰；之後即使該 Worker 離線，也可以密封事件。
 
 ## 選擇 Quiet 或 Tell Me {#choose-quiet-or-tell-me}
 

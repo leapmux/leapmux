@@ -143,6 +143,17 @@ func (r *runEnding) checkDecision(ctx context.Context, tx *sql.Tx, q *db.Queries
 	return nil
 }
 
+func automationRunAlertTitle(end runEnd) string {
+	switch {
+	case end.alert == leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT:
+		return "An Automation run reached its time limit"
+	case end.status == runInterrupted:
+		return "An Automation run was interrupted"
+	default:
+		return "An Automation run failed"
+	}
+}
+
 func (r *runEnding) givesAlert() bool {
 	return !r.run.EndedAt.Valid && r.end.alert != leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_UNSPECIFIED
 }
@@ -159,10 +170,11 @@ func (r *runEnding) close() {
 	if !r.run.EndedAt.Valid {
 		e.endTidyRun(r.run.ID)
 		e.noticeRun(leapmuxv1.AutomationNoticeKind_AUTOMATION_NOTICE_KIND_RUN_ENDED, r.run.AutomationID, r.run.ID)
-		if r.end.status == runFailed {
+		if r.givesAlert() {
 			e.svc.Notifications.Publish(notify.Event{
 				Kind: notify.AutomationFailure, Owner: e.svc.agentPublicationOwner(r.run.AgentID),
-				Title: "An Automation run failed", URL: notificationTabLink(r.run.AgentID), Tag: r.run.ID,
+				Title: automationRunAlertTitle(r.end), Body: shellwrap.CleanOutput([]byte(r.end.failure)),
+				URL: notificationTabLink(r.run.AgentID), Tag: r.run.ID,
 			})
 		}
 	}

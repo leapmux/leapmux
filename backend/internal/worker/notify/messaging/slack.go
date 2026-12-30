@@ -13,9 +13,22 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/notify"
 )
 
+const (
+	defaultSlackCallbackTimeout = 2500 * time.Millisecond
+	replyTimeout                = 2 * time.Second
+)
+
 type slackAdapter struct {
 	transport
-	config *v1.MessagingChannelConfig
+	config          *v1.MessagingChannelConfig
+	callbackTimeout time.Duration
+}
+
+func (a slackAdapter) resolveTimeout() time.Duration {
+	if a.callbackTimeout > 0 {
+		return a.callbackTimeout
+	}
+	return defaultSlackCallbackTimeout
 }
 
 type slackResult struct {
@@ -125,33 +138,61 @@ func (a slackAdapter) listen(ctx context.Context, handler listener) error {
 		if envelope.ID == "" {
 			continue
 		}
-		callbackCtx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+		callbackCtx, cancel := context.WithTimeout(ctx, a.resolveTimeout())
 		if err := handler.check(callbackCtx); err != nil {
 			cancel()
 			return err
 		}
 		final := true
+		var replyText, destination, userID string
 		if envelope.Type == "interactive" && len(envelope.Payload.Actions) == 1 {
-			destination := envelope.Payload.Channel.ID
+			destination = envelope.Payload.Channel.ID
 			if destination == "" {
 				destination = envelope.Payload.Container.ChannelID
 			}
+			userID = envelope.Payload.User.ID
 			result := handler.resolve(callbackCtx, Callback{
-				Token: envelope.Payload.Actions[0].Value, UserID: envelope.Payload.User.ID, DestinationID: destination,
+				Token: envelope.Payload.Actions[0].Value, UserID: userID, DestinationID: destination,
 			})
 			final = result.Final
+			replyText = result.Message
 		}
 		if final && callbackCtx.Err() == nil {
-			if err := handler.check(callbackCtx); err == nil {
-				err = wsjson.Write(callbackCtx, socket, map[string]string{"envelope_id": envelope.ID})
+			if err := handler.check(callbackCtx); err != nil {
 				cancel()
-				if err != nil {
-					return errors.New("the Slack Socket Mode acknowledgement failed")
-				}
-				continue
+				return err
 			}
+			if err := wsjson.Write(callbackCtx, socket, map[string]string{"envelope_id": envelope.ID}); err != nil {
+				cancel()
+				return errors.New("the Slack Socket Mode acknowledgement failed")
+			}
+			cancel()
+			if replyText != "" && destination != "" && userID != "" {
+				if err := a.sendEphemeral(ctx, handler, destination, userID, replyText); err != nil {
+					return err
+				}
+			}
+			continue
 		}
 		cancel()
+		if err := a.sendEphemeral(ctx, handler, destination, userID, replyText); err != nil {
+			return err
+		}
 	}
 	return ctx.Err()
+}
+
+func (a slackAdapter) sendEphemeral(ctx context.Context, handler listener, channel, user, text string) error {
+	replyCtx, stopReply := context.WithTimeout(ctx, replyTimeout)
+	defer stopReply()
+	if err := handler.check(replyCtx); err != nil {
+		return err
+	}
+	if text == "" || channel == "" || user == "" {
+		return nil
+	}
+	_, _ = a.slack(replyCtx, "chat.postEphemeral", a.config.GetBotToken(), map[string]any{
+		"channel": channel, "user": user, "text": text,
+	})
+	return nil
 }

@@ -3,7 +3,7 @@ title: "Créer une automatisation"
 description: "Créez une automatisation : calendrier ou vérification, délai aléatoire, condition Only if, mode Quiet ou Tell Me, et exécution depuis la CLI."
 type: docs
 weight: 1
-source_blob: 1233b11b616a61951b8758d8e13a57de123f249a
+source_blob: f8f3f01897f8f95258356fb2c5e0c8646bae9436
 ---
 
 Une automatisation démarre un agent de programmation sur l’une de vos machines selon un calendrier, lorsqu’une commande de vérification échoue ou lorsque vous la lancez vous-même. Cette page montre comment en créer une et comment fonctionnent ses options.
@@ -71,9 +71,9 @@ Un événement webhook démarre une automatisation lorsqu’un script externe, u
 
 - **Doorbell :** envoie une notification vide pour réveiller un Worker en ligne. Utilisez ce mode lorsque l’automatisation lit elle-même l’état le plus récent (par exemple en exécutant `gh` ou `git fetch`).
 - **Sealed Mailbox :** chiffre le corps et les en-têtes de la requête avec la clé publique du Worker avant de les envoyer au Hub : le Hub ne stocke donc que du texte chiffré et met les événements en file d’attente pendant que le Worker est hors ligne. Chaque boîte aux lettres de Worker contient au maximum 256 événements en attente ou 16 Mio.
-- **Secret de signature :** chaque événement webhook peut vérifier une signature HMAC-SHA256 sur le Worker. Le Worker stocke ce secret en dehors du fichier YAML de l’automatisation. Gérez-le dans le formulaire ou avec `leapmux automation webhook secret set`, `rotate` et `clear`.
+- **Secret de signature :** chaque événement webhook **Sealed Mailbox** peut vérifier une signature HMAC-SHA256 sur le Worker (les événements Doorbell ont un corps vide et n’utilisent pas de secret de signature). Le Worker stocke ce secret en dehors du fichier YAML de l’automatisation. Gérez-le dans le formulaire ou avec `leapmux automation webhook secret set`, `rotate` et `clear`.
 - **Limitation de débit et déduplication :** définissez **Max runs per hour** sur l’événement et envoyez un en-tête contenant l’ID de livraison du producteur afin d’éviter les exécutions en double lors des nouvelles tentatives. Consultez les livraisons récentes avec `leapmux automation webhook deliveries <automation>`.
-- **Déclencher depuis un script ou un relais :** exécutez `leapmux automation fire` pour un événement Doorbell, `leapmux automation fire --seal` pour chiffrer et déposer une charge utile, ou `leapmux automation relay` à côté d’un producteur de webhooks externe pour vérifier, sceller et transférer automatiquement les événements. Connectez-vous une fois au Worker pendant qu’il est en ligne afin que la CLI épingle sa clé publique ; vous pourrez ensuite sceller des événements même lorsque le Worker est hors ligne.
+- **Déclencher depuis un script ou un relais :** exécutez `leapmux automation fire` pour un événement Doorbell, `leapmux automation fire --seal` pour chiffrer et déposer une charge utile, ou `leapmux automation relay` à côté d’un producteur de webhooks externe pour sceller le corps brut et l’en-tête de signature avec la clé publique épinglée du Worker et les transférer vers la boîte aux lettres du Hub afin qu’ils soient vérifiés côté Worker. Connectez-vous une fois au Worker pendant qu’il est en ligne afin que la CLI épingle sa clé publique ; vous pourrez ensuite sceller des événements même lorsque le Worker est hors ligne.
 
 ## Choisir Quiet ou Tell Me {#choose-quiet-or-tell-me}
 

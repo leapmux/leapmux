@@ -70,9 +70,9 @@ A webhook event starts an Automation when an external script, CI job, or service
 
 - **Doorbell:** Sends an empty notification to wake an online Worker. Use it when the Automation reads the latest state itself (for example, running `gh` or `git fetch`).
 - **Sealed Mailbox:** Encrypts the request body and headers to the Worker's public key before sending them to the Hub, so the Hub stores only ciphertext and queues events while the Worker is offline. Each Worker mailbox holds up to 256 pending events or 16 MiB.
-- **Signing secret:** Each webhook event can verify an HMAC-SHA256 signature on the Worker. The Worker stores the secret outside the Automation YAML. Manage it in the form or with `leapmux automation webhook secret set`, `rotate`, and `clear`.
+- **Signing secret:** Each **Sealed Mailbox** webhook event can verify an HMAC-SHA256 signature on the Worker (Doorbell events carry an empty body and do not use signing secrets). The Worker stores the secret outside the Automation YAML. Manage it in the form or with `leapmux automation webhook secret set`, `rotate`, and `clear`.
 - **Rate limits and deduplication:** Set **Max runs per hour** on the event, and send a producer delivery ID header to prevent duplicate runs on retries. Inspect recent deliveries with `leapmux automation webhook deliveries <automation>`.
-- **Trigger from a script or relay:** Run `leapmux automation fire` for a Doorbell, `leapmux automation fire --seal` to encrypt and deposit a payload, or `leapmux automation relay` beside an external webhook producer to verify, seal, and forward events automatically. Connect to the Worker once while it is online so the CLI pins its public key; you can then seal events even while the Worker is offline.
+- **Trigger from a script or relay:** Run `leapmux automation fire` for a Doorbell, `leapmux automation fire --seal` to encrypt and deposit a payload, or `leapmux automation relay` beside an external webhook producer to seal the raw body and signature header to the Worker's pinned public key and forward them to the Hub mailbox for Worker-side verification. Connect to the Worker once while it is online so the CLI pins its public key; you can then seal events even while the Worker is offline.
 
 ## Choose Quiet or Tell Me
 
