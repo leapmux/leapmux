@@ -4,10 +4,11 @@ import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import * as solidDnd from '@thisbeyond/solid-dnd'
+import { useDragDropContext } from '@thisbeyond/solid-dnd'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMobileOverlayState } from '~/components/shell/MobileLayout'
+import { SectionDragProvider } from '~/components/shell/SectionDragContext'
 import { TabBar } from '~/components/shell/TabBar'
 import * as tabBarStyles from '~/components/shell/TabBar.css'
 import * as terminalStatusStyles from '~/components/shell/terminalStatus.css'
@@ -21,6 +22,8 @@ import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmu
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
+import { attachDragActivators } from '~/lib/dragActivators'
+import { createGuardedDraggableRow } from '~/lib/dragRow'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
@@ -36,52 +39,6 @@ import { setupHost } from '~/test-support/devtools'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
 import { reasonOf } from '~/test-support/tooltipReason'
-
-// Mock solid-dnd to avoid DragDropProvider context requirement. The sortable
-// mock exposes the contract the strip now relies on — `.ref` for node-only
-// registration and a `dragActivators` getter — plus one press spy per row, so
-// tests can assert WHERE activation reaches: the guarded row body or the raw
-// grip. `isActiveDraggable` is signal-backed so a test can flip a row into
-// (and out of) a drag and the row's reactive effects follow. `createdSortables`
-// collects the mocks for exactly that.
-vi.mock('@thisbeyond/solid-dnd', async () => {
-  const { vi } = await import('vitest')
-  const { createSignal } = await import('solid-js')
-  const createdSortables: Array<{ data: Record<string, unknown> | undefined, ref: ReturnType<typeof vi.fn>, onPointerdown: ReturnType<typeof vi.fn>, setIsActiveDraggable: (v: boolean) => void }> = []
-  const createdDroppables: Array<{ id: string, data: Record<string, unknown> | undefined }> = []
-  return {
-    createdSortables,
-    createdDroppables,
-    createSortable: (_id: string, data?: Record<string, unknown>) => {
-      const onPointerdown = vi.fn()
-      const [isActiveDraggable, setIsActiveDraggable] = createSignal(false)
-      const sortable = {
-        data,
-        ref: vi.fn(),
-        get isActiveDraggable() {
-          return isActiveDraggable()
-        },
-        setIsActiveDraggable,
-        transform: undefined,
-        onPointerdown,
-        get dragActivators() {
-          return { onPointerdown }
-        },
-      }
-      createdSortables.push(sortable)
-      return sortable
-    },
-    createDroppable: (id: string, data?: Record<string, unknown>) => {
-      createdDroppables.push({ id, data })
-      return () => {}
-    },
-    createDraggable: () => () => {},
-    SortableProvider: (props: any) => <>{props.children}</>,
-    // The real helper answers `{}` for a no-op transform and never undefined;
-    // the guarded row projects `transform` out of whatever it returns.
-    maybeTransformStyle: () => ({}),
-  }
-})
 
 const updateUserSetting = vi.hoisted(() => vi.fn(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
   value: {
@@ -105,13 +62,6 @@ vi.mock('~/api/clients', async (importOriginal) => {
     },
   }
 })
-
-// Mock TabDragContext
-vi.mock('~/components/shell/TabDragContext', () => ({
-  useTabDrag: () => {
-    throw new Error('not in provider')
-  },
-}))
 
 function dispatchTouchTap(el: HTMLElement, pointerId: number, clientX = 60, clientY = 20) {
   el.dispatchEvent(new PointerEvent('pointerdown', {
@@ -263,10 +213,9 @@ vi.mock('~/components/common/DropdownMenu', async (importOriginal) => {
 vi.mock('~/components/shell/TabBar.css', () => ({
   tabBar: 'tabBar',
   tabList: 'tabList',
-  tabListDropTarget: 'tabListDropTarget',
   tab: 'tab',
   selectTab: 'selectTab',
-  tabDragging: 'tabDragging',
+  arrange: 'arrange',
   tabIcon: 'tabIcon',
   tabText: 'tabText',
   attentionModeIndicator: 'attentionModeIndicator',
@@ -345,27 +294,6 @@ function makeTab(type: Tab['type'], id: string, title?: string): Tab {
 
 function getBrowserPrefs() {
   return loadBrowserPrefs() as Record<string, unknown>
-}
-
-/** A bubbled pointer press of one type, targeted wherever it is dispatched. */
-function pointerPress(pointerType: string): PointerEvent {
-  return pointerEvent('pointerdown', { pointerType })
-}
-
-interface MockSortable {
-  data: Record<string, unknown> | undefined
-  ref: ReturnType<typeof vi.fn>
-  onPointerdown: ReturnType<typeof vi.fn>
-  setIsActiveDraggable: (v: boolean) => void
-}
-
-/** The sortable mocks the solid-dnd mock collected from the current render. */
-function createdSortables(): MockSortable[] {
-  return (solidDnd as unknown as { createdSortables: MockSortable[] }).createdSortables
-}
-
-function createdDroppables(): Array<{ id: string, data: Record<string, unknown> | undefined }> {
-  return (solidDnd as unknown as { createdDroppables: Array<{ id: string, data: Record<string, unknown> | undefined }> }).createdDroppables
 }
 
 beforeEach(() => {
@@ -1431,6 +1359,7 @@ describe('tabBar tooltip mode', () => {
  */
 describe('tabBar mobile variant', () => {
   interface MobileOpts {
+    tabItemOps?: import('~/stores/tab.types').TabItemOps
     onSelect?: (tab: Tab) => void
     onClose?: (tab: Tab) => void
     onRename?: (tab: Tab, title: string) => void
@@ -1461,6 +1390,7 @@ describe('tabBar mobile variant', () => {
             ? tabs()
             : tabs}
           activeTabKey={activeTabKey}
+          tabItemOps={opts.tabItemOps}
           {...(opts.archived !== undefined
             ? { archived: opts.archived }
             : {})}
@@ -1974,11 +1904,12 @@ describe('tabBar mobile variant', () => {
     expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
   })
 
-  it('sheet rows carry an always-on drag grip', () => {
+  it('omits grips from the sheet and preserves both rows', () => {
     renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
 
     fireEvent.click(screen.getByTestId('tab-chip'))
-    expect(screen.getAllByTestId('tab-sheet-drag-handle')).toHaveLength(2)
+    expect(screen.getAllByTestId('tab-sheet-row')).toHaveLength(2)
+    expect(screen.queryByTestId('tab-sheet-drag-handle')).toBeNull()
   })
 
   it('the sheet row menu\'s Rename item renames the tab through onRename', () => {
@@ -2306,160 +2237,114 @@ describe('tabBar mobile variant', () => {
     expect(onRename).not.toHaveBeenCalled()
   })
 
-  it('ignores click and double-click on the mobile sheet DragHandle', () => {
-    const onSelect = vi.fn()
-    const onRename = vi.fn()
-    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onSelect, onRename })
-
+  it('opens the sidebar at the current tab and closes the sheet', () => {
+    const onLocateTab = vi.fn()
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { tabItemOps: { onLocateTab } })
     fireEvent.click(screen.getByTestId('tab-chip'))
-    const grip = nthOf(screen.getAllByTestId('tab-sheet-drag-handle'), 1)
-
-    fireEvent.click(grip, { detail: 1 })
-    expect(onSelect).not.toHaveBeenCalled()
-
-    fireEvent.dblClick(grip)
-    expect(screen.queryByTestId('tab-rename-input')).toBeNull()
-    expect(onRename).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('tab-sheet-arrange'))
+    expect(onLocateTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1' }))
+    expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
   })
 })
 
-/**
- * The desktop strip keeps whole-row mouse dragging, but touch activation now
- * lives on the grip alone — see `rowBodyActivators`. The mocked
- * sortable carries a press spy per row, so these tests assert the split
- * itself, not just the affordance's presence.
- */
-describe('tabBar strip drag handles', () => {
-  beforeEach(() => {
-    createdSortables().length = 0
-    createdDroppables().length = 0
-  })
-
-  it('gives the drag the tile and the live pinned state of each row', () => {
-    const [tabs, setTabs] = createSignal<Tab[]>([
-      { ...makeTab(TabType.AGENT, 'a1', 'Agent Olivia'), pinned: true },
-      makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
-    ])
-    render(() => (
-      <PreferencesProvider>
-        <TabBar {...defaultProps} tabs={tabs()} activeTabKey={`${TabType.AGENT}:a1`} />
-      </PreferencesProvider>
-    ))
-    expect(createdDroppables()).toContainEqual({
-      id: `tabbar-zone:${defaultProps.tileId}`,
-      data: { workspaceId: defaultProps.workspaceId },
-    })
-    const [agent, terminal] = createdSortables()
-    expect(agent?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: true })
-    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: false })
-
-    setTabs(prev => prev.map(tab => ({ ...tab, pinned: true })))
-
-    expect(createdSortables(), 'the pin remounts no row').toHaveLength(2)
-    expect(terminal?.data).toEqual({ tileId: defaultProps.tileId, workspaceId: defaultProps.workspaceId, pinned: true })
-  })
-
-  it('renders a grip on every desktop tab row', () => {
-    render(() => (
-      <PreferencesProvider>
+it.each(['desktop', 'mobile'] as const)('keeps real tabs outside drag registration and activation on %s', async (layout) => {
+  const tabs = [makeTab(TabType.AGENT, 'a', 'Agent A'), makeTab(TabType.TERMINAL, 'b', 'Terminal B')]
+  const mobile = createMobileOverlayState()
+  if (layout === 'mobile')
+    mobile.toggleSheet()
+  let dragState!: NonNullable<ReturnType<typeof useDragDropContext>>[0]
+  let probe!: HTMLElement
+  function DragProbe() {
+    dragState = useDragDropContext()![0]
+    const drag = createGuardedDraggableRow('probe', {}, 'both')
+    attachDragActivators(() => probe, drag.bodyActivators, { touch: 'block' })
+    return (
+      <div
+        ref={(el) => {
+          probe = el
+          el.getBoundingClientRect = () => new DOMRect(0, 100, 100, 20)
+          drag.ref(el)
+        }}
+      />
+    )
+  }
+  render(() => (
+    <PreferencesProvider>
+      <SectionDragProvider sections={() => []} onMoveSection={noop} onMoveSectionServer={noop}>
         <TabBar
           {...defaultProps}
-          tabs={[
-            makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
-            makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
-          ]}
-          activeTabKey={`${TabType.AGENT}:a1`}
+          tabs={tabs}
+          activeTabKey={tabKey(tabs[0]!)}
+          {...(layout === 'mobile' && {
+            mobile: {
+              overlay: mobile.overlay,
+              onCloseSheet: mobile.closeSheet,
+              onToggleSheet: mobile.toggleSheet,
+              onToggleDrawer: mobile.toggleDrawer,
+            },
+          })}
         />
-      </PreferencesProvider>
-    ))
-
-    expect(screen.getAllByTestId('tab-drag-handle')).toHaveLength(2)
-  })
-
-  it('registers rows via .ref and splits activation: body mouse-only, grip raw', async () => {
-    render(() => (
-      <PreferencesProvider>
-        <TabBar
-          {...defaultProps}
-          tabs={[
-            makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
-            makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
-          ]}
-          activeTabKey={`${TabType.AGENT}:a1`}
-        />
-      </PreferencesProvider>
-    ))
-    await flush()
-
-    const rows = screen.getAllByTestId('tab')
-    const grips = screen.getAllByTestId('tab-drag-handle')
-    const sortables = createdSortables()
-    expect(sortables).toHaveLength(2)
-    // Node registration goes through .ref — the call form would attach the
-    // sensor activators wholesale, which is exactly what the split avoids.
-    expect(nthOf(sortables, 0).ref).toHaveBeenCalledWith(rows[0])
-
-    const presses = () => sortables.reduce((sum, s) => sum + s.onPointerdown.mock.calls.length, 0)
-    // A touch press on the row body never reaches the sensor: it belongs to
-    // the scroller and the long-press menu.
-    nthOf(rows, 0).dispatchEvent(pointerPress('touch'))
-    expect(presses()).toBe(0)
-    // The grip carries the raw activators. A touch press forwards from the
-    // grip and is skipped again where it BUBBLES into the row body — exactly
-    // one activation for a finger.
-    nthOf(grips, 0).dispatchEvent(pointerPress('touch'))
-    expect(presses()).toBe(1)
-    // A mouse press on the grip forwards from the grip alone: the guarded
-    // body skips presses whose target is the grip, so one press activates
-    // the sensor exactly once no matter the pointer type.
-    nthOf(grips, 0).dispatchEvent(pointerPress('mouse'))
-    expect(presses()).toBe(2)
-    // The guarded body forwards a mouse press that starts on the row itself:
-    // the desktop drag path.
-    nthOf(rows, 0).dispatchEvent(pointerPress('mouse'))
-    expect(presses()).toBe(3)
-  })
+        <DragProbe />
+      </SectionDragProvider>
+    </PreferencesProvider>
+  ))
+  await flush()
+  const scope = layout === 'mobile' ? within(screen.getByTestId('tab-sheet')) : screen
+  const rows = scope.getAllByRole('tab')
+  expect(rows).toHaveLength(2)
+  expect(Object.keys(dragState.draggables)).toEqual(['probe'])
+  expect(Object.keys(dragState.droppables)).toEqual([])
+  const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(rows[1]!)
+  try {
+    for (const pointerType of ['mouse', 'touch']) {
+      rows[0]!.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 20, pointerType }))
+      document.dispatchEvent(pointerEvent('pointermove', { x: 70, y: 20, pointerType }))
+      expect(dragState.active.draggable).toBeNull()
+      document.dispatchEvent(pointerEvent('pointerup', { x: 70, y: 20, pointerType }))
+    }
+    probe.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 110 }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 70, y: 20 }))
+    expect(dragState.active.draggable?.id).toBe('probe')
+    expect(dragState.active.droppable).toBeNull()
+    document.dispatchEvent(pointerEvent('pointerup', { x: 70, y: 20 }))
+  }
+  finally {
+    hit.mockRestore()
+  }
 })
 
-/**
- * A drag that ends on its own row must not also fire the row's click: the
- * workspace rows guard this, and the unified tab row guards it the same way.
- */
-describe('tabBar click after drag', () => {
-  beforeEach(() => {
-    createdSortables().length = 0
+it('offers arrangement for a selected real tab and opens its drawer after closing the sheet', () => {
+  const drafts = createDraftTabStore()
+  const tabs = [makeTab(TabType.AGENT, 'agent', 'Agent A')]
+  drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws-1' }, tabs, 'agent')
+  const mobile = createMobileOverlayState()
+  mobile.toggleSheet()
+  const locate = vi.fn(() => {
+    expect(mobile.overlay()).toBe('none')
+    mobile.openDrawer('left')
   })
-
-  it('suppresses the click that follows a drag, exactly once', async () => {
-    const onSelect = vi.fn()
-    render(() => (
-      <PreferencesProvider>
-        <TabBar
-          {...defaultProps}
-          onSelect={onSelect}
-          tabs={[
-            makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
-            makeTab(TabType.TERMINAL, 't1', 'Terminal Liam'),
-          ]}
-          activeTabKey={`${TabType.TERMINAL}:t1`}
-        />
-      </PreferencesProvider>
-    ))
-    await flush()
-
-    // Flip the row into a drag and back out — the state a real drag is in
-    // when the pointer lifts and the browser fires the click.
-    nthOf(createdSortables(), 0).setIsActiveDraggable(true)
-    nthOf(createdSortables(), 0).setIsActiveDraggable(false)
-    await flush()
-
-    fireEvent.click(nthOf(screen.getAllByTestId('tab'), 0))
-    expect(onSelect, 'the click right after a drag is the drag\'s, not a selection').not.toHaveBeenCalled()
-
-    fireEvent.click(nthOf(screen.getAllByTestId('tab'), 0))
-    expect(onSelect, 'the suppression lasts exactly one click').toHaveBeenCalledOnce()
-    expect(onSelect.mock.calls[0]?.[0].id).toBe('a1')
-  })
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={tabs}
+        activeTabKey={tabKey(tabs[0]!)}
+        launcher={{ drafts } as unknown as Launcher}
+        tabItemOps={{ onLocateTab: locate }}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  expect(screen.queryByTestId('tab-sheet-arrange')).toBeNull()
+  drafts.selectReal('tile-1')
+  fireEvent.click(screen.getByTestId('tab-sheet-arrange'))
+  expect(locate).toHaveBeenCalledExactlyOnceWith(tabs[0])
+  expect(mobile.overlay()).toBe('left')
 })
 
 it('roves over local and real items without activating or making the draft draggable', () => {

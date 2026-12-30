@@ -7,7 +7,7 @@ import { WorkspaceTabTree } from '~/components/workspace/WorkspaceTabTree'
 import { createWorkspaceTree } from '~/components/workspace/workspaceTree'
 
 export interface TestWorkspaceTabTreeProps extends Omit<WorkspaceTabTreeProps, 'tree'>,
-  Pick<WorkspaceTreeInputs, 'tileOrder' | 'resolvePendingReason' | 'isWorkerKnownOnline'>,
+  Pick<WorkspaceTreeInputs, 'resolvePendingReason' | 'isWorkerKnownOnline'>,
   Partial<Pick<PlaceActions, 'branchActions' | 'startActions'>> {
   isLocalWorkerFn: (workerId: string) => boolean
 }

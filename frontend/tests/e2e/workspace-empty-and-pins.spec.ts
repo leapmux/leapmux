@@ -1,15 +1,17 @@
+import type { Locator } from '@playwright/test'
 import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { callHub, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevateSessionViaAPI, listWorkersViaAPI, loginViaAPI, openAgentViaAPI, TEST_NEWUSER_PASSWORD, trackCreatedWorkspaces } from './helpers/api'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter } from './helpers/drag'
 import { withExtraClients } from './helpers/multiClient'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { PHONE_METRICS } from './helpers/touch'
-import { activeWorkspaceId, branchGroupRow, clickBranchMenuItem, createEmptyWorkspace, directoryGroupRow, expectPlacePinned, expectPrimaryDirectory, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, setWorkingDir, stableBox, tabById, visibleLauncher, waitForActiveTabContext, waitForWorker, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, archiveWorkspaceViaUI, branchGroupRow, clickBranchMenuItem, clickWorkspaceMenuItem, createEmptyWorkspace, directoryGroupRow, expandSidebarSection, expandWorkspaceRow, expectPlacePinned, expectPrimaryDirectory, expectSidebarBadgeAtRight, expectSidebarBadgeOverlay, gotoWorkspace, loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, selectWorkspace, setWorkingDir, sidebarLeafIds, sidebarLeaves, sidebarSectionHeader, stableBox, tabById, visibleLauncher, waitForActiveTabContext, waitForWorker, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createUserEventsHold } from './helpers/userEventsHold'
 import { closeNativeAgentAndWait } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
@@ -90,11 +92,12 @@ test('shows a workspace of a user without a Worker and shares the pin without pu
           await clickBranchMenuItem(branchGroupRow(page), 'Pin Checkout')
           await expectPlacePinned(branchGroupRow(page))
           await clickBranchMenuItem(branchGroupRow(peer), 'Pin Checkout')
-          await expectPlacePinned(branchGroupRow(peer))
+          // The peer lacks the first pin's layout revision until the stream resumes.
         }
         finally {
           membership.release()
         }
+        await expectPlacePinned(branchGroupRow(peer))
         const state = await callHub<{ snapshot?: { workspaces?: Array<{ workspaceId?: string, pins?: Array<{ workerId?: string }> }> } }>(
           hubUrl,
           'LayoutService/GetLayoutSnapshot',
@@ -203,7 +206,7 @@ processTest.describe('pinned folders on a phone', () => {
     await closeNativeAgentAndWait({ leapmuxServer: server }, authenticatedWorkspace.agentId)
     await closeNativeAgentAndWait({ leapmuxServer: server }, otherAgentId)
     const workspace = workspaceRow(page, authenticatedWorkspace.workspaceId)
-    await expectSidebarBadgeAtRight(workspace, workspace.getByText('No tabs', { exact: true }))
+    await expectSidebarBadgeAtRight(workspace, workspace.getByText('No tabs', { exact: true }), workspace.getByTestId('workspace-drag-handle'))
     const onlinePin = await stableBox(pin)
     const onlinePlus = await stableBox(plus)
     await expect(badge).toHaveCount(0)
@@ -216,6 +219,10 @@ processTest.describe('pinned folders on a phone', () => {
       await expect(badge).toBeVisible()
       const offlineBadge = await stableBox(badge)
       expect(offlineBadge.x + offlineBadge.width).toBeCloseTo(onlinePlus.x + onlinePlus.width)
+      const labels = await folders.evaluateAll(rows => rows.map(row => row.getAttribute('data-place')))
+      await folders.nth(1).press('Alt+ArrowUp')
+      await expect.poll(() => folders.evaluateAll(rows => rows.map(row => row.getAttribute('data-place')))).toEqual(labels.toReversed())
+      await expect(page.getByRole('status').filter({ hasText: 'Location moved.' })).toBeVisible()
       await testInfo.attach('offline-folder', { body: await folder.screenshot(), contentType: 'image/png' })
     }
     finally {
@@ -249,6 +256,13 @@ processTest('retains a last-known checkout while offline and resolves its new br
     await testInfo.attach('workspace-no-tabs', { body: await row.screenshot(), contentType: 'image/png' })
     const checkout = branchGroupRow(page)
     await expect(checkout).toContainText('main')
+    const cli = await mintCLITokenForAdmin(server)
+    await runCLI(cli, ['terminal', 'open', '--worker', server.workerId, '--workspace', workspaceId, '--dir', createTestDirectory('offline-pin-peer-'), '--title', 'Folder peer'])
+    const folder = directoryGroupRow(workspaceChildren(page, workspaceId))
+    await expect(folder.getByTestId('sidebar-location-drag-handle')).toBeAttached()
+    const placeOrder = () => checkout.or(folder).evaluateAll(rows => rows.map(row => row.getAttribute('data-place')))
+    const before = await placeOrder()
+    expect(before).toHaveLength(2)
     await stopWorker(server)
     await waitForWorkerOffline(server)
     await expect(checkout).toContainText('main')
@@ -260,10 +274,14 @@ processTest('retains a last-known checkout while offline and resolves its new br
     await testInfo.attach('offline-checkout-hover', { body: await checkout.screenshot(), contentType: 'image/png' })
     await expect(page.getByTestId('tab-tree-unavailable-pin').filter({ visible: true })).toHaveCount(0)
     await expect(checkout.getByRole('button', { name: 'New Tab Here' })).toHaveCount(0)
+    await checkout.press('Alt+ArrowDown')
+    await expect(page.getByRole('status').filter({ hasText: 'Location moved.' })).toBeVisible()
+    await expect.poll(placeOrder).toEqual(before.toReversed())
     git(repo, ['switch', '-c', 'reconnected'])
     await restartWorker(server)
     await expect(checkout).toContainText('reconnected')
     await expect(badge).toHaveCount(0)
+    await expect.poll(placeOrder).toEqual(before.toReversed())
     await stopWorker(server)
     await waitForWorkerOffline(server)
     await page.reload()
@@ -271,6 +289,7 @@ processTest('retains a last-known checkout while offline and resolves its new br
     await expect(offline).toContainText('Pinned location')
     await expect(offline.getByText('Offline', { exact: true })).toBeVisible()
     await expect(offline).not.toContainText('Loading')
+    await expect(offline.getByTestId('sidebar-location-drag-handle')).toHaveCount(0)
     await offline.hover()
     await offline.getByTestId('unavailable-pin-menu').click()
     await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click()
@@ -314,5 +333,86 @@ processTest('opens Agent and Terminal configuration from an offline tab without 
   finally {
     await ensureWorkerOnline(server)
     await deleteWorkspaceViaAPI(server.hubUrl, server.adminToken, workspaceId)
+  }
+})
+
+processTest('orders known archived locations and rows offline and preserves both on restore', async ({ browser, page, separateHubWorker: server }) => {
+  await ensureWorkerOnline(server)
+  const { hubUrl, adminToken, workerId } = server
+  const workspaceId = await createWorkspaceViaAPI(hubUrl, adminToken, 'Offline order')
+  try {
+    const firstFolder = createTestDirectory('sidebar-a-')
+    const secondFolder = createTestDirectory('sidebar-b-')
+    const cli = await mintCLITokenForAdmin(server)
+    const open = async (dir: string, title: string) => (await runCLI(cli, [
+      'terminal',
+      'open',
+      '--worker',
+      workerId,
+      '--workspace',
+      workspaceId,
+      '--dir',
+      dir,
+      '--title',
+      title,
+    ]) as { id: string }).id
+    const first = await open(firstFolder, 'First')
+    const second = await open(firstFolder, 'Second')
+    const third = await open(secondFolder, 'Third')
+    await gotoWorkspace(page, adminToken, workspaceId)
+    const headers = workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group')
+    const order = () => sidebarLeafIds(page, workspaceId)
+    await expect.poll(order).toEqual([first, second, third])
+    await expect(headers.first().getByTestId('sidebar-location-drag-handle')).toHaveCount(1)
+    await archiveWorkspaceViaUI(page, workspaceId)
+    await expandWorkspaceRow(page, workspaceId)
+    await expect(headers).toHaveCount(2)
+    await stopWorker(server)
+    await waitForWorkerOffline(server)
+    const changed = async (row: Locator, expected: string[]) => {
+      const [save] = await Promise.all([
+        page.waitForResponse(resp => resp.url().endsWith('.LayoutService/ExecuteLayoutCommands')),
+        row.press('Alt+ArrowUp'),
+        expect.poll(order).toEqual(expected),
+      ])
+      expect(save.ok()).toBe(true)
+    }
+    await withExtraClients(browser, server, 1, async ([cold]) => {
+      await loginViaToken(cold, adminToken)
+      await cold.goto('/')
+      await expandSidebarSection(sidebarSectionHeader(cold, 'workspaces_archived'))
+      await selectWorkspace(cold, workspaceId)
+      await expandWorkspaceRow(cold, workspaceId)
+      const coldTree = workspaceChildren(cold, workspaceId)
+      await expect(coldTree.getByTestId('tab-tree-pending-group')).toBeVisible()
+      await expect(coldTree.getByTestId('sidebar-location-drag-handle')).toHaveCount(0)
+      await expect(coldTree.getByTestId('sidebar-tab-drag-handle')).toHaveCount(0)
+      const coldLeaves = sidebarLeaves(cold, workspaceId)
+      await expect(coldLeaves).toHaveCount(3)
+      const coldOrder = await sidebarLeafIds(cold, workspaceId)
+      const coldWrites: string[] = []
+      cold.on('request', (request) => {
+        if (request.url().endsWith('.LayoutService/ExecuteLayoutCommands'))
+          coldWrites.push(request.url())
+      })
+      await coldLeaves.nth(1).press('Alt+ArrowUp')
+      expect(await sidebarLeafIds(cold, workspaceId)).toEqual(coldOrder)
+      expect(coldWrites).toEqual([])
+
+      await changed(sidebarLeaves(page, workspaceId).nth(1), [second, first, third])
+      await expect(headers.nth(1).getByTestId('sidebar-location-drag-handle')).toHaveCount(1)
+      await changed(headers.nth(1).getByRole('button', { name: 'Toggle Group' }), [third, second, first])
+      await expect(coldTree.getByTestId('tab-tree-pending-group')).toBeVisible()
+      expect(coldWrites).toEqual([])
+      await ensureWorkerOnline(server)
+      await expect.poll(() => sidebarLeafIds(cold, workspaceId)).toEqual([third, second, first])
+      await clickWorkspaceMenuItem(page, workspaceId, 'Unarchive')
+      await expandWorkspaceRow(page, workspaceId)
+      await expect.poll(order).toEqual([third, second, first])
+    })
+  }
+  finally {
+    await ensureWorkerOnline(server)
+    await deleteWorkspaceViaAPI(hubUrl, adminToken, workspaceId)
   }
 })

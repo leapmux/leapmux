@@ -472,9 +472,10 @@ tab owns or is bound to. If there is none, it creates one. Use --tab to
 target an existing browser tab explicitly. The --new, --after, --tile,
 and --network flags create a new tab.
 
-By default, the new tab follows the calling tab. Use --after to place it
-after another tab or --tile to place it in a specific tile, including a tile
-in a floating window. Outside a LeapMux tab, give --tab to navigate an
+With no destination, the new tab follows the calling tab in manual order
+when possible. It goes last if it runs on another Worker or cannot inherit
+the calling tab's directory. Use --after to choose a reference tab. Use --tile to choose another tile in the same workspace,
+including one in a floating window. Outside a LeapMux tab, give --tab to navigate an
 existing tab, or --after or --tile to create one. Open prints the new tab's
 id. It opens in the background unless you pass --focus. It runs on this
 tab's Worker or on --worker, and reaches that Worker's network unless you
@@ -500,7 +501,7 @@ localhost is a server on that Worker's machine.`,
 		Flags: func(fs *pflag.FlagSet) {
 			fs.Bool("new", false, "open a new browser tab even when you have one")
 			fs.Bool("focus", false, "reveal and focus the browser tab in open LeapMux windows")
-			fs.String("after", "", "when open creates a browser tab, put it right after this tab; pinned tabs stay before the unpinned tabs (default: the tab that runs this command)")
+			fs.String("after", "", "when open creates a browser tab, put it after this tab in manual workspace order. Pinned tabs stay first")
 			addTabTileFlag(fs)
 			for _, name := range []string{"new", "focus", "after"} {
 				cli.SetFlagGroup(fs, name, "Placement")
@@ -604,14 +605,14 @@ func navigateBrowserTab(s *session, tabInput, pageID, url, expectURL string, foc
 	return browserOpenResult{Target: action.Target, Effects: &action.Effects}, nil
 }
 
-// createBrowserTab creates a browser tab at the specified destination, or
-// after the calling tab. The tab runs on the Worker that workerScope
-// selects: --worker, or inside a LeapMux tab the Worker of the calling tab, so
-// the browser reaches the caller's servers at localhost. It reaches the
-// network of --network when given. The
-// Worker sets the owner from the calling tab, so the request states none.
+// createBrowserTab defaults to the calling tile. Only a tab on the same
+// Worker can inherit the caller's directory and prefer its position.
+// The browser runs on --worker or the calling tab's Worker. By default,
+// localhost reaches that Worker's servers. Use --network to select another
+// network. The Worker sets the owner from the calling tab.
 func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (any, error) {
 	var dest placement
+	var callerWorkerID string
 	if inv.Changed("tile") {
 		var err error
 		dest, err = s.placement()
@@ -624,15 +625,24 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 			return nil, cli.Usagef("choose a destination with --tile or --after").
 				WithHint("outside a LeapMux tab, there is no calling tab to put the browser tab after")
 		}
-		ref, err := s.resolveTab(resolve.KindTab, after, resolve.Need{WorkspaceID: true, Want: resolve.Wants{TileID: true}})
+		ref, err := s.resolveTab(resolve.KindTab, after, resolve.Need{WorkspaceID: true, Want: resolve.Wants{TileID: true, WorkerID: true}})
 		if err != nil {
 			return nil, err
 		}
-		dest = placement{WorkspaceID: ref.WorkspaceID, TileID: ref.TileID, Position: positionSpec{kind: positionAfter, refID: ref.ID}}
+		dest = placement{WorkspaceID: ref.WorkspaceID, TileID: ref.TileID}
+		dest.Position = positionSpec{kind: positionAfter, refID: ref.ID}
+		if after == "" {
+			callerWorkerID = ref.WorkerID
+		}
 	}
 	workerID, err := s.workerScope()
 	if err != nil {
 		return nil, err
+	}
+	implicit := !inv.Changed("tile") && stringFlag(inv, "after") == ""
+	workingDir := s.tabWorkingDir(workerID)
+	if implicit && (callerWorkerID != workerID || workingDir == "") {
+		dest.Position = positionSpec{kind: positionLast}
 	}
 	networkWorkerID, err := s.browserNetworkWorker(inv, workerID)
 	if err != nil {
@@ -642,8 +652,9 @@ func createBrowserTab(inv *cli.Invocation, s *session, url string, focus bool) (
 	if err != nil {
 		return nil, err
 	}
+	creation.Placement.PreferRelativeTab = implicit && dest.Position.kind == positionAfter
 	payload := &leapmuxv1.TabPayload{
-		WorkingDir: s.tabWorkingDir(workerID),
+		WorkingDir: workingDir,
 		Kind: &leapmuxv1.TabPayload_Browser{Browser: &leapmuxv1.BrowserTabPayload{
 			Url:             url,
 			NetworkWorkerId: networkWorkerID,

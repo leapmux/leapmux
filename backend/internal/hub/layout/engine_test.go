@@ -2,12 +2,14 @@ package layout_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,8 +22,10 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/store/postgres"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
@@ -78,7 +82,11 @@ func newLayoutFixtureAt(t *testing.T, dbPath string, auth layout.AuthChecker, op
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(t.Context()))
+	return newLayoutFixtureWithStore(t, st, auth, opts...)
+}
 
+func newLayoutFixtureWithStore(t *testing.T, st store.Store, auth layout.AuthChecker, opts ...layout.EngineOption) *layoutFixture {
+	t.Helper()
 	u := storetest.SeedUser(t, st, "layout-owner")
 	owner := userid.MustNew(u.ID)
 	ws1 := id.Generate()
@@ -179,6 +187,7 @@ func (f *layoutFixture) exec(t *testing.T, clientID string, cmds ...*leapmuxv1.L
 		ClientID:                clientID,
 		Commands:                cmds,
 		CanEditCheckoutPins:     true,
+		CanArrangeSidebar:       true,
 		CanCloseArtifactViewers: true,
 	})
 	require.NoError(t, err)
@@ -223,6 +232,138 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
+	for _, scenario := range []string{"split before sweep", "late reorder", "stale detach", "transferred attach"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			f := newLayoutFixture(t, nil)
+			const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+			ident := func(id string) *leapmuxv1.TabIdent { return &leapmuxv1.TabIdent{TabId: id, TabType: agent} }
+			snapshot := func() *leapmuxv1.LayoutStateSnapshot {
+				t.Helper()
+				s, err := f.engine.GetSnapshot(ctx, f.owner, []string{f.ws1, f.ws2})
+				require.NoError(t, err)
+				return s
+			}
+			initial := ""
+			parent := func(id string) *leapmuxv1.LayoutCommand {
+				return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SetTabParent{SetTabParent: &leapmuxv1.SetTabParentCommand{Tab: ident("subject"), ParentTabId: id, ExpectedParent: &leapmuxv1.ExpectedTabParent{WorkspaceId: f.ws1, ParentTabId: initial}}}}
+			}
+			reorder := func(after bool) *leapmuxv1.LayoutCommand {
+				return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{WorkspaceId: f.ws1, Source: &leapmuxv1.SidebarTabRef{Tab: ident("subject")}, Anchor: &leapmuxv1.SidebarTabRef{Tab: ident("peer")}, After: after}}}
+			}
+			var stale *leapmuxv1.LayoutCommand
+			var newer []*leapmuxv1.LayoutCommandEnvelope
+			if scenario == "split before sweep" {
+				added := f.exec(t, "setup", env(1, "add", &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{AddFloatingWindow: &leapmuxv1.AddFloatingWindowCommand{WorkspaceId: f.ws1, WindowId: "float", RootNodeId: "window", Width: 400, Height: 300, Opacity: 1}}}))
+				require.NotNil(t, added.GetResults()[0].GetCommitted())
+				stale = &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{
+					WindowId: "float",
+					Mode: &leapmuxv1.CloseFloatingWindowCommand_EmptySweep{EmptySweep: &leapmuxv1.EmptyFloatingWindowSweep{
+						ExpectedWorkspaceId: f.ws1,
+						ExpectedRootTileId:  "window",
+					}},
+				}}}
+				newer = append(newer, env(2, "split", &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SplitTile{SplitTile: &leapmuxv1.SplitTileCommand{TileId: "window", Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL, ChildAId: "left", ChildBId: "right", Ratios: []float64{.5, .5}}}}))
+			} else {
+				if scenario == "stale detach" {
+					initial = "old"
+				}
+				f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "old", "b", "")
+				f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "peer", "n", "")
+				f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "subject", "s", initial)
+				switch scenario {
+				case "late reorder":
+					stale = reorder(true)
+					newer = append(newer, env(2, "early", reorder(false)))
+				case "stale detach":
+					stale = parent("")
+					newer = append(newer, env(2, "replace", parent("peer")))
+				case "transferred attach":
+					stale = parent("peer")
+					for n, id := range []string{"subject", "peer"} {
+						newer = append(newer, env(uint64(n+2), "move-"+id, &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{Tab: ident(id), TargetTileId: f.ws2Root, SourceTileId: f.ws1Root, SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws2}}}))
+					}
+				}
+			}
+			lane := "test:layout"
+			current := f.exec(t, lane, newer...)
+			for _, r := range current.GetResults() {
+				require.NotNil(t, r.GetCommitted(), r.GetRejected().GetMessage())
+			}
+			before := snapshot()
+			if scenario != "late reorder" {
+				lane = "other:layout"
+			}
+			result := f.exec(t, lane, env(1, "delayed", stale))
+			assert.NotNil(t, result.GetResults()[0].GetRejected())
+			if scenario == "late reorder" {
+				assert.Equal(t, current.GetAckedClientSeq(), result.GetAckedClientSeq())
+			}
+			assert.True(t, proto.Equal(before, snapshot()), "the stale command changed the layout or revision")
+		})
+	}
+
+	t.Run("native placement and retirement invalidate only their archive", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		allow := func(context.Context, store.Store, ...string) (bool, error) { return true, nil }
+		creation := func(tabID, workspaceID string) *leapmuxv1.TabCreation {
+			return &leapmuxv1.TabCreation{TabId: tabID, Placement: &leapmuxv1.TabPlacement{WorkspaceId: workspaceID, Destination: &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}}, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST}}
+		}
+		publication := &leapmuxv1.TabPublication{Creation: creation("root", f.ws1), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}}}
+		root, err := f.engine.PublishTab(ctx, f.owner, f.worker1, publication, allow)
+		require.NoError(t, err)
+		require.NotNil(t, root.GetPublished())
+		f.archiveWorkspace(t, f.ws2)
+		stamp := func() uint64 {
+			item, err := f.st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: f.owner, WorkspaceID: f.ws2})
+			require.NoError(t, err)
+			return item.ArchivedLayoutRev
+		}
+		native := &leapmuxv1.PlaceNativeAgentTabRequest{RootAgentId: "root", Creation: creation("view", f.ws2), InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}}}
+		faulty := layout.NewEngine(failingLayoutWrite{Store: f.st, failure: "stamp"}, f.broadcaster, stubAuthChecker{})
+		t.Cleanup(faulty.Close)
+		checkRollback := func(mutate func() error) {
+			t.Helper()
+			before := f.graph(t)
+			previousStamp := stamp()
+			head, err := f.st.UserSync().GetLastLayoutRev(ctx, f.owner)
+			require.NoError(t, err)
+			views, err := f.st.Layout().ListNativeViewsByRoots(ctx, f.owner, f.worker1, []string{"root"})
+			require.NoError(t, err)
+			require.ErrorIs(t, mutate(), errLayoutWrite)
+			assert.True(t, proto.Equal(before, f.graph(t)))
+			assert.Equal(t, previousStamp, stamp())
+			afterHead, err := f.st.UserSync().GetLastLayoutRev(ctx, f.owner)
+			require.NoError(t, err)
+			assert.Equal(t, head, afterHead)
+			afterViews, err := f.st.Layout().ListNativeViewsByRoots(ctx, f.owner, f.worker1, []string{"root"})
+			require.NoError(t, err)
+			assert.Equal(t, views, afterViews)
+		}
+		checkRollback(func() error {
+			_, err := faulty.PlaceNativeAgentTab(ctx, f.owner, f.worker1, native, allow)
+			return err
+		})
+		_, err = f.engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, native, allow)
+		require.NoError(t, err)
+		placed := stamp()
+		assert.Equal(t, uint64(2), placed)
+		_, err = f.engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, native, allow)
+		require.NoError(t, err)
+		assert.Equal(t, placed, stamp())
+		require.NoError(t, f.st.Layout().DeleteTabsByIDs(ctx, f.owner, []string{"root"}))
+		checkRollback(func() error {
+			return faulty.RetireNativeAgentTabs(ctx, f.owner, f.worker1, root.GetPublished().GetTab())
+		})
+		require.NoError(t, f.engine.RetireNativeAgentTabs(ctx, f.owner, f.worker1, root.GetPublished().GetTab()))
+		assert.Equal(t, placed+1, stamp())
+		require.NoError(t, f.engine.RetireNativeAgentTabs(ctx, f.owner, f.worker1, root.GetPublished().GetTab()))
+		assert.Equal(t, placed+1, stamp())
+		head, err := f.st.UserSync().GetLastLayoutRev(ctx, f.owner)
+		require.NoError(t, err)
+		assert.Equal(t, stamp(), head)
+	})
 	t.Run("boundary validation", func(t *testing.T) {
 		t.Parallel()
 		f := newLayoutFixture(t, nil)
@@ -558,6 +699,9 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ROOT_NODE_PROTECTED, resp.GetResults()[0].GetRejected().GetReason())
 
 		// Recursive close on root LEAF migrating to itself succeeds and keeps tab.
+		f.submit(t, splitLeaf(f.ws2Root, "left", "right"))
+		before, err := f.st.Layout().GetTab(ctx, f.owner, "t1")
+		require.NoError(t, err)
 		selfID := f.ws1Root
 		resp = f.exec(t, "c1:layout", env(2, "k-root-leaf-self", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_CloseTile{
@@ -569,6 +713,10 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 			},
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
+
+		after, err := f.st.Layout().GetTab(ctx, f.owner, "t1")
+		require.NoError(t, err)
+		assert.Equal(t, before, after, "self-migration must preserve the inventory revision")
 
 		// Split root, add tab to child B, then recursive close root migrating to root.
 		resp = f.exec(t, "c1:layout", env(3, "k-split2", &leapmuxv1.LayoutCommand{
@@ -953,7 +1101,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 						{NodeId: "rw-b", WorkspaceId: f.ws1, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, ParentId: f.ws1Root, Position: "b"},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: "rw-b", Position: "n"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: "rw-b"},
 					},
 				},
 			},
@@ -980,7 +1128,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 						{WindowId: "fw2", WorkspaceId: f.ws1, RootNodeId: "fw2-root", X: 5, Y: 5, Width: 320, Height: 240, Opacity: 1.0},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root, Position: "n"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root},
 					},
 				},
 			},
@@ -1002,8 +1150,8 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 						{WindowId: "fw2", WorkspaceId: f.ws1, RootNodeId: "fw2-root", X: 5, Y: 5, Width: 320, Height: 240, Opacity: 1.0},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root, Position: "n"},
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "fw-tab"}, TileId: "fw2-root", Position: "n"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "main-tab"}, TileId: f.ws1Root},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "fw-tab"}, TileId: "fw2-root"},
 					},
 				},
 			},
@@ -1046,8 +1194,9 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 			env(1, "k-parent", &leapmuxv1.LayoutCommand{
 				Kind: &leapmuxv1.LayoutCommand_SetTabParent{
 					SetTabParent: &leapmuxv1.SetTabParentCommand{
-						Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "c1"},
-						ParentTabId: "p1",
+						ExpectedParent: &leapmuxv1.ExpectedTabParent{WorkspaceId: f.ws1},
+						Tab:            &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "c1"},
+						ParentTabId:    "p1",
 					},
 				},
 			}),
@@ -1072,11 +1221,9 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 			env(4, "k-reorder", &leapmuxv1.LayoutCommand{
 				Kind: &leapmuxv1.LayoutCommand_ReorderTabs{
 					ReorderTabs: &leapmuxv1.ReorderTabsCommand{
-						TileId: f.ws1Root,
-						Placements: []*leapmuxv1.TabPlacementTarget{
-							{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "c1"}, Position: "n"},
-							{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p1"}, Position: "t"},
-						},
+						WorkspaceId: f.ws1,
+						Source:      &leapmuxv1.SidebarTabRef{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "art1"}},
+						Anchor:      &leapmuxv1.SidebarTabRef{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p1"}},
 					},
 				},
 			}),
@@ -1094,8 +1241,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 			Kind: &leapmuxv1.LayoutCommand_MoveTab{
 				MoveTab: &leapmuxv1.MoveTabCommand{
 					Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "art1"},
-					TargetTileId: f.ws2Root,
-					Position:     "n",
+					TargetTileId: f.ws2Root, SourceTileId: f.ws1Root, SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws2,
 				},
 			},
 		}))
@@ -1250,8 +1396,9 @@ func TestEngine_SecurityChecks(t *testing.T) {
 			Commands: []*leapmuxv1.LayoutCommandEnvelope{env(1, "k-standalone-ret", &leapmuxv1.LayoutCommand{
 				Kind: &leapmuxv1.LayoutCommand_SetTabParent{
 					SetTabParent: &leapmuxv1.SetTabParentCommand{
-						Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "stale-parent"},
-						ParentTabId: "",
+						ExpectedParent: &leapmuxv1.ExpectedTabParent{WorkspaceId: f.ws1},
+						Tab:            &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "stale-parent"},
+						ParentTabId:    "",
 					},
 				},
 			})},
@@ -1707,15 +1854,25 @@ func TestEngine_ATabThatMovesToAnotherWorkspaceNudgesItsWorker(t *testing.T) {
 	nudges := &nudgeRecorder{}
 	f := newLayoutFixtureAt(t, ":memory:", nil, layout.WithReconcileNudger(nudges))
 	_, tab := f.publishReceiptTab(t, f.worker1, "moved")
-	move := func(seq uint64, target, position string) {
+	move := func(seq uint64, target, workspace string) *leapmuxv1.LayoutCommandResult {
 		response := f.exec(t, "client", env(seq, fmt.Sprintf("move-%d", seq), &leapmuxv1.LayoutCommand{
-			Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: target, Position: position}},
+			Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: target, SourceWorkspaceId: f.ws1, SourceTileId: f.ws1Root, TargetWorkspaceId: workspace}},
 		}))
 		require.NotNil(t, response.GetResults()[0].GetCommitted(), response.GetResults()[0])
+		return response.Results[0]
 	}
-	move(1, f.ws1Root, "z")
+	move(1, f.ws1Root, f.ws1)
 	assert.Empty(t, nudges.workers, "a move inside a workspace changes nothing for the Worker")
-	move(2, f.ws2Root, "m")
+	first := move(2, f.ws2Root, f.ws2)
+	assert.Equal(t, f.ws2Root, first.GetCommitted().GetEffects().GetDestinationTileId())
+	row, err := f.st.Layout().GetTab(t.Context(), f.owner, tab.TabId)
+	require.NoError(t, err)
+	assert.Equal(t, f.ws2, row.WorkspaceID)
+	assert.Equal(t, f.ws2Root, row.TileID)
+	state := f.layoutState(t)
+	replayed := move(2, f.ws2Root, f.ws2)
+	assert.True(t, proto.Equal(first, replayed))
+	assert.Equal(t, state, f.layoutState(t))
 	assert.Equal(t, []string{f.worker1}, nudges.workers)
 }
 
@@ -2350,6 +2507,12 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 		}
 	})
 
+	sourceFor := func(target string) (string, string, string) {
+		if target == "mh-a" {
+			return "w2-a", ws2, ws1
+		}
+		return "mh-a", ws1, ws2
+	}
 	// Worker C (Hub 1): moves t-ws1-1 and art-1 across ws1 <-> ws2.
 	wg.Go(func() {
 		<-start
@@ -2358,6 +2521,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 			if i%2 == 1 {
 				targetTile = "mh-a"
 			}
+			sourceTile, sourceWS, targetWS := sourceFor(targetTile)
 			resp, execErr := hub1.ExecuteCommands(ctx, layout.ExecuteInput{
 				Owner:                   owner,
 				PrincipalID:             owner.String(),
@@ -2368,7 +2532,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 						Kind: &leapmuxv1.LayoutCommand_MoveTab{
 							MoveTab: &leapmuxv1.MoveTabCommand{
 								Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "t-ws1-1"},
-								TargetTileId: targetTile,
+								TargetTileId: targetTile, SourceTileId: sourceTile, SourceWorkspaceId: sourceWS, TargetWorkspaceId: targetWS,
 							},
 						},
 					}),
@@ -2376,7 +2540,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 						Kind: &leapmuxv1.LayoutCommand_MoveTab{
 							MoveTab: &leapmuxv1.MoveTabCommand{
 								Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "art-1"},
-								TargetTileId: targetTile,
+								TargetTileId: targetTile, SourceTileId: sourceTile, SourceWorkspaceId: sourceWS, TargetWorkspaceId: targetWS,
 							},
 						},
 					}),
@@ -2403,6 +2567,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 			if i%2 == 1 {
 				targetTile = "w2-a"
 			}
+			sourceTile, sourceWS, targetWS := sourceFor(targetTile)
 			resp, execErr := hub2.ExecuteCommands(ctx, layout.ExecuteInput{
 				Owner:                   owner,
 				PrincipalID:             owner.String(),
@@ -2413,7 +2578,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 						Kind: &leapmuxv1.LayoutCommand_MoveTab{
 							MoveTab: &leapmuxv1.MoveTabCommand{
 								Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "t-ws2-1"},
-								TargetTileId: targetTile,
+								TargetTileId: targetTile, SourceTileId: sourceTile, SourceWorkspaceId: sourceWS, TargetWorkspaceId: targetWS,
 							},
 						},
 					}),
@@ -2421,7 +2586,7 @@ func TestEngine_MultiHubSharedSQLNoRAMDrift(t *testing.T) {
 						Kind: &leapmuxv1.LayoutCommand_MoveTab{
 							MoveTab: &leapmuxv1.MoveTabCommand{
 								Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_ARTIFACT, TabId: "art-2"},
-								TargetTileId: targetTile,
+								TargetTileId: targetTile, SourceTileId: sourceTile, SourceWorkspaceId: sourceWS, TargetWorkspaceId: targetWS,
 							},
 						},
 					}),
@@ -3311,9 +3476,8 @@ func TestEngine_SetTabAttentionMode(t *testing.T) {
 		moveResp := f.exec(t, "c-move:layout", env(1, "move-p", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_MoveTab{
 				MoveTab: &leapmuxv1.MoveTabCommand{
-					Tab:                   &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p-move"},
-					TargetTileId:          f.ws2Root,
-					Position:              "n",
+					Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: "p-move"},
+					TargetTileId: f.ws2Root, SourceTileId: f.ws1Root, SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws2,
 					ClearSeparatedParents: true,
 				},
 			},
@@ -3382,11 +3546,15 @@ func TestEngine_TabPinning(t *testing.T) {
 
 	tabIDsOnTile := func(t *testing.T, f *layoutFixture, tileID string) []string {
 		t.Helper()
-		tabs, err := f.st.Layout().ListTabsByTile(ctx, f.owner, tileID)
+		node, err := f.st.Layout().GetNode(ctx, f.owner, tileID)
 		require.NoError(t, err)
-		out := make([]string, len(tabs))
-		for i, tab := range tabs {
-			out[i] = tab.TabID
+		tabs, err := f.st.Layout().ListTabsByWorkspace(ctx, f.owner, node.WorkspaceID)
+		require.NoError(t, err)
+		out := make([]string, 0, len(tabs))
+		for _, tab := range tabs {
+			if tab.TileID == tileID {
+				out = append(out, tab.TabID)
+			}
 		}
 		return out
 	}
@@ -3702,7 +3870,7 @@ func TestEngine_TabPinning(t *testing.T) {
 		f.seedPinnedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "sp1", "a", "")
 		f.seedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "su1", "a", "")
 
-		// MoveTab with empty position appends within the tab's own partition.
+		// Explicit LAST appends within the workspace pin partition.
 		f.seedPinnedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "move-p", "b", "")
 		f.seedTab(t, f.ws1, "src", f.worker1, leapmuxv1.TabType_TAB_TYPE_TERMINAL, "move-u", "b", "")
 
@@ -3711,7 +3879,7 @@ func TestEngine_TabPinning(t *testing.T) {
 				Kind: &leapmuxv1.LayoutCommand_MoveTab{
 					MoveTab: &leapmuxv1.MoveTabCommand{
 						Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "move-p"},
-						TargetTileId: "dest",
+						TargetTileId: "dest", SourceTileId: "src", SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws1, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
 					},
 				},
 			}),
@@ -3719,7 +3887,7 @@ func TestEngine_TabPinning(t *testing.T) {
 				Kind: &leapmuxv1.LayoutCommand_MoveTab{
 					MoveTab: &leapmuxv1.MoveTabCommand{
 						Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "move-u"},
-						TargetTileId: "dest",
+						TargetTileId: "dest", SourceTileId: "src", SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws1, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
 					},
 				},
 			}),
@@ -3736,7 +3904,7 @@ func TestEngine_TabPinning(t *testing.T) {
 		assert.False(t, moveU.Pinned)
 		assert.Equal(t, lexorank.After("m"), moveU.Position)
 
-		// CloseTile with migrate_tabs_to_tile_id preserves pinned state and appends per partition.
+		// CloseTile with migrate_tabs_to_tile_id preserves the pin state and rank of each tab.
 		migrateTo := "dest"
 		resp = f.exec(t, "c1:layout", env(4, "close-migrate", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_CloseTile{
@@ -3748,18 +3916,18 @@ func TestEngine_TabPinning(t *testing.T) {
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
 		// Inverse-split collapse collapses dest into ws1Root.
-		assert.Equal(t, []string{"dp1", "move-p", "sp1", "du1", "move-u", "su1"}, tabIDsOnTile(t, f, f.ws1Root))
+		assert.Equal(t, []string{"sp1", "dp1", "move-p", "su1", "du1", "move-u"}, tabIDsOnTile(t, f, f.ws1Root))
 		sp1, err := f.st.Layout().GetTab(ctx, f.owner, "sp1")
 		require.NoError(t, err)
 		assert.True(t, sp1.Pinned)
-		assert.Equal(t, lexorank.After(moveP.Position), sp1.Position)
+		assert.Equal(t, "a", sp1.Position)
 		su1, err := f.st.Layout().GetTab(ctx, f.owner, "su1")
 		require.NoError(t, err)
 		assert.False(t, su1.Pinned)
-		assert.Equal(t, lexorank.After(moveU.Position), su1.Position)
+		assert.Equal(t, "a", su1.Position)
 
 		// ReplaceGridWithLeaf with migrate_tabs_to_leaf_id onto a surviving sibling leaf
-		// that already holds pinned and unpinned tabs preserves pinned state and appends per partition.
+		// that already holds pinned and unpinned tabs preserves the pin state and rank of each tab.
 		resp = f.exec(t, "c1:layout",
 			env(5, "split-ws2", &leapmuxv1.LayoutCommand{
 				Kind: &leapmuxv1.LayoutCommand_SplitTile{
@@ -3798,7 +3966,7 @@ func TestEngine_TabPinning(t *testing.T) {
 			},
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
-		assert.Equal(t, []string{"gdp1", "gp1", "gdu1", "gu1"}, tabIDsOnTile(t, f, "g-dest"))
+		assert.Equal(t, []string{"gp1", "gdp1", "gu1", "gdu1"}, tabIDsOnTile(t, f, "g-dest"))
 		assert.Empty(t, tabIDsOnTile(t, f, "g-leaf"))
 		gdp1, err := f.st.Layout().GetTab(ctx, f.owner, "gdp1")
 		require.NoError(t, err)
@@ -3806,14 +3974,14 @@ func TestEngine_TabPinning(t *testing.T) {
 		gp1, err := f.st.Layout().GetTab(ctx, f.owner, "gp1")
 		require.NoError(t, err)
 		assert.True(t, gp1.Pinned)
-		assert.Equal(t, lexorank.After("d"), gp1.Position)
+		assert.Equal(t, "a", gp1.Position)
 		gdu1, err := f.st.Layout().GetTab(ctx, f.owner, "gdu1")
 		require.NoError(t, err)
 		assert.False(t, gdu1.Pinned)
 		gu1, err := f.st.Layout().GetTab(ctx, f.owner, "gu1")
 		require.NoError(t, err)
 		assert.False(t, gu1.Pinned)
-		assert.Equal(t, lexorank.After("m"), gu1.Position)
+		assert.Equal(t, "a", gu1.Position)
 
 		// RewriteWorkspaceLayout preserves Pinned == true.
 		resp = f.exec(t, "c1:layout", env(8, "rewrite-ws2", &leapmuxv1.LayoutCommand{
@@ -3824,16 +3992,16 @@ func TestEngine_TabPinning(t *testing.T) {
 						{NodeId: f.ws2Root, WorkspaceId: f.ws2, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF},
 					},
 					TabPlacements: []*leapmuxv1.TabPlacementTarget{
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gdp1"}, TileId: f.ws2Root, Position: "g"},
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gp1"}, TileId: f.ws2Root, Position: "n"},
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gdu1"}, TileId: f.ws2Root, Position: "g"},
-						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gu1"}, TileId: f.ws2Root, Position: "n"},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gdp1"}, TileId: f.ws2Root},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gp1"}, TileId: f.ws2Root},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gdu1"}, TileId: f.ws2Root},
+						{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL, TabId: "gu1"}, TileId: f.ws2Root},
 					},
 				},
 			},
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
-		assert.Equal(t, []string{"gdp1", "gp1", "gdu1", "gu1"}, tabIDsOnTile(t, f, f.ws2Root))
+		assert.Equal(t, []string{"gp1", "gdp1", "gu1", "gdu1"}, tabIDsOnTile(t, f, f.ws2Root))
 	})
 
 	t.Run("a pinned view in an archived workspace blocks the close of its root until both are undone", func(t *testing.T) {
@@ -4017,5 +4185,594 @@ func TestLayoutRejectsNUL(t *testing.T) {
 	for i, cmd := range cmds {
 		resp := f.exec(t, "c:layout", env(uint64(i+1), fmt.Sprint(i), cmd))
 		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, resp.GetResults()[0].GetRejected().GetReason(), "command %d", i)
+	}
+}
+
+func TestPostgresLayoutBatchRefusesMalformedReferences(t *testing.T) {
+	if testing.Short() {
+		t.Skip("PostgreSQL integration test")
+	}
+	server := storetest.SQLContainer{
+		Image: "postgres:17-alpine", Port: 5432, Driver: "pgx",
+		Env: map[string]string{"POSTGRES_USER": "test", "POSTGRES_PASSWORD": "test", "POSTGRES_DB": "leapmux_test"},
+		ReadyDSN: func(host, port string) string {
+			return fmt.Sprintf("postgres://test:test@%s:%s/leapmux_test?sslmode=disable", host, port)
+		},
+	}
+	host, port := server.Start(t)
+	st, err := postgres.Open(t.Context(), config.PostgresConfig{DSN: server.ReadyDSN(host, port)}, hubtestutil.TestKeystore(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	f := newLayoutFixtureWithStore(t, st, nil)
+	const invalid = "bad\x00id"
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "one", "h", "")
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "two", "n", "")
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "three", "t", "")
+	invalidTarget := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTabsAndClose{MoveTabsAndClose: &leapmuxv1.MoveTabsAndCloseCommand{
+		WorkspaceId: f.ws1, TargetTileId: invalid,
+		Source: &leapmuxv1.MoveTabsAndCloseCommand_TileId{TileId: f.ws1Root},
+		Leaves: []*leapmuxv1.ReviewedLeaf{{TileId: f.ws1Root, Tabs: []*leapmuxv1.TabIdent{agentID("one"), agentID("two"), agentID("three")}}},
+	}}}
+	inv := f.inventory(t, f.ws1)
+	a, b := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+	inv.AddedLocations = []*leapmuxv1.SidebarLocationRank{{WorkerId: f.worker1, LocationId: a}, {WorkerId: invalid, LocationId: b}}
+	invalidLocation := orderLocations(f.ws1, a, b, [][]byte{a, b}, inv)
+	invalidReview := proto.CloneOf(invalidTarget)
+	invalidReview.GetMoveTabsAndClose().TargetTileId = f.ws1Root
+	invalidReview.GetMoveTabsAndClose().Leaves[0].TileId = invalid
+	invalidLeaf := splitLeaf(f.ws1Root, "unused-left", "unused-right")
+	invalidLeaf.ExpectedLeaves = []*leapmuxv1.ExpectedLayoutLeaf{{WorkspaceId: f.ws1, TileId: invalid, LeafRev: 1}}
+	invalidRelative := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+		Tab: agentID("one"), SourceTileId: f.ws1Root, TargetTileId: f.ws1Root,
+		SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws1,
+		Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, RelativeTabId: invalid,
+	}}}
+	for _, tc := range []struct {
+		name   string
+		cmd    *leapmuxv1.LayoutCommand
+		reason leapmuxv1.LayoutCommandRejectionReason
+	}{
+		{"location worker", invalidLocation, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"bulk target", invalidTarget, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"bulk review", invalidReview, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"leaf guard", invalidLeaf, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"relative tab", invalidRelative, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := f.graph(t)
+			first := env(1, id.Generate(), orderPeers(f.ws1, "two", "one", false))
+			last := env(3, id.Generate(), orderPeers(f.ws1, "three", "one", false))
+			clientID := id.Generate()
+			batch := []*leapmuxv1.LayoutCommandEnvelope{first, env(2, id.Generate(), tc.cmd), last}
+			resp, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+				Owner: f.owner, PrincipalID: f.owner.String(), ClientID: clientID, Commands: batch, CanArrangeSidebar: true,
+				WorkerRetired: func(ctx context.Context, tx store.Store, workerID string) (bool, error) {
+					_, err := tx.Workers().GetByID(ctx, workerID)
+					return false, err
+				},
+			})
+			require.NoError(t, err)
+			require.Len(t, resp.Results, 3)
+			require.NotNil(t, resp.Results[0].GetCommitted())
+			assert.Equal(t, tc.reason, resp.Results[1].GetRejected().GetReason())
+			require.NotNil(t, resp.Results[2].GetCommitted())
+			assert.Equal(t, uint64(3), resp.AckedClientSeq)
+			after := f.graph(t)
+			require.Len(t, after.Tabs, 3)
+			assert.Equal(t, []string{"two", "three", "one"}, store.MapSlice(after.Tabs, func(row *leapmuxv1.LayoutTabRecord) string { return row.GetTab().GetTabId() }))
+			assert.Equal(t, before.Nodes, after.Nodes)
+			assert.Equal(t, before.FloatingWindows, after.FloatingWindows)
+			replayed := f.exec(t, clientID, batch...)
+			assert.True(t, proto.Equal(resp, replayed))
+		})
+	}
+	// An invalid optional cleanup leaves the source in place and preserves
+	// the independently valid move.
+	move := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+		Tab: agentID("one"), SourceWorkspaceId: f.ws1, SourceTileId: f.ws1Root, TargetWorkspaceId: f.ws2, TargetTileId: f.ws2Root,
+		CleanupFloatingWindowId: invalid,
+	}}}
+	result := f.submit(t, move)
+	require.Equal(t, f.ws2Root, result.Effects.DestinationTileId)
+	assert.Empty(t, result.Effects.RemovedWindowIds)
+	assert.Empty(t, result.Effects.RemovedNodeIds)
+}
+
+func orderPeers(workspace, source, anchor string, after bool) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{
+		WorkspaceId: workspace, Source: &leapmuxv1.SidebarTabRef{Tab: agentID(source)}, Anchor: &leapmuxv1.SidebarTabRef{Tab: agentID(anchor)}, After: after,
+	}}}
+}
+
+func orderLocations(workspace string, source, anchor []byte, mask [][]byte, inventory *leapmuxv1.SetLocationOrderCommand) *leapmuxv1.LayoutCommand {
+	return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveLocation{MoveLocation: &leapmuxv1.MoveLocationCommand{
+		WorkspaceId: workspace, LocationId: source, AnchorLocationId: anchor, MovableLocationIds: mask, Inventory: inventory,
+	}}}
+}
+
+func (f *layoutFixture) inventory(t *testing.T, ws string) *leapmuxv1.SetLocationOrderCommand {
+	t.Helper()
+	snapshot, err := f.engine.GetSnapshot(t.Context(), f.owner, []string{ws})
+	require.NoError(t, err)
+	summary := snapshot.Workspaces[0]
+	inv := &leapmuxv1.SetLocationOrderCommand{WorkspaceId: ws, ExpectedArranged: summary.LocationsArranged, ExpectedLocations: summary.LocationRanks, ExpectedPins: summary.Pins}
+	for _, tab := range snapshot.Tabs {
+		if tab.ParentTabId == "" {
+			inv.ExpectedRoots = append(inv.ExpectedRoots, &leapmuxv1.LocationRoot{Tab: tab.Tab, ParentRev: tab.ParentRev, WorkerId: tab.WorkerId})
+		}
+	}
+	return inv
+}
+
+func TestConcurrentSidebarOrder(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"tabs", "locations"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			f := newLayoutFixture(t, nil)
+			f.submit(t, splitLeaf(f.ws1Root, "left", "right"))
+			f.seedTab(t, f.ws1, "left", f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "first", "b", "")
+			f.seedTab(t, f.ws1, "right", f.worker2, leapmuxv1.TabType_TAB_TYPE_AGENT, "second", "z", "")
+			before := orderPeers(f.ws1, "second", "first", false)
+			after := orderPeers(f.ws1, "second", "first", true)
+			if kind == "locations" {
+				a, b := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+				inv := f.inventory(t, f.ws1)
+				inv.AddedLocations = []*leapmuxv1.SidebarLocationRank{{WorkerId: f.worker1, LocationId: a}, {WorkerId: f.worker2, LocationId: b}}
+				mask := [][]byte{a, b}
+				init := orderLocations(f.ws1, b, a, mask, inv)
+				before = orderLocations(f.ws1, b, a, mask, nil)
+				after = orderLocations(f.ws1, a, b, mask, nil)
+				result := f.exec(t, "setup", env(1, "first", init), env(2, "next", after))
+				for _, r := range result.Results {
+					require.NotNil(t, r.GetCommitted().GetEffects().GetLocationOrder(), r)
+				}
+				f.refuse(t, init)
+			}
+			f.rollback(t, "ack", before)
+			old := f.graph(t).Rev
+			_, err := f.st.UserSync().EnsureAndBumpRev(t.Context(), f.owner)
+			require.NoError(t, err)
+			early := env(2, "early", before)
+			committed := f.exec(t, "lane", early)
+			require.Equal(t, old, committed.Results[0].GetCommitted().GetPreviousLayoutRev())
+			require.Equal(t, old+2, committed.Rev)
+			late := env(1, "late", after)
+			for range 2 {
+				result := f.exec(t, "lane", late)
+				require.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED, result.Results[0].GetRejected().GetReason())
+				assert.Equal(t, committed.Rev, result.Rev)
+				assert.Equal(t, uint64(2), result.AckedClientSeq)
+			}
+			reversed := f.exec(t, "lane", env(4, "forward", after), env(3, "reversed", before))
+			require.NotNil(t, reversed.Results[0].GetCommitted())
+			assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED, reversed.Results[1].GetRejected().GetReason())
+			assert.Equal(t, committed.Rev+1, reversed.Rev)
+			assert.Equal(t, uint64(4), reversed.AckedClientSeq)
+			if kind == "locations" {
+				got := f.inventory(t, f.ws1).ExpectedLocations
+				require.Len(t, got, 2)
+				assert.Equal(t, after.GetMoveLocation().LocationId, got[0].LocationId)
+				assert.Equal(t, after.GetMoveLocation().AnchorLocationId, got[1].LocationId)
+			} else {
+				a, err := f.st.Layout().GetTab(t.Context(), f.owner, "first")
+				require.NoError(t, err)
+				b, err := f.st.Layout().GetTab(t.Context(), f.owner, "second")
+				require.NoError(t, err)
+				assert.Less(t, a.Position, b.Position)
+			}
+			noop := f.exec(t, "lane", env(5, "noop", after), env(4, "refused", before))
+			require.NotNil(t, noop.Results[1].GetRejected())
+			assert.Equal(t, reversed.Rev, noop.Rev)
+			assert.Equal(t, reversed.Rev, noop.Results[0].GetCommitted().GetRev())
+			assert.True(t, noop.Results[0].GetCommitted().GetUnchanged())
+			assert.True(t, proto.Equal(&leapmuxv1.LayoutEffects{}, noop.Results[0].GetCommitted().GetEffects()))
+			batch := f.exec(t, "lane", env(6, "no-change", after), env(7, "change", before))
+			assert.Equal(t, reversed.Rev+1, batch.Rev)
+			assert.True(t, batch.Results[0].GetCommitted().GetUnchanged())
+			assert.False(t, batch.Results[1].GetCommitted().GetUnchanged())
+			for _, r := range batch.Results {
+				require.Equal(t, batch.Rev, r.GetCommitted().GetRev())
+				assert.Equal(t, reversed.Rev, r.GetCommitted().GetPreviousLayoutRev())
+			}
+			peer := f.exec(t, "peer", env(1, "peer", after))
+			assert.Equal(t, batch.Rev+1, peer.Rev)
+			replay := f.exec(t, "lane", early)
+			assert.True(t, proto.Equal(committed.Results[0], replay.Results[0]))
+			assert.Equal(t, peer.Rev, replay.Rev)
+			f.archiveWorkspace(t, f.ws1)
+			f.rollback(t, "stamp", before)
+			archived := f.submit(t, before)
+			require.NotNil(t, archived.PreviousArchivedLayoutRev)
+			repeated := f.submit(t, before)
+			assert.Equal(t, archived.Rev, repeated.GetPreviousArchivedLayoutRev())
+			assert.Equal(t, archived.Rev, repeated.Rev)
+			if kind == "tabs" {
+				for _, change := range []func(*leapmuxv1.ReorderTabsCommand){
+					func(r *leapmuxv1.ReorderTabsCommand) { r.Anchor.Tab.TabId = "other" },
+					func(r *leapmuxv1.ReorderTabsCommand) { r.Source.Tab.TabType = 0 },
+					func(r *leapmuxv1.ReorderTabsCommand) { r.Source.ParentRev = 1 },
+					func(r *leapmuxv1.ReorderTabsCommand) { r.Anchor.NativeRootAgentId = "foreign" },
+					func(r *leapmuxv1.ReorderTabsCommand) { r.Pinned = true },
+				} {
+					bad := proto.CloneOf(before)
+					change(bad.GetReorderTabs())
+					f.refuse(t, bad)
+				}
+			}
+		})
+	}
+}
+
+func TestSidebarOrderReplacement(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	ws := f.ws1
+	for i, key := range []string{"a", "b", "c"} {
+		f.seedTab(t, ws, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, key, string(rune('b'+i)), "")
+	}
+	pin := id.Generate()
+	require.NoError(t, f.st.Layout().UpsertCheckoutPin(t.Context(), store.UpsertCheckoutPinParams{UserID: f.owner, WorkspaceID: ws, WorkerID: f.worker2, PinID: pin}))
+	inv := f.inventory(t, ws)
+	var mask [][]byte
+	for i, worker := range []string{f.worker1, f.worker1, f.worker1, f.worker2} {
+		location := bytes.Repeat([]byte{byte(i)}, 32)
+		mask = append(mask, location)
+		inv.AddedLocations = append(inv.AddedLocations, &leapmuxv1.SidebarLocationRank{WorkerId: worker, LocationId: location})
+	}
+	replace := func(inv *leapmuxv1.SetLocationOrderCommand) *leapmuxv1.LayoutCommand {
+		return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SetLocationOrder{SetLocationOrder: inv}}
+	}
+	first := orderLocations(ws, mask[2], mask[0], mask, inv)
+	f.refuse(t, replace(inv))
+	f.rollback(t, "insert", first)
+	oneLocation := proto.CloneOf(inv)
+	oneLocation.AddedLocations = oneLocation.AddedLocations[:1]
+	f.refuse(t, orderLocations(ws, mask[2], mask[0], mask[:1], oneLocation))
+	foreignOwner := storetest.SeedUser(t, f.st, "foreign-location-owner")
+	foreign := storetest.SeedWorker(t, f.st, foreignOwner.ID).ID
+	unrelated := storetest.SeedWorker(t, f.st, f.owner.String()).ID
+	for _, worker := range []string{foreign, unrelated, "missing"} {
+		invalid := proto.CloneOf(inv)
+		invalid.AddedLocations[0].WorkerId = worker
+		f.refuse(t, orderLocations(ws, mask[2], mask[0], mask, invalid))
+	}
+	for _, bad := range [][][]byte{nil, {mask[0]}, {mask[0], mask[0], mask[2]}, {mask[0], mask[2], make([]byte, 31)}, {mask[0], mask[2], bytes.Repeat([]byte{5}, 32)}} {
+		f.refuse(t, orderLocations(ws, mask[2], mask[0], bad, inv))
+	}
+	race := func(first, second *leapmuxv1.LayoutCommand) {
+		t.Helper()
+		start := make(chan struct{})
+		results := make(chan *leapmuxv1.LayoutCommandResult, 2)
+		var group sync.WaitGroup
+		for _, cmd := range []*leapmuxv1.LayoutCommand{first, second} {
+			group.Go(func() {
+				<-start
+				response, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{Owner: f.owner, PrincipalID: f.owner.String(), ClientID: id.Generate(), CanArrangeSidebar: true, Commands: []*leapmuxv1.LayoutCommandEnvelope{env(1, id.Generate(), cmd)}})
+				if !assert.NoError(t, err) {
+					return
+				}
+				results <- response.Results[0]
+			})
+		}
+		close(start)
+		group.Wait()
+		close(results)
+		accepted, refused := 0, 0
+		for result := range results {
+			if result.GetCommitted() != nil {
+				accepted++
+			} else if result.GetRejected() != nil {
+				refused++
+			}
+		}
+		assert.Equal(t, 1, accepted)
+		assert.Equal(t, 1, refused)
+	}
+	race(first, orderLocations(ws, mask[1], mask[0], mask, inv))
+	require.NoError(t, f.st.Layout().DeleteTabsByIDs(t.Context(), f.owner, []string{"c"}))
+	saved := f.inventory(t, ws)
+	require.Len(t, saved.ExpectedLocations, 4)
+	f.submit(t, replace(saved))
+	for _, removed := range [][][]byte{{mask[0], mask[0]}, {bytes.Repeat([]byte{0xff}, 32)}} {
+		invalid := proto.CloneOf(saved)
+		invalid.RemovedLocationIds = removed
+		f.refuse(t, replace(invalid))
+	}
+	readded := proto.CloneOf(saved)
+	readded.RemovedLocationIds = [][]byte{mask[3]}
+	readded.AddedLocations = []*leapmuxv1.SidebarLocationRank{{WorkerId: f.worker2, LocationId: mask[3]}}
+	f.refuse(t, replace(readded))
+	for _, worker := range []string{f.worker1, f.worker2, "missing"} {
+		change := proto.CloneOf(saved)
+		change.AddedLocations = []*leapmuxv1.SidebarLocationRank{{WorkerId: worker, LocationId: bytes.Repeat([]byte{9}, 32)}}
+		f.refuse(t, replace(change))
+		change.RemovedLocationIds = [][]byte{mask[1]}
+		f.refuse(t, replace(change))
+	}
+	left, right := proto.CloneOf(saved), proto.CloneOf(saved)
+	left.RemovedLocationIds = [][]byte{mask[0]}
+	right.RemovedLocationIds = [][]byte{mask[2]}
+	f.rollback(t, "insert", replace(left))
+	race(replace(left), replace(right))
+	_, err := f.st.Layout().DeleteCheckoutPin(t.Context(), f.owner, ws, pin)
+	require.NoError(t, err)
+	withoutPin := f.inventory(t, ws)
+	for _, retained := range withoutPin.ExpectedLocations {
+		if retained.WorkerId == f.worker2 {
+			withoutPin.RemovedLocationIds = append(withoutPin.RemovedLocationIds, retained.LocationId)
+		}
+	}
+	require.Equal(t, [][]byte{mask[3]}, withoutPin.RemovedLocationIds)
+	retainMissing := proto.CloneOf(withoutPin)
+	retainMissing.RemovedLocationIds = nil
+	f.refuse(t, replace(retainMissing))
+	removed := f.submit(t, replace(withoutPin))
+	for _, row := range removed.GetEffects().GetLocationOrder().GetLocations() {
+		assert.NotEqual(t, f.worker2, row.WorkerId)
+	}
+	clearAll := f.inventory(t, ws)
+	for _, row := range clearAll.ExpectedLocations {
+		clearAll.RemovedLocationIds = append(clearAll.RemovedLocationIds, row.LocationId)
+	}
+	result := f.submit(t, replace(clearAll))
+	require.NotNil(t, result.Effects.LocationOrder)
+	assert.Empty(t, result.Effects.LocationOrder.Locations)
+	assert.True(t, f.inventory(t, ws).ExpectedArranged)
+}
+
+func TestSidebarHierarchyAndPlacement(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "root", "b", "")
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "other", "c", "")
+	for _, key := range []string{"first", "second"} {
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, key, "z", "root")
+	}
+	require.NoError(t, f.st.Layout().UpsertNativeAgentLineage(t.Context(), store.UpsertNativeAgentLineageParams{UserID: f.owner, WorkerID: f.worker1, TabID: "native", RootAgentID: "root"}))
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "native", "m", "")
+	move := &leapmuxv1.MoveTabCommand{Tab: agentID("root"), SourceWorkspaceId: f.ws1, SourceTileId: f.ws1Root, TargetWorkspaceId: f.ws2, TargetTileId: f.ws2Root, ClearSeparatedParents: true,
+		ExpectedHierarchy: &leapmuxv1.ExpectedTabHierarchy{Children: []*leapmuxv1.SidebarTabRef{{Tab: agentID("first"), ParentTabId: "root"}, {Tab: agentID("second"), ParentTabId: "root"}}}}
+	action := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: move}}
+	for _, change := range []func(*leapmuxv1.MoveTabCommand){
+		func(m *leapmuxv1.MoveTabCommand) { m.ExpectedHierarchy.Children = m.ExpectedHierarchy.Children[1:] },
+		func(m *leapmuxv1.MoveTabCommand) { m.ExpectedHierarchy.Children[0] = m.ExpectedHierarchy.Children[1] },
+		func(m *leapmuxv1.MoveTabCommand) { m.ExpectedHierarchy.Children[0].ParentRev++ },
+		func(m *leapmuxv1.MoveTabCommand) { m.ExpectedHierarchy.Children[0].ParentTabId = "other" },
+		func(m *leapmuxv1.MoveTabCommand) {
+			m.ExpectedHierarchy.Children[0].Tab.TabType = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+		},
+		func(m *leapmuxv1.MoveTabCommand) { m.Tab = agentID("native") },
+		func(m *leapmuxv1.MoveTabCommand) { m.ClearSeparatedParents = false },
+		func(m *leapmuxv1.MoveTabCommand) { m.TargetWorkspaceId = f.ws1 },
+		func(m *leapmuxv1.MoveTabCommand) { m.SourceWorkspaceId = f.ws2 },
+		func(m *leapmuxv1.MoveTabCommand) { m.SourceTileId = f.ws2Root },
+	} {
+		bad := proto.CloneOf(action)
+		change(bad.GetMoveTab())
+		f.refuse(t, bad)
+	}
+	parent := func(ws, previous, newID string, rev uint64) *leapmuxv1.LayoutCommand {
+		return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SetTabParent{SetTabParent: &leapmuxv1.SetTabParentCommand{
+			Tab: agentID("first"), ParentTabId: newID, ExpectedParent: &leapmuxv1.ExpectedTabParent{WorkspaceId: ws, ParentTabId: previous, ParentRev: rev},
+		}}}
+	}
+	f.submit(t, parent(f.ws1, "root", "", 0))
+	f.refuse(t, action)
+	f.submit(t, parent(f.ws1, "", "root", 1))
+	f.refuse(t, action)
+	move.ExpectedHierarchy.Children[0].ParentRev = 2
+	result := f.submit(t, action)
+	require.Equal(t, uint32(2), result.DetachedLinkCount)
+	move.Tab = agentID("first")
+	move.ExpectedHierarchy = &leapmuxv1.ExpectedTabHierarchy{ParentRev: 3}
+	f.submit(t, parent(f.ws1, "", "other", 3))
+	f.refuse(t, action)
+	f.submit(t, parent(f.ws1, "other", "", 4))
+	move.ExpectedHierarchy.ParentRev = 5
+	f.submit(t, action)
+	f.submit(t, parent(f.ws2, "", "root", 5))
+	f.submit(t, parent(f.ws2, "root", "", 6))
+	f.refuse(t, parent(f.ws2, "", "root", 5))
+	noChange := f.submit(t, parent(f.ws2, "", "", 7))
+	assert.True(t, noChange.Unchanged)
+	assert.Empty(t, noChange.Effects.RankChanges)
+}
+
+func TestSidebarGuardedLeaf(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	f.submit(t, splitLeaf(f.ws1Root, "p", "q"))
+	f.seedTab(t, f.ws1, "q", f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "x", "n", "")
+	closeEmpty := func(tile string) *leapmuxv1.LayoutCommand {
+		return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTile{CloseTile: &leapmuxv1.CloseTileCommand{TileId: tile, ExpectedWorkspaceId: &f.ws1, EnforceExpectedPhysicalTabs: true}}}
+	}
+	f.refuse(t, closeEmpty("q"))
+	f.submit(t, splitLeaf("p", "a", "b"))
+	first := f.submit(t, closeEmpty("a"))
+	guard := &leapmuxv1.ExpectedLayoutLeaf{TileId: "p", WorkspaceId: f.ws1, LeafRev: first.Rev}
+	toP := &leapmuxv1.LayoutCommand{ExpectedLeaves: []*leapmuxv1.ExpectedLayoutLeaf{guard}, Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+		Tab: agentID("x"), SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws1, SourceTileId: "q", TargetTileId: "p",
+	}}}
+	sweep := closeEmpty("p")
+	sweep.ExpectedLeaves = toP.ExpectedLeaves
+	f.submit(t, splitLeaf("p", "a2", "b2"))
+	f.refuse(t, toP)
+	second := f.submit(t, closeEmpty("b2"))
+	f.refuse(t, sweep)
+	f.refuse(t, toP)
+	for _, bad := range []*leapmuxv1.ExpectedLayoutLeaf{{TileId: "p", WorkspaceId: f.ws1}, {TileId: "p", WorkspaceId: f.ws2, LeafRev: second.Rev}} {
+		stale := proto.CloneOf(toP)
+		stale.ExpectedLeaves = []*leapmuxv1.ExpectedLayoutLeaf{bad}
+		f.refuse(t, stale)
+	}
+	guard.LeafRev = second.Rev
+	duplicate := proto.CloneOf(toP)
+	duplicate.ExpectedLeaves = append(duplicate.ExpectedLeaves, guard)
+	f.refuse(t, duplicate)
+	f.submit(t, &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SwapTiles{SwapTiles: &leapmuxv1.SwapTilesCommand{TileAId: "p", TileBId: "q"}}})
+	f.submit(t, toP)
+}
+
+func TestSidebarDuplicateDelivery(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	for i, key := range []string{"a", "b", "c"} {
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, key, string(rune('b'+i)), "")
+	}
+	x, y := env(1, "x", orderPeers(f.ws1, "c", "a", false)), env(2, "y", orderPeers(f.ws1, "b", "a", false))
+	duplicate := f.exec(t, "", x, y)
+	assert.Zero(t, duplicate.AckedClientSeq)
+	assert.Equal(t, uint64(1), duplicate.Rev)
+	for i, entry := range []*leapmuxv1.LayoutCommandEnvelope{x, y} {
+		replay := f.exec(t, "page", entry)
+		require.Len(t, replay.Results, 1)
+		assert.True(t, proto.Equal(duplicate.Results[i], replay.Results[0]))
+		assert.Equal(t, entry.ClientSeq, replay.AckedClientSeq)
+		assert.Equal(t, duplicate.Rev, replay.Rev)
+	}
+}
+
+func TestMoveTabPinBorder(t *testing.T) {
+	t.Parallel()
+	newFixture := func(t *testing.T) *layoutFixture {
+		t.Helper()
+		f := newLayoutFixture(t, nil)
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "p1", "b", "")
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "p2", "d", "")
+		f.seedPinnedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "mp", "f", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "u1", "b", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "u2", "d", "")
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "mu", "f", "")
+		return f
+	}
+	moveCmd := func(f *layoutFixture, tabID string, ins leapmuxv1.TabInsertion, relID string) *leapmuxv1.LayoutCommand {
+		return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+			Tab:               agentID(tabID),
+			SourceWorkspaceId: f.ws1,
+			TargetWorkspaceId: f.ws1,
+			SourceTileId:      f.ws1Root,
+			TargetTileId:      f.ws1Root,
+			Insertion:         ins,
+			RelativeTabId:     relID,
+		}}}
+	}
+
+	orderedTabIDs := func(t *testing.T, f *layoutFixture) []string {
+		t.Helper()
+		tabs, err := f.st.Layout().ListTabsByWorkspace(t.Context(), f.owner, f.ws1)
+		require.NoError(t, err)
+		slices.SortFunc(tabs, func(a, b store.LayoutTab) int {
+			if a.Pinned != b.Pinned {
+				if a.Pinned {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Or(cmp.Compare(a.Position, b.Position), cmp.Compare(a.TabID, b.TabID))
+		})
+		return store.MapSlice(tabs, func(tab store.LayoutTab) string { return tab.TabID })
+	}
+
+	t.Run("pinned tab BEFORE first unpinned tab lands at end of pinned partition", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.submit(t, moveCmd(f, "p1", leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, "u1"))
+		assert.Equal(t, []string{"p2", "mp", "p1", "u1", "u2", "mu"}, orderedTabIDs(t, f))
+	})
+
+	t.Run("unpinned tab AFTER last pinned tab lands at start of unpinned partition", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		f.submit(t, moveCmd(f, "mu", leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, "mp"))
+		assert.Equal(t, []string{"p1", "p2", "mp", "mu", "u1", "u2"}, orderedTabIDs(t, f))
+	})
+
+	for _, tc := range []struct {
+		name string
+		tab  string
+		ins  leapmuxv1.TabInsertion
+		rel  string
+	}{
+		{name: "pinned BEFORE second unpinned tab", tab: "p1", ins: leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, rel: "u2"},
+		{name: "pinned AFTER first unpinned tab", tab: "p1", ins: leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, rel: "u1"},
+		{name: "unpinned AFTER earlier pinned tab", tab: "mu", ins: leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, rel: "p1"},
+		{name: "unpinned BEFORE last pinned tab", tab: "mu", ins: leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, rel: "mp"},
+	} {
+		t.Run("rejects "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.refuse(t, moveCmd(f, tc.tab, tc.ins, tc.rel))
+		})
+	}
+}
+
+func TestWriteLocationsWorkerRejectionOrderIsDeterministic(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	ws := f.ws1
+	f.seedTab(t, ws, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "a", "b", "")
+	foreignOwner := storetest.SeedUser(t, f.st, "foreign-deterministic-owner")
+	w1 := storetest.SeedWorker(t, f.st, foreignOwner.ID).ID
+	w2 := storetest.SeedWorker(t, f.st, foreignOwner.ID).ID
+	lowWorker, highWorker := w1, w2
+	if lowWorker > highWorker {
+		lowWorker, highWorker = highWorker, lowWorker
+	}
+	locA := bytes.Repeat([]byte{1}, 32)
+	locB := bytes.Repeat([]byte{2}, 32)
+	locC := bytes.Repeat([]byte{3}, 32)
+	makeCmd := func() *leapmuxv1.LayoutCommand {
+		inv := f.inventory(t, ws)
+		inv.AddedLocations = []*leapmuxv1.SidebarLocationRank{
+			{WorkerId: f.worker1, LocationId: locA},
+			{WorkerId: lowWorker, LocationId: locB},
+			{WorkerId: highWorker, LocationId: locC},
+		}
+		return orderLocations(ws, locC, locA, [][]byte{locA, locB, locC}, inv)
+	}
+	for _, tc := range []struct {
+		name           string
+		retiredWorker  string
+		deniedWorker   string
+		expectedReason leapmuxv1.LayoutCommandRejectionReason
+	}{
+		{
+			name:           "retired lower worker ID always triggers order conflict before denied higher worker ID",
+			retiredWorker:  lowWorker,
+			deniedWorker:   highWorker,
+			expectedReason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED,
+		},
+		{
+			name:           "denied lower worker ID always triggers forbidden before retired higher worker ID",
+			retiredWorker:  highWorker,
+			deniedWorker:   lowWorker,
+			expectedReason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for range 10 {
+				resp, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+					Owner:             f.owner,
+					PrincipalID:       f.owner.String(),
+					ClientID:          id.Generate(),
+					CanArrangeSidebar: true,
+					WorkerScope: func(wid string) bool {
+						return wid != tc.deniedWorker
+					},
+					WorkerRetired: func(_ context.Context, _ store.Store, wid string) (bool, error) {
+						return wid == tc.retiredWorker, nil
+					},
+					Commands: []*leapmuxv1.LayoutCommandEnvelope{env(1, id.Generate(), makeCmd())},
+				})
+				require.NoError(t, err)
+				require.Len(t, resp.Results, 1)
+				rej := resp.Results[0].GetRejected()
+				require.NotNil(t, rej)
+				assert.Equal(t, tc.expectedReason, rej.Reason)
+			}
+		})
 	}
 }

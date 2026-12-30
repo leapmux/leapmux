@@ -1,5 +1,6 @@
 import type { DragEvent } from '@thisbeyond/solid-dnd'
 import type { useCheckoutTabMove } from './useCheckoutTabMove'
+import type { WorkspaceReorder } from './useWorkspaceLoader'
 import type { AutomationRef } from '~/components/automation/automationShell'
 import type { WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
 import type { WorkspaceRowDragData } from '~/components/workspace/workspaceGroups'
@@ -12,7 +13,7 @@ import type { Tab } from '~/stores/tab.types'
 import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { createSignal } from 'solid-js'
 import { workspaceClient } from '~/api/clients'
-import { deleteAutomation, deleteOnMachines, failureText, offlineText, renameAutomation } from '~/components/automation/automationActions'
+import { deleteAutomation, deleteOnMachines, failureText, isAutomationDeleting, offlineText, renameAutomation } from '~/components/automation/automationActions'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { machineName } from '~/components/memory/memoryNames'
 import { anchorInGroup } from '~/components/workspace/workspaceGroups'
@@ -73,8 +74,7 @@ export interface UseWorkspaceOperationsProps {
   /** What the filter finds a workspace by, besides its title. */
   searchableNames?: ((workspaceId: string) => readonly string[]) | undefined
   onPostArchiveWorkspace?: (workspaceId: string) => void
-  onPendingWorkspaceMove?: (clientSeq: bigint, workspaceId: string, sectionId: string, position: string) => void
-  onDropPendingWorkspaceMove?: (clientSeq: bigint) => void
+  onPendingWorkspaceMove?: (move: WorkspaceReorder) => void
   /** When true, `/ws/userevents` pushes authoritative workspace/section updates after mutations. */
   isSyncConnected?: () => boolean
 }
@@ -249,7 +249,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
   }
 
   /**
-   * Send one MoveWorkspace request. This is the ONE place that builds it.
+   * Send a workspace lifecycle or explicit placement request.
    *
    * The Hub lets the destination section decide the archive state, so an
    * archive, an unarchive and a same-side move all send this one RPC. The
@@ -632,6 +632,45 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
   const isPinned = (workspaceId: string) => props.workspaces().find(w => w.id === workspaceId)?.pinned ?? false
 
+  const workspaceDeleting = (id: string) => {
+    const automation = automationOf(id)
+    return automation && isAutomationDeleting(automation.automationId)
+  }
+
+  function reorderWorkspace(wsId: string, sectionId: string, targetId: string, data: WorkspaceRowDragData) {
+    const scope = data.scope()
+    if (!scope || !canReorderWithinSection(sectionId) || wsId === targetId)
+      return
+    const { peers, group, pinned: expectedPinned, archived } = scope
+    const from = peers.indexOf(wsId)
+    const to = peers.indexOf(targetId)
+    if (from < 0 || to < 0)
+      return
+    const anchor = group ? anchorInGroup(peers, wsId, targetId) : { anchorWorkspaceId: targetId, afterAnchor: from < to }
+    if (!anchor)
+      return
+    const eligible = () => {
+      const live = data.groupRows()
+      const items = listItems(sectionId)
+      const valid = (id: string) => props.workspaces().some(row => row.id === id)
+        && isPinned(id) === expectedPinned && !workspaceDeleting(id) && isWorkspaceArchived(id) === archived
+        && items.some(item => item.workspaceId === id)
+        && data.liveGroup(id) === group && (group === undefined || live?.includes(id) === true)
+      return canReorderWithinSection(sectionId) && valid(wsId) && valid(targetId) && valid(anchor.anchorWorkspaceId)
+    }
+    if (eligible()) {
+      props.onPendingWorkspaceMove?.({
+        workspaceId: wsId,
+        sectionId,
+        expectedPinned,
+        archived,
+        eligible,
+        ...anchor,
+        connected: () => props.isSyncConnected?.() ?? false,
+      })
+    }
+  }
+
   const handleWorkspaceDragEnd = ({ draggable, droppable }: DragEvent) => {
     if (!draggable || !droppable || draggable.id === droppable.id)
       return
@@ -643,7 +682,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       return
 
     const wsId = dragId.slice(3)
-    const fromSectionId = draggable.data?.sectionId as string
+    const data = draggable.data as WorkspaceRowDragData
+    const fromSectionId = data?.sectionId
+    const scope = data?.scope?.()
+    if (!scope || workspaceDeleting(wsId) || isWorkspaceArchived(wsId) !== scope.archived)
+      return
 
     let targetSectionId: string
     let position: string
@@ -653,20 +696,12 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       const targetWsId = dropId.slice(3)
       targetSectionId = droppable.data?.sectionId as string
 
-      const sameList = fromSectionId === targetSectionId
-      // A row stays in its group, so a drop on a row of the other group has no position.
-      if (sameList && (!canReorderWithinSection(targetSectionId) || isPinned(wsId) !== isPinned(targetWsId)))
+      if (fromSectionId === targetSectionId) {
+        reorderWorkspace(wsId, targetSectionId, targetWsId, data)
         return
+      }
       const items = listItems(targetSectionId)
-      // Only the folders of a workspace decide its group, so a drop moves it inside of its group.
-      const group = sameList
-        ? (draggable.data?.groupRows as WorkspaceRowDragData['groupRows'] | undefined)?.()
-        : undefined
-      const sourceIndex = items.findIndex(item => item.workspaceId === wsId)
-      const targetIndex = items.findIndex(item => item.workspaceId === targetWsId)
-      anchor = group
-        ? anchorInGroup(group, wsId, targetWsId)
-        : { anchorWorkspaceId: targetWsId, afterAnchor: sameList && sourceIndex >= 0 && sourceIndex < targetIndex }
+      anchor = { anchorWorkspaceId: targetWsId, afterAnchor: false }
       const others = items.filter(item => item.workspaceId !== wsId)
       const anchorIndex = others.findIndex(item => item.workspaceId === anchor?.anchorWorkspaceId)
       // A workspace may arrive before its placement in the sync stream.
@@ -690,30 +725,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
     // the menu action. Keep the anchor through the entire operation.
     if ((targetSectionId === store.getArchivedSection()?.id) !== isWorkspaceArchived(wsId)) {
       void moveWorkspace(wsId, targetSectionId, position, anchor)
-      return
     }
-
-    // A reorder preserves the source row’s section assignment. The Hub
-    // checks the archive state before writing the authoritative rank.
-    const current = store.captureSectionAccount()
-    const { clientSeq, promise: request } = requestWorkspaceMove(wsId, { sectionId: targetSectionId, position, anchor })
-    const membership = store.getSectionForWorkspace(wsId) ?? ''
-    props.onPendingWorkspaceMove?.(clientSeq, wsId, membership, position)
-    store.moveWorkspace(wsId, membership, position)
-    const done = startWorkspaceLoading(wsId)
-    request
-      .then(() => {
-        if (current() && !props.isSyncConnected?.())
-          void props.loadSections()
-      })
-      .catch((err: unknown) => {
-        props.onDropPendingWorkspaceMove?.(clientSeq)
-        if (!current())
-          return
-        showWarnToast('Failed to reorder workspace', err)
-        void props.loadSections()
-      })
-      .finally(() => done())
   }
 
   // ---------------------------------------------------------------------------
@@ -840,6 +852,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
     // DnD
     handleWorkspaceDragEnd,
+    reorderWorkspace,
   }
 }
 

@@ -186,7 +186,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
     const tabs = view.forTile(tileId)
     if (tabs.length > 0 || displayedItem() !== undefined)
       return undefined
-    return props.launcher.drafts.all().find(d => d.tileId === tileId && d.implicit && !d.hidden)
+    const drafts = props.launcher.drafts
+    return drafts.all().find(d => drafts.effectiveTileId(d) === tileId && d.implicit && !d.hidden)
   }
   const switchWelcomeMode = (mode: 'agent' | 'terminal' | 'browser') => {
     if (props.launcher)

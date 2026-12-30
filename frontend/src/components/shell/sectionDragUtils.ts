@@ -9,9 +9,59 @@ export const SIDEBAR_ZONE_PREFIX = 'sidebar-zone:'
 export const SIDEBAR_PARENT_PREFIX = 'sidebar-parent:'
 export const SIDEBAR_TOP_LEVEL_PREFIX = 'sidebar-top-level:'
 export const SIDEBAR_TAB_PREFIX = 'sidebar-tab:'
-export const TABBAR_ZONE_PREFIX = 'tabbar-zone:'
+export const SIDEBAR_LOCATION_PREFIX = 'sidebar-location:'
 /** Prefix for the droppable of a workspace row. */
 export const WORKSPACE_DROP_PREFIX = 'workspace-drop:'
+
+export type SidebarDraggableId
+  = | { kind: 'tab', workspaceId: string, key: string }
+    | { kind: 'location', workspaceId: string, key: string }
+
+export type SidebarDropTargetId
+  = | { kind: 'workspace', workspaceId: string }
+    | { kind: 'location', workspaceId: string, anchor: string }
+    | { kind: 'tab', workspaceId: string, parentId: string }
+
+function splitPrefixPair(id: string, prefix: string): { first: string, rest: string } | null {
+  if (!id.startsWith(prefix))
+    return null
+  const value = id.slice(prefix.length)
+  const colonIdx = value.indexOf(':')
+  if (colonIdx <= 0)
+    return null
+  return {
+    first: value.slice(0, colonIdx),
+    rest: value.slice(colonIdx + 1),
+  }
+}
+
+export function parseSidebarDraggable(id: string): SidebarDraggableId | null {
+  const tab = splitPrefixPair(id, SIDEBAR_TAB_PREFIX)
+  if (tab)
+    return { kind: 'tab', workspaceId: tab.first, key: tab.rest }
+  const location = splitPrefixPair(id, SIDEBAR_LOCATION_PREFIX)
+  if (location)
+    return { kind: 'location', workspaceId: location.first, key: location.rest }
+  return null
+}
+
+export function parseSidebarDropTarget(id: string): SidebarDropTargetId | null {
+  if (id.startsWith(WORKSPACE_DROP_PREFIX))
+    return { kind: 'workspace', workspaceId: id.slice(WORKSPACE_DROP_PREFIX.length) }
+  if (id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)) {
+    const rest = id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length)
+    const separator = rest.indexOf(':')
+    return {
+      kind: 'location',
+      workspaceId: separator > 0 ? rest.slice(0, separator) : rest,
+      anchor: separator > 0 ? rest.slice(separator + 1) : '',
+    }
+  }
+  const parent = splitPrefixPair(id, SIDEBAR_PARENT_PREFIX)
+  if (parent)
+    return { kind: 'tab', workspaceId: parent.first, parentId: parent.rest }
+  return null
+}
 
 /** Horizontal tolerance so the indicator still activates over the resize handle. */
 export const X_TOLERANCE = 4
@@ -41,32 +91,49 @@ export interface Droppable {
   layout: DroppableLayout
 }
 
-/** Whether a droppable makes a tab the child of a tab, or a tab of the top level. */
-export function isParentZone(id: string): boolean {
-  return id.startsWith(SIDEBAR_PARENT_PREFIX) || id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
+export interface SidebarDroppable {
+  node: HTMLElement
+  data: { sidebarTarget?: string | undefined }
 }
 
-/**
- * Find the row of the sidebar, or the tab bar for a tab of the sidebar, that the pointer is on.
- *
- * The distance between two centers cannot decide here. The dragged row is wide, so its center is
- * far from a pointer that holds its start, and a tab in the tab bar can then be the nearest one.
- */
-export function findTabDroppableUnderPointer<Drop extends Droppable>(
-  dragId: string,
+/** Use paint hit testing for clipping, visibility and overlapping sidebar copies. */
+export function findTabDroppableUnderPointer<Drop extends SidebarDroppable>(
   droppables: readonly Drop[],
   pointer: { x: number, y: number },
-): Drop | null {
-  const under = (matches: (id: string) => boolean) => droppables.find(({ id, layout }) =>
-    matches(String(id))
-    && pointer.x >= layout.left && pointer.x <= layout.right
-    && pointer.y >= layout.top && pointer.y <= layout.bottom)
-  return under(isParentZone)
-    ?? under(id => id.startsWith(WORKSPACE_DROP_PREFIX))
-    ?? (dragId.startsWith(SIDEBAR_TAB_PREFIX)
-      ? under(id => id.startsWith(TABBAR_ZONE_PREFIX))
-      : undefined)
-    ?? null
+  painted: Element | null,
+): { target: Drop, id: string, rect: DOMRect } | undefined {
+  if (!painted || painted.closest('[hidden], [inert]'))
+    return
+  // Map only the painted element's ancestor chain (typically ~10 nodes) instead
+  // of allocating a Map across every registered droppable on each pointer move.
+  const ancestorDepth = new Map<Element, number>()
+  let depth = 0
+  for (let node: Element | null = painted; node; node = node.parentElement)
+    ancestorDepth.set(node, depth++)
+
+  let best: Drop | undefined
+  let bestId = ''
+  let bestDepth = Infinity
+  for (const d of droppables) {
+    const id = d.data.sidebarTarget
+    if (!id)
+      continue
+    const nodeDepth = ancestorDepth.get(d.node)
+    if (nodeDepth !== undefined && nodeDepth < bestDepth) {
+      bestDepth = nodeDepth
+      best = d
+      bestId = id
+    }
+  }
+  if (!best)
+    return undefined
+  // A visible grip or decorative icon can itself be aria-hidden.
+  if (best.node.closest('[aria-hidden="true"]'))
+    return undefined
+  const rect = best.node.getBoundingClientRect()
+  if (pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom)
+    return { target: best, id: bestId, rect }
+  return undefined
 }
 
 /**

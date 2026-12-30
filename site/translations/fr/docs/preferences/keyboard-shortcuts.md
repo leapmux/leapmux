@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -116,7 +116,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Ouvre le formulaire de création d’un onglet de navigateur. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` ou `⇧⌘N` | `Ctrl+Shift+T` ou `Ctrl+Shift+N` | |
-| Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Le numéro correspond à la position de l’onglet dans la tuile qui a le focus. Les chiffres du pavé numérique ne fonctionnent pas ici. |
+| Switch to Tab 1 à 9 | `⌘1` à `⌘9` | `Ctrl+1` à `Ctrl+9`, ou `Alt+1` à `Alt+9` | Compte les onglets dans l’ordre affiché dans la tuile qui a le focus, brouillons compris. Les chiffres du pavé numérique ne fonctionnent pas ici. |
 | Previous Tab | `⌘[` ou `⌘PageUp` | `Ctrl+[` ou `Ctrl+PageUp` | |
 | Next Tab | `⌘]` ou `⌘PageDown` | `Ctrl+]` ou `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Recherche dans tous les espaces de travail. Les questions et les demandes d’approbation passent en premier. |
@@ -150,13 +150,14 @@ Ces raccourcis fonctionnent dans le lanceur, le formulaire qui ouvre un agent, u
 
 ### Barre d’onglets et liste des espaces de travail {#tab-bar-and-workspace-list}
 
-Ces touches fonctionnent lorsqu’un onglet de la barre d’onglets, ou un espace de travail de la barre latérale gauche, a le focus. Vous ne pouvez pas les modifier.
+Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre latérale gauche a le focus. Vous ne pouvez pas les modifier.
 
 | Élément qui a le focus | Touche | Effet |
 | --- | --- | --- |
 | Un onglet | `←`, `→`, `Home`, `End` | Déplace le focus vers un autre onglet. `Enter` ouvre cet onglet. |
 | Un onglet | `Delete` | Ferme l’onglet. |
 | Un espace de travail | `Space`, `→`, `←` | Ouvre ou ferme la liste de ses onglets. |
+| Un espace de travail, un checkout, un dossier ou un onglet dans la barre latérale | `⌥↑` / `Alt+↑`, `⌥↓` / `Alt+↓` | Déplace la ligne d’un rang vers le haut ou vers le bas dans l’[ordre manuel](/docs/workspace/workspaces/#arrange-the-rows). |
 | Un espace de travail | `F2` | Renomme l’espace de travail. |
 | Un espace de travail | `Shift+F10` | Ouvre le menu de l’espace de travail. |
 

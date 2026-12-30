@@ -27,10 +27,10 @@ func firstLeafAgentPublication(workspaceID, tabID string) *leapmuxv1.TabPublicat
 	return req
 }
 
-func cmdSetParent(tab *leapmuxv1.TabIdent, parentID string) *leapmuxv1.LayoutCommand {
+func cmdSetParent(ws string, tab *leapmuxv1.TabIdent, parentID string) *leapmuxv1.LayoutCommand {
 	return &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_SetTabParent{
-			SetTabParent: &leapmuxv1.SetTabParentCommand{
+			SetTabParent: &leapmuxv1.SetTabParentCommand{ExpectedParent: &leapmuxv1.ExpectedTabParent{WorkspaceId: ws},
 				Tab:         tab,
 				ParentTabId: parentID,
 			},
@@ -140,7 +140,7 @@ func TestStructuralCloseConvertsRegisteredRootToEmptyLeaf(t *testing.T) {
 				createPublicationWindow(t, f, ws, windowID, root)
 				moved := f.exec(t, f.session(), "move-to-window", &leapmuxv1.LayoutCommand{
 					Kind: &leapmuxv1.LayoutCommand_MoveTab{
-						MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab.GetTab(), TargetTileId: root, Position: "n"},
+						MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab.GetTab(), TargetTileId: root, SourceWorkspaceId: ws, TargetWorkspaceId: ws, SourceTileId: tab.GetTileId()},
 					},
 				})
 				require.NotNil(t, moved.GetCommitted(), moved)
@@ -310,7 +310,7 @@ func TestChildPublicationAndSetTabParentApplyEndpointReach(t *testing.T) {
 			if scenario.minter != "" {
 				caller.Credential = auth.DelegationCredential(id.Generate(), scenario.minter)
 			}
-			result := f.exec(t, caller, id.Generate(), cmdSetParent(child.GetTab(), parent.GetTab().GetTabId()))
+			result := f.exec(t, caller, id.Generate(), cmdSetParent(ws, child.GetTab(), parent.GetTab().GetTabId()))
 			row, err := f.base.Layout().GetTab(t.Context(), f.owner, child.GetTab().GetTabId())
 			require.NoError(t, err)
 			if scenario.allow {
@@ -424,8 +424,12 @@ func TestExecuteLayoutCommandsStructuralCloseRequiresExactNativeAndOrdinaryMembe
 			closeWindow := &leapmuxv1.LayoutCommand{
 				Kind: &leapmuxv1.LayoutCommand_CloseFloatingWindow{
 					CloseFloatingWindow: &leapmuxv1.CloseFloatingWindowCommand{
-						WindowId:                    windowID,
-						EnforceExpectedPhysicalTabs: true,
+						WindowId: windowID,
+						Mode: &leapmuxv1.CloseFloatingWindowCommand_CloseTabs{
+							CloseTabs: &leapmuxv1.CloseFloatingWindowTabs{
+								EnforceExpectedPhysicalTabs: true,
+							},
+						},
 					},
 				},
 			}
@@ -444,9 +448,9 @@ func TestExecuteLayoutCommandsStructuralCloseRequiresExactNativeAndOrdinaryMembe
 			require.Equal(t, tileID, native.GetTileId())
 
 			for _, cmd := range []*leapmuxv1.LayoutCommand{
-				cmdSetParent(native.GetTab(), root.GetTab().GetTabId()),
-				cmdSetParent(root.GetTab(), native.GetTab().GetTabId()),
-				cmdSetParent(&leapmuxv1.TabIdent{TabType: root.GetTab().GetTabType(), TabId: "absent"}, ""),
+				cmdSetParent(ws, native.GetTab(), root.GetTab().GetTabId()),
+				cmdSetParent(ws, root.GetTab(), native.GetTab().GetTabId()),
+				cmdSetParent(ws, &leapmuxv1.TabIdent{TabType: root.GetTab().GetTabType(), TabId: "absent"}, ""),
 			} {
 				refused := f.exec(t, f.session(), id.Generate(), cmd)
 				require.NotNil(t, refused.GetRejected())
@@ -462,19 +466,20 @@ func TestExecuteLayoutCommandsStructuralCloseRequiresExactNativeAndOrdinaryMembe
 			assert.Contains(t, snapTabs(f.snapshot(t)), native.GetTab().GetTabId())
 
 			_, otherToken := hubtestutil.CreateTestWorker(t, f.base, f.owner.String())
-			closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs = append(closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs, native.GetTab())
+			closeTabs := closeWindow.GetCloseFloatingWindow().GetCloseTabs()
+			closeTabs.ExpectedPhysicalTabs = append(closeTabs.ExpectedPhysicalTabs, native.GetTab())
 			if mixed {
 				file := firstLeafPublication(ws, "ordinary-file")
 				file.Creation.Placement.Destination = &leapmuxv1.TabPlacement_TileId{TileId: tileID}
 				ordinary := publishFixtureTab(t, f, otherToken, file)
-				closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs = append(closeWindow.GetCloseFloatingWindow().ExpectedPhysicalTabs, ordinary.GetTab())
-				closeWindow.GetCloseFloatingWindow().TabGuards = []*leapmuxv1.TabCloseGuard{
+				closeTabs.ExpectedPhysicalTabs = append(closeTabs.ExpectedPhysicalTabs, ordinary.GetTab())
+				closeTabs.TabGuards = []*leapmuxv1.TabCloseGuard{
 					publicationCloseGuard(ordinary, f.snapshot(t)),
 				}
 				for i, target := range []string{root.GetTileId(), tileID} {
 					move := f.exec(t, f.session(), id.Generate(), &leapmuxv1.LayoutCommand{
 						Kind: &leapmuxv1.LayoutCommand_MoveTab{
-							MoveTab: &leapmuxv1.MoveTabCommand{Tab: ordinary.GetTab(), TargetTileId: target, Position: "m"},
+							MoveTab: &leapmuxv1.MoveTabCommand{Tab: ordinary.GetTab(), TargetTileId: target, SourceWorkspaceId: ws, TargetWorkspaceId: ws, SourceTileId: snapTabs(f.snapshot(t))[ordinary.GetTab().GetTabId()].GetTileId()},
 						},
 					})
 					require.NotNil(t, move.GetCommitted(), move)
@@ -528,7 +533,7 @@ func TestParentPlacementSurvivesCrossWorkspaceStructuralMove(t *testing.T) {
 	childReq.Creation.Placement.Destination = &leapmuxv1.TabPlacement_TileId{TileId: tileID}
 	child := publishFixtureTab(t, f, otherWorkerToken, childReq)
 
-	attached := f.exec(t, f.session(), "attach-child-in-window", cmdSetParent(child.GetTab(), parent.GetTab().GetTabId()))
+	attached := f.exec(t, f.session(), "attach-child-in-window", cmdSetParent(left, child.GetTab(), parent.GetTab().GetTabId()))
 	require.NotNil(t, attached.GetCommitted(), attached)
 	row, err := f.base.Layout().GetTab(t.Context(), f.owner, child.GetTab().GetTabId())
 	require.NoError(t, err)
@@ -541,8 +546,7 @@ func TestParentPlacementSurvivesCrossWorkspaceStructuralMove(t *testing.T) {
 		Kind: &leapmuxv1.LayoutCommand_MoveTab{
 			MoveTab: &leapmuxv1.MoveTabCommand{
 				Tab:          child.GetTab(),
-				TargetTileId: destination,
-				Position:     "m",
+				TargetTileId: destination, SourceTileId: tileID, SourceWorkspaceId: left, TargetWorkspaceId: right,
 			},
 		},
 	})
@@ -551,9 +555,8 @@ func TestParentPlacementSurvivesCrossWorkspaceStructuralMove(t *testing.T) {
 	moved := f.exec(t, f.session(), "move-to-right", &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_MoveTab{
 			MoveTab: &leapmuxv1.MoveTabCommand{
-				Tab:                   child.GetTab(),
-				TargetTileId:          destination,
-				Position:              "m",
+				Tab:          child.GetTab(),
+				TargetTileId: destination, SourceTileId: tileID, SourceWorkspaceId: left, TargetWorkspaceId: right,
 				ClearSeparatedParents: true,
 			},
 		},
@@ -586,7 +589,7 @@ func TestExecuteLayoutCommandsConcurrentReparentAdmitsOnlyOneEdge(t *testing.T) 
 				ClientId: "test-client:layout",
 				Commands: []*leapmuxv1.LayoutCommandEnvelope{{
 					IdempotencyKey: id.Generate(),
-					Command:        cmdSetParent(pair[0].GetTab(), pair[1].GetTab().GetTabId()),
+					Command:        cmdSetParent(ws, pair[0].GetTab(), pair[1].GetTab().GetTabId()),
 				}},
 			})
 			decisions <- submission{outcome, err}

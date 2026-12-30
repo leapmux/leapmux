@@ -54,6 +54,8 @@ message SectionItem {
   string workspace_id = 1;
   string section_id = 2;
   string position = 3;
+  // The revision of entry into Archived or the last layout change there.
+  uint64 archived_layout_rev = 4;
 }
 
 message ListSectionsRequest {
@@ -64,6 +66,7 @@ message ListSectionsRequest {
 message ListSectionsResponse {
   repeated Section sections = 1;
   repeated SectionItem items = 2;
+  uint64 rev = 3;
 }
 
 message MoveSectionRequest {

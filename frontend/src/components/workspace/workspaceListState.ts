@@ -1,6 +1,8 @@
+import type { LocationSortOrder, TabSortOrder } from '~/lib/sidebarSort'
 import type { WorkspaceSortOrder } from '~/lib/workspaceSort'
 import { createAccountScopedSignal } from '~/lib/accountScopedSignal'
-import { KEY_WORKSPACE_SORT } from '~/lib/browserStorage'
+import { KEY_LOCATION_SORT, KEY_TAB_SORT, KEY_WORKSPACE_SORT } from '~/lib/browserStorage'
+import { LOCATION_SORT_KEYS, MANUAL_ORDER, parseSidebarSort, TAB_SORT_KEYS } from '~/lib/sidebarSort'
 import { registerTestResetHook } from '~/lib/testResetHooks'
 import {
   canReorderWithin as canReorderForOrder,
@@ -29,6 +31,19 @@ import {
  */
 
 const EMPTY_FILTERS: ReadonlyMap<string, string> = new Map()
+
+const locations = createAccountScopedSignal<LocationSortOrder>(MANUAL_ORDER, {
+  storageKey: KEY_LOCATION_SORT,
+  decode: raw => parseSidebarSort(LOCATION_SORT_KEYS, raw),
+})
+const tabs = createAccountScopedSignal<TabSortOrder>(MANUAL_ORDER, {
+  storageKey: KEY_TAB_SORT,
+  decode: raw => parseSidebarSort(TAB_SORT_KEYS, raw),
+})
+export const locationSortOrder = locations.get
+export const setLocationSortOrder = locations.set
+export const tabSortOrder = tabs.get
+export const setTabSortOrder = tabs.set
 
 const sort = createAccountScopedSignal<WorkspaceSortOrder>(DEFAULT_WORKSPACE_SORT_ORDER, {
   storageKey: KEY_WORKSPACE_SORT,
@@ -106,6 +121,8 @@ export function canReorderWithinSection(sectionId: string): boolean {
 
 /** Drop the order and every filter. FOR TESTS ONLY. */
 export function resetWorkspaceListStateForTests(): void {
+  locations.reset()
+  tabs.reset()
   sort.reset()
   filters.reset()
 }

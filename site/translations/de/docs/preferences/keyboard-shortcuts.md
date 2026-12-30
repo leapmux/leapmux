@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -116,7 +116,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Öffnet das Formular für einen neuen Browser-Tab. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` oder `⇧⌘N` | `Ctrl+Shift+T` oder `Ctrl+Shift+N` | |
-| Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Die Nummer bezieht sich auf die Tabs der fokussierten Kachel. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
+| Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Zählt die Tabs der fokussierten Kachel in der angezeigten Reihenfolge, einschließlich Entwürfen. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
 | Previous Tab | `⌘[` oder `⌘PageUp` | `Ctrl+[` oder `Ctrl+PageUp` | |
 | Next Tab | `⌘]` oder `⌘PageDown` | `Ctrl+]` oder `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. |
@@ -150,13 +150,14 @@ Diese Tastenkürzel funktionieren im Launcher, dem Formular, mit dem Sie einen A
 
 ### Tab-Leiste und Liste der Workspaces {#tab-bar-and-workspace-list}
 
-Diese Tasten funktionieren, solange ein Tab in der Tab-Leiste oder ein Workspace in der linken Seitenleiste den Fokus hat. Sie können diese Tasten nicht ändern.
+Diese Tasten funktionieren, solange die Tab-Leiste oder eine Zeile in der linken Seitenleiste den Fokus hat. Sie können diese Tasten nicht ändern.
 
 | Wo der Fokus ist | Taste | Wirkung |
 | --- | --- | --- |
 | Ein Tab | `←`, `→`, `Home`, `End` | Verschiebt den Fokus auf einen anderen Tab. `Enter` öffnet diesen Tab. |
 | Ein Tab | `Delete` | Schließt den Tab. |
 | Ein Workspace | `Space`, `→`, `←` | Klappt die Liste seiner Tabs auf oder zu. |
+| Ein Workspace, Checkout, Ordner oder Tab in der Seitenleiste | `⌥↑` / `Alt+↑`, `⌥↓` / `Alt+↓` | Verschiebt die Zeile in der [manuellen Reihenfolge](/docs/workspace/workspaces/#arrange-the-rows) um eine Position nach oben oder unten. |
 | Ein Workspace | `F2` | Benennt den Workspace um. |
 | Ein Workspace | `Shift+F10` | Öffnet das Menü des Workspaces. |
 

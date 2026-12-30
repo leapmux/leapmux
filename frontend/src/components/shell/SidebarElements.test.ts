@@ -70,7 +70,7 @@ const STATIC_PASSTHROUGHS = new Set([
   'sshHostActions',
   'workerReconnect',
   'onTabClick',
-  'getTileOrderForWorkspace',
+  'getWorkspaceTabOrder',
   'tabItemOps',
   'branchActions',
   'onDirectoryRevealHandled',
@@ -195,7 +195,7 @@ function trackedOpts() {
       onVerifyKey: noop,
     },
     onTabClick: noop,
-    getTileOrderForWorkspace: () => [],
+    getWorkspaceTabOrder: vi.fn(),
     // A real bundle, not omitted: the pass-through assertion below compares
     // identities, and two `undefined`s compare equal without proving anything.
     branchActions: stubBranchRefActions(),

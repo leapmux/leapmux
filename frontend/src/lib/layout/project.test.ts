@@ -13,8 +13,8 @@ function twoWorkspaceState(): LayoutState {
     ...emptyLayoutState('user-1'),
     rev: 1n,
     workspaces: {
-      'ws-1': { workspaceId: 'ws-1', rootNodeId: 'root-1', pins: [] },
-      'ws-2': { workspaceId: 'ws-2', rootNodeId: 'root-2', pins: [] },
+      'ws-1': { workspaceId: 'ws-1', rootNodeId: 'root-1', pins: [], locationsArranged: false, locationRanks: [] },
+      'ws-2': { workspaceId: 'ws-2', rootNodeId: 'root-2', pins: [], locationsArranged: false, locationRanks: [] },
     },
     nodes: {
       'root-1': {

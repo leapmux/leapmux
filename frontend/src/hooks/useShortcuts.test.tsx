@@ -1,11 +1,14 @@
 import type { UseShortcutsProps } from './useShortcuts'
 import type { Launcher } from '~/components/shell/useLauncher'
+import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import type { FocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import type { BaseTab, Tab } from '~/stores/tab.types'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, untrack } from 'solid-js'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { automationFormTarget, closeAutomationForm } from '~/components/automation/automationShell'
+import { setLocationSortOrder } from '~/components/workspace/workspaceListState'
+import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
@@ -13,9 +16,16 @@ import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
+import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
-import { deferred } from '~/test-support/async'
+import { createTabMetadataStore } from '~/stores/tabMetadata.store'
+import { submitTabOrder } from '~/stores/tabOps'
+import { createTabStatusStore } from '~/stores/tabStatus.store'
+import { createTabView } from '~/stores/tabView'
+import { deferred, flush } from '~/test-support/async'
 import { editorApp, fileManagerApp } from '~/test-support/externalAppFixtures'
+import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { projectionMemo } from '~/test-support/tabStores'
 import { useShortcuts } from './useShortcuts'
 
 const refreshFileTree = vi.fn()
@@ -166,6 +176,78 @@ function renderShortcuts(props: UseShortcutsProps = makeProps()) {
     return null
   })
 }
+
+it('uses the shared tree order for digit and neighbor shortcuts while preserving source order', async () => {
+  await withTestLayoutBridge(async (harness) => {
+    const { workspaceId, rootTileId } = harness
+    const metadata = createTabMetadataStore()
+    const { projection, state } = projectionMemo()
+    let order: WorkspaceTabOrder
+    const view = createTabView({ projection, state, metadata, statuses: createTabStatusStore(), orderedKeys: (id, tile) => id === workspaceId ? order.keysForTile(tile) : undefined })
+    order = createWorkspaceTabOrder({
+      workspaceId,
+      get tabs() { return view.forWorkspace(workspaceId) },
+      repoGitStore: createRepoGitStore(),
+    })
+    setLocationSortOrder({ key: 'name', direction: 'asc' })
+    const tabs = [
+      { id: 'parent', position: 'd', path: '/app' },
+      { id: 'docs', position: 'a', path: '/docs' },
+      { id: 'sibling', position: 'c', path: '/app' },
+      { id: 'child', position: 'z', path: '/app', pinned: true, parentTabId: 'parent' },
+    ]
+    for (const { path, ...tab } of tabs) {
+      addTestTab({ type: TabType.AGENT, workerId: 'w', tileId: rootTileId, ...tab })
+      metadata.patch(tab.id, { workingDir: path, hydrated: true })
+    }
+    const source = () => view.forWorkspace(workspaceId).map(row => row.id)
+    const display = () => view.forTile(rootTileId)
+    const keys = () => order.keysForTile(rootTileId)
+    const before = keys()
+    const first = display()
+    expect(source()).toEqual(['child', 'docs', 'sibling', 'parent'])
+    expect(first.map(row => row.id)).toEqual(['child', 'sibling', 'parent', 'docs'])
+    expect(display()).toBe(first)
+    expect(order.row('1:child')).toMatchObject({ parent: '1:parent', pinned: true })
+
+    seedWorkspace(harness, 'other', 'peer-tile')
+    addTestTab({ id: 'peer', type: TabType.AGENT, workerId: 'w', tileId: 'peer-tile', workspaceId: 'other' })
+    metadata.patch('peer', { workingDir: '/other' })
+    expect(keys()).toBe(before)
+
+    const props = makeProps()
+    const [active, setActive] = createSignal('1:parent')
+    props.layoutStore.focusedTileId = () => rootTileId
+    props.getActiveWorkspaceId = () => workspaceId
+    props.selection.activeKeyForTile = active
+    props.tabOps.handleTabSelect.mockImplementation((selected: Tab) => setActive(tabKey(selected)))
+    renderShortcuts({ ...props, view })
+    await flush()
+    const mod = isMac() ? { metaKey: true } : { ctrlKey: true }
+    const digitTwo = () => window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '2',
+      code: 'Digit2',
+      ...mod,
+      bubbles: true,
+      cancelable: true,
+    }))
+    digitTwo()
+    expect(untrack(active)).toBe('1:sibling')
+    executeCommand('app.nextTab')
+    expect(untrack(active)).toBe('1:parent')
+
+    expect((await submitTabOrder(workspaceId, 'parent', 'sibling', false)).kind).toBe('committed')
+    expect(source()).toEqual(['child', 'docs', 'parent', 'sibling'])
+    const reordered = display()
+    expect(reordered).not.toBe(first)
+    expect(reordered[1]).toBe(view.getAgentTab('parent'))
+    expect(display()).toBe(reordered)
+    digitTwo()
+    expect(untrack(active)).toBe('1:parent')
+    executeCommand('app.previousTab')
+    expect(untrack(active)).toBe('1:child')
+  })
+})
 
 function mountChatPanel(overrides: Partial<FocusedChatPanel> = {}) {
   const panel = document.createElement('div')

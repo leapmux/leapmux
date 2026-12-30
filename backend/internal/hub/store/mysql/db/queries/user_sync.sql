@@ -1,3 +1,9 @@
+-- name: GetLastLayoutRev :one
+SELECT last_layout_rev FROM user_sync_heads WHERE user_id = sqlc.arg(user_id) FOR UPDATE;
+
+-- name: MarkLayoutRev :execrows
+UPDATE user_sync_heads SET last_layout_rev = rev WHERE user_id = sqlc.arg(user_id);
+
 -- name: EnsureAndBumpUserSyncRev :exec
 INSERT INTO user_sync_heads (user_id, rev)
 VALUES (sqlc.arg(user_id), 1)

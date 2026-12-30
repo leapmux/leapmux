@@ -20,6 +20,7 @@ function renderedTab(overrides: Partial<RenderedTab> & Pick<RenderedTab, 'tabId'
     position: 'n',
     pinned: false,
     parentTabId: '',
+    createdRev: 0n,
     parentRev: 0n,
     attentionMode: TabAttentionMode.NORMAL,
     ...overrides,

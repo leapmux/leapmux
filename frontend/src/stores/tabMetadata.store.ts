@@ -22,7 +22,6 @@ import { KEY_TAB_MRU, KEY_TAB_TITLES, localStorageGet, localStorageHas, localSto
 import { assignDefined } from '~/lib/jsonPick'
 import { basename } from '~/lib/paths'
 import { loadStringRecord, ownString, persistStringRecord, reactiveString } from '~/lib/persistedStringMap'
-import { sameKeys } from '~/lib/sameKeys'
 import { shallowEqual, shallowEqualArrays } from '~/lib/shallowEqual'
 import { registerTestResetHook } from '~/lib/testResetHooks'
 import { browserUrlHost } from '~/lib/url'
@@ -434,11 +433,15 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
  */
 export function liveTabIds(state: { tabs: Readonly<Record<string, unknown>> }): Set<string> {
   const live = new Set<string>()
+  forEachLiveTab(state, tabId => live.add(tabId))
+  return live
+}
+
+function forEachLiveTab<T>(state: { tabs: Readonly<Record<string, T>> }, visit: (tabId: string, tab: T) => void): void {
   for (const [tabId, rec] of Object.entries(state.tabs)) {
     if (rec !== undefined)
-      live.add(tabId)
+      visit(tabId, rec)
   }
-  return live
 }
 
 /**
@@ -1662,7 +1665,7 @@ export function recordTabAttentionEvent(
  * Drop metadata rows for tabs the Hub layout no longer has.
  *
  * Lives here rather than in the shell because every half it coordinates does —
- * {@link liveTabIds} and `dropTabs` — and the rule binding them ("read
+ * `forEachLiveTab` and `dropTabs` — and the rule binding them ("read
  * `state.tabs`, NOT the projection's `ownedTabs`") was previously written out
  * three times, twice verbatim, because the caller sat in a different module.
  *
@@ -1687,22 +1690,14 @@ export function recordTabAttentionEvent(
  * copy with no diff-mode toolbar at all; the FILE hydrator then re-fetched the
  * path, which is why the tab still looked right.
  *
- * "Was live, now is not" covers both ways a tab leaves: a tab close, and
- * removing a workspace from the subscriber's allowed set. Testing for a
- * tombstone alone would leak every row of the second kind.
+ * A tab closes when its available layout omits it. Removing a workspace from
+ * the subscriber's allowed set also retires every tab it held. Keep known
+ * tabs while a workspace still belongs to the account and its layout is unavailable.
  *
- * `seen` is pruned as it retires, so it holds the live tabs plus whatever is
- * in flight rather than every tab of the session.
+ * `seen` retains each observed tab's last workspace until the sweep retires it.
  *
- * The memo compares the live tab-id SET, not the raw tick. `crdtState` is
- * `{ equals: false }` and fires on every CRDT batch — ~60/s while the user
- * drags a tile or a floating window, none of which create or retire a tab.
- * Without the set-equality memo each of those frames also paid a walk over
- * every metadata row. The `liveTabIds` walk itself still runs per tick (nothing
- * cheaper distinguishes "a tombstone landed" from any other op — a tombstone
- * REPLACES the record rather than removing the key, so neither identity nor key
- * count moves), but it is now the only per-tick cost and it feeds a memo that
- * stays quiet until the set actually changes.
+ * The memo compares the live tab IDs and workspace ownership. A tile or
+ * floating window can move every frame without changing either.
  *
  * `onRetire` lets sibling per-tab stores use this same proven lifecycle edge.
  * It runs before metadata drops the rows and only when at least one tab left.
@@ -1717,22 +1712,33 @@ export function useMetadataSweep(
   metadata: TabMetadataStore,
   opts: {
     isBootstrapped: () => boolean
+    /** Whether the account holds the workspace and its layout is unavailable. */
+    workspaceLayoutUnavailable?: (workspaceId: string) => boolean
     onRetire?: (retired: ReadonlySet<string>, ended: ReadonlySet<string>) => void
   },
 ): void {
-  const liveTabIdSet = createMemo<{ userId: string, live: Set<string> } | null>(
+  const liveTabs = createMemo<{ userId: string, workspacesByTab: ReadonlyMap<string, string> } | null>(
     () => {
       const state = layoutState()
-      return state && state.userId === storageAccountUserId(metadata.state.userId)
-        ? {
-            userId: state.userId,
-            live: liveTabIds(state),
-          }
-        : null
+      if (!state || state.userId !== storageAccountUserId(metadata.state.userId))
+        return null
+      const workspacesByTab = new Map<string, string>()
+      forEachLiveTab(state, (id, tab) => workspacesByTab.set(id, tab.workspaceId))
+      return { userId: state.userId, workspacesByTab }
     },
     null,
     {
-      equals: (a, b) => a === b || (a !== null && b !== null && a.userId === b.userId && sameKeys(a.live, b.live)),
+      equals: (a, b) => {
+        if (a === b)
+          return true
+        if (!a || !b || a.userId !== b.userId || a.workspacesByTab.size !== b.workspacesByTab.size)
+          return false
+        for (const [id, workspaceId] of a.workspacesByTab) {
+          if (!b.workspacesByTab.has(id) || b.workspacesByTab.get(id) !== workspaceId)
+            return false
+        }
+        return true
+      },
     },
   )
 
@@ -1745,11 +1751,11 @@ export function useMetadataSweep(
   // and without the seed nothing ever reclaims a row for a tab closed on another
   // device while this page was away, because an id the CRDT never reports can
   // never enter this set.
-  const seedSeen = () => new Set<string>([
+  const seedSeen = () => new Map<string, string | undefined>([
     ...Object.keys(metadata.state.byTabId),
     ...metadata.cachedTitleIds(),
     ...metadata.mruTabIds(),
-  ])
+  ].map(id => [id, undefined]))
   let seen = seedSeen()
   let owner = metadata.state.userId
   let accountGeneration = metadata.state.accountGeneration
@@ -1761,29 +1767,29 @@ export function useMetadataSweep(
       accountGeneration = metadata.state.accountGeneration
       seen = seedSeen()
     }
-    const snapshot = liveTabIdSet()
+    const snapshot = liveTabs()
     if (!opts.isBootstrapped()) {
       // Record warm-checkpoint tabs in `seen` before canonical bootstrap lands
       // so checkpoint-only tabs closed offline are retired once canonical state
       // arrives without them.
       if (snapshot) {
-        for (const tabId of snapshot.live)
-          seen.add(tabId)
+        for (const [tabId, workspaceId] of snapshot.workspacesByTab)
+          seen.set(tabId, workspaceId)
       }
       return
     }
     if (!snapshot)
       return
-    const live = snapshot.live
+    const live = snapshot.workspacesByTab
     const retired = new Set<string>()
-    for (const tabId of seen) {
-      if (!live.has(tabId))
+    for (const [tabId, workspaceId] of seen) {
+      if (!live.has(tabId) && (workspaceId === undefined || !opts.workspaceLayoutUnavailable?.(workspaceId)))
         retired.add(tabId)
     }
     for (const tabId of retired)
       seen.delete(tabId)
-    for (const tabId of live)
-      seen.add(tabId)
+    for (const [tabId, workspaceId] of live)
+      seen.set(tabId, workspaceId)
     if (retired.size > 0)
       opts.onRetire?.(retired, metadata.endedTabs(retired))
     metadata.dropTabs(retired)

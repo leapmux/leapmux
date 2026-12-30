@@ -15,7 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/tabcreation"
-	"github.com/leapmux/leapmux/internal/util/lexorank"
+
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -200,7 +200,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			return rejectAndStore(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, err.Error())
 		}
 
-		if err := applySiblingPositionUpdates(ctx, tx, owner, ws.ID, resolved.tileID, resolved.positionUpdates, nextRev); err != nil {
+		if err := applySiblingPositionUpdates(ctx, tx, owner, ws.ID, resolved.peers, nextRev); err != nil {
 			return layoutTxResult{}, err
 		}
 
@@ -216,6 +216,7 @@ func (e *Engine) PublishTab(ctx context.Context, owner userid.UserID, workerID s
 			Position:         resolved.position,
 			ParentTabID:      parentID,
 			ParentRev:        0,
+			CreatedRev:       nextRev,
 			UpdatedRev:       nextRev,
 			DisplayMode:      pres.displayMode,
 			FileViewMode:     pres.fileViewMode,
@@ -321,38 +322,9 @@ func extractCreationPresentation(pres *leapmuxv1.TabPresentation) (tabPresentati
 	)
 }
 
-func applySiblingPositionUpdates(
-	ctx context.Context,
-	tx store.Store,
-	owner userid.UserID,
-	workspaceID, tileID string,
-	updates []siblingPositionUpdate,
-	updatedRev uint64,
-) error {
-	for _, upd := range updates {
-		if err := tx.Layout().RepointTabsTile(ctx, store.RepointTabTileParams{
-			UserID:      owner,
-			TabID:       upd.tabID,
-			WorkspaceID: workspaceID,
-			TileID:      tileID,
-			Position:    upd.position,
-			UpdatedRev:  updatedRev,
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-type siblingPositionUpdate struct {
-	tabID    string
-	position string
-}
-
 type resolvedCreationPlacement struct {
-	tileID          string
-	position        string
-	positionUpdates []siblingPositionUpdate
+	tileID string
+	rankPlacement
 }
 
 func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.UserID, ws *store.Workspace, placement *leapmuxv1.TabPlacement) (resolvedCreationPlacement, error) {
@@ -372,60 +344,22 @@ func resolveCreationPlacement(ctx context.Context, tx store.Store, owner userid.
 	if tileID == "" || !ok || tileNode.Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
 		return result, errors.New("the destination tile is no longer available in this workspace")
 	}
+	if placement.ExpectedLeafRev != nil && tileNode.LeafRev != placement.GetExpectedLeafRev() {
+		return result, errors.New("the destination tile changed")
+	}
 	result.tileID = tileID
-
-	// The query lists the pinned tabs first, and each partition by position.
-	tabs, err := tx.Layout().ListTabsByTile(ctx, owner, tileID)
+	tabs, err := tx.Layout().ListTabsByWorkspace(ctx, owner, ws.ID)
 	if err != nil {
 		return result, err
 	}
-	index := 0
-	switch placement.GetInsertion() {
-	case leapmuxv1.TabInsertion_TAB_INSERTION_FIRST:
-	case leapmuxv1.TabInsertion_TAB_INSERTION_LAST:
-		index = len(tabs)
-	case leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER:
-		index = slices.IndexFunc(tabs, func(tab store.LayoutTab) bool {
-			return tab.TabID == placement.GetRelativeTabId()
-		})
-		if index < 0 {
-			return result, errors.New("the reference tab is no longer on the destination tile")
-		}
-		if placement.GetInsertion() == leapmuxv1.TabInsertion_TAB_INSERTION_AFTER {
-			index++
-		}
-	default:
-		return result, fmt.Errorf("unsupported tab insertion %s", placement.GetInsertion())
-	}
-
-	// A new tab is unpinned, so a place inside the pinned partition becomes the
-	// first unpinned place.
-	pinnedCount := 0
-	for pinnedCount < len(tabs) && tabs[pinnedCount].Pinned {
-		pinnedCount++
-	}
-	siblings := tabs[pinnedCount:]
-	index = max(index-pinnedCount, 0)
-
-	positions := make([]string, len(siblings))
-	for i, tab := range siblings {
-		positions[i] = tab.Position
-	}
-	position, respaced, err := lexorank.InsertAt(positions, index)
-	if err != nil {
-		return result, err
-	}
-	result.position = position
-	for i, rank := range respaced {
-		if rank == positions[i] {
-			continue
-		}
-		result.positionUpdates = append(result.positionUpdates, siblingPositionUpdate{
-			tabID:    siblings[i].TabID,
-			position: rank,
-		})
-	}
-	return result, nil
+	result.rankPlacement, err = workspaceRankPlacement(tabs, rankIntent{
+		insertion:         placement.GetInsertion(),
+		relativeID:        placement.GetRelativeTabId(),
+		creating:          true,
+		preferRelativeTab: placement.GetPreferRelativeTab(),
+		parentID:          placement.GetParentTabId(),
+	})
+	return result, err
 }
 
 // CancelTabPublication fences an unpublished tab, or retires a hosted one in one
@@ -848,7 +782,7 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			return layoutTxResult{}, err
 		}
 
-		if err := applySiblingPositionUpdates(ctx, tx, owner, ws.ID, resolved.tileID, resolved.positionUpdates, nextRev); err != nil {
+		if err := applySiblingPositionUpdates(ctx, tx, owner, ws.ID, resolved.peers, nextRev); err != nil {
 			return layoutTxResult{}, err
 		}
 
@@ -871,6 +805,7 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			Position:      resolved.position,
 			ParentTabID:   "",
 			ParentRev:     0,
+			CreatedRev:    nextRev,
 			UpdatedRev:    nextRev,
 			AttentionMode: attentionMode,
 		}); err != nil {
@@ -900,6 +835,9 @@ func (e *Engine) PlaceNativeAgentTab(ctx context.Context, owner userid.UserID, w
 			Position:      resolved.position,
 			AttentionMode: attentionMode,
 		}
+		if err := markArchivedLayouts(ctx, tx, owner, map[string]struct{}{ws.ID: {}}, nextRev); err != nil {
+			return layoutTxResult{}, err
+		}
 		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
 	})
 	if err != nil {
@@ -920,7 +858,7 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 		return errors.New("native tab retirement requires an ordinary root identity")
 	}
 
-	_, err := e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, _ uint64) (layoutTxResult, error) {
+	_, err := e.runUserLayoutTx(ctx, owner, func(tx store.Store, now time.Time, _ uint64, nextRev uint64) (layoutTxResult, error) {
 		pub, err := tx.WorkerTabPublications().GetByTabID(ctx, owner, root.GetTabId())
 		if errors.Is(err, store.ErrNotFound) {
 			return layoutTxResult{}, ErrNotFound
@@ -950,7 +888,9 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 		}
 		deleteIDs := make([]string, 0, len(views))
 		facts := make([]*leapmuxv1.LayoutEventFact, 0, len(views))
+		affected := make(map[string]struct{})
 		for _, view := range views {
+			affected[view.WorkspaceID] = struct{}{}
 			deleteIDs = append(deleteIDs, view.TabID)
 			facts = append(facts, TabClosedFact(view))
 		}
@@ -963,6 +903,9 @@ func (e *Engine) RetireNativeAgentTabs(ctx context.Context, owner userid.UserID,
 			return layoutTxResult{}, err
 		}
 		if err := AppendLayoutEvents(ctx, tx.LayoutEvents(), owner, now.UnixMilli(), payloads, ""); err != nil {
+			return layoutTxResult{}, err
+		}
+		if err := markArchivedLayouts(ctx, tx, owner, affected, nextRev); err != nil {
 			return layoutTxResult{}, err
 		}
 		return layoutTxResult{domains: syncbus.DomainLayout | syncbus.DomainLayoutJournal}, nil
@@ -1285,7 +1228,9 @@ func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, wo
 	}
 
 	staleIDs := make([]string, 0, len(stale))
-	for tid := range stale {
+	affected := make(map[string]struct{})
+	for tid, tab := range stale {
+		affected[tab.WorkspaceID] = struct{}{}
 		staleIDs = append(staleIDs, tid)
 	}
 	slices.Sort(staleIDs)
@@ -1309,6 +1254,9 @@ func retireTabsInTx(ctx context.Context, tx store.Store, owner userid.UserID, wo
 	}
 	payloads, err := MarshalLayoutFacts(facts)
 	if err != nil {
+		return err
+	}
+	if err := markArchivedLayouts(ctx, tx, owner, affected, newRev); err != nil {
 		return err
 	}
 	return AppendLayoutEvents(ctx, tx.LayoutEvents(), owner, observedMS, payloads, "")

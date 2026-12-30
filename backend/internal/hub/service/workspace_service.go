@@ -279,6 +279,9 @@ func (s *WorkspaceService) create(ctx context.Context, c workspaceCreation) (*le
 		if err != nil {
 			return wrappedConnectError(connect.CodeInternal, err)
 		}
+		if err := tx.UserSync().MarkLayoutRev(ctx, owner); err != nil {
+			return wrappedConnectError(connect.CodeInternal, err)
+		}
 		if err := createWorkspaceInSection(ctx, tx, params, c.sectionID); err != nil {
 			return err
 		}
@@ -524,7 +527,19 @@ func (s *WorkspaceService) MoveWorkspace(
 			if position != "" || req.GetAnchorWorkspaceId() == workspaceID {
 				return connect.Errorf(connect.CodeInvalidArgument, "a relative move requires a different workspace and no explicit position")
 			}
-			sectionID, position, err = placeBesideWorkspace(ctx, tx, user.ID, req, destinationArchived, archiveChanged)
+			if !archiveChanged && clientID != "" && clientSeq > 0 {
+				if req.ExpectedPinned == nil {
+					return connect.Errorf(connect.CodeInvalidArgument, "a relative workspace move requires the original pin state")
+				}
+				ack, err := tx.UserSync().GetClientAck(ctx, user.ID, clientID)
+				if err != nil {
+					return err
+				}
+				if clientSeq <= ack {
+					return connect.Errorf(connect.CodeFailedPrecondition, "a newer workspace order already exists")
+				}
+			}
+			sectionID, position, err = placeBesideWorkspace(ctx, tx, user.ID, req, destinationArchived, archiveChanged, workspace.Pinned)
 			if err != nil {
 				return err
 			}
@@ -554,6 +569,20 @@ func (s *WorkspaceService) MoveWorkspace(
 			return nil
 		}
 
+		var stamp uint64
+		if destinationArchived {
+			stamp = nextRev
+		}
+		n, err := tx.WorkspaceSectionItems().SetArchivedLayoutRev(ctx, user.ID, workspaceID, stamp)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			return errors.New("missing workspace placement during archive transition")
+		}
+		if err := tx.UserSync().MarkLayoutRev(ctx, user.ID); err != nil {
+			return err
+		}
 		if workspace.ForAutomation {
 			workerIDs, err = listAutomationMachines(ctx, tx, user.ID)
 			return err
@@ -716,6 +745,9 @@ func (s *WorkspaceService) delete(ctx context.Context, d workspaceDeletion) ([]*
 		if err != nil {
 			return wrappedConnectError(connect.CodeInternal, err)
 		}
+		if err := tx.UserSync().MarkLayoutRev(ctx, owner); err != nil {
+			return wrappedConnectError(connect.CodeInternal, err)
+		}
 		if err := d.admit(tx); err != nil {
 			return err
 		}
@@ -730,7 +762,10 @@ func (s *WorkspaceService) delete(ctx context.Context, d workspaceDeletion) ([]*
 		workerTabs = groupWorkspaceCleanupTabs(tabs)
 
 		// Soft-delete does not fire ON DELETE CASCADE, so explicitly delete all
-		// child layout rows in FK order: pins -> tabs -> floating windows -> nodes.
+		// child layout rows in foreign key order.
+		if err := tx.Layout().DeleteLocationRanksByWorkspace(ctx, owner, workspaceID); err != nil {
+			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("delete sidebar locations: %w", err))
+		}
 		if err := tx.Layout().DeleteCheckoutPinsByWorkspace(ctx, owner, workspaceID); err != nil {
 			return wrappedConnectError(connect.CodeInternal, fmt.Errorf("delete workspace checkout pins: %w", err))
 		}

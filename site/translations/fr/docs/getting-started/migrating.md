@@ -3,7 +3,7 @@ title: "Migrer depuis tmux ou un autre outil"
 description: "Passez de tmux à LeapMux en six étapes avec vos agents, shells et scripts, retrouvez vos tâches tmux et reprenez vos worktrees d’Orca, de Herdr ou de Paseo."
 type: docs
 weight: 6
-source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
+source_blob: e90725e157139f08c690d32c8be3e75a77738696
 ---
 
 Cette page vous aide à transférer vers LeapMux le travail que vous effectuez dans `tmux`, une session à la fois. Vous pouvez garder `tmux` ouvert pendant la migration. Si vous utilisez Orca, Herdr, cmux, T3 Code ou Paseo, passez à la section [Migrer depuis un autre outil](#move-from-another-tool).
@@ -54,7 +54,7 @@ Dans la barre d’onglets, cliquez sur **New Terminal**, sélectionnez un dossie
 
 ### Organiser les tuiles {#arrange-the-tiles}
 
-À droite de la barre d’onglets, cliquez sur **Split Vertically** pour obtenir deux tuiles côte à côte, ou sur **Split Horizontally** pour les placer l’une au-dessus de l’autre. La nouvelle tuile est vide. Faites glisser un onglet sur sa barre d’onglets, ou cliquez sur la tuile et ouvrez-y un nouvel onglet.
+À droite de la barre d’onglets, cliquez sur **Split Vertically** pour obtenir deux tuiles côte à côte, ou sur **Split Horizontally** pour les placer l’une au-dessus de l’autre. La nouvelle tuile est vide. Faites un clic droit sur un onglet, choisissez **Move to Tile**, puis sélectionnez la tuile vide. Vous pouvez aussi cliquer sur la tuile et y ouvrir un nouvel onglet.
 
 ### Fermer l’ancienne session {#close-the-old-session}
 

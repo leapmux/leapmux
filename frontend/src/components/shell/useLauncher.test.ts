@@ -4,20 +4,21 @@ import { createSignal } from 'solid-js'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { sectionClient, workspaceClient } from '~/api/clients'
-import { workerAgent, workerGit, workerPrivate, workerTerminal } from '~/api/workerRpc'
+import { workerAgent, workerPrivate, workerTerminal } from '~/api/workerRpc'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import * as toast from '~/components/common/Toast'
 import { rememberStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { AgentStatus, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { CheckoutPinState, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { CheckoutPinGitDetailsSchema, CheckoutPinState, ResolveCheckoutPinsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { ListWorkspacesResponseSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import * as browserStorage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import { getLayoutBridge } from '~/lib/layout'
+import * as softKeyboard from '~/lib/softKeyboard'
 import { generateId } from '~/lib/sync/id'
 import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
@@ -106,6 +107,7 @@ function setup(first: string, tile: string) {
   const creation = createTestTabCreation(stores)
   const focusTile = vi.fn((tileId: string, workspaceId?: string) => stores.layoutStore.setFocusedTile(tileId, workspaceId))
   const selectWorkspace = vi.fn()
+  const openChildFile = vi.fn()
   const launcher = useLauncher({
     metadata: stores.metadata,
     drafts,
@@ -121,7 +123,7 @@ function setup(first: string, tile: string) {
     pins,
     selectWorkspace,
     selectTab: vi.fn(),
-    openChildFile: vi.fn(),
+    openChildFile,
     browser,
     ensureWorkspace,
     onDraftClosed,
@@ -155,6 +157,7 @@ function setup(first: string, tile: string) {
     drafts,
     list,
     browser,
+    openChildFile,
     ensureWorkspace,
     setActiveWorkspace,
     onDraftClosed,
@@ -852,6 +855,117 @@ describe('launch eligibility', () => {
     expect(savedAttachments.map((att: { filename: string }) => att.filename)).toEqual(['clip.png'])
   }))
 
+  it('primes the keyboard during the original tap and cancels it on a refused promotion', () => withLauncher(async ({ a, drafts, launcher, creation }) => {
+    drafts.update(a.id, { mode: 'terminal' })
+    const proof = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValue(proof.promise)
+    const cancel = vi.fn()
+    const prime = vi.spyOn(softKeyboard, 'primeSoftKeyboardForFocusTransfer').mockReturnValue(cancel)
+    const send = vi.spyOn(creation, 'openTerminal')
+    const pending = launcher.submit(a, { workerId: 'host', request: {}, onError: vi.fn() })
+    expect.soft(prime).toHaveBeenCalledOnce()
+    expect(send).not.toHaveBeenCalled()
+    proof.reject(new Error('changed'))
+    expect(await pending).toBe(false)
+    expect(cancel).toHaveBeenCalledOnce()
+    expect(send).not.toHaveBeenCalled()
+  }))
+
+  it.each(['agent', 'terminal'] as const)('awaits a promotion once before a background %s launch', mode => withLauncher(async ({ first, drafts, launcher, creation, layout }) => {
+    const tileId = layout.firstLeafIdFor(first)!
+    const draft = drafts.openDraft({ workspaceId: first, tileId, mode, workerId: 'host', workingDir: '/repo' })
+    const proof = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValue(proof.promise)
+    const send = vi.fn((origin: Parameters<typeof creation.openAgent>[0] | Parameters<typeof creation.openTerminal>[0]) => {
+      origin.draftOrigin?.onPrepared('launched', mode === 'agent' ? TabType.AGENT : TabType.TERMINAL, 'host', async () => false)
+      return Promise.resolve(true)
+    })
+    vi.spyOn(creation, 'openAgent').mockImplementation(send)
+    vi.spyOn(creation, 'openTerminal').mockImplementation(send)
+    const submit = () => launcher.submit(draft, { workerId: 'host', request: {} as never, onError: vi.fn() }, undefined, { background: true })
+    const result = submit()
+    expect(submit()).toBe(result)
+    expect(send).not.toHaveBeenCalled()
+    expect(drafts.all().some(item => item.detached)).toBe(false)
+    expect(draft.phase).toBe('editing')
+    launcher.bind(draft, mode).setScratch(true, false)
+    proof.resolve(42n)
+    expect(await result).toBe(true)
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedLeafRev: 42n, select: false }))
+  }))
+
+  it.each(['commit', 'refuse'])('requests review after a projected destination disappears on %s', outcome => withLauncher(async ({ a, drafts, launcher, creation }) => {
+    drafts.update(a.id, { mode: 'terminal' })
+    const proof = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValue(proof.promise)
+    vi.spyOn(drafts, 'effectiveTileId').mockReturnValueOnce('predicted')
+    const send = vi.spyOn(creation, 'openTerminal')
+    const pending = launcher.submit(a, { workerId: 'host', request: {}, onError: vi.fn() })
+    if (outcome === 'commit')
+      proof.resolve(10n)
+    else
+      proof.reject(new Error('promotion refused'))
+    expect(await pending).toBe(false)
+    expect(a.review).toContain('Review the destination')
+    expect(send).not.toHaveBeenCalled()
+  }))
+
+  it.each(['commit', 'refuse'])('keeps the new submission when a prior draft version settles with %s', outcome => withLauncher(async ({ a, drafts, launcher, creation }) => {
+    drafts.update(a.id, { mode: 'agent' })
+    drafts.edit(a.id, { prompt: 'first' })
+    const old = deferred<bigint>()
+    const current = deferred<bigint>()
+    const placement = vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValueOnce(old.promise).mockReturnValue(current.promise)
+    const send = vi.spyOn(creation, 'openAgent').mockResolvedValue(true)
+    const submit = () => launcher.submit(a, { workerId: 'host', request: {} as never, onError: vi.fn() })
+    const previous = submit()
+    drafts.edit(a.id, { prompt: 'second' })
+    const replacement = submit()
+    expect(replacement).not.toBe(previous)
+    if (outcome === 'commit')
+      old.resolve(10n)
+    else
+      old.reject(new Error('old destination changed'))
+    expect(await previous).toBe(false)
+    expect(a.review).toBe('')
+    expect(submit()).toBe(replacement)
+    expect(placement).toHaveBeenCalledTimes(2)
+    expect(send).not.toHaveBeenCalled()
+    current.resolve(11n)
+    expect(await replacement).toBe(true)
+    expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ expectedLeafRev: 11n }))
+  }))
+
+  it.each(['edit', 'scratch', 'parent', 'mode', 'account', 'refusal'])('cancels a dependent background launch on %s', scenario => withLauncher(async ({ a, drafts, launcher, creation }) => {
+    drafts.update(a.id, { mode: 'agent' })
+    drafts.edit(a.id, { prompt: 'hold' })
+    const proof = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValue(proof.promise)
+    const send = vi.spyOn(creation, 'openAgent').mockResolvedValue(false)
+    const result = launcher.submit(a, { workerId: 'host', request: {} as never, onError: vi.fn() }, undefined, { background: true })
+    if (scenario === 'account')
+      drafts.clearAccount()
+    if (scenario === 'edit')
+      drafts.edit(a.id, { prompt: 'changed' })
+    if (scenario === 'scratch')
+      launcher.bind(a, 'agent').setScratch(true)
+    if (scenario === 'parent')
+      launcher.setSharedParent(a, { placement: 'top-level' })
+    if (scenario === 'mode') {
+      launcher.changeMode(a, 'terminal')
+      launcher.changeMode(a, 'agent')
+    }
+    if (scenario === 'refusal')
+      proof.reject(new Error('rejected'))
+    else
+      proof.resolve(42n)
+    expect(await result).toBe(false)
+    expect(send).not.toHaveBeenCalled()
+    expect(drafts.all().some(item => item.detached)).toBe(false)
+    if (scenario !== 'account')
+      expect(a.forms.agent.prompt).toBe(scenario === 'edit' ? 'changed' : 'hold')
+  }))
+
   it('runs background launches with select:false, unique retryKey, skip cross-mode confirm, and clean failure routing', () => withLauncher(async ({ first, drafts, launcher, creation, layout }) => {
     using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
     using warnToast = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
@@ -1498,19 +1612,22 @@ describe('launch eligibility', () => {
     const workerId = generateId()
     const pinId = generateId()
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+      locations: [{
+        pinId,
+        state: CheckoutPinState.READY,
+        path: '/srv/leapmux',
+        git: create(CheckoutPinGitDetailsSchema, {
+          repoRoot: '/srv/leapmux',
+          repoLabel: 'leapmux',
+          branchName: 'main',
+        }),
+      }],
     })
     const recheck = deferred<typeof ready>()
     vi.spyOn(workerPrivate, 'resolveCheckoutPins')
       .mockResolvedValueOnce(ready)
       .mockRejectedValueOnce(new Error('transient reconnect failure'))
       .mockReturnValueOnce(recheck.promise)
-    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/srv/leapmux',
-      repoDirName: 'leapmux',
-      currentBranch: 'main',
-    }))
 
     harness.mutateConfirmed(state => ({
       ...state,
@@ -1548,7 +1665,16 @@ describe('launch eligibility', () => {
     const workerId = generateId()
     const pinId = generateId()
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+      locations: [{
+        pinId,
+        state: CheckoutPinState.READY,
+        path: '/srv/leapmux',
+        git: create(CheckoutPinGitDetailsSchema, {
+          repoRoot: '/srv/leapmux',
+          repoLabel: 'leapmux',
+          branchName: 'main',
+        }),
+      }],
     })
     const replaced = create(ResolveCheckoutPinsResponseSchema, {
       locations: [{ pinId, state: CheckoutPinState.REPLACED, path: '/srv/leapmux' }],
@@ -1556,12 +1682,6 @@ describe('launch eligibility', () => {
     vi.spyOn(workerPrivate, 'resolveCheckoutPins')
       .mockResolvedValueOnce(replaced)
       .mockResolvedValueOnce(ready)
-    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/srv/leapmux',
-      repoDirName: 'leapmux',
-      currentBranch: 'main',
-    }))
 
     harness.mutateConfirmed(state => ({
       ...state,
@@ -1603,7 +1723,16 @@ describe('launch eligibility', () => {
     const workerId = generateId()
     const pinId = generateId()
     const ready = create(ResolveCheckoutPinsResponseSchema, {
-      locations: [{ pinId, state: CheckoutPinState.READY, path: '/srv/leapmux' }],
+      locations: [{
+        pinId,
+        state: CheckoutPinState.READY,
+        path: '/srv/leapmux',
+        git: create(CheckoutPinGitDetailsSchema, {
+          repoRoot: '/srv/leapmux',
+          repoLabel: 'leapmux',
+          branchName: 'main',
+        }),
+      }],
     })
     vi.spyOn(workerPrivate, 'resolveCheckoutPins')
       .mockResolvedValueOnce(ready)
@@ -1611,12 +1740,6 @@ describe('launch eligibility', () => {
       .mockResolvedValueOnce(ready)
       .mockRejectedValueOnce(new Error('transient 2'))
       .mockResolvedValueOnce(ready)
-    vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, {
-      isGitRepo: true,
-      repoRoot: '/srv/leapmux',
-      repoDirName: 'leapmux',
-      currentBranch: 'main',
-    }))
 
     harness.mutateConfirmed(state => ({
       ...state,
@@ -1666,5 +1789,38 @@ describe('launch eligibility', () => {
     expect(launcher.restoreSavedDraft(empty)).toBe(true)
     await settle()
     expect(pins.ready(pinId)).toBe(true)
+  }))
+
+  it('prompts for destination review when openFile placement resolves on a changed tile, and ignores stale rejection after edit', () => withLauncher(async ({ first, layout, drafts, launcher, openChildFile }) => {
+    const fileDraft = drafts.openDraft({
+      workspaceId: first,
+      tileId: layout.firstLeafIdFor(first)!,
+      workerId: 'host',
+      workingDir: '/repo',
+      mode: 'agent',
+      parentTabId: 'parent-1',
+    })
+    launcher.setSharedParent(fileDraft, { placement: 'top-level' })
+    // 1. Tile changed before proof resolved -> review prompt instead of silent drop.
+    const proof1 = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValueOnce(proof1.promise)
+    vi.spyOn(drafts, 'effectiveTileId').mockReturnValueOnce('predicted-tile')
+    expect(launcher.changeMode(fileDraft, 'file')).toBe(false)
+    proof1.resolve(12n)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(openChildFile).not.toHaveBeenCalled()
+    expect(fileDraft.review).toContain('Review the destination')
+
+    // 2. Draft edited before proof rejected -> stale rejection must not set review.
+    drafts.update(fileDraft.id, { review: '' })
+    const proof2 = deferred<bigint>()
+    vi.spyOn(getLayoutBridge()!, 'awaitPlacement').mockReturnValueOnce(proof2.promise)
+    expect(launcher.changeMode(fileDraft, 'file')).toBe(false)
+    drafts.edit(fileDraft.id, { prompt: 'edited after file click' })
+    proof2.reject(new Error('old placement rejected'))
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(fileDraft.review).toBe('')
   }))
 })

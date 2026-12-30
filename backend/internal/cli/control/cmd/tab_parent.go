@@ -164,7 +164,7 @@ func runTabSetParent(inv *cli.Invocation) (any, error) {
 		Kind: &leapmuxv1.LayoutCommand_SetTabParent{
 			SetTabParent: &leapmuxv1.SetTabParentCommand{
 				Tab:         &leapmuxv1.TabIdent{TabType: subject.Type, TabId: subject.ID},
-				ParentTabId: parentID,
+				ParentTabId: parentID, ExpectedParent: &leapmuxv1.ExpectedTabParent{WorkspaceId: subject.WorkspaceID, ParentTabId: subjectRecord.ParentTabId, ParentRev: subjectRecord.ParentRev},
 			},
 		},
 	}

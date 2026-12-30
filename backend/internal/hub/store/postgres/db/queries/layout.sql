@@ -36,13 +36,14 @@ WHERE n.user_id = sqlc.arg(user_id)
 
 -- name: UpsertLayoutNode :exec
 INSERT INTO layout_nodes (
-    user_id, node_id, workspace_id, kind, parent_id, position,
+    user_id, node_id, workspace_id, kind, leaf_rev, parent_id, position,
     direction, ratios_json, grid_rows, grid_cols, row_ratios_json, col_ratios_json
 ) VALUES (
     sqlc.arg(user_id),
     sqlc.arg(node_id),
     sqlc.arg(workspace_id),
     sqlc.arg(kind),
+    sqlc.arg(leaf_rev),
     sqlc.arg(parent_id),
     sqlc.arg(position),
     sqlc.arg(direction),
@@ -55,6 +56,7 @@ INSERT INTO layout_nodes (
 ON CONFLICT (user_id, node_id) DO UPDATE SET
     workspace_id    = EXCLUDED.workspace_id,
     kind            = EXCLUDED.kind,
+    leaf_rev        = EXCLUDED.leaf_rev,
     parent_id       = EXCLUDED.parent_id,
     position        = EXCLUDED.position,
     direction       = EXCLUDED.direction,
@@ -151,15 +153,6 @@ LEFT JOIN native_agent_tab_lineages l
 WHERE t.user_id = sqlc.arg(user_id)
   AND t.workspace_id = sqlc.arg(workspace_id)
 ORDER BY t.tile_id, t.pinned DESC, t.position, t.tab_id;
-
--- name: ListLayoutTabsByTile :many
-SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
-FROM layout_tabs t
-LEFT JOIN native_agent_tab_lineages l
-  ON l.user_id = t.user_id AND l.tab_id = t.tab_id
-WHERE t.user_id = sqlc.arg(user_id)
-  AND t.tile_id = sqlc.arg(tile_id)
-ORDER BY t.pinned DESC, t.position, t.tab_id;
 
 -- name: ListLayoutTabsByIDs :many
 SELECT sqlc.embed(t), COALESCE(l.root_agent_id, '') AS native_root_agent_id
@@ -297,7 +290,7 @@ WHERE t.user_id = sqlc.arg(user_id)
 -- name: UpsertLayoutTab :exec
 INSERT INTO layout_tabs (
     user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position,
-    parent_tab_id, parent_rev, updated_rev,
+    parent_tab_id, parent_rev, created_rev, updated_rev,
     display_mode, file_view_mode, file_diff_base, artifact_view_mode, attention_mode, pinned
 ) VALUES (
     sqlc.arg(user_id),
@@ -309,6 +302,7 @@ INSERT INTO layout_tabs (
     sqlc.arg(position),
     sqlc.arg(parent_tab_id),
     sqlc.arg(parent_rev),
+    sqlc.arg(created_rev),
     sqlc.arg(updated_rev),
     sqlc.arg(display_mode),
     sqlc.arg(file_view_mode),
@@ -332,6 +326,34 @@ ON CONFLICT (user_id, tab_id) DO UPDATE SET
     artifact_view_mode = EXCLUDED.artifact_view_mode,
     attention_mode     = EXCLUDED.attention_mode,
     pinned             = EXCLUDED.pinned;
+
+-- name: UpdateLayoutTabRank :execrows
+UPDATE layout_tabs SET position = sqlc.arg(position), updated_rev = sqlc.arg(updated_rev)
+WHERE user_id = sqlc.arg(user_id) AND workspace_id = sqlc.arg(workspace_id) AND tab_id = sqlc.arg(tab_id);
+
+-- name: ListLocationRanksByWorkspaces :many
+SELECT * FROM workspace_location_order
+WHERE user_id = sqlc.arg(user_id) AND workspace_id = ANY(sqlc.arg(workspace_ids)::TEXT[])
+ORDER BY workspace_id, ordinal;
+
+-- name: MarkLocationsArranged :exec
+UPDATE workspaces SET locations_arranged = TRUE
+WHERE owner_user_id = sqlc.arg(user_id) AND id = sqlc.arg(workspace_id);
+
+-- name: DeleteLocationRanksByWorkspace :exec
+DELETE FROM workspace_location_order WHERE user_id = sqlc.arg(user_id) AND workspace_id = sqlc.arg(workspace_id);
+
+-- name: InsertLocationRank :exec
+INSERT INTO workspace_location_order (user_id, workspace_id, worker_id, location_id, ordinal)
+VALUES (sqlc.arg(user_id), sqlc.arg(workspace_id), sqlc.arg(worker_id), sqlc.arg(location_id), sqlc.arg(ordinal));
+
+-- name: BulkInsertLocationRanks :exec
+INSERT INTO workspace_location_order (user_id, workspace_id, worker_id, location_id, ordinal)
+SELECT unnest(sqlc.arg(user_ids)::TEXT[]),
+       unnest(sqlc.arg(workspace_ids)::TEXT[]),
+       unnest(sqlc.arg(worker_ids)::TEXT[]),
+       unnest(sqlc.arg(location_ids)::BYTEA[]),
+       unnest(sqlc.arg(ordinals)::INT[]);
 
 -- name: RepointLayoutTabTile :exec
 UPDATE layout_tabs

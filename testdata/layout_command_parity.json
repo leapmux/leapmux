@@ -224,7 +224,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "b"
+            "position": "a"
           },
           {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "tab-b" },
@@ -271,7 +271,7 @@
               { "nodeId": "n-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b" }
             ],
             "tabPlacements": [
-              { "tab": { "tabType": "TAB_TYPE_FILE", "tabId": "f-1" }, "tileId": "n-a", "position": "n" }
+              { "tab": { "tabType": "TAB_TYPE_FILE", "tabId": "f-1" }, "tileId": "n-a" }
             ]
           }
         },
@@ -292,7 +292,7 @@
               { "nodeId": "g-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "0,0" }
             ],
             "tabPlacements": [
-              { "tab": { "tabType": "TAB_TYPE_FILE", "tabId": "f-1" }, "tileId": "g-0", "position": "n" }
+              { "tab": { "tabType": "TAB_TYPE_FILE", "tabId": "f-1" }, "tileId": "g-0" }
             ]
           }
         },
@@ -313,7 +313,7 @@
               { "nodeId": "g-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "0,1" }
             ],
             "tabPlacements": [
-              { "tab": { "tabType": "TAB_TYPE_FILE", "tabId": "f-1" }, "tileId": "g-1", "position": "m" }
+              { "tab": { "tabType": "TAB_TYPE_FILE", "tabId": "f-1" }, "tileId": "g-1" }
             ]
           }
         }
@@ -342,7 +342,7 @@
             "workspaceId": "ws-1",
             "tileId": "g-1",
             "workerId": "w-1",
-            "position": "m"
+            "position": "n"
           }
         ]
       }
@@ -583,13 +583,13 @@
         {
           "setTabParent": {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "c-del" },
-            "parentTabId": ""
+            "parentTabId": "", "expectedParent": { "workspaceId": "ws-1", "parentTabId": "p-1" }
           }
         },
         {
           "setTabParent": {
             "tab": { "tabType": "TAB_TYPE_TERMINAL", "tabId": "c-mut" },
-            "parentTabId": ""
+            "parentTabId": "", "expectedParent": { "workspaceId": "ws-1", "parentTabId": "p-1" }
           }
         }
       ],
@@ -606,7 +606,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "b",
+            "position": "d",
             "parentRev": "1",
             "attentionMode": "TAB_ATTENTION_MODE_NORMAL"
           },
@@ -615,7 +615,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "c",
+            "position": "e",
             "parentRev": "1",
             "attentionMode": "TAB_ATTENTION_MODE_MUTED"
           },
@@ -769,16 +769,14 @@
         {
           "moveTab": {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "c-moved" },
-            "targetTileId": "root-2",
-            "position": "b",
+            "targetTileId": "root-2", "sourceWorkspaceId": "ws-1", "sourceTileId": "root-1", "targetWorkspaceId": "ws-2",
             "clearSeparatedParents": true
           }
         },
         {
           "moveTab": {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "p-1" },
-            "targetTileId": "root-2",
-            "position": "c",
+            "targetTileId": "root-2", "sourceWorkspaceId": "ws-1", "sourceTileId": "root-1", "targetWorkspaceId": "ws-2",
             "clearSeparatedParents": true
           }
         }
@@ -807,7 +805,7 @@
             "workspaceId": "ws-2",
             "tileId": "root-2",
             "workerId": "w-1",
-            "position": "b",
+            "position": "n",
             "parentRev": "1",
             "attentionMode": "TAB_ATTENTION_MODE_NORMAL"
           },
@@ -825,7 +823,7 @@
             "workspaceId": "ws-2",
             "tileId": "root-2",
             "workerId": "w-1",
-            "position": "c",
+            "position": "o",
             "attentionMode": "TAB_ATTENTION_MODE_NORMAL"
           }
         ]
@@ -1171,7 +1169,7 @@
         {
           "moveTab": {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "a-pin1" },
-            "targetTileId": "tile-b"
+            "targetTileId": "tile-b", "sourceWorkspaceId": "ws-1", "sourceTileId": "tile-a", "targetWorkspaceId": "ws-1"
           }
         },
         {
@@ -1194,7 +1192,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "b",
+            "position": "a",
             "pinned": true
           },
           {
@@ -1202,7 +1200,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "c",
+            "position": "b",
             "pinned": true
           },
           {
@@ -1470,7 +1468,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "n",
+            "position": "d",
             "pinned": true
           },
           {
@@ -1478,7 +1476,7 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "o",
+            "position": "h",
             "pinned": true
           },
           {
@@ -1486,117 +1484,1256 @@
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "n"
+            "position": "c"
           },
           {
             "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "u-2" },
             "workspaceId": "ws-1",
             "tileId": "root-1",
             "workerId": "w-1",
-            "position": "o"
+            "position": "k"
           }
         ]
       }
     },
     {
-      "name": "a_malformed_tab_rank_is_rejected",
+      "name": "invalid insertion or reference",
       "initial": {
-        "workspaces": [{ "workspaceId": "ws-1", "rootNodeId": "root-1" }],
-        "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
         "tabs": [
-          { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n" }
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
         ]
       },
       "commands": [
         {
-          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "a" }
-        },
-        {
-          "reorderTabs": {
-            "tileId": "root-1",
-            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "a" }]
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "relativeTabId": "tab-b"
           }
         },
         {
-          "rewriteWorkspaceLayout": {
-            "workspaceId": "ws-1",
-            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
-            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "a" }]
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "insertion": "TAB_INSERTION_FIRST",
+            "relativeTabId": "tab-b"
           }
         },
         {
-          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "na" }
-        },
-        {
-          "reorderTabs": {
-            "tileId": "root-1",
-            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "na" }]
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "insertion": "TAB_INSERTION_LAST",
+            "relativeTabId": "tab-b"
           }
         },
         {
-          "rewriteWorkspaceLayout": {
-            "workspaceId": "ws-1",
-            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
-            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "na" }]
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "insertion": 99
           }
         },
         {
-          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "N" }
-        },
-        {
-          "reorderTabs": {
-            "tileId": "root-1",
-            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "N" }]
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "insertion": "TAB_INSERTION_AFTER"
           }
         },
         {
-          "rewriteWorkspaceLayout": {
-            "workspaceId": "ws-1",
-            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
-            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "N" }]
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "insertion": "TAB_INSERTION_BEFORE",
+            "relativeTabId": "tab-a"
           }
         },
         {
-          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "é" }
-        },
-        {
-          "reorderTabs": {
-            "tileId": "root-1",
-            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "é" }]
-          }
-        },
-        {
-          "rewriteWorkspaceLayout": {
-            "workspaceId": "ws-1",
-            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
-            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "é" }]
-          }
-        },
-        {
-          "moveTab": { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "targetTileId": "root-1", "position": "g" }
-        },
-        {
-          "reorderTabs": {
-            "tileId": "root-1",
-            "placements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "position": "g" }]
-          }
-        },
-        {
-          "rewriteWorkspaceLayout": {
-            "workspaceId": "ws-1",
-            "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
-            "tabPlacements": [{ "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "tileId": "root-1", "position": "g" }]
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "insertion": "TAB_INSERTION_AFTER",
+            "relativeTabId": "missing"
           }
         }
       ],
-      "expectRejectedIndices": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+      "expectRejectedIndices": [0, 1, 2, 3, 4, 5, 6],
+      "expectedEffects": [null, null, null, null, null, null, null],
       "expected": {
-        "workspaces": [{ "workspaceId": "ws-1", "rootNodeId": "root-1" }],
-        "nodes": [{ "nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF" }],
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
         "tabs": [
-          { "tab": { "tabType": "TAB_TYPE_AGENT", "tabId": "t-1" }, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "g" }
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
         ]
       }
+    },
+    {
+      "name": "cross-tile peers, stale references and an already satisfied reorder",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {
+          "reorderTabs": {
+            "workspaceId": "ws-1",
+            "source": {"tab": {"tabId": "tab-b", "tabType": "TAB_TYPE_AGENT"}},
+            "anchor": {"tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"}},
+            "pinned": true
+          }
+        },
+        {
+          "reorderTabs": {
+            "workspaceId": "ws-1",
+            "source": {"tab": {"tabId": "tab-b", "tabType": "TAB_TYPE_AGENT"}, "parentRev": "1"},
+            "anchor": {"tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"}}
+          }
+        },
+        {
+          "reorderTabs": {
+            "workspaceId": "ws-1",
+            "source": {"tab": {"tabId": "tab-b", "tabType": "TAB_TYPE_AGENT"}},
+            "anchor": {"tab": {"tabId": "tab-b", "tabType": "TAB_TYPE_AGENT"}}
+          }
+        },
+        {
+          "reorderTabs": {
+            "workspaceId": "ws-1",
+            "source": {"tab": {"tabId": "tab-b", "tabType": "TAB_TYPE_AGENT"}},
+            "anchor": {"tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"}}
+          }
+        },
+        {
+          "reorderTabs": {
+            "workspaceId": "ws-1",
+            "source": {"tab": {"tabId": "tab-b", "tabType": "TAB_TYPE_AGENT"}},
+            "anchor": {"tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"}}
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1, 2],
+      "expectedEffects": [null, null, null, {"rankChanges": [{"tab": {"tabId": "tab-b", "tabType": "TAB_TYPE_AGENT"}, "position": "g"}]}, {}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "g", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "tile change preserves manual position",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "tile-a",
+            "targetTileId": "tile-b",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1"
+          }
+        }
+      ],
+      "expectRejectedIndices": [],
+      "expectedEffects": [{"destinationTileId": "tile-b"}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "standalone parent requires the original workspace and link",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {"setTabParent": {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}}},
+        {"setTabParent": {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "expectedParent": {"workspaceId": "ws-2"}}},
+        {"setTabParent": {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "expectedParent": {"workspaceId": "ws-1", "parentRev": "1"}}},
+        {"setTabParent": {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "expectedParent": {"workspaceId": "ws-1"}}}
+      ],
+      "expectRejectedIndices": [0, 1, 2],
+      "expectedEffects": [null, null, null, {}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "empty review refuses a new tab and foreign workspace",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {"closeTile": {"tileId": "tile-a", "enforceExpectedPhysicalTabs": true, "expectedWorkspaceId": "ws-1"}},
+        {"closeTile": {"tileId": "tile-a", "enforceExpectedPhysicalTabs": true, "expectedWorkspaceId": ""}},
+        {"closeTile": {"tileId": "tile-a", "enforceExpectedPhysicalTabs": true, "expectedWorkspaceId": "ws-2"}},
+        {"setTabPinned": {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "pinned": true, "expectedWorkspaceId": "ws-2"}}
+      ],
+      "expectRejectedIndices": [0, 1, 2, 3],
+      "expectedEffects": [null, null, null, null],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "first arrangement must move and initialize together",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {
+          "setLocationOrder": {
+            "workspaceId": "ws-1",
+            "expectedRoots": [{"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workerId": "w-1"}, {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workerId": "w-1"}],
+            "addedLocations": [
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+            ]
+          }
+        },
+        {
+          "moveLocation": {
+            "workspaceId": "ws-1",
+            "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "anchorLocationId": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+            "movableLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="],
+            "inventory": {
+              "workspaceId": "ws-1",
+              "expectedRoots": [{"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workerId": "w-1"}, {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workerId": "w-1"}],
+              "addedLocations": [
+                {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+                {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+              ]
+            }
+          }
+        },
+        {
+          "moveLocation": {
+            "workspaceId": "ws-1",
+            "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "anchorLocationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "movableLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="],
+            "inventory": {
+              "workspaceId": "ws-1",
+              "expectedRoots": [{"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workerId": "w-1"}, {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workerId": "w-1"}],
+              "addedLocations": [
+                {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+                {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+              ]
+            }
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1],
+      "expectedEffects": [
+        null,
+        null,
+        {
+          "locationOrder": {
+            "workspaceId": "ws-1",
+            "locations": [
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="},
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "workspaces": [
+          {
+            "workspaceId": "ws-1",
+            "rootNodeId": "root-1",
+            "locationsArranged": true,
+            "locationRanks": [
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="},
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
+            ]
+          }
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "a masked permutation preserves an unseen slot",
+      "initial": {
+        "workspaces": [
+          {
+            "workspaceId": "ws-1",
+            "rootNodeId": "root-1",
+            "locationsArranged": true,
+            "locationRanks": [
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+              {"workerId": "w-1", "locationId": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="},
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+            ]
+          }
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {
+          "moveLocation": {
+            "workspaceId": "ws-1",
+            "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "anchorLocationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "movableLocationIds": []
+          }
+        },
+        {
+          "moveLocation": {
+            "workspaceId": "ws-1",
+            "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "anchorLocationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "movableLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="]
+          }
+        },
+        {
+          "moveLocation": {
+            "workspaceId": "ws-1",
+            "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "anchorLocationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "movableLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="]
+          }
+        },
+        {
+          "moveLocation": {
+            "workspaceId": "ws-1",
+            "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "anchorLocationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "movableLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=", "BAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQ="]
+          }
+        },
+        {
+          "moveLocation": {
+            "workspaceId": "ws-1",
+            "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=",
+            "anchorLocationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            "movableLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="]
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1, 2, 3],
+      "expectedEffects": [
+        null,
+        null,
+        null,
+        null,
+        {
+          "locationOrder": {
+            "workspaceId": "ws-1",
+            "locations": [
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="},
+              {"workerId": "w-1", "locationId": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="},
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "workspaces": [
+          {
+            "workspaceId": "ws-1",
+            "rootNodeId": "root-1",
+            "locationsArranged": true,
+            "locationRanks": [
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="},
+              {"workerId": "w-1", "locationId": "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM="},
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
+            ]
+          }
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "an empty arranged list survives inventory reconciliation",
+      "initial": {
+        "workspaces": [
+          {
+            "workspaceId": "ws-1",
+            "rootNodeId": "root-1",
+            "locationsArranged": true,
+            "locationRanks": [
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+            ]
+          }
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {
+          "setLocationOrder": {
+            "workspaceId": "ws-1",
+            "expectedRoots": [{"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workerId": "w-1"}, {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workerId": "w-1"}],
+            "addedLocations": [],
+            "expectedArranged": true,
+            "expectedLocations": [
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+            ],
+            "removedLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="]
+          }
+        },
+        {
+          "setLocationOrder": {
+            "workspaceId": "ws-1",
+            "expectedRoots": [{"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workerId": "w-1"}, {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workerId": "w-1"}],
+            "addedLocations": [{"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}],
+            "expectedArranged": true,
+            "expectedLocations": [
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+            ],
+            "removedLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="]
+          }
+        },
+        {
+          "setLocationOrder": {
+            "workspaceId": "ws-1",
+            "expectedRoots": [{"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workerId": "w-1"}, {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workerId": "w-1"}],
+            "addedLocations": [],
+            "expectedArranged": true,
+            "expectedLocations": [
+              {"workerId": "w-1", "locationId": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
+              {"workerId": "w-1", "locationId": "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="}
+            ],
+            "removedLocationIds": ["AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI="]
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1],
+      "expectedEffects": [null, null, {"locationOrder": {"workspaceId": "ws-1", "locations": []}}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1", "locationsArranged": true, "locationRanks": []}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "atomic Pop Out promotes the surviving leaf",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {
+          "addFloatingWindow": {
+            "windowId": "floating",
+            "workspaceId": "ws-1",
+            "rootNodeId": "fw",
+            "width": 400,
+            "height": 300,
+            "opacity": 1,
+            "popOut": {"initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}}
+          }
+        },
+        {
+          "addFloatingWindow": {"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "fw", "width": 400, "height": 300, "opacity": 1, "popOut": {"sourceTileId": "tile-a"}}
+        },
+        {
+          "addFloatingWindow": {
+            "windowId": "floating",
+            "workspaceId": "ws-1",
+            "rootNodeId": "fw",
+            "width": 400,
+            "height": 300,
+            "opacity": 1,
+            "popOut": {
+              "sourceTileId": "tile-b",
+              "initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"},
+              "cleanupMainParentSplitId": "root-1"
+            }
+          }
+        },
+        {
+          "addFloatingWindow": {
+            "windowId": "floating",
+            "workspaceId": "ws-1",
+            "rootNodeId": "fw",
+            "width": 400,
+            "height": 300,
+            "opacity": 1,
+            "popOut": {
+              "sourceTileId": "tile-a",
+              "initialTab": {"tabType": "TAB_TYPE_TERMINAL", "tabId": "tab-a"},
+              "cleanupMainParentSplitId": "root-1"
+            }
+          }
+        },
+        {
+          "addFloatingWindow": {
+            "windowId": "floating",
+            "workspaceId": "ws-1",
+            "rootNodeId": "fw",
+            "width": 400,
+            "height": 300,
+            "opacity": 1,
+            "popOut": {
+              "sourceTileId": "tile-a",
+              "initialTab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"},
+              "cleanupMainParentSplitId": "root-1"
+            }
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1, 2, 3],
+      "expectedEffects": [
+        null,
+        null,
+        null,
+        null,
+        {"destinationTileId": "fw", "removedNodeIds": ["tile-a", "tile-b"], "promotions": [{"fromTileId": "tile-b", "toTileId": "root-1"}]}
+      ],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [{"nodeId": "root-1", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}, {"nodeId": "fw", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "fw", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ],
+        "floatingWindows": [{"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "fw", "width": 400, "height": 300, "opacity": 1}]
+      }
+    },
+    {
+      "name": "dock and remove a single empty source",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [{"nodeId": "root-1", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}, {"nodeId": "fw", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "fw", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ],
+        "floatingWindows": [{"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "fw", "width": 400, "height": 300, "opacity": 1}]
+      },
+      "commands": [
+        {
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "fw",
+            "targetTileId": "root-1",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "cleanupFloatingWindowId": "floating"
+          }
+        }
+      ],
+      "expectRejectedIndices": [],
+      "expectedEffects": [{"destinationTileId": "root-1", "removedNodeIds": ["fw"], "removedWindowIds": ["floating"]}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [{"nodeId": "root-1", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "skip optional cleanup when the captured window changed",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [{"nodeId": "root-1", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}, {"nodeId": "fw", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "fw", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ],
+        "floatingWindows": [{"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "fw", "width": 400, "height": 300, "opacity": 1}]
+      },
+      "commands": [
+        {
+          "moveTab": {
+            "tab": {"tabId": "tab-a", "tabType": "TAB_TYPE_AGENT"},
+            "sourceTileId": "fw",
+            "targetTileId": "root-1",
+            "sourceWorkspaceId": "ws-1",
+            "targetWorkspaceId": "ws-1",
+            "cleanupFloatingWindowId": "other"
+          }
+        }
+      ],
+      "expectRejectedIndices": [],
+      "expectedEffects": [{"destinationTileId": "root-1"}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [{"nodeId": "root-1", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}, {"nodeId": "fw", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ],
+        "floatingWindows": [{"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "fw", "width": 400, "height": 300, "opacity": 1}]
+      }
+    },
+    {
+      "name": "Move Tabs reviews exact source membership before promotion",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {"moveTabsAndClose": {"workspaceId": "ws-1", "tileId": "tile-a", "targetTileId": "tile-b", "leaves": []}},
+        {
+          "moveTabsAndClose": {
+            "workspaceId": "ws-1",
+            "tileId": "tile-a",
+            "targetTileId": "tile-a",
+            "leaves": [{"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]}]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "workspaceId": "ws-1",
+            "tileId": "tile-a",
+            "targetTileId": "tile-b",
+            "leaves": [{"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]}]
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1],
+      "expectedEffects": [null, null, {"destinationTileId": "root-1", "removedNodeIds": ["tile-a", "tile-b"], "promotions": [{"fromTileId": "tile-b", "toTileId": "root-1"}]}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [{"nodeId": "root-1", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "reviewed grid migration",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_GRID", "gridRows": 1, "gridCols": 3, "rowRatios": [1], "colRatios": [0.3, 0.3, 0.4]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "0,0"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "0,1"},
+          {"nodeId": "tile-c", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1", "parentId": "root-1", "position": "0,2"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      },
+      "commands": [
+        {
+          "moveTabsAndClose": {
+            "gridNodeId": "root-1",
+            "workspaceId": "ws-1",
+            "targetTileId": "root-1",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "gridNodeId": "root-1",
+            "workspaceId": "ws-1",
+            "targetTileId": "root-1",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "gridNodeId": "root-1",
+            "workspaceId": "ws-1",
+            "targetTileId": "root-1",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "gridNodeId": "root-1",
+            "workspaceId": "ws-1",
+            "targetTileId": "root-1",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "gridNodeId": "root-1",
+            "workspaceId": "ws-1",
+            "targetTileId": "root-1",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_FILE", "tabId": "tab-b"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "gridNodeId": "root-1",
+            "workspaceId": "ws-1",
+            "targetTileId": "root-1",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1, 2, 3, 4],
+      "expectedEffects": [null, null, null, null, null, {"destinationTileId": "root-1", "removedNodeIds": ["tile-a", "tile-b", "tile-c"]}],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "root-1"}],
+        "nodes": [{"nodeId": "root-1", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "reviewed window migration",
+      "initial": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "main"}],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.3, 0.3, 0.4]},
+          {"nodeId": "tile-a", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "tile-b", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"},
+          {"nodeId": "tile-c", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1", "parentId": "root-1", "position": "c"},
+          {"nodeId": "main", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}
+        ],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "tile-a", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "tile-b", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ],
+        "floatingWindows": [{"windowId": "floating", "workspaceId": "ws-1", "rootNodeId": "root-1", "width": 400, "height": 300, "opacity": 1}]
+      },
+      "commands": [
+        {
+          "moveTabsAndClose": {
+            "floatingWindowId": "floating",
+            "workspaceId": "ws-1",
+            "targetTileId": "main",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "floatingWindowId": "floating",
+            "workspaceId": "ws-1",
+            "targetTileId": "main",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "floatingWindowId": "floating",
+            "workspaceId": "ws-1",
+            "targetTileId": "main",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "floatingWindowId": "floating",
+            "workspaceId": "ws-1",
+            "targetTileId": "main",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "floatingWindowId": "floating",
+            "workspaceId": "ws-1",
+            "targetTileId": "main",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_FILE", "tabId": "tab-b"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        },
+        {
+          "moveTabsAndClose": {
+            "floatingWindowId": "floating",
+            "workspaceId": "ws-1",
+            "targetTileId": "main",
+            "leaves": [
+              {"tileId": "tile-a", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}]},
+              {"tileId": "tile-b", "tabs": [{"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}]},
+              {"tileId": "tile-c"}
+            ]
+          }
+        }
+      ],
+      "expectRejectedIndices": [0, 1, 2, 3, 4],
+      "expectedEffects": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        {"destinationTileId": "main", "removedNodeIds": ["root-1", "tile-a", "tile-b", "tile-c"], "removedWindowIds": ["floating"]}
+      ],
+      "expected": {
+        "workspaces": [{"workspaceId": "ws-1", "rootNodeId": "main"}],
+        "nodes": [{"nodeId": "main", "kind": "NODE_KIND_LEAF", "workspaceId": "ws-1"}],
+        "tabs": [
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-a"}, "workspaceId": "ws-1", "tileId": "main", "workerId": "w-1", "position": "n", "createdRev": "3"},
+          {"tab": {"tabType": "TAB_TYPE_AGENT", "tabId": "tab-b"}, "workspaceId": "ws-1", "tileId": "main", "workerId": "w-1", "position": "z", "createdRev": "4"}
+        ]
+      }
+    },
+    {
+      "name": "moves files between tiles with both merge-base comparisons intact",
+      "initial": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "left", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "right", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "file-working", "tabType": "TAB_TYPE_FILE"}, "workspaceId": "ws-1", "tileId": "left", "workerId": "w-1", "position": "g", "fileViewMode": "TAB_FILE_VIEW_MODE_MERGE_BASE", "fileDiffBase": "TAB_FILE_DIFF_BASE_MERGE_BASE_VS_WORKING"},
+          {"tab": {"tabId": "file-head", "tabType": "TAB_TYPE_FILE"}, "workspaceId": "ws-1", "tileId": "left", "workerId": "w-1", "position": "n", "fileViewMode": "TAB_FILE_VIEW_MODE_MERGE_BASE", "fileDiffBase": "TAB_FILE_DIFF_BASE_MERGE_BASE_VS_HEAD"}
+        ]
+      },
+      "commands": [
+        {"moveTab": {"tab": {"tabId": "file-working", "tabType": "TAB_TYPE_FILE"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-1", "sourceTileId": "left", "targetTileId": "right"}},
+        {"moveTab": {"tab": {"tabId": "file-head", "tabType": "TAB_TYPE_FILE"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-1", "sourceTileId": "left", "targetTileId": "right"}}
+      ],
+      "expected": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "left", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "a"},
+          {"nodeId": "right", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "root-1", "position": "b"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "file-working", "tabType": "TAB_TYPE_FILE"}, "workspaceId": "ws-1", "tileId": "right", "workerId": "w-1", "position": "g", "fileViewMode": "TAB_FILE_VIEW_MODE_MERGE_BASE", "fileDiffBase": "TAB_FILE_DIFF_BASE_MERGE_BASE_VS_WORKING"},
+          {"tab": {"tabId": "file-head", "tabType": "TAB_TYPE_FILE"}, "workspaceId": "ws-1", "tileId": "right", "workerId": "w-1", "position": "n", "fileViewMode": "TAB_FILE_VIEW_MODE_MERGE_BASE", "fileDiffBase": "TAB_FILE_DIFF_BASE_MERGE_BASE_VS_HEAD"}
+        ]
+      },
+      "expectRejectedIndices": [],
+      "expectedEffects": [
+        {"destinationTileId": "right"},
+        {"destinationTileId": "right"}
+      ]
+    },
+    {
+      "name": "checks the exact ordinary hierarchy after a peer detaches a child",
+      "initial": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"},
+          {"workspaceId": "ws-2", "rootNodeId": "root-2"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "root-2", "workspaceId": "ws-2", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "b"},
+          {"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "d", "parentTabId": "parent"},
+          {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "f", "parentTabId": "parent"},
+          {"tab": {"tabId": "native", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "h", "nativeRootAgentId": "parent"}
+        ]
+      },
+      "commands": [
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}]}}},
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}, {"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}]}}},
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent", "parentRev": "1"}, {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}]}}},
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "wrong"}, {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}]}}},
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_TERMINAL"}, "parentTabId": "parent"}, {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}]}}},
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}, {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}, {"tab": {"tabId": "native", "tabType": "TAB_TYPE_AGENT"}, "nativeRootAgentId": "parent"}]}}},
+        {"setTabParent": {"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "", "expectedParent": {"workspaceId": "ws-1", "parentTabId": "parent", "parentRev": "0"}}},
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}, {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}]}}},
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": [{"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "parent"}]}}}
+      ],
+      "expected": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"},
+          {"workspaceId": "ws-2", "rootNodeId": "root-2"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "root-2", "workspaceId": "ws-2", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-2", "tileId": "root-2", "workerId": "w-1", "position": "n"},
+          {"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "i", "parentTabId": "", "parentRev": "1"},
+          {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "f", "parentTabId": "", "parentRev": "1"},
+          {"tab": {"tabId": "native", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "h", "nativeRootAgentId": "parent"}
+        ]
+      },
+      "expectRejectedIndices": [0, 1, 2, 3, 4, 5, 7],
+      "expectedEffects": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        {"rankChanges": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "position": "i"}]},
+        null,
+        {"destinationTileId": "root-2", "rankChanges": [{"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "position": "n"}]}
+      ]
+    },
+    {
+      "name": "accepts an empty ordinary hierarchy with a native view",
+      "initial": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"},
+          {"workspaceId": "ws-2", "rootNodeId": "root-2"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "root-2", "workspaceId": "ws-2", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "b"},
+          {"tab": {"tabId": "native", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "h", "nativeRootAgentId": "parent"}
+        ]
+      },
+      "commands": [
+        {"moveTab": {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "sourceWorkspaceId": "ws-1", "targetWorkspaceId": "ws-2", "sourceTileId": "root-1", "targetTileId": "root-2", "clearSeparatedParents": true, "expectedHierarchy": {"children": []}}}
+      ],
+      "expected": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"},
+          {"workspaceId": "ws-2", "rootNodeId": "root-2"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "root-2", "workspaceId": "ws-2", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-2", "tileId": "root-2", "workerId": "w-1", "position": "n"},
+          {"tab": {"tabId": "native", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "h", "nativeRootAgentId": "parent"}
+        ]
+      },
+      "expectRejectedIndices": [],
+      "expectedEffects": [
+        {"destinationTileId": "root-2", "rankChanges": [{"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "position": "n"}]}
+      ]
+    },
+    {
+      "name": "sweeps a guarded empty window and deliberately closes a multi-leaf window",
+      "initial": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "floating", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "tall", "workspaceId": "ws-1", "kind": "NODE_KIND_SPLIT", "direction": "SPLIT_DIRECTION_HORIZONTAL", "ratios": [0.5, 0.5]},
+          {"nodeId": "upper", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "tall", "position": "a"},
+          {"nodeId": "lower", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF", "parentId": "tall", "position": "b"}
+        ],
+        "floatingWindows": [
+          {"windowId": "empty", "rootNodeId": "floating", "workspaceId": "ws-1", "width": 300, "height": 200, "opacity": 1},
+          {"windowId": "split", "rootNodeId": "tall", "workspaceId": "ws-1", "width": 300, "height": 200, "opacity": 1}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "upper-tab", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "upper", "workerId": "w-1", "position": "d"},
+          {"tab": {"tabId": "lower-tab", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "lower", "workerId": "w-1", "position": "h"}
+        ]
+      },
+      "commands": [
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "missing", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "floating"}}},
+        {"closeFloatingWindow": {"windowId": "empty", "emptySweep": {"expectedRootTileId": "floating", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "split", "emptySweep": {"expectedRootTileId": "tall", "expectedWorkspaceId": "ws-1"}}},
+        {"closeFloatingWindow": {"windowId": "split", "closeTabs": {"enforceExpectedPhysicalTabs": true, "expectedPhysicalTabs": [{"tabId": "upper-tab", "tabType": "TAB_TYPE_AGENT"}, {"tabId": "lower-tab", "tabType": "TAB_TYPE_AGENT"}], "tabGuards": [{"tab": {"tabId": "upper-tab", "tabType": "TAB_TYPE_AGENT"}, "expectedWorkspaceId": "ws-1", "expectedWorkerId": "w-1"}, {"tab": {"tabId": "lower-tab", "tabType": "TAB_TYPE_AGENT"}, "expectedWorkspaceId": "ws-1", "expectedWorkerId": "w-1"}]}}}
+      ],
+      "expected": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"}
+        ]
+      },
+      "expectRejectedIndices": [0, 1, 2, 4],
+      "expectedEffects": [
+        null, null, null,
+        {"removedNodeIds": ["floating"], "removedWindowIds": ["empty"]},
+        null,
+        {"removedNodeIds": ["lower", "tall", "upper"], "removedWindowIds": ["split"]}
+      ]
+    },
+    {
+      "name": "rejects a standalone parent expectation embedded in a close",
+      "initial": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "b"},
+          {"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "d", "parentTabId": "parent"},
+          {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "f", "parentTabId": "parent"}
+        ]
+      },
+      "commands": [
+        {"closeTabs": {"tabs": [{"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}], "reparents": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "parentTabId": "", "expectedParent": {"workspaceId": "ws-1", "parentTabId": "parent", "parentRev": "0"}}, {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}}]}},
+        {"closeTabs": {"tabs": [{"tabId": "parent", "tabType": "TAB_TYPE_AGENT"}], "reparents": [{"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}}, {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}}]}}
+      ],
+      "expected": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "first", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "d", "parentTabId": "", "parentRev": "1"},
+          {"tab": {"tabId": "second", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "f", "parentTabId": "", "parentRev": "1"}
+        ]
+      },
+      "expectRejectedIndices": [0]
+    },
+    {
+      "name": "respaces tied ranks while leaving another workspace intact",
+      "initial": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"},
+          {"workspaceId": "ws-2", "rootNodeId": "root-2"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "root-2", "workspaceId": "ws-2", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "a", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n"},
+          {"tab": {"tabId": "b", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "n"},
+          {"tab": {"tabId": "c", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "z"},
+          {"tab": {"tabId": "peer", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-2", "tileId": "root-2", "workerId": "w-1", "position": "n"}
+        ]
+      },
+      "commands": [
+        {"reorderTabs": {"workspaceId": "ws-1", "source": {"tab": {"tabId": "c", "tabType": "TAB_TYPE_AGENT"}}, "anchor": {"tab": {"tabId": "b", "tabType": "TAB_TYPE_AGENT"}}}},
+        {"reorderTabs": {"workspaceId": "ws-1", "source": {"tab": {"tabId": "c", "tabType": "TAB_TYPE_AGENT"}}, "anchor": {"tab": {"tabId": "b", "tabType": "TAB_TYPE_AGENT"}}}},
+        {"reorderTabs": {"workspaceId": "ws-1", "source": {"tab": {"tabId": "c", "tabType": "TAB_TYPE_AGENT"}}, "anchor": {"tab": {"tabId": "peer", "tabType": "TAB_TYPE_AGENT"}}}}
+      ],
+      "expected": {
+        "workspaces": [
+          {"workspaceId": "ws-1", "rootNodeId": "root-1"},
+          {"workspaceId": "ws-2", "rootNodeId": "root-2"}
+        ],
+        "nodes": [
+          {"nodeId": "root-1", "workspaceId": "ws-1", "kind": "NODE_KIND_LEAF"},
+          {"nodeId": "root-2", "workspaceId": "ws-2", "kind": "NODE_KIND_LEAF"}
+        ],
+        "tabs": [
+          {"tab": {"tabId": "a", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "gn"},
+          {"tab": {"tabId": "b", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "sn"},
+          {"tab": {"tabId": "c", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-1", "tileId": "root-1", "workerId": "w-1", "position": "mn"},
+          {"tab": {"tabId": "peer", "tabType": "TAB_TYPE_AGENT"}, "workspaceId": "ws-2", "tileId": "root-2", "workerId": "w-1", "position": "n"}
+        ]
+      },
+      "expectRejectedIndices": [2],
+      "expectedEffects": [
+        {"rankChanges": [{"tab": {"tabId": "a", "tabType": "TAB_TYPE_AGENT"}, "position": "gn"}, {"tab": {"tabId": "b", "tabType": "TAB_TYPE_AGENT"}, "position": "sn"}, {"tab": {"tabId": "c", "tabType": "TAB_TYPE_AGENT"}, "position": "mn"}]},
+        {},
+        null
+      ]
     }
   ]
 }

@@ -15,6 +15,143 @@ import (
 )
 
 func (s *Suite) testLayout(t *testing.T) {
+	t.Run("workspace ranks and leaf revisions", func(t *testing.T) {
+		st := s.NewStore(t)
+		owner := userid.MustNew(SeedUser(t, st, "rank-owner").ID)
+		other := userid.MustNew(SeedUser(t, st, "other-owner").ID)
+		worker := SeedWorker(t, st, owner.String())
+		a, b := SeedWorkspace(t, st, owner.String()), SeedWorkspace(t, st, owner.String())
+		ls := st.Layout()
+		for _, tile := range []string{"left", "right"} {
+			for _, rev := range []uint64{1, 3} {
+				require.NoError(t, ls.UpsertNode(ctx, store.UpsertLayoutNodeParams{UserID: owner, NodeID: tile, WorkspaceID: a, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF, LeafRev: rev}))
+				node, err := ls.GetNode(ctx, owner, tile)
+				require.NoError(t, err)
+				assert.Equal(t, rev, node.LeafRev)
+			}
+			tab := store.UpsertLayoutTabParams{UserID: owner, TabID: tile, WorkspaceID: a, TileID: tile, WorkerID: worker.ID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, CreatedRev: 4, UpdatedRev: 4, Position: "n"}
+			require.NoError(t, ls.UpsertTab(ctx, tab))
+			tab.CreatedRev = 6
+			require.NoError(t, ls.UpsertTab(ctx, tab))
+			rank := store.UpdateTabRankParams{UserID: owner, WorkspaceID: a, TabID: tile, Position: "z", UpdatedRev: 7}
+			n, err := ls.UpdateTabRank(ctx, rank)
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), n)
+			rank.WorkspaceID = b
+			n, err = ls.UpdateTabRank(ctx, rank)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			rank.WorkspaceID, rank.TabID = a, "missing"
+			n, err = ls.UpdateTabRank(ctx, rank)
+			require.NoError(t, err)
+			assert.Zero(t, n)
+			got, err := ls.GetTab(ctx, owner, tile)
+			require.NoError(t, err)
+			assert.Equal(t, tile, got.TileID)
+			assert.Equal(t, "z", got.Position)
+			assert.Equal(t, uint64(4), got.CreatedRev)
+			assert.Equal(t, uint64(7), got.UpdatedRev)
+		}
+		rank := func(ws string, ordinal int32, token byte) store.LocationRank {
+			location := make([]byte, 32)
+			location[0] = token
+			return store.LocationRank{UserID: owner, WorkspaceID: ws, WorkerID: worker.ID, Ordinal: ordinal, LocationID: location}
+		}
+		err := st.RunInTransaction(ctx, func(tx store.Store) error {
+			if err := tx.Layout().MarkLocationsArranged(ctx, owner, a); err != nil {
+				return err
+			}
+			if err := tx.Layout().InsertLocationRank(ctx, rank(a, 0, 1)); err != nil {
+				return err
+			}
+			return tx.Layout().InsertLocationRank(ctx, rank(a, 0, 2))
+		})
+		require.Error(t, err)
+		for _, ws := range []string{a, b} {
+			initial, err := st.Workspaces().GetByID(ctx, ws)
+			require.NoError(t, err)
+			assert.False(t, initial.LocationsArranged)
+			require.NoError(t, ls.MarkLocationsArranged(ctx, owner, ws))
+			require.NoError(t, ls.InsertLocationRank(ctx, rank(ws, 1, 2)))
+			require.NoError(t, ls.InsertLocationRank(ctx, rank(ws, 0, 1)))
+			require.Error(t, ls.InsertLocationRank(ctx, rank(ws, 2, 1)))
+			bad := rank(ws, 2, 3)
+			bad.LocationID = bad.LocationID[:31]
+			require.Error(t, ls.InsertLocationRank(ctx, bad))
+		}
+		ids := []string{a, b}
+		both, err := ls.ListLocationRanksByWorkspaces(ctx, owner, ids)
+		require.NoError(t, err)
+		require.Len(t, both, 4)
+		for i, row := range both {
+			assert.True(t, row.UserID.MatchesUser(owner))
+			assert.Equal(t, worker.ID, row.WorkerID)
+			assert.Equal(t, int32(i%2), row.Ordinal)
+			assert.Equal(t, byte(i%2+1), row.LocationID[0])
+		}
+		assert.NotEqual(t, both[0].WorkspaceID, both[2].WorkspaceID)
+		none, err := ls.ListLocationRanksByWorkspaces(ctx, other, ids)
+		require.NoError(t, err)
+		require.Empty(t, none)
+		// Bulk InsertLocationRanks: empty slice no-op, invalid row rejected without partial writes,
+		// and multi-row replacement returns rows ordered by ordinal.
+		require.NoError(t, ls.InsertLocationRanks(ctx, nil))
+		invalidBulk := []store.LocationRank{rank(a, 5, 10), {UserID: owner, WorkspaceID: a, WorkerID: "", LocationID: make([]byte, 32), Ordinal: 6}}
+		require.ErrorIs(t, ls.InsertLocationRanks(ctx, invalidBulk), store.ErrInvalidArgument)
+		require.NoError(t, ls.DeleteLocationRanksByWorkspace(ctx, owner, a))
+		require.NoError(t, ls.InsertLocationRanks(ctx, []store.LocationRank{rank(a, 2, 13), rank(a, 0, 11), rank(a, 1, 12)}))
+		bulkGot, err := ls.ListLocationRanksByWorkspaces(ctx, owner, []string{a})
+		require.NoError(t, err)
+		require.Len(t, bulkGot, 3)
+		assert.Equal(t, []byte{11, 12, 13}, []byte{bulkGot[0].LocationID[0], bulkGot[1].LocationID[0], bulkGot[2].LocationID[0]})
+		assert.Equal(t, []int32{0, 1, 2}, []int32{bulkGot[0].Ordinal, bulkGot[1].Ordinal, bulkGot[2].Ordinal})
+		require.NoError(t, ls.DeleteLocationRanksByWorkspace(ctx, owner, a))
+		require.NoError(t, ls.InsertLocationRanks(ctx, []store.LocationRank{rank(a, 0, 1), rank(a, 1, 2)}))
+		// Cross-chunk rollback: exceed both the SQLite (190) and Postgres/MySQL (4096)
+		// chunk limits so a real UNIQUE(user_id, workspace_id, location_id) violation
+		// occurs in a later chunk inside the replacement transaction, and confirm
+		// rollback restores the prior saved order verbatim.
+		const crossChunkRows = 4097
+		failingBulk := make([]store.LocationRank, crossChunkRows)
+		for i := range failingBulk {
+			loc := make([]byte, 32)
+			loc[0] = byte(i >> 8)
+			loc[1] = byte(i)
+			loc[2] = 0x7f
+			failingBulk[i] = store.LocationRank{
+				UserID:      owner,
+				WorkspaceID: a,
+				WorkerID:    worker.ID,
+				LocationID:  loc,
+				Ordinal:     int32(i),
+			}
+		}
+		// Duplicate index 0's location_id in the second chunk (row 4096) to trigger a real DB constraint violation.
+		copy(failingBulk[crossChunkRows-1].LocationID, failingBulk[0].LocationID)
+		err = st.RunInTransaction(ctx, func(tx store.Store) error {
+			if err := tx.Layout().DeleteLocationRanksByWorkspace(ctx, owner, a); err != nil {
+				return err
+			}
+			return tx.Layout().InsertLocationRanks(ctx, failingBulk)
+		})
+		require.Error(t, err)
+		restored, err := ls.ListLocationRanksByWorkspaces(ctx, owner, []string{a})
+		require.NoError(t, err)
+		require.Len(t, restored, 2)
+		assert.Equal(t, []byte{1, 2}, []byte{restored[0].LocationID[0], restored[1].LocationID[0]})
+		assert.Equal(t, []int32{0, 1}, []int32{restored[0].Ordinal, restored[1].Ordinal})
+		none, err = ls.ListLocationRanksByWorkspaces(ctx, owner, nil)
+		require.NoError(t, err)
+		require.Empty(t, none)
+		require.NoError(t, ls.DeleteLocationRanksByWorkspace(ctx, owner, a))
+		remaining, err := ls.ListLocationRanksByWorkspaces(ctx, owner, ids)
+		require.NoError(t, err)
+		require.Len(t, remaining, 2)
+		assert.Equal(t, b, remaining[0].WorkspaceID)
+		empty, err := st.Workspaces().GetByID(ctx, a)
+		require.NoError(t, err)
+		assert.True(t, empty.LocationsArranged)
+	})
 	t.Run("rejects invalid enum ordinals on layout_nodes and layout_tabs", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "layout-enum-user")
@@ -594,10 +731,6 @@ func (s *Suite) testLayout(t *testing.T) {
 		}
 
 		expectedInitial := []string{t3, t2, t1}
-		byTile, err := st.Layout().ListTabsByTile(ctx, uid, tileID)
-		require.NoError(t, err)
-		assert.Equal(t, expectedInitial, tabIDsOf(byTile))
-
 		byWS, err := st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
 		require.NoError(t, err)
 		assert.Equal(t, expectedInitial, tabIDsOf(byWS))
@@ -627,10 +760,6 @@ func (s *Suite) testLayout(t *testing.T) {
 		assert.Equal(t, uint64(11), got2.UpdatedRev)
 
 		expectedAfter := []string{t3, t1, t2}
-		byTile, err = st.Layout().ListTabsByTile(ctx, uid, tileID)
-		require.NoError(t, err)
-		assert.Equal(t, expectedAfter, tabIDsOf(byTile))
-
 		byWS, err = st.Layout().ListTabsByWorkspace(ctx, uid, wsID)
 		require.NoError(t, err)
 		assert.Equal(t, expectedAfter, tabIDsOf(byWS))

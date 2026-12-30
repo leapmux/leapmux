@@ -1,11 +1,16 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import { Buffer } from 'node:buffer'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { WS_CHANNEL_ROUTE } from '../../../src/generated/contracts/wire'
+import { WS_CHANNEL_ROUTE, WS_USER_EVENTS_ROUTE } from '../../../src/generated/contracts/wire'
 import { ListAgentMessagesRequestSchema, ListAgentMessagesResponseSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { InnerMessageSchema, InnerRpcResponseSchema, InnerStreamMessageSchema } from '../../../src/generated/proto/leapmux/v1/channel_pb'
+import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { ResolveCheckoutRootsRequestSchema } from '../../../src/generated/proto/leapmux/v1/git_pb'
+import { NodeKind } from '../../../src/generated/proto/leapmux/v1/layout_pb'
+import { WatchUserEventSchema } from '../../../src/generated/proto/leapmux/v1/user_sync_pb'
 import { WatchEventsRequestSchema, WatchEventsResponseSchema, WatchRejectionReason } from '../../../src/generated/proto/leapmux/v1/watch_pb'
+import { frameBytes } from '../../../src/lib/channelFraming'
 import { protocolActionStatistics, protocolCounters } from './protocolMetrics'
 
 function encode(kind: NonNullable<MessageInitShape<typeof InnerMessageSchema>['kind']>) {
@@ -13,6 +18,76 @@ function encode(kind: NonNullable<MessageInitShape<typeof InnerMessageSchema>['k
 }
 
 describe('protocolCounters', () => {
+  it('compares a location-only patch on the matching graph without disclosing identifiers', async () => {
+    const { zstdCompressSync } = await import('node:zlib')
+    const previous = globalThis.window
+    vi.stubGlobal('window', {
+      compressProtocolRecords: async (data: number[]) => Array.from(zstdCompressSync(Uint8Array.from(data))),
+    })
+    try {
+      const { frame, summary, decoded, matchesRanks } = protocolCounters()
+      const start = 2n ** 60n
+      for (const [index, code] of ['A', 'B', 'C', 'D'].entries()) {
+        const payload = create(WatchUserEventSchema, { event: { case: 'delta', value: { layoutSync: {
+          userId: 'owner',
+          rev: start + BigInt(index),
+          baseId: index ? ['', 'A', 'B', 'X'][index]!.repeat(48) : '',
+          snapshotId: code.repeat(48),
+          body: { case: 'records', value: index === 1
+            ? {}
+            : {
+                groups: index
+                  ? []
+                  : [{
+                      workspaceId: 'workspace',
+                      tileId: 'leaf',
+                      workerId: 'private-worker',
+                      sharedPrefixLengths: [0, 2],
+                      tabs: [
+                        { tab: { tabId: 'first-tab', tabType: TabType.FILE }, position: 'abc' },
+                        { tab: { tabId: 'second-tab', tabType: TabType.FILE }, position: 'd' },
+                      ],
+                    }],
+                nodes: index ? [] : [{ nodeId: 'leaf', workspaceId: 'workspace', kind: NodeKind.LEAF }],
+                workspaces: [{ workspaceId: 'workspace', rootNodeId: 'leaf', locationsArranged: true, locationRanks: index ? [1, 2].map(n => ({ workerId: 'private-worker', locationId: new Uint8Array(32).fill(n) })) : [] }],
+              } },
+        } } } })
+        frame(WS_USER_EVENTS_ROUTE, 'received', frameBytes(toBinary(WatchUserEventSchema, payload)))
+        await decoded()
+        const rev = String(start + BigInt(index))
+        const first = ['first-tab', 'abc', 'leaf']
+        const second = ['second-tab', 'abd', 'leaf']
+        expect(matchesRanks('workspace', rev, [second, first])).toBe(index !== 3)
+        expect(matchesRanks('workspace', rev, [first, ['second-tab', 'd', 'leaf']])).toBe(false)
+        expect(matchesRanks('workspace', rev, [first, ['second-tab', 'abd', 'other']])).toBe(false)
+        expect(matchesRanks('workspace', rev, [first, first])).toBe(false)
+        expect(matchesRanks('workspace', rev, [first])).toBe(false)
+        expect(matchesRanks('workspace', String(start - 1n), [first, second])).toBe(false)
+      }
+      expect(summary.layouts).toMatchObject([
+        { rev: String(start), locations: 0, encodingsMatch: true },
+        { rev: String(start + 1n), raw: 0, tabs: 0, patch: 1, encodingsMatch: null },
+        { rev: String(start + 2n), workspaces: 1, locations: 2, tabs: 0, patch: 1, encodingsMatch: true },
+        { rev: String(start + 3n), locations: 2, encodingsMatch: null },
+      ])
+      const report = JSON.stringify(summary)
+      expect(report).not.toContain('private-worker')
+      expect(report).not.toContain('first-tab')
+      expect(report).not.toContain('abd')
+      for (const byte of [1, 2]) {
+        const id = new Uint8Array(32).fill(byte)
+        expect(report).not.toContain(JSON.stringify(id))
+        expect(report).not.toContain(JSON.stringify([...id]))
+        expect(report).not.toContain(Buffer.from(id).toString('base64'))
+        expect(report).not.toContain(Buffer.from(id).toString('hex'))
+      }
+    }
+    finally {
+      vi.unstubAllGlobals()
+      expect(globalThis.window).toBe(previous)
+    }
+  })
+
   it('ignores unrelated sockets and counts framed bytes in each direction', () => {
     const { summary, frame } = protocolCounters()
     frame('/other', 'received', new Uint8Array(4))

@@ -1,0 +1,144 @@
+[
+  {
+    "name": "empty",
+    "positions": [],
+    "ranks": ["n"]
+  },
+  {
+    "name": "equal peers",
+    "positions": ["n", "n", "nn", "nn"],
+    "ranks": ["g", "in", "ng", "qn", "no"],
+    "respaced": {"1": ["en", "mn", "qn", "un"], "3": ["en", "in", "mn", "un"]}
+  },
+  {
+    "name": "exhausted prefix",
+    "positions": ["a", "b", "ba", "bab"],
+    "ranks": ["en", "am", "mn", "baam", "bac"],
+    "respaced": {"0": ["in", "mn", "qn", "un"], "2": ["en", "in", "qn", "un"]}
+  },
+  {
+    "name": "rank outside the alphabet",
+    "positions": ["é"],
+    "ranks": ["in", "qn"],
+    "respaced": {"0": ["qn"], "1": ["in"]}
+  },
+  {
+    "name": "1 spaced ranks",
+    "positions": ["nn"],
+    "spaced": true,
+    "ranks": ["ng", "no"]
+  },
+  {
+    "name": "12 spaced ranks",
+    "positions": ["cn", "en", "gn", "in", "kn", "mn", "on", "qn", "sn", "un", "wn", "yn"],
+    "spaced": true,
+    "ranks": [
+      "cg", "d", "f", "h", "j", "l", "n", "p", "r", "t", "v", "x",
+      "yo"
+    ]
+  },
+  {
+    "name": "13 spaced ranks",
+    "positions": [
+      "bwn", "dsn", "fon", "hkn", "jgn", "lcn", "myn", "oun", "qqn", "smn", "uin", "wen",
+      "yan"
+    ],
+    "spaced": true,
+    "ranks": [
+      "bwg", "c", "e", "g", "i", "k", "ln", "n", "p", "r", "t", "v",
+      "x", "yao"
+    ]
+  },
+  {
+    "name": "500 spaced ranks",
+    "positions": [
+      "abjn", "acsn", "aebn", "afkn", "agtn", "aicn", "ajln", "akun", "amdn", "anmn", "aovn", "aqen",
+      "arnn", "aswn", "aufn", "avon", "awxn", "aygn", "azpn", "bayn", "bchn", "bdqn", "bezn", "bgin",
+      "bhrn", "bjan", "bkjn", "blsn", "bnbn", "bokn", "bptn", "brcn", "bsln", "btun", "bvdn", "bwmn",
+      "bxvn", "bzen", "cann", "cbwn", "cdfn", "ceon", "cfxn", "chgn", "cipn", "cjyn", "clhn", "cmqn",
+      "cnzn", "cpin", "cqrn", "csan", "ctjn", "cusn", "cwbn", "cxkn", "cytn", "dacn", "dbln", "dcun",
+      "dedn", "dfmn", "dgvn", "dien", "djnn", "dkwn", "dmfn", "dnon", "doxn", "dqgn", "drpn", "dsyn",
+      "duhn", "dvqn", "dwzn", "dyin", "dzrn", "eban", "ecjn", "edsn", "efbn", "egkn", "ehtn", "ejcn",
+      "ekln", "elun", "endn", "eomn", "epvn", "eren", "esnn", "etwn", "evfn", "ewon", "exxn", "ezgn",
+      "fapn", "fbyn", "fdhn", "feqn", "ffzn", "fhin", "firn", "fkan", "fljn", "fmsn", "fobn", "fpkn",
+      "fqtn", "fscn", "ftln", "fuun", "fwdn", "fxmn", "fyvn", "gaen", "gbnn", "gcwn", "gefn", "gfon",
+      "ggxn", "gign", "gjpn", "gkyn", "gmhn", "gnqn", "gozn", "gqin", "grrn", "gtan", "gujn", "gvsn",
+      "gxbn", "gykn", "gztn", "hbcn", "hcln", "hdun", "hfdn", "hgmn", "hhvn", "hjen", "hknn", "hlwn",
+      "hnfn", "hoon", "hpxn", "hrgn", "hspn", "htyn", "hvhn", "hwqn", "hxzn", "hzin", "iarn", "ican",
+      "idjn", "iesn", "igbn", "ihkn", "iitn", "ikcn", "illn", "imun", "iodn", "ipmn", "iqvn", "isen",
+      "itnn", "iuwn", "iwfn", "ixon", "iyxn", "jagn", "jbpn", "jcyn", "jehn", "jfqn", "jgzn", "jiin",
+      "jjrn", "jlan", "jmjn", "jnsn", "jpbn", "jqkn", "jrtn", "jtcn", "juln", "jvun", "jxdn", "jymn",
+      "jzvn", "kben", "kcnn", "kdwn", "kffn", "kgon", "khxn", "kjgn", "kkpn", "klyn", "knhn", "koqn",
+      "kpzn", "krin", "ksrn", "kuan", "kvjn", "kwsn", "kybn", "kzkn", "latn", "lccn", "ldln", "leun",
+      "lgdn", "lhmn", "livn", "lken", "llnn", "lmwn", "lofn", "lpon", "lqxn", "lsgn", "ltpn", "luyn",
+      "lwhn", "lxqn", "lyzn", "main", "mbrn", "mdan", "mejn", "mfsn", "mhbn", "mikn", "mjtn", "mlcn",
+      "mmln", "mnun", "mpdn", "mqmn", "mrvn", "mten", "munn", "mvwn", "mxfn", "myon", "mzxn", "nbgn",
+      "ncpn", "ndyn", "nfhn", "ngqn", "nhzn", "njin", "nkrn", "nman", "nnjn", "nosn", "nqbn", "nrkn",
+      "nstn", "nucn", "nvln", "nwun", "nydn", "nzmn", "oavn", "ocen", "odnn", "oewn", "ogfn", "ohon",
+      "oixn", "okgn", "olpn", "omyn", "oohn", "opqn", "oqzn", "osin", "otrn", "ovan", "owjn", "oxsn",
+      "ozbn", "pakn", "pbtn", "pdcn", "peln", "pfun", "phdn", "pimn", "pjvn", "plen", "pmnn", "pnwn",
+      "ppfn", "pqon", "prxn", "ptgn", "pupn", "pvyn", "pxhn", "pyqn", "pzzn", "qbin", "qcrn", "qean",
+      "qfjn", "qgsn", "qibn", "qjkn", "qktn", "qmcn", "qnln", "qoun", "qqdn", "qrmn", "qsvn", "quen",
+      "qvnn", "qwwn", "qyfn", "qzon", "raxn", "rcgn", "rdpn", "reyn", "rghn", "rhqn", "rizn", "rkin",
+      "rlrn", "rnan", "rojn", "rpsn", "rrbn", "rskn", "rttn", "rvcn", "rwln", "rxun", "rzdn", "samn",
+      "sbvn", "sden", "senn", "sfwn", "shfn", "sion", "sjxn", "slgn", "smpn", "snyn", "sphn", "sqqn",
+      "srzn", "stin", "surn", "swan", "sxjn", "sysn", "tabn", "tbkn", "tctn", "tecn", "tfln", "tgun",
+      "tidn", "tjmn", "tkvn", "tmen", "tnnn", "town", "tqfn", "tron", "tsxn", "tugn", "tvpn", "twyn",
+      "tyhn", "tzqn", "uazn", "ucin", "udrn", "ufan", "ugjn", "uhsn", "ujbn", "ukkn", "ultn", "uncn",
+      "uoln", "upun", "urdn", "usmn", "utvn", "uven", "uwnn", "uxwn", "uzfn", "vaon", "vbxn", "vdgn",
+      "vepn", "vfyn", "vhhn", "viqn", "vjzn", "vlin", "vmrn", "voan", "vpjn", "vqsn", "vsbn", "vtkn",
+      "vutn", "vwcn", "vxln", "vyun", "wadn", "wbmn", "wcvn", "ween", "wfnn", "wgwn", "wifn", "wjon",
+      "wkxn", "wmgn", "wnpn", "woyn", "wqhn", "wrqn", "wszn", "wuin", "wvrn", "wxan", "wyjn", "wzsn",
+      "xbbn", "xckn", "xdtn", "xfcn", "xgln", "xhun", "xjdn", "xkmn", "xlvn", "xnen", "xonn", "xpwn",
+      "xrfn", "xson", "xtxn", "xvgn", "xwpn", "xxyn", "xzhn", "yaqn", "ybzn", "ydin", "yern", "ygan",
+      "yhjn", "yisn", "ykbn", "ylkn", "ymtn", "yocn", "ypln", "yqun", "ysdn", "ytmn", "yuvn", "ywen",
+      "yxnn", "yywn", "zafn", "zbon", "zcxn", "zegn", "zfpn", "zgyn", "zihn", "zjqn", "zkzn", "zmin",
+      "znrn", "zpan", "zqjn", "zrsn", "ztbn", "zukn", "zvtn", "zxcn"
+    ],
+    "spaced": true,
+    "ranks": [
+      "abjg", "abr", "ad", "aen", "afr", "ah", "ain", "ajs", "al", "amo", "ans", "ap",
+      "aqo", "art", "at", "aup", "avt", "ax", "ayp", "azpnn", "bb", "bcq", "bdu", "bf",
+      "bgq", "bi", "bjm", "bkr", "bm", "bnn", "bor", "bq", "brn", "bss", "bu", "bvo",
+      "bws", "by", "bzenn", "cat", "cc", "cdp", "cet", "cg", "chp", "ciu", "ck", "clq",
+      "cmu", "co", "cpq", "cr", "csm", "ctr", "cv", "cwn", "cxr", "cyw", "dan", "dbs",
+      "dd", "deo", "dfs", "dh", "dio", "djt", "dl", "dmp", "dnt", "dp", "dqp", "dru",
+      "dt", "duq", "dvu", "dx", "dyq", "dzrnn", "ebm", "ecr", "ee", "efn", "egr", "ei",
+      "ejn", "eks", "em", "eno", "eos", "eq", "ero", "est", "eu", "evp", "ewt", "ey",
+      "ezgnn", "fau", "fc", "fdq", "feu", "fg", "fhq", "fj", "fkm", "flr", "fn", "fon",
+      "fpr", "fr", "fsn", "fts", "fv", "fwo", "fxs", "fyx", "gao", "gbt", "gd", "gep",
+      "gft", "gh", "gip", "gju", "gl", "gmq", "gnu", "gp", "gqq", "gs", "gtm", "gur",
+      "gw", "gxn", "gyr", "gztnn", "hbn", "hcs", "he", "hfo", "hgs", "hi", "hjo", "hkt",
+      "hm", "hnp", "hot", "hq", "hrp", "hsu", "hu", "hvq", "hwu", "hy", "hzinn", "ib",
+      "icm", "idr", "if", "ign", "ihr", "ij", "ikn", "ils", "in", "ioo", "ips", "ir",
+      "iso", "itt", "iv", "iwp", "ixt", "iyy", "jap", "jbu", "jd", "jeq", "jfu", "jh",
+      "jiq", "jk", "jlm", "jmr", "jo", "jpn", "jqr", "js", "jtn", "jus", "jw", "jxo",
+      "jys", "jzvnn", "kbo", "kct", "ke", "kfp", "kgt", "ki", "kjp", "kku", "km", "knq",
+      "kou", "kq", "krq", "kt", "kum", "kvr", "kx", "kyn", "kzknn", "lb", "lcn", "lds",
+      "lf", "lgo", "lhs", "lj", "lko", "llt", "ln", "lop", "lpt", "lr", "lsp", "ltu",
+      "lv", "lwq", "lxu", "lyznn", "maq", "mc", "mdm", "mer", "mg", "mhn", "mir", "mk",
+      "mln", "mms", "mo", "mpo", "mqs", "ms", "mto", "mut", "mw", "mxp", "myt", "mzxnn",
+      "nbp", "ncu", "ne", "nfq", "ngu", "ni", "njq", "nl", "nmm", "nnr", "np", "nqn",
+      "nrr", "nt", "nun", "nvs", "nx", "nyo", "nzmnn", "ob", "oco", "odt", "of", "ogp",
+      "oht", "oj", "okp", "olu", "on", "ooq", "opu", "or", "osq", "ou", "ovm", "owr",
+      "oy", "ozbnn", "par", "pc", "pdn", "pes", "pg", "pho", "pis", "pk", "plo", "pmt",
+      "po", "ppp", "pqt", "ps", "ptp", "puu", "pw", "pxq", "pyu", "pzznn", "qbq", "qd",
+      "qem", "qfr", "qh", "qin", "qjr", "ql", "qmn", "qns", "qp", "qqo", "qrs", "qt",
+      "quo", "qvt", "qx", "qyp", "qzonn", "rb", "rcp", "rdu", "rf", "rgq", "rhu", "rj",
+      "rkq", "rm", "rnm", "ror", "rq", "rrn", "rsr", "ru", "rvn", "rws", "ry", "rzdnn",
+      "sas", "sc", "sdo", "set", "sg", "shp", "sit", "sk", "slp", "smu", "so", "spq",
+      "squ", "ss", "stq", "sv", "swm", "sxr", "syv", "tan", "tbr", "td", "ten", "tfs",
+      "th", "tio", "tjs", "tl", "tmo", "tnt", "tp", "tqp", "trt", "tt", "tup", "tvu",
+      "tx", "tyq", "tzqnn", "ub", "ucq", "ue", "ufm", "ugr", "ui", "ujn", "ukr", "um",
+      "unn", "uos", "uq", "uro", "uss", "uu", "uvo", "uwt", "uy", "uzfnn", "vat", "vc",
+      "vdp", "veu", "vg", "vhq", "viu", "vk", "vlq", "vn", "vom", "vpr", "vr", "vsn",
+      "vtr", "vv", "vwn", "vxs", "vyw", "wao", "wbs", "wd", "weo", "wft", "wh", "wip",
+      "wjt", "wl", "wmp", "wnu", "wp", "wqq", "wru", "wt", "wuq", "ww", "wxm", "wyr",
+      "wzsnn", "xbn", "xcr", "xe", "xfn", "xgs", "xi", "xjo", "xks", "xm", "xno", "xot",
+      "xq", "xrp", "xst", "xu", "xvp", "xwu", "xy", "xzhnn", "yau", "yc", "ydq", "yf",
+      "ygm", "yhr", "yj", "ykn", "ylr", "yn", "yon", "yps", "yr", "yso", "yts", "yv",
+      "ywo", "yxt", "yyx", "zap", "zbt", "zd", "zep", "zfu", "zh", "ziq", "zju", "zl",
+      "zmq", "zo", "zpm", "zqr", "zs", "ztn", "zur", "zw", "zxco"
+    ]
+  }
+]

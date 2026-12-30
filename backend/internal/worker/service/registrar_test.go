@@ -556,7 +556,7 @@ func TestPrivateLocationLogs(t *testing.T) {
 	d := channel.NewDispatcher()
 	o := newRegistrar(d, svc).ownerOnly()
 	const marker = "/private/location/marker"
-	for _, method := range []string{leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure} {
+	for _, method := range []string{leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, leapmuxv1connect.WorkerPrivateServiceResolveSidebarLocationsProcedure, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure} {
 		registerOwnerGuarded(o, method, dispatchPlain, func(_ context.Context, _ channel.Caller, r *leapmuxv1.PrepareCheckoutPinRequest, sender channel.ResponseWriter) {
 			require.Equal(t, marker, r.Path)
 			sendProtoResponse(sender, &leapmuxv1.ListScratchFoldersResponse{Folders: []*leapmuxv1.ScratchFolder{{Path: marker}}})

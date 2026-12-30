@@ -1,10 +1,15 @@
 import type { AgentDraftForm } from './draftTabs.store'
+import type { LayoutCommandOutcome } from '~/lib/layout'
+import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import * as storage from '~/lib/browserStorage'
 import * as storageDb from '~/lib/browserStorageDb'
+import { projectLayoutCommand, setLayoutBridge } from '~/lib/layout'
+import { installTestLayoutBridge } from '~/test-support/layoutBridge'
 import {
   createDraftTabsPersistence,
   deserializeDraftTabs,
@@ -12,7 +17,10 @@ import {
   useDraftBeforeUnloadGuard,
 } from './draftTabs.persistence'
 import { createDraftTabStore, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { emitSplitTile, submitLayout } from './layoutOps'
 import { newMemoryTask } from './memoryTask'
+import { buildCloseTileCommand } from './tileOps'
+import { createTilePlacement } from './tilePlacement'
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -32,9 +40,84 @@ describe('draftTabs.persistence', () => {
   })
 
   afterEach(async () => {
+    setLayoutBridge(null)
     vi.restoreAllMocks()
     vi.useRealTimers()
     await storage.resetBrowserStorageForTests()
+  })
+
+  it.each([false, true])('reloads the confirmed draft binding across two predictions with an account reset %s', async (resetAccount) => {
+    const load = vi.spyOn(storage, 'localStorageLoad').mockResolvedValue(undefined)
+    const store = vi.spyOn(storage, 'localStorageStore')
+    await createRoot(async (dispose) => {
+      try {
+        const h = installTestLayoutBridge({ workspaceId: 'ws-1', rootTileId: 'root' })
+        const placement = createTilePlacement()
+        const drafts = createDraftTabStore({ placement })
+        createDraftTabsPersistence(drafts, { onAccountEnd: () => () => {} })
+        await Promise.resolve()
+        const split = emitSplitTile(h.bridge, 'root', 'horizontal', placement, drafts)!
+        const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: split.childB })
+        drafts.edit(draft.id, { prompt: 'Saved on the confirmed tile' })
+        const first = deferred<LayoutCommandOutcome>()
+        const second = deferred<LayoutCommandOutcome>()
+        h.onCommit = cmd => (cmd.kind.case === 'closeTile' ? first : second).promise
+        const promoted = new Map<string, string>()
+        const close = buildCloseTileCommand(h.confirmedState, split.childA, {
+          promoted,
+          expectedWorkspaceId: h.workspaceId,
+          close: { enforceExpectedPhysicalTabs: true },
+        })
+        const transition = projectLayoutCommand(h.confirmedState, close)
+        submitLayout(h.bridge, close, placement, promoted, { drafts })
+        const predicted = emitSplitTile(h.bridge, 'root', 'vertical', placement, drafts)!
+        expect(drafts.effectiveTileId(draft)).toBe(predicted.childA)
+        const toClose = drafts.openDraft({ workspaceId: h.workspaceId, tileId: predicted.childB })
+        drafts.edit(toClose.id, { prompt: 'Explicitly closed' })
+        drafts.closeDraft(toClose.id)
+        drafts.edit(draft.id, { prompt: 'Newest text' })
+        window.dispatchEvent(new Event('pagehide'))
+        const [key, saved] = store.mock.calls.at(-1)!
+        expect(key).toBe(storage.KEY_DRAFT_TABS)
+        expect(saved).toMatchObject({
+          items: [{ id: draft.id, tileId: split.childB, forms: { agent: { prompt: 'Newest text' } } }],
+          selected: { [split.childB]: draft.id },
+        })
+        load.mockResolvedValue(saved as never)
+        const reloaded = createDraftTabStore()
+        const disposeReloaded = createRoot((disposeReloaded) => {
+          createDraftTabsPersistence(reloaded, { onAccountEnd: () => () => {} })
+          return disposeReloaded
+        })
+        try {
+          await Promise.resolve()
+          await Promise.resolve()
+          expect(reloaded.selected(split.childB)?.id).toBe(draft.id)
+          expect(reloaded.get(draft.id)?.forms.agent.prompt).toBe('Newest text')
+        }
+        finally {
+          disposeReloaded()
+        }
+        expect(deserializeDraftTabs(saved).items.map(item => item.id)).toEqual([draft.id])
+        const receipt = create(LayoutCommandCommittedSchema, { rev: 9n, effects: transition.effects! })
+        first.resolve({ kind: 'committed', value: receipt })
+        await Promise.resolve()
+        expect(draft.tileId).toBe('root')
+        expect(drafts.effectiveTileId(draft)).toBe(predicted.childA)
+        if (resetAccount) {
+          drafts.clearAccount()
+          const fresh = drafts.openDraft({ workspaceId: h.workspaceId, tileId: 'root' })
+          drafts.edit(fresh.id, { prompt: 'New account text' })
+        }
+        second.resolve({ kind: 'rejected', reason: 'The destination changed' })
+        await Promise.resolve()
+        expect(drafts.selected('root')?.forms.agent.prompt).toBe(resetAccount ? 'New account text' : 'Newest text')
+        expect(drafts.get(toClose.id)).toBeUndefined()
+      }
+      finally {
+        dispose()
+      }
+    })
   })
 
   it('round-trips CreateWorktree branch fields as string GitModeToken and falls back on unrecognized tokens', () => {

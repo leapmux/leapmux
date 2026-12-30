@@ -26,6 +26,9 @@ service WorkerPrivateService {
   rpc PrepareCheckoutPin(PrepareCheckoutPinRequest) returns (PrepareCheckoutPinResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_WRITE };
   }
+  rpc ResolveSidebarLocations(ResolveSidebarLocationsRequest) returns (ResolveSidebarLocationsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
   rpc ResolveCheckoutPins(ResolveCheckoutPinsRequest) returns (ResolveCheckoutPinsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
   }
@@ -245,6 +248,18 @@ message WatchWorkerPrivateEventsRequest {
   string worker_boot_id = 8;
 }
 
+message SidebarLocationKey {
+  string path = 1;
+  bool checkout = 2;
+}
+message ResolveSidebarLocationsRequest {
+  string workspace_id = 1;
+  repeated SidebarLocationKey locations = 2;
+}
+message ResolveSidebarLocationsResponse {
+  repeated bytes location_ids = 1;
+}
+
 message PrepareCheckoutPinRequest { string path = 1; }
 message PrepareCheckoutPinResponse { string pin_id = 1; }
 message ResolveCheckoutPinsRequest { repeated string pin_ids = 1; }
@@ -255,6 +270,16 @@ message CheckoutPinLocation {
   CheckoutPinState state = 3;
   // The first identity check that failed, for display to the owner.
   string mismatch = 4;
+  // Present for a verified checkout when the caller has Git read access.
+  CheckoutPinGitDetails git = 5;
+}
+message CheckoutPinGitDetails {
+  string repo_root = 1;
+  string repo_label = 2;
+  string branch_name = 3;
+  string origin_url = 4;
+  string repository_key = 5;
+  bool is_worktree = 6;
 }
 enum CheckoutPinState {
   CHECKOUT_PIN_STATE_UNSPECIFIED = 0;

@@ -918,7 +918,7 @@ describe('tabView', () => {
           workerId: 'w',
         })
 
-        layoutStore.closeTile(right)
+        getLayoutBridge()!.enqueue(buildCloseTileCommand(getLayoutBridge()!.speculativeState()!, right))
 
         const tiles = layoutStore.getAllTileIds()
         expect(tiles).toHaveLength(1)
@@ -946,8 +946,8 @@ describe('tabView', () => {
           workerId: 'w',
         })
 
-        layoutStore.closeTile(innerRight)
-        layoutStore.closeTile(outerRight)
+        getLayoutBridge()!.enqueue(buildCloseTileCommand(getLayoutBridge()!.speculativeState()!, innerRight))
+        getLayoutBridge()!.enqueue(buildCloseTileCommand(getLayoutBridge()!.speculativeState()!, outerRight))
 
         expect(view.getById(TabType.AGENT, 'a1'), 'the tab is still alive').toBeDefined()
         const rendered = layoutStore.getAllTileIds().flatMap(id => view.forTile(id).map(t => t.id))

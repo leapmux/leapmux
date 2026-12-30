@@ -1,8 +1,9 @@
-import type { Id } from '@thisbeyond/solid-dnd'
+import type { DragEvent, Id } from '@thisbeyond/solid-dnd'
 import type { EdgeScroller } from '~/lib/dragAutoScroll'
 import { useDragDropContext } from '@thisbeyond/solid-dnd'
-import { onCleanup, onMount } from 'solid-js'
+import { batch, createSignal, onCleanup, onMount } from 'solid-js'
 import { scrollableAncestor, startEdgeScroll } from '~/lib/dragAutoScroll'
+import { syncRowWindowScroll } from '~/lib/rowWindow'
 import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
 import { motion } from '~/styles/tokens'
 
@@ -26,6 +27,33 @@ export const ACTIVATION_DELAY_MS = 250
 const SENSOR_ID = 'pointer-sensor'
 /** The transformer that adds the auto-scroll back to the dragged row's offset. */
 const AUTO_SCROLL_TRANSFORMER_ID = 'pointer-sensor-auto-scroll'
+
+/**
+ * Suppresses drop acceptance in a `DragDropProvider`'s `onDragEnd` after
+ * `GuardedPointerSensor` cancels a drag via `pointercancel` or `Escape`.
+ *
+ * `@thisbeyond/solid-dnd`'s `dragEnd()` cannot clear the active droppable
+ * before firing `onDragEnd`, so providers pair `GuardedPointerSensor`'s
+ * `onCancel` with this guard to discard cancelled drops.
+ */
+export function createDragCancelGuard() {
+  let cancelled = false
+  return {
+    onDragStart: () => {
+      cancelled = false
+    },
+    onCancel: () => {
+      cancelled = true
+    },
+    onDragEnd: (handler: (event: DragEvent) => void) => (event: DragEvent) => {
+      const wasCancelled = cancelled
+      cancelled = false
+      if (wasCancelled)
+        return
+      handler(event)
+    },
+  }
+}
 
 /**
  * Presses that start inside embedded UI belong to that UI, not to a drag:
@@ -90,7 +118,7 @@ const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover]`
  * ~/components/chat/AgentInputQueue.tsx, and the role editor's, in
  * ~/components/memory/RoleDialog.tsx.
  */
-export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
+export function GuardedPointerSensor(props: { onCancel?: () => void, onPointer?: (event: PointerEvent) => void } = {}) {
   const context = useDragDropContext()
   // `DragDropProvider` is always an ancestor at every mount site, but the hook is
   // typed as nullable and a test tree could render this bare.
@@ -108,6 +136,7 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
     addTransformer,
     removeTransformer,
     recomputeLayouts,
+    detectCollisions,
   }] = context
 
   const isActiveSensor = () => state.active.sensorId === SENSOR_ID
@@ -131,8 +160,6 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
   let edgeScroller: EdgeScroller | undefined
   /** The draggable this sensor registered the auto-scroll transformer on. */
   let autoScrollDraggableId: Id | null = null
-  /** How far the auto-scroll moved the container since this drag started. */
-  let autoScrolled = 0
 
   // Declarations, not arrow constants: these handlers reference one another in
   // a cycle (attach -> onPointerMove -> onActivate -> detach -> onPointerMove),
@@ -152,8 +179,7 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
     document.addEventListener('pointermove', onPointerMove)
     document.addEventListener('pointerup', onPointerUp)
     document.addEventListener('pointercancel', onPointerCancel)
-    if (props.onCancel)
-      document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('keydown', onKeyDown, true)
 
     activationDraggableId = draggableId
     pressTarget = target
@@ -193,46 +219,40 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
     document.removeEventListener('selectionchange', clearSelection)
   }
 
-  /**
-   * Follow the pointer to the edges of the nearest scrolling ancestor, and
-   * scroll it while the pointer rests there.
-   *
-   * Every draggable surface in this app lives in a scroller — the input queue's
-   * own box, the mobile tab sheet's list, the sidebar — and the drag moves the
-   * row with a CSS transform INSIDE it. Without this the row is clipped at the
-   * edge and every slot past the fold is unreachable: the drop lands on the last
-   * VISIBLE row rather than the one the user aimed at. A native HTML5 drag got
-   * this from the browser, and a pointer drag has to do it.
-   *
-   * TWO corrections keep the drag consistent with the scroll, and both are
-   * necessary:
-   *
-   *   - A TRANSFORMER on the dragged item. The drag transform is the pointer's
-   *     own delta, so a container that scrolls by S moves the row's box up by S
-   *     and the row leaves the cursor. Adding the accumulated scroll back keeps
-   *     the row under the finger.
-   *   - `recomputeLayouts()`. solid-dnd caches every droppable's rect at
-   *     `dragStart` and never refreshes it during the drag, so after a scroll
-   *     every cached rect names a position the row no longer occupies and the
-   *     collision detector picks the wrong target.
-   */
+  /** Keep the preview and drop target under a stationary pointer as the list scrolls. */
   function startEdgeScrollForDrag() {
     const scroller = scrollableAncestor(pressTarget)
     const draggableId = activationDraggableId
     if (!scroller || draggableId === null)
       return
-    autoScrolled = 0
+
+    if (state.active.overlay) {
+      // The fixed overlay already follows the pointer outside the scroller.
+      // Only the targets move, so solid-dnd sees no drag transform change
+      // that would trigger a collision check.
+      edgeScroller = startEdgeScroll(scroller, () => {
+        syncRowWindowScroll(scroller)
+        recomputeLayouts()
+        detectCollisions()
+      })
+      return
+    }
+
+    // The input queue moves the row inside the scroller. A reactive offset
+    // updates the row and triggers solid-dnd's collision check after both the
+    // offset and the target rectangles reflect the scroll.
+    const [offset, setOffset] = createSignal(0)
     autoScrollDraggableId = draggableId
     addTransformer('draggables', draggableId, {
       id: AUTO_SCROLL_TRANSFORMER_ID,
-      // After the sensor's own transformer, so it corrects the pointer delta
-      // rather than being corrected by it.
       order: 1,
-      callback: transform => ({ x: transform.x, y: transform.y + autoScrolled }),
+      callback: transform => ({ x: transform.x, y: transform.y + offset() }),
     })
     edgeScroller = startEdgeScroll(scroller, (applied) => {
-      autoScrolled += applied
-      recomputeLayouts()
+      batch(() => {
+        recomputeLayouts()
+        setOffset(previous => previous + applied)
+      })
     })
   }
 
@@ -243,7 +263,6 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
   function stopEdgeScroll() {
     edgeScroller?.stop()
     edgeScroller = undefined
-    autoScrolled = 0
     if (autoScrollDraggableId === null)
       return
     removeTransformer('draggables', autoScrollDraggableId, AUTO_SCROLL_TRANSFORMER_ID)
@@ -283,6 +302,7 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
 
     if (isActiveSensor()) {
       event.preventDefault()
+      props.onPointer?.(event)
       sensorMove(coordinates)
       edgeScroller?.track(coordinates.y)
     }
@@ -291,11 +311,22 @@ export function GuardedPointerSensor(props: { onCancel?: () => void } = {}) {
   function onPointerUp(event: PointerEvent) {
     if (trackedPointerId === null || event.pointerId !== trackedPointerId)
       return
-    detach()
-    if (isActiveSensor()) {
-      event.preventDefault()
-      dragEnd()
-      sensorEnd()
+    // Removing the scroll offset before dragEnd() would select a different
+    // target for a row that moved inside the scroller.
+    try {
+      if (isActiveSensor()) {
+        event.preventDefault()
+        if (props.onPointer) {
+          props.onPointer(event)
+          recomputeLayouts()
+          detectCollisions()
+        }
+        dragEnd()
+        sensorEnd()
+      }
+    }
+    finally {
+      detach()
     }
   }
 

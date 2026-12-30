@@ -22,12 +22,13 @@ import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { readCheckoutRoots } from '~/lib/checkoutDiscovery'
 import { getLayoutBridge } from '~/lib/layout'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
 import { artifactGroupTabPayload, artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { encodeArtifactViewMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from '~/stores/tabPresentation'
-import { readCheckoutRoots, readFileCheckoutRoot } from './fileTabCheckout'
+import { readFileCheckoutRoot } from './fileTabCheckout'
 import { focusTile } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
@@ -228,14 +229,16 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     explicitFile?: PayloadTabCreation['explicitFile']
     observer?: PayloadOpenObserver | undefined
     presentation?: MessageInitShape<typeof TabPresentationSchema>
-    origin?: { workspaceId: string, tileId: string } | PayloadOpenOrigin | undefined
+    origin?: { workspaceId: string, tileId: string, expectedLeafRev?: bigint | undefined } | PayloadOpenOrigin | undefined
   }) => {
     const workspaceId = open.origin?.workspaceId ?? open.workspaceId ?? getActiveWorkspaceId() ?? ''
     const tileId = open.origin && 'tileId' in open.origin
       ? open.origin.tileId
       : undefined
     if (open.explicitFile) {
+      const expectedLeafRev = open.origin && 'expectedLeafRev' in open.origin ? open.origin.expectedLeafRev : undefined
       return creation.registerPayload({
+        ...(expectedLeafRev !== undefined && { expectedLeafRev }),
         workspaceId,
         workerId: open.workerId,
         retryKey: 'payload-open',
@@ -931,7 +934,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
      * the focused tile's context, which is what it means. A chat row supplies
      * the agent's own, because the file it names lives on that agent's machine.
      */
-    at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined },
+    at?: { workerId: string, workingDir: string, parentTabId?: string | undefined, workspaceId?: string | undefined, tileId?: string | undefined, expectedLeafRev?: bigint | undefined },
     target?: FileNavigationRequest,
     observer?: PayloadOpenObserver & { signal?: AbortSignal },
   ) => {
@@ -1052,6 +1055,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           return false
         return await persistPayloadTab({
           ...open,
+          ...(at?.tileId && { origin: { workspaceId, tileId: at.tileId, expectedLeafRev: at.expectedLeafRev } }),
           explicitFile: {
             checkoutRoot,
             requestKey: JSON.stringify([checkoutKey, filePath]),

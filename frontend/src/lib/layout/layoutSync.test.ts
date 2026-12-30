@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { DEFAULT_MAX_MESSAGE_SIZE } from '~/generated/contracts/wire'
 import { ContentCompression } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { LayoutStateSnapshotSchema, NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { LayoutRecordsSchema, LayoutSyncSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { after } from '~/lib/lexorank'
+import { orderedLayoutRecords } from '~/test-support/orderedLayoutRecords'
 import { applyLayoutRecords, decodeLayoutRecords } from './layoutSync'
 import { equalRatios, MAX_GRID_DIMENSION } from './reducer'
 import * as layoutState from './state'
@@ -26,6 +27,7 @@ function baseRecords() {
       tabs: ids.map((tabId, i) => ({
         tab: { tabId, tabType: TabType.FILE },
         position: i ? 'b' : 'n',
+        createdRev: BigInt(i + 1),
         displayMode: 0,
       })),
       sharedPrefixLengths: [0, 1, 2],
@@ -38,6 +40,31 @@ function full() {
 }
 
 describe('applyLayoutRecords', () => {
+  it('validates opaque ranks by value and keeps arranged empty summaries', () => {
+    const sync = full()
+    const base = applyLayoutRecords(sync, baseRecords(), 'u')
+    const rank = { workerId: 'worker', locationId: new Uint8Array(32) }
+    const patch = { ...sync, baseId: a, snapshotId: b, rev: 2n }
+    const changes = (locationRanks: typeof rank[], locationsArranged = true) => create(LayoutRecordsSchema, {
+      workspaces: [{ workspaceId: 'ws', rootNodeId: 'tile', locationsArranged, locationRanks }],
+    })
+    for (const records of [
+      changes([rank], false),
+      changes([rank, { ...rank, locationId: rank.locationId.slice() }]),
+      changes([{ ...rank, workerId: '' }]),
+      changes([{ ...rank, locationId: new Uint8Array(31) }]),
+    ]) {
+      expect(() => applyLayoutRecords(patch, records, 'u', base)).toThrow('Invalid layout update')
+      expect(base.state.workspaces.ws?.locationsArranged).toBe(false)
+    }
+    const arranged = applyLayoutRecords(patch, changes([rank]), 'u', base)
+    expect(arranged.state.tabs).toBe(base.state.tabs)
+    expect(arranged.state.tabs[a]?.createdRev).toBe(3n)
+    expect(arranged.state.workspaces.ws?.locationRanks).toEqual([rank])
+    const cleared = applyLayoutRecords({ ...sync, baseId: b, rev: 3n }, changes([]), 'u', arranged)
+    expect(cleared.state.workspaces.ws).toMatchObject({ locationsArranged: true, locationRanks: [] })
+  })
+
   it('advances a revision without walking an unchanged graph', () => {
     const sync = full()
     const original = applyLayoutRecords(sync, baseRecords(), 'u')
@@ -347,6 +374,39 @@ describe('decodeLayoutRecords', () => {
   function decode(data: Uint8Array, compression = ContentCompression.ZSTD) {
     return decodeLayoutRecords(create(LayoutSyncSchema, { body: { case: 'compressedRecords', value: { compression, data } } }))
   }
+
+  it('decodes the same reordered graph from a snapshot, compact full records, zstd and patches', async () => {
+    const records = orderedLayoutRecords([3, 1, 2], true)
+    const header = { userId: 'u', snapshotId: b, rev: 2n }
+    const plain = layoutState.layoutStateFromSnapshot(create(LayoutStateSnapshotSchema, {
+      userId: header.userId,
+      rev: header.rev,
+      workspaces: records.workspaces,
+      nodes: records.nodes,
+      tabs: records.groups.flatMap(group => group.tabs.map(tab => ({
+        ...tab,
+        workspaceId: group.workspaceId,
+        tileId: group.tileId,
+        workerId: group.workerId,
+      }))),
+    }))
+    for (const body of [
+      { case: 'records', value: records },
+      { case: 'compressedRecords', value: { compression: ContentCompression.ZSTD, data: zstdCompressSync(toBinary(LayoutRecordsSchema, records)) } },
+    ] as const) {
+      const sync = create(LayoutSyncSchema, { ...header, body })
+      expect(applyLayoutRecords(sync, await decodeLayoutRecords(sync), 'u').state).toEqual(plain)
+    }
+    const previous = applyLayoutRecords(create(LayoutSyncSchema, { ...header, snapshotId: a, rev: 1n }), orderedLayoutRecords([1, 2, 3], true), 'u')
+    const patch = create(LayoutSyncSchema, { ...header, baseId: a })
+    const locationOnly = create(LayoutRecordsSchema, { workspaces: records.workspaces })
+    expect(applyLayoutRecords(patch, locationOnly, 'u', previous).state).toEqual(plain)
+    const beforeTransfer = applyLayoutRecords(create(LayoutSyncSchema, { ...header, snapshotId: a, rev: 1n }), orderedLayoutRecords([1, 2, 3]), 'u')
+    const transfer = create(LayoutRecordsSchema, { workspaces: records.workspaces, groups: [records.groups[1]!] })
+    expect(applyLayoutRecords(patch, transfer, 'u', beforeTransfer).state).toEqual(plain)
+    expect(plain.workspaces.workspace?.locationRanks.map(rank => rank.locationId[0])).toEqual([3, 1, 2])
+    expect(plain.tabs.y).toMatchObject({ createdRev: 9007199254740995n, tileId: 'right', position: 'nc' })
+  })
 
   it('reconstructs zstd records byte for byte', async () => {
     expect(toBinary(LayoutRecordsSchema, await decode(compressed))).toEqual(raw)

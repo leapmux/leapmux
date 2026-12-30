@@ -1,12 +1,17 @@
 import type { RelayReceiver } from '~/api/platformBridge'
-import type { WatchUserEvent } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import type { ExecuteLayoutCommandsRequest, ExecuteLayoutCommandsResponse } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutRecords, WatchUserEvent } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
+import { zstdCompressSync } from 'node:zlib'
 import { create, toBinary } from '@bufbuild/protobuf'
+import { Code, ConnectError } from '@connectrpc/connect'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WS_PARAM_CLIENT_ID, WS_PARAM_LAYOUT_SYNC, WS_PARAM_WORKSPACE_IDS } from '~/generated/contracts/wire'
 import { ContentCompression } from '~/generated/proto/leapmux/v1/agent_pb'
-import { LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ExecuteLayoutCommandsResponseSchema, LayoutCommandResultSchema, LayoutStateSnapshotSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import {
   AccountStateChangedSchema,
   AccountStateDomain,
@@ -20,13 +25,17 @@ import {
 } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { deleteAccountData, flushStorageWrites, KEY_USER_EVENTS_RELAY_SEQ, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import { getLayoutBridge } from '~/lib/layout'
 import { createLayoutCheckpointStream, handOffLayoutCheckpoint, loadLayoutCheckpoint, saveLayoutCheckpoint } from '~/lib/layout/layoutCheckpoint'
 import * as layoutCodec from '~/lib/layout/layoutSync'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { getTabInstanceId, resetTabInstanceIdForTest } from '~/lib/sync/clientId'
+import { emitSetTabAttentionMode } from '~/stores/tabOps'
 import { deferred, settle } from '~/test-support/async'
+import { orderedLayoutRecords } from '~/test-support/orderedLayoutRecords'
 import { rehydrateTestStorageAccount, useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
+import { useLayoutRuntime } from './useLayoutRuntime'
 import { nextUserEventsRelayId, useUserEvents } from './useUserEvents'
 
 // The reload cases below flush the relay mark to disk and re-import the
@@ -73,8 +82,9 @@ vi.mock('~/api/platformBridge', () => ({
   },
 }))
 
-function compressedBody() {
-  return { case: 'compressedRecords', value: { compression: ContentCompression.ZSTD, data: new Uint8Array() } } as const
+function compressedBody(records?: LayoutRecords) {
+  const data = records ? zstdCompressSync(toBinary(LayoutRecordsSchema, records)) : new Uint8Array()
+  return { case: 'compressedRecords', value: { compression: ContentCompression.ZSTD, data } } as const
 }
 
 function layoutAttempt(read: () => LayoutBaseline | undefined = () => undefined) {
@@ -205,6 +215,272 @@ describe('useUserEvents (websocket dispatch)', () => {
     }
     finally {
       dispose()
+    }
+  })
+
+  it.each([[3, 1, 2], []].map(order => ({ order })))('resumes location order $order through the WebSocket handshake and replaces an unknown base', async ({ order }) => {
+    await rehydrateTestStorageAccount(TEST_ACCOUNT)
+    const first = 'A'.repeat(48)
+    const second = 'B'.repeat(48)
+    const initialHeader = { userId: TEST_USER_ID, snapshotId: first, rev: 10n }
+    saveLayoutCheckpoint(TEST_ACCOUNT, layoutCodec.applyLayoutRecords(
+      create(LayoutSyncSchema, initialHeader),
+      orderedLayoutRecords(order),
+      TEST_USER_ID,
+    ))
+    await flushStorageWrites()
+    handOffLayoutCheckpoint(await loadLayoutCheckpoint(TEST_ACCOUNT))
+    const checkpoints = createLayoutCheckpointStream()
+    const onSyncBootstrap = vi.fn()
+    const { hook, dispose } = createRoot(dispose => ({
+      dispose,
+      hook: useUserEvents({
+        userId: () => TEST_USER_ID,
+        activeClient: createActiveClientStore(),
+        layoutStream: {
+          beginAttempt: () => checkpoints.beginAttempt(TEST_ACCOUNT),
+          accept: checkpoints.accept,
+          discard: checkpoints.discard,
+        },
+        onSyncBootstrap,
+      }),
+    }))
+    const boot = (layoutSync: LayoutBaseline['id'], baseId: string, records: LayoutRecords, rev: bigint) => {
+      FakeSocket.instances.at(-1)!.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+        userId: TEST_USER_ID,
+        rev,
+        layoutSync: { userId: TEST_USER_ID, snapshotId: layoutSync, baseId, rev, body: { case: 'records', value: records } },
+      } } }))
+    }
+    const query = () => new URL(FakeSocket.instances.at(-1)!.url).searchParams.get(WS_PARAM_LAYOUT_SYNC)
+    try {
+      expect(query()).toBe(first)
+      const { groups } = orderedLayoutRecords(order, true)
+      boot(second, first, create(LayoutRecordsSchema, { groups: [groups[1]!] }), 11n)
+      await settle()
+      const expected = layoutCodec.applyLayoutRecords(
+        create(LayoutSyncSchema, { ...initialHeader, snapshotId: second, rev: 11n }),
+        orderedLayoutRecords(order, true),
+        TEST_USER_ID,
+      )
+      expect(onSyncBootstrap).toHaveBeenCalledExactlyOnceWith(expect.anything(), expected)
+      await hook.reconnect()
+      expect(query()).toBe(second)
+      boot('C'.repeat(48), 'D'.repeat(48), create(LayoutRecordsSchema), 12n)
+      await settle()
+      expect(onSyncBootstrap).toHaveBeenCalledOnce()
+      await hook.reconnect()
+      expect(query()).toBe('full')
+      boot('E'.repeat(48), '', orderedLayoutRecords([2, 3, 1]), 12n)
+      await settle()
+      expect(onSyncBootstrap).toHaveBeenCalledTimes(2)
+      expect(checkpoints.beginAttempt(TEST_ACCOUNT).baseline?.state.workspaces.workspace?.locationRanks.map(rank => rank.locationId[0])).toEqual([2, 3, 1])
+    }
+    finally {
+      dispose()
+      checkpoints.dispose()
+      handOffLayoutCheckpoint()
+    }
+  })
+
+  it.each([false, true])('orders delayed compressed location updates and close across account deletion (%s)', async (deleted) => {
+    await rehydrateTestStorageAccount(TEST_ACCOUNT)
+    const pause = deferred<void>()
+    const decodeRecords = layoutCodec.decodeLayoutRecords
+    const decode = vi.spyOn(layoutCodec, 'decodeLayoutRecords').mockImplementation(async (sync) => {
+      if (sync.body.case === 'compressedRecords')
+        await pause.promise
+      return decodeRecords(sync)
+    })
+    const accepted: (number[] | string)[] = []
+    const checkpoints = createLayoutCheckpointStream()
+    const dispose = createRoot((dispose) => {
+      useUserEvents({
+        userId: () => TEST_USER_ID,
+        activeClient: createActiveClientStore(),
+        layoutStream: {
+          beginAttempt: () => checkpoints.beginAttempt(TEST_ACCOUNT),
+          accept: checkpoints.accept,
+          discard: checkpoints.discard,
+        },
+        onSyncDelta: (_, next) => accepted.push(next!.state.workspaces.workspace!.locationRanks.map(rank => rank.locationId[0]!)),
+        onFatalClose: () => accepted.push('closed'),
+      })
+      return dispose
+    })
+    try {
+      const socket = FakeSocket.instances[0]!
+      const first = 'A'.repeat(48)
+      const second = 'B'.repeat(48)
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+        userId: TEST_USER_ID,
+        rev: 10n,
+        layoutSync: { userId: TEST_USER_ID, snapshotId: first, rev: 10n, body: { case: 'records', value: orderedLayoutRecords([1, 2, 3]) } },
+      } } }))
+      await settle()
+      expect(checkpoints.beginAttempt(TEST_ACCOUNT).baseline?.id).toBe(first)
+      const reordered = create(LayoutRecordsSchema, { workspaces: orderedLayoutRecords([3, 1, 2]).workspaces })
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'delta', value: {
+        rev: 11n,
+        layoutSync: { userId: TEST_USER_ID, baseId: first, snapshotId: second, rev: 11n, body: compressedBody(reordered) },
+      } } }))
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'delta', value: {
+        rev: 12n,
+        layoutSync: { userId: TEST_USER_ID, baseId: second, snapshotId: 'C'.repeat(48), rev: 12n, body: {
+          case: 'records',
+          value: { workspaces: orderedLayoutRecords([]).workspaces },
+        } },
+      } } }))
+      socket.emit('close', new CloseEvent('close', { code: 1008 }))
+      await settle()
+      expect(accepted).toEqual([])
+      if (deleted)
+        expect(await deleteAccountData(TEST_ACCOUNT)).toBe(true)
+      pause.resolve()
+      await settle()
+      expect(accepted).toEqual(deleted ? ['closed'] : [[3, 1, 2], [], 'closed'])
+      expect(checkpoints.beginAttempt(TEST_ACCOUNT).baseline).toBeUndefined()
+    }
+    finally {
+      pause.resolve()
+      decode.mockRestore()
+      dispose()
+      checkpoints.dispose()
+    }
+  })
+
+  it.each([false, true])('keeps exposed original keys after resuming a checkpoint (covering push first %s)', async (pushFirst) => {
+    await rehydrateTestStorageAccount(TEST_ACCOUNT)
+    const records = orderedLayoutRecords([3, 1, 2])
+    const firstId = 'A'.repeat(48)
+    const resumedId = 'B'.repeat(48)
+    const duplicateId = 'C'.repeat(48)
+    const initial = { userId: TEST_USER_ID, snapshotId: firstId, rev: 10n }
+    saveLayoutCheckpoint(TEST_ACCOUNT, layoutCodec.applyLayoutRecords(create(LayoutSyncSchema, initial), records, TEST_USER_ID))
+    await flushStorageWrites()
+    handOffLayoutCheckpoint(await loadLayoutCheckpoint(TEST_ACCOUNT))
+
+    const requests: { request: ExecuteLayoutCommandsRequest, reply: ReturnType<typeof deferred<ExecuteLayoutCommandsResponse>> }[] = []
+    const client = { executeLayoutCommands: (request: ExecuteLayoutCommandsRequest) => {
+      const reply = deferred<ExecuteLayoutCommandsResponse>()
+      requests.push({ request, reply })
+      return reply.promise
+    } } as never
+    const reconnect = vi.fn(async () => {})
+    const { runtime, dispose } = createRoot((dispose) => {
+      const runtime = useLayoutRuntime({
+        storageAccount: () => TEST_ACCOUNT,
+        onAccountEnd: () => () => {},
+        getWorkspaceId: () => 'workspace',
+        reconnect,
+        client,
+        unloadClient: client,
+      })
+      useUserEvents({
+        userId: () => TEST_USER_ID,
+        activeClient: createActiveClientStore(),
+        layoutStream: runtime.layoutStream,
+        onSyncBootstrap: runtime.applySyncBootstrap,
+        onSyncDelta: runtime.applySyncDelta,
+      })
+      return { runtime, dispose }
+    })
+    const saved = vi.fn()
+    window.addEventListener('leapmux:layout-saved', saved)
+    try {
+      const socket = FakeSocket.instances[0]!
+      expect(new URL(socket.url).searchParams.get(WS_PARAM_LAYOUT_SYNC)).toBe(firstId)
+      socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'bootstrap', value: {
+        userId: TEST_USER_ID,
+        rev: 10n,
+        layoutSync: { ...initial, snapshotId: resumedId, baseId: firstId, body: { case: 'records', value: {} } },
+      } } }))
+      await settle()
+      const bridge = getLayoutBridge()!
+      const confirmed = (id: string) => bridge.confirmedState()?.tabs[id]?.attentionMode
+      expect(confirmed('x')).toBe(TabAttentionMode.NORMAL)
+      emitSetTabAttentionMode(TabType.FILE, 'x', TabAttentionMode.MUTED)
+      bridge.flushNow()
+      emitSetTabAttentionMode(TabType.FILE, 'y', TabAttentionMode.MUTED)
+      bridge.flushNow({ unload: true })
+      const original = requests[0]!.request
+      const extra = requests[1]!.request
+      expect(extra.clientId).toBe('')
+      expect(extra.commands).toHaveLength(2)
+      expect(extra.commands[0]!.idempotencyKey).toBe(original.commands[0]!.idempotencyKey)
+      emitSetTabAttentionMode(TabType.FILE, 'y', TabAttentionMode.MUTED)
+      emitSetTabAttentionMode(TabType.FILE, 'y', TabAttentionMode.NORMAL)
+
+      const push = (rev: bigint, baseId: string, snapshotId: string, modes: TabAttentionMode[], layout: bigint) => {
+        const group = records.groups[0]!
+        const patch = create(LayoutRecordsSchema, { groups: [{
+          ...group,
+          tabs: group.tabs.map((tab, index) => ({ ...tab, attentionMode: modes[index]! })),
+        }] })
+        socket.sendEvent(create(WatchUserEventSchema, { event: { case: 'delta', value: {
+          rev,
+          ackedClientSeqs: { layout },
+          layoutSync: { userId: TEST_USER_ID, rev, baseId, snapshotId, body: { case: 'records', value: patch } },
+        } } }))
+      }
+      const receipt = (entry: ExecuteLayoutCommandsRequest['commands'][number], rev: bigint) => create(LayoutCommandResultSchema, {
+        clientSeq: entry.clientSeq,
+        idempotencyKey: entry.idempotencyKey,
+        outcome: { case: 'committed', value: { rev, previousLayoutRev: rev - 1n, effects: {} } },
+      })
+      const muted = TabAttentionMode.MUTED
+      const normal = TabAttentionMode.NORMAL
+      const originalSeq = original.commands[0]!.clientSeq
+      const pushDuplicate = () => push(11n, resumedId, duplicateId, [muted, muted], originalSeq)
+      const duplicateResults = extra.commands.map(entry => receipt(entry, 11n))
+      if (pushFirst) {
+        pushDuplicate()
+        await settle()
+      }
+      requests[0]!.reply.reject(new ConnectError('response lost', Code.Unavailable))
+      await settle()
+      expect(requests[2]!.request).toEqual(original)
+      requests[2]!.reply.resolve(create(ExecuteLayoutCommandsResponseSchema, { results: [duplicateResults[0]!], ackedClientSeq: originalSeq }))
+      await settle()
+      expect(confirmed('x')).toBe(pushFirst ? muted : normal)
+      expect(confirmed('y')).toBe(pushFirst ? muted : normal)
+      expect(reconnect).toHaveBeenCalledTimes(pushFirst ? 0 : 1)
+      expect(runtime.layoutStream.beginAttempt().baseline?.id).toBe(pushFirst ? duplicateId : resumedId)
+      if (!pushFirst) {
+        pushDuplicate()
+        await settle()
+      }
+      const originals = requests[3]!.request.commands
+      expect(originals).toHaveLength(2)
+      expect(originals[0]!.idempotencyKey).toBe(extra.commands[1]!.idempotencyKey)
+      expect(originals[1]!.idempotencyKey).not.toBe(originals[0]!.idempotencyKey)
+      const finalSeq = originals[1]!.clientSeq
+      if (pushFirst) {
+        push(12n, duplicateId, 'D'.repeat(48), [muted, normal], finalSeq)
+        await settle()
+      }
+      requests[3]!.reply.resolve(create(ExecuteLayoutCommandsResponseSchema, {
+        results: [receipt(originals[0]!, 11n), receipt(originals[1]!, 12n)],
+        ackedClientSeq: finalSeq,
+      }))
+      await settle()
+      if (!pushFirst) {
+        push(12n, duplicateId, 'D'.repeat(48), [muted, normal], finalSeq)
+        await settle()
+      }
+      expect(confirmed('y')).toBe(normal)
+      expect(bridge.steps()).toHaveLength(0)
+      expect(saved).toHaveBeenCalledTimes(2)
+      requests[1]!.reply.resolve(create(ExecuteLayoutCommandsResponseSchema, { results: duplicateResults }))
+      await settle()
+      expect(confirmed('y')).toBe(normal)
+      expect(saved).toHaveBeenCalledTimes(2)
+      expect(requests).toHaveLength(4)
+    }
+    finally {
+      window.removeEventListener('leapmux:layout-saved', saved)
+      dispose()
+      handOffLayoutCheckpoint()
     }
   })
 

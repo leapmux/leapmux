@@ -346,10 +346,11 @@ type Workspace struct {
 	OwnerUserID string
 	Pinned      bool
 	// ForAutomation says that a Worker of the owner created the workspace for an Automation.
-	ForAutomation bool
-	RootNodeID    string
-	CreatedAt     time.Time
-	DeletedAt     *time.Time
+	ForAutomation     bool
+	RootNodeID        string
+	CreatedAt         time.Time
+	DeletedAt         *time.Time
+	LocationsArranged bool
 }
 
 // ArchivedWorkspacePage is one page of the archived workspaces, in the order of the
@@ -391,6 +392,7 @@ type LayoutNode struct {
 	GridCols      *int32
 	RowRatiosJSON *string
 	ColRatiosJSON *string
+	LeafRev       uint64
 }
 
 // LayoutFloatingWindow represents one row of layout_floating_windows.
@@ -425,6 +427,7 @@ type LayoutTab struct {
 	ArtifactViewMode  *leapmuxv1.TabArtifactViewMode
 	AttentionMode     leapmuxv1.TabAttentionMode
 	Pinned            bool
+	CreatedRev        uint64
 }
 
 // OwnedTab pairs a LayoutTab with its workspace's derived archive state for
@@ -476,10 +479,11 @@ type WorkspaceSection struct {
 // WorkspaceSectionItem stores a workspace rank and optional section membership.
 // An empty SectionID means that no section was assigned.
 type WorkspaceSectionItem struct {
-	UserID      string
-	WorkspaceID string
-	SectionID   string
-	Position    string
+	UserID            string
+	WorkspaceID       string
+	SectionID         string
+	Position          string
+	ArchivedLayoutRev uint64
 }
 
 // OAuthProviderSummary holds all OAuth provider fields except the client secret.
@@ -1127,13 +1131,14 @@ type UpsertLayoutNodeParams struct {
 	GridCols      *int32
 	RowRatiosJSON *string
 	ColRatiosJSON *string
+	LeafRev       uint64
 }
 
 // Validate checks that required IDs are non-empty and any supplied ratio JSON
 // fields contain valid JSON, keeping validation uniform across SQLite,
 // PostgreSQL-family (including CockroachDB and YugabyteDB), and MySQL/TiDB.
 func (p UpsertLayoutNodeParams) Validate() error {
-	if p.NodeID == "" || p.WorkspaceID == "" {
+	if p.NodeID == "" || p.WorkspaceID == "" || p.LeafRev > math.MaxInt64 {
 		return ErrInvalidArgument
 	}
 	for _, raw := range []*string{p.RatiosJSON, p.RowRatiosJSON, p.ColRatiosJSON} {
@@ -1188,6 +1193,23 @@ type UpsertLayoutTabParams struct {
 	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
 	AttentionMode    leapmuxv1.TabAttentionMode
 	Pinned           bool
+	CreatedRev       uint64
+}
+
+type LocationRank struct {
+	UserID      userid.UserID
+	WorkspaceID string
+	WorkerID    string
+	LocationID  []byte
+	Ordinal     int32
+}
+
+type UpdateTabRankParams struct {
+	UserID      userid.UserID
+	WorkspaceID string
+	TabID       string
+	Position    string
+	UpdatedRev  uint64
 }
 
 type RepointTabTileParams struct {

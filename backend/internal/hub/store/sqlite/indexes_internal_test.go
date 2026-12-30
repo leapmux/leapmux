@@ -436,12 +436,14 @@ func TestLayoutTabLookupQueriesUseCompositeIndexes(t *testing.T) {
 		query string
 		index string
 	}{
-		{"ListLayoutTabsByTile", "idx_layout_tabs_tile"},
+		{"RepointLayoutTabsTileBulk", "idx_layout_tabs_tile"},
 		{"DetachLayoutTabsByParentIDs", "idx_layout_tabs_parent"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.query, func(t *testing.T) {
-			sqlText := strings.ReplaceAll(loadQuerySQL(t, "layout.sql", tc.query), "sqlc.slice('parent_tab_ids')", "?, ?")
+			sqlText := loadQuerySQL(t, "layout.sql", tc.query)
+			sqlText = strings.ReplaceAll(sqlText, "sqlc.slice('from_tile_ids')", "?, ?")
+			sqlText = strings.ReplaceAll(sqlText, "sqlc.slice('parent_tab_ids')", "?, ?")
 			plan := explainPlan(t, db, sqlText)
 			joined := strings.Join(plan, "\n")
 			assert.NotContains(t, joined, "SCAN ", "%s must not table-scan; plan:\n%s", tc.query, joined)

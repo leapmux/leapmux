@@ -233,3 +233,56 @@ func TestLayoutTabsAttentionModeParentConstraint(t *testing.T) {
 		int32(leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_MUTED))
 	require.NoError(t, err)
 }
+
+func TestSQLiteLocationOrderAndRevisionTypes(t *testing.T) {
+	t.Parallel()
+
+	st, db := newSessionTestStore(t)
+	ctx := context.Background()
+	user := storetest.SeedUser(t, st, "location-type-user")
+	workspaceID := storetest.SeedWorkspace(t, st, user.ID)
+	tileID := id.Generate()
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, parent_id, position)
+		 VALUES (?, ?, ?, ?, '', '')`,
+		user.ID, tileID, workspaceID, int32(leapmuxv1.NodeKind_NODE_KIND_LEAF))
+	require.NoError(t, err)
+
+	// 32-character TEXT must fail workspace_location_order.location_id BLOB check.
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO workspace_location_order (user_id, workspace_id, worker_id, location_id, ordinal)
+		 VALUES (?, ?, 'worker-1', '12345678901234567890123456789012', 0)`,
+		user.ID, workspaceID)
+	require.Error(t, err)
+
+	// Fractional ordinal must fail workspace_location_order.ordinal integer check.
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO workspace_location_order (user_id, workspace_id, worker_id, location_id, ordinal)
+		 VALUES (?, ?, 'worker-1', ?, 1.5)`,
+		user.ID, workspaceID, make([]byte, 32))
+	require.Error(t, err)
+
+	// Fractional revision columns must fail their integer type checks.
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO user_sync_heads (user_id, rev, last_layout_rev) VALUES (?, 2, 1.5)`,
+		user.ID)
+	require.Error(t, err)
+
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO workspace_section_items (workspace_id, user_id, position, archived_layout_rev)
+		 VALUES (?, ?, 'n', 1.5)`,
+		workspaceID, user.ID)
+	require.Error(t, err)
+
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO layout_nodes (user_id, node_id, workspace_id, kind, leaf_rev, parent_id, position)
+		 VALUES (?, ?, ?, ?, 1.5, '', '')`,
+		user.ID, id.Generate(), workspaceID, int32(leapmuxv1.NodeKind_NODE_KIND_LEAF))
+	require.Error(t, err)
+
+	_, err = db.ExecContext(ctx,
+		`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, created_rev)
+		 VALUES (?, ?, ?, ?, ?, 'worker', 'c', 1.5)`,
+		user.ID, id.Generate(), workspaceID, tileID, int32(leapmuxv1.TabType_TAB_TYPE_AGENT))
+	require.Error(t, err)
+}

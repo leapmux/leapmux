@@ -5,7 +5,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { boxCenter, mouseDragOnto, rowPoint } from './helpers/drag'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS } from './helpers/touch'
@@ -86,12 +86,12 @@ test.describe('Tab Pinning', () => {
     await expect(sidebarLeaves(page, workspaceId)).toHaveCount(5)
 
     // Pin T3 via its tab-bar context menu.
-    await expect.poll(() => visibleTabIds(page)).toEqual([t1.id, t2.id, t3.id, c1.id, c2.id])
+    await expect.poll(() => visibleTabIds(page)).toEqual([t1.id, c1.id, c2.id, t2.id, t3.id])
     await clickContextMenuItem(tabById(page, t3.id), tabMenuItem(page, 'tab-menu-pin'))
 
     // T3 moves to position 1 in both the tab bar and the sidebar Place, shows the
     // pin indicator and divider, and hides the close button.
-    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, t1.id, t2.id, c1.id, c2.id])
+    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, t1.id, c1.id, c2.id, t2.id])
 
     const t3Tab = tabById(page, t3.id)
     await expect(t3Tab).toHaveAttribute('data-pinned', 'true')
@@ -156,7 +156,7 @@ test.describe('Tab Pinning', () => {
     // place of T2, so only the marker shows it.
     await runCLI(cli, ['tab', 'pin', t2.id])
     await expect(tabById(page, t2.id)).toHaveAttribute('data-pinned', 'true')
-    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, c2.id, t2.id, t1.id, c1.id])
+    await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, t2.id, c2.id, t1.id, c1.id])
     await runCLI(cli, ['tab', 'unpin', t2.id])
     await expect(tabById(page, t2.id)).not.toHaveAttribute('data-pinned', 'true')
     await expect.poll(() => visibleTabIds(page)).toEqual([t3.id, c2.id, t2.id, t1.id, c1.id])
@@ -241,7 +241,7 @@ test.describe('Tab Pinning', () => {
     await expect(trigger).toHaveAttribute('aria-expanded', 'false')
   })
 
-  test('previews a drag over the pinned tabs at the place where the drop puts the tab', async ({ page, leapmuxServer }) => {
+  test('refuses a drop across the pin boundary and previews a sibling insertion', async ({ page, leapmuxServer }) => {
     const { dataDir, hubUrl, adminToken, workerId } = leapmuxServer
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const dir = join(dataDir, 'tab-pinning-drag-dir')
@@ -259,15 +259,16 @@ test.describe('Tab Pinning', () => {
     await openWorkspace(page, workspaceId)
     await expect.poll(() => visibleTabIds(page)).toEqual([pinned.id, first.id, last.id])
 
-    await mouseDragOnto(page, {
-      from: await boxCenter(tabById(page, last.id)),
-      to: await boxCenter(tabById(page, pinned.id)),
-      beforeRelease: async () => {
-        // The preview shifts each tab that makes room for the dragged one.
-        await expect(tabById(page, first.id)).toHaveAttribute('style', /translate/)
-        await expect(tabById(page, pinned.id)).not.toHaveAttribute('style', /translate/)
-      },
+    const source = sidebarLeaf(page, workspaceId, last.id)
+    await expect(source).toHaveAccessibleName('Last')
+    const drag = async (id: string, check: () => Promise<void>) => mouseDragOnto(page, {
+      from: await boxCenter(source.getByTestId('sidebar-tab-label')),
+      to: await rowPoint(sidebarLeaf(page, workspaceId, id), 0.125),
+      beforeRelease: check,
     })
+    await drag(pinned.id, () => expect(page.getByTestId('sidebar-drag-preview')).toContainText('pin state'))
+    expect(await visibleTabIds(page)).toEqual([pinned.id, first.id, last.id])
+    await drag(first.id, () => expect(sidebarLeaf(page, workspaceId, first.id)).toHaveAttribute('data-insert', 'before'))
     await expect.poll(() => visibleTabIds(page)).toEqual([pinned.id, last.id, first.id])
   })
 

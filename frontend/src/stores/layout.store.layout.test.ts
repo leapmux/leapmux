@@ -1,11 +1,15 @@
+import { create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { useLayoutFocusSweep } from '~/stores/layout.store'
-import { emitSplitTile } from '~/stores/layoutOps'
+import { emitSplitTile, submitLayout } from '~/stores/layoutOps'
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestLayoutStore, createTestTabStores } from '~/test-support/tabStores'
+import { buildCloseTileCommand } from './tileOps'
+import { createTilePlacement } from './tilePlacement'
 
 describe('createLayoutStore (projection-driven)', () => {
   it('renders the seeded root tile from the layout projection', () => {
@@ -54,10 +58,10 @@ describe('createLayoutStore (projection-driven)', () => {
   })
 
   it('collapses the projection back to a single leaf after splitTile then closeTile on a child sibling', () => {
-    withTestLayoutBridge((_harness) => {
+    withTestLayoutBridge((harness) => {
       const store = createTestLayoutStore()
       const childB = store.splitTile('root-leaf', 'horizontal')!
-      store.closeTile(childB)
+      harness.bridge.enqueue(buildCloseTileCommand(harness.speculativeState, childB, { expectedWorkspaceId: harness.workspaceId, close: { enforceExpectedPhysicalTabs: true } }))
       expect(store.state.root.type).toBe('leaf')
       expect(store.state.root.id).toBe('root-leaf')
     }, { rootTileId: 'root-leaf' })
@@ -91,10 +95,11 @@ describe('createLayoutStore (projection-driven)', () => {
       const store = createTestLayoutStore()
       const childB = store.splitTile('root-leaf', 'horizontal')!
 
-      store.closeTile(childB)
+      harness.bridge.enqueue(buildCloseTileCommand(harness.speculativeState, childB, { expectedWorkspaceId: harness.workspaceId, close: { enforceExpectedPhysicalTabs: true } }))
 
       const lastCmd = harness.submittedCommands.at(-1)
       expect(lastCmd?.kind.case).toBe('closeTile')
+      expect(lastCmd?.kind.value).toMatchObject({ enforceExpectedPhysicalTabs: true, expectedPhysicalTabs: [] })
       // Projection collapses to the root LEAF.
       expect(store.state.root.type).toBe('leaf')
       expect(store.state.root.id).toBe('root-leaf')
@@ -314,11 +319,8 @@ describe('cross-workspace accessors', () => {
 /**
  * The tile-order read must not be coupled to remembered focus.
  *
- * `tileOrderFor` is called during render for EVERY sidebar row
- * (`WorkspaceSectionContent` -> `WorkspaceTabTree`'s `tileOrderProjection`
- * memo). While the focus sweep lived inside it, the accessor read
- * `focusByWorkspace()`, so every `setFocusedTile` -- every tab click, tile
- * click and drag -- invalidated the tile order of every workspace row at once.
+ * Draft relocation and selection persistence enumerate a workspace's tiles.
+ * A focus change must leave those lists intact.
  */
 describe('tileOrderFor reactivity', () => {
   it('does not subscribe a tile-order reader to remembered focus', () => {
@@ -454,52 +456,55 @@ describe('useLayoutFocusSweep', () => {
 })
 
 describe('submitLayout draft restoration', () => {
-  it('restores remapped local draft tabs when bridge.commit resolves unknown', async () => {
-    await withTestLayoutBridge(async () => {
-      const baseBridge = getLayoutBridge()!
-      const drafts = createDraftTabStore()
+  it.each(['unknown', 'rejected', 'committed'] as const)('projects the draft before the split outcome is %s', async (kind) => {
+    await withTestLayoutBridge(async (harness) => {
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
       const draft = drafts.openDraft({ workspaceId: 'ws-test', tileId: 'root-leaf' })
-
-      const unknownBridge = {
-        ...baseBridge,
-        commit: vi.fn().mockResolvedValue({ kind: 'unknown', idempotencyKey: 'k-unknown' }),
-      }
-
-      const split = emitSplitTile(unknownBridge, 'root-leaf', 'horizontal', drafts)
-      expect(split).not.toBeNull()
-      // Immediately remapped optimistically to the split's childA.
-      expect(draft.tileId).toBe(split!.childA)
-
-      await Promise.resolve()
-      // When commit resolves { kind: 'unknown' }, speculative state rolls back so
-      // the draft must be restored to its original surviving tileId.
+      harness.onCommit = async () => kind === 'committed'
+        ? { kind, value: create(LayoutCommandCommittedSchema, { rev: 7n }) }
+        : kind === 'unknown' ? { kind, idempotencyKey: 'split' } : { kind, reason: 'changed' }
+      const split = emitSplitTile(harness.bridge, 'root-leaf', 'horizontal', placement, drafts)!
+      expect(drafts.effectiveTileId(draft)).toBe(split.childA)
       expect(draft.tileId).toBe('root-leaf')
+      await Promise.resolve()
+      const actual = kind === 'committed' ? split.childA : 'root-leaf'
+      expect(draft.tileId).toBe(actual)
+      expect(drafts.effectiveTileId(draft)).toBe(actual)
     }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
   })
 
-  it('keeps remapped local draft tabs when bridge.commit commits and restores them on rejected', async () => {
-    await withTestLayoutBridge(async () => {
-      const baseBridge = getLayoutBridge()!
-      const drafts = createDraftTabStore()
-      const draft = drafts.openDraft({ workspaceId: 'ws-test', tileId: 'root-leaf' })
-
-      const rejectedBridge = {
-        ...baseBridge,
-        commit: vi.fn().mockResolvedValue({ kind: 'rejected', reason: 'conflict' }),
-      }
-      const rejectedSplit = emitSplitTile(rejectedBridge, 'root-leaf', 'horizontal', drafts)
-      expect(draft.tileId).toBe(rejectedSplit!.childA)
+  it('invokes onSettled even when placement or moves are absent for non-floating commands', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      const store = createTestLayoutStore()
+      const childB = store.splitTile('root-leaf', 'horizontal')!
+      harness.ackPending()
+      const settled: string[] = []
+      const closeCmd = buildCloseTileCommand(harness.speculativeState, childB)
+      submitLayout(harness.bridge, closeCmd, undefined, new Map(), { onSettled: outcome => settled.push(outcome.kind) })
       await Promise.resolve()
-      expect(draft.tileId).toBe('root-leaf')
+      expect(settled).toEqual(['committed'])
+    }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
+  })
 
-      const committedBridge = {
-        ...baseBridge,
-        commit: vi.fn().mockResolvedValue({ kind: 'committed', value: undefined }),
-      }
-      const committedSplit = emitSplitTile(committedBridge, 'root-leaf', 'horizontal', drafts)
-      expect(draft.tileId).toBe(committedSplit!.childA)
+  it('projects focused tile on a pending split in standalone createLayoutStore without DraftTabStore', async () => {
+    await withTestLayoutBridge(async (harness) => {
+      const store = createTestLayoutStore()
+      store.setFocusedTile('root-leaf')
+      let resolveCommit!: (outcome: import('~/lib/layout').LayoutCommandOutcome) => void
+      harness.onCommit = () => new Promise((resolve) => {
+        resolveCommit = resolve
+      })
+      const childB = store.splitTile('root-leaf', 'horizontal')!
+      const childA = store.getAllTileIds().find(id => id !== childB)
+      expect(store.drafts).toBeUndefined()
+      expect(store.hasPendingFocusPlacement()).toBe(true)
+      expect(store.focusedTileId()).toBe(childA)
+      expect(store.focusedLeafIdFor('ws-test')).toBe(childA)
+      resolveCommit({ kind: 'rejected', reason: 'changed' })
       await Promise.resolve()
-      expect(draft.tileId).toBe(committedSplit!.childA)
+      expect(store.hasPendingFocusPlacement()).toBe(false)
+      expect(store.focusedTileId()).toBe('root-leaf')
     }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
   })
 })

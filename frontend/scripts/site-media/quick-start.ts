@@ -5,12 +5,13 @@ import { join } from 'node:path'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { escapeRegExp } from '../../src/lib/regexp'
 import { deleteWorkspaceViaAPI } from '../../tests/e2e/helpers/api'
+import { moveToTile } from '../../tests/e2e/helpers/drag'
 import { extendMockModelScenario } from '../../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID } from '../../tests/e2e/helpers/mockModelScript'
 import { editToolCall, readToolCall } from '../../tests/e2e/helpers/providerToolCalls'
 import { activeWorkspaceId, chooseGitMode, launcherPrompt, setWorkingDir, visibleLauncher } from '../../tests/e2e/helpers/ui'
 import { createPaymentsRepo } from '../siteFixtures'
-import { activeTab, dragPointer, fillSuggestedTitle, launcherClip, openSiteMediaPage, requireBox, resetLeftSidebarScroll, snap, tileAnswered, waitFor, waitForLayoutSaved, waitForTabTurn, waitForTheme } from '../sitePageHelpers'
+import { activeTab, fillSuggestedTitle, launcherClip, openSiteMediaPage, requireTileId, resetLeftSidebarScroll, snap, tileAnswered, waitFor, waitForLayoutSaved, waitForTabTurn, waitForTheme } from '../sitePageHelpers'
 
 /**
  * The two agents of the Quick Start (site/content/docs/getting-started/quick-start.md). A reader compares
@@ -212,12 +213,8 @@ export async function captureQuickStart(
     const rightTile = tiles.nth(1)
     await rightTile.waitFor({ state: 'visible', timeout: 15_000 })
     await splitSaved
-    const [from, to] = await Promise.all([
-      requireBox(fixTab, 'second agent tab'),
-      requireBox(rightTile.locator('[data-testid="tab-bar"]:visible').first(), 'tab bar of the new tile'),
-    ])
     const moveSaved = waitForLayoutSaved(page)
-    await dragPointer(page, from.x + from.width / 2, from.y + from.height / 2, to.x + Math.min(90, to.width / 3), to.y + to.height / 2)
+    await moveToTile(fixTab, await requireTileId(rightTile, 'second agent tile'))
     await moveSaved
     await activeTab(leftTile).click()
     await waitFor('each tile shows the chat of one agent', async () =>

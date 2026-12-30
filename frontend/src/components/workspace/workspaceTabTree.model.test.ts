@@ -171,7 +171,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
       makeTerminal({ id: 'dir-1', workerId: 'w1', workingDir: '/home/dev/notes' }),
       makeAgent({ id: 'git-1', workerId: 'w1', gitToplevel: '/home/dev/repo-a' }),
     ]
-    const tree = buildTree(tabs, repoGitStore, ['tile-1'], () => makeWorkerInfo({}))
+    const tree = buildTree(tabs, repoGitStore, undefined, () => makeWorkerInfo({}))
     expect(tree.places.map((p: PlaceGroup) => p.kind)).toEqual([
       'checkout',
       'directory',
@@ -403,7 +403,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     })
   })
 
-  it('uses fixed Viewers title and pins Artifacts Library first inside ViewersPlace', () => {
+  it('uses fixed Viewers title and orders Artifacts Library by its rank', () => {
     const art = makeArtifact({
       id: 'art-1',
       workerId: 'w1',
@@ -431,9 +431,9 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     const viewers = viewersOf(combined)
     expect(viewers).toHaveLength(1)
     expect(viewers[0]?.displayLabel).toBe('Viewers')
-    // ARTIFACTS tab must not leak into DirectoryPlace despite carrying workingDir, and pins first.
+    // ARTIFACTS tab must not leak into DirectoryPlace despite carrying workingDir.
     expect(combined.places.filter(p => p.kind === 'directory')).toHaveLength(0)
-    expect(viewers[0]?.nodes.map(n => n.tab.id)).toEqual(['lib-1', 'art-1', 'img-1'])
+    expect(viewers[0]?.nodes.map(n => n.tab.id)).toEqual(['art-1', 'img-1', 'lib-1'])
   })
 
   it('places live Browser tabs without a workingDir in Viewers while keeping directory and checkout Browser tabs in their places', () => {
@@ -511,7 +511,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
         offlineWorkerBrowser,
       ],
       repoGitStore,
-      ['tile-1'],
+      undefined,
       id => makeWorkerInfo({
         name: id === 'w-off'
           ? 'gpu-box'
@@ -557,7 +557,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     const tree = buildTree(
       [unhydratedBrowser],
       repoGitStore,
-      ['tile-1'],
+      undefined,
       () => makeWorkerInfo({ name: 'dev' }),
       () => 'loading',
     )
@@ -584,7 +584,7 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
     })
   })
 
-  it('sorts root tabs by tileOrder then position then id', () => {
+  it('sorts root tabs by position and ID across tiles', () => {
     seedRepo('w1', '/repo', { originUrl: 'https://github.com/org/repo.git', branch: 'main' })
     const tabs: Tab[] = [
       makeAgent({
@@ -609,8 +609,8 @@ describe('buildTree (Unified Flat-Place Tree)', () => {
         position: 'a',
       }),
     ]
-    const place = checkoutsOf(buildTree(tabs, repoGitStore, ['tile-1', 'tile-2']))[0]!
-    expect(place.nodes.map(n => n.tab.id)).toEqual(['a', 'c', 'b'])
+    const place = checkoutsOf(buildTree(tabs, repoGitStore, undefined))[0]!
+    expect(place.nodes.map(n => n.tab.id)).toEqual(['a', 'b', 'c'])
   })
 })
 
@@ -1021,7 +1021,7 @@ describe('pinned places', () => {
       repoLabel: 'repo',
       gitToplevel: '/repo',
     }
-    const tree = buildTree([], repoGitStore, [], undefined, undefined, [
+    const tree = buildTree([], repoGitStore, undefined, undefined, undefined, [
       { ...pin, pinId: 'a' },
       { ...pin, pinId: 'b' },
       { ...pin, pinId: 'c', state: 'replaced' },
@@ -1055,7 +1055,7 @@ describe('pinned places', () => {
       originUrl,
       repositoryKey: 'github.com/org/app',
     })
-    const tree = buildTree([], repoGitStore, [], undefined, undefined, [
+    const tree = buildTree([], repoGitStore, undefined, undefined, undefined, [
       pin('ssh', 'w1', 'git@github.com:Org/App.git'),
       pin('https', 'w2', 'https://github.com/org/app'),
     ])
@@ -1099,7 +1099,7 @@ describe('pinned places', () => {
       'unknown',
     ] as const
     for (const state of stableStates) {
-      const tree = buildTree([], repoGitStore, [], () => workerInfo, undefined, [
+      const tree = buildTree([], repoGitStore, undefined, () => workerInfo, undefined, [
         { ...checkoutPin, state },
         { ...homePin, state },
         { ...dirPin, state },
@@ -1118,7 +1118,7 @@ describe('pinned places', () => {
       ['replaced', 'Replaced'],
       ['inaccessible', 'Inaccessible'],
     ] as const) {
-      const tree = buildTree([], repoGitStore, [], () => workerInfo, undefined, [
+      const tree = buildTree([], repoGitStore, undefined, () => workerInfo, undefined, [
         { ...checkoutPin, state },
         { ...homePin, state },
         { ...dirPin, state },
@@ -1145,7 +1145,7 @@ describe('pinned places', () => {
       workingDir: '/home/dev/app',
       gitToplevel: '/home/dev/app',
     })
-    const tree = buildTree([liveTab], repoGitStore, [], () => workerInfo, undefined, [
+    const tree = buildTree([liveTab], repoGitStore, undefined, () => workerInfo, undefined, [
       {
         workerId: 'w',
         pinId: 'pin-offline',
@@ -1188,7 +1188,7 @@ describe('pinned places', () => {
     const tree = buildTree(
       [rootU, rootP, childU, childP, subU, subP, libUnpinned, artPinned, libPinned, imgUnpinned],
       repoGitStore,
-      ['tile-1', 'tile-2'],
+      undefined,
     )
 
     const dirPlace = directoriesOf(tree)[0]!
@@ -1197,14 +1197,14 @@ describe('pinned places', () => {
     expect(dirPlace.nodes[1]!.children.map(n => n.tab.id)).toEqual(['cp1', 'cu1'])
 
     const viewersPlace = viewersOf(tree)[0]!
-    expect(viewersPlace.nodes.map(n => n.tab.id)).toEqual(['lib-p', 'art-p', 'lib-u', 'img-u'])
+    expect(viewersPlace.nodes.map(n => n.tab.id)).toEqual(['art-p', 'lib-p', 'lib-u', 'img-u'])
   })
 
   // The tab bar, the Hub, and the CLI compare bytes. A locale order would show the
   // same two tabs in a different order here.
   it('breaks a tie of the position as the tab bar does', () => {
     const at = (id: string) => makeAgent({ id, workerId: 'w1', workingDir: '/home/dev/dir', tileId: 'tile-1', position: 'n' })
-    const tree = buildTree([at('ax7QpLm'), at('Zx7QpLm')], repoGitStore, ['tile-1'])
+    const tree = buildTree([at('ax7QpLm'), at('Zx7QpLm')], repoGitStore, undefined)
     expect(directoriesOf(tree)[0]!.nodes.map(n => n.tab.id)).toEqual(['Zx7QpLm', 'ax7QpLm'])
   })
 
@@ -1213,7 +1213,7 @@ describe('pinned places', () => {
     ['pending', (id: string, workerId: string, pinned: boolean) => makeAgent({ id, workerId, position: id, pinned })],
   ])('keeps the order of the %s places when a tab inside one gets pinned', (kind, makeTab) => {
     // Both Workers show one name, so only the key of a place can order them.
-    const places = (pinned: boolean) => buildTree([makeTab('a', 'w1', false), makeTab('b', 'w2', pinned)], repoGitStore, [], () => makeWorkerInfo({ name: 'Studio' }), () => 'offline')
+    const places = (pinned: boolean) => buildTree([makeTab('a', 'w1', false), makeTab('b', 'w2', pinned)], repoGitStore, undefined, () => makeWorkerInfo({ name: 'Studio' }), () => 'offline')
       .places
       .filter(place => place.kind === kind)
       .map(place => place.key)

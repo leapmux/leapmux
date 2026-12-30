@@ -1,13 +1,10 @@
 package cmd
 
 import (
-	"context"
-	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -141,11 +138,9 @@ func TestTabMove_SkipsRedundantLocateTileOnSameTile(t *testing.T) {
 			WorkerId:    "worker-A",
 		},
 		layout: state,
-		onExecuteCommands: func(context.Context) ([]byte, error) {
-			return proto.Marshal(&leapmuxv1.ExecuteLayoutCommandsResponse{
-				Results: []*leapmuxv1.LayoutCommandResult{{}},
-				Rev:     1,
-			})
+		onExecuteCommand: func(env *leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, env.Command.GetMoveTab().Insertion)
+			return movedResult("k", 0), nil
 		},
 	}
 	startSpawnIPC(t, hub, nil)
@@ -176,58 +171,13 @@ func TestResolvePositionSpec_PinnedPartitions(t *testing.T) {
 	}
 	state := indexLayoutSnapshot(raw)
 
-	// A move beside a tab of the other partition works only at the border between
-	// the two: after the last pinned tab, or before the first unpinned one.
-	for _, tc := range []struct {
-		moving  string
-		spec    positionSpec
-		want    string
-		refusal string
-	}{
-		{moving: "u2", spec: positionSpec{kind: positionAfter, refID: "p2"}, want: lexorank.Mid("", "e")},
-		{moving: "u1", spec: positionSpec{kind: positionAfter, refID: "p2"}, want: lexorank.Mid("", "p")},
-		{moving: "p1", spec: positionSpec{kind: positionBefore, refID: "u1"}, want: lexorank.After("n")},
-		{moving: "p2", spec: positionSpec{kind: positionBefore, refID: "u1"}, want: lexorank.After("l")},
-		{moving: "u1", spec: positionSpec{kind: positionBefore, refID: "p1"}, refusal: "cannot place an unpinned tab before a pinned tab"},
-		{moving: "u2", spec: positionSpec{kind: positionAfter, refID: "p1"}, refusal: "cannot place an unpinned tab before a pinned tab"},
-		{moving: "u2", spec: positionSpec{kind: positionBefore, refID: "p2"}, refusal: "cannot place an unpinned tab before a pinned tab"},
-		{moving: "p1", spec: positionSpec{kind: positionAfter, refID: "u1"}, refusal: "cannot place a pinned tab after an unpinned tab"},
-		{moving: "p2", spec: positionSpec{kind: positionBefore, refID: "u2"}, refusal: "cannot place a pinned tab after an unpinned tab"},
-	} {
-		name := fmt.Sprintf("%s %s %s", tc.moving, flagLabelForPositionKind(tc.spec.kind), tc.spec.refID)
-		tileID, position, err := resolvePositionSpec(state, "", tc.moving, tc.spec)
-		if tc.refusal != "" {
-			require.Error(t, err, name)
-			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code, name)
-			assert.Contains(t, err.Error(), tc.refusal, name)
-			continue
-		}
-		require.NoError(t, err, name)
-		assert.Equal(t, "root-1", tileID, name)
-		assert.Equal(t, tc.want, position, name)
-	}
-
-	// Within-partition tab move considers only pinned peers.
-	tileID, firstPinnedPos, err := resolvePositionSpec(state, "root-1", "p2", positionSpec{kind: positionFirst})
-	require.NoError(t, err)
-	assert.Equal(t, "root-1", tileID)
-	assert.Equal(t, lexorank.Mid("", "l"), firstPinnedPos)
-	assert.Greater(t, firstPinnedPos, "e", "pinned first ignores earlier unpinned peer position e")
-	assert.Less(t, firstPinnedPos, "l")
-
-	_, lastPinnedPos, err := resolvePositionSpec(state, "root-1", "p1", positionSpec{kind: positionLast})
-	require.NoError(t, err)
-	assert.Greater(t, lastPinnedPos, "n")
-	assert.Less(t, lastPinnedPos, "p", "pinned last ignores unpinned peer position p")
-
-	// tab open (movingTabID == "") targeting any pinned tab places at index 0 of unpinned peers.
-	for _, refID := range []string{"p1", "p2"} {
+	// Pin-border validation belongs to the locked Hub partition. The CLI
+	// forwards the requested side without converting it to a rank.
+	for _, ref := range []string{"p1", "p2", "u1", "u2"} {
 		for _, kind := range []positionKind{positionBefore, positionAfter} {
-			tileID, pos, err := resolvePositionSpec(state, "", "", positionSpec{kind: kind, refID: refID})
+			target, err := resolvePositionSpec(state, "root-1", "", positionSpec{kind: kind, refID: ref})
 			require.NoError(t, err)
-			assert.Equal(t, "root-1", tileID)
-			assert.Equal(t, lexorank.Mid("", "e"), pos, "new unpinned tab lands at start of unpinned peers before u1")
-			assert.Less(t, pos, "e")
+			assert.Equal(t, "root-1", target)
 		}
 	}
 }

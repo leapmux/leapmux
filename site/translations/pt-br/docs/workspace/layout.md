@@ -3,7 +3,7 @@ title: "Tiles e janelas flutuantes"
 description: "Coloque um agente, o diff dele e um terminal lado a lado: divida um tile, crie uma grade, deixe uma aba flutuar acima das outras e oculte as barras laterais."
 type: docs
 weight: 5
-source_blob: 25fa0839f238131072900bc358aa393b33304398
+source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
 ---
 
 Um tile é uma área da janela com a própria barra de abas e mostra uma aba por vez. Esta página mostra como dividir a janela em vários tiles e como deixar uma aba flutuar acima deles, para que você veja várias abas ao mesmo tempo.
@@ -15,7 +15,7 @@ O LeapMux mantém o layout de cada workspace. Ele mostra o mesmo layout em [todo
 ## Colocar duas abas lado a lado {#put-two-tabs-side-by-side}
 
 1. Clique em **Split Vertically** na extremidade direita da barra de abas. Um novo tile é aberto à direita, com o texto “No tabs in this tile.” (não há abas neste tile).
-2. Arraste uma aba para a barra de abas do novo tile. Se preferir abrir uma nova aba nele, clique no tile. O tile passa a mostrar o launcher, que é o formulário que abre uma aba.
+2. Clique com o botão direito em uma aba e escolha **Move to Tile**. Selecione o tile vazio. Se preferir abrir uma nova aba nele, clique no tile. O tile passa a mostrar o launcher, que é o formulário que abre uma aba.
 
 O nome de uma divisão descreve a linha divisória:
 
@@ -26,7 +26,7 @@ O nome de uma divisão descreve a linha divisória:
 
 As abas do tile antigo permanecem no tile da esquerda ou no de cima. Você pode dividir um tile novamente, em até três níveis de profundidade. Depois disso, o tile não tem mais botões de divisão. Uma janela flutuante não tem esse limite.
 
-{{< video-clip src="tiling-floating-layout" alt="Demonstração animada que divide um tile lado a lado e depois em cima e embaixo, arrasta abas de arquivo para os novos tiles, leva a aba do agente para uma janela flutuante, move a janela para o canto inferior direito e a torna translúcida, encaixa a aba novamente ao arrastá-la e roda os testes no terminal Quake" caption="Divida os tiles, mova abas para eles e deixe o agente flutuar acima deles." >}}
+{{< video-clip src="tiling-floating-layout" alt="Demonstração animada que divide um tile lado a lado e depois em cima e embaixo, escolhe Move to Tile para duas abas de arquivo, leva a aba do agente para uma janela flutuante, move a janela para o canto inferior direito e a torna translúcida, encaixa a aba novamente com Move to Tile e roda os testes no terminal Quake" caption="Divida os tiles, mova abas para eles e deixe o agente flutuar acima deles." >}}
 
 Um tile com menos de 172 pixels de largura tem um único botão **`…`** no lugar dos outros. O menu desse botão abre uma nova aba, divide ou fecha o tile e contém **Make a 2×2 Grid**. Ele não tem um comando para levar uma aba para uma janela flutuante. Para isso, pressione `⇧⌘O` / `Ctrl+Shift+O`.
 
@@ -70,10 +70,10 @@ Para colocar a aba de volta, clique em **Pop In to Main Window** ou pressione as
 | Mover a janela | Arraste a barra de título dela. A janela se encaixa em uma borda próxima. |
 | Mudar o tamanho dela | Arraste uma borda ou um canto |
 | Torná-la transparente | Gire a roda do mouse sobre a barra de título dela, até o mínimo de 20% de opacidade |
-| Mostrar várias abas nela | Arraste abas para a barra de abas dela ou divida-a |
+| Mostrar várias abas nela | Escolha **Move to Tile** no menu de cada aba e selecione a janela, ou divida a janela |
 | Fechá-la | Clique em **×** na barra de título dela. Se ela tiver abas, você escolhe entre **Move Tabs** e **Close N Tabs**. |
 
-Quando você move a última aba para fora de uma janela flutuante, a janela é fechada.
+Quando você move a última aba para fora de uma janela com um único tile, o LeapMux fecha a janela se ela permanecer vazia e não tiver nenhum rascunho. Se outra aba chegar durante a movimentação, a janela permanece aberta.
 
 ## Usar o launcher em um tile pequeno {#use-the-launcher-in-a-small-tile}
 

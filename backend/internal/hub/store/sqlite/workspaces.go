@@ -20,13 +20,14 @@ var _ store.WorkspaceStore = (*workspaceStore)(nil)
 
 func fromDBWorkspace(w gendb.Workspace) store.Workspace {
 	return store.Workspace{
-		ID:            w.ID,
-		OwnerUserID:   w.OwnerUserID,
-		Pinned:        w.Pinned != 0,
-		ForAutomation: w.ForAutomation != 0,
-		RootNodeID:    w.RootNodeID,
-		CreatedAt:     w.CreatedAt.Time,
-		DeletedAt:     w.DeletedAt.Ptr(),
+		ID:                w.ID,
+		OwnerUserID:       w.OwnerUserID,
+		Pinned:            w.Pinned != 0,
+		ForAutomation:     w.ForAutomation != 0,
+		RootNodeID:        w.RootNodeID,
+		LocationsArranged: w.LocationsArranged != 0,
+		CreatedAt:         w.CreatedAt.Time,
+		DeletedAt:         w.DeletedAt.Ptr(),
 	}
 }
 

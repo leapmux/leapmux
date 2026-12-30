@@ -19,6 +19,8 @@ Double-click an empty part of the tab bar to open the launcher.
 2. Fill in the form.
 3. Click the button of the form, for example **Open Terminal**. The new tab replaces the form.
 
+In the manual order, a new tab follows the tab you opened it from when both are unpinned and belong to the same list. Otherwise it goes last in its list. An [automatic sort](/docs/workspace/workspaces/#arrange-the-rows) can put it elsewhere.
+
 A narrow tile and a phone have one **+** button in place of the three buttons. Click it, and choose **Agent**, **Terminal**, or **Browser** in the launcher.
 
 {{< screenshot src="tab-bar-more-menu" alt="Narrow tile with one + button and an open menu that lists agents, terminals with three shells, Browser, Reopen Closed Tab, and two Advanced options" caption="A narrow tile with the + button and the open arrow menu." >}}
@@ -66,7 +68,7 @@ A child tab is a tab that the sidebar shows under its parent. Use it for a helpe
 
 To change the group of a tab that is open, use the same menu:
 
-- **Make Child Tab…** puts the tab under a parent. You can also drag the tab in the sidebar onto an agent or a terminal.
+- **Make Child Tab…** puts the tab under a parent. You can also drag the sidebar row onto the middle of an agent or a terminal. Use the edges to [change the order](/docs/workspace/tabs/#move-a-tab).
 - **Change Tab Parent…** selects another parent.
 - **Move to Top Level** removes the tab from its parent.
 
@@ -84,6 +86,10 @@ A draft is a tab that you did not start yet. When you type in the launcher and g
 - `Esc` closes the draft. **Undo** and **Reopen Closed Tab** bring back a draft with changes.
 
 If you close a tile with drafts that you edited, LeapMux asks what to do with them. Choose **Move Drafts to Surviving Tile** to keep them.
+
+You can keep typing while the Hub checks a layout change. Only a launch that needs the new tile waits for confirmation. You can open a tab in another unchanged tile.
+
+If the Hub refuses the change, the draft returns to its original tile with your edits. If LeapMux cannot confirm where to open the tab, check the tile before you click **Use This Tile** and start the tab.
 
 ## If LeapMux did not confirm that a tab opened
 

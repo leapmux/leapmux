@@ -1,9 +1,12 @@
 export {
+  commandTouchesWorkspacePlacement,
   extractCreatedTileIds,
   getLayoutBridge,
   type LayoutBridge,
   type LayoutCommandOutcome,
   type LayoutCommitOptions,
+  type LayoutStep,
+  placementInputs,
   setLayoutBridge,
   withLayoutBridge,
   withLayoutBridgeAndState,
@@ -31,6 +34,7 @@ export {
 
 export {
   applyLayoutCommand,
+  applyLayoutReceipt,
   buildChildrenIndex,
   canParentTab,
   canParentTabType,
@@ -40,8 +44,10 @@ export {
   type InverseSplitCollapse,
   isAncestor,
   isOrdinaryTab,
+  type LayoutTransition,
   MAX_GRID_DIMENSION,
   parseGridCellPosition,
+  projectLayoutCommand,
   subtreeHasOtherLive,
   validFloatingGeometry,
   validRatios,

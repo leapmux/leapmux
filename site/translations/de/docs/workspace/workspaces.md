@@ -3,7 +3,7 @@ title: "Workspaces"
 description: "Workspaces erstellen, Tabs in der Seitenleiste finden, Workspaces nach Repository gruppieren, Ordner anheften und mehrere Geräte verwenden."
 type: docs
 weight: 1
-source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
+source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 ---
 
 Ein **Workspace** enthält die Tabs einer Aufgabe, zum Beispiel einer neuen Funktion oder einer Fehlerbehebung. Seine Tabs können beliebige Ordner auf allen Ihren Rechnern verwenden. Diese Seite zeigt, wie Sie einen Workspace erstellen, wie Sie einen Tab darin finden und wie Sie die Seitenleiste übersichtlich halten.
@@ -34,7 +34,7 @@ Das Menü **`⋯`** neben **Workspaces** bietet weitere Möglichkeiten für den 
 - **Ohne Projekt:** Wählen Sie **New Scratch Agent** oder **New Scratch Terminal**. Der Launcher verwendet dann einen [Scratch-Ordner](/docs/agents/start-an-agent/#work-without-a-project). Die Schaltfläche mit dem Kistensymbol neben **Workspaces** hat dieselbe Funktion wie **New Scratch Agent**. In einer breiten Seitenleiste trägt diese Schaltfläche die Beschriftung **Scratch**.
 - **Nach Zeitplan oder Prüfung:** Wählen Sie **New Automation…**, um eine [Automatisierung](/docs/automations/) mit eigenem Workspace zu erstellen.
 
-{{< screenshot src="workspace-section-menu" alt="Menü des Abschnitts Workspaces mit New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, Repositorys unter New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab und Memory…" caption="Das Menü öffnet sich neben Workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="Menü des Abschnitts Workspaces mit New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, Repositorys unter New Workspace In, Filter Workspaces, Compact Indentation, Sortieroptionen für Workspaces, Checkouts und Ordner sowie Tabs, Collapse All, Expand All, Locate Active Tab und Memory…" caption="Das Menü öffnet sich neben Workspaces." >}}
 
 ## Sich in der Seitenleiste zurechtfinden {#find-your-way-in-the-sidebar}
 
@@ -62,17 +62,33 @@ Ein Häkchen kennzeichnet den Tab, den Sie gerade ansehen. Das Badge rechts in d
 | Einen Workspace oben behalten | Wählen Sie **Pin Workspace** in seinem Menü |
 | Das Menü einer Zeile öffnen | Klicken Sie auf **`⋯`** oder klicken Sie mit der rechten Maustaste auf die Zeile |
 | Die Workspaces ausblenden, die Sie gerade nicht benötigen | Wählen Sie **Filter Workspaces** im Menü von **Workspaces** und geben Sie einen Teil des Titels ein (oder des Repository-Namens, wenn **Group by Repository** aktiviert ist) |
-| Die Reihenfolge ändern | Wählen Sie **Sort By** im Menü von **Workspaces** |
+| Die Reihenfolge ändern | Öffnen Sie das Menü neben **Workspaces** und wählen Sie unter **Sort By** eine Ebene aus |
 | Mehr Platz für die Titel schaffen | Wählen Sie **Compact Indentation** im Menü von **Workspaces**. Die Einstellung wirkt sich auch auf **Files** aus. |
 | Einen abgeschlossenen Workspace aus der Liste nehmen | [Archivieren oder löschen Sie ihn](/docs/workspace/archive-and-delete/) |
 
 Die Liste unter der Überschrift **Workspaces** enthält die [Tabs, die Ihre Aufmerksamkeit erfordern](/docs/workspace/attention/), aus allen Workspaces.
 
-Um die Workspaces in eine eigene Reihenfolge zu bringen, lassen Sie **Sort By → Manual** ausgewählt und ziehen Sie die Zeilen an die gewünschte Stelle. Solange ein Filter oder eine andere Sortierung aktiv ist, können Sie keine Zeile an eine andere Stelle ziehen. Ein angehefteter Workspace bleibt über den anderen.
+### Die Zeilen anordnen {#arrange-the-rows}
+
+Öffnen Sie das Menü **`⋯`** neben **Workspaces** oder **Archived**. Wählen Sie unter **Sort By** eine Ebene aus. Jede Ebene ist zunächst auf **Manual** eingestellt.
+
+| Ebene | Was Sie anordnen können | Weitere Optionen |
+| --- | --- | --- |
+| **Workspaces** | Workspaces im selben Abschnitt und in derselben Gruppe, mit angehefteten Workspaces zuerst | **Name**, **Recently active**, **Created** |
+| **Checkouts and Folders** | Orte im selben Workspace, einschließlich leerer angehefteter Orte | **Checkouts first**, **Name**, **Worker** |
+| **Tabs** | Tabs am selben Ort oder unter demselben übergeordneten Tab, mit angehefteten Tabs zuerst | **Title**, **Type**, **Created** |
+
+Wählen Sie zum Beispiel **Title** für **Tabs** und lassen Sie **Checkouts and Folders** auf **Manual**. Ziehen Sie einen Ordner über einen Checkout. Die Tabs des Ordners bewegen sich mit und bleiben alphabetisch sortiert. Die Tabs behalten ihre Kacheln und Ordner.
+
+Ziehen Sie auf einem Touchscreen am Ziehgriff rechts in einer Zeile. Wischen Sie über die Beschriftung, um zu scrollen. Fokussieren Sie mit der Tastatur eine Zeile und drücken Sie `⌥↑` oder `⌥↓` / `Alt+↑` oder `Alt+↓`. Um einen Workspace zu verschieben, leeren Sie zuerst den Filter. Ein Filter hindert Sie nicht daran, in einem sichtbaren Workspace [Tabs anzuordnen](/docs/workspace/tabs/#move-a-tab).
+
+Solange Sie die Orte noch nicht selbst angeordnet haben, listet LeapMux Checkouts vor Ordnern auf. Sobald Sie die Orte angeordnet haben, steht ein neuer Ort am Ende. Ein Branch-Wechsel lässt den Checkout an seiner Stelle. Ein nicht angehefteter Ort verschwindet, wenn der letzte Tab auf oberster Ebene diesen Ort verlässt.
+
+In einem geöffneten archivierten Workspace können Sie die Reihenfolge von Orten und Tabs ändern. Den übergeordneten Tab, die Kachel oder den Workspace eines Tabs können Sie nicht ändern, und Sie können keinen Tab anheften oder sein Anheften aufheben. Beim Anordnen der Zeilen bleiben Agents, Terminals und Automatisierungen gestoppt.
 
 ## Die Workspaces nach Repository gruppieren {#group-the-workspaces-by-repository}
 
-Um die Workspaces jedes Repositorys zusammen anzuzeigen, öffnen Sie das Menü **`⋯`** neben **Workspaces** und wählen Sie **Sort By → Group by Repository**.
+Um die Workspaces jedes Repositorys zusammen anzuzeigen, öffnen Sie das Menü **`⋯`** neben **Workspaces** und wählen Sie unter **Sort By** die Option **Workspaces → Group by Repository**.
 
 {{< screenshot src="workspaces-by-repository" alt="Die Seitenleiste mit einer Gruppe für jedes Repository und darunter den Gruppen Several repositories und No repository" caption="Jeder Workspace steht in der Gruppe seines Repositorys." >}}
 
@@ -103,14 +119,14 @@ Ein angehefteter Checkout bleibt angeheftet, wenn Sie seinen Branch wechseln. Da
 
 ## Einen Workspace auf mehreren Geräten verwenden {#use-a-workspace-on-several-devices}
 
-Sie sehen dieselben Workspaces in jedem Browser und jeder LeapMux-Desktop-Instanz, wenn Sie sich dort mit Ihrem Konto beim selben Hub anmelden. Eine Änderung auf einem Gerät erscheint sofort auf den anderen. Wenn zwei Geräte im selben Moment dasselbe ändern, bleibt die spätere Änderung erhalten.
+Sie sehen dieselben Workspaces in jedem Browser und jeder LeapMux-Desktop-Instanz, wenn Sie sich dort mit Ihrem Konto beim selben Hub anmelden. Der Hub gibt die manuelle Reihenfolge an alle Ihre Geräte weiter. Auf jedem Gerät gelten für **Workspaces** und **Archived** dieselben drei Sortieroptionen dieses Geräts. Wählen Sie wieder **Manual**, um Änderungen an der Reihenfolge zu sehen, die ein anderes Gerät vorgenommen hat.
 
 | Auf allen Geräten gleich | Auf jedem Gerät getrennt |
 | --- | --- |
-| Workspaces, ihre Titel, ihre Reihenfolge und die angehefteten Elemente | Der Workspace, die Kachel und der Tab, die Sie ansehen |
-| Tabs und ihre Titel | Text, den Sie eingegeben, aber nicht gesendet haben |
+| Workspaces, ihre Titel und die angehefteten Elemente | Der Workspace, die Kachel und der Tab, die Sie ansehen |
+| Tabs, ihre Titel und die manuelle Reihenfolge auf allen drei Ebenen | Text, den Sie eingegeben, aber nicht gesendet haben |
 | Kacheln, ihre Größen und schwebende Fenster | [Entwürfe](/docs/workspace/open-a-tab/#drafts) |
-| Agents, Terminals und ihre Ausgabe | Die Sortierung, die Filter und die Gruppen der Seitenleiste |
+| Agents, Terminals und ihre Ausgabe | Die drei Sortieroptionen, die Filter und die Gruppen der Seitenleiste |
 | Das [gemeinsame Gedächtnis](/docs/workspace/shared-memory/) | Die Liste der geschlossenen Tabs |
 
 Wie Sie die Workspaces Ihres Computers auf einem Smartphone oder auf einem anderen Computer öffnen, beschreibt die Seite [Ein Smartphone oder einen anderen Computer verwenden](/docs/machines/phone-and-other-devices/).
@@ -139,7 +155,7 @@ Zeigen Sie auf die Zeile, um den gespeicherten Pfad und den Grund zu sehen. Verw
 | **Inaccessible** | LeapMux kann den Ordner nicht lesen. | Korrigieren Sie die Berechtigungen und wählen Sie **Retry**. |
 | **Replaced** | Unter dem Pfad liegt ein anderer Ordner oder ein anderes Repository. | Öffnen Sie dort einen Tab, heften Sie die neue Zeile an und heben Sie das Anheften der alten auf. |
 
-Wenn der Worker offline ist, steht rechts in der Zeile eines angehefteten Ordners oder Checkouts **Offline**. Sie können das Anheften trotzdem aufheben. Sobald der Worker wieder verbunden ist, können Sie dort wieder einen Tab öffnen.
+Wenn der Worker offline ist, steht rechts in der Zeile eines angehefteten Ordners oder Checkouts **Offline**. Sie können das Anheften trotzdem aufheben. Wenn dieses Gerät den Ort bereits identifiziert hat, können Sie ihn zwischen anderen bekannten Orten verschieben. Ein angehefteter Ort, der nur **Pinned location** zeigt, hat keinen Ziehgriff. Starten Sie den Worker, um den Ort zu identifizieren oder dort einen Tab zu öffnen.
 
 Wenn ein Workspace die Schaltfläche **Retry Pin Change** zeigt, hat der Hub das letzte Anheften oder Aufheben nicht bestätigt. Klicken Sie auf die Schaltfläche, um die Änderung noch einmal zu senden.
 

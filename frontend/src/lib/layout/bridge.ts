@@ -1,16 +1,24 @@
 import type { LayoutState } from './state'
-import type { LayoutCommand, LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { CommitOutcome, EnqueueOptions, FlushNowOptions } from '~/lib/sync/syncEngine'
+import type { LayoutCommand, LayoutCommandCommitted, LayoutEffects } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { CommitOptions, CommitOutcome, EnqueueOptions, FlushNowOptions, PendingStep } from '~/lib/sync/syncEngine'
 import { createSignal } from 'solid-js'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { descendantsLeavesFirst } from './project'
 
 export type LayoutCommandOutcome = CommitOutcome<LayoutCommandCommitted>
 
-export interface LayoutCommitOptions {
+export type LayoutStep = PendingStep<LayoutCommand, LayoutEffects | undefined>
+
+export interface LayoutCommitOptions extends CommitOptions {
+  onSettled?: (outcome: LayoutCommandOutcome) => void
   idempotencyKey?: string
   reportRejection?: boolean
 }
 
 export interface LayoutBridge {
+  readonly steps: () => readonly LayoutStep[]
+  /** No wait for a confirmed leaf. A dependent caller must keep the returned revision. */
+  awaitPlacement: (workspaceId: string, tileId: string) => Promise<bigint> | undefined
   readonly workspaceId: () => string | null
   readonly confirmedState: () => LayoutState | null
   readonly speculativeState: () => LayoutState | null
@@ -29,19 +37,8 @@ export interface LayoutBridge {
    * authoritative outcome.
    */
   submitConfirmed: (cmd: LayoutCommand, opts?: LayoutCommitOptions) => Promise<LayoutCommandOutcome>
-  /**
-   * Resolves once `ackedClientSeq >= clientSeq`, or rejects with
-   * `SyncFlushRejectedError` if any command at or before `clientSeq` fails.
-   */
-  flushThrough: (clientSeq: number) => Promise<void>
   /** Flushes queued commands immediately (e.g., `pagehide` keepalive). */
   flushNow: (opts?: FlushNowOptions) => void
-  /**
-   * Returns the latest unacknowledged `clientSeq` that created `tileId`, or
-   * `0` if `tileId` is already confirmed on Hub. Used by the Worker `Open*`
-   * barrier before `OpenAgent` / `OpenTerminal` / `RegisterTabPayload`.
-   */
-  latestSeqForTile: (tileId: string) => number
 }
 
 const [bridgeSignal, setBridgeSignal] = createSignal<LayoutBridge | null>(null)
@@ -74,7 +71,7 @@ export function withLayoutBridgeAndState<T>(
 
 /**
  * Returns every new tile/node ID created by `cmd` so `useLayoutRuntime` can
- * track `latestSeqForTile(tileId)` for the Worker `Open*` flush barrier.
+ * track pending tile placement proofs for dependent commands and launches.
  */
 export function extractCreatedTileIds(cmd: LayoutCommand): string[] {
   switch (cmd.kind.case) {
@@ -86,11 +83,96 @@ export function extractCreatedTileIds(cmd: LayoutCommand): string[] {
       return [cmd.kind.value.replacementLeafId || cmd.kind.value.gridNodeId].filter(Boolean)
     case 'rewriteWorkspaceLayout':
       return cmd.kind.value.nodes.map(n => n.nodeId).filter(Boolean)
+    case 'moveTabsAndClose':
+      return cmd.kind.value.source.case === 'gridNodeId' ? [cmd.kind.value.targetTileId] : []
     case 'addFloatingWindow':
       return cmd.kind.value.rootNodeId
         ? [cmd.kind.value.rootNodeId]
         : []
     default:
       return []
+  }
+}
+
+function subtreeLeaves(state: LayoutState, root: string): string[] {
+  if (state.nodes[root]?.kind === NodeKind.LEAF)
+    return [root]
+  return descendantsLeavesFirst(state, root).filter(id => state.nodes[id]?.kind === NodeKind.LEAF)
+}
+
+export function placementInputs(cmd: LayoutCommand, state: LayoutState): string[] {
+  const { kind } = cmd
+  switch (kind.case) {
+    case 'moveTab':
+      return [kind.value.sourceTileId, kind.value.targetTileId]
+    case 'addFloatingWindow':
+      return kind.value.popOut?.sourceTileId ? [kind.value.popOut.sourceTileId] : []
+    case 'moveTabsAndClose':
+      return [...kind.value.leaves.map(l => l.tileId), kind.value.targetTileId]
+    case 'closeTile': {
+      const { tileId, recursive, migrateTabsToTileId } = kind.value
+      return [...(recursive ? subtreeLeaves(state, tileId) : [tileId]), migrateTabsToTileId ?? '']
+    }
+    case 'closeFloatingWindow': {
+      const root = state.floatingWindows[kind.value.windowId]?.rootNodeId
+      return root ? subtreeLeaves(state, root) : []
+    }
+    case 'replaceGridWithLeaf':
+      return [...subtreeLeaves(state, kind.value.gridNodeId), kind.value.migrateTabsToLeafId]
+    case 'splitTile':
+    case 'makeGrid':
+      return [kind.value.tileId]
+    case 'swapTiles':
+      return [kind.value.tileAId, kind.value.tileBId]
+    default:
+      return []
+  }
+}
+
+/**
+ * Reports whether `cmd` changes tile or tab placement in `workspaceId` so
+ * selection persistence can wait for confirmed ownership before writing.
+ */
+export function commandTouchesWorkspacePlacement(
+  cmd: LayoutCommand,
+  workspaceId: string,
+  confirmed: LayoutState | null,
+): boolean {
+  const { kind } = cmd
+  switch (kind.case) {
+    case 'moveTab':
+      return kind.value.sourceWorkspaceId === workspaceId || kind.value.targetWorkspaceId === workspaceId
+    case 'moveTabsAndClose':
+    case 'addFloatingWindow':
+    case 'rewriteWorkspaceLayout':
+      return kind.value.workspaceId === workspaceId
+    case 'closeFloatingWindow':
+      return confirmed?.floatingWindows[kind.value.windowId]?.workspaceId === workspaceId
+    case 'replaceGridWithLeaf':
+      return confirmed?.nodes[kind.value.gridNodeId]?.workspaceId === workspaceId
+    case 'splitTile':
+    case 'makeGrid':
+    case 'closeTile':
+      return confirmed?.nodes[kind.value.tileId]?.workspaceId === workspaceId
+    case 'updateSplitRatios':
+    case 'updateGridRatios':
+    case 'updateFloatingWindow':
+    case 'reorderTabs':
+    case 'setTabParent':
+    case 'setTabPresentation':
+    case 'closeTabs':
+    case 'addCheckoutPin':
+    case 'removeCheckoutPin':
+    case 'swapTiles':
+    case 'setTabAttentionMode':
+    case 'setTabPinned':
+    case 'setLocationOrder':
+    case 'moveLocation':
+    case undefined:
+      return false
+    default: {
+      const exhaustive: never = kind
+      return exhaustive
+    }
   }
 }

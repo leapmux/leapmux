@@ -3,7 +3,7 @@ title: "Relire une modification et envoyer des commentaires"
 description: "Lisez ce qu’un agent a modifié sur une branche, commentez des lignes, envoyez le tout en un message, puis créez un commit, poussez et ouvrez une pull request."
 type: docs
 weight: 2
-source_blob: 58ee48b97c1760c0676cbc6d7cc28d49961152bf
+source_blob: 3c5174fe3a9a7c8a38e851c2b8af965d8686999b
 ---
 
 Ce guide montre comment relire le travail d’un agent comme celui d’un collègue : lire le diff, commenter des lignes, vérifier la correction et pousser le résultat.
@@ -18,7 +18,7 @@ Ce guide montre comment relire le travail d’un agent comme celui d’un collè
 
 1. Sélectionnez l’onglet de l’agent. À droite, la section **Files** affiche le dossier de cet agent. Si la barre latérale droite est masquée, appuyez sur `⇧⌘]` / `Ctrl+Shift+]`.
 2. Choisissez **Branch**. La liste affiche chaque fichier qui diffère de la branche de base, comme `main`. Elle tient compte des commits de la branche, des modifications non validées et des nouveaux fichiers.
-3. Cliquez sur un fichier. Son diff s’ouvre dans un onglet. Pour voir la discussion en même temps, cliquez sur **Split Vertically** dans la barre d’onglets, puis faites glisser l’onglet du fichier sur la barre d’onglets de la nouvelle tuile.
+3. Cliquez sur un fichier. Son diff s’ouvre dans un onglet. Pour voir la discussion en même temps, cliquez sur **Split Vertically** dans la barre d’onglets. Faites un clic droit sur l’onglet du fichier, choisissez **Move to Tile**, puis sélectionnez la tuile vide.
 4. Faites glisser le pointeur vers le bas sur les numéros des lignes à commenter, puis cliquez sur **Comment** dans la petite barre d’outils. Écrivez votre commentaire sous le fichier, puis cliquez sur **Add Comment**. Par exemple :
 
    ```text

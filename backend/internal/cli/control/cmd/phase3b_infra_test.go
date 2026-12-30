@@ -240,7 +240,7 @@ func TestWindowLifecycleAndFileSet(t *testing.T) {
 		workspace("ws-11111111", "node-root").
 		leafNode("node-root", "", "").
 		leafNode("node-fwroot", "", "").
-		floatingWindow("fw-11111111", "ws-11111111", "node-fwroot", 10, 20, 500, 400, 1).
+		floatingWindow("fw-11111111", "ws-11111111", "node-fwroot", 0.1, 0.15, 0.5, 0.4, 1).
 		tabOnWorker("file-tab-1111", "node-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
 		st
 
@@ -295,27 +295,27 @@ func TestWindowLifecycleAndFileSet(t *testing.T) {
 	listed := runControl(t, "window", "list").Data(t)
 	assert.Len(t, listed["windows"], 1)
 
-	created := runControl(t, "window", "create", "ws-11111111", "--x", "50", "--y", "60", "--width", "700", "--height", "500", "--opacity", "0.9").Data(t)
+	created := runControl(t, "window", "create", "ws-11111111", "--x", "0.1", "--y", "0.15", "--width", "0.6", "--height", "0.5", "--opacity", "0.9").Data(t)
 	assert.NotEmpty(t, created["id"])
 	require.Len(t, submitted, 1)
 	require.NotNil(t, submitted[0].GetAddFloatingWindow())
-	assert.Equal(t, 50.0, submitted[0].GetAddFloatingWindow().GetX())
-	assert.Equal(t, 60.0, submitted[0].GetAddFloatingWindow().GetY())
-	assert.Equal(t, 700.0, submitted[0].GetAddFloatingWindow().GetWidth())
-	assert.Equal(t, 500.0, submitted[0].GetAddFloatingWindow().GetHeight())
+	assert.Equal(t, 0.1, submitted[0].GetAddFloatingWindow().GetX())
+	assert.Equal(t, 0.15, submitted[0].GetAddFloatingWindow().GetY())
+	assert.Equal(t, 0.6, submitted[0].GetAddFloatingWindow().GetWidth())
+	assert.Equal(t, 0.5, submitted[0].GetAddFloatingWindow().GetHeight())
 	assert.Equal(t, 0.9, submitted[0].GetAddFloatingWindow().GetOpacity())
 
-	runControl(t, "window", "move", "fw-11111111", "--x", "120", "--y", "140")
+	runControl(t, "window", "move", "fw-11111111", "--x", "0.25", "--y", "0.3")
 	require.Len(t, submitted, 1)
 	require.NotNil(t, submitted[0].GetUpdateFloatingWindow())
-	assert.Equal(t, 120.0, submitted[0].GetUpdateFloatingWindow().GetX())
-	assert.Equal(t, 140.0, submitted[0].GetUpdateFloatingWindow().GetY())
+	assert.Equal(t, 0.25, submitted[0].GetUpdateFloatingWindow().GetX())
+	assert.Equal(t, 0.3, submitted[0].GetUpdateFloatingWindow().GetY())
 
-	runControl(t, "window", "resize", "fw-11111111", "--width", "800", "--height", "600")
+	runControl(t, "window", "resize", "fw-11111111", "--width", "0.7", "--height", "0.6")
 	require.Len(t, submitted, 1)
 	require.NotNil(t, submitted[0].GetUpdateFloatingWindow())
-	assert.Equal(t, 800.0, submitted[0].GetUpdateFloatingWindow().GetWidth())
-	assert.Equal(t, 600.0, submitted[0].GetUpdateFloatingWindow().GetHeight())
+	assert.Equal(t, 0.7, submitted[0].GetUpdateFloatingWindow().GetWidth())
+	assert.Equal(t, 0.6, submitted[0].GetUpdateFloatingWindow().GetHeight())
 
 	runControl(t, "window", "set-opacity", "fw-11111111", "0.75")
 	require.Len(t, submitted, 1)

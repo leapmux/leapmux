@@ -158,10 +158,10 @@ func validateCommandsAgainstSnapshot(t *testing.T, state *leapmuxv1.LayoutStateS
 	for _, fw := range state.GetFloatingWindows() {
 		x, y, w, h, op := fw.GetX(), fw.GetY(), fw.GetWidth(), fw.GetHeight(), fw.GetOpacity()
 		if w == 0 {
-			w = 640
+			w = defaultFloatingWindowWidth
 		}
 		if h == 0 {
-			h = 420
+			h = defaultFloatingWindowHeight
 		}
 		if op == 0 {
 			op = 1

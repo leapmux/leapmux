@@ -2,7 +2,9 @@ package service
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,6 +42,72 @@ func unpackLayout(t *testing.T, event *leapmuxv1.LayoutSync) *leapmuxv1.LayoutRe
 	return &records
 }
 
+// applyLayoutSync reconstructs every record from the wire, using the prior
+// graph only when the event specifies a patch.
+func applyLayoutSync(t *testing.T, before *leapmuxv1.LayoutStateSnapshot, event *leapmuxv1.LayoutSync) *leapmuxv1.LayoutStateSnapshot {
+	t.Helper()
+	if event.BaseId == "" {
+		before = nil
+	}
+	records := unpackLayout(t, event)
+	var tabs []*leapmuxv1.LayoutTabRecord
+	for _, group := range records.Groups {
+		previous := ""
+		require.Len(t, group.SharedPrefixLengths, len(group.Tabs))
+		for i, entry := range group.Tabs {
+			require.Empty(t, entry.WorkspaceId)
+			require.Empty(t, entry.TileId)
+			require.Empty(t, entry.WorkerId)
+			prefix := group.SharedPrefixLengths[i]
+			require.LessOrEqual(t, int(prefix), len(previous))
+			tab := proto.CloneOf(entry)
+			tab.WorkspaceId, tab.TileId, tab.WorkerId = group.WorkspaceId, group.TileId, group.WorkerId
+			tab.Position = previous[:prefix] + entry.Position
+			previous = tab.Position
+			tabs = append(tabs, tab)
+		}
+	}
+	return &leapmuxv1.LayoutStateSnapshot{
+		UserId: event.UserId, Rev: event.Rev,
+		Workspaces:      mergeLayoutRecords(before.GetWorkspaces(), records.Workspaces, records.RemovedWorkspaceIds, (*leapmuxv1.WorkspaceLayoutSummary).GetWorkspaceId),
+		Nodes:           mergeLayoutRecords(before.GetNodes(), records.Nodes, records.RemovedNodeIds, (*leapmuxv1.LayoutNodeRecord).GetNodeId),
+		FloatingWindows: mergeLayoutRecords(before.GetFloatingWindows(), records.FloatingWindows, records.RemovedWindowIds, (*leapmuxv1.LayoutFloatingWindowRecord).GetWindowId),
+		Tabs:            mergeLayoutRecords(before.GetTabs(), tabs, records.RemovedTabIds, layoutSyncTabID),
+	}
+}
+
+func mergeLayoutRecords[T proto.Message](prior, changed []T, removed []string, key func(T) string) []T {
+	byID := make(map[string]T)
+	for _, row := range prior {
+		byID[key(row)] = row
+	}
+	for _, id := range removed {
+		delete(byID, id)
+	}
+	for _, row := range changed {
+		byID[key(row)] = row
+	}
+	out := make([]T, 0, len(byID))
+	for _, id := range slices.Sorted(maps.Keys(byID)) {
+		out = append(out, byID[id])
+	}
+	return out
+}
+
+func layoutSyncTabID(tab *leapmuxv1.LayoutTabRecord) string { return tab.GetTab().GetTabId() }
+
+func assertLayoutSyncGraph(t *testing.T, expected, actual *leapmuxv1.LayoutStateSnapshot) {
+	t.Helper()
+	want := proto.CloneOf(expected)
+	slices.SortFunc(want.Workspaces, func(a, b *leapmuxv1.WorkspaceLayoutSummary) int { return strings.Compare(a.WorkspaceId, b.WorkspaceId) })
+	slices.SortFunc(want.Nodes, func(a, b *leapmuxv1.LayoutNodeRecord) int { return strings.Compare(a.NodeId, b.NodeId) })
+	slices.SortFunc(want.FloatingWindows, func(a, b *leapmuxv1.LayoutFloatingWindowRecord) int { return strings.Compare(a.WindowId, b.WindowId) })
+	slices.SortFunc(want.Tabs, func(a, b *leapmuxv1.LayoutTabRecord) int {
+		return strings.Compare(layoutSyncTabID(a), layoutSyncTabID(b))
+	})
+	require.True(t, proto.Equal(want, actual), "want %v, got %v", want, actual)
+}
+
 func TestLayoutSyncRoundTrip(t *testing.T) {
 	t.Parallel()
 	for _, n := range []int{0, 1, 2000} {
@@ -49,6 +117,21 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 			if n == 0 {
 				s.Nodes = nil
 				s.Workspaces = nil
+			}
+
+			if n > 0 {
+				s.Workspaces[0].LocationsArranged = true
+				s.Nodes = append(s.Nodes, &leapmuxv1.LayoutNodeRecord{NodeId: "second", WorkspaceId: "ws", Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF})
+				s.FloatingWindows = []*leapmuxv1.LayoutFloatingWindowRecord{{WindowId: "float", WorkspaceId: "ws", RootNodeId: "second"}}
+				s.Workspaces[0].LocationRanks = []*leapmuxv1.SidebarLocationRank{{WorkerId: "worker", LocationId: make([]byte, 32)}, {WorkerId: "other", LocationId: []byte(strings.Repeat("x", 32))}}
+				for i, row := range s.Tabs {
+					row.CreatedRev = uint64(i + 1)
+					row.Pinned = i%3 == 0
+					if i%2 == 1 {
+						row.TileId = "second"
+						row.WorkerId = "other"
+					}
+				}
 			}
 			original := proto.CloneOf(s)
 			encoded, base, err := encodeLayoutSync(nil, s)
@@ -60,40 +143,64 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 				assert.NotNil(t, encoded.GetRecords())
 			}
 			assert.True(t, proto.Equal(s, original))
-			tabs := map[string]*leapmuxv1.LayoutTabRecord{}
-			apply := func(sync *leapmuxv1.LayoutSync) {
-				if sync.BaseId == "" {
-					clear(tabs)
-				}
-				records := unpackLayout(t, sync)
-				for _, id := range records.RemovedTabIds {
-					delete(tabs, id)
-				}
-				for _, g := range records.Groups {
-					prev := ""
-					require.Len(t, g.SharedPrefixLengths, len(g.Tabs))
-					for i, tab := range g.Tabs {
-						assert.Empty(t, tab.TileId)
-						assert.Empty(t, tab.WorkerId)
-						assert.Empty(t, tab.WorkspaceId)
-						row := proto.CloneOf(tab)
-						row.TileId, row.WorkspaceId, row.WorkerId = g.TileId, g.WorkspaceId, g.WorkerId
-						row.Position = prev[:g.SharedPrefixLengths[i]] + tab.Position
-						prev = row.Position
-						tabs[row.Tab.TabId] = row
+			graph := applyLayoutSync(t, nil, encoded)
+			assertLayoutSyncGraph(t, s, graph)
+
+			if n > 0 {
+				for turn := range 3 {
+					next := proto.CloneOf(base.snapshot)
+					next.Rev++
+					switch turn {
+					case 0:
+						ranks := next.Workspaces[0].LocationRanks
+						ranks[0], ranks[1] = ranks[1], ranks[0]
+					case 1:
+						next.Workspaces[0].LocationRanks = nil
 					}
+					update, advanced, err := encodeLayoutSync(base, next)
+					require.NoError(t, err)
+					records := unpackLayout(t, update)
+					if update.BaseId != "" {
+						assert.Empty(t, records.Groups)
+					}
+					if turn == 2 {
+						assert.Zero(t, proto.Size(records))
+					}
+					graph = applyLayoutSync(t, graph, update)
+					assertLayoutSyncGraph(t, next, graph)
+					base = advanced
 				}
 			}
-			apply(encoded)
 			random := rand.New(rand.NewPCG(42, 3))
 			for turn := range 10 {
 				next := proto.CloneOf(base.snapshot)
 				next.Rev++
+				if n > 0 {
+					switch turn {
+					case 0:
+						next.FloatingWindows[0].X = 5
+						next.Nodes = append(next.Nodes, &leapmuxv1.LayoutNodeRecord{NodeId: "moved", WorkspaceId: "ws", Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF})
+						next.FloatingWindows = append(next.FloatingWindows, &leapmuxv1.LayoutFloatingWindowRecord{WindowId: "dest", WorkspaceId: "ws", RootNodeId: "moved"})
+					case 5:
+						next.Nodes = slices.DeleteFunc(next.Nodes, func(node *leapmuxv1.LayoutNodeRecord) bool { return node.NodeId == "moved" })
+						next.FloatingWindows = next.FloatingWindows[:1]
+						for _, tab := range next.Tabs {
+							if tab.TileId == "moved" {
+								tab.TileId = "leaf"
+							}
+						}
+					}
+				}
 				if len(next.Tabs) > 0 {
 					tab := next.Tabs[random.IntN(len(next.Tabs))]
 					tab.Pinned = !tab.Pinned
 					tab.DisplayMode = new(leapmuxv1.TabDisplayMode(0))
 					tab.ParentRev = next.Rev
+
+					if turn == 1 && n > 1 {
+						next.Tabs[0].Position = "nnnnnb"
+						next.Tabs[1].Position = "nnnnnc"
+					}
 					if turn == 2 {
 						next.Tabs = next.Tabs[1:]
 					}
@@ -109,11 +216,8 @@ func TestLayoutSyncRoundTrip(t *testing.T) {
 					assert.Equal(t, base.id, sync.BaseId)
 					assert.Less(t, proto.Size(sync), 2048)
 				}
-				apply(sync)
-				require.Len(t, tabs, len(next.Tabs))
-				for _, tab := range next.Tabs {
-					require.True(t, proto.Equal(tab, tabs[tab.Tab.TabId]))
-				}
+				graph = applyLayoutSync(t, graph, sync)
+				assertLayoutSyncGraph(t, next, graph)
 				base = updated
 			}
 		})
@@ -138,6 +242,16 @@ func TestLayoutSyncLimitsAndRemovals(t *testing.T) {
 	assert.Len(t, diff.FloatingWindows, 1)
 	assert.Len(t, diff.Nodes, 1)
 	assert.Empty(t, diff.Groups)
+
+	next.Workspaces[0].LocationsArranged = true
+	next.Workspaces[0].LocationRanks = []*leapmuxv1.SidebarLocationRank{{WorkerId: "worker", LocationId: make([]byte, 32)}}
+	empty := proto.CloneOf(next)
+	empty.Workspaces[0].LocationRanks = nil
+	patch := diffLayout(next, empty)
+	require.Len(t, patch.Workspaces, 1)
+	assert.True(t, patch.Workspaces[0].LocationsArranged)
+	assert.Empty(t, patch.Workspaces[0].LocationRanks)
+	assert.Empty(t, patch.Groups)
 	before.Tabs[0].Position = strings.Repeat("z", contracts.MaxMessageSize+1)
 	_, _, err := encodeLayoutSync(nil, before)
 	require.Error(t, err)

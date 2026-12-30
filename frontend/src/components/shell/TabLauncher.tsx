@@ -8,7 +8,7 @@ import Lock from 'lucide-solid/icons/lock'
 import Maximize2 from 'lucide-solid/icons/maximize-2'
 import RotateCcw from 'lucide-solid/icons/rotate-ccw'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch, untrack } from 'solid-js'
 import { browserEndpointIssue, BrowserLaunchFields } from '~/components/browser/BrowserLaunchFields'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { Icon } from '~/components/common/Icon'
@@ -63,6 +63,8 @@ export const TabLauncher: Component<{
   activity: (id: string) => AgentActivityState | undefined
   /** True when rendered inside the center-area `LauncherFullViewOverlay`. */
   fullView?: boolean
+  /** The current inline slot can change without remounting the editor. */
+  slot?: () => HTMLElement
   /** True while the center-area overlay is playing its slide-out animation. */
   closing?: boolean
 }> = (props) => {
@@ -91,7 +93,9 @@ export const TabLauncher: Component<{
     && launcher.canExpand(draft)
     && isCrampedTile(tileSize().width, tileSize().height, viewportSize().width, viewportSize().height),
   )
-  const compactView = createMemo(() => cramped() && !expandedInOverlay())
+  const [composing, setComposing] = createSignal(false)
+  const [editorFocused, setEditorFocused] = createSignal(false)
+  const compactView = createMemo(() => !composing() && !editorFocused() && cramped() && !expandedInOverlay())
   const showFullViewAction = createMemo(() => !isOverlay() && launcher.canExpand(draft) && viewportSize().width >= FULL_VIEW_MIN_VIEWPORT_WIDTH_PX)
   const showCompactQuickModes = createMemo(() =>
     tileSize().width >= 230 && tileSize().height >= 120 && modes.length > 1 && !isDraftDirty(draft) && draft.phase === 'editing')
@@ -223,10 +227,11 @@ export const TabLauncher: Component<{
     if (cramped())
       openFullView()
   })
-  onMount(() => {
+  createEffect(() => {
     if (isOverlay())
       return
-    const centerEl = container?.closest<HTMLElement>('[data-launcher-center]') ?? null
+    const target = props.slot?.() ?? container?.parentElement ?? container
+    const centerEl = target?.closest<HTMLElement>('[data-launcher-center]') ?? null
     const readViewport = () => {
       if (centerEl) {
         const rect = centerEl.getBoundingClientRect()
@@ -239,8 +244,10 @@ export const TabLauncher: Component<{
       setViewportSize(readViewport())
     }
     syncViewport()
-    const measure = (width: number, height: number) => setTileSize({ width, height })
-    const target = container?.parentElement ?? container
+    const measure = (width: number, height: number) => {
+      if (width > 0 && height > 0)
+        setTileSize({ width, height })
+    }
     if (target) {
       const rect = target.getBoundingClientRect()
       measure(rect.width, rect.height)
@@ -333,7 +340,7 @@ export const TabLauncher: Component<{
       return
     queueMicrotask(() => untrack(() => {
       if (!container?.isConnected || draft.phase !== 'editing' || compactView() || expandedInOverlay() || props.closing
-        || (!isOverlay() && drafts.selected(draft.tileId) !== draft) || draft.mode !== mode || container.contains(document.activeElement)) {
+        || (!isOverlay() && drafts.selected(drafts.effectiveTileId(draft)) !== draft) || draft.mode !== mode || container.contains(document.activeElement)) {
         return
       }
       focusPrimaryControl()
@@ -361,6 +368,17 @@ export const TabLauncher: Component<{
       data-menu-container=""
       data-full={isOverlay()}
       data-draft-id={draft.id}
+      onCompositionStart={() => setComposing(true)}
+      onCompositionEnd={() => setComposing(false)}
+      onFocusIn={() => {
+        if (!compactView())
+          setEditorFocused(true)
+      }}
+      onFocusOut={(event) => {
+        const next = event.relatedTarget
+        if (!(next instanceof Node) || !event.currentTarget.contains(next))
+          setEditorFocused(false)
+      }}
       role={expandedInOverlay()
         ? undefined
         : 'tabpanel'}

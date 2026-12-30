@@ -8,6 +8,7 @@ import type { TabView } from '~/stores/tabView'
 import { For } from 'solid-js'
 import { ChatDropZone } from '~/components/chat/ChatDropZone'
 import { draftTabLabel } from '~/stores/draftTabs.store'
+import { DraftLauncherLayer } from './DraftLauncherLayer'
 import { FloatingWindowContainer } from './FloatingWindowContainer'
 import * as styles from './FloatingWindowContainer.css'
 import { TilingLayout } from './TilingLayout'
@@ -78,12 +79,14 @@ export const FloatingWindowLayer: Component<FloatingWindowLayerProps> = (props) 
                 : {})}
               mode={props.fileDropMode}
             >
-              <TilingLayout
-                root={win.layoutRoot}
-                renderTile={props.renderTile}
-                onRatioChange={(splitId, ratios) => props.onRatioChange(win.id, splitId, ratios)}
-                onGridRatiosChange={(gridId, axis, ratios) => props.onGridRatiosChange?.(win.id, gridId, axis, ratios)}
-              />
+              <DraftLauncherLayer>
+                <TilingLayout
+                  root={win.layoutRoot}
+                  renderTile={props.renderTile}
+                  onRatioChange={(splitId, ratios) => props.onRatioChange(win.id, splitId, ratios)}
+                  onGridRatiosChange={(gridId, axis, ratios) => props.onGridRatiosChange?.(win.id, gridId, axis, ratios)}
+                />
+              </DraftLauncherLayer>
               {props.editorPanel?.(win.id)}
             </ChatDropZone>
           </FloatingWindowContainer>

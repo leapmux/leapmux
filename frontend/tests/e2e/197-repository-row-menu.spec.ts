@@ -119,7 +119,10 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
 
     const subtree = workspaceChildren(page, workspaceId)
     const leaves = visibleOnly(sidebarLeaves(page, workspaceId))
-    await expect(leaves.first()).toBeVisible()
+    // Pending rows have different collapse keys from the resolved places.
+    await expect(subtree.getByTestId('tab-tree-branch-group')).toHaveCount(1)
+    await expect(subtree.getByTestId('tab-tree-directory-group')).toHaveCount(1)
+    await expect(leaves).toHaveCount(2)
 
     await clickWorkspaceMenuItem(page, workspaceId, 'Collapse All Groups')
 

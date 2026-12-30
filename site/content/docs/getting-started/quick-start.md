@@ -121,7 +121,7 @@ The tab bar now holds two tabs. Both agents work at the same time.
 ### Show both agents side by side
 
 1. At the right end of the tab bar, click **Split Vertically** (the icon with two columns). A new, empty tile opens on the right. A tile is an area of the window with its own tab bar.
-2. Drag the tab of the second agent onto the tab bar of the new tile.
+2. Right-click the tab of the second agent. Choose **Move to Tile** and select the empty tile on the right.
 
 {{< screenshot src="quick-start-split" alt="The LeapMux window with two tiles: the first agent describes the repository on the left, and the second agent shows its change of the README file on the right" caption="Two agents on one repository, each with its own tile, folder, and branch." >}}
 

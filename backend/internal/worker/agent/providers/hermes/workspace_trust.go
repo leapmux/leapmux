@@ -45,11 +45,13 @@ var trustedConfiguration = []string{"skills"}
 // trustCommandTimeout limits `hermes skills trust` and `hermes skills untrust`.
 const trustCommandTimeout = 60 * time.Second
 
-// trustCommandMu admits one `hermes skills trust` or `untrust` at a time. The command
-// reads the configuration, changes one folder, and writes the whole file without a
-// lock around these steps, so one of two overlapping commands can lose its change.
-// Several runs of Automations can start in the same second.
-var trustCommandMu sync.Mutex
+// trustCommandMu serializes `hermes skills trust` and `untrust` writes against
+// each other and against concurrent profile config reads. The command reads the
+// configuration, changes one folder, and replaces the whole file without a lock
+// around these steps, so overlapping writes can lose a change and concurrent
+// reads on Windows can fail with a file-replace sharing error. Several runs of
+// Automations can start in the same second.
+var trustCommandMu sync.RWMutex
 
 // projectSkillDirs are the skill directories of a project.
 var projectSkillDirs = []string{filepath.Join(".hermes", "skills"), filepath.Join(".agents", "skills")}
@@ -62,6 +64,12 @@ var _ providerkit.WorkspaceTrustHost = trustHost{}
 // WorkspaceTrusted reports whether Hermes loads the skills of the project. A
 // project without skills needs no trust.
 func (h trustHost) WorkspaceTrusted() (bool, error) {
+	trustCommandMu.RLock()
+	defer trustCommandMu.RUnlock()
+	return h.workspaceTrustedLocked()
+}
+
+func (h trustHost) workspaceTrustedLocked() (bool, error) {
 	root := projectRoot(h.a.workingDir)
 	if root == "" || !hasProjectSkills(root) {
 		return true, nil
@@ -81,6 +89,8 @@ func (h trustHost) WorkspaceTrusted() (bool, error) {
 // the list alone: WorkspaceTrusted is also true for a project without skills,
 // whose user never trusted anything.
 func (h trustHost) ListsWorkspace(path string) (bool, error) {
+	trustCommandMu.RLock()
+	defer trustCommandMu.RUnlock()
 	config, err := readProfileConfig(h.a.gateway.profile())
 	if err != nil {
 		return false, err
@@ -104,7 +114,7 @@ func (h trustHost) TrustWorkspace() error {
 		return fmt.Errorf("trust the project in Hermes: %w", err)
 	}
 	// The command also exits with success when it changed nothing.
-	trusted, err := h.WorkspaceTrusted()
+	trusted, err := h.workspaceTrustedLocked()
 	if err != nil {
 		return err
 	}

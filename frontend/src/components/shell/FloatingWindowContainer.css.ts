@@ -164,7 +164,8 @@ globalStyle(`${windowContent} > *`, {
   minHeight: 0,
 })
 
-// Drag overlay must render above floating windows
+// Keep the preview above floating windows while elementFromPoint finds the row underneath.
 export const dragOverlayAboveFloating = style({
   zIndex: 100,
+  pointerEvents: 'none',
 })

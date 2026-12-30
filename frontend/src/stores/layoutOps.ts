@@ -1,6 +1,7 @@
 import type { DraftTabStore } from './draftTabs.store'
+import type { TilePlacement } from './tilePlacement'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutBridge } from '~/lib/layout'
+import type { LayoutBridge, LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { batch } from 'solid-js'
 import { SplitDirection } from '~/generated/proto/leapmux/v1/common_pb'
@@ -14,50 +15,55 @@ import {
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { equalRatios, withLayoutBridgeAndState } from '~/lib/layout'
 import { generateId } from '~/lib/sync/id'
-import { buildCloseTileCommand, buildReplaceGridWithLeafCommand } from './tileOps'
 
-/**
- * Move local draft tabs in the same reactive update as the speculative layout.
- * Restores previous draft tile bindings if the command does not commit
- * (`rejected`, `unknown`, or thrown error).
- */
+export interface SubmitLayoutOpts {
+  drafts?: DraftTabStore | undefined
+  onSettled?: ((outcome: LayoutCommandOutcome) => void) | undefined
+}
+
+/** Keep layout focus and draft content on the original tile until the Hub confirms the structural change. */
 export function submitLayout(
   bridge: LayoutBridge,
   cmd: LayoutCommand,
-  drafts: DraftTabStore | undefined,
+  placement: TilePlacement | undefined,
   moves: ReadonlyMap<string, string>,
+  opts?: SubmitLayoutOpts,
 ): void {
-  if (!drafts?.all().some(d => moves.has(d.tileId))) {
-    bridge.enqueue(cmd)
+  const drafts = opts?.drafts
+  const onSettled = opts?.onSettled
+  if (!placement || !moves.size) {
+    if (onSettled || cmd.kind.case === 'addFloatingWindow') {
+      void bridge.commit(cmd, {
+        reportRejection: true,
+        retryOnceOnUnknown: true,
+        requeueOnBootChange: false,
+        ...(onSettled && { onSettled }),
+      })
+    }
+    else {
+      bridge.enqueue(cmd)
+    }
     return
   }
-  batch(() => {
-    const undo = Array.from(moves, ([from, to]) => drafts.remap(from, to))
-    const restore = () => batch(() => undo.toReversed().forEach(revert => revert()))
-    try {
-      void bridge.commit(cmd, { reportRejection: true }).then((outcome) => {
-        if (outcome.kind !== 'committed')
-          restore()
-      }, restore)
+  const generation = drafts?.generation()
+  const options = placement.bind(moves, (outcome, effects) => {
+    if (drafts && drafts.generation() === generation && outcome.kind === 'committed') {
+      const actual = (cmd.kind.case === 'closeTile' || cmd.kind.case === 'addFloatingWindow' || cmd.kind.case === 'moveTabsAndClose') && effects
+        ? effects.promotions.map(p => [p.fromTileId, p.toTileId] as const)
+        : moves
+      for (const [from, to] of actual)
+        drafts.remapConfirmed(from, to)
     }
-    catch (error) {
-      restore()
-      throw error
-    }
+    onSettled?.(outcome)
   })
-}
-
-export function remapRemovedNodes(removedNodeIds: readonly string[], destination: string): Map<string, string> {
-  const moves = new Map<string, string>()
-  for (const nodeId of removedNodeIds)
-    moves.set(nodeId, destination)
-  return moves
+  batch(() => void bridge.commit(cmd, options))
 }
 
 export function emitSplitTile(
   bridge: LayoutBridge,
   parentTileId: string,
   direction: 'horizontal' | 'vertical',
+  placement?: TilePlacement,
   drafts?: DraftTabStore,
 ): { childA: string, childB: string } | null {
   return withLayoutBridgeAndState(bridge, () => {
@@ -78,9 +84,9 @@ export function emitSplitTile(
         }),
       },
     })
-    submitLayout(bridge, cmd, drafts, new Map([
+    submitLayout(bridge, cmd, placement, new Map([
       [parentTileId, childA],
-    ]))
+    ]), { drafts })
     return { childA, childB }
   }, null)
 }
@@ -90,6 +96,7 @@ export function emitMakeGrid(
   parentTileId: string,
   rows: number,
   cols: number,
+  placement?: TilePlacement,
   drafts?: DraftTabStore,
 ): { gridId: string, cellTileIds: string[] } | null {
   return withLayoutBridgeAndState(bridge, () => {
@@ -116,21 +123,13 @@ export function emitMakeGrid(
       },
     })
     const dest = cellIds[0]
-    submitLayout(bridge, cmd, drafts, dest
+    submitLayout(bridge, cmd, placement, dest
       ? new Map([
           [parentTileId, dest],
         ])
-      : new Map())
+      : new Map(), { drafts })
     return { gridId: parentTileId, cellTileIds: cellIds }
   }, null)
-}
-
-export function emitCloseTile(bridge: LayoutBridge, tileId: string, drafts?: DraftTabStore): void {
-  withLayoutBridgeAndState(bridge, (state) => {
-    const moves = new Map<string, string>()
-    const cmd = buildCloseTileCommand(state, tileId, { promoted: moves })
-    submitLayout(bridge, cmd, drafts, moves)
-  }, undefined as void)
 }
 
 export function emitUpdateRatios(bridge: LayoutBridge, splitId: string, ratios: number[]): boolean {
@@ -164,14 +163,4 @@ export function emitUpdateGridRatios(
     },
   }), { coalesceKey: `grid-ratios:${gridId}:${axis}` })
   return true
-}
-
-export function emitReplaceGridWithLeaf(bridge: LayoutBridge, gridId: string, drafts?: DraftTabStore): string | null {
-  return withLayoutBridgeAndState(bridge, (state) => {
-    const { command, survivingLeafId, removedNodeIds } = buildReplaceGridWithLeafCommand(state, gridId, {
-      migrateTabs: true,
-    })
-    submitLayout(bridge, command, drafts, remapRemovedNodes(removedNodeIds, survivingLeafId))
-    return survivingLeafId
-  }, null)
 }

@@ -146,6 +146,8 @@ export const KEY_KEY_PINS = 'key-pins'
 export const KEY_KEY_PINS_REMOVAL_REVISION = 'key-pins-removal-revision'
 export const KEY_PREFERRED_EXTERNAL_APP = 'preferred-external-app'
 export const KEY_WORKSPACE_MRU = 'workspace-mru'
+export const KEY_LOCATION_SORT = 'location-sort'
+export const KEY_TAB_SORT = 'tab-sort'
 export const KEY_WORKSPACE_SORT = 'workspace-sort'
 /** The last known repository of each tab and each pin, while the sidebar groups the workspaces. See workspaceRepositories.ts. */
 export const KEY_WORKSPACE_REPOSITORIES = 'workspace-repositories'
@@ -366,6 +368,14 @@ interface LocalKeyRetention {
   readonly survivesDataDeletion?: true
 }
 
+const sidebarSortSpec = {
+  match: 'exact',
+  scope: 'account',
+  ttlMs: YEAR_MS,
+  access: 'sync',
+  survivesDataDeletion: true,
+} as const
+
 /**
  * Every localStorage key, by logical name.
  *
@@ -572,13 +582,9 @@ export const LOCAL_KEY_SPECS = {
   // once, like the browser preferences above -- so a year, not the seven days a
   // per-directory cache takes. `sync`: `createAccountScopedSignal` seeds it from
   // a synchronous `get()`.
-  [KEY_WORKSPACE_SORT]: {
-    match: 'exact',
-    scope: 'account',
-    ttlMs: YEAR_MS,
-    access: 'sync',
-    survivesDataDeletion: true,
-  },
+  [KEY_WORKSPACE_SORT]: sidebarSortSpec,
+  [KEY_LOCATION_SORT]: sidebarSortSpec,
+  [KEY_TAB_SORT]: sidebarSortSpec,
   // High-water mark for the desktop userevents relay ids (see useUserEvents).
   // Device-scoped: see the note above the table. `sync` because the allocator is
   // a synchronous `() => number`, and `monotonic` because a smaller mark must

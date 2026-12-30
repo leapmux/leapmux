@@ -12,10 +12,11 @@ import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worke
 import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { measureLocationMoves } from './helpers/locationMeasurements'
 import { measureProtocolAction, observeProtocol, protocolActionStatistics, protocolSummary } from './helpers/protocolMetrics'
 import { holdStorageHydrationUntilCheckpointRead, readEntry, waitForStoredEntry, writeEntry } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { COARSE_POINTER_METRICS } from './helpers/touch'
+import { COARSE_POINTER_METRICS, PHONE_METRICS } from './helpers/touch'
 import { loginViaToken, openWorkspace, sidebarLeaves, workspaceChildren } from './helpers/ui'
 
 test.use(COARSE_POINTER_METRICS)
@@ -195,6 +196,7 @@ test('keeps a large mobile tab list small while navigating to either end', async
   const tree = workspaceChildren(page, workspaceId).getByTestId('workspace-tab-tree')
   await expect(tree).toBeInViewport()
   expect(await leaves.count()).toBeLessThan(60)
+  const mountedLeaves = await leaves.count()
   const focused = leaves.filter({ hasText: 'file-1002.txt' })
   await expect(leaves.first()).toHaveCSS('height', '36px')
   const section = tree.locator('xpath=ancestor::*[@data-testid="sidebar-section-scroll"]')
@@ -287,4 +289,55 @@ test('keeps a large mobile tab list small while navigating to either end', async
   const variants = await page.evaluate(() => window.measureLayoutDecode())
   expect(variants.map(v => v.tabs)).toEqual([count, count, count])
   await info.attach('decode', { body: JSON.stringify(variants), contentType: 'application/json' })
+  await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
+  await leaves.and(page.locator(tabIdSelector(tabIds[1]!))).press('Alt+ArrowUp')
+  await expect(leaves.first()).toHaveAttribute('data-tab-id', tabIds[1]!)
+  await expect.poll(async () => (await protocolSummary(page)).layouts.length).toBeGreaterThan(1)
+  await page.reload()
+  await chip.tap()
+  await expect(secondTab).toHaveAttribute('aria-posinset', '1')
+  await info.attach('single folder', { body: JSON.stringify({ mountedLeaves, mountedSheetRows: await rows.count() }), contentType: 'application/json' })
+})
+
+test('measures checkout discovery and compact layout across 2,000 directories', async ({ page, emptyWorkspace, leapmuxServer }, info) => {
+  // Use the same full phone viewport for both directory populations.
+  await page.setViewportSize(PHONE_METRICS.viewport)
+  const { hubUrl, adminToken, workerId } = leapmuxServer
+  const { workspaceId } = emptyWorkspace
+  const channel = await getTestChannel(hubUrl, adminToken)
+  const prefix = crypto.randomUUID()
+  const ids = Array.from({ length: 2000 }, (_, i) => i === 0 ? `${prefix}-0` : generateId())
+  for (const [index, tabId] of ids.entries()) {
+    const dir = join(leapmuxServer.agentEnv.HOME!, prefix, String(index))
+    mkdirSync(dir, { recursive: true })
+    const path = join(dir, `file-${index}.txt`)
+    writeFileSync(path, 'test')
+    await channel.callWorker(workerId, WorkerPrivateService.method.registerTabPayload, {
+      creation: {
+        tabId,
+        placement: {
+          workspaceId,
+          destination: { case: 'firstLeaf', value: {} },
+          insertion: TabInsertion.LAST,
+        },
+      },
+      payload: fileTabPayload(path, dir),
+    })
+  }
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const layout = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string, tabs_by_tile: Record<string, { id: string }[]> }
+  expect(layout.tabs_by_tile[layout.root_node_id]?.map(row => row.id)).toEqual(ids)
+  await using _observer = await observeProtocol(page, {
+    expectedIds: ids,
+    content: { kind: 'file', text: 'test' },
+  })
+  await loginViaToken(page, adminToken)
+  await openWorkspace(page, workspaceId)
+  await expect(page.getByTestId('tab-chip-count')).toHaveText(String(ids.length))
+  await expect(page.getByTestId('tab-chip')).toContainText('file-0.txt')
+  await expect.poll(async () => (await protocolSummary(page)).reconciliations).toBe(1)
+  await expect(page.getByTestId('file-viewer-content').getByText('test', { exact: true }).filter({ visible: true }).first()).toBeVisible()
+  await expect.poll(async () => (await protocolSummary(page)).contentMs).toBeGreaterThan(0)
+  await expect.poll(async () => (await protocolSummary(page)).checkoutResults).toBe(ids.length)
+  await measureLocationMoves(page, info, leapmuxServer, workspaceId, cli, ids)
 })

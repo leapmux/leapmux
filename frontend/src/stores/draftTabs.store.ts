@@ -1,6 +1,7 @@
 import type { DraftPlacement, StripItem } from './draftStrip'
 import type { MemoryTask } from './memoryTask'
 import type { Tab } from './tab.types'
+import type { TilePlacement } from './tilePlacement'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { GitModeIntent } from '~/hooks/useGitModeState'
@@ -13,6 +14,7 @@ import { splitQuickFolderLabel } from '~/lib/paths'
 import { generateId } from '~/lib/sync/id'
 import { draftStrip, isDraftPublication } from './draftStrip'
 import { withoutTaskText } from './memoryTask'
+import { createTilePlacement } from './tilePlacement'
 
 export type LaunchMode = 'agent' | 'terminal' | 'browser' | 'file'
 export type FormLaunchMode = 'agent' | 'terminal' | 'browser'
@@ -489,19 +491,27 @@ export function newDraft(seed: DraftSeed, generation: number): DraftTab {
   }
 }
 
-export function createDraftTabStore() {
+export function createDraftTabStore(opts?: { placement?: TilePlacement }) {
   const [state, set] = createStore({
     generation: 0,
     items: [] as DraftTab[],
     selected: {} as Record<string, string | undefined>,
     recovered: [] as { id: string, text: string }[],
   })
+  const placement = opts?.placement ?? createTilePlacement()
+  const effectiveTileId = (draft: DraftTab) => placement.effective(draft.tileId, draft).tileId
+  const editVersions = new Map<string, number>()
+  const editVersion = (id: string) => editVersions.get(id) ?? 0
   const retries = new Map<string, Retry>()
   let selectionVersion = 0
-  const tileSelectionVersions = new Map<string, number>()
-  // Real tabs and drafts both pass through recordSelection, including a
-  // second click on the current tab. Restoring saved pointers bypasses it.
-  const [stripReveals, setStripReveals] = createStore<Record<string, { key: string, revision: number } | undefined>>({})
+  const [tileSelectionVersions, setTileSelectionVersion] = createStore<Record<string, number | undefined>>({})
+  interface StripReveal {
+    key: string
+    revision: number
+  }
+  const [stripReveals, setStripReveals] = createStore<Record<string, StripReveal | undefined>>({})
+  // A draft's request follows the selected draft through promotion and refusal.
+  const [draftReveals, setDraftReveals] = createStore<Record<string, StripReveal | undefined>>({})
   let revealRevision = 0
   const revealSelectedTab = (tileId: string, key: string) => {
     setStripReveals(tileId, { key, revision: ++revealRevision })
@@ -511,12 +521,46 @@ export function createDraftTabStore() {
       revealSelectedTab(tileId, key)
     else
       setStripReveals(tileId, undefined)
-    tileSelectionVersions.set(tileId, ++selectionVersion)
+    setTileSelectionVersion(tileId, ++selectionVersion)
   }
   const get = (id: string | undefined) => id
     ? state.items.find(d => d.id === id)
     : undefined
-  const selected = (tileId: string) => get(state.selected[tileId])
+  const selected = (tileId: string) => {
+    if (!placement.pending().length)
+      return get(state.selected[tileId])
+    let latest = tileSelectionVersions[tileId] ?? 0
+    let chosen: DraftTab | undefined
+    for (const draft of state.items) {
+      if (state.selected[draft.tileId] !== draft.id || effectiveTileId(draft) !== tileId)
+        continue
+      const revision = tileSelectionVersions[draft.tileId] ?? 0
+      if (selectionWins(draft.id, revision, chosen?.id, latest)) {
+        latest = revision
+        chosen = draft
+      }
+    }
+    return chosen
+  }
+  function stripReveal(tileId: string) {
+    const draftId = selected(tileId)?.id
+    const draftReveal = draftId ? draftReveals[draftId] : undefined
+    const tileReveal = stripReveals[tileId]
+    return draftReveal && (!tileReveal || draftReveal.revision > tileReveal.revision) ? draftReveal : tileReveal
+  }
+  function finishStripReveal(tileId: string, revision: number) {
+    if (stripReveal(tileId)?.revision !== revision)
+      return
+    const draftId = selected(tileId)?.id
+    batch(() => {
+      setStripReveals(tileId, undefined)
+      if (draftId)
+        setDraftReveals(draftId, undefined)
+    })
+  }
+  function selectionWins(candidate: string, version: number, current: string | undefined, currentVersion: number) {
+    return version > currentVersion || (version === currentVersion && (!current || candidate > current))
+  }
   const update = (id: string, change: Partial<DraftTab>) => {
     set('items', d => d.id === id, change)
   }
@@ -524,21 +568,30 @@ export function createDraftTabStore() {
     const d = get(id)
     if (!d)
       return
-    recordSelection(d.tileId, `draft:${id}`)
     batch(() => {
+      setTileSelectionVersion(d.tileId, ++selectionVersion)
+      setStripReveals(effectiveTileId(d), undefined)
+      setDraftReveals(id, { key: `draft:${id}`, revision: ++revealRevision })
       update(id, { hidden: false })
       set('selected', d.tileId, id)
     })
   }
   function selectReal(tileId: string, key?: string) {
-    recordSelection(tileId, key)
-    set('selected', tileId, undefined)
+    const active = selected(tileId)
+    batch(() => {
+      recordSelection(tileId, key)
+      if (active) {
+        setDraftReveals(active.id, undefined)
+        set('selected', active.tileId, undefined)
+      }
+      set('selected', tileId, undefined)
+    })
   }
   function stripForTile(tileId: string, tabs: readonly Tab[]) {
-    return draftStrip(tabs, state.items.filter(d => d.tileId === tileId && !d.hidden && !d.implicit))
+    return draftStrip(tabs, state.items.filter(d => effectiveTileId(d) === tileId && !d.hidden && !d.implicit))
   }
   function hasLiveDraftsOnTile(tileId: string): boolean {
-    return state.items.some(d => d.tileId === tileId && (!d.implicit || d.phase !== 'editing'))
+    return state.items.some(d => effectiveTileId(d) === tileId && (!d.implicit || d.phase !== 'editing'))
   }
   function displayedItem(tileId: string, active: Tab | undefined, tabs: readonly Tab[]): StripItem | undefined {
     const draft = selected(tileId)
@@ -556,7 +609,7 @@ export function createDraftTabStore() {
       : undefined
   }
   function openDraft(seed: DraftSeed, tabs: readonly Tab[] = [], activeId?: string, select = true): DraftTab {
-    const untouched = state.items.filter(d => d.tileId === seed.tileId && !isDraftDirty(d) && d.phase === 'editing'
+    const untouched = state.items.filter(d => effectiveTileId(d) === seed.tileId && !isDraftDirty(d) && d.phase === 'editing'
       && d.mode === (seed.mode ?? 'agent') && !d.review && isSameLaunch(d.origin, seed))
     // A draft shows the location of its seed until the user or a fallback
     // changes it, so compare both.
@@ -574,7 +627,7 @@ export function createDraftTabStore() {
       const stale = seed.exact
         ? undefined
         : untouched.find(d => !hasSwitchedWorker(d))
-      const tileDrafts = state.items.filter(d => d.tileId === seed.tileId)
+      const tileDrafts = state.items.filter(d => effectiveTileId(d) === seed.tileId)
       const sole = tabs.length === 0 && tileDrafts.length === 1
         ? tileDrafts[0]
         : undefined
@@ -583,11 +636,12 @@ export function createDraftTabStore() {
         : undefined)
       if (replaced) {
         const replacement = {
-          ...newDraft(seed, state.generation),
+          ...newDraft({ ...seed, tileId: placement.origin(seed.tileId) }, state.generation),
           leftId: replaced.leftId,
           rightId: replaced.rightId,
         }
         batch(() => {
+          setDraftReveals(replaced.id, undefined)
           set('items', items => items.map(item => (item.id === replaced.id
             ? replacement
             : item)))
@@ -606,7 +660,7 @@ export function createDraftTabStore() {
     const left = displayedTabId !== undefined
       ? tabs.findIndex(t => t.id === displayedTabId)
       : -1
-    const draft = newDraft(seed, state.generation)
+    const draft = newDraft({ ...seed, tileId: placement.origin(seed.tileId) }, state.generation)
     if (current) {
       draft.leftId = current.leftId
       draft.rightId = current.rightId
@@ -643,10 +697,10 @@ export function createDraftTabStore() {
     }
   }
   function empty(seed: DraftSeed) {
-    const existing = state.items.find(d => d.tileId === seed.tileId && d.implicit)
+    const existing = state.items.find(d => effectiveTileId(d) === seed.tileId && d.implicit)
     if (existing)
       return existing
-    const draft = newDraft(seed, state.generation)
+    const draft = newDraft({ ...seed, tileId: placement.origin(seed.tileId) }, state.generation)
     draft.implicit = true
     set('items', items => [...items, draft])
     return get(draft.id)!
@@ -656,13 +710,26 @@ export function createDraftTabStore() {
     return selected(NO_WORKSPACE_TILE_ID)
       ?? untrack(() => empty({ workspaceId: '', tileId: NO_WORKSPACE_TILE_ID }))
   }
+  function markUserEdit(id: string) {
+    editVersions.set(id, editVersion(id) + 1)
+    promote(id)
+  }
+  function editSettings(id: string, change: Partial<Pick<DraftTab, 'mode' | 'scratch' | 'sharedParent'>>, user = true) {
+    if (get(id)?.phase !== 'editing')
+      return
+    batch(() => {
+      if (user)
+        markUserEdit(id)
+      update(id, change)
+    })
+  }
   function editForm<M extends FormLaunchMode>(id: string, mode: M, patch: Partial<DraftForms[M]>, user = true) {
     const d = get(id)
     if (d?.phase !== 'editing')
       return
     batch(() => {
       if (user)
-        promote(id)
+        markUserEdit(id)
       if (mode === 'agent') {
         set('items', item => item.id === id, 'forms', 'agent', { ...patch as Partial<AgentDraftForm> })
       }
@@ -724,6 +791,7 @@ export function createDraftTabStore() {
     if (replacement.id !== id)
       clearAttachments(draftAttachmentKey(id))
     batch(() => {
+      setDraftReveals(id, undefined)
       set('items', items => items.map(item => (item.id === id
         ? replacement
         : item)))
@@ -757,7 +825,7 @@ export function createDraftTabStore() {
         if (!allIds.has(draftId))
           continue
         // Never override a tile where the user already selected a tab or opened a draft while load was in flight.
-        if (tileSelectionVersions.has(tileId) || state.selected[tileId])
+        if (tileSelectionVersions[tileId] !== undefined || state.selected[tileId])
           continue
         set('selected', tileId, draftId)
       }
@@ -793,12 +861,14 @@ export function createDraftTabStore() {
   function remove(id: string) {
     const d = get(id)
     retries.delete(id)
+    editVersions.delete(id)
     clearAttachments(draftAttachmentKey(id))
     if (!d)
       return
     batch(() => {
-      if (selected(d.tileId) === d)
-        selectReal(d.tileId)
+      setDraftReveals(id, undefined)
+      if (selected(effectiveTileId(d)) === d)
+        selectReal(effectiveTileId(d))
       set('items', items => items.filter(item => item.id !== id))
     })
   }
@@ -806,9 +876,9 @@ export function createDraftTabStore() {
     const d = get(id)
     if (!d)
       return
-    const strip = stripForTile(d.tileId, tabs)
+    const strip = stripForTile(effectiveTileId(d), tabs)
     const i = strip.findIndex(row => row.kind === 'draft' && row.draft.id === id)
-    const next = selected(d.tileId) === d && i >= 0
+    const next = selected(effectiveTileId(d)) === d && i >= 0
       ? strip[i + 1] ?? strip[i - 1]
       : undefined
     batch(() => {
@@ -817,8 +887,8 @@ export function createDraftTabStore() {
       }
       else {
         update(id, { hidden: true })
-        if (selected(d.tileId) === d)
-          selectReal(d.tileId)
+        if (selected(effectiveTileId(d)) === d)
+          selectReal(effectiveTileId(d))
       }
       if (next?.kind === 'draft')
         selectDraft(next.draft.id)
@@ -847,33 +917,60 @@ export function createDraftTabStore() {
           tileId,
         },
       })
-      recordSelection(tileId, `draft:${id}`)
-      set('selected', tileId, id)
+      selectDraft(id)
     })
   }
-  function remap(from: string, to: string) {
-    const ids = new Set(state.items.filter(d => d.tileId === from).map(d => d.id))
+  function remap(from: string, to: string, eligible?: ReadonlySet<string>) {
+    const ids = new Set(state.items.filter(d => d.tileId === from && (!eligible || eligible.has(d.id))).map(d => d.id))
     if (!ids.size || from === to)
       return () => {}
     const active = state.selected[from]
-    const sourceVersion = tileSelectionVersions.get(from)
+    const activeMoved = active !== undefined && ids.has(active)
+    const previous = state.selected[to]
+    const previousVersion = tileSelectionVersions[to]
+    const sourceVersion = tileSelectionVersions[from]
+    const selectMoved = activeMoved && selectionWins(active, sourceVersion ?? 0, previous, previousVersion ?? 0)
     batch(() => {
       set('items', d => ids.has(d.id), { tileId: to })
-      set('selected', from, undefined)
-      if (active && !state.selected[to])
+      if (activeMoved)
+        set('selected', from, undefined)
+      if (selectMoved) {
         set('selected', to, active)
+        setTileSelectionVersion(to, sourceVersion)
+      }
     })
     return () => batch(() => {
-      const destinationSelection = selected(to)
-      if (destinationSelection && ids.has(destinationSelection.id))
+      if (selectMoved && state.selected[to] === active && tileSelectionVersions[to] === sourceVersion) {
+        set('selected', to, previous)
+        setTileSelectionVersion(to, previousVersion)
+      }
+      else if (ids.has(state.selected[to] ?? '')) {
         set('selected', to, undefined)
+      }
       const sourceDraft = get(active)
-      const canRestore = sourceDraft && sourceDraft.tileId === to && !sourceDraft.hidden
-        && !state.selected[from] && tileSelectionVersions.get(from) === sourceVersion
+      const canRestore = activeMoved && sourceDraft && sourceDraft.tileId === to && !sourceDraft.hidden
+        && !state.selected[from] && tileSelectionVersions[from] === sourceVersion
       set('items', d => ids.has(d.id) && d.tileId === to, { tileId: from })
       if (canRestore)
         set('selected', from, sourceDraft.id)
     })
+  }
+  function remapConfirmed(from: string, to: string, eligible?: ReadonlySet<string>) {
+    const byDestination = new Map<string, Set<string>>()
+    for (const draft of state.items) {
+      if (draft.tileId !== from || (eligible && !eligible.has(draft.id)))
+        continue
+      const destination = placement.confirmedDestination(from, to, draft)
+      if (!destination) {
+        update(draft.id, { review: 'The original tile closed. Review this destination before launching.' })
+        continue
+      }
+      if (!byDestination.has(destination))
+        byDestination.set(destination, new Set())
+      byDestination.get(destination)!.add(draft.id)
+    }
+    for (const [destination, ids] of byDestination)
+      remap(from, destination, ids)
   }
   // The Hub projection can remove a window before its close promise resolves.
   // Keep the local choice in charge until the commit or refusal is known.
@@ -883,17 +980,18 @@ export function createDraftTabStore() {
     setLocalCloses(current => [...current, ids])
     return () => setLocalCloses(current => current.filter(close => close !== ids))
   }
-  function reconcileDrafts(workspaceId: string, leaves: readonly string[], tileOf: (id: string) => string | undefined) {
+  function reconcileDrafts(workspaceId: string, leaves: readonly string[], tileOf: (id: string) => string | undefined, isProjectedLeaf?: (id: string) => boolean) {
     const closing = localCloses()
-    untrack(() => relocateMissingDrafts(workspaceId, leaves, tileOf, closing))
+    placement.pending()
+    untrack(() => relocateMissingDrafts(workspaceId, leaves, tileOf, closing, isProjectedLeaf))
   }
-  function relocateMissingDrafts(workspaceId: string, leaves: readonly string[], tileOf: (id: string) => string | undefined, closing: readonly ReadonlySet<string>[]) {
+  function relocateMissingDrafts(workspaceId: string, leaves: readonly string[], tileOf: (id: string) => string | undefined, closing: readonly ReadonlySet<string>[], isProjectedLeaf?: (id: string) => boolean) {
     const firstLeaf = leaves[0]
     if (!firstLeaf)
       return
     const live = new Set(leaves)
     const moves = state.items.flatMap((draft) => {
-      if (draft.workspaceId !== workspaceId || live.has(draft.tileId) || closing.some(ids => ids.has(draft.id)))
+      if (draft.workspaceId !== workspaceId || live.has(draft.tileId) || isProjectedLeaf?.(draft.tileId) || placement.effective(draft.tileId, draft).producer || closing.some(ids => ids.has(draft.id)))
         return []
       const neighbors = [draft.leftId, draft.rightId].map(id => id && tileOf(id))
       const destination = neighbors.find(id => id && live.has(id)) || firstLeaf
@@ -971,10 +1069,10 @@ export function createDraftTabStore() {
     const version = selectionVersion
     return {
       id: d.id,
-      tileId: d.tileId,
+      tileId: effectiveTileId(d),
       leftId: d.leftId,
       rightId: d.rightId,
-      isCurrent: () => version === selectionVersion && selected(d.tileId)?.id === d.id,
+      isCurrent: () => version === selectionVersion && selected(effectiveTileId(d))?.id === d.id,
       onPrepared: (preparedTabId, preparedType, preparedWorker, retry) => {
         if (!get(d.id))
           return
@@ -1079,8 +1177,11 @@ export function createDraftTabStore() {
   function clearAccount() {
     selectionVersion++
     retries.clear()
-    tileSelectionVersions.clear()
+    editVersions.clear()
+    placement.clear()
+    setTileSelectionVersion(reconcile({}))
     setStripReveals(reconcile({}))
+    setDraftReveals(reconcile({}))
     clearAttachmentsWithPrefix(DRAFT_ATTACHMENT_KEY_PREFIX)
     batch(() => {
       setLocalCloses([])
@@ -1090,15 +1191,19 @@ export function createDraftTabStore() {
   }
   return {
     all: () => state.items,
+    editVersion,
+    effectiveTileId,
+    placementDependency: (d: DraftTab) => placement.effective(d.tileId, d).producer,
+    placementContext(tileId: string, workspaceId: string) {
+      const draft = get(state.selected[tileId])
+      return draft?.workspaceId === workspaceId ? draft : { workspaceId }
+    },
     get,
     generation: () => state.generation,
     selectionRevision: () => selectionVersion,
-    stripReveal: (tileId: string) => stripReveals[tileId],
+    stripReveal,
     revealSelectedTab,
-    finishStripReveal: (tileId: string, revision: number) => {
-      if (stripReveals[tileId]?.revision === revision)
-        setStripReveals(tileId, undefined)
-    },
+    finishStripReveal,
     selected,
     openDraft,
     promote,
@@ -1114,12 +1219,14 @@ export function createDraftTabStore() {
     remove,
     edit,
     editForm,
+    editSettings,
     update,
     stripForTile,
     hasLiveDraftsOnTile,
     displayedItem,
     adoptWorkspace,
     remap,
+    remapConfirmed,
     deferRelocation,
     reconcileDrafts,
     deleteWorkspace,

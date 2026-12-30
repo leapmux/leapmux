@@ -1,6 +1,7 @@
 package db_test
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"testing"
@@ -17,7 +18,17 @@ import (
 func TestLocationStorage(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	_, q := openMigratedWorkerDB(t, "agent")
+	database, q := openMigratedWorkerDB(t, "agent")
+	key, err := q.SidebarLocationKey(ctx)
+	require.NoError(t, err)
+	require.Len(t, key, sha256.Size)
+	_, err = database.ExecContext(ctx, "INSERT INTO sidebar_location_key VALUES (2, randomblob(32))")
+	require.Error(t, err)
+	_, err = database.ExecContext(ctx, "UPDATE sidebar_location_key SET key_bytes = randomblob(31)")
+	require.Error(t, err)
+	saved, err := db.New(database).SidebarLocationKey(ctx)
+	require.NoError(t, err)
+	require.Equal(t, key, saved)
 	agent, err := q.GetAgentByID(ctx, "agent")
 	require.NoError(t, err)
 	assert.Equal(t, "[]", agent.AdditionalDirs)

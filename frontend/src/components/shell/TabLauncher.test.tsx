@@ -15,7 +15,7 @@ import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/l
 import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, DefaultPermission, LaunchDefaultSchema, LaunchDefaultsSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, PermissionPresetKind, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
-import { ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { ListAvailableShellsResponseSchema, ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { ChannelError } from '~/lib/channelError'
 import { formatShortcut } from '~/lib/shortcuts/display'
@@ -296,7 +296,9 @@ describe('launcher lifetime', () => {
       workerId: 'host',
       workingDir: '/checkout',
     } as const
-    const { openChildFile, setTabs } = setup('agent', true, [original], original.id)
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema))
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const { openChildFile, setTabs, tileId } = setup('agent', true, [original], original.id)
     setTabs([])
     await settle()
     fireEvent.click(screen.getByRole('radio', { name: 'File' }))
@@ -306,6 +308,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(action).toBeEnabled())
     fireEvent.click(action)
     expect(openChildFile).toHaveBeenCalledExactlyOnceWith({
+      tileId,
       workspaceId: 'ws-test',
       parentTabId: null,
       workerId: 'host',
@@ -1308,12 +1311,17 @@ describe('launcher lifetime', () => {
     expect(drafts.pending().some(item => item.detached && item.id !== draft.id)).toBe(true)
   }))
 
-  it('observes [data-launcher-center] ResizeObserver to toggle compact cramped mode only when canExpand is true', () => withTestLayoutBridge(async () => {
+  it.each(['agent', 'terminal', 'browser'] as const)('observes [data-launcher-center] ResizeObserver and protects the focused %s editor', mode => withTestLayoutBridge(async () => {
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue(create(ListAvailableShellsResponseSchema, {
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    }))
     const previousResizeObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const center = document.createElement('div')
     center.setAttribute('data-launcher-center', '')
     const tileHost = document.createElement('div')
+    const [slot, setSlot] = createSignal(tileHost)
     center.append(tileHost)
     document.body.append(center)
     let centerSize = { width: 900, height: 800 }
@@ -1335,7 +1343,7 @@ describe('launcher lifetime', () => {
       const drafts = createDraftTabStore()
       const stores = createTestTabStores('ws-test')
       const tileId = stores.layoutStore.firstLeafIdFor('ws-test')!
-      const draft = drafts.empty({ workspaceId: 'ws-test', tileId, mode: 'agent' })
+      const draft = drafts.empty({ workspaceId: 'ws-test', tileId, mode, workingDir: '/repo' })
       const [canExpand, setCanExpand] = createSignal(true)
       const [tileCount, setTileCount] = createSignal(2)
       const repoGitStore = createRepoGitStore()
@@ -1397,6 +1405,7 @@ describe('launcher lifetime', () => {
           }}
         >
           <TabLauncher
+            slot={slot}
             draft={draft}
             launcher={launcher}
             view={stores.view}
@@ -1410,14 +1419,36 @@ describe('launcher lifetime', () => {
       await triggerResizeObserverFor(center)
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
 
+      const replacement = document.createElement('div')
+      center.append(replacement)
+      const replacementRect = { width: 850, height: 750 }
+      vi.spyOn(replacement, 'getBoundingClientRect').mockImplementation(() => makeRect(replacementRect))
+      setSlot(replacement)
+      await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
+      await triggerResizeObserverFor(tileHost)
+      expect(screen.queryByTestId('launcher-compact')).toBeNull()
+      Object.assign(replacementRect, tileRect)
+      await triggerResizeObserverFor(replacement)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+
       // Shrinking [data-launcher-center] to match the tile (388x375) exits cramped mode because Full View gains no room.
       centerSize = { width: 388, height: 375 }
       await triggerResizeObserverFor(center)
       await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
 
       // Re-expanding [data-launcher-center] restores cramped mode, then canExpand=false disables it again.
+      const editor = mode === 'agent'
+        ? await waitForPromptEditor()
+        : await screen.findByTestId(mode === 'terminal' ? 'terminal-initial-command' : 'new-browser-tab-url')
+      editor.focus()
+      expect(editor).toHaveFocus()
       centerSize = { width: 900, height: 800 }
       await triggerResizeObserverFor(center)
+      expect.soft(editor.isConnected).toBe(true)
+      expect.soft(editor).toHaveFocus()
+      const outside = document.createElement('button')
+      center.append(outside)
+      outside.focus()
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
       setCanExpand(false)
       setTileCount(1)

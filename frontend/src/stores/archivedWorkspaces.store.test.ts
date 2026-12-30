@@ -10,7 +10,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetLayoutSnapshotResponseSchema, NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { SectionItemSchema, SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { GetWorkspaceResponseSchema, ListArchivedWorkspacesResponseSchema, LocateTabResponseSchema, WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
-import { emptyLayoutState, layoutStateFromSnapshot } from '~/lib/layout'
+import { emptyLayoutState, layoutStateFromSnapshot, withArchivedLayouts } from '~/lib/layout'
 import { createSectionStore } from '~/stores/section.store'
 import { deferred, settle } from '~/test-support/async'
 import { createArchivedWorkspacesStore } from './archivedWorkspaces.store'
@@ -383,6 +383,106 @@ describe('the open workspace', () => {
 })
 
 describe('loadLayout', () => {
+  it.each([true, false])('protects a loaded archive from a buffered active graph with read first %s', async (readFirst) => {
+    const h = setup({ active: ['live'], archived: ['x', 'cold'] })
+    listPage.mockResolvedValueOnce(page(['x', 'cold']))
+    await h.archive.load()
+    await h.archive.loadLayout('x')
+    const held = deferred<ReturnType<typeof snapshot>>()
+    getLayout.mockReturnValueOnce(held.promise)
+    const next = snapshot(['x', 'foreign'])
+    next.snapshot!.rev = 13n
+    next.snapshot!.tabs[0]!.position = 'z'
+    h.sectionStore.setItems(['x', 'cold'].map(workspaceId =>
+      create(SectionItemSchema, { workspaceId, sectionId: 'archive', archivedLayoutRev: 13n })))
+    await settle()
+    expect(getLayout).toHaveBeenCalledTimes(2)
+    expect(getLayout).toHaveBeenLastCalledWith({ workspaceIds: ['x'] })
+    if (readFirst) {
+      held.resolve(next)
+      await settle()
+    }
+    const stale = { ...layoutOf(['x', 'live']), rev: 12n }
+    h.setLiveRows([row('x'), row('live')])
+    h.setLiveLayout(stale)
+    expect(h.layouts()).toEqual(['x'])
+    expect(h.rows()).toEqual(['cold', 'x'])
+    if (!readFirst) {
+      held.resolve(next)
+      await settle()
+    }
+    const combined = withArchivedLayouts(stale, h.archive.layouts(), h.archive.archivedIds())
+    expect(combined?.tabs['tab-x']?.position).toBe('z')
+    expect(stale.tabs['tab-x']?.position).toBe('n')
+    expect(combined?.workspaces.foreign).toBeUndefined()
+    h.setLiveLayout({ ...layoutOf(['live']), rev: 13n })
+    expect(h.layouts()).toEqual(['x'])
+    expect(getLayout).toHaveBeenCalledTimes(2)
+    h.dispose()
+  })
+
+  it.each(['restore', 'account reset'])('discards the earlier scoped requirement after %s', async (scope) => {
+    const h = setup({ active: [], archived: ['x'] })
+    const stale = deferred<ReturnType<typeof snapshot>>()
+    getLayout.mockReturnValueOnce(stale.promise)
+    const pending = h.archive.refreshLayout('x', 10n)
+    await settle()
+    if (scope === 'restore') {
+      h.deliver({ active: ['x'], archived: [] })
+      h.deliver({ active: [], archived: ['x'] })
+    }
+    else {
+      h.setUserId(null)
+      h.setUserId('user')
+    }
+    const current = h.archive.refreshLayout('x')
+    stale.reject(new Error('the earlier read failed'))
+    await expect(pending).resolves.toBeUndefined()
+    await current
+    expect(h.layouts()).toEqual(['x'])
+    expect(h.archive.error()).toBeUndefined()
+    expect(getLayout).toHaveBeenCalledTimes(2)
+    h.dispose()
+  })
+
+  it('waits for the highest revision requested by callers of one scoped read', async () => {
+    const h = setup({ active: [], archived: ['x'] })
+    const stale = deferred<ReturnType<typeof snapshot>>()
+    const latest = deferred<ReturnType<typeof snapshot>>()
+    getLayout.mockReturnValueOnce(stale.promise).mockReturnValueOnce(latest.promise)
+    const initial = h.archive.refreshLayout('x', 1n)
+    await settle()
+    expect(h.archive.refreshLayout('x', 4n)).toBe(initial)
+    expect(h.archive.refreshLayout('x', 2n)).toBe(initial)
+    const intermediate = snapshot(['x'])
+    intermediate.snapshot!.rev = 2n
+    stale.resolve(intermediate)
+    await settle()
+    expect(h.archive.layout('x')).toBeUndefined()
+    expect(getLayout).toHaveBeenCalledTimes(2)
+    const covering = snapshot(['x'])
+    covering.snapshot!.rev = 4n
+    latest.resolve(covering)
+    await initial
+    expect(h.archive.layout('x')?.rev).toBe(4n)
+    h.dispose()
+  })
+
+  it('retries an uncovered receipt when reopening a cached workspace', async () => {
+    const h = setup({ active: [], archived: ['x'] })
+    await h.archive.loadLayout('x')
+    getLayout.mockRejectedValueOnce(new Error('unavailable'))
+    await expect(h.archive.refreshLayout('x', 4n)).rejects.toThrow('unavailable')
+    expect(h.archive.layout('x')?.rev).toBe(1n)
+    const covering = snapshot(['x'])
+    covering.snapshot!.rev = 4n
+    getLayout.mockResolvedValueOnce(covering)
+    await h.archive.loadLayout('x')
+    expect(getLayout).toHaveBeenCalledTimes(3)
+    expect(h.archive.layout('x')?.rev).toBe(4n)
+    h.dispose()
+  })
+
   it('shares one request, and asks nothing for a layout that is there', async () => {
     listPage.mockResolvedValueOnce(page(['x']))
     const h = setup({ active: ['a'], archived: ['x'] })
@@ -404,6 +504,29 @@ describe('loadLayout', () => {
 })
 
 describe('loadWorkspace', () => {
+  it.each(['success', 'failure'])('discards row read %s from an earlier archive lifetime', async (result) => {
+    const h = setup({ active: [], archived: ['x'] })
+    const stale = deferred<ReturnType<typeof workspaceReply>>()
+    const latest = deferred<ReturnType<typeof workspaceReply>>()
+    getWorkspace.mockReturnValueOnce(stale.promise).mockReturnValueOnce(latest.promise)
+    const first = h.archive.loadWorkspace('x')
+    const firstResult = first.then(() => undefined, (err: unknown) => err)
+    h.deliver({ active: ['x'], archived: [], live: [] })
+    h.deliver({ active: [], archived: ['x'] })
+    const current = h.archive.loadWorkspace('x')
+    if (result === 'success')
+      stale.resolve(create(GetWorkspaceResponseSchema, { workspace: row('x', true) }))
+    else
+      stale.reject(new Error('the earlier read failed'))
+    latest.resolve(workspaceReply('x'))
+    expect(await firstResult).toBeUndefined()
+    expect(getWorkspace).toHaveBeenCalledTimes(2)
+    await current
+    expect(h.archive.rows()).toEqual([row('x')])
+    expect(getLayout).toHaveBeenCalledOnce()
+    h.dispose()
+  })
+
   it('loads one workspace of a closed archive, and nothing else of the archive', async () => {
     getWorkspace.mockImplementation(async req => workspaceReply(req.workspaceId!))
     const h = setup({ active: ['a'], archived: ['x', 'y'] })

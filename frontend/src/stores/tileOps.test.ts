@@ -30,7 +30,7 @@ function seedWorkspaceWithTab(userId: string, wsId: string, rootId: string, tabI
   return {
     ...base,
     workspaces: {
-      [wsId]: { workspaceId: wsId, rootNodeId: rootId, pins: [] },
+      [wsId]: { workspaceId: wsId, rootNodeId: rootId, pins: [], locationsArranged: false, locationRanks: [] },
     },
     nodes: {
       [rootId]: {

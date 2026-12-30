@@ -18,7 +18,7 @@ import { AgentActivityState, AgentControlRequestSchema, AgentGoalAction, AgentGo
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { AutomationRunAlertKind, AutomationSchema } from '~/generated/proto/leapmux/v1/automation_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GitCheckoutDiscovery, ResolveCheckoutRootsResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { TerminalBellSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
@@ -482,7 +482,9 @@ describe('useWorkerPrivateStreams', () => {
     })
     const reconnect = deferred<typeof response>()
     const resolve = vi.spyOn(workerPrivate, 'resolveCheckoutPins').mockResolvedValue(response)
-    const getGitInfo = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema, { isGitRepo: true }))
+    const roots = vi.spyOn(workerGit, 'resolveCheckoutRoots').mockResolvedValue(create(ResolveCheckoutRootsResponseSchema, {
+      results: [{ workingDir: path, checkoutRoot: path, discovery: GitCheckoutDiscovery.WORKTREE_FOUND }],
+    }))
     await createRoot(async (dispose) => {
       try {
         const s = mount()
@@ -548,7 +550,7 @@ describe('useWorkerPrivateStreams', () => {
       }
       finally {
         resolve.mockRestore()
-        getGitInfo.mockRestore()
+        roots.mockRestore()
         dispose()
       }
     })

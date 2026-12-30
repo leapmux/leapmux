@@ -3,7 +3,7 @@ title: "Início rápido"
 description: "Instale o LeapMux e rode dois agentes lado a lado, cada um na própria worktree, em cerca de cinco minutos. Depois, revise uma alteração e conclua o trabalho."
 type: docs
 weight: 2
-source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
+source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 ---
 
 Em cerca de cinco minutos, você instala o LeapMux e roda dois agentes de programação lado a lado em um mesmo repositório. Depois, você revisa uma alteração e conclui o trabalho. Cada agente trabalha na própria pasta e no próprio branch, portanto um não sobrescreve os arquivos do outro.
@@ -122,7 +122,7 @@ A barra de abas agora contém duas abas. Os dois agentes trabalham ao mesmo temp
 ### Mostrar os dois agentes lado a lado {#show-both-agents-side-by-side}
 
 1. Na extremidade direita da barra de abas, clique em **Split Vertically** (o ícone com duas colunas). Um tile novo e vazio é aberto à direita. Um tile é uma área da janela com a própria barra de abas.
-2. Arraste a aba do segundo agente para a barra de abas do novo tile.
+2. Clique com o botão direito na aba do segundo agente. Escolha **Move to Tile** e selecione o tile vazio à direita.
 
 {{< screenshot src="quick-start-split" alt="Janela do LeapMux com dois tiles: o primeiro agente descreve o repositório à esquerda, e o segundo agente mostra a alteração dele no arquivo README à direita" caption="Dois agentes trabalham em um mesmo repositório, cada um com tile, pasta e branch próprios." >}}
 

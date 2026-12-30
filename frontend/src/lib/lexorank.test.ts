@@ -1,5 +1,15 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { after, appendPosition, first, isValidRank, mid, positionAtInsertIdx } from '~/lib/lexorank'
+import { after, appendPosition, first, insertAt, isValidRank, mid, positionAtInsertIdx, spaced } from '~/lib/lexorank'
+
+const goRankVectors = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../testdata/lexorank_insert_at.json'), 'utf8')) as {
+  name: string
+  positions: string[]
+  spaced?: boolean
+  ranks: string[]
+  respaced?: Record<number, string[]>
+}[]
 
 describe('lexorank', () => {
   describe('first', () => {
@@ -231,5 +241,35 @@ describe('mid with a descending pair', () => {
   it('does not depend on the argument order', () => {
     for (const [hi, lo] of descending)
       expect(mid(hi, lo)).toBe(mid(lo, hi))
+  })
+})
+
+describe('insertAt', () => {
+  it('places rows at the start, middle and end', () => {
+    expect(insertAt([], 0)).toEqual({ rank: 'n', respaced: [] })
+    expect(insertAt(['n', 'o'], 0).rank).toBe('g')
+    expect(insertAt(['b', 'y'], 1).rank).toBe('m')
+    expect(insertAt(['n', 'o'], 2).rank).toBe('p')
+    expect(insertAt(['n', 'n'], 1)).toEqual({ rank: 'mn', respaced: ['gn', 'sn'] })
+    expect(insertAt(['a', 'b'], 0)).toEqual({ rank: 'gn', respaced: ['mn', 'sn'] })
+    expect(insertAt(['é'], 0)).toEqual({ rank: 'in', respaced: ['qn'] })
+  })
+
+  it.each(goRankVectors)('matches the Go ranks and respaced peers for $name', (vector) => {
+    const { positions, ranks, respaced } = vector
+    if (vector.spaced)
+      expect(spaced(positions.length)).toEqual(positions)
+    expect(ranks).toHaveLength(positions.length + 1)
+    const input = Object.freeze([...positions])
+    for (let index = 0; index <= positions.length; index++) {
+      expect(insertAt(input, index), `index ${index}`).toEqual({ rank: ranks[index], respaced: respaced?.[index] ?? [] })
+    }
+  })
+
+  it('rejects counts and indices outside the valid range', () => {
+    expect(() => spaced(0)).toThrow(new RangeError('A positive item count is required.'))
+    expect(() => spaced(-1)).toThrow(new RangeError('A positive item count is required.'))
+    expect(() => insertAt([], 1)).toThrow(new RangeError('The insertion index is outside the list.'))
+    expect(() => insertAt([], -1)).toThrow(new RangeError('The insertion index is outside the list.'))
   })
 })

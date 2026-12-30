@@ -13,8 +13,8 @@ import { stubBranchRefActions, stubWorkspaceStartActions } from '~/test-support/
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { checkoutPlaceKey, formatGitOriginUrl } from './branchKeys'
 import { PlaceActionsContext } from './placeMenus'
+import { createWorkspaceTabOrder } from './workspaceTabOrder'
 import { isWorkspaceTreeRowCollapsed, workspaceTreeCollapsed } from './workspaceTabTreeCollapse'
-import { createWorkspaceTree } from './workspaceTree'
 
 const copyTextMock = vi.hoisted(() => vi.fn())
 vi.mock('~/lib/clipboard', async importOriginal => ({
@@ -95,14 +95,14 @@ function renderMenu({ resolvePendingReason, branchActions, ...overrides }: MenuO
   const Row = () => {
     const tree = overrides.tree
       ? () => overrides.tree!
-      : createWorkspaceTree({
-          workspaceId: props.workspaceId,
-          tabs: props.getTabs(),
-          repoGitStore: props.repoGitStore,
-          workerInfoFn: overrides.workerInfoFn,
-          isWorkerKnownOnline: overrides.isWorkerOnline,
-          resolvePendingReason,
-        })
+      : createWorkspaceTabOrder({
+        workspaceId: props.workspaceId,
+        tabs: props.getTabs(),
+        repoGitStore: props.repoGitStore,
+        workerInfoFn: overrides.workerInfoFn,
+        isWorkerKnownOnline: overrides.isWorkerOnline,
+        resolvePendingReason,
+      }).tree
     const actions: PlaceActions = {
       workspaceId: () => props.workspaceId,
       archived: () => props.isArchived,

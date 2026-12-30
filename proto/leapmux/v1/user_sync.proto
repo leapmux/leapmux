@@ -119,6 +119,7 @@ message WorkspacesDelta {
 message SectionsDelta {
   repeated Section sections = 1;
   repeated SectionItem items = 2;
+  uint64 rev = 3;
 }
 
 message UserSettingsDelta {

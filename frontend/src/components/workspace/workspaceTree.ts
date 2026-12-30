@@ -5,34 +5,21 @@ import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { Tab } from '~/stores/tab.types'
 import { createMemo, on, useContext } from 'solid-js'
-import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { shallowEqualArrays, shallowEqualArraysDeep } from '~/lib/shallowEqual'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
+import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { tabSortOrder } from './workspaceListState'
 import { buildTree, isPendingCandidateTab, tabBuildKey, workerProjectionsEqual } from './workspaceTabTree.model'
 
 export interface WorkspaceTreeInputs {
   tabs: Tab[]
   workspaceId: string
-  tileOrder?: readonly string[] | undefined
+  pins?: Accessor<readonly ResolvedPin[]> | undefined
   workerInfoFn?: ((id: string) => WorkerInfo | null) | undefined
   isWorkerKnownOnline?: ((workerId: string) => boolean) | undefined
   resolvePendingReason?: ((workerId: string) => PendingReason) | undefined
   repoGitStore: ReturnType<typeof createRepoGitStore>
-}
-
-function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[]): boolean {
-  if (a.length !== b.length)
-    return false
-  for (let i = 0; i < a.length; i++) {
-    const x = a[i]!
-    const y = b[i]!
-    if (x.pinId !== y.pinId || x.workerId !== y.workerId || x.path !== y.path || x.state !== y.state || x.mismatch !== y.mismatch
-      || x.gitToplevel !== y.gitToplevel || x.repoRoot !== y.repoRoot || x.originUrl !== y.originUrl || x.repositoryKey !== y.repositoryKey
-      || x.branchName !== y.branchName || x.isWorktree !== y.isWorktree || x.repoLabel !== y.repoLabel) {
-      return false
-    }
-  }
-  return true
 }
 
 /**
@@ -45,18 +32,19 @@ function resolvedPinsEqual(a: readonly ResolvedPin[], b: readonly ResolvedPin[])
 export function createWorkspaceTree(props: WorkspaceTreeInputs): Accessor<TabTree> {
   const pins = useContext(CheckoutPinsContext)
   const places = createMemo<readonly ResolvedPin[]>(
-    () => pins?.forWorkspace(props.workspaceId) ?? [],
+    () => props.pins?.() ?? pins?.forWorkspace(props.workspaceId) ?? [],
     [],
-    { equals: resolvedPinsEqual },
+    { equals: shallowEqualArraysDeep },
   )
 
   const tabsProjection = createMemo<readonly string[]>(
-    () => props.tabs.map(t => tabBuildKey(t, props.repoGitStore)),
-    [],
-    { equals: shallowEqualArrays },
-  )
-  const tileOrderProjection = createMemo<readonly string[]>(
-    () => props.tileOrder ?? [],
+    () => {
+      const { key } = tabSortOrder()
+      return props.tabs.map((t) => {
+        const label = key === 'title' || key === 'type' ? tabDisplayLabel(t) : ''
+        return `${tabBuildKey(t, props.repoGitStore)}\0${t.createdRev ?? 0n}\0${label}`
+      })
+    },
     [],
     { equals: shallowEqualArrays },
   )
@@ -112,7 +100,7 @@ export function createWorkspaceTree(props: WorkspaceTreeInputs): Accessor<TabTre
     on(
       () => [
         tabsProjection(),
-        tileOrderProjection(),
+        tabSortOrder(),
         workersProjection(),
         onlineProjection(),
         places(),
@@ -120,7 +108,7 @@ export function createWorkspaceTree(props: WorkspaceTreeInputs): Accessor<TabTre
       () => buildTree(
         props.tabs,
         props.repoGitStore,
-        props.tileOrder,
+        { tabs: tabSortOrder() },
         props.workerInfoFn,
         effectiveResolvePendingReason(),
         places(),

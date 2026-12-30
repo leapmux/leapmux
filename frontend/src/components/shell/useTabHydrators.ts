@@ -9,12 +9,12 @@ import { MAX_CHECKOUT_ROOT_PATHS } from '~/generated/contracts/wire'
 import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { resolveSettingsTabFields } from '~/hooks/agentEvents'
 import { storageAccountUserId } from '~/lib/browserStorage'
+import { readCheckoutRoots } from '~/lib/checkoutDiscovery'
 import { createExponentialBackoff } from '~/lib/retry'
 import { sameKeys } from '~/lib/sameKeys'
 import { updateSettingsLabelCache } from '~/lib/settingsLabelCache'
 import { tabKey } from '~/stores/tab.helpers'
 import { watchTabWrites } from '~/stores/tabMetadata.store'
-import { readCheckoutRoots } from './fileTabCheckout'
 
 /** No axis is in flight. Shared so the common case allocates nothing. */
 const EMPTY_PENDING_AXES: ReadonlySet<string> = new Set()
@@ -50,6 +50,7 @@ export interface UseTabHydratorsOpts {
    * Restores exhausted retry budgets when a worker returns online.
    */
   onlineWorkerIds?: () => ReadonlySet<string>
+  discoverCheckouts?: typeof readCheckoutRoots
   /** An on-screen agent receives its catalog through the chat replay first. */
   needsOptionCatalog?: (tab: AgentTab) => boolean
   /** The sidebar and review dialog also offer presets for agents off screen. */
@@ -306,7 +307,7 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
         }
         if (!paths.size)
           return
-        const result = await readCheckoutRoots(worker, paths, signal)
+        const result = await (opts.discoverCheckouts ?? readCheckoutRoots)(worker, paths, signal).catch(() => new Map<string, string>())
         if (!isCurrent() || signal.aborted)
           return
         const current = directories().get(worker)

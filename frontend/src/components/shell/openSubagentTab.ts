@@ -70,23 +70,28 @@ export async function openSubagentTab(
   const workspaceId = anchor?.workspaceId ?? getLayoutBridge()?.workspaceId()
   if (!workerId || !workspaceId)
     return 'no-tile'
-  const relativeTab = anchor ?? activeAgent
-  const parentId = relativeTab?.tileId === tileId
-    ? relativeTab.id
+  const parentId = item.parentAgentId || item.rootAgentId
+  const sibling = activeAgent && parentId && activeAgent.parentAgentId === parentId && activeAgent.nativeRootAgentId
+    && activeAgent.tileId === tileId && activeAgent.workspaceId === workspaceId && activeAgent.workerId === workerId
+    && !activeAgent.pinned
+    ? activeAgent.id
     : undefined
   try {
     const bridge = getLayoutBridge()
-    const seq = bridge?.latestSeqForTile(tileId) ?? 0
-    if (bridge && seq > 0)
-      await bridge.flushThrough(seq)
+    const proof = bridge?.awaitPlacement(workspaceId, tileId)
+    const expectedLeafRev = proof && await proof
+    if (proof && (!hasTile(tileId) || getLayoutBridge() !== bridge))
+      return 'no-tile'
     const published = await workerTab.openNativeAgentTab(workerId, {
       creation: {
         tabId: childAgentId,
         placement: {
           workspaceId,
+          ...(expectedLeafRev !== undefined && { expectedLeafRev }),
           destination: { case: 'tileId', value: tileId },
-          insertion: parentId ? TabInsertion.AFTER : TabInsertion.LAST,
-          relativeTabId: parentId ?? '',
+          insertion: sibling ? TabInsertion.AFTER : TabInsertion.LAST,
+          relativeTabId: sibling ?? '',
+          preferRelativeTab: !!sibling,
         },
       },
     })

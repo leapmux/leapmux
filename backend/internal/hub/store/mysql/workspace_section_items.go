@@ -2,6 +2,7 @@ package mysql
 
 import (
 	"context"
+	"math"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 
@@ -40,10 +41,11 @@ func (s *workspaceSectionItemStore) Get(ctx context.Context, p store.GetWorkspac
 		return nil, s.conn.queryError(err)
 	}
 	return &store.WorkspaceSectionItem{
-		UserID:      item.UserID,
-		WorkspaceID: item.WorkspaceID,
-		SectionID:   item.SectionID.String,
-		Position:    item.Position,
+		UserID:            item.UserID,
+		WorkspaceID:       item.WorkspaceID,
+		SectionID:         item.SectionID.String,
+		Position:          item.Position,
+		ArchivedLayoutRev: uint64(item.ArchivedLayoutRev),
 	}, nil
 }
 
@@ -61,10 +63,11 @@ func (s *workspaceSectionItemStore) ListByUser(ctx context.Context, userID useri
 	result := make([]store.WorkspaceSectionItem, len(rows))
 	for i, item := range rows {
 		result[i] = store.WorkspaceSectionItem{
-			UserID:      item.UserID,
-			WorkspaceID: item.WorkspaceID,
-			SectionID:   item.SectionID.String,
-			Position:    item.Position,
+			UserID:            item.UserID,
+			WorkspaceID:       item.WorkspaceID,
+			SectionID:         item.SectionID.String,
+			Position:          item.Position,
+			ArchivedLayoutRev: uint64(item.ArchivedLayoutRev),
 		}
 	}
 	return result, nil
@@ -102,4 +105,15 @@ func (s *workspaceSectionItemStore) IsInArchivedSection(ctx context.Context, p s
 		SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
 	})
 	return ok, s.conn.queryError(err)
+}
+
+func (s *workspaceSectionItemStore) SetArchivedLayoutRev(ctx context.Context, userID userid.UserID, workspaceID string, rev uint64) (int64, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || workspaceID == "" || rev > math.MaxInt64 {
+		return 0, store.ErrInvalidArgument
+	}
+	n, err := s.conn.q.SetArchivedLayoutRev(ctx, gendb.SetArchivedLayoutRevParams{
+		UserID: owner, WorkspaceID: workspaceID, ArchivedLayoutRev: int64(rev),
+	})
+	return n, s.conn.queryError(err)
 }

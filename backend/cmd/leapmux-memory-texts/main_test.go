@@ -449,33 +449,70 @@ func TestStop(t *testing.T) {
 		assert.Equal(t, 2, b.spent().sessions)
 	})
 
-	for name, end := range map[string]func(*bench){
-		"the second signal ends the programs": func(b *bench) { close(b.stop); close(b.stopNow) },
-		"the time of a session is over":       func(b *bench) { b.tool.timeout = time.Second },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			child := filepath.Join(t.TempDir(), "child")
-			b := newBench(t, saying(t, 1, script{WaitFor: "/never", ChildPID: child})...)
-			if strings.Contains(name, "time") {
-				end(b)
+	t.Run("the second signal ends the programs", func(t *testing.T) {
+		t.Parallel()
+		child := filepath.Join(t.TempDir(), "child")
+		b := newBench(t, saying(t, 1, script{WaitFor: "/never", ChildPID: child})...)
+		done := make(chan error, 1)
+		go func() { done <- b.run("--program", "claude", "--yes") }()
+		var pid int
+		require.Eventually(t, func() bool {
+			raw, _ := os.ReadFile(child)
+			p, err := strconv.Atoi(string(raw))
+			if err != nil || p <= 0 {
+				return false
 			}
-			done := make(chan error, 1)
-			go func() { done <- b.run("--program", "claude", "--yes") }()
-			testutil.RequireEventually(t, func() bool { raw, _ := os.ReadFile(child); return len(raw) > 0 }, "the program must start")
-			if !strings.Contains(name, "time") {
-				end(b)
+			pid = p
+			return true
+		}, 30*time.Second, 10*time.Millisecond, "the program must start")
+		close(b.stop)
+		close(b.stopNow)
+		require.ErrorIs(t, testutil.Receive(t, done, "the call must end"), errNotComplete)
+		assert.Contains(t, b.out.String(), "failed: ")
+		assert.Equal(t, spent{sessions: 1, costUSD: 0.04}, b.spent(), "nobody knows the cost")
+		testutil.RequireEventually(t, func() bool { return !procutil.ProcessRuns(pid) }, "the child must end also")
+	})
+
+	t.Run("the time of a session is over", func(t *testing.T) {
+		t.Parallel()
+		child := filepath.Join(t.TempDir(), "child")
+		b := newBench(t, saying(t, 1, script{WaitFor: "/never", ChildPID: child})...)
+		clock := testutil.NewQuartzMock(t)
+		newTimer, stopTimer := testutil.NewTimerTraps(t, clock, sessionTimeoutTag)
+		b.tool.clock = clock
+		b.tool.timeout = time.Second
+
+		done := make(chan error, 1)
+		go func() { done <- b.run("--program", "claude", "--yes") }()
+
+		wallCtx := testutil.WallClockContext(t)
+		assert.Equal(t, time.Second, testutil.WaitForTimer(t, wallCtx, newTimer))
+
+		var pid int
+		require.Eventually(t, func() bool {
+			raw, _ := os.ReadFile(child)
+			p, err := strconv.Atoi(string(raw))
+			if err != nil || p <= 0 {
+				return false
 			}
-			require.ErrorIs(t, testutil.Receive(t, done, "the call must end"), errNotComplete)
-			assert.Contains(t, b.out.String(), "failed: ")
-			assert.Equal(t, spent{sessions: 1, costUSD: 0.04}, b.spent(), "nobody knows the cost")
-			raw, err := os.ReadFile(child)
-			require.NoError(t, err)
-			pid, err := strconv.Atoi(string(raw))
-			require.NoError(t, err)
-			testutil.RequireEventually(t, func() bool { return !procutil.ProcessRuns(pid) }, "the child must end also")
-		})
-	}
+			pid = p
+			return true
+		}, 30*time.Second, 10*time.Millisecond, "the program must start")
+
+		// Advancing just shy of the timeout must not end the session early.
+		clock.Advance(time.Second - time.Millisecond).MustWait(testutil.DeadlineContext(t))
+		select {
+		case err := <-done:
+			t.Fatalf("session ended before timeout: %v", err)
+		default:
+		}
+
+		testutil.AdvanceAndAwaitStop(t, wallCtx, clock, time.Millisecond, stopTimer)
+		require.ErrorIs(t, testutil.Receive(t, done, "the call must end"), errNotComplete)
+		assert.Contains(t, b.out.String(), "failed: "+errTimeout.Error()+": 1s")
+		assert.Equal(t, spent{sessions: 1, costUSD: 0.04}, b.spent(), "nobody knows the cost")
+		testutil.RequireEventually(t, func() bool { return !procutil.ProcessRuns(pid) }, "the child must end also")
+	})
 }
 
 func TestCompare(t *testing.T) {

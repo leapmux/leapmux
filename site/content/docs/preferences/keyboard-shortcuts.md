@@ -131,7 +131,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Opens the form for a new browser tab. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` or `⇧⌘N` | `Ctrl+Shift+T` or `Ctrl+Shift+N` | |
-| Switch to Tab 1 to 9 | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9`, or `Alt+1` to `Alt+9` | Counts the tabs of the focused tile. The digits of the numeric keypad do not work here. |
+| Switch to Tab 1 to 9 | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9`, or `Alt+1` to `Alt+9` | Counts tabs in the order shown in the focused tile, including drafts. The digits of the numeric keypad do not work here. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | |
 | Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Searches all workspaces. Questions and approval prompts come first. |
@@ -169,13 +169,14 @@ These keys work in the launcher, the form that opens an agent, a terminal, or a 
 
 ### Tab bar and workspace list
 
-These keys work while a tab in the tab bar, or a workspace in the left sidebar, has the focus. You cannot change them.
+These keys work while the tab bar or a row in the left sidebar has the focus. You cannot change them.
 
 | Where the focus is | Key | What it does |
 | --- | --- | --- |
 | A tab | `←`, `→`, `Home`, `End` | Moves the focus to another tab. `Enter` opens that tab. |
 | A tab | `Delete` | Closes the tab. |
 | A workspace | `Space`, `→`, `←` | Opens or closes the list of its tabs. |
+| A workspace, checkout, folder, or tab in the sidebar | `⌥↑` / `Alt+↑`, `⌥↓` / `Alt+↓` | Moves the row one place up or down in [manual order](/docs/workspace/workspaces/#arrange-the-rows). |
 | A workspace | `F2` | Renames the workspace. |
 | A workspace | `Shift+F10` | Opens the menu of the workspace. |
 

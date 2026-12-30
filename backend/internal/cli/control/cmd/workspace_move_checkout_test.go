@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path"
 	"slices"
@@ -49,7 +50,10 @@ type checkoutMoveEnv struct {
 	lostCreations int
 	noSnapshot    bool
 	// log holds the applied changes in order.
-	log []string
+	log           []string
+	beforeCommand func(*leapmuxv1.LayoutCommand)
+	loseReply     func(*leapmuxv1.LayoutCommand) bool
+	lostKey       string
 }
 
 var (
@@ -158,7 +162,21 @@ func (e *checkoutMoveEnv) answer(procedure string, payload []byte) (proto.Messag
 		}
 		response := &leapmuxv1.ExecuteLayoutCommandsResponse{}
 		for _, envelope := range in.GetCommands() {
-			response.Results = append(response.Results, e.apply(envelope.GetCommand()))
+			cmd := envelope.GetCommand()
+			if e.lostKey != "" && e.lostKey == envelope.GetIdempotencyKey() {
+				return nil, connect.NewError(connect.CodeUnavailable, "lost reply")
+			}
+			if e.beforeCommand != nil {
+				e.beforeCommand(cmd)
+			}
+			result := e.apply(cmd)
+			if e.loseReply != nil && e.loseReply(cmd) {
+				e.lostKey = envelope.GetIdempotencyKey()
+				return nil, connect.NewError(connect.CodeUnavailable, "lost reply")
+			}
+			result.ClientSeq = envelope.ClientSeq
+			result.IdempotencyKey = envelope.IdempotencyKey
+			response.Results = append(response.Results, result)
 		}
 		return response, nil
 	default:
@@ -176,12 +194,42 @@ func (e *checkoutMoveEnv) apply(command *leapmuxv1.LayoutCommand) *leapmuxv1.Lay
 		if e.refuse[row.GetTab().GetTabId()] || !move.GetClearSeparatedParents() {
 			return rejected
 		}
+		if row.WorkspaceId != move.SourceWorkspaceId || row.TileId != move.SourceTileId || move.TargetWorkspaceId != e.created[0].WorkspaceId || move.TargetTileId != "new-tile" {
+			return rejected
+		}
+		if ordinaryTabRecord(row) {
+			expected := move.ExpectedHierarchy
+			if expected == nil || expected.ParentRev != row.ParentRev || expected.ParentTabId != row.ParentTabId {
+				return rejected
+			}
+			count := 0
+			for _, child := range e.layout.st.Tabs {
+				if child.ParentTabId != row.Tab.TabId {
+					continue
+				}
+				count++
+				if !slices.ContainsFunc(expected.Children, func(ref *leapmuxv1.SidebarTabRef) bool {
+					return proto.Equal(ref.Tab, child.Tab) && ref.ParentRev == child.ParentRev && ref.ParentTabId == child.ParentTabId
+				}) {
+					return rejected
+				}
+			}
+			if count != len(expected.Children) {
+				return rejected
+			}
+		} else if move.ExpectedHierarchy != nil {
+			return rejected
+		}
 		row.TileId = move.GetTargetTileId()
 		row.WorkspaceId = e.created[0].GetWorkspaceId()
 		if ordinaryTabRecord(row) {
-			row.ParentTabId = ""
+			if row.ParentTabId != "" {
+				row.ParentRev++
+				row.ParentTabId = ""
+			}
 			for _, other := range e.layout.st.Tabs {
 				if other.GetParentTabId() == row.GetTab().GetTabId() {
+					other.ParentRev++
 					other.ParentTabId = ""
 				}
 			}
@@ -193,10 +241,14 @@ func (e *checkoutMoveEnv) apply(command *leapmuxv1.LayoutCommand) *leapmuxv1.Lay
 		if !ordinaryTabRecord(row) || row.GetWorkspaceId() != parent.GetWorkspaceId() || e.refuseParent[row.GetTab().GetTabId()] {
 			return rejected
 		}
+		if link.ExpectedParent == nil || link.ExpectedParent.WorkspaceId != row.WorkspaceId || link.ExpectedParent.ParentTabId != row.ParentTabId || link.ExpectedParent.ParentRev != row.ParentRev {
+			return rejected
+		}
+		row.ParentRev++
 		row.ParentTabId = link.GetParentTabId()
 		e.log = append(e.log, "link "+shortTestID(row.GetTab().GetTabId()))
 	}
-	return &leapmuxv1.LayoutCommandResult{}
+	return movedResult("n", 0)
 }
 
 func shortTestID(id string) string { return strings.TrimRight(id, "0") }
@@ -322,6 +374,88 @@ func TestWorkspaceMoveCheckout_MovesEachRootWithTheTabsBelowIt(t *testing.T) {
 	assert.Equal(t, map[string]string{"root": "", "child": "root", "grandchild": "child", "subagent": "", "second": ""}, e.placement(created.GetWorkspaceId()))
 	assert.Equal(t, map[string]string{"other": "", "guest": "other"}, e.placement(moveSource), "a tab stays with the tab that it belongs to")
 	assert.Equal(t, []string{"move root", "move child", "move grandchild", "link grandchild", "link child", "move subagent", "move second"}, e.log)
+}
+
+func TestWorkspaceMoveCheckout_ConcurrentParentEdit(t *testing.T) {
+	for _, phase := range []string{"parent", "child", "restore"} {
+		t.Run(phase, func(t *testing.T) {
+			e := newCheckoutMoveEnv(t)
+			e.layout.tabRecord(guestTab).ParentTabId = rootTab
+			child := e.layout.tabRecord(childTab)
+			child.ParentRev = 4
+			e.beforeCommand = func(cmd *leapmuxv1.LayoutCommand) {
+				moved := cmd.GetMoveTab().GetTab().GetTabId()
+				switch {
+				case phase == "parent" && moved == rootTab:
+					child.ParentTabId = ""
+					child.ParentRev++
+				case phase == "child" && moved == childTab:
+					child.ParentTabId = otherTab
+					child.ParentRev++
+				case phase == "restore" && cmd.GetSetTabParent().GetTab().GetTabId() == childTab:
+					child.ParentRev += 2
+				}
+			}
+			out := e.run(t, "id:"+moveSource, movedCheckout)
+			assert.Contains(t, e.log, "move second")
+			switch phase {
+			case "parent":
+				assert.NotContains(t, e.log, "move root")
+				assert.Equal(t, "root", e.placement(moveSource)["guest"])
+				assert.Empty(t, child.GetParentTabId())
+			case "child":
+				assert.Equal(t, moveSource, child.GetWorkspaceId())
+				assert.Equal(t, otherTab, child.GetParentTabId())
+				assert.NotContains(t, e.log, "move grandchild")
+			case "restore":
+				assert.Equal(t, e.created[0].GetWorkspaceId(), child.GetWorkspaceId())
+				assert.Empty(t, child.GetParentTabId())
+				assert.Contains(t, out.Stderr, "no longer belongs")
+			}
+		})
+	}
+}
+
+func TestWorkspaceMoveCheckout_LostReply(t *testing.T) {
+	for _, operation := range []string{"move", "restore"} {
+		for _, failRead := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/failRead=%t", operation, failRead), func(t *testing.T) {
+				e := newCheckoutMoveEnv(t)
+				e.loseReply = func(cmd *leapmuxv1.LayoutCommand) bool {
+					e.noSnapshot = failRead
+					if operation == "move" {
+						return cmd.GetMoveTab().GetTab().GetTabId() == rootTab
+					}
+					return cmd.GetSetTabParent().GetTab().GetTabId() == childTab
+				}
+				out := e.run(t, "id:"+moveSource, movedCheckout, "--archive")
+				require.NotEmpty(t, e.lostKey)
+				report := out.Stdout + out.Stderr
+				assert.Contains(t, report, moveSource)
+				if failRead {
+					assert.NotContains(t, report, "currently in workspace")
+					assert.NotContains(t, report, "absent from both")
+				} else {
+					assert.Contains(t, report, "currently in workspace")
+				}
+				assert.Equal(t, cli.ExitCode(cli.CodeConflict), out.Code)
+				assert.Contains(t, e.log, "move second")
+				assert.NotContains(t, e.log, "archive archive")
+				assert.Contains(t, out.Stdout+out.Stderr, e.created[0].GetWorkspaceId())
+				assert.Regexp(t, "confirm|uncertain|unknown", out.Stdout+out.Stderr)
+				if operation == "move" {
+					assert.Contains(t, report, rootTab)
+					assert.Contains(t, e.log, "move root")
+					assert.NotContains(t, e.log, "move child")
+					assert.NotContains(t, out.Stderr, "did not move")
+				} else {
+					assert.Contains(t, report, childTab)
+					assert.Contains(t, e.log, "link child")
+					assert.NotContains(t, out.Stderr, "no longer belongs")
+				}
+			})
+		}
+	}
 }
 
 func TestWorkspaceMoveCheckout_ArchivesAfterTheLastMove(t *testing.T) {
@@ -523,4 +657,38 @@ func TestWorkspaceMoveCheckout_QuietOutputGivesTheNewWorkspace(t *testing.T) {
 	out := runControlText(t, "workspace", "move-checkout", "--hub", e.url, "id:"+moveSource, movedCheckout, "-q")
 	require.Equal(t, cli.ExitOK, out.Code, out.Stderr)
 	assert.Equal(t, e.created[0].GetWorkspaceId()+"\n", out.Stdout)
+}
+
+func TestWorkspaceMoveCheckout_RequiresMatchingReceipts(t *testing.T) {
+	for _, scenario := range []string{"missing", "empty", "key", "sequence"} {
+		t.Run(scenario, func(t *testing.T) {
+			client, calls := newLayoutSubmitTestClientWithResponder(t, func(request *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+				env := request.Commands[0]
+				result := movedResult("n", 0)
+				result.IdempotencyKey, result.ClientSeq = env.IdempotencyKey, env.ClientSeq
+				switch scenario {
+				case "missing":
+					return &leapmuxv1.ExecuteLayoutCommandsResponse{}, nil
+				case "empty":
+					result.Outcome = nil
+				case "key":
+					result.IdempotencyKey = "other"
+				case "sequence":
+					result.ClientSeq++
+				}
+				return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{result}}, nil
+			})
+			call := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{ClientID: "test:layout"}}
+			move := checkoutMove{layout: call, workspaceID: "dest", tileID: "new-tile"}
+			row := func(id, parent string) *leapmuxv1.LayoutTabRecord {
+				return &leapmuxv1.LayoutTabRecord{Tab: &leapmuxv1.TabIdent{TabId: id, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}, WorkspaceId: moveSource, TileId: "old-tile", ParentTabId: parent}
+			}
+			tree := &tabTree{row: row(rootTab, ""), children: []*tabTree{{row: row(childTab, rootTab), detached: true}}}
+			assert.False(t, move.moveTree(tree))
+			assert.Empty(t, move.moved)
+			assert.Empty(t, move.stayed)
+			assert.Equal(t, []string{rootTab}, move.uncertain)
+			require.Len(t, calls, 1)
+		})
+	}
 }

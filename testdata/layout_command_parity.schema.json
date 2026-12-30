@@ -23,6 +23,10 @@
             "type": "array",
             "items": { "type": "integer", "minimum": 0 }
           },
+          "expectedEffects": {
+            "type": "array",
+            "items": { "type": ["object", "null"] }
+          },
           "expected": { "type": "object" }
         }
       }

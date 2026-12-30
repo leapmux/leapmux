@@ -8,10 +8,11 @@ import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worke
 import { test } from './fixtures'
 import { getTestChannel, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { measureLocationMoves } from './helpers/locationMeasurements'
 import { readAllAgentMessages } from './helpers/nativeMessages'
 import { observeProtocol, protocolSummary } from './helpers/protocolMetrics'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
-import { COARSE_POINTER_METRICS } from './helpers/touch'
+import { COARSE_POINTER_METRICS, PHONE_METRICS } from './helpers/touch'
 import { assistantBubbles, loginViaToken, openWorkspace } from './helpers/ui'
 
 test.use(COARSE_POINTER_METRICS)
@@ -71,6 +72,8 @@ test('measures history replay after two turns', async ({ page, authenticatedWork
 })
 
 test('measures checkout discovery and compact layout across 64 directories', async ({ page, emptyWorkspace, leapmuxServer }, info) => {
+  // Use the same full phone viewport for both directory populations.
+  await page.setViewportSize(PHONE_METRICS.viewport)
   const { hubUrl, adminToken, workerId } = leapmuxServer
   const { workspaceId } = emptyWorkspace
   const channel = await getTestChannel(hubUrl, adminToken)
@@ -115,6 +118,7 @@ test('measures checkout discovery and compact layout across 64 directories', asy
   expect(metrics.peakCheckoutRequests).toBe(1)
   // Priority delivery can precede the batch containing the other 63 directories.
   expect(metrics.requests.ResolveCheckoutRoots).toBeLessThanOrEqual(2)
+  await measureLocationMoves(page, info, leapmuxServer, workspaceId, cli, ids)
 })
 
 test('protocol timing waits for visible chat content', async ({ page }) => {

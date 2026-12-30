@@ -1,9 +1,12 @@
 package lexorank
 
 import (
+	"encoding/json"
+	"os"
 	"slices"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -138,6 +141,42 @@ func TestInsertAt(t *testing.T) {
 				if i > 0 {
 					assert.Less(t, ordered[i-1], position)
 				}
+			}
+		})
+	}
+}
+
+// The frontend checks the same Go-derived ranks before prefix compression.
+func TestInsertAtConformance(t *testing.T) {
+	t.Parallel()
+
+	data, err := os.ReadFile(testutil.RepoPath(t, "testdata", "lexorank_insert_at.json"))
+	require.NoError(t, err)
+	var cases []struct {
+		Name      string
+		Positions []string
+		Spaced    bool
+		Ranks     []string
+		Respaced  map[int][]string
+	}
+	require.NoError(t, json.Unmarshal(data, &cases))
+	require.NotEmpty(t, cases)
+	for _, tc := range cases {
+		t.Run(tc.Name, func(t *testing.T) {
+			t.Parallel()
+			if tc.Spaced {
+				positions, err := Spaced(len(tc.Positions))
+				require.NoError(t, err)
+				require.Equal(t, tc.Positions, positions)
+			}
+			require.Len(t, tc.Ranks, len(tc.Positions)+1)
+			input := slices.Clone(tc.Positions)
+			for index, expected := range tc.Ranks {
+				rank, respaced, err := InsertAt(input, index)
+				require.NoError(t, err)
+				assert.Equal(t, expected, rank, "index %d", index)
+				assert.Equal(t, tc.Respaced[index], respaced, "index %d", index)
+				assert.Equal(t, tc.Positions, input, "index %d", index)
 			}
 		})
 	}

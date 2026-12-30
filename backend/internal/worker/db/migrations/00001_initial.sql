@@ -1,5 +1,11 @@
 -- +goose Up
 
+CREATE TABLE sidebar_location_key (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    key_bytes BLOB NOT NULL CHECK (length(key_bytes) = 32)
+);
+INSERT INTO sidebar_location_key (singleton, key_bytes) VALUES (1, randomblob(32));
+
 CREATE TABLE checkout_pin_payloads (
     owner_user_id TEXT NOT NULL,
     pin_id TEXT NOT NULL,
@@ -2119,3 +2125,4 @@ DROP TABLE IF EXISTS account_objects;
 DROP TABLE IF EXISTS account_store;
 DROP TABLE IF EXISTS scratch_folders;
 DROP TABLE IF EXISTS checkout_pin_payloads;
+DROP TABLE IF EXISTS sidebar_location_key;

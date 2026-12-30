@@ -10,6 +10,7 @@
  */
 import type { BuildNotice } from '~/lib/buildComparison'
 import type { PathFlavor } from '~/lib/paths'
+import type { LocationSortOrder, TabSortOrder } from '~/lib/sidebarSort'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { ResolvedPin } from '~/stores/checkoutPins.store'
 import type { DiffStats, RepoGitStore } from '~/stores/repoGit'
@@ -19,10 +20,11 @@ import { buildNoticeLabels } from '~/lib/buildComparison'
 import { comparePinnedFirst } from '~/lib/layout/state'
 import { basename, cleanPath, detectFlavor, parentDirectory } from '~/lib/paths'
 import { shallowEqualExcept } from '~/lib/shallowEqual'
+import { compareSidebarValue, MANUAL_ORDER } from '~/lib/sidebarSort'
 import { cmpStr } from '~/lib/sync/id'
 import { tildifyForWorker, workerPathFlavor } from '~/lib/workerPaths'
 import { diffStatsFromRepo, hasDiffStats, repoGitView, repoKey } from '~/stores/repoGit'
-import { isSubagentTab, tabKey } from '~/stores/tab.helpers'
+import { isSubagentTab, tabDisplayLabel, tabKey, tabTypeDisplayLabel } from '~/stores/tab.helpers'
 import { isAgentTab, isArtifactViewerTabType, isBrowserTab, isFileTab, isTerminalTab, tabScratchId } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import {
@@ -77,6 +79,10 @@ function isViewerPlaceTab(tab: Tab): boolean {
     || tab.type === TabType.IMAGE
     || tab.type === TabType.ARTIFACTS
     || tab.type === TabType.USAGE
+}
+
+export function isKnownViewer(tab: Tab): boolean {
+  return isViewerPlaceTab(tab) || (isBrowserTab(tab) && !tab.workingDir && (Boolean(tab.url) || tab.offline === true))
 }
 
 /**
@@ -676,21 +682,12 @@ export function isPendingCandidateTab(tab: Tab): boolean {
 export function buildTree(
   tabs: Tab[],
   store: RepoGitStore,
-  tileOrder?: readonly string[],
+  order?: TreeOrder,
   workerInfoFn?: (id: string) => WorkerInfo | null,
   resolvePendingReason?: (workerId: string) => PendingReason,
   pins: readonly ResolvedPin[] = [],
 ): TabTree {
-  const tileIndex = new Map<string, number>()
-  if (tileOrder) {
-    for (let i = 0; i < tileOrder.length; i++) {
-      const tile = tileOrder[i]
-      if (tile !== undefined)
-        tileIndex.set(tile, i)
-    }
-  }
-
-  const sortedTabs = sortTabs(tabs, tileIndex)
+  const sortedTabs = sortTabs(tabs, order?.tabs ?? MANUAL_ORDER)
   // Lineage first: build the workspace-wide forest before assigning Places, so
   // owned children/subagents always follow their root and never spawn ghost groups.
   const roots = nestSubagentTabs(sortedTabs)
@@ -810,7 +807,7 @@ export function buildTree(
     // artifact preview opened from an Artifact tab) has no directory to place
     // it under, so route it to Viewers. Unhydrated tabs (no payload URL and
     // not offline yet) stay in Pending until GetTabPayload supplies workingDir.
-    if (isBrowserTab(tab) && !isOffline && (Boolean(tab.url) || tab.offline)) {
+    if (!isOffline && isKnownViewer(tab)) {
       viewerNodes.push(root)
       continue
     }
@@ -1120,9 +1117,7 @@ export function buildTree(
       kind: 'viewers',
       key: 'viewers',
       displayLabel: 'Viewers',
-      nodes: viewerNodes.toSorted((a, b) =>
-        comparePinnedFirst(a.tab, b.tab)
-        || Number(b.tab.type === TabType.ARTIFACTS) - Number(a.tab.type === TabType.ARTIFACTS)),
+      nodes: viewerNodes,
     })
   }
 
@@ -1147,8 +1142,7 @@ export function buildTree(
 
   return {
     places: [
-      ...checkoutPlaces,
-      ...directoryPlaces,
+      ...orderLocations([...checkoutPlaces, ...directoryPlaces], order?.locations ?? MANUAL_ORDER, order?.manual, workerInfoFn),
       // In the order of the tabs, a pin inside one place would move that place.
       ...scratchPlaces.toSorted((a, b) => a.displayLabel.localeCompare(b.displayLabel) || cmpStr(a.key, b.key)),
       ...unavailable,
@@ -1159,27 +1153,65 @@ export function buildTree(
   }
 }
 
-/**
- * Order tabs by pinned state first, then visual position in the workspace:
- * tile index (top-left first), then LexoRank `position`, then `id`.
- */
-function sortTabs(tabs: Tab[], tileIndex: Map<string, number>): Tab[] {
-  const rank = (tileId: string | undefined): number => {
-    if (!tileId)
-      return Number.POSITIVE_INFINITY
-    const idx = tileIndex.get(tileId)
-    return idx === undefined
-      ? Number.POSITIVE_INFINITY
-      : idx
+export type SidebarLocation = CheckoutPlace | DirectoryPlace
+
+export interface TreeOrder {
+  tabs?: TabSortOrder
+  locations?: LocationSortOrder
+  manual?: ReadonlyMap<string, number>
+}
+
+export function orderLocations(
+  locations: SidebarLocation[],
+  order: LocationSortOrder,
+  manual?: ReadonlyMap<string, number>,
+  workerInfo?: (id: string) => WorkerInfo | null,
+  identity?: (key: string) => string | undefined,
+): SidebarLocation[] {
+  if (order.key === 'checkouts') {
+    if (order.direction === 'asc')
+      return locations
+    const reversed = locations.toReversed()
+    return [...reversed.filter(p => p.kind === 'checkout'), ...reversed.filter(p => p.kind === 'directory')]
   }
+  if (order.key === 'manual' && !manual?.size)
+    return locations
+  const name = (p: SidebarLocation) => basename(p.kind === 'checkout' ? p.repoLabel : p.dir)
+  const branch = (p: SidebarLocation) => p.kind === 'checkout' ? p.branchName ?? undefined : undefined
+  const compare = (a?: string, b?: string) => compareSidebarValue(a, b, order.direction)
+  return locations.toSorted((a, b) => {
+    if (order.key !== 'manual') {
+      const byWorker = order.key === 'worker' ? compare(workerInfo?.(a.workerId)?.name, workerInfo?.(b.workerId)?.name) : 0
+      const byName = byWorker || compare(name(a), name(b)) || compare(branch(a), branch(b))
+      if (byName)
+        return byName
+    }
+    const byRank = (manual?.get(a.key) ?? Infinity) - (manual?.get(b.key) ?? Infinity)
+    if (byRank)
+      return byRank
+    const aId = identity?.(a.key)
+    const bId = identity?.(b.key)
+    if (aId === bId)
+      return 0
+    if (aId === undefined)
+      return 1
+    if (bId === undefined)
+      return -1
+    return cmpStr(aId, bId)
+  })
+}
+
+/** Sorting the input once orders each sibling list without moving a child out of its parent. */
+function sortTabs(tabs: Tab[], { key, direction }: TabSortOrder): Tab[] {
+  const labels = key === 'title' || key === 'type' ? new Map(tabs.map(tab => [tab, tabDisplayLabel(tab)])) : undefined
   return tabs.toSorted((a, b) => {
-    const pinDiff = comparePinnedFirst(a, b)
-    if (pinDiff !== 0)
-      return pinDiff
-    const ra = rank(a.tileId)
-    const rb = rank(b.tileId)
-    if (ra !== rb)
-      return ra - rb
-    return cmpStr(a.position ?? '', b.position ?? '') || cmpStr(a.id, b.id)
+    const pinned = comparePinnedFirst(a, b)
+    if (pinned)
+      return pinned
+    const byType = key === 'type' ? compareSidebarValue(tabTypeDisplayLabel(a.type), tabTypeDisplayLabel(b.type), direction) : 0
+    const byValue = key === 'created'
+      ? compareSidebarValue(a.createdRev, b.createdRev, direction)
+      : labels ? compareSidebarValue(labels.get(a), labels.get(b), direction) : 0
+    return byType || byValue || cmpStr(a.position ?? '', b.position ?? '') || cmpStr(a.id, b.id)
   })
 }

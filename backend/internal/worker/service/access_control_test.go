@@ -550,6 +550,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure, func() proto.Message {
 			return &leapmuxv1.PrepareCheckoutPinRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceResolveSidebarLocationsProcedure, leapmuxv1connect.WorkerPrivateServiceResolveSidebarLocationsProcedure, func() proto.Message {
+			return &leapmuxv1.ResolveSidebarLocationsRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure, func() proto.Message {
 			return &leapmuxv1.ResolveCheckoutPinsRequest{}
 		}},

@@ -53,6 +53,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       workerId?: string
       position?: string
       pinned?: boolean
+      createdRev?: bigint
       parentTabId?: string
       nativeRootAgentId?: string
       attentionMode?: TabAttentionMode
@@ -72,6 +73,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       pinned: at.pinned ?? false,
       workerId: at.workerId ?? 'w1',
       parentTabId: at.nativeRootAgentId ? '' : result.parentTabId,
+      createdRev: at.createdRev ?? 0n,
       parentRev: 0n,
       nativeRootAgentId: at.nativeRootAgentId ?? '',
       attentionMode: result.attentionMode,

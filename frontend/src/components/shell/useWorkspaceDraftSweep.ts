@@ -6,6 +6,7 @@ import type { createLayoutStore } from '~/stores/layout.store'
 import type { createSectionStore } from '~/stores/section.store'
 import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { createEffect, createMemo, untrack } from 'solid-js'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge } from '~/lib/layout'
 import { sameKeys } from '~/lib/sameKeys'
 
@@ -64,11 +65,21 @@ export function useWorkspaceDraftSweep(deps: WorkspaceDraftSweepDeps): void {
       const main = layoutStore.tileOrderFor(id)
       if (!main.length || !layoutStore.hasProjectedTreeFor(id))
         continue
-      const leaves = [
+      const projected = [
         ...main,
         ...floatingWindowStore.getAllTileIdsFor(id),
       ]
-      drafts.reconcileDrafts(id, leaves, tabId => current.tabs[tabId]?.tileId)
+      // A temporary disappearance cannot transfer ownership. A newly created
+      // draft may still belong to the leaf that a pending command created.
+      const leaves = projected.filter(tile => confirmed.nodes[tile]?.kind === NodeKind.LEAF)
+      if (current.nodes !== confirmed.nodes) {
+        const visible = new Set(leaves)
+        for (const node of Object.values(confirmed.nodes)) {
+          if (node.workspaceId === id && node.kind === NodeKind.LEAF && !visible.has(node.nodeId))
+            leaves.push(node.nodeId)
+        }
+      }
+      drafts.reconcileDrafts(id, leaves, tabId => confirmed.tabs[tabId]?.tileId, tile => current.nodes[tile]?.kind === NodeKind.LEAF)
     }
   })
 

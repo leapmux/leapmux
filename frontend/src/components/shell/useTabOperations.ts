@@ -631,8 +631,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     })
   }
 
-  const removeEmptyFloatingWindowForTile = (tileId: string | undefined) =>
-    removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tileId)
+  const removeEmptyFloatingWindowForTile = (tileId: string | undefined, workspaceId: string) =>
+    removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tileId, workspaceId)
 
   // After a tab close empties the focused tile, follow the surviving
   // active tab to its tile. Leaving focus on the now-empty tile would
@@ -683,7 +683,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       try {
         if (tab.workspaceId === getActiveWorkspaceId())
           migrateFocusAfterTabClose(tab.tileId)
-        removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
+        await removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
       }
       catch (error) {
         showWarnToastWithLoggedCause('The viewer closed, but its layout could not be updated.', error)
@@ -706,7 +706,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     try {
       if (placement.workspaceId === getActiveWorkspaceId())
         migrateFocusAfterTabClose(placement.tileId)
-      removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, placement.tileId, placement.workspaceId)
+      await removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, placement.tileId, placement.workspaceId)
     }
     catch (error) {
       showWarnToastWithLoggedCause('The viewer closed, but its layout could not be updated.', error)
@@ -766,7 +766,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     }
     if (!closesInactiveWorkspace) {
       migrateFocusAfterTabClose(tab.tileId)
-      removeEmptyFloatingWindowForTile(tab.tileId)
+      void removeEmptyFloatingWindowForTile(tab.tileId, tab.workspaceId)
     }
     return closeResult
   }
@@ -780,7 +780,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         agentOps.retireAgentTabLocally(child.id)
         emitRemoveTab(TabType.AGENT, child.id)
         migrateFocusAfterTabClose(child.tileId)
-        removeEmptyFloatingWindowForTile(child.tileId)
+        void removeEmptyFloatingWindowForTile(child.tileId, child.workspaceId)
       }
       catch (err) {
         showWarnToast('Failed to close subagent tab', err)

@@ -14,11 +14,11 @@ LeapMux keeps the layout of each workspace. It shows the same layout on [all you
 ## Put two tabs side by side
 
 {{< tip-of-the-day >}}
-Press [[cmd:app.splitTileVertical]] to add a tile on the right, or [[cmd:app.splitTileHorizontal]] to add one below. Then drag a tab onto the tab bar of the new tile.
+After you split a tile with [[cmd:app.splitTileVertical]] or [[cmd:app.splitTileHorizontal]], right-click a tab and choose Move to Tile.
 {{< /tip-of-the-day >}}
 
 1. Click **Split Vertically** at the right end of the tab bar. A new tile opens on the right, with the text "No tabs in this tile."
-2. Drag a tab onto the tab bar of the new tile. To open a new tab there instead, click the tile. It then shows the launcher, which is the form that opens a tab.
+2. Right-click a tab and choose **Move to Tile**. Select the empty tile. To open a new tab there instead, click the tile. It then shows the launcher, which is the form that opens a tab.
 
 The name of a split describes the dividing line:
 
@@ -29,7 +29,7 @@ The name of a split describes the dividing line:
 
 The tabs of the old tile stay in the left or the upper tile. You can split a tile again, up to three levels deep. After that, the tile has no split buttons. A floating window has no such limit.
 
-{{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a tile side by side and then top and bottom, dragging file tabs into the new tiles, popping the agent tab out into a floating window, moving the window to the lower right and making it translucent, docking the tab again by drag, and running the tests in the Quake terminal" caption="Split the tiles, move tabs into them, and float the agent above them." >}}
+{{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a tile side by side and then top and bottom, choosing Move to Tile for two file tabs, popping the agent tab out into a floating window, moving the window to the lower right and making it translucent, docking the tab again with Move to Tile, and running the tests in the Quake terminal" caption="Split the tiles, move tabs into them, and float the agent above them." >}}
 
 A tile that is less than 172 pixels wide has one **`…`** button in place of the others. Its menu opens a new tab, splits or closes the tile, and holds **Make a 2×2 Grid**. It has no command to pop out a tab. Press `⇧⌘O` / `Ctrl+Shift+O` for that.
 
@@ -81,10 +81,10 @@ To put the tab back, click **Pop In to Main Window**, or press the same keys aga
 | Move the window | Drag its title bar. The window snaps to a near border. |
 | Change its size | Drag an edge or a corner |
 | Make it transparent | Scroll with the mouse wheel on its title bar, down to 20% opacity |
-| Show several tabs in it | Drag tabs onto its tab bar, or split it |
+| Show several tabs in it | Choose **Move to Tile** in each tab’s menu and select the window, or split the window |
 | Close it | Click **×** in its title bar. If it has tabs, you choose between **Move Tabs** and **Close N Tabs**. |
 
-When you move the last tab out of a floating window, the window closes.
+When you move the last tab out of a single-tile window, LeapMux closes the window if it stays empty and has no draft. If another tab arrives during the move, the window stays open.
 
 ## Use the launcher in a small tile
 

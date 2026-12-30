@@ -140,6 +140,10 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
       return false
     }
     if (!forceReview && captured.tabs.length === 0) {
+      if (captured.plan?.prepareClose && !await captured.plan.prepareClose())
+        return false
+      if (!isCurrent())
+        return false
       const result = await commitTabTopology(deps, captured.topology, captured.tabs, captured.plan)
       if (result.status !== 'stale') {
         if (result.error)
@@ -168,6 +172,15 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         setCloseTree(null)
         resolve(closed)
       }
+      const moveFor = (captured: Captured) => {
+        const move = captured.plan?.onMove
+        return move && (() => {
+          if (isCurrent() && current === captured) {
+            finish(false)
+            move()
+          }
+        })
+      }
       const updateReview = (review: CloseTabTreeReview) =>
         setCloseTree(previous => previous?.kind === 'close'
           ? { ...previous, review }
@@ -185,8 +198,13 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             : 'The original close target is no longer available.')
           return undefined
         }
+        const review = await buildReview(replacement, true)
+        if (!isCurrent())
+          return undefined
         current = replacement
-        updateReview(await buildReview(current, true))
+        setCloseTree(previous => previous?.kind === 'close'
+          ? { ...previous, review, move: moveFor(replacement) }
+          : previous)
         refreshRequired = isPinBlocked(current)
         // The dialog shows its own alert for a pinned tab.
         return refreshRequired
@@ -197,14 +215,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
         kind: 'close',
         review: initialReview,
         cancel: () => finish(false),
-        ...(structure?.onMove
-          ? {
-              move: () => {
-                finish(false)
-                structure.onMove?.()
-              },
-            }
-          : {}),
+        move: moveFor(current),
         push: async (row, selection) => {
           if (!selection.selectionId)
             return 'The reviewed push selection is unavailable.'
@@ -306,6 +317,12 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           const worktreeOf = (tabId: string) => keptTabIds.has(tabId) && !removedTabIds.has(tabId)
             ? KEEP_WORKTREE
             : NO_WORKTREE_CHOICE
+          if (current.plan?.prepareClose && !await current.plan.prepareClose())
+            return undefined
+          if (!isCurrent()) {
+            finish(false)
+            return undefined
+          }
           const outcome = await commitTabTopology(deps, current.topology, current.tabs, current.plan, worktreeOf, {
             excludeTabIds: removedTabIds,
             showUndoToast: false,
@@ -440,7 +457,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
             if (tab.type === TabType.AGENT)
               deps.retireAgentTabLocally(tab.id)
             if (tab.tileId)
-              removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
+              void removeEmptyFloatingWindow(layoutStore, floatingWindowStore, view, tab.tileId, tab.workspaceId)
             finish(true)
             return undefined
           },

@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fakeLocator } from '~/test-support/fakeLocator'
-import { boxCenter, dragSidebarLeafTo, mouseDragOnto } from './drag'
+import { boxCenter, dragSidebarLeafTo, mouseDragOnto, rowPoint } from './drag'
 
 vi.mock('./ui', () => ({
   boxOf: async (locator: { box: { x: number, y: number, width: number, height: number } }) => locator.box,
@@ -362,4 +362,11 @@ describe('dragSidebarLeafTo', () => {
       buttons: 0,
     })
   })
+})
+
+it('preserves fractional row coordinates and rejects points outside the row', async () => {
+  const row = { box: { x: 50, y: 0.5, width: 100, height: 28 } } as unknown as Locator
+  expect(await rowPoint(row, 0.25)).toEqual({ x: 100, y: 7.5 })
+  for (const fraction of [-0.5, 1, NaN])
+    await expect(rowPoint(row, fraction)).rejects.toThrow(RangeError)
 })

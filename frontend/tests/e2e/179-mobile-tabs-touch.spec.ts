@@ -6,39 +6,58 @@ import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { motion } from '~/styles/tokens'
 import { test } from './fixtures'
-import { openAgentViaAPI } from './helpers/api'
+import { listWorkersViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { fixtureService, gatewayCommand, hasIsolatedGatewaySuite, withHermesGatewayFixture } from './helpers/hermesGatewayFixture'
 import { prepareGatewayFleet } from './helpers/hermesGatewayUI'
 import { readNativeQueueState } from './helpers/nativeInputQueueIdle'
+import { withNativeWorker } from './helpers/nativeWorker'
 import { expectRestartFits, expectRestartThemes, inspectRoot, observeRestartAttempts, restartDialog } from './helpers/restart'
 import { retryUntilPass } from './helpers/retryUntilPass'
+import { createTestDirectory } from './helpers/runDirectory'
 import { sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, getTerminalInputLog } from './helpers/terminal'
 import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
-import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, createEmptyWorkspace, openAppAs, openTerminalViaUI, queuePauseButton, sendMessage, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
-import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { appMenuTrigger, assistantBubbles, branchGroupRow, chatScrollContainer, composerEditor, createEmptyWorkspace, expectSidebarBadgeAtRight, loginViaToken, openAppAs, openTerminalViaUI, openWorkspace, queuePauseButton, sendMessage, sidebarLeaves, sidebarSectionHeader, stableBox, visibleLauncher, waitForActiveTabContext, workspaceRow } from './helpers/ui'
+import { listTabsForWorkspace, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
+import { createGitRepo } from './helpers/worktree'
 
 /**
  * The mobile tab UI and the touch drag model.
  *
- * On phones the horizontal strip is replaced by a chip that opens a bottom
- * sheet listing every tab; reordering there (and in the desktop strip on a
- * touch-only tablet) starts from a dedicated drag grip — never from a
- * hold-then-drag on the row body, which now belongs to the scroller and the
- * 500ms context menu. These specs drive REAL touch input (see
- * ./helpers/touch.ts for why synthesized PointerEvents cannot).
+ * The sheet and strip select tabs. Only the sidebar offers grips for touch reordering.
+ * A swipe elsewhere scrolls the list and a long press opens the row menu.
  *
  * The `workspace` fixture seeds one initial agent tab, and where a new tab
  * lands in the order is the app's business — so these specs never assert
  * absolute counts or a starting order. They find their own titled tabs and
  * compare ORDER.
  */
+
+async function reorderWithGrip(page: Page, rows: Locator) {
+  const source = rows.filter({ hasText: 'Alpha' })
+  const destination = rows.filter({ hasText: 'Beta' })
+  // The short phone drawer can clip the bottom quarter below Archived.
+  await destination.scrollIntoViewIfNeeded()
+  const grip = source.getByTestId('sidebar-tab-drag-handle')
+  const box = await stableBox(grip)
+  expect(box.width).toBe(36)
+  expect(box.height).toBe(36)
+  const target = await stableBox(destination)
+  await touchDragGripOnto({
+    page,
+    grip: { x: box.x + box.width / 2, y: box.y + box.height / 2 },
+    target: { x: target.x + target.width / 2, y: target.y + target.height * 0.875 },
+    draggedRow: source,
+    draggingClass: /leafDragging/,
+    beforeRelease: () => expect(destination).toHaveAttribute('data-insert', 'after'),
+  })
+}
 
 /** Open two titled agent tabs through the API. */
 async function openTwoAgentTabs(server: AgentServer, workspaceId: string) {
@@ -171,7 +190,10 @@ test.describe('mobile tab sheet (phone)', () => {
     await page.locator('[data-testid="workspace-new-workspace"]:visible').first().tap()
     const launcher = visibleLauncher(page)
     await expect(launcher.getByTestId('launcher-new-workspace-note')).toBeVisible()
-    await expect(launcher.getByTestId('draft-greeting')).toBeInViewport()
+    // The prompt can take focus before the check and scroll the greeting out of view.
+    const greeting = launcher.getByTestId('draft-greeting')
+    await greeting.scrollIntoViewIfNeeded()
+    await expect(greeting).toBeInViewport()
     const start = launcher.getByTestId('launch-agent')
     await start.scrollIntoViewIfNeeded()
     await expect(start).toBeInViewport()
@@ -188,12 +210,123 @@ test.describe('mobile tab sheet (phone)', () => {
     await expect(chip).toHaveAttribute('aria-expanded', 'true')
     const draft = page.getByTestId('tab-sheet').getByRole('tab', { name: 'Keep this launch local', selected: true })
     await expect(draft).toBeInViewport()
+    await expect(page.getByTestId('tab-sheet-arrange')).toHaveCount(0)
     await draft.tap()
     await expect(prompt).toHaveText('Keep this launch local')
     await expect(page.getByTestId('tab')).toHaveCount(0)
   })
 
-  test('touch drag from a sheet grip reorders; a press on the row body does not', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('scrolls a long drawer outside aligned grips without moving tabs', async ({ page, emptyWorkspace, leapmuxServer }, info) => {
+    const { workspaceId } = emptyWorkspace
+    const { workerId, hubUrl, adminToken } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    await page.setViewportSize({ width: 390, height: 740 })
+    const ids: string[] = []
+    for (let n = 0; n < 20; n++) {
+      const dir = join(leapmuxServer.dataDir, workspaceId, String(Math.floor(n / 5)))
+      mkdirSync(dir, { recursive: true })
+      const tab = await runCLI(cli, ['terminal', 'open', '--worker', workerId, '--workspace', workspaceId, '--dir', dir, '--title', `Detailed terminal entry with a very long title ${n}`]) as { id: string }
+      ids.push(tab.id)
+    }
+    const [root, parent, child] = ids as [string, string, string, ...string[]]
+    await runCLI(cli, ['tab', 'set-parent', parent, root])
+    await runCLI(cli, ['tab', 'set-parent', child, parent])
+    await withNativeWorker(leapmuxServer, { dataDirPrefix: 'drawer-pin-worker', workerName: 'Drawer pin Worker' }, async ({ workerId: pinWorkerId }, stop) => {
+      const repo = createGitRepo(createTestDirectory('drawer-pin-'), 'offline-checkout')
+      const checkoutTab = await runCLI(cli, [
+        'terminal',
+        'open',
+        '--worker',
+        pinWorkerId,
+        '--workspace',
+        workspaceId,
+        '--dir',
+        repo,
+        '--title',
+        'Pin this checkout',
+      ]) as { id: string }
+      const drawer = page.getByRole('button', { name: 'Toggle Workspaces' })
+      await loginViaToken(page, adminToken)
+      await openWorkspace(page, workspaceId)
+      await drawer.tap()
+      const checkout = branchGroupRow(page, workspaceId)
+      await expect(checkout).toContainText('offline-checkout')
+      await checkout.click({ button: 'right' })
+      await page.getByRole('menuitem', { name: 'Pin Checkout', exact: true }).click()
+      const pin = checkout.getByRole('img', { name: 'Pinned', exact: true })
+      await expect(pin).toBeVisible()
+      await runCLI(cli, ['tab', 'close', checkoutTab.id])
+      const leaves = sidebarLeaves(page, workspaceId)
+      const leaf = (id: string) => leaves.and(page.locator(tabIdSelector(id)))
+      await expect(leaf(checkoutTab.id)).toHaveCount(0)
+      await expect(leaf(child)).toHaveAttribute('data-parent-tab-id', parent)
+      await leaf(root).tap()
+      await drawer.tap()
+      await expect(leaf(root)).toHaveAttribute('data-active', 'true')
+      await runCLI(cli, ['terminal', 'send', child, 'printf "\\a"', '--key', 'enter'])
+      const dot = leaf(child).getByTestId('sidebar-tab-notification')
+      await expect(dot).toBeVisible()
+      const section = sidebarSectionHeader(page, 'workspaces_in_progress')
+      const list = section.getByTestId('sidebar-section-scroll')
+      await stop()
+      await retryUntilPass(async () => {
+        expect((await listWorkersViaAPI(hubUrl, adminToken)).find(worker => worker.id === pinWorkerId)?.online).toBe(false)
+      })
+      const offline = checkout.getByText('Offline', { exact: true })
+      await expect(offline).toBeVisible()
+      await expect(pin).toBeVisible()
+      const workspace = workspaceRow(page, workspaceId)
+      const workspaceGrip = workspace.getByTestId('workspace-drag-handle')
+      const checkoutGrip = checkout.getByTestId('sidebar-location-drag-handle')
+      const childGrip = leaf(child).getByTestId('sidebar-tab-drag-handle')
+      await expectSidebarBadgeAtRight(workspace, workspace.locator('[data-tab-count="20"]'), workspaceGrip)
+      await expectSidebarBadgeAtRight(checkout, offline, checkoutGrip)
+      await expectSidebarBadgeAtRight(leaf(child), dot.locator('..'), childGrip)
+      const label = leaf(child).getByTestId('sidebar-tab-label')
+      expect(await label.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+      const labelBox = await stableBox(label)
+      expect(labelBox.x + labelBox.width).toBeLessThan((await stableBox(dot)).x)
+
+      await expect(leaves).toHaveCount(20)
+      await expect(section.getByTestId('sidebar-location-drag-handle')).toHaveCount(5)
+      const grips = list.locator('[data-drag-handle]:visible')
+      const column = await stableBox(workspaceGrip)
+      const geometry = await grips.evaluateAll(elements => elements.map((el) => {
+        const box = el.getBoundingClientRect()
+        const overlaps = Array.from(el.parentElement!.querySelectorAll('button')).some((button) => {
+          const rect = button.getBoundingClientRect()
+          return rect.width > 0 && rect.right > box.left && !button.contains(el) && !el.contains(button)
+        })
+        const icon = el.querySelector('svg')!.getBoundingClientRect()
+        return { x: box.x, width: box.width, height: box.height, centerOffset: icon.x + icon.width / 2 - (box.x + box.width / 2), iconWidth: icon.width, overlaps }
+      }))
+      expect(geometry.length).toBeGreaterThanOrEqual(26)
+      for (const grip of geometry)
+        expect(grip).toEqual({ x: column.x, width: 36, height: 36, centerOffset: 0, iconWidth: 14, overlaps: false })
+      await info.attach('phone drawer', { body: await page.screenshot(), contentType: 'image/png' })
+      const positions = async () => (await listTabsForWorkspace(hubUrl, adminToken, workspaceId)).map(row => [row.tab?.tabId, row.position, row.parentTabId])
+      const original = await positions()
+      const start = await list.evaluate(el => el.scrollTop)
+      const swipeLabel = leaves.nth(3).getByTestId('sidebar-tab-label')
+      await expect(swipeLabel).toBeInViewport()
+      const point = await boxCenter(swipeLabel)
+      const finger = await touchDown(page, point.x, point.y)
+      try {
+        for (let step = 1; step <= 5; step++) {
+          await finger.moveTo(point.x, point.y - 24 * step)
+          expect(await page.getByTestId('sidebar-drag-preview').count()).toBe(0)
+        }
+        await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(start)
+        expect(await page.getByTestId('sidebar-drag-preview').count()).toBe(0)
+      }
+      finally {
+        await finger.end()
+      }
+      expect(await positions()).toEqual(original)
+    })
+  })
+
+  test('reorders from the sidebar after a sheet swipe preserves order', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     await openTwoAgentTabs(leapmuxServer, authenticatedWorkspace.workspaceId)
     const rows = await openSheet(page)
     const alphaRow = rows.filter({ hasText: 'Alpha' })
@@ -208,21 +341,20 @@ test.describe('mobile tab sheet (phone)', () => {
     await swipe.end()
     expect(await rows.allTextContents()).toEqual(before)
 
-    // A press on the GRIP travels: that is the one touch surface that drags.
-    // Dropping Alpha ONTO Beta inserts Alpha at Beta's slot in the reordered
-    // list — which lands it AFTER Beta, from any starting order. Polled: the
-    // reorder lands when the store confirms it, which can be after the lift.
-    const grip = alphaRow.locator('[data-drag-handle]')
-    const gripBox = (await grip.boundingBox())!
-    const targetBox = (await rows.filter({ hasText: 'Beta' }).boundingBox())!
-    await touchDragGripOnto({
-      page,
-      grip: { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
-      target: { x: targetBox.x + targetBox.width / 2, y: targetBox.y + targetBox.height / 2 },
-      draggedRow: alphaRow,
-      draggingClass: /tabDragging/,
-    })
-    await expectRowBefore(rows, 'Beta', 'Alpha')
+    await expect(rows.locator('[data-drag-handle]')).toHaveCount(0)
+    await test.info().attach('sheet arrangement', { body: await page.screenshot(), contentType: 'image/png' })
+    await page.getByTestId('tab-sheet-arrange').tap()
+    const leaves = sidebarLeaves(page, authenticatedWorkspace.workspaceId)
+    await expect(leaves.and(page.locator('[data-active="true"]')).first()).toBeInViewport()
+    await reorderWithGrip(page, leaves)
+    await expectRowBefore(leaves, 'Beta', 'Alpha')
+    const menu = sidebarSectionHeader(page, 'workspaces_in_progress')
+    await menu.getByTestId('sidebar-section-menu-workspaces_in_progress').tap()
+    await menu.getByTestId('sidebar-sort-tab').tap()
+    const panel = menu.getByTestId('sidebar-sort-tab-panel')
+    await expect(panel.getByTestId('tab-sort-key-manual')).toBeInViewport()
+    await expect(menu.getByTestId('sidebar-sort-workspace')).toHaveCount(0)
+    await test.info().attach('phone tab sorting', { body: await page.screenshot(), contentType: 'image/png' })
   })
 
   test('a long press on a sheet row body opens its menu, not an unintended drag', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -477,7 +609,8 @@ test.describe('mobile tab sheet (phone)', () => {
 test.describe('mobile drawers (phone)', () => {
   test.use(COARSE_POINTER_METRICS)
 
-  test('the workspace grip follows the title and leaves the chevron at the indent edge', async ({ page, authenticatedWorkspace }) => {
+  test('the workspace grip follows the title and leaves the chevron at the indent edge', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    await openAgentViaAPI(leapmuxServer, authenticatedWorkspace.workspaceId, undefined, { title: 'Sibling' })
     await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
 
     const row = workspaceRow(page, authenticatedWorkspace.workspaceId)
@@ -518,6 +651,11 @@ test.describe('mobile drawers (phone)', () => {
     expect(geometry, 'the workspace chevron, title, and grip').not.toBeNull()
     expect(geometry!.chevron.right).toBeLessThanOrEqual(geometry!.title.left)
     expect(geometry!.title.right).toBeLessThanOrEqual(geometry!.grip.left)
+    const handle = await stableBox(grip)
+    const leaf = await stableBox(sidebarLeaves(page, authenticatedWorkspace.workspaceId).first().getByTestId('sidebar-tab-drag-handle'))
+    expect(handle.width).toBe(36)
+    expect(handle.height).toBe(36)
+    expect(Math.abs(handle.x - leaf.x)).toBeLessThanOrEqual(0.5)
   })
 
   test('hides the workspace list tab close button on coarse pointers and closes the drawer when selecting a tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -566,7 +704,6 @@ test.describe('mobile drawers (phone)', () => {
     const gripBox = await stableBox(grip)
     // Chromium redirects a touch just outside the grip to the grip. Leave one grip width of clearance.
     await touchTap(page, { x: gripBox.x - gripBox.width, y: gripBox.y + gripBox.height / 2 })
-
     await expect(leaves).toHaveCount(countBefore)
     await expect(keepLeaf).toHaveAttribute('data-active', 'true')
     await expect(keepLeaf.getByTestId('workspace-tab-close')).toBeHidden()
@@ -1264,7 +1401,7 @@ test.describe('tablet touch (desktop layout)', () => {
     hasTouch: true,
   })
 
-  test('a mouse drag from the tab body reorders (the desktop regression guard)', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('keeps the strip order during a mouse drag', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     await openTwoAgentTabs(leapmuxServer, authenticatedWorkspace.workspaceId)
 
     await expect(page.getByTestId('tab-list')).toBeVisible()
@@ -1275,26 +1412,13 @@ test.describe('tablet touch (desktop layout)', () => {
     await expect(betaTab).toBeVisible()
     expect(await textIndex(tabs, 'Alpha')).not.toBe(await textIndex(tabs, 'Beta'))
 
-    // The mouse-only activators' path — the whole reason the row body keeps
-    // guarded activators at all. Press the tab's MIDPOINT: a short title
-    // makes the tab narrower than a fixed offset (an earlier `x + 60`
-    // pressed the tab's NEIGHBOR), and the `tabDragging` class is the
-    // activation oracle — a press that never claims the pointer fails
-    // HERE, not as a mysteriously unchanged order later. The class must also
-    // go away on the lift: a press whose pointerup the pipeline lost would
-    // leave the row lifted and the reorder would never be attempted.
-    //
-    // Every window of the gesture ends on a STATE, never on a timer: see
-    // `mouseDragOnto` in ./helpers/drag.ts.
+    const before = await tabs.allTextContents()
     await mouseDragOnto(page, {
       from: await boxCenter(alphaTab),
       to: await boxCenter(betaTab),
-      dragged: { row: alphaTab, draggingClass: /tabDragging/ },
+      beforeRelease: () => expect(page.getByTestId('sidebar-drag-preview')).toHaveCount(0),
     })
-    // Dropping Alpha ONTO Beta inserts it at Beta's slot — landing AFTER
-    // Beta, whatever else the strip holds. Polled: the reorder lands when
-    // the store confirms it, which can be after mouse.up returns.
-    await expectRowBefore(tabs, 'Beta', 'Alpha')
+    expect(await tabs.allTextContents()).toEqual(before)
   })
 
   test('a touch drag from a grip reorders', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
@@ -1308,20 +1432,8 @@ test.describe('tablet touch (desktop layout)', () => {
     await expect(betaTab).toBeVisible()
     expect(await textIndex(tabs, 'Alpha')).not.toBe(await textIndex(tabs, 'Beta'))
 
-    const grip = alphaTab.locator('[data-drag-handle]')
-    await expect(grip).toBeVisible()
-    const gripBox = (await grip.boundingBox())!
-    const betaBox = (await betaTab.boundingBox())!
-    await touchDragGripOnto({
-      page,
-      grip: { x: gripBox.x + gripBox.width / 2, y: gripBox.y + gripBox.height / 2 },
-      target: { x: betaBox.x + betaBox.width / 2, y: betaBox.y + betaBox.height / 2 },
-      draggedRow: alphaTab,
-      draggingClass: /tabDragging/,
-    })
-    // Dropping Alpha ONTO Beta inserts it at Beta's slot — landing AFTER
-    // Beta, from any starting order. Polled: the reorder lands when the
-    // store confirms it, which can be after the lift.
+    await expect(tabs.locator('[data-drag-handle]')).toHaveCount(0)
+    await reorderWithGrip(page, sidebarLeaves(page, authenticatedWorkspace.workspaceId))
     await expectRowBefore(tabs, 'Beta', 'Alpha')
   })
 
@@ -1336,8 +1448,6 @@ test.describe('tablet touch (desktop layout)', () => {
     await expect(betaTab).toBeVisible()
 
     // Select Alpha explicitly so we know which tab is active and which is inactive.
-    // Target the <button role="tab"> body rather than the outer group's center,
-    // which lands on the 24 px coarse-pointer DragHandle when inactive tabs shrink.
     await alphaTab.getByRole('tab').tap()
     await expect(alphaTab).toHaveAttribute('aria-selected', 'true')
     await expect(betaTab).toHaveAttribute('aria-selected', 'false')

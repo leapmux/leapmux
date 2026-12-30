@@ -15,7 +15,7 @@ import { createGitRepo, git } from './helpers/worktree'
 
 async function groupByRepository(page: Page): Promise<void> {
   const header = sidebarSectionHeader(page, 'workspaces_in_progress')
-  await clickRowMenuItem(null, header.getByTestId('sidebar-section-menu-workspaces_in_progress'), page.getByTestId('sidebar-sort-by').filter({ visible: true }))
+  await clickRowMenuItem(null, header.getByTestId('sidebar-section-menu-workspaces_in_progress'), page.getByTestId('sidebar-sort-workspace').filter({ visible: true }))
   await page.getByTestId('workspace-group-by-repository').click()
   await page.keyboard.press('Escape')
   await page.keyboard.press('Escape')

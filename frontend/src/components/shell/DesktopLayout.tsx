@@ -26,6 +26,7 @@ import {
 import { trailingDebounce } from '~/lib/debounce'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './AppShell.css'
+import { DraftLauncherLayer } from './DraftLauncherLayer'
 import { TilingLayout } from './TilingLayout'
 import { useWindowPointerDrag } from './windowPointerDrag'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
@@ -588,18 +589,20 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
                           : 'false'}
                         inert={!isActive()}
                       >
-                        <Show when={props.layoutStore.rootForWorkspace(wsId)}>
-                          {root => (
-                            <TilingLayout
-                              root={root()}
-                              renderTile={tileId => props.renderTile(tileId, wsId)}
-                              onRatioChange={props.onRatioChange}
-                              {...(props.onGridRatiosChange !== undefined
-                                ? { onGridRatiosChange: props.onGridRatiosChange }
-                                : {})}
-                            />
-                          )}
-                        </Show>
+                        <DraftLauncherLayer>
+                          <Show when={props.layoutStore.rootForWorkspace(wsId)}>
+                            {root => (
+                              <TilingLayout
+                                root={root()}
+                                renderTile={tileId => props.renderTile(tileId, wsId)}
+                                onRatioChange={props.onRatioChange}
+                                {...(props.onGridRatiosChange !== undefined
+                                  ? { onGridRatiosChange: props.onGridRatiosChange }
+                                  : {})}
+                              />
+                            )}
+                          </Show>
+                        </DraftLauncherLayer>
                       </div>
                     )
                   }}

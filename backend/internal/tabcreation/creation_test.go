@@ -57,6 +57,34 @@ func TestValidate(t *testing.T) {
 			require.Error(t, Validate(c, leapmuxv1.TabType_TAB_TYPE_FILE))
 		})
 	}
+	for _, insertion := range []leapmuxv1.TabInsertion{leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER} {
+		self := validCreation()
+		self.Placement.Insertion = insertion
+		self.Placement.RelativeTabId = self.TabId
+		require.Error(t, Validate(self, leapmuxv1.TabType_TAB_TYPE_FILE))
+	}
+	for _, insertion := range []leapmuxv1.TabInsertion{leapmuxv1.TabInsertion_TAB_INSERTION_FIRST, leapmuxv1.TabInsertion_TAB_INSERTION_LAST, leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER} {
+		c := validCreation()
+		c.Placement.Insertion = insertion
+		c.Placement.PreferRelativeTab = true
+		require.Error(t, Validate(c, leapmuxv1.TabType_TAB_TYPE_AGENT))
+		c.Placement.RelativeTabId = c.TabId
+		require.Error(t, Validate(c, leapmuxv1.TabType_TAB_TYPE_AGENT))
+		c.Placement.RelativeTabId = "peer"
+		err := Validate(c, leapmuxv1.TabType_TAB_TYPE_AGENT)
+		if insertion == leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE || insertion == leapmuxv1.TabInsertion_TAB_INSERTION_AFTER {
+			require.NoError(t, err)
+		} else {
+			require.Error(t, err)
+		}
+	}
+	guarded := validCreation()
+	guarded.Placement.ExpectedLeafRev = proto.Uint64(0)
+	require.Error(t, Validate(guarded, leapmuxv1.TabType_TAB_TYPE_AGENT))
+	guarded.Placement.ExpectedLeafRev = proto.Uint64(1)
+	require.NoError(t, Validate(guarded, leapmuxv1.TabType_TAB_TYPE_AGENT))
+	guarded.Placement.Destination = &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}}
+	require.Error(t, Validate(guarded, leapmuxv1.TabType_TAB_TYPE_AGENT))
 	boundary := validCreation()
 	boundary.TabId = strings.Repeat("x", MaxTabIDBytes)
 	require.NoError(t, Validate(boundary, leapmuxv1.TabType_TAB_TYPE_FILE))
@@ -121,6 +149,20 @@ func TestValidTabID(t *testing.T) {
 }
 
 func TestFingerprint(t *testing.T) {
+	creation := validCreation()
+	creation.Placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+	creation.Placement.RelativeTabId = "peer"
+	seen := map[string]bool{}
+	for _, prefer := range []bool{false, true} {
+		creation.Placement.PreferRelativeTab = prefer
+		for _, rev := range []*uint64{nil, proto.Uint64(1), proto.Uint64(2)} {
+			creation.Placement.ExpectedLeafRev = rev
+			fingerprint, err := Fingerprint(creation)
+			require.NoError(t, err)
+			require.False(t, seen[string(fingerprint)])
+			seen[string(fingerprint)] = true
+		}
+	}
 	original := &leapmuxv1.OpenAgentRequest{Creation: validCreation(), Launch: &leapmuxv1.AgentLaunch{Options: map[string]string{"model": "one", "effort": "high"}}}
 	reordered := &leapmuxv1.OpenAgentRequest{Creation: proto.CloneOf(original.Creation), Launch: &leapmuxv1.AgentLaunch{Options: map[string]string{"effort": "high", "model": "one"}}}
 	first, err := Fingerprint(original)

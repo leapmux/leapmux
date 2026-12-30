@@ -3,7 +3,7 @@ title: "ワークスペースを管理する"
 description: "ワークスペースを作成する、サイドバーでタブを見つける、リポジトリ別にまとめる、フォルダーをピン留めする、1つのワークスペースを複数のデバイスで使う方法を説明します。"
 type: docs
 weight: 1
-source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
+source_blob: 7eee982d8486bbd0aed7d49de821ff8d8370e968
 ---
 
 **ワークスペース**は、機能の開発やバグの修正など、1つの作業で使うタブをまとめたものです。タブごとに、自分のどのマシンのどのフォルダーでも使えます。このページでは、ワークスペースを作成する方法、その中でタブを見つける方法、サイドバーを整理する方法を説明します。
@@ -34,7 +34,7 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 - **プロジェクトなしで作成する:** **New Scratch Agent**または**New Scratch Terminal**を選択してください。この場合、ランチャーは[スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)を使います。**Workspaces**の横にある箱のアイコンのボタンは、**New Scratch Agent**と同じ動作をします。サイドバーの幅が広い場合、このボタンには**Scratch**と表示されます。
 - **スケジュールまたはチェックで実行する:** **New Automation…**\ を選択し、専用のワークスペースを持つ[オートメーション](/docs/automations/)を作成します。
 
-{{< screenshot src="workspace-section-menu" alt="Workspacesセクションのメニュー。New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace Inの下のリポジトリ、Filter Workspaces、Compact Indentation、Sort By、Collapse All、Expand All、Locate Active Tab、Memory…がある画面" caption="Workspacesの横にあるメニューです。" >}}
+{{< screenshot src="workspace-section-menu" alt="Workspacesセクションのメニュー。New Workspace、New Scratch Agent、New Scratch Terminal、New Automation…、New Workspace Inの下のリポジトリ、Filter Workspaces、Compact Indentation、ワークスペース・チェックアウトとフォルダー・タブの並べ替えの選択肢、Collapse All、Expand All、Locate Active Tab、Memory…がある画面" caption="Workspacesの横にあるメニューです。" >}}
 
 ## サイドバーで目的の項目を見つける {#find-your-way-in-the-sidebar}
 
@@ -62,17 +62,33 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 | ワークスペースを常に一番上に表示する | ワークスペースのメニューで**Pin Workspace**を選択します。 |
 | 行のメニューを開く | **`⋯`**\ をクリックするか、行を右クリックします。 |
 | 今は必要のないワークスペースを隠す | **Workspaces**のメニューで**Filter Workspaces**を選択し、タイトル（**Group by Repository**がオンの場合はリポジトリ名）の一部を入力します。 |
-| 順序を変更する | **Workspaces**のメニューで**Sort By**を選択します。 |
+| 順序を変更する | **Workspaces**の横にあるメニューを開き、**Sort By**の下で階層を選択します。 |
 | タイトルの表示幅を広げる | **Workspaces**のメニューで**Compact Indentation**を選択します。**Files**の表示も変わります。 |
 | 作業が終わったワークスペースを片付ける | [アーカイブまたは削除します](/docs/workspace/archive-and-delete/)。 |
 
 **Workspaces**の見出しの下の一覧には、すべてのワークスペースの[対応が必要なタブ](/docs/workspace/attention/)が表示されます。
 
-ワークスペースを自分で決めた順序に並べるには、**Sort By → Manual**のままにして、行をドラッグしてください。フィルターまたはほかの並べ替え順が有効な間は、行を別の位置にドラッグできません。ピン留めしたワークスペースは、常にほかのワークスペースの上に表示されます。
+### 行を並べ替える {#arrange-the-rows}
+
+**Workspaces**または**Archived**の横にある\ **`⋯`**\ メニューを開き、**Sort By**の下で階層を選択してください。初期状態では、どの階層も**Manual**になっています。
+
+| 階層 | 並べ替えの対象 | そのほかの選択肢 |
+| --- | --- | --- |
+| **Workspaces** | 同じセクション・同じグループ内のワークスペース（ピン留めしたワークスペースが先頭） | **Name**、**Recently active**、**Created** |
+| **Checkouts and Folders** | 同じワークスペース内の場所（ピン留めした空の場所を含む） | **Checkouts first**、**Name**、**Worker** |
+| **Tabs** | 同じ場所または同じ親タブの下にあるタブ（ピン留めしたタブが先頭） | **Title**、**Type**、**Created** |
+
+たとえば、**Tabs**で**Title**を選択し、**Checkouts and Folders**は**Manual**のままにしておきます。フォルダーをチェックアウトの上にドラッグすると、そのフォルダー内のタブも一緒に移動し、アルファベット順が維持されます。タブのタイルとフォルダーも変わりません。
+
+タッチスクリーンでは、行の右端にあるドラッグハンドルをドラッグしてください。スクロールするには、ラベルをスワイプしてください。キーボードでは、行にフォーカスを移して`⌥↑`または`⌥↓` / `Alt+↑`または`Alt+↓`を押してください。ワークスペースを移動するには、先にフィルターを解除してください。フィルターが有効な間でも、表示されているワークスペース内で[タブの順序を変更](/docs/workspace/tabs/#move-a-tab)できます。
+
+場所を並べ替えるまでは、LeapMuxはチェックアウトをフォルダーより先に表示します。一度並べ替えた後は、新しい場所は末尾に追加されます。ブランチを切り替えても、チェックアウトの位置は変わりません。ピン留めされていない場所は、最後の最上位タブがなくなると消えます。
+
+アーカイブしたワークスペースを開いた状態では、場所とタブの順序を変更できます。タブの親タブ、ピン留め、タイル、ワークスペースは変更できません。行を並べ替えても、エージェント、ターミナル、オートメーションは停止したままです。
 
 ## ワークスペースをリポジトリ別にまとめる {#group-the-workspaces-by-repository}
 
-ワークスペースをリポジトリごとにまとめて表示するには、**Workspaces**の横にある\ **`⋯`**\ メニューを開き、**Sort By → Group by Repository**を選択してください。
+ワークスペースをリポジトリごとにまとめて表示するには、**Workspaces**の横にある\ **`⋯`**\ メニューを開き、**Sort By**の下で**Workspaces → Group by Repository**を選択してください。
 
 {{< screenshot src="workspaces-by-repository" alt="リポジトリごとのグループと、その下にあるSeveral repositoriesとNo repositoryの各グループを表示したサイドバー" caption="各ワークスペースは、使っているリポジトリのグループに表示されます。" >}}
 
@@ -103,14 +119,14 @@ source_blob: 94f78e10dd1325eae6e97c46e8b91a471c0750c9
 
 ## 1つのワークスペースを複数のデバイスで使う {#use-a-workspace-on-several-devices}
 
-自分のアカウントで同じHubにサインインしているすべてのブラウザーとすべてのLeapMux Desktopに、同じワークスペースが表示されます。1台のデバイスで行った変更は、すぐにほかのデバイスにも表示されます。2台のデバイスが同じ項目を同時に変更した場合は、後の変更が残ります。
+自分のアカウントで同じHubにサインインしているすべてのブラウザーとすべてのLeapMux Desktopに、同じワークスペースが表示されます。Hubは手動の並び順を共有します。デバイスごとに、そのデバイスの3つの並べ替え設定が**Workspaces**と**Archived**の両方に適用されます。別のデバイスで行った並び順の変更を見るには、もう一度**Manual**を選択してください。
 
 | すべてのデバイスで共通 | デバイスごとに別々 |
 | --- | --- |
-| ワークスペースと、そのタイトル、順序、ピン留め | 表示中のワークスペース、タイル、タブ |
-| タブとそのタイトル | 入力したが送信していないテキスト |
+| ワークスペースと、そのタイトル、ピン留め | 表示中のワークスペース、タイル、タブ |
+| タブとそのタイトル、3つの階層すべての手動の並び順 | 入力したが送信していないテキスト |
 | タイル、そのサイズ、フローティングウィンドウ | [下書き](/docs/workspace/open-a-tab/#drafts) |
-| エージェント、ターミナル、その出力 | サイドバーの並べ替え順、フィルター、グループ |
+| エージェント、ターミナル、その出力 | サイドバーの3つの並べ替え設定、フィルター、グループ |
 | [共有メモリ](/docs/workspace/shared-memory/) | 閉じたタブの一覧 |
 
 自分のコンピューターのワークスペースをスマートフォンや別のコンピューターで開くには、「[スマートフォンや別のコンピューターで使う](/docs/machines/phone-and-other-devices/)」を参照してください。
@@ -139,7 +155,7 @@ LeapMuxがワークスペースを作成している間に、Hubへの接続が�
 | **Inaccessible** | LeapMuxがフォルダーを読み取れません。 | アクセス権を修正し、**Retry**を選択します。 |
 | **Replaced** | パスに、別のフォルダーまたはリポジトリがあります。 | そこでタブを開き、新しい行をピン留めし、古い行のピン留めを解除します。 |
 
-Workerがオフラインのときは、ピン留めしたフォルダーやチェックアウトの行の右端に**Offline**と表示されます。この状態でもピン留めを解除できます。Workerが再接続すると、その場所で再びタブを開けます。
+Workerがオフラインのときは、ピン留めしたフォルダーやチェックアウトの行の右端に**Offline**と表示されます。この状態でもピン留めを解除できます。このデバイスがその場所をすでに特定している場合は、認識済みのほかの場所の間で移動できます。ピン留めした場所のうち、**Pinned location**だけが表示される行には、ドラッグハンドルが表示されません。その場所を特定したり、そこでタブを開いたりするには、Workerを起動してください。
 
 ワークスペースに**Retry Pin Change**ボタンが表示された場合、直前のピン留めまたはその解除をHubが確認できていません。もう一度送信するには、そのボタンをクリックしてください。
 

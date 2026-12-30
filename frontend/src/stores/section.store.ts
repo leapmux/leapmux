@@ -1,7 +1,8 @@
 import type { Section, SectionItem, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { create } from '@bufbuild/protobuf'
 import { createMemo } from 'solid-js'
 import { createStore } from 'solid-js/store'
-import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { SectionItemSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { cmpStr } from '~/lib/sync/id'
 
 export function compareSectionItems(a: SectionItem, b: SectionItem) {
@@ -103,7 +104,7 @@ export function createSectionStore() {
       else {
         setState('items', prev => [
           ...prev,
-          { workspaceId, sectionId, position } as SectionItem,
+          create(SectionItemSchema, { workspaceId, sectionId, position }),
         ])
       }
     },

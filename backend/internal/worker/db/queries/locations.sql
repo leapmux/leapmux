@@ -1,3 +1,6 @@
+-- name: SidebarLocationKey :one
+SELECT key_bytes FROM sidebar_location_key WHERE singleton = 1;
+
 -- name: InsertCheckoutPin :exec
 INSERT INTO checkout_pin_payloads (owner_user_id, pin_id, path, identity_json)
 VALUES (?, ?, ?, ?);

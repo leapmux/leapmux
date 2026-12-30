@@ -1,13 +1,14 @@
 import { expect } from '@playwright/test'
 import { openAgentViaAPI } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
-import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { dragSidebarLeafTo } from './helpers/drag'
 import { openLocalDraft } from './helpers/localDraft'
 import { nativeAgentsByIds } from './helpers/nativeScenario'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { tabbarLabels } from './helpers/tabLabels'
+import { tabIdSelector } from './helpers/tabSelectors'
 import { clearRecordedToasts, expectToastRecorded } from './helpers/toast'
-import { expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { expectAgentTabCount, loginViaToken, openWorkspace, sidebarLeafIds, sidebarLeaves, tabById, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 import { ensureWorkerOnline, restartWorker, stopWorker, processTest as test, waitForWorkerOffline } from './process-control-fixtures'
 
@@ -103,10 +104,7 @@ test.describe('Offline close and cross-workspace move', () => {
           // ─── 2. Move the surviving tab to another workspace, still offline ──
           // The tab leaves the page with the move, so the drag checks no dragging
           // class after the release.
-          await mouseDragOnto(page, {
-            from: await boxCenter(tabById(page, movedAgentId)),
-            to: workspaceRow(page, wsB),
-          })
+          await dragSidebarLeafTo(sidebarLeaves(page, wsA).and(page.locator(tabIdSelector(movedAgentId))), workspaceRow(page, wsB))
 
           // wsA is left empty and wsB gained the tab, without a Worker round-trip.
           await expectAgentTabCount(page, 0)
@@ -115,7 +113,7 @@ test.describe('Offline close and cross-workspace move', () => {
           await workspaceRowTitle(page, wsB).click()
           await waitForWorkspaceReady(page)
           await expectAgentTabCount(page, 1)
-          await expect(local).toHaveCount(0)
+          await expect(page.locator('[data-workspace-active="true"]').locator(local)).toHaveCount(0)
 
           // ─── 3. Both edits are durable, not just optimistic UI ──────────────
           //

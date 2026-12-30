@@ -13,6 +13,7 @@ import {
   STORAGE_DEDUP_REFRESH_INTERVAL_MS,
   storageAccountId,
 } from '~/lib/browserStorage'
+import { commandTouchesWorkspacePlacement, getLayoutBridge } from '~/lib/layout'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from './tabPersistenceKeys'
 
 /**
@@ -213,7 +214,12 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
         cancelFrameIfIdle()
         return
       }
-      const run = prepareWrite(wsId)
+      // A speculative move can change both the resolved selection and the
+      // fallback focus. Wait for confirmed ownership before saving either.
+      const bridge = getLayoutBridge()
+      const confirmed = bridge?.confirmedState() ?? null
+      const pendingPlacement = bridge?.steps().some(({ cmd }) => commandTouchesWorkspacePlacement(cmd, wsId, confirmed))
+      const run = pendingPlacement || selection.hasPendingSelection(wsId) ? null : prepareWrite(wsId)
       if (!run) {
         pendingSlots[slotIndex] = undefined
         cancelFrameIfIdle()
@@ -267,8 +273,13 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
     const live: [string, string][] = []
     for (const tileId of tiles) {
       const healed = selection.activeKeyForTile(tileId)
-      if (healed)
+      if (healed) {
         live.push([tileId, healed])
+        // After restore, remember the tab the user sees even before the
+        // first explicit click. A sort or a new folder must not replace it.
+        if (!selection.state.activeByTile[tileId])
+          selection.restore(wsId, null, { [tileId]: healed })
+      }
     }
     return () => {
       if (live.length > 0)

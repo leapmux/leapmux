@@ -143,6 +143,7 @@ export interface BaseTab {
   attentionSnoozedByAgent?: boolean | undefined
   position?: string | undefined
   pinned?: boolean | undefined
+  createdRev?: bigint | undefined
   tileId?: string | undefined
   workerId?: string | undefined
   parentTabId?: string | undefined
@@ -482,7 +483,16 @@ export interface TabRoleMenu {
   onSelect: (roleId: string) => void
   onManage: (repositoryGroup?: TabRoleMenuGroup) => void
 }
+export interface TabDestination {
+  workspaceTitle?: string | undefined
+  tileId: string
+  label: string
+  detail: string
+  move: () => void
+}
+
 export interface TabItemOps {
+  destinations?: (tab: Tab) => readonly TabDestination[]
   restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
   /** Undefined while there is no role to give. */
   roleMenu?: (tab: AgentTab) => TabRoleMenu | undefined
@@ -511,7 +521,7 @@ export interface TabItemOps {
   canReopenClosedTab?: (workspaceId: string) => boolean
   onRevealSource?: (tab: Tab) => void
   onLocateTab?: (tab?: Tab) => void
-  sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, focus: boolean, rename?: boolean | undefined } | undefined
+  sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, placeKey?: string, focus: boolean, rename?: boolean | undefined } | undefined
   onSidebarRevealHandled?: () => void
   sidebarTabReveal?: SidebarTabRevealRequest | undefined
   onSidebarTabRevealHandled?: (revision: number) => void

@@ -71,13 +71,15 @@ func (s *LayoutService) ExecuteLayoutCommands(
 			user.Scopes.Allows(authscope.TabCloseScope(tabType))
 	}
 
+	canArrange := !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE)
 	resp, err := s.engine.ExecuteCommands(ctx, layout.ExecuteInput{
 		Owner:                   user.ID,
 		PrincipalID:             user.ID.String(),
 		ClientID:                req.GetClientId(),
 		Commands:                req.GetCommands(),
 		WorkerScope:             submitWorkerBound(user, workerScope),
-		CanEditCheckoutPins:     !user.Credential.IsDelegation() && user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE),
+		CanEditCheckoutPins:     canArrange,
+		CanArrangeSidebar:       canArrange,
 		WorkerRetired:           workerRetired,
 		TabCloseScopeAllowed:    tabCloseScopeAllowed,
 		CanCloseArtifactViewers: canCloseArtifactViewers(user),

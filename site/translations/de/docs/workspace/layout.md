@@ -3,7 +3,7 @@ title: "Kacheln und schwebende Fenster"
 description: "Agent, Diff und Terminal nebeneinander: Teilen Sie eine Kachel, erstellen Sie ein Raster, lassen Sie einen Tab schweben und blenden Sie die Seitenleisten aus."
 type: docs
 weight: 5
-source_blob: 25fa0839f238131072900bc358aa393b33304398
+source_blob: b3ec1d1c847e1f8af8ef275596b2049a1ac17476
 ---
 
 Eine Kachel ist ein Bereich des Fensters mit eigener Tab-Leiste und zeigt immer nur einen Tab. Diese Seite zeigt, wie Sie das Fenster in mehrere Kacheln aufteilen und wie Sie einen Tab darüber schweben lassen, sodass Sie mehrere Tabs gleichzeitig sehen.
@@ -15,7 +15,7 @@ LeapMux speichert das Layout jedes Workspaces. Es zeigt dasselbe Layout auf [all
 ## Zwei Tabs nebeneinander anordnen {#put-two-tabs-side-by-side}
 
 1. Klicken Sie am rechten Ende der Tab-Leiste auf **Split Vertically**. Rechts öffnet sich eine neue Kachel mit dem Text „No tabs in this tile.“ (Keine Tabs in dieser Kachel.)
-2. Ziehen Sie einen Tab auf die Tab-Leiste der neuen Kachel. Um dort stattdessen einen neuen Tab zu öffnen, klicken Sie auf die Kachel. Die Kachel zeigt dann den Launcher, also das Formular, das einen Tab öffnet.
+2. Klicken Sie mit der rechten Maustaste auf einen Tab und wählen Sie **Move to Tile**. Wählen Sie danach die leere Kachel aus. Um dort stattdessen einen neuen Tab zu öffnen, klicken Sie auf die Kachel. Die Kachel zeigt dann den Launcher, also das Formular, das einen Tab öffnet.
 
 Der Name einer Teilung beschreibt die Trennlinie:
 
@@ -26,7 +26,7 @@ Der Name einer Teilung beschreibt die Trennlinie:
 
 Die Tabs der alten Kachel bleiben in der linken oder der oberen Kachel. Sie können eine Kachel weiter teilen, bis zu drei Ebenen tief. Danach hat die Kachel keine Schaltflächen zum Teilen mehr. Für ein schwebendes Fenster gilt diese Grenze nicht.
 
-{{< video-clip src="tiling-floating-layout" alt="Animierte Vorführung: Eine Kachel wird erst vertikal und dann horizontal geteilt, Datei-Tabs werden in die neuen Kacheln gezogen, der Agent-Tab wird in ein schwebendes Fenster ausgelagert, das Fenster wird nach unten rechts verschoben und durchscheinend gemacht, der Tab wird durch Ziehen wieder angedockt, und die Tests laufen im Quake-Terminal" caption="Teilen Sie die Kacheln, verschieben Sie Tabs hinein und lassen Sie den Agent darüber schweben." >}}
+{{< video-clip src="tiling-floating-layout" alt="Animierte Vorführung: Eine Kachel wird erst vertikal und dann horizontal geteilt, für zwei Datei-Tabs wird Move to Tile gewählt, der Agent-Tab wird in ein schwebendes Fenster ausgelagert, das Fenster wird nach unten rechts verschoben und durchscheinend gemacht, der Tab wird mit Move to Tile wieder angedockt, und die Tests laufen im Quake-Terminal" caption="Teilen Sie die Kacheln, verschieben Sie Tabs hinein und lassen Sie den Agent darüber schweben." >}}
 
 Eine Kachel, die weniger als 172 Pixel breit ist, hat anstelle der anderen Schaltflächen nur die Schaltfläche **`…`**. Ihr Menü öffnet einen neuen Tab, teilt oder schließt die Kachel und enthält **Make a 2×2 Grid**. Einen Befehl, um einen Tab in ein schwebendes Fenster auszulagern, enthält es nicht. Drücken Sie dafür `⇧⌘O` / `Ctrl+Shift+O`.
 
@@ -70,10 +70,10 @@ Um den Tab zurückzuholen, klicken Sie auf **Pop In to Main Window** oder drück
 | Das Fenster verschieben | Ziehen Sie es an der Titelleiste. Das Fenster rastet an einem nahen Rand ein. |
 | Seine Größe ändern | Ziehen Sie an einem Rand oder einer Ecke |
 | Das Fenster transparent machen | Drehen Sie das Mausrad über seiner Titelleiste. Die Deckkraft lässt sich auf bis zu 20 % verringern. |
-| Mehrere Tabs darin zeigen | Ziehen Sie Tabs auf seine Tab-Leiste oder teilen Sie es |
+| Mehrere Tabs darin zeigen | Wählen Sie im Menü jedes Tabs **Move to Tile** und danach das Fenster aus, oder teilen Sie das Fenster |
 | Das Fenster schließen | Klicken Sie in seiner Titelleiste auf **×**. Wenn es Tabs enthält, wählen Sie zwischen **Move Tabs** und **Close N Tabs**. |
 
-Wenn Sie den letzten Tab aus einem schwebenden Fenster verschieben, schließt sich das Fenster.
+Wenn Sie den letzten Tab aus einem Fenster mit einer einzigen Kachel verschieben, schließt LeapMux das Fenster, sofern es leer bleibt und keinen Entwurf enthält. Wenn während des Verschiebens ein anderer Tab hinzukommt, bleibt das Fenster geöffnet.
 
 ## Den Launcher in einer kleinen Kachel verwenden {#use-the-launcher-in-a-small-tile}
 

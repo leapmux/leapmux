@@ -13,11 +13,16 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/tabcreation"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/lexorank"
+
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 type cmdOutcome struct {
+	effects                  *leapmuxv1.LayoutEffects
+	movedTabPosition         string
+	detachedLinkCount        uint32
+	unchanged                bool
+	orderWorkspaceID         string
 	rejectedReason           leapmuxv1.LayoutCommandRejectionReason
 	rejectedMessage          string
 	closedArtifactPlacements map[string]*leapmuxv1.LayoutTabPlacement
@@ -120,132 +125,171 @@ func (c *batchExecContext) isWorkerRetired(ctx context.Context, workerID string)
 	return retired, nil
 }
 
-// collectLockTargets gathers all workspace IDs and artifact tab IDs touched by
-// non-replayed commands so they can be locked in strict ascending order.
-func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapmuxv1.LayoutCommandEnvelope, pending []bool) ([]string, []string, error) {
+// collectLockTargets gathers workspace and artifact lock hints from fresh commands.
+// Reject malformed required references before SQL reads.
+func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapmuxv1.LayoutCommandEnvelope, pending []bool) ([]string, []string, map[int]cmdOutcome, error) {
 	wsSet := make(map[string]struct{})
 	nodeIDs := make(map[string]struct{})
 	windowIDs := make(map[string]struct{})
 	tabIDs := make(map[string]struct{})
-	structuralNodeIDs := make(map[string]struct{})
-	structuralWindowIDs := make(map[string]struct{})
+	invalidReferences := make(map[int]cmdOutcome)
+	var structuralClose bool
+	invalidID := rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "invalid layout reference ID")
+	invalidRelTab := rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "invalid relative tab ID")
+	staleOrder := orderChanged()
 
-	addWS := func(id string) {
-		if id != "" {
-			wsSet[id] = struct{}{}
+	addHint := func(idx int, targets map[string]struct{}, id string, onInvalid cmdOutcome) {
+		if id == "" {
+			return
 		}
-	}
-	addNode := func(id string) {
-		if id != "" {
-			nodeIDs[id] = struct{}{}
+		if !validLayoutID(id) {
+			if _, rejected := invalidReferences[idx]; !rejected {
+				invalidReferences[idx] = onInvalid
+			}
+			return
 		}
-	}
-	addWindow := func(id string) {
-		if id != "" {
-			windowIDs[id] = struct{}{}
-		}
-	}
-	addTab := func(ident *leapmuxv1.TabIdent) {
-		if ident != nil && ident.GetTabId() != "" {
-			tabIDs[ident.GetTabId()] = struct{}{}
-		}
-	}
-	addTabID := func(id string) {
-		if id != "" {
-			tabIDs[id] = struct{}{}
-		}
+		targets[id] = struct{}{}
 	}
 
 	for i, env := range envs {
 		if !pending[i] {
 			continue
 		}
+		addWS := func(id string, onInvalid cmdOutcome) { addHint(i, wsSet, id, onInvalid) }
+		addNode := func(id string, onInvalid cmdOutcome) { addHint(i, nodeIDs, id, onInvalid) }
+		addWindow := func(id string, onInvalid cmdOutcome) { addHint(i, windowIDs, id, onInvalid) }
+		addTabID := func(id string, onInvalid cmdOutcome) { addHint(i, tabIDs, id, onInvalid) }
+		addTab := func(ident *leapmuxv1.TabIdent, onInvalid cmdOutcome) { addTabID(ident.GetTabId(), onInvalid) }
+
+		for _, leaf := range env.GetCommand().GetExpectedLeaves() {
+			addWS(leaf.GetWorkspaceId(), staleOrder)
+			addNode(leaf.GetTileId(), staleOrder)
+		}
 		switch k := env.GetCommand().GetKind().(type) {
 		case *leapmuxv1.LayoutCommand_SplitTile:
-			addNode(k.SplitTile.GetTileId())
+			addNode(k.SplitTile.GetTileId(), invalidID)
 		case *leapmuxv1.LayoutCommand_MakeGrid:
-			addNode(k.MakeGrid.GetTileId())
+			addNode(k.MakeGrid.GetTileId(), invalidID)
 		case *leapmuxv1.LayoutCommand_CloseTile:
-			addNode(k.CloseTile.GetTileId())
+			addNode(k.CloseTile.GetTileId(), invalidID)
 			if k.CloseTile.GetTileId() != "" {
-				structuralNodeIDs[k.CloseTile.GetTileId()] = struct{}{}
+				structuralClose = true
 			}
-			addNode(k.CloseTile.GetMigrateTabsToTileId())
+			addNode(k.CloseTile.GetMigrateTabsToTileId(), invalidID)
 			for _, t := range k.CloseTile.GetAdditionalCloseTabs() {
-				addTab(t)
+				addTab(t, invalidID)
 			}
 			for _, r := range k.CloseTile.GetReparents() {
-				addTab(r.GetTab())
-				addTabID(r.GetParentTabId())
+				addTab(r.GetTab(), invalidID)
+				addTabID(r.GetParentTabId(), invalidID)
 			}
 		case *leapmuxv1.LayoutCommand_UpdateSplitRatios:
-			addNode(k.UpdateSplitRatios.GetNodeId())
+			addNode(k.UpdateSplitRatios.GetNodeId(), invalidID)
 		case *leapmuxv1.LayoutCommand_UpdateGridRatios:
-			addNode(k.UpdateGridRatios.GetNodeId())
+			addNode(k.UpdateGridRatios.GetNodeId(), invalidID)
 		case *leapmuxv1.LayoutCommand_ReplaceGridWithLeaf:
-			addNode(k.ReplaceGridWithLeaf.GetGridNodeId())
+			addNode(k.ReplaceGridWithLeaf.GetGridNodeId(), invalidID)
 			if k.ReplaceGridWithLeaf.GetGridNodeId() != "" {
-				structuralNodeIDs[k.ReplaceGridWithLeaf.GetGridNodeId()] = struct{}{}
+				structuralClose = true
 			}
-			addNode(k.ReplaceGridWithLeaf.GetMigrateTabsToLeafId())
+			addNode(k.ReplaceGridWithLeaf.GetMigrateTabsToLeafId(), invalidID)
 			for _, t := range k.ReplaceGridWithLeaf.GetAdditionalCloseTabs() {
-				addTab(t)
+				addTab(t, invalidID)
 			}
 			for _, r := range k.ReplaceGridWithLeaf.GetReparents() {
-				addTab(r.GetTab())
-				addTabID(r.GetParentTabId())
+				addTab(r.GetTab(), invalidID)
+				addTabID(r.GetParentTabId(), invalidID)
 			}
 		case *leapmuxv1.LayoutCommand_SwapTiles:
-			addNode(k.SwapTiles.GetTileAId())
-			addNode(k.SwapTiles.GetTileBId())
+			addNode(k.SwapTiles.GetTileAId(), invalidID)
+			addNode(k.SwapTiles.GetTileBId(), invalidID)
 		case *leapmuxv1.LayoutCommand_RewriteWorkspaceLayout:
-			addWS(k.RewriteWorkspaceLayout.GetWorkspaceId())
+			addWS(k.RewriteWorkspaceLayout.GetWorkspaceId(), invalidID)
 		case *leapmuxv1.LayoutCommand_AddFloatingWindow:
-			addWS(k.AddFloatingWindow.GetWorkspaceId())
+			addWS(k.AddFloatingWindow.GetWorkspaceId(), invalidID)
+			if popOut := k.AddFloatingWindow.GetPopOut(); popOut != nil {
+				addTab(popOut.GetInitialTab(), invalidID)
+				addNode(popOut.GetSourceTileId(), invalidID)
+				if parent := popOut.GetCleanupMainParentSplitId(); validLayoutID(parent) {
+					addNode(parent, invalidID)
+				}
+			}
 		case *leapmuxv1.LayoutCommand_UpdateFloatingWindow:
-			addWindow(k.UpdateFloatingWindow.GetWindowId())
-			addWS(k.UpdateFloatingWindow.GetWorkspaceId())
+			addWindow(k.UpdateFloatingWindow.GetWindowId(), invalidID)
+			addWS(k.UpdateFloatingWindow.GetWorkspaceId(), invalidID)
 		case *leapmuxv1.LayoutCommand_CloseFloatingWindow:
-			addWindow(k.CloseFloatingWindow.GetWindowId())
+			addWindow(k.CloseFloatingWindow.GetWindowId(), invalidID)
 			if k.CloseFloatingWindow.GetWindowId() != "" {
-				structuralWindowIDs[k.CloseFloatingWindow.GetWindowId()] = struct{}{}
+				structuralClose = true
 			}
-			for _, t := range k.CloseFloatingWindow.GetAdditionalCloseTabs() {
-				addTab(t)
-			}
-			for _, r := range k.CloseFloatingWindow.GetReparents() {
-				addTab(r.GetTab())
-				addTabID(r.GetParentTabId())
+			if closeTabs := k.CloseFloatingWindow.GetCloseTabs(); closeTabs != nil {
+				for _, t := range closeTabs.GetAdditionalCloseTabs() {
+					addTab(t, invalidID)
+				}
+				for _, r := range closeTabs.GetReparents() {
+					addTab(r.GetTab(), invalidID)
+					addTabID(r.GetParentTabId(), invalidID)
+				}
 			}
 		case *leapmuxv1.LayoutCommand_MoveTab:
-			addTab(k.MoveTab.GetTab())
-			addNode(k.MoveTab.GetTargetTileId())
+			addTab(k.MoveTab.GetTab(), invalidID)
+			addNode(k.MoveTab.GetTargetTileId(), invalidID)
+			addNode(k.MoveTab.GetSourceTileId(), invalidID)
+			if window := k.MoveTab.GetCleanupFloatingWindowId(); validLayoutID(window) {
+				addWindow(window, invalidID)
+			}
+			addWS(k.MoveTab.GetSourceWorkspaceId(), invalidID)
+			addWS(k.MoveTab.GetTargetWorkspaceId(), invalidID)
+			for _, child := range k.MoveTab.GetExpectedHierarchy().GetChildren() {
+				addTab(child.GetTab(), staleOrder)
+			}
+			relReject := staleOrder
+			if k.MoveTab.GetInsertion() != 0 {
+				relReject = invalidRelTab
+			}
+			addTabID(k.MoveTab.GetRelativeTabId(), relReject)
 		case *leapmuxv1.LayoutCommand_ReorderTabs:
-			addNode(k.ReorderTabs.GetTileId())
-			for _, p := range k.ReorderTabs.GetPlacements() {
-				addTab(p.GetTab())
+			addWS(k.ReorderTabs.GetWorkspaceId(), staleOrder)
+			addTab(k.ReorderTabs.GetSource().GetTab(), staleOrder)
+			addTab(k.ReorderTabs.GetAnchor().GetTab(), staleOrder)
+		case *leapmuxv1.LayoutCommand_MoveLocation:
+			addWS(k.MoveLocation.GetWorkspaceId(), invalidID)
+		case *leapmuxv1.LayoutCommand_SetLocationOrder:
+			addWS(k.SetLocationOrder.GetWorkspaceId(), invalidID)
+		case *leapmuxv1.LayoutCommand_MoveTabsAndClose:
+			op := k.MoveTabsAndClose
+			addWS(op.GetWorkspaceId(), staleOrder)
+			addNode(op.GetTargetTileId(), staleOrder)
+			addNode(op.GetTileId(), staleOrder)
+			addNode(op.GetGridNodeId(), staleOrder)
+			addWindow(op.GetFloatingWindowId(), staleOrder)
+			for _, leaf := range op.GetLeaves() {
+				addNode(leaf.GetTileId(), staleOrder)
+				for _, tab := range leaf.GetTabs() {
+					addTab(tab, staleOrder)
+				}
 			}
 		case *leapmuxv1.LayoutCommand_SetTabParent:
-			addTab(k.SetTabParent.GetTab())
-			addTabID(k.SetTabParent.GetParentTabId())
+			addTab(k.SetTabParent.GetTab(), invalidID)
+			addTabID(k.SetTabParent.GetParentTabId(), invalidID)
 		case *leapmuxv1.LayoutCommand_SetTabPresentation:
-			addTab(k.SetTabPresentation.GetTab())
+			addTab(k.SetTabPresentation.GetTab(), invalidID)
 		case *leapmuxv1.LayoutCommand_SetTabAttentionMode:
-			addTab(k.SetTabAttentionMode.GetTab())
+			addTab(k.SetTabAttentionMode.GetTab(), invalidID)
 		case *leapmuxv1.LayoutCommand_SetTabPinned:
-			addTab(k.SetTabPinned.GetTab())
+			addTab(k.SetTabPinned.GetTab(), invalidID)
 		case *leapmuxv1.LayoutCommand_CloseTabs:
 			for _, t := range k.CloseTabs.GetTabs() {
-				addTab(t)
+				addTab(t, invalidID)
 			}
 			for _, r := range k.CloseTabs.GetReparents() {
-				addTab(r.GetTab())
-				addTabID(r.GetParentTabId())
+				addTab(r.GetTab(), invalidID)
+				addTabID(r.GetParentTabId(), invalidID)
 			}
 		case *leapmuxv1.LayoutCommand_AddCheckoutPin:
-			addWS(k.AddCheckoutPin.GetWorkspaceId())
+			addWS(k.AddCheckoutPin.GetWorkspaceId(), invalidID)
 		case *leapmuxv1.LayoutCommand_RemoveCheckoutPin:
-			addWS(k.RemoveCheckoutPin.GetWorkspaceId())
+			addWS(k.RemoveCheckoutPin.GetWorkspaceId(), invalidID)
 		}
 	}
 
@@ -260,10 +304,10 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 		slices.Sort(ids)
 		nodes, err := layoutStore.ListNodesByIDs(ctx, owner, ids)
 		if err != nil {
-			return nil, nil, fmt.Errorf("resolve node workspaces: %w", err)
+			return nil, nil, nil, fmt.Errorf("resolve node workspaces: %w", err)
 		}
 		for _, node := range nodes {
-			addWS(node.WorkspaceID)
+			wsSet[node.WorkspaceID] = struct{}{}
 		}
 	}
 	for wid := range windowIDs {
@@ -272,9 +316,9 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("resolve window workspace: %w", err)
+			return nil, nil, nil, fmt.Errorf("resolve window workspace: %w", err)
 		}
-		addWS(fw.WorkspaceID)
+		wsSet[fw.WorkspaceID] = struct{}{}
 	}
 
 	artifactTabSet := make(map[string]struct{})
@@ -286,10 +330,10 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 		slices.Sort(ids)
 		tabs, err := layoutStore.ListTabsByIDs(ctx, owner, ids)
 		if err != nil {
-			return nil, nil, fmt.Errorf("resolve tabs for lock collection: %w", err)
+			return nil, nil, nil, fmt.Errorf("resolve tabs for lock collection: %w", err)
 		}
 		for _, t := range tabs {
-			addWS(t.WorkspaceID)
+			wsSet[t.WorkspaceID] = struct{}{}
 			if tabcreation.IsArtifactViewerTabType(t.TabType) {
 				artifactTabSet[t.TabID] = struct{}{}
 			}
@@ -299,7 +343,7 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 	// For structural closes, include any artifact tabs residing in the
 	// affected workspaces so their artifact_viewer_lifetimes rows are locked in
 	// sorted order right after workspace locks.
-	if len(structuralNodeIDs) > 0 || len(structuralWindowIDs) > 0 {
+	if structuralClose {
 		structuralWS := make([]string, 0, len(wsSet))
 		for wsID := range wsSet {
 			structuralWS = append(structuralWS, wsID)
@@ -308,7 +352,7 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 		if len(structuralWS) > 0 {
 			tabs, err := layoutStore.ListTabsByWorkspaces(ctx, owner, structuralWS)
 			if err != nil {
-				return nil, nil, fmt.Errorf("list workspace tabs for artifact locks: %w", err)
+				return nil, nil, nil, fmt.Errorf("list workspace tabs for artifact locks: %w", err)
 			}
 			for _, t := range tabs {
 				if tabcreation.IsArtifactViewerTabType(t.TabType) {
@@ -331,9 +375,9 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 			continue
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("read artifact viewer hint: %w", err)
+			return nil, nil, nil, fmt.Errorf("read artifact viewer hint: %w", err)
 		}
-		addWS(hint.WorkspaceID)
+		wsSet[hint.WorkspaceID] = struct{}{}
 	}
 
 	wsIDs := make([]string, 0, len(wsSet))
@@ -341,7 +385,7 @@ func (c *batchExecContext) collectLockTargets(ctx context.Context, envs []*leapm
 		wsIDs = append(wsIDs, wsID)
 	}
 	slices.Sort(wsIDs)
-	return wsIDs, artifactIDs, nil
+	return wsIDs, artifactIDs, invalidReferences, nil
 }
 
 func (c *batchExecContext) lockAndCacheWorkspace(ctx context.Context, wsID string) (*store.Workspace, error) {
@@ -404,9 +448,9 @@ func (c *batchExecContext) lockArtifactViewersSorted(ctx context.Context, artifa
 	return nil
 }
 
-// checkWorkspaceWritable verifies the workspace exists, is not deleted, is
-// accessible to PrincipalID, and is not archived.
-func (c *batchExecContext) checkWorkspaceWritable(ctx context.Context, wsID string) (*store.Workspace, leapmuxv1.LayoutCommandRejectionReason, string, error) {
+// checkWorkspaceAccess verifies ownership and principal access to a live workspace.
+// Only order commands may use it without the additional archive check.
+func (c *batchExecContext) checkWorkspaceAccess(ctx context.Context, wsID string) (*store.Workspace, leapmuxv1.LayoutCommandRejectionReason, string, error) {
 	if wsID == "" {
 		return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_UNKNOWN_WORKSPACE, "workspace ID is required", nil
 	}
@@ -426,6 +470,14 @@ func (c *batchExecContext) checkWorkspaceWritable(ctx context.Context, wsID stri
 	}
 	if !allowed {
 		return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_FORBIDDEN_WORKSPACE, "workspace access denied", nil
+	}
+	return ws, 0, "", nil
+}
+
+func (c *batchExecContext) checkWorkspaceWritable(ctx context.Context, wsID string) (*store.Workspace, leapmuxv1.LayoutCommandRejectionReason, string, error) {
+	ws, reason, msg, err := c.checkWorkspaceAccess(ctx, wsID)
+	if err != nil || reason != 0 {
+		return nil, reason, msg, err
 	}
 	if c.archivedWS[wsID] {
 		return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_WORKSPACE_ARCHIVED, fmt.Sprintf("workspace %s is archived; unarchive it first", wsID), nil
@@ -466,6 +518,28 @@ func (c *batchExecContext) loadWritableTab(ctx context.Context, ident *leapmuxv1
 }
 
 func (c *batchExecContext) executeOne(ctx context.Context, env *leapmuxv1.LayoutCommandEnvelope) (cmdOutcome, error) {
+	if leaves := env.GetCommand().GetExpectedLeaves(); len(leaves) > 0 {
+		seen := make(map[string]bool, len(leaves))
+		for _, leaf := range leaves {
+			if leaf.GetWorkspaceId() == "" || !validLayoutID(leaf.GetTileId()) || leaf.GetLeafRev() == 0 || seen[leaf.TileId] {
+				return orderChanged(), nil
+			}
+			seen[leaf.TileId] = true
+			if _, reason, msg, err := c.checkWorkspaceWritable(ctx, leaf.WorkspaceId); err != nil || reason != 0 {
+				return rejectOutcome(reason, msg), err
+			}
+			node, err := c.tx.Layout().GetNode(ctx, c.input.Owner, leaf.TileId)
+			if errors.Is(err, store.ErrNotFound) {
+				return orderChanged(), nil
+			}
+			if err != nil {
+				return cmdOutcome{}, err
+			}
+			if node.WorkspaceID != leaf.WorkspaceId || node.Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF || node.LeafRev != leaf.LeafRev {
+				return orderChanged(), nil
+			}
+		}
+	}
 	switch k := env.GetCommand().GetKind().(type) {
 	case *leapmuxv1.LayoutCommand_SplitTile:
 		return c.execSplitTile(ctx, k.SplitTile)
@@ -491,6 +565,12 @@ func (c *batchExecContext) executeOne(ctx context.Context, env *leapmuxv1.Layout
 		return c.execMoveTab(ctx, k.MoveTab)
 	case *leapmuxv1.LayoutCommand_ReorderTabs:
 		return c.execReorderTabs(ctx, k.ReorderTabs)
+	case *leapmuxv1.LayoutCommand_MoveLocation:
+		return c.execMoveLocation(ctx, k.MoveLocation)
+	case *leapmuxv1.LayoutCommand_SetLocationOrder:
+		return c.execSetLocationOrder(ctx, k.SetLocationOrder)
+	case *leapmuxv1.LayoutCommand_MoveTabsAndClose:
+		return c.execMoveTabsAndClose(ctx, k.MoveTabsAndClose)
 	case *leapmuxv1.LayoutCommand_SetTabParent:
 		return c.execSetTabParent(ctx, k.SetTabParent)
 	case *leapmuxv1.LayoutCommand_SetTabPresentation:
@@ -566,6 +646,7 @@ func (c *batchExecContext) execSplitTile(ctx context.Context, cmd *leapmuxv1.Spl
 			NodeID:      child.id,
 			WorkspaceID: tile.WorkspaceID,
 			Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
+			LeafRev:     c.newRev,
 			ParentID:    tileID,
 			Position:    child.pos,
 		}); err != nil {
@@ -593,7 +674,7 @@ func (c *batchExecContext) execSplitTile(ctx context.Context, cmd *leapmuxv1.Spl
 	}); err != nil {
 		return cmdOutcome{}, err
 	}
-	return cmdOutcome{}, nil
+	return cmdOutcome{effects: &leapmuxv1.LayoutEffects{DestinationTileId: childA}}, nil
 }
 
 func (c *batchExecContext) execMakeGrid(ctx context.Context, cmd *leapmuxv1.MakeGridCommand) (cmdOutcome, error) {
@@ -674,6 +755,7 @@ func (c *batchExecContext) execMakeGrid(ctx context.Context, cmd *leapmuxv1.Make
 			NodeID:      cell.GetNodeId(),
 			WorkspaceID: tile.WorkspaceID,
 			Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
+			LeafRev:     c.newRev,
 			ParentID:    tileID,
 			Position:    cell.GetPosition(),
 		}); err != nil {
@@ -704,7 +786,7 @@ func (c *batchExecContext) execMakeGrid(ctx context.Context, cmd *leapmuxv1.Make
 	}); err != nil {
 		return cmdOutcome{}, err
 	}
-	return cmdOutcome{}, nil
+	return cmdOutcome{effects: &leapmuxv1.LayoutEffects{DestinationTileId: firstCellID}}, nil
 }
 
 func (c *batchExecContext) execUpdateSplitRatios(ctx context.Context, cmd *leapmuxv1.UpdateSplitRatiosCommand) (cmdOutcome, error) {
@@ -850,6 +932,7 @@ func (c *batchExecContext) execSwapTiles(ctx context.Context, cmd *leapmuxv1.Swa
 		NodeID:        nodeA.NodeID,
 		WorkspaceID:   nodeA.WorkspaceID,
 		Kind:          nodeA.Kind,
+		LeafRev:       nodeA.LeafRev,
 		ParentID:      nodeB.ParentID,
 		Position:      nodeB.Position,
 		Direction:     nodeA.Direction,
@@ -866,6 +949,7 @@ func (c *batchExecContext) execSwapTiles(ctx context.Context, cmd *leapmuxv1.Swa
 		NodeID:        nodeB.NodeID,
 		WorkspaceID:   nodeB.WorkspaceID,
 		Kind:          nodeB.Kind,
+		LeafRev:       nodeB.LeafRev,
 		ParentID:      nodeA.ParentID,
 		Position:      nodeA.Position,
 		Direction:     nodeB.Direction,
@@ -877,7 +961,7 @@ func (c *batchExecContext) execSwapTiles(ctx context.Context, cmd *leapmuxv1.Swa
 	}); err != nil {
 		return cmdOutcome{}, err
 	}
-	return cmdOutcome{}, nil
+	return cmdOutcome{effects: &leapmuxv1.LayoutEffects{}}, nil
 }
 
 func (c *batchExecContext) execAddFloatingWindow(ctx context.Context, cmd *leapmuxv1.AddFloatingWindowCommand) (cmdOutcome, error) {
@@ -901,11 +985,32 @@ func (c *batchExecContext) execAddFloatingWindow(ctx context.Context, cmd *leapm
 		return cmdOutcome{}, err
 	}
 
+	var initial *store.LayoutTab
+	var cleanup *structuralRemoval
+	if popOut := cmd.GetPopOut(); popOut != nil {
+		if popOut.GetInitialTab().GetTabType() == 0 || popOut.GetSourceTileId() == "" {
+			return orderChanged(), nil
+		}
+		row, reason, msg, err := c.resolveCommandTab(ctx, popOut.GetInitialTab())
+		if err != nil || reason != 0 {
+			return rejectOutcome(reason, msg), err
+		}
+		if row.WorkspaceID != wsID || row.TileID != popOut.GetSourceTileId() {
+			return orderChanged(), nil
+		}
+		initial = row
+		cleanup, err = c.prepareMainSplitCleanup(ctx, *row, popOut.GetCleanupMainParentSplitId())
+		if err != nil {
+			return cmdOutcome{}, err
+		}
+	}
+
 	if err := ls.UpsertNode(ctx, store.UpsertLayoutNodeParams{
 		UserID:      owner,
 		NodeID:      rootID,
 		WorkspaceID: wsID,
 		Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		LeafRev:     c.newRev,
 	}); err != nil {
 		return cmdOutcome{}, err
 	}
@@ -922,7 +1027,25 @@ func (c *batchExecContext) execAddFloatingWindow(ctx context.Context, cmd *leapm
 	}); err != nil {
 		return cmdOutcome{}, err
 	}
-	return cmdOutcome{}, nil
+	effects := &leapmuxv1.LayoutEffects{DestinationTileId: rootID}
+	if initial != nil {
+		if initial.TileID != rootID {
+			if err := c.tx.Layout().RepointTabsTile(ctx, store.RepointTabTileParams{
+				UserID:      c.input.Owner,
+				WorkspaceID: wsID,
+				TabID:       initial.TabID,
+				TileID:      rootID,
+				Position:    initial.Position,
+				UpdatedRev:  c.newRev,
+			}); err != nil {
+				return cmdOutcome{}, err
+			}
+		}
+		if cleanup != nil {
+			return c.finishRemoval(ctx, cleanup, cmdOutcome{effects: effects})
+		}
+	}
+	return cmdOutcome{effects: effects}, nil
 }
 
 func (c *batchExecContext) execUpdateFloatingWindow(ctx context.Context, cmd *leapmuxv1.UpdateFloatingWindowCommand) (cmdOutcome, error) {
@@ -999,7 +1122,7 @@ func (c *batchExecContext) execUpdateFloatingWindow(ctx context.Context, cmd *le
 	}); err != nil {
 		return cmdOutcome{}, err
 	}
-	return cmdOutcome{}, nil
+	return cmdOutcome{effects: &leapmuxv1.LayoutEffects{}}, nil
 }
 
 func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveTabCommand) (cmdOutcome, error) {
@@ -1007,8 +1130,8 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 	if targetTileID == "" {
 		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "target_tile_id is required"), nil
 	}
-	if pos := cmd.GetPosition(); pos != "" && !lexorank.Valid(pos) {
-		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "position is not a valid rank"), nil
+	if cmd.GetSourceTileId() == "" || cmd.GetSourceWorkspaceId() == "" || cmd.GetTargetWorkspaceId() == "" || cmd.GetTab().GetTabType() == 0 {
+		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "a move requires a typed tab and both placements"), nil
 	}
 	ls := c.tx.Layout()
 	owner := c.input.Owner
@@ -1029,6 +1152,9 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 	if _, reason, msg, err := c.checkWorkspaceWritable(ctx, tabRow.WorkspaceID); err != nil || reason != 0 {
 		return rejectOutcome(reason, msg), err
 	}
+	if tabRow.WorkspaceID != cmd.SourceWorkspaceId || tabRow.TileID != cmd.SourceTileId || targetNode.WorkspaceID != cmd.TargetWorkspaceId {
+		return orderChanged(), nil
+	}
 	crossWorkspace := tabRow.WorkspaceID != targetNode.WorkspaceID
 	if crossWorkspace {
 		if _, reason, msg, err := c.checkWorkspaceWritable(ctx, targetNode.WorkspaceID); err != nil || reason != 0 {
@@ -1036,6 +1162,9 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		}
 	}
 
+	if cmd.ExpectedHierarchy != nil && (!crossWorkspace || !cmd.ClearSeparatedParents || !IsOrdinaryTab(*tabRow)) {
+		return orderChanged(), nil
+	}
 	var separatedChildren []store.LayoutTab
 	clearOwnParent := false
 	if crossWorkspace && IsOrdinaryTab(*tabRow) {
@@ -1056,6 +1185,9 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		if err != nil {
 			return cmdOutcome{}, err
 		}
+		if cmd.ExpectedHierarchy != nil && !matchesHierarchy(*tabRow, children, cmd.ExpectedHierarchy) {
+			return orderChanged(), nil
+		}
 		if len(children) > 0 {
 			if !cmd.GetClearSeparatedParents() {
 				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID, "cross-workspace move separates tab from its children"), nil
@@ -1073,6 +1205,38 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		}
 	}
 
+	if cmd.CleanupFloatingWindowId != "" && targetTileID == tabRow.TileID {
+		return orderChanged(), nil
+	}
+	cleanup, err := c.prepareFloatingWindowCleanup(ctx, *tabRow, cmd.CleanupFloatingWindowId)
+	if err != nil {
+		return cmdOutcome{}, err
+	}
+	placement := rankPlacement{position: tabRow.Position}
+	insertion := cmd.GetInsertion()
+	if insertion == 0 {
+		if cmd.RelativeTabId != "" {
+			return orderChanged(), nil
+		}
+		if crossWorkspace {
+			insertion = leapmuxv1.TabInsertion_TAB_INSERTION_LAST
+		}
+	}
+	if insertion != 0 {
+		tabs, err := ls.ListTabsByWorkspace(ctx, owner, targetNode.WorkspaceID)
+		if err != nil {
+			return cmdOutcome{}, err
+		}
+		placement, err = workspaceRankPlacement(tabs, rankIntent{movingID: tabRow.TabID, pinned: tabRow.Pinned, insertion: insertion, relativeID: cmd.RelativeTabId})
+		if errors.Is(err, errInvalidPlacement) {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, err.Error()), nil
+		}
+		if err != nil {
+			return cmdOutcome{}, err
+		}
+	}
+	pos := placement.position
+
 	if crossWorkspace && tabcreation.IsArtifactViewerTabType(tabRow.TabType) {
 		if err := c.moveArtifactViewerInTx(ctx, tabRow.TabID, targetNode.WorkspaceID); err != nil {
 			if errors.Is(err, ErrArtifactViewerDenied) {
@@ -1082,15 +1246,9 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		}
 	}
 
-	pos := cmd.GetPosition()
-	if pos == "" {
-		existing, err := ls.ListTabsByTile(ctx, owner, targetTileID)
-		if err != nil {
-			return cmdOutcome{}, err
-		}
-		pos = nextTileTabPosition(existing, tabRow.Pinned)
+	if err := applySiblingPositionUpdates(ctx, c.tx, owner, targetNode.WorkspaceID, placement.peers, c.newRev); err != nil {
+		return cmdOutcome{}, err
 	}
-
 	if err := ls.RepointTabsTile(ctx, store.RepointTabTileParams{
 		UserID:      owner,
 		TabID:       tabRow.TabID,
@@ -1111,17 +1269,22 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 			return cmdOutcome{}, err
 		}
 	}
+	var detached uint32
+	if clearOwnParent {
+		detached++
+	}
 	if len(separatedChildren) > 0 {
-		if _, err := ls.DetachTabsByParentIDs(ctx, store.DetachTabsByParentIDsParams{
-			UserID:       owner,
-			ParentTabIDs: []string{tabRow.TabID},
-			UpdatedRev:   c.newRev,
-		}); err != nil {
+		n, err := ls.DetachTabsByParentIDs(ctx, store.DetachTabsByParentIDsParams{UserID: owner, ParentTabIDs: []string{tabRow.TabID}, UpdatedRev: c.newRev})
+		if err != nil {
 			return cmdOutcome{}, err
 		}
+		if n != int64(len(separatedChildren)) {
+			return cmdOutcome{}, errors.New("the detached child count changed during a move")
+		}
+		detached += uint32(n)
 	}
-
-	var outcome cmdOutcome
+	effects := &leapmuxv1.LayoutEffects{DestinationTileId: targetTileID, RankChanges: placement.changes(*tabRow)}
+	outcome := cmdOutcome{effects: effects, movedTabPosition: pos, detachedLinkCount: detached}
 	if crossWorkspace {
 		after := *tabRow
 		after.WorkspaceID = targetNode.WorkspaceID
@@ -1130,72 +1293,10 @@ func (c *batchExecContext) execMoveTab(ctx context.Context, cmd *leapmuxv1.MoveT
 		outcome.facts = []*leapmuxv1.LayoutEventFact{TabMovedFact(*tabRow, after)}
 		outcome.nudgedTabs = []store.LayoutTab{after}
 	}
+	if cleanup != nil {
+		return c.finishRemoval(ctx, cleanup, outcome)
+	}
 	return outcome, nil
-}
-
-func (c *batchExecContext) execReorderTabs(ctx context.Context, cmd *leapmuxv1.ReorderTabsCommand) (cmdOutcome, error) {
-	tileID := cmd.GetTileId()
-	placements := cmd.GetPlacements()
-	if tileID == "" || len(placements) == 0 {
-		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "tile_id and placements are required"), nil
-	}
-	ls := c.tx.Layout()
-	owner := c.input.Owner
-	tile, err := ls.GetNode(ctx, owner, tileID)
-	if errors.Is(err, store.ErrNotFound) {
-		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tile not found"), nil
-	}
-	if err != nil {
-		return cmdOutcome{}, err
-	}
-	if _, reason, msg, err := c.checkWorkspaceWritable(ctx, tile.WorkspaceID); err != nil || reason != 0 {
-		return rejectOutcome(reason, msg), err
-	}
-	if tile.Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
-		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "target tile is not a leaf"), nil
-	}
-	tileTabs, err := ls.ListTabsByTile(ctx, owner, tileID)
-	if err != nil {
-		return cmdOutcome{}, err
-	}
-	byID := make(map[string]store.LayoutTab, len(tileTabs))
-	for _, t := range tileTabs {
-		byID[t.TabID] = t
-	}
-	seen := make(map[string]struct{}, len(placements))
-	for _, p := range placements {
-		tid := p.GetTab().GetTabId()
-		if tid == "" || !lexorank.Valid(p.GetPosition()) {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "placement requires tab_id and a valid position"), nil
-		}
-		if p.GetTileId() != "" && p.GetTileId() != tileID {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "placement tile_id does not match reorder tile_id"), nil
-		}
-		if _, dup := seen[tid]; dup {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_DUPLICATE_ID, "duplicate tab_id in reorder placements"), nil
-		}
-		seen[tid] = struct{}{}
-		existing, ok := byID[tid]
-		if !ok {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab is not on target tile"), nil
-		}
-		if p.GetTab().GetTabType() != leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED && existing.TabType != p.GetTab().GetTabType() {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "tab type mismatch"), nil
-		}
-	}
-	for _, p := range placements {
-		if err := ls.RepointTabsTile(ctx, store.RepointTabTileParams{
-			UserID:      owner,
-			TabID:       p.GetTab().GetTabId(),
-			WorkspaceID: tile.WorkspaceID,
-			TileID:      tileID,
-			Position:    p.GetPosition(),
-			UpdatedRev:  c.newRev,
-		}); err != nil {
-			return cmdOutcome{}, err
-		}
-	}
-	return cmdOutcome{}, nil
 }
 
 func (c *batchExecContext) execSetTabParent(ctx context.Context, cmd *leapmuxv1.SetTabParentCommand) (cmdOutcome, error) {
@@ -1204,6 +1305,10 @@ func (c *batchExecContext) execSetTabParent(ctx context.Context, cmd *leapmuxv1.
 	child, reason, msg, err := c.loadWritableTab(ctx, cmd.GetTab())
 	if err != nil || reason != 0 {
 		return rejectOutcome(reason, msg), err
+	}
+	expected := cmd.GetExpectedParent()
+	if expected == nil || expected.WorkspaceId != child.WorkspaceID || expected.ParentTabId != child.ParentTabID || expected.ParentRev != child.ParentRev {
+		return orderChanged(), nil
 	}
 	if !IsOrdinaryTab(*child) {
 		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID, "native subagent tabs cannot change parent"), nil
@@ -1218,6 +1323,10 @@ func (c *batchExecContext) execSetTabParent(ctx context.Context, cmd *leapmuxv1.
 	}
 
 	parentID := cmd.GetParentTabId()
+	wsTabs, err := ls.ListTabsByWorkspace(ctx, owner, child.WorkspaceID)
+	if err != nil {
+		return cmdOutcome{}, err
+	}
 	if parentID != "" {
 		if parentID == child.TabID {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID, "tab cannot be its own parent"), nil
@@ -1239,10 +1348,6 @@ func (c *batchExecContext) execSetTabParent(ctx context.Context, cmd *leapmuxv1.
 		if !parentAllowed {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PARENT_INVALID, "not authorized to use parent tab worker"), nil
 		}
-		wsTabs, err := ls.ListTabsByWorkspace(ctx, owner, child.WorkspaceID)
-		if err != nil {
-			return cmdOutcome{}, err
-		}
 		tabsByID := make(map[string]store.LayoutTab, len(wsTabs))
 		for _, t := range wsTabs {
 			tabsByID[t.TabID] = t
@@ -1261,6 +1366,18 @@ func (c *batchExecContext) execSetTabParent(ctx context.Context, cmd *leapmuxv1.
 		}
 	}
 
+	if parentID == child.ParentTabID {
+		return cmdOutcome{unchanged: true, effects: &leapmuxv1.LayoutEffects{}}, nil
+	}
+	placement, err := workspaceRankPlacement(wsTabs, rankIntent{movingID: child.TabID, pinned: child.Pinned, insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST})
+	if err != nil {
+		return cmdOutcome{}, err
+	}
+	changes := placement.changes(*child)
+	if err := applySiblingPositionUpdates(ctx, c.tx, owner, child.WorkspaceID, changes, c.newRev); err != nil {
+		return cmdOutcome{}, err
+	}
+
 	if err := ls.UpdateTabParent(ctx, store.UpdateTabParentParams{
 		UserID:      owner,
 		TabID:       child.TabID,
@@ -1269,7 +1386,7 @@ func (c *batchExecContext) execSetTabParent(ctx context.Context, cmd *leapmuxv1.
 	}); err != nil {
 		return cmdOutcome{}, err
 	}
-	return cmdOutcome{}, nil
+	return cmdOutcome{effects: &leapmuxv1.LayoutEffects{RankChanges: changes}}, nil
 }
 
 func (c *batchExecContext) execSetTabPresentation(ctx context.Context, cmd *leapmuxv1.SetTabPresentationCommand) (cmdOutcome, error) {
@@ -1352,30 +1469,32 @@ func (c *batchExecContext) execSetTabPinned(ctx context.Context, cmd *leapmuxv1.
 		return rejectOutcome(reason, msg), err
 	}
 
-	pinned := cmd.GetPinned()
-	if tabRow.Pinned == pinned {
-		return cmdOutcome{}, nil
+	if cmd.ExpectedWorkspaceId != nil && cmd.GetExpectedWorkspaceId() != tabRow.WorkspaceID {
+		return orderChanged(), nil
 	}
-	tileTabs, err := ls.ListTabsByTile(ctx, owner, tabRow.TileID)
+	pinned := cmd.GetPinned()
+	if pinned == tabRow.Pinned {
+		return cmdOutcome{unchanged: true, effects: &leapmuxv1.LayoutEffects{}}, nil
+	}
+	tabs, err := ls.ListTabsByWorkspace(ctx, owner, tabRow.WorkspaceID)
 	if err != nil {
 		return cmdOutcome{}, err
 	}
-	// A newly pinned tab goes last in its partition, and a newly unpinned tab
-	// goes first.
-	pos := nextTileTabPosition(tileTabs, true)
-	if !pinned {
-		pos = firstTileTabPosition(tileTabs, false)
+	insertion := leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
+	if pinned {
+		insertion = leapmuxv1.TabInsertion_TAB_INSERTION_LAST
 	}
-	if err := ls.UpdateTabPinned(ctx, store.UpdateTabPinnedParams{
-		UserID:     owner,
-		TabID:      tabRow.TabID,
-		Pinned:     pinned,
-		Position:   pos,
-		UpdatedRev: c.newRev,
-	}); err != nil {
+	placement, err := workspaceRankPlacement(tabs, rankIntent{movingID: tabRow.TabID, pinned: pinned, insertion: insertion})
+	if err != nil {
 		return cmdOutcome{}, err
 	}
-	return cmdOutcome{}, nil
+	if err := applySiblingPositionUpdates(ctx, c.tx, owner, tabRow.WorkspaceID, placement.peers, c.newRev); err != nil {
+		return cmdOutcome{}, err
+	}
+	if err := ls.UpdateTabPinned(ctx, store.UpdateTabPinnedParams{UserID: owner, TabID: tabRow.TabID, Pinned: pinned, Position: placement.position, UpdatedRev: c.newRev}); err != nil {
+		return cmdOutcome{}, err
+	}
+	return cmdOutcome{effects: &leapmuxv1.LayoutEffects{RankChanges: placement.changes(*tabRow)}}, nil
 }
 
 // tabCloseSpec unifies validation and execution across CloseTabs, CloseTile,
@@ -1402,6 +1521,11 @@ func (c *batchExecContext) validateTabClose(ctx context.Context, spec tabCloseSp
 	ls := c.tx.Layout()
 	owner := c.input.Owner
 
+	for _, link := range spec.reparents {
+		if link.GetExpectedParent() != nil {
+			return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "a close already guards the parent change", nil
+		}
+	}
 	if spec.isStructural && spec.enforceExpectedPhysical {
 		if len(spec.expectedPhysical) != len(spec.physicalTabs) {
 			return nil, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_SUBTREE_CHANGED, "physical tabs on closed structure changed", nil
@@ -2034,6 +2158,9 @@ func (c *batchExecContext) execCloseTile(ctx context.Context, cmd *leapmuxv1.Clo
 		return rejectOutcome(reason, msg), err
 	}
 
+	if cmd.ExpectedWorkspaceId != nil && cmd.GetExpectedWorkspaceId() != tile.WorkspaceID {
+		return orderChanged(), nil
+	}
 	isRoot := tile.ParentID == ""
 	if isRoot && !cmd.GetRecursive() {
 		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ROOT_NODE_PROTECTED, "enclosing root tile requires recursive close"), nil
@@ -2046,174 +2173,23 @@ func (c *batchExecContext) execCloseTile(ctx context.Context, cmd *leapmuxv1.Clo
 	if err != nil {
 		return cmdOutcome{}, err
 	}
-	nodesByID, children, subtree, postOrder, subtreeTabs := sub.nodesByID, sub.children, sub.subtree, sub.postOrder, sub.subtreeTabs
-
 	if !isRoot {
-		if parent, ok := nodesByID[tile.ParentID]; ok && parent.Kind == leapmuxv1.NodeKind_NODE_KIND_GRID {
+		if parent, ok := sub.nodesByID[tile.ParentID]; ok && parent.Kind == leapmuxv1.NodeKind_NODE_KIND_GRID {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "cannot close a direct child of a grid node; replace the grid instead"), nil
 		}
 	}
 
 	migrateTo := cmd.GetMigrateTabsToTileId()
-	migrating := cmd.MigrateTabsToTileId != nil && migrateTo != ""
-
-	var validatedClose *validatedTabClose
-	if migrating {
-		if len(cmd.GetAdditionalCloseTabs()) > 0 || len(cmd.GetTabGuards()) > 0 || cmd.GetEnforceExpectedPhysicalTabs() || len(cmd.GetReparents()) > 0 {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "cannot combine migrate_tabs_to_tile_id with tab close guards or additional closes"), nil
-		}
-		if isRoot && cmd.GetRecursive() && migrateTo == tileID {
-			// Allowed: root flips to LEAF and absorbs all descendant tabs.
-		} else {
-			if subtree[migrateTo] {
-				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "migration destination cannot be inside closed subtree"), nil
-			}
-			destNode, ok := nodesByID[migrateTo]
-			if !ok || destNode.Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
-				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "migration destination must be a surviving leaf in the same workspace"), nil
-			}
-		}
-	} else {
-		var reason leapmuxv1.LayoutCommandRejectionReason
-		var msg string
-		validatedClose, reason, msg, err = c.validateTabClose(ctx, tabCloseSpec{
-			isStructural:            true,
-			physicalTabs:            subtreeTabs,
-			expectedPhysical:        cmd.GetExpectedPhysicalTabs(),
-			enforceExpectedPhysical: cmd.GetEnforceExpectedPhysicalTabs(),
-			requestedTabs:           cmd.GetAdditionalCloseTabs(),
-			guards:                  cmd.GetTabGuards(),
-			reparents:               cmd.GetReparents(),
-		})
-		if err != nil || reason != 0 {
-			return rejectOutcome(reason, msg), err
-		}
-	}
-
-	outcome, err := c.applyValidatedTabCloseOutcome(ctx, validatedClose)
-	if err != nil || outcome.rejectedReason != 0 {
-		return outcome, err
-	}
-
-	if isRoot {
-		// Enclosing root stays alive as a LEAF; delete any descendants after
-		// repointing migrated tabs onto tileID (or migrateTo).
-		if tile.Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
-			if err := ls.UpsertNode(ctx, store.UpsertLayoutNodeParams{
-				UserID:      owner,
-				NodeID:      tile.NodeID,
-				WorkspaceID: tile.WorkspaceID,
-				Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
-				ParentID:    "",
-				Position:    "",
-			}); err != nil {
-				return cmdOutcome{}, err
-			}
-		}
-		if migrating && len(subtreeTabs) > 0 {
-			if migrateTo == tileID {
-				// If tile was already LEAF, tabs are already on tileID.
-				if tile.Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
-					if err := c.migrateTabsOntoTile(ctx, tile.WorkspaceID, tileID, subtreeTabs, nil); err != nil {
-						return cmdOutcome{}, err
-					}
-				}
-			} else {
-				existingDest, err := ls.ListTabsByTile(ctx, owner, migrateTo)
-				if err != nil {
-					return cmdOutcome{}, err
-				}
-				if err := c.migrateTabsOntoTile(ctx, tile.WorkspaceID, migrateTo, subtreeTabs, existingDest); err != nil {
-					return cmdOutcome{}, err
-				}
-			}
-		}
-		var descendants []string
-		for _, nid := range postOrder {
-			if nid != tileID {
-				descendants = append(descendants, nid)
-			}
-		}
-		if len(descendants) > 0 {
-			if err := ls.DeleteNodesByIDs(ctx, owner, descendants); err != nil {
-				return cmdOutcome{}, err
-			}
-		}
-		return outcome, nil
-	}
-
-	// Non-root close: check inverse-split collapse verbatim against tileOps.ts.
-	collapse, hasCollapse := findInverseSplitCollapse(nodesByID, children, tileID)
-	if hasCollapse {
-		destNode := nodesByID[collapse.destID]
-		// 1. Flip destID to LEAF first.
-		if err := ls.UpsertNode(ctx, store.UpsertLayoutNodeParams{
-			UserID:      owner,
-			NodeID:      destNode.NodeID,
-			WorkspaceID: destNode.WorkspaceID,
-			Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
-			ParentID:    destNode.ParentID,
-			Position:    destNode.Position,
-		}); err != nil {
-			return cmdOutcome{}, err
-		}
-		// 2. Repoint siblingID's tabs onto destID BEFORE deleting nodes.
-		siblingTabs, err := ls.ListTabsByTile(ctx, owner, collapse.siblingID)
-		if err != nil {
-			return cmdOutcome{}, err
-		}
-		if len(siblingTabs) > 0 {
-			if err := ls.RepointTabsTileBulk(ctx, store.RepointTabsTileBulkParams{
-				UserID:        owner,
-				FromTileIDs:   []string{collapse.siblingID},
-				ToWorkspaceID: destNode.WorkspaceID,
-				ToTileID:      collapse.destID,
-				UpdatedRev:    c.newRev,
-			}); err != nil {
-				return cmdOutcome{}, err
-			}
-		}
-		// 3. Repoint tileID's subtree tabs onto actualDest BEFORE deleting nodes.
-		if migrating && len(subtreeTabs) > 0 {
-			if migrateTo == collapse.siblingID {
-				if err := c.migrateTabsOntoTile(ctx, destNode.WorkspaceID, collapse.destID, subtreeTabs, siblingTabs); err != nil {
-					return cmdOutcome{}, err
-				}
-			} else {
-				existingDest, err := ls.ListTabsByTile(ctx, owner, migrateTo)
-				if err != nil {
-					return cmdOutcome{}, err
-				}
-				if err := c.migrateTabsOntoTile(ctx, tile.WorkspaceID, migrateTo, subtreeTabs, existingDest); err != nil {
-					return cmdOutcome{}, err
-				}
-			}
-		}
-		// 4. Delete descendants + tileID + siblingID + collapsed intermediates.
-		toDelete := make([]string, 0, len(postOrder)+1+len(collapse.intermediates))
-		toDelete = append(toDelete, postOrder...)
-		toDelete = append(toDelete, collapse.siblingID)
-		toDelete = append(toDelete, collapse.intermediates...)
-		if err := ls.DeleteNodesByIDs(ctx, owner, toDelete); err != nil {
-			return cmdOutcome{}, err
-		}
-		return outcome, nil
-	}
-
-	// Non-collapsing non-root close: repoint migrated tabs BEFORE deleting nodes.
-	if migrating && len(subtreeTabs) > 0 {
-		existingDest, err := ls.ListTabsByTile(ctx, owner, migrateTo)
-		if err != nil {
-			return cmdOutcome{}, err
-		}
-		if err := c.migrateTabsOntoTile(ctx, tile.WorkspaceID, migrateTo, subtreeTabs, existingDest); err != nil {
-			return cmdOutcome{}, err
-		}
-	}
-	if err := ls.DeleteNodesByIDs(ctx, owner, postOrder); err != nil {
-		return cmdOutcome{}, err
-	}
-	return outcome, nil
+	allowSameRoot := isRoot && cmd.GetRecursive() && migrateTo == tileID
+	return c.finishStructuralClose(ctx, sub, removeTile(sub, *tile), structuralCloseParams{
+		migrateTo:               migrateTo,
+		allowInSubtreeTarget:    allowSameRoot,
+		expectedPhysical:        cmd.GetExpectedPhysicalTabs(),
+		enforceExpectedPhysical: cmd.GetEnforceExpectedPhysicalTabs(),
+		additionalCloseTabs:     cmd.GetAdditionalCloseTabs(),
+		tabGuards:               cmd.GetTabGuards(),
+		reparents:               cmd.GetReparents(),
+	})
 }
 
 func (c *batchExecContext) execReplaceGridWithLeaf(ctx context.Context, cmd *leapmuxv1.ReplaceGridWithLeafCommand) (cmdOutcome, error) {
@@ -2233,65 +2209,71 @@ func (c *batchExecContext) execReplaceGridWithLeaf(ctx context.Context, cmd *lea
 	if _, reason, msg, err := c.checkWorkspaceWritable(ctx, gridNode.WorkspaceID); err != nil || reason != 0 {
 		return rejectOutcome(reason, msg), err
 	}
-	if gridNode.Kind != leapmuxv1.NodeKind_NODE_KIND_GRID {
-		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "target node is not a grid"), nil
-	}
-
-	isRoot := gridNode.ParentID == ""
-	replacementID := cmd.GetReplacementLeafId()
-	if isRoot {
-		if replacementID != "" {
+	survivingLeafID := cmd.GetReplacementLeafId()
+	if gridNode.ParentID == "" {
+		if survivingLeafID != "" {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "root grid replacement must leave replacement_leaf_id empty"), nil
 		}
-	} else {
-		if !validLayoutID(replacementID) {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "non-root grid replacement requires a valid replacement_leaf_id"), nil
-		}
-		if _, err := ls.GetNode(ctx, owner, replacementID); err == nil {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_DUPLICATE_ID, "replacement_leaf_id already exists"), nil
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return cmdOutcome{}, err
-		}
+		survivingLeafID = gridID
 	}
-
 	sub, err := c.loadSubtreeForStructuralClose(ctx, gridNode.WorkspaceID, gridID)
 	if err != nil {
 		return cmdOutcome{}, err
 	}
-	nodesByID, subtree, postOrder, subtreeTabs := sub.nodesByID, sub.subtree, sub.postOrder, sub.subtreeTabs
-
-	survivingLeafID := gridID
-	if !isRoot {
-		survivingLeafID = replacementID
+	plan, refusal, err := c.planGridReplacement(ctx, sub, *gridNode, survivingLeafID)
+	if err != nil || plan == nil {
+		return refusal, err
 	}
-	migrateTo := cmd.GetMigrateTabsToLeafId()
-	migrating := migrateTo != ""
 
+	migrateTo := cmd.GetMigrateTabsToLeafId()
+	return c.finishStructuralClose(ctx, sub, plan, structuralCloseParams{
+		migrateTo:               migrateTo,
+		allowInSubtreeTarget:    migrateTo == survivingLeafID,
+		expectedPhysical:        cmd.GetExpectedPhysicalTabs(),
+		enforceExpectedPhysical: cmd.GetEnforceExpectedPhysicalTabs(),
+		additionalCloseTabs:     cmd.GetAdditionalCloseTabs(),
+		tabGuards:               cmd.GetTabGuards(),
+		reparents:               cmd.GetReparents(),
+	})
+}
+
+type structuralCloseParams struct {
+	migrateTo               string
+	allowInSubtreeTarget    bool
+	expectedPhysical        []*leapmuxv1.TabIdent
+	enforceExpectedPhysical bool
+	additionalCloseTabs     []*leapmuxv1.TabIdent
+	tabGuards               []*leapmuxv1.TabCloseGuard
+	reparents               []*leapmuxv1.SetTabParentCommand
+}
+
+func (c *batchExecContext) finishStructuralClose(ctx context.Context, sub structuralSubtreeSnapshot, plan *structuralRemoval, p structuralCloseParams) (cmdOutcome, error) {
 	var validatedClose *validatedTabClose
-	if migrating {
-		if len(cmd.GetAdditionalCloseTabs()) > 0 || len(cmd.GetTabGuards()) > 0 || cmd.GetEnforceExpectedPhysicalTabs() || len(cmd.GetReparents()) > 0 {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "cannot combine migrate_tabs_to_leaf_id with tab close guards or additional closes"), nil
+	if p.migrateTo != "" {
+		if len(p.additionalCloseTabs) > 0 || len(p.tabGuards) > 0 || p.enforceExpectedPhysical || len(p.reparents) > 0 {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, "cannot combine tab migration with tab close guards or additional closes"), nil
 		}
-		if migrateTo != survivingLeafID {
-			if subtree[migrateTo] {
-				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "migration destination cannot be inside replaced grid"), nil
+		if !p.allowInSubtreeTarget {
+			if sub.subtree[p.migrateTo] {
+				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "migration destination cannot be inside closed subtree"), nil
 			}
-			destNode, ok := nodesByID[migrateTo]
+			destNode, ok := sub.nodesByID[p.migrateTo]
 			if !ok || destNode.Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
-				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "migration destination must be a surviving leaf"), nil
+				return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "migration destination must be a surviving leaf in the same workspace"), nil
 			}
 		}
 	} else {
 		var reason leapmuxv1.LayoutCommandRejectionReason
 		var msg string
+		var err error
 		validatedClose, reason, msg, err = c.validateTabClose(ctx, tabCloseSpec{
 			isStructural:            true,
-			physicalTabs:            subtreeTabs,
-			expectedPhysical:        cmd.GetExpectedPhysicalTabs(),
-			enforceExpectedPhysical: cmd.GetEnforceExpectedPhysicalTabs(),
-			requestedTabs:           cmd.GetAdditionalCloseTabs(),
-			guards:                  cmd.GetTabGuards(),
-			reparents:               cmd.GetReparents(),
+			physicalTabs:            sub.subtreeTabs,
+			expectedPhysical:        p.expectedPhysical,
+			enforceExpectedPhysical: p.enforceExpectedPhysical,
+			requestedTabs:           p.additionalCloseTabs,
+			guards:                  p.tabGuards,
+			reparents:               p.reparents,
 		})
 		if err != nil || reason != 0 {
 			return rejectOutcome(reason, msg), err
@@ -2303,56 +2285,7 @@ func (c *batchExecContext) execReplaceGridWithLeaf(ctx context.Context, cmd *lea
 		return outcome, err
 	}
 
-	if isRoot {
-		if err := ls.UpsertNode(ctx, store.UpsertLayoutNodeParams{
-			UserID:      owner,
-			NodeID:      gridNode.NodeID,
-			WorkspaceID: gridNode.WorkspaceID,
-			Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
-		}); err != nil {
-			return cmdOutcome{}, err
-		}
-	} else {
-		if err := ls.UpsertNode(ctx, store.UpsertLayoutNodeParams{
-			UserID:      owner,
-			NodeID:      replacementID,
-			WorkspaceID: gridNode.WorkspaceID,
-			Kind:        leapmuxv1.NodeKind_NODE_KIND_LEAF,
-			ParentID:    gridNode.ParentID,
-			Position:    gridNode.Position,
-		}); err != nil {
-			return cmdOutcome{}, err
-		}
-	}
-
-	if migrating && len(subtreeTabs) > 0 {
-		var existingDest []store.LayoutTab
-		if migrateTo != survivingLeafID {
-			existingDest, err = ls.ListTabsByTile(ctx, owner, migrateTo)
-			if err != nil {
-				return cmdOutcome{}, err
-			}
-		}
-		if err := c.migrateTabsOntoTile(ctx, gridNode.WorkspaceID, migrateTo, subtreeTabs, existingDest); err != nil {
-			return cmdOutcome{}, err
-		}
-	}
-
-	toDelete := postOrder
-	if isRoot {
-		toDelete = make([]string, 0, len(postOrder)-1)
-		for _, nid := range postOrder {
-			if nid != gridID {
-				toDelete = append(toDelete, nid)
-			}
-		}
-	}
-	if len(toDelete) > 0 {
-		if err := ls.DeleteNodesByIDs(ctx, owner, toDelete); err != nil {
-			return cmdOutcome{}, err
-		}
-	}
-	return outcome, nil
+	return c.finishRemovalWithMigration(ctx, plan, sub.subtreeTabs, p.migrateTo, outcome)
 }
 
 func (c *batchExecContext) execCloseFloatingWindow(ctx context.Context, cmd *leapmuxv1.CloseFloatingWindowCommand) (cmdOutcome, error) {
@@ -2378,16 +2311,32 @@ func (c *batchExecContext) execCloseFloatingWindow(ctx context.Context, cmd *lea
 		return cmdOutcome{}, err
 	}
 	postOrder, subtreeTabs := sub.postOrder, sub.subtreeTabs
+	closeSpec := tabCloseSpec{
+		isStructural: true,
+		physicalTabs: subtreeTabs,
+	}
+	switch mode := cmd.Mode.(type) {
+	case *leapmuxv1.CloseFloatingWindowCommand_EmptySweep:
+		sweep := mode.EmptySweep
+		if sweep == nil || sweep.ExpectedWorkspaceId == "" || sweep.ExpectedWorkspaceId != fw.WorkspaceID || sweep.ExpectedRootTileId == "" || sweep.ExpectedRootTileId != fw.RootNodeID || sub.nodesByID[fw.RootNodeID].Kind != leapmuxv1.NodeKind_NODE_KIND_LEAF {
+			return orderChanged(), nil
+		}
+		closeSpec.enforceExpectedPhysical = true
+	case *leapmuxv1.CloseFloatingWindowCommand_CloseTabs:
+		ct := mode.CloseTabs
+		if ct != nil {
+			if ct.ExpectedWorkspaceId != nil && ct.GetExpectedWorkspaceId() != fw.WorkspaceID {
+				return orderChanged(), nil
+			}
+			closeSpec.expectedPhysical = ct.GetExpectedPhysicalTabs()
+			closeSpec.enforceExpectedPhysical = ct.GetEnforceExpectedPhysicalTabs()
+			closeSpec.requestedTabs = ct.GetAdditionalCloseTabs()
+			closeSpec.guards = ct.GetTabGuards()
+			closeSpec.reparents = ct.GetReparents()
+		}
+	}
 
-	validatedClose, reason, msg, err := c.validateTabClose(ctx, tabCloseSpec{
-		isStructural:            true,
-		physicalTabs:            subtreeTabs,
-		expectedPhysical:        cmd.GetExpectedPhysicalTabs(),
-		enforceExpectedPhysical: cmd.GetEnforceExpectedPhysicalTabs(),
-		requestedTabs:           cmd.GetAdditionalCloseTabs(),
-		guards:                  cmd.GetTabGuards(),
-		reparents:               cmd.GetReparents(),
-	})
+	validatedClose, reason, msg, err := c.validateTabClose(ctx, closeSpec)
 	if err != nil || reason != 0 {
 		return rejectOutcome(reason, msg), err
 	}
@@ -2397,16 +2346,7 @@ func (c *batchExecContext) execCloseFloatingWindow(ctx context.Context, cmd *lea
 		return outcome, err
 	}
 
-	// Delete floating window before deleting its root node (FK root_node_id -> layout_nodes).
-	if err := ls.DeleteFloatingWindow(ctx, owner, winID); err != nil {
-		return cmdOutcome{}, err
-	}
-	if len(postOrder) > 0 {
-		if err := ls.DeleteNodesByIDs(ctx, owner, postOrder); err != nil {
-			return cmdOutcome{}, err
-		}
-	}
-	return outcome, nil
+	return c.finishRemoval(ctx, &structuralRemoval{workspaceID: fw.WorkspaceID, windowID: winID, remove: postOrder}, outcome)
 }
 
 func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *leapmuxv1.RewriteWorkspaceLayoutCommand) (cmdOutcome, error) {
@@ -2478,6 +2418,7 @@ func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *
 		}
 		switch rec.GetKind() {
 		case leapmuxv1.NodeKind_NODE_KIND_LEAF:
+			params.LeafRev = c.newRev
 		case leapmuxv1.NodeKind_NODE_KIND_SPLIT:
 			dir := rec.GetDirection()
 			if dir != leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL && dir != leapmuxv1.SplitDirection_SPLIT_DIRECTION_VERTICAL {
@@ -2627,8 +2568,8 @@ func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *
 	seenTabs := make(map[string]struct{}, len(placements))
 	for _, p := range placements {
 		tid := p.GetTab().GetTabId()
-		if tid == "" || p.GetTileId() == "" || !lexorank.Valid(p.GetPosition()) {
-			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "tab placement requires tab, tile_id, and a valid position"), nil
+		if tid == "" || p.GetTileId() == "" {
+			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "tab placement requires a tab and a tile"), nil
 		}
 		if _, dup := seenTabs[tid]; dup {
 			return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID, "duplicate tab in tab_placements"), nil
@@ -2673,7 +2614,7 @@ func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *
 			TabID:       p.GetTab().GetTabId(),
 			WorkspaceID: wsID,
 			TileID:      p.GetTileId(),
-			Position:    p.GetPosition(),
+			Position:    requiredTabs[p.GetTab().GetTabId()].Position,
 			UpdatedRev:  c.newRev,
 		}); err != nil {
 			return cmdOutcome{}, err
@@ -2692,7 +2633,16 @@ func (c *batchExecContext) execRewriteWorkspaceLayout(ctx context.Context, cmd *
 			return cmdOutcome{}, err
 		}
 	}
-	return cmdOutcome{}, nil
+	effects := &leapmuxv1.LayoutEffects{RemovedNodeIds: deleteNodeIDs}
+	if cmd.ReplaceFloatingWindows {
+		for _, fw := range existingFWs {
+			if !seenFWIDs[fw.WindowID] {
+				effects.RemovedWindowIds = append(effects.RemovedWindowIds, fw.WindowID)
+			}
+		}
+		slices.Sort(effects.RemovedWindowIds)
+	}
+	return cmdOutcome{effects: effects}, nil
 }
 
 func (c *batchExecContext) execAddCheckoutPin(ctx context.Context, cmd *leapmuxv1.AddCheckoutPinCommand) (cmdOutcome, error) {
@@ -2768,52 +2718,4 @@ func (c *batchExecContext) execRemoveCheckoutPin(ctx context.Context, cmd *leapm
 		return rejectOutcome(leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_NOT_FOUND, "checkout pin not found"), nil
 	}
 	return cmdOutcome{}, nil
-}
-
-// nextTileTabPosition returns a rank after every tab of one pin partition.
-func nextTileTabPosition(existing []store.LayoutTab, pinned bool) string {
-	maxPos := ""
-	for _, t := range existing {
-		if t.Pinned == pinned {
-			maxPos = max(maxPos, t.Position)
-		}
-	}
-	return lexorank.Mid(maxPos, "")
-}
-
-// firstTileTabPosition returns a rank before every tab of one pin partition.
-func firstTileTabPosition(existing []store.LayoutTab, pinned bool) string {
-	minPos := ""
-	for _, t := range existing {
-		if t.Pinned == pinned && (minPos == "" || t.Position < minPos) {
-			minPos = t.Position
-		}
-	}
-	return lexorank.Mid("", minPos)
-}
-
-// migrateTabsOntoTile appends moving to destTileID in order. Each tab goes to the
-// end of its own pin partition.
-func (c *batchExecContext) migrateTabsOntoTile(ctx context.Context, workspaceID, destTileID string, moving []store.LayoutTab, existingOnDest []store.LayoutTab) error {
-	nextPos := map[bool]string{
-		true:  nextTileTabPosition(existingOnDest, true),
-		false: nextTileTabPosition(existingOnDest, false),
-	}
-	ls := c.tx.Layout()
-	owner := c.input.Owner
-	for _, t := range moving {
-		pos := nextPos[t.Pinned]
-		nextPos[t.Pinned] = lexorank.After(pos)
-		if err := ls.RepointTabsTile(ctx, store.RepointTabTileParams{
-			UserID:      owner,
-			TabID:       t.TabID,
-			WorkspaceID: workspaceID,
-			TileID:      destTileID,
-			Position:    pos,
-			UpdatedRev:  c.newRev,
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

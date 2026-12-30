@@ -2,6 +2,9 @@ import type { Tab } from '~/stores/tab.types'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { setLayoutBridge } from '~/lib/layout'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
+import { createTilePlacement } from '~/stores/tilePlacement'
 import {
   agentWatchEntry,
   buildWatchPlans,
@@ -440,6 +443,30 @@ describe('shouldRetryRejection', () => {
 })
 
 describe('createVisibleTileSelection', () => {
+  it.each([TabType.AGENT, TabType.TERMINAL])('excludes the tab of type %i behind a promoted draft', (type) => {
+    setLayoutBridge(null)
+    const placement = createTilePlacement()
+    const drafts = createDraftTabStore({ placement })
+    const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'right' })
+    const active = type === TabType.AGENT ? agent({ tileId: 'root' }) : terminal({ tileId: 'root' })
+    const transfer = placement.bind(new Map([['right', 'root']]), () => {})
+    transfer.onAllocated!(1, 'close-left')
+    const display = {
+      drafts,
+      selection: { activeTabForTile: () => active },
+      view: { forTile: () => [active] },
+      isMobileLayout: () => true,
+      layoutStore: { focusedTileId: () => 'root', getAllTileIds: () => ['root'] },
+      floatingTileIds: () => [],
+    }
+    const selection = createVisibleTileSelection(display)
+    expect(resolveDisplayedTileItem('root', display)).toEqual({ kind: 'draft', draft })
+    expect(selection.visibleKeyForTile('root')).toBeNull()
+    expect(selection.visibleAgentIds().size).toBe(0)
+    transfer.onSettled!({ kind: 'rejected', reason: 'changed' })
+    expect(selection.visibleKeyForTile('root')).toBe(`${type}:${active.id}`)
+  })
+
   it('resolves the focused tile once and excludes covered, hidden and empty tiles', () => {
     const active = agent()
     const selected = vi.fn((tileId: string) => tileId === 'empty' ? undefined : active)

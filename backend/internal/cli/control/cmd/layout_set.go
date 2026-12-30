@@ -176,26 +176,11 @@ func buildRewriteLayoutCommand(
 	}
 
 	var placements []*leapmuxv1.TabPlacementTarget
-	pos := lexorank.First()
-	var mappedTabs []*leapmuxv1.LayoutTabRecord
-	for _, t := range bs.State.Tabs {
-		if t != nil && replacedNodes[t.GetTileId()] {
-			mappedTabs = append(mappedTabs, t)
+	for _, tab := range bs.State.Tabs {
+		if tab != nil && replacedNodes[tab.TileId] {
+			placements = append(placements, &leapmuxv1.TabPlacementTarget{Tab: tab.Tab, TileId: firstLeaf})
 		}
 	}
-	for _, t := range mappedTabs {
-		p := t.GetPosition()
-		if p == "" {
-			p = pos
-			pos = lexorank.After(pos)
-		}
-		placements = append(placements, &leapmuxv1.TabPlacementTarget{
-			Tab:      t.GetTab(),
-			TileId:   firstLeaf,
-			Position: p,
-		})
-	}
-
 	cmd = &leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_RewriteWorkspaceLayout{
 			RewriteWorkspaceLayout: &leapmuxv1.RewriteWorkspaceLayoutCommand{

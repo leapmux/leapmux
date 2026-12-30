@@ -3,7 +3,7 @@ title: "从 tmux 或其他工具迁移"
 description: "分六步将智能体、shell 和脚本从 tmux 迁移到 LeapMux，查询日常 tmux 任务的对应操作，并继续使用 Orca、Herdr 或 Paseo 的 worktree。"
 type: docs
 weight: 6
-source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
+source_blob: e90725e157139f08c690d32c8be3e75a77738696
 ---
 
 本页介绍如何将您在 `tmux` 中的工作迁移到 LeapMux，每次迁移一个会话。迁移期间，您可以让 `tmux` 保持打开。如果您使用 Orca、Herdr、cmux、T3 Code 或 Paseo，请前往[从其他工具迁移](#move-from-another-tool)。
@@ -54,7 +54,7 @@ source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 
 ### 排列 tile {#arrange-the-tiles}
 
-在标签栏右侧，点击 **Split Vertically** 可以得到左右并排的两个 tile，点击 **Split Horizontally** 可以得到上下排列的两个 tile。新的 tile 是空的。将标签页拖到它的标签栏上，或者点击该 tile，然后在其中打开新标签页。
+在标签栏右侧，点击 **Split Vertically** 可以得到左右并排的两个 tile，点击 **Split Horizontally** 可以得到上下排列的两个 tile。新的 tile 是空的。右键点击标签页，选择 **Move to Tile**，然后选择这个空 tile。也可以点击该 tile，在其中打开新标签页。
 
 ### 关闭旧会话 {#close-the-old-session}
 

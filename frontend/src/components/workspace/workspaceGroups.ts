@@ -17,14 +17,30 @@ export interface WorkspaceGroup {
   workspaceIds: readonly string[]
 }
 
-/** What the drag of a workspace row carries. */
+export interface WorkspaceReorderScope {
+  pinned: boolean
+  archived: boolean
+  group: WorkspaceGroupKey | undefined
+  peers: readonly string[]
+}
+
+/** The displayed order at input and the live membership used to validate it. */
 export interface WorkspaceRowDragData {
   sectionId: string
   /** The rows of its group, in the order that the user sees. Undefined for a row that stands in no group. */
   groupRows: () => readonly string[] | undefined
+  scope: () => WorkspaceReorderScope | undefined
+  liveGroup: (workspaceId: string) => WorkspaceGroupKey | undefined
 }
 
-const REPOSITORY = 'repository:'
+export const REPOSITORY_GROUP_PREFIX = 'repository:'
+const REPOSITORY = REPOSITORY_GROUP_PREFIX
+
+/** Whether `event` is an unmodified `Alt+ArrowUp` or `Alt+ArrowDown` reorder shortcut. */
+export function isReorderArrow(event: KeyboardEvent): boolean {
+  return !event.defaultPrevented && !event.isComposing && event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey
+    && (event.key === 'ArrowUp' || event.key === 'ArrowDown')
+}
 
 /** The groups below the repositories, in their order. */
 const OTHER_GROUPS = ['several', 'none', 'unknown'] as const satisfies readonly WorkspaceGroupKey[]

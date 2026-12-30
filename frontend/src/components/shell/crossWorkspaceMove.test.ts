@@ -1,5 +1,6 @@
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutCommandOutcome } from '~/lib/layout'
+import type { LayoutCommitOptions } from '~/lib/layout/bridge'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -10,9 +11,11 @@ import {
   LayoutCommandCommittedSchema,
   LayoutCommandRejectedSchema,
   LayoutCommandRejectionReason,
+  LayoutCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { setLayoutBridge } from '~/lib/layout'
+import { emitSplitTile } from '~/stores/layoutOps'
 import { isFileTab } from '~/stores/tab.types'
 import { useConfirmedAttentionPromotionAck } from '~/stores/tabOps'
 import { deferred, flush, settle } from '~/test-support/async'
@@ -54,7 +57,7 @@ function setup(activeWsId: string = ACTIVE_WS) {
 
   const stores = createTestTabStores(activeWsId)
   stores.layoutStore.setFocusedTile(ACTIVE_TILE)
-  const focusTile = vi.fn()
+  const focusTile = vi.fn((tileId: string, workspaceId?: string) => stores.layoutStore.setFocusedTile(tileId, workspaceId))
   const announceDetachedLinks = vi.fn()
   const ack = vi.fn()
   const attentionAck = { ack, pendingAckSeq: () => 0 }
@@ -104,6 +107,111 @@ describe('useCrossWorkspaceMove', () => {
     setLayoutBridge(null)
   })
 
+  it.each([false, true])('adopts only the arriving selection still valid after a newer layout (same workspace %s)', sameWorkspace => createRoot(async (dispose) => {
+    try {
+      const h = setup()
+      const otherTile = sameWorkspace ? emitSplitTile(h.harness.bridge, TARGET_TILE, 'horizontal')!.childB : OTHER_TILE
+      h.harness.ackPending()
+      const targetTile = h.layoutStore.firstLeafIdFor(TARGET_WS)!
+      h.add(TabType.AGENT, 'moving', ACTIVE_TILE)
+      h.add(TabType.AGENT, 'mru', targetTile)
+      h.add(TabType.AGENT, 'remembered', targetTile)
+      h.selection.setActiveById(TabType.AGENT, 'remembered')
+      h.metadata.touchMru('mru')
+      const reply = deferred<LayoutCommandOutcome>()
+      h.harness.onCommit = () => reply.promise
+
+      h.move(TARGET_WS, key(TabType.AGENT, 'moving'))
+      expect(h.selection.activeKeyForTile(targetTile)).toBe(key(TabType.AGENT, 'moving'))
+      h.harness.ackPending()
+      h.harness.applyRemoteCommand(create(LayoutCommandSchema, {
+        kind: {
+          case: 'moveTab',
+          value: {
+            tab: { tabType: TabType.AGENT, tabId: 'moving' },
+            sourceWorkspaceId: TARGET_WS,
+            sourceTileId: targetTile,
+            targetWorkspaceId: sameWorkspace ? TARGET_WS : OTHER_WS,
+            targetTileId: otherTile,
+          },
+        },
+      }))
+      expect(h.view.getAgentTab('moving')?.tileId).toBe(otherTile)
+      reply.resolve({ kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 2n }) })
+      await settle()
+
+      const expectedWorkspace = key(TabType.AGENT, sameWorkspace ? 'moving' : 'remembered')
+      expect.soft(h.selection.state.activeByWorkspace[TARGET_WS]).toBe(expectedWorkspace)
+      expect.soft(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(expectedWorkspace)
+      expect.soft(h.selection.state.activeByTile[targetTile]).toBe(key(TabType.AGENT, 'remembered'))
+      expect(h.selection.activeKeyForTile(targetTile)).toBe(key(TabType.AGENT, 'remembered'))
+    }
+    finally {
+      dispose()
+    }
+  }))
+
+  it('keeps destination selection projected until the committed move has layout coverage', () => createRoot(async (dispose) => {
+    try {
+      const h = setup()
+      h.add(TabType.AGENT, 'moving', ACTIVE_TILE)
+      h.add(TabType.AGENT, 'remembered', TARGET_TILE)
+      h.selection.setActiveById(TabType.AGENT, 'remembered')
+      const commit = h.harness.bridge.commit
+      let onCovered: LayoutCommitOptions['onSettled']
+      using _commit = vi.spyOn(h.harness.bridge, 'commit').mockImplementation((command, opts) => {
+        const { onSettled, ...options } = opts ?? {}
+        onCovered = onSettled
+        return commit(command, options)
+      })
+
+      h.move(TARGET_WS, key(TabType.AGENT, 'moving'))
+      await settle()
+
+      const moving = key(TabType.AGENT, 'moving')
+      expect.soft(h.selection.activeKeyForTile(TARGET_TILE)).toBe(moving)
+      expect.soft(h.selection.hasPendingSelection(TARGET_WS)).toBe(true)
+      expect.soft(h.selection.state.activeByTile[TARGET_TILE]).toBe(key(TabType.AGENT, 'remembered'))
+      onCovered?.({ kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 2n }) })
+      expect(h.selection.hasPendingSelection(TARGET_WS)).toBe(false)
+      expect(h.selection.state.activeByTile[TARGET_TILE]).toBe(moving)
+    }
+    finally {
+      dispose()
+    }
+  }))
+
+  it.each([false, true])('preserves destination intent after a refusal with a newer choice %s', async (newerChoice) => {
+    await createRoot(async (dispose) => {
+      try {
+        const h = setup()
+        h.add(TabType.AGENT, 'moving', ACTIVE_TILE)
+        h.add(TabType.AGENT, 'remembered', TARGET_TILE)
+        h.add(TabType.AGENT, 'newer', TARGET_TILE)
+        h.selection.setActiveById(TabType.AGENT, 'remembered')
+        h.selection.setActiveById(TabType.AGENT, 'moving')
+        const reply = deferred<LayoutCommandOutcome>()
+        h.harness.onCommit = () => reply.promise
+        h.move(TARGET_WS, key(TabType.AGENT, 'moving'))
+        expect(h.selection.activeKeyForTile(TARGET_TILE)).toBe(key(TabType.AGENT, 'moving'))
+        if (newerChoice) {
+          h.selection.setActiveById(TabType.AGENT, 'newer')
+          h.layoutStore.setFocusedTile(TARGET_TILE, TARGET_WS)
+        }
+        reply.resolve({ kind: 'rejected', reason: 'The source changed' })
+        await settle()
+        const expected = key(TabType.AGENT, newerChoice ? 'newer' : 'remembered')
+        expect.soft(h.selection.state.activeByWorkspace[TARGET_WS]).toBe(expected)
+        expect.soft(h.selection.activeKeyForTile(TARGET_TILE)).toBe(expected)
+        expect.soft(h.layoutStore.focusedTileIdFor(TARGET_WS)).toBe(newerChoice ? TARGET_TILE : null)
+        expect(h.selection.activeKeyForWorkspace(ACTIVE_WS)).toBe(key(TabType.AGENT, 'moving'))
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
   it.each(['committed', 'rejected'] as const)('announces multiple detached links only after a %s move', async (result) => {
     await createRoot(async (dispose) => {
       try {
@@ -120,6 +228,7 @@ describe('useCrossWorkspaceMove', () => {
           })
         }
         await flush()
+        h.selection.setActiveById(TabType.AGENT, 'parent')
         const reply = deferred<LayoutCommandOutcome>()
         const commit = vi.fn(async (_cmd: LayoutCommand) => reply.promise)
         h.harness.onCommit = commit
@@ -129,7 +238,7 @@ describe('useCrossWorkspaceMove', () => {
         expect(h.view.getById(TabType.AGENT, 'parent')?.workspaceId).toBe(TARGET_WS)
         expect(h.view.getById(TabType.AGENT, 'first-child')?.parentTabId).toBe('')
         expect(h.view.getById(TabType.AGENT, 'second-child')?.parentTabId).toBe('')
-        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
+        expect(h.focusTile).not.toHaveBeenCalled()
         expect(h.announceDetachedLinks).not.toHaveBeenCalled()
         expect(commit).toHaveBeenCalledTimes(1)
         expect(h.harness.pendingCommands).toHaveLength(1)
@@ -138,7 +247,10 @@ describe('useCrossWorkspaceMove', () => {
           value: expect.objectContaining({
             tab: expect.objectContaining({ tabType: TabType.AGENT, tabId: 'parent' }),
             targetTileId: TARGET_TILE,
-            position: expect.any(String),
+            sourceWorkspaceId: ACTIVE_WS,
+            sourceTileId: ACTIVE_TILE,
+            targetWorkspaceId: TARGET_WS,
+            insertion: 0,
             clearSeparatedParents: true,
           }),
         })
@@ -146,7 +258,7 @@ describe('useCrossWorkspaceMove', () => {
         reply.resolve(result === 'committed'
           ? {
               kind: 'committed',
-              value: create(LayoutCommandCommittedSchema, {}),
+              value: create(LayoutCommandCommittedSchema, { detachedLinkCount: 2 }),
             }
           : {
               kind: 'rejected',
@@ -157,6 +269,7 @@ describe('useCrossWorkspaceMove', () => {
 
         if (result === 'committed') {
           expect(h.announceDetachedLinks).toHaveBeenCalledExactlyOnceWith(2)
+          expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
         }
         else {
           expect(h.announceDetachedLinks).not.toHaveBeenCalled()
@@ -289,17 +402,24 @@ describe('useCrossWorkspaceMove', () => {
     })
   })
 
-  it('moves a tab from a non-active workspace INTO the active one', async () => {
+  it('moves a tab into the active workspace without moving focus from its floating editor', async () => {
     await createRoot(async (dispose) => {
       const h = setup()
+      const window = h.floatingWindowStore.addWindow()!
+      h.harness.ackPending()
+      h.add(TabType.AGENT, 'floating-editor', window.tileId)
+      h.selection.setActiveById(TabType.AGENT, 'floating-editor')
+      h.layoutStore.setFocusedTile(window.tileId, ACTIVE_WS)
       h.add(TabType.AGENT, 'a1', OTHER_TILE)
 
-      h.move('__active__', key(TabType.AGENT, 'a1'))
+      h.move(ACTIVE_WS, key(TabType.AGENT, 'a1'))
       await flush()
 
-      expect(h.view.forWorkspace(ACTIVE_WS).map(t => t.id)).toEqual(['a1'])
+      expect(h.view.forWorkspace(ACTIVE_WS).map(t => t.id)).toEqual(expect.arrayContaining(['a1', 'floating-editor']))
       expect(h.view.getById(TabType.AGENT, 'a1')?.tileId).toBe(ACTIVE_TILE)
-      expect(h.focusTile).toHaveBeenCalledWith(ACTIVE_TILE, ACTIVE_WS)
+      expect(h.focusTile).not.toHaveBeenCalled()
+      expect(h.layoutStore.focusedTileIdFor(ACTIVE_WS)).toBe(window.tileId)
+      expect(h.selection.activeKeyForTile(window.tileId)).toBe(key(TabType.AGENT, 'floating-editor'))
       dispose()
     })
   })
@@ -333,7 +453,7 @@ describe('useCrossWorkspaceMove', () => {
     })
   })
 
-  it('lands on an explicit target tile when one is given', async () => {
+  it('uses the focused tile in the target workspace', async () => {
     await createRoot(async (dispose) => {
       const h = setup()
       // `h.layoutStore` projects the ACTIVE workspace, so it cannot address a
@@ -343,7 +463,8 @@ describe('useCrossWorkspaceMove', () => {
       const secondTile = createTestLayoutStore(TARGET_WS).splitTile(TARGET_TILE, 'horizontal')!
       h.add(TabType.AGENT, 'a1', ACTIVE_TILE)
 
-      h.move(TARGET_WS, key(TabType.AGENT, 'a1'), undefined, secondTile)
+      h.layoutStore.setFocusedTile(secondTile, TARGET_WS)
+      h.move(TARGET_WS, key(TabType.AGENT, 'a1'))
       await flush()
 
       expect(h.view.getById(TabType.AGENT, 'a1')?.tileId).toBe(secondTile)
@@ -456,7 +577,7 @@ describe('useCrossWorkspaceMove', () => {
         h.move(TARGET_WS, key(TabType.AGENT, 'child'))
 
         // Move lands optimistically and synchronously; Worker attention ack waits for Hub confirmation.
-        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
+        expect(h.focusTile).not.toHaveBeenCalled()
         expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'child'))
         expect(h.view.getById(TabType.AGENT, 'child')?.workspaceId).toBe(TARGET_WS)
         expect(h.ack).not.toHaveBeenCalled()
@@ -481,7 +602,7 @@ describe('useCrossWorkspaceMove', () => {
         h.metadata.patch('child', { attentionSeq: 11n })
         commitReply.resolve({
           kind: 'committed' as const,
-          value: create(LayoutCommandCommittedSchema, { rev: 2n }),
+          value: create(LayoutCommandCommittedSchema, { rev: 2n, detachedLinkCount: 1 }),
         })
         await settle()
         expect(h.view.getById(TabType.AGENT, 'child')?.workspaceId).toBe(TARGET_WS)
@@ -532,7 +653,7 @@ describe('useCrossWorkspaceMove', () => {
         h.move(TARGET_WS, key(TabType.AGENT, 'parent'))
 
         // Move applies optimistically; Worker attention ack waits for Hub confirmation.
-        expect(h.focusTile).toHaveBeenCalledExactlyOnceWith(TARGET_TILE, TARGET_WS)
+        expect(h.focusTile).not.toHaveBeenCalled()
         expect(h.selection.activeKeyForWorkspace(TARGET_WS)).toBe(key(TabType.AGENT, 'parent'))
         expect(h.view.getById(TabType.AGENT, 'parent')?.workspaceId).toBe(TARGET_WS)
         expect(h.ack).not.toHaveBeenCalled()
@@ -556,7 +677,7 @@ describe('useCrossWorkspaceMove', () => {
         // Now commit: only the detached DELEGATED child is acked on confirmation.
         h.harness.onCommit = vi.fn(async () => ({
           kind: 'committed' as const,
-          value: create(LayoutCommandCommittedSchema, { rev: 2n }),
+          value: create(LayoutCommandCommittedSchema, { rev: 2n, detachedLinkCount: 2 }),
         }))
         h.move(TARGET_WS, key(TabType.AGENT, 'parent'))
         await flush()
@@ -574,7 +695,7 @@ describe('useCrossWorkspaceMove', () => {
     })
   })
 
-  it('emits an empty position so MoveTabCommand appends within the dragged tab partition', async () => {
+  it('omits insertion so MoveTabCommand appends within the dragged tab partition', async () => {
     await createRoot(async (dispose) => {
       const h = setup()
       addTestTab({ type: TabType.AGENT, id: 'dst-pin', tileId: TARGET_TILE, position: 'b', workerId: 'w1', pinned: true })
@@ -587,12 +708,31 @@ describe('useCrossWorkspaceMove', () => {
       const cmd = h.harness.submittedCommands.at(-1)
       expect(cmd?.kind.case).toBe('moveTab')
       if (cmd?.kind.case === 'moveTab')
-        expect(cmd.kind.value.position).toBe('')
+        expect(cmd.kind.value.insertion).toBe(0)
       expect(h.view.forTile(TARGET_TILE).map(t => [t.id, t.pinned])).toEqual([
         ['dst-pin', true],
         ['src-pin', true],
         ['dst-unpin', false],
       ])
+      dispose()
+    })
+  })
+
+  it('repairs source workspace focus when moving the last tab closes its floating window', async () => {
+    await createRoot(async (dispose) => {
+      const h = setup()
+      const created = h.floatingWindowStore.addWindow()!
+      h.harness.ackPending()
+      h.add(TabType.AGENT, 'float-last', created.tileId)
+      h.layoutStore.setFocusedTile(created.tileId, ACTIVE_WS)
+      expect(h.layoutStore.focusedTileIdFor(ACTIVE_WS)).toBe(created.tileId)
+
+      h.move(TARGET_WS, key(TabType.AGENT, 'float-last'))
+      await flush()
+      await flush()
+
+      expect(h.floatingWindowStore.getWindow(created.windowId)).toBeNull()
+      expect(h.layoutStore.focusedTileIdFor(ACTIVE_WS)).toBe(ACTIVE_TILE)
       dispose()
     })
   })

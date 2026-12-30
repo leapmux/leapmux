@@ -3,7 +3,7 @@ title: "Migrar desde tmux u otra herramienta"
 description: "Traslade sus agentes, shells y scripts de tmux a LeapMux en seis pasos, consulte sus tareas diarias de tmux y conserve sus worktrees de Orca, Herdr o Paseo."
 type: docs
 weight: 6
-source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
+source_blob: e90725e157139f08c690d32c8be3e75a77738696
 ---
 
 Esta página explica cómo trasladar a LeapMux el trabajo que hace en `tmux`, sesión por sesión. Puede mantener `tmux` abierto mientras lo hace. Si usa Orca, Herdr, cmux, T3 Code o Paseo, vaya a [Migrar desde otra herramienta](#move-from-another-tool).
@@ -54,7 +54,7 @@ En la barra de pestañas, haga clic en **New Terminal**, seleccione una carpeta 
 
 ### Organizar los tiles {#arrange-the-tiles}
 
-Haga clic en **Split Vertically**, a la derecha de la barra de pestañas, para obtener dos tiles uno junto al otro, o en **Split Horizontally** para obtener uno encima del otro. El tile nuevo está vacío. Arrastre una pestaña a la barra de pestañas de ese tile, o haga clic en el tile y abra en él una pestaña nueva.
+Haga clic en **Split Vertically**, a la derecha de la barra de pestañas, para obtener dos tiles uno junto al otro, o en **Split Horizontally** para obtener uno encima del otro. El tile nuevo está vacío. Haga clic con el botón derecho en una pestaña, seleccione **Move to Tile** y elija el tile vacío. También puede hacer clic en el tile y abrir en él una pestaña nueva.
 
 ### Cerrar la sesión anterior {#close-the-old-session}
 

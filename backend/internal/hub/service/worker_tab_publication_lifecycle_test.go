@@ -702,3 +702,86 @@ func TestWorkerRetiresPinnedNativeTranscript(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, snapTabs(f.snapshot(t)), view.GetTab().GetTabId())
 }
+
+func TestWorkerTabPublication_RelativeAndLeafExpectations(t *testing.T) {
+	t.Parallel()
+	f := newPublicationLifecycleFixture(t)
+	ws := f.createWorkspace(t)
+	root := snapWorkspaces(f.snapshot(t))[ws].RootNodeId
+	split := func(a, b string) *leapmuxv1.LayoutCommandCommitted {
+		result := f.exec(t, f.session(), id.Generate(), &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SplitTile{SplitTile: &leapmuxv1.SplitTileCommand{
+			TileId: root, ChildAId: a, ChildBId: b, Direction: leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL,
+		}}})
+		require.NotNil(t, result.GetCommitted())
+		return result.GetCommitted()
+	}
+	collapse := func(tile string) uint64 {
+		result := f.exec(t, f.session(), id.Generate(), &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTile{CloseTile: &leapmuxv1.CloseTileCommand{
+			TileId: tile, ExpectedWorkspaceId: &ws, EnforceExpectedPhysicalTabs: true,
+		}}})
+		require.NotNil(t, result.GetCommitted())
+		return result.GetCommitted().Rev
+	}
+	split("a", "b")
+	old := collapse("a")
+	split("c", "d")
+	current := collapse("d")
+	anchor := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(ws, "present-anchor"))
+	launcher := publishFixtureTab(t, f, f.workerToken, firstLeafPublication(ws, "removed-launcher"))
+	launchSnapshot := f.snapshot(t)
+	require.Contains(t, snapTabs(launchSnapshot), launcher.GetTab().TabId)
+	closed := f.exec(t, f.session(), id.Generate(), &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: &leapmuxv1.CloseTabsCommand{
+		Tabs: []*leapmuxv1.TabIdent{launcher.GetTab()},
+	}}})
+	require.NotNil(t, closed.GetCommitted(), closed.GetRejected())
+	require.NotContains(t, snapTabs(f.snapshot(t)), launcher.GetTab().TabId)
+	for _, prefer := range []bool{true, false} {
+		for _, scenario := range []string{"reference", "parent", "tile", "stale leaf", "current leaf"} {
+			request := firstLeafPublication(ws, id.Generate())
+			p := request.Creation.Placement
+			p.PreferRelativeTab = prefer
+			p.RelativeTabId = anchor.GetTab().TabId
+			p.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+			p.Destination = &leapmuxv1.TabPlacement_TileId{TileId: root}
+			switch scenario {
+			case "reference":
+				p.RelativeTabId = launcher.GetTab().TabId
+			case "parent":
+				p.ParentTabId = "absent"
+			case "tile":
+				p.Destination = &leapmuxv1.TabPlacement_TileId{TileId: "absent"}
+			case "stale leaf":
+				p.ExpectedLeafRev = &old
+			case "current leaf":
+				p.ExpectedLeafRev = &current
+			}
+			before := f.snapshot(t)
+			response, err := f.call(t.Context(), request)
+			require.NoError(t, err)
+			after := f.snapshot(t)
+			if (prefer && scenario == "reference") || scenario == "current leaf" {
+				require.NotNil(t, response.GetPublished(), response.GetRejected())
+				assert.Equal(t, root, response.GetPublished().TileId)
+				assert.Equal(t, after.Rev, snapTabs(after)[request.Creation.TabId].CreatedRev)
+				assert.Greater(t, response.GetPublished().Position, anchor.Position)
+				if scenario == "reference" {
+					for _, prev := range before.Tabs {
+						if prev.WorkspaceId == ws {
+							assert.Greater(t, response.GetPublished().Position, prev.Position)
+						}
+					}
+				}
+			} else {
+				require.NotNil(t, response.GetRejected())
+				if scenario == "stale leaf" {
+					assert.Contains(t, response.GetRejected().Message, "destination tile changed")
+				}
+				assert.True(t, proto.Equal(before, after))
+			}
+			again, err := f.call(t.Context(), request)
+			require.NoError(t, err)
+			assert.True(t, proto.Equal(response, again))
+			assert.True(t, proto.Equal(after, f.snapshot(t)))
+		}
+	}
+}

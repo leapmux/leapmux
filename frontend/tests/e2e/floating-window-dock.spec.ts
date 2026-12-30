@@ -3,7 +3,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
-import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { boxCenter, mouseDragOnto, moveToTile } from './helpers/drag'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { boxOf, gotoWorkspace, tabById, tiles } from './helpers/ui'
 
@@ -11,7 +11,7 @@ import { boxOf, gotoWorkspace, tabById, tiles } from './helpers/ui'
  * Docking a floating window's last tab back into a main tile.
  *
  * A floating window that holds one tile exists for the tabs in that tile. When
- * a drag takes its last tab into a main tile, the window has nothing left to
+ * a move takes its last tab into a main tile, the window has nothing left to
  * show and must close, rather than stay behind as an empty frame over the
  * layout.
  */
@@ -30,7 +30,7 @@ async function moveWindow(page: Page, win: Locator, dx: number, dy: number): Pro
 }
 
 test.describe('floating window dock', () => {
-  test('closes the window when its last tab is dragged into a main tile', async ({
+  test('closes the window when its last tab moves into a main tile', async ({
     page,
     emptyWorkspace,
     leapmuxServer,
@@ -62,16 +62,7 @@ test.describe('floating window dock', () => {
     await expect(win).toHaveCount(1)
     await expect(win.locator(tabIdSelector(floated.id))).toBeVisible()
 
-    await mouseDragOnto(page, {
-      from: await boxCenter(win.locator(tabIdSelector(floated.id)).getByRole('tab')),
-      to: await boxCenter(tabListForTile(page, mainTileId!)),
-      // The page-wide row: the drop takes the tab out of the window, and the
-      // check after the release must still find it.
-      dragged: {
-        row: tabById(page, floated.id),
-        draggingClass: /tabDragging/,
-      },
-    })
+    await moveToTile(tabById(page, floated.id), mainTileId!)
 
     await expect(tabListForTile(page, mainTileId!).locator(tabIdSelector(floated.id))).toBeVisible()
     await expect(tabListForTile(page, mainTileId!).locator(tabIdSelector(stay.id))).toBeVisible()
@@ -118,16 +109,7 @@ test.describe('floating window dock', () => {
       await page.mouse.wheel(0, 120)
     await expect.poll(async () => win.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity))).toBeLessThan(1)
 
-    await mouseDragOnto(page, {
-      from: await boxCenter(win.locator(tabIdSelector(floated.id)).getByRole('tab')),
-      to: await boxCenter(tabListForTile(page, mainTileId!)),
-      // The page-wide row: the drop takes the tab out of the window, and the
-      // check after the release must still find it.
-      dragged: {
-        row: tabById(page, floated.id),
-        draggingClass: /tabDragging/,
-      },
-    })
+    await moveToTile(tabById(page, floated.id), mainTileId!)
 
     await expect(tabListForTile(page, mainTileId!).locator(tabIdSelector(floated.id))).toBeVisible()
     await expect(win).toHaveCount(0)

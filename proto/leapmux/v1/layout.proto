@@ -59,8 +59,8 @@ message LayoutTabRecord {
   string workspace_id = 2;
   string tile_id = 3;
   string worker_id = 4;
-  // LexoRank among the tabs of tile_id that have the same pinned value: letters from a to z,
-  // and never a as the last one. The Hub rejects a command with any other value.
+  // Manual LexoRank within this workspace and pin state, assigned by the Hub.
+  // Uses lowercase letters from a to z and never ends in a.
   string position = 5;
   string parent_tab_id = 6;
   uint64 parent_rev = 7;
@@ -73,12 +73,20 @@ message LayoutTabRecord {
   TabAttentionMode attention_mode = 13;
   // On each tile, every pinned tab sorts before every unpinned tab.
   bool pinned = 14;
+  uint64 created_rev = 15;
 }
 
 message WorkspaceLayoutSummary {
   string workspace_id = 1;
   string root_node_id = 2;
   repeated CheckoutPinRecord pins = 3;
+  repeated SidebarLocationRank location_ranks = 4;
+  bool locations_arranged = 5;
+}
+
+message SidebarLocationRank {
+  string worker_id = 1;
+  bytes location_id = 2;
 }
 
 message CheckoutPinRecord {
@@ -138,14 +146,25 @@ message LayoutCommand {
     SwapTilesCommand swap_tiles = 18;
     SetTabAttentionModeCommand set_tab_attention_mode = 19;
     SetTabPinnedCommand set_tab_pinned = 20;
+    SetLocationOrderCommand set_location_order = 21;
+    MoveLocationCommand move_location = 22;
+    MoveTabsAndCloseCommand move_tabs_and_close = 23;
   }
+  repeated ExpectedLayoutLeaf expected_leaves = 24;
+}
+
+message ExpectedLayoutLeaf {
+  string tile_id = 1;
+  string workspace_id = 2;
+  uint64 leaf_rev = 3;
 }
 
 message SetTabPinnedCommand {
   TabIdent tab = 1;
   // A change of this value also sets a new position: a pin moves the tab to the end of the
-  // pinned tabs of its tile, and an unpin moves it to the start of the unpinned tabs.
+  // pinned tabs of its workspace. Unpinning puts it first among unpinned tabs.
   bool pinned = 2;
+  optional string expected_workspace_id = 3;
 }
 
 message SplitTileCommand {
@@ -190,6 +209,7 @@ message CloseTileCommand {
   repeated TabIdent additional_close_tabs = 7;
   // Surviving child tabs reparented atomically before deleting closed tabs.
   repeated SetTabParentCommand reparents = 8;
+  optional string expected_workspace_id = 9;
 }
 
 message UpdateSplitRatiosCommand {
@@ -241,7 +261,14 @@ message RewriteWorkspaceLayoutCommand {
 message TabPlacementTarget {
   TabIdent tab = 1;
   string tile_id = 2;
-  string position = 3;
+}
+
+// Pop-out source metadata for AddFloatingWindowCommand.
+// A changed source layout cancels only the optional main split cleanup.
+message PopOutSource {
+  TabIdent initial_tab = 1;
+  string source_tile_id = 2;
+  string cleanup_main_parent_split_id = 3;
 }
 
 message AddFloatingWindowCommand {
@@ -253,6 +280,7 @@ message AddFloatingWindowCommand {
   double width = 6;
   double height = 7;
   double opacity = 8;
+  PopOutSource pop_out = 9;
 }
 
 message UpdateFloatingWindowCommand {
@@ -265,32 +293,119 @@ message UpdateFloatingWindowCommand {
   optional string workspace_id = 7;
 }
 
+message EmptyFloatingWindowSweep {
+  string expected_workspace_id = 1;
+  string expected_root_tile_id = 2;
+}
+
+message CloseFloatingWindowTabs {
+  repeated TabCloseGuard tab_guards = 1;
+  repeated TabIdent expected_physical_tabs = 2;
+  bool enforce_expected_physical_tabs = 3;
+  repeated TabIdent additional_close_tabs = 4;
+  repeated SetTabParentCommand reparents = 5;
+  optional string expected_workspace_id = 6;
+}
+
 message CloseFloatingWindowCommand {
   string window_id = 1;
-  repeated TabCloseGuard tab_guards = 2;
-  repeated TabIdent expected_physical_tabs = 3;
-  bool enforce_expected_physical_tabs = 4;
-  repeated TabIdent additional_close_tabs = 5;
-  repeated SetTabParentCommand reparents = 6;
+  oneof mode {
+    CloseFloatingWindowTabs close_tabs = 2;
+    EmptyFloatingWindowSweep empty_sweep = 3;
+  }
 }
 
 message MoveTabCommand {
   TabIdent tab = 1;
   string target_tile_id = 2;
-  // Empty appends the tab after the tabs of target_tile_id that have the same pinned value.
-  string position = 3;
+  // Unspecified keeps the rank within a workspace and appends across workspaces.
+  TabInsertion insertion = 3;
   // When true, clear parent_tab_id on moved tab and its children that no longer share a workspace.
   bool clear_separated_parents = 4;
+  string relative_tab_id = 5;
+  string source_workspace_id = 6;
+  string source_tile_id = 7;
+  string target_workspace_id = 8;
+  string cleanup_floating_window_id = 9;
+  ExpectedTabHierarchy expected_hierarchy = 10;
+}
+
+message ExpectedTabHierarchy {
+  string parent_tab_id = 1;
+  uint64 parent_rev = 2;
+  repeated SidebarTabRef children = 3;
+}
+
+// The exact leaf set includes empty leaves. The tab set of each leaf is exact.
+message ReviewedLeaf {
+  string tile_id = 1;
+  repeated TabIdent tabs = 2;
+}
+
+message MoveTabsAndCloseCommand {
+  string workspace_id = 1;
+  oneof source {
+    string tile_id = 2;
+    string floating_window_id = 3;
+    string grid_node_id = 4;
+  }
+  repeated ReviewedLeaf leaves = 5;
+  string target_tile_id = 6;
+}
+
+message SidebarTabRef {
+  TabIdent tab = 1;
+  string parent_tab_id = 2;
+  uint64 parent_rev = 3;
+  string native_root_agent_id = 4;
 }
 
 message ReorderTabsCommand {
-  string tile_id = 1;
-  repeated TabPlacementTarget placements = 2;
+  string workspace_id = 1;
+  SidebarTabRef source = 2;
+  SidebarTabRef anchor = 3;
+  bool after = 4;
+  bool pinned = 5;
+}
+
+message LocationRoot {
+  TabIdent tab = 1;
+  string worker_id = 2;
+  uint64 parent_rev = 3;
+}
+
+// Only first arrangement and changes to the inventory use a full list.
+message SetLocationOrderCommand {
+  string workspace_id = 1;
+  bool expected_arranged = 2;
+  repeated SidebarLocationRank expected_locations = 3;
+  repeated LocationRoot expected_roots = 4;
+  repeated CheckoutPinRecord expected_pins = 5;
+  repeated bytes removed_location_ids = 6;
+  repeated SidebarLocationRank added_locations = 7;
+}
+
+message MoveLocationCommand {
+  string workspace_id = 1;
+  bytes location_id = 2;
+  bytes anchor_location_id = 3;
+  bool after = 4;
+  // Permute only these known slots. Include both endpoints.
+  repeated bytes movable_location_ids = 5;
+  // When present, establish membership and move in the same transaction.
+  SetLocationOrderCommand inventory = 6;
+}
+
+message ExpectedTabParent {
+  string workspace_id = 1;
+  string parent_tab_id = 2;
+  uint64 parent_rev = 3;
 }
 
 message SetTabParentCommand {
   TabIdent tab = 1;
   string parent_tab_id = 2;
+  ExpectedTabParent expected_parent = 3;
 }
 
 message SetTabPresentationCommand {
@@ -350,6 +465,39 @@ message LayoutCommandResult {
 message LayoutCommandCommitted {
   uint64 rev = 1;
   map<string, LayoutTabPlacement> closed_artifact_placements = 2;
+  // The rank assigned by MoveTab, including a move that preserves it.
+  string moved_tab_position = 3;
+  uint32 detached_link_count = 4;
+  LayoutEffects effects = 5;
+  uint64 previous_layout_rev = 6;
+  optional uint64 previous_archived_layout_rev = 7;
+  bool unchanged = 8;
+}
+
+message TilePromotion {
+  string from_tile_id = 1;
+  string to_tile_id = 2;
+}
+
+// Command-local effects in execution order. Never include draft data.
+message LayoutEffects {
+  string destination_tile_id = 1;
+  repeated string removed_node_ids = 2;
+  repeated string removed_window_ids = 3;
+  repeated TilePromotion promotions = 4;
+  repeated TabRankChange rank_changes = 5;
+  // Present only when locations change, including a change to an empty list.
+  LocationOrderResult location_order = 6;
+}
+
+message TabRankChange {
+  TabIdent tab = 1;
+  string position = 2;
+}
+
+message LocationOrderResult {
+  string workspace_id = 1;
+  repeated SidebarLocationRank locations = 2;
 }
 
 enum LayoutCommandRejectionReason {
@@ -368,6 +516,7 @@ enum LayoutCommandRejectionReason {
   LAYOUT_COMMAND_REJECTION_REASON_FLOATING_MOVE_WITH_DESCENDANTS = 12;
   LAYOUT_COMMAND_REJECTION_REASON_DUPLICATE_ID = 13;
   LAYOUT_COMMAND_REJECTION_REASON_TAB_PINNED = 14;
+  LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED = 15;
 }
 
 message LayoutCommandRejected {

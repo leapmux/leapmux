@@ -172,7 +172,7 @@ export async function captureMemory(browser: Browser, server: Server, repos: Fix
 
     await menu.click()
     // The section Archived has the same menu.
-    await page.getByTestId('sidebar-sort-by').filter({ visible: true }).click()
+    await page.getByTestId('sidebar-sort-workspace').filter({ visible: true }).click()
     await page.getByTestId('workspace-group-by-repository').filter({ visible: true }).click()
     await page.keyboard.press('Escape')
     await page.keyboard.press('Escape')

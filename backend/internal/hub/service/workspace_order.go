@@ -17,7 +17,7 @@ import (
 // membership to the destination section.
 func placeBesideWorkspace(
 	ctx context.Context, tx store.Store, owner userid.UserID, req *leapmuxv1.MoveWorkspaceRequest,
-	destinationArchived, archiveChanged bool,
+	destinationArchived, archiveChanged, sourcePinned bool,
 ) (string, string, error) {
 	items, err := tx.WorkspaceSectionItems().ListByUser(ctx, owner)
 	if err != nil {
@@ -49,6 +49,15 @@ func placeBesideWorkspace(
 	}
 	if archived != destinationArchived {
 		return "", "", connect.Errorf(connect.CodeFailedPrecondition, "the target workspace moved to another list")
+	}
+	if !archiveChanged {
+		anchor, err := lockOwnedWorkspace(ctx, tx, req.GetAnchorWorkspaceId(), owner, "only the owner can arrange workspaces")
+		if err != nil {
+			return "", "", err
+		}
+		if anchor.Pinned != sourcePinned || req.ExpectedPinned != nil && req.GetExpectedPinned() != sourcePinned {
+			return "", "", connect.Errorf(connect.CodeFailedPrecondition, "the workspace pin state changed")
+		}
 	}
 	if req.GetAfterAnchor() {
 		index++

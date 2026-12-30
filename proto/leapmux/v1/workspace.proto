@@ -251,6 +251,7 @@ message MoveWorkspaceRequest {
   // the source's section membership, including an absent assignment.
   string anchor_workspace_id = 7;
   bool after_anchor = 8;
+  optional bool expected_pinned = 9;
 }
 
 message MoveWorkspaceResponse {

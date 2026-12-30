@@ -113,6 +113,7 @@ func TestBrowserOpen_AfterFlagPlacesTheNewTabAfterThatTab(t *testing.T) {
 	placement := registrations[0].GetCreation().GetPlacement()
 	assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, placement.GetInsertion())
 	assert.Equal(t, neighborID, placement.GetRelativeTabId())
+	assert.False(t, placement.PreferRelativeTab)
 	assert.Equal(t, "ws-2", placement.GetWorkspaceId())
 	assert.Equal(t, "tile-2", placement.GetTileId())
 	assert.Equal(t, "ws-2", data["workspace_id"])

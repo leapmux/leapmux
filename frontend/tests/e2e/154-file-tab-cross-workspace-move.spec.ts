@@ -6,8 +6,9 @@ import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_
 import { WorkerPrivateService } from '../../src/generated/proto/leapmux/v1/worker_private_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, getTestChannel } from './helpers/api'
-import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { dragSidebarLeafTo } from './helpers/drag'
 import { openLocalDraft } from './helpers/localDraft'
+import { tabIdSelector } from './helpers/tabSelectors'
 import { gotoWorkspace, openWorkspace, sidebarLeaves, tabById, workspaceRow } from './helpers/ui'
 import { closeTabViaAPI } from './helpers/workerTabs'
 
@@ -62,14 +63,12 @@ test.describe('file-tab E2EE worker round-trip', () => {
     const local = await openLocalDraft(page, 'Leave local text behind when the real file moves')
     // The row of the open workspace unfolds after the click, and that moves the destination down.
     await expect(sidebarLeaves(page, workspaceId)).toHaveCount(1)
-    await mouseDragOnto(page, {
-      from: await boxCenter(file),
-      to: workspaceRow(page, destination),
-    })
+    await dragSidebarLeafTo(sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(tabId))), workspaceRow(page, destination))
     await expect(file).toHaveCount(0)
     await expect(local).toHaveCount(1)
     await openWorkspace(page, destination)
     await expect(file).toBeVisible()
+    await expect(page.locator('[data-workspace-active="true"]').locator(local)).toHaveCount(0)
     // The warm source workspace can keep the draft mounted off screen.
     await expect(local).toBeHidden()
     await openWorkspace(page, workspaceId)

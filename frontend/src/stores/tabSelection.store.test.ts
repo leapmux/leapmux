@@ -7,7 +7,7 @@ import { flush } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { tabKey } from './tab.helpers'
-import { emitMoveTabToTile, emitRemoveTab } from './tabOps'
+import { commitMoveTab, emitRemoveTab } from './tabOps'
 import { createTabSelectionStore, useSelectionSweep } from './tabSelection.store'
 
 afterEach(() => setLayoutBridge(null))
@@ -205,7 +205,7 @@ describe('tabSelection', () => {
         selection.setActiveById(TabType.AGENT, 'a')
         expect(selection.activeKeyForTile(homeTile)).toBe(key('a'))
 
-        emitMoveTabToTile(TabType.AGENT, 'a', otherTile)
+        void commitMoveTab({ type: TabType.AGENT, id: 'a' }, otherTile)
 
         // Same workspace, so this pointer is still correct.
         expect(selection.activeKeyForWorkspace(WS)).toBe(key('a'))
@@ -225,7 +225,7 @@ describe('tabSelection', () => {
         add('a', homeTile)
         selection.setActiveById(TabType.AGENT, 'a')
 
-        emitMoveTabToTile(TabType.AGENT, 'a', otherTile)
+        void commitMoveTab({ type: TabType.AGENT, id: 'a' }, otherTile)
 
         expect(selection.activeKeyForTile(homeTile)).toBeNull()
         expect(selection.activeKeyForTile(otherTile)).toBe(key('a'))
@@ -647,6 +647,18 @@ describe('claimTileIfUnclaimed', () => {
 
       metadata.touchMru('b')
       expect(activeKey()).toBe(key('b'))
+    })
+  })
+
+  it('prunes stale projected selection entries when retainOnly drops their workspace or tile', () => {
+    withStores(({ selection, view, rootTileId }) => {
+      add('a', rootTileId)
+      const tab = view.getById(TabType.AGENT, 'a')!
+      selection.projectActive(tab, WS, rootTileId)
+      expect(selection.hasPendingSelection(WS)).toBe(true)
+
+      selection.retainOnly(new Set(['other-ws']), new Set(['other-tile']))
+      expect(selection.hasPendingSelection(WS)).toBe(false)
     })
   })
 })

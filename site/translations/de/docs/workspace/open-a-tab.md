@@ -3,7 +3,7 @@ title: "Einen Tab öffnen"
 description: "Öffnen Sie einen Agent, ein Terminal oder eine Webseite in einem neuen Tab: Launcher verwenden, Ordner wählen, Tabs unterordnen und Entwürfe wiederfinden."
 type: docs
 weight: 2
-source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
+source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 ---
 
 Ein neuer Agent, ein neues Terminal oder eine neue Webseite startet in einem eigenen Tab. Diese Seite zeigt, wie Sie einen Tab öffnen, in welchem Ordner er startet und wie Sie einen Hilfs-Tab unter seinem übergeordneten Tab einordnen.
@@ -15,6 +15,8 @@ Wie Sie einen geöffneten Tab schließen, wieder öffnen oder verschieben, besch
 1. Klicken Sie in der Tab-Leiste einer Kachel auf **New Agent**, **New Terminal** oder **New Browser**. Der **Launcher** öffnet sich in der Kachel. Der Launcher ist das Formular, mit dem Sie einen Tab starten.
 2. Füllen Sie das Formular aus.
 3. Klicken Sie auf die Schaltfläche des Formulars, zum Beispiel **Open Terminal**. Der neue Tab ersetzt das Formular.
+
+In der manuellen Reihenfolge folgt ein neuer Tab direkt auf den Tab, aus dem Sie ihn geöffnet haben, wenn beide nicht angeheftet sind und zur selben Liste gehören. Andernfalls steht er am Ende seiner Liste. Eine [automatische Sortierung](/docs/workspace/workspaces/#arrange-the-rows) kann ihn an einer anderen Stelle einordnen.
 
 Eine schmale Kachel und ein Smartphone haben anstelle der drei Schaltflächen eine einzige Schaltfläche **+**. Klicken Sie darauf und wählen Sie im Launcher **Agent**, **Terminal** oder **Browser**.
 
@@ -59,7 +61,7 @@ Ein untergeordneter Tab ist ein Tab, den die Seitenleiste unter seinem übergeor
 
 Um die Gruppe eines geöffneten Tabs zu ändern, verwenden Sie dasselbe Menü:
 
-- **Make Child Tab…** ordnet den Tab einem anderen Tab unter. Sie können den Tab auch in der Seitenleiste auf einen Agent oder ein Terminal ziehen.
+- **Make Child Tab…** ordnet den Tab einem anderen Tab unter. Sie können die Zeile in der Seitenleiste auch auf die Mitte eines Agents oder Terminals ziehen. Ziehen Sie die Zeile an den oberen oder unteren Rand, um [die Reihenfolge zu ändern](/docs/workspace/tabs/#move-a-tab).
 - **Change Tab Parent…** wählt einen anderen übergeordneten Tab aus.
 - **Move to Top Level** löst den Tab von seinem übergeordneten Tab.
 
@@ -77,6 +79,10 @@ Ein Entwurf ist ein Tab, den Sie noch nicht gestartet haben. Wenn Sie im Launche
 - `Esc` schließt den Entwurf. **Undo** und **Reopen Closed Tab** holen einen Entwurf mit Änderungen zurück.
 
 Wenn Sie eine Kachel mit bearbeiteten Entwürfen schließen, fragt LeapMux, was mit ihnen geschehen soll. Wählen Sie **Move Drafts to Surviving Tile**, um sie zu behalten.
+
+Sie können weiterschreiben, während der Hub eine Änderung am Layout prüft. Nur ein Start, der die neue Kachel benötigt, wartet auf die Bestätigung. In einer anderen, unveränderten Kachel können Sie einen Tab öffnen.
+
+Wenn der Hub die Änderung ablehnt, kehrt der Entwurf mit Ihren Änderungen in seine ursprüngliche Kachel zurück. Wenn LeapMux nicht bestätigen kann, wo der Tab geöffnet werden soll, prüfen Sie die Kachel, bevor Sie auf **Use This Tile** klicken und den Tab starten.
 
 ## Wenn LeapMux nicht bestätigt hat, dass ein Tab geöffnet wurde {#if-leapmux-did-not-confirm-that-a-tab-opened}
 

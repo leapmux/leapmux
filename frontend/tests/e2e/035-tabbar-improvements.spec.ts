@@ -6,7 +6,7 @@ import { test } from './fixtures'
 import { getTestChannel } from './helpers/api'
 import { openLocalDraft } from './helpers/localDraft'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
-import { composerEditor, expectAgentTabCount, openAgentInfoCard, openAgentViaUI, tabById } from './helpers/ui'
+import { composerEditor, expectAgentTabCount, launcherForTile, openAgentInfoCard, openAgentViaUI, tabById } from './helpers/ui'
 
 /**
  * Smoke test for the tab bar's new-agent flow. The TabBar component's
@@ -234,7 +234,7 @@ test.describe('TabBar Improvements', () => {
     await compactAdd.click()
     await expect(narrowTile.getByTestId('draft-tab')).toBeVisible()
     await expect(
-      narrowTile.locator('[data-testid="tab-launcher"]:visible').getByRole('radio', { name: 'Agent' }),
+      (await launcherForTile(narrowTile)).getByRole('radio', { name: 'Agent' }),
     ).toHaveAttribute('aria-checked', 'true')
   })
 

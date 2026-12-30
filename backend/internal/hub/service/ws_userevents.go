@@ -594,11 +594,11 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 	conn.waitPumps()
 }
 
-func (h *UserEventsHandler) readUserSyncMetaFromTx(ctx context.Context, tx store.Store, userID userid.UserID, clientID string, compact bool) (uint64, map[string]uint64, error) {
-	// A compact patch must compare two complete revisions. Under READ COMMITTED
+func (h *UserEventsHandler) readUserSyncMetaFromTx(ctx context.Context, tx store.Store, userID userid.UserID, clientID string, lockHead bool) (uint64, map[string]uint64, error) {
+	// Section lists and compact layouts must each represent one complete revision. Under READ COMMITTED
 	// an ordinary transaction can observe a split between two layout reads.
 	readRev := tx.UserSync().GetRev
-	if compact {
+	if lockHead {
 		readRev = tx.UserSync().EnsureAndLockRev
 	}
 	rev, err := readRev(ctx, userID)
@@ -667,7 +667,7 @@ func (h *UserEventsHandler) resolveWorkerOnlyRev(ctx context.Context, userID use
 	return 0
 }
 
-func readSectionsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool) (*leapmuxv1.SectionsDelta, []store.WorkspaceSection, error) {
+func readSectionsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.UserInfo, requested map[string]bool, rev uint64) (*leapmuxv1.SectionsDelta, []store.WorkspaceSection, error) {
 	userSections, err := tx.WorkspaceSections().ListByUserID(ctx, user.ID)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list sections: %w", err)
@@ -685,13 +685,9 @@ func readSectionsDeltaFromTx(ctx context.Context, tx store.Store, user *auth.Use
 		if len(requested) > 0 && !requested[item.WorkspaceID] {
 			continue
 		}
-		protoItems = append(protoItems, &leapmuxv1.SectionItem{
-			WorkspaceId: item.WorkspaceID,
-			SectionId:   item.SectionID,
-			Position:    item.Position,
-		})
+		protoItems = append(protoItems, sectionItemToProto(item))
 	}
-	return &leapmuxv1.SectionsDelta{
+	return &leapmuxv1.SectionsDelta{Rev: rev,
 		Sections: protoSections,
 		Items:    protoItems,
 	}, userSections, nil
@@ -758,7 +754,7 @@ func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.U
 		var sectionsNeedingBackfill []store.WorkspaceSection
 		err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
 			sectionsNeedingBackfill = nil
-			rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID, req.layoutSync != "")
+			rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID, req.layoutSync != "" || user.Scopes.Allows(leapmuxv1.Scope_SCOPE_WORKSPACE_READ))
 			if err != nil {
 				return err
 			}
@@ -778,7 +774,7 @@ func (h *UserEventsHandler) buildSyncBootstrap(ctx context.Context, user *auth.U
 				}
 				b.Workspaces = wsDelta
 
-				secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
+				secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested, rev)
 				if err != nil {
 					return err
 				}
@@ -889,7 +885,7 @@ func (h *UserEventsHandler) handleSyncNotification(
 				var sectionsNeedingBackfill []store.WorkspaceSection
 				err := h.store.RunInTransaction(ctx, func(tx store.Store) error {
 					sectionsNeedingBackfill = nil
-					rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID, req.layoutSync != "" && wantSQLDomains&syncbus.DomainLayout != 0)
+					rev, acked, err := h.readUserSyncMetaFromTx(ctx, tx, user.ID, req.clientID, wantSQLDomains&syncbus.DomainSections != 0 || req.layoutSync != "" && wantSQLDomains&syncbus.DomainLayout != 0)
 					if err != nil {
 						return err
 					}
@@ -913,7 +909,7 @@ func (h *UserEventsHandler) handleSyncNotification(
 						}
 					}
 					if wantSQLDomains&syncbus.DomainSections != 0 {
-						secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested)
+						secDelta, userSections, err := readSectionsDeltaFromTx(ctx, tx, user, req.requested, rev)
 						if err != nil {
 							return err
 						}

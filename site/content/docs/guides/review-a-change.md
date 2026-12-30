@@ -21,7 +21,7 @@ Choose Branch in the Files section, and write a comment on lines of several file
 
 1. Select the tab of the agent. The **Files** section on the right shows the folder of that agent. If the right sidebar is hidden, press `⇧⌘]` / `Ctrl+Shift+]`.
 2. Choose **Branch**. The list shows each file that differs from the base branch, such as `main`: the commits of the branch, the changes without a commit, and the new files.
-3. Click a file. Its diff opens in a tab. To see the chat at the same time, click **Split Vertically** on the tab bar, and drag the tab of the file onto the tab bar of the new tile.
+3. Click a file. Its diff opens in a tab. To see the chat at the same time, click **Split Vertically** on the tab bar. Right-click the file tab, choose **Move to Tile**, and select the empty tile.
 4. Drag down the line numbers of the lines that you want to discuss, and click **Comment** in the small toolbar. Write your comment below the file, and click **Add Comment**. For example:
 
    ```text

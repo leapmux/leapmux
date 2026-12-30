@@ -3,7 +3,7 @@ title: "快速入門"
 description: "安裝 LeapMux，約 5 分鐘即可讓兩個程式開發代理程式在各自的 git worktree 中並排執行，再審查變更並完成工作。"
 type: docs
 weight: 2
-source_blob: 3f9919ae30f2e91c98406e43d08848a4f33fb77d
+source_blob: 7fc76bb2d3e6c5c7b4945748dfc9136da5b1b5e2
 ---
 
 約 5 分鐘即可安裝 LeapMux，並在同一個儲存庫中並排執行兩個程式開發代理程式。接著審查變更並完成工作。每個代理程式都在自己的資料夾與分支中工作，因此不會覆寫彼此的檔案。
@@ -122,7 +122,7 @@ worktree 是同一個儲存庫的第二個資料夾，並有自己的分支。Le
 ### 並排顯示兩個代理程式 {#show-both-agents-side-by-side}
 
 1. 在分頁列的右端，按一下 **Split Vertically**（兩欄圖示）。右側會開啟一個新的空白 tile。tile 是視窗中的一個區域，有自己的分頁列。
-2. 將第二個代理程式的分頁拖曳到新 tile 的分頁列上。
+2. 在第二個代理程式的分頁上按一下滑鼠右鍵。選擇 **Move to Tile**，然後選取右側的空白 tile。
 
 {{< screenshot src="quick-start-split" alt="包含兩個 tile 的 LeapMux 視窗：左側的第一個代理程式說明儲存庫，右側的第二個代理程式顯示對 README 檔案的變更" caption="同一個儲存庫上的兩個代理程式，各有自己的 tile、資料夾與分支。" >}}
 

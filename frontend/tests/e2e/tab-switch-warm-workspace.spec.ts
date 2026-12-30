@@ -5,7 +5,7 @@ import { attachmentPills, writeAttachmentFixture } from './helpers/attachments'
 import { waitForScrollRest, wheelChatUp } from './helpers/chatScrollStability'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
-import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { boxCenter, mouseDragOnto, rowPoint } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
@@ -27,6 +27,7 @@ import {
   openTerminalViaUI,
   openWorkspace,
   renameTabViaUI,
+  sidebarLeaves,
   terminalTabs,
   waitForAgentStarted,
   waitForWorkspaceReady,
@@ -134,14 +135,14 @@ test.describe('desktop tab-switch and warm workspace LRU', () => {
     await expect(ws2Tabs).toHaveCount(2)
     const beforeOrder = await ws2Tabs.evaluateAll(nodes => nodes.map(n => n.getAttribute('data-tab-id')))
 
-    // Drag-reorder the first tab onto the second tab inside ws2 while ws1's overlapping
-    // tab bar stays mounted in the hidden warm layer.
-    const firstTab = ws2Tabs.nth(0)
-    const secondTab = ws2Tabs.nth(1)
+    await expandWorkspaceRow(page, ws2)
+    const leaves = sidebarLeaves(page, ws2)
+    const firstTab = leaves.and(page.locator(tabIdSelector(beforeOrder[0]!)))
+    const secondTab = leaves.and(page.locator(tabIdSelector(beforeOrder[1]!)))
     await mouseDragOnto(page, {
-      from: await boxCenter(firstTab),
-      to: await boxCenter(secondTab),
-      dragged: { row: firstTab, draggingClass: /tabDragging/ },
+      from: await boxCenter(firstTab.getByTestId('sidebar-tab-label')),
+      to: await rowPoint(secondTab, 0.875),
+      beforeRelease: () => expect(secondTab).toHaveAttribute('data-insert', 'after'),
     })
 
     await expect.poll(() =>

@@ -5,20 +5,21 @@ import { clippedText } from '~/styles/shared.css'
 import { classSelector } from '~/test-support/composedClass'
 import { dragPreviewTooltip } from './AppShell.css'
 import { SIDEBAR_PARENT_PREFIX, SIDEBAR_TAB_PREFIX, WORKSPACE_DROP_PREFIX } from './sectionDragUtils'
-import { createEligibleParentDropId, renderSidebarTabOverlay, TabDragProvider } from './TabDragContext'
+import { createEligibleParentDropId, renderSidebarTabOverlay, TabDragProvider, useOptionalTabDrag } from './TabDragContext'
 
 let externalStart: ((e: { draggable: { id: string } | null }) => void) | undefined
 let externalEnd: ((e: { draggable: { id: string } | null, droppable: { id: string } | null }) => void) | undefined
 
 vi.mock('./SectionDragContext', () => ({
   useOptionalSectionDrag: () => ({
+    hit: () => ({ id: `${WORKSPACE_DROP_PREFIX}ws-1`, fraction: 0.5 }),
+    pointerInScroller: () => true,
     addExternalDragStartHandler: (fn: typeof externalStart) => {
       externalStart = fn
       return () => {
         externalStart = undefined
       }
     },
-    addExternalDragOverHandler: () => () => {},
     addExternalDragHandler: (fn: typeof externalEnd) => {
       externalEnd = fn
       return () => {
@@ -82,63 +83,22 @@ describe('createEligibleParentDropId', () => {
 })
 
 describe('TabDragProvider', () => {
-  it('reorders tabs within a tile and passes nearTabKey on cross-tile tab-bar drops when lookupWorkspaceIdForTab is set', () => {
-    const onIntraTileReorder = vi.fn()
-    const onCrossTileMove = vi.fn()
-    const onCrossWorkspaceMove = vi.fn()
-    const tileMap: Record<string, string> = {
-      '1:tab-a': 'tile-1',
-      '1:tab-b': 'tile-1',
-      '1:tab-c': 'tile-2',
-    }
-
-    render(() => (
-      <TabDragProvider
-        onIntraTileReorder={onIntraTileReorder}
-        onCrossTileMove={onCrossTileMove}
-        onCrossWorkspaceMove={onCrossWorkspaceMove}
-        lookupTileIdForTab={key => tileMap[key]}
-        lookupWorkspaceIdForTab={() => 'ws-1'}
-        renderDragOverlay={() => <span />}
-      >
-        <div />
-      </TabDragProvider>
-    ))
-
-    externalStart!({
-      draggable: { id: '1:tab-a' },
-    })
-    externalEnd!({
-      draggable: { id: '1:tab-a' },
-      droppable: { id: '1:tab-b' },
-    })
-    expect(onIntraTileReorder).toHaveBeenCalledWith('tile-1', '1:tab-a', '1:tab-b')
-
-    externalStart!({
-      draggable: { id: '1:tab-a' },
-    })
-    externalEnd!({
-      draggable: { id: '1:tab-a' },
-      droppable: { id: '1:tab-c' },
-    })
-    expect(onCrossTileMove).toHaveBeenCalledWith('tile-1', 'tile-2', '1:tab-a', '1:tab-c')
-    expect(onCrossWorkspaceMove).not.toHaveBeenCalled()
-  })
-
   it('detaches a child tab to top level when dropped onto its own workspace row', () => {
     const onReparent = vi.fn()
     const onCrossWorkspaceMove = vi.fn()
 
     render(() => (
       <TabDragProvider
-        onIntraTileReorder={vi.fn()}
-        onCrossTileMove={vi.fn()}
+        archived={() => false}
+        getOrder={() => ({
+          row: () => ({ parent: 'parent', place: 'place', pinned: false, known: true, siblings: [] }),
+          reorderPeers: () => [],
+        }) as never}
+        onReorder={vi.fn()}
+        announce={vi.fn()}
         onCrossWorkspaceMove={onCrossWorkspaceMove}
         onReparent={onReparent}
         createReparentEligibility={() => parentId => parentId === ''}
-        lookupTileIdForTab={() => 'tile-1'}
-        lookupWorkspaceIdForTab={() => 'ws-1'}
-        renderDragOverlay={() => <span />}
       >
         <div />
       </TabDragProvider>
@@ -154,5 +114,41 @@ describe('TabDragProvider', () => {
 
     expect(onReparent).toHaveBeenCalledWith('ws-1', '1:child-tab', '')
     expect(onCrossWorkspaceMove).not.toHaveBeenCalled()
+  })
+
+  it('uses O(1) hasReparentTarget in canStartTab without scanning order.tabs or calling createReparentEligibility', () => {
+    const tabsSpy = vi.fn(() => ['1:a', '1:b'])
+    const eligibilitySpy = vi.fn(() => () => true)
+    const hasReparentTarget = vi.fn((_wsId: string, tabKey: string) => tabKey === '1:eligible')
+    let drag!: ReturnType<typeof useOptionalTabDrag>
+
+    function Capture() {
+      drag = useOptionalTabDrag()
+      return <div />
+    }
+
+    render(() => (
+      <TabDragProvider
+        archived={() => false}
+        getOrder={() => ({
+          row: () => undefined,
+          reorderPeers: () => [],
+          tabs: tabsSpy,
+        }) as never}
+        onReorder={vi.fn()}
+        announce={vi.fn()}
+        onReparent={vi.fn()}
+        hasReparentTarget={hasReparentTarget}
+        createReparentEligibility={eligibilitySpy}
+      >
+        <Capture />
+      </TabDragProvider>
+    ))
+
+    expect(drag!.canStartTab('ws-1', '1:eligible')).toBe(true)
+    expect(drag!.canStartTab('ws-1', '1:ineligible')).toBe(false)
+    expect(hasReparentTarget).toHaveBeenCalledTimes(2)
+    expect(eligibilitySpy).not.toHaveBeenCalled()
+    expect(tabsSpy).not.toHaveBeenCalled()
   })
 })

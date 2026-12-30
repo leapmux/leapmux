@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -116,7 +116,7 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | Configure Browser Tab（設定瀏覽器分頁） | `⇧⌘B` | `Ctrl+Shift+B` | 開啟新瀏覽器分頁的表單。 |
 | Close Active Tab（關閉目前分頁） | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab（重新開啟已關閉的分頁） | `⇧⌘T` 或 `⇧⌘N` | `Ctrl+Shift+T` 或 `Ctrl+Shift+N` | |
-| Switch to Tab 1 至 9（切換到第 1 至 9 個分頁） | `⌘1` 至 `⌘9` | `Ctrl+1` 至 `Ctrl+9`，或 `Alt+1` 至 `Alt+9` | 依取得焦點的 tile 中的分頁順序計算。數字鍵台的數字鍵在此處無效。 |
+| Switch to Tab 1 至 9（切換到第 1 至 9 個分頁） | `⌘1` 至 `⌘9` | `Ctrl+1` 至 `Ctrl+9`，或 `Alt+1` 至 `Alt+9` | 依取得焦點的 tile 中顯示的分頁順序計算，包含草稿。數字鍵台的數字鍵在此處無效。 |
 | Previous Tab（上一個分頁） | `⌘[` 或 `⌘PageUp` | `Ctrl+[` 或 `Ctrl+PageUp` | |
 | Next Tab（下一個分頁） | `⌘]` 或 `⌘PageDown` | `Ctrl+]` 或 `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention（跳到下一個需要處理的分頁） | `⇧⌘A` | `Ctrl+Shift+A` | 搜尋所有工作空間。提問與核准要求優先。 |
@@ -150,13 +150,14 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 
 ### 分頁列與工作空間清單 {#tab-bar-and-workspace-list}
 
-當分頁列中的分頁或左側邊欄中的工作空間取得焦點時，可以使用下列按鍵。您無法變更這些按鍵。
+當分頁列或左側邊欄中的任一列取得焦點時，可以使用下列按鍵。您無法變更這些按鍵。
 
 | 焦點所在位置 | 按鍵 | 作用 |
 | --- | --- | --- |
 | 分頁 | `←`、`→`、`Home`、`End` | 將焦點移到其他分頁。`Enter` 會開啟該分頁。 |
 | 分頁 | `Delete` | 關閉分頁。 |
 | 工作空間 | `Space`、`→`、`←` | 展開或收合其分頁清單。 |
+| 側邊欄中的工作空間、checkout、資料夾或分頁 | `⌥↑` / `Alt+↑`、`⌥↓` / `Alt+↓` | 在[手動順序](/docs/workspace/workspaces/#arrange-the-rows)中將該列向上或向下移動一個位置。 |
 | 工作空間 | `F2` | 重新命名工作空間。 |
 | 工作空間 | `Shift+F10` | 開啟工作空間的選單。 |
 

@@ -10,6 +10,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	gendb "github.com/leapmux/leapmux/internal/hub/store/postgres/generated/db"
+	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/util/sqltime/pgtime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -49,6 +50,7 @@ func layoutNodeFromDB(r gendb.LayoutNode) store.LayoutNode {
 		NodeID:        r.NodeID,
 		WorkspaceID:   r.WorkspaceID,
 		Kind:          r.Kind,
+		LeafRev:       uint64(r.LeafRev),
 		ParentID:      r.ParentID,
 		Position:      r.Position,
 		Direction:     r.Direction,
@@ -85,6 +87,7 @@ func layoutTabFromDB(t gendb.LayoutTab, nativeRootAgentID string) store.LayoutTa
 		Position:          t.Position,
 		ParentTabID:       t.ParentTabID,
 		ParentRev:         uint64(t.ParentRev),
+		CreatedRev:        uint64(t.CreatedRev),
 		UpdatedRev:        uint64(t.UpdatedRev),
 		NativeRootAgentID: nativeRootAgentID,
 		DisplayMode:       t.DisplayMode,
@@ -207,6 +210,7 @@ func (s *layoutStore) UpsertNode(ctx context.Context, p store.UpsertLayoutNodePa
 		NodeID:        p.NodeID,
 		WorkspaceID:   p.WorkspaceID,
 		Kind:          p.Kind,
+		LeafRev:       int64(p.LeafRev),
 		ParentID:      p.ParentID,
 		Position:      p.Position,
 		Direction:     p.Direction,
@@ -381,23 +385,6 @@ func (s *layoutStore) ListTabsByWorkspace(ctx context.Context, userID userid.Use
 		return nil, mapErr(err)
 	}
 	return store.MapSlice(rows, func(r gendb.ListLayoutTabsByWorkspaceRow) store.LayoutTab {
-		return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
-	}), nil
-}
-
-func (s *layoutStore) ListTabsByTile(ctx context.Context, userID userid.UserID, tileID string) ([]store.LayoutTab, error) {
-	owner, ok := userid.OwnerFilter(userID)
-	if !ok || tileID == "" {
-		return nil, nil
-	}
-	rows, err := s.conn.q.ListLayoutTabsByTile(ctx, gendb.ListLayoutTabsByTileParams{
-		UserID: owner,
-		TileID: tileID,
-	})
-	if err != nil {
-		return nil, mapErr(err)
-	}
-	return store.MapSlice(rows, func(r gendb.ListLayoutTabsByTileRow) store.LayoutTab {
 		return layoutTabFromDB(r.LayoutTab, r.NativeRootAgentID)
 	}), nil
 }
@@ -596,7 +583,7 @@ func (s *layoutStore) GetOwnedTabState(ctx context.Context, userID userid.UserID
 func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabParams) error {
 	owner, ok := userid.OwnerFilter(p.UserID)
 	if !ok || p.TabID == "" || p.WorkspaceID == "" || p.TileID == "" ||
-		p.ParentRev > math.MaxInt64 || p.UpdatedRev > math.MaxInt64 {
+		p.CreatedRev > math.MaxInt64 || p.ParentRev > math.MaxInt64 || p.UpdatedRev > math.MaxInt64 {
 		return store.ErrInvalidArgument
 	}
 	return mapErr(s.conn.q.UpsertLayoutTab(ctx, gendb.UpsertLayoutTabParams{
@@ -609,6 +596,7 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		Position:         p.Position,
 		ParentTabID:      p.ParentTabID,
 		ParentRev:        int64(p.ParentRev),
+		CreatedRev:       int64(p.CreatedRev),
 		UpdatedRev:       int64(p.UpdatedRev),
 		DisplayMode:      p.DisplayMode,
 		FileViewMode:     p.FileViewMode,
@@ -797,6 +785,94 @@ func (s *layoutStore) UpsertNativeAgentLineage(ctx context.Context, p store.Upse
 		WorkerID:    p.WorkerID,
 		RootAgentID: p.RootAgentID,
 	}))
+}
+
+func (s *layoutStore) UpdateTabRank(ctx context.Context, p store.UpdateTabRankParams) (int64, error) {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || p.WorkspaceID == "" || p.TabID == "" || p.Position == "" || p.UpdatedRev > math.MaxInt64 {
+		return 0, store.ErrInvalidArgument
+	}
+	n, err := s.conn.q.UpdateLayoutTabRank(ctx, gendb.UpdateLayoutTabRankParams{
+		UserID: owner, WorkspaceID: p.WorkspaceID, TabID: p.TabID, Position: p.Position, UpdatedRev: int64(p.UpdatedRev),
+	})
+	return n, mapErr(err)
+}
+
+func (s *layoutStore) MarkLocationsArranged(ctx context.Context, userID userid.UserID, workspaceID string) error {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || workspaceID == "" {
+		return store.ErrInvalidArgument
+	}
+	return mapErr(s.conn.q.MarkLocationsArranged(ctx, gendb.MarkLocationsArrangedParams{UserID: owner, WorkspaceID: workspaceID}))
+}
+
+func (s *layoutStore) ListLocationRanksByWorkspaces(ctx context.Context, userID userid.UserID, workspaceIDs []string) ([]store.LocationRank, error) {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || len(workspaceIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := s.conn.q.ListLocationRanksByWorkspaces(ctx, gendb.ListLocationRanksByWorkspacesParams{UserID: owner, WorkspaceIds: workspaceIDs})
+	if err != nil {
+		return nil, mapErr(err)
+	}
+	return store.MapSlice(rows, func(row gendb.WorkspaceLocationOrder) store.LocationRank {
+		return store.LocationRank{UserID: userID, WorkspaceID: row.WorkspaceID, WorkerID: row.WorkerID, LocationID: row.LocationID, Ordinal: row.Ordinal}
+	}), nil
+}
+
+func (s *layoutStore) DeleteLocationRanksByWorkspace(ctx context.Context, userID userid.UserID, workspaceID string) error {
+	owner, ok := userid.OwnerFilter(userID)
+	if !ok || workspaceID == "" {
+		return store.ErrInvalidArgument
+	}
+	return mapErr(s.conn.q.DeleteLocationRanksByWorkspace(ctx, gendb.DeleteLocationRanksByWorkspaceParams{UserID: owner, WorkspaceID: workspaceID}))
+}
+
+func (s *layoutStore) InsertLocationRank(ctx context.Context, p store.LocationRank) error {
+	owner, ok := userid.OwnerFilter(p.UserID)
+	if !ok || p.WorkspaceID == "" || p.WorkerID == "" {
+		return store.ErrInvalidArgument
+	}
+	return mapErr(s.conn.q.InsertLocationRank(ctx, gendb.InsertLocationRankParams{
+		UserID: owner, WorkspaceID: p.WorkspaceID, WorkerID: p.WorkerID, LocationID: p.LocationID, Ordinal: p.Ordinal,
+	}))
+}
+
+func (s *layoutStore) InsertLocationRanks(ctx context.Context, rows []store.LocationRank) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	owners := make([]string, len(rows))
+	for i, r := range rows {
+		owner, ok := userid.OwnerFilter(r.UserID)
+		if !ok || r.WorkspaceID == "" || r.WorkerID == "" {
+			return store.ErrInvalidArgument
+		}
+		owners[i] = owner
+	}
+	const bulkLocationRankChunkRows = 4096
+	return sqlutil.ChunkRange(len(rows), bulkLocationRankChunkRows, func(start, end int) error {
+		chunk := rows[start:end]
+		userIDs := make([]string, len(chunk))
+		workspaceIDs := make([]string, len(chunk))
+		workerIDs := make([]string, len(chunk))
+		locationIDs := make([][]byte, len(chunk))
+		ordinals := make([]int32, len(chunk))
+		for i, r := range chunk {
+			userIDs[i] = owners[start+i]
+			workspaceIDs[i] = r.WorkspaceID
+			workerIDs[i] = r.WorkerID
+			locationIDs[i] = r.LocationID
+			ordinals[i] = r.Ordinal
+		}
+		return mapErr(s.conn.q.BulkInsertLocationRanks(ctx, gendb.BulkInsertLocationRanksParams{
+			UserIds:      userIDs,
+			WorkspaceIds: workspaceIDs,
+			WorkerIds:    workerIDs,
+			LocationIds:  locationIDs,
+			Ordinals:     ordinals,
+		}))
+	})
 }
 
 // --- Workspace checkout pins ---

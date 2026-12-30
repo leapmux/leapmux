@@ -1,6 +1,7 @@
 import type { Page, TestInfo } from '@playwright/test'
 import type { WatchUpdateAck } from '../../../src/generated/proto/leapmux/v1/watch_pb'
 import type { SessionCommand, SessionEvent } from '../../../src/lib/channelSessionProtocol'
+import type { LayoutBaseline } from '../../../src/lib/layout/layoutSync'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { WS_CHANNEL_ROUTE, WS_PARAM_LAYOUT_SYNC, WS_USER_EVENTS_ROUTE } from '../../../src/generated/contracts/wire'
 import { ContentCompression, ListAgentMessagesRequestSchema, ListAgentMessagesResponseSchema } from '../../../src/generated/proto/leapmux/v1/agent_pb'
@@ -45,12 +46,12 @@ interface ProtocolObserverOptions {
 function emptySummary() {
   return {
     setup: [] as { method: string, startMs: number, durationMs: number, responseBytes: number }[],
-    layoutRevision: 0,
+    layoutRevision: '0',
     resumeRequests: [] as boolean[],
     sockets: {} as Record<string, Traffic>,
     requests: {} as Record<string, number>,
     responses: {} as Record<string, number>,
-    layouts: [] as { bytes: number, tabs: number, raw: number, compressed: number, patch: number, decodeMs: number, syncDecodeMs: number, matched: number, encodingsMatch: boolean | null }[],
+    layouts: [] as { rev: string, workspaces: number, locations: number, bytes: number, tabs: number, raw: number, compressed: number, patch: number, decodeMs: number, syncDecodeMs: number, matched: number, encodingsMatch: boolean | null }[],
     watches: [] as number[],
     replays: [] as number[],
     checkoutPaths: 0,
@@ -92,6 +93,7 @@ export function protocolCounters(expectedIds: string[] = []) {
   const summary = emptySummary()
   const channels = new Map<string, Map<number, ObservedRequest>>()
   const checkoutRequests = new Set<ObservedRequest>()
+  let baseline: LayoutBaseline | undefined
   let layouts = Promise.resolve()
 
   function forgetRequest(requests: Map<number, ObservedRequest> | undefined, correlationId: number) {
@@ -129,18 +131,28 @@ export function protocolCounters(expectedIds: string[] = []) {
       const raw = toBinary(LayoutRecordsSchema, records)
       const compressed = sync.body.case === 'compressedRecords' ? sync.body.value.data.length : 0
       let encodingsMatch: boolean | null = null
-      if (!sync.baseId && expectedIds.length && rows.length) {
-        const original = applyLayoutRecords(sync, records, sync.userId)
-        const alternate = { ...sync, body: sync.body.case === 'records'
-          ? await compressRecords(raw)
-          : { case: 'records' as const, value: records } }
-        const copy = applyLayoutRecords(alternate, await decodeLayoutRecords(alternate), alternate.userId)
-        const serialize = (value: typeof original) =>
-          JSON.stringify(value, (_, field) => typeof field === 'bigint' ? field.toString() : field)
-        encodingsMatch = serialize(original) === serialize(copy)
+      if (!sync.baseId || sync.baseId === baseline?.id) {
+        const original = applyLayoutRecords(sync, records, sync.userId, baseline)
+        // An unchanged resume has zero bytes. The zstd decoder requires a positive size.
+        if (raw.length) {
+          const alternate = { ...sync, body: sync.body.case === 'records'
+            ? await compressRecords(raw)
+            : { case: 'records' as const, value: records } }
+          const copy = applyLayoutRecords(alternate, await decodeLayoutRecords(alternate), alternate.userId, baseline)
+          const serialize = (value: typeof original) =>
+            JSON.stringify(value, (_, field) => typeof field === 'bigint' ? field.toString() : field)
+          encodingsMatch = serialize(original) === serialize(copy)
+        }
+        baseline = original
       }
-      summary.layoutRevision = Number(sync.rev)
+      else {
+        baseline = undefined
+      }
+      summary.layoutRevision = sync.rev.toString()
       summary.layouts.push({
+        rev: sync.rev.toString(),
+        workspaces: records.workspaces.length,
+        locations: records.workspaces.reduce((sum, row) => sum + row.locationRanks.length, 0),
         bytes,
         tabs: rows.length,
         raw: raw.length,
@@ -344,7 +356,19 @@ export function protocolCounters(expectedIds: string[] = []) {
     if (item.case === 'catchUpComplete')
       summary.completions++
   }
-  return { frame, session, summary }
+  // Compare within the page so the measurements never contain tab IDs or positions.
+  function matchesRanks(workspaceId: string, rev: string, expected: string[][]) {
+    const state = baseline?.state
+    if (!state || state.rev.toString() !== rev || !state.workspaces[workspaceId])
+      return false
+    const tabs = new Map(Object.values(state.tabs).filter(tab => tab.workspaceId === workspaceId).map(tab => [tab.tabId, tab]))
+    return expected.length === tabs.size && expected.every(([id, position, tileId]) => {
+      const tab = id && tabs.get(id)
+      return !!tab && tab.position === position && tab.tileId === tileId && tabs.delete(id)
+    })
+  }
+
+  return { frame, session, summary, matchesRanks, decoded: () => layouts }
 }
 
 // Run after the application measurements. Use the same rank and ID
@@ -394,13 +418,15 @@ declare global {
     __leapmuxAfterFirstPrivateBatch?: () => Promise<void> | undefined
     __leapmuxObserveInitialChatWindow?: (agentId: string, messageIds: readonly string[]) => void
     protocolMeasurements: ReturnType<typeof emptySummary>
+    matchesProtocolRanks: ReturnType<typeof protocolCounters>['matchesRanks']
     stopProtocolMeasurements: () => void
   }
 }
 
 function installObserver() {
   const { expectedIds, expectedChatAgentId, content, holdPrivateSnapshot } = window.protocolObserverOptions
-  const { frame, session, summary } = protocolCounters(expectedIds)
+  const { frame, session, summary, matchesRanks } = protocolCounters(expectedIds)
+  window.matchesProtocolRanks = matchesRanks
   const socket = window.WebSocket
   const worker = window.Worker
   const controller = new AbortController()

@@ -3,7 +3,7 @@ title: "開啟分頁"
 description: "在新分頁中開啟代理程式、終端機或網頁：使用啟動器、選擇資料夾、將分頁歸入其父分頁之下，以及找回草稿。"
 type: docs
 weight: 2
-source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
+source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 ---
 
 新的代理程式、終端機或網頁會在專屬的分頁中啟動。本頁說明如何開啟分頁、分頁會在哪個資料夾中啟動，以及如何將輔助分頁保留在其父分頁之下。
@@ -15,6 +15,8 @@ source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
 1. 在 tile 的分頁列中，按一下 **New Agent**、**New Terminal** 或 **New Browser**。**啟動器**會在該 tile 中開啟。啟動器是用來啟動分頁的表單。
 2. 填寫表單。
 3. 按一下表單的按鈕，例如 **Open Terminal**。新分頁會取代表單。
+
+在手動順序中，如果您從某個分頁開啟新分頁，且兩者都未釘選並屬於同一個清單，新分頁會排在該分頁之後。否則，新分頁會排在所屬清單的最後。[自動排序](/docs/workspace/workspaces/#arrange-the-rows)可能會將新分頁排在其他位置。
 
 較窄的 tile 與手機則以一個 **+** 按鈕取代這 3 個按鈕。按一下該按鈕，然後在啟動器中選擇 **Agent**、**Terminal** 或 **Browser**。
 
@@ -59,7 +61,7 @@ LeapMux 只會記住您在啟動器中選擇的資料夾。在其他分頁的資
 
 若要變更已開啟分頁的群組，請使用同一個選單：
 
-- **Make Child Tab…** 會將分頁放在父分頁之下。您也可以在側邊欄中，將分頁拖曳到代理程式或終端機上。
+- **Make Child Tab…** 會將分頁放在父分頁之下。您也可以將側邊欄中該分頁的列拖曳到代理程式或終端機的中央。若要[變更順序](/docs/workspace/tabs/#move-a-tab)，請拖曳到邊緣。
 - **Change Tab Parent…** 可讓您選取其他父分頁。
 - **Move to Top Level** 會將分頁從其父分頁中移出。
 
@@ -77,6 +79,10 @@ LeapMux 只會記住您在啟動器中選擇的資料夾。在其他分頁的資
 - `Esc` 會關閉草稿。**Undo** 與 **Reopen Closed Tab** 可恢復有變更的草稿。
 
 如果您關閉的 tile 中有您編輯過的草稿，LeapMux 會詢問如何處理。選擇 **Move Drafts to Surviving Tile** 即可保留草稿。
+
+在 Hub 檢查版面配置變更期間，您可以繼續輸入。只有需要使用新 tile 的啟動操作會等待確認。您可以在另一個未變更的 tile 中開啟分頁。
+
+如果 Hub 拒絕該變更，草稿會保留您的編輯內容並回到原本的 tile。如果 LeapMux 無法確認要在哪裡開啟分頁，請先檢查目前的 tile，再按一下 **Use This Tile** 並啟動分頁。
 
 ## 如果 LeapMux 未確認分頁已開啟 {#if-leapmux-did-not-confirm-that-a-tab-opened}
 

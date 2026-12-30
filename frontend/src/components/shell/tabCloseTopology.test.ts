@@ -273,6 +273,7 @@ describe('topologyTabs', () => {
           position: 'b',
           pinned: false,
           parentTabId: '',
+          createdRev: 0n,
           parentRev: 0n,
           nativeRootAgentId: '',
           attentionMode: TabAttentionMode.MUTED,

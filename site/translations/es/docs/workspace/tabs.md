@@ -3,7 +3,7 @@ title: "Pestañas"
 description: "Cambie de una pestaña a otra en un espacio de trabajo, cambie el nombre de una pestaña, ciérrela, vuelva a abrirla o muévala, y encuentre una que ya no ve."
 type: docs
 weight: 3
-source_blob: 294a2196421cf96e07ea8a2a86dddc6b7abfe09d
+source_blob: 0fe03f24f4cdcbad42490acb78d6748c25e85a5d
 ---
 
 Una pestaña contiene un agente, una terminal, una página web o un archivo. Esta página muestra cómo cambiar entre las pestañas de un espacio de trabajo y cómo cerrarlas, volver a abrirlas y moverlas. Para iniciar una nueva, consulte [Abrir una pestaña](/docs/workspace/open-a-tab/).
@@ -64,12 +64,12 @@ Una pestaña de agente nueva tiene un nombre generado, como `Agent Gabe`. Cuando
 
 Ancle una pestaña para mantenerla al principio de su lista y protegerla contra el cierre. Haga clic con el botón derecho en la pestaña en la barra de pestañas o en la barra lateral izquierda y seleccione **Pin Tab**. También puede asignar una tecla a **Toggle Pin Tab** en **Preferences → Keyboard Shortcuts**.
 
-- **Orden:** Las pestañas ancladas permanecen al principio de la barra de pestañas, separadas de las no ancladas por una línea divisoria. También aparecen primero dentro de cada grupo y cada lista de pestañas hijas en la barra lateral izquierda. Al arrastrar una pestaña, esta se reordena solo dentro de su propio grupo, anclado o no anclado.
+- **Orden:** Al anclar una pestaña, esta se coloca al final de las pestañas ancladas de su mismo nivel en el orden manual. Un criterio de orden automático sigue aplicándose dentro de cada conjunto de pestañas.
 - **Tiles estrechos:** Los tiles normales mantienen el título completo de la pestaña junto al icono de anclaje. Los tiles estrechos de solo iconos muestran tanto el icono de la pestaña como el icono de anclaje.
 - **Protección contra el cierre:** Las pestañas ancladas ocultan **×**, ignoran el clic con el botón central y `Delete`, y desactivan **Close** en el menú de la pestaña. LeapMux tampoco cierra una pestaña padre, un tile, una ventana flotante ni un worktree mientras alguna pestaña en su interior esté anclada, y la [limpieza automática de automatizaciones](/docs/automations/runs/#cleanup-of-old-runs) conserva las ejecuciones cuya pestaña esté anclada. **Close All Viewers** omite las pestañas de visor ancladas. Al eliminar un espacio de trabajo, también se cierran las pestañas ancladas que contiene.
-- **Mover pestañas:** Arrastre una pestaña anclada a otro tile o espacio de trabajo, o seleccione **Move Tabs** al cerrar un tile. La pestaña permanece anclada en el nuevo tile.
+- **Mover pestañas:** Use **Move to Tile**, arrastre la fila de la barra lateral a otro espacio de trabajo o seleccione **Move Tabs** al cerrar un tile. La pestaña permanece anclada en el nuevo tile.
 
-Para desanclar una pestaña, haga clic con el botón derecho en ella y seleccione **Unpin Tab**, o presione la tecla asignada a **Toggle Pin Tab**. La pestaña pasa al principio de las pestañas no ancladas y puede volver a cerrarla.
+Para desanclar una pestaña, haga clic con el botón derecho en ella y seleccione **Unpin Tab**, o presione la tecla asignada a **Toggle Pin Tab**. Puede volver a cerrar la pestaña. En el orden manual, la pestaña pasa al principio de las pestañas no ancladas.
 
 No puede anclar ni desanclar una pestaña de un espacio de trabajo archivado. Desarchive primero el espacio de trabajo.
 
@@ -118,13 +118,19 @@ LeapMux no puede volver a abrir una pestaña mientras la máquina de esa pestañ
 
 ## Mover una pestaña {#move-a-tab}
 
-Arrastre la pestaña a uno de estos lugares:
+La barra lateral determina el orden. Léala de arriba abajo, incluidas las pestañas hijas de los grupos cerrados. Cada tile muestra sus propias pestañas en ese orden, con todas sus pestañas ancladas primero. Por ello, una pestaña hija anclada puede aparecer antes que su pestaña padre en la barra de pestañas. La lista en un teléfono usa el mismo orden.
 
-- **Otra pestaña del mismo tile**, para cambiar el orden
-- **La barra de pestañas de otro tile**, para moverla a ese tile
-- **Un espacio de trabajo de la barra lateral izquierda**, para moverla a ese espacio de trabajo
+Los borradores permanecen junto a las pestañas donde los abrió. No tienen ninguna fila en la barra lateral. Cuando un borrador abre una pestaña, la pestaña nueva recibe su propia fila en la barra lateral.
 
-El centro y los bordes de un tile no aceptan ninguna pestaña. Para colocar una pestaña junto a otra, divida primero el tile.
+| Para | Haga esto |
+| --- | --- |
+| Cambiar el orden | [Seleccione Manual para Tabs](/docs/workspace/workspaces/#arrange-the-rows). Arrastre una fila de la barra lateral al borde superior o inferior de otra fila que esté bajo la misma pestaña padre o en la misma ubicación. Mantenga separadas las pestañas ancladas y las no ancladas. |
+| Mover una pestaña padre y sus pestañas hijas en la lista | Arrastre la pestaña padre. La línea de colocación situada después de otra pestaña padre aparece debajo de todas las pestañas hijas de esta última. |
+| Convertir una pestaña en pestaña hija | Suéltela sobre el centro de un agente o de una terminal cuando vea **Make Child of** y el título. |
+| Mover a otro tile o a una ventana flotante | Haga clic con el botón derecho en la pestaña, seleccione **Move to Tile** y elija un destino según su posición y su pestaña actual. Para añadir un destino, [divida un tile](/docs/workspace/layout/) primero. El orden de la barra lateral no cambia. |
+| Mover a otro espacio de trabajo | Arrastre la fila de la barra lateral sobre ese espacio de trabajo. Compruebe después las relaciones entre pestañas padre e hijas. |
+
+En un teléfono, toque la pestaña actual en la parte superior y seleccione **Arrange in Sidebar**. Arrastre la fila con el icono de arrastre de la derecha. Mantenga presionada una pestaña para abrir su menú. Con el teclado, coloque el foco en una fila de la barra lateral y presione `⌥↑` o `⌥↓` / `Alt+↑` o `Alt+↓`. Presione `Esc` para cancelar un arrastre.
 
 ### Mover un checkout a su propio espacio de trabajo {#move-a-checkout-to-its-own-workspace}
 
@@ -138,6 +144,18 @@ El menú tiene estos comandos solo cuando el espacio de trabajo tiene también p
 En la línea de comandos, `leapmux workspace move-checkout <workspace> <path>` mueve las pestañas de un checkout. Añada `--archive` para archivar el espacio de trabajo nuevo.
 
 ## Si algo sale mal {#if-something-goes-wrong}
+
+### El orden cambió {#the-order-changed}
+
+LeapMux muestra un movimiento antes de que el Hub lo confirme. Si el Hub rechaza un movimiento, LeapMux restaura el orden y mantiene los movimientos posteriores que sigan siendo válidos. Si ve “The order changed” (el orden cambió), compruebe las filas y vuelva a mover la pestaña.
+
+Si el Hub no confirmó un movimiento, compruebe el orden actual antes de volver a intentarlo. Al mover un checkout, compruebe ambos espacios de trabajo y las relaciones entre pestañas padre e hijas. LeapMux deja abierto el espacio de trabajo nuevo cuando no puede confirmar todos los cambios.
+
+Puede seguir editando un borrador mientras LeapMux comprueba su tile (consulte [Borradores](/docs/workspace/open-a-tab/#drafts)).
+
+### Una ubicación no tiene icono de arrastre {#a-location-has-no-grip}
+
+Su dispositivo consulta al Worker a través del canal cifrado para identificar cada checkout o carpeta. El Hub guarda el orden por ID y no necesita las rutas. Si el Worker está sin conexión, puede mover solo ubicaciones que este dispositivo ya conozca. Inicie el Worker para identificar las demás. Si un anclaje sigue mostrando una advertencia, consulte [Una ubicación anclada muestra una advertencia](/docs/workspace/workspaces/#a-pinned-location-shows-a-warning).
 
 ### Una pestaña ha desaparecido {#a-tab-is-gone}
 

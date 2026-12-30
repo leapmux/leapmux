@@ -37,7 +37,7 @@ The **`⋯`** menu beside **Workspaces** has more ways to start:
 - **Without a project:** Choose **New Scratch Agent** or **New Scratch Terminal**. The launcher then uses a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). The button with a box beside **Workspaces** does the same as **New Scratch Agent**. In a wide sidebar, this button shows **Scratch**.
 - **On a schedule or a check:** Choose **New Automation…** to create an [Automation](/docs/automations/) with its own workspace.
 
-{{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositories under New Workspace In, Filter Workspaces, Compact Indentation, Sort By, Collapse All, Expand All, Locate Active Tab, and Memory…" caption="The menu beside Workspaces." >}}
+{{< screenshot src="workspace-section-menu" alt="Menu of the Workspaces section with New Workspace, New Scratch Agent, New Scratch Terminal, New Automation…, repositories under New Workspace In, Filter Workspaces, Compact Indentation, sort choices for workspaces, checkouts and folders, and tabs, Collapse All, Expand All, Locate Active Tab, and Memory…" caption="The menu beside Workspaces." >}}
 
 ## Find your way in the sidebar
 
@@ -69,21 +69,37 @@ A check mark shows the tab that you look at. The badge on the right of a workspa
 | Keep a workspace at the top | Choose **Pin Workspace** in its menu |
 | Open the menu of a row | Click **`⋯`**, or right-click the row |
 | Hide the workspaces that you do not need now | Choose **Filter Workspaces** in the menu of **Workspaces**, and type a part of the title (or repository name when **Group by Repository** is on) |
-| Change the order | Choose **Sort By** in the menu of **Workspaces** |
+| Change the order | Open the menu beside **Workspaces** and choose a level under **Sort By** |
 | Give the titles more room | Choose **Compact Indentation** in the menu of **Workspaces**. It changes **Files** also. |
 | Put a finished workspace away | [Archive or delete it](/docs/workspace/archive-and-delete/) |
 
 The list below the **Workspaces** heading holds the [tabs that need you](/docs/workspace/attention/), from every workspace.
 
-To put the workspaces in your own order, keep **Sort By → Manual** and drag a row. You cannot drag a row to another position while a filter or another sort order is active. A pinned workspace stays above the others.
+### Arrange the rows
+
+Open the **`⋯`** menu beside **Workspaces** or **Archived**. Under **Sort By**, choose a level. Each level starts on **Manual**.
+
+| Level | What you can arrange | Other choices |
+| --- | --- | --- |
+| **Workspaces** | Workspaces in the same section and group, with pinned workspaces first | **Name**, **Recently active**, **Created** |
+| **Checkouts and Folders** | Locations in the same workspace, including empty pinned locations | **Checkouts first**, **Name**, **Worker** |
+| **Tabs** | Tabs in the same location or under the same parent, with pinned tabs first | **Title**, **Type**, **Created** |
+
+For example, choose **Title** for **Tabs** and leave **Checkouts and Folders** on **Manual**. Drag a folder above a checkout. The tabs of the folder move with it and stay in alphabetical order. They keep their tiles and folders.
+
+On a touch screen, drag the grip at the right of a row. Swipe the label to scroll. With the keyboard, focus a row and press `⌥↑` or `⌥↓` / `Alt+↑` or `Alt+↓`. To move a workspace, clear the filter first. A filter does not prevent you from [arranging tabs](/docs/workspace/tabs/#move-a-tab) in a visible workspace.
+
+Until you arrange the locations, LeapMux lists checkouts before folders. After you arrange them, a new location goes last. A branch switch keeps the checkout in place. A location without a pin disappears when its last top-level tab leaves.
+
+In an open archived workspace you can change the order of locations and tabs. You cannot change a tab’s parent, pin, tile, or workspace. Arranging the rows leaves agents, terminals, and Automations stopped.
 
 ## Group the workspaces by repository
 
 {{< tip-of-the-day >}}
-Turn on Group by Repository in the Sort By menu of Workspaces to see the work of each repository together.
+To see your work by repository, choose Workspaces under Sort By and turn on Group by Repository.
 {{< /tip-of-the-day >}}
 
-To show the workspaces of each repository together, open the **`⋯`** menu beside **Workspaces**, and choose **Sort By → Group by Repository**.
+To show the workspaces of each repository together, open the **`⋯`** menu beside **Workspaces**, and choose **Workspaces → Group by Repository** under **Sort By**.
 
 {{< screenshot src="workspaces-by-repository" alt="The sidebar with one group for each repository, and the groups Several repositories and No repository below them" caption="Each workspace stands in the group of its repository." >}}
 
@@ -122,14 +138,14 @@ A pinned checkout stays pinned when you switch its branch. A pin does not give y
 Open the same workspace on a second device: the tabs and the layout follow you.
 {{< /tip-of-the-day >}}
 
-You see the same workspaces in every browser and every LeapMux Desktop that signs in to the same Hub with your account. A change on one device shows on the others at once. If two devices change the same thing at the same moment, the later change stays.
+You see the same workspaces in every browser and every LeapMux Desktop that signs in to the same Hub with your account. The Hub shares the manual order. On each device, **Workspaces** and **Archived** share that device’s three sort choices. Choose **Manual** again to see changes that another device made to the order.
 
 | Same on all devices | Separate on each device |
 | --- | --- |
-| Workspaces, their titles, their order, and their pins | The workspace, the tile, and the tab that you look at |
-| Tabs and their titles | Text that you typed but did not send |
+| Workspaces, their titles, and their pins | The workspace, the tile, and the tab that you look at |
+| Tabs, their titles, and the manual order at all three levels | Text that you typed but did not send |
 | Tiles, their sizes, and floating windows | [Drafts](/docs/workspace/open-a-tab/#drafts) |
-| Agents, terminals, and their output | The sort order, the filters, and the groups of the sidebar |
+| Agents, terminals, and their output | The three sort choices, filters, and groups of the sidebar |
 | The [shared memory](/docs/workspace/shared-memory/) | The list of closed tabs |
 
 To open the workspaces of your computer on a phone or on another computer, see [Use a Phone or Another Computer](/docs/machines/phone-and-other-devices/).
@@ -158,7 +174,7 @@ Point at the row to see the saved path and the reason. Then use the menu of the 
 | **Inaccessible** | LeapMux cannot read the folder. | Correct the permissions, and choose **Retry**. |
 | **Replaced** | The path holds another folder or repository. | Open a tab there, pin the new row, and unpin the old row. |
 
-When the Worker is offline, a pinned folder or checkout shows **Offline** on the right. You can still unpin it. When the Worker reconnects, you can open a tab there again.
+When the Worker is offline, a pinned folder or checkout shows **Offline** on the right. You can still unpin it. If this device already identified the location, you can move it among other known locations. A pin that shows only **Pinned location** has no grip. Start the Worker to identify it or to open a tab there.
 
 If a workspace shows the button **Retry Pin Change**, the Hub did not confirm your last pin or unpin. Click the button to send it again.
 

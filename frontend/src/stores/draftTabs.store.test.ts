@@ -1,11 +1,200 @@
+import { create } from '@bufbuild/protobuf'
 import { unwrap } from 'solid-js/store'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { LayoutCommandCommittedSchema, LayoutCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
+import { projectLayoutCommand, setLayoutBridge } from '~/lib/layout'
+import { submitMoveTabsAndClose } from '~/stores/tabOps'
+import { buildCloseTileCommand } from '~/stores/tileOps'
+import { deferred, settle } from '~/test-support/async'
 import { testAttachment } from '~/test-support/attachments'
+import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createDraftTabStore, draftTabLabel, hasAuthoredFormContent, hasMeaningfulFormContent, isDraftDirty, NO_WORKSPACE_TILE_ID } from './draftTabs.store'
+import { emitSplitTile, submitLayout } from './layoutOps'
+import { createTilePlacement } from './tilePlacement'
 
 describe('draftTabs', () => {
+  it.each([false, true])('keeps a new draft on the confirmed destination of a reviewed move (accepted %s)', async (accepted) => {
+    await withTestLayoutBridge(async (h) => {
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
+      const sourceTileId = 'floating'
+      const windowId = 'window'
+      h.applyRemoteCommand(create(LayoutCommandSchema, {
+        kind: { case: 'addFloatingWindow', value: { workspaceId: h.workspaceId, rootNodeId: sourceTileId, windowId, width: 200, height: 100, opacity: 1 } },
+      }))
+      addTestTab({ id: 'moving', type: TabType.AGENT, tileId: sourceTileId, workerId: 'worker' })
+      const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+      h.onCommit = () => reply.promise
+      const targetTileId = h.rootTileId
+      expect(submitMoveTabsAndClose(create(LayoutCommandSchema, {
+        kind: {
+          case: 'moveTabsAndClose',
+          value: {
+            workspaceId: h.workspaceId,
+            source: { case: 'floatingWindowId', value: windowId },
+            targetTileId,
+            leaves: [{ tileId: sourceTileId, tabs: [{ tabId: 'moving', tabType: TabType.AGENT }] }],
+          },
+        },
+      }), placement, drafts)).toBe(targetTileId)
+      const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: targetTileId })
+      drafts.edit(draft.id, { prompt: 'New destination draft' })
+      expect.soft(drafts.selected(targetTileId)).toBe(draft)
+      expect.soft(drafts.exportPersisted().selected).toEqual({ [targetTileId]: draft.id })
+      expect.soft(drafts.placementDependency(draft)).toBeUndefined()
+
+      reply.resolve(accepted
+        ? { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 2n, effects: h.bridge.steps()[0]!.effect! }) }
+        : { kind: 'rejected', reason: 'changed' })
+      await settle()
+      expect(drafts.exportPersisted().items).toMatchObject([{ tileId: targetTileId, forms: { agent: { prompt: 'New destination draft' } } }])
+      expect(drafts.selected(targetTileId)).toBe(draft)
+    })
+  })
+
+  it.each([false, true])('binds a new draft on a predicted promotion to its confirmed origin (accepted %s)', async (accepted) => {
+    await withTestLayoutBridge(async (h) => {
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
+      const { childA, childB } = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', placement, drafts)!
+      h.ackPending()
+      const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+      h.onCommit = () => reply.promise
+      const promoted = new Map<string, string>()
+      submitLayout(h.bridge, buildCloseTileCommand(h.speculativeState, childA, {
+        promoted,
+        expectedWorkspaceId: h.workspaceId,
+        close: { enforceExpectedPhysicalTabs: true },
+      }), placement, promoted, { drafts })
+      const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: h.rootTileId })
+      drafts.edit(draft.id, { prompt: 'New draft on the predicted leaf' })
+      expect(drafts.exportPersisted().selected).toEqual({ [childB]: draft.id })
+      expect(drafts.placementDependency(draft)).toBeDefined()
+      expect(drafts.selected(h.rootTileId)).toBe(draft)
+
+      reply.resolve(accepted
+        ? { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 2n, effects: h.bridge.steps()[0]!.effect! }) }
+        : { kind: 'rejected', reason: 'changed' })
+      await settle()
+      const destination = accepted ? h.rootTileId : childB
+      expect(drafts.exportPersisted().items).toMatchObject([{ tileId: destination, forms: { agent: { prompt: 'New draft on the predicted leaf' } } }])
+      expect(drafts.selected(destination)).toBe(draft)
+    })
+  })
+
+  it.each([false, true])('persists the confirmed tile and reveals a draft on the promoted leaf (accepted %s)', async (accepted) => {
+    await withTestLayoutBridge(async (h) => {
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
+      const { childA, childB } = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', placement, drafts)!
+      h.ackPending()
+      const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: childB })
+      drafts.edit(draft.id, { prompt: 'first' })
+      const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+      h.onCommit = () => reply.promise
+      const promoted = new Map<string, string>()
+      submitLayout(h.bridge, buildCloseTileCommand(h.speculativeState, childA, {
+        promoted,
+        expectedWorkspaceId: h.workspaceId,
+        close: { enforceExpectedPhysicalTabs: true },
+      }), placement, promoted, { drafts })
+      expect(drafts.stripForTile(h.rootTileId, [])).toMatchObject([{ kind: 'draft', draft: { id: draft.id } }])
+      expect.soft(drafts.exportPersisted().items[0]?.tileId).toBe(childB)
+      drafts.selectDraft(draft.id)
+      const firstReveal = drafts.stripReveal(h.rootTileId)
+      const firstRevision = firstReveal?.revision
+      expect.soft(firstReveal?.key).toBe(`draft:${draft.id}`)
+      expect.soft(drafts.stripReveal(childB)).toBeUndefined()
+      drafts.selectDraft(draft.id)
+      if (firstRevision !== undefined)
+        drafts.finishStripReveal(h.rootTileId, firstRevision)
+      const nextReveal = drafts.stripReveal(h.rootTileId)
+      expect.soft(nextReveal?.revision ?? 0).toBeGreaterThan(firstRevision ?? 0)
+      drafts.edit(draft.id, { prompt: 'second' })
+      reply.resolve(accepted
+        ? { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 2n, effects: h.bridge.steps()[0]!.effect! }) }
+        : { kind: 'rejected', reason: new Error('changed') })
+      await settle()
+      const destination = accepted ? h.rootTileId : childB
+      expect(drafts.selected(destination)?.id).toBe(draft.id)
+      expect.soft(drafts.stripReveal(accepted ? childB : h.rootTileId)).toBeUndefined()
+      expect.soft(drafts.stripReveal(destination)).toEqual(nextReveal)
+      if (nextReveal)
+        drafts.finishStripReveal(destination, nextReveal.revision)
+      expect.soft(drafts.stripReveal(destination)).toBeUndefined()
+      expect(drafts.exportPersisted().items).toMatchObject([{ tileId: destination, forms: { agent: { prompt: 'second' } } }])
+    })
+  })
+
+  it.each(['split', 'promoted', 'ambiguous'] as const)('reconciles a covering snapshot where the promoted leaf is %s before its receipt', async (scenario) => {
+    await withTestLayoutBridge(async (h) => {
+      const placement = createTilePlacement()
+      const drafts = createDraftTabStore({ placement })
+      const outer = emitSplitTile(h.bridge, h.rootTileId, 'horizontal', placement, drafts)!
+      const split = emitSplitTile(h.bridge, outer.childB, 'horizontal', placement, drafts)!
+      addTestTab({ id: 'survivor', type: TabType.AGENT, tileId: split.childB, workerId: 'worker' })
+      const tab = { id: 'survivor', type: TabType.AGENT as const, workspaceId: h.workspaceId, workerId: 'worker' }
+      const draft = drafts.openDraft({ workspaceId: h.workspaceId, tileId: split.childB }, scenario === 'ambiguous' ? [] : [tab], 'survivor')
+      const promotions = new Map<string, string>()
+      const close = buildCloseTileCommand(h.speculativeState, split.childA, {
+        promoted: promotions,
+        expectedWorkspaceId: h.workspaceId,
+        close: { enforceExpectedPhysicalTabs: true },
+      })
+      const { effects } = projectLayoutCommand(h.confirmedState, close)
+      const value = create(LayoutCommandCommittedSchema, { rev: 4n, effects })
+      const reply = deferred<{ kind: 'committed', value: typeof value }>()
+      h.onCommit = () => reply.promise
+      submitLayout(h.bridge, close, placement, promotions, { drafts })
+      expect(drafts.selected(outer.childB)?.id).toBe(draft.id)
+      h.ackPending()
+      let destination = h.rootTileId
+      if (scenario === 'split') {
+        destination = emitSplitTile(h.bridge, outer.childB, 'vertical')!.childA
+        h.ackPending()
+      }
+      else {
+        h.applyRemoteCommand(buildCloseTileCommand(h.confirmedState, outer.childA, { expectedWorkspaceId: h.workspaceId }))
+      }
+      expect(h.confirmedState.tabs.survivor?.tileId).toBe(destination)
+      const expectedDraft = scenario === 'ambiguous' ? undefined : draft.id
+      expect.soft(drafts.selected(destination)?.id).toBe(expectedDraft)
+      expect.soft(draft.tileId).toBe(split.childB)
+      drafts.edit(draft.id, { prompt: 'Edit after the covering snapshot' })
+      reply.resolve({ kind: 'committed', value })
+      await settle()
+      expect(drafts.selected(destination)?.id).toBe(expectedDraft)
+      expect(draft.tileId).toBe(scenario === 'ambiguous' ? split.childB : destination)
+      if (scenario === 'ambiguous') {
+        expect(draft.review).toContain('Review this destination')
+        drafts.reconcileDrafts(h.workspaceId, [destination], () => undefined)
+        expect(drafts.selected(destination)?.id).toBe(draft.id)
+      }
+      expect(draft.forms.agent.prompt).toBe('Edit after the covering snapshot')
+    })
+  })
+
+  it.each(['source', 'destination', 'real'] as const)('keeps the most recent %s choice when a draft transfer commits', (latest) => {
+    setLayoutBridge(null)
+    const placement = createTilePlacement()
+    const drafts = createDraftTabStore({ placement })
+    const destination = drafts.openDraft({ workspaceId: 'ws', tileId: 'destination' })
+    const source = drafts.openDraft({ workspaceId: 'ws', tileId: 'source' })
+    const transfer = placement.bind(new Map([['source', 'destination']]), () => drafts.remap('source', 'destination'))
+    transfer.onAllocated!(1, 'move')
+    if (latest === 'destination')
+      drafts.selectDraft(destination.id)
+    else if (latest === 'real')
+      drafts.selectReal('destination')
+    const expected = latest === 'source' ? source.id : latest === 'destination' ? destination.id : undefined
+    expect(drafts.selected('destination')?.id).toBe(expected)
+    transfer.onSettled!({ kind: 'committed', value: create(LayoutCommandCommittedSchema) })
+    expect(drafts.selected('destination')?.id).toBe(expected)
+    expect(source.tileId).toBe('destination')
+  })
+
   it('keeps a repeated draft reveal after a stale completion and cancels it on logout', () => {
     const drafts = createDraftTabStore()
     const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile' })

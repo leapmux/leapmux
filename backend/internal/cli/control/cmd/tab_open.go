@@ -1067,7 +1067,7 @@ func resolvePlacementTile(state *layoutSnapshot, p placement) (string, error) {
 		}
 		tileID = firstLiveLeaf(state, ws.GetRootNodeId())
 	}
-	resolvedTileID, _, err := resolvePositionSpec(state, tileID, "", p.Position)
+	resolvedTileID, err := resolvePositionSpec(state, tileID, "", p.Position)
 	if err != nil {
 		return "", err
 	}

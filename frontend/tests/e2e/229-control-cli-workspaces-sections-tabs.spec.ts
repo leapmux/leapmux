@@ -441,6 +441,13 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
       '--before',
       t1.id,
     ])
+    const placed = await runCLI(cli, ['tab', 'list', '--workspace', workspaceId]) as {
+      tabs: { id: string, tile_id: string, position: string }[]
+    }
+    const reordered = placed.tabs.filter(row => row.id === t1.id || row.id === t2.id)
+    expect(reordered.map(row => row.id)).toEqual([t2.id, t1.id])
+    expect(reordered.map(row => row.tile_id)).toEqual([t2.tile_id, t1.tile_id])
+    expect(reordered[0]!.position < reordered[1]!.position).toBe(true)
     await runCLI(cli, ['tab', 'reveal', t1.id])
     await expect(tabById(page, t1.id)).toHaveAttribute('aria-selected', 'true')
 

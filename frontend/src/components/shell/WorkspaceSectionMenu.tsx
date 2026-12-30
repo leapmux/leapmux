@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { SortLevel } from './SidebarSortMenu'
 import type { StartWorkspaceArgs } from '~/components/shell/useWorkspaceCreation'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -8,33 +9,22 @@ import { createMemo, createSignal, For, Show } from 'solid-js'
 import { newAutomation } from '~/components/automation/automationShell'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
-import { SubMenu } from '~/components/common/SubMenu'
 import { showWarnToast } from '~/components/common/Toast'
 import { openMemory } from '~/components/memory/memoryShell'
 import { dualScalar } from '~/components/settings/registry/bindings'
 import { listRepoStartPoints } from '~/components/workspace/repoStartPoints'
-import {
-  groupsByRepository,
-  isSectionFilterShown,
-  setGroupsByRepository,
-  setWorkspaceSortOrder,
-  workspaceSortOrder,
-} from '~/components/workspace/workspaceListState'
+import { isSectionFilterShown } from '~/components/workspace/workspaceListState'
 import { gitModeStickyKey, readStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { usePreferences } from '~/context/PreferencesContext'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { GIT_MODE_LABELS } from '~/hooks/useGitModeState'
+import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename } from '~/lib/paths'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
-import {
-  sortDirectionLabel,
-  sortKeyLabel,
-  WORKSPACE_SORT_DIRECTIONS,
-  WORKSPACE_SORT_KEYS,
-} from '~/lib/workspaceSort'
 import { dangerMenuItem, menuSectionHeader } from '~/styles/shared.css'
 import { sectionTypeTestId } from './sectionUtils'
+import { SidebarSortMenu } from './SidebarSortMenu'
 
 /**
  * How many repositories the "New Workspace in" group offers.
@@ -93,6 +83,14 @@ export interface WorkspaceSectionMenuProps {
  */
 export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props) => {
   const [menuOpen, setMenuOpen] = createSignal(false)
+  const narrow = useIsMobileLayout()
+  const [panel, setPanel] = createSignal<SortLevel>()
+  let popover: HTMLElement | undefined
+  function back() {
+    const level = panel()
+    setPanel(undefined)
+    queueMicrotask(() => popover?.querySelector<HTMLElement>(`[data-testid="sidebar-sort-${level}"]`)?.focus())
+  }
   const preferences = usePreferences()
 
   /** Change the tier that Preferences would change: the value of this device when it has one, and else the account. */
@@ -158,7 +156,13 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
 
   return (
     <DropdownMenu
-      onToggle={setMenuOpen}
+      popoverRef={(el) => { popover = el }}
+      dismissOnClick={!panel()}
+      onToggle={(open) => {
+        setMenuOpen(open)
+        if (!open)
+          setPanel(undefined)
+      }}
       data-testid={`sidebar-section-menu-${sectionTypeTestId(props.section.sectionType)}-popover`}
       aria-label={`${props.section.name} Actions`}
       // `title` is a GETTER. The section name is live now, and reading it
@@ -177,195 +181,150 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
         },
       })}
     >
-      <Show when={props.canCreate}>
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="sidebar-new-workspace"
-          onClick={() => props.onStartWorkspace({})}
-        >
-          <DropdownMenuItemContent
-            label="New Workspace"
-            {...optionalProp('detail', getShortcutHintsText('app.newWorkspace'))}
-          />
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="sidebar-new-scratch-agent"
-          onClick={() => props.onStartWorkspace({ mode: 'agent', scratch: true })}
-        >
-          <DropdownMenuItemContent
-            label="New Scratch Agent"
-            {...optionalProp('detail', getShortcutHintsText('app.newScratchAgent'))}
-          />
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="sidebar-new-scratch-terminal"
-          onClick={() => props.onStartWorkspace({ mode: 'terminal', scratch: true })}
-        >
-          <DropdownMenuItemContent
-            label="New Scratch Terminal"
-            {...optionalProp('detail', getShortcutHintsText('app.newScratchTerminal'))}
-          />
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="sidebar-new-automation"
-          onClick={() => newAutomation()}
-        >
-          <DropdownMenuItemContent
-            label="New Automation…"
-            {...optionalProp('detail', getShortcutHintsText('app.newAutomation'))}
-          />
-        </button>
+      <Show
+        when={panel()}
+        keyed
+        fallback={(
+          <>
+            <Show when={props.canCreate}>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="sidebar-new-workspace"
+                onClick={() => props.onStartWorkspace({})}
+              >
+                <DropdownMenuItemContent
+                  label="New Workspace"
+                  {...optionalProp('detail', getShortcutHintsText('app.newWorkspace'))}
+                />
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="sidebar-new-scratch-agent"
+                onClick={() => props.onStartWorkspace({ mode: 'agent', scratch: true })}
+              >
+                <DropdownMenuItemContent
+                  label="New Scratch Agent"
+                  {...optionalProp('detail', getShortcutHintsText('app.newScratchAgent'))}
+                />
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="sidebar-new-scratch-terminal"
+                onClick={() => props.onStartWorkspace({ mode: 'terminal', scratch: true })}
+              >
+                <DropdownMenuItemContent
+                  label="New Scratch Terminal"
+                  {...optionalProp('detail', getShortcutHintsText('app.newScratchTerminal'))}
+                />
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="sidebar-new-automation"
+                onClick={() => newAutomation()}
+              >
+                <DropdownMenuItemContent
+                  label="New Automation…"
+                  {...optionalProp('detail', getShortcutHintsText('app.newAutomation'))}
+                />
+              </button>
 
-        {/* The group and its header disappear together when there is no
+              {/* The group and its header disappear together when there is no
             repository to offer. An empty group header, or a separator over
             nothing, is a menu describing a list that is not there. */}
-        <Show when={repos().length > 0}>
-          <div role="group" aria-label="New Workspace In">
-            <div class={menuSectionHeader} aria-hidden="true">New Workspace In</div>
-            <For each={repos()}>
-              {repo => (
-                <button
-                  type="button"
-                  role="menuitem"
-                  // One shared test id, not one per repository: the key joins
-                  // a worker id and a path with a control byte, which is not
-                  // something a CSS selector can carry. Scoped to this
-                  // section's popover, `.first()` is unambiguous.
-                  data-testid="sidebar-new-workspace-repo"
-                  onClick={() => props.onStartWorkspace({ startPoint: repo.startPoint })}
-                >
-                  <DropdownMenuItemContent label={repo.label} detail={repo.detail} />
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
-        {/* RESERVED: the future "Clone repository..." and "Create empty
+              <Show when={repos().length > 0}>
+                <div role="group" aria-label="New Workspace In">
+                  <div class={menuSectionHeader} aria-hidden="true">New Workspace In</div>
+                  <For each={repos()}>
+                    {repo => (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        // One shared test id, not one per repository: the key joins
+                        // a worker id and a path with a control byte, which is not
+                        // something a CSS selector can carry. Scoped to this
+                        // section's popover, `.first()` is unambiguous.
+                        data-testid="sidebar-new-workspace-repo"
+                        onClick={() => props.onStartWorkspace({ startPoint: repo.startPoint })}
+                      >
+                        <DropdownMenuItemContent label={repo.label} detail={repo.detail} />
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+              {/* RESERVED: the future "Clone repository..." and "Create empty
             repository..." items land here, after their own <hr/>. The rule is
             that the <hr/> arrives WITH the first item -- a trailing rule over
             nothing is a bug, which is why the group above carries its own. */}
-        <hr />
-      </Show>
+              <hr />
+            </Show>
 
-      {/* Through a prop, not `toggleSectionFilter` directly: the box lives in
+            {/* Through a prop, not `toggleSectionFilter` directly: the box lives in
           the section BODY, and this menu opens while the section is collapsed
           -- where a hidden input cannot take focus and the checkbox would
           report itself checked for a control nobody can see. The section def
           expands first, the same rule "Locate" follows. */}
-      <DropdownMenuCheckableItem
-        kind="checkbox"
-        label="Filter Workspaces"
-        checked={isSectionFilterShown(props.section.id)}
-        data-testid="sidebar-filter-workspaces"
-        onSelect={() => props.onToggleFilter()}
-      />
-      <DropdownMenuCheckableItem
-        kind="checkbox"
-        label="Compact Indentation"
-        checked={preferences.compactIndentation()}
-        data-testid="sidebar-compact-indentation"
-        onSelect={() => void changeIndentation(!preferences.compactIndentation())}
-      />
-
-      {/* The submenu is `as="div"`: it holds TWO independent radio groups, and
-          a `menu` popover dismisses on any click inside it -- so picking a
-          criterion would close the panel before the user reached the order.
-          `FilesSortMenu` is the working precedent and states the same reason.
-          `as="div"` is also why the `role="menu"` / `role="group"` scaffolding
-          below is written out by hand. */}
-      <SubMenu
-        label="Sort By"
-        as="div"
-        data-testid="sidebar-sort-by"
-        popoverTestId="sidebar-sort-by-popover"
-      >
-        <div role="menu" aria-label="Sort Workspaces">
-          <div role="group" aria-label="Sort By">
-            <div class={menuSectionHeader} aria-hidden="true">Sort By</div>
-            <For each={WORKSPACE_SORT_KEYS}>
-              {key => (
-                <DropdownMenuCheckableItem
-                  kind="radio"
-                  label={sortKeyLabel(key)}
-                  checked={workspaceSortOrder().key === key}
-                  data-testid={`workspace-sort-key-${key}`}
-                  onSelect={() => setWorkspaceSortOrder({
-                    ...workspaceSortOrder(),
-                    key,
-                  })}
-                />
-              )}
-            </For>
-          </div>
-          <hr />
-          <div role="group" aria-label="Order">
-            <div class={menuSectionHeader} aria-hidden="true">Order</div>
-            <For each={WORKSPACE_SORT_DIRECTIONS}>
-              {direction => (
-                <DropdownMenuCheckableItem
-                  kind="radio"
-                  label={sortDirectionLabel(workspaceSortOrder().key, direction)}
-                  checked={workspaceSortOrder().direction === direction}
-                  data-testid={`workspace-sort-direction-${direction}`}
-                  onSelect={() => setWorkspaceSortOrder({
-                    ...workspaceSortOrder(),
-                    direction,
-                  })}
-                />
-              )}
-            </For>
-          </div>
-          <Show when={!isArchived()}>
-            <hr />
             <DropdownMenuCheckableItem
               kind="checkbox"
-              label="Group by Repository"
-              checked={groupsByRepository()}
-              data-testid="workspace-group-by-repository"
-              onSelect={() => setGroupsByRepository(!groupsByRepository())}
+              label="Filter Workspaces"
+              checked={isSectionFilterShown(props.section.id)}
+              data-testid="sidebar-filter-workspaces"
+              onSelect={() => props.onToggleFilter()}
             />
-          </Show>
-        </div>
-      </SubMenu>
+            <DropdownMenuCheckableItem
+              kind="checkbox"
+              label="Compact Indentation"
+              checked={preferences.compactIndentation()}
+              data-testid="sidebar-compact-indentation"
+              onSelect={() => void changeIndentation(!preferences.compactIndentation())}
+            />
 
-      <button type="button" role="menuitem" disabled={!hasWorkspaces()} onClick={() => props.onCollapseAll()}>
-        Collapse All
-      </button>
-      <button type="button" role="menuitem" disabled={!hasWorkspaces()} onClick={() => props.onExpandAll()}>
-        Expand All
-      </button>
-      <Show when={props.hasActiveWorkspace()}>
-        <button type="button" role="menuitem" onClick={() => props.onLocate()}>
-          {props.hasActiveTab ? 'Locate Active Tab' : 'Locate Active Workspace'}
-        </button>
-      </Show>
+            <div class={menuSectionHeader}>Sort By</div>
+            <For each={['workspace', 'location', 'tab'] as const}>
+              {level => <SidebarSortMenu level={level} archived={isArchived()} openPanel={narrow() ? setPanel : undefined} />}
+            </For>
+            <hr />
 
-      {/* It stands here also while the shared memory is off, because the view says how to turn it on. */}
-      <Show when={!isArchived()}>
-        <hr />
-        <button type="button" role="menuitem" data-testid="sidebar-open-memory" onClick={() => openMemory()}>
-          Memory…
-        </button>
-      </Show>
+            <button type="button" role="menuitem" disabled={!hasWorkspaces()} onClick={() => props.onCollapseAll()}>
+              Collapse All
+            </button>
+            <button type="button" role="menuitem" disabled={!hasWorkspaces()} onClick={() => props.onExpandAll()}>
+              Expand All
+            </button>
+            <Show when={props.hasActiveWorkspace()}>
+              <button type="button" role="menuitem" onClick={() => props.onLocate()}>
+                {props.hasActiveTab ? 'Locate Active Tab' : 'Locate Active Workspace'}
+              </button>
+            </Show>
 
-      {/* Hidden when the archive is empty: "Unarchive All" and "Empty
+            {/* It stands here also while the shared memory is off, because the view says how to turn it on. */}
+            <Show when={!isArchived()}>
+              <hr />
+              <button type="button" role="menuitem" data-testid="sidebar-open-memory" onClick={() => openMemory()}>
+                Memory…
+              </button>
+            </Show>
+
+            {/* Hidden when the archive is empty: "Unarchive All" and "Empty
           Archive…" on nothing are two items that do nothing, and the second
           one asks for a confirmation first. */}
-      <Show when={isArchived() && props.hasArchivedWorkspaces()}>
-        <hr />
-        <button type="button" role="menuitem" onClick={() => props.onUnarchiveAll()}>
-          Unarchive All
-        </button>
-        <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onEmptyArchive()}>
-          Empty Archive…
-        </button>
+            <Show when={isArchived() && props.hasArchivedWorkspaces()}>
+              <hr />
+              <button type="button" role="menuitem" onClick={() => props.onUnarchiveAll()}>
+                Unarchive All
+              </button>
+              <button type="button" role="menuitem" class={dangerMenuItem} onClick={() => props.onEmptyArchive()}>
+                Empty Archive…
+              </button>
+            </Show>
+          </>
+        )}
+      >
+        {level => <SidebarSortMenu level={level} archived={isArchived()} back={back} />}
       </Show>
     </DropdownMenu>
   )

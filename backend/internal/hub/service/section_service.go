@@ -42,75 +42,73 @@ func (s *SectionService) ListSections(
 		return nil, err
 	}
 
-	filterByPrefix := strings.TrimSpace(req.GetIdPrefix()) != ""
-	var userSections []store.WorkspaceSection
-	if filterByPrefix {
-		userSections, err = s.store.WorkspaceSections().ListByIDPrefix(ctx, user.ID, req.GetIdPrefix())
-	} else {
-		userSections, err = s.store.WorkspaceSections().ListByUserID(ctx, user.ID)
-	}
-	if err != nil {
-		return nil, storeConnectError(err, "list sections")
-	}
-	if filterByPrefix && len(userSections) == 0 {
-		return &leapmuxv1.ListSectionsResponse{}, nil
-	}
-
-	// CreateUser seeds the default sections in the same transaction as the user
-	// row, so a freshly created account already has them. Existing accounts
-	// created before a new built-in section was introduced are backfilled here
-	// idempotently: idx_workspace_sections_user_default_type prevents duplicate
-	// default sections under concurrent calls, and steady-state reads perform
-	// zero writes.
-	if !filterByPrefix {
-		backfilled, err := sections.EnsureDefaults(ctx, s.store, user.ID, userSections)
+	prefix := req.GetIdPrefix()
+	var result *leapmuxv1.ListSectionsResponse
+	for attempt := range 2 {
+		var missing []store.WorkspaceSection
+		var needsDefaults bool
+		err := s.store.RunInTransaction(ctx, func(tx store.Store) error {
+			rev, err := tx.UserSync().EnsureAndLockRev(ctx, user.ID)
+			if err != nil {
+				return err
+			}
+			if strings.TrimSpace(prefix) != "" {
+				result, err = listSectionsByPrefix(ctx, tx, user.ID, prefix, rev)
+				return err
+			}
+			delta, rows, err := readSectionsDeltaFromTx(ctx, tx, user, nil, rev)
+			if err != nil {
+				return err
+			}
+			needsDefaults = attempt == 0 && sections.NeedsDefaults(rows)
+			if needsDefaults {
+				missing = rows
+				return nil
+			}
+			result = &leapmuxv1.ListSectionsResponse{Rev: rev, Sections: delta.Sections, Items: delta.Items}
+			return nil
+		})
 		if err != nil {
+			return nil, storeConnectError(err, "list sections")
+		}
+		if !needsDefaults {
+			break
+		}
+		if _, err := sections.EnsureDefaults(ctx, s.store, user.ID, missing); err != nil {
 			return nil, storeConnectError(err, "ensure default sections")
 		}
-		if backfilled {
-			userSections, err = s.store.WorkspaceSections().ListByUserID(ctx, user.ID)
-			if err != nil {
-				return nil, storeConnectError(err, "list sections")
-			}
-		}
 	}
+	return result, nil
+}
 
-	items, err := s.store.WorkspaceSectionItems().ListByUser(ctx, user.ID)
+func listSectionsByPrefix(ctx context.Context, tx store.Store, owner userid.UserID, prefix string, rev uint64) (*leapmuxv1.ListSectionsResponse, error) {
+	rows, err := tx.WorkspaceSections().ListByIDPrefix(ctx, owner, prefix)
 	if err != nil {
-		return nil, wrappedConnectError(connect.CodeInternal, err)
+		return nil, err
 	}
-
-	var matchedSectionIDs map[string]struct{}
-	if filterByPrefix {
-		matchedSectionIDs = make(map[string]struct{}, len(userSections))
-		for _, sec := range userSections {
-			matchedSectionIDs[sec.ID] = struct{}{}
-		}
+	result := &leapmuxv1.ListSectionsResponse{Rev: rev}
+	if len(rows) == 0 {
+		return result, nil
 	}
-
-	protoSections := make([]*leapmuxv1.Section, len(userSections))
-	for i, sec := range userSections {
-		protoSections[i] = sectionToProto(sec)
+	matched := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		matched[row.ID] = true
+		result.Sections = append(result.Sections, sectionToProto(row))
 	}
-
-	protoItems := make([]*leapmuxv1.SectionItem, 0, len(items))
+	items, err := tx.WorkspaceSectionItems().ListByUser(ctx, owner)
+	if err != nil {
+		return nil, err
+	}
 	for _, item := range items {
-		if matchedSectionIDs != nil {
-			if _, ok := matchedSectionIDs[item.SectionID]; !ok {
-				continue
-			}
+		if matched[item.SectionID] {
+			result.Items = append(result.Items, sectionItemToProto(item))
 		}
-		protoItems = append(protoItems, &leapmuxv1.SectionItem{
-			WorkspaceId: item.WorkspaceID,
-			SectionId:   item.SectionID,
-			Position:    item.Position,
-		})
 	}
+	return result, nil
+}
 
-	return &leapmuxv1.ListSectionsResponse{
-		Sections: protoSections,
-		Items:    protoItems,
-	}, nil
+func sectionItemToProto(item store.WorkspaceSectionItem) *leapmuxv1.SectionItem {
+	return &leapmuxv1.SectionItem{WorkspaceId: item.WorkspaceID, SectionId: item.SectionID, Position: item.Position, ArchivedLayoutRev: item.ArchivedLayoutRev}
 }
 
 func sectionToProto(sec store.WorkspaceSection) *leapmuxv1.Section {

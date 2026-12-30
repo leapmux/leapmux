@@ -224,7 +224,7 @@ test.describe('sidebar section menu', () => {
 
     // The row is back, and the archive offers no bulk operations any more.
     await expect(workspaceRow(page, authenticatedWorkspace.workspaceId)).toBeVisible()
-    const reopened = await openSectionMenu(page, 'workspaces_archived', 'Sort By')
+    const reopened = await openSectionMenu(page, 'workspaces_archived', sectionMenuPopover(page, 'workspaces_archived').getByTestId('sidebar-sort-workspace').filter({ visible: true }))
     await expect(reopened.getByRole('menuitem', { name: 'Unarchive All', exact: true })).toHaveCount(0)
   })
 
@@ -275,13 +275,13 @@ test.describe('sidebar section menu', () => {
   test('locates the active tab through a filter and a collapsed workspace', async ({ page, authenticatedWorkspace }) => {
     const id = authenticatedWorkspace.workspaceId
     const section = sidebarSectionHeader(page, 'workspaces_in_progress')
-    await expect(section.getByText('Workspaces', { exact: true })).toBeVisible()
+    await expect(section.getByTestId('section-header-workspaces_in_progress-summary').locator(':scope > span', { hasText: /^Workspaces$/ })).toBeVisible()
     const filterItem = sectionMenuPopover(page, 'workspaces_in_progress').getByTestId('sidebar-filter-workspaces')
     await clickRowMenuItem(null, sectionMenuTrigger(page, 'workspaces_in_progress'), filterItem)
     const filter = section.getByRole('textbox', { name: 'Filter Workspaces' })
     await filter.fill('does-not-match-any-workspace')
     await expect(workspaceRow(page, id)).toHaveCount(0)
-    await section.getByTestId('section-header-workspaces_in_progress-summary').getByText('Workspaces', { exact: true }).click()
+    await section.getByTestId('section-header-workspaces_in_progress-summary').locator(':scope > span', { hasText: /^Workspaces$/ }).click()
     await section.getByTestId('workspace-locate').click()
     await expect(filter).toHaveValue('')
     const leaf = section.locator('[data-testid="tab-tree-leaf"][aria-current="true"]:visible')
@@ -342,7 +342,7 @@ test('retries and reveals a workspace that a launch creates from a collapsed fil
     await clickRowMenuItem(null, trigger, popover.getByTestId('sidebar-filter-workspaces'))
     const filter = page.getByTestId(`workspace-filter-${sectionId}`).filter({ visible: true })
     await filter.fill(query)
-    await section.getByTestId('section-header-workspaces_in_progress-summary').getByText('Workspaces', { exact: true }).click()
+    await section.getByTestId('section-header-workspaces_in_progress-summary').locator(':scope > span', { hasText: /^Workspaces$/ }).click()
     await expect(section).toHaveAttribute('data-closed', '')
     await clickRowMenuItem(null, trigger, popover.getByTestId('sidebar-new-workspace'))
     const launcher = visibleLauncher(page)

@@ -197,7 +197,7 @@ Aliases: `win`.
 
 ### `leapmux window list`
 
-List live floating windows (default: all workspaces).
+List live floating windows (default: all workspaces). Positions (x, y) and sizes (width, height) are fractions of the parent workspace area.
 
 _Aliases: `ls`._
 
@@ -224,16 +224,17 @@ leapmux window create <workspace> [flags]
 
 | Flag | Description |
 |---|---|
-| `--x number` | horizontal position in pixels (default: 100) |
-| `--y number` | vertical position in pixels (default: 100) |
-| `--width number` | width in pixels (must be &gt; 0) (default: 640) |
-| `--height number` | height in pixels (must be &gt; 0) (default: 420) |
+| `--x number` | horizontal position as a fraction of the parent width (0.0 &lt;= x &lt; 1.0) (default: 0.2) |
+| `--y number` | vertical position as a fraction of the parent height (0.0 &lt;= y &lt; 1.0) (default: 0.15) |
+| `--width number` | width as a fraction of the parent width (0.05 to 1.0) (default: 0.4) |
+| `--height number` | height as a fraction of the parent height (0.05 to 1.0) (default: 0.5) |
 | `--opacity number` | window opacity from 0.0 to 1.0 (default: 1) |
 
 _Common: `<workspace>` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-leapmux window create self --x 120 --y 80 --width 640 --height 420
+leapmux window create self
+leapmux window create self --x 0.1 --y 0.1 --width 0.5 --height 0.6
 ```
 
 ### `leapmux window move`
@@ -248,12 +249,12 @@ leapmux window move <window> [flags]
 
 | Flag | Description |
 |---|---|
-| `--x number` | new horizontal position in pixels |
-| `--y number` | new vertical position in pixels |
+| `--x number` | new horizontal position as a fraction of the parent width (0.0 &lt;= x &lt; 1.0) |
+| `--y number` | new vertical position as a fraction of the parent height (0.0 &lt;= y &lt; 1.0) |
 | `--workspace string` | move the window to this workspace |
 
 ```sh
-leapmux window move 7aB1c2d3 --x 200 --y 150
+leapmux window move 7aB1c2d3 --x 0.25 --y 0.2
 leapmux window move 7aB1c2d3 --workspace "Release 1.4"
 ```
 
@@ -269,11 +270,11 @@ leapmux window resize <window> [flags]
 
 | Flag | Description |
 |---|---|
-| `--width number` | new width in pixels (must be &gt; 0) |
-| `--height number` | new height in pixels (must be &gt; 0) |
+| `--width number` | new width as a fraction of the parent width (0.05 to 1.0) |
+| `--height number` | new height as a fraction of the parent height (0.05 to 1.0) |
 
 ```sh
-leapmux window resize 7aB1c2d3 --width 800 --height 600
+leapmux window resize 7aB1c2d3 --width 0.6 --height 0.7
 ```
 
 ### `leapmux window set-opacity`

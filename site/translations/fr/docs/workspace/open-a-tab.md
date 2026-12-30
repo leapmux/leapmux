@@ -3,7 +3,7 @@ title: "Ouvrir un onglet"
 description: "Ouvrez un agent, un terminal ou une page web dans un nouvel onglet : lanceur, choix du dossier, onglets enfants et brouillons."
 type: docs
 weight: 2
-source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
+source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 ---
 
 Un nouvel agent, un nouveau terminal ou une nouvelle page web démarre dans son propre onglet. Cette page explique comment en ouvrir un, dans quel dossier il démarre et comment placer un onglet auxiliaire sous son parent.
@@ -15,6 +15,8 @@ Pour fermer, rouvrir ou déplacer un onglet ouvert, consultez la page [Onglets](
 1. Dans la barre d’onglets d’une tuile, cliquez sur **New Agent**, **New Terminal** ou **New Browser**. Le **lanceur** s’ouvre dans la tuile. Le lanceur est le formulaire qui permet d’ouvrir un onglet.
 2. Remplissez le formulaire.
 3. Cliquez sur le bouton du formulaire, par exemple **Open Terminal**. Le nouvel onglet remplace le formulaire.
+
+Dans l’ordre manuel, un nouvel onglet suit l’onglet depuis lequel vous l’avez ouvert lorsqu’aucun des deux n’est épinglé et qu’ils appartiennent à la même liste. Sinon, il se place à la fin de sa liste. Un [tri automatique](/docs/workspace/workspaces/#arrange-the-rows) peut le placer ailleurs.
 
 Une tuile étroite et un téléphone n’ont qu’un bouton **+** à la place des trois boutons. Cliquez dessus, puis choisissez **Agent**, **Terminal** ou **Browser** dans le lanceur.
 
@@ -59,7 +61,7 @@ Un onglet enfant est un onglet que la barre latérale affiche sous son parent. U
 
 Pour changer le groupe d’un onglet ouvert, utilisez le même menu :
 
-- **Make Child Tab…** place l’onglet sous un parent. Vous pouvez aussi faire glisser l’onglet, dans la barre latérale, sur un agent ou un terminal.
+- **Make Child Tab…** place l’onglet sous un parent. Vous pouvez aussi faire glisser sa ligne dans la barre latérale au milieu de la ligne d’un agent ou d’un terminal. Utilisez les bords pour [changer l’ordre](/docs/workspace/tabs/#move-a-tab).
 - **Change Tab Parent…** sélectionne un autre parent.
 - **Move to Top Level** retire l’onglet de son parent.
 
@@ -77,6 +79,10 @@ Un brouillon est un onglet que vous n’avez pas encore démarré. Lorsque vous 
 - `Esc` ferme le brouillon. **Undo** et **Reopen Closed Tab** rétablissent un brouillon modifié.
 
 Si vous fermez une tuile contenant des brouillons que vous avez modifiés, LeapMux vous demande ce que vous voulez en faire. Choisissez **Move Drafts to Surviving Tile** pour les conserver.
+
+Vous pouvez continuer à écrire pendant que le Hub vérifie une modification de la disposition. Seul un lancement qui a besoin de la nouvelle tuile attend la confirmation. Vous pouvez ouvrir un onglet dans une autre tuile inchangée.
+
+Si le Hub refuse ce changement, le brouillon revient dans sa tuile d’origine avec vos modifications. Si LeapMux ne peut pas confirmer où ouvrir l’onglet, vérifiez la tuile avant de cliquer sur **Use This Tile** et de démarrer l’onglet.
 
 ## Si LeapMux n’a pas confirmé l’ouverture d’un onglet {#if-leapmux-did-not-confirm-that-a-tab-opened}
 

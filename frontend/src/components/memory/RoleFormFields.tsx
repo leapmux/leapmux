@@ -7,7 +7,7 @@ import { createMemo, createUniqueId, For, Show } from 'solid-js'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
-import { GuardedPointerSensor } from '~/components/shell/guardedPointerSensor'
+import { createDragCancelGuard, GuardedPointerSensor } from '~/components/shell/guardedPointerSensor'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { errorText } from '~/styles/shared.css'
@@ -76,32 +76,41 @@ export const RoleFormFields: Component<RoleFormFieldsProps> = (props) => {
       />
       <fieldset class={rowStyles.fieldset} disabled={props.readOnly}>
         <legend class={rowStyles.legend}>Starts with</legend>
-        <DragDropProvider onDragEnd={props.form.handleDragEnd} collisionDetector={closestCenter}>
-          <GuardedPointerSensor />
-          <SortableProvider ids={props.form.rowKeys()}>
-            <div class={rowStyles.list} data-testid="role-agents-list">
-              <For each={props.form.rowKeys()}>
-                {(key, index) => {
-                  const row = createMemo<RoleAgentDraft>(last => props.form.rowByKey().get(key) ?? last!)
-                  return (
-                    <RoleAgentRow
-                      draft={row()}
-                      index={index()}
-                      total={props.form.rows().length}
-                      workerId={props.workerId}
-                      machine={machine}
-                      workers={props.workers}
-                      disabled={props.readOnly}
-                      onChange={next => props.form.updateRow(key, next)}
-                      onRemove={() => props.form.removeRow(key)}
-                      onMove={delta => props.form.moveRow(index(), index() + delta)}
-                    />
-                  )
-                }}
-              </For>
-            </div>
-          </SortableProvider>
-        </DragDropProvider>
+        {(() => {
+          const cancelGuard = createDragCancelGuard()
+          return (
+            <DragDropProvider
+              onDragStart={cancelGuard.onDragStart}
+              onDragEnd={cancelGuard.onDragEnd(props.form.handleDragEnd)}
+              collisionDetector={closestCenter}
+            >
+              <GuardedPointerSensor onCancel={cancelGuard.onCancel} />
+              <SortableProvider ids={props.form.rowKeys()}>
+                <div class={rowStyles.list} data-testid="role-agents-list">
+                  <For each={props.form.rowKeys()}>
+                    {(key, index) => {
+                      const row = createMemo<RoleAgentDraft>(last => props.form.rowByKey().get(key) ?? last!)
+                      return (
+                        <RoleAgentRow
+                          draft={row()}
+                          index={index()}
+                          total={props.form.rows().length}
+                          workerId={props.workerId}
+                          machine={machine}
+                          workers={props.workers}
+                          disabled={props.readOnly}
+                          onChange={next => props.form.updateRow(key, next)}
+                          onRemove={() => props.form.removeRow(key)}
+                          onMove={delta => props.form.moveRow(index(), index() + delta)}
+                        />
+                      )
+                    }}
+                  </For>
+                </div>
+              </SortableProvider>
+            </DragDropProvider>
+          )
+        })()}
         <div class={rowStyles.addButtonWrap}>
           <Tooltip text={props.form.atAgentLimit() ? `A role can have at most ${MEMORY_LIMITS.roleAgentsMax} agents.` : undefined}>
             <button

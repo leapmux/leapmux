@@ -6,11 +6,15 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as toast from '~/components/common/Toast'
-import { buildTree } from '~/components/workspace/workspaceTabTree.model'
+import { setTabSortOrder } from '~/components/workspace/workspaceListState'
+import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { SectionItemSchema, SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
+import { UserSyncBootstrapSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
+import { setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { setLayoutBridge } from '~/lib/layout'
+import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
@@ -18,6 +22,7 @@ import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { useCheckoutTabMove } from './useCheckoutTabMove'
+import { useLayoutRuntime } from './useLayoutRuntime'
 
 const { getGitInfo, listGitBranchChanges } = vi.hoisted(() => ({
   getGitInfo: vi.fn<(workerId: string, request: { path: string }) => Promise<{ repoRoot: string, attachedBranch: string }>>(),
@@ -62,18 +67,22 @@ function setup() {
   })
   const waitForFirstTile = vi.fn(async (): Promise<string | undefined> => NEW_TILE)
   const selectWorkspace = vi.fn()
+  const { tree } = createWorkspaceTabOrder({
+    workspaceId: SOURCE,
+    repoGitStore,
+    get tabs() { return stores.view.forWorkspace(SOURCE) },
+  })
   const { moveCheckout } = useCheckoutTabMove({
     creation: { createWorkspace, waitForFirstTile },
     sectionStore,
     view: stores.view,
     selection: stores.selection,
-    repoGitStore,
+    tree: () => tree(),
     layoutStore: stores.layoutStore,
-    floatingWindowStore: stores.floatingWindowStore,
     focusTile: vi.fn(),
     selectWorkspace,
   })
-  const place = (toplevel = '/src/leapmux-fix') => buildTree(stores.view.forWorkspace(SOURCE), repoGitStore).places.find((p): p is CheckoutPlace => p.kind === 'checkout' && p.gitToplevel === toplevel)!
+  const place = (toplevel = '/src/leapmux-fix') => tree().places.find((p): p is CheckoutPlace => p.kind === 'checkout' && p.gitToplevel === toplevel)!
   /** The tabs of a workspace, each with its parent. */
   const tabsOf = (workspaceId: string) => Object.fromEntries(stores.view.forWorkspace(workspaceId).map(tab => [tab.id, tab.parentTabId ?? '']))
   return { harness, stores, sectionStore, requests, createWorkspace, waitForFirstTile, selectWorkspace, moveCheckout, place, tabsOf, add, repoGitStore }
@@ -101,8 +110,7 @@ function failMoves(h: ReturnType<typeof setup>, outcomes: Record<string, 'reject
       return { kind: 'rejected', reason: new Error('refused') }
     if (outcome === 'unknown')
       return { kind: 'unknown', idempotencyKey: 'k' }
-    h.harness.applyRemoteCommand(cmd)
-    return { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 1n }) }
+    return { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: h.harness.confirmedState.rev + 1n }) }
   }
 }
 
@@ -131,6 +139,210 @@ describe('useCheckoutTabMove', () => {
     expect(h.tabsOf(SOURCE)).toEqual({ other: '' })
     expect(h.selectWorkspace).toHaveBeenCalledExactlyOnceWith(created)
     expect(warn).not.toHaveBeenCalled()
+    dispose()
+  }))
+
+  it.each(['moveTab', 'setTabParent'] as const)('reports uncertainty after a committed %s loses its reply', operation => createRoot(async (dispose) => {
+    const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    const h = setup()
+    const attempted: string[] = []
+    h.harness.onCommit = (cmd) => {
+      const kind = cmd.kind
+      if (kind.case === 'moveTab')
+        attempted.push(kind.value.tab!.tabId)
+      if (kind.case === operation && kind.value.tab!.tabId === (operation === 'moveTab' ? 'root' : 'child')) {
+        h.harness.applyRemoteCommand(cmd)
+        return { kind: 'unknown', idempotencyKey: 'lost' }
+      }
+      return { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: h.harness.confirmedState.rev + 1n }) }
+    }
+    expect.soft(await h.moveCheckout(SOURCE, h.place(), 'leave')).toBeUndefined()
+    const destination = h.requests[0]!.workspaceId
+    expect(h.tabsOf(destination)).toMatchObject({ root: '', second: '' })
+    if (operation === 'moveTab') {
+      expect(attempted).toEqual(['root', 'second'])
+    }
+    else {
+      expect(attempted).toEqual(['root', 'child', 'second'])
+      expect(h.tabsOf(destination).child).toBe('root')
+      expect(h.tabsOf(SOURCE).grandchild).toBe('')
+    }
+    expect.soft(h.selectWorkspace).toHaveBeenCalledExactlyOnceWith(destination)
+    expect(warn).toHaveBeenCalledExactlyOnceWith('The Hub did not confirm every move or parent change. Check both workspaces.')
+    dispose()
+  }))
+
+  it('keeps the detached revision captured before the child move returns', () => createRoot(async (dispose) => {
+    const h = setup()
+    const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    h.harness.onCommit = (cmd) => {
+      if (cmd.kind.case === 'moveTab' && cmd.kind.value.tab?.tabId === 'child') {
+        h.harness.ackPending()
+        // A peer attaches the child and detaches it again before local restoration.
+        h.harness.mutateConfirmed((state) => {
+          const child = state.tabs.child!
+          return { ...state, tabs: { ...state.tabs, child: { ...child, parentRev: child.parentRev + 2n } } }
+        })
+      }
+      return { kind: 'committed', value: create(LayoutCommandCommittedSchema) }
+    }
+    expect(await h.moveCheckout(SOURCE, h.place(), 'leave')).toBeUndefined()
+    expect(h.harness.submittedCommands.some(cmd => cmd.kind.case === 'setTabParent' && cmd.kind.value.tab?.tabId === 'child')).toBe(false)
+    expect(h.tabsOf(h.requests[0]!.workspaceId)).toMatchObject({ child: '', second: '' })
+    expect(warn).toHaveBeenCalledExactlyOnceWith('Could not restore 1 parent link.')
+    dispose()
+  }))
+
+  it('follows the shared title sort and preserves native descendants', () => createRoot(async (dispose) => {
+    const h = setup()
+    addTestTab({ id: 'native', type: TabType.AGENT, nativeRootAgentId: 'root', tileId: h.harness.rootTileId, workerId: 'w1' })
+    h.stores.metadata.patch('second', { title: 'Alpha' })
+    h.stores.metadata.patch('root', { title: 'Zulu' })
+    setTabSortOrder({ key: 'title', direction: 'asc' })
+    const dest = await h.moveCheckout(SOURCE, h.place(), 'open')
+    expect(dest).toBeDefined()
+    const moves = h.harness.submittedCommands.flatMap(cmd => cmd.kind.case === 'moveTab' ? [cmd.kind.value] : [])
+    expect(moves[0]?.tab?.tabId).toBe('second')
+    expect(moves.filter(move => move.tab?.tabId === 'native')).toHaveLength(1)
+    expect(h.harness.confirmedState.tabs.native).toMatchObject({ workspaceId: dest, parentTabId: '', nativeRootAgentId: 'root' })
+    expect(h.harness.submittedCommands.some(cmd => cmd.kind.case === 'setTabParent' && cmd.kind.value.tab?.tabId === 'native')).toBe(false)
+    dispose()
+  }))
+
+  it.each(['empty', 'arrival', 'draft'])('moves the last floating tab with its cleanup decision (%s)', scenario => createRoot(async (dispose) => {
+    const h = setup()
+    const { tileId, windowId } = h.stores.floatingWindowStore.addWindow()!
+    h.harness.ackPending()
+    const drafts = createDraftTabStore()
+    h.stores.layoutStore.drafts = drafts
+    if (scenario === 'draft') {
+      const draft = drafts.openDraft({ tileId, workspaceId: SOURCE })
+      drafts.edit(draft.id, { prompt: 'preserved' })
+    }
+    addTestTab({ id: 'floating', tileId, type: TabType.AGENT, workerId: 'w1' })
+    h.stores.metadata.patch('floating', { workingDir: '/src/leapmux-fix', gitToplevel: '/src/leapmux-fix' })
+    h.harness.onCommit = (cmd) => {
+      if (scenario === 'arrival' && cmd.kind.case === 'moveTab' && cmd.kind.value.tab?.tabId === 'floating')
+        addTestTab({ id: 'peer', tileId, type: TabType.TERMINAL, workerId: 'w1' })
+      return { kind: 'committed', value: create(LayoutCommandCommittedSchema) }
+    }
+    const dest = await h.moveCheckout(SOURCE, h.place(), 'open')
+    expect(dest).toBeDefined()
+    const moves = h.harness.submittedCommands.flatMap(cmd => cmd.kind.case === 'moveTab' && cmd.kind.value.tab?.tabId === 'floating' ? [cmd.kind.value] : [])
+    expect(moves).toHaveLength(1)
+    expect(moves[0]!.cleanupFloatingWindowId).toBe(scenario === 'draft' ? '' : windowId)
+    expect(h.harness.submittedCommands.some(cmd => cmd.kind.case === 'closeFloatingWindow')).toBe(false)
+    const state = h.harness.confirmedState
+    expect(state.tabs.floating?.workspaceId).toBe(dest)
+    expect(!!state.floatingWindows[windowId]).toBe(scenario !== 'empty')
+    if (scenario === 'arrival')
+      expect(state.tabs.peer?.tileId).toBe(tileId)
+    if (scenario === 'draft')
+      expect(drafts.selected(tileId)?.forms.agent.prompt).toBe('preserved')
+    dispose()
+  }))
+
+  it.each(['moveTab', 'setTabParent'] as const)('stops after the account ends during %s', operation => createRoot(async (dispose) => {
+    const h = setup()
+    const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    h.harness.onCommit = (cmd) => {
+      if (cmd.kind.case === operation)
+        h.sectionStore.reset()
+      return { kind: 'committed', value: create(LayoutCommandCommittedSchema) }
+    }
+    expect(await h.moveCheckout(SOURCE, h.place(), 'open')).toBeUndefined()
+    expect(h.harness.submittedCommands.at(-1)?.kind.case).toBe(operation)
+    expect(h.selectWorkspace).not.toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+    dispose()
+  }))
+
+  it('reports one uncertain move when the retry and the recovery read fail', () => createRoot(async (dispose) => {
+    const h = setup()
+    closeTabs(h, 'second')
+    const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    const userId = h.harness.userId
+    setStorageAccountForTests(userId)
+    const reconnect = vi.fn().mockRejectedValue(new Error('offline'))
+    const executeLayoutCommands = vi.fn().mockRejectedValue(new ConnectError('lost', Code.Unavailable))
+    const runtime = useLayoutRuntime({
+      storageAccount: () => storageAccountFor(TEST_HUB, userId),
+      getWorkspaceId: () => SOURCE,
+      onAccountEnd: () => () => {},
+      client: { executeLayoutCommands } as never,
+      reconnect,
+    })
+    h.waitForFirstTile.mockImplementation(async () => {
+      runtime.applySyncBootstrap(create(UserSyncBootstrapSchema, { userId }), { id: 'B'.repeat(48), state: h.harness.confirmedState })
+      return NEW_TILE
+    })
+    expect(await h.moveCheckout(SOURCE, h.place(), 'leave')).toBeUndefined()
+    expect(executeLayoutCommands).toHaveBeenCalledTimes(2)
+    expect(executeLayoutCommands.mock.calls[1]).toEqual(executeLayoutCommands.mock.calls[0])
+    expect(reconnect).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledExactlyOnceWith('The Hub did not confirm every move or parent change. Check both workspaces.')
+    expect(h.selectWorkspace).toHaveBeenCalledOnce()
+    dispose()
+  }))
+
+  it('skips every root with a tried descendant after an uncertain move', () => createRoot(async (dispose) => {
+    const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    const h = setup()
+    h.add('disjoint', '/src/leapmux-fix')
+    const attempted: string[] = []
+    h.harness.onCommit = (cmd) => {
+      if (cmd.kind.case === 'moveTab') {
+        const id = cmd.kind.value.tab!.tabId
+        attempted.push(id)
+        if (id === 'root') {
+          h.harness.mutateConfirmed(state => ({
+            ...state,
+            tabs: { ...state.tabs, child: { ...state.tabs.child!, parentTabId: 'second', parentRev: 1n } },
+          }))
+          return { kind: 'unknown', idempotencyKey: 'lost' }
+        }
+      }
+      return { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 2n }) }
+    }
+    expect(await h.moveCheckout(SOURCE, h.place(), 'leave')).toBeUndefined()
+    expect(attempted).toEqual(['root', 'disjoint'])
+    expect(h.tabsOf(SOURCE)).toMatchObject({ second: '', child: 'second', grandchild: 'child' })
+    expect(warn).toHaveBeenCalledOnce()
+    expect(warn.mock.calls[0]![0]).toMatch(/confirm/)
+    dispose()
+  }))
+
+  it.each(['before root', 'before child', 'before restoration'] as const)('preserves a concurrent parent edit %s', phase => createRoot(async (dispose) => {
+    vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    const h = setup()
+    h.add('sibling', '/src/leapmux-fix', 'root')
+    h.harness.onCommit = (cmd) => {
+      const kind = cmd.kind
+      if ((kind.case === 'moveTab' && ((phase === 'before root' && kind.value.tab!.tabId === 'root')
+        || (phase === 'before child' && kind.value.tab!.tabId === 'child')))
+      || (phase === 'before restoration' && kind.case === 'setTabParent' && kind.value.tab!.tabId === 'child')) {
+        h.harness.mutateConfirmed((state) => {
+          const child = state.tabs.child!
+          const parentTabId = phase === 'before child' ? 'other' : ''
+          const parentRev = child.parentRev + (phase === 'before restoration' ? 2n : 1n)
+          return { ...state, tabs: { ...state.tabs, child: { ...child, parentTabId, parentRev } } }
+        })
+        if (h.harness.speculativeState.tabs.child!.parentRev === h.harness.confirmedState.tabs.child!.parentRev
+          && h.harness.speculativeState.tabs[kind.value.tab!.tabId]!.workspaceId === h.harness.confirmedState.tabs[kind.value.tab!.tabId]!.workspaceId) {
+          return { kind: 'rejected', reason: new Error('The hierarchy changed.') }
+        }
+      }
+      return { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: h.harness.confirmedState.rev + 1n }) }
+    }
+    await h.moveCheckout(SOURCE, h.place(), 'leave')
+    const moved = h.tabsOf(h.requests[0]!.workspaceId)
+    expect(moved.second).toBe('')
+    if (phase === 'before restoration')
+      expect(moved.child).toBe('')
+    else if (phase === 'before root')
+      expect(h.tabsOf(SOURCE)).toMatchObject({ root: '', sibling: 'root', child: '' })
+    else
+      expect(h.tabsOf(SOURCE)).toMatchObject({ child: 'other', grandchild: 'child' })
     dispose()
   }))
 
@@ -171,6 +383,7 @@ describe('useCheckoutTabMove', () => {
     h.sectionStore.reset()
     info.resolve({ repoRoot: '/src/leapmux', attachedBranch: 'fix-login' })
     expect(await moving).toBeUndefined()
+    expect(listGitBranchChanges).not.toHaveBeenCalled()
     expect(h.createWorkspace).not.toHaveBeenCalled()
     dispose()
   }))
@@ -184,7 +397,6 @@ describe('useCheckoutTabMove', () => {
 
   it.each([
     ['one refused root', { second: 'rejected' }, '1 tab did not move.', { other: '', second: '' }],
-    ['an unknown result', { second: 'unknown' }, '1 tab did not move.', { other: '', second: '' }],
     ['a refused parent, whose children stay with it', { root: 'rejected' }, '3 tabs did not move.', { other: '', root: '', child: 'root', grandchild: 'child' }],
     ['a refused child', { child: 'rejected' }, '2 tabs did not move.', { other: '', child: '', grandchild: 'child' }],
   ] as const)('opens the new workspace and counts the tabs that stayed after %s', (_label, outcomes, message, stayed) => createRoot(async (dispose) => {
@@ -296,10 +508,9 @@ describe('useCheckoutTabMove', () => {
     const h = setup()
     let moves = 0
     h.harness.onCommit = (cmd: LayoutCommand) => {
-      h.harness.applyRemoteCommand(cmd)
       if (cmd.kind.case === 'moveTab' && ++moves === 4)
         h.add('late', '/src/leapmux-fix')
-      return { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 1n }) }
+      return { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: h.harness.confirmedState.rev + 1n }) }
     }
     const created = await h.moveCheckout(SOURCE, h.place(), 'leave')
     expect(Object.keys(h.tabsOf(created!)).sort()).toEqual(['child', 'grandchild', 'late', 'root', 'second'])

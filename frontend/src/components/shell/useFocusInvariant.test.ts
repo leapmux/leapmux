@@ -2,6 +2,7 @@ import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useFocusInvariant } from '~/components/shell/useFocusInvariant'
 import { setLayoutBridge } from '~/lib/layout'
+import { buildCloseTileCommand } from '~/stores/tileOps'
 import { installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createTestFloatingWindowStore, createTestLayoutStore } from '~/test-support/tabStores'
 
@@ -14,6 +15,24 @@ afterEach(() => setLayoutBridge(null))
  * click inside a floating window.
  */
 describe('useFocusInvariant', () => {
+  it('retains a confirmed focus while the projected layout removes the leaf', async () => {
+    await createRoot(async (dispose) => {
+      const harness = installTestLayoutBridge({ rootTileId: 'main' })
+      const layoutStore = createTestLayoutStore()
+      const floatingWindowStore = createTestFloatingWindowStore()
+      const other = layoutStore.splitTile('main', 'horizontal')!
+      harness.ackPending()
+      layoutStore.setFocusedTile(other)
+      useFocusInvariant({ layoutStore, floatingWindowStore })
+      await Promise.resolve()
+      harness.bridge.enqueue(buildCloseTileCommand(harness.confirmedState, other, { close: { enforceExpectedPhysicalTabs: true } }))
+      expect(layoutStore.focusedTileId()).toBe(other)
+      harness.ackPending()
+      expect(layoutStore.focusedTileId()).toBe('main')
+      dispose()
+    })
+  })
+
   it('preserves focus on a tile that lives inside a floating window', async () => {
     await new Promise<void>((resolve, reject) => {
       createRoot((dispose) => {

@@ -21,6 +21,7 @@ interface ArchivedWorkspacesDeps {
   liveWorkspaces: () => readonly Workspace[]
   liveLayout: () => LayoutState | null
   activeWorkspaceId: () => string | null | undefined
+  orderPending?: (workspaceId: string) => boolean
 }
 
 /** An answer of the Hub, which the state takes in once. */
@@ -28,6 +29,17 @@ interface Answer {
   seq: number
   workspaces: readonly Workspace[]
   layout?: LayoutState | undefined
+}
+
+interface ArchiveRead {
+  lifetime: symbol
+  pending: Promise<void>
+}
+
+interface ArchiveLayoutRead {
+  lifetime: symbol
+  requiredRevision: bigint
+  pending?: Promise<void> | undefined
 }
 
 interface ArchiveState {
@@ -42,6 +54,7 @@ interface ArchiveState {
   openLayout: { workspaceId: string, state: LayoutState } | undefined
   /** The members that entered the archive, and whose data nothing here holds. */
   missing: ReadonlySet<string>
+  lifetimes: ReadonlyMap<string, symbol>
   answered: number
 }
 
@@ -52,6 +65,7 @@ const EMPTY: ArchiveState = {
   lastRows: new Map(),
   openLayout: undefined,
   missing: new Set(),
+  lifetimes: new Map(),
   answered: 0,
 }
 
@@ -68,7 +82,7 @@ interface Inputs {
 
 /**
  * The next state of the archive. A section item decides which workspaces exist, and the live
- * state always wins. So a late answer cannot bring back a deleted workspace, and an entry
+ * state wins once it covers that membership. So a late answer cannot bring back a deleted workspace, and an entry
  * stays until the live state holds the workspace again.
  */
 function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
@@ -82,9 +96,14 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
       archivedIds.add(item.workspaceId)
   }
 
+  const lifetimes = new Map<string, symbol>()
+  for (const id of archivedIds) {
+    lifetimes.set(id, prev.lifetimes.get(id) ?? Symbol('archive lifetime'))
+    live.delete(id)
+  }
   const rows = new Map<string, Workspace>()
   const layouts = new Map<string, LayoutState>()
-  const lacksLiveLayout = (id: string) => liveLayout?.workspaces[id] === undefined
+  const lacksLiveLayout = (id: string) => archivedIds.has(id) || liveLayout?.workspaces[id] === undefined
   for (const [id, row] of prev.rows) {
     if (placed.has(id) && !live.has(id))
       rows.set(id, row)
@@ -104,7 +123,7 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
         rows.set(row.id, row)
     }
     for (const id of Object.keys(answer.layout?.workspaces ?? {})) {
-      if (archivedIds.has(id) && lacksLiveLayout(id))
+      if (archivedIds.has(id) && (layouts.get(id)?.rev ?? 0n) <= answer.layout!.rev)
         layouts.set(id, answer.layout!)
     }
   }
@@ -140,7 +159,7 @@ function nextState(prev: ArchiveState, input: Inputs): ArchiveState {
     if (!lastRows.has(id) && placed.has(id))
       lastRows.set(id, row)
   }
-  return { archivedIds, rows, layouts, lastRows, openLayout, missing, answered }
+  return { archivedIds, rows, layouts, lastRows, openLayout, missing, answered, lifetimes }
 }
 
 function isNotFound(err: unknown): boolean {
@@ -160,8 +179,8 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
   const [answers, setAnswers] = createSignal<readonly Answer[]>([])
   let seq = 0
   let generation = 0
-  let layoutReads = new Map<string, Promise<void>>()
-  let rowReads = new Map<string, Promise<void>>()
+  let layoutReads = new Map<string, ArchiveLayoutRead>()
+  let rowReads = new Map<string, ArchiveRead>()
 
   createComputed(on(deps.userId, () => {
     generation++
@@ -183,7 +202,12 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     return () => captured === generation
   }
 
+  let lastGeneration = generation
   const state = createMemo<ArchiveState>((prev) => {
+    if (lastGeneration !== generation) {
+      lastGeneration = generation
+      prev = EMPTY
+    }
     const { sectionStore } = deps
     if (!deps.userId() || !sectionStore.state.loaded)
       return EMPTY
@@ -198,6 +222,8 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     })
   }, EMPTY)
 
+  const lifetime = (id: string) => state().lifetimes.get(id)
+  const marker = (id: string) => deps.sectionStore.assignments().get(id)?.archivedLayoutRev ?? 0n
   const rows = createMemo(() => [...state().rows.values()], [], { equals: shallowEqualArrays })
   const layouts = createMemo(() => [...state().layouts.values()], [], { equals: shallowEqualArrays })
 
@@ -240,33 +266,41 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
   }
 
   /**
-   * Load the row of an archived workspace. It resolves when the row is there, and it rejects
-   * when the Hub does not send it.
+   * Load the row for the current archive lifetime. Ignore responses from earlier lifetimes.
    */
   function loadRow(workspaceId: string): Promise<void> {
-    if (untrack(state).rows.has(workspaceId) || untrack(deps.liveWorkspaces).some(row => row.id === workspaceId))
+    const token = lifetime(workspaceId)
+    if (!token || untrack(state).rows.has(workspaceId))
       return Promise.resolve()
     const running = rowReads.get(workspaceId)
-    if (running)
-      return running
-    const current = captureAccount()
+    if (running?.lifetime === token)
+      return running.pending
+    const accountIsCurrent = captureAccount()
+    const current = () => accountIsCurrent() && lifetime(workspaceId) === token
     const reads = rowReads
-    const read = workspaceClient.getWorkspace({ workspaceId }).then((reply) => {
+    const pending = workspaceClient.getWorkspace({ workspaceId }).then((reply) => {
       if (current() && reply.workspace)
         receive([reply.workspace])
-    }).finally(() => reads.delete(workspaceId))
-    reads.set(workspaceId, read)
-    return read
+    }).catch((err: unknown) => {
+      if (current())
+        throw err
+    }).finally(() => {
+      if (reads.get(workspaceId)?.pending === pending)
+        reads.delete(workspaceId)
+    })
+    reads.set(workspaceId, { lifetime: token, pending })
+    return pending
   }
 
   // A workspace that another device archived while this browser never held it.
   createEffect(() => {
     for (const id of state().missing) {
-      if (rowReads.has(id))
+      const token = lifetime(id)
+      if (!token || rowReads.get(id)?.lifetime === token)
         continue
       loadRow(id).catch((err: unknown) => {
         // Somebody deleted it. After any other failure, the next change asks again.
-        if (!isNotFound(err))
+        if (lifetime(id) === token && !isNotFound(err))
           log.warn('Failed to read an archived workspace', { workspaceId: id, err })
       })
     }
@@ -277,20 +311,96 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
    * rejects when the Hub does not send it.
    */
   function loadLayout(workspaceId: string): Promise<void> {
-    if (untrack(state).layouts.has(workspaceId) || untrack(deps.liveLayout)?.workspaces[workspaceId])
+    const token = lifetime(workspaceId)
+    if (!token)
       return Promise.resolve()
-    const running = layoutReads.get(workspaceId)
-    if (running)
-      return running
-    const current = captureAccount()
-    const reads = layoutReads
-    const read = layoutClient.getLayoutSnapshot({ workspaceIds: [workspaceId] }).then((reply) => {
-      if (current() && reply.snapshot)
-        receive([], layoutStateFromSnapshot(reply.snapshot))
-    }).finally(() => reads.delete(workspaceId))
-    reads.set(workspaceId, read)
-    return read
+    const cached = untrack(state).layouts.get(workspaceId)
+    const read = layoutReads.get(workspaceId)
+    const requiredRevision = read?.lifetime === token ? read.requiredRevision : 0n
+    if (cached && cached.rev >= marker(workspaceId) && cached.rev >= requiredRevision)
+      return Promise.resolve()
+    return refreshLayout(workspaceId)
   }
+
+  function acceptOrderResult(workspaceId: string, token: symbol, layout: LayoutState): boolean {
+    if (lifetime(workspaceId) !== token || layout.userId !== deps.userId() || !layout.workspaces[workspaceId]
+      || layout.rev < marker(workspaceId) || (state().layouts.get(workspaceId)?.rev ?? 0n) > layout.rev) {
+      return false
+    }
+    receive([], sliceLayoutState(layout, workspaceId))
+    return true
+  }
+
+  /** Refresh only this workspace and require coverage of any committed receipt. */
+  function refreshLayout(workspaceId: string, minimumRevision = 0n): Promise<void> {
+    const token = lifetime(workspaceId)
+    if (!token)
+      return Promise.resolve()
+    const reads = layoutReads
+    const existing = reads.get(workspaceId)
+    const read: ArchiveLayoutRead = existing?.lifetime === token ? existing : { lifetime: token, requiredRevision: 0n }
+    const requiredRevision = () => {
+      const latestMarker = marker(workspaceId)
+      if (latestMarker > read.requiredRevision)
+        read.requiredRevision = latestMarker
+      return read.requiredRevision
+    }
+    if (minimumRevision > read.requiredRevision)
+      read.requiredRevision = minimumRevision
+    requiredRevision()
+    if (read.pending)
+      return read.pending
+    const accountIsCurrent = captureAccount()
+    const current = () => accountIsCurrent() && lifetime(workspaceId) === token
+    read.pending = Promise.resolve().then(async () => {
+      try {
+        while (current()) {
+          const requested = requiredRevision()
+          const { snapshot } = await layoutClient.getLayoutSnapshot({ workspaceIds: [workspaceId] })
+          if (!current())
+            return
+          if (!snapshot || snapshot.userId !== deps.userId() || !snapshot.workspaces.some(ws => ws.workspaceId === workspaceId))
+            throw new Error('The archived workspace is unavailable.')
+          if (snapshot.rev < requested)
+            throw new Error('The archived workspace changed. Open it again.')
+          if (snapshot.rev < requiredRevision())
+            continue
+          acceptOrderResult(workspaceId, token, layoutStateFromSnapshot(snapshot))
+          if (snapshot.rev >= requiredRevision())
+            return
+        }
+      }
+      catch (err) {
+        if (current())
+          throw err
+      }
+      finally {
+        read.pending = undefined
+        // Keep an unmet revision for the next explicit open after a failed read.
+        if (reads.get(workspaceId) === read && (!current() || (untrack(state).layouts.get(workspaceId)?.rev ?? 0n) >= read.requiredRevision))
+          reads.delete(workspaceId)
+      }
+    })
+    reads.set(workspaceId, read)
+    return read.pending
+  }
+
+  createEffect(() => {
+    const { layouts, lifetimes } = state()
+    for (const [id, read] of layoutReads) {
+      if (lifetimes.get(id) !== read.lifetime)
+        layoutReads.delete(id)
+    }
+    for (const [workspaceId, cached] of layouts) {
+      const token = lifetimes.get(workspaceId)
+      if (!token || cached.rev >= marker(workspaceId) || deps.orderPending?.(workspaceId))
+        continue
+      void refreshLayout(workspaceId).catch((err: unknown) => {
+        if (lifetime(workspaceId) === token)
+          setError(formatErrorMessage(err, 'Failed to refresh the archived workspace'))
+      })
+    }
+  })
 
   /**
    * Load one workspace of the archive, before a link or a command opens it. The other archived
@@ -299,12 +409,13 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
    */
   async function loadWorkspace(workspaceId: string): Promise<void> {
     const current = captureAccount()
-    const isArchived = () => current() && untrack(state).archivedIds?.has(workspaceId) === true
+    const token = lifetime(workspaceId)
+    if (!token)
+      return
     // The row comes first. With the layout alone, the tabs are there, but the app leaves a
     // workspace that has no row.
-    if (isArchived())
-      await loadRow(workspaceId)
-    if (isArchived())
+    await loadRow(workspaceId)
+    if (current() && lifetime(workspaceId) === token)
       await loadLayout(workspaceId)
   }
 
@@ -335,7 +446,11 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     const id = deps.activeWorkspaceId()
     if (!id || !deps.liveLayout() || !state().archivedIds?.has(id) || state().layouts.has(id))
       return
-    loadLayout(id).catch((err: unknown) => log.warn('Failed to read the layout of an archived workspace', { workspaceId: id, err }))
+    const token = lifetime(id)
+    loadLayout(id).catch((err: unknown) => {
+      if (lifetime(id) === token)
+        log.warn('Failed to read the layout of an archived workspace', { workspaceId: id, err })
+    })
   })
 
   return {
@@ -343,6 +458,12 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     rows,
     /** One layout for each archived workspace that the user opened. */
     layouts,
+    archivedIds: () => state().archivedIds,
+    layout: (id: string) => state().layouts.get(id),
+    lifetime,
+    marker,
+    acceptOrderResult,
+    refreshLayout,
     load,
     loadLayout,
     loadWorkspace,

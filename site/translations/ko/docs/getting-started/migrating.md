@@ -3,7 +3,7 @@ title: "tmux나 다른 도구에서 옮겨 오기"
 description: "에이전트, 셸, 스크립트를 여섯 단계로 tmux에서 LeapMux로 옮기고, 매일 하는 tmux 작업에 해당하는 방법을 찾고, Orca, Herdr, Paseo의 워크트리를 가져옵니다."
 type: docs
 weight: 6
-source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
+source_blob: e90725e157139f08c690d32c8be3e75a77738696
 ---
 
 이 페이지에서는 `tmux`에서 하던 작업을 세션 하나씩 LeapMux로 옮깁니다. 옮기는 동안 `tmux`를 열어 두어도 됩니다. Orca, Herdr, cmux, T3 Code, Paseo를 사용한다면 [다른 도구에서 옮겨 오기](#move-from-another-tool)로 이동하세요.
@@ -54,7 +54,7 @@ source_blob: 3f0f7961d7878c81f22ca0df3f1b0d40f038b826
 
 ### 타일 배치하기 {#arrange-the-tiles}
 
-탭 표시줄 오른쪽에서 **Split Vertically**를 클릭하면 타일 두 개가 좌우로 놓이고, **Split Horizontally**를 클릭하면 위아래로 놓입니다. 새 타일은 비어 있습니다. 새 타일의 탭 표시줄로 탭을 드래그하거나, 타일을 클릭하고 그 안에서 새 탭을 여세요.
+탭 표시줄 오른쪽에서 **Split Vertically**를 클릭하면 타일 두 개가 좌우로 놓이고, **Split Horizontally**를 클릭하면 위아래로 놓입니다. 새 타일은 비어 있습니다. 탭을 마우스 오른쪽 버튼으로 클릭하고 **Move to Tile**을 선택한 다음 빈 타일을 고르세요. 타일을 클릭하고 그 안에서 새 탭을 열 수도 있습니다.
 
 ### 이전 세션 닫기 {#close-the-old-session}
 

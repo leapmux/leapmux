@@ -73,3 +73,6 @@ func (h *WorkerStreamHandler) WithForcedKeepaliveProbesForTest(ticks <-chan time
 	h.keepalive = wskeepalive.Pace{Timeout: timeout, Ticks: ticks}
 	return h
 }
+
+var ApplyLayoutSyncForTest = applyLayoutSync
+var AssertLayoutSyncGraphForTest = assertLayoutSyncGraph

@@ -5,7 +5,7 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
-import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { moveToTile } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -325,29 +325,12 @@ test.describe('layout convergence', () => {
       await expect(tiles(pageB).nth(1)).toHaveAttribute('data-tile-id', rightTileId!)
 
       const tileById = (page: Page, id: string) => page.locator(`[data-testid="tile"][data-tile-id="${cssAttributeValue(id)}"]`)
-      const tabListForTile = (page: Page, id: string) =>
-        page.locator(`[data-tab-bar-tile-id="${cssAttributeValue(id)}"] [data-testid="tab-list"]`)
-
-      // Interleaved tab moves: client A drags beta to the right tile, then client B drags gamma there too.
-      await mouseDragOnto(pageA, {
-        from: await boxCenter(tabById(pageA, beta.id).getByRole('tab')),
-        to: await boxCenter(tabListForTile(pageA, rightTileId!)),
-        dragged: {
-          row: tabById(pageA, beta.id),
-          draggingClass: /tabDragging/,
-        },
-      })
+      // Each device chooses a destination in the shared layout.
+      await moveToTile(tabById(pageA, beta.id), rightTileId!)
       await expect(tileById(pageA, rightTileId!).locator(tabIdSelector(beta.id))).toBeVisible()
       await expect(tileById(pageB, rightTileId!).locator(tabIdSelector(beta.id))).toBeVisible()
 
-      await mouseDragOnto(pageB, {
-        from: await boxCenter(tabById(pageB, gamma.id).getByRole('tab')),
-        to: await boxCenter(tabListForTile(pageB, rightTileId!)),
-        dragged: {
-          row: tabById(pageB, gamma.id),
-          draggingClass: /tabDragging/,
-        },
-      })
+      await moveToTile(tabById(pageB, gamma.id), rightTileId!)
       await expect(tileById(pageB, rightTileId!).locator(tabIdSelector(gamma.id))).toBeVisible()
       await expect(tileById(pageA, rightTileId!).locator(tabIdSelector(gamma.id))).toBeVisible()
 

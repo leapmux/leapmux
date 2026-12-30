@@ -67,12 +67,12 @@ A new agent tab has a generated name, such as `Agent Gabe`. When the agent saves
 
 Pin a tab to keep it at the front of its list and protect it from closing. Right-click the tab in the tab bar or the left sidebar and choose **Pin Tab**. You can also give **Toggle Pin Tab** a key in **Preferences → Keyboard Shortcuts**.
 
-- **Ordering:** Pinned tabs stay at the front of the tab bar, separated from unpinned tabs by a divider. They also appear first inside each group and child list in the left sidebar. Dragging a tab reorders it only within its own pinned or unpinned group.
+- **Ordering:** Pinning a tab puts it last among pinned tabs at the same level in the manual order. An automatic sort still applies within each set of tabs.
 - **Narrow tiles:** Normal tiles keep the full tab title beside the pin icon. Narrow icon-only tiles show both the tab icon and the pin icon.
 - **Close protection:** Pinned tabs hide **×**, ignore middle-click and `Delete`, and disable **Close** in the tab menu. LeapMux also refuses to close a parent tab, a tile, a floating window, or a worktree while any tab inside it is pinned, and automatic [Automation cleanup](/docs/automations/runs/#cleanup-of-old-runs) keeps a run whose tab is pinned. **Close All Viewers** skips pinned viewer tabs. When you delete a workspace, its pinned tabs close too.
-- **Moving tabs:** Drag a pinned tab to another tile or workspace, or choose **Move Tabs** when you close a tile. The tab stays pinned in the new tile.
+- **Moving tabs:** Use **Move to Tile**, drag the sidebar row to another workspace, or choose **Move Tabs** when you close a tile. The tab stays pinned in the new tile.
 
-To unpin a tab, right-click it and choose **Unpin Tab**, or press your key for **Toggle Pin Tab**. The tab moves to the start of the unpinned tabs, and you can close it again.
+To unpin a tab, right-click it and choose **Unpin Tab**, or press your key for **Toggle Pin Tab**. You can close the tab again. In the manual order, it moves to the start of the unpinned tabs.
 
 You cannot pin or unpin a tab of an archived workspace. Unarchive the workspace first.
 
@@ -130,16 +130,22 @@ LeapMux cannot reopen a tab while its machine is offline. The list does not hold
 ## Move a tab
 
 {{< tip-of-the-day >}}
-Drag a tab onto a workspace in the left sidebar to move it there. An agent continues to work during the move.
+Drag an agent’s row onto another workspace in the sidebar to move it while it works.
 {{< /tip-of-the-day >}}
 
-Drag the tab to one of these places:
+The sidebar sets the order. Read it from top to bottom, including the children of closed groups. Each tile shows its own tabs in that order, with all its pinned tabs first. A pinned child can therefore appear before its parent in the tab bar. The list on a phone uses the same order.
 
-- **Another tab of the same tile**, to change the order
-- **The tab bar of another tile**, to move it to that tile
-- **A workspace in the left sidebar**, to move it to that workspace
+Drafts stay beside the tabs where you opened them. They have no sidebar row. When a draft opens a tab, the new tab gets its own row in the sidebar.
 
-The middle and the edges of a tile accept no tab. To put a tab beside another one, split the tile first.
+| To | Do this |
+| --- | --- |
+| Change the order | [Choose Manual for Tabs](/docs/workspace/workspaces/#arrange-the-rows). Drag a sidebar row to the top or bottom edge of another row under the same parent or in the same location. Keep pinned and unpinned tabs separate. |
+| Move a parent and its children in the list | Drag the parent. The drop line after another parent appears below all of that parent’s children. |
+| Make a tab a child | Drop it on the middle of an agent or terminal when you see **Make Child of** and the title. |
+| Move to a different tile or floating window | Right-click the tab, choose **Move to Tile**, and select a destination by its position and current tab. To add a destination, [split a tile](/docs/workspace/layout/) first. The sidebar order stays the same. |
+| Move to another workspace | Drag the sidebar row onto that workspace. Check the parent links afterward. |
+
+On a phone, tap the current tab at the top and choose **Arrange in Sidebar**. Drag the grip on the right. Press and hold a tab to open its menu. On a keyboard, focus a sidebar row and press `⌥↑` or `⌥↓` / `Alt+↑` or `Alt+↓`. Press `Esc` to cancel a drag.
 
 ### Move a checkout to its own workspace
 
@@ -153,6 +159,18 @@ The menu has these commands only when the workspace has tabs in another location
 On the command line, `leapmux workspace move-checkout <workspace> <path>` moves the tabs of a checkout. Add `--archive` to archive the new workspace.
 
 ## If something goes wrong
+
+### The order changed
+
+LeapMux shows a move before the Hub confirms it. If the Hub refuses a move, LeapMux restores the order and keeps later moves that still apply. If you see "The order changed", check the rows and move the tab again.
+
+If the Hub did not confirm a move, check the current order before trying again. For a checkout move, check both workspaces and the parent links. LeapMux leaves the new workspace open when it cannot confirm every change.
+
+You can keep editing a draft while LeapMux checks its tile (see [Drafts](/docs/workspace/open-a-tab/#drafts)).
+
+### A location has no grip
+
+Your device asks the Worker over the encrypted channel to identify each checkout or folder. The Hub stores the order by ID and does not need the paths. If the Worker is offline, you can move only locations that this device already knows. Start the Worker to identify the others. For a pin that still shows a warning, see [A pinned location shows a warning](/docs/workspace/workspaces/#a-pinned-location-shows-a-warning).
 
 ### A tab is gone
 

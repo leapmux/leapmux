@@ -14,6 +14,7 @@ import {
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { projectionMemo } from '~/test-support/tabStores'
 import { createDraftTabStore } from './draftTabs.store'
+import { createTilePlacement } from './tilePlacement'
 
 // Pure-utility tests for the surviving exports of `~/stores/layout.store`.
 // The legacy local-tree mutators (`splitTileInTree`, `makeGridInTree`,
@@ -403,12 +404,15 @@ describe('sameLayoutNode', () => {
 describe('local draft layout', () => {
   it('restores a draft on its original leaf when the Hub rejects a split', () => withTestLayoutBridge(async (harness) => {
     const { workspaceId, rootTileId } = harness
-    const drafts = createDraftTabStore()
+    const placement = createTilePlacement()
+    const drafts = createDraftTabStore({ placement })
     const layout = createLayoutStore({
       getWorkspaceId: () => workspaceId,
       projection: projectionMemo().projection,
+      placement,
       drafts,
     })
+    layout.setFocusedTile(rootTileId)
     const draft = drafts.openDraft({ workspaceId, tileId: rootTileId })
     harness.onCommit = async () => ({
       kind: 'rejected',
@@ -417,18 +421,88 @@ describe('local draft layout', () => {
       }),
     })
     layout.splitTile(rootTileId, 'vertical')
-    expect(draft.tileId).not.toBe(rootTileId)
+    const split = harness.pendingCommands[0]!.kind
+    if (split.case !== 'splitTile')
+      throw new Error('Expected a pending split.')
+    expect(draft.tileId).toBe(rootTileId)
+    expect(drafts.effectiveTileId(draft)).toBe(split.value.childAId)
+    expect(drafts.selected(split.value.childAId)?.id).toBe(draft.id)
+    expect(layout.focusedTileId()).toBe(split.value.childAId)
+    expect(layout.hasPendingFocusPlacement()).toBe(true)
     await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    expect(harness.pendingCommands).toEqual([])
+    expect(draft.tileId).toBe(rootTileId)
+    expect(drafts.effectiveTileId(draft)).toBe(rootTileId)
     expect(drafts.selected(rootTileId)?.id).toBe(draft.id)
+    expect(layout.focusedTileId()).toBe(rootTileId)
+    expect(layout.hasPendingFocusPlacement()).toBe(false)
   }))
 
-  it('maps to child A and cell zero without emitting a draft operation', () => withTestLayoutBridge(({ workspaceId, rootTileId, submittedCommands }) => {
-    const drafts = createDraftTabStore()
+  it('projects pending focus independently without a draft store and clears on reset', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId, rootTileId } = harness
     const layout = createLayoutStore({
       getWorkspaceId: () => workspaceId,
       projection: projectionMemo().projection,
+    })
+    layout.setFocusedTile(rootTileId)
+    harness.onCommit = async () => ({
+      kind: 'rejected',
+      reason: create(LayoutCommandRejectedSchema, {
+        reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+      }),
+    })
+    layout.splitTile(rootTileId, 'vertical')
+    const split = harness.pendingCommands[0]!.kind
+    if (split.case !== 'splitTile')
+      throw new Error('Expected a pending split.')
+    expect(layout.focusedTileId()).toBe(split.value.childAId)
+    expect(layout.hasPendingFocusPlacement()).toBe(true)
+    layout.placement.clear()
+    expect(layout.focusedTileId()).toBe(rootTileId)
+    expect(layout.hasPendingFocusPlacement()).toBe(false)
+    await Promise.resolve()
+    expect(harness.pendingCommands).toEqual([])
+    expect(layout.focusedTileId()).toBe(rootTileId)
+  }))
+
+  it('clears shared placement projection for both focus and drafts on account reset', () => withTestLayoutBridge(async (harness) => {
+    const { workspaceId, rootTileId } = harness
+    const placement = createTilePlacement()
+    const drafts = createDraftTabStore({ placement })
+    const layout = createLayoutStore({
+      getWorkspaceId: () => workspaceId,
+      projection: projectionMemo().projection,
+      placement,
+      drafts,
+    })
+    layout.setFocusedTile(rootTileId)
+    const draft = drafts.openDraft({ workspaceId, tileId: rootTileId })
+    harness.onCommit = async () => ({
+      kind: 'rejected',
+      reason: create(LayoutCommandRejectedSchema, {
+        reason: LayoutCommandRejectionReason.FORBIDDEN_WORKSPACE,
+      }),
+    })
+    layout.splitTile(rootTileId, 'horizontal')
+    const split = harness.pendingCommands[0]!.kind
+    if (split.case !== 'splitTile')
+      throw new Error('Expected a pending split.')
+    expect(drafts.effectiveTileId(draft)).toBe(split.value.childAId)
+    expect(layout.focusedTileId()).toBe(split.value.childAId)
+    placement.clear()
+    expect(drafts.effectiveTileId(draft)).toBe(rootTileId)
+    expect(layout.focusedTileId()).toBe(rootTileId)
+    expect(layout.hasPendingFocusPlacement()).toBe(false)
+    await Promise.resolve()
+  }))
+
+  it('maps to child A and cell zero without emitting a draft operation', () => withTestLayoutBridge(({ workspaceId, rootTileId, submittedCommands }) => {
+    const placement = createTilePlacement()
+    const drafts = createDraftTabStore({ placement })
+    const layout = createLayoutStore({
+      getWorkspaceId: () => workspaceId,
+      projection: projectionMemo().projection,
+      placement,
       drafts,
     })
     const draft = drafts.openDraft({ workspaceId, tileId: rootTileId })
@@ -451,7 +525,6 @@ describe('local draft layout', () => {
     const layout = createLayoutStore({
       getWorkspaceId: () => workspaceId,
       projection: projectionMemo().projection,
-      drafts: createDraftTabStore(),
     })
 
     expect(layout.rootForWorkspace(workspaceId)).toEqual({ type: 'leaf', id: rootTileId })

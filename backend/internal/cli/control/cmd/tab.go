@@ -30,6 +30,7 @@ func newTabCommand() *cobra.Command {
 			Use:     "list",
 			Aliases: []string{"ls"},
 			Short:   "List your tabs with their titles and states",
+			Long:    "List tabs in manual order within each tile. The sidebar and tab bar also apply the groups and sort choices on this device.",
 			Examples: []cli.Example{
 				{Command: "leapmux tab list"},
 				{Comment: "List the agent tabs of the workspace that this tab lives in.", Command: "leapmux tab list --workspace self --type agent"},
@@ -66,10 +67,16 @@ func newTabCommand() *cobra.Command {
 			Use:     "move <tab>",
 			Aliases: []string{"mv"},
 			Short:   "Move a tab to another tile or workspace, or reorder it",
+			Long: `Use --first, --last, --before or --after to set the manual order in the workspace.
+A reference can be in another tile of the destination workspace. The tab keeps
+its own tile unless you specify --tile or --workspace. A move within a workspace
+keeps the manual position by default. A move to another workspace puts the tab
+last by default. Groups, pinned tabs and automatic sorting can separate two
+tabs that are adjacent in manual order.`,
 			Mutates: true,
 			Examples: []cli.Example{
 				{Comment: "Move a tab to the first tile of another workspace.", Command: `leapmux tab move 87a19d5f --workspace "title:Release 1.4"`},
-				{Comment: "Put a tab before another tab of the same tile.", Command: "leapmux tab move 87a19d5f --before 4cbb3f34"},
+				{Comment: "Put a tab before another tab in manual order and keep its tile.", Command: "leapmux tab move 87a19d5f --before 4cbb3f34"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("tile", "", "destination tile")

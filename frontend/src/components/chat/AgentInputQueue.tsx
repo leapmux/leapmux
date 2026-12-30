@@ -21,7 +21,7 @@ import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { DragHandle } from '~/components/common/DragHandle'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
-import { GuardedPointerSensor } from '~/components/shell/guardedPointerSensor'
+import { createDragCancelGuard, GuardedPointerSensor } from '~/components/shell/guardedPointerSensor'
 import { AgentInputKind, AgentInputQueuePauseReason, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { attachDragActivators } from '~/lib/dragActivators'
@@ -596,6 +596,8 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
     )
   }
 
+  const cancelGuard = createDragCancelGuard()
+
   return (
     <Show when={items().length > 0}>
       {/*
@@ -607,11 +609,15 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
         it in every test that renders the panel on its own. The shadowing this
         creates is confined to the list's own subtree.
       */}
-      <DragDropProvider onDragEnd={handleDragEnd} collisionDetector={dropTarget}>
+      <DragDropProvider
+        onDragStart={cancelGuard.onDragStart}
+        onDragEnd={cancelGuard.onDragEnd(handleDragEnd)}
+        collisionDetector={dropTarget}
+      >
         {/* The stock pointer sensor plus this app's guards: a touch press only
             starts a drag from a grip, so a finger that swipes the queue still
             scrolls it. See ~/components/shell/guardedPointerSensor.ts. */}
-        <GuardedPointerSensor />
+        <GuardedPointerSensor onCancel={cancelGuard.onCancel} />
         <SortableProvider ids={keys()}>
           <QueueRows />
         </SortableProvider>

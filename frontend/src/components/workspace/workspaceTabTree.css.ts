@@ -1,9 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { base as iconButton, sizeSm } from '~/components/common/IconButton.css'
 import { clippedText } from '~/styles/shared.css'
-import { closingTabSelectors, closingTabTransition } from '~/styles/tokens'
+import { closingTabSelectors, closingTabTransition, sidebarActionRight } from '~/styles/tokens'
 import { primaryAction } from '../tree/sidebarActions.css'
-import { CONTENT_START_VAR, contentStart, ROW_LEVEL } from './workspaceIndent'
+import { CONTENT_START_VAR, contentStart, GROUP_LEVEL_VAR, ROW_LEVEL } from './workspaceIndent'
 
 export const treeWrapper = style({
   paddingBottom: 'var(--space-2)',
@@ -192,3 +192,34 @@ export const parentDropHint = style({
 })
 
 export const pin = style({ display: 'inline-flex', flexShrink: 0, color: 'var(--sidebar-meta)' })
+
+export const sidebarGrip = style({
+  selectors: {
+    '&&': {
+      width: '36px',
+      height: '36px',
+      position: 'absolute',
+      right: sidebarActionRight,
+      top: 'calc(50% - 18px)',
+    },
+  },
+})
+
+globalStyle(`${leafNode}[data-parent-drop], ${placeRow}[data-detach-drop]`, {
+  backgroundColor: 'var(--sidebar-selected)',
+})
+
+export const dropCueContainer = style({ position: 'relative' })
+export const gapDropCue = style({})
+globalStyle(`:is(${leafNode}, ${placeRow})[data-insert]::after`, { content: '""' })
+globalStyle(`:is(${leafNode}, ${placeRow})[data-insert]::after, ${gapDropCue}`, {
+  position: 'absolute',
+  pointerEvents: 'none',
+  left: contentStart(`(var(--drop-depth) + var(${GROUP_LEVEL_VAR}, 0))`),
+  right: 'var(--space-1)',
+  height: '1px',
+  background: 'var(--primary)',
+  borderRadius: 'var(--radius-full)',
+})
+globalStyle(`:is(${leafNode}, ${placeRow})[data-insert="before"]::after`, { top: 0 })
+globalStyle(`:is(${leafNode}, ${placeRow})[data-insert="after"]::after`, { bottom: 0 })

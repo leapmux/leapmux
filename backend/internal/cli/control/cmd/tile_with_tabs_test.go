@@ -173,8 +173,8 @@ func TestRunTileClose_MoveInTwoLeafSplitLandsOnCollapsedAncestor(t *testing.T) {
 	assert.Equal(t, leapmuxv1.NodeKind_NODE_KIND_LEAF, next.Nodes["root"].GetKind())
 	assert.Equal(t, "root", next.Tabs["tab-a1"].GetTileId())
 	assert.Equal(t, "root", next.Tabs["tab-b1"].GetTileId())
-	assert.Less(t, next.Tabs["tab-b1"].GetPosition(), next.Tabs["tab-a1"].GetPosition(),
-		"migrated closing-tile tab must sort strictly after surviving sibling tab")
+	assert.Equal(t, "n", next.Tabs["tab-a1"].GetPosition())
+	assert.Equal(t, "n", next.Tabs["tab-b1"].GetPosition())
 }
 
 func TestRunTileClose_MoveInsideSplitFloatingWindow(t *testing.T) {
@@ -272,15 +272,18 @@ func TestRunTileClose_RecursiveOnRootKeepsRootAndFlipsToLeaf(t *testing.T) {
 	}
 }
 
-func TestMigrateTabs_AppendsAfterExistingHeirTabs(t *testing.T) {
+func TestMigrateTabs_PreservesWorkspacePositions(t *testing.T) {
+	t.Parallel()
+
 	t.Run("non-collapsing leaf close", func(t *testing.T) {
+		t.Parallel()
 		state := newStateBuilder().
 			workspace("ws-1", "root").
 			splitNode("root", "", "").
 			leafNode("leaf-a", "root", "a").
 			leafNode("leaf-b", "root", "b").
 			leafNode("leaf-c", "root", "c").
-			tabAtPos("tab-a1", "leaf-a", "a", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+			tabAtPos("tab-a1", "leaf-a", "d", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 			tabAtPos("tab-b1", "leaf-b", "n", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 			tabAtPos("tab-b2", "leaf-b", "nn", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			st
@@ -290,10 +293,13 @@ func TestMigrateTabs_AppendsAfterExistingHeirTabs(t *testing.T) {
 		})
 		require.NotNil(t, next.Tabs["tab-a1"])
 		assert.Equal(t, "leaf-b", next.Tabs["tab-a1"].GetTileId())
-		assert.Greater(t, next.Tabs["tab-a1"].GetPosition(), "nn", "migrated tab must sort strictly after heir's last tab")
+		assert.Equal(t, "d", next.Tabs["tab-a1"].GetPosition())
+		assert.Equal(t, "n", next.Tabs["tab-b1"].GetPosition())
+		assert.Equal(t, "nn", next.Tabs["tab-b2"].GetPosition())
 	})
 
 	t.Run("recursive subtree close", func(t *testing.T) {
+		t.Parallel()
 		state := newStateBuilder().
 			workspace("ws-1", "root").
 			splitNode("root", "", "").
@@ -302,8 +308,8 @@ func TestMigrateTabs_AppendsAfterExistingHeirTabs(t *testing.T) {
 			leafNode("inner-b", "inner", "b").
 			leafNode("heir", "root", "b").
 			tabAtPos("tab-h1", "heir", "p", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-			tabAtPos("tab-ia", "inner-a", "a", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-			tabAtPos("tab-ib", "inner-b", "a", leapmuxv1.TabType_TAB_TYPE_AGENT).
+			tabAtPos("tab-ia", "inner-a", "d", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
+			tabAtPos("tab-ib", "inner-b", "t", leapmuxv1.TabType_TAB_TYPE_AGENT).
 			st
 		heir := "heir"
 		next := validateCommandsAgainstSnapshot(t, state, []*leapmuxv1.LayoutCommand{
@@ -311,9 +317,11 @@ func TestMigrateTabs_AppendsAfterExistingHeirTabs(t *testing.T) {
 		})
 		require.NotNil(t, next.Tabs["tab-ia"])
 		require.NotNil(t, next.Tabs["tab-ib"])
-		assert.Greater(t, next.Tabs["tab-ia"].GetPosition(), next.Tabs["tab-h1"].GetPosition())
-		assert.Greater(t, next.Tabs["tab-ib"].GetPosition(), next.Tabs["tab-h1"].GetPosition())
-		assert.NotEqual(t, next.Tabs["tab-ia"].GetPosition(), next.Tabs["tab-ib"].GetPosition())
+		assert.Equal(t, "root", next.Tabs["tab-ia"].GetTileId())
+		assert.Equal(t, "root", next.Tabs["tab-ib"].GetTileId())
+		assert.Equal(t, "d", next.Tabs["tab-ia"].GetPosition())
+		assert.Equal(t, "p", next.Tabs["tab-h1"].GetPosition())
+		assert.Equal(t, "t", next.Tabs["tab-ib"].GetPosition())
 	})
 }
 
@@ -635,7 +643,7 @@ func TestStructuralClose_ReviewsExternalChildAndPinsPhysicalMembership(t *testin
 				case cmd.GetReplaceGridWithLeaf() != nil:
 					physical = cmd.GetReplaceGridWithLeaf().GetExpectedPhysicalTabs()
 				case cmd.GetCloseFloatingWindow() != nil:
-					physical = cmd.GetCloseFloatingWindow().GetExpectedPhysicalTabs()
+					physical = cmd.GetCloseFloatingWindow().GetCloseTabs().GetExpectedPhysicalTabs()
 				}
 				require.Len(t, physical, 1)
 				assert.Equal(t, parent, physical[0].GetTabId())

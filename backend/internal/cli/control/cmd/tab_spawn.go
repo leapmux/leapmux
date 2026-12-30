@@ -66,18 +66,13 @@ type openAgentResult struct {
 // that a request id derives.
 func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID, tileID, parentTabID string, attentionMode leapmuxv1.TabAttentionMode, spec positionSpec) (*leapmuxv1.TabCreation, error) {
 	placement := &leapmuxv1.TabPlacement{WorkspaceId: workspaceID, RelativeTabId: spec.refID, ParentTabId: parentTabID}
-	switch spec.kind {
-	case positionFirst:
-		placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_FIRST
-	case positionLast:
-		placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_LAST
-	case positionBefore, positionAfter:
-		if spec.refID == "" {
-			return nil, cli.Usagef("%s needs a tab", flagLabelForPositionKind(spec.kind))
-		}
-		placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE
-		if spec.kind == positionAfter {
-			placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+	placement.Insertion = spec.insertion()
+	if placement.Insertion == 0 {
+		return nil, cli.Usagef("unknown position kind")
+	}
+	if spec.kind == positionBefore || spec.kind == positionAfter {
+		if spec.refID == "" || spec.refID == tabID {
+			return nil, cli.Usagef("%s needs another tab", flagLabelForPositionKind(spec.kind))
 		}
 		if tileID == "" {
 			bootstrap, err := layoutBootstrap(ctx, c, []string{workspaceID})
@@ -89,8 +84,7 @@ func resolveTabCreation(ctx context.Context, c control.Peer, tabID, workspaceID,
 			}
 			tileID = bootstrap.State.Tabs[spec.refID].GetTileId()
 		}
-	default:
-		return nil, cli.Usagef("unknown position kind")
+
 	}
 	if tileID == "" {
 		placement.Destination = &leapmuxv1.TabPlacement_FirstLeaf{FirstLeaf: &emptypb.Empty{}}

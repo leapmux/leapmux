@@ -47,6 +47,7 @@ export interface RenderedTab {
   readonly artifactViewMode?: TabArtifactViewMode | undefined
   readonly parentTabId?: string | undefined
   readonly parentRev: bigint
+  readonly createdRev: bigint
   readonly nativeRootAgentId?: string | undefined
   readonly attentionMode: TabAttentionMode
 }
@@ -556,6 +557,7 @@ export function renderedTabFrom(rec: LayoutTab, workspaceId: string): RenderedTa
     parentTabId: rec.nativeRootAgentId
       ? undefined
       : rec.parentTabId,
+    createdRev: rec.createdRev,
     parentRev: rec.parentRev,
     nativeRootAgentId: rec.nativeRootAgentId || undefined,
     attentionMode: rec.attentionMode,

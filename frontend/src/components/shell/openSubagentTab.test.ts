@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerTab } from '~/api/workerRpc'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { PublishedTabSchema, TabInsertion } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { deferred } from '~/test-support/async'
 import { openSubagentTab } from './openSubagentTab'
 
 vi.mock('~/api/workerRpc', () => ({
@@ -15,13 +16,12 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-vi.mock('~/lib/layout', () => ({
-  getLayoutBridge: () => ({
-    workspaceId: () => 'workspace',
-    latestSeqForTile: () => 0,
-    flushThrough: vi.fn(),
-  }),
+const bridge = vi.hoisted(() => ({
+  workspaceId: () => 'workspace',
+  steps: () => [],
+  awaitPlacement: vi.fn<() => Promise<bigint> | undefined>(),
 }))
+vi.mock('~/lib/layout', () => ({ getLayoutBridge: () => bridge }))
 
 vi.mock('~/components/common/Toast', () => ({
   showWarnToast: vi.fn(),
@@ -77,6 +77,26 @@ describe('openSubagentTab', () => {
     vi.mocked(workerTab.openNativeAgentTab).mockReset()
   })
 
+  it.each([true, false])('checks the captured native leaf before opening (valid %s)', async (valid) => {
+    const { deps, setChild } = harness()
+    const proof = deferred<bigint>()
+    bridge.awaitPlacement.mockReturnValueOnce(proof.promise)
+    vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
+    const result = openSubagentTab(deps, row)
+    expect(workerTab.openNativeAgentTab).not.toHaveBeenCalled()
+    if (valid) {
+      proof.resolve(19n)
+      expect(await result).toBe('opened')
+      expect(vi.mocked(workerTab.openNativeAgentTab).mock.calls[0]![1].creation?.placement?.expectedLeafRev).toBe(19n)
+      setChild(agent('child'))
+    }
+    else {
+      proof.reject(new Error('refused'))
+      expect(await result).toBe('error')
+      expect(workerTab.openNativeAgentTab).not.toHaveBeenCalled()
+    }
+  })
+
   it('activates a hosted transcript without making a Worker call', async () => {
     const { deps, setChild } = harness()
     setChild(agent('child'))
@@ -119,10 +139,26 @@ describe('openSubagentTab', () => {
         placement: {
           workspaceId: 'workspace',
           destination: { case: 'tileId', value: 'tile' },
-          insertion: TabInsertion.AFTER,
-          relativeTabId: 'parent',
+          insertion: TabInsertion.LAST,
+          relativeTabId: '',
+          preferRelativeTab: false,
         },
       },
+    })
+    setChild(agent('child'))
+  })
+
+  it('prefers an unpinned native sibling with the same immediate parent', async () => {
+    const { deps, setChild } = harness()
+    const lookup = deps.view.getAgentTab
+    deps.view.getAgentTab = id => id === 'peer' ? { ...agent(id), nativeRootAgentId: 'parent', parentAgentId: 'parent' } : lookup(id)
+    deps.selection.activeKeyForTile = () => '1:peer'
+    vi.mocked(workerTab.openNativeAgentTab).mockResolvedValue(publication())
+    expect(await openSubagentTab(deps, row)).toBe('opened')
+    expect(vi.mocked(workerTab.openNativeAgentTab).mock.calls[0]![1].creation?.placement).toMatchObject({
+      insertion: TabInsertion.AFTER,
+      relativeTabId: 'peer',
+      preferRelativeTab: true,
     })
     setChild(agent('child'))
   })
@@ -139,8 +175,9 @@ describe('openSubagentTab', () => {
         placement: {
           workspaceId: 'workspace',
           destination: { case: 'tileId', value: 'tile' },
-          insertion: TabInsertion.AFTER,
-          relativeTabId: 'parent',
+          insertion: TabInsertion.LAST,
+          relativeTabId: '',
+          preferRelativeTab: false,
         },
       },
     })
@@ -208,8 +245,9 @@ describe('openSubagentTab', () => {
         placement: {
           workspaceId: 'workspace',
           destination: { case: 'tileId', value: 'tile' },
-          insertion: TabInsertion.AFTER,
-          relativeTabId: 'root',
+          insertion: TabInsertion.LAST,
+          relativeTabId: '',
+          preferRelativeTab: false,
         },
       },
     })

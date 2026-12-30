@@ -1,6 +1,7 @@
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  KEY_LOCATION_SORT,
   KEY_WORKSPACE_SORT,
   localStorageClearForTests,
   localStorageGet,
@@ -11,10 +12,14 @@ import { DEFAULT_WORKSPACE_SORT_ORDER } from '~/lib/workspaceSort'
 import {
   canReorderWithinSection,
   isSectionFilterShown,
+  locationSortOrder,
   resetWorkspaceListStateForTests,
   sectionFilterQuery,
+  setLocationSortOrder,
   setSectionFilterQuery,
+  setTabSortOrder,
   setWorkspaceSortOrder,
+  tabSortOrder,
   toggleSectionFilter,
   workspaceSortOrder,
 } from './workspaceListState'
@@ -40,6 +45,22 @@ describe('workspaceListState', () => {
   })
 
   describe('the sort order', () => {
+    it('stores three independent sort choices per account and recovers only the malformed one', () => {
+      setWorkspaceSortOrder({ key: 'name', direction: 'desc', groupByRepository: true })
+      setLocationSortOrder({ key: 'worker', direction: 'asc' })
+      setTabSortOrder({ key: 'created', direction: 'desc' })
+      setStorageAccountForTests('u-2')
+      expect(locationSortOrder()).toEqual(DEFAULT_WORKSPACE_SORT_ORDER)
+      expect(tabSortOrder()).toEqual(DEFAULT_WORKSPACE_SORT_ORDER)
+      setStorageAccountForTests('u-1')
+      expect(locationSortOrder().key).toBe('worker')
+      localStorageSet(KEY_LOCATION_SORT, { key: 'type', direction: 'asc' })
+      resetWorkspaceListStateForTests()
+      expect(locationSortOrder()).toEqual(DEFAULT_WORKSPACE_SORT_ORDER)
+      expect(tabSortOrder()).toEqual({ key: 'created', direction: 'desc' })
+      expect(workspaceSortOrder().groupByRepository).toBe(true)
+    })
+
     it('starts on the manual order, which is the lexorank one', () => {
       expect(workspaceSortOrder()).toEqual(DEFAULT_WORKSPACE_SORT_ORDER)
     })

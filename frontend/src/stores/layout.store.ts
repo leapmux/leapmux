@@ -1,20 +1,20 @@
 import type { DraftTabStore } from './draftTabs.store'
 import type { LayoutOwner } from './layoutOwner'
+import type { TilePlacement } from './tilePlacement'
 import type { Projection } from '~/lib/layout'
 import { createEffect, createMemo, createSignal } from 'solid-js'
 import { makeIdGenerator } from '~/lib/idGenerator'
-import { renderTreeToLocal, sharedTrees, withLayoutBridge } from '~/lib/layout'
+import { getLayoutBridge, renderTreeToLocal, sharedTrees, withLayoutBridge } from '~/lib/layout'
 import { memoizeByObject } from '~/lib/memoizeByObject'
 import { sameKeys } from '~/lib/sameKeys'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import {
-  emitCloseTile,
   emitMakeGrid,
-  emitReplaceGridWithLeaf,
   emitSplitTile,
   emitUpdateGridRatios,
   emitUpdateRatios,
 } from './layoutOps'
+import { createTilePlacement } from './tilePlacement'
 
 // --- Local types (the shape every renderer + tile predicate uses) ---
 //
@@ -373,13 +373,6 @@ function walkPredicates(
   }
 }
 
-// --- Close-tile result shape (consumed by floatingWindow.store) ---
-
-export type CloseTileResult
-  = | { kind: 'noop' }
-    | { kind: 'changed' }
-    | { kind: 'disposed', tileIds: ReadonlySet<string> }
-
 // --- Store ---
 
 /**
@@ -402,8 +395,7 @@ export type CloseTileResult
  * unaffected: they address nodes by globally-unique CRDT id and never need to
  * know which workspace a tile belongs to.
  */
-export interface CreateLayoutStoreOpts {
-  drafts?: DraftTabStore
+export type CreateLayoutStoreOpts = {
   /** Which workspace `state.root` and `state.focusedTileId` answer for. */
   getWorkspaceId: () => string | null
   /**
@@ -412,7 +404,10 @@ export interface CreateLayoutStoreOpts {
    * tick instead of one per workspace.
    */
   projection: () => Projection | null
-}
+} & (
+  | { drafts?: undefined, placement?: TilePlacement }
+  | { drafts: DraftTabStore, placement: TilePlacement }
+)
 
 export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // Per-store fallback generator for test harnesses where the
@@ -544,7 +539,16 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // do not re-run when `setFocusedTile` confirms the leaf already returned by
   // the `firstLeafId(projectedRoot())` fallback, which otherwise remounts
   // `<TabBar>` and detaches an open menu popover mid-click.
-  const focusedTileIdMemo = createMemo(() => focusedTileIdRaw() ?? firstLeafId(projectedRoot()) ?? '')
+  const placement = opts.placement ?? createTilePlacement()
+  let drafts = opts.drafts
+  const projectFocus = (tileId: string, workspaceId: string) =>
+    placement.effective(tileId, drafts?.placementContext(tileId, workspaceId) ?? { workspaceId })
+  const focusedTileIdMemo = createMemo(() => {
+    const focused = focusedTileIdRaw()
+    if (!focused)
+      return firstLeafId(projectedRoot()) ?? ''
+    return projectFocus(focused, opts.getWorkspaceId() ?? '').tileId
+  })
 
   // Focus invariant is NOT enforced here. `focusedTileId` may legally
   // point at a tile owned by `floatingWindowStore`, which this store
@@ -556,7 +560,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     withLayoutBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return null
-      return emitSplitTile(bridge, tileId, direction, opts.drafts)?.childB ?? null
+      return emitSplitTile(bridge, tileId, direction, placement, drafts)?.childB ?? null
     }, null)
 
   const makeGrid = (tileId: string, rows: number, cols: number): { gridId: string, cellTileIds: string[] } => {
@@ -564,12 +568,9 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     return withLayoutBridge((bridge) => {
       if (!containsTileId(projectedRoot(), tileId))
         return empty
-      return emitMakeGrid(bridge, tileId, rows, cols, opts.drafts) ?? empty
+      return emitMakeGrid(bridge, tileId, rows, cols, placement, drafts) ?? empty
     }, empty)
   }
-
-  const replaceGridWithLeaf = (gridId: string): string | null =>
-    withLayoutBridge(bridge => emitReplaceGridWithLeaf(bridge, gridId, opts.drafts), null)
 
   const layoutOwner: LayoutOwner = {
     collectTileIdsInGrid: (gridId) => {
@@ -582,11 +583,16 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     firstLeafId: () => firstLeafId(projectedRoot()) ?? null,
     splitTile: (tileId, direction) => { splitTile(tileId, direction) },
     makeGrid: (tileId, rows, cols) => { makeGrid(tileId, rows, cols) },
-    replaceGridWithLeaf,
   }
 
   return {
-    drafts: opts.drafts,
+    placement,
+    get drafts() {
+      return drafts
+    },
+    set drafts(value: DraftTabStore | undefined) {
+      drafts = value
+    },
     get state(): LayoutStoreState {
       return {
         get root() { return projectedRoot() },
@@ -619,6 +625,11 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
      */
     focusedTileIdFor(workspaceId: string): string | null {
       return focusByWorkspace()[workspaceId] ?? null
+    },
+
+    hasPendingFocusPlacement(): boolean {
+      const focused = focusedTileIdRaw()
+      return !!focused && !!projectFocus(focused, opts.getWorkspaceId() ?? '').producer
     },
 
     /**
@@ -712,9 +723,10 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
      * so one healed accessor cannot serve both.
      */
     focusedLeafIdFor(workspaceId: string): string | null {
-      const tileId = focusByWorkspace()[workspaceId] ?? null
-      if (!tileId)
+      const stored = focusByWorkspace()[workspaceId] ?? null
+      if (!stored)
         return null
+      const tileId = projectFocus(stored, workspaceId).tileId
       const local = localTreeFor(workspaceId)
       // `containsTileId`, not `getAllTileIds(...).includes(...)`: it early-returns
       // on the first match instead of materialising every leaf id first. Both
@@ -743,7 +755,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
       const local = localTreeFor(opts.getWorkspaceId() ?? '')
       if (!local)
         return ''
-      const focused = focusedTileIdRaw()
+      const focused = focusedTileIdMemo()
       return focused && containsTileId(local, focused)
         ? focused
         : firstLeafId(local) ?? ''
@@ -771,22 +783,8 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
 
     makeGrid,
 
-    replaceGridWithLeaf,
-
     updateGridRatios(gridId: string, axis: GridAxis, ratios: number[]): boolean {
       return withLayoutBridge(bridge => emitUpdateGridRatios(bridge, gridId, axis, ratios), false)
-    },
-
-    closeTile(tileId: string) {
-      withLayoutBridge((bridge) => {
-        // Don't close the workspace root — the hub validator rejects
-        // root_node_protected and the user-visible behavior is "the
-        // workspace's last tile stays open".
-        const root = projectedRoot()
-        if (root.id === tileId && !hasMultipleLeaves(root))
-          return
-        emitCloseTile(bridge, tileId, opts.drafts)
-      }, undefined as void)
     },
 
     updateRatios(splitId: string, ratios: number[]): boolean {
@@ -851,7 +849,7 @@ export function useLayoutFocusSweep(
       return null
     const proj = projection()
     return proj
-      ? new Set(proj.workspaces.keys())
+      ? new Set([...proj.workspaces.keys(), ...Object.keys(getLayoutBridge()?.confirmedState()?.workspaces ?? {})])
       : null
   }, null, {
     // Membership only: the projection is rebuilt every tick, but which

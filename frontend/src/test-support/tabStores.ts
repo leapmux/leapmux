@@ -17,6 +17,7 @@ import { createTabSelectionStore } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
 import { createTabView } from '~/stores/tabView'
+import { createTilePlacement } from '~/stores/tilePlacement'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 
 /**
@@ -102,11 +103,14 @@ export function createTestTabStores(
       : {}),
   })
   const selection = createTabSelectionStore(view, metadata)
+  const placement = createTilePlacement()
   const layoutStore = createLayoutStore({
+    placement,
     getWorkspaceId: () => workspaceId,
     projection,
   })
   const floatingWindowStore = createFloatingWindowStore({
+    placement,
     getWorkspaceId: () => workspaceId,
     projection,
   })

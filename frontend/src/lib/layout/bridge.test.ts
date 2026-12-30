@@ -12,6 +12,7 @@ import {
   SplitTileCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
+  commandTouchesWorkspacePlacement,
   extractCreatedTileIds,
   getLayoutBridge,
   setLayoutBridge,
@@ -41,9 +42,9 @@ describe('layout bridge', () => {
         enqueue: () => 1,
         commit: async () => ({ kind: 'unknown', idempotencyKey: 'k' }),
         submitConfirmed: async () => ({ kind: 'unknown', idempotencyKey: 'k' }),
-        flushThrough: async () => {},
         flushNow: () => {},
-        latestSeqForTile: () => 0,
+        steps: () => [],
+        awaitPlacement: () => undefined,
       }
       setLayoutBridge(stub)
       expect(seen).toEqual([false, true])
@@ -110,5 +111,16 @@ describe('layout bridge', () => {
         }),
       },
     }))).toEqual(['fw-root'])
+  })
+
+  it('detects placement-affecting commands for a workspace', () => {
+    const addFw = create(LayoutCommandSchema, {
+      kind: {
+        case: 'addFloatingWindow',
+        value: create(AddFloatingWindowCommandSchema, { workspaceId: 'ws-1', windowId: 'fw', rootNodeId: 'r' }),
+      },
+    })
+    expect(commandTouchesWorkspacePlacement(addFw, 'ws-1', null)).toBe(true)
+    expect(commandTouchesWorkspacePlacement(addFw, 'ws-2', null)).toBe(false)
   })
 })

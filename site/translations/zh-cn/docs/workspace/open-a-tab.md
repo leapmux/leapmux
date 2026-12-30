@@ -3,7 +3,7 @@ title: "打开标签页"
 description: "在新标签页中打开智能体、终端或网页：使用启动器、选择文件夹、将标签页归入其父标签页，以及找回草稿。"
 type: docs
 weight: 2
-source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
+source_blob: 012b64900369b99e56c53bb8a6c4b1829972c521
 ---
 
 新的智能体、终端或网页都在单独的标签页中启动。本页介绍如何打开标签页、标签页会在哪个文件夹中启动，以及如何将辅助标签页归入其父标签页。
@@ -15,6 +15,8 @@ source_blob: 27381dfeb2fc0056564ac5352b94f66cf356fbe2
 1. 在 tile 的标签栏中，点击 **New Agent**、**New Terminal** 或 **New Browser**。**启动器**会在该 tile 中打开。启动器是用于启动标签页的表单。
 2. 填写表单。
 3. 点击表单中的按钮，例如 **Open Terminal**。新标签页会取代该表单。
+
+在手动顺序下，如果新标签页与打开它时所在的标签页均未固定且属于同一列表，新标签页会紧跟在该标签页之后。否则，它会排在所属列表的最后。[自动排序](/docs/workspace/workspaces/#arrange-the-rows)可能会将其放在其他位置。
 
 在较窄的 tile 中和手机上，这三个按钮由一个 **+** 按钮代替。点击该按钮，然后在启动器中选择 **Agent**、**Terminal** 或 **Browser**。
 
@@ -59,7 +61,7 @@ LeapMux 只会记住您在启动器中选择的文件夹。在其他标签页的
 
 如需更改已打开标签页的分组，请使用同一菜单：
 
-- **Make Child Tab…** 将标签页归入某个父标签页。您也可以在侧边栏中将标签页拖到智能体或终端上。
+- **Make Child Tab…** 将标签页归入某个父标签页。您也可以将侧边栏中的该行拖到智能体或终端的中间位置。拖到边缘则用于[更改顺序](/docs/workspace/tabs/#move-a-tab)。
 - **Change Tab Parent…** 选择另一个父标签页。
 - **Move to Top Level** 将标签页从父标签页中移出。
 
@@ -77,6 +79,10 @@ LeapMux 只会记住您在启动器中选择的文件夹。在其他标签页的
 - 按 `Esc` 会关闭草稿。**Undo** 和 **Reopen Closed Tab** 都可以恢复带有更改的草稿。
 
 如果关闭的 tile 中有您编辑过的草稿，LeapMux 会询问如何处理这些草稿。选择 **Move Drafts to Surviving Tile** 可以保留它们。
+
+在 Hub 检查布局更改期间，可以继续输入。只有需要使用新 tile 的启动操作才会等待确认。在另一个未更改的 tile 中仍可以打开标签页。
+
+如果 Hub 拒绝该更改，草稿会连同您的编辑一起回到原来的 tile。如果 LeapMux 无法确认应在何处打开标签页，请先检查该 tile，再点击 **Use This Tile** 并启动标签页。
 
 ## 如果 LeapMux 未确认标签页已打开 {#if-leapmux-did-not-confirm-that-a-tab-opened}
 

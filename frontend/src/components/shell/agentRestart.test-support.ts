@@ -103,6 +103,7 @@ export function restartFixture(provider = AgentProvider.CODEX, label?: string) {
       pinned: Boolean(t.pinned),
       nativeRootAgentId: t.nativeRootAgentId ?? '',
       attentionMode: 1,
+      createdRev: 0n,
       parentRev: 0n,
     }))
     const queues = createAgentInputQueueStore()

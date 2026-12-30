@@ -215,7 +215,7 @@ leapmux workspace delete 9f3kQ2aB --delete-scratch
 
 Create a workspace, and move the tabs of one checkout to it. The new workspace has the branch as its title, or the folder of the repository when the checkout is on the default branch or has a detached HEAD. A tab moves together with the tabs that belong to it.
 
-`--archive` also archives the new workspace after every tab moved, which stops its agents and terminals. When a tab does not move, the command archives nothing.
+`--archive` also archives the new workspace after every tab moved, which stops its agents and terminals. When a tab does not move or the Hub does not confirm a move or parent change, the command archives nothing. Check both workspaces before trying again if the outcome is unknown.
 
 _Mutates state._
 
@@ -245,7 +245,7 @@ leapmux workspace move-checkout 9f3kQ2aB ~/src/app-worktrees/pkce --archive
 
 Export a workspace's main tile tree, floating windows, and live tab definitions (agents with role/provider/model/options/working_dir, terminals, and file viewers) into a declarative YAML or JSON template that "workspace apply" can reproduce.
 
-A Scratch tab exports the intent to create a fresh folder. The private Scratch ID, path and files stay on the Worker. Templates omit pinned checkouts and local drafts.
+A Scratch tab exports the intent to create a fresh folder. The private Scratch ID, path and files stay on the Worker. Templates omit pinned checkouts, location order and local drafts. The tabs follow the manual order across tiles, with pinned tabs first. Each device applies its own sort choices.
 
 _Does not support `-q` / `--quiet`._
 
@@ -286,7 +286,7 @@ An agent tab takes the choices of "agent open":
 
 A terminal tab takes working_dir or scratch, the same Git keys, shell, and initial_command. A file tab takes path, working_dir, display_mode, view_mode, and diff_base.
 
-Every tab also takes tile_ref, title, worker_id, and pinned. A tab with pinned: true gets its pin after all tabs are open.
+Every tab also takes tile_ref, title, worker_id, and pinned. A tab with pinned: true gets its pin after all tabs are open. Each entry in floating_windows uses fractions of the parent workspace (width and height &gt; 0, opacity from 0.0 to 1.0).
 
 The file holds one document. An unknown key, a key that a tab of this type does not use, or a choice that contradicts another one stops the command before it changes something, and the message gives the line.
 
@@ -408,7 +408,7 @@ List, close, pin, rename, move, reveal and snooze tabs of every type, and set th
 
 ### `leapmux tab list`
 
-List your tabs with their titles and states.
+List tabs in manual order within each tile. The sidebar and tab bar also apply the groups and sort choices on this device.
 
 _Aliases: `ls`._
 
@@ -583,7 +583,7 @@ leapmux tab rename self "Release notes"
 
 ### `leapmux tab move`
 
-Move a tab to another tile or workspace, or reorder it.
+Use `--first`, `--last`, `--before` or `--after` to set the manual order in the workspace. A reference can be in another tile of the destination workspace. The tab keeps its own tile unless you specify `--tile` or `--workspace`. A move within a workspace keeps the manual position by default. A move to another workspace puts the tab last by default. Groups, pinned tabs and automatic sorting can separate two tabs that are adjacent in manual order.
 
 _Aliases: `mv` · Mutates state._
 
@@ -595,10 +595,10 @@ leapmux tab move <tab> [flags]
 |---|---|
 | `--tile string` | destination tile |
 | `--workspace string` | destination workspace; without `--tile`, the tab lands on its first tile |
-| `--first` | put the tab first on the destination tile; pinned tabs stay before the unpinned tabs |
-| `--last` | put the tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
-| `--before string` | put the tab right before this tab; pinned tabs stay before the unpinned tabs |
-| `--after string` | put the tab right after this tab; pinned tabs stay before the unpinned tabs |
+| `--first` | put the tab first in manual workspace order. Pinned tabs stay first |
+| `--last` | put the tab last in manual workspace order. Pinned tabs stay first |
+| `--before string` | put the tab before this tab in manual workspace order. Pinned tabs stay first |
+| `--after string` | put the tab after this tab in manual workspace order. Pinned tabs stay first |
 
 _Common: `<tab>` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -606,7 +606,7 @@ _Common: `<tab>` (see [common arguments and flags](#common-arguments-and-flags))
 # Move a tab to the first tile of another workspace.
 leapmux tab move 87a19d5f --workspace "title:Release 1.4"
 
-# Put a tab before another tab of the same tile.
+# Put a tab before another tab in manual order and keep its tile.
 leapmux tab move 87a19d5f --before 4cbb3f34
 ```
 
@@ -659,10 +659,10 @@ leapmux tab open-image <agent> <seq> [flags]
 |---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--first` | put the new tab first on the destination tile; pinned tabs stay before the unpinned tabs |
-| `--last` | put the new tab last on the destination tile; pinned tabs stay before the unpinned tabs (default) |
-| `--before string` | put the new tab right before this tab; pinned tabs stay before the unpinned tabs |
-| `--after string` | put the new tab right after this tab; pinned tabs stay before the unpinned tabs |
+| `--first` | put the new tab first in manual workspace order. Pinned tabs stay first |
+| `--last` | put the new tab last in manual workspace order. Pinned tabs stay first |
+| `--before string` | put the new tab before this tab in manual workspace order. Pinned tabs stay first |
+| `--after string` | put the new tab after this tab in manual workspace order. Pinned tabs stay first |
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |

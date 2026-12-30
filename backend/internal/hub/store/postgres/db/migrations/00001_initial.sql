@@ -89,7 +89,9 @@ CREATE INDEX idx_users_is_admin ON users(created_at) WHERE is_admin AND deleted_
 
 CREATE TABLE user_sync_heads (
     user_id TEXT COLLATE "C" PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
-    rev     BIGINT NOT NULL DEFAULT 0 CHECK (rev >= 0)
+    rev     BIGINT NOT NULL DEFAULT 0 CHECK (rev >= 0),
+    last_layout_rev BIGINT NOT NULL DEFAULT 0,
+    CHECK (last_layout_rev >= 0 AND last_layout_rev <= rev)
 );
 
 CREATE TABLE user_client_acks (
@@ -265,6 +267,7 @@ CREATE TABLE workspaces (
     -- delete only such a workspace.
     for_automation BOOLEAN NOT NULL DEFAULT FALSE,
     root_node_id  TEXT COLLATE "C" NOT NULL CHECK (root_node_id <> ''),
+    locations_arranged BOOLEAN NOT NULL DEFAULT FALSE,
     created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at    TIMESTAMPTZ,
     -- The parent key of the composite foreign keys that tie a placement and a
@@ -383,6 +386,7 @@ CREATE TABLE workspace_section_items (
     -- A workspace without an explicit section still has a rank.
     section_id   TEXT COLLATE "C",
     position     TEXT COLLATE "C" NOT NULL,
+    archived_layout_rev BIGINT NOT NULL DEFAULT 0 CHECK (archived_layout_rev >= 0),
     -- The placement's user must own both the workspace and the section.
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,
     FOREIGN KEY (section_id, user_id) REFERENCES workspace_sections(id, user_id) ON DELETE CASCADE
@@ -407,6 +411,7 @@ CREATE TABLE layout_nodes (
     node_id         TEXT COLLATE "C" NOT NULL CHECK (node_id <> ''),
     workspace_id    TEXT COLLATE "C" NOT NULL CHECK (workspace_id <> ''),
     kind            SMALLINT NOT NULL CHECK (kind BETWEEN 1 AND 3),
+    leaf_rev        BIGINT NOT NULL DEFAULT 0 CHECK (leaf_rev >= 0),
     parent_id       TEXT COLLATE "C" NOT NULL DEFAULT '',
     position        TEXT COLLATE "C" NOT NULL DEFAULT '',
     direction       SMALLINT CHECK (direction BETWEEN 1 AND 2),
@@ -447,6 +452,7 @@ CREATE TABLE layout_tabs (
     position           TEXT COLLATE "C" NOT NULL,
     parent_tab_id      TEXT COLLATE "C" NOT NULL DEFAULT '',
     parent_rev         BIGINT NOT NULL DEFAULT 0 CHECK (parent_rev >= 0),
+    created_rev        BIGINT NOT NULL DEFAULT 0 CHECK (created_rev >= 0),
     updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
     display_mode       SMALLINT CHECK (display_mode BETWEEN 1 AND 3),
     file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 6),
@@ -474,6 +480,17 @@ CREATE TABLE native_agent_tab_lineages (
 );
 CREATE INDEX idx_native_agent_tab_lineages_root
     ON native_agent_tab_lineages(user_id, worker_id, root_agent_id);
+
+CREATE TABLE workspace_location_order (
+    user_id      TEXT COLLATE "C" NOT NULL,
+    workspace_id TEXT COLLATE "C" NOT NULL,
+    worker_id    TEXT COLLATE "C" NOT NULL CHECK (worker_id <> ''),
+    location_id  BYTEA NOT NULL CHECK (length(location_id) = 32),
+    ordinal      INTEGER NOT NULL CHECK (ordinal >= 0),
+    PRIMARY KEY (user_id, workspace_id, location_id),
+    UNIQUE (user_id, workspace_id, ordinal),
+    FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE
+);
 
 CREATE TABLE workspace_checkout_pins (
     user_id      TEXT COLLATE "C" NOT NULL,
@@ -856,6 +873,7 @@ DROP TABLE IF EXISTS oauth_providers;
 DROP TABLE IF EXISTS layout_workspace_ends;
 DROP TABLE IF EXISTS layout_event_entries;
 DROP TABLE IF EXISTS layout_event_heads;
+DROP TABLE IF EXISTS workspace_location_order;
 DROP TABLE IF EXISTS workspace_checkout_pins;
 DROP TABLE IF EXISTS native_agent_tab_lineages;
 DROP TABLE IF EXISTS layout_tabs;

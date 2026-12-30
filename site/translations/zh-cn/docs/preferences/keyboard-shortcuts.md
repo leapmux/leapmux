@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4737441f0efbea0295842cbd54bf5319f5e0e61a
+source_blob: 14e4c939bf4f460aacf529787e20fd2d865a7664
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -116,7 +116,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Configure Browser Tab（配置浏览器标签页） | `⇧⌘B` | `Ctrl+Shift+B` | 打开用于新建浏览器标签页的表单。 |
 | Close Active Tab（关闭当前标签页） | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab（重新打开已关闭的标签页） | `⇧⌘T` 或 `⇧⌘N` | `Ctrl+Shift+T` 或 `Ctrl+Shift+N` | |
-| Switch to Tab 1 到 9（切换到第 1 到 9 个标签页） | `⌘1` 到 `⌘9` | `Ctrl+1` 到 `Ctrl+9`，或 `Alt+1` 到 `Alt+9` | 按获得焦点的 tile 中的标签页顺序计数。数字小键盘上的数字在此处无效。 |
+| Switch to Tab 1 到 9（切换到第 1 到 9 个标签页） | `⌘1` 到 `⌘9` | `Ctrl+1` 到 `Ctrl+9`，或 `Alt+1` 到 `Alt+9` | 按获得焦点的 tile 中显示的顺序对标签页计数，包括草稿。数字小键盘上的数字在此处无效。 |
 | Previous Tab（上一个标签页） | `⌘[` 或 `⌘PageUp` | `Ctrl+[` 或 `Ctrl+PageUp` | |
 | Next Tab（下一个标签页） | `⌘]` 或 `⌘PageDown` | `Ctrl+]` 或 `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention（跳转到下一个需要处理的标签页） | `⇧⌘A` | `Ctrl+Shift+A` | 在所有工作空间中查找。问题和审批请求优先。 |
@@ -150,13 +150,14 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 
 ### 标签栏与工作空间列表 {#tab-bar-and-workspace-list}
 
-当标签栏中的标签页或左侧边栏中的工作空间获得焦点时，可以使用以下按键。这些按键无法更改。
+当标签栏获得焦点，或左侧边栏中的某一行获得焦点时，可以使用以下按键。这些按键无法更改。
 
 | 焦点位置 | 按键 | 作用 |
 | --- | --- | --- |
 | 标签页 | `←`、`→`、`Home`、`End` | 将焦点移到另一个标签页。按 `Enter` 打开该标签页。 |
 | 标签页 | `Delete` | 关闭该标签页。 |
 | 工作空间 | `Space`、`→`、`←` | 展开或折叠其标签页列表。 |
+| 侧边栏中的工作空间、checkout、文件夹或标签页 | `⌥↑` / `Alt+↑`、`⌥↓` / `Alt+↓` | 在[手动顺序](/docs/workspace/workspaces/#arrange-the-rows)中将该行向上或向下移动一位。 |
 | 工作空间 | `F2` | 重命名该工作空间。 |
 | 工作空间 | `Shift+F10` | 打开该工作空间的菜单。 |
 

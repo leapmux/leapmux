@@ -25,6 +25,7 @@ import { rowBadges } from '../tree/sharedTree.css'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
 import { WorkspaceSectionContent } from './WorkspaceSectionContent'
+import { createWorkspaceTabOrder } from './workspaceTabOrder'
 
 const showWarnToast = vi.hoisted(() => vi.fn())
 vi.mock('~/components/common/Toast', async importOriginal => ({
@@ -145,7 +146,7 @@ function renderContent(options: RenderOptions = {}) {
       {...(options.scroller !== undefined
         ? { scroller: options.scroller }
         : {})}
-      getTileOrderForWorkspace={() => []}
+      getWorkspaceTabOrder={id => createWorkspaceTabOrder({ workspaceId: id, get tabs() { return getTabsForWorkspace(id) }, repoGitStore: options.repoGitStore ?? createRepoGitStore(), resolvePendingReason: options.resolvePendingReason })}
       onTabClick={options.onTabClick ?? noop}
       isLocalWorkerFn={() => false}
       isWorkerStreamOnline={() => true}

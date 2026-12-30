@@ -34,6 +34,7 @@ type layoutParityCase struct {
 	Initial               json.RawMessage   `json:"initial"`
 	Commands              []json.RawMessage `json:"commands"`
 	ExpectRejectedIndices []int             `json:"expectRejectedIndices"`
+	ExpectedEffects       []json.RawMessage `json:"expectedEffects"`
 	Expected              json.RawMessage   `json:"expected"`
 }
 
@@ -72,6 +73,15 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 					OwnerUserID: owner,
 					RootNodeID:  ws.GetRootNodeId(),
 				}))
+				if ws.LocationsArranged {
+					require.NoError(t, st.Layout().MarkLocationsArranged(ctx, owner, ws.WorkspaceId))
+				}
+				for i, rank := range ws.LocationRanks {
+					require.NoError(t, st.Layout().InsertLocationRank(ctx, store.LocationRank{UserID: owner, WorkspaceID: ws.WorkspaceId, WorkerID: rank.WorkerId, LocationID: rank.LocationId, Ordinal: int32(i)}))
+				}
+				for _, pin := range ws.Pins {
+					require.NoError(t, st.Layout().UpsertCheckoutPin(ctx, store.UpsertCheckoutPinParams{UserID: owner, WorkspaceID: ws.WorkspaceId, WorkerID: pin.WorkerId, PinID: pin.PinId}))
+				}
 			}
 			for _, n := range initial.GetNodes() {
 				p := store.UpsertLayoutNodeParams{
@@ -137,6 +147,7 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 					Position:         tab.GetPosition(),
 					ParentTabID:      tab.GetParentTabId(),
 					ParentRev:        tab.GetParentRev(),
+					CreatedRev:       tab.GetCreatedRev(),
 					UpdatedRev:       1,
 					DisplayMode:      tab.DisplayMode,
 					FileViewMode:     tab.FileViewMode,
@@ -166,6 +177,16 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 			}
 
 			for i, rawCmd := range tc.Commands {
+				var expectedEffects *leapmuxv1.LayoutEffects
+				if tc.ExpectedEffects != nil {
+					require.Len(t, tc.ExpectedEffects, len(tc.Commands))
+					if string(tc.ExpectedEffects[i]) != "null" {
+						expectedEffects = &leapmuxv1.LayoutEffects{}
+						require.NoError(t, protojson.Unmarshal(tc.ExpectedEffects[i], expectedEffects))
+					}
+				}
+				before, err := engine.GetSnapshot(ctx, owner, wsIDs)
+				require.NoError(t, err)
 				var cmd leapmuxv1.LayoutCommand
 				require.NoError(t, protojson.Unmarshal(rawCmd, &cmd))
 				resp, err := engine.ExecuteCommands(ctx, layout.ExecuteInput{
@@ -173,6 +194,7 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 					PrincipalID:             owner.String(),
 					ClientID:                "parity:layout",
 					CanEditCheckoutPins:     true,
+					CanArrangeSidebar:       true,
 					CanCloseArtifactViewers: true,
 					Commands: []*leapmuxv1.LayoutCommandEnvelope{
 						{
@@ -184,10 +206,24 @@ func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 				})
 				require.NoError(t, err)
 				require.Len(t, resp.GetResults(), 1)
+				result := resp.Results[0]
+				if tc.ExpectedEffects != nil {
+					actual := result.GetCommitted().GetEffects()
+					assert.True(t, proto.Equal(expectedEffects, actual), "effects for command %d, want %v, got %v", i, expectedEffects, actual)
+				}
 				if rejectedSet[i] {
-					require.NotNil(t, resp.GetResults()[0].GetRejected(), "command %d must be rejected", i)
+					require.NotNil(t, result.GetRejected(), "command %d must be rejected", i)
 				} else {
-					require.Nil(t, resp.GetResults()[0].GetRejected(), "command %d unexpectedly rejected: %v", i, resp.GetResults()[0].GetRejected())
+					require.NotNil(t, result.GetCommitted(), "command %d unexpectedly rejected: %v", i, result.GetRejected())
+				}
+				after, err := engine.GetSnapshot(ctx, owner, wsIDs)
+				require.NoError(t, err)
+				if rejectedSet[i] || (expectedEffects != nil && proto.Size(expectedEffects) == 0) {
+					assert.True(t, proto.Equal(before, after), "command %d must preserve the whole snapshot", i)
+				} else if expectedEffects != nil {
+					canonicalizeParitySnapshot(before)
+					canonicalizeParitySnapshot(after)
+					assert.False(t, proto.Equal(before, after), "command %d must change the graph", i)
 				}
 			}
 

@@ -20,7 +20,7 @@ describe('TabSheet', () => {
     render(() => (
       <>
         <button type="button" onClick={() => set(true)}>Tabs</button>
-        <TabSheet tileId="tile" open={open} onClose={() => set(false)} tabCount={() => 3}>
+        <TabSheet open={open} onClose={() => set(false)} tabCount={() => 3}>
           <button type="button" role="tab" tabIndex={-1}>A</button>
           <button type="button" role="tab" aria-selected="true">New Tab</button>
           <button type="button" role="tab" tabIndex={-1}>B</button>
@@ -45,7 +45,7 @@ describe('TabSheet', () => {
   it('sets inert and aria-hidden immediately on close and unmounts the list on transform transitionend', () => {
     const [open, set] = createSignal(false)
     render(() => (
-      <TabSheet tileId="tile" open={open} onClose={() => set(false)} tabCount={() => 1}>
+      <TabSheet open={open} onClose={() => set(false)} tabCount={() => 1}>
         <button type="button" role="tab" aria-selected="true">Alpha</button>
       </TabSheet>
     ))
@@ -76,7 +76,7 @@ describe('TabSheet', () => {
     reducedMotion.value = true
     const [open, set] = createSignal(false)
     render(() => (
-      <TabSheet tileId="tile" open={open} onClose={() => set(false)} tabCount={() => 1}>
+      <TabSheet open={open} onClose={() => set(false)} tabCount={() => 1}>
         <button type="button" role="tab" aria-selected="true">Alpha</button>
       </TabSheet>
     ))
@@ -94,7 +94,7 @@ describe('TabSheet', () => {
     [2, '2 tabs'],
   ])('pluralizes %i in the sheet title as %s', (count, expected) => {
     render(() => (
-      <TabSheet tileId="tile" open={() => true} onClose={() => {}} tabCount={() => count}>
+      <TabSheet open={() => true} onClose={() => {}} tabCount={() => count}>
         <button type="button" role="tab" aria-selected="true">Alpha</button>
       </TabSheet>
     ))

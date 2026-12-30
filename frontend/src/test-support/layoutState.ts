@@ -14,6 +14,7 @@ export function makeLayoutTab(overrides: Partial<LayoutTab> & Pick<LayoutTab, 't
     position: 'n',
     pinned: false,
     parentTabId: '',
+    createdRev: 0n,
     parentRev: 1n,
     nativeRootAgentId: '',
     attentionMode: TabAttentionMode.NORMAL,
@@ -31,6 +32,8 @@ export function snapshotFromLayoutState(state: LayoutState | null | undefined) {
     workspaces: Object.values(state.workspaces).map(ws => ({
       workspaceId: ws.workspaceId,
       rootNodeId: ws.rootNodeId,
+      locationsArranged: ws.locationsArranged,
+      locationRanks: [...ws.locationRanks],
       pins: (ws.pins ?? []).map(p => ({ pinId: p.pinId, workerId: p.workerId })),
     })),
     nodes: Object.values(state.nodes).map(n => ({
@@ -64,6 +67,7 @@ export function snapshotFromLayoutState(state: LayoutState | null | undefined) {
       position: t.position,
       pinned: t.pinned,
       parentTabId: t.parentTabId,
+      createdRev: t.createdRev,
       parentRev: t.parentRev,
       nativeRootAgentId: t.nativeRootAgentId,
       attentionMode: t.attentionMode,

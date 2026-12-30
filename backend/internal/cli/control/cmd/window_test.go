@@ -61,7 +61,7 @@ func floatingWindowFixture() *leapmuxv1.LayoutStateSnapshot {
 		tabOnWorker("tab-1", "fw-a", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
 		tabOnWorker("tab-2", "fw-b", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("tab-3", "fw-b", "worker-A", leapmuxv1.TabType_TAB_TYPE_TERMINAL).
-		floatingWindow("win-1234", "ws-1", "fw-root", 100, 120, 640, 420, 1.0).
+		floatingWindow("win-1234", "ws-1", "fw-root", 0.1, 0.15, 0.4, 0.5, 1.0).
 		st
 }
 
@@ -111,13 +111,13 @@ func TestRunWindowMutations_ReportActualLiveTabCount(t *testing.T) {
 	hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
 	startCustomSpawnIPC(t, hub, nil)
 
-	moved := runControl(t, "window", "move", "win-1234", "--x", "250").Data(t)
+	moved := runControl(t, "window", "move", "win-1234", "--x", "0.25").Data(t)
 	assert.Equal(t, float64(3), moved["tabs"])
-	assert.Equal(t, float64(250), moved["x"])
+	assert.Equal(t, 0.25, moved["x"])
 
-	resized := runControl(t, "window", "resize", "win-1234", "--width", "800").Data(t)
+	resized := runControl(t, "window", "resize", "win-1234", "--width", "0.6").Data(t)
 	assert.Equal(t, float64(3), resized["tabs"])
-	assert.Equal(t, float64(800), resized["width"])
+	assert.Equal(t, 0.6, resized["width"])
 
 	opacity := runControl(t, "window", "set-opacity", "win-1234", "0.75").Data(t)
 	assert.Equal(t, float64(3), opacity["tabs"])
@@ -246,7 +246,7 @@ func TestRunWindowClose_DeterministicTabOrderForBusyGuard(t *testing.T) {
 		tabOnWorker("ag-c", "fw-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("ag-a", "fw-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker("ag-b", "fw-root", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
-		floatingWindow("win-busy", "ws-1", "fw-root", 100, 100, 640, 420, 1.0).
+		floatingWindow("win-busy", "ws-1", "fw-root", 0.2, 0.15, 0.4, 0.5, 1.0).
 		st
 
 	for range 5 {
@@ -340,4 +340,194 @@ func TestRunWindowClose_BlocksPinnedTabsBeforeWorkerProbes(t *testing.T) {
 	assert.Contains(t, f.Message, "tab-1")
 	assert.Empty(t, hub.submitted)
 	assert.Empty(t, worker.queriedAgents)
+}
+
+func TestRunWindowCreate_DefaultsAndFractionalValidation(t *testing.T) {
+	t.Run("defaults match browser floating window geometry", func(t *testing.T) {
+		state := floatingWindowFixture()
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		data := runControl(t, "window", "create", "id:ws-1").Data(t)
+		assert.InDelta(t, 0.2, data["x"], 1e-9)
+		assert.InDelta(t, 0.15, data["y"], 1e-9)
+		assert.InDelta(t, 0.4, data["width"], 1e-9)
+		assert.InDelta(t, 0.5, data["height"], 1e-9)
+		assert.InDelta(t, 1.0, data["opacity"], 1e-9)
+
+		require.Len(t, hub.submitted, 1)
+		add := hub.submitted[0][0].GetAddFloatingWindow()
+		require.NotNil(t, add)
+		assert.InDelta(t, 0.2, add.GetX(), 1e-9)
+		assert.InDelta(t, 0.15, add.GetY(), 1e-9)
+		assert.InDelta(t, 0.4, add.GetWidth(), 1e-9)
+		assert.InDelta(t, 0.5, add.GetHeight(), 1e-9)
+		assert.InDelta(t, 1.0, add.GetOpacity(), 1e-9)
+	})
+
+	t.Run("preserves explicit fractional boundary inputs and zero opacity", func(t *testing.T) {
+		state := floatingWindowFixture()
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		minWin := runControl(t, "window", "create", "id:ws-1",
+			"--x", "0", "--y", "0", "--width", "0.05", "--height", "0.05", "--opacity", "0",
+		).Data(t)
+		assert.InDelta(t, 0.0, minWin["x"], 1e-9)
+		assert.InDelta(t, 0.0, minWin["y"], 1e-9)
+		assert.InDelta(t, 0.05, minWin["width"], 1e-9)
+		assert.InDelta(t, 0.05, minWin["height"], 1e-9)
+		assert.InDelta(t, 0.0, minWin["opacity"], 1e-9)
+
+		maxWin := runControl(t, "window", "create", "id:ws-1",
+			"--x", "0.95", "--y", "0.95", "--width", "1", "--height", "1", "--opacity", "0.5",
+		).Data(t)
+		assert.InDelta(t, 0.95, maxWin["x"], 1e-9)
+		assert.InDelta(t, 0.95, maxWin["y"], 1e-9)
+		assert.InDelta(t, 1.0, maxWin["width"], 1e-9)
+		assert.InDelta(t, 1.0, maxWin["height"], 1e-9)
+		assert.InDelta(t, 0.5, maxWin["opacity"], 1e-9)
+	})
+
+	t.Run("rejects pixel-scale and out-of-range inputs without submitting", func(t *testing.T) {
+		state := floatingWindowFixture()
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		cases := []struct {
+			name string
+			args []string
+			want string
+		}{
+			{"pixel x", []string{"--x", "100"}, "--x"},
+			{"pixel y", []string{"--y", "100"}, "--y"},
+			{"pixel width", []string{"--width", "640"}, "--width"},
+			{"pixel height", []string{"--height", "420"}, "--height"},
+			{"negative x", []string{"--x", "-0.01"}, "--x"},
+			{"x at 1.0", []string{"--x", "1"}, "--x"},
+			{"negative y", []string{"--y", "-0.1"}, "--y"},
+			{"y at 1.0", []string{"--y", "1"}, "--y"},
+			{"zero width", []string{"--width", "0"}, "--width"},
+			{"width below minimum", []string{"--width", "0.04"}, "--width"},
+			{"width above 1.0", []string{"--width", "1.01"}, "--width"},
+			{"zero height", []string{"--height", "0"}, "--height"},
+			{"height below minimum", []string{"--height", "0.04"}, "--height"},
+			{"height above 1.0", []string{"--height", "1.5"}, "--height"},
+			{"opacity below 0", []string{"--opacity", "-0.1"}, "--opacity"},
+			{"opacity above 1", []string{"--opacity", "1.1"}, "--opacity"},
+			{"NaN x", []string{"--x", "NaN"}, "--x"},
+			{"Inf y", []string{"--y", "+Inf"}, "--y"},
+			{"NaN width", []string{"--width", "NaN"}, "--width"},
+			{"Inf height", []string{"--height", "-Inf"}, "--height"},
+			{"NaN opacity", []string{"--opacity", "NaN"}, "--opacity"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				argv := append([]string{"window", "create", "id:ws-1"}, tc.args...)
+				f := runControl(t, argv...).requireFailure(t, cli.CodeUsage)
+				assert.Contains(t, f.Message, tc.want)
+			})
+		}
+		assert.Empty(t, hub.submitted)
+	})
+}
+
+func TestRunWindowMoveAndResize_FractionalValidation(t *testing.T) {
+	t.Run("move accepts valid fractional boundaries and preserves exact inputs", func(t *testing.T) {
+		state := floatingWindowFixture()
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		origin := runControl(t, "window", "move", "win-1234", "--x", "0", "--y", "0").Data(t)
+		assert.InDelta(t, 0.0, origin["x"], 1e-9)
+		assert.InDelta(t, 0.0, origin["y"], 1e-9)
+
+		shifted := runControl(t, "window", "move", "win-1234", "--x", "0.75", "--y", "0.8").Data(t)
+		assert.InDelta(t, 0.75, shifted["x"], 1e-9)
+		assert.InDelta(t, 0.8, shifted["y"], 1e-9)
+		require.Len(t, hub.submitted, 2)
+		upd := hub.submitted[1][0].GetUpdateFloatingWindow()
+		require.NotNil(t, upd)
+		assert.InDelta(t, 0.75, upd.GetX(), 1e-9)
+		assert.InDelta(t, 0.8, upd.GetY(), 1e-9)
+	})
+
+	t.Run("move rejects pixel-scale and out-of-range coordinates", func(t *testing.T) {
+		state := floatingWindowFixture()
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		cases := []struct {
+			name string
+			args []string
+			want string
+		}{
+			{"pixel x", []string{"--x", "200"}, "--x"},
+			{"pixel y", []string{"--y", "150"}, "--y"},
+			{"negative x", []string{"--x", "-0.1"}, "--x"},
+			{"x at 1.0", []string{"--x", "1"}, "--x"},
+			{"negative y", []string{"--y", "-0.1"}, "--y"},
+			{"y at 1.0", []string{"--y", "1"}, "--y"},
+			{"NaN x", []string{"--x", "NaN"}, "--x"},
+			{"Inf y", []string{"--y", "Inf"}, "--y"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				argv := append([]string{"window", "move", "win-1234"}, tc.args...)
+				f := runControl(t, argv...).requireFailure(t, cli.CodeUsage)
+				assert.Contains(t, f.Message, tc.want)
+			})
+		}
+		assert.Empty(t, hub.submitted)
+	})
+
+	t.Run("resize accepts valid fractional boundaries and preserves exact inputs", func(t *testing.T) {
+		state := floatingWindowFixture()
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		small := runControl(t, "window", "resize", "win-1234", "--width", "0.05", "--height", "0.05").Data(t)
+		assert.InDelta(t, 0.05, small["width"], 1e-9)
+		assert.InDelta(t, 0.05, small["height"], 1e-9)
+
+		full := runControl(t, "window", "resize", "win-1234", "--width", "1", "--height", "1").Data(t)
+		assert.InDelta(t, 1.0, full["width"], 1e-9)
+		assert.InDelta(t, 1.0, full["height"], 1e-9)
+		require.Len(t, hub.submitted, 2)
+		upd := hub.submitted[1][0].GetUpdateFloatingWindow()
+		require.NotNil(t, upd)
+		assert.InDelta(t, 1.0, upd.GetWidth(), 1e-9)
+		assert.InDelta(t, 1.0, upd.GetHeight(), 1e-9)
+	})
+
+	t.Run("resize rejects pixel-scale and out-of-range dimensions", func(t *testing.T) {
+		state := floatingWindowFixture()
+		hub := &cmdCaptureHub{recordingHub: &recordingHub{layout: state}}
+		startCustomSpawnIPC(t, hub, nil)
+
+		cases := []struct {
+			name string
+			args []string
+			want string
+		}{
+			{"pixel width", []string{"--width", "800"}, "--width"},
+			{"pixel height", []string{"--height", "600"}, "--height"},
+			{"zero width", []string{"--width", "0"}, "--width"},
+			{"width below minimum", []string{"--width", "0.04"}, "--width"},
+			{"width above 1.0", []string{"--width", "1.01"}, "--width"},
+			{"zero height", []string{"--height", "0"}, "--height"},
+			{"height below minimum", []string{"--height", "0.04"}, "--height"},
+			{"height above 1.0", []string{"--height", "1.5"}, "--height"},
+			{"NaN width", []string{"--width", "NaN"}, "--width"},
+			{"Inf height", []string{"--height", "Inf"}, "--height"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				argv := append([]string{"window", "resize", "win-1234"}, tc.args...)
+				f := runControl(t, argv...).requireFailure(t, cli.CodeUsage)
+				assert.Contains(t, f.Message, tc.want)
+			})
+		}
+		assert.Empty(t, hub.submitted)
+	})
 }
