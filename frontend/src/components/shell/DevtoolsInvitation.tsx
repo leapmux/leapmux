@@ -4,6 +4,7 @@ import type { SetupMachine } from '~/lib/devtoolsRepair'
 import Terminal from 'lucide-solid/icons/terminal'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, For, mapArray, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { userClient } from '~/api/clients'
 import { desktopSetupMachine, inspectMachine, workerSetupMachines } from '~/api/devtools'
 import { desktopSetup } from '~/api/platformBridge'
 import { Alert } from '~/components/common/Alert'
@@ -16,11 +17,14 @@ import { openDevtools } from '~/components/shell/UserMenuState'
 import { usePreferences } from '~/context/PreferencesContext'
 import { SETTING_KEY_SHOW_DEVTOOLS_REMINDERS } from '~/generated/contracts/user-settings'
 import { SetupCapabilityState } from '~/generated/proto/leapmux/v1/setup_pb'
+import { AccountStateDomain } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import { createConcurrencyLimit } from '~/lib/concurrencyLimit'
 import { assembleMachines, issueCount, verifiedMachine, VERIFY_MACHINE } from '~/lib/devtoolsRepair'
 import { formatErrorMessage, isAbortError } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { pluralize } from '~/lib/plural'
+import { useAccountStateChanged } from '~/lib/sync/accountStateBus'
+import { getTabInstanceId } from '~/lib/sync/clientId'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
 import * as styles from './DevtoolsInvitation.css'
@@ -66,6 +70,21 @@ export function DevtoolsInvitation(props: InvitationProps) {
   )
 }
 
+// Local dismissal can unmount the invitation immediately. The notification
+// belongs to the signed-in account and must survive that unmount.
+function notifyOtherClients(scopeSignal: AbortSignal) {
+  const scope = currentWorkerTrustScope()
+  if (!scope?.userId || scope.signal !== scopeSignal || scopeSignal.aborted)
+    return
+  void userClient.dismissDevtoolsInvitation({
+    expectedUserId: scope.userId,
+    clientId: getTabInstanceId(),
+  }, { signal: scopeSignal }).catch(() => {
+    if (!scopeSignal.aborted)
+      log.warn('Could not dismiss the developer tools invitation on other clients')
+  })
+}
+
 function DismissReminder(props: { scopeSignal: AbortSignal }) {
   const [confirming, setConfirming] = createSignal(false)
   return (
@@ -91,6 +110,11 @@ function DismissReminderDialog(props: { scopeSignal: AbortSignal, onCancel: () =
   const [saving, setSaving] = createSignal(false)
   const [error, setError] = createSignal('')
 
+  function turnOffOnDevice() {
+    notifyOtherClients(props.scopeSignal)
+    reminders.setBrowser(false)
+  }
+
   async function turnOffForAccount() {
     if (saving())
       return
@@ -101,6 +125,7 @@ function DismissReminderDialog(props: { scopeSignal: AbortSignal, onCancel: () =
       // Keep the dialog open until the Hub confirms the change. An optimistic
       // write would hide both the banner and the dialog before a failure.
       await prefs.updateUserSetting(reminders.protoKey, false)
+      notifyOtherClients(props.scopeSignal)
       if (overridden && !props.scopeSignal.aborted && reminders.browser() === true)
         reminders.setBrowser(null)
     }
@@ -117,8 +142,10 @@ function DismissReminderDialog(props: { scopeSignal: AbortSignal, onCancel: () =
       <form
         onSubmit={(event) => {
           event.preventDefault()
-          if (!saving())
+          if (!saving()) {
+            notifyOtherClients(props.scopeSignal)
             prefs.snoozeDevtoolsReminders()
+          }
         }}
       >
         <section>
@@ -138,7 +165,7 @@ function DismissReminderDialog(props: { scopeSignal: AbortSignal, onCancel: () =
             <Show when={saving()}><Spinner size="xs" /></Show>
             Turn Off for Account
           </button>
-          <button type="button" class="outline" disabled={saving()} onClick={() => reminders.setBrowser(false)}>Turn Off on This Device</button>
+          <button type="button" class="outline" disabled={saving()} onClick={turnOffOnDevice}>Turn Off on This Device</button>
           <button type="submit" disabled={saving()}>Remind Me Later</button>
         </footer>
       </form>
@@ -230,10 +257,26 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
     }
     return new Set(rows.map(row => row.status))
   }, new Set<SetupMachine['status']>())
+  // Dismiss the current inspection results together. A new Worker or a
+  // fresh inspection can still raise a reminder. Keep the repair dots.
+  const [dismissed, setDismissed] = createSignal(new Set<SetupMachine['status']>())
   const target = createMemo(() => {
-    const reminders = machines().map(reminderFor)
+    const reminders = machines().filter(row => !dismissed().has(row.status)).map(reminderFor)
     return reminders.find(item => item?.repair) ?? reminders.find(Boolean)
   })
+  useAccountStateChanged(
+    [AccountStateDomain.DEVTOOLS_INVITATION_DISMISSED],
+    () => currentWorkerTrustScope()?.storageAccount,
+    () => {
+      if (state().kind === 'prompt' && target())
+        setDismissed(new Set(machines().map(row => row.status)))
+    },
+  )
+
+  function review() {
+    notifyOtherClients(scopeSignal)
+    openDevtools(target()?.route)
+  }
 
   let destination: string | undefined
   async function runSetUp() {
@@ -325,7 +368,7 @@ function InvitationSession(props: InvitationProps & { scopeSignal: AbortSignal }
                 fallback={(
                   <>
                     <span class={styles.copy}>Developer tools need setup or repair.</span>
-                    <button type="button" class={styles.actionButton} onClick={() => openDevtools(target()?.route)}>
+                    <button type="button" class={styles.actionButton} onClick={review}>
                       Review…
                     </button>
                   </>

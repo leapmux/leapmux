@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/auth"
 	"github.com/leapmux/leapmux/internal/hub/config"
@@ -53,8 +54,8 @@ type UserServiceDeps struct {
 	// DeviceAuthorizations holds short-lived RFC 8628 device grants in memory.
 	// Nil defaults to a fresh MemoryDeviceAuthorizationStore.
 	DeviceAuthorizations DeviceAuthorizationStore
-	// Broadcaster fans out post-commit account state and user-settings
-	// notifications to connected /ws/userevents subscribers. Optional.
+	// Broadcaster sends account notifications and settings changes to
+	// connected /ws/userevents subscribers. Optional.
 	Broadcaster syncbus.SyncBroadcaster
 }
 
@@ -860,4 +861,22 @@ func (s *UserService) ResetUserSetting(ctx context.Context, req *leapmuxv1.Reset
 		return nil, err
 	}
 	return &leapmuxv1.ResetUserSettingResponse{Value: value}, nil
+}
+
+func (s *UserService) DismissDevtoolsInvitation(ctx context.Context, req *leapmuxv1.DismissDevtoolsInvitationRequest) (*leapmuxv1.DismissDevtoolsInvitationResponse, error) {
+	user, err := settingsUser(ctx, req.GetExpectedUserId())
+	if err != nil {
+		return nil, err
+	}
+	if req.GetClientId() == "" {
+		return nil, connect.NewError(connect.CodeInvalidArgument, "client_id is required")
+	}
+	if err := channelwire.ValidateUserEventsClientID(req.GetClientId()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	publishSync(s.broadcaster, user.ID, syncbus.Notification{
+		AccountDomains:           syncbus.AccountDomainDevtoolsInvitationDismissed,
+		DevtoolsInvitationSender: req.GetClientId(),
+	})
+	return &leapmuxv1.DismissDevtoolsInvitationResponse{}, nil
 }

@@ -22,6 +22,8 @@ enum AccountStateDomain {
   ACCOUNT_STATE_DOMAIN_CREDENTIALS = 2;
   ACCOUNT_STATE_DOMAIN_APPS = 3;
   ACCOUNT_STATE_DOMAIN_ADMIN_SETTINGS = 4;
+  // A live notification only. New clients check their own reminders.
+  ACCOUNT_STATE_DOMAIN_DEVTOOLS_INVITATION_DISMISSED = 5;
 }
 
 message WatchUserRequest {

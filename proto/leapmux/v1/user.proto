@@ -93,6 +93,11 @@ service UserService {
   rpc ResetUserSetting(ResetUserSettingRequest) returns (ResetUserSettingResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_WRITE };
   }
+  // Close the current Developer Tools invitation in the user's other
+  // connected clients. This does not change any reminder preference.
+  rpc DismissDevtoolsInvitation(DismissDevtoolsInvitationRequest) returns (DismissDevtoolsInvitationResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_WRITE };
+  }
   // Session elevation ("sudo mode"). One proven factor admits every
   // sensitive action for a window, and each successful action slides that
   // window forward, so an uninterrupted work session answers one prompt.
@@ -312,6 +317,14 @@ message ResetUserSettingRequest {
 message ResetUserSettingResponse {
   SettingValue value = 1;
 }
+
+message DismissDevtoolsInvitationRequest {
+  string expected_user_id = 1;
+  // The initiating tab's client_id on the user events stream.
+  string client_id = 2;
+}
+
+message DismissDevtoolsInvitationResponse {}
 
 message BeginPasskeyRegistrationRequest {}
 

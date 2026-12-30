@@ -202,3 +202,20 @@ func TestMemoryBroadcasterConcurrentRaceAndContextCancel(t *testing.T) {
 	assert.Empty(t, b.all)
 	b.mu.RUnlock()
 }
+
+func TestMergeDevtoolsDismissals(t *testing.T) {
+	t.Parallel()
+	note := Notification{AccountDomains: AccountDomainProfile}
+	dismiss := func(sender string) {
+		note.Merge(Notification{AccountDomains: AccountDomainDevtoolsInvitationDismissed, DevtoolsInvitationSender: sender})
+	}
+	dismiss("a")
+	dismiss("a")
+	note.Merge(Notification{Domains: DomainWorkers})
+	assert.Equal(t, "a", note.DevtoolsInvitationSender)
+	dismiss("b")
+	dismiss("a")
+	assert.Empty(t, note.DevtoolsInvitationSender)
+	assert.Equal(t, AccountDomainProfile|AccountDomainDevtoolsInvitationDismissed, note.AccountDomains)
+	assert.Equal(t, DomainWorkers, note.Domains)
+}

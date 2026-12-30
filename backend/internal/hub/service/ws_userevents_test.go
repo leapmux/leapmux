@@ -918,6 +918,23 @@ func TestUserEvents_AccountSettingsAndSectionsSync(t *testing.T) {
 
 	prevRev := bootA.GetRev()
 
+	// Dismiss only the other client's invitation. The next frame for
+	// tabA must still be the settings delta below.
+	for _, id := range []string{"", "tabA:prefs", strings.Repeat("a", channelwire.MaxUserEventsClientIDBytes+1)} {
+		_, err := userSvc.DismissDevtoolsInvitation(ownerCtx, &leapmuxv1.DismissDevtoolsInvitationRequest{ClientId: id})
+		require.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err))
+	}
+	_, mismatch := userSvc.DismissDevtoolsInvitation(ownerCtx, &leapmuxv1.DismissDevtoolsInvitationRequest{
+		ExpectedUserId: "other", ClientId: "tabA",
+	})
+	require.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(mismatch))
+	_, dismissErr := userSvc.DismissDevtoolsInvitation(ownerCtx, &leapmuxv1.DismissDevtoolsInvitationRequest{
+		ExpectedUserId: user.ID, ClientId: "tabA",
+	})
+	require.NoError(t, dismissErr)
+	require.Equal(t, leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_DEVTOOLS_INVITATION_DISMISSED,
+		readWatchUserEvent(t, ctx, connB).GetAccountStateChanged().GetDomain())
+
 	// 1. UpdateUserSetting on lane "tabA:prefs" seq=2.
 	_, err := userSvc.UpdateUserSetting(ownerCtx, &leapmuxv1.UpdateUserSettingRequest{
 		Key:         contracts.SettingKeyExpandAgentThoughts,
@@ -1135,6 +1152,23 @@ func TestUserEvents_AccountStateChangedDomainsAndIsolation(t *testing.T) {
 		require.NoError(t, err)
 		return finish.GetPasskey().GetId()
 	}
+
+	// Other accounts never receive a dismissal. An account without
+	// account:read must not receive one either.
+	workspaceOnly := issueScopedAPIBearer(t, st, tv, sessionCache, userBID, "workspace:read")
+	withoutAccount := dialBootstrapped(workspaceOnly)
+	_, err = userClient.DismissDevtoolsInvitation(authedReq(ctx, &leapmuxv1.DismissDevtoolsInvitationRequest{
+		ExpectedUserId: userBID, ClientId: "browser",
+	}, userBSession))
+	require.NoError(t, err)
+	for _, peer := range []*websocket.Conn{userBConn, userBAdminScopeConn} {
+		assert.Equal(t, []leapmuxv1.AccountStateDomain{
+			leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_DEVTOOLS_INVITATION_DISMISSED,
+		}, readAccountDomains(peer, 1))
+	}
+	assertNoUnexpectedAccountEvents(userBUID, withoutAccount, userBConn, userBAdminScopeConn)
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
 
 	// 1. PROFILE update reaches only the owner.
 	_, err = userClient.UpdateProfile(authedReq(ctx, &leapmuxv1.UpdateProfileRequest{

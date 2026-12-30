@@ -164,6 +164,8 @@ This category installs two things on each of your machines:
 
 **Show setup reminders** is on by default for your account. LeapMux shows a banner when a connected machine needs setup or repair. Click × on the banner to pause or turn off reminders.
 
+When you choose **Review…** or confirm a dismissal, the current banner closes in your other connected browsers and desktop apps on the same account. This leaves their device settings unchanged. A new session checks for reminders again.
+
 - **Remind Me Later** hides the banner on this device for 24 hours, even if you reload the page or restart the app. It leaves the switch unchanged.
 - **Turn Off on This Device** changes only this device.
 - **Turn Off for Account** changes the account default and clears the override on this device. Other devices keep their overrides.
