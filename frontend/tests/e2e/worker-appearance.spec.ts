@@ -156,8 +156,7 @@ test.describe('Worker visual identity and customization', () => {
         const workers = sidebarSectionHeader(page, 'workers')
         await expandSidebarSection(workers)
         expect(loadedBrands).toEqual([])
-        const workerId = cssAttributeValue(multiWorker.workers[0]!.id)
-        const row = workers.locator(`[data-testid="worker-row"][data-worker-id="${workerId}"]:visible`)
+        const row = workers.locator(`[data-testid="worker-row"][data-worker-id="${cssAttributeValue(multiWorker.workers[0]!.id)}"]:visible`)
         const icon = row.getByTestId('worker-icon')
         const dialog = page.getByTestId('worker-appearance-dialog')
         for (const [tab, query, label, id] of [

@@ -1286,7 +1286,10 @@ test.describe('SSH hosts (UI and CLI)', () => {
           await openSshRowMenu(section, name)
           await connected.getByTestId('worker-menu-disconnect-ssh').click()
           await expect(row(section).locator('[data-status="disconnected"]')).toBeVisible()
-          await expect.poll(async () => (await listWorkersViaAPI(server.hubUrl, server.adminToken)).find(w => w.id === id)?.online).toBe(false)
+          await retryUntilPass(async () => {
+            const workers = await listWorkersViaAPI(server.hubUrl, server.adminToken)
+            expect(workers.find(worker => worker.id === id)?.online).toBe(false)
+          })
         }
 
         await withExtraClients(browser, server, 1, async ([other]) => {

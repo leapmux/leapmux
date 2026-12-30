@@ -26,7 +26,7 @@ import { collectFiles, frontendRoot, posixRelative } from '~/test-support/source
 /** Surfaces whose anchor text the APP writes. No prompt belongs on these. */
 const FIRST_PARTY: ReadonlySet<string> = new Set([
   'src/components/shell/AboutDialog.tsx',
-  'src/components/shell/TabLauncher.tsx',
+  'src/components/shell/LauncherFooter.tsx',
   'src/components/shell/TipOfTheDay.tsx',
 ])
 
@@ -69,6 +69,22 @@ describe('untrusted anchors', () => {
 
     expect(withAnchors).toContain('src/components/shell/AboutDialog.tsx')
     expect(withAnchors).toContain('src/components/chat/results/webSearchResults.tsx')
+  })
+
+  it('keeps no first-party entry that no longer opens a new tab', () => {
+    const files = collectFiles(srcRoot, {
+      matches: name => name.endsWith('.tsx') && !name.includes('.test.'),
+    })
+    const withAnchors = new Set(
+      files
+        .filter(file => OPENS_NEW_TAB.test(readFileSync(file, 'utf-8')))
+        .map(file => posixRelative(frontendRoot, file)),
+    )
+    const stale = [...FIRST_PARTY].filter(entry => !withAnchors.has(entry))
+    expect(
+      stale,
+      'remove files from FIRST_PARTY once they no longer render a target="_blank" anchor so a future anchor cannot be exempted silently.',
+    ).toEqual([])
   })
 
   // Markdown is the bulk of it, and it sets the mark in the hardening pass
