@@ -61,7 +61,7 @@ function ws(id: string): Workspace {
   return create(WorkspaceSchema, { id })
 }
 
-function mount() {
+function mount(announceReorder?: () => void) {
   return createRoot((dispose) => {
     const workspaceStore = createWorkspaceStore()
     const sectionStore = createSectionStore()
@@ -69,6 +69,7 @@ function mount() {
       workspaceStore,
       sectionStore,
       userId: () => 'usertest',
+      ...(announceReorder && { announceReorder }),
     })
     return {
       workspaceStore,
@@ -303,9 +304,7 @@ describe('useWorkspaceLoader', () => {
       await event
       expect(await archive).toEqual({
         loading: false,
-        error: result === 'failed'
-          ? 'offline'
-          : null,
+        error: null,
         section: result === 'failed'
           ? undefined
           : 'archive',
@@ -333,7 +332,7 @@ describe('useWorkspaceLoader', () => {
     }
   })
 
-  it('accepts a higher revision from an earlier read after a push and ignores a later failure', async () => {
+  it.each([true, false])('ignores a later failure after an earlier read supplies fresher data (push: %s)', async (push) => {
     const { sectionStore, loader, dispose } = mount()
     try {
       await settle()
@@ -343,13 +342,17 @@ describe('useWorkspaceLoader', () => {
       const first = loader.loadSections()
       const second = loader.loadSections()
       const item = (archivedLayoutRev: bigint) => create(SectionItemSchema, { workspaceId: 'a', sectionId: 'archive', position: 'd', archivedLayoutRev })
-      loader.applySectionsDelta([], [item(11n)], 11n)
-      expect(sectionStore.state.items[0]?.archivedLayoutRev).toBe(11n)
+      if (push) {
+        loader.applySectionsDelta([], [item(11n)], 11n)
+        expect(sectionStore.state.items[0]?.archivedLayoutRev).toBe(11n)
+      }
       held.resolve({ rev: 12n, sections: [], items: [item(12n)] })
       await settle()
       expect(sectionStore.state.items[0]?.archivedLayoutRev).toBe(12n)
+      expect(sectionStore.state.loading).toBe(true)
       failure.reject(new Error('lost'))
       await Promise.all([first, second])
+      expect(mockShowWarnToast).not.toHaveBeenCalled()
       expect(sectionStore.state.error).toBeNull()
       expect(sectionStore.state.loading).toBe(false)
     }
@@ -616,6 +619,141 @@ describe('useWorkspaceLoader sections lane clientSeq', () => {
       second.resolve()
       await settle()
       expect(order()).toBe('bacd')
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('keeps uncertain workspace order through a failed read and a reconnect without sections', async () => {
+    const timeout = deferred<void>()
+    const lateReply = deferred<void>()
+    const first = Promise.race([timeout.promise, lateReply.promise])
+    const opposite = deferred<void>()
+    const pending = deferred<void>()
+    mockMoveWorkspace.mockReset().mockReturnValueOnce(first).mockReturnValueOnce(opposite.promise).mockReturnValueOnce(pending.promise)
+    const announce = vi.fn()
+    const { loader, sectionStore, dispose } = mount(announce)
+    try {
+      await settle()
+      const items = (ids: string) => [...ids].map((workspaceId, i) => create(SectionItemSchema, {
+        workspaceId,
+        sectionId: 'live',
+        position: 'dhlt'[i]!,
+      }))
+      const order = () => sectionStore.getItemsForSection('live').map(row => row.workspaceId).join('')
+      const move = (workspaceId: string, anchorWorkspaceId: string, afterAnchor: boolean) => loader.recordPendingWorkspaceMove({
+        workspaceId,
+        sectionId: 'live',
+        anchorWorkspaceId,
+        afterAnchor,
+        archived: false,
+        expectedPinned: false,
+        eligible: () => true,
+        connected: () => false,
+      })
+      loader.applySectionsDelta([], items('abcd'), 10n)
+      move('a', 'b', true)
+      expect(order()).toBe('bacd')
+      mockListSections.mockRejectedValueOnce(new Error('refresh offline'))
+      timeout.reject(new Error('timeout'))
+      await settle()
+      expect(sectionStore.state.error).toContain('refresh offline')
+      expect(order()).toBe('bacd')
+      expect(announce).not.toHaveBeenCalled()
+      loader.applyWorkspacesDelta([...('abcd')].map(ws))
+      expect(order()).toBe('bacd')
+
+      move('a', 'b', false)
+      move('d', 'c', false)
+      expect(order()).toBe('abdc')
+      const covering = deferred<{ sections: Section[], items: SectionItem[], rev: bigint }>()
+      mockListSections.mockReturnValueOnce(covering.promise)
+      opposite.resolve()
+      await settle()
+      const [firstWire, oppositeWire, pendingWire] = mockMoveWorkspace.mock.calls.map(call => call[0])
+      expect(firstWire).toMatchObject({ workspaceId: 'a', anchorWorkspaceId: 'b', afterAnchor: true })
+      expect(oppositeWire).toMatchObject({ workspaceId: 'a', anchorWorkspaceId: 'b', afterAnchor: false })
+      expect(oppositeWire.clientSeq).toBeGreaterThan(firstWire.clientSeq)
+      expect(pendingWire.clientSeq).toBeGreaterThan(oppositeWire.clientSeq)
+      expect(announce).toHaveBeenCalledOnce()
+      loader.applyWorkspacesDelta([...('abcd')].map(ws))
+      expect(order()).toBe('abdc')
+      covering.resolve({ sections: [], items: items('abcd'), rev: 12n })
+      await settle()
+      expect(sectionStore.state.error).toBeNull()
+      expect(order()).toBe('abdc')
+      loader.applySectionsDelta([], items('bacd'), 11n, 0, firstWire.clientSeq)
+      expect(order()).toBe('abdc')
+      // The Hub refuses the old delivery after the opposite move committed.
+      // Its original caller already observed a timeout.
+      lateReply.reject(new ChannelError('rpc', 'sequence already processed', { code: 9 }))
+      await settle()
+      loader.applySectionsDelta([], items('abcd'), 13n, 0, oppositeWire.clientSeq)
+      expect(order()).toBe('abdc')
+      expect(mockMoveWorkspace).toHaveBeenCalledTimes(3)
+      expect(announce).toHaveBeenCalledOnce()
+      mockListSections.mockResolvedValueOnce({ sections: [], items: items('abcd'), rev: 14n })
+      pending.reject(new ChannelError('rpc', 'refused', { code: 9 }))
+      await settle()
+      expect(order()).toBe('abcd')
+      expect(announce).toHaveBeenCalledOnce()
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it.each(['archive first', 'reorder first'])('keeps an independent archive and a confirmed reorder when %s', async (delivery) => {
+    const reorder = deferred<void>()
+    mockMoveWorkspace.mockReset().mockReturnValueOnce(reorder.promise)
+    const announce = vi.fn()
+    const { loader, sectionStore, dispose } = mount(announce)
+    try {
+      await settle()
+      const sections = [
+        create(SectionSchema, { id: 'live', sectionType: SectionType.WORKSPACES_IN_PROGRESS }),
+        create(SectionSchema, { id: 'archive', sectionType: SectionType.WORKSPACES_ARCHIVED }),
+      ]
+      const items = (ids: string, archived = false) => [...ids].map((workspaceId, i) => create(SectionItemSchema, {
+        workspaceId,
+        sectionId: archived && workspaceId === 'c' ? 'archive' : 'live',
+        position: 'dhl'[i]!,
+      }))
+      const order = () => sectionStore.getItemsForSection('live').map(row => row.workspaceId).join('')
+      loader.applySectionsDelta(sections, items('abc'), 10n)
+      loader.recordPendingWorkspaceMove({
+        workspaceId: 'a',
+        sectionId: 'live',
+        anchorWorkspaceId: 'b',
+        afterAnchor: true,
+        expectedPinned: false,
+        archived: false,
+        eligible: () => true,
+        connected: () => true,
+      })
+      expect(order()).toBe('bac')
+      const seq = mockMoveWorkspace.mock.calls[0]![0].clientSeq as bigint
+      if (delivery === 'archive first') {
+        loader.applySectionsDelta(sections, items('abc', true), 11n)
+        expect(order()).toBe('ba')
+        expect(announce).not.toHaveBeenCalled()
+        reorder.resolve()
+        await settle()
+        expect(order()).toBe('ba')
+      }
+      else {
+        loader.applySectionsDelta(sections, items('bac'), 11n, 0, seq)
+        expect(order()).toBe('bac')
+        expect(announce).not.toHaveBeenCalled()
+        reorder.resolve()
+        await settle()
+        expect(order()).toBe('bac')
+      }
+      loader.applySectionsDelta(sections, items('bac', true), 12n, 0, seq)
+      expect(order()).toBe('ba')
+      expect(sectionStore.getSectionForWorkspace('c')).toBe('archive')
+      expect(announce).toHaveBeenCalledOnce()
     }
     finally {
       dispose()

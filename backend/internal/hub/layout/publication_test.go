@@ -44,13 +44,15 @@ func (f *layoutFixture) unarchiveWorkspace(t *testing.T, wsID string) {
 // later.
 func TestPublishTab_RefusesAnArchivedWorkspace(t *testing.T) {
 	t.Parallel()
-	f := newLayoutFixture(t, nil)
+	nudges := &nudgeRecorder{}
+	f := newLayoutFixtureAt(t, ":memory:", nil, layout.WithReconcileNudger(nudges))
 	hosted := agentPublication(f.ws1, "before-the-archive")
 	first, err := f.engine.PublishTab(t.Context(), f.owner, f.worker1, hosted, nil)
 	require.NoError(t, err)
 	require.NotNil(t, first.GetPublished(), first)
 	f.archiveWorkspace(t, f.ws1)
 
+	beforeRefusal := f.layoutState(t)
 	late := agentPublication(f.ws1, "late")
 	refused, err := f.engine.PublishTab(t.Context(), f.owner, f.worker1, late, nil)
 	require.NoError(t, err)
@@ -60,6 +62,8 @@ func TestPublishTab_RefusesAnArchivedWorkspace(t *testing.T) {
 	_, err = f.st.Layout().GetTab(t.Context(), f.owner, "late")
 	require.ErrorIs(t, err, store.ErrNotFound)
 	assert.False(t, f.receiptExists(t, f.worker1, "late"), "the refusal ends with the archive, so the Hub does not store it")
+	assert.Equal(t, beforeRefusal, f.layoutState(t))
+	assert.Empty(t, nudges.workers)
 
 	replayed, err := f.engine.PublishTab(t.Context(), f.owner, f.worker1, hosted, nil)
 	require.NoError(t, err)
@@ -215,6 +219,36 @@ func TestCancelTabPublication_ClosedByWorker(t *testing.T) {
 		}
 	})
 
+	t.Run("a pinned Automation tab stays until the resource is lost", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		ws, root := id.Generate(), id.Generate()
+		require.NoError(t, f.st.Workspaces().Create(t.Context(), store.CreateWorkspaceParams{
+			ID: ws, OwnerUserID: f.owner, RootNodeID: root, ForAutomation: true,
+		}))
+		require.NoError(t, f.st.Layout().UpsertNode(t.Context(), store.UpsertLayoutNodeParams{
+			UserID: f.owner, WorkspaceID: ws, NodeID: root, Kind: leapmuxv1.NodeKind_NODE_KIND_LEAF,
+		}))
+		publication := agentPublication(ws, "automation-agent")
+		placed, err := f.engine.PublishTab(t.Context(), f.owner, f.worker1, publication, nil)
+		require.NoError(t, err)
+		require.NotNil(t, placed.GetPublished(), placed)
+		f.setPinned(t, "automation-agent", true)
+		tab, err := f.st.Layout().GetTab(t.Context(), f.owner, "automation-agent")
+		require.NoError(t, err)
+		require.True(t, tab.Pinned)
+		before := f.layoutState(t)
+		assert.Equal(t, closePinned, f.cancelPublication(t, publication, closedByWorker))
+		current, err := f.st.Layout().GetTab(t.Context(), f.owner, "automation-agent")
+		require.NoError(t, err)
+		assert.Equal(t, tab, current)
+		assert.Equal(t, before, f.layoutState(t))
+
+		assert.Equal(t, closeAdmitted, f.cancelPublication(t, publication, lostResource))
+		_, err = f.st.Layout().GetTab(t.Context(), f.owner, "automation-agent")
+		require.ErrorIs(t, err, store.ErrNotFound)
+	})
+
 	t.Run("a pinned view of another agent refuses nothing", func(t *testing.T) {
 		t.Parallel()
 		f := newLayoutFixture(t, nil)
@@ -254,4 +288,54 @@ func TestCancelTabPublication_ClosedByWorker(t *testing.T) {
 		_, err = f.st.Layout().GetTab(t.Context(), f.owner, "root")
 		require.NoError(t, err)
 	})
+}
+
+func TestPlaceNativeAgentTab_RequiresTheCapturedLeafOnFirstPlacement(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	_, root := f.publishReceiptTab(t, f.worker1, "root-agent")
+	f.seedTab(t, f.ws2, f.ws2Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "anchor", "h", "")
+	f.seedTab(t, f.ws2, f.ws2Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_AGENT, "tail", "t", "")
+	recreate := func(left, right string) uint64 {
+		t.Helper()
+		f.submit(t, splitLeaf(f.ws2Root, left, right))
+		return f.submit(t, &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_CloseTile{CloseTile: &leapmuxv1.CloseTileCommand{
+			TileId: right, ExpectedWorkspaceId: &f.ws2, EnforceExpectedPhysicalTabs: true,
+		}}}).Rev
+	}
+	stale := recreate("old-left", "old-right")
+	current := recreate("new-left", "new-right")
+	require.Greater(t, current, stale)
+	allow := func(context.Context, store.Store, ...string) (bool, error) { return true, nil }
+	for _, prefer := range []bool{false, true} {
+		creation := agentPublication(f.ws2, id.Generate()).Creation
+		placement := creation.Placement
+		placement.Destination = &leapmuxv1.TabPlacement_TileId{TileId: f.ws2Root}
+		placement.Insertion = leapmuxv1.TabInsertion_TAB_INSERTION_AFTER
+		placement.RelativeTabId = "anchor"
+		placement.PreferRelativeTab = prefer
+		placement.ExpectedLeafRev = &stale
+		request := &leapmuxv1.PlaceNativeAgentTabRequest{
+			RootAgentId: root.TabId, Creation: creation,
+			InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}},
+		}
+
+		before := f.graph(t)
+		_, err := f.engine.PlaceNativeAgentTab(t.Context(), f.owner, f.worker1, request, allow)
+		require.ErrorContains(t, err, "destination tile changed")
+		assert.True(t, proto.Equal(before, f.graph(t)))
+		_, err = f.st.Layout().GetNativeAgentLineage(t.Context(), f.owner, creation.TabId)
+		require.ErrorIs(t, err, store.ErrNotFound)
+
+		placement.ExpectedLeafRev = &current
+		accepted, err := f.engine.PlaceNativeAgentTab(t.Context(), f.owner, f.worker1, request, allow)
+		require.NoError(t, err)
+		require.Equal(t, f.ws2Root, accepted.TileId)
+		assert.Greater(t, accepted.Position, "h")
+		assert.Less(t, accepted.Position, "t")
+		row, err := f.st.Layout().GetTab(t.Context(), f.owner, creation.TabId)
+		require.NoError(t, err)
+		assert.Equal(t, root.TabId, row.NativeRootAgentID)
+		assert.Equal(t, before.Rev+1, row.CreatedRev)
+	}
 }

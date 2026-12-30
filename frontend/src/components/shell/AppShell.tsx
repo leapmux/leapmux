@@ -201,6 +201,7 @@ import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
 import { DesktopLayout } from './DesktopLayout'
 import { createDrawerFileOpen } from './drawerFileOpen'
+import { createCheckoutDiscovery } from './fileTabCheckout'
 import { followActiveTabSelection } from './fileTreeSelection'
 import { FloatingWindowLayer } from './FloatingWindowLayer'
 import { GridPopoverHostProvider } from './GridPopoverHost'
@@ -376,6 +377,11 @@ export const AppShell: Component = () => {
       return live
     return [...live.filter(row => !archived?.has(row.id)), ...archivedWorkspaces.rows()]
   })
+  // Section assignments include archived workspaces whose rows have not loaded.
+  const workspaceIds = createMemo<ReadonlySet<string>>(() => new Set([
+    ...workspaceStore.state.workspaces.map(row => row.id),
+    ...sectionStore.assignments().keys(),
+  ]), new Set<string>(), { equals: sameKeys })
 
   // The titles of the workspaces, which the Workers keep and the Hub never sees.
   const workspaceTitles = createWorkspaceTitlesStore({
@@ -626,7 +632,27 @@ export const AppShell: Component = () => {
   onCleanup(onStorageAccountChange(repoGitStore.clearAll))
   const reviewMarks = createReviewMarksStore(repoGitStore)
   useReviewedCheckouts({ tabs: () => tabView.all(), isWorkspaceArchived, repoGit: repoGitStore })
+  const checkoutDiscovery = createCheckoutDiscovery()
+  const canReadCheckoutWorker = (workerId: string) => {
+    const status = workerStreamStatus.status(workerId)
+    return status !== 'disconnected' && status !== 'key_pin_rejected'
+  }
+  let checkoutConnections = new Map<string, boolean>()
+  createEffect(() => {
+    const connections = new Map(workerSection.workers().map(worker => [worker.id, worker.online && canReadCheckoutWorker(worker.id)]))
+    for (const [id, wasReachable] of checkoutConnections) {
+      // A private stream can finish bootstrapping on the channel already
+      // serving directory reads. Invalidate only when that channel is lost.
+      if (wasReachable && !connections.get(id))
+        checkoutDiscovery.invalidate(id)
+    }
+    checkoutConnections = connections
+  })
+  onCleanup(checkoutDiscovery.clear)
+  onCleanup(auth.onAccountEnd(checkoutDiscovery.clear))
+  onCleanup(onStorageAccountChange(checkoutDiscovery.clear))
   const pins = createCheckoutPinsStore({
+    discoverCheckouts: checkoutDiscovery.read,
     repoGit: repoGitStore,
     retryablePinEdits,
     retryPinEdit,
@@ -782,6 +808,7 @@ export const AppShell: Component = () => {
     view: tabView,
     metadata: tabMetadata,
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
+    discoverCheckouts: checkoutDiscovery.read,
     needsOptionCatalog: tab => isTabOnScreen(tab, workspace.activeWorkspaceId(), visibleKeyForTile),
     needsPermissionPresets: tab => controlStore.getRequests(tab.id).some(takesPermissionPreset),
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
@@ -1088,10 +1115,9 @@ export const AppShell: Component = () => {
       return
     if (!hubUserId() || !workspaceStore.state.loaded || workspaceStore.state.loading || workspaceStore.state.error)
       return
-    // The live list lacks the archived workspaces, and a section item places each of them.
     if (!sectionStore.state.loaded || sectionStore.state.error)
       return
-    pruneWorkspaceMru(new Set([...workspaceStore.state.workspaces.map(w => w.id), ...sectionStore.assignments().keys()]))
+    pruneWorkspaceMru(workspaceIds())
   })
 
   // Active workspace object
@@ -1854,7 +1880,7 @@ export const AppShell: Component = () => {
   onCleanup(clearOrders)
   onCleanup(auth.onAccountEnd(clearOrders))
   createEffect(() => {
-    const workspaces = new Set(allWorkspaces().map(row => row.id))
+    const workspaces = workspaceIds()
     for (const [id, entry] of orders) {
       if (!workspaces.has(id)) {
         entry.dispose()
@@ -1878,13 +1904,15 @@ export const AppShell: Component = () => {
       }, {
         synced: isBootstrapped,
         workers: registeredWorkers,
-        online: worker => isWorkerKnownOnline(workerSection.workers(), worker),
+        online: worker => isWorkerKnownOnline(workerSection.workers(), worker) && canReadCheckoutWorker(worker),
         pinsPending: () => pins.pendingAddition(id) || retryablePinEdits().some(edit => edit.workspaceId === id),
         pins: resolvedPins,
         hydrated: tab => tabMetadata.get(tab)?.hydrated === true,
         checkoutRoot: tab => tabMetadata.get(tab)?.checkoutRoot,
         setRoot: (tab, checkoutRoot) => tabMetadata.patch(tab, { checkoutRoot }),
         refreshPins: pins.resolvePins,
+        discoverCheckouts: checkoutDiscovery.read,
+        discoveryGeneration: checkoutDiscovery.generation,
       })
       return { order, dispose }
     })
@@ -2184,8 +2212,13 @@ export const AppShell: Component = () => {
     onCleanup(() => clearTimeout(timer))
   })
 
-  useMetadataSweep(() => layoutState(), tabMetadata, {
+  const unavailableWorkspaceLayouts = createMemo<ReadonlySet<string>>(() => {
+    const layouts = confirmedLayoutState()?.workspaces
+    return new Set([...workspaceIds()].filter(id => !layouts?.[id]))
+  }, new Set<string>(), { equals: sameKeys })
+  useMetadataSweep(layoutState, tabMetadata, {
     isBootstrapped,
+    workspaceLayoutUnavailable: id => unavailableWorkspaceLayouts().has(id),
     onRetire: (retired, ended) => {
       forgetRetiredAgents({
         agentInputQueueStore,
@@ -2263,13 +2296,14 @@ export const AppShell: Component = () => {
       drafts,
     })
 
-  const { move: handleCrossWorkspaceMove } = useCrossWorkspaceMove({
+  const { move: handleCrossWorkspaceMove, canMove: canTransferTab } = useCrossWorkspaceMove({
     getActiveWorkspaceId: () => workspace.activeWorkspaceId(),
     view: tabView,
     selection,
     layoutStore,
     floatingWindowStore,
     focusTile,
+    canWriteWorkspace: isWorkspaceMutatableById,
     announceDetachedLinks: (count) => {
       setTabLocationStatus(count === 0
         ? 'Tab moved.'
@@ -4039,10 +4073,7 @@ export const AppShell: Component = () => {
       get mobileDrawerOpen() { return isMobileLayout() && (mobileOverlay() === 'left' || mobileOverlay() === 'right') },
       get closingKeys() { return tabOps.closingTabKeys() },
     },
-    // Tile order for sidebar leaf ordering. No active/inactive fork: every
-    // workspace's tree is in the projection. Returns `[]` when no layout is
-    // projected yet (the layout bootstrap hasn't landed); the tree then sorts
-    // by pinned state, and then by position.
+    // Tiles and both sidebar copies share the workspace's tab order.
     getWorkspaceTabOrder,
     branchActions,
     reviewDebtActions,
@@ -4254,19 +4285,25 @@ export const AppShell: Component = () => {
               const target = tabView.get(anchor)
               const result = kind === 'location'
                 ? order.locations?.move(key, anchor, after)
-                : source && target && order.row(key)?.siblings.includes(anchor)
+                : source && target && order.reorderPeers(key)?.includes(anchor)
                   ? submitTabOrder(workspaceId, source.id, target.id, after)
                   : undefined
               if (!result) {
                 setTabLocationStatus('The rows changed. Try moving the row again.')
                 return
               }
+              setSidebarFocusRequest(kind === 'tab'
+                ? { workspaceId, tabKey: key, focus: true }
+                : { workspaceId, tabKey: null, placeKey: key, focus: true })
               void result.then((outcome) => {
                 if (current() && outcome.kind === 'committed')
                   setTabLocationStatus(kind === 'location' ? 'Location moved.' : 'Tab moved.')
               })
             }}
             onCrossWorkspaceMove={handleCrossWorkspaceMove}
+            canTransfer={(source, key, target) => target === undefined
+              ? liveWorkspaces().some(ws => canTransferTab(ws.id, key, source))
+              : canTransferTab(target, key, source)}
             createReparentEligibility={(workspaceId, key) => {
               const tab = tabView.get(key)
               const state = layoutState()

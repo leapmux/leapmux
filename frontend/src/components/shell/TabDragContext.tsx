@@ -2,7 +2,7 @@ import type { Accessor, JSX } from 'solid-js'
 import type { SidebarDropIntent } from './sidebarDropIntent'
 import type { WorkspaceTabOrder } from '~/components/workspace/workspaceTabOrder'
 import { useDragDropContext } from '@thisbeyond/solid-dnd'
-import { createMemo, createSignal, onCleanup, useContext } from 'solid-js'
+import { batch, createMemo, createSignal, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { locationSortOrder, tabSortOrder } from '~/components/workspace/workspaceListState'
 import { createStableContext } from '~/lib/createStableContext'
 import { clippedText } from '~/styles/shared.css'
@@ -121,6 +121,8 @@ interface TabDragState {
   draggedLocation: () => string | undefined
   sourceWorkspaceId: () => string | null
   parentDropId: () => string | null
+  workspaceDropId: () => string | undefined
+  canStartTab: (workspaceId: string, key: string) => boolean
   intent: Accessor<SidebarDropIntent | undefined>
   reorder: (workspaceId: string, kind: 'tab' | 'location', key: string, anchor: string, after: boolean) => void
 }
@@ -139,6 +141,7 @@ export function useTabDrag(): TabDragState {
 }
 
 interface TabDragProviderProps {
+  canTransfer?: (sourceWorkspaceId: string, tabKey: string, targetWorkspaceId?: string) => boolean
   onCrossWorkspaceMove?: (targetWorkspaceId: string, tabKey: string, sourceWorkspaceId: string) => void
   onReparent?: (workspaceId: string, tabKey: string, parentId: string) => void
   createReparentEligibility?: (workspaceId: string, tabKey: string) => ((parentId: string) => boolean) | undefined
@@ -161,21 +164,41 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   const draggedTabKey = () => source()?.kind === 'tab' ? source()!.key : null
   const sourceWorkspaceId = () => source()?.workspaceId ?? null
   const hit = () => props.sectionDrag.hit()
+  const targetRow = createMemo(hit, undefined, { equals: (a, b) => a?.id === b?.id && a?.tabKey === b?.tabKey })
   const eligibility = createMemo(() => {
     const item = source()
     return item?.kind === 'tab' && !item.archived ? props.createReparentEligibility?.(item.workspaceId, item.key) : undefined
   })
+  function canStartTab(workspaceId: string, key: string) {
+    const order = props.getOrder(workspaceId)
+    if (tabSortOrder().key === 'manual' && (order.reorderPeers(key)?.length ?? 0) > 1)
+      return true
+    if (props.archived(workspaceId))
+      return false
+    if (props.onCrossWorkspaceMove && props.canTransfer?.(workspaceId, key))
+      return true
+    const check = props.onReparent && props.createReparentEligibility?.(workspaceId, key)
+    if (!check)
+      return false
+    if (check(''))
+      return true
+    for (const candidate of order.tabs()) {
+      const id = candidate.slice(candidate.indexOf(':') + 1)
+      if (candidate !== key && check(id))
+        return true
+    }
+    return false
+  }
   function membership(workspaceId: string, kind: DragSource['kind'], key: string) {
     const order = props.getOrder(workspaceId)
     if (kind === 'location')
       return order.locations?.movable(key) ? key : ''
     const row = order.row(key)
-    return row ? JSON.stringify([row.parent, row.place, row.pinned]) : ''
+    return row ? JSON.stringify([row.parent, row.place, row.pinned, row.known]) : ''
   }
-  const intent = createMemo<SidebarDropIntent | undefined>(() => {
-    const item = source()
-    const target = hit()
-    if (!item || !target)
+  const capturedTarget = createMemo(() => {
+    const target = targetRow()
+    if (!source() || !target)
       return
     const workspace = target.id.startsWith(WORKSPACE_DROP_PREFIX)
     const place = target.id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
@@ -184,28 +207,49 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return
     const { workspaceId, parentId } = endpoint
     const anchor = place ? target.id.slice(SIDEBAR_TOP_LEVEL_PREFIX.length + workspaceId.length + 1) : target.tabKey ?? ''
+    const kind = workspace ? 'workspace' as const : place ? 'location' as const : 'tab' as const
+    return untrack(() => ({
+      kind,
+      workspaceId,
+      parentId,
+      anchor,
+      archived: props.archived(workspaceId),
+      membership: kind === 'workspace' ? undefined : membership(workspaceId, kind, anchor),
+    }))
+  })
+  const intent = createMemo<SidebarDropIntent | undefined>(() => {
+    const item = source()
+    const target = hit()
+    const captured = capturedTarget()
+    if (!item || !target || !captured)
+      return
+    const { workspaceId, parentId, anchor, kind } = captured
     const order = props.getOrder(item.workspaceId)
+    const archived = props.archived(workspaceId)
     if (target.replaced || !item.membership || item.archived !== props.archived(item.workspaceId)
-      || item.membership !== membership(item.workspaceId, item.kind, item.key)) {
+      || item.membership !== membership(item.workspaceId, item.kind, item.key)
+      || captured.archived !== archived
+      || (kind !== 'workspace' && captured.membership !== membership(workspaceId, kind, anchor))) {
       return { kind: 'blocked', reason: 'The row changed. Try moving it again.' }
     }
     const siblings = item.kind === 'location'
       ? !!order.locations?.movable(anchor)
-      : !!order.row(item.key)?.siblings.includes(anchor)
+      : !!order.reorderPeers(item.key)?.includes(anchor)
     return resolveSidebarDropIntent({
       source: item.kind,
-      target: workspace ? 'workspace' : place ? 'location' : 'tab',
+      target: kind,
       workspaceId,
       anchor,
       parentId,
       fraction: target.fraction,
-      archived: item.archived || props.archived(workspaceId),
+      archived: item.archived || archived,
       sameWorkspace: workspaceId === item.workspaceId,
       sameRow: item.key === anchor,
       siblings,
       manual: (item.kind === 'tab' ? tabSortOrder() : locationSortOrder()).key === 'manual',
       canParent: !!parentId && !!eligibility()?.(parentId),
       canDetach: !!eligibility()?.(''),
+      canTransfer: !!props.onCrossWorkspaceMove && !!props.canTransfer?.(item.workspaceId, item.key, workspaceId),
     })
   })
   const parentDropId = createEligibleParentDropId(() => {
@@ -216,6 +260,10 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
   const reorder: TabDragState['reorder'] = (workspaceId, kind, key, anchor, after) => {
     if ((kind === 'tab' ? tabSortOrder() : locationSortOrder()).key !== 'manual') {
       props.announce('Choose Manual to reorder these rows.')
+      return
+    }
+    if (kind === 'tab' && !props.getOrder(workspaceId).reorderPeers(key)?.includes(anchor)) {
+      props.announce('Choose a sibling in a known group with the same pin state.')
       return
     }
     props.onReorder(workspaceId, kind, key, anchor, after)
@@ -246,13 +294,21 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       return
     const { workspaceId, tabKey: key } = parsed
     const kind = location ? 'location' : 'tab'
+    if (kind === 'tab' && !canStartTab(workspaceId, key))
+      return
     setSource({ key, kind, workspaceId, archived: props.archived(workspaceId), membership: membership(workspaceId, kind, key) })
   }))
-  onCleanup(section.addExternalDragHandler(({ draggable, droppable }) => {
+  onCleanup(section.addExternalDragHandler(({ draggable, droppable }) => batch(() => {
     const item = source()
     const action = intent()
     setSource(undefined)
-    if (!draggable || !droppable || !item || !action)
+    if (!draggable || !item || !action)
+      return
+    if (action.kind === 'blocked') {
+      props.announce(action.reason)
+      return
+    }
+    if (!droppable)
       return
     const { workspaceId, key, kind } = item
     switch (action.kind) {
@@ -267,15 +323,16 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
       case 'transfer':
         props.onCrossWorkspaceMove?.(action.workspaceId, key, workspaceId)
         break
-      case 'blocked':
-        props.announce(action.reason)
-        break
     }
-  }))
+  })))
   onCleanup(section.addExternalOverlayRenderer((draggable) => {
     if (!draggable || !source())
       return null
-    return renderSidebarTabOverlay(<>{preview(String(draggable.data.title || 'Tab'))}</>)
+    return (
+      <Show when={section.pointerInScroller()}>
+        {renderSidebarTabOverlay(<>{preview(String(draggable.data.title || 'Tab'))}</>)}
+      </Show>
+    )
   }))
   /* oxlint-enable solid/reactivity */
   const value: TabDragState = {
@@ -283,6 +340,14 @@ function DelegatingTabDragProvider(props: TabDragProviderProps & { sectionDrag: 
     draggedLocation: () => source()?.kind === 'location' ? source()?.key : undefined,
     sourceWorkspaceId,
     parentDropId,
+    workspaceDropId: () => {
+      const action = intent()
+      const id = hit()?.id
+      return (action?.kind === 'transfer' || action?.kind === 'detach') && id?.startsWith(WORKSPACE_DROP_PREFIX)
+        ? id.slice(WORKSPACE_DROP_PREFIX.length)
+        : undefined
+    },
+    canStartTab,
     intent,
     reorder,
   }

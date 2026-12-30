@@ -54,6 +54,9 @@ vi.mock('~/components/common/DropdownMenu', () => ({
       </Show>
     )
   },
+  DropdownMenuSectionHeader(props: any) {
+    return <div>{props.children}</div>
+  },
   DropdownMenuItemContent(props: any) {
     return (
       <>
@@ -84,6 +87,37 @@ vi.mock('~/components/common/DropdownMenu', () => ({
 }))
 
 describe('TabContextMenu', () => {
+  it('updates an open tile submenu and moves the clicked inactive tab', () => {
+    const source: Tab = { id: 'clicked', type: TabType.AGENT, workspaceId: 'inactive', tileId: 'source' }
+    const [tiles, setTiles] = createSignal(['empty', 'floating'])
+    const [title, setTitle] = createSignal('Workspace A')
+    const move = vi.fn()
+    // oxlint-disable-next-line solid/reactivity -- the menu reads destinations reactively while open
+    const destinations = vi.fn((tab: Tab) => tiles().map(tileId => ({
+      tileId,
+      label: tileId === 'floating' ? 'Floating window 1' : 'Right tile',
+      detail: tileId === 'floating' ? 'Existing tab' : 'Empty',
+      workspaceTitle: title(),
+      move: () => move(tab, tileId),
+    })))
+    const [archived, setArchived] = createSignal(false)
+    render(() => <TabContextMenu {...sharedTabMenuActions(source, { destinations }, archived())} />)
+    captured.onBeforeToggle?.(true)
+    fireEvent.click(screen.getByTestId('tab-menu-move-to-tile'))
+    expect(screen.getByText('Workspace A')).toBeInTheDocument()
+    expect(screen.getByRole('menuitem', { name: 'Right tile Empty' })).toHaveAttribute('data-tile-destination', 'empty')
+    setTitle('Renamed while open')
+    setTiles(['floating'])
+    expect(screen.queryByText('Workspace A')).toBeNull()
+    expect(screen.getByText('Renamed while open')).toBeInTheDocument()
+    expect(screen.queryByText('Right tile')).toBeNull()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Floating window 1 Existing tab' }))
+    expect(move).toHaveBeenCalledExactlyOnceWith(source, 'floating')
+    expect(destinations.mock.calls.every(([tab]) => tab === source)).toBe(true)
+    setArchived(true)
+    expect(screen.queryByTestId('tab-menu-move-to-tile')).toBeNull()
+  })
+
   it('keeps one restart row after Fork for the clicked nested root', () => {
     const run = vi.fn()
     const [pending, setPending] = createSignal(false)

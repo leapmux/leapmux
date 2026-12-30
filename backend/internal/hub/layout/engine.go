@@ -496,7 +496,7 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 			// Steps 2 & 3: collect affected workspaces and artifact viewers for
 			// non-replayed commands, then acquire locks in strict sorted order:
 			// user_sync_heads (held) -> sorted workspaces -> sorted artifact_viewer_lifetimes.
-			wsIDs, artifactTabIDs, err := execCtx.collectLockTargets(ctx, input.Commands, pending)
+			wsIDs, artifactTabIDs, invalidReferences, err := execCtx.collectLockTargets(ctx, input.Commands, pending)
 			if err != nil {
 				return layoutTxResult{}, err
 			}
@@ -537,7 +537,11 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 					if relativeOrder(env) {
 						orderSeq = env.ClientSeq
 					}
-					outcome, err = execCtx.executeOne(ctx, env)
+					if rejected, invalid := invalidReferences[i]; invalid {
+						outcome = rejected
+					} else {
+						outcome, err = execCtx.executeOne(ctx, env)
+					}
 				}
 				if err != nil {
 					return layoutTxResult{}, err

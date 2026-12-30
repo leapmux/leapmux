@@ -13,7 +13,7 @@ import type { Tab } from '~/stores/tab.types'
 import type { WorkspaceTitlesStore } from '~/stores/workspaceTitles.store'
 import { createSignal } from 'solid-js'
 import { workspaceClient } from '~/api/clients'
-import { deleteAutomation, deleteOnMachines, failureText, offlineText, renameAutomation } from '~/components/automation/automationActions'
+import { deleteAutomation, deleteOnMachines, failureText, isAutomationDeleting, offlineText, renameAutomation } from '~/components/automation/automationActions'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { machineName } from '~/components/memory/memoryNames'
 import { anchorInGroup } from '~/components/workspace/workspaceGroups'
@@ -632,25 +632,30 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
 
   const isPinned = (workspaceId: string) => props.workspaces().find(w => w.id === workspaceId)?.pinned ?? false
 
-  function reorderWorkspace(wsId: string, sectionId: string, targetId: string, groupRows?: WorkspaceRowDragData['groupRows']) {
-    if (!canReorderWithinSection(sectionId) || wsId === targetId)
+  const workspaceDeleting = (id: string) => {
+    const automation = automationOf(id)
+    return automation && isAutomationDeleting(automation.automationId)
+  }
+
+  function reorderWorkspace(wsId: string, sectionId: string, targetId: string, data: WorkspaceRowDragData) {
+    const scope = data.scope()
+    if (!scope || !canReorderWithinSection(sectionId) || wsId === targetId)
       return
-    const items = listItems(sectionId)
-    const from = items.findIndex(item => item.workspaceId === wsId)
-    const to = items.findIndex(item => item.workspaceId === targetId)
+    const { peers, group, pinned: expectedPinned, archived } = scope
+    const from = peers.indexOf(wsId)
+    const to = peers.indexOf(targetId)
     if (from < 0 || to < 0)
       return
-    const group = groupRows?.()
-    const anchor = group ? anchorInGroup(group, wsId, targetId) : { anchorWorkspaceId: targetId, afterAnchor: from < to }
+    const anchor = group ? anchorInGroup(peers, wsId, targetId) : { anchorWorkspaceId: targetId, afterAnchor: from < to }
     if (!anchor)
       return
-    const expectedPinned = isPinned(wsId)
-    const archived = isWorkspaceArchived(wsId)
     const eligible = () => {
-      const live = groupRows?.()
-      const valid = (id: string) => props.workspaces().some(row => row.id === id && row.pinned === expectedPinned)
-        && store.assignments().has(id) && isWorkspaceArchived(id) === archived
-        && (group ? live?.includes(id) === true : !live)
+      const live = data.groupRows()
+      const items = listItems(sectionId)
+      const valid = (id: string) => props.workspaces().some(row => row.id === id)
+        && isPinned(id) === expectedPinned && !workspaceDeleting(id) && isWorkspaceArchived(id) === archived
+        && items.some(item => item.workspaceId === id)
+        && data.liveGroup(id) === group && (group === undefined || live?.includes(id) === true)
       return canReorderWithinSection(sectionId) && valid(wsId) && valid(targetId) && valid(anchor.anchorWorkspaceId)
     }
     if (eligible()) {
@@ -677,7 +682,11 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       return
 
     const wsId = dragId.slice(3)
-    const fromSectionId = draggable.data?.sectionId as string
+    const data = draggable.data as WorkspaceRowDragData
+    const fromSectionId = data?.sectionId
+    const scope = data?.scope?.()
+    if (!scope || workspaceDeleting(wsId) || isWorkspaceArchived(wsId) !== scope.archived)
+      return
 
     let targetSectionId: string
     let position: string
@@ -688,7 +697,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
       targetSectionId = droppable.data?.sectionId as string
 
       if (fromSectionId === targetSectionId) {
-        reorderWorkspace(wsId, targetSectionId, targetWsId, draggable.data?.groupRows as WorkspaceRowDragData['groupRows'] | undefined)
+        reorderWorkspace(wsId, targetSectionId, targetWsId, data)
         return
       }
       const items = listItems(targetSectionId)

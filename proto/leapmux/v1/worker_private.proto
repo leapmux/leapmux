@@ -270,6 +270,16 @@ message CheckoutPinLocation {
   CheckoutPinState state = 3;
   // The first identity check that failed, for display to the owner.
   string mismatch = 4;
+  // Present for a verified checkout when the caller has Git read access.
+  CheckoutPinGitDetails git = 5;
+}
+message CheckoutPinGitDetails {
+  string repo_root = 1;
+  string repo_label = 2;
+  string branch_name = 3;
+  string origin_url = 4;
+  string repository_key = 5;
+  bool is_worktree = 6;
 }
 enum CheckoutPinState {
   CHECKOUT_PIN_STATE_UNSPECIFIED = 0;

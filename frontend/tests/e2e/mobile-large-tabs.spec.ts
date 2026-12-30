@@ -16,7 +16,7 @@ import { measureLocationMoves } from './helpers/locationMeasurements'
 import { measureProtocolAction, observeProtocol, protocolActionStatistics, protocolSummary } from './helpers/protocolMetrics'
 import { holdStorageHydrationUntilCheckpointRead, readEntry, waitForStoredEntry, writeEntry } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { COARSE_POINTER_METRICS } from './helpers/touch'
+import { COARSE_POINTER_METRICS, PHONE_METRICS } from './helpers/touch'
 import { loginViaToken, openWorkspace, sidebarLeaves, workspaceChildren } from './helpers/ui'
 
 test.use(COARSE_POINTER_METRICS)
@@ -300,6 +300,8 @@ test('keeps a large mobile tab list small while navigating to either end', async
 })
 
 test('measures checkout discovery and compact layout across 2,000 directories', async ({ page, emptyWorkspace, leapmuxServer }, info) => {
+  // Use the same full phone viewport for both directory populations.
+  await page.setViewportSize(PHONE_METRICS.viewport)
   const { hubUrl, adminToken, workerId } = leapmuxServer
   const { workspaceId } = emptyWorkspace
   const channel = await getTestChannel(hubUrl, adminToken)
@@ -337,5 +339,5 @@ test('measures checkout discovery and compact layout across 2,000 directories', 
   await expect(page.getByTestId('file-viewer-content').getByText('test', { exact: true }).filter({ visible: true }).first()).toBeVisible()
   await expect.poll(async () => (await protocolSummary(page)).contentMs).toBeGreaterThan(0)
   await expect.poll(async () => (await protocolSummary(page)).checkoutResults).toBe(ids.length)
-  await measureLocationMoves(page, info, leapmuxServer, workspaceId, ids.length)
+  await measureLocationMoves(page, info, leapmuxServer, workspaceId, cli, ids)
 })

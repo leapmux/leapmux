@@ -33,6 +33,7 @@ export {
 
 export {
   applyLayoutCommand,
+  applyLayoutReceipt,
   buildChildrenIndex,
   canParentTab,
   canParentTabType,

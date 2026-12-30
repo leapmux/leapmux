@@ -4,6 +4,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { LayoutRecordsSchema, LayoutSyncSchema } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import * as storage from '~/lib/browserStorage'
+import { orderedLayoutRecords } from '~/test-support/orderedLayoutRecords'
 import { rehydrateTestStorageAccount, useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
 import { createLayoutCheckpointStream, handOffLayoutCheckpoint, loadLayoutCheckpoint, saveLayoutCheckpoint } from './layoutCheckpoint'
@@ -63,6 +64,34 @@ describe('layout checkpoints', () => {
     saveLayoutCheckpoint(TEST_ACCOUNT, graph('D', 'n'.repeat(2 * 1024 * 1024)))
     await storage.flushStorageWrites()
     expect(await loadLayoutCheckpoint(TEST_ACCOUNT)).toBeUndefined()
+  })
+
+  it.each([[3, 1, 2], []].map(order => ({ order })))('resumes a stored workspace with location order $order', async ({ order }) => {
+    await rehydrateTestStorageAccount(TEST_ACCOUNT)
+    const first = create(LayoutSyncSchema, { userId: TEST_USER_ID, rev: 11n, snapshotId: 'A'.repeat(48) })
+    const initial = applyLayoutRecords(first, orderedLayoutRecords(order), TEST_USER_ID)
+    saveLayoutCheckpoint(TEST_ACCOUNT, initial)
+    await storage.flushStorageWrites()
+    const candidate = await loadLayoutCheckpoint(TEST_ACCOUNT)
+    expect(candidate?.baseline).toEqual(initial)
+    handOffLayoutCheckpoint(candidate)
+    const stream = createLayoutCheckpointStream()
+    try {
+      const baseline = stream.beginAttempt(TEST_ACCOUNT).baseline!
+      const next = create(LayoutSyncSchema, { ...first, rev: 12n, baseId: first.snapshotId, snapshotId: 'B'.repeat(48) })
+      const records = orderedLayoutRecords(order, true)
+      const patch = create(LayoutRecordsSchema, { groups: [records.groups[1]!] })
+      const resumed = applyLayoutRecords(next, patch, TEST_USER_ID, baseline)
+      expect(resumed).toEqual(applyLayoutRecords({ ...next, baseId: '' }, records, TEST_USER_ID))
+      expect(resumed.state.workspaces.workspace).toMatchObject({
+        locationsArranged: true,
+        locationRanks: records.workspaces[0]!.locationRanks.map(rank => ({ workerId: rank.workerId, locationId: rank.locationId })),
+      })
+      expect(() => applyLayoutRecords({ ...next, baseId: 'C'.repeat(48) }, patch, TEST_USER_ID, baseline)).toThrow('Invalid layout update')
+    }
+    finally {
+      stream.dispose()
+    }
   })
 
   it('drops an unconfirmed candidate if a failed dial retries at its expiry', async () => {

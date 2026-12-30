@@ -1,22 +1,26 @@
 import type { AgentTab } from '~/stores/tab.types'
+import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it } from 'vitest'
 import { useTileMove } from '~/components/shell/useTileMove'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { getLayoutBridge, setLayoutBridge } from '~/lib/layout'
+import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { LayoutCommandCommittedSchema, LayoutCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { getLayoutBridge, projectLayoutCommand, setLayoutBridge } from '~/lib/layout'
 import { tabKey } from '~/stores/tab.helpers'
-import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
+import { buildCloseFloatingWindowCommand, buildCloseTileCommand } from '~/stores/tileOps'
+import { settle } from '~/test-support/async'
+import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 
 afterEach(() => setLayoutBridge(null))
 
 describe('useTileMove.moveTabToTile', () => {
   function setup() {
-    installTestLayoutBridge({ rootTileId: 'root-leaf' })
+    const harness = installTestLayoutBridge({ rootTileId: 'root-leaf' })
     const stores = createTestTabStores('ws-test')
     const floatingWindowStore = createTestFloatingWindowStore()
     const ops = useTileMove({ ...stores, floatingWindowStore })
-    return { ...stores, floatingWindowStore, ops }
+    return { ...stores, floatingWindowStore, ops, harness }
   }
 
   /**
@@ -197,6 +201,60 @@ describe('useTileMove.moveTabToTile', () => {
       dispose()
     })
   })
+
+  it.each(['reused', 'still split', 'removed', 'transferred'] as const)('rechecks a confirmed destination that was %s after dispatch', scenario => createRoot(async (dispose) => {
+    try {
+      const { harness, view, layoutStore, floatingWindowStore, ops } = setup()
+      seedWorkspace(harness, 'other', 'other-root')
+      const { tileId, windowId } = floatingWindowStore.addWindow()!
+      harness.ackPending()
+      const tab = place(view, 'moving', rootTile(layoutStore), 'n')
+      let deliver!: () => void
+      harness.onCommit = command => new Promise((resolve) => {
+        deliver = () => {
+          expect(command.expectedLeaves).toEqual([])
+          const actual = projectLayoutCommand(harness.confirmedState, command)
+          expect(actual.accepted).toBe(scenario === 'reused')
+          resolve(actual.accepted
+            ? { kind: 'committed', value: create(LayoutCommandCommittedSchema, { effects: actual.effects! }) }
+            : { kind: 'rejected', reason: 'The destination is unavailable' })
+        }
+      })
+      ops.moveTabToTile(tab, tileId)
+      expect(view.getAgentTab(tab.id)?.tileId).toBe(tileId)
+      if (scenario === 'transferred') {
+        harness.applyRemoteCommand(create(LayoutCommandSchema, {
+          kind: { case: 'updateFloatingWindow', value: { windowId, workspaceId: 'other' } },
+        }))
+      }
+      else if (scenario === 'removed') {
+        harness.applyRemoteCommand(buildCloseFloatingWindowCommand(windowId))
+      }
+      else {
+        const split = create(LayoutCommandSchema, {
+          kind: {
+            case: 'splitTile',
+            value: {
+              tileId,
+              direction: SplitDirection.HORIZONTAL,
+              childAId: 'left',
+              childBId: 'right',
+              ratios: [0.5, 0.5],
+            },
+          },
+        })
+        harness.applyRemoteCommand(split)
+        if (scenario === 'reused')
+          harness.applyRemoteCommand(buildCloseTileCommand(harness.confirmedState, 'left'))
+      }
+      deliver()
+      await settle()
+      expect(view.getAgentTab(tab.id)?.tileId).toBe(scenario === 'reused' ? tileId : 'root-leaf')
+    }
+    finally {
+      dispose()
+    }
+  }))
 
   // `Tab.tileId` is optional in the base type even though every tab the
   // projection assembles has one, so a caller can still hand this helper an

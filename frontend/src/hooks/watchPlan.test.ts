@@ -2,6 +2,7 @@ import type { Tab } from '~/stores/tab.types'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WatchRejectionReason, WatchReplayMode } from '~/generated/proto/leapmux/v1/watch_pb'
+import { setLayoutBridge } from '~/lib/layout'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import {
   agentWatchEntry,
@@ -442,6 +443,7 @@ describe('shouldRetryRejection', () => {
 
 describe('createVisibleTileSelection', () => {
   it.each([TabType.AGENT, TabType.TERMINAL])('excludes the tab of type %i behind a promoted draft', (type) => {
+    setLayoutBridge(null)
     const drafts = createDraftTabStore()
     const draft = drafts.openDraft({ workspaceId: 'ws', tileId: 'right' })
     const active = type === TabType.AGENT ? agent({ tileId: 'root' }) : terminal({ tileId: 'root' })

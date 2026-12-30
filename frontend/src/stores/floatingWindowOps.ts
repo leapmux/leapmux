@@ -1,6 +1,6 @@
 import type { DraftTabStore } from './draftTabs.store'
 import type { Tab } from './tab.types'
-import type { LayoutBridge } from '~/lib/layout'
+import type { LayoutBridge, LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import {
   AddFloatingWindowCommandSchema,
@@ -17,6 +17,7 @@ export function emitAddFloatingWindow(
   geometry: { x: number, y: number, width: number, height: number, opacity?: number },
   initialTab?: Tab,
   drafts?: DraftTabStore,
+  onSettled?: (outcome: LayoutCommandOutcome) => void,
 ): { windowId: string, rootTileId: string } | null {
   const wsId = bridge.workspaceId()
   if (!wsId)
@@ -53,7 +54,7 @@ export function emitAddFloatingWindow(
     const projected = projectLayoutCommand(state, cmd)
     if (!projected.accepted)
       return null
-    submitLayout(bridge, cmd, drafts, new Map(projected.effects?.promotions.map(p => [p.fromTileId, p.toTileId])))
+    submitLayout(bridge, cmd, drafts, new Map(projected.effects?.promotions.map(p => [p.fromTileId, p.toTileId])), onSettled)
   }
   else {
     bridge.enqueue(cmd)

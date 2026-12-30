@@ -521,7 +521,7 @@ export interface TabItemOps {
   canReopenClosedTab?: (workspaceId: string) => boolean
   onRevealSource?: (tab: Tab) => void
   onLocateTab?: (tab?: Tab) => void
-  sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, focus: boolean, rename?: boolean | undefined } | undefined
+  sidebarFocusRequest?: { workspaceId: string, tabKey: string | null, placeKey?: string, focus: boolean, rename?: boolean | undefined } | undefined
   onSidebarRevealHandled?: () => void
   sidebarTabReveal?: SidebarTabRevealRequest | undefined
   onSidebarTabRevealHandled?: (revision: number) => void

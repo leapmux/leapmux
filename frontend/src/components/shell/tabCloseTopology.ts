@@ -42,6 +42,8 @@ export interface StructuralClosePlan {
   projectedPromotions?: ReadonlyMap<string, string>
   onCommitted?: ((promotions?: Map<string, string>) => void) | undefined
   onMove?: (() => void) | undefined
+  prepareClose?: (() => Promise<boolean>) | undefined
+  deferDraftRelocation?: (() => (() => void) | undefined) | undefined
 }
 
 export interface StructuralClose {
@@ -398,9 +400,18 @@ export async function commitTabTopology(
     if (result.kind === 'committed' && getLayoutBridge() === bridge && closeState()?.userId === topologyAccount)
       structure.onCommitted?.(new Map(effects?.promotions.map(p => [p.fromTileId, p.toTileId])))
   })
-  const response = projected
-    ? await bridge.commit(cmd, { ...projected, reportRejection: false })
-    : await bridge.submitConfirmed(cmd)
+  const releaseDrafts = structure?.deferDraftRelocation?.()
+  let response: Awaited<ReturnType<typeof bridge.commit>>
+  try {
+    response = projected
+      ? await bridge.commit(cmd, { ...projected, reportRejection: false })
+      : await bridge.submitConfirmed(cmd)
+    if (response.kind === 'committed' && !projected && getLayoutBridge() === bridge && closeState()?.userId === topologyAccount)
+      structure?.onCommitted?.()
+  }
+  finally {
+    releaseDrafts?.()
+  }
   if (response.kind !== 'committed') {
     const rejectedReason = response.kind === 'rejected'
       && typeof response.reason === 'object'
@@ -422,8 +433,6 @@ export async function commitTabTopology(
   }
   if (getLayoutBridge() !== bridge || closeState()?.userId !== topologyAccount)
     return { status: 'unknown' as const, error: 'The account changed before the close result arrived.' }
-  if (!projected)
-    structure?.onCommitted?.()
   const ordinary = new Set(topology.ordinary.map(tab => tab.tabId))
   const results = new Map(tabs.map(tab => [
     tab.id,

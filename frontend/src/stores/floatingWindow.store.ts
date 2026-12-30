@@ -2,7 +2,7 @@ import type { DraftTabStore } from './draftTabs.store'
 import type { GridAxis, LayoutNodeLocal, SplitOrientation } from './layout.store'
 import type { LayoutOwner } from './layoutOwner'
 import type { Tab } from './tab.types'
-import type { LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/layout'
+import type { LayoutCommandOutcome, LocalTreeCache, Projection, RenderedFloatingWindow } from '~/lib/layout'
 import { createComputed, createEffect, createMemo, createSignal, mapArray, on, onCleanup } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -781,7 +781,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
      * non-bootstrap test harness) — callers MUST guard, otherwise a
      * tab move into the would-be window silently routes nowhere.
      */
-    addWindow(windowOptions?: { initialTab?: Tab, x?: number, y?: number, width?: number, height?: number }): { windowId: string, tileId: string } | null {
+    addWindow(windowOptions?: { initialTab?: Tab, onSettled?: (outcome: LayoutCommandOutcome) => void, x?: number, y?: number, width?: number, height?: number }): { windowId: string, tileId: string } | null {
       return withLayoutBridge<{ windowId: string, tileId: string } | null>((bridge) => {
         // Cascade only when no explicit coordinate is given.
         const slot = windowOptions?.x === undefined && windowOptions?.y === undefined
@@ -791,7 +791,7 @@ export function createFloatingWindowStore(opts: CreateFloatingWindowStoreOpts) {
         const y = windowOptions?.y ?? (DEFAULT_FW_GEOMETRY.y + slot * CASCADE_STEP)
         const width = windowOptions?.width ?? DEFAULT_FW_GEOMETRY.width
         const height = windowOptions?.height ?? DEFAULT_FW_GEOMETRY.height
-        const result = emitAddFloatingWindow(bridge, { x, y, width, height, opacity: 1 }, windowOptions?.initialTab, opts.drafts)
+        const result = emitAddFloatingWindow(bridge, { x, y, width, height, opacity: 1 }, windowOptions?.initialTab, opts.drafts, windowOptions?.onSettled)
         if (!result)
           return null
         setZOrder((z) => {

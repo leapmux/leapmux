@@ -267,6 +267,7 @@ export async function touchDragGripOnto(opts: {
   target: TouchPoint
   draggedRow: Locator
   draggingClass: RegExp
+  beforeRelease?: () => Promise<void>
 }): Promise<void> {
   const { page, grip, target, draggedRow, draggingClass } = opts
   const rowBox = (await draggedRow.boundingBox())!
@@ -293,6 +294,7 @@ export async function touchDragGripOnto(opts: {
     // Settle before lifting, or a lift that races the final dragOver resolves
     // the drop prematurely.
     await settleFrames(page)
+    await opts.beforeRelease?.()
   }
   finally {
     await finger.end()

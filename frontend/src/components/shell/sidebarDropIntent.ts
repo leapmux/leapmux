@@ -26,6 +26,7 @@ interface DropFacts {
   sameRow: boolean
   canParent: boolean
   canDetach: boolean
+  canTransfer: boolean
   parentId: string
 }
 
@@ -34,7 +35,7 @@ export function resolveSidebarDropIntent(facts: DropFacts): SidebarDropIntent {
   const blocked = (reason: string): SidebarDropIntent => ({ kind: 'blocked', reason })
   if (!(fraction >= 0 && fraction < 1) || facts.sameRow)
     return blocked('Choose another row.')
-  if (target === 'workspace' && !sameWorkspace && source === 'tab' && !archived)
+  if (target === 'workspace' && !sameWorkspace && source === 'tab' && !archived && facts.canTransfer)
     return { kind: 'transfer', workspaceId: facts.workspaceId }
   if (!sameWorkspace)
     return blocked('Choose a row in the same workspace.')

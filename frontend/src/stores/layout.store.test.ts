@@ -417,10 +417,16 @@ describe('local draft layout', () => {
       }),
     })
     layout.splitTile(rootTileId, 'vertical')
-    expect(draft.tileId).not.toBe(rootTileId)
+    const split = harness.pendingCommands[0]!.kind
+    if (split.case !== 'splitTile')
+      throw new Error('Expected a pending split.')
+    expect(draft.tileId).toBe(rootTileId)
+    expect(drafts.effectiveTileId(draft)).toBe(split.value.childAId)
+    expect(drafts.selected(split.value.childAId)?.id).toBe(draft.id)
     await Promise.resolve()
-    await Promise.resolve()
-    await Promise.resolve()
+    expect(harness.pendingCommands).toEqual([])
+    expect(draft.tileId).toBe(rootTileId)
+    expect(drafts.effectiveTileId(draft)).toBe(rootTileId)
     expect(drafts.selected(rootTileId)?.id).toBe(draft.id)
   }))
 

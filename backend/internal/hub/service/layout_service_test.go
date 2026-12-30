@@ -3,6 +3,7 @@ package service_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -418,4 +419,196 @@ func TestLayoutService_RejectsReadOnlyArrangement(t *testing.T) {
 	info.RequestHeader().Set("Authorization", bearer.authHeader().Get("Authorization"))
 	_, err := client.ExecuteLayoutCommands(ctx, &leapmuxv1.ExecuteLayoutCommandsRequest{Commands: []*leapmuxv1.LayoutCommandEnvelope{{IdempotencyKey: id.Generate(), Command: &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{WorkspaceId: e.ws1}}}}}})
 	require.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+}
+
+type layoutRetirementLookupFailure struct {
+	store.Store
+	worker string
+}
+
+func (s layoutRetirementLookupFailure) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
+	return s.Store.RunInTransaction(ctx, func(tx store.Store) error {
+		return fn(layoutRetirementLookupFailure{Store: tx, worker: s.worker})
+	})
+}
+
+func (s layoutRetirementLookupFailure) Workers() store.WorkerStore {
+	return layoutRetirementLookupWorkers{WorkerStore: s.Store.Workers(), worker: s.worker}
+}
+
+type layoutRetirementLookupWorkers struct {
+	store.WorkerStore
+	worker string
+}
+
+var errLayoutRetirementLookup = errors.New("failed to look up Worker retirement")
+
+func (s layoutRetirementLookupWorkers) GetByID(ctx context.Context, worker string) (*store.Worker, error) {
+	if worker == s.worker {
+		return nil, errLayoutRetirementLookup
+	}
+	return s.WorkerStore.GetByID(ctx, worker)
+}
+
+func TestLayoutService_ArchivedOrderAuthorizationAndReplay(t *testing.T) {
+	t.Parallel()
+	for _, operation := range []string{"reorder tabs", "move location", "set location order"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			e := newLayoutServiceEnv(t)
+			ctx := sessionCtx(e.owner, "archive-owner")
+			delegate := auth.WithUser(t.Context(), &auth.UserInfo{
+				ID: e.owner, Credential: auth.DelegationCredential("delegation", e.worker1), Scopes: authscope.DelegationCeiling(),
+			})
+			foreign := sessionCtx(e.other, "foreign-owner")
+			readWithoutWorkers := auth.WithUser(t.Context(), &auth.UserInfo{
+				ID: e.owner, Credential: auth.APICredential("without-worker-read"), Scopes: authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE),
+			})
+			request := func(key string, command *leapmuxv1.LayoutCommand) *leapmuxv1.ExecuteLayoutCommandsRequest {
+				return &leapmuxv1.ExecuteLayoutCommandsRequest{Commands: []*leapmuxv1.LayoutCommandEnvelope{{IdempotencyKey: key, Command: command}}}
+			}
+			submit := func(caller context.Context, req *leapmuxv1.ExecuteLayoutCommandsRequest) *leapmuxv1.LayoutCommandResult {
+				t.Helper()
+				resp, err := e.svc.ExecuteLayoutCommands(caller, req)
+				require.NoError(t, err)
+				require.Len(t, resp.Results, 1)
+				return resp.Results[0]
+			}
+			inv := &leapmuxv1.SetLocationOrderCommand{WorkspaceId: e.ws1}
+			for i, tabID := range []string{"a", "b", "c"} {
+				tab := &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: tabID}
+				require.NoError(t, e.st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+					UserID: e.owner, WorkspaceID: e.ws1, TileID: e.ws1Root, TabID: tabID, TabType: tab.TabType, WorkerID: e.worker1, Position: string(rune('g' + i*3)),
+				}))
+				inv.ExpectedRoots = append(inv.ExpectedRoots, &leapmuxv1.LocationRoot{Tab: tab, WorkerId: e.worker1})
+				inv.AddedLocations = append(inv.AddedLocations, &leapmuxv1.SidebarLocationRank{WorkerId: e.worker1, LocationId: bytes.Repeat([]byte{byte(i)}, 32)})
+			}
+			a, b, c := inv.AddedLocations[0], inv.AddedLocations[1], inv.AddedLocations[2]
+			move := func(source, anchor *leapmuxv1.SidebarLocationRank, inventory *leapmuxv1.SetLocationOrderCommand) *leapmuxv1.LayoutCommand {
+				return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveLocation{MoveLocation: &leapmuxv1.MoveLocationCommand{
+					WorkspaceId: e.ws1, LocationId: source.LocationId, AnchorLocationId: anchor.LocationId,
+					MovableLocationIds: [][]byte{a.LocationId, b.LocationId, c.LocationId}, Inventory: inventory,
+				}}}
+			}
+			arranged := submit(ctx, request(id.Generate(), move(c, a, inv)))
+			require.NotNil(t, arranged.GetCommitted(), arranged.GetRejected())
+
+			archive := id.Generate()
+			require.NoError(t, e.st.WorkspaceSections().Create(ctx, store.CreateWorkspaceSectionParams{
+				ID: archive, UserID: e.owner, Name: "Archived", Position: "z",
+				SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT,
+			}))
+			workspaces := service.NewWorkspaceService(e.st, nil)
+			_, err := workspaces.MoveWorkspace(ctx, &leapmuxv1.MoveWorkspaceRequest{WorkspaceId: e.ws1, SectionId: archive, ExpectedArchiveState: expectActive})
+			require.NoError(t, err)
+			snapshot := func() *leapmuxv1.LayoutStateSnapshot {
+				t.Helper()
+				value, err := e.engine.GetSnapshot(ctx, e.owner, []string{e.ws1})
+				require.NoError(t, err)
+				return value
+			}
+			item := func() *store.WorkspaceSectionItem {
+				t.Helper()
+				value, err := e.st.WorkspaceSectionItems().Get(ctx, store.GetWorkspaceSectionItemParams{UserID: e.owner, WorkspaceID: e.ws1})
+				require.NoError(t, err)
+				return value
+			}
+			before := snapshot()
+			beforeItem := item()
+			require.NotZero(t, beforeItem.ArchivedLayoutRev)
+			updates, unsubscribe := e.broadcaster.Subscribe(t.Context(), e.owner, false)
+			t.Cleanup(unsubscribe)
+			assertSilent := func() {
+				t.Helper()
+				select {
+				case note := <-updates:
+					t.Fatalf("unexpected layout broadcast %+v", note)
+				default:
+				}
+			}
+
+			var command *leapmuxv1.LayoutCommand
+			wantLocations := []*leapmuxv1.SidebarLocationRank{c, a, b}
+			wantTabs := []string{"a", "b", "c"}
+			switch operation {
+			case "reorder tabs":
+				command = &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{
+					WorkspaceId: e.ws1, Source: &leapmuxv1.SidebarTabRef{Tab: inv.ExpectedRoots[2].Tab}, Anchor: &leapmuxv1.SidebarTabRef{Tab: inv.ExpectedRoots[0].Tab},
+				}}}
+				wantTabs = []string{"c", "a", "b"}
+			case "move location":
+				command = move(b, a, nil)
+				wantLocations = []*leapmuxv1.SidebarLocationRank{c, b, a}
+				fault := layoutRetirementLookupFailure{Store: e.st, worker: e.worker1}
+				engine := layout.NewEngine(fault, e.broadcaster, service.NewLayoutAuthChecker(fault))
+				t.Cleanup(engine.Close)
+				_, err := service.NewLayoutService(fault, engine, nil, nil).ExecuteLayoutCommands(ctx, request(id.Generate(), command))
+				require.Equal(t, connect.CodeInternal, connect.CodeOf(err))
+				require.ErrorContains(t, err, errLayoutRetirementLookup.Error())
+				assert.True(t, proto.Equal(before, snapshot()))
+				assert.Equal(t, beforeItem, item())
+				assertSilent()
+			case "set location order":
+				update := proto.CloneOf(inv)
+				update.ExpectedArranged = true
+				update.ExpectedLocations = before.GetWorkspaces()[0].GetLocationRanks()
+				update.AddedLocations = nil
+				update.RemovedLocationIds = [][]byte{c.LocationId}
+				command = &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_SetLocationOrder{SetLocationOrder: update}}
+				wantLocations = []*leapmuxv1.SidebarLocationRank{a, b}
+			}
+
+			for _, caller := range []context.Context{delegate, foreign} {
+				rejected := submit(caller, request(id.Generate(), command))
+				require.NotNil(t, rejected.GetRejected())
+				assert.True(t, proto.Equal(before, snapshot()))
+				assert.Equal(t, beforeItem, item())
+				assertSilent()
+			}
+			req := request(id.Generate(), command)
+			committed := submit(ctx, req)
+			require.NotNil(t, committed.GetCommitted(), committed.GetRejected())
+			assert.Equal(t, beforeItem.ArchivedLayoutRev, committed.GetCommitted().GetPreviousArchivedLayoutRev())
+			select {
+			case note := <-updates:
+				assert.Equal(t, committed.GetCommitted().Rev, note.Rev)
+				assert.NotZero(t, note.Domains&syncbus.DomainLayout)
+			default:
+				t.Fatal("the archive order change did not publish")
+			}
+			after := snapshot()
+			assert.Equal(t, wantTabs, store.MapSlice(after.Tabs, func(tab *leapmuxv1.LayoutTabRecord) string { return tab.GetTab().GetTabId() }))
+			assert.True(t, proto.Equal(&leapmuxv1.WorkspaceLayoutSummary{LocationRanks: wantLocations},
+				&leapmuxv1.WorkspaceLayoutSummary{LocationRanks: after.Workspaces[0].LocationRanks}))
+			afterItem := item()
+			assert.Equal(t, archive, afterItem.SectionID)
+			assert.Equal(t, beforeItem.Position, afterItem.Position)
+			assert.Equal(t, committed.GetCommitted().Rev, afterItem.ArchivedLayoutRev)
+			if operation != "reorder tabs" {
+				// This delegate can reach every Worker in the original result.
+				assert.True(t, proto.Equal(&leapmuxv1.LocationOrderResult{WorkspaceId: e.ws1, Locations: wantLocations},
+					committed.GetCommitted().GetEffects().GetLocationOrder()))
+				for _, caller := range []context.Context{delegate, readWithoutWorkers} {
+					limited := submit(caller, req).GetCommitted()
+					require.NotNil(t, limited)
+					assert.Equal(t, committed.GetCommitted().Rev, limited.Rev)
+					assert.Equal(t, committed.GetCommitted().GetPreviousArchivedLayoutRev(), limited.GetPreviousArchivedLayoutRev())
+					assert.Nil(t, limited.GetEffects().GetLocationOrder())
+				}
+			}
+			assert.True(t, proto.Equal(committed, submit(ctx, req)))
+			assert.True(t, proto.Equal(after, snapshot()))
+			assert.Equal(t, afterItem, item())
+			assertSilent()
+
+			_, err = workspaces.DeleteWorkspace(ctx, &leapmuxv1.DeleteWorkspaceRequest{WorkspaceId: e.ws1})
+			require.NoError(t, err)
+			deleted := snapshot()
+			require.Empty(t, deleted.Workspaces)
+			assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_UNKNOWN_WORKSPACE,
+				submit(ctx, request(id.Generate(), command)).GetRejected().GetReason())
+			assert.True(t, proto.Equal(deleted, snapshot()))
+			assertSilent()
+		})
+	}
 }

@@ -12,6 +12,7 @@ import (
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/syncbus"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
@@ -50,14 +51,15 @@ func (f *layoutFixture) refuse(t *testing.T, cmd *pb.LayoutCommand) {
 
 type failingLayoutWrite struct {
 	store.Store
-	failure string
+	failure          string
+	failureWorkspace string
 }
 
 func (s failingLayoutWrite) RunInTransaction(ctx context.Context, fn func(store.Store) error) error {
 	return s.Store.RunInTransaction(ctx, func(tx store.Store) error { s.Store = tx; return fn(s) })
 }
 func (s failingLayoutWrite) Layout() store.LayoutStore {
-	return faultLayout{s.Store.Layout(), s.failure}
+	return faultLayout{s.Store.Layout(), s.failure, s.failureWorkspace}
 }
 func (s failingLayoutWrite) WorkspaceSectionItems() store.WorkspaceSectionItemStore {
 	return faultItems{s.Store.WorkspaceSectionItems(), s.failure}
@@ -76,7 +78,8 @@ type faultItems struct {
 }
 type faultLayout struct {
 	store.LayoutStore
-	failure string
+	failure          string
+	failureWorkspace string
 }
 
 var errLayoutWrite = errors.New("injected layout failure")
@@ -94,7 +97,7 @@ func (s faultItems) SetArchivedLayoutRev(ctx context.Context, owner userid.UserI
 	return s.WorkspaceSectionItemStore.SetArchivedLayoutRev(ctx, owner, ws, rev)
 }
 func (s faultLayout) InsertLocationRank(ctx context.Context, p store.LocationRank) error {
-	if s.failure == "insert" && p.Ordinal == 1 {
+	if s.failure == "insert" && p.Ordinal == 1 && (s.failureWorkspace == "" || p.WorkspaceID == s.failureWorkspace) {
 		return errLayoutWrite
 	}
 	return s.LayoutStore.InsertLocationRank(ctx, p)
@@ -115,7 +118,7 @@ func (s faultLayout) RepointTabsTile(ctx context.Context, p store.RepointTabTile
 func (f *layoutFixture) rollback(t *testing.T, failure string, cmd *pb.LayoutCommand) {
 	t.Helper()
 	before := f.graph(t)
-	engine := layout.NewEngine(failingLayoutWrite{f.st, failure}, f.broadcaster, stubAuthChecker{})
+	engine := layout.NewEngine(failingLayoutWrite{Store: f.st, failure: failure}, f.broadcaster, stubAuthChecker{})
 	defer engine.Close()
 	key := id.Generate()
 	_, err := engine.ExecuteCommands(t.Context(), layout.ExecuteInput{Owner: f.owner, PrincipalID: f.owner.String(), ClientID: "rollback", CanArrangeSidebar: true, Commands: []*pb.LayoutCommandEnvelope{env(1, key, cmd)}})
@@ -156,7 +159,7 @@ func TestMoveCleanupAtomic(t *testing.T) {
 			case "arrival":
 				f.seedTab(t, f.ws1, "left", f.worker1, pb.TabType_TAB_TYPE_FILE, "arrival", "c", "")
 			case "different split":
-				pop.Cleanup.Source = &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: "changed"}
+				pop.Cleanup.Source = &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: "changed\x00split"}
 			}
 			result := f.submit(t, command)
 			f.refuse(t, command)
@@ -279,4 +282,333 @@ func TestMoveTabsAndClose(t *testing.T) {
 			}
 		})
 	}
+}
+
+func addTestWindow(workspace, window, root string) *pb.LayoutCommand {
+	return &pb.LayoutCommand{Kind: &pb.LayoutCommand_AddFloatingWindow{AddFloatingWindow: &pb.AddFloatingWindowCommand{
+		WorkspaceId: workspace, WindowId: window, RootNodeId: root, Width: 300, Height: 200, Opacity: 1,
+	}}}
+}
+
+func TestSidebarWindowAndEmbeddedParentGuards(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	f.submit(t, addTestWindow(f.ws1, "float", "float-root"))
+	for _, change := range []func(*pb.CloseFloatingWindowCommand){
+		func(c *pb.CloseFloatingWindowCommand) { c.ExpectedRootTileId = new("wrong") },
+		func(c *pb.CloseFloatingWindowCommand) { c.ExpectedRootTileId = new("") },
+		func(c *pb.CloseFloatingWindowCommand) { c.ExpectedWorkspaceId = nil },
+		func(c *pb.CloseFloatingWindowCommand) { c.EnforceExpectedPhysicalTabs = false },
+	} {
+		guarded := &pb.CloseFloatingWindowCommand{WindowId: "float", ExpectedRootTileId: new("float-root"), ExpectedWorkspaceId: &f.ws1, EnforceExpectedPhysicalTabs: true}
+		change(guarded)
+		f.refuse(t, &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: guarded}})
+	}
+	sweep := &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: &pb.CloseFloatingWindowCommand{
+		WindowId: "float", ExpectedRootTileId: new("float-root"), ExpectedWorkspaceId: &f.ws1, EnforceExpectedPhysicalTabs: true,
+	}}}
+	assert.Equal(t, []string{"float"}, f.submit(t, sweep).Effects.RemovedWindowIds)
+
+	f.submit(t, addTestWindow(f.ws1, "multi", "multi-root"))
+	f.submit(t, splitLeaf("multi-root", "a", "b"))
+	f.seedTab(t, f.ws1, "a", f.worker1, pb.TabType_TAB_TYPE_AGENT, "root", "g", "")
+	f.seedTab(t, f.ws1, "b", f.worker1, pb.TabType_TAB_TYPE_AGENT, "peer", "n", "")
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, pb.TabType_TAB_TYPE_AGENT, "child", "t", "root")
+	reparents := []*pb.SetTabParentCommand{{Tab: agentID("child"), ExpectedParent: &pb.ExpectedTabParent{WorkspaceId: f.ws1, ParentTabId: "root"}}}
+	closeWindow := &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseFloatingWindow{CloseFloatingWindow: &pb.CloseFloatingWindowCommand{
+		WindowId: "multi", EnforceExpectedPhysicalTabs: true, ExpectedPhysicalTabs: []*pb.TabIdent{agentID("root"), agentID("peer")},
+		TabGuards: []*pb.TabCloseGuard{
+			{Tab: agentID("root"), ExpectedWorkspaceId: f.ws1, ExpectedWorkerId: f.worker1},
+			{Tab: agentID("peer"), ExpectedWorkspaceId: f.ws1, ExpectedWorkerId: f.worker1},
+		},
+		Reparents: reparents,
+	}}}
+	f.refuse(t, closeWindow)
+	reparents[0].ExpectedParent = nil
+	effects := f.submit(t, closeWindow).Effects
+	assert.Equal(t, []string{"multi"}, effects.RemovedWindowIds)
+	assert.ElementsMatch(t, []string{"a", "b", "multi-root"}, effects.RemovedNodeIds)
+	tabs := f.graph(t).GetTabs()
+	require.Len(t, tabs, 1)
+	assert.Equal(t, "child", tabs[0].Tab.TabId)
+	assert.Empty(t, tabs[0].ParentTabId)
+	assert.Equal(t, uint64(1), tabs[0].ParentRev)
+}
+
+func TestSidebarGuardedLeafProducers(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"split", "grid", "pop out", "replacement", "promotion"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			f := newLayoutFixture(t, nil)
+			makeGrid := func(tile string) *pb.LayoutCommand {
+				return &pb.LayoutCommand{Kind: &pb.LayoutCommand_MakeGrid{MakeGrid: &pb.MakeGridCommand{
+					TileId: tile, Rows: 1, Cols: 2, Cells: []*pb.GridCellSeed{{NodeId: "cell-a", Position: "0,0"}, {NodeId: "cell-b", Position: "0,1"}},
+				}}}
+			}
+			sweep := func(tile string) *pb.LayoutCommand {
+				return &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseTile{CloseTile: &pb.CloseTileCommand{
+					TileId: tile, ExpectedWorkspaceId: &f.ws1, EnforceExpectedPhysicalTabs: true,
+				}}}
+			}
+			var producer *pb.LayoutCommand
+			var target string
+			switch kind {
+			case "split":
+				target = "split-a"
+				producer = splitLeaf(f.ws1Root, target, "split-b")
+			case "grid":
+				target = "cell-a"
+				producer = makeGrid(f.ws1Root)
+			case "pop out":
+				target = "float"
+				f.seedTab(t, f.ws1, f.ws1Root, f.worker1, pb.TabType_TAB_TYPE_AGENT, "launcher", "g", "")
+				producer = addTestWindow(f.ws1, "window", target)
+				producer.GetAddFloatingWindow().InitialTab = agentID("launcher")
+				producer.GetAddFloatingWindow().SourceTileId = f.ws1Root
+				f.rollback(t, "repoint", producer)
+				_, err := f.st.Layout().GetNode(t.Context(), f.owner, target)
+				require.ErrorIs(t, err, store.ErrNotFound)
+			case "replacement":
+				target = "new-leaf"
+				f.submit(t, splitLeaf(f.ws1Root, "nested-grid", "side"))
+				f.submit(t, makeGrid("nested-grid"))
+				producer = &pb.LayoutCommand{Kind: &pb.LayoutCommand_ReplaceGridWithLeaf{ReplaceGridWithLeaf: &pb.ReplaceGridWithLeafCommand{
+					GridNodeId: "nested-grid", ReplacementLeafId: target,
+				}}}
+			case "promotion":
+				target = f.ws1Root
+				f.submit(t, splitLeaf(target, "remove", "survive"))
+				producer = sweep("remove")
+			}
+			written := f.submit(t, producer)
+			node, err := f.st.Layout().GetNode(t.Context(), f.owner, target)
+			require.NoError(t, err)
+			require.Equal(t, written.Rev, node.LeafRev)
+
+			f.seedTab(t, f.ws2, f.ws2Root, f.worker1, pb.TabType_TAB_TYPE_AGENT, "subject", "n", "")
+			entry := env(1, id.Generate(), &pb.LayoutCommand{
+				ExpectedLeaves: []*pb.ExpectedLayoutLeaf{{WorkspaceId: f.ws1, TileId: target, LeafRev: written.Rev}},
+				Kind: &pb.LayoutCommand_MoveTab{MoveTab: &pb.MoveTabCommand{
+					Tab: agentID("subject"), SourceWorkspaceId: f.ws2, SourceTileId: f.ws2Root, TargetWorkspaceId: f.ws1, TargetTileId: target,
+				}},
+			})
+			result := f.exec(t, "dependent", entry).Results[0]
+			require.Equal(t, target, result.GetCommitted().GetEffects().GetDestinationTileId())
+			moved, err := f.st.Layout().GetTab(t.Context(), f.owner, "subject")
+			require.NoError(t, err)
+			assert.Equal(t, target, moved.TileID)
+			assert.Equal(t, f.ws1, moved.WorkspaceID)
+			f.submit(t, splitLeaf(target, "replaced-left", "replaced-right"))
+			replacement := f.submit(t, sweep("replaced-right"))
+			leaf, err := f.st.Layout().GetNode(t.Context(), f.owner, target)
+			require.NoError(t, err)
+			require.Equal(t, replacement.Rev, leaf.LeafRev)
+			require.Greater(t, leaf.LeafRev, written.Rev)
+			graph := f.graph(t)
+			replayed := f.exec(t, "dependent", entry).Results[0]
+			assert.True(t, proto.Equal(result, replayed))
+			f.refuse(t, entry.Command)
+			assert.True(t, proto.Equal(graph, f.graph(t)))
+		})
+	}
+}
+
+type layoutNotificationRecorder struct {
+	syncbus.SyncBroadcaster
+	notifications []syncbus.Notification
+}
+
+func (r *layoutNotificationRecorder) Publish(owner userid.UserID, note syncbus.Notification) {
+	r.notifications = append(r.notifications, note)
+	r.SyncBroadcaster.Publish(owner, note)
+}
+
+func TestSidebarLocationBatchRollsBackAnEarlierFirstArrangement(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	var commands []*pb.LayoutCommandEnvelope
+	for i, workspace := range []struct{ id, root string }{{f.ws1, f.ws1Root}, {f.ws2, f.ws2Root}} {
+		f.seedTab(t, workspace.id, workspace.root, f.worker1, pb.TabType_TAB_TYPE_AGENT, id.Generate(), "g", "")
+		f.seedTab(t, workspace.id, workspace.root, f.worker1, pb.TabType_TAB_TYPE_AGENT, id.Generate(), "n", "")
+		first, second := make([]byte, 32), make([]byte, 32)
+		second[0] = 1
+		inv := f.inventory(t, workspace.id)
+		inv.AddedLocations = []*pb.SidebarLocationRank{{WorkerId: f.worker1, LocationId: first}, {WorkerId: f.worker1, LocationId: second}}
+		commands = append(commands, env(uint64(i+2), id.Generate(), orderLocations(workspace.id, second, first, [][]byte{first, second}, inv)))
+	}
+	ctx := t.Context()
+	const lane = "location-batch"
+	require.NoError(t, f.st.UserSync().UpsertClientAck(ctx, f.owner, lane, 1, f.now))
+	before := f.graph(t)
+	previousLayout, err := f.st.UserSync().GetLastLayoutRev(ctx, f.owner)
+	require.NoError(t, err)
+	notifications := &layoutNotificationRecorder{SyncBroadcaster: f.broadcaster}
+	faulty := layout.NewEngine(failingLayoutWrite{Store: f.st, failure: "insert", failureWorkspace: f.ws2}, notifications, stubAuthChecker{})
+	t.Cleanup(faulty.Close)
+	_, err = faulty.ExecuteCommands(ctx, layout.ExecuteInput{Owner: f.owner, PrincipalID: f.owner.String(), ClientID: lane, CanArrangeSidebar: true, Commands: commands})
+	require.ErrorIs(t, err, errLayoutWrite)
+	assert.True(t, proto.Equal(before, f.graph(t)))
+	layoutRev, err := f.st.UserSync().GetLastLayoutRev(ctx, f.owner)
+	require.NoError(t, err)
+	assert.Equal(t, previousLayout, layoutRev)
+	keys := []string{commands[0].IdempotencyKey, commands[1].IdempotencyKey}
+	receipts, err := f.st.CommandReceipts().ListCommandReceiptsByKeys(ctx, f.owner, keys)
+	require.NoError(t, err)
+	assert.Empty(t, receipts)
+	acked, err := f.st.UserSync().GetClientAck(ctx, f.owner, lane)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(1), acked)
+	assert.Empty(t, notifications.notifications)
+
+	control := f.exec(t, lane, commands...)
+	require.Equal(t, uint64(3), control.AckedClientSeq)
+	for i, result := range control.Results {
+		require.NotNil(t, result.GetCommitted())
+		assert.Equal(t, commands[i].Command.GetMoveLocation().WorkspaceId, result.GetCommitted().GetEffects().GetLocationOrder().GetWorkspaceId())
+	}
+}
+
+func TestMoveCleanupSourceShapes(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"multi-level promotion", "last main leaf", "multi-leaf window"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			f := newLayoutFixture(t, nil)
+			source := f.ws1Root
+			pop := addTestWindow(f.ws1, "new-window", "new-float")
+			var move *pb.LayoutCommand
+			switch scenario {
+			case "multi-level promotion":
+				f.submit(t, splitLeaf(f.ws1Root, "middle", "unused-top"))
+				f.submit(t, splitLeaf("middle", "bottom", "unused-middle"))
+				f.submit(t, splitLeaf("bottom", "source", "survivor"))
+				for _, tile := range []string{"unused-top", "unused-middle"} {
+					f.submit(t, &pb.LayoutCommand{Kind: &pb.LayoutCommand_CloseTile{CloseTile: &pb.CloseTileCommand{
+						TileId: tile, ExpectedWorkspaceId: &f.ws1, EnforceExpectedPhysicalTabs: true,
+					}}})
+				}
+				f.seedTab(t, f.ws1, "survivor", f.worker1, pb.TabType_TAB_TYPE_AGENT, "peer", "n", "")
+				source = "source"
+				pop.GetAddFloatingWindow().Cleanup = &pb.SourceCleanup{Source: &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: "bottom"}}
+			case "last main leaf":
+				pop.GetAddFloatingWindow().Cleanup = &pb.SourceCleanup{Source: &pb.SourceCleanup_MainParentSplitId{MainParentSplitId: f.ws1Root}}
+			case "multi-leaf window":
+				f.submit(t, addTestWindow(f.ws1, "existing-window", "float-root"))
+				f.submit(t, splitLeaf("float-root", "floating-left", "floating-right"))
+				source = "floating-left"
+				move = &pb.LayoutCommand{Kind: &pb.LayoutCommand_MoveTab{MoveTab: &pb.MoveTabCommand{
+					Tab: agentID("mover"), SourceWorkspaceId: f.ws1, SourceTileId: source,
+					TargetWorkspaceId: f.ws1, TargetTileId: f.ws1Root,
+					Cleanup: &pb.SourceCleanup{Source: &pb.SourceCleanup_FloatingWindowId{FloatingWindowId: "existing-window"}},
+				}}}
+			}
+			f.seedTab(t, f.ws1, source, f.worker1, pb.TabType_TAB_TYPE_AGENT, "mover", "g", "")
+			target := f.ws1Root
+			if move == nil {
+				target = "new-float"
+				pop.GetAddFloatingWindow().InitialTab = agentID("mover")
+				pop.GetAddFloatingWindow().SourceTileId = source
+				move = pop
+			}
+			moved := f.submit(t, move)
+			assert.Equal(t, target, moved.Effects.DestinationTileId)
+			row, err := f.st.Layout().GetTab(t.Context(), f.owner, "mover")
+			require.NoError(t, err)
+			assert.Equal(t, target, row.TileID)
+			assert.Equal(t, "g", row.Position)
+			if scenario == "multi-level promotion" {
+				assert.ElementsMatch(t, []string{"source", "survivor", "bottom", "middle"}, moved.Effects.RemovedNodeIds)
+				require.Len(t, moved.Effects.Promotions, 1)
+				assert.Equal(t, "survivor", moved.Effects.Promotions[0].FromTileId)
+				assert.Equal(t, f.ws1Root, moved.Effects.Promotions[0].ToTileId)
+				peer, err := f.st.Layout().GetTab(t.Context(), f.owner, "peer")
+				require.NoError(t, err)
+				assert.Equal(t, f.ws1Root, peer.TileID)
+				return
+			}
+			assert.Empty(t, moved.Effects.RemovedNodeIds)
+			assert.Empty(t, moved.Effects.RemovedWindowIds)
+			_, err = f.st.Layout().GetNode(t.Context(), f.owner, source)
+			require.NoError(t, err)
+			if scenario == "multi-leaf window" {
+				_, err = f.st.Layout().GetFloatingWindow(t.Context(), f.owner, "existing-window")
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestMoveTabsAndClose_RefusalIsIsolatedWithinTheBatch(t *testing.T) {
+	t.Parallel()
+	f := newLayoutFixture(t, nil)
+	f.submit(t, addTestWindow(f.ws1, "stale-window", "stale-root"))
+	f.submit(t, addTestWindow(f.ws1, "empty-window", "empty-root"))
+	f.submit(t, addTestWindow(f.ws1, "live-window", "live-root"))
+	publish := func(tab, tile string) *pb.TabIdent {
+		t.Helper()
+		request := agentPublication(f.ws1, tab)
+		request.Creation.Placement.Destination = &pb.TabPlacement_TileId{TileId: tile}
+		placed, err := f.engine.PublishTab(t.Context(), f.owner, f.worker1, request, nil)
+		require.NoError(t, err)
+		require.NotNil(t, placed.GetPublished(), placed.GetRejected())
+		return placed.GetPublished().GetTab()
+	}
+	mover, traveler := publish("mover", "live-root"), publish("traveler", f.ws1Root)
+	review := func(window, root string, tabs ...*pb.TabIdent) *pb.LayoutCommand {
+		return &pb.LayoutCommand{Kind: &pb.LayoutCommand_MoveTabsAndClose{MoveTabsAndClose: &pb.MoveTabsAndCloseCommand{
+			WorkspaceId: f.ws1, Source: &pb.MoveTabsAndCloseCommand_FloatingWindowId{FloatingWindowId: window},
+			TargetTileId: f.ws1Root, Leaves: []*pb.ReviewedLeaf{{TileId: root, Tabs: tabs}},
+		}}}
+	}
+	stale := review("stale-window", "stale-root")
+	f.submit(t, &pb.LayoutCommand{Kind: &pb.LayoutCommand_UpdateFloatingWindow{UpdateFloatingWindow: &pb.UpdateFloatingWindowCommand{
+		WindowId: "stale-window", WorkspaceId: &f.ws2,
+	}}})
+	emptyReview := review("empty-window", "empty-root")
+	emptyReview.GetMoveTabsAndClose().Leaves = nil
+	f.refuse(t, emptyReview)
+	assert.Equal(t, []string{"empty-window"}, f.submit(t, review("empty-window", "empty-root")).Effects.RemovedWindowIds)
+	notifications := &layoutNotificationRecorder{SyncBroadcaster: f.broadcaster}
+	nudges := &nudgeRecorder{}
+	engine := layout.NewEngine(f.st, notifications, stubAuthChecker{}, layout.WithReconcileNudger(nudges))
+	t.Cleanup(engine.Close)
+	before := f.layoutState(t)
+	batch := []*pb.LayoutCommandEnvelope{
+		env(1, id.Generate(), review("live-window", "live-root", mover)),
+		env(2, id.Generate(), stale),
+		env(3, id.Generate(), orderPeers(f.ws1, traveler.TabId, mover.TabId, false)),
+	}
+	input := layout.ExecuteInput{Owner: f.owner, PrincipalID: f.owner.String(), ClientID: "mixed-batch", CanArrangeSidebar: true, Commands: batch}
+	result, err := engine.ExecuteCommands(t.Context(), input)
+	require.NoError(t, err)
+	require.Len(t, result.Results, 3)
+	assert.Equal(t, []string{"live-window"}, result.Results[0].GetCommitted().GetEffects().GetRemovedWindowIds())
+	assert.Equal(t, f.ws1Root, result.Results[0].GetCommitted().GetEffects().GetDestinationTileId())
+	assert.Equal(t, pb.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED, result.Results[1].GetRejected().GetReason())
+	require.Len(t, result.Results[2].GetCommitted().GetEffects().GetRankChanges(), 1)
+	assert.Equal(t, traveler.TabId, result.Results[2].GetCommitted().Effects.RankChanges[0].Tab.TabId)
+	assert.Equal(t, before.rev+1, result.Rev)
+	assert.Equal(t, []syncbus.Notification{{Rev: result.Rev, Domains: syncbus.DomainLayout}}, notifications.notifications)
+	assert.Empty(t, nudges.workers)
+	after := f.layoutState(t)
+	assert.Equal(t, before.events, after.events)
+	require.Len(t, after.tabs, 2)
+	assert.Equal(t, traveler.TabId, after.tabs[0].TabID)
+	assert.Equal(t, mover.TabId, after.tabs[1].TabID)
+	for _, tab := range after.tabs {
+		assert.Equal(t, f.ws1Root, tab.TileID)
+	}
+	window, err := f.st.Layout().GetFloatingWindow(t.Context(), f.owner, "stale-window")
+	require.NoError(t, err)
+	assert.Equal(t, f.ws2, window.WorkspaceID)
+	retired, err := f.engine.CheckTabRetirement(t.Context(), f.owner, f.worker1, []*pb.TabIdent{mover, traveler})
+	require.NoError(t, err)
+	assert.Empty(t, retired)
+
+	replayed, err := engine.ExecuteCommands(t.Context(), input)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(result, replayed))
+	assert.Len(t, notifications.notifications, 1)
+	assert.Equal(t, after, f.layoutState(t))
 }

@@ -3,8 +3,8 @@ import type { Accessor, JSX } from 'solid-js'
 import type { DroppableLayout } from './sectionDragUtils'
 import type { SidebarHit } from './sidebarDropIntent'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
-import { closestCenter, DragDropProvider, DragOverlay } from '@thisbeyond/solid-dnd'
-import { createSignal, useContext } from 'solid-js'
+import { closestCenter, createDroppable, DragDropProvider, DragOverlay } from '@thisbeyond/solid-dnd'
+import { createSignal, createUniqueId, useContext } from 'solid-js'
 import { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { createStableContext } from '~/lib/createStableContext'
 import { scrollableAncestor } from '~/lib/dragAutoScroll'
@@ -22,6 +22,11 @@ import {
 
 export { SECTION_DRAG_PREFIX, SIDEBAR_ZONE_PREFIX }
 
+/** Keep independently mounted rows registered even when they represent the same target. */
+export function createSidebarDroppable(sidebarTarget: string) {
+  return createDroppable(`sidebar-row:${createUniqueId()}`, { sidebarTarget })
+}
+
 type ExternalOverlayRenderer = (draggable: Draggable | null) => JSX.Element | null
 
 export interface DropIndicator {
@@ -32,6 +37,7 @@ export interface DropIndicator {
 
 interface SectionDragState {
   hit: Accessor<SidebarHit | undefined>
+  pointerInScroller: Accessor<boolean>
   draggedSectionId: () => string | null
   /** Current drop indicator position (null when not dragging a section). */
   dropIndicator: () => DropIndicator | null
@@ -107,7 +113,8 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   let lastPointerX: number | null = null
   let lastPointerY: number | null = null
   const [hit, setHit] = createSignal<SidebarHit>()
-  let anchor: { x: number, y: number, scrollTop: number, id: string } | undefined
+  const [pointerInScroller, setPointerInScroller] = createSignal(false)
+  let anchor: { x: number, y: number, scroller: HTMLElement | undefined, scrollTop: number, registration: string, hit: SidebarHit } | undefined
   let dragCancelled = false
 
   // The current droppable target (set by handleDragOver).
@@ -157,30 +164,34 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     }
 
     const pointer = lastPointerX === null || lastPointerY === null ? undefined : { x: lastPointerX, y: lastPointerY }
-    const target = pointer && findTabDroppableUnderPointer(visibleDroppables, pointer)
-    if (!target || !pointer || !target.node.isConnected || target.node.closest('[hidden], [inert], [aria-hidden="true"]')) {
-      setHit(undefined)
+    if (!pointer)
+      return null
+    const painted = document.elementFromPoint(pointer.x, pointer.y)
+    const scrollerAtPointer = painted?.closest('[data-sidebar-scroller]')
+    setPointerInScroller(!!scrollerAtPointer && !scrollerAtPointer.closest('[hidden], [inert], [aria-hidden="true"]'))
+    const match = findTabDroppableUnderPointer(visibleDroppables, pointer, painted)
+    const samePoint = anchor?.x === pointer.x && anchor.y === pointer.y
+      && anchor.scrollTop === (anchor.scroller?.scrollTop ?? 0)
+    if (!match) {
+      // Moving into whitespace clears the intent. A disappearing row under a
+      // stationary pointer leaves an invalidated anchor that release can explain.
+      setHit(samePoint && anchor ? { ...anchor.hit, replaced: true } : undefined)
+      if (!samePoint)
+        anchor = undefined
       return null
     }
+    const { target, id, rect } = match
+    const registration = String(target.id)
     const scroller = scrollableAncestor(target.node)
-    const clip = scroller?.getBoundingClientRect()
-    if (clip && (pointer.x < clip.left || pointer.x >= clip.right || pointer.y < clip.top || pointer.y >= clip.bottom)) {
-      setHit(undefined)
-      return null
-    }
-    // A peer can delete the hovered row. Only movement or scrolling can
-    // transfer the drop to the row that takes its place.
-    const id = String(target.id)
-    const scrollTop = scroller?.scrollTop ?? 0
-    if (!anchor || anchor.x !== pointer.x || anchor.y !== pointer.y || anchor.scrollTop !== scrollTop)
-      anchor = { ...pointer, scrollTop, id }
-    setHit({
+    const current = {
       id,
-      replaced: anchor.id !== id,
-      fraction: (pointer.y - target.layout.top) / target.layout.height,
+      fraction: (pointer.y - rect.top) / rect.height,
       tabKey: target.node.dataset.tabKey,
       label: target.node.dataset.dropLabel,
-    })
+    }
+    if (!samePoint || !anchor)
+      anchor = { ...pointer, scroller, scrollTop: scroller?.scrollTop ?? 0, registration, hit: current }
+    setHit({ ...current, replaced: anchor.registration !== registration })
     return target
   }
 
@@ -258,6 +269,7 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
     anchor = undefined
     currentDropTarget = null
     setHit(undefined)
+    setPointerInScroller(false)
   }
 
   const handleDragOver = ({ draggable, droppable }: DragEvent) => {
@@ -321,6 +333,8 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
   }
 
   const handleDragEnd = ({ draggable, droppable: released }: DragEvent) => {
+    if (dragCancelled)
+      setHit(undefined)
     const droppable = dragCancelled ? null : released
     const dragId = String(draggable?.id ?? '')
     const lastIndicator = dropIndicator()
@@ -448,11 +462,14 @@ export function SectionDragProvider(props: SectionDragProviderProps) {
         for (const handler of externalHandlers)
           handler({ draggable, droppable: droppable ?? null })
       }
+      setHit(undefined)
+      setPointerInScroller(false)
     }
   }
 
   const ctxValue: SectionDragState = {
     hit,
+    pointerInScroller,
     draggedSectionId,
     dropIndicator,
     addExternalDragHandler: h => addToArray(externalHandlers, h),

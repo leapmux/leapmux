@@ -1,4 +1,5 @@
 import type { HubUserId } from '~/lib/browserStorage'
+import type { LayoutState } from '~/lib/layout'
 /// <reference types="vitest/globals" />
 import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createRoot, createSignal } from 'solid-js'
@@ -14,6 +15,7 @@ import { deliverStorageChangeForTests, KEY_TAB_MRU, KEY_TAB_TITLES, localStorage
 import { kvWriteEpoch } from '~/lib/browserStorageDb'
 import { runTestResetHooks } from '~/lib/testResetHooks'
 import { inRoot } from '~/test-support/async'
+import { makeLayoutTab } from '~/test-support/layoutState'
 import { TEST_USER_ID } from '~/test-support/testAccount'
 import { agentStateLevelMetadata, createTabMetadataStore, liveTabIds, recordTabAttentionEvent, tabAttentionKey, tabPayloadMetadata, useMetadataSweep } from './tabMetadata.store'
 
@@ -864,6 +866,55 @@ describe('tabMetadata', () => {
    */
   describe('useMetadataSweep', () => {
     interface SweepState { tabs: Record<string, object> }
+
+    it.each(['layout returns', 'workspace is removed'])('keeps private paths while the workspace layout is unavailable (%s)', async (exit) => {
+      await inRoot(async () => {
+        const metadata = createTabMetadataStore()
+        const before = makeLayoutTab({ tabId: 'tab', workspaceId: 'before' })
+        const moved = { ...before, workspaceId: 'archive' }
+        const [state, setState] = createSignal<LayoutState>({
+          userId: TEST_USER_ID,
+          rev: 0n,
+          tabs: { tab: before },
+          workspaces: {},
+          nodes: {},
+          floatingWindows: {},
+        })
+        const [unavailableWorkspace, setUnavailableWorkspace] = createSignal<string>()
+        const onRetire = vi.fn()
+        const opts = {
+          isBootstrapped: () => true,
+          workspaceLayoutUnavailable: (id: string) => unavailableWorkspace() === id,
+          onRetire,
+        }
+        useMetadataSweep(state, metadata, opts)
+        metadata.patch('tab', { workingDir: '/folder', hydrated: true })
+        await flush()
+
+        // The tab can transfer without changing the set of tab IDs.
+        setState(current => ({ ...current, tabs: { tab: moved } }))
+        batch(() => {
+          setUnavailableWorkspace('archive')
+          setState(current => ({ ...current, tabs: {} }))
+        })
+        expect(metadata.get('tab')).toMatchObject({ workingDir: '/folder', hydrated: true })
+        expect(onRetire).not.toHaveBeenCalled()
+
+        if (exit === 'layout returns') {
+          batch(() => {
+            setUnavailableWorkspace(undefined)
+            setState(current => ({ ...current, tabs: { tab: moved } }))
+          })
+          expect(metadata.get('tab')).toMatchObject({ workingDir: '/folder', hydrated: true })
+          setState(current => ({ ...current, tabs: {} }))
+        }
+        else {
+          setUnavailableWorkspace(undefined)
+        }
+        expect(onRetire).toHaveBeenCalledExactlyOnceWith(new Set(['tab']), new Set(['tab']))
+        expect(metadata.get('tab')).toBeUndefined()
+      })
+    })
 
     it('spares a row written before its tab reaches layout state, and retires it once closed', async () => {
       await createRoot(async (dispose) => {

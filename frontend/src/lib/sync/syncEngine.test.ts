@@ -72,6 +72,42 @@ describe('createSyncEngine', () => {
     resetTabInstanceIdForTest('tabInstanceId00000000000000000000000000000000001')
   })
 
+  it('settles a batch, flush and subsequent dispatch when a settlement observer throws', async () => {
+    const first = deferred<SyncDispatchOutcome[]>()
+    const dispatch = vi.fn((entries: readonly SyncCommandEnvelope<CounterCmd>[]) => {
+      if (entries[0]!.cmd.type === 'label')
+        return first.promise
+      return Promise.resolve(entries.map(() => ({
+        kind: 'committed' as const,
+        value: undefined,
+        ackedClientSeq: entries.at(-1)!.clientSeq,
+      })))
+    })
+    const observer = vi.fn((entry: SyncCommandEnvelope<CounterCmd>) => {
+      if (entry.cmd.type === 'add' && entry.cmd.delta === 1)
+        throw new Error('observer failed')
+    })
+    const engine = createSyncEngine({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      send: dispatch,
+      onSettled: observer,
+    })
+    const blocker = engine.enqueue({ type: 'label', label: 'held' })
+    engine.flushNow()
+    const a = engine.commit({ type: 'add', delta: 1 }, { batchRelativeMoves: true })
+    let last = 0
+    const b = engine.commit({ type: 'add', delta: 2 }, { batchRelativeMoves: true, onAllocated: seq => last = seq })
+    const flushed = engine.flushThrough(last)
+    first.resolve([{ kind: 'committed', value: undefined, ackedClientSeq: blocker }])
+    await expect(Promise.all([a, b, flushed])).resolves.toMatchObject([{ kind: 'committed' }, { kind: 'committed' }, undefined])
+    expect(observer).toHaveBeenCalledTimes(3)
+    await expect(engine.commit({ type: 'add', delta: 3 })).resolves.toMatchObject({ kind: 'committed' })
+    expect(dispatch).toHaveBeenCalledTimes(3)
+    engine.dispose()
+  })
+
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -767,6 +803,50 @@ describe('createSyncEngine', () => {
     duplicate.resolve()
     await vi.runAllTimersAsync()
     expect(saved).toEqual({ value: 1, label: 'new' })
+    engine.dispose()
+  })
+
+  it('keeps an early acknowledgment and an identical retry from clearing unload exposure', async () => {
+    const replies: ReturnType<typeof deferred<SyncDispatchOutcome[]>>[] = []
+    const send = vi.fn((entries: readonly SyncCommandEnvelope<CounterCmd>[], opts: { unload: boolean, duplicateUnload?: boolean }) => {
+      if (opts.duplicateUnload)
+        return Promise.resolve(entries.map(() => ({ kind: 'committed' as const, value: undefined })))
+      const reply = deferred<SyncDispatchOutcome[]>()
+      replies.push(reply)
+      return reply.promise
+    })
+    const applyBatch = vi.fn((state: CounterState) => state)
+    const engine = createSyncEngine({
+      lane: 'layout',
+      initialState: { value: 0, label: '' },
+      reducer: reduceCounter,
+      canResend: cmd => cmd.type !== 'label' || cmd.label !== 'unsafe',
+      send,
+      applyBatch,
+    })
+    const first = engine.commit({ type: 'add', delta: 1 }, { retryOnceOnUnknown: true })
+    let last = 0
+    const unsafe = engine.commit({ type: 'label', label: 'unsafe' }, { onAllocated: seq => last = seq })
+    const third = engine.commit({ type: 'add', delta: 3 }, { onAllocated: seq => last = seq })
+    const flushed = engine.flushThrough(last)
+    const original = send.mock.calls[0]![0]
+    const firstSeq = original[0]!.clientSeq
+    engine.flushNow({ unload: true })
+    engine.applyAuthoritative({ value: 1, label: '' }, firstSeq)
+    engine.flushNow({ unload: true })
+    expect(send.mock.calls.slice(1)).toEqual([[original, { unload: true, duplicateUnload: true }]])
+    replies[0]!.reject(new Error('the first response was lost'))
+    await vi.runAllTimersAsync()
+    expect(send.mock.calls[2]).toEqual([original, { unload: false }])
+    replies[1]!.resolve([{ kind: 'committed', value: undefined, ackedClientSeq: firstSeq }])
+    await expect(first).resolves.toMatchObject({ kind: 'committed' })
+    expect(applyBatch).toHaveBeenCalledExactlyOnceWith(expect.anything(), original, expect.anything(), false)
+    const forwarded = send.mock.calls[3]!
+    expect(forwarded[1]).toEqual({ unload: false })
+    expect(forwarded[0].map(entry => entry.cmd)).toEqual([{ type: 'label', label: 'unsafe' }, { type: 'add', delta: 3 }])
+    replies[2]!.resolve(forwarded[0].map(() => ({ kind: 'committed', value: undefined, ackedClientSeq: last })))
+    await expect(Promise.all([unsafe, third, flushed])).resolves.toMatchObject([{ kind: 'committed' }, { kind: 'committed' }, undefined])
+    expect(send).toHaveBeenCalledTimes(4)
     engine.dispose()
   })
 

@@ -2340,7 +2340,22 @@ func TestUserEvents_LayoutCheckpoint(t *testing.T) {
 	for i, tab := range []*leapmuxv1.TabIdent{a, b} {
 		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{UserID: ownerID, WorkspaceID: wsID, WorkerID: worker.ID, TileID: []string{"left", "right"}[i], TabID: tab.TabId, TabType: tab.TabType, Position: []string{"g", "n"}[i], CreatedRev: 1}))
 	}
+	// Keep a large unchanged floating group in the graph so the small patch
+	// after the move costs less than sending the whole graph again.
+	execute(&leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_AddFloatingWindow{AddFloatingWindow: &leapmuxv1.AddFloatingWindowCommand{
+		WorkspaceId: wsID, WindowId: "float", RootNodeId: "floating", Width: 300, Height: 200, Opacity: 1,
+	}}})
+	for i := range 20 {
+		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+			UserID: ownerID, WorkspaceID: wsID, TileID: "floating", WorkerID: worker.ID,
+			TabID: id.Generate(), TabType: leapmuxv1.TabType_TAB_TYPE_FILE, Position: fmt.Sprintf("n%02d", i), CreatedRev: 1,
+		}))
+	}
 	base := open(url, owner, "full")
+	before, err := engine.GetSnapshot(ctx, ownerID, []string{wsID})
+	require.NoError(t, err)
+	baseGraph := service.ApplyLayoutSyncForTest(t, nil, base)
+	service.AssertLayoutSyncGraphForTest(t, before, baseGraph)
 	execute(&leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{
 		WorkspaceId: wsID, Source: &leapmuxv1.SidebarTabRef{Tab: b}, Anchor: &leapmuxv1.SidebarTabRef{Tab: a},
 	}}})
@@ -2348,22 +2363,25 @@ func TestUserEvents_LayoutCheckpoint(t *testing.T) {
 		WorkspaceId: wsID, Source: &leapmuxv1.MoveTabsAndCloseCommand_TileId{TileId: "left"}, TargetTileId: "right", Leaves: []*leapmuxv1.ReviewedLeaf{{TileId: "left", Tabs: []*leapmuxv1.TabIdent{a}}},
 	}}})
 	require.Equal(t, root, moved.Effects.DestinationTileId)
-	for _, baseline := range []string{base.SnapshotId, id.Generate()} {
-		sync := open(url, owner, baseline)
-		require.Equal(t, moved.Rev, sync.Rev)
-		if sync.BaseId != "" {
-			assert.Equal(t, base.SnapshotId, sync.BaseId)
-			assert.ElementsMatch(t, []string{"left", "right"}, sync.GetRecords().RemovedNodeIds)
-		}
-		require.Len(t, sync.GetRecords().Groups, 1)
-		group := sync.GetRecords().Groups[0]
-		require.Equal(t, root, group.TileId)
-		require.Len(t, group.Tabs, 2)
-		assert.Equal(t, "b", group.Tabs[0].Tab.TabId)
-		assert.Equal(t, "a", group.Tabs[1].Tab.TabId)
-		assert.Equal(t, uint64(1), group.Tabs[0].CreatedRev)
-	}
+	want, err := engine.GetSnapshot(ctx, ownerID, []string{wsID})
+	require.NoError(t, err)
+	resumed := open(url, owner, base.SnapshotId)
+	require.Equal(t, moved.Rev, resumed.Rev)
+	require.Equal(t, base.SnapshotId, resumed.BaseId)
+	assert.ElementsMatch(t, []string{"left", "right"}, resumed.GetRecords().RemovedNodeIds)
+	require.Len(t, resumed.GetRecords().Groups, 1)
+	group := resumed.GetRecords().Groups[0]
+	require.Equal(t, root, group.TileId)
+	require.Len(t, group.Tabs, 2)
+	assert.Equal(t, "b", group.Tabs[0].Tab.TabId)
+	assert.Equal(t, "a", group.Tabs[1].Tab.TabId)
+	assert.Equal(t, uint64(1), group.Tabs[0].CreatedRev)
+	service.AssertLayoutSyncGraphForTest(t, want, service.ApplyLayoutSyncForTest(t, baseGraph, resumed))
 
+	replacement := open(url, owner, id.Generate())
+	require.Equal(t, moved.Rev, replacement.Rev)
+	require.Empty(t, replacement.BaseId)
+	service.AssertLayoutSyncGraphForTest(t, want, service.ApplyLayoutSyncForTest(t, baseGraph, replacement))
 }
 
 // archiveEventsEnv is a workspace environment with a live /ws/userevents endpoint.
@@ -2372,6 +2390,8 @@ type archiveEventsEnv struct {
 	broadcaster syncbus.SyncBroadcaster
 	bearer      testBearer
 	serverURL   string
+	engine      *layout.Engine
+	sections    leapmuxv1connect.SectionServiceClient
 }
 
 func newArchiveEventsEnv(t *testing.T, username, scopes string) archiveEventsEnv {
@@ -2382,12 +2402,22 @@ func newArchiveEventsEnv(t *testing.T, username, scopes string) archiveEventsEnv
 	engine := layout.NewEngine(e.st, broadcaster, service.NewLayoutAuthChecker(e.st))
 	t.Cleanup(engine.Close)
 	bearer := newScopedAPIBearer(t, e.st, e.owner.String(), scopes)
-	srv := httptest.NewServer(service.NewUserEventsHandler(
+	mux := http.NewServeMux()
+	mux.Handle(contracts.WSRouteUserEvents, service.NewUserEventsHandler(
 		e.st, hubtestutil.TestSecretHasher(), broadcaster, engine, bearer.sessionCache, nil, insecureCookies, sendq.NewMaxBytesPoolForTest(),
 	).WithTokenValidator(bearer.tv))
+	interceptor, cache := hubtestutil.NewAuthInterceptor(t, auth.InterceptorOptions{
+		SessionHasher: hubtestutil.TestSecretHasher(), Store: e.st, TokenValidator: bearer.tv,
+	})
+	t.Cleanup(cache.Stop)
+	server := connect.NewServer(interceptor)
+	leapmuxv1connect.RegisterSectionServiceHandler(server, service.NewSectionService(e.st))
+	connecthttp.Mount(mux, server)
+	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+	sectionsClient := leapmuxv1connect.NewSectionServiceClient(connect.NewClient(connecthttp.NewTransport(srv.Client(), srv.URL)))
 	e.svc = e.svc.WithBroadcaster(broadcaster)
-	return archiveEventsEnv{moveWorkspaceEnv: e, broadcaster: broadcaster, bearer: bearer, serverURL: srv.URL}
+	return archiveEventsEnv{moveWorkspaceEnv: e, broadcaster: broadcaster, bearer: bearer, serverURL: srv.URL, engine: engine, sections: sectionsClient}
 }
 
 func workspaceIDs(delta *leapmuxv1.WorkspacesDelta) []string {
@@ -2469,6 +2499,65 @@ func TestUserEvents_ArchiveAndUnarchiveReachAConnectedClient(t *testing.T) {
 	assert.ElementsMatch(t, []string{e.workspaceID, other}, layoutWorkspaceIDs(delta.GetLayout()))
 	assert.Len(t, delta.GetLayout().GetTabs(), 3)
 	assert.Equal(t, e.inProgressID, sectionsOfItems(delta.GetSections())[e.workspaceID])
+}
+
+func TestUserEvents_ArchivedTabOrderSendsAnEmptyActivePatch(t *testing.T) {
+	t.Parallel()
+	e := newArchiveEventsEnv(t, "archive-order", "workspace:read worker:read")
+	ctx := utiltest.WallClockContext(t)
+	active := storetest.SeedWorkspace(t, e.st, e.owner.String())
+	placeWorkspaceInSection(t, e.st, e.owner.String(), active, e.inProgressID)
+	require.NoError(t, e.move(e.ownerCtx(), e.archivedID, "", expectActive))
+	archivedBefore := e.item(t)
+	require.NotZero(t, archivedBefore.ArchivedLayoutRev)
+	conn := dialUserEvents(t, ctx, e.serverURL, e.bearer, channelwire.UserEventsOptions{LayoutSync: "full"})
+	boot := readWatchUserEvent(t, ctx, conn).GetBootstrap().GetLayoutSync()
+	require.NotNil(t, boot)
+	graph := service.ApplyLayoutSyncForTest(t, nil, boot)
+	require.Equal(t, []string{active}, layoutWorkspaceIDs(graph))
+	require.Empty(t, graph.Tabs)
+
+	result, err := e.engine.ExecuteCommands(ctx, layout.ExecuteInput{
+		Owner: e.owner, PrincipalID: e.owner.String(), CanArrangeSidebar: true,
+		Commands: []*leapmuxv1.LayoutCommandEnvelope{{IdempotencyKey: id.Generate(), Command: &leapmuxv1.LayoutCommand{
+			Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{
+				WorkspaceId: e.workspaceID,
+				Source:      &leapmuxv1.SidebarTabRef{Tab: &leapmuxv1.TabIdent{TabId: "file-a", TabType: leapmuxv1.TabType_TAB_TYPE_FILE}},
+				Anchor:      &leapmuxv1.SidebarTabRef{Tab: &leapmuxv1.TabIdent{TabId: "agent-a", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+			}},
+		}}},
+	})
+	require.NoError(t, err)
+	require.Equal(t, archivedBefore.ArchivedLayoutRev, result.Results[0].GetCommitted().GetPreviousArchivedLayoutRev())
+	delta := readWatchUserEvent(t, ctx, conn).GetDelta()
+	patch := delta.GetLayoutSync()
+	require.NotNil(t, patch)
+	require.Equal(t, boot.SnapshotId, patch.BaseId)
+	require.NotNil(t, patch.GetRecords())
+	require.Zero(t, proto.Size(patch.GetRecords()))
+	want, err := e.engine.GetSnapshot(ctx, e.owner, []string{active})
+	require.NoError(t, err)
+	service.AssertLayoutSyncGraphForTest(t, want, service.ApplyLayoutSyncForTest(t, graph, patch))
+
+	findItem := func(items []*leapmuxv1.SectionItem) *leapmuxv1.SectionItem {
+		t.Helper()
+		for _, item := range items {
+			if item.WorkspaceId == e.workspaceID {
+				return item
+			}
+		}
+		t.Fatal("archived workspace is missing from the section items")
+		return nil
+	}
+	item := findItem(delta.GetSections().GetItems())
+	require.Greater(t, item.ArchivedLayoutRev, archivedBefore.ArchivedLayoutRev)
+	assert.Equal(t, result.Rev, item.ArchivedLayoutRev)
+	assert.Equal(t, archivedBefore.SectionID, item.SectionId)
+	httpCtx, request := connect.NewClientContext(ctx)
+	request.RequestHeader().Set("Authorization", e.bearer.authHeader().Get("Authorization"))
+	sections, err := e.sections.ListSections(httpCtx, &leapmuxv1.ListSectionsRequest{})
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(item, findItem(sections.GetItems())))
 }
 
 // A read can see an archive that committed but did not publish its notification yet. The

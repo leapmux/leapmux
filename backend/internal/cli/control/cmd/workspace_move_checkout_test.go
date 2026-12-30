@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path"
 	"slices"
@@ -417,30 +418,43 @@ func TestWorkspaceMoveCheckout_ConcurrentParentEdit(t *testing.T) {
 
 func TestWorkspaceMoveCheckout_LostReply(t *testing.T) {
 	for _, operation := range []string{"move", "restore"} {
-		t.Run(operation, func(t *testing.T) {
-			e := newCheckoutMoveEnv(t)
-			e.loseReply = func(cmd *leapmuxv1.LayoutCommand) bool {
-				if operation == "move" {
-					return cmd.GetMoveTab().GetTab().GetTabId() == rootTab
+		for _, failRead := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/failRead=%t", operation, failRead), func(t *testing.T) {
+				e := newCheckoutMoveEnv(t)
+				e.loseReply = func(cmd *leapmuxv1.LayoutCommand) bool {
+					e.noSnapshot = failRead
+					if operation == "move" {
+						return cmd.GetMoveTab().GetTab().GetTabId() == rootTab
+					}
+					return cmd.GetSetTabParent().GetTab().GetTabId() == childTab
 				}
-				return cmd.GetSetTabParent().GetTab().GetTabId() == childTab
-			}
-			out := e.run(t, "id:"+moveSource, movedCheckout, "--archive")
-			require.NotEmpty(t, e.lostKey)
-			assert.Equal(t, cli.ExitCode(cli.CodeConflict), out.Code)
-			assert.Contains(t, e.log, "move second")
-			assert.NotContains(t, e.log, "archive archive")
-			assert.Contains(t, out.Stdout+out.Stderr, e.created[0].GetWorkspaceId())
-			assert.Regexp(t, "confirm|uncertain|unknown", out.Stdout+out.Stderr)
-			if operation == "move" {
-				assert.Contains(t, e.log, "move root")
-				assert.NotContains(t, e.log, "move child")
-				assert.NotContains(t, out.Stderr, "did not move")
-			} else {
-				assert.Contains(t, e.log, "link child")
-				assert.NotContains(t, out.Stderr, "no longer belongs")
-			}
-		})
+				out := e.run(t, "id:"+moveSource, movedCheckout, "--archive")
+				require.NotEmpty(t, e.lostKey)
+				report := out.Stdout + out.Stderr
+				assert.Contains(t, report, moveSource)
+				if failRead {
+					assert.NotContains(t, report, "currently in workspace")
+					assert.NotContains(t, report, "absent from both")
+				} else {
+					assert.Contains(t, report, "currently in workspace")
+				}
+				assert.Equal(t, cli.ExitCode(cli.CodeConflict), out.Code)
+				assert.Contains(t, e.log, "move second")
+				assert.NotContains(t, e.log, "archive archive")
+				assert.Contains(t, out.Stdout+out.Stderr, e.created[0].GetWorkspaceId())
+				assert.Regexp(t, "confirm|uncertain|unknown", out.Stdout+out.Stderr)
+				if operation == "move" {
+					assert.Contains(t, report, rootTab)
+					assert.Contains(t, e.log, "move root")
+					assert.NotContains(t, e.log, "move child")
+					assert.NotContains(t, out.Stderr, "did not move")
+				} else {
+					assert.Contains(t, report, childTab)
+					assert.Contains(t, e.log, "link child")
+					assert.NotContains(t, out.Stderr, "no longer belongs")
+				}
+			})
+		}
 	}
 }
 

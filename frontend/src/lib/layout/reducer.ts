@@ -28,7 +28,7 @@ import type {
   UpdateGridRatiosCommand,
   UpdateSplitRatiosCommand,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { create } from '@bufbuild/protobuf'
+import { create, equals } from '@bufbuild/protobuf'
 import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { CloseFloatingWindowCommandSchema, CloseTileCommandSchema, LayoutEffectsSchema, NodeKind, ReplaceGridWithLeafCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
@@ -39,7 +39,7 @@ import {
   TabFileViewMode,
   TabInsertion,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { insertAt } from '~/lib/lexorank'
+import { insertAt, isValidRank } from '~/lib/lexorank'
 import { cmpStr } from '~/lib/sync/id'
 import { locationKey } from './state'
 
@@ -1686,7 +1686,28 @@ function reduceSetLocationOrder(state: LayoutState, cmd: SetLocationOrderCommand
   return rows ? assignLocations(state, cmd.workspaceId, rows) : state
 }
 
-function reduceMoveLocation(state: LayoutState, cmd: MoveLocationCommand) {
+/** Drop an inventory once its entire membership change is present in this layout. */
+export function locationMoveForState(state: LayoutState, cmd: MoveLocationCommand): MoveLocationCommand {
+  const ws = state.workspaces[cmd.workspaceId]
+  const { inventory } = cmd
+  if (!ws?.locationsArranged || !inventory?.expectedArranged || inventory.workspaceId !== cmd.workspaceId
+    || (!inventory.removedLocationIds.length && !inventory.addedLocations.length)) {
+    return cmd
+  }
+  // Validate the captured changes against the current roots and pins, with
+  // the locations as they stood before the maintenance request.
+  const original = { ...ws, locationRanks: inventory.expectedLocations }
+  const desired = reconcileLocations({ ...state, workspaces: { ...state.workspaces, [ws.workspaceId]: original } }, inventory)
+  if (!desired)
+    return cmd
+  const expected = new Map(desired.map(rank => [locationKey(rank.locationId), rank.workerId]))
+  if (expected.size !== ws.locationRanks.length || ws.locationRanks.some(rank => expected.get(locationKey(rank.locationId)) !== rank.workerId))
+    return cmd
+  return { ...cmd, inventory: undefined }
+}
+
+function reduceMoveLocation(state: LayoutState, move: MoveLocationCommand) {
+  const cmd = locationMoveForState(state, move)
   const ws = state.workspaces[cmd.workspaceId]
   if (!ws || (!ws.locationsArranged && !cmd.inventory) || (cmd.inventory && cmd.inventory.workspaceId !== ws.workspaceId))
     return state
@@ -1791,4 +1812,84 @@ export function projectLayoutCommand(state: LayoutState, cmd: LayoutCommand): La
     }
   }
   return { state: next, accepted: true, effects }
+}
+
+/** Apply a committed result to its covered pre-state. The reducer still verifies the local topology. */
+export function applyLayoutReceipt(state: LayoutState, command: LayoutCommand, effects?: LayoutEffects): LayoutState | undefined {
+  let replay = command
+  // A committed move alone does not prove the optional source removal.
+  if (effects && !effects.removedNodeIds.length && !effects.removedWindowIds.length && !effects.promotions.length) {
+    const { kind } = command
+    if (kind.case === 'moveTab' && kind.value.cleanup)
+      replay = { ...command, kind: { case: 'moveTab', value: { ...kind.value, cleanup: undefined } } }
+    else if (kind.case === 'addFloatingWindow' && kind.value.cleanup)
+      replay = { ...command, kind: { case: 'addFloatingWindow', value: { ...kind.value, cleanup: undefined } } }
+  }
+  const transition = projectLayoutCommand(state, replay)
+  if (!transition.accepted)
+    return undefined
+  if (!effects)
+    return transition.state
+  const expected = transition.effects!
+  if (!equals(LayoutEffectsSchema, effects, { ...expected, rankChanges: effects.rankChanges, locationOrder: effects.locationOrder }))
+    return undefined
+
+  const next = applyReceiptRanks(state, transition.state, command, expected.rankChanges, effects.rankChanges)
+  if (!next)
+    return undefined
+  if (!expected.locationOrder || !effects.locationOrder)
+    return expected.locationOrder === effects.locationOrder ? next : undefined
+  const { workspaceId, locations } = effects.locationOrder
+  if (workspaceId !== expected.locationOrder.workspaceId)
+    return undefined
+  const workers = new Map(expected.locationOrder.locations.map(loc => [locationKey(loc.locationId), loc.workerId]))
+  for (const { workerId, locationId } of locations) {
+    if (locationId.length !== 32)
+      return undefined
+    const key = locationKey(locationId)
+    if (workers.get(key) !== workerId)
+      return undefined
+    workers.delete(key)
+  }
+  if (workers.size)
+    return undefined
+  return assignLocations(next, workspaceId, locations.map(({ workerId, locationId }) => ({ workerId, locationId })))
+}
+
+function applyReceiptRanks(
+  before: LayoutState,
+  next: LayoutState,
+  command: LayoutCommand,
+  predicted: LayoutEffects['rankChanges'],
+  actual: LayoutEffects['rankChanges'],
+): LayoutState | undefined {
+  const { kind } = command
+  const movedId = kind.case === 'reorderTabs'
+    ? kind.value.source?.tab?.tabId
+    : kind.case === 'moveTab' || kind.case === 'setTabPinned' || kind.case === 'setTabParent'
+      ? kind.value.tab?.tabId
+      : undefined
+  const moved = movedId ? next.tabs[movedId] : undefined
+  const positions = new Map<string, string>()
+  for (const rank of actual) {
+    const row = rank.tab && next.tabs[rank.tab.tabId]
+    if (!moved || !row || row.tabType !== rank.tab?.tabType || row.workspaceId !== moved.workspaceId
+      || row.pinned !== moved.pinned || !isValidRank(rank.position) || positions.has(row.tabId)) {
+      return undefined
+    }
+    positions.set(row.tabId, rank.position)
+  }
+  for (const rank of predicted) {
+    const id = rank.tab!.tabId
+    if (!positions.has(id))
+      positions.set(id, before.tabs[id]!.position)
+  }
+  if (!positions.size)
+    return next
+  const tabs = { ...next.tabs }
+  for (const [id, position] of positions) {
+    if (tabs[id]!.position !== position)
+      tabs[id] = { ...tabs[id]!, position }
+  }
+  return { ...next, tabs }
 }

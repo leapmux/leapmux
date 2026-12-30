@@ -4,6 +4,7 @@ import type { AttentionTabKind, TabAttentionAckStore } from './tabAttentionAck.s
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { ExpectedTabHierarchy, ExpectedTabParent, LayoutCommand, LayoutCommandCommitted, MoveLocationCommand, SourceCleanup } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutCommandOutcome, LayoutState, LayoutTab } from '~/lib/layout'
+import type { LayoutCommitOptions } from '~/lib/layout/bridge'
 import { create } from '@bufbuild/protobuf'
 import { batch, createComputed, untrack } from 'solid-js'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -313,7 +314,7 @@ export function submitMoveTabsAndClose(
     if (!actual?.destinationTileId)
       return
     for (const p of actual.promotions)
-      drafts?.remap(p.fromTileId, p.toTileId)
+      drafts?.remapConfirmed(p.fromTileId, p.toTileId)
     committed?.(actual.destinationTileId)
   }
   const options = drafts?.bindPlacement(moves, settle) ?? { ...arrangementOptions, onSettled: settle }
@@ -454,12 +455,17 @@ export function emitMoveTabToWorkspace(
   return sequence
 }
 
-export async function commitMoveTab(tab: Pick<Tab, 'type' | 'id'>, tileId: string, opts: MoveOptions = {}): Promise<LayoutCommandOutcome> {
+export async function commitMoveTab(tab: Pick<Tab, 'type' | 'id'>, tileId: string, opts: MoveOptions & Pick<LayoutCommitOptions, 'onAllocated' | 'onSettled' | 'reportRejection'> = {}): Promise<LayoutCommandOutcome> {
   const bridge = getLayoutBridge()
   const cmd = makeMoveTabCommand(bridge?.speculativeState(), tab.type, tab.id, tileId, opts)
   if (!bridge || !cmd)
     return unavailable()
-  return bridge.commit(cmd, { ...arrangementOptions, reportRejection: opts.sourceWorkspaceId === opts.targetWorkspaceId })
+  return bridge.commit(cmd, {
+    ...arrangementOptions,
+    reportRejection: opts.reportRejection ?? (opts.sourceWorkspaceId === opts.targetWorkspaceId),
+    ...(opts.onAllocated && { onAllocated: opts.onAllocated }),
+    ...(opts.onSettled && { onSettled: opts.onSettled }),
+  })
 }
 
 export async function commitTabParent(tab: Tab, parentId: string, expected?: ExpectedTabParent): Promise<LayoutCommandOutcome> {

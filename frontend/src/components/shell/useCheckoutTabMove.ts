@@ -64,11 +64,11 @@ export function useCheckoutTabMove(deps: CheckoutTabMoveDeps) {
   }
 
   /** Ask the Worker for the title of a checkout. The tree cannot tell a detached `HEAD`, whose commit it shows as a branch. */
-  async function titleOf({ workerId, gitToplevel, branchName }: CheckoutPlace): Promise<string> {
+  async function titleOf({ workerId, gitToplevel, branchName }: CheckoutPlace, current: () => boolean): Promise<string> {
     try {
       const { repoRoot, attachedBranch } = await workerGit.getGitInfo(workerId, { path: gitToplevel })
       // The base that the user chose for a review is no default. A repository without a default base has no default branch.
-      const defaultBase = attachedBranch
+      const defaultBase = attachedBranch && current()
         ? await workerGit.listGitBranchChanges(workerId, { path: gitToplevel, baseRef: '' }).then(({ baseRef }) => baseRef, () => '')
         : ''
       return titleFromCheckout({ repoRoot: repoRoot || gitToplevel, branch: attachedBranch, defaultBase })
@@ -192,7 +192,7 @@ export function useCheckoutTabMove(deps: CheckoutTabMoveDeps) {
     running.add(runKey)
     try {
       const current = sectionStore.captureSectionAccount()
-      const title = await titleOf(place)
+      const title = await titleOf(place, current)
       if (!current())
         return undefined
       let created: string

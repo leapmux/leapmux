@@ -205,8 +205,14 @@ export const sidebarGrip = style({
   },
 })
 
-globalStyle(`:is(${leafNode}, ${placeRow})[data-insert]::after`, {
-  content: '""',
+globalStyle(`${leafNode}[data-parent-drop], ${placeRow}[data-detach-drop]`, {
+  backgroundColor: 'var(--sidebar-selected)',
+})
+
+export const dropCueContainer = style({ position: 'relative' })
+export const gapDropCue = style({})
+globalStyle(`:is(${leafNode}, ${placeRow})[data-insert]::after`, { content: '""' })
+globalStyle(`:is(${leafNode}, ${placeRow})[data-insert]::after, ${gapDropCue}`, {
   position: 'absolute',
   pointerEvents: 'none',
   left: contentStart(`(var(--drop-depth) + var(${GROUP_LEVEL_VAR}, 0))`),

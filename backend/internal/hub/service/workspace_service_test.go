@@ -728,10 +728,18 @@ func TestWorkspaceService_MoveWorkspace_SameSideSetsThePositionAndNudgesNobody(t
 	assert.Equal(t, "q", item.Position, "an explicit rank is used verbatim, so a drop keeps its place")
 	assert.Empty(t, env.nudges.snapshot(), "a reorder costs no reconcile pass")
 
-	placeWorkspaceInSection(t, env.st, env.owner.String(), env.workspaceID, env.archivedID)
+	require.NoError(t, env.move(env.ownerCtx(), env.archivedID, "q", expectActive))
+	archived := env.item(t)
+	head := assertLayoutHead(t, env.st, env.owner)
+	require.Equal(t, head, archived.ArchivedLayoutRev)
 	require.NoError(t, env.move(env.ownerCtx(), env.archivedID, "r", expectArchived))
-	assert.Equal(t, "r", env.item(t).Position, "a reorder inside Archived moves the workspace too")
-	assert.Empty(t, env.nudges.snapshot(), "a reorder inside Archived costs no reconcile pass")
+	reordered := env.item(t)
+	assert.Equal(t, "r", reordered.Position, "a reorder inside Archived moves the workspace too")
+	assert.Equal(t, archived.ArchivedLayoutRev, reordered.ArchivedLayoutRev)
+	layoutHead, err := env.st.UserSync().GetLastLayoutRev(t.Context(), env.owner)
+	require.NoError(t, err)
+	assert.Equal(t, head, layoutHead)
+	assert.ElementsMatch(t, []string{env.workerA, env.workerB}, env.nudges.snapshot(), "only the move into Archived needs a reconcile pass")
 }
 
 // A move that stays on one side costs no tab read: the failing read below stays
@@ -1790,10 +1798,38 @@ func TestWorkspaceService_MoveWorkspace_RelativeGuards(t *testing.T) {
 	}
 	req.ClientSeq++
 	move(connect.CodeFailedPrecondition)
-	e.svc = service.NewWorkspaceService(archiveFailureStore{Store: e.st, failAck: true}, nil)
+	for _, ws := range []string{anchor, storetest.SeedWorkspace(t, e.st, e.owner.String())} {
+		require.NoError(t, e.st.WorkspaceSectionItems().Set(ctx, store.SetWorkspaceSectionItemParams{
+			UserID: e.owner, WorkspaceID: ws, SectionID: e.inProgressID, Position: "n",
+		}))
+	}
+	bus := syncbus.NewMemoryBroadcaster()
+	t.Cleanup(bus.Close)
+	notifications, unsubscribe := bus.Subscribe(t.Context(), e.owner, false)
+	t.Cleanup(unsubscribe)
+	e.svc = service.NewWorkspaceService(archiveFailureStore{Store: e.st, failAck: true}, nil).WithBroadcaster(bus)
 	req.ExpectedPinned = new(false)
-	before := e.item(t)
-	_, err := e.svc.MoveWorkspace(ctx, req)
+	items, err := e.st.WorkspaceSectionItems().ListByUser(ctx, e.owner)
+	require.NoError(t, err)
+	head, err := e.st.UserSync().GetRev(ctx, e.owner)
+	require.NoError(t, err)
+	ack, err := e.st.UserSync().GetClientAck(ctx, e.owner, req.ClientId)
+	require.NoError(t, err)
+	require.Equal(t, uint64(4), ack)
+	_, err = e.svc.MoveWorkspace(ctx, req)
 	require.ErrorContains(t, err, "order acknowledgment")
-	assert.Equal(t, before, e.item(t))
+	after, err := e.st.WorkspaceSectionItems().ListByUser(ctx, e.owner)
+	require.NoError(t, err)
+	assert.Equal(t, items, after)
+	actualHead, err := e.st.UserSync().GetRev(ctx, e.owner)
+	require.NoError(t, err)
+	assert.Equal(t, head, actualHead)
+	actualAck, err := e.st.UserSync().GetClientAck(ctx, e.owner, req.ClientId)
+	require.NoError(t, err)
+	assert.Equal(t, ack, actualAck)
+	select {
+	case note := <-notifications:
+		t.Fatalf("the refused move published %+v", note)
+	default:
+	}
 }

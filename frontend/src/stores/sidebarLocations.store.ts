@@ -25,7 +25,9 @@ export interface LocationSources {
   hydrated: (id: string) => boolean
   checkoutRoot: (id: string) => string | undefined
   setRoot: (id: string, root: string) => void
-  refreshPins: (ids: string[]) => Promise<void>
+  refreshPins: (ids: string[], fresh?: boolean) => Promise<void>
+  discoveryGeneration?: (workerId: string) => number
+  discoverCheckouts?: (workerId: string, paths: Iterable<string>, signal: AbortSignal, fresh?: boolean) => Promise<Map<string, string>>
 }
 
 function pathOf(place: SidebarLocation) {
@@ -53,7 +55,12 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
   const [known, setKnown] = createSignal<ReadonlyMap<string, LayoutLocation>>(new Map())
   const [verified, setVerified] = createSignal<string>()
   const registered = (id: string) => sources.workers()?.has(id) !== false
+  const confirmed = () => getLayoutBridge()?.confirmedState()
+  const projected = () => getLayoutBridge()?.speculativeState()
+  const hasLayout = createMemo(() => confirmed()?.workspaces[workspaceId] !== undefined)
   const places = createMemo(() => {
+    if (!hasLayout())
+      return []
     // A saved path alone cannot distinguish a folder from a checkout. Keep
     // such a pin visible but leave its slot out of the movable set.
     const classified = new Set(sources.pins().filter(pin => pin.state === 'ready' || pin.classified).map(pin => pin.pinId))
@@ -61,8 +68,6 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
       (place.kind === 'checkout' || place.kind === 'directory') && registered(place.workerId)
       && (place.nodes.length > 0 || !!place.pinIds?.some(id => classified.has(id))))
   })
-  const confirmed = () => getLayoutBridge()?.confirmedState()
-  const projected = () => getLayoutBridge()?.speculativeState()
   const saved = () => confirmed()?.workspaces[workspaceId]?.locationRanks ?? []
   const roots = createMemo(() => {
     const state = confirmed()
@@ -76,7 +81,7 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
     const current = bridge.speculativeState()
     if (!state?.workspaces[workspaceId] || !current?.workspaces[workspaceId])
       return false
-    if (current.workspaces[workspaceId] !== state.workspaces[workspaceId])
+    if (current.workspaces[workspaceId].pins !== state.workspaces[workspaceId].pins)
       return false
     // Each lazy archive merge allocates a new map. Compare only the workspace's candidates.
     if (current.tabs !== state.tabs) {
@@ -91,7 +96,7 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
     }
     return !bridge.steps().some(({ cmd }) => {
       const { kind } = cmd
-      return (kind.case === 'addCheckoutPin' || kind.case === 'removeCheckoutPin' || kind.case === 'moveLocation' || kind.case === 'setLocationOrder')
+      return (kind.case === 'addCheckoutPin' || kind.case === 'removeCheckoutPin')
         && kind.value.workspaceId === workspaceId
     })
   })
@@ -99,7 +104,7 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
   // Ignore title, sort order and progress changes. A changed membership or
   // private classification invalidates an outstanding absence check.
   const inputs = createMemo(() => [
-    ...places().map(p => JSON.stringify([p.key, sources.online(p.workerId), p.nodes.map(n => JSON.stringify([n.tab.id, effectiveTabDirectory(n.tab)])).sort()])).sort(),
+    ...places().map(p => JSON.stringify([p.key, sources.online(p.workerId), sources.discoveryGeneration?.(p.workerId), p.nodes.map(n => JSON.stringify([n.tab.id, effectiveTabDirectory(n.tab)])).sort()])).sort(),
     ...roots().map(r => JSON.stringify([r.tabId, r.workerId, r.parentRev.toString(), sources.hydrated(r.tabId), sources.checkoutRoot(r.tabId)])).sort(),
     ...sources.pins().map(p => JSON.stringify([p.pinId, p.state, p.path, p.gitToplevel, p.classified])).sort(),
   ], [], { equals: shallowEqualArrays })
@@ -130,16 +135,10 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
     })
   }
 
-  // File and Browser hydration already batches their directory reads. Only
-  // classify other ambiguous directories here. A failed chunk proves nothing.
-  async function classify(worker: string, group: SidebarLocation[], signal: AbortSignal, fresh: boolean) {
+  async function verifyLocations(worker: string, group: SidebarLocation[], signal: AbortSignal) {
     const folders = new Map<string, { expected: string, tabs: string[] }>()
     for (const place of group) {
       for (const { tab } of place.nodes) {
-        if (!fresh && (place.kind === 'checkout' || tab.type === TabType.FILE || tab.type === TabType.BROWSER
-          || sources.checkoutRoot(tab.id) !== undefined)) {
-          continue
-        }
         // A nested folder can become its own checkout while the outer root stays unchanged.
         const path = effectiveTabDirectory(tab)
         if (!path)
@@ -154,7 +153,7 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
           folders.set(path, { expected, tabs: [tab.id] })
       }
     }
-    const results = await readCheckoutRoots(worker, folders.keys(), signal).catch(() => undefined)
+    const results = await (sources.discoverCheckouts ?? readCheckoutRoots)(worker, folders.keys(), signal, true).catch(() => undefined)
     if (!results || signal.aborted)
       return false
     let valid = true
@@ -174,6 +173,79 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
     return valid
   }
 
+  // File and Browser requests belong to their hydrator. Agent and terminal
+  // requests outlive unrelated changes to the tree or its other locations.
+  const ambiguous = createMemo(() => {
+    const byWorker = new Map<string, Map<string, string[]>>()
+    for (const place of places()) {
+      if (place.kind !== 'directory' || !sources.online(place.workerId))
+        continue
+      for (const { tab } of place.nodes) {
+        if (tab.type === TabType.FILE || tab.type === TabType.BROWSER || sources.checkoutRoot(tab.id) !== undefined)
+          continue
+        const path = effectiveTabDirectory(tab)
+        if (!path)
+          continue
+        let paths = byWorker.get(place.workerId)
+        if (!paths) {
+          paths = new Map()
+          byWorker.set(place.workerId, paths)
+        }
+        const ids = paths.get(path)
+        if (ids)
+          ids.push(tab.id)
+        else
+          paths.set(path, [tab.id])
+      }
+    }
+    return byWorker
+  })
+  const outstanding = new Map<string, { generation: number | undefined, paths: Map<string, AbortController> }>()
+  function cancelWorkerReads(worker: string, paths: Map<string, AbortController>) {
+    for (const controller of new Set(paths.values()))
+      controller.abort()
+    outstanding.delete(worker)
+  }
+  onCleanup(() => outstanding.forEach(({ paths }, worker) => cancelWorkerReads(worker, paths)))
+  createEffect(() => {
+    const current = ambiguous()
+    for (const [worker, { generation, paths }] of outstanding) {
+      if (!hasLayout() || !sources.online(worker) || !registered(worker) || generation !== sources.discoveryGeneration?.(worker))
+        cancelWorkerReads(worker, paths)
+    }
+    for (const [worker, directories] of current) {
+      let pending = outstanding.get(worker)?.paths
+      if (!pending) {
+        pending = new Map()
+        outstanding.set(worker, { generation: sources.discoveryGeneration?.(worker), paths: pending })
+      }
+      const requested = [...directories.keys()].filter(path => !pending.has(path))
+      if (!requested.length)
+        continue
+      const controller = new AbortController()
+      for (const path of requested)
+        pending.set(path, controller)
+      void discoverMissing(worker, requested, pending, controller.signal)
+    }
+  })
+
+  async function discoverMissing(worker: string, paths: string[], pending: Map<string, AbortController>, signal: AbortSignal) {
+    const roots = await (sources.discoverCheckouts ?? readCheckoutRoots)(worker, paths, signal).catch(() => undefined)
+    for (const path of paths)
+      pending.delete(path)
+    if (!pending.size && outstanding.get(worker)?.paths === pending)
+      outstanding.delete(worker)
+    if (signal.aborted || !roots)
+      return
+    const current = ambiguous().get(worker)
+    batch(() => {
+      for (const [path, root] of roots) {
+        for (const tab of current?.get(path) ?? [])
+          sources.setRoot(tab, root)
+      }
+    })
+  }
+
   function groups() {
     const workers = new Map<string, SidebarLocation[]>()
     for (const place of places()) {
@@ -187,17 +259,21 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
   }
   createEffect(() => {
     inputs()
+    const available = hasLayout()
+    const workers = sources.workers()
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     untrack(() => {
       const current = new Set(places().map(place => place.key))
-      setKnown(previous => [...previous.keys()].every(key => current.has(key))
-        ? previous
-        : new Map([...previous].filter(([key]) => current.has(key))))
+      // A lazy archive can retain its membership while its layout is unavailable.
+      setKnown((previous) => {
+        const retained = [...previous].filter(([key, row]) =>
+          workers?.has(row.workerId) !== false && (!available || current.has(key)))
+        return retained.length === previous.size ? previous : new Map(retained)
+      })
       for (const [worker, group] of groups()) {
         if (!sources.online(worker))
           continue
-        void classify(worker, group, controller.signal, false)
         const missing = group.filter(p => !known().has(p.key) && p.nodes.every(({ tab }) =>
           sources.hydrated(tab.id) && (p.kind === 'checkout' || sources.checkoutRoot(tab.id) !== undefined)))
         if (missing.length)
@@ -235,8 +311,8 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
     const controller = new AbortController()
     onCleanup(() => controller.abort())
     const pinIds = sources.pins().filter(p => registered(p.workerId)).map(p => p.pinId)
-    const checks = Array.from(workers, ([worker, group]) => classify(worker, group, controller.signal, true))
-    void Promise.all([Promise.all(checks), pinIds.length ? sources.refreshPins(pinIds) : undefined]).then(([results]) => {
+    const checks = Array.from(workers, ([worker, group]) => verifyLocations(worker, group, controller.signal))
+    void Promise.all([Promise.all(checks), pinIds.length ? sources.refreshPins(pinIds, true) : undefined]).then(([results]) => {
       if (!controller.signal.aborted && results.every(Boolean) && key === proofKey())
         setVerified(key)
     }).catch(() => {
@@ -286,20 +362,32 @@ export function createSidebarLocationsStore(workspaceId: string, tree: Accessor<
     return { order, movable, inventory }
   })
 
-  let lastAttempt: string | undefined
+  let lastAttempt: { state: LayoutState, key: string } | undefined
+  const [maintenancePending, setMaintenancePending] = createSignal(false)
   createEffect(() => {
+    const bridge = getLayoutBridge()
+    const state = confirmed()
     const { inventory } = model()
-    if (!stable() || !inventory?.expectedArranged)
+    if (!bridge || !state || !stable() || !inventory?.expectedArranged || maintenancePending())
+      return
+    if (bridge.steps().some(({ cmd }) => cmd.kind.case === 'moveLocation' && cmd.kind.value.workspaceId === workspaceId))
       return
     const key = proofKey()
-    if (key === lastAttempt)
+    if (state === lastAttempt?.state && key === lastAttempt.key)
       return
-    lastAttempt = key
+    lastAttempt = { state, key }
     const cmd = create(LayoutCommandSchema, { kind: { case: 'setLocationOrder', value: inventory } })
-    void getLayoutBridge()?.submitConfirmed(cmd, { requeueOnBootChange: false })
+    untrack(() => {
+      setMaintenancePending(true)
+      void bridge.submitConfirmed(cmd, { requeueOnBootChange: false }).finally(() => setMaintenancePending(false))
+    })
   })
 
   return {
+    identity(key: string) {
+      const rank = known().get(key)
+      return rank && locationKey(rank.locationId)
+    },
     order: () => model().order,
     movable: (key: string) => model().movable.size > 1 && model().movable.has(key),
     move(source: string, anchor: string, after: boolean) {

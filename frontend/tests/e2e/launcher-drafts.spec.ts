@@ -682,6 +682,8 @@ for (const accepted of [false, true]) {
       await blocked.promise
       await expect(tiles(page)).toHaveCount(1)
       const preview = await launcherForTile(top)
+      const edited = 'pwd -P'
+      await preview.getByTestId('terminal-initial-command').fill(edited)
       await preview.getByTestId('launch-terminal').evaluate((button: HTMLButtonElement) => {
         button.click()
         button.click()
@@ -699,8 +701,12 @@ for (const accepted of [false, true]) {
         await expect(tiles(page)).toHaveCount(2)
         const restored = await launcherForTile(top)
         await expect(restored.getByRole('button', { name: 'Use This Tile' })).toBeVisible()
-        await expect(restored.getByTestId('terminal-initial-command')).toHaveValue(initial)
+        await expect(restored.getByTestId('terminal-initial-command')).toHaveValue(edited)
         expect(await sends()).toBe(0)
+        await page.reload()
+        await top.getByTestId('draft-tab').getByRole('tab').click()
+        await expect((await launcherForTile(top)).getByTestId('terminal-initial-command')).toHaveValue(edited)
+        await expect(page.locator('[data-testid="tab"][data-tab-type="terminal"]')).toHaveCount(0)
       }
     }
     finally {
@@ -708,3 +714,62 @@ for (const accepted of [false, true]) {
     }
   })
 }
+
+test('launches on an independent tile and protects a draft when a peer splits its predicted destination', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  await page.setViewportSize({ width: 2200, height: 1500 })
+  const endpoint = `**${executeLayoutPath}`
+  for (const direction of ['vertical', 'horizontal']) {
+    const saved = page.waitForResponse(endpoint)
+    await tiles(page).first().getByTestId(`split-${direction}`).click()
+    await saved
+  }
+  await expect(tiles(page)).toHaveCount(3)
+  const top = tiles(page).first()
+  const survivor = await top.getAttribute('data-tile-id')
+  const independent = await tiles(page).last().getAttribute('data-tile-id')
+  await top.getByTestId('new-tab-button').filter({ visible: true }).click()
+  const form = await launcherForTile(top)
+  await form.getByRole('radio', { name: 'Terminal', exact: true }).click()
+  const initial = 'echo preserved'
+  await form.getByTestId('terminal-initial-command').fill(initial)
+  const blocked = deferred<void>()
+  const release = deferred<void>()
+  await page.route(endpoint, async (route) => {
+    blocked.resolve()
+    await release.promise
+    await route.continue()
+  }, { times: 1 })
+  await installRpcListeners(page)
+  const sends = () => page.evaluate(() => {
+    const events = Reflect.get(window, '__rpcMarks') as { type: string, method: string }[]
+    return events.filter(event => event.type === 'rpc-send' && event.method.endsWith('/OpenTerminal')).length
+  })
+  try {
+    await tiles(page).nth(1).getByTestId('close-tile').click()
+    await blocked.promise
+    await expect(tiles(page)).toHaveCount(2)
+    const other = tiles(page).last()
+    await expect(other).toHaveAttribute('data-tile-id', independent!)
+    await other.getByTestId('new-tab-button').filter({ visible: true }).click()
+    const launcher = await launcherForTile(other)
+    await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
+    await launcher.getByTestId('launch-terminal').click()
+    await expect(other.locator('[data-testid="tab"][data-tab-type="terminal"]')).toHaveCount(1)
+    expect(await sends()).toBe(1)
+    const promoted = await launcherForTile(top)
+    await promoted.getByTestId('launch-terminal').click()
+    expect(await sends()).toBe(1)
+    await runCLI(cli, ['tile', 'split', survivor!, '--direction', 'vertical'])
+    const reply = page.waitForResponse(endpoint)
+    release.resolve()
+    await reply
+    await expect(page.getByRole('button', { name: 'Use This Tile' })).toBeVisible()
+    await expect(page.getByTestId('terminal-initial-command').filter({ visible: true })).toHaveValue(initial)
+    await expect(tabById(page, authenticatedWorkspace.agentId)).toHaveCount(1)
+    expect(await sends()).toBe(1)
+  }
+  finally {
+    release.resolve()
+  }
+})

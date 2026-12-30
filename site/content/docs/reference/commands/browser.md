@@ -23,7 +23,7 @@ Open a web page in your browser tab, or in a new browser tab.
 
 Inside a LeapMux tab, open with a URL uses the newest browser tab that this tab owns or is bound to. If there is none, it creates one. Use `--tab` to target an existing browser tab explicitly. The `--new`, `--after`, `--tile`, and `--network` flags create a new tab.
 
-With no destination, the new tab follows the calling tab in manual order when possible. Use `--after` to choose a reference tab. Use `--tile` to choose another tile in the same workspace, including one in a floating window. Outside a LeapMux tab, give `--tab` to navigate an existing tab, or `--after` or `--tile` to create one. Open prints the new tab's id. It opens in the background unless you pass `--focus`. It runs on this tab's Worker or on `--worker`, and reaches that Worker's network unless you pass `--network`.
+With no destination, the new tab follows the calling tab in manual order when possible. It goes last if it runs on another Worker or cannot inherit the calling tab's directory. Use `--after` to choose a reference tab. Use `--tile` to choose another tile in the same workspace, including one in a floating window. Outside a LeapMux tab, give `--tab` to navigate an existing tab, or `--after` or `--tile` to create one. Open prints the new tab's id. It opens in the background unless you pass `--focus`. It runs on this tab's Worker or on `--worker`, and reaches that Worker's network unless you pass `--network`.
 
 A browser on another Worker uses that Worker's IP address and reaches its machine's servers at localhost: run it on the Desktop's local Worker to browse with your own IP address. Pass `--tab` to route later commands to the tab's Worker, or use `--worker` to select where the CLI looks for the default tab. With `--network`, the browser runs on its Worker and every connection of its pages leaves from the `--network` Worker, so a page at localhost is a server on that Worker's machine.
 
@@ -41,7 +41,7 @@ leapmux browser open [url] [flags]
 |---|---|
 | `--new` | open a new browser tab even when you have one |
 | `--focus` | reveal and focus the browser tab in open LeapMux windows |
-| `--after string` | when open creates a browser tab, put it after this tab in manual workspace order. Pinned tabs stay first (default: the tab that runs this command) |
+| `--after string` | when open creates a browser tab, put it after this tab in manual workspace order. Pinned tabs stay first |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--network string` | open a new browser tab whose connections leave from this Worker: an id, a unique id prefix, "name:&lt;name&gt;", or "self" (implies `--new`; default: the Worker that runs the browser) |
 

@@ -32,20 +32,27 @@ describe('layout command Go/TS parity', () => {
 
       for (let i = 0; i < tc.commands.length; i++) {
         const cmd = fromJson(LayoutCommandSchema, tc.commands[i]!)
+        const before = structuredClone(state)
         const { state: next, accepted, effects } = projectLayoutCommand(state, cmd)
         expect(accepted).toBe(!rejectedSet.has(i))
+        expect(state, `command ${i} must preserve its input graph`).toEqual(before)
+        const expected = tc.expectedEffects?.[i]
         if (tc.expectedEffects) {
           expect(tc.expectedEffects).toHaveLength(tc.commands.length)
-          const expected = tc.expectedEffects[i] ?? null
-          expect(effects).toEqual(expected === null ? undefined : fromJson(LayoutEffectsSchema, expected))
+          expect(effects).toEqual(expected == null ? undefined : fromJson(LayoutEffectsSchema, expected))
         }
         if (rejectedSet.has(i)) {
           expect(next, `command ${i} must be rejected (no-op)`).toBe(state)
         }
+        else if (expected && Object.keys(expected).length === 0) {
+          expect(next, `command ${i} must preserve the whole state`).toEqual(state)
+        }
         else {
           expect(next, `command ${i} must apply`).not.toBe(state)
-          state = next!
+          if (expected)
+            expect(next, `command ${i} must change the graph`).not.toEqual(state)
         }
+        state = next
       }
 
       const expectedState = layoutStateFromSnapshot(fromJson(LayoutStateSnapshotSchema, tc.expected))

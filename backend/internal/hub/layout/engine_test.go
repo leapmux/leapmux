@@ -20,8 +20,10 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/layout"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/store/postgres"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlite"
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/hub/syncbus"
@@ -78,7 +80,11 @@ func newLayoutFixtureAt(t *testing.T, dbPath string, auth layout.AuthChecker, op
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(t.Context()))
+	return newLayoutFixtureWithStore(t, st, auth, opts...)
+}
 
+func newLayoutFixtureWithStore(t *testing.T, st store.Store, auth layout.AuthChecker, opts ...layout.EngineOption) *layoutFixture {
+	t.Helper()
 	u := storetest.SeedUser(t, st, "layout-owner")
 	owner := userid.MustNew(u.ID)
 	ws1 := id.Generate()
@@ -307,6 +313,30 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 			return item.ArchivedLayoutRev
 		}
 		native := &leapmuxv1.PlaceNativeAgentTabRequest{RootAgentId: "root", Creation: creation("view", f.ws2), InitiatingAuthority: &leapmuxv1.PlaceNativeAgentTabRequest_DirectClient{DirectClient: &emptypb.Empty{}}}
+		faulty := layout.NewEngine(failingLayoutWrite{Store: f.st, failure: "stamp"}, f.broadcaster, stubAuthChecker{})
+		t.Cleanup(faulty.Close)
+		checkRollback := func(mutate func() error) {
+			t.Helper()
+			before := f.graph(t)
+			previousStamp := stamp()
+			head, err := f.st.UserSync().GetLastLayoutRev(ctx, f.owner)
+			require.NoError(t, err)
+			views, err := f.st.Layout().ListNativeViewsByRoots(ctx, f.owner, f.worker1, []string{"root"})
+			require.NoError(t, err)
+			require.ErrorIs(t, mutate(), errLayoutWrite)
+			assert.True(t, proto.Equal(before, f.graph(t)))
+			assert.Equal(t, previousStamp, stamp())
+			afterHead, err := f.st.UserSync().GetLastLayoutRev(ctx, f.owner)
+			require.NoError(t, err)
+			assert.Equal(t, head, afterHead)
+			afterViews, err := f.st.Layout().ListNativeViewsByRoots(ctx, f.owner, f.worker1, []string{"root"})
+			require.NoError(t, err)
+			assert.Equal(t, views, afterViews)
+		}
+		checkRollback(func() error {
+			_, err := faulty.PlaceNativeAgentTab(ctx, f.owner, f.worker1, native, allow)
+			return err
+		})
 		_, err = f.engine.PlaceNativeAgentTab(ctx, f.owner, f.worker1, native, allow)
 		require.NoError(t, err)
 		placed := stamp()
@@ -315,6 +345,9 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, placed, stamp())
 		require.NoError(t, f.st.Layout().DeleteTabsByIDs(ctx, f.owner, []string{"root"}))
+		checkRollback(func() error {
+			return faulty.RetireNativeAgentTabs(ctx, f.owner, f.worker1, root.GetPublished().GetTab())
+		})
 		require.NoError(t, f.engine.RetireNativeAgentTabs(ctx, f.owner, f.worker1, root.GetPublished().GetTab()))
 		assert.Equal(t, placed+1, stamp())
 		require.NoError(t, f.engine.RetireNativeAgentTabs(ctx, f.owner, f.worker1, root.GetPublished().GetTab()))
@@ -658,6 +691,9 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ROOT_NODE_PROTECTED, resp.GetResults()[0].GetRejected().GetReason())
 
 		// Recursive close on root LEAF migrating to itself succeeds and keeps tab.
+		f.submit(t, splitLeaf(f.ws2Root, "left", "right"))
+		before, err := f.st.Layout().GetTab(ctx, f.owner, "t1")
+		require.NoError(t, err)
 		selfID := f.ws1Root
 		resp = f.exec(t, "c1:layout", env(2, "k-root-leaf-self", &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_CloseTile{
@@ -669,6 +705,10 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 			},
 		}))
 		require.NotNil(t, resp.GetResults()[0].GetCommitted())
+
+		after, err := f.st.Layout().GetTab(ctx, f.owner, "t1")
+		require.NoError(t, err)
+		assert.Equal(t, before, after, "self-migration must preserve the inventory revision")
 
 		// Split root, add tab to child B, then recursive close root migrating to root.
 		resp = f.exec(t, "c1:layout", env(3, "k-split2", &leapmuxv1.LayoutCommand{
@@ -1806,15 +1846,25 @@ func TestEngine_ATabThatMovesToAnotherWorkspaceNudgesItsWorker(t *testing.T) {
 	nudges := &nudgeRecorder{}
 	f := newLayoutFixtureAt(t, ":memory:", nil, layout.WithReconcileNudger(nudges))
 	_, tab := f.publishReceiptTab(t, f.worker1, "moved")
-	move := func(seq uint64, target, workspace string) {
+	move := func(seq uint64, target, workspace string) *leapmuxv1.LayoutCommandResult {
 		response := f.exec(t, "client", env(seq, fmt.Sprintf("move-%d", seq), &leapmuxv1.LayoutCommand{
 			Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{Tab: tab, TargetTileId: target, SourceWorkspaceId: f.ws1, SourceTileId: f.ws1Root, TargetWorkspaceId: workspace}},
 		}))
 		require.NotNil(t, response.GetResults()[0].GetCommitted(), response.GetResults()[0])
+		return response.Results[0]
 	}
 	move(1, f.ws1Root, f.ws1)
 	assert.Empty(t, nudges.workers, "a move inside a workspace changes nothing for the Worker")
-	move(2, f.ws2Root, f.ws2)
+	first := move(2, f.ws2Root, f.ws2)
+	assert.Equal(t, f.ws2Root, first.GetCommitted().GetEffects().GetDestinationTileId())
+	row, err := f.st.Layout().GetTab(t.Context(), f.owner, tab.TabId)
+	require.NoError(t, err)
+	assert.Equal(t, f.ws2, row.WorkspaceID)
+	assert.Equal(t, f.ws2Root, row.TileID)
+	state := f.layoutState(t)
+	replayed := move(2, f.ws2Root, f.ws2)
+	assert.True(t, proto.Equal(first, replayed))
+	assert.Equal(t, state, f.layoutState(t))
 	assert.Equal(t, []string{f.worker1}, nudges.workers)
 }
 
@@ -4126,6 +4176,97 @@ func TestLayoutRejectsNUL(t *testing.T) {
 	}
 }
 
+func TestPostgresLayoutBatchRefusesMalformedReferences(t *testing.T) {
+	if testing.Short() {
+		t.Skip("PostgreSQL integration test")
+	}
+	server := storetest.SQLContainer{
+		Image: "postgres:17-alpine", Port: 5432, Driver: "pgx",
+		Env: map[string]string{"POSTGRES_USER": "test", "POSTGRES_PASSWORD": "test", "POSTGRES_DB": "leapmux_test"},
+		ReadyDSN: func(host, port string) string {
+			return fmt.Sprintf("postgres://test:test@%s:%s/leapmux_test?sslmode=disable", host, port)
+		},
+	}
+	host, port := server.Start(t)
+	st, err := postgres.Open(t.Context(), config.PostgresConfig{DSN: server.ReadyDSN(host, port)}, hubtestutil.TestKeystore(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = st.Close() })
+	f := newLayoutFixtureWithStore(t, st, nil)
+	const invalid = "bad\x00id"
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "one", "h", "")
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "two", "n", "")
+	f.seedTab(t, f.ws1, f.ws1Root, f.worker1, agent, "three", "t", "")
+	invalidTarget := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTabsAndClose{MoveTabsAndClose: &leapmuxv1.MoveTabsAndCloseCommand{
+		WorkspaceId: f.ws1, TargetTileId: invalid,
+		Source: &leapmuxv1.MoveTabsAndCloseCommand_TileId{TileId: f.ws1Root},
+		Leaves: []*leapmuxv1.ReviewedLeaf{{TileId: f.ws1Root, Tabs: []*leapmuxv1.TabIdent{agentID("one"), agentID("two"), agentID("three")}}},
+	}}}
+	inv := f.inventory(t, f.ws1)
+	a, b := bytes.Repeat([]byte{1}, 32), bytes.Repeat([]byte{2}, 32)
+	inv.AddedLocations = []*leapmuxv1.SidebarLocationRank{{WorkerId: f.worker1, LocationId: a}, {WorkerId: invalid, LocationId: b}}
+	invalidLocation := orderLocations(f.ws1, a, b, [][]byte{a, b}, inv)
+	invalidReview := proto.CloneOf(invalidTarget)
+	invalidReview.GetMoveTabsAndClose().TargetTileId = f.ws1Root
+	invalidReview.GetMoveTabsAndClose().Leaves[0].TileId = invalid
+	invalidLeaf := splitLeaf(f.ws1Root, "unused-left", "unused-right")
+	invalidLeaf.ExpectedLeaves = []*leapmuxv1.ExpectedLayoutLeaf{{WorkspaceId: f.ws1, TileId: invalid, LeafRev: 1}}
+	invalidRelative := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+		Tab: agentID("one"), SourceTileId: f.ws1Root, TargetTileId: f.ws1Root,
+		SourceWorkspaceId: f.ws1, TargetWorkspaceId: f.ws1,
+		Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_BEFORE, RelativeTabId: invalid,
+	}}}
+	for _, tc := range []struct {
+		name   string
+		cmd    *leapmuxv1.LayoutCommand
+		reason leapmuxv1.LayoutCommandRejectionReason
+	}{
+		{"location worker", invalidLocation, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"bulk target", invalidTarget, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"bulk review", invalidReview, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"leaf guard", invalidLeaf, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED},
+		{"relative tab", invalidRelative, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_TAB_PLACEMENT_INVALID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := f.graph(t)
+			first := env(1, id.Generate(), orderPeers(f.ws1, "two", "one", false))
+			last := env(3, id.Generate(), orderPeers(f.ws1, "three", "one", false))
+			clientID := id.Generate()
+			batch := []*leapmuxv1.LayoutCommandEnvelope{first, env(2, id.Generate(), tc.cmd), last}
+			resp, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+				Owner: f.owner, PrincipalID: f.owner.String(), ClientID: clientID, Commands: batch, CanArrangeSidebar: true,
+				WorkerRetired: func(ctx context.Context, tx store.Store, workerID string) (bool, error) {
+					_, err := tx.Workers().GetByID(ctx, workerID)
+					return false, err
+				},
+			})
+			require.NoError(t, err)
+			require.Len(t, resp.Results, 3)
+			require.NotNil(t, resp.Results[0].GetCommitted())
+			assert.Equal(t, tc.reason, resp.Results[1].GetRejected().GetReason())
+			require.NotNil(t, resp.Results[2].GetCommitted())
+			assert.Equal(t, uint64(3), resp.AckedClientSeq)
+			after := f.graph(t)
+			require.Len(t, after.Tabs, 3)
+			assert.Equal(t, []string{"two", "three", "one"}, store.MapSlice(after.Tabs, func(row *leapmuxv1.LayoutTabRecord) string { return row.GetTab().GetTabId() }))
+			assert.Equal(t, before.Nodes, after.Nodes)
+			assert.Equal(t, before.FloatingWindows, after.FloatingWindows)
+			replayed := f.exec(t, clientID, batch...)
+			assert.True(t, proto.Equal(resp, replayed))
+		})
+	}
+	// An invalid optional cleanup leaves the source in place and preserves
+	// the independently valid move.
+	move := &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+		Tab: agentID("one"), SourceWorkspaceId: f.ws1, SourceTileId: f.ws1Root, TargetWorkspaceId: f.ws2, TargetTileId: f.ws2Root,
+		Cleanup: &leapmuxv1.SourceCleanup{Source: &leapmuxv1.SourceCleanup_FloatingWindowId{FloatingWindowId: invalid}},
+	}}}
+	result := f.submit(t, move)
+	require.Equal(t, f.ws2Root, result.Effects.DestinationTileId)
+	assert.Empty(t, result.Effects.RemovedWindowIds)
+	assert.Empty(t, result.Effects.RemovedNodeIds)
+}
+
 func orderPeers(workspace, source, anchor string, after bool) *leapmuxv1.LayoutCommand {
 	return &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_ReorderTabs{ReorderTabs: &leapmuxv1.ReorderTabsCommand{
 		WorkspaceId: workspace, Source: &leapmuxv1.SidebarTabRef{Tab: agentID(source)}, Anchor: &leapmuxv1.SidebarTabRef{Tab: agentID(anchor)}, After: after,
@@ -4192,27 +4333,44 @@ func TestConcurrentSidebarOrder(t *testing.T) {
 				assert.Equal(t, committed.Rev, result.Rev)
 				assert.Equal(t, uint64(2), result.AckedClientSeq)
 			}
-			noop := f.exec(t, "lane", env(3, "noop", before), env(2, "refused", after))
+			reversed := f.exec(t, "lane", env(4, "forward", after), env(3, "reversed", before))
+			require.NotNil(t, reversed.Results[0].GetCommitted())
+			assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED, reversed.Results[1].GetRejected().GetReason())
+			assert.Equal(t, committed.Rev+1, reversed.Rev)
+			assert.Equal(t, uint64(4), reversed.AckedClientSeq)
+			if kind == "locations" {
+				got := f.inventory(t, f.ws1).ExpectedLocations
+				require.Len(t, got, 2)
+				assert.Equal(t, after.GetMoveLocation().LocationId, got[0].LocationId)
+				assert.Equal(t, after.GetMoveLocation().AnchorLocationId, got[1].LocationId)
+			} else {
+				a, err := f.st.Layout().GetTab(t.Context(), f.owner, "first")
+				require.NoError(t, err)
+				b, err := f.st.Layout().GetTab(t.Context(), f.owner, "second")
+				require.NoError(t, err)
+				assert.Less(t, a.Position, b.Position)
+			}
+			noop := f.exec(t, "lane", env(5, "noop", after), env(4, "refused", before))
 			require.NotNil(t, noop.Results[1].GetRejected())
-			assert.Equal(t, committed.Rev, noop.Rev)
-			assert.Equal(t, committed.Rev, noop.Results[0].GetCommitted().GetRev())
+			assert.Equal(t, reversed.Rev, noop.Rev)
+			assert.Equal(t, reversed.Rev, noop.Results[0].GetCommitted().GetRev())
 			assert.True(t, proto.Equal(&leapmuxv1.LayoutEffects{}, noop.Results[0].GetCommitted().GetEffects()))
-			batch := f.exec(t, "lane", env(4, "no-change", before), env(5, "change", after))
-			assert.Equal(t, committed.Rev+1, batch.Rev)
+			batch := f.exec(t, "lane", env(6, "no-change", after), env(7, "change", before))
+			assert.Equal(t, reversed.Rev+1, batch.Rev)
 			for _, r := range batch.Results {
 				require.Equal(t, batch.Rev, r.GetCommitted().GetRev())
-				assert.Equal(t, committed.Rev, r.GetCommitted().GetPreviousLayoutRev())
+				assert.Equal(t, reversed.Rev, r.GetCommitted().GetPreviousLayoutRev())
 			}
-			peer := f.exec(t, "peer", env(1, "peer", before))
+			peer := f.exec(t, "peer", env(1, "peer", after))
 			assert.Equal(t, batch.Rev+1, peer.Rev)
 			replay := f.exec(t, "lane", early)
 			assert.True(t, proto.Equal(committed.Results[0], replay.Results[0]))
 			assert.Equal(t, peer.Rev, replay.Rev)
 			f.archiveWorkspace(t, f.ws1)
-			f.rollback(t, "stamp", after)
-			archived := f.submit(t, after)
+			f.rollback(t, "stamp", before)
+			archived := f.submit(t, before)
 			require.NotNil(t, archived.PreviousArchivedLayoutRev)
-			repeated := f.submit(t, after)
+			repeated := f.submit(t, before)
 			assert.Equal(t, archived.Rev, repeated.GetPreviousArchivedLayoutRev())
 			assert.Equal(t, archived.Rev, repeated.Rev)
 			if kind == "tabs" {
@@ -4254,6 +4412,17 @@ func TestSidebarOrderReplacement(t *testing.T) {
 	first := orderLocations(ws, mask[2], mask[0], mask, inv)
 	f.refuse(t, replace(inv))
 	f.rollback(t, "insert", first)
+	oneLocation := proto.CloneOf(inv)
+	oneLocation.AddedLocations = oneLocation.AddedLocations[:1]
+	f.refuse(t, orderLocations(ws, mask[2], mask[0], mask[:1], oneLocation))
+	foreignOwner := storetest.SeedUser(t, f.st, "foreign-location-owner")
+	foreign := storetest.SeedWorker(t, f.st, foreignOwner.ID).ID
+	unrelated := storetest.SeedWorker(t, f.st, f.owner.String()).ID
+	for _, worker := range []string{foreign, unrelated, "missing"} {
+		invalid := proto.CloneOf(inv)
+		invalid.AddedLocations[0].WorkerId = worker
+		f.refuse(t, orderLocations(ws, mask[2], mask[0], mask, invalid))
+	}
 	for _, bad := range [][][]byte{nil, {mask[0]}, {mask[0], mask[0], mask[2]}, {mask[0], mask[2], make([]byte, 31)}, {mask[0], mask[2], bytes.Repeat([]byte{5}, 32)}} {
 		f.refuse(t, orderLocations(ws, mask[2], mask[0], bad, inv))
 	}
@@ -4291,6 +4460,15 @@ func TestSidebarOrderReplacement(t *testing.T) {
 	saved := f.inventory(t, ws)
 	require.Len(t, saved.ExpectedLocations, 4)
 	f.submit(t, replace(saved))
+	for _, removed := range [][][]byte{{mask[0], mask[0]}, {bytes.Repeat([]byte{0xff}, 32)}} {
+		invalid := proto.CloneOf(saved)
+		invalid.RemovedLocationIds = removed
+		f.refuse(t, replace(invalid))
+	}
+	readded := proto.CloneOf(saved)
+	readded.RemovedLocationIds = [][]byte{mask[3]}
+	readded.AddedLocations = []*leapmuxv1.SidebarLocationRank{{WorkerId: f.worker2, LocationId: mask[3]}}
+	f.refuse(t, replace(readded))
 	for _, worker := range []string{f.worker1, f.worker2, "missing"} {
 		change := proto.CloneOf(saved)
 		change.AddedLocations = []*leapmuxv1.SidebarLocationRank{{WorkerId: worker, LocationId: bytes.Repeat([]byte{9}, 32)}}
@@ -4303,6 +4481,22 @@ func TestSidebarOrderReplacement(t *testing.T) {
 	right.RemovedLocationIds = [][]byte{mask[2]}
 	f.rollback(t, "insert", replace(left))
 	race(replace(left), replace(right))
+	_, err := f.st.Layout().DeleteCheckoutPin(t.Context(), f.owner, ws, pin)
+	require.NoError(t, err)
+	withoutPin := f.inventory(t, ws)
+	for _, retained := range withoutPin.ExpectedLocations {
+		if retained.WorkerId == f.worker2 {
+			withoutPin.RemovedLocationIds = append(withoutPin.RemovedLocationIds, retained.LocationId)
+		}
+	}
+	require.Equal(t, [][]byte{mask[3]}, withoutPin.RemovedLocationIds)
+	retainMissing := proto.CloneOf(withoutPin)
+	retainMissing.RemovedLocationIds = nil
+	f.refuse(t, replace(retainMissing))
+	removed := f.submit(t, replace(withoutPin))
+	for _, row := range removed.GetEffects().GetLocationOrder().GetLocations() {
+		assert.NotEqual(t, f.worker2, row.WorkerId)
+	}
 	clearAll := f.inventory(t, ws)
 	for _, row := range clearAll.ExpectedLocations {
 		clearAll.RemovedLocationIds = append(clearAll.RemovedLocationIds, row.LocationId)

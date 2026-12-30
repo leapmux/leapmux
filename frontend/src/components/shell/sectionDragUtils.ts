@@ -41,20 +41,34 @@ export interface Droppable {
   layout: DroppableLayout
 }
 
-/** Whether a droppable makes a tab the child of a tab, or a tab of the top level. */
-export function isParentZone(id: string): boolean {
-  return id.startsWith(SIDEBAR_PARENT_PREFIX) || id.startsWith(SIDEBAR_TOP_LEVEL_PREFIX)
+export interface SidebarDroppable {
+  node: HTMLElement
+  data: { sidebarTarget?: string | undefined }
 }
 
-/** Whitespace and the far edge belong to no row. */
-export function findTabDroppableUnderPointer<Drop extends Droppable>(
+/** Use paint hit testing for clipping, visibility and overlapping sidebar copies. */
+export function findTabDroppableUnderPointer<Drop extends SidebarDroppable>(
   droppables: readonly Drop[],
   pointer: { x: number, y: number },
-): Drop | null {
-  return droppables.find(({ id, layout }) =>
-    (isParentZone(String(id)) || String(id).startsWith(WORKSPACE_DROP_PREFIX))
-    && pointer.x >= layout.left && pointer.x < layout.right
-    && pointer.y >= layout.top && pointer.y < layout.bottom) ?? null
+  painted: Element | null,
+): { target: Drop, id: string, rect: DOMRect } | undefined {
+  if (!painted || painted.closest('[hidden], [inert]'))
+    return
+  const rows = new Map<Element, Drop>(droppables.map(d => [d.node, d]))
+  for (let node: Element | null = painted; node; node = node.parentElement) {
+    const target = rows.get(node)
+    const id = target?.data.sidebarTarget
+    if (!target || !id)
+      continue
+    // A visible grip or decorative icon can itself be aria-hidden.
+    if (node.closest('[aria-hidden="true"]'))
+      return undefined
+    const rect = node.getBoundingClientRect()
+    if (pointer.x >= rect.left && pointer.x < rect.right && pointer.y >= rect.top && pointer.y < rect.bottom)
+      return { target, id, rect }
+    return undefined
+  }
+  return undefined
 }
 
 /**

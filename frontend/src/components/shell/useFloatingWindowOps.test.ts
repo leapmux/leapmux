@@ -7,14 +7,67 @@ import { setLayoutBridge } from '~/lib/layout'
 import { applyLayoutCommand } from '~/lib/layout/reducer'
 import { createDraftTabStore } from '~/stores/draftTabs.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 import { useFloatingWindowOps } from './useFloatingWindowOps'
+import { useFocusInvariant } from './useFocusInvariant'
 
 afterEach(() => setLayoutBridge(null))
 
 describe('useFloatingWindowOps with draft tabs', () => {
+  it.each([
+    { result: 'rejected', newerChoice: false, lateCommit: false },
+    { result: 'rejected', newerChoice: true, lateCommit: false },
+    { result: 'unknown', newerChoice: false, lateCommit: false },
+    { result: 'unknown', newerChoice: true, lateCommit: false },
+    { result: 'unknown', newerChoice: false, lateCommit: true },
+    { result: 'unknown', newerChoice: true, lateCommit: true },
+  ] as const)('restores focus after Pop Out is $result with later user focus $newerChoice and a late commit $lateCommit', ({ result, newerChoice, lateCommit }) => createRoot(async (dispose) => {
+    try {
+      const harness = installTestLayoutBridge({ rootTileId: 'main' })
+      const stores = createTestTabStores(harness.workspaceId)
+      const source = stores.layoutStore.splitTile('main', 'horizontal')!
+      const [first, , newer] = (() => {
+        const originalFirst = stores.layoutStore.getAllTileIds()[0]!
+        stores.layoutStore.splitTile(originalFirst, 'vertical')
+        const [first, newer] = stores.layoutStore.getAllTileIds()
+        return [first!, source, newer!]
+      })()
+      harness.ackPending()
+      addTestTab({ type: TabType.AGENT, id: 'a', tileId: source, workerId: 'worker' })
+      stores.selection.setActiveById(TabType.AGENT, 'a')
+      stores.layoutStore.setFocusedTile(source)
+      useFocusInvariant(stores)
+      const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+      harness.onCommit = () => reply.promise
+      useFloatingWindowOps(stores).handleDetachTab(stores.view.getAgentTab('a')!)
+      const window = stores.floatingWindowStore.state.windows[0]!
+      expect(stores.layoutStore.state.focusedTileId).toBe(window.layoutRoot.id)
+      if (newerChoice && !lateCommit)
+        stores.layoutStore.setFocusedTile(newer)
+      reply.resolve(result === 'rejected'
+        ? { kind: 'rejected', reason: 'The source changed' }
+        : { kind: 'unknown', idempotencyKey: 'pop-out' })
+      await settle()
+      expect(stores.floatingWindowStore.state.windows).toEqual([])
+      expect(stores.view.getAgentTab('a')?.tileId).toBe(source)
+      expect(first).not.toBe(source)
+      expect.soft(stores.layoutStore.state.focusedTileId).toBe(newerChoice && !lateCommit ? newer : source)
+      if (lateCommit) {
+        if (newerChoice)
+          stores.layoutStore.setFocusedTile(newer)
+        harness.applyRemoteCommand(harness.submittedCommands.at(-1)!)
+        await settle()
+        expect(stores.view.getAgentTab('a')?.tileId).toBe(window.layoutRoot.id)
+        expect(stores.layoutStore.state.focusedTileId).toBe(newerChoice ? newer : window.layoutRoot.id)
+      }
+    }
+    finally {
+      dispose()
+    }
+  }))
+
   it('leaves no empty window if the source changed tiles before Pop Out', () => createRoot((dispose) => {
     const harness = installTestLayoutBridge({ rootTileId: 'main' })
     const stores = createTestTabStores(harness.workspaceId)

@@ -3,6 +3,7 @@ import type { DragTeardownHandle } from './dragTeardown'
 import type { GridAxis, GridNode, LayoutNodeLocal, SplitNode } from '~/stores/layout.store'
 import { createMemo, createSignal, Index, Match, Show, Switch } from 'solid-js'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
+import { useDraftLauncherGeometry } from './DraftLauncherLayer'
 import { createDragTeardownHandle } from './dragTeardown'
 import * as styles from './TilingLayout.css'
 import { startManagedAxisDrag } from './useTileDragResize'
@@ -216,6 +217,7 @@ function SplitRenderer(props: SplitRendererProps): JSX.Element {
       return final => onRatioChange(splitId, final)
     },
   )
+  useDraftLauncherGeometry(axis.gridTemplate, isVerticalDivider)
 
   return (
     <div
@@ -329,6 +331,7 @@ function GridRenderer(props: GridRendererProps): JSX.Element {
   )
   const colAxis = makeAxis('col')
   const rowAxis = makeAxis('row')
+  useDraftLauncherGeometry(colAxis.gridTemplate, rowAxis.gridTemplate, () => g().cols)
 
   return (
     <div

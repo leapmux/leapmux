@@ -50,6 +50,7 @@ export interface UseTabHydratorsOpts {
    * Restores exhausted retry budgets when a worker returns online.
    */
   onlineWorkerIds?: () => ReadonlySet<string>
+  discoverCheckouts?: typeof readCheckoutRoots
   /** An on-screen agent receives its catalog through the chat replay first. */
   needsOptionCatalog?: (tab: AgentTab) => boolean
   /** The sidebar and review dialog also offer presets for agents off screen. */
@@ -306,7 +307,7 @@ function createAccountTabHydrators(opts: UseTabHydratorsOpts, isCurrent: () => b
         }
         if (!paths.size)
           return
-        const result = await readCheckoutRoots(worker, paths, signal)
+        const result = await (opts.discoverCheckouts ?? readCheckoutRoots)(worker, paths, signal).catch(() => new Map<string, string>())
         if (!isCurrent() || signal.aborted)
           return
         const current = directories().get(worker)

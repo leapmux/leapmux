@@ -18,7 +18,7 @@ import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { DragDropProvider } from '@thisbeyond/solid-dnd'
-import { batch, createEffect, createRoot, createSignal, For, mergeProps, Show } from 'solid-js'
+import { batch, createEffect, createRoot, createSignal, For, mergeProps, Show, untrack } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
@@ -32,7 +32,7 @@ import { GetGitFileStatusResponseSchema, ListGitBranchChangesResponseSchema, Lis
 import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
-import { createVisibleTileSelection } from '~/hooks/watchPlan'
+import { buildWatchPlans, createVisibleTileSelection, isTabOnScreen, resolveDisplayedTileItem } from '~/hooks/watchPlan'
 import { deleteAccountData, localStorageSet, PREFIX_CONTROL_STATE, setStorageAccount, storageAccountFor, storageAccountId, TEST_HUB } from '~/lib/browserStorage'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
@@ -43,12 +43,13 @@ import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
 import { createChatStore } from '~/stores/chat.store'
 import { createTabTaskScope } from '~/stores/chatBackgroundTasks'
+import { createCheckoutPinsStore } from '~/stores/checkoutPins.store'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { endFocusRequest, requestPromptFocus } from '~/stores/focusRequest.store'
-import { getAllTileIds } from '~/stores/layout.store'
+import { createLayoutStore, getAllTileIds } from '~/stores/layout.store'
 import { submitLayout } from '~/stores/layoutOps'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -68,7 +69,7 @@ import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-suppo
 import { makeMessage, rawContent, wrapContent } from '~/test-support/messageFactory'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
-import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
+import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
 import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
 import { createAgentRestart } from './agentRestart'
@@ -77,6 +78,8 @@ import { createMobileOverlayState } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import { createTileRenderer } from './TileRenderer'
 import { TilingLayout } from './TilingLayout'
+import { useLauncher } from './useLauncher'
+import { useVisibleFocusedAttentionAutoAck } from './useVisibleFocusedAttentionAutoAck'
 
 // The composer loads its DRAFT from the unmirrored storage tier, so these cases
 // need a database for the write to land in and be read back from.
@@ -659,7 +662,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
     return (
       <>
         {options.liveLayout
-          ? <TilingLayout root={s.layoutStore.state.root} renderTile={id => r.renderTile(id, s.workspaceId)} />
+          ? <TilingLayout root={s.layoutStore.rootForWorkspace(s.workspaceId) ?? s.layoutStore.state.root} renderTile={id => r.renderTile(id, s.workspaceId)} />
           : options.renderMobileTabBar
             ? r.tabBarElement()
             : r.renderTile(focusedTileId, s.workspaceId)}
@@ -684,7 +687,13 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       </>
     )
   }, {
-    wrapper: props => <DragDropProvider><DraftLauncherLayer>{props.children}</DraftLauncherLayer></DragDropProvider>,
+    wrapper: props => (
+      <DragDropProvider>
+        <div hidden={options.liveLayout && options.activeWorkspace && options.activeWorkspace()?.id !== s.workspaceId}>
+          <DraftLauncherLayer>{props.children}</DraftLauncherLayer>
+        </div>
+      </DragDropProvider>
+    ),
   })
 }
 
@@ -2165,6 +2174,108 @@ describe('TileRenderer close-tile flow', () => {
     expect([editor.selectionStart, editor.selectionEnd]).toEqual([2, 6])
   })
 
+  it('keeps watch and attention on the visible item when a draft promotion is refused after a workspace switch', async () => {
+    const s = createSetup()
+    const drafts = createDraftTabStore()
+    const [workspace, setWorkspace] = createSignal(s.workspaceId)
+    s.layoutStore = createLayoutStore({ drafts, getWorkspaceId: workspace, projection: s.projection })
+    const root = s.layoutStore.placementTileId()
+    const parent = s.layoutStore.splitTile(root, 'horizontal')!
+    const right = s.layoutStore.splitTile(parent, 'horizontal')!
+    const [, left] = s.layoutStore.getAllTileIds()
+    seedWorkspace(s.harness, 'other', 'other-root')
+    s.addAgent('covered', right)
+    s.addAgent('other-agent', 'other-root')
+    s.layoutStore.setFocusedTile(right)
+    const display = { drafts, selection: s.selection, view: s.view }
+    const ack = vi.fn()
+    const pendingAcks = new Map<string, number>()
+    using _focused = vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const { visibleKeyForTile } = createRoot((dispose) => {
+      setupCleanups.push(dispose)
+      const visible = createVisibleTileSelection({ ...display, layoutStore: s.layoutStore, isMobileLayout: () => true, floatingTileIds: () => [] })
+      useVisibleFocusedAttentionAutoAck({
+        activeWorkspaceTabs: () => s.view.forWorkspace(workspace()),
+        isTabVisible: tab => isTabOnScreen(tab, workspace(), visible.visibleKeyForTile),
+        isWorkspaceArchived: () => false,
+        attentionAck: {
+          ack: (ref, seq) => {
+            pendingAcks.set(ref.tabId, Number(seq))
+            ack(ref.tabId, seq)
+          },
+          pendingAckSeq: (_worker, _type, id) => pendingAcks.get(id) ?? 0,
+        },
+      })
+      return visible
+    })
+    const watched = () => [...buildWatchPlans(s.view.forWorkspace(workspace()), workspace(), visibleKeyForTile).values()]
+      .flatMap(plan => plan.agents.map(entry => entry.agentId))
+    s.metadata.patch('covered', { attentionSeq: 2n })
+    s.metadata.patch('other-agent', { attentionSeq: 3n })
+    expect(untrack(watched)).toEqual(['covered'])
+    expect(ack.mock.calls).toEqual([['covered', 2]])
+    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId: right })
+    drafts.edit(draft.id, { prompt: 'First edit' })
+    renderRenderer(s, right, { liveLayout: true, activeWorkspace: () => ({ id: workspace() }), launcher: fakeLauncher(drafts) })
+    const editor = await screen.findByTestId<HTMLInputElement>(`editing-${draft.id}`)
+    const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+    s.harness.onCommit = () => reply.promise
+    const promoted = new Map<string, string>()
+    submitLayout(s.harness.bridge, buildCloseTileCommand(s.harness.speculativeState, left!, {
+      promoted,
+      expectedWorkspaceId: s.workspaceId,
+      close: { enforceExpectedPhysicalTabs: true },
+    }), drafts, promoted)
+    expect(s.layoutStore.focusedTileId()).toBe(parent)
+    expect(resolveDisplayedTileItem(parent, display)).toMatchObject({ kind: 'draft', draft: { id: draft.id } })
+    s.metadata.patch('covered', { attentionSeq: 4n })
+    expect(untrack(watched)).toEqual([])
+    expect(ack.mock.calls).toEqual([['covered', 2]])
+    setWorkspace('other')
+    expect(editor).not.toBeVisible()
+    expect(untrack(watched)).toEqual(['other-agent'])
+    expect(ack.mock.calls).toEqual([['covered', 2], ['other-agent', 3]])
+    setWorkspace(s.workspaceId)
+    expect(screen.getByTestId(`editing-${draft.id}`)).toBe(editor)
+    expect(untrack(watched)).toEqual([])
+    drafts.edit(draft.id, { prompt: 'Edit during promotion' })
+    reply.resolve({ kind: 'rejected', reason: 'The sibling changed' })
+    await settle()
+    expect(s.layoutStore.focusedTileId()).toBe(right)
+    expect(screen.getByTestId(`editing-${draft.id}`)).toBe(editor)
+    expect(editor.value).toBe('Edit during promotion')
+    expect(untrack(watched)).toEqual([])
+    expect(ack.mock.calls).toEqual([['covered', 2], ['other-agent', 3]])
+    drafts.selectReal(right)
+    expect(untrack(watched)).toEqual(['covered'])
+    expect(ack.mock.calls).toEqual([['covered', 2], ['other-agent', 3], ['covered', 4]])
+  })
+
+  it('moves the launcher with a grid column whose width stays the same', async () => {
+    const s = createSetup()
+    const { gridId, cellTileIds } = s.layoutStore.makeGrid(s.layoutStore.focusedTileId(), 1, 3)
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    const middle = cellTileIds[1]!
+    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId: middle })
+    drafts.edit(draft.id, { prompt: 'Keep editing' })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const grid = this.closest('[data-grid-id]') as HTMLElement | null
+      if (this.getAttribute('data-launcher-slot') === draft.id) {
+        const left = grid?.style.gridTemplateColumns.startsWith('minmax(0, 0.5fr)') ? 450 : 300
+        return new DOMRect(left, 10, 300, 180)
+      }
+      return new DOMRect(0, 0, 900, 200)
+    })
+    renderRenderer(s, middle, { liveLayout: true, launcher: fakeLauncher(drafts) })
+    const editor = await screen.findByTestId(`editing-${draft.id}`)
+    const host = editor.closest<HTMLElement>('[data-draft-id]')!
+    expect(host.style.left).toBe('300px')
+    s.layoutStore.updateGridRatios(gridId, 'col', [0.5, 1 / 3, 1 / 6])
+    expect(host.style.left).toBe('450px')
+    expect(screen.getByTestId(`editing-${draft.id}`)).toBe(editor)
+  })
+
   it('cancels Move Tabs if a tab changed grid cells after review', async () => {
     const s = createSetup()
     const { cellTileIds } = s.layoutStore.makeGrid(s.layoutStore.focusedTileId(), 1, 2)
@@ -2197,6 +2308,149 @@ describe('TileRenderer close-tile flow', () => {
     expect.soft(s.harness.submittedCommands).toHaveLength(count)
     expect.soft(s.harness.speculativeState === before).toBe(true)
     expect(drafts.get(draft.id)).toMatchObject({ tileId: right, forms: { agent: { prompt: 'keep me' } } })
+  })
+
+  it.each([false, true])('asks again about drafts added to a refreshed floating-window review (Scratch changed after submission %s)', async (editScratch) => {
+    const s = createSetup()
+    const { windowId, tileId } = s.floatingWindowStore.addWindow()!
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    let review!: StructuralClose
+    const closing = deferred<boolean>()
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], structure: StructuralClose) => {
+      review = structure
+      return closing.promise
+    })
+    const launcher = createRoot((dispose) => {
+      onTestFinished(dispose)
+      return useLauncher({
+        drafts,
+        view: s.view,
+        metadata: s.metadata,
+        selection: s.selection,
+        layout: s.layoutStore,
+        activeWorkspace: () => s.workspaceId,
+        writable: () => true,
+        ready: () => true,
+        retry: vi.fn(),
+        creation: createTestTabCreation(s),
+        pins: createCheckoutPinsStore({
+          online: () => true,
+          visible: () => true,
+          repoGit: createRepoGitStore(),
+          retryablePinEdits: () => [],
+          retryPinEdit: vi.fn(),
+        }),
+        selectWorkspace: vi.fn(),
+        selectTab: vi.fn(),
+        openChildFile: vi.fn(),
+        browser: vi.fn(),
+      })
+    })
+    let renderer!: ReturnType<typeof createTileRenderer>
+    renderRenderer(s, tileId, {
+      launcher,
+      closeTabTree,
+      onRenderer: (value) => { renderer = value },
+    })
+    renderer.requestCloseFloatingWindow(windowId)
+    expect(review.build(s.harness.speculativeState)?.onMove).toBeDefined()
+    const addedTile = s.floatingWindowStore.splitTile(windowId, tileId, 'horizontal')!
+    s.harness.ackPending()
+    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId: addedTile })
+    drafts.edit(draft.id, { prompt: 'Added after the first review' })
+    const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+    s.harness.onCommit = () => reply.promise
+    const attempt = review.build(s.harness.speculativeState)?.onMove
+    expect(attempt).toBeDefined()
+    const count = s.harness.submittedCommands.length
+    attempt?.()
+    expect.soft(s.harness.submittedCommands).toHaveLength(count)
+    fireEvent.click(screen.getByRole('button', { name: 'Discard Edited Drafts' }))
+    expect(s.floatingWindowStore.getWindow(windowId)).toBeNull()
+    expect(drafts.get(draft.id)?.tileId).toBe(addedTile)
+    const predicted = s.harness.bridge.steps()[0]!.effect!
+    if (editScratch)
+      launcher.bind(draft, 'agent').setScratch(true)
+    reply.resolve({ kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 5n, effects: predicted }) })
+    closing.resolve(false)
+    await settle()
+    if (editScratch) {
+      expect(drafts.get(draft.id)).toMatchObject({
+        tileId: s.layoutStore.firstLeafIdFor(s.workspaceId),
+        scratch: true,
+        forms: { agent: { prompt: 'Added after the first review' } },
+      })
+    }
+    else {
+      expect(drafts.get(draft.id)).toBeUndefined()
+    }
+  })
+
+  it.each([
+    { kind: 'tile', accepted: false },
+    { kind: 'tile', accepted: true },
+    { kind: 'window', accepted: false },
+    { kind: 'window', accepted: true },
+  ] as const)('keeps reviewed $kind drafts until a held Move Tabs result settles (accepted $accepted)', async ({ kind, accepted }) => {
+    const s = createSetup()
+    const [workspace, setWorkspace] = createSignal(s.workspaceId)
+    seedWorkspace(s.harness, 'other', 'other-root')
+    const root = s.layoutStore.placementTileId()
+    const parent = s.layoutStore.splitTile(root, 'horizontal')!
+    const first = s.layoutStore.getAllTileIds()[0]!
+    const floating = kind === 'window' ? s.floatingWindowStore.addWindow()! : undefined
+    const source = floating?.tileId ?? s.layoutStore.splitTile(parent, 'horizontal')!
+    const target = kind === 'window' ? first : parent
+    s.harness.ackPending()
+    const moving = s.addTerminal('moving', source)
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    const draft = drafts.openDraft({ workspaceId: s.workspaceId, tileId: source })
+    drafts.edit(draft.id, { prompt: 'Original draft' })
+    s.layoutStore.setFocusedTile(source)
+    const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+    s.harness.onCommit = () => reply.promise
+    let renderer!: ReturnType<typeof createTileRenderer>
+    let move!: () => void
+    const closeTabTree = vi.fn(async (_tabs: readonly Tab[], structure: StructuralClose) => {
+      move = structure.build(s.harness.speculativeState)!.onMove!
+      return false
+    })
+    renderRenderer(s, source, {
+      activeWorkspace: () => ({ id: workspace() }),
+      launcher: fakeLauncher(drafts),
+      closeTabTree,
+      onRenderer: (value) => { renderer = value },
+    })
+    if (floating)
+      renderer.requestCloseFloatingWindow(floating.windowId)
+    else
+      fireEvent.click(screen.getByTestId('close-tile'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Move Drafts to Surviving Tile' }))
+    move()
+    const [pending] = s.harness.bridge.steps()
+    expect(pending?.cmd.kind.case).toBe('moveTabsAndClose')
+    expect(s.harness.speculativeState.nodes[source]).toBeUndefined()
+    expect(s.view.getById(moving.type, moving.id)?.tileId).toBe(target)
+    expect(drafts.effectiveTileId(draft)).toBe(target)
+    expect(draft.tileId).toBe(source)
+    drafts.edit(draft.id, { prompt: 'Newer draft edit' })
+    s.layoutStore.setFocusedTile(first, s.workspaceId)
+    setWorkspace('other')
+    s.harness.setWorkspaceId('other')
+    s.layoutStore.setFocusedTile('other-root', 'other')
+    reply.resolve(accepted
+      ? { kind: 'committed', value: create(LayoutCommandCommittedSchema, { rev: 8n, effects: pending!.effect! }) }
+      : { kind: 'rejected', reason: 'The reviewed layout changed' })
+    await settle()
+    expect(s.layoutStore.focusedTileIdFor('other')).toBe('other-root')
+    expect(s.layoutStore.focusedTileIdFor(s.workspaceId)).toBe(first)
+    expect(drafts.get(draft.id)).toMatchObject({
+      tileId: accepted ? target : source,
+      forms: { agent: { prompt: 'Newer draft edit' } },
+    })
+    expect(s.view.getById(moving.type, moving.id)?.tileId).toBe(accepted ? target : source)
   })
 
   it('closes an empty workspace-root grid by flipping its kind back to a leaf', async () => {

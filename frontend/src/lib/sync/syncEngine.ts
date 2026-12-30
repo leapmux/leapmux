@@ -616,7 +616,7 @@ export function createSyncEngine<S, Cmd, R = void, Effect = never>(
         })
         for (const [index, item] of commitsToResolve.entries()) {
           exposed.delete(item.entry.idempotencyKey)
-          options.onSettled?.({ ...envelopes[index]!, cmd: item.entry.cmd }, item.outcome)
+          safeInvoke(() => options.onSettled?.({ ...envelopes[index]!, cmd: item.entry.cmd }, item.outcome))
         }
         active = []
       })

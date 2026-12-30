@@ -45,9 +45,11 @@ export function useFocusInvariant(args: UseFocusInvariantArgs): void {
         () => layoutStore.state.root,
         () => layoutStore.hasProjectedTree(),
         confirmedLeaf,
+        () => layoutStore.focusedTileId(),
+        () => layoutStore.hasPendingFocusPlacement(),
       ],
-      ([f, root, hasProjectedTree, stillOwned]) => {
-        if (!hasProjectedTree || stillOwned)
+      ([f, root, hasProjectedTree, stillOwned, , pendingPlacement], previous) => {
+        if (!hasProjectedTree || stillOwned || pendingPlacement)
           return
         if (!f)
           return
@@ -55,6 +57,11 @@ export function useFocusInvariant(args: UseFocusInvariantArgs): void {
           return
         if (floatingWindowStore.getWindowForTile(f) !== null)
           return
+        const previousProjection = previous?.[0] === f && previous[5] ? previous[4] : undefined
+        if (previousProjection && (containsTileId(root, previousProjection) || floatingWindowStore.getWindowForTile(previousProjection) !== null)) {
+          layoutStore.setFocusedTile(previousProjection)
+          return
+        }
         layoutStore.setFocusedTile(firstLeafId(root) ?? null)
       },
     ),

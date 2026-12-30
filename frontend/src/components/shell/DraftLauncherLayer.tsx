@@ -12,18 +12,32 @@ interface Slot {
   render: (element: Accessor<HTMLElement>) => JSX.Element
 }
 
-const slotsContext = createStableContext<(id: string, slot: Slot) => void>('shell/DraftLauncherLayer')
+const slotsContext = createStableContext<{
+  register: (id: string, slot: Slot) => void
+  invalidateGeometry: () => void
+}>('shell/DraftLauncherLayer')
+
+export function useDraftLauncherGeometry(...tracks: Accessor<unknown>[]) {
+  const layer = useContext(slotsContext)
+  if (layer) {
+    createEffect(() => {
+      for (const track of tracks)
+        track()
+      layer.invalidateGeometry()
+    })
+  }
+}
 
 export function DraftLauncherSlot(props: Omit<Slot, 'element'> & { draft: DraftTab }) {
-  const register = useContext(slotsContext)
-  if (!register)
+  const layer = useContext(slotsContext)
+  if (!layer)
     throw new Error('A draft launcher needs a layout root.')
   return (
     <div
       class={styles.slot}
       data-launcher-slot={props.draft.id}
       data-launcher-tile-id={props.tileId}
-      ref={element => register(props.draft.id, {
+      ref={element => layer.register(props.draft.id, {
         element,
         tileId: props.tileId,
         activate: props.activate,
@@ -39,6 +53,7 @@ export function DraftLauncherLayer(props: { children: JSX.Element }) {
   let layer!: HTMLDivElement
   const registered = new Map<string, Slot>()
   const [revision, invalidate] = createSignal(0)
+  const [geometry, setGeometry] = createSignal(0)
   // Solid runs effects after rendering all leaves. Publish the final set once,
   // so a replacement slot keeps its editor and retired panels disappear together.
   createEffect(() => {
@@ -59,23 +74,27 @@ export function DraftLauncherLayer(props: { children: JSX.Element }) {
   function render(id: string) {
     const slot = createMemo(() => slots().get(id)!)
     let host!: HTMLDivElement
+    const measure = () => {
+      const target = slot().element
+      if (!target.isConnected || !layer?.isConnected)
+        return
+      const rect = target.getBoundingClientRect()
+      if (!rect.width || !rect.height)
+        return
+      const parent = layer.getBoundingClientRect()
+      Object.assign(host.style, {
+        left: `${rect.left - parent.left}px`,
+        top: `${rect.top - parent.top}px`,
+        width: `${rect.width}px`,
+        height: `${rect.height}px`,
+      })
+    }
+    createEffect(() => {
+      geometry()
+      measure()
+    })
     createEffect(() => {
       const target = slot().element
-      const measure = () => {
-        if (!target.isConnected || !layer?.isConnected)
-          return
-        const rect = target.getBoundingClientRect()
-        if (!rect.width || !rect.height)
-          return
-        const parent = layer.getBoundingClientRect()
-        Object.assign(host.style, {
-          left: `${rect.left - parent.left}px`,
-          top: `${rect.top - parent.top}px`,
-          width: `${rect.width}px`,
-          height: `${rect.height}px`,
-        })
-      }
-      measure()
       const observer = createRafResizeObserver(measure)
       observer?.observe(target)
       observer?.observe(layer)
@@ -103,7 +122,7 @@ export function DraftLauncherLayer(props: { children: JSX.Element }) {
   }
 
   return (
-    <slotsContext.Provider value={register}>
+    <slotsContext.Provider value={{ register, invalidateGeometry: () => setGeometry(value => value + 1) }}>
       {props.children}
       <div ref={layer} class={styles.layer}>
         <For each={Array.from(slots().keys())}>{render}</For>

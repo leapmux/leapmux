@@ -2,13 +2,15 @@ import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanupAfterWindowDisposal } from '~/components/shell/tileLifecycle'
+import { useFocusInvariant } from '~/components/shell/useFocusInvariant'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LayoutCommandSchema, UpdateFloatingWindowCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { applyLayoutCommand, getLayoutBridge, renderTreeToLocal, setLayoutBridge, sharedTrees } from '~/lib/layout'
 import { createFloatingWindowStore, createKeyedOverrides, MIN_WINDOW_DIMENSION } from '~/stores/floatingWindow.store'
 import { deferred } from '~/test-support/async'
 import { addTestTab, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
-import { createTestFloatingWindowStore, projectionMemo } from '~/test-support/tabStores'
+import { createTestFloatingWindowStore, createTestLayoutStore, projectionMemo } from '~/test-support/tabStores'
 import { emitMoveTabToTile } from './tabOps'
 
 function moveFloatingWindowWorkspace(windowId: string, workspaceId: string) {
@@ -1215,6 +1217,8 @@ describe('cross-workspace floating tile lookups', () => {
   it('keeps focus and stacking when the Hub refuses cleanup after a move', async () => {
     await withWorkspacesAsync(async (harness) => {
       const store = createTestFloatingWindowStore()
+      const layout = createTestLayoutStore(harness.workspaceId)
+      useFocusInvariant({ layoutStore: layout, floatingWindowStore: store })
       const source = store.addWindow()!
       const peer = store.addWindow()!
       harness.ackPending()
@@ -1225,16 +1229,18 @@ describe('cross-workspace floating tile lookups', () => {
       emitMoveTabToTile(TabType.AGENT, 'moving', 'main')
       harness.ackPending()
       expect(harness.confirmedState.tabs.moving?.tileId).toBe('main')
-      const onRemoved = vi.fn()
+      layout.setFocusedTile(source.tileId)
+      const onRemoved = vi.fn((tileId: string) => cleanupAfterWindowDisposal(layout, [tileId], harness.workspaceId))
       const reply = deferred<{ kind: 'rejected', reason: Error }>()
       harness.onCommit = () => reply.promise
       const submitted = store.removeIfEmpty(source.windowId, harness.workspaceId, source.tileId, () => [], onRemoved)
       expect(order()).toEqual([peer.windowId])
+      expect(layout.state.focusedTileId).toBe(source.tileId)
       reply.resolve({ kind: 'rejected', reason: new Error('changed') })
       await submitted
       expect.soft(onRemoved).not.toHaveBeenCalled()
       expect.soft(order()).toEqual([peer.windowId, source.windowId])
-      expect(store.getWindow(source.windowId)?.focusedTileId).toBe(source.tileId)
+      expect(layout.state.focusedTileId).toBe(source.tileId)
     })
   })
 

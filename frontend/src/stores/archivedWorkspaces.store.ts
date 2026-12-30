@@ -31,6 +31,17 @@ interface Answer {
   layout?: LayoutState | undefined
 }
 
+interface ArchiveRead {
+  lifetime: symbol
+  pending: Promise<void>
+}
+
+interface ArchiveLayoutRead {
+  lifetime: symbol
+  requiredRevision: bigint
+  pending?: Promise<void> | undefined
+}
+
 interface ArchiveState {
   /** The members of the archive, or undefined before the sections loaded. */
   archivedIds: ReadonlySet<string> | undefined
@@ -168,8 +179,8 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
   const [answers, setAnswers] = createSignal<readonly Answer[]>([])
   let seq = 0
   let generation = 0
-  let layoutReads = new Map<string, Promise<void>>()
-  let rowReads = new Map<string, Promise<void>>()
+  let layoutReads = new Map<string, ArchiveLayoutRead>()
+  let rowReads = new Map<string, ArchiveRead>()
 
   createComputed(on(deps.userId, () => {
     generation++
@@ -255,33 +266,41 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
   }
 
   /**
-   * Load the row of an archived workspace. It resolves when the row is there, and it rejects
-   * when the Hub does not send it.
+   * Load the row for the current archive lifetime. Ignore responses from earlier lifetimes.
    */
   function loadRow(workspaceId: string): Promise<void> {
-    if (untrack(state).rows.has(workspaceId) || (!lifetime(workspaceId) && untrack(deps.liveWorkspaces).some(row => row.id === workspaceId)))
+    const token = lifetime(workspaceId)
+    if (!token || untrack(state).rows.has(workspaceId))
       return Promise.resolve()
     const running = rowReads.get(workspaceId)
-    if (running)
-      return running
-    const current = captureAccount()
+    if (running?.lifetime === token)
+      return running.pending
+    const accountIsCurrent = captureAccount()
+    const current = () => accountIsCurrent() && lifetime(workspaceId) === token
     const reads = rowReads
-    const read = workspaceClient.getWorkspace({ workspaceId }).then((reply) => {
+    const pending = workspaceClient.getWorkspace({ workspaceId }).then((reply) => {
       if (current() && reply.workspace)
         receive([reply.workspace])
-    }).finally(() => reads.delete(workspaceId))
-    reads.set(workspaceId, read)
-    return read
+    }).catch((err: unknown) => {
+      if (current())
+        throw err
+    }).finally(() => {
+      if (reads.get(workspaceId)?.pending === pending)
+        reads.delete(workspaceId)
+    })
+    reads.set(workspaceId, { lifetime: token, pending })
+    return pending
   }
 
   // A workspace that another device archived while this browser never held it.
   createEffect(() => {
     for (const id of state().missing) {
-      if (rowReads.has(id))
+      const token = lifetime(id)
+      if (!token || rowReads.get(id)?.lifetime === token)
         continue
       loadRow(id).catch((err: unknown) => {
         // Somebody deleted it. After any other failure, the next change asks again.
-        if (!isNotFound(err))
+        if (lifetime(id) === token && !isNotFound(err))
           log.warn('Failed to read an archived workspace', { workspaceId: id, err })
       })
     }
@@ -292,8 +311,13 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
    * rejects when the Hub does not send it.
    */
   function loadLayout(workspaceId: string): Promise<void> {
+    const token = lifetime(workspaceId)
+    if (!token)
+      return Promise.resolve()
     const cached = untrack(state).layouts.get(workspaceId)
-    if (!lifetime(workspaceId) || (cached && cached.rev >= marker(workspaceId)))
+    const read = layoutReads.get(workspaceId)
+    const requiredRevision = read?.lifetime === token ? read.requiredRevision : 0n
+    if (cached && cached.rev >= marker(workspaceId) && cached.rev >= requiredRevision)
       return Promise.resolve()
     return refreshLayout(workspaceId)
   }
@@ -307,53 +331,72 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     return true
   }
 
-  function refreshLayout(workspaceId: string): Promise<void> {
+  /** Refresh only this workspace and require coverage of any committed receipt. */
+  function refreshLayout(workspaceId: string, minimumRevision = 0n): Promise<void> {
     const token = lifetime(workspaceId)
     if (!token)
       return Promise.resolve()
-    const running = layoutReads.get(workspaceId)
-    if (running)
-      return running
-    const current = captureAccount()
     const reads = layoutReads
-    const read = async () => {
-      for (;;) {
-        const required = marker(workspaceId)
-        const { snapshot } = await layoutClient.getLayoutSnapshot({ workspaceIds: [workspaceId] })
-        if (!current() || lifetime(workspaceId) !== token)
-          return
-        if (!snapshot || snapshot.userId !== deps.userId() || !snapshot.workspaces.some(ws => ws.workspaceId === workspaceId))
-          throw new Error('The archived workspace is unavailable.')
-        if (snapshot.rev < required)
-          throw new Error('The archived workspace changed. Open it again.')
-        if (snapshot.rev < marker(workspaceId))
-          continue
-        acceptOrderResult(workspaceId, token, layoutStateFromSnapshot(snapshot))
-        return
-      }
+    const existing = reads.get(workspaceId)
+    const read: ArchiveLayoutRead = existing?.lifetime === token ? existing : { lifetime: token, requiredRevision: 0n }
+    const requiredRevision = () => {
+      const latestMarker = marker(workspaceId)
+      if (latestMarker > read.requiredRevision)
+        read.requiredRevision = latestMarker
+      return read.requiredRevision
     }
-    const pending = read().finally(() => {
-      if (reads.get(workspaceId) === pending)
-        reads.delete(workspaceId)
+    if (minimumRevision > read.requiredRevision)
+      read.requiredRevision = minimumRevision
+    requiredRevision()
+    if (read.pending)
+      return read.pending
+    const accountIsCurrent = captureAccount()
+    const current = () => accountIsCurrent() && lifetime(workspaceId) === token
+    read.pending = Promise.resolve().then(async () => {
+      try {
+        while (current()) {
+          const requested = requiredRevision()
+          const { snapshot } = await layoutClient.getLayoutSnapshot({ workspaceIds: [workspaceId] })
+          if (!current())
+            return
+          if (!snapshot || snapshot.userId !== deps.userId() || !snapshot.workspaces.some(ws => ws.workspaceId === workspaceId))
+            throw new Error('The archived workspace is unavailable.')
+          if (snapshot.rev < requested)
+            throw new Error('The archived workspace changed. Open it again.')
+          if (snapshot.rev < requiredRevision())
+            continue
+          acceptOrderResult(workspaceId, token, layoutStateFromSnapshot(snapshot))
+          if (snapshot.rev >= requiredRevision())
+            return
+        }
+      }
+      catch (err) {
+        if (current())
+          throw err
+      }
+      finally {
+        read.pending = undefined
+        // Keep an unmet revision for the next explicit open after a failed read.
+        if (reads.get(workspaceId) === read && (!current() || (untrack(state).layouts.get(workspaceId)?.rev ?? 0n) >= read.requiredRevision))
+          reads.delete(workspaceId)
+      }
     })
-    reads.set(workspaceId, pending)
-    return pending
+    reads.set(workspaceId, read)
+    return read.pending
   }
 
-  createComputed(() => {
-    const current = state()
-    for (const id of layoutReads.keys()) {
-      if (!current.archivedIds?.has(id))
+  createEffect(() => {
+    const { layouts, lifetimes } = state()
+    for (const [id, read] of layoutReads) {
+      if (lifetimes.get(id) !== read.lifetime)
         layoutReads.delete(id)
     }
-  })
-
-  createEffect(() => {
-    for (const [workspaceId, cached] of state().layouts) {
-      if (!lifetime(workspaceId) || cached.rev >= marker(workspaceId) || deps.orderPending?.(workspaceId))
+    for (const [workspaceId, cached] of layouts) {
+      const token = lifetimes.get(workspaceId)
+      if (!token || cached.rev >= marker(workspaceId) || deps.orderPending?.(workspaceId))
         continue
       void refreshLayout(workspaceId).catch((err: unknown) => {
-        if (lifetime(workspaceId))
+        if (lifetime(workspaceId) === token)
           setError(formatErrorMessage(err, 'Failed to refresh the archived workspace'))
       })
     }
@@ -366,12 +409,13 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
    */
   async function loadWorkspace(workspaceId: string): Promise<void> {
     const current = captureAccount()
-    const isArchived = () => current() && untrack(state).archivedIds?.has(workspaceId) === true
+    const token = lifetime(workspaceId)
+    if (!token)
+      return
     // The row comes first. With the layout alone, the tabs are there, but the app leaves a
     // workspace that has no row.
-    if (isArchived())
-      await loadRow(workspaceId)
-    if (isArchived())
+    await loadRow(workspaceId)
+    if (current() && lifetime(workspaceId) === token)
       await loadLayout(workspaceId)
   }
 
@@ -402,7 +446,11 @@ export function createArchivedWorkspacesStore(deps: ArchivedWorkspacesDeps) {
     const id = deps.activeWorkspaceId()
     if (!id || !deps.liveLayout() || !state().archivedIds?.has(id) || state().layouts.has(id))
       return
-    loadLayout(id).catch((err: unknown) => log.warn('Failed to read the layout of an archived workspace', { workspaceId: id, err }))
+    const token = lifetime(id)
+    loadLayout(id).catch((err: unknown) => {
+      if (lifetime(id) === token)
+        log.warn('Failed to read the layout of an archived workspace', { workspaceId: id, err })
+    })
   })
 
   return {

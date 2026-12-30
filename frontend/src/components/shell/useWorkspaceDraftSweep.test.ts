@@ -2,12 +2,18 @@ import { create } from '@bufbuild/protobuf'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { SplitDirection, TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { LayoutCommandCommittedSchema, LayoutCommandSchema } from '~/generated/proto/leapmux/v1/layout_pb'
 import { SectionItemSchema, SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
-import { setLayoutBridge } from '~/lib/layout'
+import { projectLayoutCommand, setLayoutBridge } from '~/lib/layout'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
+import { createLayoutStore } from '~/stores/layout.store'
+import { submitLayout } from '~/stores/layoutOps'
 import { createSectionStore } from '~/stores/section.store'
-import { installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
+import { buildCloseTileCommand } from '~/stores/tileOps'
+import { deferred, settle } from '~/test-support/async'
+import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
 import { useWorkspaceDraftSweep } from './useWorkspaceDraftSweep'
 
@@ -17,6 +23,7 @@ function setup() {
     seedWorkspace(harness, 'ws-2', 'tile-2')
     const stores = createTestTabStores('ws-1')
     const drafts = createDraftTabStore()
+    const layout = createLayoutStore({ getWorkspaceId: () => 'ws-1', projection: stores.projection, drafts })
     const closedTabs = createClosedTabStore()
     const sectionStore = createSectionStore()
     sectionStore.setSections([
@@ -42,7 +49,7 @@ function setup() {
       sectionStore,
       layoutState: () => harness.speculativeState,
       projection: projectionMemo().projection,
-      layoutStore: stores.layoutStore,
+      layoutStore: layout,
       floatingWindowStore: stores.floatingWindowStore,
       isBootstrapped,
     })
@@ -65,7 +72,7 @@ function setup() {
       agentProvider: AgentProvider.CLAUDE_CODE,
       title: 'Closed',
     }] })
-    return { harness, layout: stores.layoutStore, dispose, drafts, closedTabs, sectionStore, place, dropLayout, addDraft, addClosedTab, setBootstrapped, titled }
+    return { harness, layout, dispose, drafts, closedTabs, sectionStore, place, dropLayout, addDraft, addClosedTab, setBootstrapped, titled }
   })
 }
 
@@ -75,14 +82,93 @@ describe('useWorkspaceDraftSweep', () => {
     setLayoutBridge(null)
   })
 
-  it('does not relocate a draft to a speculative leaf before its split commits', () => {
+  it.each(['committed', 'rejected'] as const)('keeps focus and draft placement through early promotion delivery and a %s receipt', async (kind) => {
     const h = setup()
-    const id = h.addDraft('ws-1')
-    h.layout.splitTile('tile-1', 'horizontal')
-    expect(h.drafts.get(id)?.tileId).toBe('tile-1')
-    h.harness.ackPending()
-    expect(h.drafts.get(id)?.tileId).toBe(h.layout.firstLeafIdFor('ws-1'))
-    h.dispose()
+    try {
+      const parent = h.layout.splitTile('tile-1', 'horizontal')!
+      const surviving = h.layout.splitTile(parent, 'horizontal')!
+      const [first, closing] = h.layout.getAllTileIds()
+      const draft = h.drafts.openDraft({ workspaceId: 'ws-1', tileId: surviving })
+      h.layout.setFocusedTile(surviving)
+      const promoted = new Map<string, string>()
+      const command = buildCloseTileCommand(h.harness.speculativeState, closing!, {
+        promoted,
+        expectedWorkspaceId: 'ws-1',
+        close: { enforceExpectedPhysicalTabs: true },
+      })
+      const { effects } = projectLayoutCommand(h.harness.confirmedState, command)
+      const value = create(LayoutCommandCommittedSchema, { rev: 4n, effects })
+      const reply = deferred<{ kind: 'committed', value: typeof value } | { kind: 'rejected', reason: Error }>()
+      h.harness.onCommit = () => reply.promise
+      submitLayout(h.harness.bridge, command, h.drafts, promoted)
+      expect.soft(h.layout.focusedTileId()).toBe(parent)
+      expect(h.layout.state.focusedTileId).toBe(surviving)
+      h.harness.ackPending()
+      h.drafts.edit(draft.id, { prompt: 'Edited while the receipt is held' })
+      expect(draft.tileId).toBe(surviving)
+      expect(h.drafts.selected(parent)?.id).toBe(draft.id)
+      reply.resolve(kind === 'committed'
+        ? { kind, value }
+        : { kind, reason: new Error('A peer completed the promotion instead') })
+      await settle()
+      expect(draft.tileId).toBe(kind === 'committed' ? parent : first)
+      expect(draft.forms.agent.prompt).toBe('Edited while the receipt is held')
+      expect(Boolean(draft.review)).toBe(kind === 'rejected')
+      h.harness.applyRemoteCommand(buildCloseTileCommand(h.harness.speculativeState, draft.tileId, { expectedWorkspaceId: 'ws-1' }))
+      expect(draft.tileId).toBe('tile-1')
+      expect(draft.review).toContain('Review this destination')
+    }
+    finally {
+      h.dispose()
+    }
+  })
+
+  it('keeps the draft binding while a peer splits its source before a pending promotion settles', async () => {
+    const h = setup()
+    try {
+      const parent = h.layout.splitTile('tile-1', 'horizontal')!
+      const surviving = h.layout.splitTile(parent, 'horizontal')!
+      const [, closing] = h.layout.getAllTileIds()
+      addTestTab({ id: 'neighbor', type: TabType.AGENT, tileId: surviving, workerId: 'worker' })
+      const neighbor = { id: 'neighbor', type: TabType.AGENT as const, workspaceId: 'ws-1', workerId: 'worker' }
+      const draft = h.drafts.openDraft({ workspaceId: 'ws-1', tileId: surviving }, [neighbor], neighbor.id)
+      h.drafts.edit(draft.id, { prompt: 'Keep the original tile until settlement' })
+      h.layout.setFocusedTile(surviving)
+      const reply = deferred<{ kind: 'rejected', reason: Error }>()
+      h.harness.onCommit = () => reply.promise
+      const promoted = new Map<string, string>()
+      submitLayout(h.harness.bridge, buildCloseTileCommand(h.harness.speculativeState, closing!, {
+        promoted,
+        expectedWorkspaceId: 'ws-1',
+        close: { enforceExpectedPhysicalTabs: true },
+      }), h.drafts, promoted)
+      expect(h.drafts.selected(parent)?.id).toBe(draft.id)
+      h.harness.applyRemoteCommand(create(LayoutCommandSchema, {
+        kind: {
+          case: 'splitTile',
+          value: {
+            tileId: surviving,
+            childAId: 'surviving-first',
+            childBId: 'surviving-second',
+            direction: SplitDirection.VERTICAL,
+            ratios: [0.5, 0.5],
+          },
+        },
+      }))
+      expect(h.harness.bridge.steps()[0]?.effect?.promotions ?? []).toEqual([])
+      expect.soft(draft.tileId).toBe(surviving)
+      expect.soft(h.drafts.selected('surviving-first')?.id).toBe(draft.id)
+      expect(h.layout.focusedTileId()).toBe('surviving-first')
+      h.drafts.edit(draft.id, { prompt: 'New text after the peer split' })
+      reply.resolve({ kind: 'rejected', reason: new Error('The peer changed the source') })
+      await settle()
+      expect(draft.tileId).toBe('surviving-first')
+      expect(draft.forms.agent.prompt).toBe('New text after the peer split')
+      expect(draft.review).toContain('Review this destination')
+    }
+    finally {
+      h.dispose()
+    }
   })
 
   it('keeps the drafts, the closed tabs, and the title of a workspace that another device archives', () => {

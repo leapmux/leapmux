@@ -18,6 +18,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
 import { getLayoutBridge } from '~/lib/layout'
+import { primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { generateId } from '~/lib/sync/id'
 import { rememberLastWorkerDirectory, resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import {
@@ -260,11 +261,8 @@ export function useLauncher(opts: LauncherOptions) {
       tab.id === id && canParentTab(tab) && !!tab.workerId)
   }
   function setSharedParent(draft: DraftTab, choice: ParentChoice, user = true) {
-    if (draft.phase !== 'editing')
-      return
-    if (user)
-      drafts.promote(draft.id)
-    drafts.update(draft.id, { sharedParent: choice })
+    if (drafts.get(draft.id) === draft)
+      drafts.editSettings(draft.id, { sharedParent: choice }, user)
   }
   function openFile(draft: DraftTab) {
     if (workspaceBlock(draft) || draft.review || draft.phase !== 'editing' || !draft.sharedParent)
@@ -272,6 +270,8 @@ export function useLauncher(opts: LauncherOptions) {
     const parent = selectedParent(draft)
     if (draft.sharedParent.placement === 'child' && !parent?.workerId)
       return false
+    // Opening a child file supersedes an earlier launch choice on this draft.
+    drafts.editSettings(draft.id, {})
     const tileId = drafts.effectiveTileId(draft)
     const open = (expectedLeafRev?: bigint) => opts.openChildFile({
       workspaceId: draft.workspaceId,
@@ -303,11 +303,13 @@ export function useLauncher(opts: LauncherOptions) {
     return true
   }
   function changeMode(draft: DraftTab, mode: LaunchMode): boolean {
-    if (draft.phase !== 'editing' || draft.mode === mode || !launcherModes(draft.origin).some(choice => choice.key === mode))
+    if (drafts.get(draft.id) !== draft || draft.phase !== 'editing' || draft.mode === mode || !launcherModes(draft.origin).some(choice => choice.key === mode))
+      return false
+    if (mode === 'file' && openFile(draft))
       return false
     const previousMode = draft.mode
     batch(() => {
-      drafts.promote(draft.id)
+      drafts.editSettings(draft.id, { mode })
       if (!hasFolderForm(mode))
         return
       const source = hasFolderForm(previousMode)
@@ -350,9 +352,6 @@ export function useLauncher(opts: LauncherOptions) {
         }, false)
       }
     })
-    if (mode === 'file' && openFile(draft))
-      return false
-    drafts.update(draft.id, { mode })
     const pinId = draftCheckoutPinId(draft)
     if (pinId)
       void opts.pins.ensureResolved?.(pinId)
@@ -496,11 +495,7 @@ export function useLauncher(opts: LauncherOptions) {
       setScratch: (scratch, user = true) => {
         if (drafts.get(d.id) !== d || d.phase !== 'editing' || d.scratch === scratch)
           return
-        batch(() => {
-          if (user)
-            drafts.promote(d.id)
-          drafts.update(d.id, { scratch })
-        })
+        drafts.editSettings(d.id, { scratch }, user)
       },
       get pins() {
         return d.workspaceId
@@ -541,7 +536,7 @@ export function useLauncher(opts: LauncherOptions) {
     if (waiting.length !== pending.length)
       setPendingDirectories(waiting)
   })
-  const waiting = new Map<string, Promise<boolean>>()
+  const waiting = new WeakMap<DraftTab, { version: number, selected: number, tileId: string, pending: Promise<boolean> }>()
   function submit(
     d: DraftTab,
     input?: AgentCreationSubmission | TerminalCreationSubmission,
@@ -734,6 +729,7 @@ export function useLauncher(opts: LauncherOptions) {
         },
       }
     }
+    let cancelKeyboardTransfer: (() => void) | undefined
     const run = async (): Promise<boolean> => {
       if (d.mode !== mode || blocked(d) || drafts.get(d.id) !== d)
         return false
@@ -849,38 +845,53 @@ export function useLauncher(opts: LauncherOptions) {
       })
       if (mode === 'browser')
         return opts.browser(d, origin)
-      return mode === 'terminal'
-        ? opts.creation.openTerminal({
-            ...input as TerminalCreationSubmission,
-            ...origin,
-          })
-        : opts.creation.openAgent({
-            ...input as AgentCreationSubmission,
-            ...origin,
-          })
+      if (mode === 'terminal') {
+        const result = opts.creation.openTerminal({
+          ...input as TerminalCreationSubmission,
+          ...origin,
+          ...(cancelKeyboardTransfer && { cancelKeyboardTransfer }),
+        })
+        cancelKeyboardTransfer = undefined
+        return result
+      }
+      return opts.creation.openAgent({
+        ...input as AgentCreationSubmission,
+        ...origin,
+      })
     }
     const tileId = drafts.effectiveTileId(d)
-    const existing = waiting.get(d.id)
-    if (existing)
-      return existing
+    const version = drafts.editVersion(d.id)
+    const selected = drafts.selectionRevision()
+    const existing = waiting.get(d)
+    if (existing?.version === version && existing.selected === selected && existing.tileId === tileId)
+      return existing.pending
     const dependency = getLayoutBridge()?.awaitPlacement(d.workspaceId, tileId)
     if (!dependency)
       return run()
-    const version = drafts.editVersion(d.id)
-    const selected = drafts.selectionRevision()
-    const pending = dependency.then((rev) => {
-      if (generation !== drafts.generation() || drafts.get(d.id) !== d || drafts.effectiveTileId(d) !== tileId
-        || version !== drafts.editVersion(d.id) || selected !== drafts.selectionRevision()) {
+    if (mode === 'terminal' && !background)
+      cancelKeyboardTransfer = primeSoftKeyboardForFocusTransfer()
+    const pending: Promise<boolean> = dependency.then((rev) => {
+      if (drafts.effectiveTileId(d) !== tileId)
+        return reviewDestination()
+      if (!current())
         return false
-      }
       expectedLeafRev = rev
       return run()
-    }, () => {
-      if (drafts.get(d.id) === d)
+    }, reviewDestination).finally(() => {
+      cancelKeyboardTransfer?.()
+      if (waiting.get(d)?.pending === pending)
+        waiting.delete(d)
+    })
+    function current() {
+      return generation === drafts.generation() && drafts.get(d.id) === d
+        && version === drafts.editVersion(d.id) && selected === drafts.selectionRevision() && waiting.get(d)?.pending === pending
+    }
+    function reviewDestination() {
+      if (current())
         drafts.update(d.id, { review: 'The tile changed. Review the destination before launching.' })
       return false
-    }).finally(() => waiting.delete(d.id))
-    waiting.set(d.id, pending)
+    }
+    waiting.set(d, { version, selected, tileId, pending })
     return pending
   }
   function restorableDraft(d: DraftTab): RestorableDraftOffer | undefined {

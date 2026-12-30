@@ -2,9 +2,11 @@ import type { FloatingWindowStoreType } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import { batch } from 'solid-js'
 import { getLayoutBridge } from '~/lib/layout'
-import { emitMoveTabToWorkspace } from '~/stores/tabOps'
+import { commitMoveTab } from '~/stores/tabOps'
 import { buildSourceCleanup } from '~/stores/tileOps'
+import { useTileMove } from './useTileMove'
 
 export interface UseCrossWorkspaceMoveArgs {
   getActiveWorkspaceId: () => string | null
@@ -13,6 +15,7 @@ export interface UseCrossWorkspaceMoveArgs {
   layoutStore: ReturnType<typeof createLayoutStore>
   floatingWindowStore: FloatingWindowStoreType
   focusTile: (tileId: string, workspaceId?: string) => void
+  canWriteWorkspace?: (id: string) => boolean
   announceDetachedLinks: (count: number) => void
 }
 
@@ -33,6 +36,7 @@ export interface UseCrossWorkspaceMoveArgs {
  */
 export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
   move: (targetWorkspaceId: string, draggedKey: string, sourceWorkspaceId?: string) => void
+  canMove: (targetWorkspaceId: string, draggedKey: string, sourceWorkspaceId: string) => boolean
 } {
   const {
     getActiveWorkspaceId,
@@ -42,42 +46,62 @@ export function useCrossWorkspaceMove(args: UseCrossWorkspaceMoveArgs): {
     focusTile,
     announceDetachedLinks,
   } = args
+  const { follows } = useTileMove(args)
 
-  const move = (targetWorkspaceId: string, draggedKey: string, sourceWorkspaceId?: string): void => {
-    const activeWsId = getActiveWorkspaceId()
-    if (!activeWsId)
-      return
-
+  function destination(targetWorkspaceId: string, draggedKey: string, sourceWorkspaceId?: string) {
     const tab = view.get(draggedKey)
-    if (!tab)
+    const bridge = getLayoutBridge()
+    const state = bridge?.speculativeState()
+    const sourceTileId = tab?.tileId
+    if (!getActiveWorkspaceId() || !tab || !bridge || !state || !sourceTileId
+      || (sourceWorkspaceId && sourceWorkspaceId !== tab.workspaceId) || tab.workspaceId === targetWorkspaceId
+      || args.canWriteWorkspace?.(tab.workspaceId) === false || args.canWriteWorkspace?.(targetWorkspaceId) === false) {
       return
-
-    const state = getLayoutBridge()?.speculativeState()
-    const sourceTileId = tab.tileId
-    if (!state || !sourceTileId || (sourceWorkspaceId && sourceWorkspaceId !== tab.workspaceId) || tab.workspaceId === targetWorkspaceId)
-      return
+    }
     const resolvedTargetTileId = layoutStore.focusedLeafIdFor(targetWorkspaceId) ?? layoutStore.firstLeafIdFor(targetWorkspaceId)
-    if (!resolvedTargetTileId)
-      return
-    const cleanup = buildSourceCleanup(state, sourceTileId, 'window', !!layoutStore.drafts?.hasLiveDraftsOnTile(sourceTileId))
-    const seq = emitMoveTabToWorkspace(tab.type, tab.id, resolvedTargetTileId, announceDetachedLinks, {
-      sourceWorkspaceId: tab.workspaceId,
-      sourceTileId,
-      targetWorkspaceId,
-      cleanup,
-    })
-    if (!seq)
-      return
-
-    // Focus the destination tile in the DESTINATION workspace's slot. The
-    // user may still be looking at the source workspace (dropping a tab onto
-    // another workspace's sidebar row does not switch), and filing this under
-    // the active workspace would point it at a tile outside its own tree —
-    // which `useFocusInvariant` then resets to the first leaf, moving the
-    // user's focus for them.
-    focusTile(resolvedTargetTileId, targetWorkspaceId)
-    selection.setActiveById(tab.type, tab.id)
+    return resolvedTargetTileId ? { tab, sourceTileId, resolvedTargetTileId, state, bridge } : undefined
   }
 
-  return { move }
+  const move = (targetWorkspaceId: string, draggedKey: string, sourceWorkspaceId?: string): void => {
+    const target = destination(targetWorkspaceId, draggedKey, sourceWorkspaceId)
+    if (!target)
+      return
+    const { tab, sourceTileId, resolvedTargetTileId, state, bridge } = target
+    const cleanup = buildSourceCleanup(state, sourceTileId, 'window', !!layoutStore.drafts?.hasLiveDraftsOnTile(sourceTileId))
+    const followFocus = follows(tab)
+    const previousFocus = layoutStore.focusedTileIdFor(targetWorkspaceId)
+    let settle: ReturnType<TabSelectionStore['projectActive']> | undefined
+    batch(() => {
+      void commitMoveTab(tab, resolvedTargetTileId, {
+        sourceWorkspaceId: tab.workspaceId,
+        sourceTileId,
+        targetWorkspaceId,
+        cleanup,
+        reportRejection: true,
+        onAllocated: () => {
+          settle = selection.projectActive(tab, targetWorkspaceId, resolvedTargetTileId)
+        },
+        onSettled: (outcome) => {
+          const confirmed = bridge.confirmedState()
+          if (outcome.kind !== 'committed' || getLayoutBridge() !== bridge || confirmed?.userId !== state.userId) {
+            settle?.(undefined)
+            return
+          }
+          const row = confirmed.tabs[tab.id]
+          const moved = row?.tabType === tab.type ? row : undefined
+          settle?.(moved)
+          if (followFocus && moved?.workspaceId === targetWorkspaceId && moved.tileId === resolvedTargetTileId
+            && layoutStore.focusedTileIdFor(targetWorkspaceId) === previousFocus) {
+            focusTile(resolvedTargetTileId, targetWorkspaceId)
+          }
+          announceDetachedLinks(outcome.value.detachedLinkCount)
+        },
+      })
+    })
+  }
+
+  return {
+    move,
+    canMove: (targetWorkspaceId, key, sourceWorkspaceId) => !!destination(targetWorkspaceId, key, sourceWorkspaceId),
+  }
 }

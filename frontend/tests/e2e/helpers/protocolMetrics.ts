@@ -356,7 +356,19 @@ export function protocolCounters(expectedIds: string[] = []) {
     if (item.case === 'catchUpComplete')
       summary.completions++
   }
-  return { frame, session, summary, decoded: () => layouts }
+  // Compare within the page so the measurements never contain tab IDs or positions.
+  function matchesRanks(workspaceId: string, rev: string, expected: string[][]) {
+    const state = baseline?.state
+    if (!state || state.rev.toString() !== rev || !state.workspaces[workspaceId])
+      return false
+    const tabs = new Map(Object.values(state.tabs).filter(tab => tab.workspaceId === workspaceId).map(tab => [tab.tabId, tab]))
+    return expected.length === tabs.size && expected.every(([id, position, tileId]) => {
+      const tab = id && tabs.get(id)
+      return !!tab && tab.position === position && tab.tileId === tileId && tabs.delete(id)
+    })
+  }
+
+  return { frame, session, summary, matchesRanks, decoded: () => layouts }
 }
 
 // Run after the application measurements. Use the same rank and ID
@@ -406,13 +418,15 @@ declare global {
     __leapmuxAfterFirstPrivateBatch?: () => Promise<void> | undefined
     __leapmuxObserveInitialChatWindow?: (agentId: string, messageIds: readonly string[]) => void
     protocolMeasurements: ReturnType<typeof emptySummary>
+    matchesProtocolRanks: ReturnType<typeof protocolCounters>['matchesRanks']
     stopProtocolMeasurements: () => void
   }
 }
 
 function installObserver() {
   const { expectedIds, expectedChatAgentId, content, holdPrivateSnapshot } = window.protocolObserverOptions
-  const { frame, session, summary } = protocolCounters(expectedIds)
+  const { frame, session, summary, matchesRanks } = protocolCounters(expectedIds)
+  window.matchesProtocolRanks = matchesRanks
   const socket = window.WebSocket
   const worker = window.Worker
   const controller = new AbortController()

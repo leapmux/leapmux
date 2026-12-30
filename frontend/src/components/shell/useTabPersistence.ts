@@ -238,7 +238,7 @@ export function useTabPersistence(opts: UseTabPersistenceOpts) {
             return false
         }
       })
-      const run = pendingPlacement ? null : prepareWrite(wsId)
+      const run = pendingPlacement || selection.hasPendingSelection(wsId) ? null : prepareWrite(wsId)
       if (!run) {
         pendingSlots[slotIndex] = undefined
         cancelFrameIfIdle()

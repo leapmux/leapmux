@@ -20,6 +20,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
@@ -1401,11 +1402,16 @@ func (w *ackRecordingWorker) DispatchWith(_ context.Context, _ channel.Caller, r
 func TestTabSetParentReadsCommittedAttentionModeAndAcksOnDelegatedDetach(t *testing.T) {
 	parent := fullTestID("sp-parent")
 	child := fullTestID("sp-child")
+	stale := fullTestID("sp-stale")
 	concurrentChild := fullTestID("sp-conc")
 	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
 		tabOnWorker(parent, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker(child, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		tabOnWorker(stale, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT).
 		tabOnWorker(concurrentChild, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	b.tabRecord(stale).ParentTabId = parent
+	b.tabRecord(stale).ParentRev = 7
+	b.tabRecord(stale).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
 	b.tabRecord(child).ParentTabId = parent
 	b.tabRecord(child).AttentionMode = leapmuxv1.TabAttentionMode_TAB_ATTENTION_MODE_DELEGATED
 	b.tabRecord(concurrentChild).ParentTabId = parent
@@ -1416,6 +1422,14 @@ func TestTabSetParentReadsCommittedAttentionModeAndAcksOnDelegatedDetach(t *test
 		cmd := env.GetCommand().GetSetTabParent()
 		require.NotNil(t, cmd)
 		rec := b.tabRecord(cmd.GetTab().GetTabId())
+		if cmd.GetTab().GetTabId() == stale {
+			assert.True(t, proto.Equal(&leapmuxv1.ExpectedTabParent{WorkspaceId: "ws-1", ParentTabId: parent, ParentRev: 7}, cmd.ExpectedParent))
+			rec.ParentTabId = ""
+			rec.ParentRev++
+			return &leapmuxv1.LayoutCommandResult{Outcome: &leapmuxv1.LayoutCommandResult_Rejected{Rejected: &leapmuxv1.LayoutCommandRejected{
+				Reason: leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_ORDER_CHANGED, Message: "parent changed",
+			}}}, nil
+		}
 		rec.ParentTabId = cmd.GetParentTabId()
 		if cmd.GetTab().GetTabId() == concurrentChild {
 			// Simulate another client muting the tab concurrently before SetTabParent committed.
@@ -1429,6 +1443,7 @@ func TestTabSetParentReadsCommittedAttentionModeAndAcksOnDelegatedDetach(t *test
 	worker := &ackRecordingWorker{}
 	startSpawnIPC(t, hub, worker)
 
+	runControl(t, "tab", "set-parent", "id:"+stale, "--top-level").requireFailure(t, cli.CodeConflict)
 	detached := runControl(t, "tab", "set-parent", "id:"+child, "--top-level").Data(t)
 	assert.Equal(t, "normal", detached["attention_mode"])
 
@@ -1987,8 +2002,122 @@ func TestTabListKeepsTheHubOrder(t *testing.T) {
 	assert.Equal(t, true, getData["pinned"])
 }
 
+func TestTabMove_MixedPinBorders(t *testing.T) {
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	p1, p2 := fullTestID("pinned-first"), fullTestID("pinned-last")
+	u1, u2 := fullTestID("ordinary-first"), fullTestID("ordinary-last")
+	for _, tc := range []struct {
+		source, flag, anchor string
+		accept               bool
+	}{
+		{p1, "--before", u1, true},
+		{p1, "--before", u2, false},
+		{p1, "--after", u1, false},
+		{p1, "--after", u2, false},
+		{u2, "--after", p2, true},
+		{u2, "--after", p1, false},
+		{u2, "--before", p2, false},
+		{u2, "--before", p1, false},
+	} {
+		t.Run(strings.TrimRight(tc.source, "0")+tc.flag+"-"+strings.TrimRight(tc.anchor, "0"), func(t *testing.T) {
+			f := newTabCloseLayoutFixture(t)
+			worker := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+			for _, tabID := range []string{p1, p2, u1, u2} {
+				f.publish(t, tabID, worker, "", agent)
+			}
+			f.commit(t, cmdSetTabPinned(agent, p1, true), cmdSetTabPinned(agent, p2, true),
+				cmdSplitTile(f.rootNodeID, leapmuxv1.SplitDirection_SPLIT_DIRECTION_HORIZONTAL, "left", "right", nil),
+				&leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{
+					Tab:               &leapmuxv1.TabIdent{TabId: tc.anchor, TabType: agent},
+					SourceWorkspaceId: f.workspaceID, SourceTileId: "left",
+					TargetWorkspaceId: f.workspaceID, TargetTileId: "right",
+				}}},
+			)
+			before := indexLayoutSnapshot(f.snapshot(t)).Tabs
+			require.Equal(t, "right", before[tc.anchor].TileId)
+			require.Equal(t, "left", before[tc.source].TileId)
+			hub, submitted := f.engineHub(t, worker)
+			startSpawnIPC(t, hub, &ackRecordingWorker{})
+			out := runControl(t, "tab", "move", "id:"+tc.source, tc.flag, "id:"+tc.anchor)
+			require.Len(t, *submitted, 1)
+			after := indexLayoutSnapshot(f.snapshot(t)).Tabs
+			if !tc.accept {
+				out.requireFailure(t, cli.CodeConflict)
+				for id, tab := range before {
+					assert.True(t, proto.Equal(tab, after[id]), id)
+				}
+				return
+			}
+			data := out.Data(t)
+			moved := after[tc.source]
+			assert.Equal(t, "left", moved.TileId)
+			assert.Equal(t, before[tc.source].Pinned, moved.Pinned)
+			assert.Equal(t, moved.Position, data["position"])
+			if moved.Pinned {
+				assert.Greater(t, moved.Position, after[p2].Position)
+			} else {
+				assert.Less(t, moved.Position, after[u1].Position)
+			}
+		})
+	}
+}
+
+func TestTabMove_RefusesMalformedRank(t *testing.T) {
+	tab := fullTestID("malformed-rank")
+	b := newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").
+		tabOnWorker(tab, "root-1", "worker-A", leapmuxv1.TabType_TAB_TYPE_AGENT)
+	hub := &recordingHub{layout: b.st, canonicalPlacement: true, workers: workerRows("worker-A")}
+	hub.onExecuteCommand = func(*leapmuxv1.LayoutCommandEnvelope) (*leapmuxv1.LayoutCommandResult, error) {
+		return movedResult("invalid!", 0), nil
+	}
+	startSpawnIPC(t, hub, &ackRecordingWorker{})
+	output := runControl(t, "tab", "move", "id:"+tab, "--last")
+	assert.NotContains(t, output.Stdout, "invalid!")
+	output.requireFailure(t, cli.CodeConflict)
+}
+
+func TestTabMove_ReplayedPlacement(t *testing.T) {
+	f := newTabCloseLayoutFixture(t)
+	worker := storetest.SeedWorker(t, f.store, f.owner.String()).ID
+	parent, child := fullTestID("parent"), fullTestID("child")
+	const agent = leapmuxv1.TabType_TAB_TYPE_AGENT
+	f.publish(t, parent, worker, "", agent)
+	f.publish(t, child, worker, parent, agent)
+	target := f.addWorkspace(t, "other")
+	hub, _ := f.engineHub(t, worker)
+	client, requests := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
+		result, err := hub.onExecuteCommand(req.Commands[0])
+		return &leapmuxv1.ExecuteLayoutCommandsResponse{Results: []*leapmuxv1.LayoutCommandResult{result}}, err
+	})
+	call := &layoutCall{ctx: t.Context(), c: client, bs: &LayoutBootstrap{ClientID: "test-cli:layout"}}
+	move := &leapmuxv1.MoveTabCommand{
+		Tab:               &leapmuxv1.TabIdent{TabType: agent, TabId: child},
+		SourceWorkspaceId: f.workspaceID, SourceTileId: f.rootNodeID,
+		TargetWorkspaceId: target, TargetTileId: "other", ClearSeparatedParents: true,
+	}
+	results, err := call.placementReceipts([]*leapmuxv1.LayoutCommand{{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: move}}})
+	require.NoError(t, err)
+	first := results[0].GetCommitted()
+	require.NotNil(t, first)
+	assert.Equal(t, uint32(1), first.DetachedLinkCount)
+	require.NotEmpty(t, first.MovedTabPosition)
+
+	// The second move changes the rank and the workspace. Replaying the
+	// original key must return the original placement without moving again.
+	back := proto.CloneOf(move)
+	back.SourceWorkspaceId, back.SourceTileId = target, "other"
+	back.TargetWorkspaceId, back.TargetTileId = f.workspaceID, f.rootNodeID
+	f.commit(t, &leapmuxv1.LayoutCommand{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: back}})
+	before := f.snapshot(t)
+	require.NotEqual(t, first.MovedTabPosition, indexLayoutSnapshot(before).Tabs[child].Position)
+	replay, err := call.executeEnvelopes((<-requests).Commands)
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(results[0], replay.Results[0]))
+	assert.True(t, proto.Equal(before, f.snapshot(t)))
+}
+
 func TestTabMove_Receipt(t *testing.T) {
-	for _, scenario := range []string{"missing", "no outcome", "empty rank", "wrong key", "wrong sequence", "rejected", "replay"} {
+	for _, scenario := range []string{"missing", "no outcome", "empty rank", "wrong key", "wrong sequence", "rejected", "committed"} {
 		t.Run(scenario, func(t *testing.T) {
 			client, requests := newLayoutSubmitTestClientWithResponder(t, func(req *leapmuxv1.ExecuteLayoutCommandsRequest) (*leapmuxv1.ExecuteLayoutCommandsResponse, error) {
 				env := req.Commands[0]
@@ -2014,7 +2143,7 @@ func TestTabMove_Receipt(t *testing.T) {
 			results, err := call.placementReceipts([]*leapmuxv1.LayoutCommand{{Kind: &leapmuxv1.LayoutCommand_MoveTab{MoveTab: &leapmuxv1.MoveTabCommand{TargetTileId: "target"}}}})
 			require.Len(t, requests, 1)
 			switch scenario {
-			case "replay":
+			case "committed":
 				require.NoError(t, err)
 				assert.Equal(t, "s", results[0].GetCommitted().MovedTabPosition)
 				assert.Equal(t, uint32(3), results[0].GetCommitted().DetachedLinkCount)

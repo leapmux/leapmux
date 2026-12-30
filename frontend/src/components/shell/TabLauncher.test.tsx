@@ -15,7 +15,7 @@ import { AccountStoreLevelSchema, AccountStoreStatus } from '~/generated/proto/l
 import { AgentActivityState, AgentProvider, AgentStatus, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, DefaultPermission, LaunchDefaultSchema, LaunchDefaultsSchema, ListAgentsResponseSchema, ListAvailableProvidersResponseSchema, PermissionPresetKind, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GetGitFileStatusResponseSchema, GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
-import { ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { ListAvailableShellsResponseSchema, ListTerminalsResponseSchema, OpenTerminalRequestSchema, OpenTerminalResponseSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { ChannelError } from '~/lib/channelError'
 import { formatShortcut } from '~/lib/shortcuts/display'
@@ -1311,7 +1311,11 @@ describe('launcher lifetime', () => {
     expect(drafts.pending().some(item => item.detached && item.id !== draft.id)).toBe(true)
   }))
 
-  it('observes [data-launcher-center] ResizeObserver to toggle compact cramped mode only when canExpand is true', () => withTestLayoutBridge(async () => {
+  it.each(['agent', 'terminal', 'browser'] as const)('observes [data-launcher-center] ResizeObserver and protects the focused %s editor', mode => withTestLayoutBridge(async () => {
+    using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue(create(ListAvailableShellsResponseSchema, {
+      shells: ['/bin/sh'],
+      defaultShell: '/bin/sh',
+    }))
     const previousResizeObserver = globalThis.ResizeObserver
     installControllableResizeObserver()
     const center = document.createElement('div')
@@ -1339,7 +1343,7 @@ describe('launcher lifetime', () => {
       const drafts = createDraftTabStore()
       const stores = createTestTabStores('ws-test')
       const tileId = stores.layoutStore.firstLeafIdFor('ws-test')!
-      const draft = drafts.empty({ workspaceId: 'ws-test', tileId, mode: 'agent' })
+      const draft = drafts.empty({ workspaceId: 'ws-test', tileId, mode, workingDir: '/repo' })
       const [canExpand, setCanExpand] = createSignal(true)
       const [tileCount, setTileCount] = createSignal(2)
       const repoGitStore = createRepoGitStore()
@@ -1433,8 +1437,18 @@ describe('launcher lifetime', () => {
       await waitFor(() => expect(screen.queryByTestId('launcher-compact')).toBeNull())
 
       // Re-expanding [data-launcher-center] restores cramped mode, then canExpand=false disables it again.
+      const editor = mode === 'agent'
+        ? await waitForPromptEditor()
+        : await screen.findByTestId(mode === 'terminal' ? 'terminal-initial-command' : 'new-browser-tab-url')
+      editor.focus()
+      expect(editor).toHaveFocus()
       centerSize = { width: 900, height: 800 }
       await triggerResizeObserverFor(center)
+      expect.soft(editor.isConnected).toBe(true)
+      expect.soft(editor).toHaveFocus()
+      const outside = document.createElement('button')
+      center.append(outside)
+      outside.focus()
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
       setCanExpand(false)
       setTileCount(1)

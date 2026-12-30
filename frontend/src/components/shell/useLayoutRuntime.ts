@@ -10,7 +10,7 @@ import type { LayoutCheckpointAttempt } from '~/lib/layout/layoutCheckpoint'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { EnqueueOptions, FlushNowOptions, SyncCommandEnvelope, SyncDispatchOutcome, SyncEngine } from '~/lib/sync/syncEngine'
 import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
-import { clone, create, equals, fromJsonString, toJsonString } from '@bufbuild/protobuf'
+import { clone, create, fromJsonString, toJsonString } from '@bufbuild/protobuf'
 import { batch, createComputed, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { layoutClient, layoutUnloadClient } from '~/api/clients'
 import { MAX_KEEPALIVE_BODY_BYTES } from '~/api/transport'
@@ -22,7 +22,6 @@ import {
   LayoutCommandEnvelopeSchema,
   LayoutCommandRejectionReason,
   LayoutCommandSchema,
-  LayoutEffectsSchema,
   NodeKind,
   RemoveCheckoutPinCommandSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
@@ -42,6 +41,7 @@ import {
 } from '~/lib/browserStorage'
 import {
   applyLayoutCommand,
+  applyLayoutReceipt,
   createLayoutProjectionMemo,
   extractCreatedTileIds,
   layoutStateFromSnapshot,
@@ -51,6 +51,7 @@ import {
   withArchivedLayouts,
 } from '~/lib/layout'
 import { createLayoutCheckpointStream } from '~/lib/layout/layoutCheckpoint'
+import { locationMoveForState } from '~/lib/layout/reducer'
 import { isLayoutRejectedPayload, layoutRejectionLabel } from '~/lib/layout/rejectionLabel'
 import { createLogger } from '~/lib/logger'
 import { getTabInstanceId } from '~/lib/sync/clientId'
@@ -134,10 +135,18 @@ interface PlacementProof {
   key: string
   workspaceId: string
   tileId: string
-  seq: number
-  from: string | undefined
+  promotedFrom: string | undefined
+  destinationTileId: string
   rev?: bigint
   completion: ReturnType<typeof placementCompletion>
+}
+
+function matchesPlacementProof(proof: PlacementProof, effects: LayoutEffects): boolean {
+  if (proof.promotedFrom) {
+    return effects.promotions.some(promotion =>
+      promotion.fromTileId === proof.promotedFrom && promotion.toTileId === proof.tileId)
+  }
+  return !proof.destinationTileId || effects.destinationTileId === proof.destinationTileId
 }
 
 function orderWorkspace({ kind }: LayoutCommand) {
@@ -333,7 +342,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   const awaitingCoverage = new Map<string, { rev: bigint, scope?: { workspaceId: string, lifetime: symbol } | undefined }>()
   const completions = new Map<string, (outcome: LayoutCommandOutcome) => void>()
   const deferredPlacements = new Map<string, { entry: SyncCommandEnvelope<LayoutCommand>, outcome: LayoutCommandOutcome }>()
-  const producers = new Map<string, PlacementProof>()
+  const proofsByProducer = new Map<string, PlacementProof[]>()
   const dependencies = new WeakMap<LayoutCommand, PlacementProof[]>()
   const isolated = new WeakMap<LayoutCommand, string>()
 
@@ -343,8 +352,7 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     reducer: applyLayoutCommand,
     combine,
     project: (state, cmd) => {
-      const scope = archiveScopes.get(cmd)
-      if (!state || (scope && scope.lifetime !== archive?.lifetime(scope.workspaceId)))
+      if (!state || !hasCurrentDispatchScope(cmd))
         return { state, effect: undefined }
       const result = projectLayoutCommand(state, cmd)
       return { state: result.state, effect: result.effects }
@@ -465,20 +473,28 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     },
   })
 
-  function reconcile(workspaceId?: string) {
-    const lifetime = epoch
-    if (workspaceId && archive) {
-      void archive.refreshLayout(workspaceId).catch(() => {
-        if (lifetime === epoch && currentAccount)
-          showWarnToast('Could not refresh the archived workspace. Open it again.')
-      })
+  function hasCurrentDispatchScope(cmd: LayoutCommand) {
+    const workspaceId = orderWorkspace(cmd)
+    return !workspaceId || archiveScopes.get(cmd)?.lifetime === archive?.lifetime(workspaceId)
+  }
+
+  function reconcile(workspaceId?: string, minimumRevision = 0n) {
+    const accountEpoch = epoch
+    const archiveLifetime = workspaceId && archive?.lifetime(workspaceId)
+    if (workspaceId && archiveLifetime && archive) {
+      if (archive.layout(workspaceId)) {
+        void archive.refreshLayout(workspaceId, minimumRevision).catch(() => {
+          if (accountEpoch === epoch && archive.lifetime(workspaceId) === archiveLifetime)
+            showWarnToast('Could not refresh the archived workspace. Open it again.')
+        })
+      }
       return
     }
     if (refreshing || !opts.reconnect)
       return
     refreshing = true
     void opts.reconnect().catch(() => {
-      if (lifetime === epoch)
+      if (accountEpoch === epoch)
         refreshing = false
     })
   }
@@ -513,55 +529,70 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     outcomes: readonly SyncDispatchOutcome<LayoutCommandCommitted>[],
     eligible: boolean,
   ): LayoutState | null {
-    if (!live)
-      return live
     const scope = archiveScopes.get(entries[0]!.cmd)
     const before = scope ? archive?.layout(scope.workspaceId) : live
     const changes = outcomes.flatMap((result, i) => result.kind === 'committed' ? [{ entry: entries[i]!, value: result.value }] : [])
     const first = changes[0]?.value
-    if (outcomes.some(result => result.kind === 'unknown')) {
-      reconcile(scope?.workspaceId)
-      eligible = false
+    const unknown = outcomes.flatMap((result, i) => result.kind === 'unknown' ? [entries[i]!] : [])
+    const refresh = (uncovered: readonly typeof changes[number][]) => {
+      const workspaces = new Map<string | undefined, bigint>(unknown.map(entry => [orderWorkspace(entry.cmd), 0n]))
+      for (const { entry, value } of uncovered) {
+        const workspaceId = orderWorkspace(entry.cmd)
+        const previous = workspaces.get(workspaceId) ?? 0n
+        const required = hasCurrentDispatchScope(entry.cmd) && value.rev > previous ? value.rev : previous
+        workspaces.set(workspaceId, required)
+      }
+      for (const [workspaceId, required] of workspaces)
+        reconcile(workspaceId, required)
     }
-    if (!first || !before || (scope && archive?.lifetime(scope.workspaceId) !== scope.lifetime))
+    if (!first) {
+      refresh([])
       return live
+    }
+    if (!before || changes.some(({ entry, value }) => !hasCurrentDispatchScope(entry.cmd)
+      || Boolean(scope) !== (value.previousArchivedLayoutRev !== undefined))) {
+      refresh(changes)
+      return live
+    }
     const coverage = scope ? before.rev : httpRevision || before.rev
-    if (changes.every(change => change.value.rev <= coverage))
+    const uncovered = changes.filter(change => change.value.rev > coverage)
+    if (!uncovered.length) {
+      refresh([])
       return live
+    }
     const predecessor = scope ? first.previousArchivedLayoutRev : first.previousLayoutRev
-    const valid = eligible && predecessor !== undefined && predecessor <= coverage
+    const valid = eligible && !unknown.length && predecessor !== undefined && predecessor <= coverage
       && (!scope || (predecessor > 0n && first.rev >= archive!.marker(scope.workspaceId)))
       && changes.every(({ value }) => value.rev === first.rev && value.previousLayoutRev === first.previousLayoutRev
-        && value.previousArchivedLayoutRev === first.previousArchivedLayoutRev
-        && Boolean(scope) === (value.previousArchivedLayoutRev !== undefined))
+        && value.previousArchivedLayoutRev === first.previousArchivedLayoutRev)
     let changed = false
     let candidate = valid ? before : undefined
     for (const { entry, value } of changes) {
       if (!candidate)
         break
-      const projected = projectLayoutCommand(candidate, entry.cmd)
-      if (!projected.accepted || (!value.effects && (orderWorkspace(entry.cmd) || placementInputs(entry.cmd).length))
-        || (value.effects && (!projected.effects || !equals(LayoutEffectsSchema, value.effects, projected.effects)))) {
+      const kind = entry.cmd.kind.case
+      if (!value.effects && (orderWorkspace(entry.cmd) || placementInputs(entry.cmd, candidate).length)) {
         candidate = undefined
         break
       }
-      // A satisfied request returns the account head, which may include
-      // unrelated writes. Only a mutation advances layout coverage.
-      const kind = entry.cmd.kind.case
+      const applied = applyLayoutReceipt(candidate, entry.cmd, value.effects)
+      if (!applied) {
+        candidate = undefined
+        break
+      }
+      // A satisfied request returns the account head, which may include unrelated writes.
       if (orderWorkspace(entry.cmd))
         changed ||= !!value.effects?.locationOrder || !!value.effects?.rankChanges.length
       else if (kind === 'setTabParent' || kind === 'setTabPinned')
-        changed ||= candidate.tabs !== projected.state.tabs
+        changed ||= candidate.tabs !== applied.tabs
       else
         changed = true
-      candidate = projected.state
+      candidate = applied
     }
     if (!candidate) {
-      for (const { entry, value } of changes) {
-        if (value.rev > coverage)
-          awaitingCoverage.set(entry.idempotencyKey, { rev: value.rev, scope })
-      }
-      reconcile(scope?.workspaceId)
+      for (const { entry, value } of uncovered)
+        awaitingCoverage.set(entry.idempotencyKey, { rev: value.rev, scope })
+      refresh(uncovered)
       return live
     }
     if (!changed)
@@ -575,6 +606,20 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
   }
 
   function prepare(cmd: LayoutCommand) {
+    // Maintenance ahead of this move can satisfy its inventory. Decide once,
+    // before dispatch, so an intervening push cannot change a retry.
+    const { kind } = cmd
+    if (kind.case === 'moveLocation' && kind.value.inventory) {
+      const state = untrack(() => combine(engine.confirmed()))
+      const move = state && locationMoveForState(state, kind.value)
+      if (move && move !== kind.value) {
+        const wire: LayoutCommand = { ...cmd, kind: { case: 'moveLocation', value: move } }
+        const scope = archiveScopes.get(cmd)
+        if (scope)
+          archiveScopes.set(wire, scope)
+        return wire
+      }
+    }
     const captured = dependencies.get(cmd)
     if (!captured)
       return cmd
@@ -592,11 +637,34 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     return node?.workspaceId === proof.workspaceId && node.kind === NodeKind.LEAF
   }
 
+  function visiblePlacementProofs(state: LayoutState): Map<string, PlacementProof> {
+    const visible = new Map<string, PlacementProof>()
+    if (!proofsByProducer.size)
+      return visible
+    const pending = new Map(engine.steps().map(step => [step.idempotencyKey, step]))
+    for (const [key, proofs] of proofsByProducer) {
+      const step = pending.get(key)
+      for (const proof of proofs) {
+        const node = state.nodes[proof.tileId]
+        if (node?.kind !== NodeKind.LEAF || node.workspaceId !== proof.workspaceId)
+          continue
+        // An acknowledged entry leaves the fold while its HTTP response still owns the proof.
+        if (step ? step.effect && matchesPlacementProof(proof, step.effect) : isCurrentLeaf(proof))
+          visible.set(proof.tileId, proof)
+      }
+    }
+    return visible
+  }
+
   function allocate(cmd: LayoutCommand, seq: number, key: string, options?: LayoutCommitOptions) {
-    const inputs = [...new Set(placementInputs(cmd))]
-    const captured = inputs.flatMap(id => producers.get(id) ?? [])
-    if (captured.length)
-      dependencies.set(cmd, captured)
+    const current = engine.speculative()
+    const inputs = current ? [...new Set(placementInputs(cmd, current).filter(Boolean))] : []
+    if (current && inputs.length) {
+      const visible = visiblePlacementProofs(current)
+      const captured = inputs.flatMap(id => visible.get(id) ?? [])
+      if (captured.length)
+        dependencies.set(cmd, captured)
+    }
     const ws = orderWorkspace(cmd)
     const token = ws && archive?.lifetime(ws)
     if (ws && token) {
@@ -605,11 +673,12 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     }
     if (options?.onSettled)
       completions.set(key, options.onSettled)
-    const current = engine.speculative()
-    if (current && (inputs.length || extractCreatedTileIds(cmd).length)) {
+    const createdIds = extractCreatedTileIds(cmd)
+    if (current && (inputs.length || createdIds.length)) {
       isolated.set(cmd, key)
       const predicted = projectLayoutCommand(current, cmd)
-      const created = new Set(extractCreatedTileIds(cmd))
+      const created = new Set(createdIds)
+      const proofs: PlacementProof[] = []
       for (const promotion of predicted.effects?.promotions ?? [])
         created.add(promotion.toTileId)
       for (const tileId of created) {
@@ -620,12 +689,14 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
           key,
           tileId,
           workspaceId: node.workspaceId,
-          seq,
-          from: predicted.effects?.promotions.find(p => p.toTileId === tileId)?.fromTileId,
+          promotedFrom: predicted.effects?.promotions.find(p => p.toTileId === tileId)?.fromTileId,
+          destinationTileId: predicted.effects?.destinationTileId ?? '',
           completion: placementCompletion(),
         }
-        producers.set(tileId, proof)
+        proofs.push(proof)
       }
+      if (proofs.length)
+        proofsByProducer.set(key, proofs)
     }
     recordCreatedTiles(cmd, seq)
     options?.onAllocated?.(seq, key)
@@ -651,21 +722,32 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
         return next
       })
     }
-    for (const [tileId, proof] of producers) {
-      if (proof.key !== idempotencyKey)
-        continue
-      const result = outcome.kind === 'committed' ? outcome.value : undefined
-      if (result && result.rev > 0n && !awaitingCoverage.has(proof.key) && isCurrentLeaf(proof)
-        && (!proof.from || result.effects?.promotions.some(p => p.toTileId === tileId && p.fromTileId === proof.from))) {
+    const proofs = proofsByProducer.get(idempotencyKey) ?? []
+    proofsByProducer.delete(idempotencyKey)
+    const result = outcome.kind === 'committed' ? outcome.value : undefined
+    for (const proof of proofs) {
+      if (result?.effects && result.rev > 0n && isCurrentLeaf(proof) && matchesPlacementProof(proof, result.effects))
         proof.rev = result.rev
-      }
       proof.completion.resolve(proof.rev)
-      producers.delete(tileId)
     }
-    completions.get(idempotencyKey)?.(outcome)
-    completions.delete(idempotencyKey)
-    if (outcome.kind === 'rejected' && isLayoutRejectedPayload(outcome.reason) && outcome.reason.reason === LayoutCommandRejectionReason.ORDER_CHANGED)
-      reconcile(scope?.workspaceId)
+    if (outcome.kind === 'rejected' && isLayoutRejectedPayload(outcome.reason) && outcome.reason.reason === LayoutCommandRejectionReason.ORDER_CHANGED) {
+      const workspaceId = orderWorkspace(cmd)
+      const confirmed = workspaceId && archive?.lifetime(workspaceId) ? archive.layout(workspaceId) : engine.confirmed()
+      if (!hasCurrentDispatchScope(cmd) || !confirmed || projectLayoutCommand(confirmed, cmd).accepted)
+        reconcile(workspaceId)
+    }
+    notifyCompletion(idempotencyKey, outcome)
+  }
+
+  function notifyCompletion(key: string, outcome: LayoutCommandOutcome) {
+    const observer = completions.get(key)
+    completions.delete(key)
+    try {
+      observer?.(outcome)
+    }
+    catch (error) {
+      log.warn('A layout settlement observer failed', { error })
+    }
   }
 
   const layoutState = engine.speculative
@@ -852,15 +934,16 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
 
   function resetAccountState(): void {
     epoch++
-    for (const proof of producers.values())
-      proof.completion.resolve(undefined)
-    producers.clear()
+    for (const proofs of proofsByProducer.values()) {
+      for (const proof of proofs)
+        proof.completion.resolve(undefined)
+    }
+    proofsByProducer.clear()
     setArchivePending(new Map())
     awaitingCoverage.clear()
     deferredPlacements.clear()
-    for (const [idempotencyKey, complete] of completions)
-      complete({ kind: 'unknown', idempotencyKey })
-    completions.clear()
+    for (const idempotencyKey of completions.keys())
+      notifyCompletion(idempotencyKey, { kind: 'unknown', idempotencyKey })
     refreshing = false
     checkpoints.reset()
     httpRevision = 0n
@@ -878,7 +961,8 @@ export function useLayoutRuntime(opts: UseLayoutRuntimeOpts): LayoutRuntime {
     confirmedState: confirmedLayoutState,
     steps: engine.steps,
     awaitPlacement: (workspaceId, tileId) => {
-      const proof = producers.get(tileId)
+      const current = engine.speculative()
+      const proof = current && visiblePlacementProofs(current).get(tileId)
       if (!proof)
         return undefined
       engine.flushNow()

@@ -4,9 +4,11 @@ import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { useDragDropContext } from '@thisbeyond/solid-dnd'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMobileOverlayState } from '~/components/shell/MobileLayout'
+import { SectionDragProvider } from '~/components/shell/SectionDragContext'
 import { TabBar } from '~/components/shell/TabBar'
 import * as tabBarStyles from '~/components/shell/TabBar.css'
 import * as terminalStatusStyles from '~/components/shell/terminalStatus.css'
@@ -20,6 +22,8 @@ import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmu
 import { WorkerColor } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
+import { attachDragActivators } from '~/lib/dragActivators'
+import { createGuardedDraggableRow } from '~/lib/dragRow'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { devtoolsAttention } from '~/stores/devtoolsAttention'
@@ -33,6 +37,7 @@ import { deferred, flush } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, unhoverTooltip } from '~/test-support/clipStub'
 import { setupHost } from '~/test-support/devtools'
 import { createManualFrames } from '~/test-support/manualFrames'
+import { pointerEvent } from '~/test-support/pointer'
 import { reasonOf } from '~/test-support/tooltipReason'
 
 const updateUserSetting = vi.hoisted(() => vi.fn(async ({ key, partialJson }: { key: string, partialJson: string }) => ({
@@ -2240,6 +2245,106 @@ describe('tabBar mobile variant', () => {
     expect(onLocateTab).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'a1' }))
     expect(screen.getByTestId('tab-sheet')).not.toHaveClass('sheetPanelOpen')
   })
+})
+
+it.each(['desktop', 'mobile'] as const)('keeps real tabs outside drag registration and activation on %s', async (layout) => {
+  const tabs = [makeTab(TabType.AGENT, 'a', 'Agent A'), makeTab(TabType.TERMINAL, 'b', 'Terminal B')]
+  const mobile = createMobileOverlayState()
+  if (layout === 'mobile')
+    mobile.toggleSheet()
+  let dragState!: NonNullable<ReturnType<typeof useDragDropContext>>[0]
+  let probe!: HTMLElement
+  function DragProbe() {
+    dragState = useDragDropContext()![0]
+    const drag = createGuardedDraggableRow('probe', {}, 'both')
+    attachDragActivators(() => probe, drag.bodyActivators, { touch: 'block' })
+    return (
+      <div
+        ref={(el) => {
+          probe = el
+          el.getBoundingClientRect = () => new DOMRect(0, 100, 100, 20)
+          drag.ref(el)
+        }}
+      />
+    )
+  }
+  render(() => (
+    <PreferencesProvider>
+      <SectionDragProvider sections={() => []} activeWorkspaceId={() => 'ws-1'} onMoveSection={noop} onMoveSectionServer={noop}>
+        <TabBar
+          {...defaultProps}
+          tabs={tabs}
+          activeTabKey={tabKey(tabs[0]!)}
+          {...(layout === 'mobile' && {
+            mobile: {
+              overlay: mobile.overlay,
+              onCloseSheet: mobile.closeSheet,
+              onToggleSheet: mobile.toggleSheet,
+              onToggleDrawer: mobile.toggleDrawer,
+            },
+          })}
+        />
+        <DragProbe />
+      </SectionDragProvider>
+    </PreferencesProvider>
+  ))
+  await flush()
+  const scope = layout === 'mobile' ? within(screen.getByTestId('tab-sheet')) : screen
+  const rows = scope.getAllByRole('tab')
+  expect(rows).toHaveLength(2)
+  expect(Object.keys(dragState.draggables)).toEqual(['probe'])
+  expect(Object.keys(dragState.droppables)).toEqual([])
+  const hit = vi.spyOn(document, 'elementFromPoint').mockReturnValue(rows[1]!)
+  try {
+    for (const pointerType of ['mouse', 'touch']) {
+      rows[0]!.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 20, pointerType }))
+      document.dispatchEvent(pointerEvent('pointermove', { x: 70, y: 20, pointerType }))
+      expect(dragState.active.draggable).toBeNull()
+      document.dispatchEvent(pointerEvent('pointerup', { x: 70, y: 20, pointerType }))
+    }
+    probe.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 110 }))
+    document.dispatchEvent(pointerEvent('pointermove', { x: 70, y: 20 }))
+    expect(dragState.active.draggable?.id).toBe('probe')
+    expect(dragState.active.droppable).toBeNull()
+    document.dispatchEvent(pointerEvent('pointerup', { x: 70, y: 20 }))
+  }
+  finally {
+    hit.mockRestore()
+  }
+})
+
+it('offers arrangement for a selected real tab and opens its drawer after closing the sheet', () => {
+  const drafts = createDraftTabStore()
+  const tabs = [makeTab(TabType.AGENT, 'agent', 'Agent A')]
+  drafts.openDraft({ tileId: 'tile-1', workspaceId: 'ws-1' }, tabs, 'agent')
+  const mobile = createMobileOverlayState()
+  mobile.toggleSheet()
+  const locate = vi.fn(() => {
+    expect(mobile.overlay()).toBe('none')
+    mobile.openDrawer('left')
+  })
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={tabs}
+        activeTabKey={tabKey(tabs[0]!)}
+        launcher={{ drafts } as unknown as Launcher}
+        tabItemOps={{ onLocateTab: locate }}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  expect(screen.queryByTestId('tab-sheet-arrange')).toBeNull()
+  drafts.selectReal('tile-1')
+  fireEvent.click(screen.getByTestId('tab-sheet-arrange'))
+  expect(locate).toHaveBeenCalledExactlyOnceWith(tabs[0])
+  expect(mobile.overlay()).toBe('left')
 })
 
 it('roves over local and real items without activating or making the draft draggable', () => {

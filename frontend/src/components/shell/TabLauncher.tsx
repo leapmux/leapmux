@@ -94,7 +94,8 @@ export const TabLauncher: Component<{
     && isCrampedTile(tileSize().width, tileSize().height, viewportSize().width, viewportSize().height),
   )
   const [composing, setComposing] = createSignal(false)
-  const compactView = createMemo(() => !composing() && cramped() && !expandedInOverlay())
+  const [editorFocused, setEditorFocused] = createSignal(false)
+  const compactView = createMemo(() => !composing() && !editorFocused() && cramped() && !expandedInOverlay())
   const showFullViewAction = createMemo(() => !isOverlay() && launcher.canExpand(draft) && viewportSize().width >= FULL_VIEW_MIN_VIEWPORT_WIDTH_PX)
   const showCompactQuickModes = createMemo(() =>
     tileSize().width >= 230 && tileSize().height >= 120 && modes.length > 1 && !isDraftDirty(draft) && draft.phase === 'editing')
@@ -369,6 +370,15 @@ export const TabLauncher: Component<{
       data-draft-id={draft.id}
       onCompositionStart={() => setComposing(true)}
       onCompositionEnd={() => setComposing(false)}
+      onFocusIn={() => {
+        if (!compactView())
+          setEditorFocused(true)
+      }}
+      onFocusOut={(event) => {
+        const next = event.relatedTarget
+        if (!(next instanceof Node) || !event.currentTarget.contains(next))
+          setEditorFocused(false)
+      }}
       role={expandedInOverlay()
         ? undefined
         : 'tabpanel'}

@@ -1,6 +1,6 @@
 import type { DraftTabStore } from './draftTabs.store'
 import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
-import type { LayoutBridge } from '~/lib/layout'
+import type { LayoutBridge, LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { batch } from 'solid-js'
 import { SplitDirection } from '~/generated/proto/leapmux/v1/common_pb'
@@ -21,23 +21,25 @@ export function submitLayout(
   cmd: LayoutCommand,
   drafts: DraftTabStore | undefined,
   moves: ReadonlyMap<string, string>,
+  onSettled?: (outcome: LayoutCommandOutcome) => void,
 ): void {
   if (!drafts || !moves.size) {
     if (cmd.kind.case === 'addFloatingWindow')
-      void bridge.commit(cmd, { reportRejection: true, retryOnceOnUnknown: true, requeueOnBootChange: false })
+      void bridge.commit(cmd, { reportRejection: true, retryOnceOnUnknown: true, requeueOnBootChange: false, ...(onSettled && { onSettled }) })
     else
       bridge.enqueue(cmd)
     return
   }
   const generation = drafts.generation()
   const options = drafts.bindPlacement(moves, (outcome, effects) => {
+    onSettled?.(outcome)
     if (drafts.generation() !== generation || outcome.kind !== 'committed')
       return
     const actual = (cmd.kind.case === 'closeTile' || cmd.kind.case === 'addFloatingWindow') && effects
       ? effects.promotions.map(p => [p.fromTileId, p.toTileId] as const)
       : moves
     for (const [from, to] of actual)
-      drafts.remap(from, to)
+      drafts.remapConfirmed(from, to)
   })
   batch(() => void bridge.commit(cmd, options))
 }

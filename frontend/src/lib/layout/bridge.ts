@@ -2,6 +2,8 @@ import type { LayoutState } from './state'
 import type { LayoutCommand, LayoutCommandCommitted, LayoutEffects } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { CommitOptions, CommitOutcome, EnqueueOptions, FlushNowOptions, PendingStep } from '~/lib/sync/syncEngine'
 import { createSignal } from 'solid-js'
+import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
+import { descendantsLeavesFirst } from './project'
 
 export type LayoutCommandOutcome = CommitOutcome<LayoutCommandCommitted>
 
@@ -103,7 +105,13 @@ export function extractCreatedTileIds(cmd: LayoutCommand): string[] {
   }
 }
 
-export function placementInputs(cmd: LayoutCommand): string[] {
+function subtreeLeaves(state: LayoutState, root: string): string[] {
+  if (state.nodes[root]?.kind === NodeKind.LEAF)
+    return [root]
+  return descendantsLeavesFirst(state, root).filter(id => state.nodes[id]?.kind === NodeKind.LEAF)
+}
+
+export function placementInputs(cmd: LayoutCommand, state: LayoutState): string[] {
   const { kind } = cmd
   switch (kind.case) {
     case 'moveTab':
@@ -112,12 +120,16 @@ export function placementInputs(cmd: LayoutCommand): string[] {
       return [kind.value.sourceTileId]
     case 'moveTabsAndClose':
       return [...kind.value.leaves.map(l => l.tileId), kind.value.targetTileId]
-    case 'closeTile':
-      return [kind.value.tileId, kind.value.migrateTabsToTileId ?? '']
-    case 'closeFloatingWindow':
-      return [kind.value.expectedRootTileId ?? '']
+    case 'closeTile': {
+      const { tileId, recursive, migrateTabsToTileId } = kind.value
+      return [...(recursive ? subtreeLeaves(state, tileId) : [tileId]), migrateTabsToTileId ?? '']
+    }
+    case 'closeFloatingWindow': {
+      const root = state.floatingWindows[kind.value.windowId]?.rootNodeId
+      return root ? subtreeLeaves(state, root) : []
+    }
     case 'replaceGridWithLeaf':
-      return [kind.value.migrateTabsToLeafId]
+      return [...subtreeLeaves(state, kind.value.gridNodeId), kind.value.migrateTabsToLeafId]
     case 'splitTile':
     case 'makeGrid':
       return [kind.value.tileId]

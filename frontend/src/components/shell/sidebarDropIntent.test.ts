@@ -15,6 +15,7 @@ describe('resolveSidebarDropIntent', () => {
     sameRow: false,
     canParent: true,
     canDetach: true,
+    canTransfer: true,
   } as const
   it.each([0, 0.2499, 0.25, 0.7499, 0.75, 0.999])('uses half-open edges at %s', (fraction) => {
     expect(resolveSidebarDropIntent({ ...facts, fraction })).toEqual(fraction >= 0.25 && fraction < 0.75

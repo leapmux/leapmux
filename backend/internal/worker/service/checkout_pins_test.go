@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -41,7 +42,7 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		require.True(t, id.IsGenerated(reply.PinId))
 		return reply.PinId
 	}
-	resolve := func(pin string, want pb.CheckoutPinState) string {
+	resolve := func(pin string, want pb.CheckoutPinState) *pb.CheckoutPinLocation {
 		t.Helper()
 		w := newTestWriter()
 		dispatch(d, rpc.WorkerPrivateServiceResolveCheckoutPinsProcedure, &pb.ResolveCheckoutPinsRequest{PinIds: []string{pin}}, w)
@@ -55,7 +56,10 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		} else {
 			require.Empty(t, reply.Locations[0].Mismatch)
 		}
-		return reply.Locations[0].Path
+		if want != pb.CheckoutPinState_CHECKOUT_PIN_STATE_READY {
+			require.Nil(t, reply.Locations[0].Git)
+		}
+		return reply.Locations[0]
 	}
 	const ready = pb.CheckoutPinState_CHECKOUT_PIN_STATE_READY
 	base := pathutil.Canonicalize(t.TempDir())
@@ -66,10 +70,10 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		dispatchBrowserCaller(d, denied, rpc.WorkerPrivateServicePrepareCheckoutPinProcedure, &pb.PrepareCheckoutPinRequest{Path: path}, w)
 		requireRejection(t, w, codes.PermissionDenied)
 	}
-	require.Empty(t, resolve(id.Generate(), pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN))
+	require.Empty(t, resolve(id.Generate(), pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN).Path)
 	pin := prepare(path)
 	foreignPin := storeTestCheckoutPin(t, svc, "user-2", path)
-	require.Empty(t, resolve(foreignPin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN))
+	require.Empty(t, resolve(foreignPin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN).Path)
 	foreign := newTestWriter()
 	dispatchAs(d, userid.MustNew("user-2"), rpc.WorkerPrivateServiceResolveCheckoutPinsProcedure, &pb.ResolveCheckoutPinsRequest{PinIds: []string{pin}}, foreign)
 	requireRejection(t, foreign, codes.PermissionDenied)
@@ -79,18 +83,69 @@ func TestPrivateCheckoutPins(t *testing.T) {
 	dispatch(d, rpc.WorkerPrivateServiceRegisterTabPayloadProcedure, nonBrowser, rejectedFile)
 	require.Contains(t, requireRejection(t, rejectedFile, codes.InvalidArgument).message, "only a Browser payload")
 	requireNoBrowserTab(t, svc, "pinned-file")
-	require.Equal(t, path, resolve(pin, ready))
+	plain := resolve(pin, ready)
+	require.Equal(t, path, plain.Path)
+	require.Nil(t, plain.Git)
 	moved := path + "-old"
 	require.NoError(t, os.Rename(path, moved))
-	require.Equal(t, path, resolve(pin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_MISSING))
+	require.Equal(t, path, resolve(pin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_MISSING).Path)
 	require.NoError(t, os.Mkdir(path, 0700))
-	require.Equal(t, path, resolve(pin, ready))
+	require.Equal(t, path, resolve(pin, ready).Path)
 	repo := initRepo(t)
 	checkout := prepare(repo)
 	run(t, repo, "git", "checkout", "-b", "changed")
-	require.Equal(t, pathutil.Canonicalize(repo), resolve(checkout, ready))
+	resolved := resolve(checkout, ready)
+	require.Equal(t, pathutil.Canonicalize(repo), resolved.Path)
+	require.NotNil(t, resolved.Git)
+	require.Equal(t, "changed", resolved.Git.BranchName)
+	require.Equal(t, filepath.Base(repo), resolved.Git.RepoLabel)
+	require.False(t, resolved.Git.IsWorktree)
+	fileOnly := channel.NewCaller(caller.UserID, authscope.MustNew(pb.Scope_SCOPE_FILE_READ))
+	pinWriter := newTestWriter()
+	dispatchBrowserCaller(d, fileOnly, rpc.WorkerPrivateServiceResolveCheckoutPinsProcedure, &pb.ResolveCheckoutPinsRequest{PinIds: []string{checkout}}, pinWriter)
+	requireNoRejection(t, pinWriter)
+	var fileOnlyReply pb.ResolveCheckoutPinsResponse
+	require.NoError(t, proto.Unmarshal(pinWriter.responsesSnapshot()[0].GetPayload(), &fileOnlyReply))
+	require.Len(t, fileOnlyReply.Locations, 1)
+	require.Equal(t, ready, fileOnlyReply.Locations[0].State)
+	require.Nil(t, fileOnlyReply.Locations[0].Git)
 	run(t, repo, "git", "checkout", "--detach")
-	resolve(checkout, ready)
+	t.Run("mixed batch at the request limit", func(t *testing.T) {
+		ids := []string{pin, foreignPin, checkout}
+		for len(ids) < contracts.MaxArtifactBatch {
+			ids = append(ids, id.Generate())
+		}
+		request := func(ids []string) *testResponseWriter {
+			w := newTestWriter()
+			dispatch(d, rpc.WorkerPrivateServiceResolveCheckoutPinsProcedure, &pb.ResolveCheckoutPinsRequest{PinIds: ids}, w)
+			return w
+		}
+		w := request(ids)
+		requireNoRejection(t, w)
+		var reply pb.ResolveCheckoutPinsResponse
+		require.NoError(t, proto.Unmarshal(w.responsesSnapshot()[0].GetPayload(), &reply))
+		require.Len(t, reply.Locations, len(ids))
+		head := run(t, repo, "git", "rev-parse", "HEAD")
+		for i, loc := range reply.Locations {
+			require.Equal(t, ids[i], loc.PinId)
+			switch loc.PinId {
+			case pin:
+				require.Equal(t, ready, loc.State)
+				require.Equal(t, path, loc.Path)
+				require.Nil(t, loc.Git)
+			case checkout:
+				require.Equal(t, ready, loc.State)
+				require.Equal(t, resolved.Path, loc.Path)
+				require.Equal(t, head[:shortSHALen], loc.GetGit().GetBranchName())
+			default:
+				require.Equal(t, pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN, loc.State)
+				require.Empty(t, loc.Path)
+				require.Nil(t, loc.Git)
+			}
+		}
+		requireRejection(t, request(append(ids, id.Generate())), codes.InvalidArgument)
+		requireRejection(t, request([]string{checkout, checkout}), codes.InvalidArgument)
+	})
 	require.NoError(t, os.Rename(filepath.Join(repo, ".git"), filepath.Join(repo, ".old")))
 	run(t, repo, "git", "-c", "core.fsmonitor=false", "init")
 	for _, key := range []string{"core.fsmonitor", "gc.auto", "maintenance.auto"} {
@@ -115,12 +170,12 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		require.Len(t, w.rejections(), 1)
 		require.Contains(t, w.rejections()[0].message, "pinned location")
 	}
-	require.Equal(t, pathutil.Canonicalize(repo), resolve(checkout, pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED))
+	require.Equal(t, pathutil.Canonicalize(repo), resolve(checkout, pb.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED).Path)
 	resolve(prepare(repo), ready)
 	if runtime.GOOS != "windows" {
 		alias := filepath.Join(base, "alias")
 		require.NoError(t, os.Symlink(path, alias))
-		require.Equal(t, path, resolve(prepare(alias), ready))
+		require.Equal(t, path, resolve(prepare(alias), ready).Path)
 		literal := path + " "
 		require.NoError(t, os.Mkdir(literal, 0700))
 		browserPin := prepare(literal)
@@ -163,7 +218,7 @@ func TestPrivateCheckoutPins(t *testing.T) {
 			return &pb.CheckPinRetirementResponse{OwnerUserId: "user-1", RetiredPinIds: []string{browserPin}}, nil
 		}
 		require.NoError(t, svc.ReconcileCheckoutPins(t.Context()))
-		require.Empty(t, resolve(browserPin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN))
+		require.Empty(t, resolve(browserPin, pb.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN).Path)
 		requireNoRejection(t, register(request))
 		require.DirExists(t, literal)
 	}
@@ -171,7 +226,7 @@ func TestPrivateCheckoutPins(t *testing.T) {
 		return nil, errors.New("offline")
 	}
 	require.Error(t, svc.ReconcileCheckoutPins(t.Context()))
-	require.Equal(t, path, resolve(pin, ready))
+	require.Equal(t, path, resolve(pin, ready).Path)
 	require.DirExists(t, moved)
 }
 

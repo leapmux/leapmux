@@ -277,7 +277,7 @@ func updatedLocations(saved []*pb.SidebarLocationRank, inv *pb.SetLocationOrderC
 	}
 	for _, rank := range inv.AddedLocations {
 		id := string(rank.GetLocationId())
-		if len(id) != sha256.Size || rank.GetWorkerId() == "" || known[id] {
+		if len(id) != sha256.Size || !validLayoutID(rank.GetWorkerId()) || known[id] {
 			return nil, false
 		}
 		known[id] = true

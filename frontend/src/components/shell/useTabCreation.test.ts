@@ -1419,7 +1419,9 @@ describe('useTabCreation captured placement', () => {
   it('inserts after the requested source even when another tab is active', async () => {
     const s = setup()
     s.publisher.publish(TabType.AGENT, 'source', { workerId: 'worker', position: 'a' })
-    s.publisher.publish(TabType.AGENT, 'active', { workerId: 'worker', position: 'z' })
+    s.publisher.publish(TabType.AGENT, 'active', { workerId: 'other', position: 'z' })
+    s.metadata.patch('active', { workingDir: '/repo', gitToplevel: '/wrong' })
+    s.metadata.patch('source', { workingDir: '/repo', gitToplevel: '/correct' })
     s.selection.setActive(s.view.getAgentTab('active')!)
     mockOpenAgent.mockImplementationOnce((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
     expect(await s.coordinator.openAgent({
@@ -1429,8 +1431,82 @@ describe('useTabCreation captured placement', () => {
         sessionSource: { case: 'settingsSourceAgentId', value: 'source' },
       },
     })).toBe(true)
+    expect(s.metadata.get(sentAgent().creation!.tabId)?.gitToplevel).toBe('/correct')
     expect(sentAgent().sessionSource).toEqual({ case: 'settingsSourceAgentId', value: 'source' })
     expect(sentAgent().creation?.placement).toMatchObject({ insertion: TabInsertion.AFTER, relativeTabId: 'source' })
+  })
+
+  it.each(['agent', 'terminal'] as const)('uses the known checkout when launching %s with Git setup', async (kind) => {
+    for (const mode of [
+      { case: 'createBranch', value: { name: 'topic' } },
+      { case: 'checkoutBranch', value: 'topic' },
+      { case: 'useWorktree', value: { selector: { case: 'path', value: '/repo' } } },
+    ] as const) {
+      const s = setup()
+      s.publisher.publish(TabType.AGENT, 'source', { workerId: 'worker' })
+      s.metadata.patch('source', { workingDir: '/repo' })
+      s.selection.setActive(s.view.getAgentTab('source')!)
+      const gitSetup = create(GitSetupSchema, { mode })
+      const workingDir = mode.case === 'useWorktree' ? '/main' : '/repo'
+      mockFor(kind).mockClear().mockRejectedValueOnce(new ConnectError('refused', Code.InvalidArgument))
+      if (kind === 'agent')
+        await s.coordinator.openAgent({ ...s.origin, request: { launch: { ...s.request.launch, workingDir, gitSetup } } })
+      else
+        await s.coordinator.openTerminal({ ...s.origin, request: { workingDir, gitSetup } })
+      expect.soft(sentCreation(kind).placement).toMatchObject({ insertion: TabInsertion.AFTER, relativeTabId: 'source', preferRelativeTab: true })
+    }
+  })
+
+  it('keeps a new worktree launch with a role unanchored on retry', async () => {
+    const s = setup()
+    s.publisher.publish(TabType.AGENT, 'source', { workerId: 'worker' })
+    s.metadata.patch('source', { workingDir: '/repo' })
+    s.selection.setActive(s.view.getAgentTab('source')!)
+    const gitSetup = create(GitSetupSchema, { mode: { case: 'createWorktree', value: { branch: 'new' } } })
+    const input = { ...s.origin, request: { launch: { ...s.request.launch, gitSetup, roleId: 'reviewer' } } }
+    mockOpenAgent.mockRejectedValueOnce(new ChannelError('transport', 'unknown outcome'))
+    expect(await s.coordinator.openAgent(input)).toBe(false)
+    expect(sentAgent().creation?.placement).toMatchObject({ insertion: TabInsertion.LAST, relativeTabId: '', preferRelativeTab: false })
+    mockOpenAgent.mockImplementationOnce((_worker, req) => Promise.resolve(s.agentReply(req, true)))
+    expect(await s.coordinator.openAgent(input)).toBe(true)
+    expect(sentAgent(1).creation).toEqual(sentAgent().creation)
+  })
+
+  it.each([false, true])('places a directory-less browser beside a known viewer only (hydrated %s)', async (hydrated) => {
+    const s = setup()
+    s.publisher.publish(TabType.BROWSER, 'source', { workerId: 'worker' })
+    if (hydrated)
+      s.metadata.patch('source', { browserUrl: 'about:blank', hydrated: true })
+    s.selection.setActive(s.view.getBrowserTab('source')!)
+    mockRegisterPayload.mockRejectedValueOnce(new ConnectError('refused', Code.InvalidArgument))
+    await s.coordinator.registerPayload({
+      ...s.origin,
+      request: { payload: { kind: { case: 'browser', value: { url: 'about:blank' } } } },
+    })
+    expect(sentCreation('browser').placement).toMatchObject({
+      insertion: hydrated ? TabInsertion.AFTER : TabInsertion.LAST,
+      relativeTabId: hydrated ? 'source' : '',
+      preferRelativeTab: hydrated,
+    })
+  })
+
+  it.each(['agent', 'terminal', 'file'] as const)('waits for the producer before preparing %s', async (kind) => {
+    const s = setup()
+    const proof = deferred<bigint>()
+    vi.spyOn(s.harness.bridge, 'awaitPlacement').mockReturnValueOnce(proof.promise)
+    const onPrepared = vi.fn()
+    const draftOrigin = { id: 'draft', tileId: s.harness.rootTileId, isCurrent: () => true, onPrepared }
+    const opening = openKind(s, kind, { draftOrigin })
+    expect.soft(onPrepared).not.toHaveBeenCalled()
+    proof.reject(new Error('The destination tile changed.'))
+    expect(await opening).toBe(false)
+    expect.soft(onPrepared).not.toHaveBeenCalled()
+    expect(mockFor(kind)).not.toHaveBeenCalled()
+    expect(s.onError).toHaveBeenCalledOnce()
+    mockFor(kind).mockRejectedValueOnce(new ConnectError('refused', Code.InvalidArgument))
+    await openKind(s, kind, { draftOrigin })
+    expect(mockFor(kind)).toHaveBeenCalledOnce()
+    expect(onPrepared).toHaveBeenCalledOnce()
   })
 
   it('keeps concurrent terminal launches separate by source and joins a repeat from the same tab', async () => {

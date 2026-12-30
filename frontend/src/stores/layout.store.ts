@@ -535,7 +535,13 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // do not re-run when `setFocusedTile` confirms the leaf already returned by
   // the `firstLeafId(projectedRoot())` fallback, which otherwise remounts
   // `<TabBar>` and detaches an open menu popover mid-click.
-  const focusedTileIdMemo = createMemo(() => focusedTileIdRaw() ?? firstLeafId(projectedRoot()) ?? '')
+  const projectFocus = (tileId: string, workspaceId: string) => opts.drafts?.projectedPlacement(tileId, workspaceId)
+  const focusedTileIdMemo = createMemo(() => {
+    const focused = focusedTileIdRaw()
+    if (!focused)
+      return firstLeafId(projectedRoot()) ?? ''
+    return projectFocus(focused, opts.getWorkspaceId() ?? '')?.tileId ?? focused
+  })
 
   // Focus invariant is NOT enforced here. `focusedTileId` may legally
   // point at a tile owned by `floatingWindowStore`, which this store
@@ -606,6 +612,11 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
      */
     focusedTileIdFor(workspaceId: string): string | null {
       return focusByWorkspace()[workspaceId] ?? null
+    },
+
+    hasPendingFocusPlacement(): boolean {
+      const focused = focusedTileIdRaw()
+      return !!focused && !!projectFocus(focused, opts.getWorkspaceId() ?? '')?.producer
     },
 
     /**
@@ -699,9 +710,10 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
      * so one healed accessor cannot serve both.
      */
     focusedLeafIdFor(workspaceId: string): string | null {
-      const tileId = focusByWorkspace()[workspaceId] ?? null
-      if (!tileId)
+      const stored = focusByWorkspace()[workspaceId] ?? null
+      if (!stored)
         return null
+      const tileId = projectFocus(stored, workspaceId)?.tileId ?? stored
       const local = localTreeFor(workspaceId)
       // `containsTileId`, not `getAllTileIds(...).includes(...)`: it early-returns
       // on the first match instead of materialising every leaf id first. Both
@@ -730,7 +742,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
       const local = localTreeFor(opts.getWorkspaceId() ?? '')
       if (!local)
         return ''
-      const focused = focusedTileIdRaw()
+      const focused = focusedTileIdMemo()
       return focused && containsTileId(local, focused)
         ? focused
         : firstLeafId(local) ?? ''

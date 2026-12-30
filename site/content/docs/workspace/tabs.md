@@ -168,6 +168,10 @@ If the Hub did not confirm a move, check the current order before trying again. 
 
 You can keep editing a draft while LeapMux checks its tile (see [Drafts](/docs/workspace/open-a-tab/#drafts)).
 
+### A location has no grip
+
+Your device asks the Worker privately to identify each checkout or folder. The Hub stores the order by ID and does not need the paths. If the Worker is offline, you can move only locations that this device already knows. Start the Worker to identify the others. For a pin that still shows a warning, see [A pinned location shows a warning](/docs/workspace/workspaces/#a-pinned-location-shows-a-warning).
+
 ### A tab is gone
 
 Check these causes in this order:

@@ -577,7 +577,8 @@ describe('useTabOperations', () => {
       it('keeps explicit browser launches independent from an implicit draft', async () => {
         await createRoot(async (dispose) => {
           try {
-            const { ops, view } = setup()
+            const { ops, view, metadata } = setup()
+            metadata.patch('agent-a', { workingDir: '/repo' })
             const draft = newDraft({
               workspaceId: 'ws-test',
               tileId: 'tile',

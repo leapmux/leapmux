@@ -3,7 +3,6 @@ import { test } from './fixtures'
 import { callHub } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
-import { boxOf } from './helpers/ui'
 
 /**
  * Smoke test for sidebar section drag-drop. The drop-position math and
@@ -48,8 +47,6 @@ test.describe('Section Reorder & Move', () => {
     await expect(sourceHandle).toBeVisible()
     await expect(targetSummary).toBeVisible()
 
-    const targetBox = await boxOf(targetSummary)
-
     const { hubUrl, adminToken: cookie } = leapmuxServer
     const sections = async () => (await callHub<{ sections: Array<{ id: string, sidebar: string, position: string }> }>(
       hubUrl,
@@ -60,11 +57,11 @@ test.describe('Section Reorder & Move', () => {
     const original = await sections()
     await withCleanup(async () => {
       const saved = waitForMoveSection(page)
-      // Onto the top edge of the target section's summary row, so the section
-      // lands before it.
+      // The startup banner can move the target during the drag. Track the
+      // summary until it settles so the pointer stays in the header.
       await mouseDragOnto(page, {
         from: await boxCenter(sourceHandle),
-        to: { x: targetBox.x + targetBox.width / 2, y: targetBox.y + 5 },
+        to: targetSummary,
         steps: 15,
       })
       // The hub answered MoveSection, so the reload below reads the stored order.
@@ -73,7 +70,7 @@ test.describe('Section Reorder & Move', () => {
       await page.reload()
       await expect(page.locator(`[data-testid="${source}"]`)).toBeVisible()
       const rightAfter = await getSectionOrder(page, 'right')
-      expect(rightAfter).toContain(source)
+      expect(rightAfter[0]).toBe(source)
     }, async () => {
       // The Hub shares section placement across workspaces and tests.
       const current = new Map((await sections()).map(section => [section.id, section.sidebar]))

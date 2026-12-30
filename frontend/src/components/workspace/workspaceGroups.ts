@@ -17,11 +17,20 @@ export interface WorkspaceGroup {
   workspaceIds: readonly string[]
 }
 
-/** What the drag of a workspace row carries. */
+export interface WorkspaceReorderScope {
+  pinned: boolean
+  archived: boolean
+  group: WorkspaceGroupKey | undefined
+  peers: readonly string[]
+}
+
+/** The displayed order at input and the live membership used to validate it. */
 export interface WorkspaceRowDragData {
   sectionId: string
   /** The rows of its group, in the order that the user sees. Undefined for a row that stands in no group. */
   groupRows: () => readonly string[] | undefined
+  scope: () => WorkspaceReorderScope | undefined
+  liveGroup: (workspaceId: string) => WorkspaceGroupKey | undefined
 }
 
 const REPOSITORY = 'repository:'

@@ -1,5 +1,5 @@
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import type { LayoutCommand } from '~/generated/proto/leapmux/v1/layout_pb'
+import type { LayoutCommand, LayoutEffects } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { LayoutTabPlacement } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { HubUserId } from '~/lib/browserStorage'
 import type { LayoutBridge, LayoutCommandOutcome, LayoutCommitOptions, LayoutState } from '~/lib/layout'
@@ -14,6 +14,7 @@ import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace
 import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
 import {
   applyLayoutCommand,
+  applyLayoutReceipt,
   emptyLayoutState,
   extractCreatedTileIds,
   projectLayoutCommand,
@@ -52,11 +53,11 @@ export interface TestLayoutBridgeHandle {
   onFlushThrough?: ((clientSeq: number) => Promise<void>) | undefined
   /** Mutates `confirmedState` (e.g. Hub publication or peer delta) and recomputes `speculativeState`. */
   mutateConfirmed: (mutator: (state: LayoutState) => LayoutState) => void
-  /** Applies an authoritative `LayoutCommand` directly to `confirmedState`. */
-  applyRemoteCommand: (cmd: LayoutCommand) => void
-  /** Commits pending enqueued commands up to `throughSeq` (default: all) into `confirmedState`. */
-  ackPending: (throughSeq?: number) => void
-  /** Replaces `confirmedState` wholesale and clears matching pending commands. */
+  /** Applies a peer command and validates any supplied effects. */
+  applyRemoteCommand: (cmd: LayoutCommand, effects?: LayoutEffects) => void
+  /** Acknowledges through `throughSeq` (default: all), using the supplied graph when present. */
+  ackPending: (throughSeq?: number, authoritative?: LayoutState) => void
+  /** Replaces the confirmed graph and replays pending commands. */
   setConfirmedState: (next: LayoutState) => void
   /** Changes the current workspace ID returned by `bridge.workspaceId()`. */
   setWorkspaceId: (workspaceId: string | null) => void
@@ -217,6 +218,7 @@ export function installTestLayoutBridge(opts?: {
   let speculative: LayoutState = confirmed
   let pending: PendingEntry[] = []
   let nextSeq = 0
+  let acknowledgedSeq = 0
   const createdTileSeqs = new Map<string, number>()
   const submittedCommands: LayoutCommand[] = []
   const flushNowCalls: number[] = []
@@ -241,6 +243,13 @@ export function installTestLayoutBridge(opts?: {
     }
   }
 
+  const applyAuthoritative = (cmd: LayoutCommand, effects?: LayoutEffects) => {
+    const next = effects ? applyLayoutReceipt(confirmed, cmd, effects) : applyLayoutCommand(confirmed, cmd)
+    if (!next)
+      throw new Error(`The test receipt for ${cmd.kind.case} does not apply to the confirmed layout.`)
+    confirmed = next
+  }
+
   const handle: TestLayoutBridgeHandle = {
     get confirmedState() {
       version()
@@ -261,21 +270,25 @@ export function installTestLayoutBridge(opts?: {
       confirmed = mutator(confirmed)
       recompute()
     },
-    applyRemoteCommand(cmd) {
-      confirmed = applyLayoutCommand(confirmed, cmd)
+    applyRemoteCommand(cmd, effects) {
+      applyAuthoritative(cmd, effects)
       recompute()
     },
-    ackPending(throughSeq?: number) {
-      const limit = throughSeq ?? nextSeq
-      const remaining: PendingEntry[] = []
-      for (const entry of pending) {
-        if (entry.seq <= limit)
-          confirmed = applyLayoutCommand(confirmed, entry.cmd)
-        else
-          remaining.push(entry)
+    ackPending(throughSeq = nextSeq, authoritative) {
+      if (throughSeq < acknowledgedSeq)
+        return
+      if (authoritative) {
+        confirmed = authoritative
       }
-      pending = remaining
-      pruneCreatedTileSeqs(limit)
+      else {
+        for (const entry of pending) {
+          if (entry.seq <= throughSeq)
+            confirmed = applyLayoutCommand(confirmed, entry.cmd)
+        }
+      }
+      acknowledgedSeq = throughSeq
+      pending = pending.filter(entry => entry.seq > throughSeq)
+      pruneCreatedTileSeqs(throughSeq)
       recompute()
     },
     setConfirmedState(next) {
@@ -294,6 +307,52 @@ export function installTestLayoutBridge(opts?: {
         activeTestHandle = null
       setLayoutBridge(null)
     },
+  }
+
+  async function submit(cmd: LayoutCommand, opts: LayoutCommitOptions | undefined, optimistic: boolean): Promise<LayoutCommandOutcome> {
+    // A synchronous observer can install a newer graph during recompute.
+    const previous = speculative
+    const seq = ++nextSeq
+    opts?.onAllocated?.(seq, String(seq))
+    submittedCommands.push(cmd)
+    if (optimistic) {
+      pending.push({ seq, cmd })
+      trackCreatedTiles(cmd, seq)
+      recompute()
+    }
+    const receipt = handle.onCommit ? await handle.onCommit(cmd, opts) : undefined
+    return batch(() => {
+      const covered = seq <= acknowledgedSeq || (receipt?.kind === 'committed'
+        && receipt.value.rev > 0n && receipt.value.rev <= confirmed.rev)
+      let outcome = receipt
+      if (!outcome) {
+        const closedArtifactPlacements = collectClosedArtifactPlacements(previous, cmd)
+        const transition = projectLayoutCommand(previous, cmd)
+        if (!covered) {
+          handle.ackPending(seq - 1)
+          confirmed = transition.state
+        }
+        outcome = {
+          kind: 'committed',
+          value: create(LayoutCommandCommittedSchema, {
+            rev: BigInt(seq),
+            closedArtifactPlacements,
+            ...(transition.effects && { effects: transition.effects }),
+          }),
+        }
+      }
+      else if (!covered && outcome.kind === 'committed') {
+        handle.ackPending(seq - 1)
+        applyAuthoritative(cmd, outcome.value.effects)
+      }
+      if (!covered && outcome.kind === 'committed' && outcome.value.rev > confirmed.rev)
+        confirmed = { ...confirmed, rev: outcome.value.rev }
+      pending = pending.filter(entry => entry.seq !== seq)
+      pruneCreatedTileSeqs(seq)
+      recompute()
+      opts?.onSettled?.(outcome)
+      return outcome
+    })
   }
 
   const bridge: LayoutBridge = {
@@ -334,71 +393,8 @@ export function installTestLayoutBridge(opts?: {
       bumpVersion()
       return seq
     },
-    commit: async (cmd, commitOpts) => {
-      const seq = ++nextSeq
-      commitOpts?.onAllocated?.(seq, String(seq))
-      const entry: PendingEntry = { seq, cmd }
-      pending.push(entry)
-      submittedCommands.push(cmd)
-      trackCreatedTiles(cmd, seq)
-      recompute()
-      if (handle.onCommit) {
-        const outcome = await handle.onCommit(cmd, commitOpts)
-        batch(() => {
-          const alreadyCovered = !pending.includes(entry)
-          pending = pending.filter(e => e !== entry)
-          if (!alreadyCovered && outcome.kind === 'committed') {
-            handle.ackPending(seq - 1)
-            confirmed = applyLayoutCommand(confirmed, cmd)
-          }
-          pruneCreatedTileSeqs(seq)
-          commitOpts?.onSettled?.(outcome)
-          recompute()
-        })
-        return outcome
-      }
-      handle.ackPending(seq - 1)
-      const closedArtifactPlacements = collectClosedArtifactPlacements(confirmed, cmd)
-      pending = pending.filter(e => e !== entry)
-      const transition = projectLayoutCommand(confirmed, cmd)
-      confirmed = transition.state
-      const outcome: LayoutCommandOutcome = {
-        kind: 'committed',
-        value: create(LayoutCommandCommittedSchema, {
-          rev: BigInt(seq),
-          closedArtifactPlacements,
-          ...(transition.effects && { effects: transition.effects }),
-        }),
-      }
-      commitOpts?.onSettled?.(outcome)
-      pruneCreatedTileSeqs(seq)
-      recompute()
-      return outcome
-    },
-    submitConfirmed: async (cmd, commitOpts) => {
-      const seq = ++nextSeq
-      submittedCommands.push(cmd)
-      if (handle.onCommit) {
-        const outcome = await handle.onCommit(cmd, commitOpts)
-        if (outcome.kind === 'committed') {
-          handle.ackPending(seq - 1)
-          confirmed = applyLayoutCommand(confirmed, cmd)
-          recompute()
-        }
-        return outcome
-      }
-      handle.ackPending(seq - 1)
-      const closedArtifactPlacements = collectClosedArtifactPlacements(confirmed, cmd)
-      confirmed = applyLayoutCommand(confirmed, cmd)
-      recompute()
-      return {
-        kind: 'committed',
-        value: create(LayoutCommandCommittedSchema, {
-          rev: BigInt(seq),
-          closedArtifactPlacements,
-        }),
-      }
-    },
+    commit: (cmd, opts) => submit(cmd, opts, true),
+    submitConfirmed: (cmd, opts) => submit(cmd, opts, false),
     flushThrough: async (clientSeq) => {
       if (handle.onFlushThrough)
         return handle.onFlushThrough(clientSeq)

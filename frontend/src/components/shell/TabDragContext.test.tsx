@@ -13,6 +13,7 @@ let externalEnd: ((e: { draggable: { id: string } | null, droppable: { id: strin
 vi.mock('./SectionDragContext', () => ({
   useOptionalSectionDrag: () => ({
     hit: () => ({ id: `${WORKSPACE_DROP_PREFIX}ws-1`, fraction: 0.5 }),
+    pointerInScroller: () => true,
     addExternalDragStartHandler: (fn: typeof externalStart) => {
       externalStart = fn
       return () => {
@@ -90,7 +91,10 @@ describe('TabDragProvider', () => {
     render(() => (
       <TabDragProvider
         archived={() => false}
-        getOrder={() => ({ row: () => ({ parent: 'parent', place: 'place', pinned: false, siblings: [] }) }) as never}
+        getOrder={() => ({
+          row: () => ({ parent: 'parent', place: 'place', pinned: false, known: true, siblings: [] }),
+          reorderPeers: () => [],
+        }) as never}
         onReorder={vi.fn()}
         announce={vi.fn()}
         onCrossWorkspaceMove={onCrossWorkspaceMove}

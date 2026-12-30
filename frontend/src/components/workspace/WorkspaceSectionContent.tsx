@@ -2,7 +2,7 @@ import type { Accessor, Component } from 'solid-js'
 import type { BranchRefActions } from './branchActions'
 import type { PlaceActions } from './placeMenus'
 import type { ReviewDebt, ReviewDebtActions } from './reviewDebt'
-import type { WorkspaceGroupKey, WorkspaceRowDragData } from './workspaceGroups'
+import type { WorkspaceGroupKey, WorkspaceReorderScope, WorkspaceRowDragData } from './workspaceGroups'
 import type { WorkspaceRepositories } from './workspaceRepositories'
 import type { WorkspaceStartActions } from './workspaceStartActions'
 import type { PendingPlaceActions } from './WorkspaceTabTree'
@@ -37,7 +37,9 @@ import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkerIcon } from '~/components/common/WorkerIcon'
+import { createSidebarDroppable } from '~/components/shell/SectionDragContext'
 import { WORKSPACE_DROP_PREFIX } from '~/components/shell/sectionDragUtils'
+import { useOptionalTabDrag } from '~/components/shell/TabDragContext'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
@@ -114,7 +116,7 @@ export interface WorkspaceSectionContentProps {
   /** Monotonic activation counter lookup for a tab, or undefined when untouched. */
   getTabMru: (tabId: string) => number | undefined
   displayedTabKey: string | null
-  onReorderWorkspace?: (id: string, sectionId: string, targetId: string, groupRows: () => readonly string[] | undefined) => void
+  onReorderWorkspace?: (id: string, sectionId: string, targetId: string, data: WorkspaceRowDragData) => void
   getWorkspaceTabOrder: (workspaceId: string) => WorkspaceTabOrder
   onTabClick: (type: TabType, id: string) => void
   tabItemOps?: TabItemOps
@@ -281,6 +283,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
 
   const [listEl, setListEl] = createSignal<HTMLElement>()
   const dragState = useDragDropContext()?.[0]
+  const tabDrag = useOptionalTabDrag()
   const inUse = createListInUse(listEl, () => {
     const editingId = renameSession.editingKey()
     return (editingId !== null && otherIds().includes(editingId)) || dragState?.active.draggable != null
@@ -312,8 +315,9 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   const isGroupOpen = (key: WorkspaceGroupKey) => filtering() || !isWorkspaceGroupCollapsed(key)
   const groupRowsOf = (id: string) => {
     const key = groupOfWorkspace().get(id)
-    return groups().find(group => group.key === key)?.workspaceIds
+    return key && isGroupOpen(key) ? groups().find(group => group.key === key)?.workspaceIds : undefined
   }
+  const liveGroup = (id: string) => workspaceById().get(id)?.pinned ? undefined : repositories()?.groupOf(id)
   /** Keep group headers and unpinned workspaces in one list so moving a row between groups preserves it. */
   const rows = createMemo(() => repositories()
     ? groups().flatMap(group => [
@@ -437,11 +441,24 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
 
     // The sidebar belongs to every workspace. Only drop targets inside
     // a workspace layer carry workspaceId for the visibility check.
-    const dragRow = createGuardedSortableRow(`ws-${id}`, {
+    function captureScope(): WorkspaceReorderScope {
+      const pinned = !!workspace().pinned
+      const peers = groupRowsOf(id) ?? props.workspaces.filter(row => row.pinned === pinned).map(row => row.id)
+      return { pinned, peers, archived: props.isArchived(id), group: groupOfWorkspace().get(id) }
+    }
+    let pressed: WorkspaceReorderScope | undefined
+    function capturePress(event: PointerEvent) {
+      if (event.isPrimary && event.button === 0)
+        pressed = captureScope()
+    }
+    const dragData: WorkspaceRowDragData = {
       sectionId: props.sectionId,
       groupRows: () => groupRowsOf(id),
-    } satisfies WorkspaceRowDragData, 'y')
-    const wsDroppable = createDroppable(`${WORKSPACE_DROP_PREFIX}${id}`)
+      liveGroup,
+      scope: () => pressed,
+    }
+    const dragRow = createGuardedSortableRow(`ws-${id}`, { ...dragData }, 'y')
+    const wsDroppable = createSidebarDroppable(`${WORKSPACE_DROP_PREFIX}${id}`)
     const isActive = () => id === props.activeWorkspaceId
     const isRenaming = () => renameSession.editingKey() === id
     const automation = createMemo(() => props.automationOf?.(workspace()), undefined, {
@@ -560,7 +577,10 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     // The row element, for the right-click / long-press menu below.
     const [rowEl, setRowEl] = createContextMenuAnchor()
     workspaceRows.set(id, rowEl)
-    onCleanup(() => workspaceRows.delete(id))
+    onCleanup(() => {
+      rowEl()?.removeEventListener('pointerdown', capturePress, true)
+      workspaceRows.delete(id)
+    })
     const expandable = () => {
       const place = merged()
       return place
@@ -569,7 +589,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
     }
     const expanded = () => expandable() && isWorkspaceExpanded(id)
     createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {
-      if (request?.workspaceId === id && !request.tabKey) {
+      if (request?.workspaceId === id && !request.tabKey && !request.placeKey) {
         if (request.rename) {
           startWorkspaceRename(workspace())
           revealWorkspaceRow(rowEl, false, props.tabItemOps?.onSidebarRevealHandled)
@@ -601,17 +621,17 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         ? 'No tabs'
         : 'Empty'
     })
-    const currentGroupRows = () => groupRowsOf(id)
     const navigate = (e: KeyboardEvent) => {
       if (!e.defaultPrevented && !e.isComposing && e.altKey && !e.shiftKey && !e.ctrlKey && !e.metaKey
         && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
         e.preventDefault()
-        const peers = groupRowsOf(id) ?? props.workspaces.filter(w => w.pinned === workspace().pinned).map(w => w.id)
+        const scope = captureScope()
+        const { peers } = scope
         const index = peers.indexOf(id)
         const target = peers[index + (e.key === 'ArrowUp' ? -1 : 1)]
         if (index >= 0 && target && !isDeleting()) {
           const focused = e.currentTarget
-          props.onReorderWorkspace?.(id, props.sectionId, target, currentGroupRows)
+          props.onReorderWorkspace?.(id, props.sectionId, target, { ...dragData, scope: () => scope })
           // Reordering DOM nodes can blur the key target. Keep a later focus change.
           queueMicrotask(() => {
             if (document.activeElement === document.body && focused instanceof HTMLElement && focused.isConnected)
@@ -670,6 +690,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
         <div
           ref={(el: HTMLElement) => {
             setRowEl(el)
+            el.addEventListener('pointerdown', capturePress, true)
             // Node registration only — activation lives on the
             // guarded body and the grip, not the whole row.
             dragRow.ref(el)
@@ -682,7 +703,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
             [styles.itemActive]: isActive(),
             [styles.automationItem]: automation() !== undefined,
             [styles.itemDragging]: dragRow.isActiveDraggable,
-            [styles.itemDropTarget]: wsDroppable.isActiveDroppable,
+            [styles.itemDropTarget]: tabDrag?.workspaceDropId() === id,
           }}
           style={dragRow.style()}
           {...tapHandlers}
@@ -1047,11 +1068,18 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
 
   /** The rows that can take the place of the dragged one. A row in a group moves only inside of it. */
   const reorderIds = (): readonly string[] => {
-    const dragged = dragState?.active.draggable?.id
-    const group = typeof dragged === 'string' && dragged.startsWith('ws-')
-      ? groupRowsOf(dragged.slice(3))
-      : undefined
-    return group ?? props.workspaces.map(w => w.id)
+    const draggable = dragState?.active.draggable
+    if (!draggable || !String(draggable.id).startsWith('ws-'))
+      return props.workspaces.map(w => w.id)
+    const data = draggable.data as WorkspaceRowDragData
+    const scope = data?.scope?.()
+    if (!scope || data.sectionId !== props.sectionId)
+      return []
+    const id = String(draggable.id).slice(3)
+    if (liveGroup(id) !== scope.group || workspaceById().get(id)?.pinned !== scope.pinned)
+      return []
+    return (groupRowsOf(id) ?? props.workspaces.map(w => w.id)).filter(peer =>
+      liveGroup(peer) === scope.group && workspaceById().get(peer)?.pinned === scope.pinned)
   }
 
   return (

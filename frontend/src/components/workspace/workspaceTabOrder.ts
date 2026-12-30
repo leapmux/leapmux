@@ -14,6 +14,7 @@ export interface RowMembership {
   place: string
   siblings: readonly string[]
   pinned: boolean
+  known: boolean
 }
 
 /** Traverse every sibling list before the renderer folds or windows any rows. */
@@ -22,17 +23,17 @@ export function indexWorkspaceTabs(tree: TabTree) {
   const pinned = new Map<string, string[]>()
   const others = new Map<string, string[]>()
   const stack: { node: TabNode, membership: RowMembership }[] = []
-  function schedule(nodes: readonly TabNode[], place: string, parent?: string) {
+  function schedule(nodes: readonly TabNode[], place: string, known: boolean, parent?: string) {
     const partitions = [nodes.filter(n => n.tab.pinned), nodes.filter(n => !n.tab.pinned)]
     const groups = partitions.map(list => list.map(n => tabKey(n.tab)))
     for (let i = nodes.length - 1; i >= 0; i--) {
       const node = nodes[i]!
       const isPinned = !!node.tab.pinned
-      stack.push({ node, membership: { place, parent, pinned: isPinned, siblings: groups[isPinned ? 0 : 1]! } })
+      stack.push({ node, membership: { place, parent, known, pinned: isPinned, siblings: groups[isPinned ? 0 : 1]! } })
     }
   }
   for (const place of tree.places) {
-    schedule(place.nodes, place.key)
+    schedule(place.nodes, place.key, place.kind !== 'pending' && place.kind !== 'unavailable')
     while (stack.length) {
       const { node, membership } = stack.pop()!
       const key = tabKey(node.tab)
@@ -47,7 +48,7 @@ export function indexWorkspaceTabs(tree: TabTree) {
           partition.set(tileId, [key])
       }
       if (node.children.length)
-        schedule(node.children, place.key, key)
+        schedule(node.children, place.key, true, key)
     }
   }
   for (const [tileId, first] of pinned)
@@ -61,7 +62,7 @@ export function createWorkspaceTabOrder(props: WorkspaceTreeInputs, sources?: Lo
   const tree = createMemo(() => {
     const current = base()
     const groups = current.places.filter(p => p.kind === 'checkout' || p.kind === 'directory')
-    const ordered = orderLocations(groups, locationSortOrder(), locations?.order(), props.workerInfoFn)
+    const ordered = orderLocations(groups, locationSortOrder(), locations?.order(), props.workerInfoFn, locations?.identity)
     if (shallowEqualArrays(groups, ordered))
       return current
     return { ...current, places: [...ordered, ...current.places.slice(groups.length)] }
@@ -71,6 +72,11 @@ export function createWorkspaceTabOrder(props: WorkspaceTreeInputs, sources?: Lo
     tree,
     locations,
     row: (key: string) => index().rows.get(key),
+    tabs: () => index().rows.keys(),
+    reorderPeers(key: string) {
+      const row = index().rows.get(key)
+      return row?.known ? row.siblings : undefined
+    },
     keysForTile: (id: string) => index().tiles.get(id),
   }
 }

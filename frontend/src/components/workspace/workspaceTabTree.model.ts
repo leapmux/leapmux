@@ -81,6 +81,10 @@ function isViewerPlaceTab(tab: Tab): boolean {
     || tab.type === TabType.USAGE
 }
 
+export function isKnownViewer(tab: Tab): boolean {
+  return isViewerPlaceTab(tab) || (isBrowserTab(tab) && !tab.workingDir && (Boolean(tab.url) || tab.offline === true))
+}
+
 /**
  * Effective directory used to place a non-git tab into a `DirectoryPlace`
  * or compare parent/child directory context.
@@ -803,7 +807,7 @@ export function buildTree(
     // artifact preview opened from an Artifact tab) has no directory to place
     // it under, so route it to Viewers. Unhydrated tabs (no payload URL and
     // not offline yet) stay in Pending until GetTabPayload supplies workingDir.
-    if (isBrowserTab(tab) && !isOffline && (Boolean(tab.url) || tab.offline)) {
+    if (!isOffline && isKnownViewer(tab)) {
       viewerNodes.push(root)
       continue
     }
@@ -1162,6 +1166,7 @@ export function orderLocations(
   order: LocationSortOrder,
   manual?: ReadonlyMap<string, number>,
   workerInfo?: (id: string) => WorkerInfo | null,
+  identity?: (key: string) => string | undefined,
 ): SidebarLocation[] {
   if (order.key === 'checkouts') {
     if (order.direction === 'asc')
@@ -1181,7 +1186,18 @@ export function orderLocations(
       if (byName)
         return byName
     }
-    return (manual?.get(a.key) ?? Infinity) - (manual?.get(b.key) ?? Infinity) || 0
+    const byRank = (manual?.get(a.key) ?? Infinity) - (manual?.get(b.key) ?? Infinity)
+    if (byRank)
+      return byRank
+    const aId = identity?.(a.key)
+    const bId = identity?.(b.key)
+    if (aId === bId)
+      return 0
+    if (aId === undefined)
+      return 1
+    if (bId === undefined)
+      return -1
+    return cmpStr(aId, bId)
   })
 }
 

@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -35,6 +36,7 @@ type locationIdentity struct {
 type pinnedLocation struct {
 	Path     string
 	Identity locationIdentity
+	gitInfo  *gitPathInfo
 }
 
 var errPinChanged = errors.New("the pinned location changed or is unavailable. Inspect it again")
@@ -76,6 +78,7 @@ func capturePin(ctx context.Context, path string) (*pinnedLocation, error) {
 				return nil, err
 			}
 		}
+		loc.gitInfo = info
 		loc.Identity.Git = &pinGitPaths{GitDir: info.GitDir, CommonDir: info.CommonDir}
 	} else if !errors.Is(err, errNotGitRepo) {
 		return nil, err
@@ -127,14 +130,19 @@ func (p *pinnedLocation) verify(ctx context.Context) error {
 	if p == nil {
 		return nil
 	}
+	_, err := p.recheck(ctx)
+	return err
+}
+
+func (p *pinnedLocation) recheck(ctx context.Context) (*pinnedLocation, error) {
 	if _, err := validate.ResolveLiteralPath(p.Path, ""); err != nil {
-		return err
+		return nil, err
 	}
 	current, err := capturePin(ctx, p.Path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return p.compare(current)
+	return current, p.compare(current)
 }
 
 func (svc *Service) prepareCheckoutPin(ctx context.Context, caller channel.Caller, r *leapmuxv1.PrepareCheckoutPinRequest, sender channel.ResponseWriter) {
@@ -189,12 +197,12 @@ func readPin(ctx context.Context, row db.CheckoutPinPayload) (*pinnedLocation, l
 		return nil, leapmuxv1.CheckoutPinState_CHECKOUT_PIN_STATE_MISSING, ""
 	}
 	loc := &pinnedLocation{Path: row.Path, Identity: *identity}
-	err := loc.verify(ctx)
+	current, err := loc.recheck(ctx)
 	const replaced = leapmuxv1.CheckoutPinState_CHECKOUT_PIN_STATE_REPLACED
 	var mismatch pinMismatch
 	switch {
 	case err == nil:
-		return loc, leapmuxv1.CheckoutPinState_CHECKOUT_PIN_STATE_READY, ""
+		return current, leapmuxv1.CheckoutPinState_CHECKOUT_PIN_STATE_READY, ""
 	case errors.As(err, &mismatch):
 		return nil, replaced, string(mismatch)
 	case errors.Is(err, errSelectedWorktreeNotDirectory):
@@ -236,13 +244,27 @@ func (svc *Service) resolveCheckoutPins(ctx context.Context, caller channel.Call
 		}
 		sem := make(chan struct{}, 8)
 		var wg sync.WaitGroup
+		canReadGit := caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ)
 		for _, row := range rows {
 			// The owner and pin ID identify one row and one reply entry.
 			result := locations[row.PinID]
 			sem <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-sem }()
-				_, result.State, result.Mismatch = readPin(ctx, row)
+				loc, state, mismatch := readPin(ctx, row)
+				result.State, result.Mismatch = state, mismatch
+				if loc != nil && loc.gitInfo != nil && canReadGit {
+					info := loc.gitInfo
+					remote := gitutil.ReadRemoteIdentity(ctx, loc.Path)
+					result.Git = &leapmuxv1.CheckoutPinGitDetails{
+						RepoRoot:      info.RepoRoot,
+						RepoLabel:     filepath.Base(info.RepoRoot),
+						BranchName:    branchOrShortSHA(info),
+						OriginUrl:     remote.OriginURL,
+						RepositoryKey: remote.RepositoryKey,
+						IsWorktree:    info.IsWorktree,
+					}
+				}
 				if result.State != leapmuxv1.CheckoutPinState_CHECKOUT_PIN_STATE_UNKNOWN {
 					if path, err := validate.ResolveLiteralPath(row.Path, ""); err == nil {
 						result.Path = path

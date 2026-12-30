@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { resetBrowserStorageForTests, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { pointerEvent } from '~/test-support/pointer'
 import { withPreferences } from '~/test-support/preferencesProvider'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import { resetExpandedWorkspacesForTests, setWorkspacesExpanded } from './expandedWorkspaces'
@@ -296,15 +297,23 @@ describe('the first scroll of the list', () => {
 
 describe('the drag of a workspace in a group', () => {
   it('moves only between the rows of its group', () => {
-    const [active, setActive] = createSignal<{ id: string } | null>(null)
+    const [active, setActive] = createSignal<{ id: string, data: unknown } | null>(null)
     drag.active = active
-    open({ a: APP, w: WEB, b: APP, pin: APP }, { pinned: ['pin'] })
+    const { setGroups } = open({ a: APP, w: WEB, b: APP, pin: APP }, { pinned: ['pin'] })
+    const press = (key: string) => {
+      screen.getByTestId(`workspace-item-${key}`).dispatchEvent(pointerEvent('pointerdown'))
+      const id = `ws-${key}`
+      setActive({ id, data: drag.data.get(id) })
+    }
     expect(drag.ids).toEqual(['ws-a', 'ws-w', 'ws-b', 'ws-pin'])
-    setActive({ id: 'ws-b' })
+    press('b')
     expect(drag.ids).toEqual(['ws-a', 'ws-b'])
     expect(drag.data.get('ws-b').groupRows()).toEqual(['a', 'b'])
     expect(drag.data.get('ws-pin').groupRows()).toBeUndefined()
-    setActive({ id: 'ws-pin' })
-    expect(drag.ids).toEqual(['ws-a', 'ws-w', 'ws-b', 'ws-pin'])
+    setGroups({ a: APP, w: WEB, b: WEB, pin: APP })
+    expect(drag.data.get('ws-b').groupRows()).toEqual(['a', 'b'])
+    expect(drag.ids).toEqual([])
+    press('pin')
+    expect(drag.ids).toEqual(['ws-pin'])
   })
 })

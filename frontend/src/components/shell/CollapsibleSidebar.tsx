@@ -454,7 +454,7 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
                   >
                     <div class={styles.collapsibleContentInner}>
                       {renderedPinnedContent}
-                      <div class={styles.sidebarContent} ref={setContentEl} data-testid="sidebar-section-scroll">
+                      <div class={styles.sidebarContent} ref={setContentEl} data-sidebar-scroller data-testid="sidebar-section-scroll">
                         {renderedContent}
                       </div>
                     </div>

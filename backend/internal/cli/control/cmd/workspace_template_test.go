@@ -857,10 +857,13 @@ func TestWorkspaceExport_ListsPinnedTabsFirst(t *testing.T) {
 		default:
 			_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 		}
-	}))
+	}), func(router *controlipc.Router) {
+		router.LocalDispatcher.(titleDispatcher).titles.failWith(leapmuxv1connect.WorkerPrivateServiceListWorkspaceInfoProcedure, codes.Unavailable, "titles unavailable")
+	})
 
 	data := runControl(t, "workspace", "export", "ws-1").Data(t)
 
+	assert.Empty(t, data["title"], "an unavailable title must not become a placeholder in the template")
 	tabs, ok := data["tabs"].([]any)
 	require.True(t, ok, data)
 	dirs, pins := make([]any, 0, len(tabs)), make([]any, 0, len(tabs))

@@ -347,8 +347,7 @@ export function useWorkspaceLoader(opts: UseWorkspaceLoaderOpts) {
     if (disposed || !untrack(opts.userId) || rev < sectionRevision)
       return
     sectionRevision = rev
-    if (ownsError)
-      acceptedLists++
+    acceptedLists++
     prunePendingMoves(pendingSectionMoves, ackedClientSeq)
     const stableSections = sectionIdentity.stabilize(sections)
     const displaySections = pendingSectionMoves.length === 0

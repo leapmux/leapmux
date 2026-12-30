@@ -1,16 +1,25 @@
 import type { Tab } from './tab.types'
+import type { LayoutCommandOutcome } from '~/lib/layout'
 import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { create } from '@bufbuild/protobuf'
-import { createSignal } from 'solid-js'
+import { batch, createEffect, createRoot, createSignal, onCleanup } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerPrivate } from '~/api/workerRpc'
-import { buildTree } from '~/components/workspace/workspaceTabTree.model'
+import { createCheckoutDiscovery } from '~/components/shell/fileTabCheckout'
+import { useTabHydrators } from '~/components/shell/useTabHydrators'
+import { buildTree, orderLocations } from '~/components/workspace/workspaceTabTree.model'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery, ResolveCheckoutRootsResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
-import { ResolveSidebarLocationsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
-import { getLayoutBridge } from '~/lib/layout'
+import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { CheckoutPinState, ResolveCheckoutPinsResponseSchema, ResolveSidebarLocationsResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { getLayoutBridge, layoutStateFromSnapshot } from '~/lib/layout'
+import { generateId } from '~/lib/sync/id'
 import { deferred, settle } from '~/test-support/async'
 import { addTestTab, withTestLayoutBridge } from '~/test-support/layoutBridge'
+import { snapshotFromLayoutState } from '~/test-support/layoutState'
+import { createTestTabStores } from '~/test-support/tabStores'
+import { createCheckoutPinsStore } from './checkoutPins.store'
 import { createRepoGitStore } from './repoGit.store'
 import { createSidebarLocationsStore } from './sidebarLocations.store'
 
@@ -31,7 +40,8 @@ function setup(h: TestLayoutBridgeHandle, partial = false) {
     tabs.push({ type: TabType.AGENT, workspaceId, id: 'cold', tileId, workerId: 'C' })
   }
   const tree = buildTree(tabs, git)
-  const store = createSidebarLocationsStore(workspaceId, () => tree, {
+  const [visibleTree, setTree] = createSignal(tree)
+  const store = createSidebarLocationsStore(workspaceId, visibleTree, {
     synced: () => true,
     workers: () => new Set(['A', 'C']),
     online: worker => online() && worker !== 'C',
@@ -42,7 +52,7 @@ function setup(h: TestLayoutBridgeHandle, partial = false) {
     pins: () => [],
     refreshPins: vi.fn(),
   })
-  return { store, setOnline, a: tree.places[0]!.key, b: tree.places[1]!.key }
+  return { store, setOnline, setTree, tree, a: tree.places[0]!.key, b: tree.places[1]!.key }
 }
 
 describe('createSidebarLocationsStore', () => {
@@ -85,6 +95,30 @@ describe('createSidebarLocationsStore', () => {
     expect(h.submittedCommands.map(command => command.kind.case)).toEqual(['setLocationOrder'])
   }))
 
+  it('retries a failed maintenance write after a full read of the same inventory', () => withTestLayoutBridge(async (h) => {
+    const ws = h.workspaceId
+    h.mutateConfirmed(state => ({
+      ...state,
+      workspaces: { [ws]: { ...state.workspaces[ws]!, locationsArranged: true } },
+    }))
+    const failed = deferred<LayoutCommandOutcome>()
+    h.onCommit = vi.fn()
+      .mockReturnValueOnce(failed.promise)
+      .mockResolvedValue({ kind: 'committed', value: create(LayoutCommandCommittedSchema) })
+    vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockResolvedValue(reply(id(1), id(2)))
+    setup(h)
+    await settle()
+    expect(h.submittedCommands.map(cmd => cmd.kind.case)).toEqual(['setLocationOrder'])
+    failed.resolve({ kind: 'unknown', idempotencyKey: 'maintenance' })
+    await settle()
+    expect(h.submittedCommands).toHaveLength(1)
+
+    h.setConfirmedState({ ...h.confirmedState })
+    await settle()
+    expect(h.submittedCommands.map(cmd => cmd.kind.case)).toEqual(['setLocationOrder', 'setLocationOrder'])
+    expect(h.confirmedState.workspaces[ws]!.locationRanks).toEqual([rank('A', 2), rank('A', 1)])
+  }))
+
   it('allows initial arrangement when lazy archive merging copies the same rows', () => withTestLayoutBridge(async (h) => {
     vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockResolvedValue(reply(id(1), id(2)))
     const bridge = getLayoutBridge()!
@@ -120,6 +154,34 @@ describe('createSidebarLocationsStore', () => {
     expect(store.order().get(a)).toBe(0)
     const second = h.submittedCommands[1]!.kind
     expect(second.case === 'moveLocation' && second.value.inventory).toBeUndefined()
+    expect(rpc).toHaveBeenCalledOnce()
+  }))
+
+  it('retains known identities while an inactive archive has no layout', () => withTestLayoutBridge(async (h) => {
+    const rpc = vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockResolvedValue(reply(id(1), id(2)))
+    const { store, setOnline, setTree, tree, a, b } = setup(h)
+    await settle()
+    expect(await store.move(b, a, false)).toMatchObject({ kind: 'committed' })
+    const archived = h.confirmedState
+    batch(() => {
+      h.setConfirmedState({ ...archived, workspaces: {}, tabs: {}, nodes: {} })
+      setTree({ ...tree, places: [], roots: [] })
+    })
+    await settle()
+    expect(store.movable(b)).toBe(false)
+    expect(h.submittedCommands).toHaveLength(1)
+    expect(rpc).toHaveBeenCalledOnce()
+
+    batch(() => {
+      setOnline(false)
+      h.setConfirmedState(archived)
+      setTree(tree)
+    })
+    await settle()
+    expect(store.order().get(b)).toBe(0)
+    expect(store.movable(a)).toBe(true)
+    expect(await store.move(a, b, false)).toMatchObject({ kind: 'committed' })
+    expect(h.submittedCommands.map(command => command.kind.case)).toEqual(['moveLocation', 'moveLocation'])
     expect(rpc).toHaveBeenCalledOnce()
   }))
 
@@ -201,6 +263,250 @@ describe('createSidebarLocationsStore', () => {
     expect(removal.value.expectedRoots.map(r => r.tab?.tabId).sort()).toEqual(['a', 'b', 'cold'])
     expect(removal.value.expectedPins).toEqual([])
     expect(h.confirmedState.workspaces[ws]!.locationRanks.map(r => r.locationId[0])).toEqual([2, 3, 1])
+  }))
+
+  it.each([true, false])('projects a reorder while the maintenance reply is held (commit: %s)', accepted => withTestLayoutBridge(async (h) => {
+    const ws = h.workspaceId
+    const ids = [rank('A', 1), rank('B', 9), rank('C', 3), rank('A', 2)]
+    h.mutateConfirmed(state => ({
+      ...state,
+      workspaces: { [ws]: { ...state.workspaces[ws]!, locationsArranged: true, locationRanks: ids } },
+    }))
+    const maintenance = deferred<LayoutCommandOutcome>()
+    const moved = deferred<LayoutCommandOutcome>()
+    h.onCommit = vi.fn().mockReturnValueOnce(maintenance.promise).mockReturnValueOnce(moved.promise)
+    vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockResolvedValue(reply(id(1), id(2)))
+    const { store, a, b } = setup(h, true)
+    await settle()
+    expect(h.submittedCommands.map(cmd => cmd.kind.case)).toEqual(['setLocationOrder'])
+
+    const move = store.move(b, a, false)
+    const outgoing = h.submittedCommands[1]?.kind
+    expect(outgoing?.case).toBe('moveLocation')
+    if (outgoing?.case !== 'moveLocation')
+      throw new Error('Expected a location move')
+    expect(outgoing.value).toMatchObject({
+      workspaceId: ws,
+      locationId: id(2),
+      anchorLocationId: id(1),
+      after: false,
+      movableLocationIds: [id(1), id(2)],
+      inventory: { expectedLocations: ids, expectedPins: [], removedLocationIds: [id(9)], addedLocations: [] },
+    })
+    expect(outgoing.value.inventory?.expectedRoots.map(r => r.tab?.tabId).sort()).toEqual(['a', 'b', 'cold'])
+    expect(h.speculativeState.workspaces[ws]!.locationRanks).toEqual([rank('A', 2), rank('C', 3), rank('A', 1)])
+    maintenance.resolve(accepted
+      ? { kind: 'committed', value: create(LayoutCommandCommittedSchema) }
+      : { kind: 'rejected', reason: new Error('refused') })
+    await settle()
+    expect(h.speculativeState.workspaces[ws]!.locationRanks).toEqual([rank('A', 2), rank('C', 3), rank('A', 1)])
+    moved.resolve({ kind: 'committed', value: create(LayoutCommandCommittedSchema) })
+    expect((await move)?.kind).toBe('committed')
+    expect(h.confirmedState.workspaces[ws]!.locationRanks).toEqual([rank('A', 2), rank('C', 3), rank('A', 1)])
+    expect(h.submittedCommands).toHaveLength(2)
+  }))
+
+  it('shares one Worker discovery across an agent, file and pinned path', () => withTestLayoutBridge(async (h) => {
+    const { workspaceId, rootTileId: tileId } = h
+    setStorageAccountForTests(h.userId)
+    const discovery = createCheckoutDiscovery()
+    onCleanup(discovery.clear)
+    const pinId = generateId()
+    const workingDir = '/shared'
+    h.mutateConfirmed(state => ({
+      ...state,
+      workspaces: { [workspaceId]: { ...state.workspaces[workspaceId]!, pins: [{ workerId: 'A', pinId }] } },
+    }))
+    const held = deferred<ReturnType<typeof checkoutReply>>()
+    function checkoutReply() {
+      return create(ResolveCheckoutRootsResponseSchema, {
+        results: [{ workingDir, discovery: GitCheckoutDiscovery.NO_WORKTREE }],
+      })
+    }
+    const rpc = vi.spyOn(workerGit, 'resolveCheckoutRoots').mockReturnValueOnce(held.promise)
+    const unary = vi.spyOn(workerGit, 'getGitInfo')
+    vi.spyOn(workerPrivate, 'resolveCheckoutPins').mockResolvedValue(create(ResolveCheckoutPinsResponseSchema, {
+      locations: [{ pinId, state: CheckoutPinState.READY, path: workingDir }],
+    }))
+    vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockResolvedValue(reply(id(1)))
+    const stores = createTestTabStores(workspaceId)
+    const repoGit = createRepoGitStore()
+    const pins = createCheckoutPinsStore({
+      online: () => true,
+      visible: () => true,
+      repoGit,
+      retryablePinEdits: () => [],
+      retryPinEdit: vi.fn(),
+      discoverCheckouts: discovery.read,
+    })
+    useTabHydrators({ hubUserId: () => h.userId, catalogFallbackReplayId: () => undefined, view: stores.view, metadata: stores.metadata, discoverCheckouts: discovery.read })
+    createSidebarLocationsStore(workspaceId, () => buildTree(stores.view.forWorkspace(workspaceId), repoGit, undefined, undefined, undefined, pins.forWorkspace(workspaceId)), {
+      online: () => true,
+      synced: () => true,
+      pinsPending: () => false,
+      workers: () => new Set(['A']),
+      pins: () => pins.forWorkspace(workspaceId),
+      hydrated: tab => stores.metadata.get(tab)?.hydrated === true,
+      checkoutRoot: tab => stores.metadata.get(tab)?.checkoutRoot,
+      setRoot: (tab, checkoutRoot) => stores.metadata.patch(tab, { checkoutRoot }),
+      refreshPins: pins.resolvePins,
+      discoverCheckouts: discovery.read,
+    })
+    batch(() => {
+      for (const [tab, type] of [['agent', TabType.AGENT], ['file', TabType.FILE]] as const) {
+        stores.metadata.patch(tab, { hydrated: true, workingDir })
+        addTestTab({ id: tab, type, tileId, workerId: 'A' })
+      }
+    })
+    await settle()
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('A', { workingDirs: [workingDir] }, expect.anything())
+    expect(pins.ready(pinId)).toBe(false)
+    held.resolve(checkoutReply())
+    await settle()
+    expect(stores.metadata.get('agent')?.checkoutRoot).toBe('')
+    expect(stores.metadata.get('file')?.checkoutRoot).toBe('')
+    expect(pins.forWorkspace(workspaceId)[0]).toMatchObject({ classified: true, state: 'ready', path: workingDir })
+    expect(rpc).toHaveBeenCalledOnce()
+    expect(unary).not.toHaveBeenCalled()
+  }))
+
+  it('resolves three hydrated terminal folders when the Worker finishes bootstrapping', () => withTestLayoutBridge(async (h) => {
+    const { workspaceId, rootTileId: tileId } = h
+    const dirs = ['/a', '/b', '/c']
+    const tabs = dirs.map((workingDir, i): Tab => {
+      const tabId = String(i)
+      addTestTab({ id: tabId, type: TabType.TERMINAL, tileId, workerId: 'A' })
+      return { id: tabId, type: TabType.TERMINAL, workingDir, workspaceId, tileId, workerId: 'A' }
+    })
+    const tree = buildTree(tabs, createRepoGitStore())
+    const discovery = createCheckoutDiscovery()
+    onCleanup(discovery.clear)
+    const [ready, setReady] = createSignal(false)
+    createEffect((previous: boolean | undefined) => {
+      const next = ready()
+      if (previous !== undefined && next !== previous)
+        discovery.invalidate('A')
+      return next
+    })
+    const [classified, setClassified] = createSignal(new Map<string, string>())
+    const first = deferred<ReturnType<typeof checkoutReply>>()
+    function checkoutReply(workingDirs = dirs) {
+      return create(ResolveCheckoutRootsResponseSchema, {
+        results: workingDirs.map(workingDir => ({ workingDir, discovery: GitCheckoutDiscovery.NO_WORKTREE })),
+      })
+    }
+    const rpc = vi.spyOn(workerGit, 'resolveCheckoutRoots')
+      .mockReturnValueOnce(first.promise)
+      .mockImplementation(async (_worker, req) => checkoutReply(req.workingDirs))
+    const identities = vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockResolvedValue(reply(id(1), id(2), id(3)))
+    const store = createSidebarLocationsStore(workspaceId, () => tree, {
+      synced: () => true,
+      workers: () => new Set(['A']),
+      online: () => true,
+      pinsPending: () => false,
+      pins: () => [],
+      hydrated: () => true,
+      checkoutRoot: tabId => classified().get(tabId),
+      setRoot: (tabId, root) => setClassified(old => new Map(old).set(tabId, root)),
+      refreshPins: vi.fn(),
+      discoverCheckouts: discovery.read,
+      discoveryGeneration: discovery.generation,
+    })
+    await settle()
+    expect(rpc).toHaveBeenCalledOnce()
+    expect(identities).not.toHaveBeenCalled()
+    setReady(true)
+    await settle()
+    first.resolve(checkoutReply())
+    await settle()
+    expect(tree.places.map(place => store.movable(place.key))).toEqual([true, true, true])
+    expect(rpc).toHaveBeenCalledTimes(2)
+    expect(identities).toHaveBeenCalledOnce()
+    expect(h.submittedCommands).toHaveLength(0)
+  }))
+
+  it('projects a second gesture against the first arrangement before the Hub replies', () => withTestLayoutBridge(async (h) => {
+    vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockResolvedValue(reply(id(1), id(2)))
+    const first = deferred<LayoutCommandOutcome>()
+    const second = deferred<LayoutCommandOutcome>()
+    h.onCommit = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { store, a, b } = setup(h)
+    await settle()
+    const moveFirst = store.move(b, a, false)
+    expect(store.order().get(b)).toBe(0)
+    const moveSecond = store.move(a, b, false)
+    expect(store.order().get(a)).toBe(0)
+    expect(h.submittedCommands.map(cmd => cmd.kind.case === 'moveLocation' && !!cmd.kind.value.inventory)).toEqual([true, false])
+    const committed: LayoutCommandOutcome = { kind: 'committed', value: create(LayoutCommandCommittedSchema) }
+    first.resolve(committed)
+    expect((await moveFirst)?.kind).toBe('committed')
+    expect(store.order().get(a)).toBe(0)
+    second.resolve(committed)
+    expect((await moveSecond)?.kind).toBe('committed')
+    expect(h.confirmedState.workspaces[h.workspaceId]!.locationRanks).toEqual([rank('A', 1), rank('A', 2)])
+  }))
+
+  it('keeps the arrangement when only viewers remain and appends by creation order after reload', () => withTestLayoutBridge(async (h) => {
+    const { workspaceId, rootTileId: tileId } = h
+    const git = createRepoGitStore()
+    const [tabs, setTabs] = createSignal<Tab[]>([])
+    const tree = () => buildTree(tabs(), git)
+    const resp = vi.spyOn(workerPrivate, 'resolveSidebarLocations').mockImplementation(async (_, request) =>
+      reply(...(request.locations ?? []).map(location => id(location.path!.charCodeAt(1)))))
+    function place(id: string, dir: string, rev: bigint) {
+      addTestTab({ type: TabType.AGENT, id, workerId: 'A', tileId, createdRev: rev })
+      setTabs(rows => [...rows, { type: TabType.AGENT, workspaceId, workerId: 'A', tileId, id, workingDir: dir, createdRev: rev }])
+    }
+    function mount() {
+      return createRoot(dispose => ({
+        dispose,
+        store: createSidebarLocationsStore(workspaceId, tree, {
+          synced: () => true,
+          workers: () => new Set(['A']),
+          online: () => true,
+          pinsPending: () => false,
+          pins: () => [],
+          hydrated: () => true,
+          checkoutRoot: () => '',
+          setRoot: vi.fn(),
+          refreshPins: vi.fn(),
+        }),
+      }))
+    }
+    const first = mount()
+    batch(() => {
+      place('a', '/a', 1n)
+      place('b', '/b', 2n)
+    })
+    await settle()
+    const [a, b] = tree().places
+    await first.store.move(b!.key, a!.key, false)
+    expect(h.confirmedState.workspaces[workspaceId]!.locationsArranged).toBe(true)
+    batch(() => {
+      addTestTab({ type: TabType.IMAGE, id: 'viewer', workerId: 'A', tileId })
+      h.mutateConfirmed(state => ({ ...state, tabs: { viewer: state.tabs.viewer! } }))
+      setTabs([{ type: TabType.IMAGE, id: 'viewer', workerId: 'A', workspaceId, tileId }])
+    })
+    await settle()
+    expect(tree().places.map(place => place.kind)).toEqual(['viewers'])
+    expect(h.confirmedState.workspaces[workspaceId]!.locationRanks).toEqual([])
+
+    const saved = snapshotFromLayoutState(h.confirmedState)!
+    first.dispose()
+    h.setConfirmedState(layoutStateFromSnapshot(saved))
+    const reloaded = mount()
+    batch(() => {
+      place('z', '/z', 3n)
+      place('a2', '/a', 4n)
+    })
+    await settle()
+    const locations = tree().places.filter(p => p.kind === 'directory')
+    const manual = { key: 'manual', direction: 'asc' } as const
+    expect(orderLocations(locations, manual, reloaded.store.order()).map(p => p.kind === 'directory' && p.dir)).toEqual(['/z', '/a'])
+    expect(orderLocations(locations, manual).map(p => p.kind === 'directory' && p.dir)).toEqual(['/a', '/z'])
+    expect(h.confirmedState.workspaces[workspaceId]!.locationRanks).toEqual([rank('A', 122), rank('A', 97)])
+    expect(resp.mock.calls.flatMap(([, req]) => req.locations?.map(location => location.path))).toContain('/z')
+    reloaded.dispose()
   }))
 
   it('keeps the saved slot of an unclassified pin without treating its path as a folder', () => withTestLayoutBridge(async (h) => {

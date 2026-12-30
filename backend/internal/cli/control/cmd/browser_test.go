@@ -737,6 +737,11 @@ func TestBrowserOpen_WorkerFlagOpensTheTabOnThatWorker(t *testing.T) {
 	require.Len(t, calls, 1)
 	req := decodeCall(t, calls[0], &leapmuxv1.RegisterTabPayloadRequest{}).(*leapmuxv1.RegisterTabPayloadRequest)
 	assert.Equal(t, "http://localhost:5173/", req.GetPayload().GetBrowser().GetUrl())
+	placement := req.GetCreation().GetPlacement()
+	assert.Equal(t, "root-1", placement.GetTileId())
+	assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_LAST, placement.GetInsertion())
+	assert.Empty(t, placement.GetRelativeTabId())
+	assert.False(t, placement.GetPreferRelativeTab())
 	assert.Empty(t, req.GetPayload().GetWorkingDir())
 	assert.Empty(t, req.GetPayload().GetBrowser().GetNetworkWorkerId())
 }
@@ -1618,8 +1623,34 @@ func TestBrowserOpen_NavigatesTheDefaultTabWhenOneExists(t *testing.T) {
 	assert.Equal(t, testBrowserTabID, reveal.GetTabId())
 }
 
-// `open` without a default browser tab, and `open --new` always, opens a
-// browser tab right after the calling tab, with no owner in the request.
+func TestBrowserOpen_WithoutInheritedDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		insertion leapmuxv1.TabInsertion
+		anchor    string
+	}{
+		{"implicit", nil, leapmuxv1.TabInsertion_TAB_INSERTION_LAST, ""},
+		{"explicit", []string{"--after", "self"}, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, "agent-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &fakeBrowserWorker{}
+			startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow()}, w)
+			t.Setenv(controlenv.WorkingDirVariable, "")
+			runControl(t, append([]string{"browser", "open", "--new"}, tc.args...)...).Data(t)
+			calls := w.recorded(leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure)
+			require.Len(t, calls, 1)
+			req := decodeCall(t, calls[0], &leapmuxv1.RegisterTabPayloadRequest{}).(*leapmuxv1.RegisterTabPayloadRequest)
+			assert.Empty(t, req.GetPayload().GetWorkingDir())
+			placement := req.GetCreation().GetPlacement()
+			assert.Equal(t, "root-1", placement.GetTileId())
+			assert.Equal(t, tc.insertion, placement.GetInsertion())
+			assert.Equal(t, tc.anchor, placement.GetRelativeTabId())
+			assert.False(t, placement.GetPreferRelativeTab())
+		})
+	}
+}
+
 func TestBrowserOpen_OpensABrowserTabAfterTheCallingTab(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -1646,6 +1677,7 @@ func TestBrowserOpen_OpensABrowserTabAfterTheCallingTab(t *testing.T) {
 				},
 			}}
 			startBrowserIPC(t, &recordingHub{locateTab: testAgentTabRow()}, w)
+			t.Setenv(controlenv.WorkingDirVariable, "/repo")
 
 			data := runControl(t, append([]string{"browser", "open"}, tc.args...)...).Data(t)
 			assert.Equal(t, tc.wantMethod, w.methods(), "a new tab is in the background without --focus")
@@ -1660,6 +1692,8 @@ func TestBrowserOpen_OpensABrowserTabAfterTheCallingTab(t *testing.T) {
 			placement := req.GetCreation().GetPlacement()
 			assert.Equal(t, leapmuxv1.TabInsertion_TAB_INSERTION_AFTER, placement.GetInsertion())
 			assert.Equal(t, "agent-1", placement.GetRelativeTabId())
+			assert.True(t, placement.GetPreferRelativeTab())
+			assert.Equal(t, "/repo", req.GetPayload().GetWorkingDir())
 			assert.Equal(t, "ws-1", placement.GetWorkspaceId())
 			assert.Equal(t, "root-1", placement.GetTileId())
 

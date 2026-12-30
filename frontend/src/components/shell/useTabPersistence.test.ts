@@ -3,6 +3,7 @@ import type { TestLayoutBridgeHandle } from '~/test-support/layoutBridge'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { activeTabKey, focusedTileKey, tileActiveTabsKey } from '~/components/shell/tabPersistenceKeys'
+import { useCrossWorkspaceMove } from '~/components/shell/useCrossWorkspaceMove'
 import { createDedupedStorageWriter, useTabPersistence } from '~/components/shell/useTabPersistence'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
@@ -23,7 +24,7 @@ import {
 } from '~/lib/browserStorage'
 import { setLayoutBridge } from '~/lib/layout'
 import { emitMoveTabToWorkspace, emitRemoveTab } from '~/stores/tabOps'
-import { flush, inRoot } from '~/test-support/async'
+import { deferred, flush, inRoot } from '~/test-support/async'
 import { addTestTab, seedWorkspace, TEST_USER_ID, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores } from '~/test-support/tabStores'
 
@@ -443,6 +444,26 @@ describe('useTabPersistence', () => {
         .toBe(`${TabType.AGENT}:moves`)
     })
     expect(localStorageGet(activeTabKey(WS))).toBe(`${TabType.AGENT}:stays`)
+  })
+
+  it('keeps destination selection storage unchanged while a transfer receipt is held after a covering snapshot', async () => {
+    const resident = `${TabType.AGENT}:resident`
+    localStorageSet(activeTabKey(WS), resident)
+    const reply = deferred<import('~/lib/layout').LayoutCommandOutcome>()
+    await withPersistence((h) => {
+      const source = seedWorkspace(h.harness, 'other-ws', 'other-tile')
+      addTestTab({ type: TabType.AGENT, id: 'resident', tileId: h.rootTileId, position: 'a' })
+      addTestTab({ type: TabType.AGENT, id: 'arriving', tileId: source, position: 'a' })
+      h.selection.setActiveById(TabType.AGENT, 'resident')
+      h.harness.onCommit = () => reply.promise
+      useCrossWorkspaceMove({ ...h, getActiveWorkspaceId: () => WS, focusTile: h.layoutStore.setFocusedTile, announceDetachedLinks: vi.fn() })
+        .move(WS, `${TabType.AGENT}:arriving`, 'other-ws')
+      h.harness.ackPending()
+      expect(h.harness.pendingCommands).toHaveLength(0)
+      expect(h.selection.activeKeyForWorkspace(WS)).toBe(`${TabType.AGENT}:arriving`)
+    })
+    expect(localStorageGet(activeTabKey(WS))).toBe(resident)
+    reply.resolve({ kind: 'rejected', reason: 'The stream included an independent move' })
   })
 
   // The reload window: the workspace is projected with its tabs, but nothing has

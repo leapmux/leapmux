@@ -2,8 +2,8 @@ import type { Tab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabView } from './tabView'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import type { Projection } from '~/lib/layout'
-import { createEffect, createMemo } from 'solid-js'
+import type { LayoutTab, Projection } from '~/lib/layout'
+import { batch, createEffect, createMemo, createSignal } from 'solid-js'
 import { createStore, produce } from 'solid-js/store'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { getLayoutBridge } from '~/lib/layout'
@@ -48,6 +48,28 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
     activeByWorkspace: {},
     activeByTile: {},
   })
+  interface ProjectedSelection {
+    workspaceId: string
+    tileId: string
+    key: string
+    version: number
+  }
+  let selectionVersion = 0
+  const [workspaceSelections, markWorkspaceSelection] = createStore<Record<string, number | undefined>>({})
+  const [tileSelections, markTileSelection] = createStore<Record<string, number | undefined>>({})
+  const [projected, setProjected] = createSignal<readonly ProjectedSelection[]>([])
+
+  function workspaceProjection(workspaceId: string) {
+    return projected().findLast(entry => entry.workspaceId === workspaceId
+      && entry.version > (workspaceSelections[workspaceId] ?? 0)
+      && view.get(entry.key)?.workspaceId === workspaceId)
+  }
+
+  function tileProjection(tileId: string) {
+    return projected().findLast(entry => entry.tileId === tileId
+      && entry.version > (tileSelections[tileId] ?? 0)
+      && view.get(entry.key)?.tileId === tileId)
+  }
 
   // Watch planning and hydration check visibility for each candidate. During
   // restore they all need the same fallback. TabView replaces a list when
@@ -134,7 +156,7 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
 
     activeKeyForWorkspace(workspaceId: string): string | null {
       return resolve(
-        state.activeByWorkspace[workspaceId],
+        workspaceProjection(workspaceId)?.key ?? state.activeByWorkspace[workspaceId],
         tab => tab.workspaceId === workspaceId,
         () => view.forWorkspace(workspaceId),
       )
@@ -149,7 +171,7 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
 
     activeKeyForTile(tileId: string): string | null {
       return resolve(
-        state.activeByTile[tileId],
+        tileProjection(tileId)?.key ?? state.activeByTile[tileId],
         tab => tab.tileId === tileId,
         () => view.forTile(tileId),
       )
@@ -172,14 +194,18 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
      */
     setActive(tab: Tab) {
       const key = tabKey(tab)
-      if (tab.tileId)
-        onSelect?.(tab.tileId, key)
-      setState(produce((s) => {
-        s.activeByWorkspace[tab.workspaceId] = key
-        if (tab.tileId)
-          s.activeByTile[tab.tileId] = key
-      }))
-      markTouched(tab)
+      const tileId = tab.tileId
+      const version = ++selectionVersion
+      batch(() => {
+        markWorkspaceSelection(tab.workspaceId, version)
+        setState('activeByWorkspace', tab.workspaceId, key)
+        if (tileId) {
+          markTileSelection(tileId, version)
+          setState('activeByTile', tileId, key)
+          onSelect?.(tileId, key)
+        }
+        markTouched(tab)
+      })
     },
 
     /**
@@ -200,11 +226,41 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
      * caller can name the DESTINATION of a move it has just emitted.
      */
     setActiveInTile(tab: Tab, tileId: string) {
-      setState(produce((s) => {
-        s.activeByTile[tileId] = tabKey(tab)
-      }))
-      markTouched(tab)
-      onSelect?.(tileId, tabKey(tab))
+      const key = tabKey(tab)
+      batch(() => {
+        markTileSelection(tileId, ++selectionVersion)
+        setState('activeByTile', tileId, key)
+        markTouched(tab)
+        onSelect?.(tileId, key)
+      })
+    },
+
+    /** Select an arriving tab while its transfer is in flight. Keep local draft choices intact. */
+    projectActive(tab: Tab, workspaceId: string, tileId: string) {
+      const entry = { key: tabKey(tab), workspaceId, tileId, version: ++selectionVersion }
+      setProjected(entries => [...entries, entry])
+      return (confirmed: LayoutTab | undefined) => batch(() => {
+        if (!projected().includes(entry))
+          return
+        const inWorkspace = confirmed?.workspaceId === workspaceId
+        const adoptWorkspace = inWorkspace && entry.version > (workspaceSelections[workspaceId] ?? 0)
+        const adoptTile = inWorkspace && confirmed.tileId === tileId && entry.version > (tileSelections[tileId] ?? 0)
+        setProjected(entries => entries.filter(item => item !== entry))
+        if (adoptWorkspace) {
+          markWorkspaceSelection(workspaceId, entry.version)
+          setState('activeByWorkspace', workspaceId, entry.key)
+        }
+        if (adoptTile) {
+          markTileSelection(tileId, entry.version)
+          setState('activeByTile', tileId, entry.key)
+        }
+        if (adoptWorkspace || adoptTile)
+          markTouched(tab)
+      })
+    },
+
+    hasPendingSelection(workspaceId: string) {
+      return projected().some(entry => entry.workspaceId === workspaceId)
     },
 
     /**
@@ -225,10 +281,11 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
     claimTileIfUnclaimed(tab: Tab | undefined, tileId: string): boolean {
       if (!tab || state.activeByTile[tileId])
         return false
-      setState(produce((s) => {
-        s.activeByTile[tileId] = tabKey(tab)
-      }))
-      markTouched(tab)
+      batch(() => {
+        markTileSelection(tileId, ++selectionVersion)
+        setState('activeByTile', tileId, tabKey(tab))
+        markTouched(tab)
+      })
       return true
     },
 
@@ -269,6 +326,10 @@ export function createTabSelectionStore(view: TabView, metadata: TabMetadataStor
         for (const id of tIds)
           delete s.activeByTile[id]
       }))
+      for (const id of wsIds)
+        markWorkspaceSelection(id, undefined)
+      for (const id of tIds)
+        markTileSelection(id, undefined)
     },
 
     /**

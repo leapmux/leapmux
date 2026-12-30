@@ -25,6 +25,30 @@ func replacement(sub structuralSubtreeSnapshot, root store.LayoutNode, leafID st
 	}}
 }
 
+func (c *batchExecContext) planGridReplacement(ctx context.Context, sub structuralSubtreeSnapshot, grid store.LayoutNode, leafID string) (*structuralRemoval, cmdOutcome, error) {
+	const invalid = pb.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN
+	if grid.Kind != pb.NodeKind_NODE_KIND_GRID {
+		return nil, rejectOutcome(invalid, "target node is not a grid"), nil
+	}
+	if grid.ParentID == "" {
+		if leafID != grid.NodeID {
+			return nil, rejectOutcome(invalid, "root grid replacement must keep the root ID"), nil
+		}
+	} else {
+		if !validLayoutID(leafID) {
+			return nil, rejectOutcome(invalid, "non-root grid replacement requires a valid replacement_leaf_id"), nil
+		}
+		_, err := c.tx.Layout().GetNode(ctx, c.input.Owner, leafID)
+		if err == nil {
+			return nil, rejectOutcome(pb.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_DUPLICATE_ID, "replacement_leaf_id already exists"), nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return nil, cmdOutcome{}, err
+		}
+	}
+	return replacement(sub, grid, leafID), cmdOutcome{}, nil
+}
+
 func removeTile(sub structuralSubtreeSnapshot, tile store.LayoutNode) *structuralRemoval {
 	if tile.ParentID == "" {
 		if tile.Kind == pb.NodeKind_NODE_KIND_LEAF {
@@ -57,6 +81,9 @@ func (c *batchExecContext) prepareSourceCleanup(ctx context.Context, row store.L
 		return nil, nil
 	}
 	if windowID := cleanup.GetFloatingWindowId(); windowID != "" {
+		if !validLayoutID(windowID) {
+			return nil, nil
+		}
 		window, err := c.tx.Layout().GetFloatingWindow(ctx, c.input.Owner, windowID)
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
@@ -216,17 +243,13 @@ func (c *batchExecContext) execMoveTabsAndClose(ctx context.Context, cmd *pb.Mov
 	}
 	var plan *structuralRemoval
 	if cmd.GetGridNodeId() != "" {
-		if node.Kind != pb.NodeKind_NODE_KIND_GRID {
+		plan, _, err = c.planGridReplacement(ctx, sub, node, target)
+		if err != nil {
+			return cmdOutcome{}, err
+		}
+		if plan == nil {
 			return orderChanged(), nil
 		}
-		if node.ParentID == "" {
-			if target != root {
-				return orderChanged(), nil
-			}
-		} else if _, err := c.tx.Layout().GetNode(ctx, c.input.Owner, target); !errors.Is(err, store.ErrNotFound) {
-			return orderChanged(), err
-		}
-		plan = replacement(sub, node, target)
 	} else {
 		if sub.subtree[target] || sub.nodesByID[target].Kind != pb.NodeKind_NODE_KIND_LEAF {
 			return orderChanged(), nil

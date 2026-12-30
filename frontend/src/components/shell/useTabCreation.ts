@@ -18,7 +18,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { batch, createComputed, createEffect, createSignal, on, onCleanup, untrack } from 'solid-js'
 import { layoutClient } from '~/api/clients'
 import { workerAgent, workerPrivate, workerTerminal } from '~/api/workerRpc'
-import { effectiveTabDirectory } from '~/components/workspace/workspaceTabTree.model'
+import { effectiveTabDirectory, isKnownViewer } from '~/components/workspace/workspaceTabTree.model'
 import { OpenAgentRequestSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -85,6 +85,8 @@ export interface AgentTabCreation extends TabCreationOrigin {
 }
 
 export interface TerminalTabCreation extends TabCreationOrigin {
+  /** A launcher that had to wait for a tile captured the tap before waiting. */
+  cancelKeyboardTransfer?: () => void
   request: Omit<MessageInitShape<typeof OpenTerminalRequestSchema>, 'target' | '$typeName'>
   seedGitFromActiveTab?: boolean
 }
@@ -168,6 +170,16 @@ function newWorktreeBranch(gitSetup: GitSetup | undefined): string | undefined {
   return mode?.case === 'createWorktree' ? mode.value.branch : undefined
 }
 
+function launchDirectory(directory: string, git?: GitSetup, scratch?: boolean) {
+  if (scratch || git?.mode.case === 'createWorktree')
+    return ''
+  if (git?.mode.case === 'useWorktree') {
+    const { selector } = git.mode.value
+    return selector.case === 'path' ? selector.value : ''
+  }
+  return directory
+}
+
 interface PreparedTabCreation {
   draftOrigin: DraftOrigin | undefined
   completion?: Promise<boolean> | undefined
@@ -190,6 +202,7 @@ type CreationContext = Omit<PreparedTabCreation, 'send'>
 
 type CreationStage
   = { kind: 'ready' }
+    | { kind: 'placing', result: Promise<boolean>, workspaceId: string, draftId: string | undefined }
     | { kind: 'tab_pending', prepared: PreparedTabCreation }
 
 interface CreationOperation {
@@ -369,7 +382,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
     { defer: true },
   ))
 
-  function captureFrame(origin: Pick<TabCreationOrigin, 'viewIdentity' | 'draftOrigin'>): CreationFrame | undefined {
+  function captureFrame(origin: Pick<TabCreationOrigin, 'viewIdentity' | 'draftOrigin' | 'afterTabId'> & { workspaceId?: string }): CreationFrame | undefined {
     syncAccount()
     if (disposed || !account)
       return undefined
@@ -377,11 +390,13 @@ export function useTabCreation(options: UseTabCreationOptions) {
     const focusedTile = activeWorkspace
       ? effectiveFocusedTile(activeWorkspace)
       : null
-    const source = focusedTile
-      ? options.selection.activeTabForTile(focusedTile)
-      : activeWorkspace
-        ? options.selection.activeTabForWorkspace(activeWorkspace)
-        : undefined
+    const source = origin.afterTabId && origin.workspaceId
+      ? options.view.forWorkspace(origin.workspaceId).find(tab => tab.id === origin.afterTabId)
+      : focusedTile
+        ? options.selection.activeTabForTile(focusedTile)
+        : activeWorkspace
+          ? options.selection.activeTabForWorkspace(activeWorkspace)
+          : undefined
     return {
       account,
       generation,
@@ -473,10 +488,12 @@ export function useTabCreation(options: UseTabCreationOptions) {
         if (tab.workerId !== origin.workerId)
           continue
         const sameSettings = origin.afterTabId === id && directory === undefined
-        if (!sameSettings && (viewer
-          ? !!effectiveTabDirectory(tab) || ![TabType.IMAGE, TabType.ARTIFACT, TabType.ARTIFACT_GROUP, TabType.ARTIFACTS, TabType.USAGE].includes(tab.type)
-          : !directory || (effectiveTabDirectory(tab) !== directory && tab.gitToplevel !== directory))) {
-          continue
+        if (!sameSettings) {
+          const matches = viewer
+            ? isKnownViewer(tab)
+            : directory && (effectiveTabDirectory(tab) === directory || tab.gitToplevel === directory)
+          if (!matches)
+            continue
         }
       }
       placement.relativeTabId = id
@@ -829,9 +846,52 @@ export function useTabCreation(options: UseTabCreationOptions) {
     return operation
   }
 
-  function prepareAttempt({ operation, origin, frame, presentation, placement, prepare }: AttemptPreparation): PreparedTabCreation {
+  function beginAttempt(input: AttemptPreparation): Promise<boolean> {
+    const { operation, origin, frame } = input
     if (operation.stage.kind === 'tab_pending')
-      return operation.stage.prepared
+      return observe(operation.stage.prepared, origin, frame)
+    if (operation.stage.kind === 'placing')
+      return operation.stage.result
+
+    let target: TabPlacement
+    try {
+      target = input.placement()
+      if (origin.expectedLeafRev !== undefined)
+        target.expectedLeafRev = origin.expectedLeafRev
+      captureDependency(target)
+    }
+    catch (error) {
+      retireOperation(operation)
+      throw error
+    }
+    const proof = placementProofs.get(target)
+    // Background launches need onPrepared before the launch call returns.
+    if (!proof)
+      return prepareAttempt(input, target)
+
+    const result = proof.then((rev) => {
+      if (!operationIsCurrent(operation) || !viewIsCurrent(frame) || (origin.draftOrigin && !origin.draftOrigin.isCurrent())) {
+        retireOperation(operation)
+        return false
+      }
+      target.expectedLeafRev = rev
+      try {
+        return prepareAttempt(input, target)
+      }
+      catch (error) {
+        return reportCreationError(origin, frame, error)
+      }
+    }, (error: unknown) => {
+      if (!operationIsCurrent(operation))
+        return false
+      retireOperation(operation)
+      return reportCreationError(origin, frame, error)
+    })
+    operation.stage = { kind: 'placing', result, workspaceId: origin.workspaceId, draftId: origin.draftOrigin?.id }
+    return result
+  }
+
+  function prepareAttempt({ operation, origin, frame, presentation, prepare }: AttemptPreparation, target: TabPlacement): Promise<boolean> {
     // Browser and Worker creation use the same tab ID format.
     // https://github.com/leapmux/leapmux/issues/663
     const tabId = generateId()
@@ -847,7 +907,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
               ? { presentation }
               : {}),
           }),
-          placement: placement(),
+          placement: target,
         },
         signal: operation.controller.signal,
         sending: false,
@@ -858,17 +918,10 @@ export function useTabCreation(options: UseTabCreationOptions) {
         observers: new Set(),
         fileViews: new Map(),
       }
-      const target = context.creation.placement
-      if (origin.expectedLeafRev !== undefined)
-        target.expectedLeafRev = origin.expectedLeafRev
-      captureDependency(target)
-      const proof = placementProofs.get(target)
       const send = prepare(context)
       const { beforeSend } = origin
       const attempt: PreparedTabCreation = Object.assign(context, {
         send: async () => {
-          if (proof && target.expectedLeafRev === undefined)
-            target.expectedLeafRev = await proof
           if (beforeSend)
             await beforeSend()
           if (!accountIsCurrent(frame) || context.signal.aborted)
@@ -882,7 +935,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
           return Promise.resolve(false)
         return observe(attempt, origin, frame)
       })
-      return attempt
+      return observe(attempt, origin, frame)
     }
     catch (error) {
       if (accountIsCurrent(frame))
@@ -939,14 +992,14 @@ export function useTabCreation(options: UseTabCreationOptions) {
     seed.commit()
   }
 
-  function agentAttempt(input: AgentTabCreation, frame: CreationFrame, request: OpenAgentRequest, operation: CreationOperation): PreparedTabCreation {
+  function agentAttempt(input: AgentTabCreation, frame: CreationFrame, request: OpenAgentRequest, operation: CreationOperation): Promise<boolean> {
     const expectedWorktreeBranch = newWorktreeBranch(request.launch?.gitSetup)
     const seedFromActive = input.seedGitFromActiveTab !== false && !expectedWorktreeBranch
-    return prepareAttempt({
+    return beginAttempt({
       origin: input,
       frame,
       operation,
-      placement: () => siblingPlacement(input, request.launch?.gitSetup || request.launch?.scratch ? '' : request.launch?.workingDir),
+      placement: () => siblingPlacement(input, request.launch && launchDirectory(request.launch.workingDir, request.launch.gitSetup, request.launch.scratch)),
       prepare: (prepared) => {
         if (request.initialMessage || request.initialAttachments.length > 0)
           request.initialMessageId = generateId()
@@ -992,8 +1045,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         type: TabType.AGENT,
         requestKey: agentRequestKey(request),
       })
-      const attempt = agentAttempt(input, frame, request, operation)
-      return observe(attempt, input, frame)
+      return agentAttempt(input, frame, request, operation)
     }
     catch (error) {
       return Promise.resolve(reportCreationError(input, frame, error))
@@ -1008,7 +1060,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
     // the soft keyboard opens while the Worker RPC is in flight and transfers
     // cleanly into xterm once the new terminal mounts.
     const cancelSoftKeyboard = input.select !== false
-      ? primeSoftKeyboardForFocusTransfer()
+      ? input.cancelKeyboardTransfer ?? primeSoftKeyboardForFocusTransfer()
       : undefined
     try {
       const request = clone(OpenTerminalRequestSchema, create(OpenTerminalRequestSchema, input.request))
@@ -1021,11 +1073,11 @@ export function useTabCreation(options: UseTabCreationOptions) {
         type: TabType.TERMINAL,
         requestKey: toJsonString(OpenTerminalRequestSchema, request),
       })
-      const attempt = prepareAttempt({
+      const result = beginAttempt({
         operation,
         origin: input,
         frame,
-        placement: () => siblingPlacement(input, request.gitSetup || request.scratch ? '' : request.shellStartDir || request.workingDir),
+        placement: () => siblingPlacement(input, launchDirectory(request.shellStartDir || request.workingDir, request.gitSetup, request.scratch)),
         prepare: (prepared) => {
           prepared.expectedWorktreeBranch = expectedWorktreeBranch
           request.target = { case: 'creation', value: prepared.creation }
@@ -1061,7 +1113,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
           }
         },
       })
-      const result = observe(attempt, input, frame)
       if (cancelSoftKeyboard) {
         void result.then((observed) => {
           if (!observed) {
@@ -1132,12 +1183,12 @@ export function useTabCreation(options: UseTabCreationOptions) {
         retireOperation(operation)
         return Promise.resolve(true)
       }
-      const attempt = prepareAttempt({
+      return beginAttempt({
         operation,
         origin: input,
         frame,
         presentation,
-        placement: () => siblingPlacement(input, explicitFile?.checkoutRoot || payload.workingDir, placement, payload.kind !== 'file' && payload.kind !== 'browser'),
+        placement: () => siblingPlacement(input, explicitFile?.checkoutRoot || payload.workingDir, placement, payload.kind !== 'file' && (payload.kind !== 'browser' || !payload.workingDir)),
         prepare: (prepared) => {
           request.creation = prepared.creation
           // Artifact requests carry the caller's source. The Worker's payload
@@ -1163,7 +1214,6 @@ export function useTabCreation(options: UseTabCreationOptions) {
           }
         },
       })
-      return observe(attempt, input, frame)
     }
     catch (error) {
       return Promise.resolve(reportCreationError(input, frame, error))
@@ -1174,6 +1224,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
     for (const operation of [
       ...operations.values(),
     ]) {
+      if (operation.stage.kind === 'placing' && operation.stage.draftId === draftId)
+        retireOperation(operation)
       if (operation.stage.kind !== 'tab_pending')
         continue
       const prepared = operation.stage.prepared
@@ -1186,6 +1238,8 @@ export function useTabCreation(options: UseTabCreationOptions) {
     for (const operation of [
       ...operations.values(),
     ]) {
+      if (operation.stage.kind === 'placing' && operation.stage.workspaceId === workspaceId)
+        retireOperation(operation)
       if (operation.stage.kind !== 'tab_pending')
         continue
       const prepared = operation.stage.prepared

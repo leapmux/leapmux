@@ -10,6 +10,7 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { deleteOnMachines } from '~/components/automation/automationActions'
 import { provideAutomationShell } from '~/components/automation/automationShell'
 import { useWorkspaceOperations } from '~/components/shell/useWorkspaceOperations'
 import {
@@ -2058,7 +2059,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     resetWorkspaceListStateForTests()
   })
 
-  function dragHarness(loadSections: () => Promise<void> = async () => {}, pinned: readonly string[] = []) {
+  function dragHarness(loadSections: () => Promise<void> = async () => {}, pinned: readonly string[] = [], titles = fakeWorkspaceTitles()) {
     const inProgress = section('s-progress', SectionType.WORKSPACES_IN_PROGRESS)
     const archived = section('s-archived', SectionType.WORKSPACES_ARCHIVED)
     return createRoot((dispose) => {
@@ -2078,7 +2079,7 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
       ])
       const ops = useWorkspaceOperations({
         isWorkerOnline: () => true,
-        titles: fakeWorkspaceTitles(),
+        titles,
         workspaces: () => ['a', 'b', 'c', 'd', 'e'].map(id => titledWorkspace(id, id, { pinned: pinned.includes(id) })),
         activeWorkspaceId: () => null,
         sectionStore,
@@ -2094,12 +2095,25 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     })
   }
 
+  function dragData(h: ReturnType<typeof dragHarness>, from: string, sectionId: string, groupRows?: readonly string[]) {
+    const rows = h.ops.getWorkspacesForGroup(sectionId, h.ops.buildSectionGroups(h.sectionStore.state.sections))
+    const pinned = rows.find(row => row.id === from)?.pinned ?? false
+    const group = groupRows ? 'repository:repo' as const : undefined
+    const scope = {
+      pinned,
+      archived: sectionId === 's-archived',
+      group,
+      peers: groupRows ?? rows.filter(row => row.pinned === pinned).map(row => row.id),
+    }
+    return { sectionId, groupRows: () => groupRows, scope: () => scope, liveGroup: (id: string) => groupRows?.includes(id) ? group : undefined }
+  }
+
   /** One row dropped onto another, as solid-dnd reports it. */
   function drop(h: ReturnType<typeof dragHarness>, from: string, fromSection: string, onto: string, ontoSection: string, groupRows?: readonly string[]) {
     h.ops.handleWorkspaceDragEnd({
       draggable: {
         id: `ws-${from}`,
-        data: { sectionId: fromSection, groupRows: () => groupRows },
+        data: dragData(h, from, fromSection, groupRows),
       },
       droppable: {
         id: `ws-${onto}`,
@@ -2138,11 +2152,15 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     h.dispose()
   })
 
-  it('puts a row of a repository directly after the row above it, and not before its target', async () => {
+  it.each(['pointer', 'keyboard'])('uses the same repository anchor for %s with an interleaved workspace', async (input) => {
     const h = dragHarness()
     h.sectionStore.setItems([item('a', 's-progress', 'a'), item('b', 's-progress', 'b'), item('c', 's-progress', 'c'), item('d', 's-progress', 'd')])
     // "b" belongs to another group, and it stands between "a" and "c".
-    drop(h, 'd', 's-progress', 'c', 's-progress', ['a', 'c', 'd'])
+    const group = ['a', 'c', 'd']
+    if (input === 'keyboard')
+      h.ops.reorderWorkspace('d', 's-progress', 'c', dragData(h, 'd', 's-progress', group))
+    else
+      drop(h, 'd', 's-progress', 'c', 's-progress', group)
     expect(h.ops.buildSectionGroups(h.sectionStore.state.sections)[0]!.workspaces.slice(0, 4).map(row => row.id)).toEqual(['a', 'd', 'b', 'c'])
     expect(mockMoveWorkspace).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ anchorWorkspaceId: 'a', afterAnchor: true }))
     await settle()
@@ -2177,6 +2195,68 @@ describe('useWorkspaceOperations handleWorkspaceDragEnd', () => {
     await settle()
     expect(mockMoveWorkspace).toHaveBeenCalledOnce()
     expect(mockMoveWorkspace.mock.calls[0]![0]).toMatchObject({ expectedPinned: false })
+    h.dispose()
+  })
+
+  it.each(['pinned', 'group'])('refuses a reorder after the captured %s changes before release', async (changed) => {
+    const pinned = changed === 'pinned' ? ['a', 'b'] : []
+    const h = dragHarness(undefined, pinned)
+    h.ops.handleWorkspaceDragEnd({
+      draggable: {
+        id: 'ws-a',
+        data: {
+          sectionId: 's-progress',
+          groupRows: () => changed === 'group' ? ['a', 'b'] : undefined,
+          scope: () => ({
+            pinned: false,
+            archived: false,
+            group: changed === 'group' ? 'repository:original' : undefined,
+            peers: ['a', 'b'],
+          }),
+          liveGroup: () => changed === 'group' ? 'repository:other' : undefined,
+        },
+      },
+      droppable: { id: 'ws-b', data: { sectionId: 's-progress' } },
+    } as never)
+    await settle()
+    expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    h.dispose()
+  })
+
+  it('refuses a pointer reorder while its Automation deletion is in progress', async () => {
+    const automation = { automationId: 'auto-a', workerId: 'machine', workspaceId: 'a', name: 'A' }
+    const h = dragHarness(undefined, [], fakeWorkspaceTitles({
+      automationOf: ({ id }) => id === 'a' ? automation : undefined,
+    }))
+    const held = deferred<{ keptFolders: [] }>()
+    automationRpc.changeAutomationState.mockReturnValueOnce(held.promise)
+    const deletion = deleteOnMachines(automation)
+    try {
+      drop(h, 'a', 's-progress', 'b', 's-progress')
+      expect(mockMoveWorkspace).not.toHaveBeenCalled()
+    }
+    finally {
+      held.resolve({ keptFolders: [] })
+      await deletion
+      h.dispose()
+    }
+  })
+
+  it('discards a queued reorder after the displayed repository membership changes', async () => {
+    const first = deferred<unknown>()
+    mockMoveWorkspace.mockReturnValueOnce(first.promise)
+    const h = dragHarness()
+    drop(h, 'a', 's-progress', 'b', 's-progress')
+    const data = dragData(h, 'b', 's-progress', ['b', 'c'])
+    let groupChanged = false
+    h.ops.reorderWorkspace('b', 's-progress', 'c', {
+      ...data,
+      liveGroup: id => groupChanged && id === 'b' ? 'repository:another' : data.liveGroup(id),
+    })
+    groupChanged = true
+    first.resolve({})
+    await settle()
+    expect(mockMoveWorkspace).toHaveBeenCalledOnce()
     h.dispose()
   })
 

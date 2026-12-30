@@ -1,27 +1,49 @@
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { fromBinary, fromJsonString } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
+import { WS_USER_EVENTS_ROUTE } from '~/generated/contracts/wire'
 import { deferred } from '~/test-support/async'
 import { ExecuteLayoutCommandsRequestSchema } from '../../src/generated/proto/leapmux/v1/layout_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, deleteWorkspaceViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, freshAdminSessionViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto, moveToTile, rowPoint } from './helpers/drag'
 import { settleFrames } from './helpers/frames'
 import { createTestDirectory } from './helpers/runDirectory'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { clickContextMenuItem, gotoWorkspace, launcherForTile, loginViaToken, openWorkspace, setInitialBrowserPref, sidebarLeafIds, sidebarLeaves, tabById, tiles, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { installRpcListeners } from './helpers/timingFixture'
+import { PHONE_METRICS } from './helpers/touch'
+import { clickContextMenuItem, gotoWorkspace, launcherForTile, loginViaToken, logoutViaUI, openWorkspace, setInitialBrowserPref, sidebarLeafIds, sidebarLeaves, tabById, tiles, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { decodeUserEventsFrame } from './helpers/userEventsWatch'
+import { listTabsForWorkspace } from './helpers/workerTabs'
+
+const layoutEndpoint = '**/leapmux.v1.LayoutService/ExecuteLayoutCommands'
+
+function decodeWrite(request: Request) {
+  const body = request.postDataBuffer()!
+  return request.headers()['content-type']?.includes('json')
+    ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString())
+    : fromBinary(ExecuteLayoutCommandsRequestSchema, body)
+}
+
+async function expectNoDiscovery(page: Page) {
+  const lookups = await page.evaluate(() => {
+    const marks = Reflect.get(window, '__rpcMarks') as { type: string, method: string }[]
+    return marks.filter(mark => mark.type === 'rpc-send' && /\/(?:ResolveSidebarLocations|ResolveCheckoutRoots|GetGitInfo)$/.test(mark.method))
+  })
+  expect(lookups).toEqual([])
+}
 
 async function hold(page: Page, kind: string) {
   const blocked = deferred<void>()
   const release = deferred<void>()
   const keys: string[] = []
-  await page.route('**/leapmux.v1.LayoutService/ExecuteLayoutCommands', async (route) => {
-    const request = route.request()
-    const body = request.postDataBuffer()!
-    const batch = request.headers()['content-type']?.includes('json')
-      ? fromJsonString(ExecuteLayoutCommandsRequestSchema, body.toString('utf8'))
-      : fromBinary(ExecuteLayoutCommandsRequestSchema, body)
+  const commands: ReturnType<typeof decodeWrite>['commands'] = []
+  const requests: Request[] = []
+  await page.route(layoutEndpoint, async (route) => {
+    requests.push(route.request())
+    const batch = decodeWrite(route.request())
+    commands.push(...batch.commands)
     const matching = batch.commands.filter(env => env.command?.kind.case === kind)
     if (matching.length) {
       keys.push(...matching.map(env => env.idempotencyKey))
@@ -30,7 +52,7 @@ async function hold(page: Page, kind: string) {
     }
     await route.fallback()
   })
-  return { blocked: blocked.promise, release: () => release.resolve(), keys }
+  return { blocked: blocked.promise, release: () => release.resolve(), keys, commands, requests }
 }
 
 async function observeFrames(page: Page, event: 'pointerup' | 'keydown' | 'click', selector = '[data-testid="tab"]') {
@@ -71,6 +93,7 @@ test('shows consecutive pointer and keyboard changes before the first request re
   await gotoWorkspace(page, leapmuxServer.adminToken, workspaceId)
   const row = (id: string) => sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(id)))
   await expect(row(d)).toHaveAccessibleName('D')
+  await installRpcListeners(page)
   const held = await hold(page, 'reorderTabs')
   const check = async (expected: string[]) => {
     await settleFrames(page)
@@ -97,18 +120,35 @@ test('shows consecutive pointer and keyboard changes before the first request re
   }
   await expect.poll(() => held.keys.length).toBe(2)
   expect(new Set(held.keys).size).toBe(2)
+  expect(held.commands.map(c => c.command?.kind)).toMatchObject([
+    { case: 'reorderTabs', value: { workspaceId, source: { tab: { tabId: d } }, anchor: { tab: { tabId: a } }, after: false } },
+    { case: 'reorderTabs', value: { workspaceId, source: { tab: { tabId: c } }, anchor: { tab: { tabId: b } }, after: false } },
+  ])
+  await expectNoDiscovery(page)
   await expect.poll(async () => {
     const list = await runCLI(cli, ['tab', 'list', '--workspace', workspaceId]) as { tabs: { id: string }[] }
     return list.tabs.map(t => t.id)
   }).toEqual([d, a, c, b])
 })
 
-test('moves to another tile and pops out without waiting for the Hub', async ({ page, authenticatedWorkspace }) => {
-  const { agentId } = authenticatedWorkspace
-  await page.getByTestId('split-horizontal').first().click()
+test('moves to another tile and pops out without waiting for the Hub', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const { agentId, workspaceId } = authenticatedWorkspace
+  const stored = async () => {
+    const rows = await listTabsForWorkspace(leapmuxServer.hubUrl, leapmuxServer.adminToken, workspaceId)
+    return rows.find(row => row.tab?.tabId === agentId)!
+  }
+  const [split] = await Promise.all([
+    page.waitForResponse(layoutEndpoint),
+    page.getByTestId('split-horizontal').first().click(),
+  ])
+  expect(split.ok()).toBe(true)
+  await split.finished()
   await expect(tiles(page)).toHaveCount(2)
   const right = tiles(page).nth(1)
   const id = await right.getAttribute('data-tile-id')
+  const before = await stored()
+  expect(before.tileId).toBe(await tiles(page).first().getAttribute('data-tile-id'))
+  expect(before.position).not.toBe('')
   const moved = await hold(page, 'moveTab')
   try {
     await clickContextMenuItem(tabById(page, agentId), page.getByTestId('tab-menu-move-to-tile').filter({ visible: true }))
@@ -122,6 +162,18 @@ test('moves to another tile and pops out without waiting for the Hub', async ({ 
     await expect(right.getByTestId('tab')).toHaveAttribute('data-tab-id', agentId)
     await moved.blocked
     expect(moved.keys).toHaveLength(1)
+    const response = page.waitForResponse(layoutEndpoint)
+    moved.release()
+    const reply = await response
+    expect(reply.ok()).toBe(true)
+    await reply.finished()
+    await settleFrames(page)
+    expect(await stored()).toMatchObject({ tileId: id, position: before.position })
+    expect(moved.requests).toHaveLength(1)
+    expect(moved.requests[0]).toBe(reply.request())
+    expect(moved.commands.map(c => c.command?.kind)).toMatchObject([
+      { case: 'moveTab', value: { tab: { tabId: agentId }, sourceTileId: before.tileId, targetTileId: id } },
+    ])
   }
   finally {
     moved.release()
@@ -283,6 +335,7 @@ test('projects both location gestures while the first move is waiting for delive
   const headers = workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group')
   await expect(headers.getByTestId('sidebar-location-drag-handle')).toHaveCount(3)
   const [a, b, c] = await sidebarLeafIds(page, workspaceId) as [string, string, string]
+  await installRpcListeners(page)
   const held = await hold(page, 'moveLocation')
   const check = async (expected: string[]) => {
     await settleFrames(page)
@@ -306,6 +359,15 @@ test('projects both location gestures while the first move is waiting for delive
   }
   await expect.poll(() => held.keys.length).toBe(2)
   await expect(page.getByRole('status').filter({ hasText: /moved/i })).toBeVisible()
+  expect(held.commands).toHaveLength(2)
+  const [initial, next] = held.commands.map(c => c.command?.kind)
+  if (initial?.case !== 'moveLocation' || next?.case !== 'moveLocation')
+    throw new Error('Expected two location moves.')
+  expect(initial.value.inventory?.addedLocations).toHaveLength(3)
+  expect(initial.value.movableLocationIds).toHaveLength(3)
+  expect(next.value.inventory).toBeUndefined()
+  expect(next.value.movableLocationIds).toHaveLength(3)
+  await expectNoDiscovery(page)
   await page.reload()
   await expect.poll(() => sidebarLeafIds(page, workspaceId)).toEqual([c, b, a])
 })
@@ -381,5 +443,175 @@ test('keeps a tab in a peer workspace when an old tile move arrives late', async
   finally {
     held.release()
     await deleteWorkspaceViaAPI(hubUrl, adminToken, peer)
+  }
+})
+
+for (const finish of ['retry', 'logout', 'reload'] as const) {
+  test(`keeps one acknowledged reorder through page hide and ${finish}`, async ({ page, emptyWorkspace, leapmuxServer }) => {
+    const { workspaceId } = emptyWorkspace
+    const { hubUrl, workerId, adminToken } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const ids: string[] = []
+    for (const title of ['Earlier', 'Later']) {
+      const tab = await runCLI(cli, ['terminal', 'open', '--worker', workerId, '--workspace', workspaceId, '--title', title]) as { id: string }
+      ids.push(tab.id)
+    }
+    let acknowledged = 0n
+    page.on('websocket', (socket) => {
+      if (new URL(socket.url()).pathname !== WS_USER_EVENTS_ROUTE)
+        return
+      socket.on('framereceived', ({ payload }) => {
+        const event = decodeUserEventsFrame(payload)?.event
+        if (event?.case === 'delta' && event.value.ackedClientSeqs.layout)
+          acknowledged = event.value.ackedClientSeqs.layout
+      })
+    })
+    await gotoWorkspace(page, await freshAdminSessionViaAPI(hubUrl), workspaceId)
+    const row = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(ids[1]!)))
+    await expect(row).toHaveAccessibleName('Later')
+    const release = deferred<void>()
+    const writes: Request[] = []
+    await page.route(layoutEndpoint, async (route) => {
+      const request = route.request()
+      if (!decodeWrite(request).commands.some(c => c.command?.kind.case === 'reorderTabs')) {
+        await route.fallback()
+        return
+      }
+      writes.push(request)
+      if (writes.length > 1) {
+        await route.continue()
+        return
+      }
+      // Hold only the reply. The real Hub already committed and sent its stream update.
+      const response = await route.fetch()
+      await expect(response).toBeOK()
+      await release.promise
+      if (finish === 'retry')
+        await route.abort()
+      else
+        await route.fulfill({ response })
+    })
+    const notice = page.getByRole('status').filter({ hasText: 'Tab moved.' })
+    const order = () => sidebarLeafIds(page, workspaceId)
+    try {
+      await row.press('Alt+ArrowUp')
+      await expect.poll(order).toEqual(ids.toReversed())
+      await expect.poll(() => writes.length).toBe(1)
+      const command = decodeWrite(writes[0]!).commands[0]!
+      await expect.poll(() => acknowledged).toBe(command.clientSeq)
+      await page.evaluate(() => {
+        for (let n = 0; n < 2; n++)
+          window.dispatchEvent(new PageTransitionEvent('pagehide', { persisted: true }))
+      })
+      await settleFrames(page)
+      await expect(notice).toHaveCount(0)
+      expect(writes).toHaveLength(1)
+      if (finish === 'logout')
+        await logoutViaUI(page)
+      else if (finish === 'reload')
+        await page.reload()
+      release.resolve()
+      if (finish === 'retry') {
+        await expect(notice).toHaveCount(1)
+        expect(writes).toHaveLength(2)
+        expect(writes[1]!.postDataBuffer()).toEqual(writes[0]!.postDataBuffer())
+        await page.reload()
+      }
+      else if (finish === 'logout') {
+        await gotoWorkspace(page, adminToken, workspaceId)
+      }
+      await expect.poll(order).toEqual(ids.toReversed())
+      await expect(notice).toHaveCount(0)
+      expect(writes).toHaveLength(finish === 'retry' ? 2 : 1)
+    }
+    finally {
+      release.resolve()
+    }
+  })
+}
+
+test.describe('projected order on a phone', () => {
+  test.use(PHONE_METRICS)
+
+  test('shows the reordered drawer and sheet before the write reaches the Hub', async ({ page, emptyWorkspace, leapmuxServer }) => {
+    const { workspaceId } = emptyWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const ids: string[] = []
+    for (const title of ['First', 'Second']) {
+      const tab = await runCLI(cli, ['terminal', 'open', '--workspace', workspaceId, '--worker', leapmuxServer.workerId, '--title', title]) as { id: string }
+      ids.push(tab.id)
+    }
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await openWorkspace(page, workspaceId)
+    const toggle = page.getByRole('button', { name: 'Toggle Workspaces' })
+    await toggle.tap()
+    const row = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(ids[1]!)))
+    await expect(row).toHaveAccessibleName('Second')
+    const held = await hold(page, 'reorderTabs')
+    const sheetOrder = () => page.getByTestId('tab-sheet-row').evaluateAll(rows => rows.map(r => r.dataset.tabId))
+    try {
+      await row.press('Alt+ArrowUp')
+      await held.blocked
+      expect(await sidebarLeafIds(page, workspaceId)).toEqual(ids.toReversed())
+      await toggle.tap()
+      await page.getByTestId('tab-chip').tap()
+      await expect.poll(sheetOrder).toEqual(ids.toReversed())
+      const saved = page.waitForResponse(layoutEndpoint)
+      held.release()
+      await saved
+      await settleFrames(page)
+      expect(await sheetOrder()).toEqual(ids.toReversed())
+      expect(held.commands).toHaveLength(1)
+    }
+    finally {
+      held.release()
+    }
+  })
+})
+
+test('keeps the projected floating strip stable through a settings update and confirmation', async ({ page, emptyWorkspace, leapmuxServer }) => {
+  const { workspaceId } = emptyWorkspace
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const win = await runCLI(cli, ['window', 'create', workspaceId, '--width', '640', '--height', '420']) as { root_node_id: string }
+  const ids: string[] = []
+  for (const title of ['Top', 'Bottom']) {
+    const tab = await runCLI(cli, ['terminal', 'open', '--tile', win.root_node_id, '--worker', leapmuxServer.workerId, '--title', title]) as { id: string }
+    ids.push(tab.id)
+  }
+  await gotoWorkspace(page, leapmuxServer.adminToken, workspaceId)
+  const row = sidebarLeaves(page, workspaceId).and(page.locator(tabIdSelector(ids[1]!)))
+  await expect(row).toHaveAccessibleName('Bottom')
+  const held = await hold(page, 'reorderTabs')
+  const setting = 'compact_indentation'
+  const prior = await runCLI(cli, ['settings', 'get', setting]) as { customized: boolean, effective_json: boolean }
+  const strip = page.getByTestId('floating-window').getByTestId('tab')
+  const order = () => strip.evaluateAll(tabs => tabs.map(tab => tab.dataset.tabId))
+  try {
+    await observeFrames(page, 'keydown', '[data-testid="floating-window"] [data-testid="tab"]')
+    await row.press('Alt+ArrowUp')
+    await held.blocked
+    await settleFrames(page)
+    expect(await page.evaluate(() => Reflect.get(window, 'sidebarOrderFrames'))).toEqual([ids.toReversed(), ids.toReversed()])
+    await runCLI(cli, ['settings', 'set', setting, String(!prior.effective_json)])
+    expect(await order()).toEqual(ids.toReversed())
+    await strip.first().evaluate((tab) => {
+      const list = tab.parentElement!
+      const changes: string[][] = []
+      Reflect.set(window, 'stripChanges', changes)
+      new MutationObserver(() => changes.push(Array.from(list.children, row => row.getAttribute('data-tab-id') ?? '').filter(Boolean)))
+        .observe(list, { childList: true })
+    })
+    held.release()
+    await expect(page.getByRole('status').filter({ hasText: 'Tab moved.' })).toHaveCount(1)
+    await settleFrames(page)
+    expect(await order()).toEqual(ids.toReversed())
+    const changes = await page.evaluate(() => Reflect.get(window, 'stripChanges') as string[][])
+    for (const change of changes)
+      expect(change).toEqual(ids.toReversed())
+    expect(held.commands).toHaveLength(1)
+  }
+  finally {
+    held.release()
+    await runCLI(cli, prior.customized ? ['settings', 'set', setting, String(prior.effective_json)] : ['settings', 'reset', setting])
   }
 })

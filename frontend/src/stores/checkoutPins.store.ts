@@ -2,9 +2,9 @@ import type { createRepoGitStore } from './repoGit.store'
 import type { LayoutCommandOutcome } from '~/lib/layout'
 import { create } from '@bufbuild/protobuf'
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
-import { workerGit, workerPrivate } from '~/api/workerRpc'
+import { workerPrivate } from '~/api/workerRpc'
+import { createCheckoutDiscovery } from '~/components/shell/fileTabCheckout'
 import { MAX_ARTIFACT_BATCH } from '~/generated/contracts/artifacts'
-import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   AddCheckoutPinCommandSchema,
   LayoutCommandSchema,
@@ -44,6 +44,7 @@ interface PinOptions {
   selectWorkspace?: (workspaceId: string) => void
   visible: (workspaceId: string) => boolean
   repoGit: ReturnType<typeof createRepoGitStore>
+  discoverCheckouts?: ReturnType<typeof createCheckoutDiscovery>['read']
   retryablePinEdits: () => readonly { idempotencyKey: string, workspaceId: string }[]
   retryPinEdit: (id: string) => Promise<LayoutCommandOutcome>
 }
@@ -60,6 +61,8 @@ function unavailable(state: CheckoutPinState): ResolvedPin['state'] {
 }
 
 export function createCheckoutPinsStore(opts: PinOptions) {
+  const localDiscovery = createCheckoutDiscovery()
+  const discover = opts.discoverCheckouts ?? localDiscovery.read
   const [cache, setCache] = createSignal(new Map<string, ResolvedPin>())
   const [disconnectedWorkers, setDisconnectedWorkers] = createSignal(new Set<string>())
   const [resolving, setResolving] = createSignal(new Set<string>())
@@ -186,6 +189,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
 
   function clearAccount() {
     controller.abort()
+    localDiscovery.clear()
     controller = new AbortController()
     tokens.clear()
     inflight.clear()
@@ -223,7 +227,7 @@ export function createCheckoutPinsStore(opts: PinOptions) {
     })
   }
 
-  async function resolvePins(ids: readonly string[]) {
+  async function resolvePins(ids: readonly string[], fresh = false) {
     const signal = controller.signal
     const groups = new Map<string, string[]>()
     const accepted: string[] = []
@@ -253,7 +257,12 @@ export function createCheckoutPinsStore(opts: PinOptions) {
               continue
             const response = await workerPrivate.resolveCheckoutPins(workerId, { pinIds }, { signal }).catch(() => undefined)
             const locations = new Map(response?.locations.map(loc => [loc.pinId, loc]))
-            const rows = await Promise.all(pinIds.map(async (pinId): Promise<ResolvedPin> => {
+            const paths = pinIds.flatMap((pinId) => {
+              const loc = locations.get(pinId)
+              return current(pinId) && loc?.state === CheckoutPinState.READY && loc.path ? [loc.path] : []
+            })
+            const roots = await discover(workerId, paths, signal, fresh).catch(() => new Map<string, string>())
+            const rows = pinIds.map((pinId): ResolvedPin => {
               const loc = locations.get(pinId)
               const known = cache().get(pinId)
               const path = loc?.path || known?.path || ''
@@ -270,27 +279,30 @@ export function createCheckoutPinsStore(opts: PinOptions) {
                     : {}),
                 }
               }
-              const git = await workerGit.getGitInfo(workerId, { path }, { signal }).catch(() => undefined)
-              if (!git || (git.errorHint && git.checkoutDiscovery !== GitCheckoutDiscovery.NO_WORKTREE)) {
+              const root = roots.get(path)
+              const git = loc.git
+              if (root === undefined || (root && root !== path) || (!root && git)) {
                 if (known?.workerId === workerId)
                   return { ...known, path, state: 'unknown' }
                 return { ...base, state: 'unknown' }
               }
-              if (!git.isGitRepo)
+              if (!root)
                 return { ...base, state: 'ready', classified: true }
               return {
                 ...base,
                 state: 'ready',
                 classified: true,
-                gitToplevel: path,
-                repoRoot: git.repoRoot,
-                originUrl: git.originUrl,
-                repositoryKey: git.repositoryKey,
-                branchName: git.currentBranch,
-                isWorktree: git.isWorktreeRoot,
-                repoLabel: git.repoDirName,
+                gitToplevel: root,
+                ...(git && {
+                  repoRoot: git.repoRoot,
+                  originUrl: git.originUrl,
+                  repositoryKey: git.repositoryKey,
+                  branchName: git.branchName,
+                  isWorktree: git.isWorktree,
+                  repoLabel: git.repoLabel,
+                }),
               }
-            }))
+            })
             batch(() => {
               setCache((old) => {
                 let next: Map<string, ResolvedPin> | undefined

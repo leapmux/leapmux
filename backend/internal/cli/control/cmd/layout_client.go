@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/hubrpc"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/lexorank"
 )
 
 // layoutTabRef identifies one tab by type and ID inside CLI layout operations.
@@ -335,7 +336,11 @@ func (lc *layoutCall) placementReceipts(commands []*leapmuxv1.LayoutCommand) ([]
 		if result.GetClientSeq() != env.ClientSeq || result.GetIdempotencyKey() != env.IdempotencyKey {
 			return nil, errors.New("the Hub returned a result for another command")
 		}
-		if result.GetRejected() == nil && (result.GetCommitted() == nil || env.Command.GetMoveTab() != nil && result.GetCommitted().GetMovedTabPosition() == "") {
+		if result.GetRejected() != nil {
+			continue
+		}
+		committed := result.GetCommitted()
+		if committed == nil || env.Command.GetMoveTab() != nil && !lexorank.Valid(committed.GetMovedTabPosition()) {
 			return nil, errors.New("the Hub returned an incomplete placement")
 		}
 	}

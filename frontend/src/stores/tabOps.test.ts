@@ -26,6 +26,7 @@ import { emitSplitTile } from './layoutOps'
 import { createTabMetadataStore } from './tabMetadata.store'
 import {
   ackTabPriorAttention,
+  commitTabParent,
   emitMoveTabToTile,
   emitMoveTabToWorkspace,
   emitRemoveTab,
@@ -771,6 +772,23 @@ describe('tabOps', () => {
 })
 
 describe('setTabParent', () => {
+  it.each(['committed', 'rejected', 'unknown'] as const)('preserves a %s outcome for restoration and maps it for ordinary edits', kind =>
+    withTestLayoutBridge(async (h) => {
+      for (const id of ['child', 'other', 'parent'])
+        addTestTab({ type: TabType.AGENT, id, tileId: h.rootTileId })
+      h.onCommit = () => kind === 'committed'
+        ? { kind, value: create(LayoutCommandCommittedSchema) }
+        : kind === 'unknown' ? { kind, idempotencyKey: 'lost' } : { kind, reason: new Error('changed') }
+      const ref = (id: string) => ({ workspaceId: h.workspaceId, type: TabType.AGENT, id }) as Tab
+      const result = await commitTabParent(ref('child'), 'parent')
+      expect(result.kind).toBe(kind)
+      if (result.kind === 'unknown')
+        expect(result.idempotencyKey).toBe('lost')
+      expect(await setTabParent(ref('other'), 'parent')).toBe(kind === 'committed')
+      expect(h.submittedCommands).toHaveLength(2)
+      expect(h.confirmedState.tabs.child?.parentTabId).toBe(kind === 'committed' ? 'parent' : '')
+    }))
+
   it('waits for acknowledgment and rolls back speculative parent on rejection', async () => {
     await withTestLayoutBridge(async (harness) => {
       for (const tabId of ['child', 'parent']) {

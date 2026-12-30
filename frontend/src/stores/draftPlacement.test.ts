@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { create } from '@bufbuild/protobuf'
+import { describe, expect, it, vi } from 'vitest'
+import { LayoutCommandCommittedSchema } from '~/generated/proto/leapmux/v1/layout_pb'
+import { setLayoutBridge } from '~/lib/layout'
 import { createDraftPlacement, projectDraftPlacement } from './draftPlacement'
+import { createDraftTabStore } from './draftTabs.store'
 
 describe('projectDraftPlacement', () => {
   it('projects promotions in order and keeps unrelated drafts in place', () => {
@@ -12,7 +16,8 @@ describe('projectDraftPlacement', () => {
     expect(projectDraftPlacement('c', transfers).tileId).toBe('c')
   })
 
-  it('ignores a completion after account reset and retains the last confirmed placement on refusal', () => {
+  it('retains the last confirmed placement on refusal', () => {
+    setLayoutBridge(null)
     const runtime = createDraftPlacement()
     let tile = 'b'
     const bind = (from: string, to: string) => runtime.bind(new Map([[from, to]]), (outcome) => {
@@ -25,9 +30,24 @@ describe('projectDraftPlacement', () => {
     second.onAllocated!(2, 'two')
     expect(runtime.origin('q')).toBe('b')
     first.onSettled!({ kind: 'rejected', reason: 'changed' })
-    expect(runtime.effective(tile).tileId).toBe('b')
-    runtime.clear()
-    second.onSettled!({ kind: 'unknown', idempotencyKey: 'two' })
-    expect(runtime.pending()).toEqual([])
+    expect(runtime.effective(tile, { workspaceId: 'ws' }).tileId).toBe('b')
+  })
+
+  it('ignores a committed callback from before an account reset even when the same tile has a new draft', () => {
+    const drafts = createDraftTabStore()
+    const seed = { workspaceId: 'ws', tileId: 'source' }
+    drafts.openDraft(seed)
+    const settle = vi.fn(() => drafts.remap('source', 'destination'))
+    const transfer = drafts.bindPlacement(new Map([['source', 'destination']]), settle)
+    transfer.onAllocated!(1, 'move')
+    drafts.clearAccount()
+    const current = drafts.openDraft(seed)
+    drafts.edit(current.id, { prompt: 'Current account text' })
+
+    transfer.onSettled!({ kind: 'committed', value: create(LayoutCommandCommittedSchema) })
+
+    expect(settle).not.toHaveBeenCalled()
+    expect(drafts.selected('source')).toBe(current)
+    expect(drafts.exportPersisted().items).toMatchObject([{ tileId: 'source', forms: { agent: { prompt: 'Current account text' } } }])
   })
 })
