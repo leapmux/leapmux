@@ -2044,5 +2044,93 @@ describe('selection quote popover', () => {
       expect(renderWithComment(undefined, excerpt())).toBeNull()
       expect(screen.getByTestId('quote-selection-button')).toBeInTheDocument()
     })
+
+    it('warns when commenting on a pending chat row without messageSeq and scopes artifact quote context to data-artifact-revision', () => {
+      const start = vi.fn(() => true)
+      showWarnToast.mockReset()
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((frame) => {
+        frame(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+      Object.defineProperty(Range.prototype, 'getClientRects', { configurable: true, value: () => [new DOMRect(20, 80, 120, 20)] })
+      try {
+        // Pending chat message without data-seq shows a warning toast instead of failing silently.
+        const chatRender = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover>
+              <div data-chat-row-id="row-pending" data-testid="pending-chat-row">
+                <p data-testid="pending-chat-text">Streaming reply chunk</p>
+              </div>
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+        const pendingText = chatRender.container.querySelector('[data-testid="pending-chat-text"]')!.firstChild as Text
+        const pendingRange = document.createRange()
+        pendingRange.setStart(pendingText, 0)
+        pendingRange.setEnd(pendingText, 'Streaming'.length)
+        mockSelection({
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: pendingText,
+          focusNode: pendingText,
+          getRangeAt: () => pendingRange,
+          toString: () => pendingRange.toString(),
+          removeAllRanges: vi.fn(),
+        })
+        fireEvent.mouseUp(chatRender.container.querySelector('[data-testid="pending-chat-text"]')!)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).not.toHaveBeenCalled()
+        expect(showWarnToast).toHaveBeenCalledWith('Wait for this message to finish before commenting on it.')
+        chatRender.unmount()
+
+        // Artifact quote prefix/suffix extraction stays inside [data-artifact-revision] and excludes sibling outer header chrome.
+        const artifactRender = render(() => (
+          <SelectionCommentContext.Provider value={() => ({ disabledReason: () => undefined, start })}>
+            <SelectionQuotePopover resolveQuoteContext={resolveArtifactQuoteContext}>
+              <div data-testid="outer-chrome">OUTER_CHROME_NOISE</div>
+              <section
+                data-artifact-id="art-9"
+                data-artifact-revision="rev-2"
+                data-artifact-title="Scoped Doc"
+                data-artifact-ordinal="1"
+              >
+                <p data-testid="scoped-artifact-body">target phrase inside</p>
+              </section>
+            </SelectionQuotePopover>
+          </SelectionCommentContext.Provider>
+        ))
+        const bodyText = artifactRender.container.querySelector('[data-testid="scoped-artifact-body"]')!.firstChild as Text
+        const artRange = document.createRange()
+        artRange.setStart(bodyText, 0)
+        artRange.setEnd(bodyText, 'target phrase'.length)
+        mockSelection({
+          isCollapsed: false,
+          rangeCount: 1,
+          anchorNode: bodyText,
+          focusNode: bodyText,
+          getRangeAt: () => artRange,
+          toString: () => artRange.toString(),
+          removeAllRanges: vi.fn(),
+        })
+        fireEvent.mouseUp(artifactRender.container.querySelector('[data-testid="scoped-artifact-body"]')!)
+        fireEvent.click(screen.getByTestId('comment-selection-button'))
+        expect(start).toHaveBeenCalledWith(expect.objectContaining({
+          kind: 'artifact',
+          artifactId: 'art-9',
+          artifactRevisionId: 'rev-2',
+          quoteExact: 'target phrase',
+          quotePrefix: '',
+          quoteSuffix: ' inside',
+        }))
+      }
+      finally {
+        if (originalRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      }
+    })
   })
 })

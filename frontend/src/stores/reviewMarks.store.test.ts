@@ -233,19 +233,53 @@ describe('refresh', () => {
     expect(asked()).toEqual([])
   }))
 
-  it('reads every checkout of a Worker after a gap in its events', () => withStore(async (h) => {
+  it('reads every checkout of a Worker after a gap in its events, and none that nobody shows', () => withStore(async (h) => {
     await follow(h)
     h.marks.refresh('w1')
     await settle()
     expect(asked().toSorted()).toEqual(['w1 /src/app', 'w1 /src/other'])
+    h.branches.watch(new Set([OTHER]))
+    h.marks.refresh('w1')
+    await settle()
+    expect(asked()).toEqual(['w1 /src/other'])
+  }))
+
+  it('reloads marks for a new branch while the branch file list is still loading', () => withStore(async (h) => {
+    worker.files = [change('a.ts', 'a1')]
+    await follow(h)
+    const files = deferred<ReturnType<typeof create<typeof ListGitBranchChangesResponseSchema>>>()
+    listChanges.mockReturnValueOnce(files.promise)
+    void h.branches.load(KEY)
+    await settle()
+    expect(asked()).toEqual(['w1 /src/app'])
+    worker.marks = { 'a.ts': 'a1' }
+    h.marks.refresh('w1', { repoRoot: '/src/app' })
+    files.resolve(create(ListGitBranchChangesResponseSchema, { repoRoot: '/src/app', branch: 'next', baseRef: 'main', files: worker.files }))
+    await settle()
+    expect(h.branches.get(KEY)?.branch).toBe('next')
+    expect(asked()).toEqual(['w1 /src/app'])
+    expect(h.marks.stateOf(KEY, worker.files[0]!)).toBe('viewed')
+  }))
+
+  it('reads a checkout whose repository it does not know yet', () => withStore(async (h) => {
+    listChanges.mockRejectedValue(new ConnectError('no default base', Code.FailedPrecondition))
+    await h.load()
+    asked()
+    h.marks.refresh('w1', { repoRoot: '/src/app' })
+    await settle()
+    expect(asked()).toEqual(['w1 /src/app'])
   }))
 })
 
 describe('checkout path helpers', () => {
-  it('joins and relativizes POSIX and Windows paths', () => {
+  it('joins and relativizes POSIX and Windows paths, including root, prefix overlap, and empty path edge cases', () => {
     expect(fileOfCheckout(repoKey('w1', '/src/app'), 'dir/a.ts')).toBe('/src/app/dir/a.ts')
+    expect(fileOfCheckout(repoKey('w1', '/'), 'b.ts')).toBe('/b.ts')
     expect(fileInCheckout(repoKey('w1', '/src/app'), '/src/app/dir/a.ts')).toBe('dir/a.ts')
-    expect(fileInCheckout(repoKey('w1', '/src/app'), '/other/a.ts')).toBeUndefined()
+    expect(fileInCheckout(repoKey('w1', '/src/app'), '/src/apple/dir/a.ts')).toBeUndefined()
+    expect(fileInCheckout(repoKey('w1', '/src/app'), '/src/app')).toBeUndefined()
+    expect(fileInCheckout(repoKey('w1', '/src/app'), '')).toBeUndefined()
+    expect(fileInCheckout(repoKey('w1', '/other/a.ts'), '/other/a.ts')).toBeUndefined()
     expect(fileOfCheckout(repoKey('w1', 'C:\\src\\app'), 'dir/a.ts')).toBe('C:\\src\\app\\dir\\a.ts')
     expect(fileInCheckout(repoKey('w1', 'C:\\src\\app'), 'C:\\src\\app\\dir\\a.ts')).toBe('dir/a.ts')
   })

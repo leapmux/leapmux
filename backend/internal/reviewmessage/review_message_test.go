@@ -2,6 +2,7 @@ package reviewmessage_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 
@@ -144,5 +145,28 @@ func TestPartitionChunks(t *testing.T) {
 			&leapmuxv1.ReviewDraftAttachment{Id: "a2", Filename: "meta.bin", MimeType: "application/octet-stream", SizeBytes: 42},
 		)
 		assert.Equal(t, int64(47), reviewmessage.AttachmentBytes(c))
+	})
+
+	t.Run("large batch incremental partitioning matches formatted chunk sizes", func(t *testing.T) {
+		t.Parallel()
+		comments := make([]*leapmuxv1.ReviewDraftComment, 0, 120)
+		for i := 120; i >= 1; i-- {
+			comments = append(comments, makeComment(
+				fmt.Sprintf("c-%03d", i),
+				fmt.Sprintf("pkg/file_%03d.go", i%20),
+				int32(i),
+				"Check edge case handling and error propagation.",
+			))
+		}
+		const maxBytes = 1200
+		chunks := reviewmessage.PartitionChunksWithLimits(comments, maxBytes, 100)
+		require.Greater(t, len(chunks), 3)
+		total := 0
+		for idx, chunk := range chunks {
+			total += len(chunk)
+			msg := reviewmessage.FormatMessage(chunk, reviewmessage.Part{Index: idx + 1, Count: len(chunks)})
+			assert.LessOrEqual(t, len(msg), maxBytes, "chunk %d exceeded maxBytes", idx+1)
+		}
+		assert.Equal(t, len(comments), total)
 	})
 }

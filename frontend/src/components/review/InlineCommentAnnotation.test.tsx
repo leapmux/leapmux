@@ -1,3 +1,4 @@
+import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -258,5 +259,44 @@ describe('InlineCommentAnnotation', () => {
     finally {
       sel.removeAllRanges()
     }
+  })
+
+  it('does not allocate a blob ObjectURL when unmounted before getAttachment resolves', async () => {
+    let resolveAttachment!: (value: ReviewDraftAttachment) => void
+    const getAttachment = vi.fn(() => new Promise<ReviewDraftAttachment>((resolve) => {
+      resolveAttachment = resolve
+    }))
+    const createObjectUrlSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:leaked')
+    const store = makeFakeStore({ getAttachment })
+    const comment = makeDiffComment()
+    comment.attachments = [{
+      $typeName: 'leapmux.v1.ReviewDraftAttachment',
+      id: 'att-img',
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      sizeBytes: 4n,
+      data: new Uint8Array(),
+    }]
+
+    const view = render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={store}>
+          <InlineCommentCard workerId="w-1" comment={comment} />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+
+    fireEvent.click(screen.getByTestId('comment-attachment-chip-att-img'))
+    view.unmount()
+    resolveAttachment({
+      $typeName: 'leapmux.v1.ReviewDraftAttachment',
+      id: 'att-img',
+      filename: 'shot.png',
+      mimeType: 'image/png',
+      sizeBytes: 4n,
+      data: new Uint8Array([1, 2, 3, 4]),
+    })
+    await settleWorkerReplies()
+    expect(createObjectUrlSpy).not.toHaveBeenCalled()
   })
 })

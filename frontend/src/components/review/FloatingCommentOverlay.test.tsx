@@ -423,4 +423,47 @@ describe('FloatingCommentOverlay', () => {
     expect(screen.getByTestId('floating-comment-popover')).toBeInTheDocument()
     expect(onFocusedHandled).toHaveBeenCalledOnce()
   })
+
+  it('preserves pin DOM identity across contentVersion bumps, keeps jump highlight after onFocusedCommentHandled, and clamps negative top coordinates', () => {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(40, -120, 90, 18)],
+    })
+    const comment = makeQuoteComment()
+    const store = makeFakeStore()
+    const [version, setVersion] = createSignal(0)
+    const [focusedId, setFocusedId] = createSignal<string | undefined>(undefined)
+
+    render(() => {
+      const [container, setContainer] = createSignal<HTMLDivElement | undefined>(undefined)
+      return (
+        <DraftCommentsContext.Provider value={store}>
+          <div ref={setContainer} style={{ position: 'relative' }}>
+            <p>Before target phrase after.</p>
+            <FloatingCommentOverlay
+              container={container}
+              workerId={() => 'w-1'}
+              comments={() => [comment]}
+              contentVersion={version}
+              focusedCommentId={focusedId}
+              onFocusedCommentHandled={() => setFocusedId(undefined)}
+            />
+          </div>
+        </DraftCommentsContext.Provider>
+      )
+    })
+
+    const initialPin = screen.getByTestId('floating-comment-pin')
+    setVersion(1)
+    expect(screen.getByTestId('floating-comment-pin')).toBe(initialPin)
+
+    setFocusedId('q-1')
+    const popover = screen.getByTestId('floating-comment-popover')
+    expect(Number.parseInt(popover.style.top, 10)).toBeGreaterThanOrEqual(12)
+    // Highlight remains active on the mounted card even after focusedCommentId was synchronously cleared.
+    expect(screen.getByTestId('inline-comment-card').className).toContain('commentCardHighlighted')
+    // Merged single header carries floating-comment-close inside the card header (no Collapse button).
+    expect(screen.getByTestId('floating-comment-close')).toBeInTheDocument()
+    expect(screen.queryByTestId('inline-comment-toggle-collapse')).toBeNull()
+  })
 })

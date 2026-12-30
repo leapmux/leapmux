@@ -509,4 +509,53 @@ describe('DraftCommentEditor', () => {
     expect(payload.newAttachments).toHaveLength(1)
     expect(payload.newAttachments[0].filename).toBe('extra.txt')
   })
+
+  it('preserves editor text on Cmd+Enter when async onSubmit returns false or rejects', async () => {
+    const onSubmitFalse = vi.fn(async () => false)
+    const { getByTestId, unmount } = render(() => (
+      <PreferencesProvider>
+        <DraftCommentEditor
+          mode="create"
+          onSubmit={onSubmitFalse}
+          onCancel={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+    const editorHost = await waitFor(() => getByTestId('draft-comment-editor'))
+    const prose = await waitFor(() => {
+      const el = editorHost.querySelector('.ProseMirror') as HTMLElement | null
+      expect(el).toBeTruthy()
+      return el!
+    })
+    pasteTextIntoEditor(editorHost, 'Keep me on failure')
+    await waitFor(() => expect(getByTestId('draft-comment-submit')).not.toBeDisabled())
+    fireEvent.keyDown(prose, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(onSubmitFalse).toHaveBeenCalledOnce())
+    expect(prose).toHaveTextContent('Keep me on failure')
+    unmount()
+
+    const onSubmitReject = vi.fn(async () => {
+      throw new Error('save failed')
+    })
+    const second = render(() => (
+      <PreferencesProvider>
+        <DraftCommentEditor
+          mode="create"
+          onSubmit={onSubmitReject}
+          onCancel={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+    const editorHost2 = await waitFor(() => second.getByTestId('draft-comment-editor'))
+    const prose2 = await waitFor(() => {
+      const el = editorHost2.querySelector('.ProseMirror') as HTMLElement | null
+      expect(el).toBeTruthy()
+      return el!
+    })
+    pasteTextIntoEditor(editorHost2, 'Keep me on reject')
+    await waitFor(() => expect(second.getByTestId('draft-comment-submit')).not.toBeDisabled())
+    fireEvent.keyDown(prose2, { key: 'Enter', metaKey: true })
+    await waitFor(() => expect(onSubmitReject).toHaveBeenCalledOnce())
+    expect(prose2).toHaveTextContent('Keep me on reject')
+  })
 })

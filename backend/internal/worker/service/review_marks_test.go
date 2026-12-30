@@ -1084,13 +1084,17 @@ func TestReviewDraftComments_SecurityAndDestructiveGuards(t *testing.T) {
 
 type rejectingClaimWriter struct {
 	*testResponseWriter
-	budget int
-	reject bool
+	budget  int
+	reject  bool
+	sendErr error
 }
 
 func (w *rejectingClaimWriter) MaxPayloadBudget() int { return w.budget }
 
 func (w *rejectingClaimWriter) SendResponse(resp *leapmuxv1.InnerRpcResponse) error {
+	if w.sendErr != nil {
+		return w.sendErr
+	}
 	if w.reject {
 		return channel.ErrMessageRejected
 	}
@@ -1644,4 +1648,140 @@ func TestReview_RefusesEachWriteOfAnAgent(t *testing.T) {
 	w := newTestWriter()
 	dispatchWithCaller(f.d, agentTabCaller("agent-1"), leapmuxv1connect.WorkerGitServiceListReviewMarksProcedure, &leapmuxv1.ListReviewMarksRequest{Path: f.repo}, w)
 	assert.Len(t, decodeResponse(t, w, &leapmuxv1.ListReviewMarksResponse{}).GetMarks(), 1)
+}
+
+func TestSaveReviewDraftComment_ScopeWorkingDirAnchorAndBudgetValidation(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	f.svc.HomeDir = filepath.Dir(f.repo)
+
+	// Invalid workingDir (relative traversal) is rejected even when request.Path points to a valid Git repo.
+	badDirAnchor := newFileDiffAnchor("a.txt", leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, 0, 0, 1, 1)
+	badDirAnchor.GetFileDiff().WorkingDir = "../escape-outside"
+	refusal := f.refusal(f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Path: f.repo,
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-1",
+			Anchor:      badDirAnchor,
+			Body:        "invalid traversal workingDir",
+		},
+	}))
+	assert.Equal(t, codePermissionDenied, refusal.code)
+
+	// Create a workspace-scoped file_diff comment.
+	saved := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Path: f.repo,
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-1",
+			Anchor:      newFileDiffAnchor("a.txt", leapmuxv1.ReviewCommentSide_REVIEW_COMMENT_SIDE_NEW, 0, 0, 1, 1),
+			Body:        "original",
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+
+	// Update with empty workspace_id and empty path is refused.
+	assert.Equal(t, codeInvalidArgument, f.refusal(f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:     saved.GetId(),
+			Anchor: saved.GetAnchor(),
+			Body:   "hijack without scope",
+		},
+	})).code)
+
+	// Update with a mismatched workspace_id is refused with NotFound (does not leak existence).
+	assert.Equal(t, codeNotFound, f.refusal(f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Path: f.repo,
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:          saved.GetId(),
+			WorkspaceId: "ws-other",
+			Anchor:      saved.GetAnchor(),
+			Body:        "cross-workspace overwrite",
+		},
+	})).code)
+
+	// Mutating a file anchor into a non-file anchor is refused.
+	assert.Equal(t, codeInvalidArgument, f.refusal(f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Path: f.repo,
+		Comment: &leapmuxv1.ReviewDraftComment{
+			Id:          saved.GetId(),
+			WorkspaceId: "ws-1",
+			Anchor: &leapmuxv1.ReviewCommentAnchor{
+				Target: &leapmuxv1.ReviewCommentAnchor_Artifact{
+					Artifact: &leapmuxv1.ArtifactAnchor{
+						ArtifactId:         "art-1",
+						ArtifactRevisionId: "rev-1",
+						ArtifactOrdinal:    1,
+						ArtifactTitle:      "Spec",
+					},
+				},
+			},
+			Body: "cross-family mutation",
+		},
+	})).code)
+
+	// Saving a comment whose prospective claim response exceeds the sender payload budget is refused.
+	smallWriter := &rejectingClaimWriter{testResponseWriter: newTestWriter(), budget: 256}
+	smallPayload, err := proto.Marshal(&leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-1",
+			Anchor: &leapmuxv1.ReviewCommentAnchor{
+				Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+					ChatMessage: &leapmuxv1.ChatMessageAnchor{
+						AgentId:    "agent-1",
+						AgentTitle: "Reviewer",
+						MessageSeq: 1,
+						QuoteExact: strings.Repeat("q", 512),
+					},
+				},
+			},
+			Body: "oversized for small transport budget",
+		},
+	})
+	require.NoError(t, err)
+	f.d.DispatchWith(t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure,
+		Payload: smallPayload,
+	}, smallWriter)
+	assert.Equal(t, codeInvalidArgument, f.refusal(smallWriter.testResponseWriter).code)
+}
+
+func TestClaimReviewDraftComments_ReleasesOnAnySendFailure(t *testing.T) {
+	t.Parallel()
+	f := newReviewFixture(t)
+	saved := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceSaveReviewDraftCommentProcedure, &leapmuxv1.SaveReviewDraftCommentRequest{
+		Comment: &leapmuxv1.ReviewDraftComment{
+			WorkspaceId: "ws-transport",
+			Anchor: &leapmuxv1.ReviewCommentAnchor{
+				Target: &leapmuxv1.ReviewCommentAnchor_ChatMessage{
+					ChatMessage: &leapmuxv1.ChatMessageAnchor{AgentId: "agent-1", AgentTitle: "Agent", MessageSeq: 1},
+				},
+			},
+			Body: "draft",
+		},
+	}), &leapmuxv1.SaveReviewDraftCommentResponse{}).GetComment()
+
+	// Non-ErrMessageRejected send failure (e.g. ErrTransportGone) still releases the claim immediately.
+	goneWriter := &rejectingClaimWriter{
+		testResponseWriter: newTestWriter(),
+		budget:             contracts.MaxMessageSize,
+		sendErr:            channel.ErrTransportGone,
+	}
+	gonePayload, err := proto.Marshal(&leapmuxv1.ClaimReviewDraftCommentsRequest{
+		WorkspaceId: "ws-transport",
+		AgentId:     "agent-1",
+		Ids:         []string{saved.GetId()},
+	})
+	require.NoError(t, err)
+	f.d.DispatchWith(t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure,
+		Payload: gonePayload,
+	}, goneWriter)
+
+	// Immediate follow-up claim succeeds rather than waiting 60s for claim expiry.
+	retryClaim := decodeResponse(t, f.call(leapmuxv1connect.WorkerGitServiceClaimReviewDraftCommentsProcedure, &leapmuxv1.ClaimReviewDraftCommentsRequest{
+		WorkspaceId: "ws-transport",
+		AgentId:     "agent-1",
+		Ids:         []string{saved.GetId()},
+	}), &leapmuxv1.ClaimReviewDraftCommentsResponse{})
+	assert.NotEmpty(t, retryClaim.GetClaimId())
+	f.release(retryClaim.GetClaimId())
 }

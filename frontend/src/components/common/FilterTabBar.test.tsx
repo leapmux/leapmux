@@ -176,4 +176,30 @@ describe('filter tab bar (FilterTabBar)', () => {
     expect(getByTestId('files-filter-branch-count')).toHaveTextContent('12')
     expect(getByTestId('files-filter-changes-count')).toHaveTextContent('0')
   })
+
+  it('preserves tab button DOM identity and focus when counts refresh with new tab object literals', () => {
+    const [branchCount, setBranchCount] = createSignal(2)
+    const { getByTestId } = render(() => (
+      <FilterTabBar
+        tabs={[
+          { key: 'all', label: 'All' },
+          { key: 'branch', label: 'Branch', count: branchCount() },
+          { key: 'changes', label: 'Changes', count: 1 },
+        ]}
+        active="branch"
+        onSelect={() => {}}
+        ariaLabel="Filter files"
+        panelId="panel-counts"
+        tabTestId={key => `files-filter-${key}`}
+      />
+    ))
+    const branchBtn = getByTestId('files-filter-branch')
+    branchBtn.focus()
+    expect(document.activeElement).toBe(branchBtn)
+
+    setBranchCount(5)
+    expect(getByTestId('files-filter-branch')).toBe(branchBtn)
+    expect(getByTestId('files-filter-branch-count')).toHaveTextContent('5')
+    expect(document.activeElement).toBe(branchBtn)
+  })
 })

@@ -1046,6 +1046,27 @@ func TestGitReviewSend_MultiChunkFailureDefersDeletionAndRetriesCleanly(t *testi
 	assert.Empty(t, w.claims)
 }
 
+func TestGitReview_SendClaimsAllChunksBeforeDeliveringFirst(t *testing.T) {
+	origPartition := reviewPartitionChunks
+	reviewPartitionChunks = func(comments []*leapmuxv1.ReviewDraftComment) [][]*leapmuxv1.ReviewDraftComment {
+		return reviewmessage.PartitionChunksWithLimits(comments, 220, 10)
+	}
+	t.Cleanup(func() { reviewPartitionChunks = origPartition })
+
+	w := newReviewWorker()
+	w.comments = []*leapmuxv1.ReviewDraftComment{
+		makeCLIDiffComment("comment-1", "b.go", 1, 1, newSide, "b", strings.Repeat("second ", 20)),
+		makeCLIDiffComment("comment-2", "a.go", 1, 1, newSide, "a", strings.Repeat("first ", 20)),
+	}
+	// Pre-claim chunk 2's comment ("b.go" sorts after "a.go") so chunk 2 fails claim.
+	w.claims["comment-1"] = "foreign-claim"
+	startReviewWorker(t, w)
+
+	runReview(t, "send", reviewAgent).requireFailure(t, cli.CodeConflict)
+	assert.Empty(t, w.texts, "chunk 1 must not be delivered when chunk 2 fails claim")
+	assert.Equal(t, map[string]string{"comment-1": "foreign-claim"}, w.claims, "chunk 1 claim was released")
+}
+
 func TestWorkerPaths(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -11,7 +11,7 @@ import { workerFile, workerGit } from '~/api/workerRpc'
 import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
-import { GetGitFileMetadataResponseSchema, GitFileRef, ReadGitFileResponseSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
+import { GetGitFileMetadataResponseSchema, GitFileRef, ReadGitFileResponseSchema, ReviewCommentAnchorSchema, ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { ChannelError } from '~/lib/channelError'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { deferred } from '~/test-support/async'
@@ -40,13 +40,23 @@ vi.mock('~/context/PreferencesContext', () => ({
 
 /** What the selection toolbar of the shown view can do, without a real selection. */
 let selection: () => SelectionComment | undefined
-let lastTextComposer: unknown
+let lastTextComposer: {
+  target: { lines: { startLine: number, endLine: number } }
+  value: () => string
+  onChange: (text: string) => void
+} | undefined
+let lastTextDraftComments: readonly { id: string, body: string }[] | undefined
 let lastDiffComposer: unknown
 vi.mock('./TextFileView', () => ({
-  TextFileView: (props: { content: Uint8Array, activeComposer?: unknown }) => {
+  TextFileView: (props: {
+    content: Uint8Array
+    activeComposer?: typeof lastTextComposer
+    draftComments?: readonly { id: string, body: string }[]
+  }) => {
     selection = useContext(SelectionCommentContext)!
     createEffect(() => {
       lastTextComposer = props.activeComposer
+      lastTextDraftComments = props.draftComments
     })
     return (
       <div>
@@ -980,5 +990,91 @@ describe('a comment on selected lines', () => {
   it('distinguishes known-clean null gitFileStatus from unavailable undefined for binary diffs against HEAD', async () => {
     await renderViewer({ mode: 'unified-diff', diffBase: 'head-vs-working', filePath: '/repo/data.zip', status: () => null })
     expect(screen.getByTestId('binary-diff-indicator')).toHaveTextContent('Binary file data.zip matches HEAD.')
+  })
+
+  it('refuses file_quote in diff and working text views where FloatingCommentOverlay is not mounted', async () => {
+    const draftsStore = makeDraftCommentsStore()
+    await renderViewer({ mode: 'working', draftsStore })
+    const started = selection()?.start({
+      kind: 'file_quote',
+      quoteExact: 'line 1',
+      quotePrefix: '',
+      quoteSuffix: '',
+      quotedHunk: 'line 1',
+    })
+    expect(started).toBe(false)
+    expect(toast.showWarnToast).toHaveBeenCalledWith('Select lines to comment on this view.')
+  })
+
+  it('preserves unsaved composer text when selecting a new line range', async () => {
+    const draftsStore = makeDraftCommentsStore()
+    await renderViewer({ mode: 'working', draftsStore })
+    expect(selection()?.start({
+      kind: 'file_lines',
+      lines: { startLine: 1, endLine: 1 },
+      quotedHunk: 'first',
+    })).toBe(true)
+    await shown()
+
+    expect(lastTextComposer?.target.lines).toEqual({ startLine: 1, endLine: 1 })
+    lastTextComposer!.onChange('Unsaved review note')
+    expect(lastTextComposer!.value()).toBe('Unsaved review note')
+
+    // Retargeting to line 2 keeps unsaved text intact instead of clearing composerBody.
+    expect(selection()?.start({
+      kind: 'file_lines',
+      lines: { startLine: 2, endLine: 2 },
+      quotedHunk: 'second',
+    })).toBe(true)
+    await shown()
+    expect(lastTextComposer?.target.lines).toEqual({ startLine: 2, endLine: 2 })
+    expect(lastTextComposer?.value()).toBe('Unsaved review note')
+  })
+
+  it('passes fileDiff comments to Working view and renders fileLines comments in Diff view', async () => {
+    const diffComment = reviewDraft({
+      id: 'c-diff-visible',
+      body: 'Diff comment visible in working',
+      anchor: create(ReviewCommentAnchorSchema, {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'notes.txt',
+            workingDir: '/repo',
+            side: ReviewCommentSide.NEW,
+            newStartLine: 1,
+            newEndLine: 1,
+          },
+        },
+      }),
+    })
+    const linesComment = reviewDraft({
+      id: 'c-lines-visible',
+      body: 'Lines comment visible in diff',
+      anchor: create(ReviewCommentAnchorSchema, {
+        target: {
+          case: 'fileLines',
+          value: {
+            filePath: 'notes.txt',
+            workingDir: '/repo',
+            startLine: 1,
+            endLine: 1,
+          },
+        },
+      }),
+    })
+    const draftsStore = makeDraftCommentsStore([
+      { workerId: 'one', comment: diffComment },
+      { workerId: 'one', comment: linesComment },
+    ])
+    const viewer = await renderViewer({ mode: 'working', draftsStore })
+    await shown()
+    expect(lastTextDraftComments?.map(c => c.id)).toEqual(['c-diff-visible', 'c-lines-visible'])
+
+    viewer.setMode('unified-diff')
+    await shown()
+    await settleWorkerReplies()
+    expect(screen.getByText('Diff comment visible in working')).toBeInTheDocument()
+    expect(screen.getByText('Lines comment visible in diff')).toBeInTheDocument()
   })
 })

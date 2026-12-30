@@ -1025,4 +1025,188 @@ describe('createDraftCommentsStore', () => {
       }
     })
   })
+
+  it('classifies metadata-only application/octet-stream attachments as binary and warns for binary-incapable providers', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const binaryDraft = makeDraft('d-bin', {
+          workspaceId: 'ws-1',
+          filename: 'archive.bin',
+          mimeType: 'application/octet-stream',
+          sizeBytes: 2048n,
+          data: new Uint8Array(),
+        })
+        listDrafts.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [binaryDraft] }))
+
+        const store = createDraftCommentsStore({
+          workspaceId: () => 'ws-1',
+          isWorkspaceArchived: () => false,
+          tabs: () => [makeAgentTab('ag-1', 'w1', 'ws-1', 'Claude', { agentProvider: AgentProvider.CLAUDE_CODE })],
+          activeTab: () => null,
+          visibleAgentIds: () => new Set(),
+          onlineWorkerIds: () => new Set(['w1']),
+          acceptsComposerText: () => true,
+          checkoutOf: () => '/repo',
+        })
+        await settle()
+
+        const target = store.writableAgents()[0]!
+        const warnings = store.unsupportedAttachmentsFor(target)
+        expect(warnings.length).toBeGreaterThan(0)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('preserves pendingSent across workspace switches, prunes succeeded claims on partial delete failure, and joins concurrent sends', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const d1 = makeDraft('d1', { workspaceId: 'ws-1', filePath: 'a.ts' })
+        const [wsId, setWsId] = createSignal('ws-1')
+        const [tabs, setTabs] = createSignal([makeAgentTab('ag-1', 'w1', 'ws-1')])
+
+        let stillPresentOnServer = true
+        listDrafts.mockImplementation(async (_w, req) => {
+          if (req.workspaceId === 'ws-2')
+            return create(ListReviewDraftCommentsResponseSchema, { comments: [] })
+          return create(ListReviewDraftCommentsResponseSchema, { comments: stillPresentOnServer ? [d1] : [] })
+        })
+
+        const sendGate = deferred<ReturnType<typeof create<typeof EnqueueAgentInputResponseSchema>>>()
+        claimDrafts.mockResolvedValue(create(ClaimReviewDraftCommentsResponseSchema, {
+          claimId: 'claim-1',
+          comments: [d1],
+          inputIds: ['in-1', 'in-2', 'in-3'],
+        }))
+        enqueue.mockReturnValueOnce(sendGate.promise)
+        deleteDrafts.mockRejectedValueOnce(new Error('transient worker drop'))
+
+        const store = createDraftCommentsStore({
+          workspaceId: wsId,
+          isWorkspaceArchived: () => false,
+          tabs,
+          activeTab: () => tabs()[0]!,
+          visibleAgentIds: () => new Set(['ag-1']),
+          onlineWorkerIds: () => new Set(['w1']),
+          acceptsComposerText: () => true,
+          checkoutOf: () => '/repo',
+        })
+        await settle()
+
+        // Concurrent sends to the same target without an ID filter join the same in-flight promise.
+        const first = store.sendDrafts({ agentId: 'ag-1', workerId: 'w1' })
+        const second = store.sendDrafts({ agentId: 'ag-1', workerId: 'w1' })
+        expect(second).toBe(first)
+        sendGate.resolve(create(EnqueueAgentInputResponseSchema, { acceptedSeq: 1n }))
+        await expect(first).resolves.toBe(1)
+        expect(store.draftCount()).toBe(0)
+
+        // Switching to ws-2 and back to ws-1 keeps d1 hidden and retries deletion on return.
+        setTabs([makeAgentTab('ag-2', 'w1', 'ws-2')])
+        setWsId('ws-2')
+        await settle()
+
+        deleteDrafts.mockImplementationOnce(async () => {
+          stillPresentOnServer = false
+          return { $typeName: 'leapmux.v1.DeleteReviewDraftCommentsResponse' } as never
+        })
+        setTabs([makeAgentTab('ag-1', 'w1', 'ws-1')])
+        setWsId('ws-1')
+        await settle()
+        expect(store.draftCount()).toBe(0)
+        expect(stillPresentOnServer).toBe(false)
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('cycles through inputIds when sendAgentInput returns held: false and rejects when all three are removed', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const d1 = makeDraft('d1', { workspaceId: 'ws-1' })
+        listDrafts.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [d1] }))
+        claimDrafts.mockResolvedValue(create(ClaimReviewDraftCommentsResponseSchema, {
+          claimId: 'claim-held',
+          comments: [d1],
+          inputIds: ['id-1', 'id-2', 'id-3'],
+        }))
+        enqueue.mockResolvedValue(create(EnqueueAgentInputResponseSchema, { existingInputMissing: true }))
+
+        const store = createDraftCommentsStore({
+          workspaceId: () => 'ws-1',
+          isWorkspaceArchived: () => false,
+          tabs: () => [makeAgentTab('ag-1', 'w1', 'ws-1')],
+          activeTab: () => null,
+          visibleAgentIds: () => new Set(),
+          onlineWorkerIds: () => new Set(['w1']),
+          acceptsComposerText: () => true,
+          checkoutOf: () => '/repo',
+        })
+        await settle()
+
+        await expect(store.sendDrafts({ agentId: 'ag-1', workerId: 'w1' }))
+          .rejects
+          .toThrow('Somebody removed this message from the input queue of the agent.')
+        expect(enqueue).toHaveBeenCalledTimes(3)
+        expect(releaseDrafts).toHaveBeenCalledWith('w1', { claimId: 'claim-held' })
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('claims every chunk upfront before delivering chunk 1 and aborts with zero deliveries if chunk 2 claim fails', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const d1 = makeDraft('d1', {
+          workspaceId: 'ws-1',
+          filePath: 'a.ts',
+          filename: 'a1.bin',
+          mimeType: 'application/octet-stream',
+          sizeBytes: BigInt(6 * 1024 * 1024),
+          data: new Uint8Array(),
+        })
+        const d2 = makeDraft('d2', {
+          workspaceId: 'ws-1',
+          filePath: 'b.ts',
+          filename: 'a2.bin',
+          mimeType: 'application/octet-stream',
+          sizeBytes: BigInt(6 * 1024 * 1024),
+          data: new Uint8Array(),
+        })
+        listDrafts.mockResolvedValue(create(ListReviewDraftCommentsResponseSchema, { comments: [d1, d2] }))
+        claimDrafts
+          .mockResolvedValueOnce(create(ClaimReviewDraftCommentsResponseSchema, {
+            claimId: 'claim-c1',
+            comments: [d1],
+            inputIds: ['c1-1', 'c1-2', 'c1-3'],
+          }))
+          .mockRejectedValueOnce(new Error('chunk 2 locked'))
+
+        const store = createDraftCommentsStore({
+          workspaceId: () => 'ws-1',
+          isWorkspaceArchived: () => false,
+          tabs: () => [makeAgentTab('ag-1', 'w1', 'ws-1')],
+          activeTab: () => null,
+          visibleAgentIds: () => new Set(),
+          onlineWorkerIds: () => new Set(['w1']),
+          acceptsComposerText: () => true,
+          checkoutOf: () => '/repo',
+        })
+        await settle()
+
+        await expect(store.sendDrafts({ agentId: 'ag-1', workerId: 'w1' })).rejects.toThrow('chunk 2 locked')
+        expect(enqueue).not.toHaveBeenCalled()
+        expect(releaseDrafts).toHaveBeenCalledWith('w1', { claimId: 'claim-c1' })
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
 })

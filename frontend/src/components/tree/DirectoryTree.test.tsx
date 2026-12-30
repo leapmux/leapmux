@@ -4466,4 +4466,35 @@ describe('DirectoryTree directory reveal', () => {
     setStorageAccount(currentAccount, { newSession: true })
     await waitFor(() => expect(callCount).toBeGreaterThan(beforeCalls))
   })
+
+  it('allows collapsing an auto-expanded directory and resets when autoExpandPaths changes', async () => {
+    listDirectory.mockImplementation(async (_workerId: string, req: { path: string }) => {
+      if (req.path === '/repo-auto')
+        return oneListing([makeDirFixture('/repo-auto/src', 'src')])
+      if (req.path === '/repo-auto/src')
+        return oneListing([entry('/repo-auto/src', 'main.ts')])
+      return oneListing([])
+    })
+    const [autoExpand, setAutoExpand] = createSignal<ReadonlySet<string>>(new Set(['/repo-auto/src']))
+    render(() => (
+      <DirectoryTree
+        workerId="w1"
+        gitStatusStore={gitStatusStore}
+        rootPath="/repo-auto"
+        showFiles
+        autoExpandPaths={autoExpand()}
+        selectedPath=""
+        onSelect={() => {}}
+      />
+    ))
+    await waitFor(() => expect(rowFor('main.ts')).toBeTruthy())
+
+    // Clicking the auto-expanded folder collapses it despite remaining in autoExpandPaths.
+    fireEvent.click(rowFor('src')!)
+    await waitFor(() => expect(rowFor('main.ts')).toBeUndefined())
+
+    // Updating autoExpandPaths clears the manual collapse override so the folder re-expands.
+    setAutoExpand(new Set(['/repo-auto/src']))
+    await waitFor(() => expect(rowFor('main.ts')).toBeTruthy())
+  })
 })

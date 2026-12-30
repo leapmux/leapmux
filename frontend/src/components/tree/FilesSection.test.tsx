@@ -1275,4 +1275,66 @@ describe('FilesSection Changes sub-filter and inline search', () => {
     fireEvent.click(row)
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith('/repo/frontend/src/app.ts', 'all')
   })
+
+  it('re-runs All-tab globFiles search when FilesSectionHandle.refresh() is called', async () => {
+    vi.useFakeTimers()
+    vi.mocked(workerFile.globFiles)
+      .mockRejectedValueOnce(new Error('temporary error'))
+      .mockResolvedValueOnce({ paths: ['src/found.ts'], truncated: false } as never)
+
+    const { handle } = renderSection([])
+    const input = screen.getByTestId('files-search-input') as HTMLInputElement
+    fireEvent.input(input, { target: { value: 'found' } })
+    await vi.advanceTimersByTimeAsync(180)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(workerFile.globFiles).toHaveBeenCalledTimes(1)
+
+    handle().refresh()
+    await vi.advanceTimersByTimeAsync(180)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(workerFile.globFiles).toHaveBeenCalledTimes(2)
+    expect(screen.getByTestId('files-flat-list-item')).toHaveTextContent('src/found.ts')
+  })
+
+  it('clamps non-Git folder state to All and preserves persisted flat viewMode across directoryReveal', async () => {
+    const [reveal, setReveal] = createSignal<DirectoryRevealRequest | undefined>(undefined)
+    const [inGitRepo, setInGitRepo] = createSignal(true)
+    let sectionHandle: FilesSectionHandle | undefined
+    const baseStore = fakeGitStore(FILES)
+    const store = {
+      ...baseStore,
+      focusedState: () => (inGitRepo() ? baseStore.focusedState() : undefined),
+    }
+    render(() => (
+      <FilesSection
+        workerId={WORKER_ID}
+        workingDir={WORKING_DIR}
+        homeDir="/home/alice"
+        flavor="posix"
+        fileTreePath={WORKING_DIR}
+        onFileSelect={() => {}}
+        gitStatusStore={store}
+        hasActiveFileTab={false}
+        directoryReveal={reveal()}
+        ref={(h) => { sectionHandle = h }}
+      />
+    ))
+
+    // Switch to Changes + Flat List, then trigger directoryReveal -> view switches to tree transiently without overwriting storage.
+    fireEvent.click(screen.getByTestId('files-filter-changes'))
+    sectionHandle!.setViewMode('flat')
+    expect(sectionHandle!.viewMode()).toBe('flat')
+    const storageKey = `${PREFIX_FILES_VIEW_MODE}${WORKER_ID}:${WORKING_DIR}`
+    expect(localStorageGet(storageKey)).toBe('flat')
+
+    setReveal({ path: '/repo/src', nonce: 1 })
+    await waitFor(() => expect(sectionHandle!.viewMode()).toBe('tree'))
+    expect(localStorageGet(storageKey)).toBe('flat')
+
+    // Switching the store out of a Git repo clamps isFiltered() to false so non-Git folders never stall.
+    setInGitRepo(false)
+    expect(sectionHandle!.isFiltered()).toBe(false)
+  })
 })

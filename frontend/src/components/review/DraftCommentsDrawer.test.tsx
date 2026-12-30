@@ -291,4 +291,30 @@ describe('DraftCommentsDrawer', () => {
     expect(onJump).toHaveBeenCalledWith(onlyFileDraft[0])
     expect(onClose).toHaveBeenCalledOnce()
   })
+
+  it('clears editingId when the edited comment is deleted externally so Escape closes the drawer', () => {
+    const { store, setList } = makeFakeStore()
+    const onClose = vi.fn()
+
+    render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={store}>
+          <DraftCommentsDrawer
+            open
+            workspaceId="ws-1"
+            onClose={onClose}
+            onJump={vi.fn()}
+          />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+
+    fireEvent.click(screen.getAllByTestId('draft-drawer-edit')[0]!)
+    expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
+
+    // Externally remove the comment being edited.
+    setList(prev => prev.filter(e => e.comment.id !== 'c-diff'))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+  })
 })
