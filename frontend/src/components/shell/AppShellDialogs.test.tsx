@@ -838,6 +838,7 @@ describe('AppShellDialogs close tree and child dialogs', () => {
     dialogs.commandPalette?.open({
       content: {
         approvals: [],
+        history: [],
         workspaces: [],
         tabs: [],
         memory: [],

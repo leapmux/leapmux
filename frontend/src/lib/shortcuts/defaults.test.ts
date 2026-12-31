@@ -208,15 +208,15 @@ describe('default keybindings', () => {
     expect(COMMAND_DEFAULT_WHEN['app.showNavigationHistory']).toBe('!dialogOpen')
   })
 
-  it('orders $mod+Shift+f precedence cleanly across launcher, non-mac terminal.find, and Global Search, and preserves app.findInPane across user rebinding', () => {
+  it('orders $mod+Shift+f precedence cleanly across non-mac terminal.find, launcher, and Global Search, and preserves app.findInPane across user rebinding', () => {
     const shiftF = WORKSPACE_KEYBINDINGS.filter(b => b.key === '$mod+Shift+f')
     expect(shiftF.map(b => b.command)).toEqual([
-      'app.toggleLauncherFullView',
       'terminal.find',
+      'app.toggleLauncherFullView',
       'app.openGlobalSearch',
     ])
 
-    const termFind = shiftF[1]!
+    const termFind = shiftF[0]!
     const globalSearch = shiftF[2]!
     expect(canSatisfyWhen(termFind.when, { terminalFocused: true, platform: 'linux', dialogOpen: false })).toBe(true)
     expect(canSatisfyWhen(termFind.when, { terminalFocused: true, platform: 'mac', dialogOpen: false })).toBe(false)
