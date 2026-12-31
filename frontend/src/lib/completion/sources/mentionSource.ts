@@ -12,7 +12,7 @@ import { onCleanup } from 'solid-js'
 import { workerFile } from '~/api/workerRpc'
 import { FindFilesRequestSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { formatLeapMuxMentionHref, formatMentionMarkdown, mentionDisplayLabel } from '~/lib/mentions/mentionUri'
-import { detectFlavor, resolvePath, toPosixSeparators } from '~/lib/paths'
+import { basename, detectFlavor, isFilesystemPath, resolvePath, toPosixSeparators } from '~/lib/paths'
 import { fuzzyRank } from '../fuzzyRank'
 import { loadAgentCommands } from './skillSource'
 
@@ -96,6 +96,16 @@ function scopeMatchesKind(scope: string | undefined, kind: MentionKind): boolean
   return scope === kind
 }
 
+// Keep the full path for matching and insertion. In a suggestion the
+// checkout folder is more useful than the first directories of a long path.
+function mentionDetail({ kind, detail }: CompletionMentionEntity): string | undefined {
+  if (isFilesystemPath(detail) && (kind === 'agent' || kind === 'tab' || kind === 'terminal' || kind === 'browser'
+    || kind === 'worktree' || kind === 'branch' || kind === 'dir' || kind === 'file')) {
+    return basename(detail) || detail
+  }
+  return detail
+}
+
 function buildMentionItem(
   entity: CompletionMentionEntity,
   score: number,
@@ -127,7 +137,7 @@ function buildMentionItem(
     id: href,
     trigger: 'mention',
     label: displayLabel,
-    detail: entity.detail,
+    detail: mentionDetail(entity),
     badge: entity.badge ?? entity.kind,
     iconKind: entity.kind,
     insertText: `${insertText} `,

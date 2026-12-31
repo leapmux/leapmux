@@ -6,9 +6,8 @@ import type {
   MentionCategoryFilter,
 } from './types'
 import { createSignal } from 'solid-js'
-import { KEY_COMPLETION_SKIN_TONE, localStorageGet, localStorageSet, onStorageAccountChange } from '~/lib/browserStorage'
 import { isMac } from '~/lib/shortcuts/platform'
-import { registerTestResetHook } from '~/lib/testResetHooks'
+import { setSkinTone, skinTone, subscribeSkinToneChange } from './skinTone'
 
 export interface CompletionQueryArgs {
   publishPartial?: ((result: CompletionSourceResult) => void) | undefined
@@ -75,19 +74,6 @@ function tokenKey(match: CompletionMatch): string {
   return `${match.trigger}:${match.from}:${match.prefix}${match.scope ? `${match.scope}:` : ''}${match.query}`
 }
 
-const [toneVersion, refreshTone] = createSignal(0, { equals: false })
-function observeToneAccount(): void {
-  onStorageAccountChange(() => refreshTone(0))
-}
-observeToneAccount()
-registerTestResetHook(observeToneAccount, 'afterStorageAccount')
-
-function skinTone(): number {
-  toneVersion()
-  const raw = localStorageGet<number>(KEY_COMPLETION_SKIN_TONE)
-  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 5 ? raw : 0
-}
-
 export function createCompletionController(opts: CompletionControllerOptions): CompletionController {
   const [match, setMatch] = createSignal<CompletionMatch | null>(null)
   const [resolvedItems, setItems] = createSignal<readonly CompletionItem[]>([])
@@ -100,6 +86,7 @@ export function createCompletionController(opts: CompletionControllerOptions): C
   const [hasArrowed, setHasArrowed] = createSignal(false)
   const [mentionCategory, setMentionCategoryRaw] = createSignal<MentionCategoryFilter>('all')
 
+  let unsubscribeTone: (() => void) | undefined
   let requestSeq = 0
   let activeAbort: AbortController | undefined
   let dismissedKey: string | null = null
@@ -112,6 +99,8 @@ export function createCompletionController(opts: CompletionControllerOptions): C
 
   const close = () => {
     cancelInFlight()
+    unsubscribeTone?.()
+    unsubscribeTone = undefined
     requestSeq++
     setMatch(null)
     setItems([])
@@ -243,6 +232,16 @@ export function createCompletionController(opts: CompletionControllerOptions): C
       pinnedItemId = undefined
     }
 
+    if (prev?.trigger !== next.trigger) {
+      unsubscribeTone?.()
+      unsubscribeTone = next.trigger === 'emoji'
+        ? subscribeSkinToneChange(() => {
+            const current = match()
+            if (current)
+              runResolve(current)
+          })
+        : undefined
+    }
     setMatch(next)
     runResolve(next)
   }
@@ -270,15 +269,6 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     setMentionCategoryRaw(category)
     const current = match()
     if (current && current.trigger === 'mention')
-      runResolve(current)
-  }
-
-  const setSkinTone = (tone: number) => {
-    const clamped = Math.max(0, Math.min(5, Math.trunc(tone)))
-    localStorageSet(KEY_COMPLETION_SKIN_TONE, clamped)
-    refreshTone(0)
-    const current = match()
-    if (current && current.trigger === 'emoji')
       runResolve(current)
   }
 

@@ -102,6 +102,8 @@ export function insertMentionOrTextAt(
   view.dispatch(closeHistory(tr).scrollIntoView())
 }
 
+export type EditorInsert = (text: string, mode?: 'inline' | 'prepend' | 'replaceSelection') => boolean
+
 /** Options for setting up the ref callbacks exposed to the parent component. */
 export interface EditorRefHandlersOptions {
   editor: Editor
@@ -112,7 +114,7 @@ export interface EditorRefHandlersOptions {
   sendRef?: (send: () => void | Promise<void>) => void
   focusRef?: (focus: () => void) => void
   contentRef?: (get: () => string, set: (text: string) => boolean) => void
-  insertRef?: (insert: (text: string, mode?: 'inline' | 'prepend') => boolean) => void
+  insertRef?: (insert: EditorInsert) => void
   handleSend: () => void | Promise<void>
 }
 
@@ -191,12 +193,18 @@ export function setupEditorRefHandlers(opts: EditorRefHandlersOptions): void {
     catch { /* editor may not be ready */ }
   })
 
-  opts.insertRef?.((text: string, mode?: 'inline' | 'prepend') => {
+  opts.insertRef?.((text, mode) => {
     try {
       editor.action((ctx: Ctx) => {
         const view = ctx.get(editorViewCtx)
-        view.focus()
-        insertMentionOrTextAt(view, text, { mode })
+        if (mode === 'replaceSelection') {
+          // Insert the exact text at the saved selection, without the spacing used for mentions.
+          view.dispatch(closeHistory(view.state.tr.insertText(text)).scrollIntoView())
+        }
+        else {
+          view.focus()
+          insertMentionOrTextAt(view, text, { mode })
+        }
       })
       return true
     }

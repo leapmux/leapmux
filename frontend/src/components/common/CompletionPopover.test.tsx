@@ -1,4 +1,7 @@
-import type { CompletionSourceResult } from '~/lib/completion/types'
+import type { CompletionItem, CompletionSourceResult } from '~/lib/completion/types'
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
@@ -7,11 +10,80 @@ import { AgentCommandSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createCompletionController } from '~/lib/completion/controller'
 import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubRect } from '~/test-support/clipStub'
+import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { CompletionPopover } from './CompletionPopover'
 
 describe('CompletionPopover', () => {
   afterEach(() => {
     document.body.innerHTML = ''
+  })
+
+  it('separates fixed controls from results and enlarges glyph previews', () => {
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'CompletionPopover.css.ts'), 'utf8')
+    expect(extractStyleCallBlock(source, 'categoryBar')).toContain('borderBottom: \'1px solid var(--border)\'')
+    expect(extractStyleCallBlock(source, 'footer')).toContain('borderTop: \'1px solid var(--border)\'')
+    const glyph = extractStyleCallBlock(source, 'leadingGlyph')
+    expect(glyph).toContain('fontSize: \'19px\'')
+    expect(glyph).toContain('width: \'24px\'')
+    expect(glyph).toContain('height: \'24px\'')
+  })
+
+  it('groups adjacent mentions without changing their option IDs, order or selection', () => {
+    const kinds = ['file', 'dir', 'agent', 'workspace', 'skill', 'memory', 'branch', 'file'] as const
+    const items: CompletionItem[] = kinds.map((kind, i) => ({
+      id: String(i),
+      label: `${kind}${i}`,
+      trigger: 'mention',
+      iconKind: kind,
+      insertText: kind,
+    }))
+    const ctrl = createCompletionController({ getTarget: () => ({}), resolve: () => ({ items }) })
+    render(() => <CompletionPopover controller={ctrl} listboxId="grouped" anchorRect={() => null} onAccept={vi.fn()} />)
+    const match = { trigger: 'mention', prefix: '@', query: '', from: 0, to: 1 } as const
+    ctrl.updateMatch(match)
+    const headers = () => screen.queryAllByTestId('completion-section').map(node => node.textContent)
+    expect(headers()).toEqual(['Files', 'Tabs & Agents', 'Workspaces', 'Skills', 'Memory', 'Branches', 'Files'])
+    expect(screen.getAllByRole('option').map(row => row.id)).toEqual(items.map(item => `grouped-opt-${item.id}`))
+    ctrl.moveSelection(2)
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('agent2')
+    expect(screen.getByTestId('completion-footer')).toHaveTextContent('Categories')
+    ctrl.setMentionCategory('files')
+    expect(headers()).toEqual([])
+    ctrl.setMentionCategory('all')
+    ctrl.updateMatch({ ...match, scope: 'file' })
+    expect(headers()).toEqual([])
+    expect(screen.getByTestId('completion-footer')).not.toHaveTextContent('Categories')
+  })
+
+  it('highlights fuzzy runs inside labels and shows the insertion keys for each trigger', () => {
+    const ctrl = createCompletionController({
+      getTarget: () => ({}),
+      resolve: ({ match }) => ({
+        items: [{
+          id: 'one',
+          trigger: match.trigger,
+          label: match.trigger === 'emoji' ? ':wave:' : match.trigger === 'skill' ? '/release' : '&RightArrow;',
+          matchIndices: match.trigger === 'emoji' ? [0, 2, 3] : undefined,
+          argumentHint: match.trigger === 'skill' ? '[version]' : undefined,
+          insertText: '',
+        }],
+      }),
+    })
+    render(() => <CompletionPopover controller={ctrl} listboxId="highlight" anchorRect={() => null} onAccept={vi.fn()} />)
+    const matches = () => Array.from(screen.getByRole('option').querySelectorAll('strong'), part => part.textContent)
+    const keys = () => Array.from(screen.getByTestId('completion-footer').querySelectorAll('kbd'), key => key.textContent)
+    ctrl.updateMatch({ trigger: 'emoji', query: 'wve', prefix: ':', from: 0, to: 4 })
+    expect(matches()).toEqual(['w', 've'])
+    expect(screen.getByRole('option')).toHaveAccessibleName(':wave:')
+    expect(keys()).toEqual(['↑↓', 'Tab', 'Esc'])
+    ctrl.updateMatch({ trigger: 'character', query: 'arrow', prefix: '&', from: 0, to: 6 })
+    expect(matches()).toEqual(['Arrow'])
+    expect(keys()).toEqual(['↑↓', 'Tab', 'Esc'])
+    ctrl.updateMatch({ trigger: 'skill', query: 'rel', prefix: '/', from: 0, to: 4 })
+    expect(matches()).toEqual(['rel'])
+    expect(screen.getByRole('option')).toHaveAccessibleName('/release [version]')
+    expect(screen.getByRole('option')).toHaveTextContent('[version]')
+    expect(keys()).toEqual(['↑↓', 'Tab', '↵', 'Esc'])
   })
 
   it('mounts as a DOM descendant (no Portal), preserves focus on mousedown, enforces 2px pointermove threshold, and renders category pills + skin-tone picker', () => {
@@ -56,7 +128,7 @@ describe('CompletionPopover', () => {
     expect(screen.getByTestId('completion-footer').textContent).toContain('More skills may appear after launch')
 
     const footer = screen.getByTestId('completion-footer')
-    expect(Array.from(footer.querySelectorAll('kbd'), key => key.textContent)).toEqual(['↑↓', 'Tab', 'Esc'])
+    expect(Array.from(footer.querySelectorAll('kbd'), key => key.textContent)).toEqual(['↑↓', 'Tab', '↵', 'Esc', expect.stringMatching(/^(Alt\+|⌥)←→$/)])
     expect(footer).toHaveTextContent(/Navigate.*Insert.*Dismiss/)
 
     // mousedown prevents default so editor focus is preserved.

@@ -28,7 +28,7 @@ export interface CompletionProsePluginOptions {
   listboxId: string
   getConfig: () => CompletionConfig | undefined
   getAutoReplaceEnabled: () => boolean
-  onAnchorRect: (rect: PopoverAnchorRect | null) => void
+  onAnchorRef: (measure: () => PopoverAnchorRect | null) => void
   onAcceptRef?: (fn: (item: CompletionItem) => void) => void
 }
 
@@ -189,6 +189,13 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
       syncComboboxAria(view, opts.controller, opts.listboxId)
     }
 
+    // The composer can wrap its actions after the transaction that moved
+    // the caret. Measure the current line each time the popover positions itself.
+    opts.onAnchorRef(() => {
+      const match = opts.controller.match()
+      return activeView && match ? caretAnchorRect(activeView, activeBlockStart + match.from) : null
+    })
+
     opts.onAcceptRef?.((item) => {
       if (activeView)
         acceptItem(activeView, item)
@@ -198,7 +205,6 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
       const config = opts.getConfig()
       if (!config || config.active?.() === false || view.composing || isCaretInSuppressedContext(view)) {
         opts.controller.updateMatch(null)
-        opts.onAnchorRect(null)
         syncComboboxAria(view, opts.controller, opts.listboxId)
         return
       }
@@ -223,10 +229,6 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
           void loadEmojiDataset().catch(() => {})
         else if (match.trigger === 'character')
           void loadEntityDataset().catch(() => {})
-        opts.onAnchorRect(caretAnchorRect(view, blockStart + match.from))
-      }
-      else {
-        opts.onAnchorRect(null)
       }
 
       opts.controller.updateMatch(match)

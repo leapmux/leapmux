@@ -1,4 +1,5 @@
-import type { CompletionItem, CompletionMatch, CompletionSourceResult } from '../types'
+import type { CompletionMatch, CompletionSourceResult } from '../types'
+import type { EmojiDataset } from '../unicodeLoader'
 import type { EmojiRecord } from '~/generated/unicode/emojiData'
 import { KEY_COMPLETION_EMOJI_FRECENCY } from '~/lib/browserStorage'
 import { frecencyBoost, readFrecency, recordUsage } from '../frecency'
@@ -32,15 +33,37 @@ export function resolveExactEmojiShortcodeSync(shortcode: string, skinTone = 0):
 
 const MAX_EMOJI_RESULTS = 24
 
-export async function resolveEmojiCompletions(
-  match: CompletionMatch,
-  skinTone: number,
-): Promise<CompletionSourceResult> {
-  const dataset = await loadEmojiDataset()
-  const query = match.query.toLowerCase()
+/** Recent usage can come from any alias of a shortcode. Show each glyph once. */
+export function recentEmoji(dataset: EmojiDataset): EmojiRecord[] {
+  const now = Date.now()
+  const recent = new Map<EmojiRecord, { score: number, lastUsed: number }>()
+  for (const [code, entry] of Object.entries(readFrecency(KEY_COMPLETION_EMOJI_FRECENCY))) {
+    const index = dataset.byShortcode[code]
+    const record = index === undefined ? undefined : dataset.records[index]
+    if (!record)
+      continue
+    const prev = recent.get(record)
+    recent.set(record, {
+      score: (prev?.score ?? 0) + frecencyBoost(entry, now),
+      lastUsed: Math.max(prev?.lastUsed ?? 0, entry.lastUsed),
+    })
+  }
+  return [...recent].sort(([, a], [, b]) => b.score - a.score || b.lastUsed - a.lastUsed).map(([record]) => record)
+}
+
+interface EmojiMatch {
+  record: EmojiRecord
+  index: number
+  shortcode: string
+  indices: number[] | undefined
+  score: number
+}
+
+export function searchEmoji(dataset: EmojiDataset, text: string, limit: number): EmojiMatch[] {
+  const query = text.toLowerCase()
   const frecency = readFrecency(KEY_COMPLETION_EMOJI_FRECENCY)
   const now = Date.now()
-  const matches: Array<{ item: CompletionItem, score: number }> = []
+  const matches: EmojiMatch[] = []
 
   for (let i = 0; i < dataset.records.length; i++) {
     const rec = dataset.records[i]!
@@ -76,29 +99,38 @@ export async function resolveEmojiCompletions(
     if (bestScore === -Infinity)
       continue
 
-    const boost = frecencyBoost(frecency[matchedShortcode], now)
-    const glyph = applyEmojiSkinTone(rec, skinTone)
-    const totalScore = bestScore + boost
-
     matches.push({
-      score: totalScore,
-      item: {
-        id: `emoji:${matchedShortcode}:${i}`,
-        trigger: 'emoji',
-        label: `:${matchedShortcode}:`,
-        detail: rec.l,
-        iconKind: 'emoji',
-        glyph,
-        insertText: glyph,
-        score: totalScore,
-        matchIndices: bestIndices,
-      },
+      record: rec,
+      index: i,
+      shortcode: matchedShortcode,
+      indices: bestIndices,
+      score: bestScore + frecencyBoost(frecency[matchedShortcode], now),
     })
   }
 
-  matches.sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label))
+  matches.sort((a, b) => b.score - a.score || a.shortcode.localeCompare(b.shortcode))
+  return matches.slice(0, limit)
+}
 
+export async function resolveEmojiCompletions(
+  match: CompletionMatch,
+  skinTone: number,
+): Promise<CompletionSourceResult> {
+  const rows = searchEmoji(await loadEmojiDataset(), match.query, MAX_EMOJI_RESULTS)
   return {
-    items: matches.slice(0, MAX_EMOJI_RESULTS).map(m => m.item),
+    items: rows.map(({ record, index, shortcode, indices, score }) => {
+      const glyph = applyEmojiSkinTone(record, skinTone)
+      return {
+        id: `emoji:${shortcode}:${index}`,
+        trigger: 'emoji',
+        label: `:${shortcode}:`,
+        detail: record.l,
+        iconKind: 'emoji',
+        glyph,
+        insertText: glyph,
+        score,
+        matchIndices: indices,
+      }
+    }),
   }
 }

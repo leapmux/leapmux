@@ -1,5 +1,6 @@
 import type { CompletionSourceResolver } from '~/lib/completion/controller'
 import type { CompletionSourceResult, CompletionTargetContext } from '~/lib/completion/types'
+import type { PopoverAnchorRect } from '~/lib/popoverPosition'
 import { create } from '@bufbuild/protobuf'
 import { editorViewCtx } from '@milkdown/core'
 import { TextSelection } from '@milkdown/prose/state'
@@ -70,6 +71,7 @@ async function mountCompletionEditor(opts?: {
     }),
   }))
 
+  let anchorRect!: () => PopoverAnchorRect | null
   let acceptRef: ((item: any) => void) | undefined
   const editor = await buildEditor({
     editorRoot: root,
@@ -104,7 +106,7 @@ async function mountCompletionEditor(opts?: {
         getTarget: () => target,
       }),
       getAutoReplaceEnabled: () => opts?.autoReplace ?? true,
-      onAnchorRect: () => {},
+      onAnchorRef: (fn) => { anchorRect = fn },
       onAcceptRef: (fn) => { acceptRef = fn },
     },
     draftSaveDebounce: { current: undefined },
@@ -114,12 +116,29 @@ async function mountCompletionEditor(opts?: {
   })
 
   const view = editor.action(ctx => ctx.get(editorViewCtx))
-  return { editor, view, root, controller, acceptRef }
+  return { editor, view, root, controller, acceptRef, anchorRect }
 }
 
 describe('completionPlugin (ProseMirror)', () => {
   afterEach(() => {
     document.body.innerHTML = ''
+  })
+
+  it('measures the active token again after the editor moves without a keystroke', async () => {
+    const { editor, view, controller, anchorRect } = await mountCompletionEditor()
+    try {
+      expect(anchorRect()).toBeNull()
+      const coords = vi.spyOn(view, 'coordsAtPos').mockReturnValue({ top: 120, bottom: 140, left: 35, right: 35 })
+      view.dispatch(view.state.tr.insertText('/rev'))
+      expect(anchorRect()?.bottom).toBe(140)
+      coords.mockReturnValue({ top: 88, bottom: 108, left: 35, right: 35 })
+      expect(anchorRect()?.bottom).toBe(108)
+      controller.close()
+      expect(anchorRect()).toBeNull()
+    }
+    finally {
+      await editor.destroy()
+    }
   })
 
   it('discards a pending emoji result when the editor loses focus', async () => {

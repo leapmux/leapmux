@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { popoverMenuClamp, popoverStructuredMenu, touchScrollContain } from '~/styles/popover.css'
+import { menuSectionHeader } from '~/styles/shared.css'
 
 export const completionPopover = style([
   popoverMenuClamp,
@@ -31,6 +32,7 @@ export const categoryBar = style({
   alignItems: 'center',
   gap: 'var(--space-1)',
   padding: '6px 8px 4px',
+  borderBottom: '1px solid var(--border)',
   overflowX: 'auto',
   flexShrink: 0,
 })
@@ -124,13 +126,13 @@ export const rowActive = style({
 })
 
 export const leadingGlyph = style({
-  width: '20px',
-  height: '20px',
+  width: '24px',
+  height: '24px',
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
   flexShrink: 0,
-  fontSize: '15px',
+  fontSize: '19px',
   lineHeight: 1,
 })
 
@@ -152,7 +154,51 @@ export const rowBody = style({
   flex: '1 1 auto',
 })
 
+export const section = style([menuSectionHeader, {
+  flexShrink: 0,
+  color: 'var(--muted-foreground)',
+}])
+
+export const labelLine = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  minWidth: 0,
+})
+
+export const matched = style({
+  fontWeight: 700,
+  color: 'var(--primary)',
+  selectors: {
+    [`${rowActive} &`]: {
+      color: 'var(--primary-foreground)',
+      textDecoration: 'underline',
+      textUnderlineOffset: '2px',
+    },
+  },
+})
+
+export const argumentHint = style({
+  padding: '0 var(--space-1)',
+  color: 'var(--muted-foreground)',
+  backgroundColor: 'var(--muted)',
+  borderRadius: 'var(--radius-small)',
+  fontSize: 'var(--text-8)',
+  fontFamily: 'var(--font-mono)',
+  selectors: {
+    [`${rowActive} &`]: {
+      color: 'var(--primary-foreground)',
+      backgroundColor: 'color-mix(in srgb, var(--primary-foreground) 15%, transparent)',
+    },
+  },
+})
+
 export const rowLabel = style({
+  flexShrink: 0,
+  maxWidth: '100%',
+  selectors: {
+    [`${labelLine} &:not(:last-child)`]: { maxWidth: '65%' },
+  },
   lineHeight: 1.3,
   fontWeight: 500,
   overflow: 'hidden',
@@ -185,6 +231,7 @@ export const rowBadgeActive = style({
 })
 
 export const footer = style({
+  borderTop: '1px solid var(--border)',
   display: 'flex',
   alignItems: 'center',
   flexWrap: 'wrap',
@@ -221,38 +268,6 @@ export const statusText = style({
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
-})
-
-export const skinToneGroup = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '2px',
-  marginLeft: 'auto',
-})
-
-export const skinToneButton = style({
-  appearance: 'none',
-  border: '1px solid transparent',
-  background: 'transparent',
-  borderRadius: 'var(--radius-small)',
-  padding: '1px 4px',
-  fontSize: '13px',
-  lineHeight: 1.2,
-  cursor: 'pointer',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--hover-veil)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '1px',
-    },
-  },
-})
-
-export const skinToneButtonActive = style({
-  borderColor: 'var(--primary)',
-  backgroundColor: 'var(--hover-veil)',
 })
 
 export const emptyState = style({

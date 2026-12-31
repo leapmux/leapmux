@@ -32,8 +32,10 @@ export const taggedLabel = style({
 
 export const itemTag = style({
   minWidth: 0,
-  maxWidth: '50%',
   flexShrink: 1,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
 })
 
 export const itemRight = style({

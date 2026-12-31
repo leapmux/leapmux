@@ -167,7 +167,8 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await focusComposer(page)
     await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
     const palette = page.getByTestId('command-palette')
-    await palette.getByTestId('command-palette-search').fill('/deploy-check')
+    const search = palette.getByTestId('command-palette-search')
+    await search.fill('/deploy-check')
     const row = palette.getByRole('menuitemradio').filter({ hasText: '/deploy-check' })
     const label = row.getByTestId(/-label$/)
     const hint = row.getByText(longArgumentHint, { exact: true })
@@ -181,6 +182,63 @@ test.describe('Autocompletion and Command Palette skills', () => {
     const hintBox = (await hint.boundingBox())!
     expect(hintBox.x + hintBox.width).toBeLessThanOrEqual((await source.boundingBox())!.x)
     expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+
+    await search.fill('/code-review')
+    const review = palette.getByRole('menuitemradio').filter({ hasText: '/code-review' })
+    const reviewLabel = review.getByTestId(/-label$/)
+    await expect(reviewLabel).toHaveText('/code-review')
+    const tag = review.locator('.badge')
+    const origin = review.getByText('Built-in', { exact: true })
+    await expect(origin).toBeVisible()
+    const tagBox = (await tag.boundingBox())!
+    const rowBox = (await review.boundingBox())!
+    expect(tagBox.width).toBeGreaterThan(rowBox.width / 2)
+    expect((await origin.boundingBox())!.x - tagBox.x - tagBox.width).toBeCloseTo(8, 0)
+    expect(await reviewLabel.evaluate(el => el.clientWidth > 0 && el.scrollWidth === el.clientWidth)).toBe(true)
+    expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  })
+
+  test('inserts a toned emoji from the toolbar, shares the preference and restores focus in both editors', async ({ page, completionSession: _session }) => {
+    const editor = await focusComposer(page)
+    await page.keyboard.type('Hello!')
+    await page.keyboard.press('ArrowLeft')
+    const trigger = page.getByTestId('composer-actions').getByTestId('emoji-picker-trigger')
+    await trigger.click()
+    const picker = page.getByTestId('emoji-picker')
+    const search = picker.getByRole('combobox', { name: 'Search emoji' })
+    await expect(search).toBeFocused()
+    await expect(picker.getByRole('tab', { name: 'Smileys & Emotion' })).toHaveAttribute('aria-selected', 'true')
+    await search.fill('wave')
+    await picker.getByRole('button', { name: 'Medium skin tone', exact: true }).click()
+    const wave = picker.getByRole('gridcell', { name: 'waving hand', exact: true })
+    await expect(wave).toHaveText('👋🏽')
+    await wave.click()
+    await expect(picker).toBeHidden()
+    await expect(editor).toBeFocused()
+    await expect(editor).toHaveText('Hello👋🏽!')
+    await page.keyboard.press('End')
+    await page.keyboard.type(' :wave')
+    const popup = page.getByTestId('completion-popover')
+    await expect(popup.getByRole('option').first()).toContainText('👋🏽')
+    await page.keyboard.press('Escape')
+    await trigger.click()
+    await expect(picker.getByRole('tab', { name: 'Recent' })).toHaveAttribute('aria-selected', 'true')
+    await expect(wave).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(editor).toBeFocused()
+
+    await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+    const launcher = visibleLauncher(page)
+    const draft = launcherPrompt(launcher)
+    await draft.click()
+    await page.keyboard.type('Ship it!')
+    await page.keyboard.press('Shift+ArrowLeft')
+    await launcher.getByTestId('emoji-picker-trigger').click()
+    await search.fill('rocket')
+    await expect(picker.getByRole('gridcell').first()).toHaveText('🚀')
+    await page.keyboard.press('Enter')
+    await expect(draft).toBeFocused()
+    await expect(draft).toHaveText('Ship it🚀')
   })
 
   test('filters mentions from the keyboard without leaving the composer', async ({ page, completionSession: _session }) => {
@@ -373,8 +431,14 @@ test.describe('Autocompletion and Command Palette skills', () => {
     const launcherPopover = launcher.getByTestId('launcher-box').getByTestId('completion-popover')
     await expect(launcherPopover).toBeVisible()
     await expect(launcherPopover.getByRole('option', { name: /\/compact/ })).toBeVisible()
-    const draftBox = (await launcher.getByTestId('launcher-box').boundingBox())!
-    await expect.poll(async () => (await launcherPopover.boundingBox())?.y).toBeGreaterThanOrEqual(draftBox.y + draftBox.height)
+    await expect.poll(async () => {
+      const lineBottom = await draftEditor.evaluate((el) => {
+        const range = el.ownerDocument.createRange()
+        range.selectNodeContents(el.querySelector('p')!)
+        return range.getBoundingClientRect().bottom
+      })
+      return (await launcherPopover.boundingBox())!.y - Math.round(lineBottom)
+    }, { timeout: 3000 }).toBe(6)
     await page.keyboard.press('Escape')
 
     // Switch draft provider to Codex and verify `/` skill completion inserts Codex's `$deploy-check`.
@@ -407,8 +471,8 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await waitForAgentIdle(page)
     await page.setViewportSize({ width: 390, height: 844 })
 
-    await focusComposer(page)
-    await page.keyboard.type(':sm')
+    const editor = await focusComposer(page)
+    await page.keyboard.type('Looks good :sparkle')
     const popover = page.getByTestId('completion-popover')
     await expect(popover).toBeVisible()
 
@@ -424,5 +488,24 @@ test.describe('Autocompletion and Command Palette skills', () => {
     const rowBox = await firstRow.boundingBox()
     expect(rowBox).not.toBeNull()
     expect(rowBox!.height).toBeGreaterThanOrEqual(40)
+    // The result count changes while typing. The footer must stay above the text.
+    await expect(firstRow).toContainText(':sparkle:')
+    await expect.poll(async () => {
+      const popup = (await popover.boundingBox())!
+      const line = (await editor.locator('p').first().boundingBox())!
+      return line.y - popup.y - popup.height
+    }, { timeout: 3000 }).toBeGreaterThanOrEqual(0)
+    await page.keyboard.press('Escape')
+    await page.getByTestId('composer-actions').getByTestId('emoji-picker-trigger').click()
+    const picker = page.getByTestId('emoji-picker')
+    const cells = picker.getByRole('gridcell')
+    await expect(cells.first()).toBeVisible()
+    await expect(cells.first()).toHaveCSS('height', '42px')
+    await expect(cells.first()).toHaveCSS('width', '42px')
+    expect(await picker.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+    const pickerBox = (await picker.boundingBox())!
+    expect(pickerBox.x).toBeGreaterThanOrEqual(8)
+    expect(pickerBox.width).toBe(374)
+    expect(pickerBox.x + pickerBox.width).toBeLessThanOrEqual(382)
   })
 })

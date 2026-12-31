@@ -16,6 +16,23 @@ describe('mentionSource', () => {
     setFindFilesRpcForTests(undefined)
   })
 
+  it('shortens checkout paths only for display and preserves the searchable path and address', async () => {
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'agent', id: 'agent1', label: 'Reviewer', detail: '/tmp/leapmux-e2e-abc/repo' },
+      { kind: 'branch', id: 'main', label: 'main', detail: 'C:\\Users\\dev\\billing', params: { dir: 'C:\\Users\\dev\\billing' } },
+      { kind: 'memory', id: 'note', label: 'Location', detail: '/var/tmp/data' },
+    ])
+    const match = { trigger: 'mention', prefix: '@', query: '', from: 0, to: 1 } as const
+    const { items } = await resolveMentionCompletions(match, {}, { category: 'all' })
+    expect(items.find(i => i.label === 'Reviewer')?.detail).toBe('repo')
+    const branch = items.find(i => i.label === 'main')
+    expect(branch?.detail).toBe('billing')
+    expect(branch?.insertMention?.href).toContain('dir=C:/Users/dev/billing')
+    expect(items.find(i => i.label === 'Location')?.detail).toBe('/var/tmp/data')
+    const found = await resolveMentionCompletions({ ...match, query: 'leapmux-e2e' }, {}, { category: 'all' })
+    expect(found.items.map(i => i.label)).toEqual(['Reviewer'])
+  })
+
   it('merges local entities with FindFiles results, honors @scope: filters, and keeps local mentions usable when offline', async () => {
     setCompletionMentionsProviderForTests(() => [
       { kind: 'agent', id: 'ag_1', label: 'Auth Agent', workerId: 'wk_1' },

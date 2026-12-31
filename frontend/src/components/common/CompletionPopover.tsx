@@ -19,11 +19,16 @@ import Sparkles from 'lucide-solid/icons/sparkles'
 import Terminal from 'lucide-solid/icons/terminal'
 import Zap from 'lucide-solid/icons/zap'
 import { createEffect, For, onCleanup, Show } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { calcPopoverPosition, readViewportRect } from '~/lib/popoverPosition'
+import { escapeRegExp } from '~/lib/regexp'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { isMac } from '~/lib/shortcuts/platform'
 import { subscribeVisualViewport } from '~/lib/visualViewport'
 import * as styles from './CompletionPopover.css'
+import { EmojiSkinToneSelector } from './EmojiSkinToneSelector'
 
 const MENTION_CATEGORIES: readonly { key: MentionCategoryFilter, label: string }[] = [
   { key: 'all', label: 'All' },
@@ -34,8 +39,65 @@ const MENTION_CATEGORIES: readonly { key: MentionCategoryFilter, label: string }
   { key: 'branches', label: 'Branches' },
 ]
 
-const SKIN_TONE_SAMPLES = ['🖐', '🖐🏻', '🖐🏼', '🖐🏽', '🖐🏾', '🖐🏿'] as const
-const SKIN_TONE_LABELS = ['Default skin tone', 'Light skin tone', 'Medium-light skin tone', 'Medium skin tone', 'Medium-dark skin tone', 'Dark skin tone'] as const
+function mentionSection(item: CompletionItem): string {
+  switch (item.iconKind) {
+    case 'file':
+    case 'dir': return 'Files'
+    case 'tab':
+    case 'agent':
+    case 'terminal':
+    case 'browser': return 'Tabs & Agents'
+    case 'workspace': return 'Workspaces'
+    case 'worker': return 'Workers'
+    case 'skill': return 'Skills'
+    case 'role':
+    case 'memory': return 'Memory'
+    case 'branch':
+    case 'worktree': return 'Branches'
+    case 'artifact':
+    case 'artifact-group': return 'Artifacts'
+    case 'automation': return 'Automations'
+    default: return 'Other'
+  }
+}
+
+function highlightedLabel(item: CompletionItem, query: string): JSX.Element {
+  const { label, matchIndices } = item
+  if (!query)
+    return label
+
+  if (!matchIndices?.length) {
+    const match = new RegExp(escapeRegExp(query), 'iu').exec(label)
+    if (!match)
+      return label
+    return [label.slice(0, match.index), <strong class={styles.matched}>{match[0]}</strong>, label.slice(match.index + match[0].length)]
+  }
+
+  // Sources rank bare shortcodes, entity names and command names. Their
+  // display labels can add a delimiter or a provider namespace.
+  const offset = item.command && label.endsWith(item.command.name)
+    ? label.length - item.command.name.length
+    : item.trigger === 'emoji' || item.trigger === 'character' || item.iconKind === 'skill' ? 1 : 0
+  const indices = new Set(matchIndices.map(i => i + offset))
+  const pieces: JSX.Element[] = []
+  let run = ''
+  let matched = false
+  let index = 0
+  // Iterate code points, but count UTF-16 offsets as the rankers do.
+  for (const ch of label) {
+    const hit = indices.has(index)
+    if (matched !== hit) {
+      if (run)
+        pieces.push(matched ? <strong class={styles.matched}>{run}</strong> : run)
+      matched = hit
+      run = ''
+    }
+    run += ch
+    index += ch.length
+  }
+  pieces.push(matched ? <strong class={styles.matched}>{run}</strong> : run)
+  return pieces
+}
 
 const POINTER_MOVE_THRESHOLD_PX = 2
 const NARROW_VIEWPORT_MAX_PX = 640
@@ -138,6 +200,12 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
       }
     }
     position()
+    // Both the results and the editor toolbar can resize after a keystroke.
+    const observer = createRafResizeObserver(position)
+    observer?.observe(el)
+    if (el.parentElement)
+      observer?.observe(el.parentElement)
+    onCleanup(() => observer?.disconnect())
     onCleanup(subscribeVisualViewport(position))
   })
 
@@ -163,6 +231,17 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
   const showCategoryBar = () => {
     const m = activeMatch()
     return m?.trigger === 'mention' && !m.scope
+  }
+
+  const sectionAt = (index: number) => {
+    if (!showCategoryBar() || props.controller.mentionCategory() !== 'all')
+      return
+    const items = props.controller.items()
+    const item = items[index]
+    if (!item)
+      return
+    const section = mentionSection(item)
+    return index > 0 && mentionSection(items[index - 1]!) === section ? undefined : section
   }
 
   const showSkinTonePicker = () => activeMatch()?.trigger === 'emoji'
@@ -229,56 +308,67 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
               {(item, idx) => {
                 const isActive = () => idx() === props.controller.activeIndex()
                 return (
-                  <Tooltip text={item.command?.sourcePath || undefined}>
-                    <button
-                      type="button"
-                      id={`${props.listboxId}-opt-${idx()}`}
-                      role="option"
-                      aria-selected={isActive()}
-                      aria-disabled={item.disabled ? 'true' : undefined}
-                      disabled={item.disabled}
-                      data-testid="completion-option"
-                      data-completion-id={item.id}
-                      class={styles.row}
-                      classList={{ [styles.rowActive]: isActive() }}
-                      onMouseDown={e => e.preventDefault()}
-                      onPointerMove={(e) => {
-                        if (lastPointerX === undefined || lastPointerY === undefined) {
+                  <>
+                    <Show when={sectionAt(idx())}>
+                      {section => <div class={styles.section} aria-hidden="true" data-testid="completion-section">{section()}</div>}
+                    </Show>
+                    <Tooltip text={item.command?.sourcePath || undefined}>
+                      <button
+                        type="button"
+                        id={`${props.listboxId}-opt-${idx()}`}
+                        role="option"
+                        aria-label={[item.label, item.argumentHint, item.disabledReason || item.detail, item.badge].filter(Boolean).join(' ')}
+                        aria-selected={isActive()}
+                        aria-disabled={item.disabled ? 'true' : undefined}
+                        disabled={item.disabled}
+                        data-testid="completion-option"
+                        data-completion-id={item.id}
+                        class={styles.row}
+                        classList={{ [styles.rowActive]: isActive() }}
+                        onMouseDown={e => e.preventDefault()}
+                        onPointerMove={(e) => {
+                          if (lastPointerX === undefined || lastPointerY === undefined) {
+                            lastPointerX = e.clientX
+                            lastPointerY = e.clientY
+                            return
+                          }
+                          const dx = Math.abs(e.clientX - lastPointerX)
+                          const dy = Math.abs(e.clientY - lastPointerY)
+                          if (dx < POINTER_MOVE_THRESHOLD_PX && dy < POINTER_MOVE_THRESHOLD_PX)
+                            return
                           lastPointerX = e.clientX
                           lastPointerY = e.clientY
-                          return
-                        }
-                        const dx = Math.abs(e.clientX - lastPointerX)
-                        const dy = Math.abs(e.clientY - lastPointerY)
-                        if (dx < POINTER_MOVE_THRESHOLD_PX && dy < POINTER_MOVE_THRESHOLD_PX)
-                          return
-                        lastPointerX = e.clientX
-                        lastPointerY = e.clientY
-                        if (!item.disabled && !isActive())
-                          props.controller.setActiveIndex(idx(), false)
-                      }}
-                      onClick={() => {
-                        if (!item.disabled)
-                          props.onAccept(item)
-                      }}
-                    >
-                      {renderItemIcon(item)}
-                      <span class={styles.rowBody}>
-                        <span class={styles.rowLabel}>{item.label}</span>
-                        <Show when={item.disabledReason || item.detail}>
-                          <span class={styles.rowDetail}>{item.disabledReason || item.detail}</span>
-                        </Show>
-                      </span>
-                      <Show when={item.badge}>
-                        <span
-                          class={styles.rowBadge}
-                          classList={{ [styles.rowBadgeActive]: isActive() }}
-                        >
-                          {item.badge}
+                          if (!item.disabled && !isActive())
+                            props.controller.setActiveIndex(idx(), false)
+                        }}
+                        onClick={() => {
+                          if (!item.disabled)
+                            props.onAccept(item)
+                        }}
+                      >
+                        {renderItemIcon(item)}
+                        <span class={styles.rowBody}>
+                          <span class={styles.labelLine}>
+                            <span class={styles.rowLabel}>{highlightedLabel(item, activeMatch()?.query ?? '')}</span>
+                            <Show when={item.argumentHint}>
+                              {hint => <ClippedText text={hint()} class={styles.argumentHint} />}
+                            </Show>
+                          </span>
+                          <Show when={item.disabledReason || item.detail}>
+                            <span class={styles.rowDetail}>{item.disabledReason || item.detail}</span>
+                          </Show>
                         </span>
-                      </Show>
-                    </button>
-                  </Tooltip>
+                        <Show when={item.badge}>
+                          <span
+                            class={styles.rowBadge}
+                            classList={{ [styles.rowBadgeActive]: isActive() }}
+                          >
+                            {item.badge}
+                          </span>
+                        </Show>
+                      </button>
+                    </Tooltip>
+                  </>
                 )
               }}
             </For>
@@ -302,33 +392,26 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
                 </span>
                 <span class={styles.keyHint}>
                   <kbd>Tab</kbd>
+                  <Show when={activeMatch()?.trigger === 'skill' || activeMatch()?.trigger === 'mention'}>
+                    /
+                    <kbd>↵</kbd>
+                  </Show>
                   Insert
                 </span>
                 <span class={styles.keyHint}>
                   <kbd>Esc</kbd>
                   Dismiss
                 </span>
+                <Show when={showCategoryBar()}>
+                  <span class={styles.keyHint}>
+                    <kbd>{isMac() ? '⌥←→' : 'Alt+←→'}</kbd>
+                    Categories
+                  </span>
+                </Show>
               </div>
             </Show>
             <Show when={showSkinTonePicker()}>
-              <div class={styles.skinToneGroup} role="group" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" aria-label="Emoji skin tone">
-                <For each={SKIN_TONE_SAMPLES}>
-                  {(sample, toneIdx) => (
-                    <button
-                      type="button"
-                      aria-label={SKIN_TONE_LABELS[toneIdx()]}
-                      aria-pressed={props.controller.skinTone() === toneIdx()}
-                      class={styles.skinToneButton}
-                      classList={{ [styles.skinToneButtonActive]: props.controller.skinTone() === toneIdx() }}
-                      data-testid={`completion-skin-tone-${toneIdx()}`}
-                      onMouseDown={e => e.preventDefault()}
-                      onClick={() => props.controller.setSkinTone(toneIdx())}
-                    >
-                      {sample}
-                    </button>
-                  )}
-                </For>
-              </div>
+              <EmojiSkinToneSelector shortcuts />
             </Show>
           </div>
         </Show>

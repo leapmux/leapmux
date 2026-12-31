@@ -2,6 +2,7 @@ import type { Editor } from '@milkdown/core'
 import type { Ctx } from '@milkdown/ctx'
 import type { Node as ProseMirrorNode } from '@milkdown/prose/model'
 import type { Component, JSX } from 'solid-js'
+import type { EditorInsert } from './editorRefHandlers'
 import type { EnterKeyMode } from '~/lib/browserPreferences'
 import type { CompletionConfig, CompletionItem } from '~/lib/completion/types'
 import type { DraftMetadataRecord } from '~/lib/editor/draftPersistence'
@@ -144,7 +145,7 @@ export interface MarkdownEditorImperative {
    * drops. A host can call it from `onDocChange`.
    */
   readRef?: (read: () => string) => void
-  insertRef?: (insert: (text: string, mode?: 'inline' | 'prepend') => boolean) => void
+  insertRef?: (insert: EditorInsert) => void
   /** Called once the editor is fully initialized with draft content. */
   onReady?: () => void
 }
@@ -308,7 +309,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   // expand/collapse threshold. They are captured as refs, not looked up by
   // `data-testid`: a test id is not a layout contract, and renaming one would
   // silently leave the measurement at its fallback.
-  let editorBoxEl: HTMLDivElement | undefined
   let editorRowEl: HTMLDivElement | undefined
   let footerSlotEl: HTMLDivElement | undefined
   let editorInstance: Editor | undefined
@@ -317,7 +317,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   const mentionActivation = useMentionActivation()
   const enterMode = preferences.enterKeyMode
   const completionListboxId = `leapmux-editor-completion-${createUniqueId()}`
-  const [completionAnchorRect, setCompletionAnchorRect] = createSignal<PopoverAnchorRect | null>(null)
+  let completionAnchorRect: () => PopoverAnchorRect | null = () => null
   let acceptCompletionItem: ((item: CompletionItem) => void) | undefined
   const completionController = createCompletionController({
     resolve: resolveCompletion,
@@ -862,7 +862,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         listboxId: completionListboxId,
         getConfig: () => props.completion,
         getAutoReplaceEnabled: preferences.autoReplaceShortcodes,
-        onAnchorRect: setCompletionAnchorRect,
+        onAnchorRef: (fn) => { completionAnchorRect = fn },
         onAcceptRef: (fn) => { acceptCompletionItem = fn },
       },
       onDocument: (markdown) => {
@@ -1021,7 +1021,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         ? {}
         : { contentRef: props.imperative.contentRef }),
       insertRef: insert => props.imperative?.insertRef?.((text, mode) => {
-        return !disabledRef && insert(text, mode)
+        return !disposed && !disabledRef && insert(text, mode)
       }),
       handleSend,
     })
@@ -1193,7 +1193,6 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
 
   return (
     <div
-      ref={editorBoxEl}
       class={styles.container}
       // The box whose layout mode `data-expanded` states. A test that asserts
       // the collapsed-versus-expanded decision has to address this element, and
@@ -1306,14 +1305,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         <CompletionPopover
           controller={completionController}
           listboxId={completionListboxId}
-          anchorRect={() => {
-            const caret = completionAnchorRect()
-            if (!caret || props.surface !== 'launcher' || !editorBoxEl)
-              return caret
-            // Keep the panel aligned to the token but clear the draft and its actions on either side.
-            const box = editorBoxEl.getBoundingClientRect()
-            return { ...caret, top: box.top, bottom: box.bottom }
-          }}
+          anchorRect={() => completionAnchorRect()}
           placement={props.completion?.placement ?? (props.surface === 'chat' ? 'above' : 'below')}
           onAccept={item => acceptCompletionItem?.(item)}
         />

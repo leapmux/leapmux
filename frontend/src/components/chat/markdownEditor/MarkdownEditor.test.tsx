@@ -1,10 +1,12 @@
+import type { EditorInsert } from './editorRefHandlers'
 import type { EditorFocusRequest, MarkdownEditorAttachments } from './MarkdownEditor'
-import { render, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { batch, createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
 import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { MentionActivationProvider } from '~/components/chat/markdownMentionChips'
+import { EmojiPickerButton } from '~/components/common/EmojiPickerPopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { accountStorageKey, flushStorageWrites, localStorageLoad, localStorageStore, onAsyncKeyInvalidated, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_EDITOR_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
@@ -129,6 +131,47 @@ afterEach(() => {
  * rejection instead of a message.
  */
 describe('MarkdownEditor send', () => {
+  it.each(['chat', 'launcher'] as const)('inserts a picker emoji at the selection and caret in the %s editor', async (surface) => {
+    let insert!: EditorInsert
+    let focus!: EditorFocusRequest
+    const ready = deferred<void>()
+    const { container, getByTestId, findByRole, getByRole } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface={surface}
+          initialMarkdown="AxxB"
+          onSend={() => {}}
+          imperative={{
+            insertRef: fn => insert = fn,
+            focusRef: fn => focus = fn,
+            onReady: () => ready.resolve(),
+          }}
+          actions={{
+            layout: 'corner',
+            node: () => <EmojiPickerButton onInsert={text => insert(text, 'replaceSelection')} focusEditor={() => focus()} />,
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await ready.promise
+    const editor = container.querySelector<HTMLElement>('.ProseMirror')!
+    editor.focus()
+    const text = editor.querySelector('p')!.firstChild!
+    const range = document.createRange()
+    range.setStart(text, 1)
+    range.setEnd(text, 3)
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    for (const result of ['A🚀B', 'A🚀🚀B']) {
+      fireEvent.click(getByTestId('emoji-picker-trigger'))
+      fireEvent.input(getByRole('combobox', { name: 'Search emoji' }), { target: { value: 'rocket' } })
+      fireEvent.click(await findByRole('gridcell', { name: 'rocket' }))
+      expect(editor.textContent).toBe(result)
+      expect(editor).toHaveFocus()
+    }
+  })
+
   it('retains a hidden input draft and prevents focus and submission until the input returns', async () => {
     const [hidden, setHidden] = createSignal(true)
     const onSend = vi.fn()

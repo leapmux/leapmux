@@ -5,6 +5,7 @@ import type { AttachmentFiles } from './attachmentIngestion'
 import type { FileAttachment } from './attachments'
 import type { FileDropMode } from './ChatDropZone'
 import type { ControlAnswerGroupHandler, ControlAnswerHandler, EditorContentRef } from './controls/types'
+import type { EditorInsert } from './markdownEditor/editorRefHandlers'
 import type { EditorFocusRequest, MarkdownEditorAttachments } from './markdownEditor/MarkdownEditor'
 import type { ProviderSettingChangeHandler } from './providerSettings'
 import type { BeginQueueEdit } from './queueEditSession'
@@ -29,6 +30,7 @@ import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
+import { EmojiPickerButton } from '~/components/common/EmojiPickerPopover'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
@@ -549,7 +551,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // Editor content ref for programmatic get/set of editor markdown.
   let editorContentRef: EditorContentRef | undefined
   let editorFocusFn: (() => void) | undefined
-  let editorInsertFn: ((text: string, mode?: 'inline' | 'prepend') => boolean) | undefined
+  let editorInsertFn: EditorInsert | undefined
   // Whether the MarkdownEditor has fully initialized (draft loaded, cursor restored).
   const [editorReady, setEditorReady] = createSignal(false)
 
@@ -1549,6 +1551,11 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                           </button>
                         </Tooltip>
                       </Show>
+                      <EmojiPickerButton
+                        disabled={!active() || !editorReady() || disabled() || sending() || enqueueInFlight() || !scheduleHydrated()}
+                        onInsert={text => editorInsertFn?.(text, 'replaceSelection') ?? false}
+                        focusEditor={() => editorFocusFn?.()}
+                      />
                       {/*
                         A paused queue does not drain, so this press parks the
                         message rather than delivering it. The button says so at
