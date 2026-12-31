@@ -1,5 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { MarkdownLocalLinkContextValue } from './markdownLocalLinks'
+import type { SkillMentionPopoverState } from './markdownMentionChips'
 import type { MarkdownRenderContext } from './renderContext'
 import type { LocalMarkdownImageLease } from '~/lib/localMarkdownImages'
 import type {
@@ -38,16 +39,19 @@ import {
   probeLocalMarkdownImageDimensions,
 } from '~/lib/localMarkdownImages'
 import { MARKDOWN_DETAILS_ATTRIBUTE, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { MENTION_CHIP_ATTRIBUTE, MENTION_UNAVAILABLE_ATTRIBUTE } from '~/lib/mentions/mentionUri'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { useChatImageExpansion } from './ChatExpansion'
 import { syncMarkdownLinkIcon } from './markdownLinkIcons'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { useMarkdownLocalLinks } from './markdownLocalLinks'
+import { formatMentionTooltip, parseMentionChipElement, SkillMentionInfoPopover, syncMentionChipIcon, useMentionActivation } from './markdownMentionChips'
 import { useRequestReadiness } from './renderReadiness'
 
 const INTERACTIVE_LOCAL_SELECTOR = `[${LOCAL_LINK_ATTRIBUTE}], [${LOCAL_IMAGE_CLICKABLE_ATTRIBUTE}]`
 const INTERACTIVE_FRAGMENT_SELECTOR = `[${FRAGMENT_LINK_ATTRIBUTE}]`
-const INTERACTIVE_SPAN_SELECTOR = `${INTERACTIVE_LOCAL_SELECTOR}, ${INTERACTIVE_FRAGMENT_SELECTOR}`
+const INTERACTIVE_MENTION_SELECTOR = `[${MENTION_CHIP_ATTRIBUTE}]`
+const INTERACTIVE_SPAN_SELECTOR = `${INTERACTIVE_LOCAL_SELECTOR}, ${INTERACTIVE_FRAGMENT_SELECTOR}, ${INTERACTIVE_MENTION_SELECTOR}`
 const REMOTE_LINK_SELECTOR = 'a[href]'
 const IMAGE_LINK_SELECTOR = `${REMOTE_LINK_SELECTOR}, [${LOCAL_LINK_ATTRIBUTE}], [${FRAGMENT_LINK_ATTRIBUTE}]`
 const NESTED_RICH_BOUNDARY_SELECTOR = `[${RICH_SLOT_ATTRIBUTE}], [data-mermaid-block]`
@@ -60,6 +64,7 @@ interface MarkupFeatures {
   hasInlineImages: boolean
   hasRemote: boolean
   hasFragments: boolean
+  hasMentions: boolean
 }
 
 const EMPTY_MARKUP_FEATURES: MarkupFeatures = {
@@ -68,6 +73,7 @@ const EMPTY_MARKUP_FEATURES: MarkupFeatures = {
   hasInlineImages: false,
   hasRemote: false,
   hasFragments: false,
+  hasMentions: false,
 }
 
 /** Return true when a non-collapsed browser text selection starts or ends inside `root`. */
@@ -186,7 +192,7 @@ function closestInRoot<T extends Element>(
 function findInteractiveSpanTarget(
   start: EventTarget | null,
   root: HTMLElement,
-  opts: { localInteractive: boolean, fragmentInteractive: boolean },
+  opts: { localInteractive: boolean, fragmentInteractive: boolean, mentionInteractive?: boolean },
 ): HTMLElement | undefined {
   const startEl = startElementInRoot(start, root)
   if (!startEl)
@@ -195,9 +201,14 @@ function findInteractiveSpanTarget(
   if (!interactive)
     return undefined
   // An external anchor inside the rendered Markdown body takes precedence over
-  // any local-image, local-link, or fragment-link span it contains or sits inside.
+  // any local-image, local-link, fragment-link, or mention-chip span it contains or sits inside.
   if (closestInRoot<HTMLAnchorElement>(startEl, root, REMOTE_LINK_SELECTOR))
     return undefined
+  if (interactive.hasAttribute(MENTION_CHIP_ATTRIBUTE)) {
+    return opts.mentionInteractive
+      ? interactive
+      : undefined
+  }
   if (interactive.hasAttribute(FRAGMENT_LINK_ATTRIBUTE)) {
     return opts.fragmentInteractive
       ? interactive
@@ -211,7 +222,7 @@ function findInteractiveSpanTarget(
 function findTooltipTarget(
   start: EventTarget | null,
   root: HTMLElement,
-  opts: { hasRemote: boolean, localActive: boolean, hasLocal: boolean, hasFragments: boolean, fragmentActive: boolean },
+  opts: { hasRemote: boolean, localActive: boolean, hasLocal: boolean, hasFragments: boolean, fragmentActive: boolean, hasMentions: boolean, mentionActive: boolean },
 ): HTMLElement | undefined {
   const startEl = startElementInRoot(start, root)
   if (!startEl)
@@ -220,6 +231,11 @@ function findTooltipTarget(
     const remote = closestInRoot<HTMLAnchorElement>(startEl, root, REMOTE_LINK_SELECTOR)
     if (remote)
       return remote
+  }
+  if (opts.mentionActive && opts.hasMentions) {
+    const mention = closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_MENTION_SELECTOR)
+    if (mention)
+      return mention
   }
   if (opts.fragmentActive && opts.hasFragments) {
     const fragment = closestInRoot<HTMLElement>(startEl, root, INTERACTIVE_FRAGMENT_SELECTOR)
@@ -687,13 +703,17 @@ export interface MarkdownHtmlBehaviors {
  */
 export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): MarkdownHtmlBehaviors {
   const localLinks = useMarkdownLocalLinks()
+  const mentionActivation = useMentionActivation()
   const expand = useChatImageExpansion()
+  const [skillPopover, setSkillPopover] = createSignal<SkillMentionPopoverState | undefined>(undefined)
   const isNonInteractive = () => opts.nonInteractive?.() === true
   const isPremeasure = () => opts.context?.()?.premeasureMode === true
   const localLinksActive = () => Boolean(localLinks?.workerId) && !isNonInteractive()
   const isInteractive = () => localLinksActive() && !isPremeasure()
   const fragmentLinksActive = () => !isNonInteractive()
   const documentInteractive = () => fragmentLinksActive() && !isPremeasure()
+  const mentionsActive = () => !isNonInteractive()
+  const mentionsInteractive = () => mentionsActive() && !isPremeasure()
   const html = createMemo(() => opts.html())
   const hydrationMode = (): MarkdownImageHydrationMode =>
     opts.imageHydrationMode?.() ?? (isPremeasure()
@@ -711,6 +731,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         hasInlineImages: expand !== undefined && h.includes('<img '),
         hasRemote: h.includes('<a '),
         hasFragments: h.includes(FRAGMENT_LINK_ATTRIBUTE),
+        hasMentions: h.includes(MENTION_CHIP_ATTRIBUTE),
       }
     },
     EMPTY_MARKUP_FEATURES,
@@ -720,7 +741,8 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         && a.hasImages === b.hasImages
         && a.hasInlineImages === b.hasInlineImages
         && a.hasRemote === b.hasRemote
-        && a.hasFragments === b.hasFragments,
+        && a.hasFragments === b.hasFragments
+        && a.hasMentions === b.hasMentions,
     },
   )
   const hasLocalMarkup = () => {
@@ -731,6 +753,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     (localLinksActive() && hasLocalMarkup())
     || markupFeatures().hasRemote
     || (fragmentLinksActive() && markupFeatures().hasFragments)
+    || (mentionsActive() && markupFeatures().hasMentions)
 
   const linkTooltip = createMarkdownLinkTooltip({
     bodyEl: opts.bodyEl,
@@ -746,12 +769,24 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         hasLocal: features.hasLinks || features.hasImages,
         hasFragments: features.hasFragments,
         fragmentActive: fragmentLinksActive(),
+        hasMentions: features.hasMentions,
+        mentionActive: mentionsActive(),
       })
     },
-    isLocalTarget: target => !(target instanceof HTMLAnchorElement) && !target.hasAttribute(FRAGMENT_LINK_ATTRIBUTE),
+    isLocalTarget: target =>
+      !(target instanceof HTMLAnchorElement)
+      && !target.hasAttribute(FRAGMENT_LINK_ATTRIBUTE)
+      && !target.hasAttribute(MENTION_CHIP_ATTRIBUTE),
     getTooltipText: (target) => {
       if (target instanceof HTMLAnchorElement)
         return target.href || target.getAttribute('href') || undefined
+      if (target.hasAttribute(MENTION_CHIP_ATTRIBUTE)) {
+        const parsed = parseMentionChipElement(target)
+        if (!parsed)
+          return undefined
+        const meta = mentionActivation()?.resolveMetadata?.(parsed.mention, parsed.label)
+        return formatMentionTooltip(parsed.mention, parsed.label, meta)
+      }
       const rawFragment = target.getAttribute(FRAGMENT_LINK_ATTRIBUTE)
       if (rawFragment !== null) {
         const decoded = decodeFragment(rawFragment)
@@ -849,6 +884,38 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     }
   })
 
+  // Effect 1d: hydrate structured `leapmux:` mention chip icons, availability,
+  // and interactive button semantics without mutating visible text (keeping
+  // virtualized premeasure row heights exact).
+  createEffect(() => {
+    const el = opts.bodyEl()
+    const currentHtml = html()
+    if (!el || !currentHtml || !markupFeatures().hasMentions)
+      return
+    const active = mentionsActive()
+    const premeasure = isPremeasure()
+    const activation = mentionActivation()
+    for (const chip of el.querySelectorAll<HTMLElement>(INTERACTIVE_MENTION_SELECTOR)) {
+      if (isInsideNestedRichBlock(chip, el))
+        continue
+      const parsed = parseMentionChipElement(chip)
+      if (!parsed)
+        continue
+      syncMentionChipIcon(chip, parsed.mention.kind)
+      const meta = active ? activation?.resolveMetadata?.(parsed.mention, parsed.label) : undefined
+      if (meta && !meta.available)
+        chip.setAttribute(MENTION_UNAVAILABLE_ATTRIBUTE, '')
+      else
+        chip.removeAttribute(MENTION_UNAVAILABLE_ATTRIBUTE)
+      const canActivate = active && (
+        parsed.mention.kind === 'skill'
+        || Boolean(activation)
+        || (Boolean(localLinks?.workerId) && (parsed.mention.kind === 'file' || parsed.mention.kind === 'dir'))
+      )
+      setInteractiveRole(chip, canActivate, premeasure)
+    }
+  })
+
   useLocalMarkdownImageHydration({
     bodyEl: opts.bodyEl,
     html,
@@ -882,18 +949,53 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     rootEl: opts.bodyEl,
     enabled: () =>
       (isInteractive() && hasLocalMarkup())
-      || (documentInteractive() && (markupFeatures().hasFragments || markupFeatures().hasInlineImages)),
+      || (documentInteractive() && (markupFeatures().hasFragments || markupFeatures().hasInlineImages))
+      || (mentionsInteractive() && markupFeatures().hasMentions),
     findTarget: (start, root) => {
       if (expand && start instanceof HTMLImageElement && start.getAttribute('role') === 'button' && startElementInRoot(start, root))
         return start
       return findInteractiveSpanTarget(start, root, {
         localInteractive: isInteractive(),
         fragmentInteractive: documentInteractive(),
+        mentionInteractive: mentionsInteractive(),
       })
     },
     onActivate: (target) => {
       if (expand && target instanceof HTMLImageElement) {
         expand({ source: target.src, alt: target.alt || 'Image' })
+        return
+      }
+      if (target.hasAttribute(MENTION_CHIP_ATTRIBUTE)) {
+        const parsed = parseMentionChipElement(target)
+        if (!parsed)
+          return
+        linkTooltip.dismiss()
+        const activation = mentionActivation()
+        if (parsed.mention.kind === 'skill') {
+          const meta = activation?.resolveMetadata?.(parsed.mention, parsed.label)
+          setSkillPopover({
+            anchorEl: target,
+            mention: parsed.mention,
+            label: parsed.label,
+            meta,
+          })
+          return
+        }
+        if (activation) {
+          activation.activate({
+            mention: parsed.mention,
+            href: parsed.href,
+            label: parsed.label,
+            anchorEl: target,
+            localLinks,
+          })
+          return
+        }
+        if (localLinks?.workerId && (parsed.mention.kind === 'file' || parsed.mention.kind === 'dir')) {
+          localLinks.onActivate(parsed.mention.id, {
+            workingDir: parsed.mention.params.dir || undefined,
+          })
+        }
         return
       }
       const rawFragment = target.getAttribute(FRAGMENT_LINK_ATTRIBUTE)
@@ -980,6 +1082,11 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
     Popover: () => (
       <>
         <linkTooltip.Popover />
+        <SkillMentionInfoPopover
+          state={skillPopover}
+          onClose={() => setSkillPopover(undefined)}
+          onInsert={mentionActivation()?.insertSkillIntoComposer}
+        />
         <Show when={localLinks?.canOpenChild && isInteractive() && hasLocalMarkup()}>
           <DropdownMenu
             aria-label="Local File Actions"

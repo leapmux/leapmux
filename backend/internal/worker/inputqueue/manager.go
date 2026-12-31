@@ -671,7 +671,7 @@ func (m *Manager) SnapshotWithRestart(ctx context.Context, agentID string) (snap
 // lock of the queue. The members that only the memory knows are empty: who edits
 // an item, and whether the turn accepts a steer.
 func (m *Manager) SnapshotIn(ctx context.Context, tx *sql.Tx, agentID string) (Snapshot, error) {
-	return snapshotTx(ctx, tx, agentID, m.store.now(), nil, m.store.currentCreationScope())
+	return snapshotTx(ctx, tx, agentID, m.store.now(), nil, m.store.currentCreationScope(), m.store.canSteerTextFn())
 }
 
 // GetItem returns a snapshot and the full un-truncated text of inputID from
@@ -1222,7 +1222,7 @@ func (m *Manager) finishSteerLocked(c *coordinator, ctx context.Context, prepare
 		}
 		return snapshot, steerFailed, steerDrainIfIdle, nil
 	}
-	rowAtEchoSteer := policy.RowAtEcho && !controlReplyKind(prepared.Item.Kind)
+	rowAtEchoSteer := policy.RowAtEcho && !controlReplyKind(prepared.Item.Kind) && !result.NativeReceipt.CompletedWithoutTurn
 	hasNativeReceipt := result.NativeReceipt.SessionID != "" || result.NativeReceipt.InputID != "" || result.NativeReceipt.TurnID != ""
 	if !turnEnded && rowAtEchoSteer && hasNativeReceipt {
 		snapshot, storeErr := m.recordDispatchFailure(c, ctx, prepared, &DeliveryError{
@@ -1234,10 +1234,10 @@ func (m *Manager) finishSteerLocked(c *coordinator, ctx context.Context, prepare
 		}
 		return snapshot, steerFailed, steerDrainIfIdle, nil
 	}
-	// For non-RowAtEcho providers, a native receipt confirms acceptance even if
-	// the target turn ended while dispatch waited. Sending that input again
-	// would duplicate it.
-	confirmedAdmission := !rowAtEchoSteer && result.NativeReceipt.SessionID != "" && result.NativeReceipt.InputID != ""
+	// For non-RowAtEcho providers, a native receipt or synchronous command
+	// completion confirms acceptance even if the target turn ended while
+	// dispatch waited. Sending that input again would duplicate it.
+	confirmedAdmission := !rowAtEchoSteer && ((result.NativeReceipt.SessionID != "" && result.NativeReceipt.InputID != "") || result.NativeReceipt.CompletedWithoutTurn)
 	if !turnEnded && !policy.SurvivesTurnEnd && !confirmedAdmission {
 		current, storeErr := m.store.Snapshot(ctx, agentID)
 		if storeErr != nil {

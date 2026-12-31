@@ -21,37 +21,49 @@ func (a *Agent) restoreRun(ctx context.Context, run *openCodeRun) error {
 	return a.restoreRunLocked(ctx, run)
 }
 func (a *Agent) restoreStream(ctx context.Context) error {
-	a.dispatch.Lock()
-	defer a.dispatch.Unlock()
-	a.Mu.Lock()
-	root := a.root
-	a.Mu.Unlock()
-	if root == nil {
-		return nil
-	}
-	if err := a.refreshNativeCatalogLocked(ctx); err != nil {
-		return err
-	}
-	if err := a.restoreRunLocked(ctx, root); err != nil {
-		return err
-	}
-	a.Mu.Lock()
-	runs := make([]*openCodeRun, 0, len(a.runs))
-	for _, run := range a.runs {
-		if run != root {
-			runs = append(runs, run)
+	var (
+		refreshedCommands []agent.CommandEntry
+		commandsChanged   bool
+	)
+	err := func() error {
+		a.dispatch.Lock()
+		defer a.dispatch.Unlock()
+		a.Mu.Lock()
+		root := a.root
+		a.Mu.Unlock()
+		if root == nil {
+			return nil
 		}
-	}
-	a.Mu.Unlock()
-	sort.Slice(runs, func(i, j int) bool { return runs[i].id < runs[j].id })
-	for _, run := range runs {
-		if err := a.restoreRunLocked(ctx, run); err != nil {
+		var err error
+		refreshedCommands, commandsChanged, err = a.refreshNativeCatalogLocked(ctx)
+		if err != nil {
 			return err
 		}
+		if err := a.restoreRunLocked(ctx, root); err != nil {
+			return err
+		}
+		a.Mu.Lock()
+		runs := make([]*openCodeRun, 0, len(a.runs))
+		for _, run := range a.runs {
+			if run != root {
+				runs = append(runs, run)
+			}
+		}
+		a.Mu.Unlock()
+		sort.Slice(runs, func(i, j int) bool { return runs[i].id < runs[j].id })
+		for _, run := range runs {
+			if err := a.restoreRunLocked(ctx, run); err != nil {
+				return err
+			}
+		}
+		// The stream could miss a changed event of the goal plugin while it was down.
+		a.restoreGoalOrLog(ctx)
+		return a.restoreGlobalFormsLocked(ctx)
+	}()
+	if err == nil && commandsChanged && a.sink != nil {
+		a.sink.NotifyCommandsChanged(refreshedCommands)
 	}
-	// The stream could miss a changed event of the goal plugin while it was down.
-	a.restoreGoalOrLog(ctx)
-	return a.restoreGlobalFormsLocked(ctx)
+	return err
 }
 
 const openCodeForkBaselineSentinel = "opencode:fork-baseline"

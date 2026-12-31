@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/id"
@@ -365,6 +366,8 @@ func Canonical(ctx context.Context, l Listing, kind Kind, input string) (Target,
 		return l.self(ctx, kind)
 	case strings.EqualFold(input, ParentTarget) && (kind == KindAgent || kind == KindTab):
 		return l.parent(ctx)
+	case strings.HasPrefix(input, contracts.MentionScheme):
+		return l.byMentionURI(ctx, kind, input)
 	case strings.HasPrefix(input, literalIDPrefix):
 		literal := strings.TrimSpace(strings.TrimPrefix(input, literalIDPrefix))
 		if literal == "" {
@@ -513,7 +516,7 @@ func ExplicitID(kind Kind, selector string) string {
 		}
 		return ""
 	}
-	if strings.HasPrefix(input, titlePrefix) || strings.HasPrefix(input, namePrefix) || isSshWorkerSelector(input) {
+	if strings.HasPrefix(input, titlePrefix) || strings.HasPrefix(input, namePrefix) || strings.HasPrefix(input, contracts.MentionScheme) || isSshWorkerSelector(input) {
 		return ""
 	}
 	if isCompleteTargetID(kind, input) {

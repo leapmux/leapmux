@@ -1,4 +1,5 @@
 import type { Nodes, Parents } from 'mdast'
+import { MENTION_SCHEME } from '~/generated/contracts/mentions'
 import { formatsWhileTyping } from './editor/typedFormats'
 import { createMarkdownParser } from './markdownParse'
 import { BLOCK_PAIRED_TAGS, INLINE_PAIRED_TAGS, INLINE_VOID_TAGS } from './safeHtmlTags'
@@ -78,6 +79,21 @@ function codeRanges(node: Nodes, ranges: [number, number][] = []): [number, numb
   return ranges
 }
 
+/** The ranges of `leapmux:` mention links in `node`, whose label escapes must stay intact. */
+function mentionLinkRanges(node: Nodes, ranges: [number, number][] = []): [number, number][] {
+  if (node.type === 'link' && node.url.startsWith(MENTION_SCHEME)) {
+    const range = rangeOf(node)
+    if (range)
+      ranges.push(range)
+    return ranges
+  }
+  if (isParent(node)) {
+    for (const child of node.children)
+      mentionLinkRanges(child, ranges)
+  }
+  return ranges
+}
+
 /** The links of `node` that the source writes as `<https://example.com>`. */
 function autolinkChoices(node: Nodes, source: string, choices: Choice[] = []): Choice[] {
   const range = node.type === 'link'
@@ -107,9 +123,11 @@ function collectChoices(node: Nodes, source: string): Choice[] {
   if (!range)
     return []
   const code = codeRanges(node)
+  const mentions = mentionLinkRanges(node)
   const choices = autolinkChoices(node, source)
   const taken = [
     ...code,
+    ...mentions,
     ...choices.map(({ start, end }) => [start, end] as const),
   ]
   for (const match of source.slice(...range).matchAll(ESCAPE)) {

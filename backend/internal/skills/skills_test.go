@@ -158,6 +158,7 @@ func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 
 	leapmuxSkill, ok := Lookup("leapmux")
 	require.True(t, ok)
+	assert.False(t, leapmuxSkill.UserInvocable, "foundational leapmux skill is model-only")
 	assert.Contains(t, leapmuxSkill.Content(), ".leapmux/conf/roles.yaml")
 	chooseAgents, ok := leapmuxSkill.Reference("choose-agents")
 	require.True(t, ok)
@@ -257,6 +258,29 @@ func extractFencedCodeBlocks(md string) []string {
 		}
 	}
 	return blocks
+}
+
+func TestParseFrontmatter_UserInvocableDefault(t *testing.T) {
+	t.Parallel()
+
+	omitted, err := parseFrontmatter([]byte("---\nname: demo\ndescription: Demo skill\n---\nBody\n"))
+	require.NoError(t, err)
+	assert.Nil(t, omitted.UserInvocable)
+	assert.True(t, omitted.isUserInvocable(), "omitted user-invocable must default to true")
+
+	explicitFalse, err := parseFrontmatter([]byte("---\nname: demo\ndescription: Demo skill\nuser-invocable: false\n---\nBody\n"))
+	require.NoError(t, err)
+	require.NotNil(t, explicitFalse.UserInvocable)
+	assert.False(t, explicitFalse.isUserInvocable())
+
+	explicitTrue, err := parseFrontmatter([]byte("---\nname: demo\ndescription: Demo skill\nuser-invocable: true\n---\nBody\n"))
+	require.NoError(t, err)
+	require.NotNil(t, explicitTrue.UserInvocable)
+	assert.True(t, explicitTrue.isUserInvocable())
+
+	leapmuxSkill, ok := Lookup("leapmux")
+	require.True(t, ok)
+	assert.False(t, leapmuxSkill.UserInvocable, "skills/leapmux/SKILL.md must set user-invocable: false")
 }
 
 func TestVerifyDirectoryMatchesCatalog_RejectsUnderscoreEntries(t *testing.T) {

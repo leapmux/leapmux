@@ -467,7 +467,10 @@ func TestMemoryDelivery_ACommandGetsNoBlock(t *testing.T) {
 		f.sendFirst("one")
 		f.add("e1", "The port is 4327.")
 		assert.Empty(t, f.send("/model opus").Memory, "a text before a command would hide it from the program")
+		assert.Empty(t, f.send("/apps/web:deploy prod").Memory, "a colon-qualified multi-segment command gets no memory block")
 		assert.Contains(t, f.send("/etc/hosts is wrong").Memory, "4327", "a path is no command, and the change waited for this input")
+		f.add("e2", "The timeout is 30s.")
+		assert.Contains(t, f.send("Please apply $review to this PR").Memory, "30s", "inline skill mention in prose still receives memory")
 	})
 }
 
@@ -484,8 +487,10 @@ func TestTakesMemory(t *testing.T) {
 	}
 	for number, name := range leapmuxv1.AgentInputKind_name {
 		kind := leapmuxv1.AgentInputKind(number)
-		assert.Equal(t, takes[kind], takesMemory(kind, "Fix the test."), name)
-		assert.False(t, takesMemory(kind, "/compact"), name)
+		assert.Equal(t, takes[kind], takesMemory(nil, nil, kind, "Fix the test."), name)
+		assert.False(t, takesMemory(nil, nil, kind, "/compact"), name)
+		assert.False(t, takesMemory(nil, nil, kind, "/apps/web:deploy"), name)
+		assert.Equal(t, takes[kind], takesMemory(nil, nil, kind, "/etc/hosts"), name)
 	}
 }
 

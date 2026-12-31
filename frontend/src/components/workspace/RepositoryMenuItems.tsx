@@ -4,7 +4,7 @@ import { Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { copyTextToClipboard } from '~/lib/clipboard'
-import { formatFileMention } from '~/lib/quoteUtils'
+import { formatPathMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { LocalPathMenuItems } from './LocalPathMenuItems'
 import { menuItem } from './workspaceMenuItem'
@@ -67,7 +67,18 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
       <Show when={props.allowMention !== false && toplevel()}>
         <MentionInChatMenuItem
           source={props.checkout()}
-          text={destination => `Repository ${formatFileMention(destination.formatSourcePath(toplevel()))}`}
+          text={(destination) => {
+            const absPath = toplevel()
+            const displayPath = destination.formatSourcePath(absPath)
+            const workerId = props.checkout().workerId
+            const destWorkerId = 'workerId' in destination
+              ? (destination as { workerId?: string }).workerId
+              : undefined
+            const params = workerId && destWorkerId && workerId !== destWorkerId
+              ? { worker: workerId }
+              : undefined
+            return formatPathMentionMarkdown('dir', displayPath, absPath, params)
+          }}
           testId="repository-mention-button"
         />
       </Show>

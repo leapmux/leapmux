@@ -114,6 +114,7 @@ func (NopServiceFacets) PersistSettingsRefresh(optionmap.Map)                   
 func (NopServiceFacets) BroadcastStatusActive(string)                            {}
 func (NopServiceFacets) BroadcastSessionInfo(map[string]any)                     {}
 func (NopServiceFacets) PublishInputProcessState()                               {}
+func (NopServiceFacets) NotifyCommandsChanged([]CommandEntry)                    {}
 func (NopServiceFacets) PersistLeapMuxNotification(map[string]any)               {}
 func (NopServiceFacets) PersistSubagentReport(SubagentReportWrite) (bool, error) { return false, nil }
 func (NopServiceFacets) PersistChildSubagentReport(ChildSubagentReportWrite) (bool, error) {

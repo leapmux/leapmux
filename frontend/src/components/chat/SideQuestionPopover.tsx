@@ -1,10 +1,12 @@
 import type { AskSideQuestionChunk } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { CompletionConfig } from '~/lib/completion/types'
 import { createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { bufferStreamHandle } from '~/api/streamBuffer'
 import { channelManager } from '~/api/workerRpc'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { MarkdownEditor } from './markdownEditor/MarkdownEditor'
 import { MarkdownText } from './MarkdownText'
 import * as css from './SideQuestionPopover.css'
@@ -50,6 +52,7 @@ export interface SideQuestionPopoverProps {
   initialQuestion?: string | undefined
   ask: AskSideQuestion
   canInsert?: boolean
+  completion?: CompletionConfig | undefined
   onInsert: (answer: string) => void
   onDismiss: () => void
 }
@@ -113,6 +116,8 @@ export function SideQuestionPopover(props: SideQuestionPopoverProps) {
   }
   function onKeyDown(event: KeyboardEvent) {
     if (event.key === 'Escape') {
+      if (event.defaultPrevented || hasOpenMenuPopover())
+        return
       event.preventDefault()
       event.stopPropagation()
       dismiss()
@@ -139,6 +144,7 @@ export function SideQuestionPopover(props: SideQuestionPopoverProps) {
             ariaLabel="Side question"
             placeholder="Ask about this agent’s work…"
             maxHeight={100}
+            {...(props.completion !== undefined ? { completion: props.completion } : {})}
             onSend={submit}
             onContentChange={setCanAsk}
             imperative={{ sendRef: send => (sendQuestion = send) }}

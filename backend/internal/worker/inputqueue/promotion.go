@@ -19,7 +19,7 @@ import (
 // the operation moves it to the head before the input dispatches (see
 // promoteToHead). It returns ErrNotFound when the queue does not hold the
 // input.
-func readAddressedDispatchGate(ctx context.Context, tx db.DBTX, agentID, inputID string, now time.Time, ephem *agentEphemeralState, scope creationOwnerScope) (dispatchGate, StoredItem, queueOrdering, error) {
+func readAddressedDispatchGate(ctx context.Context, tx db.DBTX, agentID, inputID string, now time.Time, ephem *agentEphemeralState, scope creationOwnerScope, canSteerText func(agentID, text string) bool) (dispatchGate, StoredItem, queueOrdering, error) {
 	ordering, err := readQueueOrdering(ctx, tx, agentID, now, ephem)
 	if err != nil {
 		return dispatchGate{}, StoredItem{}, queueOrdering{}, err
@@ -35,7 +35,7 @@ func readAddressedDispatchGate(ctx context.Context, tx db.DBTX, agentID, inputID
 		// The ordering read and this read share one transaction.
 		return dispatchGate{}, StoredItem{}, queueOrdering{}, ErrConflict
 	}
-	gate, err := readDispatchGateFor(ctx, tx, agentID, now, item.OrderingMetadata, true, ephem, scope)
+	gate, err := readDispatchGateFor(ctx, tx, agentID, now, item.OrderingMetadata, true, ephem, scope, canSteerText)
 	return gate, item, ordering, err
 }
 

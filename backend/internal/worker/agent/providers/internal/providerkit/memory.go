@@ -36,6 +36,17 @@ func JoinInertMemory(input agent.Input, reference *regexp.Regexp) string {
 	return JoinMemory(input)
 }
 
+// AppendInertMemory is AppendMemory with file references inside the memory block
+// made inert, so a leading slash command stays at byte 0 of the prompt text.
+func AppendInertMemory(input agent.Input, reference *regexp.Regexp) string {
+	inert := memory.InertReferences(input.Memory, reference)
+	if inert != input.Memory && strings.HasSuffix(inert, memoryCloseTag) {
+		inert = strings.TrimSuffix(inert, memoryCloseTag) + inertReferenceNote + "\n" + memoryCloseTag
+	}
+	input.Memory = inert
+	return AppendMemory(input)
+}
+
 func join(first, second string) string {
 	switch {
 	case first == "":

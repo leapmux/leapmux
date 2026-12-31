@@ -7,6 +7,7 @@ import type { PromptAccess } from './useMemoryTask'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AvailableOptionGroup, PermissionPreset, PermissionPresetKind, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MemoryRoleView, RoleFile } from '~/generated/proto/leapmux/v1/memory_pb'
+import type { CompletionConfig, CompletionTargetContext, CompletionTriggerKind } from '~/lib/completion/types'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { NormalizedLaunchDefault } from '~/stores/accountStore.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
@@ -37,6 +38,7 @@ import { AgentProvider, RoleAgentSchema } from '~/generated/proto/leapmux/v1/age
 import { createSessionIdState } from '~/hooks/createSessionIdState'
 import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelection'
 import { GitMode } from '~/hooks/useGitModeState'
+import { loadAgentCommands } from '~/lib/completion/sources/skillSource'
 import { formatErrorMessage } from '~/lib/errors'
 import { resolveInstalledDefaultProvider } from '~/lib/launchDefaults'
 import { touchRecentLauncherModel } from '~/lib/mruAgentProviders'
@@ -1038,6 +1040,43 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     : '$mod+Enter')
   const sendHintTooltip = () => formatLauncherSendHint(enterSends())
 
+  const isAutomationSurface = () => props.enterMode === 'new-line' || props.roleMode === 'automation'
+
+  const launcherCompletionTarget = createMemo<CompletionTargetContext>(() => ({
+    workerId: worker.workerId() || undefined,
+    provider: agentProvider(),
+    workingDir: launch.draft.scratch ? '' : (worker.workingDir() || undefined),
+    additionalDirs: [...form.additionalDirs],
+    workspaceId: launch.draft.workspaceId || undefined,
+    workerOnline: worker.isWorkerOnline(),
+    isDraft: true,
+    allowClientBuiltins: false,
+  }))
+
+  const launcherCompletion = createMemo<CompletionConfig>(() => {
+    const triggers: CompletionTriggerKind[] = isAutomationSurface()
+      ? ['mention', 'emoji', 'character']
+      : ['skill', 'mention', 'emoji', 'character']
+    return {
+      triggers,
+      getTarget: launcherCompletionTarget,
+      placement: 'above',
+    }
+  })
+
+  // Prefetch draft skills on the launcher surface whenever target Worker, provider,
+  // or directory changes so provider trigger prefixes (e.g., `$`) stay current.
+  createEffect(() => {
+    if (isAutomationSurface())
+      return
+    const target = launcherCompletionTarget()
+    if (!target.workerId || target.workerOnline === false || target.provider === undefined)
+      return
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    void loadAgentCommands(target, { signal: abort.signal }).catch(() => {})
+  })
+
   const optionsPanelId = createUniqueId()
   const memoryAdviceId = createUniqueId()
   const showSetupFallback = () => worker.workersLoaded() && worker.workers().length === 0
@@ -1188,6 +1227,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         </Show>
         <MarkdownEditor
           surface={props.enterMode === 'new-line' ? 'automation' : 'launcher'}
+          completion={launcherCompletion()}
           ariaLabel={props.editorLabel ?? 'Agent prompt'}
           disabled={props.editorDisabled ?? false}
           ariaInvalid={props.editorInvalid ?? false}

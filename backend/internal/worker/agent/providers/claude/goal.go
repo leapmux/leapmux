@@ -142,6 +142,7 @@ func (a *Agent) observeSlashCommands(content []byte) {
 		return
 	}
 	a.applySlashCommandNames(frame.SlashCommands)
+	a.seedLiveCommandsFromInitNames(frame.SlashCommands)
 }
 
 // observeChangedCommands replaces the slash-command list from a
@@ -170,18 +171,12 @@ func (a *Agent) observeChangedCommands(content []byte) {
 	if providerkit.RawKindOf(frame.Commands) != providerkit.RawValue {
 		return
 	}
-	var commands []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(frame.Commands, &commands); err != nil {
+	entries, err := parseClaudeCommandDescriptors(frame.Commands)
+	if err != nil {
 		slog.Warn("invalid claude commands_changed JSON", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	names := make([]string, 0, len(commands))
-	for _, command := range commands {
-		names = append(names, command.Name)
-	}
-	a.applySlashCommandNames(names)
+	a.replaceLiveCommands(entries)
 }
 
 // applySlashCommandNames records whether THIS Claude build has /goal.

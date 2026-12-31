@@ -113,6 +113,8 @@ export function makeFakePrefs() {
     setShowHiddenMessages: vi.fn(),
     doubleTapShiftCommandPalette: () => true,
     setDoubleTapShiftCommandPalette: vi.fn(),
+    autoReplaceShortcodes: () => true,
+    setAutoReplaceShortcodes: vi.fn(),
     showSidebarUsageStrip: () => true,
     setShowSidebarUsageStrip: vi.fn(),
     usagePaceMode: () => 'workday' as const,

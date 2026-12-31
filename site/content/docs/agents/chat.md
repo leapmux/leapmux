@@ -20,6 +20,8 @@ The composer is the message box below the chat. Type your message, and press `�
 - The composer formats Markdown while you type, such as `**bold**`, lists, and code blocks. `Enter` starts a new line. Commands and code, such as `cp ~/a ~/b` or `*.ts`, stay as you type them, and the agent receives exactly these characters.
 - To send with `Enter` alone, open the **+** menu of the composer and turn off **Send with ⌘⏎** (**Send with Ctrl+⏎** on Windows and Linux). [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) lists all keys of the composer.
 - A message that starts with `/` runs a command of the agent. Two commands work in every agent: `/clear` starts a new session in the same tab with an empty context, and `/compact` asks the agent to summarize the conversation to free context. The chat keeps the earlier messages.
+- Type `/`, `$` (for agents that use it, such as Codex), `@`, `:`, or `&` in the composer to open autocompletion for skills, workspace entities and files, emoji shortcodes, and Unicode characters. You can also press `⇧⌘P` / `Ctrl+Shift+P` and type `/` to find and prepare or run a skill from the command palette.
+- Typing a complete emoji shortcode such as `:laugh:` or a visible HTML character entity such as `&middot;` replaces it with the character automatically. Press `Backspace` once right after to restore the text you typed. You can turn this off in **Preferences → Chat → Auto-replace emoji and entity shortcodes**.
 
 You can also send a message while the agent works. [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/) explains when the agent reads it.
 
@@ -75,6 +77,8 @@ Point at a message or a tool call to see its buttons, or right-click it to open 
 - **Quote** puts the text into the composer, so that you can answer it.
 - **Copy Markdown** copies the text of a message.
 - **Copy Raw JSON** copies the original data of the agent.
+
+Mention links (`@` files, tabs, branches, memory entries, artifacts, and skills) render as interactive chips in messages. Hover a chip to see its details, or click it to open that file, tab, memory entry, or skill details.
 
 To jump to a prompt or an error, see [Find a Place in a Long Chat](/docs/agents/transcript-navigation/).
 

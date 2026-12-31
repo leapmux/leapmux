@@ -31,15 +31,16 @@ type gitRepoCache struct {
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 
-	mu             sync.Mutex
-	stopped        bool
-	flushing       bool
-	timer          *quartz.Timer
-	pendingDirs    map[string]struct{}
-	repos          map[string]*leapmuxv1.GitRepoStatus
-	dirToToplevel  map[string]string
-	onDirsResolved func(dirs []string)
-	onFlushed      func()
+	mu                sync.Mutex
+	stopped           bool
+	flushing          bool
+	timer             *quartz.Timer
+	pendingDirs       map[string]struct{}
+	repos             map[string]*leapmuxv1.GitRepoStatus
+	dirToToplevel     map[string]string
+	onDirsResolved    func(dirs []string)
+	onFlushed         func()
+	onToplevelChanged func(toplevel string)
 }
 
 func newGitRepoCache(
@@ -112,6 +113,17 @@ func (c *gitRepoCache) SetOnFlushed(fn func()) {
 	}
 	c.mu.Lock()
 	c.onFlushed = fn
+	c.mu.Unlock()
+}
+
+// SetOnToplevelChanged registers a callback invoked after a flush for each
+// changed or evicted git toplevel so dependent caches (such as FindFiles) can invalidate.
+func (c *gitRepoCache) SetOnToplevelChanged(fn func(toplevel string)) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.onToplevelChanged = fn
 	c.mu.Unlock()
 }
 
@@ -265,10 +277,12 @@ func (c *gitRepoCache) runFlush() {
 	var resolvedDirs []string
 	var onDirsResolved func(dirs []string)
 	var onFlushed func()
+	var onToplevelChanged func(toplevel string)
+	var changedToplevels []string
 
 	c.mu.Lock()
 	if !c.stopped {
-		onDirsResolved, onFlushed = c.onDirsResolved, c.onFlushed
+		onDirsResolved, onFlushed, onToplevelChanged = c.onDirsResolved, c.onFlushed, c.onToplevelChanged
 		var evictedToplevels map[string]struct{}
 		for i, dir := range dirs {
 			if i >= len(results) {
@@ -306,6 +320,7 @@ func (c *gitRepoCache) runFlush() {
 			}
 		}
 		for oldTop := range evictedToplevels {
+			changedToplevels = append(changedToplevels, oldTop)
 			stillReferenced := false
 			for _, mappedTop := range c.dirToToplevel {
 				if mappedTop == oldTop {
@@ -323,6 +338,14 @@ func (c *gitRepoCache) runFlush() {
 	if c.publishFn != nil {
 		for _, ch := range changed {
 			c.publishFn(ch.toplevel, ch.status)
+		}
+	}
+	if onToplevelChanged != nil {
+		for _, ch := range changed {
+			onToplevelChanged(ch.toplevel)
+		}
+		for _, oldTop := range changedToplevels {
+			onToplevelChanged(oldTop)
 		}
 	}
 	if onDirsResolved != nil && len(resolvedDirs) > 0 {

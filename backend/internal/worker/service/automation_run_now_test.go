@@ -321,3 +321,22 @@ func mustMarshal(t *testing.T, message proto.Message) []byte {
 	require.NoError(t, err)
 	return encoded
 }
+
+func TestRefuseOwnCommand_ProviderAwareAndFailClosed(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	seedAgent(t, svc, "agent-1")
+	own := agentTabCaller("agent-1")
+
+	err := svc.refuseOwnCommand(t.Context(), own, "agent-1", "/apps/web:deploy prod")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), msgCommand)
+
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), own, "agent-1", "/etc/hosts has a typo"))
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), own, "agent-1", "/clear"))
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), own, "agent-1", "/compact"))
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), userCaller(), "agent-1", "/apps/web:deploy prod"))
+
+	// Unknown agent lookup fails closed for an agent caller.
+	assert.Error(t, svc.refuseOwnCommand(t.Context(), own, "missing-agent", "/review"))
+}

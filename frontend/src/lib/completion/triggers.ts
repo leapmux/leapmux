@@ -1,0 +1,233 @@
+import type { CompletionMatch, CompletionTriggerKind } from './types'
+import { isMentionKind } from '~/lib/mentions/mentionUri'
+
+const BOUNDARY_BEFORE_RE = /[\s([{"'—–-]$/
+
+function hasBoundaryBefore(text: string, index: number): boolean {
+  if (index <= 0)
+    return true
+  return BOUNDARY_BEFORE_RE.test(text.slice(0, index))
+}
+
+const VALID_MENTION_SCOPES = new Set([
+  'file',
+  'dir',
+  'tab',
+  'agent',
+  'terminal',
+  'browser',
+  'worker',
+  'workspace',
+  'memory',
+  'role',
+  'artifact',
+  'artifact-group',
+  'automation',
+  'branch',
+  'worktree',
+  'skill',
+])
+
+export interface DetectTriggerOptions {
+  enabledTriggers: readonly CompletionTriggerKind[]
+  /** Supported skill trigger prefixes from the target provider (defaults to `['/']`). */
+  triggerPrefixes?: readonly string[] | undefined
+  /** True when the current paragraph is the first paragraph of the document (required for leading `/`). */
+  isAtDocStart?: boolean | undefined
+}
+
+const LEADING_SLASH_RE = /^([ \t]*)\/([^\s]*)$/
+const INLINE_DOLLAR_RE = /(?:^|[\s([{"'])\$([a-zA-Z0-9_.:-]*)$/
+const MENTION_AT_RE = /(?:^|[\s([{"'])@([^\s]*)$/
+const EMOJI_COLON_RE = /(?:^|[\s([{"']):([a-zA-Z0-9_+-]{2,32})$/
+const ENTITY_AMP_RE = /(?:^|[\s([{"'])&(?:(U\+[0-9a-fA-F]{1,6})|(#x[0-9a-fA-F]{1,6})|(#[0-9]{1,7})|([a-zA-Z][a-zA-Z0-9_-]{1,31}))$/
+const IN_COMMAND_ARGS_RE = /^[ \t]*\/[^\s]+\s+/
+
+/**
+ * Detect whether the text immediately before the caret activates one of the
+ * four completion triggers (`/`/`$`, `@`, `:`, `&`).
+ *
+ * Returns `null` for all negative cases (`https://`, `std::vector`, `foo:bar`,
+ * `10:30`, `:)`, `&&`, `&mut`, `AT&T`, `?a=1&b=2`, `user@example.com`,
+ * `@scope/pkg`, etc.).
+ */
+export function detectCompletionTrigger(
+  textBeforeCaret: string,
+  opts: DetectTriggerOptions,
+): CompletionMatch | null {
+  const enabled = new Set(opts.enabledTriggers)
+  const triggerPrefixes = opts.triggerPrefixes ?? ['/']
+  const isAtDocStart = opts.isAtDocStart ?? true
+  const to = textBeforeCaret.length
+
+  // 1. Leading `/` skill command at start of message.
+  if (enabled.has('skill') && isAtDocStart && triggerPrefixes.includes('/')) {
+    const slashMatch = LEADING_SLASH_RE.exec(textBeforeCaret)
+    if (slashMatch) {
+      const leadingWs = slashMatch[1]!
+      const query = slashMatch[2]!
+      // Reject URLs or filesystem-like multi-slash paths with dots/leading double-slash.
+      if (!query.startsWith('/')) {
+        return {
+          trigger: 'skill',
+          prefix: '/',
+          query,
+          from: leadingWs.length,
+          to,
+        }
+      }
+    }
+  }
+
+  // 2. Inline `$` skill token (only when provider's `trigger_prefixes` includes `"$"`).
+  if (enabled.has('skill') && triggerPrefixes.includes('$')) {
+    const dollarMatch = INLINE_DOLLAR_RE.exec(textBeforeCaret)
+    if (dollarMatch) {
+      const query = dollarMatch[1]!
+      const from = to - 1 - query.length
+      if (hasBoundaryBefore(textBeforeCaret, from)) {
+        return {
+          trigger: 'skill',
+          prefix: '$',
+          query,
+          from,
+          to,
+        }
+      }
+    }
+  }
+
+  // 3. `@` structured mention (with optional `@scope:` filter).
+  if (enabled.has('mention')) {
+    const atMatch = MENTION_AT_RE.exec(textBeforeCaret)
+    if (atMatch) {
+      const rawQuery = atMatch[1]!
+      const from = to - 1 - rawQuery.length
+      if (hasBoundaryBefore(textBeforeCaret, from)) {
+        // Reject `@scope/pkg` npm package patterns unless an explicit `@file:`/`@dir:` scope is active.
+        const colonIdx = rawQuery.indexOf(':')
+        let scope: string | undefined
+        let query = rawQuery
+        if (colonIdx > 0) {
+          const maybeScope = rawQuery.slice(0, colonIdx).toLowerCase()
+          if (VALID_MENTION_SCOPES.has(maybeScope) && isMentionKind(maybeScope)) {
+            scope = maybeScope
+            query = rawQuery.slice(colonIdx + 1)
+          }
+        }
+        const isScopedPkg = !scope && /^[a-z0-9._-]+\/[a-z0-9._/-]*$/i.test(rawQuery)
+        if (!isScopedPkg) {
+          return {
+            trigger: 'mention',
+            prefix: '@',
+            query,
+            from,
+            to,
+            ...(scope ? { scope } : {}),
+            inCommandArgs: isAtDocStart && IN_COMMAND_ARGS_RE.test(textBeforeCaret),
+          }
+        }
+      }
+    }
+  }
+
+  // 4. `:` emoji shortcode (2+ chars, non-numeric, at boundary).
+  if (enabled.has('emoji')) {
+    const colonMatch = EMOJI_COLON_RE.exec(textBeforeCaret)
+    if (colonMatch) {
+      const query = colonMatch[1]!
+      const from = to - 1 - query.length
+      // Reject purely numeric tokens (10:30, :12) and double-colon (::foo).
+      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
+      if (
+        hasBoundaryBefore(textBeforeCaret, from)
+        && charBefore !== ':'
+        && !/^\d+$/.test(query)
+      ) {
+        return {
+          trigger: 'emoji',
+          prefix: ':',
+          query,
+          from,
+          to,
+        }
+      }
+    }
+  }
+
+  // 5. `&` HTML5 named entity / Unicode character (2+ chars or codepoint syntax, at boundary).
+  if (enabled.has('character')) {
+    const ampMatch = ENTITY_AMP_RE.exec(textBeforeCaret)
+    if (ampMatch) {
+      const query = ampMatch[1] ?? ampMatch[2] ?? ampMatch[3] ?? ampMatch[4] ?? ''
+      const from = to - 1 - query.length
+      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
+      // Reject Rust `&mut`, C/JS `&&`, and URL query params (`?a=1&b=2`).
+      if (
+        hasBoundaryBefore(textBeforeCaret, from)
+        && charBefore !== '&'
+        && query !== 'mut'
+      ) {
+        return {
+          trigger: 'character',
+          prefix: '&',
+          query,
+          from,
+          to,
+        }
+      }
+    }
+  }
+
+  return null
+}
+
+export interface ClosingAutoReplaceMatch {
+  kind: 'emoji' | 'entity'
+  /** Token name without delimiters (`laugh` or `middot`). */
+  token: string
+  /** Exact raw literal typed by the user (`:laugh:` or `&middot;`). */
+  raw: string
+  from: number
+  to: number
+}
+
+const CLOSING_EMOJI_RE = /(?:^|[\s([{"'])(:([a-zA-Z0-9_+-]{2,32}):)$/
+const CLOSING_ENTITY_RE = /(?:^|[\s([{"'])(&([a-zA-Z][a-zA-Z0-9]{1,31});)$/
+
+/**
+ * Detect a completed closing-delimiter shortcode right before the caret
+ * (`:laugh:` or `&middot;`), enforcing word/punctuation boundaries and
+ * rejecting URLs, times, Rust references, and `::` / `&&` operators.
+ */
+export function detectClosingAutoReplace(
+  textBeforeCaret: string,
+  opts: { enableEmoji: boolean, enableEntity: boolean },
+): ClosingAutoReplaceMatch | null {
+  const to = textBeforeCaret.length
+  if (opts.enableEmoji && textBeforeCaret.endsWith(':')) {
+    const m = CLOSING_EMOJI_RE.exec(textBeforeCaret)
+    if (m) {
+      const raw = m[1]!
+      const token = m[2]!
+      const from = to - raw.length
+      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
+      if (hasBoundaryBefore(textBeforeCaret, from) && charBefore !== ':' && !/^\d+$/.test(token)) {
+        return { kind: 'emoji', token: token.toLowerCase(), raw, from, to }
+      }
+    }
+  }
+  if (opts.enableEntity && textBeforeCaret.endsWith(';')) {
+    const m = CLOSING_ENTITY_RE.exec(textBeforeCaret)
+    if (m) {
+      const raw = m[1]!
+      const token = m[2]!
+      const from = to - raw.length
+      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
+      if (hasBoundaryBefore(textBeforeCaret, from) && charBefore !== '&') {
+        return { kind: 'entity', token, raw, from, to }
+      }
+    }
+  }
+  return null
+}

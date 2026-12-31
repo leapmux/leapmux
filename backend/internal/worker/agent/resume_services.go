@@ -423,6 +423,12 @@ func (s *resumeServices) PublishInputProcessState() {
 	}
 }
 
+func (s *resumeServices) NotifyCommandsChanged(commands []CommandEntry) {
+	if dest := s.admittedServices(false); dest != nil {
+		dest.NotifyCommandsChanged(commands)
+	}
+}
+
 func (s *resumeServices) PersistLeapMuxNotification(content map[string]any) {
 	if dest := s.admittedServices(true); dest != nil {
 		dest.PersistLeapMuxNotification(content)

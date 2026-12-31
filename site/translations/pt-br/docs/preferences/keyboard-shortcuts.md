@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -55,7 +55,14 @@ Digite algumas letras, selecione uma entrada com `↑` e `↓` e pressione `Ente
 - Os seus workspaces e as suas abas abertas, inclusive as que vêm depois da nona aba.
 - Os arquivos que o branch ativo altera.
 - As entradas da [memória compartilhada](/docs/workspace/shared-memory/), depois que você digita pelo menos uma palavra.
+- As skills e os comandos do agente de destino.
 - Os comandos do LeapMux. Uma entrada também mostra o atalho do respectivo comando.
+
+Comece a pesquisa com um prefixo para filtrar a lista:
+
+- `/` pesquisa apenas skills e comandos do agente de destino. Clique em **Change…** para escolher outro agente de destino ou rascunho. Pressione `Enter` para preparar uma skill no composer, ou pressione `⌘Enter` / `Ctrl+Enter` (ou clique em **Run**) para rodá-la ou enfileirá-la imediatamente. Comandos integrados, como `/compact` e `/clear`, rodam imediatamente com `Enter` quando o agente ativo está ocioso e o composer dele está vazio.
+- `>` pesquisa apenas comandos do LeapMux.
+- `@` pesquisa apenas workspaces, abas, memória compartilhada e arquivos alterados do branch.
 
 Se outra ferramenta usa dois toques em `Shift`, abra **Preferences → Keyboard Shortcuts** e desative **Open the command palette with Shift Shift**. Essa mudança vale somente para o dispositivo que você usa agora.
 
@@ -238,6 +245,8 @@ Você não pode mudar estas teclas.
 | A borda do código em linha | `←`, `→` | Move o cursor para dentro ou para fora do código. A posição do cursor mostra de que lado você digita. |
 | Qualquer texto | `Shift+Tab` | Ativa ou desativa o modo Plan, quando o agente é compatível com ele. |
 | O fim de um formato que você acabou de digitar, como texto em negrito ou um link | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Recupera os caracteres que você digitou. |
+| Um popup de preenchimento automático aberto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Percorre as correspondências, aceita o item destacado ou fecha o popup. Com `:` e `&`, `Enter` não aceita uma correspondência até você navegar com `↑` ou `↓`. |
+| Logo após um emoji (`:laugh:`) ou uma entidade HTML (`&middot;`) substituídos automaticamente | `Backspace` | Restaura o texto literal do código curto ou da entidade em uma única etapa. |
 | Um item de lista, uma citação ou um bloco de código | `Tab` | Adiciona um nível de recuo. |
 | O início de um item de lista ou de uma citação | `Backspace` | Remove um nível de recuo. |
 | Um título | `Tab` | Diminui o título em um nível. |

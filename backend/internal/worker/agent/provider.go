@@ -428,6 +428,16 @@ type Provider interface {
 	// PollUsageQuota queries this provider's stateless/CLI/HTTP quota and
 	// account status when no live session implements LiveQuotaRefresher.
 	PollUsageQuota(ctx context.Context, q StoredSessionQuery) (UsageQuotaPollResult, error)
+	// CommandDiscoveryConfig declares this provider's on-disk skill/command roots,
+	// built-in commands, trigger prefixes, and formatting rules.
+	CommandDiscoveryConfig(ctx context.Context, q CommandDiscoveryQuery) CommandDiscoveryConfig
+	// IsCommandText reports whether text begins with a provider-interpreted leading
+	// command or a known multi-segment command, while returning false for POSIX paths.
+	IsCommandText(text string, knownCommands []string) bool
+	// CanSteerCommand reports whether text may be steered into a running turn.
+	// Ordinary non-command prose returns true; leading commands return false unless
+	// explicitly supported by the provider's live catalog.
+	CanSteerCommand(text string, live []CommandEntry) bool
 }
 
 // PlanExitModeDeferrer is a RUNNING provider that cannot apply the permission
@@ -566,6 +576,18 @@ func (ProviderDefaults) ScanUsageHistory(context.Context, UsageScanQuery, func(U
 
 func (ProviderDefaults) PollUsageQuota(context.Context, StoredSessionQuery) (UsageQuotaPollResult, error) {
 	return UsageQuotaPollResult{}, nil
+}
+
+func (ProviderDefaults) CommandDiscoveryConfig(_ context.Context, q CommandDiscoveryQuery) CommandDiscoveryConfig {
+	return DefaultCommandDiscoveryConfig(q)
+}
+
+func (ProviderDefaults) IsCommandText(text string, knownCommands []string) bool {
+	return DefaultIsCommandText(text, knownCommands)
+}
+
+func (ProviderDefaults) CanSteerCommand(text string, live []CommandEntry) bool {
+	return DefaultCanSteerCommand(text, live)
 }
 
 // ResolveOptionConflicts defaults to a plain merge: a provider whose option axes are

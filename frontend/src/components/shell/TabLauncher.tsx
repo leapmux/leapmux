@@ -216,6 +216,16 @@ export const TabLauncher: Component<{
     if (unregister)
       onCleanup(unregister)
   })
+  createEffect(() => {
+    if (expandedInOverlay() || props.closing || draft.mode !== 'agent')
+      return
+    const unregister = launcher.registerPromptWriter?.(draft.id, {
+      write: (markdown) => { writePrompt?.(markdown) },
+      focus: () => { focusPrompt?.() },
+    })
+    if (unregister)
+      onCleanup(unregister)
+  })
   // Open the Full View for a tab that the user opens in a cramped tile, once for
   // each draft, so that Exit Full View stays in effect. The launcher of an empty
   // tile waits until the user opens a tab there: New Tab can reuse its draft, and
@@ -609,6 +619,7 @@ export const TabLauncher: Component<{
                             editorDisabledPlaceholder={statusText()}
                             suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                             focusPromptRef={(fn) => { focusPrompt = fn }}
+                            writePromptRef={(fn) => { writePrompt = fn }}
                             submitRef={(fn) => { submitForeground = fn }}
                             refreshRef={(fn) => { refreshFields = fn }}
                             onPickerClose={restoreFocus}

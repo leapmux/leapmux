@@ -5,14 +5,167 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/util/repopaths"
 )
+
+func (hermesProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
+	cfg := agent.DefaultCommandDiscoveryConfig(q)
+	var roots []skills.ScanRoot
+
+	hermesHome := ""
+	if v, ok := q.LookupEnv("HERMES_HOME"); ok && strings.TrimSpace(v) != "" {
+		hermesHome = strings.TrimSpace(v)
+	} else if q.HomeDir != "" {
+		hermesHome = filepath.Join(q.HomeDir, ".hermes")
+	}
+	if hermesHome != "" {
+		roots = append(roots, skills.ScanRoot{
+			Dir:         filepath.Join(hermesHome, "skills"),
+			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER,
+			SourceLabel: "User",
+			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
+		})
+	}
+	var projectRootDir string
+	if q.WorkingDir != "" {
+		projectRootDir = projectRoot(q.WorkingDir)
+		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
+		if repoRoot == "" {
+			repoRoot = q.WorkingDir
+		}
+		roots = append(roots, skills.ScanRoot{
+			Dir:         filepath.Join(q.WorkingDir, ".hermes", "skills"),
+			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
+			SourceLabel: "Project",
+			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
+			RepoRoot:    repoRoot,
+		})
+		if repoRoot != "" && repoRoot != q.WorkingDir {
+			roots = append(roots, skills.ScanRoot{
+				Dir:         filepath.Join(repoRoot, ".hermes", "skills"),
+				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
+				SourceLabel: "Project",
+				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
+				RepoRoot:    repoRoot,
+			})
+		}
+	}
+	cfg.Roots = append(roots, cfg.Roots...)
+	cfg.AvailabilityFor = func(entry skills.DiscoveredEntry) leapmuxv1.AgentCommandAvailability {
+		if entry.Source != leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT || projectRootDir == "" {
+			return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE
+		}
+		if hermesHome != "" {
+			if profileCfg, err := readProfileConfig(hermesHome); err == nil {
+				if profileCfg.Skills.ProjectDiscovery != nil && !*profileCfg.Skills.ProjectDiscovery {
+					return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_TRUST_REQUIRED
+				}
+				if !profileCfg.Skills.trusts(projectRootDir) {
+					return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_TRUST_REQUIRED
+				}
+			}
+		}
+		return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE
+	}
+	return cfg
+}
+
+// CanSteerCommand refuses steering leading slash commands on Hermes.
+func (p hermesProvider) CanSteerCommand(text string, live []agent.CommandEntry) bool {
+	return !p.IsCommandText(text, agent.CommandNames(live))
+}
+
+func isHermesSkillsChangedEvent(eventType string) bool {
+	return strings.Contains(strings.ToLower(eventType), "skill")
+}
+
+func (a *Agent) refreshCommandsCatalog() {
+	sessionID := a.session()
+	if sessionID == "" || a.gateway == nil {
+		return
+	}
+	var catalog struct {
+		Pairs [][]string `json:"pairs"`
+	}
+	if err := a.gateway.call(a.ctx, methodCommandsCatalog, map[string]any{"session_id": sessionID}, &catalog); err != nil {
+		return
+	}
+	entries := parseHermesCommandPairs(catalog.Pairs)
+	a.mu.Lock()
+	changed := !a.liveCommandsReady || !hermesCommandsEqual(a.liveCommands, entries)
+	a.liveCommands = agent.CloneCommands(entries)
+	a.liveCommandsReady = true
+	if changed {
+		a.liveCommandsRev++
+	}
+	snapshot := agent.CloneCommands(entries)
+	sink := a.sink
+	a.mu.Unlock()
+	if changed && sink != nil {
+		sink.NotifyCommandsChanged(snapshot)
+	}
+}
+
+func parseHermesCommandPairs(pairs [][]string) []agent.CommandEntry {
+	entries := make([]agent.CommandEntry, 0, len(pairs))
+	for _, pair := range pairs {
+		if len(pair) == 0 {
+			continue
+		}
+		name := strings.TrimPrefix(strings.TrimSpace(pair[0]), "/")
+		if name == "" {
+			continue
+		}
+		desc := ""
+		if len(pair) > 1 {
+			desc = strings.TrimSpace(pair[1])
+		}
+		entries = append(entries, agent.CommandEntry{
+			Name:            name,
+			Description:     desc,
+			Kind:            leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
+			Source:          leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_BUILTIN,
+			SourceLabel:     "Session",
+			LeadingText:     "/" + name + " ",
+			Availability:    leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
+			UserInvocable:   true,
+			FastPathBuiltin: name == "clear" || name == "compact",
+		})
+	}
+	return entries
+}
+
+func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.liveCommandsReady {
+		return nil, false, a.liveCommandsRev
+	}
+	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
+}
+
+func hermesCommandsEqual(a, b []agent.CommandEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name || a[i].Description != b[i].Description || !slices.Equal(a[i].Aliases, b[i].Aliases) {
+			return false
+		}
+	}
+	return true
+}
 
 // compressCommand is Hermes's own command for a compaction. The gateway leaves it
 // to its clients. LeapMux's `/compact` reaches CompactContext instead.

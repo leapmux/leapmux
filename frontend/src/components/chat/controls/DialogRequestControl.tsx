@@ -1,8 +1,9 @@
 import type { Component } from 'solid-js'
 import type { DialogPrompt } from '../model/controlPrompt'
 import type { ActionsProps, ContentProps } from './types'
-import { createMemo, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, Show, untrack } from 'solid-js'
 import { SecretInput } from '~/components/common/SecretInput'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import * as styles from '../ControlRequestBanner.css'
 import { formatShortWait } from '../rendererUtils'
 import { dialogDecision } from './controlDecision'
@@ -55,6 +56,19 @@ export function dialogTimeoutHint(dialog: DialogPrompt): string | null {
  */
 export const DialogRequestContent: Component<ContentProps & { dialog: DialogPrompt }> = (props) => {
   const text = createDialogText(props, () => props.dialog.prefill)
+  const [editorEl, setEditorEl] = createSignal<HTMLTextAreaElement | undefined>(undefined)
+  const editorCompletion = useTextareaCompletion({
+    element: editorEl,
+    value: () => text.choice() ?? '',
+    setValue: text.setChoice,
+    config: () => ({
+      triggers: ['mention', 'emoji', 'character'],
+      getTarget: () => ({
+        agentId: props.request.agentId || undefined,
+      }),
+      placement: 'above',
+    }),
+  })
   return (
     <>
       <div class={styles.controlBannerTitle}>{props.dialog.title}</div>
@@ -66,6 +80,7 @@ export const DialogRequestContent: Component<ContentProps & { dialog: DialogProm
       </Show>
       <Show when={props.dialog.variant === 'editor'}>
         <textarea
+          ref={setEditorEl}
           aria-label={props.dialog.title}
           value={text.choice() ?? ''}
           disabled={props.optionsDisabled}
@@ -82,6 +97,7 @@ export const DialogRequestContent: Component<ContentProps & { dialog: DialogProm
             'font-family': 'var(--font-mono)',
           }}
         />
+        <editorCompletion.Popover />
       </Show>
       <Show when={dialogTimeoutHint(props.dialog)}>
         {hint => <div class={styles.bannerHint}>{hint()}</div>}
@@ -111,9 +127,24 @@ interface DialogButtons {
 export const DialogRequestActions: Component<ActionsProps & { dialog: DialogPrompt }> = (props) => {
   const text = createDialogText(props, () => props.dialog.prefill)
   const secret = createControlSecret(() => props.answerState, DIALOG_TEXT_CHOICE_ID)
+  const [inputEl, setInputEl] = createSignal<HTMLInputElement | undefined>(undefined)
   const value = () => props.dialog.variant === 'secret'
     ? secret.secret()
     : text.choice() ?? ''
+  const inputCompletion = useTextareaCompletion({
+    element: inputEl,
+    value,
+    setValue: text.setChoice,
+    config: () => (props.dialog.variant === 'input'
+      ? {
+          triggers: ['mention', 'emoji', 'character'],
+          getTarget: () => ({
+            agentId: props.request.agentId || undefined,
+          }),
+          placement: 'above',
+        }
+      : undefined),
+  })
   const sendValue = () => props.onDecide(dialogDecision('submit', value()))
 
   const buttons = createMemo<DialogButtons>(() => props.dialog.variant === 'confirm'
@@ -160,13 +191,14 @@ export const DialogRequestActions: Component<ActionsProps & { dialog: DialogProm
           </Show>
           <Show when={props.dialog.variant === 'input'}>
             <input
+              ref={setInputEl}
               type="text"
               aria-label={props.dialog.title}
               placeholder={props.dialog.placeholder}
               value={value()}
               onInput={event => text.setChoice(event.currentTarget.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') {
+                if (event.key === 'Enter' && !event.defaultPrevented) {
                   event.preventDefault()
                   invokeControlAction(sendValue)
                 }
@@ -174,6 +206,7 @@ export const DialogRequestActions: Component<ActionsProps & { dialog: DialogProm
               data-testid="dialog-input"
               style={{ 'flex': '1 1 200px', 'min-width': '0', 'max-width': '100%' }}
             />
+            <inputCompletion.Popover />
           </Show>
         </>
       )}

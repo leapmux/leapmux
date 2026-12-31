@@ -297,6 +297,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  tree          Show a hierarchical overview of sections, workspaces, tiles, agents, terminals and files\n" +
 	"  digest        Summarize recent agent work from online Workers\n" +
 	"  search        Search chats, code, artifacts, memory, reviews, and automations over E2EE\n" +
+	"  show          Inspect a leapmux: mention address (read-only)\n" +
 	"  workspace     List, create, organize, export, apply, and delete workspaces\n" +
 	"  section       List and move built-in sidebar sections\n" +
 	"  tab           List, close, pin, rename, move, reveal and snooze tabs of every type, and set their status\n" +
@@ -791,7 +792,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "digest", "search", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
+		"tree", "digest", "search", "show", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
 		"notify", "notification", "usage", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
@@ -880,7 +881,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		icon:        "collection",
 		subtitle:    "Manage workspaces, sidebar sections, tabs, and the tree overview.",
 		weight:      4,
-		commands:    []string{"workspace", "section", "tab", "tree", "digest"},
+		commands:    []string{"workspace", "section", "tab", "tree", "digest", "show"},
 	},
 	{
 		slug:        "layout-and-windows",

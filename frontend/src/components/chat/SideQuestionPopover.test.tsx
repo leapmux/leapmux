@@ -98,3 +98,27 @@ it('mounts an active editor without the chat input marker', async () => {
   expect(editor).not.toHaveAttribute('data-chat-input')
   expect(editor.querySelector('[contenteditable="true"]')?.closest('[data-chat-input]')).toBeNull()
 })
+
+it('mounts completion popover as a DOM descendant and ignores defaultPrevented Escape', async () => {
+  const dismiss = vi.fn()
+  render(() => (
+    <PreferencesProvider>
+      <SideQuestionPopover
+        completion={{
+          triggers: ['mention', 'emoji', 'character'],
+          getTarget: () => ({ workerId: 'w1', agentId: 'a1' }),
+        }}
+        onInsert={() => {}}
+        onDismiss={dismiss}
+        ask={vi.fn()}
+      />
+    </PreferencesProvider>
+  ))
+  const popover = screen.getByTestId('side-question-popover')
+  expect(popover.contains(screen.getByTestId('completion-popover'))).toBe(true)
+
+  const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  preventedEsc.preventDefault()
+  popover.dispatchEvent(preventedEsc)
+  expect(dismiss).not.toHaveBeenCalled()
+})

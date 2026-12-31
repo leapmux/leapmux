@@ -50,6 +50,9 @@ type Agent struct {
 	turnOrder                providerkit.TurnSeq
 	activityRev              uint64
 	capabilities             []string
+	liveCommands             []agent.CommandEntry
+	liveCommandsReady        bool
+	liveCommandsRev          uint64
 	childStreamMu            sync.Mutex
 	childStreams             map[string]*qoderChildStream
 	childTaskIDs             map[string]string      // Native task ID of each running task child, by its spawn tool_use_id, under mu.

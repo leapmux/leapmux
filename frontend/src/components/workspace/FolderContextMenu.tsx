@@ -8,7 +8,7 @@ import { Icon } from '~/components/common/Icon'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { copyTextToClipboard } from '~/lib/clipboard'
-import { formatFileMention } from '~/lib/quoteUtils'
+import { formatPathMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { LocalPathMenuItems } from './LocalPathMenuItems'
 import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 import { menuItem } from './workspaceMenuItem'
@@ -65,7 +65,16 @@ export const FolderContextMenu: Component<FolderContextMenuProps> = (props) => {
             workerId: props.workerId,
             gitToplevel: props.dir,
           }}
-          text={destination => formatFileMention(destination.formatSourcePath(props.dir))}
+          text={(destination) => {
+            const displayPath = destination.formatSourcePath(props.dir)
+            const destWorkerId = 'workerId' in destination
+              ? (destination as { workerId?: string }).workerId
+              : undefined
+            const params = props.workerId && destWorkerId && props.workerId !== destWorkerId
+              ? { worker: props.workerId }
+              : undefined
+            return formatPathMentionMarkdown('dir', displayPath, props.dir, params)
+          }}
           testId="folder-mention-button"
         />
       </Show>

@@ -203,6 +203,10 @@ type NativeInputReceipt struct {
 	// WithoutMemory says that the program did not get Input.Memory: the retry of an uncertain
 	// delivery had to repeat the bytes of the first one. The Worker then records no block.
 	WithoutMemory bool
+	// CompletedWithoutTurn reports that a synchronous command (such as an immediate
+	// slash-command RPC) finished without starting a new model turn, so the input
+	// queue must not leave active_turn=1 or hold a steered command for an echo.
+	CompletedWithoutTurn bool
 }
 
 // NativeReplyTurn describes a completed native turn in its canonical order.
@@ -625,6 +629,10 @@ type SessionServices interface {
 	// readiness. It changes no turn or input. Release provider state locks
 	// before this call because publication reads current process state again.
 	PublishInputProcessState()
+	// NotifyCommandsChanged publishes an immutable snapshot of the session's live
+	// commands so the Worker can update its lock-free steerable-command cache,
+	// emit an AgentCommandsRevisionLevel pulse, and refresh queued CanSteer flags.
+	NotifyCommandsChanged(commands []CommandEntry)
 	PersistLeapMuxNotification(content map[string]any)
 	// PersistSubagentReport stores one report in this transcript exactly once.
 	PersistSubagentReport(write SubagentReportWrite) (stored bool, err error)

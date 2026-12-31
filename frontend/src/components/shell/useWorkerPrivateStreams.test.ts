@@ -2,7 +2,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AccountStoreLevel } from '~/generated/proto/leapmux/v1/account_store_pb'
 import type { Automation } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import type { AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { AgentCommandsRevisionLevel, AgentControlsState, AgentInputQueueRevisionLevel, AgentInputReplyEvent, AgentStateLevel, AgentStateRemoved, AgentTurnEndEvent, GitRepoStateLevel, ReviewChanged, TabAttentionState, TerminalSignalEvent, TerminalStateLevel, TerminalStateRemoved, WorkerBootstrapComplete, WorkerIdentityState } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
@@ -24,6 +24,7 @@ import { TerminalBellSchema, TerminalStatus } from '~/generated/proto/leapmux/v1
 import { AgentSettleCause } from '~/generated/proto/leapmux/v1/watch_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import {
+  AgentCommandsRevisionLevelSchema,
   AgentControlsStateSchema,
   AgentInputQueueRevisionLevelSchema,
   AgentInputReplyEventSchema,
@@ -94,6 +95,7 @@ interface OpenedStream {
   onGitRepo: (evt: GitRepoStateLevel, meta?: WorkerPrivateEventMeta) => void
   onReviewChanged: (evt: Pick<ReviewChanged, 'repoRoot' | 'branch'>, meta?: WorkerPrivateEventMeta) => void
   onAgentInputQueueRevision: (evt: AgentInputQueueRevisionLevel, meta?: WorkerPrivateEventMeta) => void
+  onAgentCommandsRevision: (evt: AgentCommandsRevisionLevel, meta?: WorkerPrivateEventMeta) => void
   onAgentTurnEnd: (evt: AgentTurnEndEvent, meta?: WorkerPrivateEventMeta) => void
   onAgentInputReplyChanged: (evt: AgentInputReplyEvent, meta?: WorkerPrivateEventMeta) => void
   onTerminalSignal: (evt: TerminalSignalEvent, meta?: WorkerPrivateEventMeta) => void
@@ -158,6 +160,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onGitRepo: wrapMeta<GitRepoStateLevel>(o.onGitRepo),
     onReviewChanged: wrapMeta<Pick<ReviewChanged, 'repoRoot' | 'branch'>>(o.onReviewChanged),
     onAgentInputQueueRevision: wrapMeta<AgentInputQueueRevisionLevel>(o.onAgentInputQueueRevision),
+    onAgentCommandsRevision: wrapMeta<AgentCommandsRevisionLevel>(o.onAgentCommandsRevision),
     onAgentTurnEnd: wrapMeta<AgentTurnEndEvent>(o.onAgentTurnEnd),
     onAgentInputReplyChanged: wrapMeta<AgentInputReplyEvent>(o.onAgentInputReplyChanged),
     onTerminalSignal: wrapMeta<TerminalSignalEvent>(o.onTerminalSignal),
@@ -4541,6 +4544,45 @@ describe('useWorkerPrivateStreams Option 1b state sync', () => {
             removedMetaPresent: false,
             removedActivity: undefined,
           },
+        ])
+      }
+      finally {
+        dispose()
+      }
+    })
+  })
+
+  it('forwards agent-scoped and worker-wide agentCommandsRevision updates', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestLayoutBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'w1',
+        })
+        const onAgentCommandsRevision = vi.fn()
+        useWorkerPrivateStreams({
+          state: () => getLayoutBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          onAgentCommandsRevision,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const stream = firstOpened()
+        stream.onAgentCommandsRevision(create(AgentCommandsRevisionLevelSchema, { agentId: 'a1', revision: 2n }))
+        stream.onAgentCommandsRevision(create(AgentCommandsRevisionLevelSchema, { agentId: '', revision: 3n }))
+        expect(onAgentCommandsRevision.mock.calls).toEqual([
+          ['w1', 'a1', 2n],
+          ['w1', '', 3n],
         ])
       }
       finally {

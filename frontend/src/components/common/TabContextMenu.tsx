@@ -1,19 +1,24 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
+import type { SelectionSource } from '~/components/common/selectionDestination'
 import type { AgentRestartAction, Tab, TabDestination, TabItemOps, TabRoleMenu, TabRoleMenuGroup } from '~/stores/tab.types'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
 import CornerLeftUp from 'lucide-solid/icons/corner-left-up'
-import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, untrack, useContext } from 'solid-js'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu, DropdownMenuCheckableItem, DropdownMenuDivider, DropdownMenuItemContent, DropdownMenuSectionHeader } from '~/components/common/DropdownMenu'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { SubMenu } from '~/components/common/SubMenu'
 import { NO_ROLE, repositoryRoleName } from '~/components/memory/roleMenu'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { effectiveTabAttentionMode } from '~/lib/attentionPolicy'
+import { formatMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
-import { isSubagentTab } from '~/stores/tab.helpers'
+import { isSubagentTab, tabDisplayLabel } from '~/stores/tab.helpers'
 import { canParentTab, isAgentTab, isTerminalTab } from '~/stores/tab.types'
 import { dangerMenuItem } from '~/styles/shared.css'
 
@@ -29,8 +34,18 @@ export interface TabPopAction {
   onClick: () => void
 }
 
+export interface TabMentionDescriptor {
+  id: string
+  kind: 'agent' | 'terminal' | 'browser' | 'tab'
+  label: string
+  workerId?: string | undefined
+  source?: SelectionSource | undefined
+}
+
 export interface TabContextMenuProps extends ContextMenuTargetProps {
   'trigger'?: DropdownMenuProps['trigger']
+  /** Structured mention descriptor for "Mention in Chat". */
+  'mention'?: TabMentionDescriptor | undefined
   /** Whether the tab is pinned. It selects Pin Tab or Unpin Tab, and it disables Close with a reason. */
   'pinned'?: boolean
   /** Toggle pinned state on the tab. Omit to hide Pin Tab / Unpin Tab. */
@@ -67,12 +82,40 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'data-testid'?: string
 }
 
+function tabMentionKind(tab: Tab): 'agent' | 'terminal' | 'browser' | 'tab' {
+  switch (tab.type) {
+    case TabType.AGENT:
+      return 'agent'
+    case TabType.TERMINAL:
+      return 'terminal'
+    case TabType.BROWSER:
+      return 'browser'
+    default:
+      return 'tab'
+  }
+}
+
 // Both menus act on the clicked tab, which may belong to an inactive workspace.
 export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, archived: boolean | undefined): TabContextMenuProps {
   if (archived)
     return {}
+  const mention: TabMentionDescriptor = {
+    id: tab.id,
+    kind: tabMentionKind(tab),
+    label: tabDisplayLabel(tab),
+    ...(tab.workerId ? { workerId: tab.workerId } : {}),
+    ...(tab.workerId || tab.workingDir
+      ? {
+          source: {
+            ...(tab.workerId ? { workerId: tab.workerId } : {}),
+            ...(tab.workingDir ? { workingDir: tab.workingDir } : {}),
+          },
+        }
+      : {}),
+  }
   // The menu blocks Close from `pinned`, so a surface without the action needs it also.
   const pinState: TabContextMenuProps = {
+    mention,
     pinned: Boolean(tab.pinned),
     ...(actions?.onTogglePin && {
       onTogglePin: () => actions.onTogglePin?.(tab),
@@ -233,6 +276,7 @@ const RoleSubMenu: Component<{ role: TabRoleMenu, disabled: boolean }> = (props)
  */
 export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
   const [open, setOpen] = createSignal(false)
+  const hasComposer = useContext(ContextSelectionComposer) !== undefined
   const destinations = createMemo(() => open() ? props.destinations?.() ?? [] : [])
   const [heldRestart, setHeldRestart] = createSignal<AgentRestartAction>()
   const canRestart = () => {
@@ -253,6 +297,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     props.onTogglePin
     || props.onRename
     || props.onLocate
+    || (props.mention && hasComposer)
     || hasDestinationItems()
     || props.pop
     || props.onNewWithSameSettings
@@ -310,6 +355,20 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
 
         <Show when={props.onLocate}>
           {locate => <button type="button" role="menuitem" data-testid="tab-menu-locate" onClick={() => locate()()}>Locate in Sidebar</button>}
+        </Show>
+        <Show when={props.mention}>
+          {mention => (
+            <MentionInChatMenuItem
+              source={mention().source}
+              text={() => formatMentionMarkdown(
+                mention().kind,
+                mention().id,
+                mention().label,
+                mention().workerId ? { worker: mention().workerId } : undefined,
+              )}
+              testId="tab-menu-mention"
+            />
+          )}
         </Show>
         <Show when={!props.isClosing && destinations().length}>
           <SubMenu label="Move to Tile" placement={{ placement: 'beside', offset: 8 }} data-testid="tab-menu-move-to-tile" popoverTestId="tab-destinations">

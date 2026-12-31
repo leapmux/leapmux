@@ -389,6 +389,8 @@ func (a *Agent) loadSlashCommands(ctx context.Context) {
 	}
 	a.Mu.Lock()
 	changed := false
+	commandsChanged := false
+	var commandSnapshot []agent.CommandEntry
 	if a.root != nil && a.root.id == id && !a.StoppedLocked() {
 		failed := err != nil || pathErr != nil
 		changed = a.slashDiscoveryFailed != failed
@@ -397,11 +399,31 @@ func (a *Agent) loadSlashCommands(ctx context.Context) {
 		}
 		a.slashDiscoveryFailed = failed
 		if err == nil {
+			prevEntries := a.slashCommandEntriesLocked()
 			a.slashCommands = commands
+			a.slashCommandsReady = true
+			if a.seenSlashCommands == nil {
+				a.seenSlashCommands = make(map[string]struct{}, len(commands))
+			}
+			for _, cmd := range commands {
+				if cmd.Name != "" {
+					a.seenSlashCommands[cmd.Name] = struct{}{}
+				}
+			}
+			nextEntries := a.slashCommandEntriesLocked()
+			if !antigravityCommandsEqual(prevEntries, nextEntries) || a.slashCommandsRev == 0 {
+				a.slashCommandsRev++
+				commandsChanged = true
+				commandSnapshot = nextEntries
+			}
 		}
 	}
+	sink := a.sink
 	a.Mu.Unlock()
-	if changed {
-		a.sink.PersistSettingsRefresh(nil)
+	if changed && sink != nil {
+		sink.PersistSettingsRefresh(nil)
+	}
+	if commandsChanged && sink != nil {
+		sink.NotifyCommandsChanged(commandSnapshot)
 	}
 }

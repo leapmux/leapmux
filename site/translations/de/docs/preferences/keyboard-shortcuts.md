@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -55,7 +55,14 @@ Geben Sie einige Buchstaben ein, wählen Sie einen Eintrag mit `↑` und `↓` a
 - Ihre Workspaces und geöffneten Tabs, auch die Tabs nach dem neunten.
 - Die Dateien, die der aktive Branch ändert.
 - Die Einträge des [gemeinsamen Gedächtnisses](/docs/workspace/shared-memory/), sobald Sie mindestens ein Wort eingegeben haben.
+- Die Skills und Befehle des Ziel-Agents.
 - Die Befehle von LeapMux. Ein Eintrag zeigt auch das Tastenkürzel seines Befehls.
+
+Beginnen Sie Ihre Suche mit einem Präfix, um die Liste einzugrenzen:
+
+- `/` durchsucht nur Skills und Befehle des Ziel-Agents. Klicken Sie auf **Change…**, um einen anderen Ziel-Agent oder Entwurf auszuwählen. Drücken Sie `Enter`, um einen Skill im Composer vorzubereiten, oder drücken Sie `⌘Enter` / `Ctrl+Enter` (oder klicken Sie auf **Run**), um ihn sofort auszuführen oder in die Warteschlange zu stellen. Integrierte Befehle wie `/compact` und `/clear` werden mit `Enter` sofort ausgeführt, wenn der aktive Agent gerade nicht arbeitet und sein Composer leer ist.
+- `>` durchsucht nur Befehle von LeapMux.
+- `@` durchsucht nur Workspaces, Tabs, das gemeinsame Gedächtnis und geänderte Dateien des Branches.
 
 Wenn ein anderes Tool auf zweimaliges Drücken von `Shift` reagiert, öffnen Sie **Preferences → Keyboard Shortcuts** und schalten Sie **Open the command palette with Shift Shift** aus. Diese Änderung gilt nur für das Gerät, das Sie gerade verwenden.
 
@@ -238,6 +245,8 @@ Diese Tasten können Sie nicht ändern.
 | Der Rand von Inline-Code | `←`, `→` | Bewegt den Cursor in den Code hinein oder aus ihm heraus. Die Position des Cursors zeigt, ob Sie innerhalb oder außerhalb des Codes schreiben. |
 | Beliebiger Text | `Shift+Tab` | Schaltet den Plan-Modus ein oder aus, wenn der Agent ihn unterstützt. |
 | Das Ende einer gerade eingegebenen Formatierung, zum Beispiel von fettem Text oder einem Link | `Backspace` oder `⌘Z` / `Ctrl+Z` | Stellt die Zeichen wieder her, die Sie eingegeben haben. |
+| Ein geöffnetes Autovervollständigungs-Popup (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Wechselt zwischen den Treffern, übernimmt den hervorgehobenen Eintrag oder schließt das Popup. Bei `:` und `&` übernimmt `Enter` keinen Eintrag, bis Sie mit `↑` oder `↓` navigieren. |
+| Unmittelbar nach einem automatisch ersetzten Emoji (`:laugh:`) oder einer HTML-Entität (`&middot;`) | `Backspace` | Stellt den ursprünglichen Shortcode oder Entitätstext in einem Schritt wieder her. |
 | Ein Listeneintrag, ein Zitat oder ein Codeblock | `Tab` | Erhöht die Einrückung um eine Ebene. |
 | Der Anfang eines Listeneintrags oder eines Zitats | `Backspace` | Verringert die Einrückung um eine Ebene. |
 | Eine Überschrift | `Tab` | Stuft die Überschrift um eine Ebene herab. |

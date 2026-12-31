@@ -2860,6 +2860,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const activity = agentActivityStore.publishedState(agentId())
       return {
         ...optionalProp('agent', agentTabToInfo(tab)),
+        ...optionalProp('workspaceId', tab?.workspaceId),
         ...optionalProp('inputQueue', queue),
         ...optionalProp('gitTab', tab),
         ...optionalProp('controlRequests', control),

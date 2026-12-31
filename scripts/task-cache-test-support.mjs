@@ -207,6 +207,11 @@ export function createTaskCacheFixtures() {
       ],
       'fetch-spinners': ['spinner-cache/spinners/default.json'],
       'generate-lucide-catalog': ['frontend/src/generated/lucide-catalog/index.ts'],
+      'generate-unicode-data': [
+        'frontend/src/generated/unicode/emojiData.ts',
+        'frontend/src/generated/unicode/entityData.ts',
+        'frontend/src/generated/unicode/unicodeNamesData.ts',
+      ],
       'generate-spinners': ['frontend/src/spinners/default.json'],
       'fetch-model-catalog': [
         ...CATALOG_SOURCES.map(({ file }) => file),
@@ -360,6 +365,8 @@ for (const path of outputs[task] ?? []) {
       'backend/internal/hub/store/sqlite/db/migrations/001.sql',
       'backend/internal/worker/db/migrations/001.sql',
       'scripts/model-catalog-rules.json',
+      'scripts/unicode-aliases.json',
+      'scripts/data/DerivedName-16.0.0.txt.gz',
     ])
       write(dir, path)
     return dir

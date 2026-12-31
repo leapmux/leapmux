@@ -19,7 +19,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { compareWorkerBuild } from '~/lib/buildComparison'
 import { prettifyJson } from '~/lib/jsonFormat'
-import { escapeMarkdownProse } from '~/lib/quoteUtils'
+import { formatMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { formatSshTargetSummary, isSshAuthRequired, isSshHostKeyError, sshHostDisplayName } from './sshHostFormat'
@@ -48,6 +48,7 @@ export interface WorkerContextMenuWorker {
 export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   /** Linked registered Worker details and actions; omitted for an unlinked SSH host row. */
   worker?: WorkerContextMenuWorker | undefined
+  workerId?: string | undefined
   workerMention?: string | undefined
   /** Start inline rename for this Worker or SSH host row when renaming is available. */
   onRename?: (() => void) | undefined
@@ -276,7 +277,11 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       <Show when={props.workerMention}>
         {reference => (
           <MentionInChatMenuItem
-            text={() => escapeMarkdownProse(reference())}
+            text={() => {
+              const label = reference()
+              const id = props.workerId || label.replace(/^Worker\s+/i, '').trim() || label
+              return formatMentionMarkdown('worker', id, label)
+            }}
             testId="worker-mention-button"
           />
         )}

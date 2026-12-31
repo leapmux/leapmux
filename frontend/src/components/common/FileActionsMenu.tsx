@@ -20,8 +20,8 @@ import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatBytes } from '~/lib/formatBytes'
 import { prettifyJson } from '~/lib/jsonFormat'
+import { formatPathMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { isFilesystemRoot, parentDirectory, relativizePath } from '~/lib/paths'
-import { formatFileMention } from '~/lib/quoteUtils'
 
 /**
  * Shared file/dir actions context menu. Hosts the size/modified info block,
@@ -215,7 +215,16 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
                 ? props.path
                 : parentDirectory(props.path, props.flavor),
             }}
-            text={destination => formatFileMention(destination.formatSourcePath(props.path))}
+            text={(destination) => {
+              const displayPath = destination.formatSourcePath(props.path)
+              const destWorkerId = 'workerId' in destination
+                ? (destination as { workerId?: string }).workerId
+                : undefined
+              const params = props.workerId && destWorkerId && props.workerId !== destWorkerId
+                ? { worker: props.workerId }
+                : undefined
+              return formatPathMentionMarkdown(props.isDir ? 'dir' : 'file', displayPath, props.path, params)
+            }}
             testId={tid('mention-button')}
           />
         </Show>

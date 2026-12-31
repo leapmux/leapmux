@@ -2291,6 +2291,14 @@ func TestPiPromptPayloadAttachments(t *testing.T) {
 		assert.NotContains(t, payload, "images")
 	})
 
+	t.Run("argument-free skill command inserts space before text attachment separator", func(t *testing.T) {
+		t.Parallel()
+		payload, text := piPromptPayload("/skill:review", agent.ClassifyAttachments([]*leapmuxv1.Attachment{textAtt}), false)
+		assert.True(t, strings.HasPrefix(text, "/skill:review \n\n"), "got %q", text)
+		assert.Contains(t, text, "hello text")
+		assert.Equal(t, text, payload["message"])
+	})
+
 	t.Run("image-only attachment with empty content sends empty message and images array", func(t *testing.T) {
 		t.Parallel()
 		imgBytes := []byte("\x89PNGimage")

@@ -149,9 +149,7 @@ var copilotDroppedEvents = map[string]struct{}{
 	contracts.CopilotEventAssistantServerToolProgress:            {},
 	contracts.CopilotEventMcpAppToolCallComplete:                 {},
 	contracts.CopilotEventCapabilitiesChanged:                    {},
-	contracts.CopilotEventCommandsChanged:                        {},
 	contracts.CopilotEventSessionToolsUpdated:                    {},
-	contracts.CopilotEventSessionSkillsLoaded:                    {},
 	contracts.CopilotEventSessionExtensionsLoaded:                {},
 	contracts.CopilotEventSessionCustomAgentsUpdated:             {},
 	contracts.CopilotEventSessionExtensionsAttachmentsPushed:     {},
@@ -426,6 +424,9 @@ func (a *Agent) handleNativeEvent(raw []byte, event copilotEvent) {
 		a.refreshNativeSettingsInBackground()
 	case contracts.CopilotEventSessionAutopilotObjectiveChanged:
 		a.refreshNativeGoalInBackground()
+	case contracts.CopilotEventCommandsChanged, contracts.CopilotEventSessionSkillsLoaded:
+		a.refreshNativeCommandsInBackground()
+		return
 	case contracts.CopilotEventToolShellOutput:
 		a.reportNativeShellOutput(sink, event.Data)
 		return

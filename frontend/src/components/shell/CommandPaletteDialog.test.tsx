@@ -1,4 +1,4 @@
-import type { PaletteActions } from './commandPalette'
+import type { PaletteActions, PaletteSkillTarget } from './commandPalette'
 import type { MemoryQuestion } from '~/components/memory/memoryQuestions'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { MemoryEntryView, MemoryLevel } from '~/generated/proto/leapmux/v1/memory_pb'
@@ -10,6 +10,7 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentCommandAvailability, AgentCommandKind, AgentCommandOrigin, AgentCommandSchema, AgentCommandSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusEntrySchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { MemoryEntryViewSchema } from '~/generated/proto/leapmux/v1/memory_pb'
 import { registerCommand, resetCommands } from '~/lib/shortcuts/commands'
@@ -280,13 +281,13 @@ describe('Enter in the palette', () => {
     palette.type('docker')
     expect(rows()).toEqual([
       expect.stringContaining('Workspace'),
-      'The tests need Dockeracme/app',
       'Docker for the userYou',
+      'The tests need Dockeracme/app',
       expect.stringContaining('docker/Dockerfile'),
       'Search Everything for “docker”',
     ])
     expect(screen.getByText('Memory')).toBeInTheDocument()
-    fireEvent.click(screen.getAllByRole('menuitemradio')[1]!)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /The tests need Docker/ }))
     expect(actions.openMemory).toHaveBeenCalledExactlyOnceWith({ level: 'repository:github.com/acme/app', entryId: 'e1' })
     expect(actions.openPrompt).not.toHaveBeenCalled()
   })
@@ -479,5 +480,191 @@ describe('the footer of the palette', () => {
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(onClose).toHaveBeenCalledOnce()
     expect(onSearchEverything).toHaveBeenCalledExactlyOnceWith('auth')
+  })
+})
+
+describe('skills, prefix modes, and execution policy', () => {
+  const targetA: PaletteSkillTarget = {
+    id: 'agent:a1',
+    kind: 'active-agent',
+    agentId: 'a1',
+    workerId: 'w1',
+    title: 'Primary Agent',
+    idle: true,
+    supportsSideQuestion: true,
+  }
+  const targetB: PaletteSkillTarget = {
+    id: 'agent:a2',
+    kind: 'mru-agent',
+    agentId: 'a2',
+    workerId: 'w1',
+    title: 'Secondary Agent',
+    idle: false,
+  }
+
+  const skillsA = [
+    create(AgentCommandSchema, {
+      name: 'compact',
+      description: 'Compact conversation history',
+      kind: AgentCommandKind.COMMAND,
+      source: AgentCommandSource.BUILTIN,
+      sourceLabel: 'Built-in',
+      leadingText: '/compact ',
+      availability: AgentCommandAvailability.AVAILABLE,
+      userInvocable: true,
+      fastPathBuiltin: true,
+    }),
+    create(AgentCommandSchema, {
+      name: 'review',
+      description: 'Review current changes',
+      argumentHint: '[branch]',
+      kind: AgentCommandKind.SKILL,
+      source: AgentCommandSource.PROJECT,
+      sourceLabel: 'Project',
+      leadingText: '/review ',
+      availability: AgentCommandAvailability.AVAILABLE,
+      userInvocable: true,
+      fastPathBuiltin: false,
+    }),
+    create(AgentCommandSchema, {
+      name: 'untrusted',
+      description: 'Blocked until trusted',
+      kind: AgentCommandKind.SKILL,
+      source: AgentCommandSource.PROJECT,
+      sourceLabel: 'Project',
+      leadingText: '/untrusted ',
+      availability: AgentCommandAvailability.TRUST_REQUIRED,
+      userInvocable: true,
+      fastPathBuiltin: false,
+    }),
+  ]
+
+  const skillsB = [
+    create(AgentCommandSchema, {
+      name: 'deploy',
+      description: 'Deploy to staging',
+      kind: AgentCommandKind.SKILL,
+      source: AgentCommandSource.PROJECT,
+      sourceLabel: 'Project',
+      leadingText: '/deploy ',
+      availability: AgentCommandAvailability.AVAILABLE,
+      userInvocable: true,
+      fastPathBuiltin: false,
+    }),
+  ]
+
+  it('supports /, >, and @ prefix modes, excludes Skills from initial highlight, and enforces Enter vs Mod+Enter / Run policy', async () => {
+    const onPrepare = vi.fn()
+    const onRun = vi.fn()
+    const loadSkills = vi.fn(async (target: PaletteSkillTarget) => ({
+      commands: target.id === targetA.id ? skillsA : skillsB,
+      origin: AgentCommandOrigin.LIVE,
+    }))
+    const [visible, setVisible] = createSignal(true)
+    onClose.mockImplementation(() => setVisible(false))
+
+    render(() => (
+      <Show when={visible()}>
+        <CommandPaletteDialog
+          content={content({ files: ['src/app.ts'] })}
+          doubleTapShift={false}
+          initialSkillTarget={targetA}
+          availableSkillTargets={[targetA, targetB]}
+          initialSkills={skillsA}
+          loadSkills={loadSkills}
+          canFastPathRunSkill={(skill, t) => skill.command.fastPathBuiltin && t.kind === 'active-agent' && t.idle}
+          onPrepareSkill={onPrepare}
+          onRunSkill={onRun}
+          onOpenPreferences={onOpenPreferences}
+          onClose={onClose}
+        />
+      </Show>
+    ))
+
+    const search = screen.getByTestId('command-palette-search')
+
+    // `/` shows only Skills.
+    fireEvent.input(search, { target: { value: '/' } })
+    expect(rows().every(r => r?.startsWith('/'))).toBe(true)
+    expect(rows()).toHaveLength(3)
+
+    // `>` shows only Commands.
+    fireEvent.input(search, { target: { value: '>' } })
+    expect(rows()).toEqual([expect.stringMatching(/^Open Preferences/), 'Close Active Tab'])
+
+    // `@` shows places/files (no Commands or Skills).
+    fireEvent.input(search, { target: { value: '@app' } })
+    expect(rows()).toEqual(['src/app.ts+46 -9'])
+
+    // Switch target via Change… without automatic drift while typing.
+    fireEvent.input(search, { target: { value: '/' } })
+    expect(screen.getByTestId('command-palette-skill-target')).toHaveTextContent('Skills → Primary Agent')
+    fireEvent.click(screen.getByTestId('command-palette-change-target'))
+    fireEvent.click(screen.getByTestId(`command-palette-target-${targetB.id}`))
+    expect(await screen.findByRole('menuitemradio', { name: /\/deploy/ })).toBeInTheDocument()
+    expect(screen.getByTestId('command-palette-skill-target')).toHaveTextContent('Skills → Secondary Agent')
+
+    // Switch back to targetA and test Enter on ordinary skill -> prepares.
+    fireEvent.click(screen.getByTestId('command-palette-change-target'))
+    fireEvent.click(screen.getByTestId(`command-palette-target-${targetA.id}`))
+    expect(await screen.findByRole('menuitemradio', { name: /\/review/ })).toBeInTheDocument()
+    fireEvent.input(search, { target: { value: '/rev' } })
+    expect(screen.getByTestId('command-palette-skill-preview')).toHaveTextContent('/review')
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onPrepare).toHaveBeenCalledOnce()
+    expect(onRun).not.toHaveBeenCalled()
+    expect(onPrepare.mock.calls[0]?.[0].label).toBe('/review')
+  })
+
+  it('fast-paths Enter for eligible built-ins like /compact and dispatches immediately on Mod+Enter / Run for other skills', () => {
+    const onPrepare = vi.fn()
+    const onRun = vi.fn()
+    const { unmount } = render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        initialSkills={skillsA}
+        canFastPathRunSkill={(skill, t) => skill.command.fastPathBuiltin && t.kind === 'active-agent' && t.idle}
+        onPrepareSkill={onPrepare}
+        onRunSkill={onRun}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+
+    const search = screen.getByTestId('command-palette-search')
+    // When only skills & commands exist and query is empty, nothing is highlighted initially.
+    expect(search.getAttribute('aria-activedescendant')).toBeNull()
+
+    // Fast-path Enter on /compact runs immediately.
+    fireEvent.input(search, { target: { value: '/compact' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onRun).toHaveBeenCalledOnce()
+    expect(onRun.mock.calls[0]?.[0].label).toBe('/compact')
+    expect(onPrepare).not.toHaveBeenCalled()
+    unmount()
+
+    // Mod+Enter on /review runs immediately instead of preparing.
+    onRun.mockClear()
+    render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        initialSkills={skillsA}
+        canFastPathRunSkill={() => false}
+        onPrepareSkill={onPrepare}
+        onRunSkill={onRun}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+    const search2 = screen.getByTestId('command-palette-search')
+    fireEvent.input(search2, { target: { value: '/review' } })
+    fireEvent.keyDown(search2, { key: 'Enter', metaKey: true })
+    expect(onRun).toHaveBeenCalledOnce()
+    expect(onRun.mock.calls[0]?.[0].label).toBe('/review')
+    expect(onPrepare).not.toHaveBeenCalled()
   })
 })

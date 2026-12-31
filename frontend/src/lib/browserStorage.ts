@@ -185,6 +185,12 @@ export const KEY_MARKDOWN_TOC_EXPANDED = 'markdown-toc-expanded'
 export const KEY_SEARCH_UI_PREFS = 'search-ui-prefs'
 /** Expanded workspace IDs in the sidebar workspace sections per account. */
 export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
+/** Emoji completion frecency scores per account. */
+export const KEY_COMPLETION_EMOJI_FRECENCY = 'completion-emoji-frecency'
+/** HTML entity / Unicode character completion frecency scores per account. */
+export const KEY_COMPLETION_ENTITY_FRECENCY = 'completion-entity-frecency'
+/** Selected emoji skin-tone modifier (0..5) per account. */
+export const KEY_COMPLETION_SKIN_TONE = 'completion-skin-tone'
 /** Collapsed worker IDs in the Workers sidebar section per account. */
 export const KEY_COLLAPSED_WORKERS = 'collapsed-workers'
 /** User-confirmed cross-Worker usage account identity links per account. See usage.store. */
@@ -842,6 +848,24 @@ export const LOCAL_KEY_SPECS = {
     ttlMs: 30 * DAY_MS,
     access: 'async',
     survivesDataDeletion: true,
+  },
+  [KEY_COMPLETION_EMOJI_FRECENCY]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
+  [KEY_COMPLETION_ENTITY_FRECENCY]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
+  [KEY_COMPLETION_SKIN_TONE]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
   },
 } as const satisfies Record<string, LocalKeySpec>
 

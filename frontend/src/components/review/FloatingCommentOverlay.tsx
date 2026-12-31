@@ -643,6 +643,18 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                   <DraftCommentEditor
                     mode="create"
                     submitting={pendingSaving()}
+                    completionTarget={() => {
+                      const t = pending().anchor.target
+                      const workingDir = t.case === 'fileDiff' || t.case === 'fileLines' || t.case === 'fileQuote'
+                        ? (t.value.workingDir || undefined)
+                        : undefined
+                      const agentId = t.case === 'chatMessage' ? (t.value.agentId || undefined) : undefined
+                      return {
+                        workerId: props.workerId() || undefined,
+                        workingDir,
+                        agentId,
+                      }
+                    }}
                     onCancel={() => props.onCancelPending?.()}
                     onSubmit={result => handlePendingSubmit(result)}
                   />

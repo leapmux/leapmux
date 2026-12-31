@@ -22,7 +22,7 @@ import * as documentMarkdown from '~/lib/editor/documentMarkdown'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
-import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
+import { getEditorRef, insertIntoAgentEditor, openAgentSideQuestion } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -559,6 +559,40 @@ describe('AgentEditorPanel side questions', () => {
     getEditorRef('a1')?.set('Control draft')
     fireEvent.click(insert)
     expect(getEditorRef('a1')?.get()).toBe('Control draft')
+  })
+
+  it('opens SideQuestionPopover through openAgentSideQuestion only when supported and no control request is active', async () => {
+    const controlStore = createControlStore()
+    const answer: ControlAnswerHandler = async () => 'answered'
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ supportsSideQuestion: true })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          controlRequests={controlStore.getRequests('a1')}
+          onControlAnswer={answer}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+
+    // Active control request blocks opening SideQuestionPopover via editorRef.
+    addControlRequest(controlStore, {
+      requestId: 'side-question-gate',
+      prompt: { kind: 'question', questions: [{ question: 'Pick one', allowCustomText: true, options: [{ label: 'One' }] }] },
+    })
+    await screen.findByTestId('question-option-One')
+    openAgentSideQuestion('a1', 'Blocked question')
+    expect(screen.queryByTestId('side-question-popover')).toBeNull()
+
+    // Once the control request clears, openAgentSideQuestion opens the popover directly.
+    controlStore.removeRequest('a1', 'side-question-gate')
+    await waitFor(() => expect(screen.queryByTestId('question-option-One')).toBeNull())
+    openAgentSideQuestion('a1', 'Quick check')
+    await waitFor(() => expect(screen.getByTestId('side-question-popover')).toBeInTheDocument())
+    expect(askSideQuestion).toHaveBeenCalledWith('Quick check', expect.any(Function), expect.any(AbortSignal))
   })
 })
 

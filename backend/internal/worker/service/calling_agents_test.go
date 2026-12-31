@@ -466,11 +466,39 @@ func TestIsProviderCommand(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
 		"/permission bypass": true, "\n/yolo": true, "/mcp\nargs": true, "/clear now": true,
+		"/apps/web:deploy prod": true, "/ns:cmd": true,
 		"/clear": false, " /compact ": false, "/reset": false, "/new": false,
 		"": false, "/": false, "/ x": false, "/etc/hosts": false, "/usr/bin/env x": false,
 		"run /permission": false, "Fix the tests": false,
 	} {
 		assert.Equal(t, want, isProviderCommand(text), "%q", text)
+	}
+	assert.True(t, isProviderCommandForPlugin(agent.ProviderDefaults{}, []string{"my-plugin/search"}, "/my-plugin/search query"))
+	assert.False(t, isProviderCommandForPlugin(agent.ProviderDefaults{}, []string{"my-plugin/search"}, "/etc/hosts"))
+}
+
+func TestRefuseAgentCall_QualifiedAndKnownMultiSegmentCommands(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "req-1", claudeEditRequest)
+	pauseQueue(t, svc)
+	svc.commands.updateLive("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, svc.Agents.Registry().Plugin(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), []agent.CommandEntry{
+		{Name: "team/review", LeadingText: "/team/review "},
+	})
+	own := agentTabCaller("agent-1")
+
+	for i, blocked := range []string{"/apps/web:deploy prod", "/team/review src/"} {
+		errs := callAs(t, d, own, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: "agent-1", InputId: "blocked-" + string(rune('a'+i)), Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: blocked,
+		})
+		require.Len(t, errs, 1, blocked)
+		assert.Equal(t, codePermissionDenied, errs[0].code, blocked)
+	}
+
+	for i, allowed := range []string{"/etc/hosts is wrong", "/clear", "/compact"} {
+		errs := callAs(t, d, own, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: "agent-1", InputId: "allowed-" + string(rune('a'+i)), Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: allowed,
+		})
+		assert.Empty(t, errs, allowed)
 	}
 }
 

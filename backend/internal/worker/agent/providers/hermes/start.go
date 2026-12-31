@@ -116,6 +116,7 @@ func (a *Agent) begin(ctx context.Context, opts agent.Options, env map[string]st
 	a.sink.BroadcastStatusActive(snapshot.SessionID)
 	a.adoptActivity(snapshot)
 	a.startWorkspaceTrust()
+	a.work.Run("commands", a.refreshCommandsCatalog)
 	if !fresh {
 		a.work.Run("goal", a.readGoal)
 		a.work.Run("children", a.recoverChildren)

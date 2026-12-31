@@ -67,7 +67,11 @@ type Agent struct {
 	// not the same answer as false: before the frame the capability is UNKNOWN,
 	// and ObserveGoalCommand must not drop a delivered command for a process
 	// that has the feature but has not said so yet. Guarded by a.Mu.
-	goalCommandKnown bool
+	goalCommandKnown      bool
+	liveCommands          []agent.CommandEntry
+	liveCommandsReady     bool
+	liveCommandsRev       uint64
+	terminalSlashCommands map[string]struct{}
 
 	controlReplies          providerkit.Correlator[string]
 	heldAPIErrorMu          sync.Mutex

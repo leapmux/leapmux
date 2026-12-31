@@ -35,6 +35,11 @@ type Agent struct {
 	logRecoveryWork          providerkit.CoalescingWork
 	subscriptionWork         providerkit.CoalescingWork
 	mcpStartupWork           providerkit.CoalescingWork
+	skillsWork               providerkit.CoalescingWork
+	liveCommands             []agent.CommandEntry
+	liveCommandsReady        bool
+	liveCommandsRev          uint64
+	seenSkills               map[string]struct{}
 	sessionID                string
 	settings                 optionmap.Map
 	effortChoice             string // The effort that someone chose, or "" when nobody chose one (settingsViewLocked). stateMu guards it.
@@ -219,6 +224,8 @@ type inputPart struct {
 	Text       *string `json:"text,omitempty"`
 	Base64Data string  `json:"base64Data,omitempty"`
 	MediaType  string  `json:"mediaType,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	Path       string  `json:"path,omitempty"`
 }
 
 var (
@@ -372,14 +379,31 @@ func (a *Agent) sendInput(expected *string, message agent.Input, steerRequest *a
 	if steer {
 		method = methodTurnSteer
 	}
-	target := []string{method, id, turn}
-	plan, digest, hasPDFContent, err := a.planMuseInput(priorCopy, target, text, attachments)
-	if err != nil {
-		return agent.NativeInputReceipt{}, err
+	if !steer {
+		if _, _, isSlash := agent.LeadingSlashCommand(text); isSlash {
+			a.ensureSkillsLoaded()
+		}
 	}
-	parts, err := inputParts(providerkit.JoinMemory(agent.Input{Text: plan.Content, Memory: message.Memory}), plan.Attachments)
-	if err != nil {
-		return agent.NativeInputReceipt{}, err
+	target := []string{method, id, turn}
+	var parts []inputPart
+	var plan providerkit.PDFInput
+	var digest string
+	var hasPDFContent bool
+	if handledSkill, skillParts, skillErr := a.tryBuildSkillInputParts(message, steer); handledSkill {
+		if skillErr != nil {
+			return agent.NativeInputReceipt{}, skillErr
+		}
+		parts = skillParts
+	} else {
+		var err error
+		plan, digest, hasPDFContent, err = a.planMuseInput(priorCopy, target, text, attachments)
+		if err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+		parts, err = inputParts(providerkit.JoinMemory(agent.Input{Text: plan.Content, Memory: message.Memory}), plan.Attachments)
+		if err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
 	}
 	params := map[string]any{"sessionId": id, "input": parts}
 	if steer {
@@ -513,6 +537,7 @@ func (a *Agent) Stop() {
 	a.logRecoveryWork.CloseAndWait()
 	a.viewWork.CloseAndWait()
 	a.mcpStartupWork.CloseAndWait()
+	a.skillsWork.CloseAndWait()
 	a.retireHost(a.ProcessExitCompletion())
 }
 func (a *Agent) Wait() error {
@@ -521,6 +546,7 @@ func (a *Agent) Wait() error {
 	a.logRecoveryWork.CloseAndWait()
 	a.viewWork.CloseAndWait()
 	a.mcpStartupWork.CloseAndWait()
+	a.skillsWork.CloseAndWait()
 	a.retireHost(a.ProcessExitCompletion())
 	return err
 }

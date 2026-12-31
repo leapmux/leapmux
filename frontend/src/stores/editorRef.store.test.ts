@@ -1,7 +1,7 @@
 import type { EditorRef } from './editorRef.store'
 import { createMemo, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
-import { computeSeparator, getEditorRef, insertIntoAgentEditor, registerEditorRef, unregisterEditorRef } from './editorRef.store'
+import { computeSeparator, getEditorRef, insertIntoAgentEditor, openAgentSideQuestion, prependToAgentEditor, registerEditorRef, unregisterEditorRef } from './editorRef.store'
 
 /** An EditorRef with the parts a test does not care about filled in. */
 function makeRef(over: Partial<EditorRef> = {}): EditorRef {
@@ -336,5 +336,63 @@ describe('writable is re-read on every write', () => {
       expect(runsB).toHaveBeenCalledTimes(1)
     })
     dispose()
+  })
+})
+
+describe('inline caret insert, prepend, composerMode, and side-question helpers', () => {
+  it('calls ref.insert on mounted inline insert and ref.prepend on mounted prepend', () => {
+    const insert = vi.fn()
+    const prepend = vi.fn()
+    const focus = vi.fn()
+    const release = registerEditorRef('ag-inline', writableRef({
+      insert,
+      prepend,
+      focus,
+      composerMode: () => 'message',
+    }))
+    try {
+      expect(getEditorRef('ag-inline')?.composerMode?.()).toBe('message')
+      expect(insertIntoAgentEditor('ag-inline', '[app.ts](leapmux:file/app.ts)', 'inline')).toBe('inserted')
+      expect(insert).toHaveBeenCalledExactlyOnceWith('[app.ts](leapmux:file/app.ts)')
+      expect(prependToAgentEditor('ag-inline', '/review ')).toBe('inserted')
+      expect(prepend).toHaveBeenCalledExactlyOnceWith('/review ')
+      expect(focus).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      release()
+    }
+  })
+
+  it('queues prepend for an unmounted editor and prepends ahead of restored draft text on mount', () => {
+    expect(prependToAgentEditor('ag-unmounted', '/review ')).toBe('queued')
+    let draft = 'check auth.ts'
+    const ref = writableRef({
+      get: () => draft,
+      set: (v) => {
+        draft = v
+      },
+    })
+    const release = registerEditorRef('ag-unmounted', ref)
+    try {
+      expect(draft).toBe('/review check auth.ts')
+    }
+    finally {
+      release()
+    }
+  })
+
+  it('opens side-question immediately when mounted and flushes queued side-question on mount', () => {
+    const openSideQuestion = vi.fn()
+    expect(openAgentSideQuestion('ag-sq', 'why?')).toBe(true)
+    const release = registerEditorRef('ag-sq', writableRef({ openSideQuestion }))
+    try {
+      expect(openSideQuestion).toHaveBeenCalledExactlyOnceWith('why?')
+      expect(openAgentSideQuestion('ag-sq', 'second')).toBe(true)
+      expect(openSideQuestion).toHaveBeenCalledTimes(2)
+      expect(openSideQuestion).toHaveBeenLastCalledWith('second')
+    }
+    finally {
+      release()
+    }
   })
 })

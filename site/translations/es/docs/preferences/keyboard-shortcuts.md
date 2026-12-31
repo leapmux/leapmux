@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -55,7 +55,14 @@ Escriba unas letras, seleccione una entrada con `↑` y `↓`, y presione `Enter
 - Sus espacios de trabajo y sus pestañas abiertas, incluidas las pestañas posteriores a la novena.
 - Los archivos modificados en la rama activa.
 - Las entradas de la [memoria compartida](/docs/workspace/shared-memory/), después de escribir al menos una palabra.
+- Las skills y los comandos del agente de destino.
 - Los comandos de LeapMux. Una entrada también muestra el atajo de su comando.
+
+Empiece la búsqueda con un prefijo para acotar la lista:
+
+- `/` busca solo skills y comandos del agente de destino. Haga clic en **Change…** para elegir otro agente de destino o un borrador. Presione `Enter` para preparar una skill en el composer, o presione `⌘Enter` / `Ctrl+Enter` (o haga clic en **Run**) para ejecutarla o ponerla en cola de inmediato. Los comandos integrados, como `/compact` y `/clear`, se ejecutan de inmediato al presionar `Enter` cuando el agente activo no está trabajando y el composer de ese agente está vacío.
+- `>` busca solo comandos de LeapMux.
+- `@` busca solo espacios de trabajo, pestañas, memoria compartida y archivos modificados de la rama.
 
 Si presionar `Shift` dos veces ya tiene una función en otra herramienta, abra **Preferences → Keyboard Shortcuts** y desactive **Open the command palette with Shift Shift**. Este cambio se aplica solo al dispositivo que usa ahora.
 
@@ -238,6 +245,8 @@ No puede cambiar estas teclas.
 | El borde del código en línea | `←`, `→` | Mueve el cursor hacia dentro o hacia fuera del código. La posición del cursor indica en qué lado escribe usted. |
 | Cualquier texto | `Shift+Tab` | Activa o desactiva el modo Plan, cuando el agente lo admite. |
 | El final de un formato que acaba de escribir, como texto en negrita o un enlace | `Backspace`, o `⌘Z` / `Ctrl+Z` | Recupera los caracteres que usted escribió. |
+| Un menú emergente de autocompletado abierto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Recorre las coincidencias, acepta el elemento resaltado o cierra el menú emergente. Con `:` y `&`, `Enter` no acepta una coincidencia hasta que usted se desplace con `↑` o `↓`. |
+| Justo después de un emoji (`:laugh:`) o una entidad HTML (`&middot;`) reemplazados automáticamente | `Backspace` | Restaura en un solo paso el texto literal del código corto o de la entidad. |
 | Un elemento de lista, una cita o un bloque de código | `Tab` | Añade un nivel de sangría. |
 | El principio de un elemento de lista o de una cita | `Backspace` | Quita un nivel de sangría. |
 | Un encabezado | `Tab` | Reduce el tamaño del encabezado en un nivel. |

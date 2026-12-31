@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -55,7 +55,14 @@ Firefox 还会保留 `⇧⌘P` / `Ctrl+Shift+P`，用于打开隐私窗口。在
 - 您的工作空间和已打开的标签页，包括第九个之后的标签页。
 - 当前分支更改的文件。
 - [共享记忆](/docs/workspace/shared-memory/)的条目，至少输入一个词后才会显示。
+- 目标智能体的技能和命令。
 - LeapMux 的命令。条目还会显示该命令的快捷键。
+
+使用前缀开始搜索以缩小列表范围：
+
+- `/` 仅搜索目标智能体的技能和命令。点击 **Change…** 可以选择其他目标智能体或草稿。按 `Enter` 可在 composer 中准备技能，按 `⌘Enter` / `Ctrl+Enter`（或点击 **Run**）可立即运行技能或将其加入队列。当前智能体空闲且其 composer 为空时，`/compact` 和 `/clear` 等内置命令在按 `Enter` 后会立即运行。
+- `>` 仅搜索 LeapMux 的命令。
+- `@` 仅搜索工作空间、标签页、共享记忆和分支中更改的文件。
 
 如果其他工具也使用连按两次 `Shift` 的操作，请打开 **Preferences → Keyboard Shortcuts**，然后关闭 **Open the command palette with Shift Shift**。此更改只影响您当前使用的设备。
 
@@ -238,6 +245,8 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | 行内代码的边缘 | `←`、`→` | 将光标移入或移出代码。光标的位置表明输入的内容在代码内还是代码外。 |
 | 任意文本 | `Shift+Tab` | 如果智能体支持，则开启或关闭 Plan 模式。 |
 | 刚输入的格式（例如粗体文本或链接）的末尾 | `Backspace`，或 `⌘Z` / `Ctrl+Z` | 撤销格式，恢复您输入的字符。 |
+| 打开的自动补全弹窗（`/`、`$`、`@`、`:`、`&`） | `↑`、`↓`、`Tab`、`Enter`、`Esc` | 在匹配项之间移动、接受高亮显示的条目或关闭弹窗。输入 `:` 和 `&` 时，在您用 `↑` 或 `↓` 移动之前，`Enter` 不会触发补全。 |
+| 紧接在自动替换的表情符号（`:laugh:`）或 HTML 实体（`&middot;`）之后 | `Backspace` | 一步恢复原始短代码或实体文本。 |
 | 列表项、引用或代码块 | `Tab` | 增加一级缩进。 |
 | 列表项或引用的开头 | `Backspace` | 减少一级缩进。 |
 | 标题 | `Tab` | 将标题降低一级。 |

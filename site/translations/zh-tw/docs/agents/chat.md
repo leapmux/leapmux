@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
+source_blob: 247cf3cd063cef06e06986770080070e91bc1ae5
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -17,6 +17,8 @@ composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter`
 - composer 會在您輸入時套用 Markdown 格式，例如 `**bold**`、清單與程式碼區塊。按 `Enter` 會換行。`cp ~/a ~/b` 或 `*.ts` 等命令與程式碼會維持您輸入時的原樣，代理程式收到的字元也完全相同。
 - 若要只按 `Enter` 就傳送訊息，請開啟 composer 的 **+** 選單，然後停用 **Send with ⌘⏎**（在 Windows 與 Linux 上為 **Send with Ctrl+⏎**）。[鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/)列出 composer 的所有按鍵。
 - 以 `/` 開頭的訊息會執行代理程式的命令。有兩個命令適用於所有代理程式：`/clear` 會在同一個分頁中開始脈絡為空的新工作階段，`/compact` 則會要求代理程式摘要對話內容，以釋出脈絡空間。聊天會保留先前的訊息。
+- 在 composer 中輸入 `/`、`$`（適用於使用此符號的代理程式，例如 Codex）、`@`、`:` 或 `&`，即可開啟自動完成，搜尋技能、工作空間實體與檔案、表情符號短碼與 Unicode 字元。您也可以按 `⇧⌘P` / `Ctrl+Shift+P` 並輸入 `/`，從命令選擇區中尋找並準備或執行技能。
+- 輸入完整的表情符號短碼（例如 `:laugh:`）或可見的 HTML 字元實體（例如 `&middot;`）時，會自動替換為對應字元。緊接著按一次 `Backspace` 即可還原您輸入的文字。您可以在 **Preferences → Chat → Auto-replace emoji and entity shortcodes** 中停用此功能。
 
 您也可以在代理程式工作時傳送訊息。如需代理程式何時讀取該訊息的說明，請參閱[訊息排隊、排程傳送與引導代理程式](/docs/agents/input-queue/)。
 
@@ -72,6 +74,8 @@ LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/`�
 - **Quote** 會將文字放入 composer，方便您針對該內容回覆。
 - **Copy Markdown** 會複製訊息的文字。
 - **Copy Raw JSON** 會複製代理程式的原始資料。
+
+提及連結（`@` 檔案、分頁、分支、記憶條目、artifact 與技能）會在訊息中顯示為互動式標籤。將指標移到標籤上即可查看詳細資料，按一下則會開啟該檔案、分頁、記憶條目或技能詳細資料。
 
 若要跳到某則提示詞或某個錯誤，請參閱[在較長的聊天中尋找特定位置](/docs/agents/transcript-navigation/)。
 

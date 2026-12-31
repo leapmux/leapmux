@@ -111,6 +111,9 @@ service WorkerAgentService {
   rpc SearchAgentMessages(SearchAgentMessagesRequest) returns (SearchAgentMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  rpc ListAgentCommands(ListAgentCommandsRequest) returns (ListAgentCommandsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
 }
 
 // WorkerAgentInputService manages an agent's queue of pending inputs. Served by
@@ -2199,7 +2202,6 @@ message LaunchDefaults {
   LaunchDefault opened_by_agents = 2;
   LaunchDefault new_automations = 3;
 }
-
 message AskSideQuestionRequest {
   string agent_id = 1;
   string question = 2;
@@ -2237,4 +2239,74 @@ message FailoverAgentResponse {
   uint32 migrated_queue_items = 3;
   uint32 reparented_children = 4;
   uint32 undelivered_queue_items = 5;
+}
+
+enum AgentCommandOrigin {
+  AGENT_COMMAND_ORIGIN_UNSPECIFIED = 0;
+  AGENT_COMMAND_ORIGIN_LIVE = 1;
+  AGENT_COMMAND_ORIGIN_LAST_SESSION = 2;
+  AGENT_COMMAND_ORIGIN_PREDICTED = 3;
+}
+
+enum AgentCommandKind {
+  AGENT_COMMAND_KIND_UNSPECIFIED = 0;
+  AGENT_COMMAND_KIND_SKILL = 1;
+  AGENT_COMMAND_KIND_COMMAND = 2;
+  AGENT_COMMAND_KIND_PROMPT = 3;
+}
+
+enum AgentCommandSource {
+  AGENT_COMMAND_SOURCE_UNSPECIFIED = 0;
+  AGENT_COMMAND_SOURCE_BUILTIN = 1;
+  AGENT_COMMAND_SOURCE_LEAPMUX = 2;
+  AGENT_COMMAND_SOURCE_USER = 3;
+  AGENT_COMMAND_SOURCE_PROJECT = 4;
+  AGENT_COMMAND_SOURCE_PLUGIN = 5;
+  AGENT_COMMAND_SOURCE_EXTENSION = 6;
+}
+
+enum AgentCommandAvailability {
+  AGENT_COMMAND_AVAILABILITY_UNSPECIFIED = 0;
+  AGENT_COMMAND_AVAILABILITY_AVAILABLE = 1;
+  AGENT_COMMAND_AVAILABILITY_CHECK_ON_LAUNCH = 2;
+  AGENT_COMMAND_AVAILABILITY_TRUST_REQUIRED = 3;
+  AGENT_COMMAND_AVAILABILITY_REFERENCE_ONLY = 4;
+}
+
+message AgentCommandDraft {
+  AgentProvider provider = 1;
+  string working_dir = 2;
+  repeated string additional_dirs = 3;
+}
+
+message ListAgentCommandsRequest {
+  oneof target {
+    string agent_id = 1;
+    AgentCommandDraft draft = 2;
+  }
+  bool force_refresh = 3;
+}
+
+message AgentCommand {
+  string name = 1;
+  string description = 2;
+  optional string argument_hint = 3;
+  AgentCommandKind kind = 4;
+  AgentCommandSource source = 5;
+  string source_label = 6;
+  string source_path = 7;
+  repeated string aliases = 8;
+  string leading_text = 9;
+  string inline_text = 10;
+  AgentCommandAvailability availability = 11;
+  bool user_invocable = 12;
+  bool steerable = 13;
+  bool fast_path_builtin = 14;
+}
+
+message ListAgentCommandsResponse {
+  repeated AgentCommand commands = 1;
+  AgentCommandOrigin origin = 2;
+  uint64 revision = 3;
+  repeated string trigger_prefixes = 4;
 }

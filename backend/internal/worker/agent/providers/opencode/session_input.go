@@ -11,7 +11,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -59,6 +58,9 @@ type openCodeSessionRuntime struct {
 	admissions      map[string]*openCodeInputAdmission
 	replyInputs     map[string]agent.NativeInputReceipt
 	steers          map[string]agent.SteerResolution
+	commandsLoaded  bool
+	liveCommands    map[string]agent.CommandEntry
+	seenCommands    map[string]struct{}
 }
 
 type openCodeInputOptions struct {
@@ -86,13 +88,13 @@ func newOpenCodeSessionRuntime(ctx context.Context, rpc openCodeRPC, info openCo
 
 func (s *openCodeSessionRuntime) SupportsSteering() bool { return true }
 func (s *openCodeSessionRuntime) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return s.submitInput(providerkit.JoinMemory(input), input.Attachments, openCodeInputOptions{})
+	return s.submitInput(input, openCodeInputOptions{})
 }
 func (s *openCodeSessionRuntime) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return s.submitInput(providerkit.JoinMemory(input), input.Attachments, openCodeInputOptions{expected: &sessionID})
+	return s.submitInput(input, openCodeInputOptions{expected: &sessionID})
 }
 func (s *openCodeSessionRuntime) steerQueuedInput(expected *string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return s.submitInput(providerkit.JoinMemory(request.Input()), request.Attachments, openCodeInputOptions{expected: expected, queueSteer: &request})
+	return s.submitInput(request.Input(), openCodeInputOptions{expected: expected, queueSteer: &request})
 }
 
 func (s *openCodeSessionRuntime) turnStateLocked() agent.TurnState {
@@ -138,7 +140,7 @@ func (s *openCodeSessionRuntime) checkInputActivityLocked(steer bool) error {
 	return nil
 }
 
-func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leapmuxv1.Attachment, options openCodeInputOptions) (_ agent.NativeInputReceipt, sendErr error) {
+func (s *openCodeSessionRuntime) submitInput(input agent.Input, options openCodeInputOptions) (_ agent.NativeInputReceipt, sendErr error) {
 	var recoverAfter bool
 	defer func() {
 		if recoverAfter {
@@ -153,6 +155,12 @@ func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leap
 	isSteer := options.queueSteer != nil
 	trackSteer := options.queueSteer != nil && options.queueSteer.AttemptID != ""
 	trackReply := options.queueSteer == nil || trackSteer
+	if handled, cmdReceipt, cmdErr, recoverCmd := s.trySubmitCommand(input, options); handled {
+		recoverAfter = recoverCmd
+		return cmdReceipt, cmdErr
+	}
+	content := providerkit.JoinMemory(input)
+	attachments := input.Attachments
 	s.mu.Lock()
 	if err := providerkit.CheckInputSession(options.expected, s.id); err != nil {
 		s.mu.Unlock()

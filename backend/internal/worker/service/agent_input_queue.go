@@ -270,7 +270,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn: result.StartsTurn, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: result.NativeReceipt,
+			StartsTurn: result.StartsTurn && !result.NativeReceipt.CompletedWithoutTurn, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: result.NativeReceipt,
 		}, nil
 	}
 
@@ -321,7 +321,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		return inputqueue.DispatchResult{StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: receipt}, nil
+		return inputqueue.DispatchResult{StartsTurn: !receipt.CompletedWithoutTurn, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: receipt}, nil
 	case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION:
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
@@ -336,7 +336,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn:    true,
+			StartsTurn:    !receipt.CompletedWithoutTurn,
 			TurnSteerable: a.SupportsSteering(item.AgentID),
 			NativeReceipt: receipt,
 		}, nil
@@ -349,7 +349,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID),
+			StartsTurn: !receipt.CompletedWithoutTurn, TurnSteerable: a.SupportsSteering(item.AgentID),
 			SupplementalContent: resolvedInput.supplementalContent,
 			NativeReceipt:       receipt,
 		}, nil
@@ -475,6 +475,10 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		// idle question ends its steer and returns through Dispatch readiness.
 		receipt, err = a.svc.steerResolvedInput(item.AgentID, resolvedInput, request)
 	} else {
+		if item.Kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK &&
+			!a.svc.canSteerTextForProvider(item.AgentID, dbAgent.AgentProvider, resolvedInput.text) {
+			return inputqueue.DispatchResult{}, classifyQueueSteerError(fmt.Errorf("%w: this command cannot be steered into an active turn", agent.ErrSteeringUnsupported))
+		}
 		if !a.svc.Agents.AgentAlive(item.AgentID) && a.svc.Agents.HasAgent(item.AgentID) {
 			return inputqueue.DispatchResult{}, &inputqueue.DeliveryError{Err: agent.ErrAgentNotFound, Outcome: inputqueue.DispatchNotReady}
 		}
@@ -488,7 +492,7 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		receipt, err = a.svc.Agents.SteerInput(item.AgentID, request)
 	}
 	return inputqueue.DispatchResult{
-		StartsTurn:          true,
+		StartsTurn:          !receipt.CompletedWithoutTurn,
 		SupplementalContent: resolvedInput.supplementalContent,
 		NativeReceipt:       receipt,
 	}, classifyQueueSteerError(err)

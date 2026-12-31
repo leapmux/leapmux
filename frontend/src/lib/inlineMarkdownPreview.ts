@@ -1,5 +1,6 @@
 import type { Nodes, PhrasingContent, RootContent } from 'mdast'
 import { createMarkdownParser } from './markdownParse'
+import { scanBareMentionUris } from './mentions/mentionUri'
 
 export type InlinePreviewNode
   = | { kind: 'text', value: string }
@@ -18,6 +19,21 @@ const inlinePreviewParser = createMarkdownParser()
 const DETAILS_OPEN_PREFIX_RE = /^<details(?:\s[^>]*)?>[ \t\r\n]*<summary(?:\s[^>]*)?>/i
 const SUMMARY_CLOSE_RE = /<\/summary[ \t]*>/i
 const DETAILS_CLOSE_RE = /<\/details[ \t]*>/i
+
+function stripBareMentionUrisForPreview(text: string): string {
+  const matches = scanBareMentionUris(text)
+  if (matches.length === 0)
+    return text
+  let out = ''
+  let cursor = 0
+  for (const match of matches) {
+    out += text.slice(cursor, match.start)
+    out += match.parsed.id
+    cursor = match.end
+  }
+  out += text.slice(cursor)
+  return out
+}
 
 function splitFirstLine(value: string): { line: string, hasTrailingContent: boolean } {
   const idx = value.search(/\r?\n/)
@@ -73,8 +89,11 @@ function collectPhrasingFirstLine(
       case 'text':
       case 'html': {
         const { line, hasTrailingContent } = splitFirstLine(node.value)
-        if (line.length > 0)
-          out.push({ kind: 'text', value: line })
+        const displayLine = node.type === 'text'
+          ? stripBareMentionUrisForPreview(line)
+          : line
+        if (displayLine.length > 0)
+          out.push({ kind: 'text', value: displayLine })
         if (line.length < node.value.length) {
           state.stopped = true
           if (hasTrailingContent || hasAnyVisiblePhrasing(nodes, i + 1))

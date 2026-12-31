@@ -121,6 +121,13 @@ type Agent struct {
 	goalMu sync.Mutex
 	goal   copilotGoalSnapshot
 
+	commandsMu        sync.Mutex
+	liveCommands      []agent.CommandEntry
+	liveCommandsReady bool
+	liveCommandsRev   uint64
+	seenCommands      map[string]struct{}
+	invokeCommands    map[string]agent.CommandEntry
+
 	// backgroundWork coalesces the work offReader starts. It carries its OWN
 	// mutex: its bookkeeping has nothing to do with the session snapshot, the
 	// option map or the model catalog that stateMu guards, and riding that lock
@@ -140,6 +147,7 @@ const (
 	copilotReadSettings       = "settings"
 	copilotApprovePermissions = "approve-permissions"
 	copilotCheckFolderTrust   = "folder-trust"
+	copilotReadCommands       = "commands"
 )
 
 // offReader runs work on its own goroutine, and keeps ONE run of each key in flight.
@@ -354,6 +362,9 @@ func (a *Agent) sendNativeInput(expected *string, input agent.Input) (receipt ag
 	if a.IsStopped() {
 		return receipt, fmt.Errorf("the Copilot process is stopped")
 	}
+	if _, _, isSlash := agent.LeadingSlashCommand(input.Text); isSlash {
+		a.ensureCommandsLoaded()
+	}
 	a.stateMu.Lock()
 	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
 		a.stateMu.Unlock()
@@ -374,6 +385,11 @@ func (a *Agent) sendNativeInput(expected *string, input agent.Input) (receipt ag
 	sessionID := a.sessionID
 	a.stateMu.Unlock()
 	a.PublishTurnActive()
+	if !fleet {
+		if handled, cmdReceipt, err := a.tryInvokeNativeCommand(sessionID, input, false, revision); handled {
+			return cmdReceipt, err
+		}
+	}
 	values := copilotSendValues(input)
 	if fleet {
 		delete(values, copilotDisplayPrompt) // The request of a fleet has no such member.
@@ -485,6 +501,12 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	}
 	if !active {
 		return receipt, agent.ErrNoActiveTurn
+	}
+	if _, _, isSlash := agent.LeadingSlashCommand(request.Content); isSlash {
+		a.ensureCommandsLoaded()
+		if handled, cmdReceipt, err := a.tryInvokeNativeCommand(sessionID, request.Input(), true, 0); handled {
+			return cmdReceipt, err
+		}
 	}
 	values := copilotSendValues(request.Input())
 	values["mode"] = "immediate"

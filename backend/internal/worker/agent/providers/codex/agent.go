@@ -90,6 +90,10 @@ type Agent struct {
 	costThreadID       string
 	costMicros         int64
 	costWork           providerkit.CoalescingWork
+	skillsWork         providerkit.CoalescingWork
+	liveCommands       []agent.CommandEntry
+	liveCommandsReady  bool
+	liveCommandsRev    uint64
 	turnRetrySupported bool // Confirmed durable paginated start with raw events.
 	mainTurn           codexMainTurn
 	// authenticationRecoveryRequired retains a confirmed authentication
@@ -717,6 +721,7 @@ func (a *Agent) interruptMainTurn(threadID, turnID string) (accepted bool, err e
 func (a *Agent) Stop() {
 	a.Process.Stop()
 	a.costWork.CloseAndWait()
+	a.skillsWork.CloseAndWait()
 	a.finalizeCodexExit()
 }
 
@@ -724,6 +729,7 @@ func (a *Agent) Stop() {
 func (a *Agent) Wait() error {
 	err := a.Process.Wait()
 	a.costWork.CloseAndWait()
+	a.skillsWork.CloseAndWait()
 	a.finalizeCodexExit()
 	return err
 }

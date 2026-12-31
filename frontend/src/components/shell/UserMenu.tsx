@@ -2,8 +2,9 @@ import type { Component } from 'solid-js'
 import type { PreferencesDialog } from '~/components/settings/PreferencesDialog'
 import type { MemoryStore } from '~/stores/memory.store'
 import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { showWarnToast } from '~/components/common/Toast'
-import { closeMemory, closeNoticeReview, closeQuestion, memoryTarget, noticeTarget, questionTarget } from '~/components/memory/memoryShell'
+import { closeMemory, closeNoticeReview, closeQuestion, memoryShell, memoryTarget, noticeTarget, questionTarget } from '~/components/memory/memoryShell'
 import { useAuth } from '~/context/AuthContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { registerTestResetHook } from '~/lib/testResetHooks'
@@ -88,7 +89,7 @@ const MemoryHost: Component<{ store: MemoryStore }> = (props) => {
   onCleanup(closeQuestion)
   onCleanup(closeNoticeReview)
   return (
-    <>
+    <ContextSelectionComposer.Provider value={source => memoryShell()?.resolveSelectionDestination?.(source)}>
       <Show when={memoryTarget()}>
         {target => (
           <Show keyed when={memoryDialog.loaded()}>
@@ -112,7 +113,7 @@ const MemoryHost: Component<{ store: MemoryStore }> = (props) => {
           </Show>
         )}
       </Show>
-    </>
+    </ContextSelectionComposer.Provider>
   )
 }
 

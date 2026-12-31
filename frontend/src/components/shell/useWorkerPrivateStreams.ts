@@ -158,6 +158,8 @@ export interface UseWorkerPrivateStreamsOpts {
   onAgentInputReplyChanged?: (workerId: string, agentId: string) => void
   /** Triggered on `AgentInputQueueRevisionLevel`. */
   onAgentInputQueueRevision?: (workerId: string, agentId: string, revision: bigint) => void
+  /** Triggered on `AgentCommandsRevisionLevel` (`agentId === ''` for worker-wide invalidation). */
+  onAgentCommandsRevision?: (workerId: string, agentId: string, revision: bigint) => void
   /** Optional override hook for `AgentControlsState` snapshots. */
   onAgentControls?: (workerId: string, agentId: string, requests: readonly AgentControlRequest[]) => void
   /** Triggered on live `TerminalSignalEvent` (after the `isQuake` guard). */
@@ -1047,6 +1049,16 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
             return
           opts.metadata.applyAgentInputQueueRevision(workerId, evt.agentId, evt.revision)
           opts.onAgentInputQueueRevision?.(workerId, evt.agentId, evt.revision)
+        },
+        onAgentCommandsRevision: (evt) => {
+          if (evt.agentId === '') {
+            if (isCurrent())
+              opts.onAgentCommandsRevision?.(workerId, '', evt.revision)
+            return
+          }
+          if (!acceptsWorkerTabState(evt.agentId, TabTypeEnum.AGENT))
+            return
+          opts.onAgentCommandsRevision?.(workerId, evt.agentId, evt.revision)
         },
         onUsageQuota: (evt) => {
           if (isCurrent())

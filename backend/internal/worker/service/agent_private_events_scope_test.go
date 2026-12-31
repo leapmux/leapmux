@@ -342,6 +342,9 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		"notification_channels_changed": {Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{
 			NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{},
 		}},
+		"agent_commands_revision": {Update: &leapmuxv1.WorkerStateUpdate_AgentCommandsRevision{
+			AgentCommandsRevision: &leapmuxv1.AgentCommandsRevisionLevel{AgentId: "a1", Revision: 1},
+		}},
 	}
 	cmdFixtures := map[protoreflect.Name]*leapmuxv1.WorkerLiveCommand{
 		"quake_panel_command": {Command: &leapmuxv1.WorkerLiveCommand_QuakePanelCommand{

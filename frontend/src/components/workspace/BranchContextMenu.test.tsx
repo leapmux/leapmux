@@ -190,8 +190,8 @@ describe('BranchContextMenu', () => {
   // that branch.
   describe('on a worktree row', () => {
     it.each([
-      { isWorktree: true, deleteKind: 'Worktree', text: 'Worktree @../retry (branch retry\\_update)' },
-      { isWorktree: false, deleteKind: 'Branch', text: 'Branch retry\\_update at @../retry' },
+      { isWorktree: true, deleteKind: 'Worktree', text: '[retry_update](leapmux:worktree//checkouts/retry,worker=w-1,branch=retry_update)' },
+      { isWorktree: false, deleteKind: 'Branch', text: '[retry_update](leapmux:branch/retry_update,worker=w-1,dir=/checkouts/retry)' },
     ])('separates Mention from creation and deletion for a $deleteKind', async ({ isWorktree, deleteKind, text }) => {
       const insert = vi.fn(() => true)
       const resolve = vi.fn(() => ({
@@ -248,7 +248,7 @@ describe('BranchContextMenu', () => {
 
       await openMenu(screen.getByRole('button'))
       fireEvent.click(screen.getByTestId('repository-mention-button'))
-      expect(insert).toHaveBeenNthCalledWith(2, 'Repository @../retry', 'inline')
+      expect(insert).toHaveBeenNthCalledWith(2, '[../retry/](leapmux:dir//checkouts/retry)', 'inline')
     })
 
     it('labels the delete item after the worktree', async () => {

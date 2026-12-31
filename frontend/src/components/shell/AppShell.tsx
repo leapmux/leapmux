@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { AppShellDialogStates, ChangeBranchState, CommandPaletteState, ConfirmPayload, DeleteAutomationPayload, DeleteBranchState, DeleteWorkspacePayload, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, OpenChildArtifactState, OpenChildFileState, PromptReviewState, WorkspaceConfirmPayload } from './AppShellDialogs'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
+import type { PaletteSkill, PaletteSkillTarget } from './commandPalette'
 import type { LaunchLocation } from './launchContext'
 import type { NavigationControlsProps } from './NavigationControls'
 import type { OverviewSelection } from './OverviewOverlay'
@@ -12,6 +13,7 @@ import type { TabSelectOptions } from './useTabOperations'
 import type { AnyArtifactLink } from '~/components/artifacts/artifactLinks'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
+import type { SelectionDestination, SelectionSource } from '~/components/common/selectionDestination'
 import type { SetGoalState } from '~/components/shell/AppShellDialogs'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { BranchReviewRequest } from '~/components/tree/FilesSection'
@@ -31,6 +33,7 @@ import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { CatalogFallbackReceipt } from '~/hooks/useWorkspaceConnection'
+import type { CompletionMentionEntity } from '~/lib/completion/sources/mentionSource'
 import type { LayoutState } from '~/lib/layout'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
 import type { UntrustedLinkHandler } from '~/lib/untrustedLinks'
@@ -50,17 +53,20 @@ import { isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { channelManager, workerArtifact, workerFile, workerPrivate } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactsPresence, createWorkspaceArtifactWorkers, libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
+import { artifactGroupAddress } from '~/components/artifacts/artifactGroupData'
 import { artifactGroupLinkAddress, artifactLinkAddress, clearArtifactContinuation, isArtifactGroupLink, isArtifactLinkHash, parseAnyArtifactLinkHash, takeArtifactContinuation } from '~/components/artifacts/artifactLinks'
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { snoozeEntry } from '~/components/automation/automationActions'
 import { isDirPinned } from '~/components/automation/AutomationRunRow'
-import { closeAutomationDialog, closeAutomationForm, editAutomation, newAutomation, openAutomationDialog, provideAutomationShell } from '~/components/automation/automationShell'
+import { closeAutomationDialog, closeAutomationForm, editAutomation, newAutomation, openAutomationDialog, provideAutomationShell, refOf } from '~/components/automation/automationShell'
 import { automationState } from '~/components/automation/automationState'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
+import { getAttachments, hasPendingAttachmentReads } from '~/components/chat/attachments'
 import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { countFailoverPendingInputs, FailoverAgentDialog } from '~/components/chat/FailoverAgentDialog'
+import { provideMentionActivation } from '~/components/chat/markdownMentionChips'
 import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController } from '~/components/chat/providerSettings'
@@ -111,6 +117,7 @@ import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
+import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -137,10 +144,13 @@ import { BOOT_PHASE_READY, BOOT_SPLASH_ENTER_MS, setBootPhase, setBootShell } fr
 import { onStorageAccountChange, storageAccountId } from '~/lib/browserStorage'
 import { createBrowserTabIdentity } from '~/lib/browserTabIdentity'
 import { createCheckoutDiscovery } from '~/lib/checkoutDiscovery'
+import { provideCompletionMentions } from '~/lib/completion/sources/mentionSource'
+import { invalidateAgentCommandsCache, isLeapMuxBtwCommand, loadAgentCommands, peekCachedAgentCommands } from '~/lib/completion/sources/skillSource'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
 import { resolveFileAnchorJump } from '~/lib/draftCommentFileAnchor'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
+import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { readWorkerKeyPin } from '~/lib/keyPinStore'
@@ -154,6 +164,7 @@ import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/h
 import { createTerminalPresence } from '~/lib/presence/terminalPresence'
 import { sameKeys } from '~/lib/sameKeys'
 import { stringParam } from '~/lib/searchParam'
+import { sendAgentInput } from '~/lib/sendAgentInput'
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { executeCommand } from '~/lib/shortcuts/commands'
 import { emitAccountStateChanged, emitUserSettingsPush } from '~/lib/sync/accountStateBus'
@@ -166,6 +177,7 @@ import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib
 import { isLocalWorker } from '~/lib/workerLocality'
 import { filterWorkspaces } from '~/lib/workspaceSort'
 import { workspaceTitleText } from '~/lib/workspaceTitle'
+import { accountStore } from '~/stores/accountStore.store'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -183,6 +195,7 @@ import { startOverviewVisit } from '~/stores/digest.store'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
 import { createDraftTabsPersistence, useDraftBeforeUnloadGuard } from '~/stores/draftTabs.persistence'
 import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
+import { getEditorRef, openAgentSideQuestion, prependToAgentEditor } from '~/stores/editorRef.store'
 import { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import { endFocusRequest, endFocusRequestOfOtherTab, keepsFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
 import { createLayoutStore, getAllTileIds, useLayoutFocusSweep } from '~/stores/layout.store'
@@ -218,7 +231,7 @@ import { AgentTabHoverProvider } from './AgentTabHoverProvider'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
-import { paletteContent } from './commandPalette'
+import { paletteContent, skillTargetToCompletionContext } from './commandPalette'
 import { createSearchController } from './createSearchController'
 import { createWorkerReconnect } from './createWorkerReconnect'
 import { CustomTitlebar } from './CustomTitlebar'
@@ -1094,6 +1107,9 @@ export const AppShell: Component = () => {
     sshHosts: sshHostsStore,
     settingsPendingAxes: agentId => settingsLoading.pendingAxes(agentId),
     onAgentSettled: agentSettled.onAgentSettled,
+    onAgentCommandsRevision: (workerId, agentId) => {
+      invalidateAgentCommandsCache(workerId, agentId)
+    },
     onAutomationRunFailed: agentSettled.playAlertSound,
     onAgentTurnEnd: (_workerId, agentId) => turnEndRefresh.notify(agentId),
     onTerminalSignal: (_workerId, evt) => {
@@ -1599,7 +1615,177 @@ export const AppShell: Component = () => {
   const liveWorkspaces = createMemo(() => allWorkspaces().filter(({ id }) => !isWorkspaceArchived(id)))
   const repositories = createMemo(() => repositoriesOf(repoGitStore.repos()))
   let openMemoryFile: ((workerId: string, path: string, workingDir: string) => void) | undefined
+  let resolveMemorySelectionDestination: ((source?: SelectionSource) => SelectionDestination | undefined) | undefined
+  let activateMentionInShell: ((req: Parameters<Parameters<typeof provideMentionActivation>[0]['activate']>[0]) => void) | undefined
+  const allLiveTabs = (): Tab[] => liveWorkspaces().flatMap(ws => tabView.forWorkspace(ws.id))
+  const workerNameOf = (workerId?: string): string | undefined => {
+    if (!workerId)
+      return undefined
+    return workerInfoStore.getName(workerId) || undefined
+  }
   // Preferences and the memory view render beside the shell, so they read this from a module.
+  provideMentionActivation({
+    activate: req => activateMentionInShell?.(req),
+    resolveMetadata: (mention, label) => {
+      if (mention.kind === 'agent' || mention.kind === 'terminal' || mention.kind === 'browser' || mention.kind === 'tab') {
+        const tab = allLiveTabs().find(t => t.id === mention.id)
+        if (!tab) {
+          return {
+            workerName: workerNameOf(mention.params.worker),
+            available: false,
+            unavailableReason: 'Tab is closed',
+          }
+        }
+        const workerOnline = !tab.workerId || isWorkerKnownOnline(workerSection.workers(), tab.workerId)
+        return {
+          title: tabDisplayLabel(tab),
+          workerName: workerNameOf(tab.workerId),
+          available: workerOnline,
+          unavailableReason: workerOnline ? undefined : 'Worker is offline',
+        }
+      }
+      if (mention.kind === 'worker') {
+        const worker = workerSection.workers().find(w => w.id === mention.id)
+        const online = Boolean(worker && isWorkerKnownOnline(workerSection.workers(), worker.id))
+        return {
+          title: workerNameOf(mention.id) ?? label,
+          available: online,
+          unavailableReason: worker ? (online ? undefined : 'Worker is offline') : 'Worker not found',
+        }
+      }
+      if (mention.kind === 'workspace') {
+        const title = workspaceTitle(mention.id)
+        return {
+          title: title ?? label,
+          available: title !== undefined,
+          unavailableReason: title === undefined ? 'Workspace not found' : undefined,
+        }
+      }
+      if (mention.kind === 'memory') {
+        const entry = memoryStore.entries().find(e => e.entryId === mention.id)
+        return {
+          title: entry?.entry?.title || label,
+          available: Boolean(entry),
+          unavailableReason: entry ? undefined : 'Memory entry unavailable',
+        }
+      }
+      if (mention.kind === 'automation') {
+        const found = automationsStore.find(mention.id)
+        return {
+          title: found?.automation.name || label,
+          workerName: workerNameOf(found?.workerId ?? mention.params.worker),
+          available: Boolean(found),
+          unavailableReason: found ? undefined : 'Automation not found',
+        }
+      }
+      if (mention.kind === 'file' || mention.kind === 'dir') {
+        const workerId = mention.params.worker
+        if (workerId && !isWorkerKnownOnline(workerSection.workers(), workerId)) {
+          return {
+            workerName: workerNameOf(workerId),
+            available: false,
+            unavailableReason: 'Worker is offline',
+          }
+        }
+        return {
+          workerName: workerNameOf(workerId),
+          available: true,
+        }
+      }
+      return {
+        workerName: workerNameOf(mention.params.worker),
+        available: true,
+      }
+    },
+    insertSkillIntoComposer: (_skillName, leadingText) => {
+      const tab = activeTab()
+      if (tab && isAgentTab(tab)) {
+        prependToAgentEditor(tab.id, leadingText)
+      }
+    },
+  })
+  // oxlint-disable-next-line solid/reactivity -- module-level provider callback read inside completion resolution
+  provideCompletionMentions(() => {
+    const out: CompletionMentionEntity[] = []
+    const activeWsId = workspace.activeWorkspaceId()
+    for (const tab of allLiveTabs()) {
+      const kind = tab.type === TabType.AGENT
+        ? 'agent'
+        : tab.type === TabType.TERMINAL
+          ? 'terminal'
+          : tab.type === TabType.BROWSER
+            ? 'browser'
+            : 'tab'
+      out.push({
+        kind,
+        id: tab.id,
+        label: tabDisplayLabel(tab),
+        detail: tab.workingDir || undefined,
+        workerId: tab.workerId || undefined,
+        boost: tab.workspaceId === activeWsId ? 150 : 0,
+      })
+    }
+    for (const ws of liveWorkspaces()) {
+      out.push({
+        kind: 'workspace',
+        id: ws.id,
+        label: workspaceTitle(ws.id) || ws.id,
+        boost: ws.id === activeWsId ? 120 : 0,
+      })
+    }
+    for (const w of workerSection.workers()) {
+      const name = workerNameOf(w.id) || w.id
+      out.push({
+        kind: 'worker',
+        id: w.id,
+        label: name,
+        detail: isWorkerKnownOnline(workerSection.workers(), w.id) ? 'Online' : 'Offline',
+      })
+    }
+    for (const entry of memoryStore.entries()) {
+      if (!entry.entry)
+        continue
+      out.push({
+        kind: 'memory',
+        id: entry.entryId,
+        label: entry.entry.title || entry.entryId,
+        detail: entry.entry.text.slice(0, 80) || undefined,
+      })
+    }
+    for (const role of memoryStore.roles()) {
+      if (role.deleted)
+        continue
+      out.push({
+        kind: 'role',
+        id: role.roleId,
+        label: role.role?.name || role.roleId,
+        detail: role.role?.whenToUse || undefined,
+      })
+    }
+    for (const repo of Object.values(repoGitStore.repos())) {
+      if (repo.branch) {
+        out.push({
+          kind: repo.isWorktree ? 'worktree' : 'branch',
+          id: repo.isWorktree ? repo.toplevel : repo.branch,
+          label: repo.branch,
+          detail: repo.toplevel,
+          workerId: repo.workerId,
+          params: repo.isWorktree
+            ? { branch: repo.branch }
+            : { dir: repo.toplevel },
+        })
+      }
+    }
+    for (const item of automationsStore.all()) {
+      out.push({
+        kind: 'automation',
+        id: item.automation.automationId,
+        label: item.automation.name || item.automation.automationId,
+        workerId: item.workerId,
+      })
+    }
+    return out
+  })
   provideMemoryShell({
     activeWorkspaces: () => workspaceStore.state.workspaces.map(row => ({ id: row.id, title: workspaceTitleText(workspaceTitles.titleOf(row)) })),
     workspaceTitle,
@@ -1623,6 +1809,7 @@ export const AppShell: Component = () => {
     openFile: (workerId, path, workingDir) => {
       openMemoryFile?.(workerId, path, workingDir)
     },
+    resolveSelectionDestination: source => resolveMemorySelectionDestination?.(source),
   })
   const memoryNames = createMemoryNames(memoryStore)
   const workspaceRepositories = createWorkspaceRepositories({
@@ -1916,6 +2103,64 @@ export const AppShell: Component = () => {
   })
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
   openMemoryFile = (workerId, path, workingDir) => void tabOps.handleFileOpen(path, undefined, { workerId, workingDir })
+  // oxlint-disable-next-line solid/reactivity -- click-time callback invoked from mention chip event handlers
+  activateMentionInShell = (req) => {
+    const { mention, localLinks } = req
+    if (mention.kind === 'agent' || mention.kind === 'terminal' || mention.kind === 'browser' || mention.kind === 'tab') {
+      const tab = allLiveTabs().find(t => t.id === mention.id)
+      if (tab) {
+        ignoreRepeatsUntilRelease({ key: 'Enter' })
+        revealTab(tab)
+      }
+      return
+    }
+    if (mention.kind === 'workspace') {
+      handleSelectWorkspace(mention.id)
+      return
+    }
+    if (mention.kind === 'memory' || mention.kind === 'role') {
+      openMemory({ entryId: mention.id })
+      return
+    }
+    if (mention.kind === 'automation') {
+      const found = automationsStore.find(mention.id)
+      if (found)
+        openAutomationDialog({ kind: 'runs', automation: refOf(found) })
+      return
+    }
+    if (mention.kind === 'artifact') {
+      const workerId = mention.params.worker || activeTab()?.workerId || ''
+      const wsId = workspace.activeWorkspaceId() ?? ''
+      if (workerId && wsId) {
+        void tabOps.handleArtifactOpen(libraryArtifactAddress(mention.id, mention.params.rev ?? ''), {
+          workerId,
+          workspaceId: wsId,
+        })
+      }
+      return
+    }
+    if (mention.kind === 'artifact-group') {
+      const workerId = mention.params.worker || activeTab()?.workerId || ''
+      const wsId = workspace.activeWorkspaceId() ?? ''
+      if (workerId && wsId) {
+        void tabOps.handleArtifactGroupOpen(artifactGroupAddress(mention.id, { case: 'library', value: true }), {
+          workerId,
+          workspaceId: wsId,
+        })
+      }
+      return
+    }
+    if (mention.kind === 'file' || mention.kind === 'dir') {
+      const workerId = mention.params.worker
+      const workingDir = mention.params.dir || ''
+      if (workerId) {
+        void tabOps.handleFileOpen(mention.id, undefined, { workerId, workingDir })
+      }
+      else if (localLinks?.workerId) {
+        localLinks.onActivate(mention.id, { workingDir: workingDir || undefined })
+      }
+    }
+  }
 
   /**
    * Focus the composer, unless a tab rename is open.
@@ -2771,12 +3016,239 @@ export const AppShell: Component = () => {
     })
   }
 
+  /** Resolve the 4-state Command Palette skill target and available switcher targets. */
+  function resolvePaletteSkillTargets(): {
+    initial: PaletteSkillTarget | undefined
+    available: PaletteSkillTarget[]
+  } {
+    const wsId = workspace.activeWorkspaceId()
+    const wsArchived = wsId ? isWorkspaceArchived(wsId) : false
+    const focusedTile = layoutStore.focusedTileId()
+    const activeDraft = focusedTile ? drafts.selected(focusedTile) : undefined
+    const active = activeTab()
+    const available: PaletteSkillTarget[] = []
+    const seenIds = new Set<string>()
+    const pushTarget = (t: PaletteSkillTarget) => {
+      if (seenIds.has(t.id))
+        return
+      seenIds.add(t.id)
+      available.push(t)
+    }
+
+    const toAgentTarget = (tab: Tab, kind: 'active-agent' | 'mru-agent'): PaletteSkillTarget | undefined => {
+      if (tab.type !== TabType.AGENT || !tab.workerId)
+        return undefined
+      const activity = agentActivityStore.publishedState(tab.id)
+      const workerOnline = isWorkerKnownOnline(workerSection.workers(), tab.workerId)
+      return {
+        id: `agent:${tab.id}`,
+        kind,
+        agentId: tab.id,
+        workerId: tab.workerId,
+        title: tabDisplayLabel(tab),
+        workingDir: tab.workingDir,
+        workspaceId: tab.workspaceId,
+        provider: tab.agentProvider,
+        idle: activity === AgentActivityState.IDLE,
+        supportsSideQuestion: tab.supportsSideQuestion,
+        workerOnline,
+        workerName: workerNameOf(tab.workerId),
+      }
+    }
+
+    let initial: PaletteSkillTarget | undefined
+
+    // State 2: Active draft tab in agent mode.
+    if (activeDraft && activeDraft.mode === 'agent' && activeDraft.phase === 'editing' && activeDraft.forms.agent.workerId) {
+      const form = activeDraft.forms.agent
+      const draftTarget: PaletteSkillTarget = {
+        id: `draft:${activeDraft.id}`,
+        kind: 'draft-tab',
+        draftId: activeDraft.id,
+        workerId: form.workerId,
+        title: `${draftTabLabel(activeDraft)} (Draft)`,
+        provider: form.provider ?? accountStore.launchDefaultForNewTab()?.provider,
+        workingDir: activeDraft.scratch ? '' : form.workingDir,
+        additionalDirs: [...form.additionalDirs],
+        workspaceId: activeDraft.workspaceId || undefined,
+        workerOnline: isWorkerKnownOnline(workerSection.workers(), form.workerId),
+        workerName: workerNameOf(form.workerId),
+      }
+      initial = draftTarget
+      pushTarget(draftTarget)
+    }
+
+    // State 1: Active writable Agent tab.
+    if (!initial && active && active.type === TabType.AGENT && !wsArchived) {
+      const activeDest = resolveMemorySelectionDestination?.({ agentId: active.id })
+      if (activeDest && 'agentId' in activeDest && activeDest.agentId === active.id) {
+        const target = toAgentTarget(active, 'active-agent')
+        if (target) {
+          initial = target
+          pushTarget(target)
+        }
+      }
+    }
+
+    // State 3: Non-agent tab in a workspace with a writable agent -> MRU writable agent.
+    if (!initial && !wsArchived) {
+      const mruDest = resolveMemorySelectionDestination?.(active
+        ? {
+            workerId: active.workerId,
+            workingDir: active.workingDir,
+            gitToplevel: active.gitToplevel,
+          }
+        : undefined)
+      const mruTab = mruDest && 'agentId' in mruDest && typeof mruDest.agentId === 'string'
+        ? tabView.getAgentTab(mruDest.agentId)
+        : undefined
+      if (mruTab) {
+        const target = toAgentTarget(mruTab, 'mru-agent')
+        if (target) {
+          initial = target
+          pushTarget(target)
+        }
+      }
+    }
+
+    // Add all writable agents in the active workspace to the Change… target picker.
+    if (wsId && !wsArchived) {
+      for (const tab of tabView.forWorkspace(wsId)) {
+        if (tab.type === TabType.AGENT && tab.workerId) {
+          const t = toAgentTarget(tab, active?.id === tab.id ? 'active-agent' : 'mru-agent')
+          if (t)
+            pushTarget(t)
+        }
+      }
+    }
+
+    // State 4: Workspace with no writable agent (non-archived, online Worker) -> new draft target.
+    if (!initial && wsId && !wsArchived) {
+      const onlineWorker = workerSection.workers().find(w => w.online)
+      if (onlineWorker) {
+        const checkout = repoGitStore.focusedKey()
+        const workingDir = checkout ? (repoGitStore.branches.get(checkout)?.repoRoot || repoGitStore.get(checkout)?.toplevel) : undefined
+        const wName = workerNameOf(onlineWorker.id) || onlineWorker.id
+        const newDraftTarget: PaletteSkillTarget = {
+          id: `new-draft:${onlineWorker.id}:${workingDir ?? ''}`,
+          kind: 'new-draft',
+          workerId: onlineWorker.id,
+          title: `New Agent (${wName})`,
+          provider: accountStore.launchDefaultForNewTab()?.provider,
+          workingDir,
+          workspaceId: wsId,
+          workerOnline: true,
+          workerName: wName,
+        }
+        initial = newDraftTarget
+        pushTarget(newDraftTarget)
+      }
+    }
+
+    return { initial, available }
+  }
+
+  // Prefetch active palette skill target on tab or draft switch so opening `/` is instant.
+  createEffect(() => {
+    const { initial } = resolvePaletteSkillTargets()
+    if (!initial || initial.workerOnline === false)
+      return
+    const ctx = skillTargetToCompletionContext(initial)
+    if (peekCachedAgentCommands(ctx))
+      return
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    void loadAgentCommands(ctx, { signal: abort.signal }).catch(() => {})
+  })
+
+  function canFastPathRunPaletteSkill(skill: PaletteSkill, target: PaletteSkillTarget): boolean {
+    if (!skill.command.fastPathBuiltin || target.kind !== 'active-agent' || !target.idle)
+      return false
+    const editorRef = getEditorRef(target.agentId)
+    if (!editorRef || editorRef.composerMode?.() !== 'message')
+      return false
+    if (editorRef.get().trim() !== '')
+      return false
+    if (getAttachments(target.agentId).length > 0 || hasPendingAttachmentReads(target.agentId))
+      return false
+    if (controlStore.getRequests(target.agentId).length > 0)
+      return false
+    return true
+  }
+
+  function handlePreparePaletteSkill(skill: PaletteSkill, target: PaletteSkillTarget) {
+    const leadingText = skill.command.leadingText || `/${skill.command.name} `
+    if (target.kind === 'active-agent' || target.kind === 'mru-agent') {
+      const editorRef = getEditorRef(target.agentId)
+      if (editorRef && editorRef.composerMode && editorRef.composerMode() !== 'message') {
+        showInfoToast('Finish the active prompt or queue edit first, or use Run to queue this skill.')
+        return
+      }
+      if (target.kind === 'mru-agent') {
+        const live = tabView.getAgentTab(target.agentId)
+        if (live)
+          revealTab(live)
+      }
+      prependToAgentEditor(target.agentId, leadingText)
+      return
+    }
+    if (target.kind === 'draft-tab') {
+      launcher.prependDraftPrompt(target.draftId, leadingText)
+      return
+    }
+    launcher.open('agent', {
+      workerId: target.workerId,
+      ...(target.workingDir ? { workingDir: target.workingDir } : {}),
+      ...(target.provider !== undefined ? { provider: target.provider } : {}),
+      ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
+      initialPrompt: leadingText,
+    })
+  }
+
+  function handleRunPaletteSkill(skill: PaletteSkill, target: PaletteSkillTarget) {
+    if (target.kind !== 'active-agent' && target.kind !== 'mru-agent')
+      return
+    if (isLeapMuxBtwCommand(skill.command)) {
+      const editorRef = getEditorRef(target.agentId)
+      if (editorRef && editorRef.composerMode && editorRef.composerMode() !== 'message') {
+        showInfoToast('Side questions are available while composing a normal message.')
+        return
+      }
+      if (target.kind === 'mru-agent') {
+        const live = tabView.getAgentTab(target.agentId)
+        if (live)
+          revealTab(live)
+      }
+      openAgentSideQuestion(target.agentId, '')
+      return
+    }
+    const text = (skill.command.leadingText || `/${skill.command.name}`).trim()
+    void sendAgentInput({
+      agentId: target.agentId,
+      workerId: target.workerId,
+      message: text,
+      mode: 'queue',
+    }).catch((err: unknown) => {
+      showWarnToast(`Could not run ${skill.label}`, err)
+    })
+  }
+
   /** Show everything that the user can open. The sources read the focus, so it reads them before the dialog. */
   function openCommandPalette() {
     if (commandPaletteDialog.value())
       return
+    const skillTargets = resolvePaletteSkillTargets()
+    const cachedSkills = skillTargets.initial
+      ? peekCachedAgentCommands(skillTargetToCompletionContext(skillTargets.initial))?.commands
+      : undefined
     commandPaletteDialog.open({
       doubleTapShift: preferences.doubleTapShiftCommandPalette(),
+      initialSkillTarget: skillTargets.initial,
+      availableSkillTargets: skillTargets.available,
+      initialSkills: cachedSkills,
+      canFastPathRunSkill: canFastPathRunPaletteSkill,
+      onPrepareSkill: handlePreparePaletteSkill,
+      onRunSkill: handleRunPaletteSkill,
       content: paletteContent({
         attentionItems: attentionItems(),
         workspaces: liveWorkspaces(),
@@ -4011,6 +4483,7 @@ export const AppShell: Component = () => {
   })
   startupBannerVisibleRef.set(tileRenderer.startupBannerVisible)
   isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
+  resolveMemorySelectionDestination = tileRenderer.resolveSelectionDestination
 
   const [overviewOpen, setOverviewOpen] = createSignal(false)
   const [overviewOpener, setOverviewOpener] = createSignal<HTMLElement>()

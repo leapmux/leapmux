@@ -770,4 +770,10 @@ describe('extractQuoteContextFromRanges', () => {
       suffix: 'world after',
     })
   })
+
+  it('round-trips rendered leapmux: mention chip spans back to canonical Markdown links', () => {
+    const root = document.createElement('p')
+    root.innerHTML = 'See <span class="leapmux-mention-chip" data-leapmux-mention="agent" data-mention-href="leapmux:agent/ag_1,worker=wk_1"><svg aria-hidden="true"></svg>Auth Agent</span> now.'
+    expect(nodeToMarkdown(root).trim()).toBe('See [Auth Agent](leapmux:agent/ag_1,worker=wk_1) now.')
+  })
 })

@@ -425,6 +425,8 @@ func forkHistoryRPC(t *testing.T, includePostFork *atomic.Bool, withNotices bool
 		case openCodeGoalReadRoute:
 			// A fork starts without the goal of its source.
 			_, _ = w.Write([]byte(`{"output":null}`))
+		case "/api/command", "/api/skill":
+			w.WriteHeader(http.StatusNotFound)
 		default:
 			t.Errorf("unexpected request: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)

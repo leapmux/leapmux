@@ -368,7 +368,19 @@ describe('FileActionsMenu — common items', () => {
 
     expect(resolve).toHaveBeenCalledWith({ workerId: 'w1', workingDir: '/repo/src', gitToplevel: '/repo' })
     expect(formatSourcePath).toHaveBeenCalledExactlyOnceWith('/repo/src/file.ts')
-    expect(insert).toHaveBeenCalledExactlyOnceWith('@src/file.ts', 'inline')
+    expect(insert).toHaveBeenCalledExactlyOnceWith('[src/file.ts](leapmux:file/src/file.ts)', 'inline')
+  })
+
+  it('emits a canonical mention link for paths containing double underscores without bolding', () => {
+    const insert = vi.fn(() => true)
+    const formatSourcePath = vi.fn(() => 'src/__tests__/a.ts')
+    const resolve = vi.fn(() => ({ title: 'Checkout agent', insert, formatSourcePath }))
+    renderMenu({ allowMention: true, path: '/repo/src/__tests__/a.ts', selectionCheckout: '/repo' }, resolve)
+    openMenu()
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Mention in Chat' }))
+
+    expect(insert).toHaveBeenCalledExactlyOnceWith('[src/__tests__/a.ts](leapmux:file/src/__tests__/a.ts)', 'inline')
   })
 
   it('omits Mention when disabled by the caller and disables it without a destination', () => {

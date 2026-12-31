@@ -341,6 +341,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
             initialMarkdown={props.comment.body}
             existingAttachments={props.comment.attachments}
             submitting={busy()}
+            completionTarget={() => ({ workerId: props.workerId })}
             onPreviewExistingAttachment={att => handlePreviewExisting(att)}
             onCancel={() => {
               setEditing(false)
@@ -386,6 +387,14 @@ export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Elem
         attachments={props.attachments}
         onAttachmentsChange={props.onAttachmentsChange}
         submitting={props.submitting}
+        completionTarget={() => {
+          const t = props.target.anchor.target
+          if (t.case === 'fileDiff' || t.case === 'fileLines' || t.case === 'fileQuote')
+            return { workingDir: t.value.workingDir || undefined }
+          if (t.case === 'chatMessage')
+            return { agentId: t.value.agentId || undefined }
+          return {}
+        }}
         onSubmit={result => props.onSubmit(result.body, result.newAttachments)}
         onCancel={props.onCancel}
       />

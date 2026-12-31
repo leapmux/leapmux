@@ -6,6 +6,8 @@ import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { readOnlyText, textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
+import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { utf8ByteLength } from '~/lib/validate'
 import * as styles from './memory.css'
 import { useMemorySave } from './useMemorySave'
@@ -39,7 +41,21 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
   const id = createUniqueId()
   // oxlint-disable-next-line solid/reactivity -- The text of the user stays when the entry changes once more.
   const [mine, setMine] = createSignal(props.mine)
+  const [bodyEl, setBodyEl] = createSignal<HTMLTextAreaElement | undefined>(undefined)
   const { busy, refusal, pending, run } = useMemorySave(() => props.what)
+  const bodyCompletion = useTextareaCompletion({
+    element: bodyEl,
+    value: () => mine().text,
+    setValue: text => setMine(prev => ({ ...prev, text })),
+    config: () => (busy() || pending() !== undefined
+      ? undefined
+      : {
+          triggers: ['mention', 'emoji', 'character'],
+          getTarget: () => ({}),
+          prioritizeDurableMentions: true,
+          placement: 'below',
+        }),
+  })
 
   const canSave = () => !busy() && !props.block && utf8ByteLength(mine().text) <= props.maxBytes
     && (!props.hasTitle || (mine().title.trim() !== '' && mine().text.trim() !== ''))
@@ -66,7 +82,7 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
       aria-label="Two Versions"
       class={styles.form}
       onKeyDown={(e) => {
-        if (e.key !== 'Escape' || e.isComposing)
+        if (e.key !== 'Escape' || e.isComposing || e.defaultPrevented || hasOpenMenuPopover())
           return
         e.preventDefault()
         e.stopPropagation()
@@ -104,12 +120,14 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
             />
           </Show>
           <textarea
+            ref={setBodyEl}
             id={`${id}-mine`}
             class={styles.textField}
             value={mine().text}
             readOnly={busy() || pending() !== undefined}
             onInput={e => setMine(prev => ({ ...prev, text: e.currentTarget.value }))}
           />
+          <bodyCompletion.Popover />
         </div>
       </div>
       <Show when={problem()}>

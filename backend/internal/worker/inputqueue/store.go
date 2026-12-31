@@ -179,6 +179,10 @@ type Store struct {
 	// geometry inside the SQLite write transaction that reserves or commits a row.
 	spanLinesMu       sync.RWMutex
 	spanLinesSnapshot func(agentID string) string
+	// canSteerTextMu guards canSteerText, a lock-free predicate that refuses
+	// steering leading commands into providers that do not support them.
+	canSteerTextMu sync.RWMutex
+	canSteerText   func(agentID, text string) bool
 	// beforeAcceptWrite runs inside Accept, after every read and before the first
 	// write. TESTS ONLY, and nil everywhere else: a second connection tries to
 	// write here to prove Accept already owns write intent.
@@ -262,6 +266,22 @@ func (s *Store) SetSpanLinesSnapshot(fn func(agentID string) string) {
 	s.spanLinesMu.Unlock()
 }
 
+// SetCanSteerText configures a lock-free predicate consulted by dispatchGate
+// for both SnapshotItem.CanSteer and PrepareSteer. The callback must never
+// acquire locks held by callers of InputQueue.
+func (s *Store) SetCanSteerText(fn func(agentID, text string) bool) {
+	s.canSteerTextMu.Lock()
+	s.canSteerText = fn
+	s.canSteerTextMu.Unlock()
+}
+
+func (s *Store) canSteerTextFn() func(agentID, text string) bool {
+	s.canSteerTextMu.RLock()
+	fn := s.canSteerText
+	s.canSteerTextMu.RUnlock()
+	return fn
+}
+
 func (s *Store) snapshotSpanLines(agentID string) string {
 	s.spanLinesMu.RLock()
 	fn := s.spanLinesSnapshot
@@ -315,7 +335,7 @@ func (s *Store) checkFailoverMutationUsing(ctx context.Context, queries *db.Quer
 }
 
 func (q *queueTx) snapshot(ctx context.Context) (Snapshot, error) {
-	return snapshotTx(ctx, q.tx, q.agentID, q.now, &q.staged, q.store.currentCreationScope())
+	return snapshotTx(ctx, q.tx, q.agentID, q.now, &q.staged, q.store.currentCreationScope(), q.store.canSteerTextFn())
 }
 
 func (q *queueTx) commitSnapshot(ctx context.Context) (Snapshot, error) {
@@ -768,7 +788,7 @@ func (s *Store) Snapshot(ctx context.Context, agentID string) (Snapshot, error) 
 	if err != nil {
 		return Snapshot{}, err
 	}
-	snapshot, err := snapshotTxWithState(ctx, tx, agentID, s.now(), &ephem, stateRow, found, s.currentCreationScope())
+	snapshot, err := snapshotTxWithState(ctx, tx, agentID, s.now(), &ephem, stateRow, found, s.currentCreationScope(), s.canSteerTextFn())
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -808,7 +828,7 @@ func (s *Store) GetItem(ctx context.Context, agentID, inputID string) (Snapshot,
 	if err != nil {
 		return Snapshot{}, "", err
 	}
-	snapshot, err := snapshotTxWithState(ctx, tx, agentID, s.now(), &ephem, stateRow, found, s.currentCreationScope())
+	snapshot, err := snapshotTxWithState(ctx, tx, agentID, s.now(), &ephem, stateRow, found, s.currentCreationScope(), s.canSteerTextFn())
 	if err != nil {
 		return Snapshot{}, "", err
 	}
@@ -1419,7 +1439,7 @@ func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string, com
 		}
 		return nil, snap, cause
 	}
-	gate, item, ordering, err := readAddressedDispatchGate(ctx, q.tx, agentID, inputID, q.now, &q.staged, s.currentCreationScope())
+	gate, item, ordering, err := readAddressedDispatchGate(ctx, q.tx, agentID, inputID, q.now, &q.staged, s.currentCreationScope(), s.canSteerTextFn())
 	if errors.Is(err, ErrNotFound) {
 		return refusalSnapshot(err)
 	}
@@ -1583,6 +1603,10 @@ type dispatchGate struct {
 	// ApprovalsComplete reports that every one of them is COMPLETED.
 	ApprovalSources   int
 	ApprovalsComplete bool
+	// AgentID and CanSteerText let admits reject leading commands that the
+	// provider cannot steer into an active turn.
+	AgentID      string
+	CanSteerText func(agentID, text string) bool
 }
 
 // dispatchRefusal states why the gate refuses. The zero value admits.
@@ -1640,8 +1664,13 @@ func (g dispatchGate) admits(allowPaused, requireActive bool) dispatchRefusal {
 	if (allowPaused || requireActive) && g.Restarting {
 		return dispatchRefusedPlannedRestart
 	}
-	if requireActive && g.ActiveTurn && (!steerableInputKind(g.Head.Kind) || !g.TurnSteerable) {
-		return dispatchRefusedSteeringState
+	if requireActive && g.ActiveTurn {
+		if !steerableInputKind(g.Head.Kind) || !g.TurnSteerable {
+			return dispatchRefusedSteeringState
+		}
+		if g.CanSteerText != nil && !controlReplyKind(g.Head.Kind) && !g.CanSteerText(g.AgentID, g.Head.LeadingTextPrefix) {
+			return dispatchRefusedSteeringState
+		}
 	}
 	blockedByTurn := g.ActiveTurn || blockedByBackgroundWork(g.ActiveBackgroundWork, g.BypassBackgroundWorkInputID, g.Head)
 	if requireActive {
@@ -1749,7 +1778,7 @@ func readQueueOrdering(ctx context.Context, tx db.DBTX, agentID string, now time
 // uses and loads its full row, because the dispatch path hands that row to the
 // provider. snapshotTx already holds its sorted head and asks readDispatchGateFor
 // directly.
-func readDispatchGate(ctx context.Context, tx db.DBTX, agentID string, now time.Time, ephem *agentEphemeralState, scope creationOwnerScope) (dispatchGate, StoredItem, queueOrdering, error) {
+func readDispatchGate(ctx context.Context, tx db.DBTX, agentID string, now time.Time, ephem *agentEphemeralState, scope creationOwnerScope, canSteerText func(agentID, text string) bool) (dispatchGate, StoredItem, queueOrdering, error) {
 	ordering, err := readQueueOrdering(ctx, tx, agentID, now, ephem)
 	if err != nil {
 		return dispatchGate{}, StoredItem{}, queueOrdering{}, err
@@ -1758,7 +1787,7 @@ func readDispatchGate(ctx context.Context, tx db.DBTX, agentID string, now time.
 	if err != nil {
 		return dispatchGate{}, StoredItem{}, queueOrdering{}, err
 	}
-	gate, err := readDispatchGateFor(ctx, tx, agentID, now, head.OrderingMetadata, found, ephem, scope)
+	gate, err := readDispatchGateFor(ctx, tx, agentID, now, head.OrderingMetadata, found, ephem, scope, canSteerText)
 	return gate, head, ordering, err
 }
 
@@ -1805,8 +1834,8 @@ func readActiveBackgroundWork(ctx context.Context, tx db.DBTX, agentID string) (
 
 // readDispatchGateFor reads the queue state and the approval rows of a head
 // that the caller already selected.
-func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now time.Time, head OrderingMetadata, headFound bool, ephem *agentEphemeralState, scope creationOwnerScope) (dispatchGate, error) {
-	gate := dispatchGate{Now: now, ApprovalsComplete: true}
+func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now time.Time, head OrderingMetadata, headFound bool, ephem *agentEphemeralState, scope creationOwnerScope, canSteerText func(agentID, text string) bool) (dispatchGate, error) {
+	gate := dispatchGate{Now: now, ApprovalsComplete: true, AgentID: agentID, CanSteerText: canSteerText}
 	var isChild bool
 	var err error
 	if scope.scoped {
@@ -1868,6 +1897,7 @@ func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now ti
 // read once and only the approval rows are read for each row.
 func (g dispatchGate) judging(ctx context.Context, tx db.DBTX, agentID string, candidate OrderingMetadata) (dispatchGate, error) {
 	gate := g
+	gate.AgentID = agentID
 	gate.Head, gate.HeadFound = candidate, true
 	gate.ApprovalSources, gate.ApprovalsComplete = 0, true
 	sources, err := db.New(tx).GetControlResponseSourcesForInput(ctx, db.GetControlResponseSourcesForInputParams{
@@ -1926,9 +1956,9 @@ func (s *Store) prepare(ctx context.Context, agentID, expectedInputID string, mo
 	var item StoredItem
 	var ordering queueOrdering
 	if expectedInputID == "" {
-		gate, item, ordering, err = readDispatchGate(ctx, q.tx, agentID, q.now, &q.staged, s.currentCreationScope())
+		gate, item, ordering, err = readDispatchGate(ctx, q.tx, agentID, q.now, &q.staged, s.currentCreationScope(), s.canSteerTextFn())
 	} else {
-		gate, item, ordering, err = readAddressedDispatchGate(ctx, q.tx, agentID, expectedInputID, q.now, &q.staged, s.currentCreationScope())
+		gate, item, ordering, err = readAddressedDispatchGate(ctx, q.tx, agentID, expectedInputID, q.now, &q.staged, s.currentCreationScope(), s.canSteerTextFn())
 	}
 	if err != nil {
 		return nil, Snapshot{}, err
@@ -2326,13 +2356,22 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 		return AcceptedTranscript{}, Snapshot{}, err
 	}
 	seq := item.ReservedSeq
-	if !found || item.State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING || seq != prepared.ReservedSeq || seq <= 0 {
+	spanLines := q.staged.reservedSpanLinesOf(item.ID)
+	if !found || item.State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING || seq != prepared.ReservedSeq {
+		return AcceptedTranscript{}, Snapshot{}, ErrConflict
+	}
+	if seq <= 0 && (!result.Steering || !result.NativeReceipt.CompletedWithoutTurn) {
 		return AcceptedTranscript{}, Snapshot{}, ErrConflict
 	}
 	if s.beforeAcceptWrite != nil {
 		s.beforeAcceptWrite()
 	}
-	spanLines := q.staged.reservedSpanLinesOf(item.ID)
+	if seq <= 0 {
+		if seq, err = reserveMessageSeq(ctx, q.tx, item.AgentID); err != nil {
+			return AcceptedTranscript{}, Snapshot{}, err
+		}
+		spanLines = q.store.snapshotSpanLines(item.AgentID)
+	}
 	accepted, err := insertInputTranscript(ctx, q.tx, item, attachments, seq, spanLines, result)
 	if err != nil {
 		return AcceptedTranscript{}, Snapshot{}, err
@@ -3644,7 +3683,7 @@ func (s *Store) Recover(ctx context.Context, beforeRecover func(context.Context,
 				return nil, err
 			}
 		}
-		snapshot, err := snapshotTx(ctx, tx, agentID, now, &staged, s.currentCreationScope())
+		snapshot, err := snapshotTx(ctx, tx, agentID, now, &staged, s.currentCreationScope(), s.canSteerTextFn())
 		if err != nil {
 			return nil, err
 		}
@@ -3719,6 +3758,7 @@ func getItemWithEphemeral(ctx context.Context, tx db.DBTX, agentID, inputID stri
 	item.ScheduledAt = scheduled.Ptr()
 	item.EditOwner = ephem.editOwnerOf(item.ID)
 	item.ReservedSeq = ephem.reservedSeqOf(item.ID)
+	item.LeadingTextPrefix = leadingTextPrefix(item.Text)
 	if len(item.SourcePayload) == 0 {
 		// nil states "no source"; the driver scans an empty BLOB as an empty
 		// slice, which would make two equal rows compare unequal.
@@ -3736,10 +3776,10 @@ func getItemWithEphemeral(ctx context.Context, tx db.DBTX, agentID, inputID stri
 // through idx_agent_input_queue_order or idx_agent_input_queue_pending without
 // sorting; TestQueueStatementsUseIndexes pins that plan.
 const orderingRowsQuery = `
-	SELECT id, agent_id, kind, order_index, scheduled_at, state, prepare_context
+	SELECT id, agent_id, kind, order_index, scheduled_at, state, prepare_context, substr(text, 1, 256)
 	FROM agent_input_queue_items WHERE agent_id = ? ORDER BY order_index`
 
-// readOrderingRows reads every item's ordering metadata -- no text, no source
+// readOrderingRows reads every item's ordering metadata -- no full text, no source
 // payload, no attachment data -- which is all the priority comparator and the
 // reorder-group rules read.
 func readOrderingRows(ctx context.Context, tx db.DBTX, agentID string, ephem *agentEphemeralState) ([]OrderingMetadata, error) {
@@ -3753,7 +3793,7 @@ func readOrderingRows(ctx context.Context, tx db.DBTX, agentID string, ephem *ag
 		var item OrderingMetadata
 		var kind, state int32
 		var scheduled sqltime.SQLiteNullTime
-		if err := rows.Scan(&item.ID, &item.AgentID, &kind, &item.Order, &scheduled, &state, &item.PrepareContext); err != nil {
+		if err := rows.Scan(&item.ID, &item.AgentID, &kind, &item.Order, &scheduled, &state, &item.PrepareContext, &item.LeadingTextPrefix); err != nil {
 			return nil, err
 		}
 		item.Kind = leapmuxv1.AgentInputKind(kind)
@@ -3845,15 +3885,15 @@ func readQueueStateRow(ctx context.Context, tx db.DBTX, agentID string) (queueSt
 // The items carry a text preview and no source payload: no client reads the
 // payload, and a row can hold megabytes of it. The dispatch path reads the
 // full row through getItemWithEphemeral.
-func snapshotTx(ctx context.Context, tx db.DBTX, agentID string, now time.Time, ephem *agentEphemeralState, scope creationOwnerScope) (Snapshot, error) {
+func snapshotTx(ctx context.Context, tx db.DBTX, agentID string, now time.Time, ephem *agentEphemeralState, scope creationOwnerScope, canSteerText func(agentID, text string) bool) (Snapshot, error) {
 	stateRow, found, err := readQueueStateRow(ctx, tx, agentID)
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return snapshotTxWithState(ctx, tx, agentID, now, ephem, stateRow, found, scope)
+	return snapshotTxWithState(ctx, tx, agentID, now, ephem, stateRow, found, scope, canSteerText)
 }
 
-func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now time.Time, ephem *agentEphemeralState, stateRow queueStateRow, found bool, scope creationOwnerScope) (Snapshot, error) {
+func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now time.Time, ephem *agentEphemeralState, stateRow queueStateRow, found bool, scope creationOwnerScope, canSteerText func(agentID, text string) bool) (Snapshot, error) {
 	snapshot := Snapshot{AgentID: agentID}
 	if !found {
 		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot, ephem)
@@ -3897,6 +3937,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		item.ScheduledAt = scheduled.Ptr()
 		item.EditOwner = ephem.editOwnerOf(item.ID)
 		item.ReservedSeq = ephem.reservedSeqOf(item.ID)
+		item.LeadingTextPrefix = leadingTextPrefix(item.TextPreview)
 		items = append(items, item)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
@@ -3941,7 +3982,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot, ephem)
 	}
 	// The snapshot already sorted the head, so the gate reads no rows again.
-	gate, err := readDispatchGateFor(ctx, tx, agentID, now, snapshot.Items[head].OrderingMetadata, true, ephem, scope)
+	gate, err := readDispatchGateFor(ctx, tx, agentID, now, snapshot.Items[head].OrderingMetadata, true, ephem, scope, canSteerText)
 	if err != nil {
 		return Snapshot{}, err
 	}

@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -55,7 +55,14 @@ Saisissez quelques lettres, sélectionnez un résultat avec `↑` et `↓`, puis
 - Vos espaces de travail et vos onglets ouverts, y compris les onglets au-delà du neuvième.
 - Les fichiers que la branche active modifie.
 - Les entrées de la [mémoire partagée](/docs/workspace/shared-memory/), dès que vous avez saisi au moins un mot.
+- Les skills et les commandes de l’agent cible.
 - Les commandes de LeapMux. Le résultat affiche aussi le raccourci de la commande.
+
+Commencez votre recherche par un préfixe pour affiner la liste :
+
+- `/` recherche uniquement les skills et les commandes de l’agent cible. Cliquez sur **Change…** pour choisir un autre agent cible ou un brouillon. Appuyez sur `Enter` pour préparer un skill dans le composer, ou appuyez sur `⌘Enter` / `Ctrl+Enter` (ou cliquez sur **Run**) pour l’exécuter ou le placer dans la file d’attente immédiatement. Les commandes intégrées comme `/compact` et `/clear` s’exécutent immédiatement avec `Enter` lorsque l’agent actif ne travaille pas et que son composer est vide.
+- `>` recherche uniquement les commandes de LeapMux.
+- `@` recherche uniquement les espaces de travail, les onglets, la mémoire partagée et les fichiers modifiés de la branche.
 
 Si un autre outil utilise un double appui sur `Shift`, ouvrez **Preferences → Keyboard Shortcuts** et désactivez **Open the command palette with Shift Shift**. Ce changement ne concerne que l’appareil que vous utilisez.
 
@@ -238,6 +245,8 @@ Vous ne pouvez pas modifier ces raccourcis.
 | Le bord d’un passage de code en ligne | `←`, `→` | Fait entrer le curseur dans le code ou l’en fait sortir. La position du curseur indique de quel côté vous écrivez. |
 | N’importe quel texte | `Shift+Tab` | Active ou désactive le mode Plan, lorsque l’agent le prend en charge. |
 | La fin d’une mise en forme que vous venez de saisir, comme du texte en gras ou un lien | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Rétablit les caractères que vous avez saisis. |
+| Un menu d’autocomplétion ouvert (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Parcourt les correspondances, accepte l’élément mis en surbrillance ou ferme le menu. Avec `:` et `&`, `Enter` n’accepte aucun élément tant que vous ne vous déplacez pas avec `↑` ou `↓`. |
+| Juste après le remplacement automatique d’un émoji (`:laugh:`) ou d’une entité HTML (`&middot;`) | `Backspace` | Rétablit en une étape le texte littéral du code court ou de l’entité. |
 | Un élément de liste, une citation ou un bloc de code | `Tab` | Ajoute un niveau de retrait. |
 | Le début d’un élément de liste ou d’une citation | `Backspace` | Supprime un niveau de retrait. |
 | Un titre | `Tab` | Rend le titre plus petit d’un niveau. |

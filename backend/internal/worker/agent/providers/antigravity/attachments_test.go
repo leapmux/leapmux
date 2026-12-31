@@ -11,7 +11,7 @@ import (
 
 func TestAntigravityAttachmentsMapToMediaAndText(t *testing.T) {
 	a, _ := testAgent(t)
-	items, media, err := a.buildMessageItems("inspect", []*leapmuxv1.Attachment{
+	items, media, err := a.buildMessageItems("inspect", "", []*leapmuxv1.Attachment{
 		{Filename: "notes.yaml", MimeType: "application/yaml", Data: []byte("key: value")},
 		{Filename: "document.pdf", MimeType: "application/pdf", Data: []byte{1, 2}},
 		{Filename: "voice.wav", MimeType: "audio/wav", Data: []byte{3}},
@@ -27,20 +27,20 @@ func TestAntigravityAttachmentsMapToMediaAndText(t *testing.T) {
 
 func TestAntigravityAttachmentRefusesUnsupportedType(t *testing.T) {
 	a, _ := testAgent(t)
-	_, _, err := a.buildMessageItems("", []*leapmuxv1.Attachment{{Filename: "image.gif", MimeType: "image/gif", Data: []byte{1}}}, nil)
+	_, _, err := a.buildMessageItems("", "", []*leapmuxv1.Attachment{{Filename: "image.gif", MimeType: "image/gif", Data: []byte{1}}}, nil)
 	assert.ErrorContains(t, err, "image/gif")
 	a.model = "gpt-oss-120b"
 	a.catalog = buildAntigravityCatalog(antigravityCatalogReply{ClientModelConfigs: []antigravityModelConfig{{
 		ModelID:      "gpt-oss-120b-medium",
 		ModelOrAlias: antigravityModelAlias{Model: "MODEL_GPT"},
 	}}})
-	_, _, err = a.buildMessageItems("", []*leapmuxv1.Attachment{{Filename: "image.png", MimeType: "image/png", Data: []byte{1}}}, nil)
+	_, _, err = a.buildMessageItems("", "", []*leapmuxv1.Attachment{{Filename: "image.png", MimeType: "image/png", Data: []byte{1}}}, nil)
 	assert.ErrorContains(t, err, "cannot read image/png")
 }
 
 func TestAntigravityAttachmentLimit(t *testing.T) {
 	a, _ := testAgent(t)
-	_, _, err := a.buildMessageItems("", []*leapmuxv1.Attachment{{
+	_, _, err := a.buildMessageItems("", "", []*leapmuxv1.Attachment{{
 		Filename: "large.pdf", MimeType: "application/pdf", Data: make([]byte, antigravityMaxAttachmentBytes+1),
 	}}, nil)
 	assert.ErrorContains(t, err, "exceed")

@@ -3,7 +3,7 @@ title: "Referencia de la CLI"
 description: "Consulte lo común a todos los comandos de leapmux: nombres cortos, opciones globales, códigos de salida, selección del Hub, variables de entorno y archivos."
 type: docs
 weight: 1
-source_blob: 2869dfe549d313b41cf825a0e311533473d85033
+source_blob: c866f9552bb6e39473be29937264d08038cdebae
 ---
 
 Esta página reúne la información válida para todos los comandos de `leapmux`. Para conocer los argumentos y las opciones de un comando concreto, use la [Referencia de comandos](/docs/reference/commands/). Para aprender a usar el comando, empiece por [Usar la línea de comandos](/docs/cli/cli-guide/).
@@ -14,7 +14,7 @@ Esta página reúne la información válida para todos los comandos de `leapmux`
 
 | Grupo | Comandos | Referencia |
 |---|---|---|
-| Daily Work | `tree`, `digest`, `search`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Espacios de trabajo y pestañas](/docs/reference/commands/workspaces-and-tabs/), [búsqueda](/docs/reference/commands/search/), [agentes](/docs/reference/commands/agents/), [artefactos](/docs/reference/commands/artifacts/), [terminales](/docs/reference/commands/terminals/), [navegador](/docs/reference/commands/browser/), [eventos](/docs/reference/commands/workers-and-events/), [uso](/docs/reference/commands/usage/), [memoria compartida y roles](/docs/reference/commands/memory/), [automatizaciones](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`, `search`, `show`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [Espacios de trabajo y pestañas](/docs/reference/commands/workspaces-and-tabs/), [búsqueda](/docs/reference/commands/search/), [agentes](/docs/reference/commands/agents/), [artefactos](/docs/reference/commands/artifacts/), [terminales](/docs/reference/commands/terminals/), [navegador](/docs/reference/commands/browser/), [eventos](/docs/reference/commands/workers-and-events/), [uso](/docs/reference/commands/usage/), [memoria compartida y roles](/docs/reference/commands/memory/), [automatizaciones](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git y archivos](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Disposición y ventanas](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Autenticación y sesión](/docs/reference/commands/auth-and-session/), [Workers](/docs/reference/commands/workers-and-events/), [herramientas de desarrollo](/docs/reference/commands/devtools/) |

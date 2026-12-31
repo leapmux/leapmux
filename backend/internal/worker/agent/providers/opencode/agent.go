@@ -42,10 +42,14 @@ type Agent struct {
 	// permissionMode is the value of the permissions option, or "" for the default.
 	// directoryGrants allows the additional directories (permissions.go). Both
 	// apply to the root session and to each subagent. Guarded by a.Mu.
-	permissionMode   string
-	directoryGrants  []openCodePermissionRule
-	sideQuestion     bool
-	sideQuestionText func(string)
+	permissionMode    string
+	directoryGrants   []openCodePermissionRule
+	sideQuestion      bool
+	sideQuestionText  func(string)
+	liveCommands      []agent.CommandEntry
+	liveCommandsReady bool
+	liveCommandsRev   uint64
+	seenCommands      map[string]struct{}
 }
 
 type openCodeRun struct {
@@ -80,6 +84,7 @@ var (
 	_ agent.SteerEchoReporter   = (*Agent)(nil)
 	_ agent.SteerSurvivor       = (*Agent)(nil)
 	_ agent.LiveQuotaRefresher  = (*Agent)(nil)
+	_ agent.LiveCommandCatalog  = (*Agent)(nil)
 )
 
 func (a *Agent) rootRun() (*openCodeRun, error) {

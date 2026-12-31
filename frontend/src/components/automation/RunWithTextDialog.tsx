@@ -12,6 +12,7 @@ import { textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
 import { AUTOMATION } from '~/generated/contracts/automations'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { generateId } from '~/lib/sync/id'
 import { utf8ByteLength } from '~/lib/validate'
 import { automationsStore } from '~/stores/automations.store'
@@ -26,6 +27,7 @@ export const RunWithTextDialog: Component<{ automation: AutomationRef, onClose: 
   // oxlint-disable-next-line solid/reactivity -- The host shows one dialog for one Automation.
   const { automation } = props
   const [text, setText] = createSignal('')
+  const [textEl, setTextEl] = createSignal<HTMLTextAreaElement | undefined>(undefined)
   const [sending, setSending] = createSignal(false)
   const [failure, setFailure] = createSignal<string>()
   const [runs, setRuns] = createSignal<RunsInTheWay>(NO_RUN_IN_THE_WAY)
@@ -75,11 +77,26 @@ export const RunWithTextDialog: Component<{ automation: AutomationRef, onClose: 
     }
   }
 
+  const textCompletion = useTextareaCompletion({
+    element: textEl,
+    value: text,
+    setValue: setText,
+    config: () => ({
+      triggers: ['mention', 'emoji', 'character'],
+      getTarget: () => ({
+        workerId: automation.workerId || undefined,
+        workspaceId: automation.workspaceId || undefined,
+      }),
+      placement: 'below',
+    }),
+  })
+
   return (
     <Dialog title="Run Now with Text" class={styles.smallDialog} busy={sending()} onClose={() => guard.leave(props.onClose)} data-testid="run-with-text-dialog">
       <section onKeyDown={event => onSaveKey(event, () => void send())}>
         <label class={textLabel} for={ids.text}>{`Text for the agent of “${automation.name}”`}</label>
         <textarea
+          ref={setTextEl}
           id={ids.text}
           class={styles.runText}
           value={text()}
@@ -89,6 +106,7 @@ export const RunWithTextDialog: Component<{ automation: AutomationRef, onClose: 
           aria-invalid={tooLong() !== undefined}
           onInput={event => setText(event.currentTarget.value)}
         />
+        <textCompletion.Popover />
         <p id={ids.hint} class={styles.runTextHint} aria-live="polite">
           {runs().byHand
             ? 'A run that you started still works. Its agent gets this text as your message, and no time limit stops this run any more.'

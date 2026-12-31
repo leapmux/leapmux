@@ -912,4 +912,37 @@ describe('draftTabs', () => {
     expect(observedBefore).toEqual([undefined, background.id])
     expect(drafts.selected('tile-1')?.id).toBe(second.id)
   })
+
+  it('seeds initialPrompt on newDraft and updates an untouched reused draft in openDraft', () => {
+    const drafts = createDraftTabStore()
+    const fresh = drafts.openDraft({
+      workspaceId: 'ws',
+      tileId: 'tile-1',
+      mode: 'agent',
+      workerId: 'w1',
+      workingDir: '/repo',
+      initialPrompt: '/review ',
+    })
+    expect(fresh.forms.agent.prompt).toBe('/review ')
+
+    // Opening on a tile with an untouched empty draft updates its prompt without duplicating.
+    const untouched = drafts.openDraft({
+      workspaceId: 'ws',
+      tileId: 'tile-2',
+      mode: 'agent',
+      workerId: 'w1',
+      workingDir: '/repo',
+    })
+    expect(untouched.forms.agent.prompt).toBe('')
+    const reused = drafts.openDraft({
+      workspaceId: 'ws',
+      tileId: 'tile-2',
+      mode: 'agent',
+      workerId: 'w1',
+      workingDir: '/repo',
+      initialPrompt: '/deploy ',
+    })
+    expect(reused.id).toBe(untouched.id)
+    expect(reused.forms.agent.prompt).toBe('/deploy ')
+  })
 })

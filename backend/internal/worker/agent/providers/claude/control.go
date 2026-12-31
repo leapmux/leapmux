@@ -58,10 +58,12 @@ type claudeCodeControlResult struct {
 	// for LeapMux's "cli" entrypoint this is effectively always empty -- the dynamic
 	// catalog drops only `disabled` rows. Parsing it anyway keeps us correct if that
 	// host allowlist ever widens.
-	Models            []claudeCodeModelInfo
-	UnavailableModels []claudeCodeModelInfo
-	Account           *claudeCodeAccountInfo
-	RawResponse       json.RawMessage
+	Models                []claudeCodeModelInfo
+	UnavailableModels     []claudeCodeModelInfo
+	Account               *claudeCodeAccountInfo
+	Commands              json.RawMessage
+	TerminalSlashCommands []string
+	RawResponse           json.RawMessage
 }
 
 // sendControlAndWait sends a control request to the agent and waits for the
@@ -307,6 +309,8 @@ func parseClaudeControlResult(raw json.RawMessage) claudeCodeControlResult {
 		Models                []claudeCodeModelInfo  `json:"models"`
 		UnavailableModels     []claudeCodeModelInfo  `json:"unavailable_models"`
 		Account               *claudeCodeAccountInfo `json:"account"`
+		Commands              json.RawMessage        `json:"commands"`
+		TerminalSlashCommands []string               `json:"terminal_slash_commands"`
 	}
 	if len(envelope.Response.Response) > 0 {
 		// Keep the fields that decode before a type mismatch.
@@ -327,6 +331,8 @@ func parseClaudeControlResult(raw json.RawMessage) claudeCodeControlResult {
 		Models:                innerResponse.Models,
 		UnavailableModels:     innerResponse.UnavailableModels,
 		Account:               innerResponse.Account,
+		Commands:              innerResponse.Commands,
+		TerminalSlashCommands: innerResponse.TerminalSlashCommands,
 		RawResponse:           envelope.Response.Response,
 	}
 }

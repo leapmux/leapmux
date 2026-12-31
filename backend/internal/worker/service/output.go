@@ -366,6 +366,15 @@ type OutputHandler struct {
 	// inputProcessState refreshes root metadata after process health changes.
 	// It reads current health rather than retaining provider-supplied state.
 	inputProcessState func(agentID string)
+	// onCommandsChanged updates the lock-free steerable-command snapshot and
+	// publishes AgentCommandsRevisionLevel when a live provider updates its catalog.
+	onCommandsChanged func(agentID string, provider leapmuxv1.AgentProvider, commands []agent.CommandEntry)
+	// onRootSinkCreated records the provider for a newly registered root sink so
+	// lock-free steering gates know the provider before the first command push.
+	onRootSinkCreated func(agentID string, provider leapmuxv1.AgentProvider)
+	// commandQueueRefreshes coalesces asynchronous InputQueue.RefreshSnapshot calls
+	// triggered by NotifyCommandsChanged per root agent.
+	commandQueueRefreshes sync.Map // rootAgentID -> *commandQueueRefreshState
 	// untrustedFolder receives each report of a folder that the program of an agent does not
 	// trust. Set via SetUntrustedFolderFunc; nil drops the report.
 	untrustedFolder func(agentID string, provider leapmuxv1.AgentProvider, path string, configuration []string)
@@ -602,6 +611,16 @@ func (h *OutputHandler) SetUntrustedFolderFunc(fn func(agentID string, provider 
 // SetInputProcessStateFunc wires process-readiness publication before output starts.
 func (h *OutputHandler) SetInputProcessStateFunc(fn func(agentID string)) {
 	h.inputProcessState = fn
+}
+
+// SetCommandsChangedFunc wires live provider command-catalog updates before output starts.
+func (h *OutputHandler) SetCommandsChangedFunc(fn func(agentID string, provider leapmuxv1.AgentProvider, commands []agent.CommandEntry)) {
+	h.onCommandsChanged = fn
+}
+
+// SetRootSinkCreatedFunc wires root-sink provider registration before output starts.
+func (h *OutputHandler) SetRootSinkCreatedFunc(fn func(agentID string, provider leapmuxv1.AgentProvider)) {
+	h.onRootSinkCreated = fn
 }
 
 // SetBackgroundWorkFunc wires background-task registry mutations to the input
@@ -1289,6 +1308,9 @@ func (h *OutputHandler) newRootSink(agentID string, agentProvider leapmuxv1.Agen
 	h.enqueueProgressClears(retiredIDs)
 	mutation.Unlock()
 	h.drainProgressClears(retiredIDs)
+	if h.onRootSinkCreated != nil {
+		h.onRootSinkCreated(agentID, agentProvider)
+	}
 	return s, nil
 }
 
@@ -2877,6 +2899,64 @@ func (s *agentOutputSink) PublishInputProcessState() {
 	// Carry only the root identity, and hold no source lock across the
 	// callback. It reads the current process if replacement overtook this call.
 	s.h.inputProcessState(s.rootAgentID)
+}
+
+type commandQueueRefreshState struct {
+	mu      sync.Mutex
+	running bool
+	pending bool
+}
+
+// NotifyCommandsChanged updates the lock-free steerable-command snapshot,
+// publishes AgentCommandsRevisionLevel, and schedules a coalesced async
+// InputQueue.RefreshSnapshot without blocking the provider's reader goroutine.
+func (s *agentOutputSink) NotifyCommandsChanged(commands []agent.CommandEntry) {
+	if s.root != nil || s.retired.Load() || !s.registeredCurrent() {
+		return
+	}
+	cloned := agent.CloneCommands(commands)
+	if s.h.onCommandsChanged != nil {
+		s.h.onCommandsChanged(s.rootAgentID, s.agentProvider, cloned)
+	}
+	s.h.scheduleCommandQueueRefresh(s.rootAgentID)
+}
+
+func (h *OutputHandler) scheduleCommandQueueRefresh(rootAgentID string) {
+	if h.inputProcessState == nil {
+		return
+	}
+	raw, _ := h.commandQueueRefreshes.LoadOrStore(rootAgentID, &commandQueueRefreshState{})
+	state := raw.(*commandQueueRefreshState)
+	state.mu.Lock()
+	if state.running {
+		state.pending = true
+		state.mu.Unlock()
+		return
+	}
+	finish := h.beginActivityRefresh(rootAgentID)
+	if finish == nil {
+		state.mu.Unlock()
+		return
+	}
+	state.running = true
+	state.mu.Unlock()
+	go func() {
+		defer finish()
+		for {
+			if !h.shuttingDown.Load() {
+				h.inputProcessState(rootAgentID)
+			}
+			state.mu.Lock()
+			if !state.pending || h.shuttingDown.Load() {
+				state.running = false
+				state.pending = false
+				state.mu.Unlock()
+				return
+			}
+			state.pending = false
+			state.mu.Unlock()
+		}
+	}()
 }
 
 type runningToolSpanKey struct {

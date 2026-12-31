@@ -28,6 +28,7 @@ export interface ForkLaunchFieldsProps {
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
+  writePromptRef?: ((write: ((markdown: string) => void) | undefined) => void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined
@@ -141,6 +142,7 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
       editorDisabledPlaceholder={props.editorDisabledPlaceholder}
       suppressAutoFocus={props.suppressAutoFocus}
       focusPromptRef={props.focusPromptRef}
+      writePromptRef={props.writePromptRef}
       submitRef={props.submitRef}
       refreshRef={(fn) => { refreshAgentFields = fn }}
       onPickerClose={props.onPickerClose}

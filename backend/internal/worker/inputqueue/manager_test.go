@@ -3883,3 +3883,50 @@ func TestManagerRetryLoginAdmission(t *testing.T) {
 		})
 	}
 }
+
+func TestManagerSteer_CompletedWithoutTurnAcceptsImmediatelyOnRowAtEcho(t *testing.T) {
+	t.Parallel()
+	for _, turnEndsConcurrently := range []bool{false, true} {
+		name := "turn stays active"
+		if turnEndsConcurrently {
+			name = "turn ends concurrently"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, store := newStoreFixture(t)
+			observer := &recordingObserver{}
+			dispatcher := &recordingDispatcher{
+				steering:     true,
+				policy:       agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: false},
+				steerReceipt: agent.NativeInputReceipt{CompletedWithoutTurn: true},
+			}
+			manager := NewManager(store, dispatcher, observer)
+			t.Cleanup(manager.StopAndWait)
+
+			_, err := manager.TurnStarted(ctx, "agent-1", true)
+			require.NoError(t, err)
+			_, err = store.Enqueue(ctx, NewItem{
+				ID: "cmd-steer", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/status",
+			})
+			require.NoError(t, err)
+
+			if turnEndsConcurrently {
+				dispatcher.onSteer = func(DispatchItem) {
+					_, turnErr := manager.TurnEnded(ctx, "agent-1")
+					require.NoError(t, turnErr)
+				}
+			}
+
+			snap, err := manager.Steer(ctx, "agent-1", "cmd-steer")
+			require.NoError(t, err)
+			assert.Empty(t, snap.Items, "synchronous steered command must accept immediately without entering AWAITING_ECHO")
+			assert.Equal(t, !turnEndsConcurrently, snap.ActiveTurn)
+			observer.mu.Lock()
+			accepted := slices.Clone(observer.accepted)
+			observer.mu.Unlock()
+			require.Len(t, accepted, 1)
+			assert.Positive(t, accepted[0].Seq)
+		})
+	}
+}

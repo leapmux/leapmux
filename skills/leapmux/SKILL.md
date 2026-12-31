@@ -1,6 +1,7 @@
 ---
 name: leapmux
 description: Use the `leapmux` CLI for tabs, workspaces, agents, terminals, browsers, worktrees, integration checks, remote commands, files, and artifacts. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) for these tasks or when asked to inspect or control LeapMux. Use `leapmux-artifacts` to find, read, publish, or revise artifacts. Inside LeapMux, follow `leapmux guide tab-status` when asked to show tab status or progress, or when given tab milestones. Do not activate for unrelated shell or subagent tasks. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
+user-invocable: false
 ---
 
 # LeapMux Control Reference
@@ -52,6 +53,7 @@ For status and milestones, follow [Tab status](references/tab-status.md) (`leapm
 
 - An ID, or a unique prefix of at least 4 characters. `id:<id>` is the same, and never matches a title.
 - `title:<title>` for a tab or a workspace, `name:<name>` for a Worker, or the bare title or name when it is unique. `--workspace <workspace>` narrows the search.
+- `leapmux:<kind>/<id>[,k=v]`: a mention URI from chat; `leapmux show "<uri>"` inspects any kind (quote commas in PowerShell).
 - `self`: the tab, workspace, or Worker that runs the command. A command that reads one target uses it by default. A command that changes an agent, a terminal, a tab, or a workspace needs an explicit target.
 - `parent`: on `agent` and `tab` commands, the agent that opened your tab.
 - `children`: on `agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`, your subagents and the agents that your tab opened or forked.
@@ -228,11 +230,12 @@ LeapMux opens a link to a local path in its file viewer, so link each path that 
 - **Paths:** An absolute path, `~/`, and `file:///` also work. Never write a variable, such as `$LEAPMUX_DIR`. Write a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.
 - **Other Workers:** Do not link a path on another Worker. Share published artifacts by ID.
 - **Images:** LeapMux blocks every remote image (`![...](https://...)`). Save and link a local copy.
-- **External links:** A plain `https://` URL opens in one click. LeapMux asks the user to confirm a link whose text differs from its address, and an `http://` link to another machine. It shows every other scheme, such as `mailto:`, as plain text.
+- **Mentions:** Link LeapMux entities as `[label](leapmux:<kind>/<id>[,k=v])` (`agent`, `terminal`, `browser`, `tab`, `worker`, `workspace`, `memory`, `role`, `artifact`, `artifact-group`, `automation`, `branch`, `worktree`, `file`, `dir`, `skill`). Inspect any mention with `leapmux show "<uri>"` (quote commas in PowerShell).
+- **External links:** Plain `https://` links open in one click. Mismatched link text or remote `http://` links ask first; other non-`leapmux:` schemes render as plain text.
 
 ### Draw diagrams with Mermaid
 
-Draw a flow, a sequence, the changes of a state, or an architecture as a `mermaid` code block when a picture is clearer than text. LeapMux renders every type of diagram. A diagram can hold at most 50,000 characters and 5,000 edges.
+Draw a flow, a sequence, state changes, or an architecture as a `mermaid` code block when a picture is clearer than text. LeapMux renders every diagram type, up to 50,000 characters and 5,000 edges.
 
 `click` links a node to the same targets as a Markdown link:
 
@@ -244,7 +247,7 @@ flowchart LR
 
 ### Show alternatives in a carousel
 
-Put options, a before-and-after pair, or several screenshots in a `carousel` code block. Separate the slides with a line that holds only `<!-- slide -->`, with a blank line before and after it. A slide can hold all Markdown except another carousel.
+Put options, before/after pairs, or screenshots in a `carousel` block. Separate slides with a `<!-- slide -->` line surrounded by blank lines. Slides support all Markdown except nested carousels.
 
 ````markdown
 ```carousel
@@ -264,7 +267,7 @@ When a slide holds a code block or a Mermaid diagram, fence the carousel with fo
 
 ### Show data in tables
 
-Use a Markdown table to compare options or to list results. For data that the user may export from a reply, use a `csv` or `tsv` code block. It needs a header row, and the same number of fields in each row:
+Use Markdown tables for comparisons. For exportable data, use a `csv` or `tsv` block with a header row and matching column counts:
 
 ```csv
 service,p50_ms,p99_ms

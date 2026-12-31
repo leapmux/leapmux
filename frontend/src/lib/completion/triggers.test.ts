@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest'
+import { detectClosingAutoReplace, detectCompletionTrigger } from './triggers'
+
+const ALL_TRIGGERS = ['skill', 'mention', 'emoji', 'character'] as const
+
+describe('detectCompletionTrigger', () => {
+  it.each([
+    // URLs, C++/Rust/JS syntax, times, emoticons, emails, scoped npm pkgs, query params
+    'https://example.com',
+    'http://localhost:8080',
+    'std::vector',
+    'foo:bar',
+    'key:value',
+    '10:30',
+    '12:345',
+    ':12',
+    ':)',
+    ':D',
+    ':a',
+    'a:bc',
+    'foo::bar',
+    'a && b',
+    '&&',
+    '&mut',
+    'AT&T',
+    'R&D',
+    '?a=1&b=2',
+    'https://x.com/?foo=1&bar=2',
+    '&a',
+    'a&middot',
+    'user@example.com',
+    'foo@bar',
+    '@scope/pkg',
+    '@types/node',
+    'hello /not-at-start',
+    'path /etc/hosts',
+    '//comment',
+    '///triple',
+    'price $100',
+    'echo $HOME',
+    'foo$bar',
+    '10:00am',
+    'x:yz',
+    'a&b',
+    '&123',
+  ])('stays closed for negative case %j', (input) => {
+    expect(detectCompletionTrigger(input, { enabledTriggers: ALL_TRIGGERS })).toBeNull()
+  })
+
+  it.each([
+    { input: '/', trigger: 'skill', prefix: '/', query: '', from: 0 },
+    { input: '/rev', trigger: 'skill', prefix: '/', query: 'rev', from: 0 },
+    { input: '  /apps/web:deploy', trigger: 'skill', prefix: '/', query: 'apps/web:deploy', from: 2 },
+    { input: '@', trigger: 'mention', prefix: '@', query: '', from: 0 },
+    { input: 'check @app', trigger: 'mention', prefix: '@', query: 'app', from: 6 },
+    { input: '(@tab:auth', trigger: 'mention', prefix: '@', query: 'auth', from: 1, scope: 'tab' },
+    { input: '@file:src/app', trigger: 'mention', prefix: '@', query: 'src/app', from: 0, scope: 'file' },
+    { input: '@memory:prefs', trigger: 'mention', prefix: '@', query: 'prefs', from: 0, scope: 'memory' },
+    { input: '@skill:rev', trigger: 'mention', prefix: '@', query: 'rev', from: 0, scope: 'skill' },
+    { input: '@branch:main', trigger: 'mention', prefix: '@', query: 'main', from: 0, scope: 'branch' },
+    { input: '@worker:dev', trigger: 'mention', prefix: '@', query: 'dev', from: 0, scope: 'worker' },
+    { input: '/review @src', trigger: 'mention', prefix: '@', query: 'src', from: 8, inCommandArgs: true },
+    { input: ':la', trigger: 'emoji', prefix: ':', query: 'la', from: 0 },
+    { input: 'hi :laugh', trigger: 'emoji', prefix: ':', query: 'laugh', from: 3 },
+    { input: '(:+1', trigger: 'emoji', prefix: ':', query: '+1', from: 1 },
+    { input: '&mi', trigger: 'character', prefix: '&', query: 'mi', from: 0 },
+    { input: 'a &middot', trigger: 'character', prefix: '&', query: 'middot', from: 2 },
+    { input: '&U+2192', trigger: 'character', prefix: '&', query: 'U+2192', from: 0 },
+    { input: '&#x2192', trigger: 'character', prefix: '&', query: '#x2192', from: 0 },
+    { input: '&#8594', trigger: 'character', prefix: '&', query: '#8594', from: 0 },
+  ])('opens $trigger for positive case "$input"', ({ input, trigger, prefix, query, from, scope, inCommandArgs }) => {
+    const m = detectCompletionTrigger(input, { enabledTriggers: ALL_TRIGGERS })
+    expect(m).not.toBeNull()
+    expect(m!.trigger).toBe(trigger)
+    expect(m!.prefix).toBe(prefix)
+    expect(m!.query).toBe(query)
+    expect(m!.from).toBe(from)
+    expect(m!.to).toBe(input.length)
+    if (scope)
+      expect(m!.scope).toBe(scope)
+    if (inCommandArgs)
+      expect(m!.inCommandArgs).toBe(true)
+  })
+
+  it('activates inline $ skill trigger only when triggerPrefixes includes "$"', () => {
+    expect(detectCompletionTrigger('please run $rev', {
+      enabledTriggers: ALL_TRIGGERS,
+      triggerPrefixes: ['/'],
+    })).toBeNull()
+
+    const m = detectCompletionTrigger('please run $rev', {
+      enabledTriggers: ALL_TRIGGERS,
+      triggerPrefixes: ['/', '$'],
+    })
+    expect(m).toEqual({
+      trigger: 'skill',
+      prefix: '$',
+      query: 'rev',
+      from: 11,
+      to: 15,
+    })
+  })
+
+  it('does not trigger leading / when not at document start', () => {
+    expect(detectCompletionTrigger('/review', {
+      enabledTriggers: ALL_TRIGGERS,
+      isAtDocStart: false,
+    })).toBeNull()
+  })
+})
+
+describe('detectClosingAutoReplace', () => {
+  it('matches :laugh: and &middot; at word boundaries and ignores URLs/operators', () => {
+    expect(detectClosingAutoReplace('hi :laugh:', { enableEmoji: true, enableEntity: true })).toEqual({
+      kind: 'emoji',
+      token: 'laugh',
+      raw: ':laugh:',
+      from: 3,
+      to: 10,
+    })
+    expect(detectClosingAutoReplace('a &middot;', { enableEmoji: true, enableEntity: true })).toEqual({
+      kind: 'entity',
+      token: 'middot',
+      raw: '&middot;',
+      from: 2,
+      to: 10,
+    })
+    expect(detectClosingAutoReplace('https://foo:bar:', { enableEmoji: true, enableEntity: true })).toBeNull()
+    expect(detectClosingAutoReplace('10:30:', { enableEmoji: true, enableEntity: true })).toBeNull()
+    expect(detectClosingAutoReplace('a&&b;', { enableEmoji: true, enableEntity: true })).toBeNull()
+  })
+})

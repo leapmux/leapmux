@@ -21,17 +21,27 @@ func (a *Agent) acceptNativeEvent(ctx context.Context, raw json.RawMessage) erro
 		return err
 	}
 	a.dispatch.Lock()
-	defer a.dispatch.Unlock()
+	var (
+		refreshedCommands []agent.CommandEntry
+		commandsChanged   bool
+	)
 	if event.sessionID == "global" {
-		return a.dispatchGlobalControlLocked(event)
+		err = a.dispatchGlobalControlLocked(event)
+		a.dispatch.Unlock()
+		return err
 	}
 	if event.sessionID == "" {
 		switch event.Type {
 		case "agent.updated", "model.updated", "provider.updated", "config.updated":
-			return a.refreshNativeCatalogLocked(ctx)
+			refreshedCommands, commandsChanged, err = a.refreshNativeCatalogLocked(ctx)
 		}
-		return nil
+		a.dispatch.Unlock()
+		if err == nil && commandsChanged && a.sink != nil {
+			a.sink.NotifyCommandsChanged(refreshedCommands)
+		}
+		return err
 	}
+	defer a.dispatch.Unlock()
 	a.Mu.Lock()
 	run := a.runs[event.sessionID]
 	a.Mu.Unlock()
@@ -424,13 +434,33 @@ func (a *Agent) retireRunLocked(run *openCodeRun, completion agent.MessageComple
 	}
 	return retained.first
 }
-func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) error {
+func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) ([]agent.CommandEntry, bool, error) {
 	catalog, err := loadOpenCodeCatalog(ctx, a.rpc)
 	if err != nil {
-		return err
+		return nil, false, err
 	}
+	commands, commandsLoaded := loadOpenCodeLiveCommands(ctx, a.rpc)
 	a.Mu.Lock()
 	a.catalog = catalog
+	var (
+		commandsChanged bool
+		commandSnapshot []agent.CommandEntry
+	)
+	if commandsLoaded {
+		if a.seenCommands == nil {
+			a.seenCommands = make(map[string]struct{}, len(commands))
+		}
+		for _, entry := range commands {
+			a.seenCommands[entry.Name] = struct{}{}
+		}
+		if !a.liveCommandsReady || !openCodeCommandsEqual(a.liveCommands, commands) {
+			a.liveCommands = agent.CloneCommands(commands)
+			a.liveCommandsReady = true
+			a.liveCommandsRev++
+			commandsChanged = true
+			commandSnapshot = agent.CloneCommands(commands)
+		}
+	}
 	runs := make([]*openCodeRun, 0, len(a.runs))
 	for _, run := range a.runs {
 		runs = append(runs, run)
@@ -439,15 +469,18 @@ func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) error {
 	for _, run := range runs {
 		run.mu.Lock()
 		run.catalog = catalog
+		if commandsLoaded {
+			run.setLiveCommandsLocked(commands)
+		}
 		run.settingsVersion++
 		run.mu.Unlock()
 	}
 	// A changed rule of the configuration must reach the rules that repeat it.
 	if err := a.reconcileAllPermissionsLocked(ctx); err != nil {
-		return err
+		return nil, false, err
 	}
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
-	return nil
+	return commandSnapshot, commandsChanged, nil
 }
 func (a *Agent) finishNativeOutputs(completion agent.MessageCompletion) error {
 	a.Mu.Lock()

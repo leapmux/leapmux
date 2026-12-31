@@ -34,7 +34,6 @@ func TestCodexInitializeParamsCarryTheOptOutList(t *testing.T) {
 		"thread/queue/changed",
 		"thread/environment/connected",
 		"thread/environment/disconnected",
-		contracts.CodexMethodSkillsChanged,
 		contracts.CodexMethodRemoteControlStatusChanged,
 		contracts.CodexMethodHookStarted,
 		"item/fileChange/patchUpdated",

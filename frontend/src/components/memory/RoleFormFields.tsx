@@ -3,13 +3,14 @@ import type { RoleForm } from './roleForm'
 import type { RoleAgentDraft } from '~/components/shell/agentChoices'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { closestCenter, DragDropProvider, SortableProvider } from '@thisbeyond/solid-dnd'
-import { createMemo, createUniqueId, For, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
 import { createDragCancelGuard, GuardedPointerSensor } from '~/components/shell/guardedPointerSensor'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './memory.css'
 import { MemoryTextEditor } from './MemoryTextEditor'
@@ -30,6 +31,20 @@ export interface RoleFormFieldsProps {
 export const RoleFormFields: Component<RoleFormFieldsProps> = (props) => {
   const id = createUniqueId()
   const machine = useAvailableProviders(() => props.workerId())
+  const [whenEl, setWhenEl] = createSignal<HTMLInputElement | undefined>(undefined)
+  const whenCompletion = useTextareaCompletion({
+    element: whenEl,
+    value: () => props.form.whenToUse(),
+    setValue: next => props.form.setWhenToUse(next),
+    config: () => (props.readOnly
+      ? undefined
+      : {
+          triggers: ['mention', 'emoji', 'character'],
+          getTarget: () => ({ workerId: props.workerId() || undefined }),
+          prioritizeDurableMentions: true,
+          placement: 'below',
+        }),
+  })
 
   return (
     <>
@@ -51,6 +66,7 @@ export const RoleFormFields: Component<RoleFormFieldsProps> = (props) => {
       <div>
         <label class={textLabel} for={`${id}-when`}>When to use it</label>
         <input
+          ref={setWhenEl}
           id={`${id}-when`}
           type="text"
           class={styles.field}
@@ -60,6 +76,7 @@ export const RoleFormFields: Component<RoleFormFieldsProps> = (props) => {
           data-testid="role-when-input"
           onInput={e => props.form.setWhenToUse(e.currentTarget.value)}
         />
+        <whenCompletion.Popover />
         <p class={styles.muted}>Agents read this when they choose a role for their work.</p>
         <Show when={props.form.whenTooLong()}>
           <div role="alert" class={errorText}>{`This text is longer than ${MEMORY_LIMITS.roleWhenToUseMaxBytes} bytes.`}</div>
@@ -71,6 +88,7 @@ export const RoleFormFields: Component<RoleFormFieldsProps> = (props) => {
         maxBytes={MEMORY_LIMITS.instructionsMaxBytes}
         readOnly={props.readOnly}
         autoFocus={false}
+        completionTarget={() => ({ workerId: props.workerId() || undefined })}
         onChange={props.form.setInstructions}
         onSave={() => props.onSave?.()}
       />

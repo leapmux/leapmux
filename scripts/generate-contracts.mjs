@@ -7997,6 +7997,136 @@ ${kindRows}
 }
 
 // ---------------------------------------------------------------------------
+// mentions: canonical leapmux: URI vocabulary and label sanitization
+// ---------------------------------------------------------------------------
+
+export function checkMentions(m) {
+  const file = 'mentions.json'
+  mustBe(m.scheme === 'leapmux:', file, 'scheme must be "leapmux:"')
+  mustBe(m.paramSeparator === ',', file, 'paramSeparator must be ","')
+  mustBe(Number.isSafeInteger(m.maxUriLength) && m.maxUriLength >= 64 && m.maxUriLength <= 4096, file, 'maxUriLength must be a safe integer in 64..4096')
+  mustBe(Number.isSafeInteger(m.maxLabelLength) && m.maxLabelLength >= 16 && m.maxLabelLength <= 256, file, 'maxLabelLength must be a safe integer in 16..256')
+  mustBe(Array.isArray(m.kinds) && m.kinds.length > 0, file, 'kinds must be a non-empty array')
+  const kindSet = new Set()
+  for (const kind of m.kinds) {
+    mustBe(typeof kind === 'string' && /^[a-z][a-z0-9-]*$/.test(kind), file, `invalid mention kind ${jsonString(kind)}`)
+    mustBe(!kindSet.has(kind), file, `duplicate mention kind ${jsonString(kind)}`)
+    kindSet.add(kind)
+  }
+  mustBe(Array.isArray(m.pathBearingKinds), file, 'pathBearingKinds must be an array')
+  const pathKindSet = new Set()
+  for (const kind of m.pathBearingKinds) {
+    mustBe(kindSet.has(kind), file, `pathBearingKinds entry ${jsonString(kind)} is not in kinds`)
+    mustBe(!pathKindSet.has(kind), file, `duplicate pathBearingKinds entry ${jsonString(kind)}`)
+    pathKindSet.add(kind)
+  }
+  mustBe(m.allowedParams && typeof m.allowedParams === 'object' && !Array.isArray(m.allowedParams), file, 'allowedParams must be an object')
+  for (const kind of m.kinds) {
+    const params = m.allowedParams[kind]
+    mustBe(Array.isArray(params), file, `allowedParams.${kind} must be an array`)
+    mustBe(new Set(params).size === params.length, file, `allowedParams.${kind} contains duplicate parameters`)
+  }
+  for (const kind of Object.keys(m.allowedParams))
+    mustBe(kindSet.has(kind), file, `allowedParams.${kind} matches no entry in kinds`)
+  mustBe(m.neutralizedLabelChars && typeof m.neutralizedLabelChars === 'object' && !Array.isArray(m.neutralizedLabelChars), file, 'neutralizedLabelChars must be an object')
+  for (const [src, dst] of Object.entries(m.neutralizedLabelChars)) {
+    mustBe(src.length === 1, file, `neutralizedLabelChars key ${jsonString(src)} must be a single character`)
+    mustBe(typeof dst === 'string' && dst.length > 0 && dst !== src, file, `neutralizedLabelChars[${jsonString(src)}] must map to a different non-empty string`)
+  }
+  return {}
+}
+
+export function emitGoMentions(m) {
+  const kinds = m.kinds.map(k => `\t${jsonString(k)},`).join('\n')
+  const pathKinds = m.pathBearingKinds.map(k => `\t${jsonString(k)},`).join('\n')
+  const maxKindKeyLen = Math.max(...m.kinds.map(kind => jsonString(kind).length))
+  const allowedEntries = m.kinds.map((kind) => {
+    const key = jsonString(kind)
+    const pad = ' '.repeat(maxKindKeyLen - key.length + 1)
+    const items = m.allowedParams[kind].map(jsonString).join(', ')
+    return `\t${key}:${pad}{${items}},`
+  }).join('\n')
+  const neutralizedKeys = Object.keys(m.neutralizedLabelChars).sort()
+  const maxCharKeyLen = Math.max(0, ...neutralizedKeys.map(key => jsonString(key).length))
+  const neutralizedEntries = neutralizedKeys
+    .map((key) => {
+      const k = jsonString(key)
+      const pad = ' '.repeat(maxCharKeyLen - k.length + 1)
+      return `\t${k}:${pad}${jsonString(m.neutralizedLabelChars[key])},`
+    })
+    .join('\n')
+  return `${GO_HEADER('mentions.json')}package contracts
+
+// Mention URI grammar constants and limits shared by Go and TypeScript.
+const (
+${goConstBlock([
+  { name: 'MentionScheme', value: jsonString(m.scheme) },
+  { name: 'MentionParamSeparator', value: jsonString(m.paramSeparator) },
+  { name: 'MentionMaxURILength', value: String(m.maxUriLength) },
+  { name: 'MentionMaxLabelLength', value: String(m.maxLabelLength) },
+])}
+)
+
+// MentionKinds lists every supported leapmux: mention kind in canonical order.
+var MentionKinds = []string{
+${kinds}
+}
+
+// MentionPathBearingKinds lists mention kinds whose ID may contain unencoded '/'.
+var MentionPathBearingKinds = []string{
+${pathKinds}
+}
+
+// MentionAllowedParams lists the permitted comma-delimited parameter keys per mention kind.
+var MentionAllowedParams = map[string][]string{
+${allowedEntries}
+}
+
+// MentionNeutralizedLabelChars maps trigger characters to their full-width label replacements.
+var MentionNeutralizedLabelChars = map[string]string{
+${neutralizedEntries}
+}
+`
+}
+
+export function emitTsMentions(m) {
+  const kinds = m.kinds.map(k => `  ${jsonString(k)},`).join('\n')
+  const pathKinds = m.pathBearingKinds.map(k => `  ${jsonString(k)},`).join('\n')
+  const allowedEntries = m.kinds.map((kind) => {
+    const params = m.allowedParams[kind].map(jsonString).join(', ')
+    return `  ${jsonString(kind)}: [${params}],`
+  }).join('\n')
+  const neutralizedEntries = Object.keys(m.neutralizedLabelChars)
+    .sort()
+    .map(key => `  ${jsonString(key)}: ${jsonString(m.neutralizedLabelChars[key])},`)
+    .join('\n')
+  return `${TS_HEADER('mentions.json')}
+export const MENTION_SCHEME = ${jsonString(m.scheme)} as const
+export const MENTION_PARAM_SEPARATOR = ${jsonString(m.paramSeparator)} as const
+export const MENTION_MAX_URI_LENGTH = ${m.maxUriLength} as const
+export const MENTION_MAX_LABEL_LENGTH = ${m.maxLabelLength} as const
+
+export const MENTION_KINDS = [
+${kinds}
+] as const
+
+export type MentionKind = typeof MENTION_KINDS[number]
+
+export const MENTION_PATH_BEARING_KINDS = [
+${pathKinds}
+] as const
+
+export const MENTION_ALLOWED_PARAMS: Record<MentionKind, readonly string[]> = {
+${allowedEntries}
+}
+
+export const MENTION_NEUTRALIZED_LABEL_CHARS: Record<string, string> = {
+${neutralizedEntries}
+}
+`
+}
+
+// ---------------------------------------------------------------------------
 // orchestration
 // ---------------------------------------------------------------------------
 
@@ -8417,6 +8547,15 @@ const DOMAINS = [
       checkExternalApps(a)
       out['backend/generated/contracts/external-apps.go'] = emitGoExternalApps(a)
       out['frontend/src/generated/contracts/external-apps.ts'] = emitTsExternalApps(a)
+    },
+  },
+  {
+    name: 'mentions',
+    emit(out, read) {
+      const m = read('mentions')
+      checkMentions(m)
+      out['backend/generated/contracts/mentions.go'] = emitGoMentions(m)
+      out['frontend/src/generated/contracts/mentions.ts'] = emitTsMentions(m)
     },
   },
   ...PROVIDER_PROTOCOLS.map(spec => ({

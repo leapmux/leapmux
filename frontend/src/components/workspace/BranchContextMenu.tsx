@@ -11,7 +11,7 @@ import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
 import { GitMode, gitModeMenuLabel } from '~/hooks/useGitModeState'
-import { escapeMarkdownProse, formatFileMention } from '~/lib/quoteUtils'
+import { formatMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { RepositoryMenuItems } from './RepositoryMenuItems'
 import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
@@ -153,16 +153,19 @@ export const BranchContextMenu: Component<BranchContextMenuProps> = (props) => {
         {branchName => (
           <MentionInChatMenuItem
             source={{ workerId: props.workerId, gitToplevel: props.checkoutPath }}
-            text={(destination) => {
-              const path = props.checkoutPath
-                ? formatFileMention(destination.formatSourcePath(props.checkoutPath))
-                : undefined
-              const name = escapeMarkdownProse(branchName())
-              if (props.isWorktree && path)
-                return `Worktree ${path} (branch ${name})`
-              return path
-                ? `Branch ${name} at ${path}`
-                : `Branch ${name}`
+            text={() => {
+              const name = branchName()
+              const dir = props.checkoutPath?.replace(/\\/g, '/')
+              if (props.isWorktree && dir) {
+                return formatMentionMarkdown('worktree', dir, name, {
+                  ...(props.workerId ? { worker: props.workerId } : {}),
+                  branch: name,
+                })
+              }
+              return formatMentionMarkdown('branch', name, name, {
+                ...(props.workerId ? { worker: props.workerId } : {}),
+                ...(dir ? { dir } : {}),
+              })
             }}
             testId="branch-mention-button"
             separatorBefore

@@ -3,18 +3,25 @@ import type { Ctx } from '@milkdown/ctx'
 import type { Node as ProseMirrorNode } from '@milkdown/prose/model'
 import type { Component, JSX } from 'solid-js'
 import type { EnterKeyMode } from '~/lib/browserPreferences'
+import type { CompletionConfig, CompletionItem } from '~/lib/completion/types'
 import type { DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { LinkRange } from '~/lib/editor/linkPlugin'
+import type { PopoverAnchorRect } from '~/lib/popoverPosition'
 import { editorViewCtx } from '@milkdown/core'
 import { replaceAll } from '@milkdown/utils'
-import { children, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
+import { children, createEffect, createMemo, createSignal, createUniqueId, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
+import { useMentionActivation } from '~/components/chat/markdownMentionChips'
+import { CompletionPopover } from '~/components/common/CompletionPopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { usePreferences } from '~/context/PreferencesContext'
+import { createCompletionController } from '~/lib/completion/controller'
+import { resolveCompletion } from '~/lib/completion/resolveCompletion'
 import { refreshCodeHighlight } from '~/lib/editor/codeHighlightPlugin'
 import { exportMarkdown, isBlankEditorDocument } from '~/lib/editor/documentMarkdown'
 import { createLogger } from '~/lib/logger'
+import { MENTION_DRAG_MIME, parseLeapMuxMentionHref } from '~/lib/mentions/mentionUri'
 import { dismissSoftKeyboard, isSoftKeyboardVisible } from '~/lib/softKeyboard'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { errorText } from '~/styles/shared.css'
@@ -22,7 +29,7 @@ import { CodeLanguagePopover } from './CodeLanguagePopover'
 import { clearDraft, createDraftSession, restoreCursor } from './draftManagement'
 import { applyCodeBlockLanguage, applyLinkHref, removeLinkRange } from './editorCommands'
 import { createEditorLayout } from './editorLayout'
-import { setupEditorRefHandlers } from './editorRefHandlers'
+import { insertMentionOrTextAt, setupEditorRefHandlers } from './editorRefHandlers'
 import { buildEditor, computeDocStats } from './editorSetup'
 import { LinkPopover } from './LinkPopover'
 import * as styles from './MarkdownEditor.css'
@@ -136,7 +143,7 @@ export interface MarkdownEditorImperative {
    * drops. A host can call it from `onDocChange`.
    */
   readRef?: (read: () => string) => void
-  insertRef?: (insert: (text: string) => void) => void
+  insertRef?: (insert: (text: string, mode?: 'inline' | 'prepend') => void) => void
   /** Called once the editor is fully initialized with draft content. */
   onReady?: () => void
 }
@@ -255,6 +262,8 @@ interface MarkdownEditorProps {
    * debounce, so a host can read the live document immediately when needed.
    */
   onDocChange?: (hasText: boolean) => void
+  /** Optional completion configuration enabling `/`/`$`, `@`, `:`, and `&` triggers. */
+  completion?: CompletionConfig | undefined
   /** Content above the text input row, inside the box: a control request, and the attached files. */
   banner?: JSX.Element
   /**
@@ -302,7 +311,17 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   let footerSlotEl: HTMLDivElement | undefined
   let editorInstance: Editor | undefined
   const preferences = usePreferences()
+  const mentionActivation = useMentionActivation()
   const enterMode = preferences.enterKeyMode
+  const completionListboxId = `leapmux-editor-completion-${createUniqueId()}`
+  const [completionAnchorRect, setCompletionAnchorRect] = createSignal<PopoverAnchorRect | null>(null)
+  let acceptCompletionItem: ((item: CompletionItem) => void) | undefined
+  const completionController = createCompletionController({
+    resolve: resolveCompletion,
+    getTarget: () => props.completion?.getTarget() ?? {},
+    prioritizeDurableMentions: untrack(() => props.completion?.prioritizeDurableMentions),
+  })
+  onCleanup(() => completionController.dispose())
   const [contentHeight, setContentHeight] = createSignal(0)
   /**
    * Set by this component's own `onCleanup`. `buildEditor` is asynchronous, so
@@ -793,6 +812,30 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         getLinkPopoverOpen: linkPopoverOpen,
         getLinkRange: linkRange,
       },
+      getOnActivateMention: () => {
+        const activation = mentionActivation()
+        if (!activation)
+          return undefined
+        return (href: string) => {
+          const parsed = parseLeapMuxMentionHref(href)
+          if (!parsed || parsed.kind === 'skill')
+            return
+          activation.activate({
+            mention: parsed,
+            href,
+            label: parsed.id,
+            anchorEl: editorRef ?? document.body,
+          })
+        }
+      },
+      completion: {
+        controller: completionController,
+        listboxId: completionListboxId,
+        getConfig: () => props.completion,
+        getAutoReplaceEnabled: () => (typeof preferences?.autoReplaceShortcodes === 'function' ? preferences.autoReplaceShortcodes() : true),
+        onAnchorRect: setCompletionAnchorRect,
+        onAcceptRef: (fn) => { acceptCompletionItem = fn },
+      },
       onDocument: (markdown) => {
         draftSession.onDocumentEmitted()
         emitDocument(markdown)
@@ -948,9 +991,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       ...(props.imperative?.contentRef === undefined
         ? {}
         : { contentRef: props.imperative.contentRef }),
-      insertRef: insert => props.imperative?.insertRef?.((text) => {
+      insertRef: insert => props.imperative?.insertRef?.((text, mode) => {
         if (!disabledRef)
-          insert(text)
+          insert(text, mode)
       }),
       handleSend,
     })
@@ -1010,6 +1053,28 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           onDrop(e.dataTransfer, e.shiftKey)
         else
           warnFileRefused()
+        return
+      }
+      const mentionMarkdown = e.dataTransfer?.getData(MENTION_DRAG_MIME)
+      if (mentionMarkdown) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (disabledRef)
+          return
+        try {
+          editor.action((ctx: Ctx) => {
+            const view = ctx.get(editorViewCtx)
+            const coords = view.posAtCoords({ left: e.clientX, top: e.clientY })
+            view.focus()
+            insertMentionOrTextAt(view, mentionMarkdown, {
+              pos: coords?.pos ?? view.state.selection.from,
+              mode: 'inline',
+            })
+          })
+        }
+        catch {
+          // Ignore if editor is torn down mid-drop.
+        }
       }
     }
     editorRef?.addEventListener('paste', handlePaste, true)
@@ -1208,6 +1273,15 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
             removeLinkRange(editorInstance, range)
         }}
       />
+      <Show when={props.completion}>
+        <CompletionPopover
+          controller={completionController}
+          listboxId={completionListboxId}
+          anchorRect={completionAnchorRect}
+          placement={props.completion?.placement ?? (props.surface === 'chat' || props.surface === 'launcher' ? 'above' : 'below')}
+          onAccept={item => acceptCompletionItem?.(item)}
+        />
+      </Show>
     </div>
   )
 }

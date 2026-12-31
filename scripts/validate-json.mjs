@@ -23,6 +23,8 @@ export const RULES = [
   { include: 'backend/**/testdata/*.json' },
   // A person edits the rules of the model catalog.
   { include: 'scripts/model-catalog-rules.json' },
+  // Curated Unicode and emoji completion aliases and invisible/BiDi codepoint ranges.
+  { include: 'scripts/unicode-aliases.json' },
   // The published provider matrix and its feature definitions are E2E data.
   { include: 'frontend/tests/e2e/feature-matrix/*.json' },
   // Vendored Zed-format syntax themes share one schema.

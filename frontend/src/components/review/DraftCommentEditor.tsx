@@ -2,11 +2,12 @@ import type { Component } from 'solid-js'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { CompletionConfig, CompletionTargetContext } from '~/lib/completion/types'
 import FileIcon from 'lucide-solid/icons/file'
 import FileImageIcon from 'lucide-solid/icons/file-image'
 import Paperclip from 'lucide-solid/icons/paperclip'
 import X from 'lucide-solid/icons/x'
-import { createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { ATTACHMENT_READ_PENDING_WARNING, createAttachmentIngestion } from '~/components/chat/attachmentIngestion'
 import {
   ANY_FILE_ATTACHMENT_CAPABILITIES,
@@ -21,7 +22,9 @@ import { Icon } from '~/components/common/Icon'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { randomUUID } from '~/lib/idGenerator'
+import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { utf8ByteLength } from '~/lib/validate'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { clippedText } from '~/styles/shared.css'
 import * as styles from './DraftCommentEditor.css'
 
@@ -55,9 +58,12 @@ export interface DraftCommentEditorProps {
   maxHeight?: number | undefined
   ariaLabel?: string | undefined
   autoFocus?: boolean | undefined
+  /** Optional target context override for `@`/`:`/`&` completion (falls back to DraftCommentsContext). */
+  completionTarget?: (() => CompletionTargetContext) | undefined
 }
 
 export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) => {
+  const draftComments = useContext(DraftCommentsContext)
   const readKey = `draft-comment:${randomUUID()}`
   const initialText = untrack(() => props.value ?? props.initialMarkdown ?? '')
   const initialExistingIds = untrack(() => (props.existingAttachments ?? []).map(a => a.id))
@@ -182,7 +188,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
   }
 
   const handleKeyDown = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape')
+    if (e.key !== 'Escape' || e.defaultPrevented || hasOpenMenuPopover())
       return
     e.preventDefault()
     e.stopPropagation()
@@ -192,6 +198,21 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
       return
     }
     requestCancel()
+  }
+
+  const commentCompletion: CompletionConfig = {
+    triggers: ['mention', 'emoji', 'character'],
+    getTarget: () => {
+      const explicit = props.completionTarget?.()
+      const resolved = draftComments?.resolvedTargetAgent()
+      return {
+        workerId: explicit?.workerId ?? resolved?.workerId,
+        agentId: explicit?.agentId ?? resolved?.agentId,
+        workingDir: explicit?.workingDir ?? resolved?.workingDir,
+        workspaceId: explicit?.workspaceId,
+      }
+    },
+    placement: 'below',
   }
 
   const handleFileInputChange = (e: Event) => {
@@ -215,6 +236,7 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
     >
       <MarkdownEditor
         surface="comment"
+        completion={commentCompletion}
         initialMarkdown={initialText}
         minHeight={props.minHeight ?? 72}
         maxHeight={props.maxHeight ?? 260}

@@ -1516,4 +1516,27 @@ describe('openWorkerPrivateEventStream Option 1b state updates and live commands
     await tick(0)
     expect(closeChannel).not.toHaveBeenCalled()
   })
+
+  it('dispatches agentCommandsRevision for agent-scoped and worker-wide pulses', async () => {
+    const onAgentCommandsRevision = vi.fn()
+    const { close: stop } = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onAgentCommandsRevision,
+    })
+    await completeBootstrap()
+
+    streams[0]!.emitMessage(stateUpdateEvent({
+      case: 'agentCommandsRevision',
+      value: { agentId: 'a1', revision: 4n },
+    }, { rev: 10n, ackedClientSeq: 1n }))
+    streams[0]!.emitMessage(stateUpdateEvent({
+      case: 'agentCommandsRevision',
+      value: { agentId: '', revision: 5n },
+    }, { rev: 11n, ackedClientSeq: 1n }))
+
+    expect(onAgentCommandsRevision).toHaveBeenCalledTimes(2)
+    expect(onAgentCommandsRevision.mock.calls[0]![0]).toMatchObject({ agentId: 'a1', revision: 4n })
+    expect(onAgentCommandsRevision.mock.calls[1]![0]).toMatchObject({ agentId: '', revision: 5n })
+    stop()
+  })
 })

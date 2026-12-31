@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { CompletionTargetContext } from '~/lib/completion/types'
 import { createSignal, createUniqueId } from 'solid-js'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { formatNumber } from '~/components/chat/rendererUtils'
@@ -28,6 +29,8 @@ export interface MemoryTextEditorProps {
   onChange: (text: string) => void
   /** The user pressed Cmd/Ctrl+Enter. */
   onSave: () => void
+  /** Optional target context for `@`/`:`/`&` completion (durable entities prioritized). */
+  completionTarget?: (() => CompletionTargetContext) | undefined
 }
 
 /** The Markdown editor for an entry and for instructions. The label is above it, and the count of its bytes is below. */
@@ -45,6 +48,12 @@ export const MemoryTextEditor: Component<MemoryTextEditorProps> = (props) => {
       <div class={textLabel} id={ids.label}>{props.label}</div>
       <MarkdownEditor
         surface="memory"
+        completion={{
+          triggers: ['mention', 'emoji', 'character'],
+          getTarget: () => props.completionTarget?.() ?? {},
+          prioritizeDurableMentions: true,
+          placement: 'below',
+        }}
         initialMarkdown={initialText}
         placeholder=""
         ariaLabelledBy={ids.label}

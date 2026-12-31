@@ -3782,3 +3782,82 @@ func assertQueueUnchanged(t *testing.T, first, second *leapmuxv1.AgentInputQueue
 	expected.ObservationSequence = second.ObservationSequence
 	assert.True(t, proto.Equal(expected, second), "queue changed from %v to %v", first, second)
 }
+
+type syncCommandTestAgent struct {
+	*agenttest.RunningAgent
+	receipt agent.NativeInputReceipt
+	inputs  []agent.Input
+}
+
+func (a *syncCommandTestAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+	a.inputs = append(a.inputs, input)
+	return a.receipt, nil
+}
+
+func (a *syncCommandTestAgent) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
+	return a.receipt, nil
+}
+
+func (*syncCommandTestAgent) SupportsSteering() bool { return true }
+
+func TestSteerQueuedCommandRefusedAndSyncCommandLeavesTurnIdle(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("non-steerable command cannot steer via RPC or adapter defense in depth", func(t *testing.T) {
+		t.Parallel()
+		svc, d := setupInputQueueRPCService(t)
+		_, err := svc.InputQueue.TurnStarted(ctx, "agent-1", true)
+		require.NoError(t, err)
+		_, err = svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+			ID: "cmd-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/review",
+		})
+		require.NoError(t, err)
+
+		snap, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+		require.NoError(t, err)
+		require.Len(t, snap.Items, 1)
+		assert.False(t, snap.Items[0].CanSteer)
+
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure, &leapmuxv1.SteerQueuedAgentInputRequest{
+			AgentId: "agent-1", InputId: "cmd-1",
+		}, w)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+
+		adapter := &agentInputQueueAdapter{svc: svc}
+		var steerItem inputqueue.DispatchItem
+		steerItem.ID = "cmd-1"
+		steerItem.AgentID = "agent-1"
+		steerItem.Kind = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE
+		steerItem.Text = "/review"
+		_, steerErr := adapter.Steer(steerItem)
+		require.ErrorIs(t, steerErr, inputqueue.ErrSteeringUnsupported)
+	})
+
+	t.Run("synchronous command returning CompletedWithoutTurn leaves active_turn idle", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID:            "agent-sync",
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		}))
+		fake := &syncCommandTestAgent{
+			RunningAgent: agenttest.NewRunningAgent("agent-sync"),
+			receipt:      agent.NativeInputReceipt{CompletedWithoutTurn: true},
+		}
+		svc.Agents.PutAgentForTest("agent-sync", fake)
+
+		_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+			ID: "sync-1", AgentID: "agent-sync", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/status",
+		})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-sync")
+			return snapErr == nil && len(snap.Items) == 0 && !snap.ActiveTurn
+		}, inputQueueWait, 10*time.Millisecond)
+		assert.Len(t, fake.inputs, 1)
+	})
+}

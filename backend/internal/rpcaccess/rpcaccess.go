@@ -42,6 +42,8 @@ func MetadataOnlyLogging(procedure string) bool {
 		procedure == leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure ||
 		procedure == leapmuxv1connect.WorkerFileServiceSearchFilesProcedure ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
+		procedure == leapmuxv1connect.WorkerFileServiceFindFilesProcedure ||
+		procedure == leapmuxv1connect.WorkerAgentServiceListAgentCommandsProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceListGitBranchChangesProcedure ||

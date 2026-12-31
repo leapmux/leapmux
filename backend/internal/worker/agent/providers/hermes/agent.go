@@ -105,6 +105,10 @@ type Agent struct {
 
 	trust providerkit.WorkspaceTrust
 
+	liveCommands      []agent.CommandEntry
+	liveCommandsReady bool
+	liveCommandsRev   uint64
+
 	discard  atomic.Bool
 	failure  error
 	done     chan struct{}
@@ -122,6 +126,7 @@ var (
 	_ agent.ChildSteerer       = (*Agent)(nil)
 	_ agent.ChildInterrupter   = (*Agent)(nil)
 	_ agent.LiveQuotaRefresher = (*Agent)(nil)
+	_ agent.LiveCommandCatalog = (*Agent)(nil)
 )
 
 // runningTurn is one turn of the session. Several parts of the agent read it, so

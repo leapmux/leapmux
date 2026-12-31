@@ -419,7 +419,7 @@ func TestAntigravitySendRefusesRetiredCascade(t *testing.T) {
 			a.generation++
 			a.installRoot("replacement", false)
 			a.Mu.Unlock()
-			_, err := a.sendToStateCommand(retired, "do not send", nil, deliverPrompt, nil)
+			_, err := a.sendToStateCommand(retired, "do not send", "", nil, deliverPrompt, nil)
 			if childInput {
 				assert.ErrorIs(t, err, agent.ErrChildRouteNotReady)
 			} else {
@@ -495,7 +495,7 @@ func TestAntigravityTurnSnapshotRequiresAnOpenObserverForSteering(t *testing.T) 
 func TestAntigravityClosedRootDoesNotReportAChildRouteFailure(t *testing.T) {
 	a, _ := testAgent(t)
 	a.root.closed = true
-	_, err := a.sendToStateCommand(a.root, "do not send", nil, deliverPrompt, nil)
+	_, err := a.sendToStateCommand(a.root, "do not send", "", nil, deliverPrompt, nil)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, agent.ErrChildRouteNotReady)
 	assert.Contains(t, err.Error(), "Antigravity")

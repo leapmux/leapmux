@@ -154,7 +154,14 @@ func (svc *Service) causeOfCall(ctx context.Context, caller channel.Caller, auto
 // refuseOwnCommand refuses a slash command that an agent sends to an agent behind its call, because the command could change
 // permissions. agentRules has the same rule for a message that identifies its agent. Here, only the run identifies it.
 func (svc *Service) refuseOwnCommand(ctx context.Context, caller channel.Caller, agentID, text string) error {
-	if !isProviderCommand(text) {
+	if len(caller.Agents) == 0 {
+		return nil
+	}
+	isCmd, err := svc.isProviderCommandForAgent(ctx, agentID, text)
+	if err != nil {
+		return fmt.Errorf("verify command for agent %s: %w", agentID, err)
+	}
+	if !isCmd {
 		return nil
 	}
 	isBehind, err := svc.standsBehind(ctx, caller, agentID)

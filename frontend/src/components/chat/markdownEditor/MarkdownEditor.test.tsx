@@ -2390,4 +2390,49 @@ describe('MarkdownEditor paste and drop', () => {
     expect(content()).toBe('see')
     await waitFor(() => expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('The pasted content has embedded images, which were left out'))
   })
+
+  it('inserts atomic mention chips via insertRef inline/prepend and mention drag-drop without triggering file drop', async () => {
+    let insertFn: ((text: string, mode?: 'inline' | 'prepend') => void) | undefined
+    let readContent: (() => string) | undefined
+    const onDrop = vi.fn()
+    const ready = deferred<void>()
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          initialMarkdown="check this"
+          onSend={() => {}}
+          attachments={{ onDrop }}
+          imperative={{
+            contentRef: (get) => { readContent = get },
+            insertRef: (fn) => { insertFn = fn },
+            onReady: () => ready.resolve(),
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await ready.promise
+    insertFn!('/review ', 'prepend')
+    expect(readContent!()).toBe('/review check this')
+
+    insertFn!('[app.ts](leapmux:file/src/app.ts)', 'inline')
+    expect(readContent!()).toContain('[app.ts](leapmux:file/src/app.ts)')
+    expect(container.querySelector('[data-leapmux-mention="file"]')).not.toBeNull()
+
+    const editorHost = container.querySelector('[data-testid="composer-editor"]') as HTMLElement
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        files: [],
+        getData: (type: string) => type === 'application/x-leapmux-mention'
+          ? '[dropped.ts](leapmux:file/src/dropped.ts)'
+          : '',
+      },
+    })
+    Object.defineProperty(dropEvent, 'clientX', { value: 10 })
+    Object.defineProperty(dropEvent, 'clientY', { value: 10 })
+    editorHost.dispatchEvent(dropEvent)
+    expect(onDrop).not.toHaveBeenCalled()
+    expect(readContent!()).toContain('[dropped.ts](leapmux:file/src/dropped.ts)')
+  })
 })

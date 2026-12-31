@@ -11,6 +11,7 @@ import type { BeginQueueEdit } from './queueEditSession'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import type { AgentInfo, AgentInputProcessRecovery, AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { CompletionConfig, CompletionTargetContext, CompletionTriggerKind } from '~/lib/completion/types'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { PromptSuggestion } from '~/stores/chatPromptSuggestion'
@@ -35,6 +36,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentActivityState, AgentInputQueuePauseReason, AgentInputState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
+import { loadAgentCommands } from '~/lib/completion/sources/skillSource'
 import { EDITOR_MIN_HEIGHT } from '~/lib/editor/editorMinHeight'
 import { keepFocusOnPress } from '~/lib/focusRetention'
 import { flavorFromOs } from '~/lib/paths'
@@ -98,6 +100,8 @@ export interface AgentEditorPanelProps {
   /** See `MarkdownEditorProps.suppressAutoFocus`. Forwarded unchanged. */
   suppressAutoFocus?: () => boolean
   agentId: string
+  /** Workspace ID owning this agent tab (used by completion mention ranking). */
+  workspaceId?: string | undefined
   /** Shell-owned request state that survives focus changes and retires with the agent tab. */
   actionStateStore?: AgentComposerActionStateStore
   agent?: AgentInfo
@@ -545,7 +549,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // Editor content ref for programmatic get/set of editor markdown.
   let editorContentRef: EditorContentRef | undefined
   let editorFocusFn: (() => void) | undefined
-  let editorInsertFn: ((text: string) => void) | undefined
+  let editorInsertFn: ((text: string, mode?: 'inline' | 'prepend') => void) | undefined
   // Whether the MarkdownEditor has fully initialized (draft loaded, cursor restored).
   const [editorReady, setEditorReady] = createSignal(false)
 
@@ -967,12 +971,59 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       get: content.get,
       set: content.set,
       focus,
-      insert: text => editorInsertFn?.(text),
+      insert: text => editorInsertFn?.(text, 'inline'),
+      prepend: text => editorInsertFn?.(text, 'prepend'),
+      composerMode: () => (ctrl.activeControlRequest()
+        ? 'control'
+        : editingInput()
+          ? 'queue-edit'
+          : 'message'),
+      openSideQuestion: (question = '') => {
+        if (props.agent?.supportsSideQuestion && !editingInput() && !ctrl.activeControlRequest())
+          setSideQuestion({ question })
+      },
       writable: () => !disabled()
         && ctrl.editorPurpose() !== 'none'
         && (!ctrl.activeControlRequest() || (answerState.ready() && !answerState.responsePending())),
     }))
     onCleanup(release)
+  })
+
+  const chatCompletionTarget = createMemo<CompletionTargetContext>(() => ({
+    workerId: props.agent?.workerId,
+    agentId: props.agentId,
+    workingDir: props.agent?.workingDir,
+    workspaceId: props.workspaceId,
+    isDraft: false,
+    allowClientBuiltins: !editingInput() && !ctrl.activeControlRequest(),
+    supportsSideQuestion: props.agent?.supportsSideQuestion === true,
+  }))
+
+  const chatCompletion = createMemo<CompletionConfig>(() => {
+    const purpose = ctrl.editorPurpose()
+    const allowSkills = !disabled() && !isSubagent() && purpose !== 'answer' && purpose !== 'feedback'
+    const triggers: CompletionTriggerKind[] = allowSkills
+      ? ['skill', 'mention', 'emoji', 'character']
+      : ['mention', 'emoji', 'character']
+    return {
+      triggers,
+      getTarget: chatCompletionTarget,
+      active: () => active(),
+      placement: 'above',
+    }
+  })
+
+  // Prefetch the live agent's command catalog while active so provider-specific
+  // trigger prefixes (such as `$` for Codex) are ready before the first keystroke.
+  createEffect(() => {
+    if (!active() || disabled() || isSubagent())
+      return
+    const target = chatCompletionTarget()
+    if (!target.workerId || !target.agentId)
+      return
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    void loadAgentCommands(target, { signal: abort.signal }).catch(() => {})
   })
 
   // Register the chat panel and layout observer only while active so a hidden
@@ -1112,6 +1163,19 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                   initialQuestion={request.question}
                   ask={askSideQuestion(workerId(), props.agentId)}
                   canInsert={canInsertSideAnswer()}
+                  completion={{
+                    triggers: ['mention', 'emoji', 'character'],
+                    getTarget: () => ({
+                      workerId: props.agent?.workerId,
+                      agentId: props.agentId,
+                      workingDir: props.agent?.workingDir,
+                      workspaceId: props.workspaceId,
+                      isDraft: false,
+                      allowClientBuiltins: false,
+                    }),
+                    active: () => active(),
+                    placement: 'above',
+                  }}
                   onInsert={(text) => {
                     if (!canInsertSideAnswer())
                       return
@@ -1195,6 +1259,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         />
         <MarkdownEditor
           surface="chat"
+          completion={chatCompletion()}
           {...(props.agent?.supportsSideQuestion && !editingInput() && !ctrl.activeControlRequest()
             ? { placeholder: 'Send a message or type /btw <question>…' }
             : {})}

@@ -186,12 +186,32 @@ export function useLauncher(opts: LauncherOptions) {
   }[]>([])
   const [expandedDraftId, setExpandedDraftId] = createSignal<string | null>(null)
   const refreshHandlers = new Map<string, () => Promise<void> | void>()
+  const promptWriters = new Map<string, { write: (markdown: string) => void, focus: () => void }>()
   function registerRefresh(draftId: string, handler: () => Promise<void> | void): () => void {
     refreshHandlers.set(draftId, handler)
     return () => {
       if (refreshHandlers.get(draftId) === handler)
         refreshHandlers.delete(draftId)
     }
+  }
+  function registerPromptWriter(draftId: string, writer: { write: (markdown: string) => void, focus: () => void }): () => void {
+    promptWriters.set(draftId, writer)
+    return () => {
+      if (promptWriters.get(draftId) === writer)
+        promptWriters.delete(draftId)
+    }
+  }
+  function prependDraftPrompt(draftId: string, prefix: string): boolean {
+    const d = drafts.get(draftId)
+    if (!d || d.mode !== 'agent')
+      return false
+    const current = d.forms.agent.prompt
+    const next = current ? `${prefix}${current}` : prefix
+    drafts.editForm(draftId, 'agent', { prompt: next })
+    const writer = promptWriters.get(draftId)
+    writer?.write(next)
+    writer?.focus()
+    return true
   }
   function refresh(draftId: string): Promise<void> | undefined {
     const handler = refreshHandlers.get(draftId)
@@ -377,7 +397,7 @@ export function useLauncher(opts: LauncherOptions) {
   }
   function open(
     mode: LaunchMode = 'agent',
-    target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory'> = {},
+    target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory' | 'initialPrompt'> = {},
     tile?: string,
     openOpts?: { select?: boolean },
   ) {
@@ -417,6 +437,11 @@ export function useLauncher(opts: LauncherOptions) {
       mode,
     }
     const d = drafts.openDraft(seed, tabs, active?.id, select)
+    if (target.initialPrompt !== undefined && d.mode === 'agent') {
+      const writer = promptWriters.get(d.id)
+      writer?.write(d.forms.agent.prompt)
+      writer?.focus()
+    }
     const pinId = draftCheckoutPinId(d)
     if (pinId)
       void opts.pins.ensureResolved?.(pinId)
@@ -1035,6 +1060,8 @@ export function useLauncher(opts: LauncherOptions) {
     expand,
     collapse,
     registerRefresh,
+    registerPromptWriter,
+    prependDraftPrompt,
     refresh,
     bind,
     changeMode,

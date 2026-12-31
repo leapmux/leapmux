@@ -363,6 +363,7 @@ message WorkerStateUpdate {
     AutomationRunsChanged automation_runs_changed = 25;
     BrowserProfilesChanged browser_profiles_changed = 26;
     NotificationChannelsChanged notification_channels_changed = 27;
+    AgentCommandsRevisionLevel agent_commands_revision = 28;
   }
 }
 
@@ -592,6 +593,12 @@ message ReviewChanged {
 }
 
 message AgentInputQueueRevisionLevel {
+  string agent_id = 1;
+  uint64 revision = 2;
+}
+
+message AgentCommandsRevisionLevel {
+  // Empty agent_id denotes a worker-wide invalidation pulse (e.g., after UpdateWorkerSkills).
   string agent_id = 1;
   uint64 revision = 2;
 }

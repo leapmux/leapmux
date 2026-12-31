@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
+source_blob: 247cf3cd063cef06e06986770080070e91bc1ae5
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -17,6 +17,8 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 - composer 会在您输入时即时应用 Markdown 格式，例如 `**bold**`、列表和代码块。按 `Enter` 可换行。`cp ~/a ~/b` 或 `*.ts` 等命令和代码会保持您输入时的原样，智能体收到的字符也完全相同。
 - 如果希望只按 `Enter` 就能发送，请打开 composer 的 **+** 菜单，关闭 **Send with ⌘⏎**（在 Windows 和 Linux 上为 **Send with Ctrl+⏎**）。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了 composer 的所有按键。
 - 以 `/` 开头的消息会运行智能体的命令。有两个命令适用于所有智能体：`/clear` 在同一标签页中启动上下文为空的新会话，`/compact` 让智能体总结对话以释放上下文。聊天中仍会保留之前的消息。
+- 在 composer 中输入 `/`、`$`（适用于使用该符号的智能体，例如 Codex）、`@`、`:` 或 `&`，可以打开自动补全，用于查找技能、工作空间中的实体和文件、表情符号短代码以及 Unicode 字符。也可以按 `⇧⌘P` / `Ctrl+Shift+P` 并输入 `/`，从命令面板中查找并准备或运行技能。
+- 输入完整的表情符号短代码（例如 `:laugh:`）或可见的 HTML 字符实体（例如 `&middot;`）时，会自动替换为对应字符。随后立即按一次 `Backspace`，即可恢复您输入的文本。可以在 **Preferences → Chat → Auto-replace emoji and entity shortcodes** 中关闭此功能。
 
 智能体工作时，也可以发送消息。[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
 
@@ -72,6 +74,8 @@ LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中�
 - **Quote** 将文本放入 composer，以便您针对它进行回复。
 - **Copy Markdown** 复制消息的文本。
 - **Copy Raw JSON** 复制智能体的原始数据。
+
+提及链接（`@` 文件、标签页、分支、记忆条目、artifact 和技能）会在消息中渲染为交互式标签。将指针悬停在标签上可查看详情，点击即可打开对应的文件、标签页、记忆条目或技能详情。
 
 如需跳转到某条提示词或某个错误，请参阅[在长聊天中定位](/docs/agents/transcript-navigation/)。
 

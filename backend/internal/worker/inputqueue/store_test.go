@@ -4780,13 +4780,56 @@ func TestSnapshotReportsAReadThatStopsEarly(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	snapshot, err := snapshotTx(t.Context(), brokenRowDB{DBTX: database, itemID: "second"}, "agent-1", store.now(), nil, store.currentCreationScope())
+	snapshot, err := snapshotTx(t.Context(), brokenRowDB{DBTX: database, itemID: "second"}, "agent-1", store.now(), nil, store.currentCreationScope(), nil)
 	require.ErrorContains(t, err, "malformed JSON")
 	assert.Empty(t, snapshot.Items)
 
-	snapshot, err = snapshotTx(t.Context(), brokenRowDB{DBTX: database, itemID: "absent"}, "agent-1", store.now(), nil, store.currentCreationScope())
+	snapshot, err = snapshotTx(t.Context(), brokenRowDB{DBTX: database, itemID: "absent"}, "agent-1", store.now(), nil, store.currentCreationScope(), nil)
 	require.NoError(t, err)
 	assert.Len(t, snapshot.Items, 3)
+}
+
+func TestCanSteerTextGateRefusesNonSteerableCommand(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	_, store := newStoreFixture(t)
+	store.SetCanSteerText(func(_ string, text string) bool {
+		return agent.DefaultCanSteerCommand(text, nil)
+	})
+	_, _, err := store.TurnStarted(ctx, "agent-1", true)
+	require.NoError(t, err)
+
+	_, err = store.Enqueue(ctx, NewItem{
+		ID: "cmd-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/review",
+	})
+	require.NoError(t, err)
+	snap, err := store.Enqueue(ctx, NewItem{
+		ID: "msg-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "keep going",
+	})
+	require.NoError(t, err)
+	require.Len(t, snap.Items, 2)
+	assert.False(t, snap.Items[0].CanSteer, "non-steerable slash command must not advertise CanSteer")
+	assert.True(t, snap.Items[1].CanSteer, "ordinary message behind slash command remains steerable")
+
+	_, _, err = store.PrepareSteer(ctx, "agent-1", "cmd-1", false)
+	require.ErrorIs(t, err, ErrSteeringState)
+
+	prepared, _, err := store.PrepareSteer(ctx, "agent-1", "msg-1", false)
+	require.NoError(t, err)
+	assert.Equal(t, "msg-1", prepared.Item.ID)
+	_, err = store.RequeuePrepared(ctx, "agent-1", "msg-1")
+	require.NoError(t, err)
+
+	// Enabling steerability dynamically flips CanSteer and admits PrepareSteer.
+	store.SetCanSteerText(func(_ string, text string) bool {
+		return agent.DefaultCanSteerCommand(text, []agent.CommandEntry{{Name: "review", Steerable: true}})
+	})
+	snap, err = store.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.True(t, snap.Items[0].CanSteer)
+	prepared, _, err = store.PrepareSteer(ctx, "agent-1", "cmd-1", false)
+	require.NoError(t, err)
+	assert.Equal(t, "cmd-1", prepared.Item.ID)
 }
 
 func TestValidateAttachmentsBoundaries(t *testing.T) {
