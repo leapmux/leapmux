@@ -457,7 +457,9 @@ func TestRefreshProviderOptionCatalog_RedactsSecretsInFailedProbeError(t *testin
 	reg.ProbeCatalog = func(context.Context, agent.Options, agent.ProviderServices) (agent.CatalogProbe, error) {
 		return agent.CatalogProbe{}, errors.New("start failed: Authorization: Bearer sk-secret-token-1234567890")
 	}
-	_, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+	// The redaction starts a real shell to read the secrets, and a loaded runner can start it slowly.
+	svc.APITimeout = 30 * time.Second
 
 	w := refreshCatalog(t, t.Context(), dispatcher, provider)
 	require.Len(t, w.errors, 1)

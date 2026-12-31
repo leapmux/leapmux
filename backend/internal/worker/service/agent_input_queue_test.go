@@ -1476,14 +1476,10 @@ func startGoalTextAgent(t *testing.T, svc *Service, agentID string) {
 	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
 		AgentID: agentID, WorkingDir: t.TempDir(),
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-	}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), claudetest.StartEcho)
+	}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), claudetest.StartEchoWithGoalCommand)
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
-	require.NoError(t, svc.Agents.SendRawInput(agentID, agent.RawInput{Data: []byte(
-		"{\"type\":\"system\",\"subtype\":\"init\",\"slash_commands\":[\"goal\"]}\n")}))
-	require.Eventually(t, func() bool {
-		return len(svc.Agents.SupportedGoalActions(agentID)) > 0
-	}, inputQueueWait, 5*time.Millisecond)
+	require.NotEmpty(t, svc.Agents.SupportedGoalActions(agentID))
 }
 
 // A text-route goal command enters the durable input queue. The local goal row
