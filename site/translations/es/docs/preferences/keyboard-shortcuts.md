@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
+source_blob: 201a10e290909a4567f4a78b0058a0240e1983f4
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -245,7 +245,9 @@ No puede cambiar estas teclas.
 | El borde del código en línea | `←`, `→` | Mueve el cursor hacia dentro o hacia fuera del código. La posición del cursor indica en qué lado escribe usted. |
 | Cualquier texto | `Shift+Tab` | Activa o desactiva el modo Plan, cuando el agente lo admite. |
 | El final de un formato que acaba de escribir, como texto en negrita o un enlace | `Backspace`, o `⌘Z` / `Ctrl+Z` | Recupera los caracteres que usted escribió. |
-| Un menú emergente de autocompletado abierto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Recorre las coincidencias, acepta el elemento resaltado o cierra el menú emergente. Con `:` y `&`, `Enter` no acepta una coincidencia hasta que usted se desplace con `↑` o `↓`. |
+| Un menú emergente de autocompletado abierto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Recorre las coincidencias, acepta el elemento resaltado o cierra el menú emergente. |
+| Un menú emergente de menciones con pestañas de categorías o un menú emergente de emojis | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Cambia la categoría de las menciones o el tono de piel del emoji. |
+| Una mención seleccionada en el composer | `Shift+F10` | Muestra las acciones disponibles para la mención. |
 | Justo después de un emoji (`:laugh:`) o una entidad HTML (`&middot;`) reemplazados automáticamente | `Backspace` | Restaura en un solo paso el texto literal del código corto o de la entidad. |
 | Un elemento de lista, una cita o un bloque de código | `Tab` | Añade un nivel de sangría. |
 | El principio de un elemento de lista o de una cita | `Backspace` | Quita un nivel de sangría. |
@@ -255,6 +257,8 @@ No puede cambiar estas teclas.
 | Un elemento de lista vacío | `Enter` | Saca el elemento un nivel fuera de la lista. En medio de una lista, esto la divide en dos. |
 | La primera o la última línea de un bloque de código, o la primera o la última fila de una tabla | `↑`, `↓` | Mueve el cursor al texto de arriba o de abajo. Si allí no hay ninguna línea para texto, añade una, que desaparece si usted la deja vacía. |
 | Un bloque de código vacío | `Backspace` | Convierte el bloque en un párrafo normal. |
+
+Para aceptar una sugerencia de emoji o de carácter (`:` y `&`), presione `↑` o `↓` antes de presionar `Enter`. De lo contrario, `Enter` mantiene su función habitual.
 
 ## Cambiar un atajo {#change-a-shortcut}
 

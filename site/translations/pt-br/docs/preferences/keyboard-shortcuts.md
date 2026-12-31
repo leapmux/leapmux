@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
+source_blob: 201a10e290909a4567f4a78b0058a0240e1983f4
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -245,7 +245,9 @@ Você não pode mudar estas teclas.
 | A borda do código em linha | `←`, `→` | Move o cursor para dentro ou para fora do código. A posição do cursor mostra de que lado você digita. |
 | Qualquer texto | `Shift+Tab` | Ativa ou desativa o modo Plan, quando o agente é compatível com ele. |
 | O fim de um formato que você acabou de digitar, como texto em negrito ou um link | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Recupera os caracteres que você digitou. |
-| Um popup de preenchimento automático aberto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Percorre as correspondências, aceita o item destacado ou fecha o popup. Com `:` e `&`, `Enter` não aceita uma correspondência até você navegar com `↑` ou `↓`. |
+| Um popup de preenchimento automático aberto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Percorre as correspondências, aceita o item destacado ou fecha o popup. |
+| Um popup de menções com abas de categorias ou um popup de emojis | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Muda a categoria das menções ou o tom de pele do emoji. |
+| Uma menção selecionada no composer | `Shift+F10` | Mostra as ações disponíveis para a menção. |
 | Logo após um emoji (`:laugh:`) ou uma entidade HTML (`&middot;`) substituídos automaticamente | `Backspace` | Restaura o texto literal do código curto ou da entidade em uma única etapa. |
 | Um item de lista, uma citação ou um bloco de código | `Tab` | Adiciona um nível de recuo. |
 | O início de um item de lista ou de uma citação | `Backspace` | Remove um nível de recuo. |
@@ -255,6 +257,8 @@ Você não pode mudar estas teclas.
 | Um item de lista vazio | `Enter` | Move o item um nível para fora da lista. No meio de uma lista, isso divide a lista em duas. |
 | A primeira ou a última linha de um bloco de código ou de uma tabela | `↑`, `↓` | Move o cursor para o texto acima ou abaixo. Se não houver uma linha para texto ali, adiciona uma, que desaparece se você a deixar vazia. |
 | Um bloco de código vazio | `Backspace` | Transforma o bloco em um parágrafo normal. |
+
+Para aceitar uma sugestão de emoji ou de caractere (`:` e `&`), pressione `↑` ou `↓` antes de pressionar `Enter`. Caso contrário, `Enter` mantém a função habitual.
 
 ## Mudar um atalho {#change-a-shortcut}
 

@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
+source_blob: 201a10e290909a4567f4a78b0058a0240e1983f4
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -245,7 +245,9 @@ Diese Tasten können Sie nicht ändern.
 | Der Rand von Inline-Code | `←`, `→` | Bewegt den Cursor in den Code hinein oder aus ihm heraus. Die Position des Cursors zeigt, ob Sie innerhalb oder außerhalb des Codes schreiben. |
 | Beliebiger Text | `Shift+Tab` | Schaltet den Plan-Modus ein oder aus, wenn der Agent ihn unterstützt. |
 | Das Ende einer gerade eingegebenen Formatierung, zum Beispiel von fettem Text oder einem Link | `Backspace` oder `⌘Z` / `Ctrl+Z` | Stellt die Zeichen wieder her, die Sie eingegeben haben. |
-| Ein geöffnetes Autovervollständigungs-Popup (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Wechselt zwischen den Treffern, übernimmt den hervorgehobenen Eintrag oder schließt das Popup. Bei `:` und `&` übernimmt `Enter` keinen Eintrag, bis Sie mit `↑` oder `↓` navigieren. |
+| Ein geöffnetes Autovervollständigungs-Popup (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Wechselt zwischen den Treffern, übernimmt den hervorgehobenen Eintrag oder schließt das Popup. |
+| Ein Popup für Erwähnungen mit Kategorie-Tabs oder ein Emoji-Popup | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Wechselt die Kategorie der Erwähnungen oder den Hautton des Emojis. |
+| Eine im Composer ausgewählte Erwähnung | `Shift+F10` | Zeigt die verfügbaren Aktionen für die Erwähnung an. |
 | Unmittelbar nach einem automatisch ersetzten Emoji (`:laugh:`) oder einer HTML-Entität (`&middot;`) | `Backspace` | Stellt den ursprünglichen Shortcode oder Entitätstext in einem Schritt wieder her. |
 | Ein Listeneintrag, ein Zitat oder ein Codeblock | `Tab` | Erhöht die Einrückung um eine Ebene. |
 | Der Anfang eines Listeneintrags oder eines Zitats | `Backspace` | Verringert die Einrückung um eine Ebene. |
@@ -255,6 +257,8 @@ Diese Tasten können Sie nicht ändern.
 | Ein leerer Listeneintrag | `Enter` | Rückt den Eintrag um eine Ebene aus der Liste heraus. In der Mitte einer Liste wird die Liste dadurch geteilt. |
 | Die erste oder letzte Zeile eines Codeblocks oder einer Tabelle | `↑`, `↓` | Bewegt den Cursor zum Text darüber oder darunter. Wenn dort keine Zeile für Text ist, fügt die Taste eine Zeile hinzu, die wieder verschwindet, wenn Sie sie leer lassen. |
 | Ein leerer Codeblock | `Backspace` | Macht aus dem Block einen normalen Absatz. |
+
+Um einen Vorschlag für ein Emoji oder ein Zeichen (`:` und `&`) zu übernehmen, drücken Sie zuerst `↑` oder `↓` und dann `Enter`. Andernfalls behält `Enter` seine übliche Funktion.
 
 ## Ein Tastenkürzel ändern {#change-a-shortcut}
 

@@ -277,7 +277,7 @@ You cannot change these keys.
 | Any text | `Shift+Tab` | Turns plan mode on or off, when the agent supports it. |
 | The end of a format that you just typed, such as bold text or a link | `Backspace`, or `⌘Z` / `Ctrl+Z` | Brings back the characters that you typed. |
 | An open autocompletion popup (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Moves through matches, accepts the highlighted item, or closes the popup. |
-| A mention or emoji popup | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Changes the mention category or emoji skin tone. |
+| A mention popup with category tabs or an emoji popup | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Changes the mention category or emoji skin tone. |
 | A selected mention in the composer | `Shift+F10` | Opens the actions for the mention. |
 | Right after an auto-replaced emoji (`:laugh:`) or HTML entity (`&middot;`) | `Backspace` | Restores the literal shortcode or entity text in one step. |
 | A list item, a quote, or a code block | `Tab` | Adds one level of indentation. |

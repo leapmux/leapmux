@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: af32daf3a7ed8e010e8ad2ac0a66fb0683440533
+source_blob: 201a10e290909a4567f4a78b0058a0240e1983f4
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -245,7 +245,9 @@ Vous ne pouvez pas modifier ces raccourcis.
 | Le bord d’un passage de code en ligne | `←`, `→` | Fait entrer le curseur dans le code ou l’en fait sortir. La position du curseur indique de quel côté vous écrivez. |
 | N’importe quel texte | `Shift+Tab` | Active ou désactive le mode Plan, lorsque l’agent le prend en charge. |
 | La fin d’une mise en forme que vous venez de saisir, comme du texte en gras ou un lien | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Rétablit les caractères que vous avez saisis. |
-| Un menu d’autocomplétion ouvert (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Parcourt les correspondances, accepte l’élément mis en surbrillance ou ferme le menu. Avec `:` et `&`, `Enter` n’accepte aucun élément tant que vous ne vous déplacez pas avec `↑` ou `↓`. |
+| Un menu d’autocomplétion ouvert (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Parcourt les correspondances, accepte l’élément mis en surbrillance ou ferme le menu. |
+| Un menu de mentions avec des onglets de catégorie ou un menu d’émojis | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Change la catégorie des mentions ou la couleur de peau de l’émoji. |
+| Une mention sélectionnée dans le composer | `Shift+F10` | Affiche les actions disponibles pour la mention. |
 | Juste après le remplacement automatique d’un émoji (`:laugh:`) ou d’une entité HTML (`&middot;`) | `Backspace` | Rétablit en une étape le texte littéral du code court ou de l’entité. |
 | Un élément de liste, une citation ou un bloc de code | `Tab` | Ajoute un niveau de retrait. |
 | Le début d’un élément de liste ou d’une citation | `Backspace` | Supprime un niveau de retrait. |
@@ -255,6 +257,8 @@ Vous ne pouvez pas modifier ces raccourcis.
 | Un élément de liste vide | `Enter` | Déplace l’élément d’un niveau vers l’extérieur de la liste. Au milieu d’une liste, cela divise la liste en deux. |
 | La première ou la dernière ligne d’un bloc de code ou d’un tableau | `↑`, `↓` | Déplace le curseur vers le texte situé au-dessus ou au-dessous. S’il n’y a pas de ligne où saisir du texte à cet endroit, la touche en ajoute une, qui disparaît si vous la laissez vide. |
 | Un bloc de code vide | `Backspace` | Transforme le bloc en paragraphe normal. |
+
+Pour accepter une suggestion d’émoji ou de caractère (`:` et `&`), appuyez sur `↑` ou `↓` avant d’appuyer sur `Enter`. Sinon, `Enter` conserve sa fonction habituelle.
 
 ## Modifier un raccourci {#change-a-shortcut}
 
