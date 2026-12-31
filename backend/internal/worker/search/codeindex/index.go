@@ -640,11 +640,31 @@ func (s *Store) queryIndexedCandidates(
 		return nil, false, nil
 	}
 
+	// Read the candidates and the stored file stats from one snapshot. A promotion that commits between two separate
+	// reads would hide a new file: the older candidates lack it, and the newer stats call it unchanged. The snapshot
+	// starts after the dirty check above, so it has each promotion that cleared the dirty flag.
+	snapshot, err := r.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = snapshot.Rollback() }()
+	var indexed bool
+	if err := snapshot.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM code_entries WHERE worktree = ?)`, canonRoot).Scan(&indexed); err != nil || !indexed {
+		return nil, false, err // An eviction can remove the root after the checks above.
+	}
+	var stored map[string]storedFileStat
+	if isGit == 0 {
+		if stored, err = readStoredFileStats(ctx, snapshot, canonRoot); err != nil {
+			return nil, false, err
+		}
+	}
+
 	// Run search-session reconciliation concurrently with the FTS5 candidate lookup.
 	type sessionDiff struct {
 		addedOrModified []string
 		deleted         map[string]struct{}
 		needPromote     bool
+		err             error
 	}
 	diffCh := make(chan sessionDiff, 1)
 	go func() {
@@ -659,18 +679,19 @@ func (s *Store) queryIndexedCandidates(
 			diffCh <- sessionDiff{addedOrModified: dirty}
 			return
 		}
-		addedOrMod, deleted, needPromote := reconcileNonGitRoot(ctx, r, canonRoot)
+		addedOrMod, deleted, err := reconcileNonGitRoot(ctx, stored, canonRoot)
 		diffCh <- sessionDiff{
 			addedOrModified: addedOrMod,
 			deleted:         deleted,
-			needPromote:     needPromote,
+			needPromote:     len(addedOrMod) > 0 || len(deleted) > 0,
+			err:             err,
 		}
 	}()
 
 	var cands []string
 	seen := make(map[string]struct{})
 	if expr != nil {
-		blobSet, constrained, err := evalASTCandidateBlobs(ctx, r, canonRoot, expr)
+		blobSet, constrained, err := evalASTCandidateBlobs(ctx, snapshot, canonRoot, expr)
 		if err != nil {
 			<-diffCh
 			return nil, false, err
@@ -693,7 +714,7 @@ func (s *Store) queryIndexedCandidates(
 				for _, id := range chunk {
 					args = append(args, id)
 				}
-				rows, err := r.QueryContext(ctx, `
+				rows, err := snapshot.QueryContext(ctx, `
 					SELECT DISTINCT rel_path FROM code_entries
 					WHERE worktree = ? AND blob_id IN (`+ph+`)`, args...)
 				if err != nil {
@@ -724,7 +745,7 @@ func (s *Store) queryIndexedCandidates(
 		var rows *sql.Rows
 		var err error
 		if triExpr != "" && cjkExpr != "" {
-			rows, err = r.QueryContext(ctx, `
+			rows, err = snapshot.QueryContext(ctx, `
 				SELECT DISTINCT e.rel_path
 				FROM code_entries e
 				JOIN file_trigrams t ON t.rowid = e.blob_id
@@ -732,14 +753,14 @@ func (s *Store) queryIndexedCandidates(
 				WHERE e.worktree = ? AND file_trigrams MATCH ? AND file_cjk_bigrams MATCH ?`,
 				canonRoot, triExpr, cjkExpr)
 		} else if triExpr != "" {
-			rows, err = r.QueryContext(ctx, `
+			rows, err = snapshot.QueryContext(ctx, `
 				SELECT DISTINCT e.rel_path
 				FROM code_entries e
 				JOIN file_trigrams t ON t.rowid = e.blob_id
 				WHERE e.worktree = ? AND file_trigrams MATCH ?`,
 				canonRoot, triExpr)
 		} else {
-			rows, err = r.QueryContext(ctx, `
+			rows, err = snapshot.QueryContext(ctx, `
 				SELECT DISTINCT e.rel_path
 				FROM code_entries e
 				JOIN file_cjk_bigrams c ON c.rowid = e.blob_id
@@ -770,6 +791,9 @@ func (s *Store) queryIndexedCandidates(
 	}
 
 	diff := <-diffCh
+	if diff.err != nil {
+		return nil, false, diff.err // The caller scans the disk instead.
+	}
 	if len(diff.deleted) > 0 && len(cands) > 0 {
 		filtered := cands[:0]
 		for _, rel := range cands {
@@ -845,7 +869,7 @@ func syntaxExprIsIndexNarrowable(re *syntax.Regexp) bool {
 	return buildTrigramANDQuery(lits) != "" || buildCJKBigramANDQuery(lits) != ""
 }
 
-func queryCandidateBlobsForLiterals(ctx context.Context, r *sql.DB, canonRoot string, lits []string) (map[int64]struct{}, bool, error) {
+func queryCandidateBlobsForLiterals(ctx context.Context, r *sql.Tx, canonRoot string, lits []string) (map[int64]struct{}, bool, error) {
 	triExpr := buildTrigramANDQuery(lits)
 	cjkExpr := buildCJKBigramANDQuery(lits)
 	if triExpr == "" && cjkExpr == "" {
@@ -894,7 +918,7 @@ func queryCandidateBlobsForLiterals(ctx context.Context, r *sql.DB, canonRoot st
 	return out, true, nil
 }
 
-func evalSyntaxCandidateBlobs(ctx context.Context, r *sql.DB, canonRoot string, re *syntax.Regexp) (map[int64]struct{}, bool, error) {
+func evalSyntaxCandidateBlobs(ctx context.Context, r *sql.Tx, canonRoot string, re *syntax.Regexp) (map[int64]struct{}, bool, error) {
 	if re == nil {
 		return nil, false, nil
 	}
@@ -917,7 +941,7 @@ func evalSyntaxCandidateBlobs(ctx context.Context, r *sql.DB, canonRoot string, 
 	return queryCandidateBlobsForLiterals(ctx, r, canonRoot, collectRequiredLiterals(re))
 }
 
-func evalASTCandidateBlobs(ctx context.Context, r *sql.DB, canonRoot string, node *query.Node) (map[int64]struct{}, bool, error) {
+func evalASTCandidateBlobs(ctx context.Context, r *sql.Tx, canonRoot string, node *query.Node) (map[int64]struct{}, bool, error) {
 	if node == nil {
 		return nil, false, nil
 	}
@@ -978,35 +1002,37 @@ func evalASTCandidateBlobs(ctx context.Context, r *sql.DB, canonRoot string, nod
 	}
 }
 
-// reconcileNonGitRoot walks an indexed non-Git root and runs capped parallel
-// Lstat checks against stored (mtime_ns, size_bytes) metadata to detect added,
-// modified, or deleted files without recursive fsnotify watches.
-func reconcileNonGitRoot(ctx context.Context, r *sql.DB, canonRoot string) (addedOrModified []string, deleted map[string]struct{}, anyDiff bool) {
-	type indexedStat struct {
-		mtimeNs   int64
-		sizeBytes int64
-	}
-	indexed := make(map[string]indexedStat)
+// storedFileStat is the state of a file when the index last read it.
+type storedFileStat struct {
+	mtimeNs   int64
+	sizeBytes int64
+}
+
+func readStoredFileStats(ctx context.Context, r *sql.Tx, canonRoot string) (map[string]storedFileStat, error) {
 	rows, err := r.QueryContext(ctx, `SELECT rel_path, mtime_ns, size_bytes FROM code_entries WHERE worktree = ?`, canonRoot)
 	if err != nil {
-		return nil, nil, false
+		return nil, err
 	}
+	defer func() { _ = rows.Close() }()
+	stored := make(map[string]storedFileStat)
 	for rows.Next() {
 		var rel string
-		var st indexedStat
-		if rows.Scan(&rel, &st.mtimeNs, &st.sizeBytes) == nil {
-			indexed[rel] = st
+		var st storedFileStat
+		if err := rows.Scan(&rel, &st.mtimeNs, &st.sizeBytes); err != nil {
+			return nil, err
 		}
+		stored[rel] = st
 	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return nil, nil, false
-	}
-	_ = rows.Close()
+	return stored, rows.Err()
+}
 
-	diskPaths, _, walkErr := enumerateViaWalk(ctx, canonRoot, false, false)
-	if walkErr != nil {
-		return nil, nil, false
+// reconcileNonGitRoot walks an indexed non-Git root and runs capped parallel
+// Lstat checks against the stored stats to detect added, modified, or deleted
+// files without recursive fsnotify watches.
+func reconcileNonGitRoot(ctx context.Context, stored map[string]storedFileStat, canonRoot string) (addedOrModified []string, deleted map[string]struct{}, err error) {
+	diskPaths, _, err := enumerateViaWalk(ctx, canonRoot, false, false)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	seen := make(map[string]struct{}, len(diskPaths))
@@ -1035,7 +1061,7 @@ func reconcileNonGitRoot(ctx context.Context, r *sql.DB, canonRoot string) (adde
 					if lerr != nil || !linfo.Mode().IsRegular() || uint64(linfo.Size()) > contracts.SearchMaxIndexedCodeFileBytes {
 						continue
 					}
-					prev, existed := indexed[rel]
+					prev, existed := stored[rel]
 					if !existed || prev.mtimeNs != linfo.ModTime().UnixNano() || prev.sizeBytes != linfo.Size() {
 						mu.Lock()
 						addedOrModified = append(addedOrModified, rel)
@@ -1055,13 +1081,12 @@ func reconcileNonGitRoot(ctx context.Context, r *sql.DB, canonRoot string) (adde
 	}
 
 	deleted = make(map[string]struct{})
-	for rel := range indexed {
+	for rel := range stored {
 		if _, ok := seen[rel]; !ok {
 			deleted[rel] = struct{}{}
 		}
 	}
-	anyDiff = len(addedOrModified) > 0 || len(deleted) > 0
-	return addedOrModified, deleted, anyDiff
+	return addedOrModified, deleted, nil
 }
 
 func buildDistinctFTSANDQuery(literals []string, emit func(lit string, add func(tok string))) string {

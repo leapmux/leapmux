@@ -74,8 +74,10 @@ type Service struct {
 	nativeForkReaders map[nativeSessionKey]int
 	development       *development.Manager
 	tabSnooze         tabSnoozeTimer
-	// memoryOriginTimeout is a field, because a loaded test machine needs longer for Git than a user should wait.
-	memoryOriginTimeout time.Duration
+	// memoryOriginTimeout and memoryCloneReadTimeout are fields, because a loaded test machine needs longer for Git than
+	// a user should wait.
+	memoryOriginTimeout    time.Duration
+	memoryCloneReadTimeout time.Duration
 	// tidyGitTimeout limits each Git command during memory tidying; tests can override it to exercise timeouts.
 	tidyGitTimeout     time.Duration
 	setupLifecycle     sync.Mutex
@@ -985,19 +987,20 @@ func New(cfg Config) *Service {
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
 	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}), passageLooks: make(chan struct{}, 1), automationWorkspaces: make(chan struct{}, 1),
-		Config:              cfg,
-		checkoutRoots:       newCheckoutRootPool(),
-		memoryOriginTimeout: defaultMemoryOriginTimeout,
-		displayName:         cfg.Name,
-		icon:                cfg.Icon,
-		color:               cfg.Color,
-		Queries:             queries,
-		Watchers:            watchers,
-		Output:              output,
-		AgentStartup:        newAgentStartupRegistry(cfg.Clock),
-		TerminalStartup:     newTerminalStartupRegistry(cfg.Clock),
-		QuakeTerminals:      NewQuakeTerminalStore(),
-		PrivateEvents:       NewPrivateEventsBus(),
+		Config:                 cfg,
+		checkoutRoots:          newCheckoutRootPool(),
+		memoryOriginTimeout:    defaultMemoryOriginTimeout,
+		memoryCloneReadTimeout: defaultMemoryCloneReadTimeout,
+		displayName:            cfg.Name,
+		icon:                   cfg.Icon,
+		color:                  cfg.Color,
+		Queries:                queries,
+		Watchers:               watchers,
+		Output:                 output,
+		AgentStartup:           newAgentStartupRegistry(cfg.Clock),
+		TerminalStartup:        newTerminalStartupRegistry(cfg.Clock),
+		QuakeTerminals:         NewQuakeTerminalStore(),
+		PrivateEvents:          NewPrivateEventsBus(),
 		ModelCatalog: modelcatalog.NewService(modelcatalog.Config{
 			Settings: cfg.ModelCatalogSettings,
 			Dir:      filepath.Join(cfg.DataDir, "model-catalog"),

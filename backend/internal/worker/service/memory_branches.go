@@ -262,9 +262,9 @@ func (svc *Service) updateCachedMergedWork(work map[workQuestion]gitutil.Answer)
 // ---------------------------------------------------------------------------
 
 const (
-	// cloneReadTimeout is the longest time for the identity and the branches of one clone, such as one on a disk
-	// that does not answer.
-	cloneReadTimeout = 10 * time.Second
+	// defaultMemoryCloneReadTimeout is the longest time for the identity and the branches of one clone, such as one on
+	// a disk that does not answer.
+	defaultMemoryCloneReadTimeout = 10 * time.Second
 	// cloneAskTimeout is the longest time for the questions about all branches in one clone. The next look goes on.
 	cloneAskTimeout = 30 * time.Second
 	// clonesAtOnce is how many clones a look reads at the same time.
@@ -307,7 +307,7 @@ func (svc *Service) memoryClones(ctx context.Context, owner userid.UserID) ([]*m
 		wg.Go(func() {
 			free <- struct{}{}
 			defer func() { <-free }()
-			ctx, cancel := context.WithTimeout(ctx, cloneReadTimeout)
+			ctx, cancel := context.WithTimeout(ctx, svc.memoryCloneReadTimeout)
 			defer cancel()
 			clone := &memoryClone{gitDir: row.GitDir}
 			if clone.err = clone.read(ctx); clone.err != nil {

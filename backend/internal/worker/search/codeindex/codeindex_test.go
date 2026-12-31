@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf16"
@@ -336,6 +338,53 @@ func TestDecodeTextOrBinary_LegacyTextVsBinary(t *testing.T) {
 	decoded, isBin := codeindex.DecodeTextOrBinary(mixed)
 	assert.False(t, isBin)
 	assert.Contains(t, string(decoded), "NEEDLE_LATIN")
+}
+
+// A promotion that commits during a search must not hide a file: the candidate lookup and the stored file stats must
+// come from the same snapshot of the index.
+func TestCodeIndex_NonGitSearchFindsNewFilesWhileAPromotionCommits(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "seed.go"), []byte("package p\n"), 0o600))
+
+	store := codeindex.NewStore(t.TempDir())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+	require.NoError(t, store.PromoteRoot(ctx, root))
+
+	for i := range 10 {
+		name := fmt.Sprintf("added_%03d.go", i)
+		token := fmt.Sprintf("snapshot_token_%03d", i)
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte("package p\n// "+token+"\n"), 0o600))
+
+		promoted := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			defer close(promoted)
+			assert.NoError(t, store.PromoteRoot(ctx, root))
+		})
+		for range 4 {
+			wg.Go(func() {
+				for running := true; running; {
+					select {
+					case <-promoted:
+						running = false // One more search sees the finished promotion.
+					default:
+					}
+					res, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{Roots: []string{root}, QueryText: token})
+					if !assert.NoError(t, err) || !assert.Len(t, res.LineMatches, 1, "%s is on the disk", name) {
+						return
+					}
+					assert.Equal(t, name, res.LineMatches[0].RelPath)
+				}
+			})
+		}
+		wg.Wait()
+		if t.Failed() {
+			return
+		}
+	}
 }
 
 func TestCodeIndex_VC1_ReopenWatchesRenameLinkedWorktreesAndNonGitReconcile(t *testing.T) {
