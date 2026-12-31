@@ -27,6 +27,7 @@ import { newMemoryTask } from '~/stores/memoryTask'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
+import { claudeSettings } from '~/test-support/agentSettings'
 import { deferred, settle } from '~/test-support/async'
 import { testAttachment } from '~/test-support/attachments'
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
@@ -189,6 +190,20 @@ describe('launch eligibility', () => {
     drafts.update(a.id, { phase: 'sending' })
     expect(launcher.prependDraftPrompt(a.id, '/other ')).toBe(false)
     expect(write).toHaveBeenCalledTimes(1)
+  }))
+
+  it('reads the settings of a draft agent only while the draft accepts changes', () => withLauncher(async ({ a, drafts, launcher }) => {
+    const settings = claudeSettings({ targetId: `draft:${a.id}` })
+    launcher.changeMode(a, 'agent')
+    expect(launcher.getDraftSettings(a.id)).toBeUndefined()
+    const unregister = launcher.registerPromptWriter(a.id, { settings: () => settings, read: () => '', write: vi.fn(), focus: vi.fn() })
+    expect(launcher.getDraftSettings(a.id)).toBe(settings)
+    expect(launcher.getDraftSettings('absent')).toBeUndefined()
+    drafts.update(a.id, { phase: 'sending' })
+    expect(launcher.getDraftSettings(a.id)).toBeUndefined()
+    drafts.update(a.id, { phase: 'editing' })
+    unregister()
+    expect(launcher.getDraftSettings(a.id)).toBeUndefined()
   }))
 
   it.each(['', 'retained'])('remembers only an ordinary confirmed primary with Scratch ID "%s"', scratchId => withLauncher(async ({ a, drafts, launcher, publisher }) => {

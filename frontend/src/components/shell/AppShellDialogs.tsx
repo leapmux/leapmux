@@ -20,6 +20,7 @@ import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/le
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { AgentSettingsSnapshot } from '~/lib/completion/agentSettings'
 import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
 import type { TabPlacement } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
@@ -228,6 +229,7 @@ export interface CommandPaletteState {
   initialSkillOrigin?: AgentCommandOrigin | undefined
   onPrepareSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => void) | undefined
   onRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => void) | undefined
+  getTargetSettings?: ((target: PaletteSkillTarget) => AgentSettingsSnapshot | undefined) | undefined
   canFastPathRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => boolean) | undefined
 }
 

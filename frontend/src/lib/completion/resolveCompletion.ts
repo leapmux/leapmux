@@ -3,12 +3,14 @@ import type { CompletionItem, CompletionSourceResult } from './types'
 import { recordEntityUsage, resolveCharacterCompletions } from './sources/characterSource'
 import { recordEmojiUsage, resolveEmojiCompletions } from './sources/emojiSource'
 import { resolveMentionCompletions } from './sources/mentionSource'
-import { resolveSkillCompletions } from './sources/skillSource'
+import { resolveSettingOptions, resolveSkillCompletions } from './sources/skillSource'
 
-export async function resolveCompletion(args: CompletionQueryArgs): Promise<CompletionSourceResult> {
+export function resolveCompletion(args: CompletionQueryArgs): CompletionSourceResult | Promise<CompletionSourceResult> {
   switch (args.match.trigger) {
     case 'skill':
-      return resolveSkillCompletions(args.match, args.target, args.signal)
+      return args.match.settingCommand
+        ? resolveSettingOptions(args.match, args.target)
+        : resolveSkillCompletions(args.match, args.target, args.signal)
     case 'mention':
       return resolveMentionCompletions(args.match, args.target, {
         category: args.category,

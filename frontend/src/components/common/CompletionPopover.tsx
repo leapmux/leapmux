@@ -14,6 +14,7 @@ import Globe from 'lucide-solid/icons/globe'
 import Layers from 'lucide-solid/icons/layers'
 import Library from 'lucide-solid/icons/library'
 import Server from 'lucide-solid/icons/server'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import Sparkle from 'lucide-solid/icons/sparkle'
 import Sparkles from 'lucide-solid/icons/sparkles'
 import Terminal from 'lucide-solid/icons/terminal'
@@ -122,6 +123,7 @@ function renderItemIcon(item: CompletionItem): JSX.Element {
       case 'worktree': return GitFork
       case 'file': return FileIcon
       case 'dir': return FolderClosed
+      case 'setting': return SlidersHorizontal
       case 'skill':
       default:
         return Sparkles
@@ -255,6 +257,11 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
     return props.controller.statusNote()
   }
 
+  const acceptVerb = () => {
+    const item = props.controller.activeItem()
+    return item?.settingAction ? 'Apply' : item?.pickerMode ? 'Open' : 'Insert'
+  }
+
   const hasResults = () => props.controller.items().length > 0
   const hasTouchFooter = () => Boolean(footerStatusText()) || showSkinTonePicker()
 
@@ -349,7 +356,7 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
                         {renderItemIcon(item)}
                         <span class={styles.rowBody}>
                           <span class={styles.labelLine}>
-                            <span class={styles.rowLabel}>{highlightedLabel(item, activeMatch()?.query ?? '')}</span>
+                            <span class={styles.rowLabel}>{highlightedLabel(item, activeMatch()?.query.trim() ?? '')}</span>
                             <Show when={item.argumentHint}>
                               {hint => <ClippedText text={hint()} class={styles.argumentHint} />}
                             </Show>
@@ -359,12 +366,7 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
                           </Show>
                         </span>
                         <Show when={item.badge}>
-                          <span
-                            class={styles.rowBadge}
-                            classList={{ [styles.rowBadgeActive]: isActive() }}
-                          >
-                            {item.badge}
-                          </span>
+                          <span class="badge compact" data-variant="secondary">{item.badge}</span>
                         </Show>
                       </button>
                     </Tooltip>
@@ -396,7 +398,7 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
                     /
                     <kbd>↵</kbd>
                   </Show>
-                  Insert
+                  {acceptVerb()}
                 </span>
                 <span class={styles.keyHint}>
                   <kbd>Esc</kbd>

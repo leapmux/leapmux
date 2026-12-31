@@ -1,4 +1,4 @@
-import type { Locator } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import process from 'node:process'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
@@ -19,6 +19,8 @@ import {
   userBubbles,
   visibleLauncher,
   waitForAgentIdle,
+  waitForSettingsHydrated,
+  waitForSettingsIdle,
 } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo } from './helpers/worktree'
@@ -67,7 +69,123 @@ const test = base.extend<{ completionSession: { secondAgentId: string } }>({
   },
 })
 
+/** The live composer and a new draft, with the controls that show their settings. */
+async function settingSurfaces(page: Page, surface: 'chat' | 'draft') {
+  if (surface === 'chat') {
+    const editor = await focusComposer(page)
+    await waitForSettingsHydrated(page)
+    return {
+      editor,
+      model: page.getByTestId('composer-model-trigger'),
+      effort: page.getByTestId('composer-effort-trigger'),
+      mode: page.getByTestId('composer-mode-trigger'),
+      settled: () => waitForSettingsIdle(page),
+    }
+  }
+  await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+  const launcher = visibleLauncher(page)
+  const editor = launcherPrompt(launcher)
+  await editor.click()
+  return {
+    editor,
+    model: launcher.getByTestId('launcher-model-picker-trigger'),
+    effort: launcher.getByTestId('launcher-effort-trigger'),
+    mode: launcher.getByTestId('launcher-mode-trigger'),
+    settled: async () => {},
+  }
+}
+
 test.describe('Autocompletion and Command Palette skills', () => {
+  for (const surface of ['chat', 'draft'] as const) {
+    test(`changes the settings of a ${surface} from slash completion`, async ({ page, completionSession: _session }) => {
+      const { editor, model, effort, mode, settled } = await settingSurfaces(page, surface)
+      const messages = await userBubbles(page).count()
+      const popover = page.getByTestId('completion-popover').and(page.locator(':visible'))
+      const active = popover.getByRole('option', { selected: true })
+
+      // The command opens the list of its options, which starts on the present one.
+      await page.keyboard.type('/model')
+      await expect(active).toContainText('/model')
+      const badge = active.locator('.badge.compact')
+      await expect(badge).toHaveText('LeapMux')
+      await expect(badge).toHaveCSS('border-width', '0px')
+      // The detail of the active row has the text color of the row.
+      await expect(active.getByText(/Current:/)).toHaveCSS('color', await active.evaluate(el => getComputedStyle(el).color))
+      await expect(popover.getByText('/model', { exact: true })).toHaveCount(1)
+      await page.keyboard.press('Enter')
+      await expect(editor).toHaveText('/model')
+      await expect(popover.getByRole('option', { name: /^Opus/ })).toBeVisible()
+      await page.keyboard.type('opus')
+      await expect(active).toContainText('Opus')
+      await expect(popover).toContainText('Apply')
+      await page.keyboard.press('Enter')
+      await expect(model).toContainText('Opus')
+      await expect(editor).toHaveText('')
+      await expect(editor).toBeFocused()
+      await settled()
+
+      // A value works without its command, and the prompt after it stays.
+      await page.keyboard.type('fix the bug')
+      await page.keyboard.press('Home')
+      await page.keyboard.type('/low')
+      await page.keyboard.type(' ')
+      await page.keyboard.press('ArrowLeft')
+      await expect(active).toContainText('Effort: Low')
+      await page.keyboard.press('Tab')
+      await expect(effort).toContainText('Low')
+      await expect(editor).toHaveText('fix the bug')
+      await settled()
+
+      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+      await page.keyboard.type('/plan')
+      await expect(active).toContainText('Enter Plan Mode')
+      await page.keyboard.press('Enter')
+      await expect(mode).toContainText('Plan')
+      await settled()
+      await page.keyboard.type('/plan')
+      await expect(active).toContainText('Exit Plan Mode')
+      await page.keyboard.press('Enter')
+      await expect(mode).not.toContainText('Plan')
+      await expect(editor).toHaveText('')
+      expect(await userBubbles(page).count()).toBe(messages)
+    })
+
+    test(`changes the settings of a ${surface} from the Command Palette`, async ({ page, completionSession: _session }) => {
+      const { editor, model, effort, mode, settled } = await settingSurfaces(page, surface)
+      const palette = page.getByTestId('command-palette')
+      const search = palette.getByTestId('command-palette-search')
+      const openPalette = async () => {
+        await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+        await expect(search).toBeFocused()
+      }
+      for (const [query, chip, text] of [['opus', model, 'Opus'], ['low', effort, 'Low'], ['plan', mode, 'Plan']] as const) {
+        await openPalette()
+        await search.fill(query)
+        await expect(palette.getByRole('menuitemradio').first()).toContainText(text)
+        await page.keyboard.press('Enter')
+        await expect(palette).toBeHidden()
+        await expect(chip).toContainText(text)
+        await expect(editor).toHaveText('')
+        await settled()
+      }
+
+      await openPalette()
+      await search.fill('switch model')
+      await page.keyboard.press('Enter')
+      const back = palette.getByTestId('command-palette-setting-back')
+      await expect(back).toHaveText('Model')
+      await expect(palette.getByRole('menuitemradio', { checked: true })).toContainText('Opus')
+      await page.keyboard.press('Escape')
+      await expect(back).toBeHidden()
+      await expect(search).toHaveValue('switch model')
+      await page.keyboard.press('Enter')
+      await search.fill('haiku')
+      await page.keyboard.press('Enter')
+      await expect(palette).toBeHidden()
+      await expect(model).toContainText('Haiku')
+    })
+  }
+
   test('completes slash commands and shows argument hints', async ({ page, completionSession: _session }) => {
     const editor = await focusComposer(page)
     // 1. Slash skill completion opens, inserts on Tab, and displays ghost argument_hint for parameterized skills.

@@ -103,6 +103,27 @@ export const targetChangeButton = style([
   },
 ])
 
+export const settingBack = style([
+  controlReset,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 'var(--space-1)',
+    padding: '0 var(--space-2) 0 var(--space-1)',
+    borderRadius: 'var(--radius-full)',
+    background: 'var(--card)',
+    border: '1px solid var(--border)',
+    color: 'var(--foreground)',
+    fontSize: 'var(--text-8)',
+    fontWeight: 'var(--font-medium)',
+    cursor: 'pointer',
+    selectors: {
+      '&:hover': { background: 'var(--muted)' },
+      '&:focus-visible': { outline: '2px solid var(--ring)', outlineOffset: '-2px' },
+    },
+  },
+])
+
 export const targetPickerList = style({
   display: 'flex',
   flexWrap: 'wrap',

@@ -12,6 +12,7 @@ import type { BeginQueueEdit } from './queueEditSession'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import type { AgentInfo, AgentInputProcessRecovery, AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentSettingsSnapshot } from '~/lib/completion/agentSettings'
 import type { CompletionConfig, CompletionTargetContext, CompletionTriggerKind } from '~/lib/completion/types'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { PickerMode } from '~/lib/shortcuts/commands'
@@ -33,7 +34,7 @@ import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
-import { showWarnToast } from '~/components/common/Toast'
+import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentActivityState, AgentInputQueuePauseReason, AgentInputState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -993,6 +994,22 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     onCleanup(release)
   })
 
+  const agentSettings = (): AgentSettingsSnapshot | undefined => {
+    const onChange = props.onSettingChange
+    if (!props.agent || !onChange)
+      return undefined
+    return {
+      targetId: `agent:${props.agentId}`,
+      provider: props.agent.agentProvider,
+      optionGroups: props.agent.optionGroups,
+      optionValues: currentOptionValues(),
+      permissionPresets: providerPresets(),
+      disabledReason: props.settingsLoading ? 'Applying a settings change…' : undefined,
+      applySetting: onChange,
+      onFeedback: showInfoToast,
+    }
+  }
+
   const chatCompletionTarget = createMemo<CompletionTargetContext>(() => ({
     workerId: props.agent?.workerId,
     agentId: props.agentId,
@@ -1004,6 +1021,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     allowClientBuiltins: !editingInput() && !ctrl.activeControlRequest(),
     supportsSideQuestion: props.agent?.supportsSideQuestion === true,
     supportsCharacterPicker: !sending() && !enqueueInFlight() && scheduleHydrated(),
+    getAgentSettings: !isSubagent() && !editingInput() && !ctrl.activeControlRequest() && !disabled()
+      ? agentSettings
+      : undefined,
   }))
 
   const chatCompletion = createMemo<CompletionConfig>(() => {

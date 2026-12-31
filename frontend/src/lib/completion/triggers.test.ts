@@ -174,3 +174,29 @@ describe('isInsideMarkdownLinkOrUrl', () => {
     expect(isInsideMarkdownLinkOrUrl(text, caret)).toBe(expected)
   })
 })
+
+describe('detectCompletionTrigger with setting commands', () => {
+  const detect = (text: string, afterCaret = '', isAtDocStart = true) =>
+    detectCompletionTrigger(text, { enabledTriggers: ALL_TRIGGERS, settingCommands: ['model', 'effort'], afterCaret, isAtDocStart })
+
+  it.each([
+    ['/model ', '', 'model', '', 0, 7],
+    ['/model opus', '', 'model', 'opus', 0, 11],
+    ['/MODEL  claude opus', '', 'model', 'claude opus', 0, 19],
+    ['  /effort x', '', 'effort', 'x', 2, 11],
+    ['/model op', 'us', 'model', 'op', 0, 11],
+    ['/model opus', ' fix the bug', 'model', 'opus', 0, 11],
+    ['/model @src', '', 'model', '@src', 0, 11],
+  ])('reads the argument of %j before %j', (text, after, settingCommand, query, from, to) => {
+    expect(detect(text, after)).toEqual({ trigger: 'skill', prefix: '/', settingCommand, query, from, to })
+  })
+
+  it('leaves every other command and position alone', () => {
+    expect(detect('/unknown foo')).toBeNull()
+    expect(detect('/model')).toMatchObject({ query: 'model' })
+    expect(detect('/model')).not.toHaveProperty('settingCommand')
+    expect(detect('/model opus', '', false)).toBeNull()
+    expect(detect('/model\nopus')).toBeNull()
+    expect(detect('/unknown @src')).toMatchObject({ trigger: 'mention', inCommandArgs: true })
+  })
+})

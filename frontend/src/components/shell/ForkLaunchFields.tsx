@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { GetAgentSettings } from '~/lib/completion/agentSettings'
 import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { AgentTab, Tab } from '~/stores/tab.types'
@@ -28,6 +29,7 @@ export interface ForkLaunchFieldsProps {
   editorDisabled?: boolean | undefined
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
+  settingsRef?: ((settings: GetAgentSettings | undefined) => void) | undefined
   characterPickerRef?: ((open: ((mode: PickerMode) => void) | undefined) => void) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
   writePromptRef?: ((write: ((markdown: string) => boolean | void) | undefined, read?: () => string) => void) | undefined
@@ -144,6 +146,7 @@ export const ForkLaunchFields: Component<ForkLaunchFieldsProps> = (props) => {
       editorDisabledPlaceholder={props.editorDisabledPlaceholder}
       suppressAutoFocus={props.suppressAutoFocus}
       characterPickerRef={props.characterPickerRef}
+      settingsRef={props.settingsRef}
       focusPromptRef={props.focusPromptRef}
       writePromptRef={props.writePromptRef}
       submitRef={props.submitRef}

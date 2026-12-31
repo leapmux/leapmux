@@ -3,6 +3,8 @@ import { isMentionKind } from '~/lib/mentions/mentionUri'
 
 export interface DetectTriggerOptions {
   afterCaret?: string | undefined
+  /** The commands, without their slash, whose argument is an option of an agent setting. */
+  settingCommands?: readonly string[] | undefined
   knownInvocations?: readonly string[] | undefined
   enabledTriggers: readonly CompletionTriggerKind[]
   /** Supported skill trigger prefixes from the target provider (defaults to `['/']`). */
@@ -16,6 +18,7 @@ function atBoundary(pattern: RegExp): RegExp {
 }
 
 const LEADING_SLASH_RE = /^([ \t]*)\/([^\s]*)$/
+const LEADING_SLASH_ARG_RE = /^([ \t]*)\/(\S+)[ \t]([^\n]*)$/
 const INLINE_DOLLAR_RE = atBoundary(/\$([a-zA-Z0-9_.:-]*)$/)
 const MENTION_AT_RE = atBoundary(/@([^\s]*)$/)
 // Discord includes descriptive shortcodes longer than 32 characters.
@@ -71,6 +74,19 @@ export function detectCompletionTrigger(
           from: leadingWs.length,
           to: endOfToken(/^[\p{L}\p{N}_./:-]*/u),
         }
+      }
+    }
+    // The options of a setting follow its command. The check stands before `@`, which has no meaning in a setting.
+    // `to` stops at the next space, so a prompt after the caret stays.
+    const args = opts.settingCommands?.length && LEADING_SLASH_ARG_RE.exec(textBeforeCaret)
+    if (args && opts.settingCommands?.includes(args[2]!.toLowerCase())) {
+      return {
+        trigger: 'skill',
+        prefix: '/',
+        settingCommand: args[2]!.toLowerCase(),
+        query: args[3]!.trimStart(),
+        from: args[1]!.length,
+        to: endOfToken(/^\S*/),
       }
     }
   }

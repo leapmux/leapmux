@@ -1,5 +1,5 @@
 import type { CompletionSourceResult } from './types'
-import { createRoot } from 'solid-js'
+import { createComputed, createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { deferred } from '~/test-support/async'
 import { createCompletionController } from './controller'
@@ -209,6 +209,30 @@ describe('createCompletionController', () => {
           }
         })()
       })
+    })
+  })
+
+  it('publishes the options of a setting with the present one active from the start', () => {
+    createRoot((dispose) => {
+      const option = (id: string, isCurrent: boolean) => ({
+        id,
+        trigger: 'skill' as const,
+        label: id,
+        insertText: '',
+        settingAction: { apply: () => {}, isCurrent },
+      })
+      const ctrl = createCompletionController({
+        getTarget: () => ({}),
+        resolve: () => ({ items: [option('opus', false), option('sonnet', true)] }),
+      })
+      const active: (string | undefined)[] = []
+      createComputed(() => active.push(ctrl.activeItem()?.id))
+      const match = { trigger: 'skill', prefix: '/', settingCommand: 'model', from: 0 } as const
+      ctrl.updateMatch({ ...match, query: '', to: 7 })
+      expect(active.filter(Boolean)).toEqual(['sonnet'])
+      ctrl.updateMatch({ ...match, query: 'o', to: 8 })
+      expect(ctrl.activeItem()?.id).toBe('opus')
+      dispose()
     })
   })
 })

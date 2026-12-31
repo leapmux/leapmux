@@ -33,6 +33,7 @@ import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { LinkConfirmState, UntrustedLinkTrustAction } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
 import type { CatalogFallbackReceipt } from '~/hooks/useWorkspaceConnection'
+import type { AgentSettingsSnapshot } from '~/lib/completion/agentSettings'
 import type { CompletionMentionEntity } from '~/lib/completion/sources/mentionSource'
 import type { LayoutState } from '~/lib/layout'
 import type { LayoutBaseline } from '~/lib/layout/layoutSync'
@@ -68,7 +69,7 @@ import { countFailoverPendingInputs, FailoverAgentDialog } from '~/components/ch
 import { provideMentionActivation } from '~/components/chat/markdownMentionChips'
 import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
 import { pluginFor } from '~/components/chat/providers/registry'
-import { permissionPresetController } from '~/components/chat/providerSettings'
+import { permissionPresetController, permissionPresetsFromProto } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { BootSplash } from '~/components/common/BootSplash'
@@ -205,7 +206,7 @@ import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/st
 import { searchStore } from '~/stores/search.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { agentTabToInfo, isTabReadyForGitStatus, isTabWorking, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
+import { agentTabToInfo, isTabReadyForGitStatus, isTabWorking, optionValuesFromGroups, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
 import { isAgentTab, tabScratchId } from '~/stores/tab.types'
 import { attentionTabKindFromProto, createTabAttentionAckStore } from '~/stores/tabAttentionAck.store'
 import { createTabMetadataStore, tabPayloadMetadata, useMetadataSweep } from '~/stores/tabMetadata.store'
@@ -3023,6 +3024,30 @@ export const AppShell: Component = () => {
     void loadAgentCommands(ctx, { signal: abort.signal }).catch(() => {})
   })
 
+  function paletteTargetSettings(target: PaletteSkillTarget): AgentSettingsSnapshot | undefined {
+    if (target.kind === 'new-draft')
+      return undefined
+    if (target.kind === 'draft-tab')
+      return launcher.getDraftSettings(target.draftId)
+    const { agentId } = target
+    const info = agentTabToInfo(tabView.getAgentTab(agentId))
+    // The Worker refuses each change of a subagent's settings.
+    if (!info || info.parentAgentId)
+      return undefined
+    return {
+      targetId: `agent:${agentId}`,
+      provider: info.agentProvider,
+      optionGroups: info.optionGroups,
+      optionValues: optionValuesFromGroups(info.optionGroups),
+      permissionPresets: permissionPresetsFromProto(info.permissionPresets),
+      disabledReason: settingsLoading.isPending(agentId)
+        ? 'Applying a settings change…'
+        : isWorkerKnownOnline(workerSection.workers(), info.workerId) ? undefined : 'The Worker is offline.',
+      applySetting: change => agentOps.handleAgentSettingChange(agentId, change),
+      onFeedback: showInfoToast,
+    }
+  }
+
   function canFastPathRunPaletteSkill(skill: PaletteSkill, target: PaletteSkillTarget): boolean {
     return canFastPathRunPaletteSkillWith(skill, target, {
       getEditorRef,
@@ -3080,6 +3105,7 @@ export const AppShell: Component = () => {
       availableSkillTargets: skillTargets.available,
       initialSkills: cachedSkills?.commands,
       initialSkillOrigin: cachedSkills?.origin,
+      getTargetSettings: paletteTargetSettings,
       canFastPathRunSkill: canFastPathRunPaletteSkill,
       onPrepareSkill: handlePreparePaletteSkill,
       onRunSkill: handleRunPaletteSkill,

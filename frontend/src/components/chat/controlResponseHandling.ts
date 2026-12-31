@@ -21,7 +21,7 @@ import { trySubmitAskUserQuestion } from './controls/AskUserQuestionControl'
 import { cancelQuestionDecision, composerDecision, questionDecision, questionDecisionFromSlice, typedWithOptions } from './controls/controlDecision'
 import { ReportedControlResponseError } from './controls/controlResponseError'
 import { canAnswerControlRequest, canSendControlResponse, controlEditorPurpose, controlStateStorageKey } from './controls/controlResponseState'
-import { decidePlanModeToggle } from './planModeToggle'
+import { rememberNonPlanMode, togglePlanModeForTarget } from './planModeToggle'
 import { pluginFor } from './providers/registry'
 import './providers'
 
@@ -157,25 +157,15 @@ export function useControlResponseHandling(
   let sendInFlight = false
   const planModeConfig = () => pluginFor(props.agent?.agentProvider)?.configuration?.planMode
 
-  // The non-plan mode each agent was last seen in, keyed by agent id, for the
-  // Shift+Tab toggle to return to.
-  //
-  // Keyed, because the panel serves one agent after another (`agentId` moves on
-  // a tab switch), and one agent's mode is not a value of another provider's
-  // axis: Claude's `acceptEdits` is not a Grok mode. An agent with no entry --
-  // one that loaded already in plan mode -- returns to its OWN provider's
-  // default, read when the toggle runs. A default read when the panel mounted
-  // was the literal 'default': a reload mounts the panel before the agent
-  // hydrates, so no provider was known yet, and Grok then received a mode that
-  // it does not have.
-  const previousNonPlanModes = new Map<string, string>()
+  // The palette and slash commands restore the same mode as Shift+Tab.
+  const planTarget = () => `agent:${props.agentId}`
   createEffect(() => {
     const pm = planModeConfig()
     if (!pm)
       return
     const mode = pm.currentMode(props.agent || {})
     if (mode !== pm.planValue)
-      previousNonPlanModes.set(props.agentId, mode)
+      rememberNonPlanMode(planTarget(), mode)
   })
   const togglePlanMode = () => {
     if (props.settingsLoading)
@@ -184,12 +174,7 @@ export function useControlResponseHandling(
     const onChange = props.onSettingChange
     if (!pm || !onChange)
       return
-    const agentId = props.agentId
-    const currentMode = pm.currentMode(props.agent || {})
-    const previousNonPlanMode = previousNonPlanModes.get(agentId) ?? pm.defaultValue
-    const decision = decidePlanModeToggle({ currentMode, planValue: pm.planValue, previousNonPlanMode })
-    if (decision.updatePreviousNonPlanMode !== undefined)
-      previousNonPlanModes.set(agentId, decision.updatePreviousNonPlanMode)
+    const decision = togglePlanModeForTarget(planTarget(), pm.currentMode(props.agent || {}), pm.planValue, pm.defaultValue)
     void onChange({
       sets: { [pm.groupKey]: decision.nextMode },
     })

@@ -5,7 +5,7 @@ import type {
   CompletionTargetContext,
   MentionCategoryFilter,
 } from './types'
-import { createSignal } from 'solid-js'
+import { batch, createSignal } from 'solid-js'
 import { isMac } from '~/lib/shortcuts/platform'
 import { setSkinTone, skinTone, subscribeSkinToneChange } from './skinTone'
 
@@ -72,7 +72,7 @@ export function completionTargetKey(target: CompletionTargetContext): string {
 }
 
 function tokenKey(match: CompletionMatch): string {
-  return `${match.trigger}:${match.from}:${match.prefix}${match.scope ? `${match.scope}:` : ''}${match.query}`
+  return `${match.settingCommand ?? ''}:${match.trigger}:${match.from}:${match.prefix}${match.scope ? `${match.scope}:` : ''}${match.query}`
 }
 
 export function createCompletionController(opts: CompletionControllerOptions): CompletionController {
@@ -130,7 +130,8 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     return idx >= 0 && idx < list.length ? list[idx] : undefined
   }
 
-  const applyResult = (seq: number, result: CompletionSourceResult) => {
+  // The rows and the active row change together. Otherwise the highlight shows on the first row and then moves.
+  const applyResult = (seq: number, result: CompletionSourceResult) => batch(() => {
     if (seq !== requestSeq)
       return
     if (!isCurrentTarget()) {
@@ -152,12 +153,16 @@ export function createCompletionController(opts: CompletionControllerOptions): C
         return
       }
     }
+    // Without a query, start on the present value of a setting, so that Enter changes nothing by accident.
+    const current = match()?.settingCommand && !match()?.query.trim()
+      ? nextItems.findIndex(item => !item.disabled && item.settingAction?.isCurrent)
+      : -1
     const firstEnabled = nextItems.findIndex(item => !item.disabled)
-    const nextIdx = firstEnabled >= 0 ? firstEnabled : 0
+    const nextIdx = Math.max(current >= 0 ? current : firstEnabled, 0)
     setActiveIndexRaw(nextIdx)
     if (!result.loading)
       pinnedItemId = undefined
-  }
+  })
 
   const runResolve = (currentMatch: CompletionMatch) => {
     cancelInFlight()

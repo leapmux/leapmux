@@ -2,13 +2,16 @@ import type { Component, JSX } from 'solid-js'
 import type { PaletteContent, PaletteEntry, PaletteSkill, PaletteSkillTarget } from './commandPalette'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
 import type { AgentCommand } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentSettingsSnapshot, SettingEntry } from '~/lib/completion/agentSettings'
+import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import FileIcon from 'lucide-solid/icons/file'
 import GitBranch from 'lucide-solid/icons/git-branch'
 import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import Search from 'lucide-solid/icons/search'
+import SlidersHorizontal from 'lucide-solid/icons/sliders-horizontal'
 import Sparkles from 'lucide-solid/icons/sparkles'
 import Zap from 'lucide-solid/icons/zap'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { Dialog } from '~/components/common/Dialog'
 import { TabRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
@@ -17,8 +20,9 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { LEVEL_ICONS } from '~/components/memory/levelIcons'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { AgentCommandOrigin } from '~/generated/proto/leapmux/v1/agent_pb'
+import { getSettingCommandNames, searchAgentSettings, settingCommandLabel } from '~/lib/completion/agentSettings'
 import { fuzzyRank } from '~/lib/completion/fuzzyRank'
-import { availablePickerCommands, loadAgentCommands } from '~/lib/completion/sources/skillSource'
+import { availablePickerCommands, loadAgentCommands, withoutSettingCommands } from '~/lib/completion/sources/skillSource'
 import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { formatShortcut, getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { matchesWords, searchWords } from '~/lib/wordSearch'
@@ -34,6 +38,7 @@ import { historyFallbackIcon } from './NavigationHistoryPopover'
 const COMMANDS = 'Commands'
 const SEARCH_EVERYTHING_ID = '__search_everything__'
 const SKILLS = 'Skills'
+const SETTINGS = 'Agent Settings'
 
 type PaletteMode = 'all' | 'skills' | 'commands' | 'places'
 
@@ -67,6 +72,8 @@ export interface CommandPaletteDialogProps {
   onRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => void) | undefined
   /** True only when `Enter` should fast-path immediate execution for this skill on this target. */
   canFastPathRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => boolean) | undefined
+  /** The live settings of a target. A target without an open agent or draft has none. */
+  getTargetSettings?: ((target: PaletteSkillTarget) => AgentSettingsSnapshot | undefined) | undefined
   onOpenPreferences: () => void
   onSearchEverything?: ((query: string) => void) | undefined
   onClose: () => void
@@ -89,7 +96,14 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
   let loadedTargetId: string | undefined = untrack(() => (props.initialSkills !== undefined ? props.initialSkillTarget?.id : undefined))
   let fetchedTargetId: string | undefined
 
-  const parsedQuery = createMemo(() => parsePaletteQuery(query()))
+  /** The setting whose options fill the list, such as `model`. */
+  const [openSetting, setOpenSetting] = createSignal<string>()
+  let queryBeforeSetting = ''
+
+  // Inside a setting, the whole text is the search, so a leading `/` or `>` changes no mode.
+  const parsedQuery = createMemo(() => openSetting() === undefined
+    ? parsePaletteQuery(query())
+    : { mode: 'all' as const, effectiveQuery: query().trim() })
   const inSkillMode = createMemo(() => parsedQuery().mode === 'skills')
 
   // Load skills for the active target on mount (when uncached), on target switch via Change…,
@@ -131,7 +145,37 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     )
   })
 
-  const paletteSkills = createMemo(() => agentCommandsToPaletteSkills(catalog().commands))
+  // The reader keeps its target, because a setting applies after the dialog closed.
+  const settingsReader = createMemo(() => {
+    const staticTarget = activeTarget()
+    const staticRead = props.getTargetSettings
+    return () => staticTarget && staticRead?.(staticTarget)
+  })
+  const settingNames = createMemo<string[]>(() => getSettingCommandNames(settingsReader()()), [], {
+    equals: (a, b) => a.join(',') === b.join(','),
+  })
+  const settingSearch = createMemo<{ command?: string, query: string }>(() => {
+    const command = openSetting()
+    const { mode, effectiveQuery } = parsedQuery()
+    if (command !== undefined)
+      return { command, query: effectiveQuery }
+    if (mode === 'skills') {
+      const [, name = '', argument = ''] = /^\s*\/(\S+)\s(.*)$/.exec(query()) ?? []
+      if (settingNames().includes(name.toLowerCase()))
+        return { command: name.toLowerCase(), query: argument.trim() }
+    }
+    return { query: effectiveQuery }
+  })
+  const settingEntries = createMemo<SettingEntry[]>(() => {
+    const { command, query: text } = settingSearch()
+    const { mode } = parsedQuery()
+    if (!command && (mode === 'places' || (mode === 'all' && text === '')))
+      return []
+    return searchAgentSettings(settingsReader(), text, { command, descriptions: true })
+  })
+  const settingById = createMemo(() => new Map(settingEntries().map(entry => [entry.id, entry] as const)))
+
+  const paletteSkills = createMemo(() => agentCommandsToPaletteSkills(withoutSettingCommands(catalog().commands, settingNames())))
   const skillById = createMemo(() => new Map(paletteSkills().map(s => [s.id, s] as const)))
 
   const option = (group: string, entry: PaletteEntry, extra: Partial<SelectMenuOption> = {}): SelectMenuOption => ({
@@ -191,14 +235,55 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     })),
   )
 
+  const settingOptions = createMemo<SelectMenuOption[]>(() => {
+    const slash = inSkillMode()
+    return settingEntries().map((entry) => {
+      const isCommand = entry.id === `setting:${entry.command}`
+      const detail = [
+        entry.isCurrent && 'Current',
+        entry.matchedId,
+        entry.currentLabel && `Current: ${entry.currentLabel}`,
+        slash && isCommand && entry.apply && entry.label,
+      ].filter(Boolean).join(' · ')
+      const tooltip = entry.disabledReason ?? (isCommand && !entry.apply ? undefined : entry.detail)
+      return {
+        value: entry.id,
+        label: slash && isCommand ? `/${entry.command}` : entry.label,
+        group: SETTINGS,
+        leading: icon(SlidersHorizontal),
+        ...(detail && { detail: { text: () => detail } }),
+        ...(tooltip && { tooltip }),
+        disabled: entry.disabledReason !== undefined,
+      }
+    })
+  })
+
+  /**
+   * Put the settings first only when they match the query better than every other entry. Enter
+   * applies a setting at once, so an equally good tab, skill, or command keeps the first place.
+   */
+  const withSettings = (others: SelectMenuOption[]): SelectMenuOption[] => {
+    const settings = settingOptions()
+    if (settings.length === 0)
+      return others
+    const q = settingSearch().query.toLowerCase()
+    const labels = () => others.map(({ label }) => label.toLowerCase().replace(/^\//, ''))
+    const has = (match: SettingEntry['match']) => settingEntries().some(entry => entry.match === match && entry.disabledReason === undefined)
+    const first = (has('exact') && !labels().includes(q))
+      || (has('text') && !labels().some(label => label.includes(q)))
+    return first ? [...settings, ...others] : [...others, ...settings]
+  }
+
   const options = createMemo(() => {
+    if (settingSearch().command)
+      return settingOptions()
     const { mode, effectiveQuery } = parsedQuery()
     if (mode === 'skills') {
       const target = activeTarget()
       // A picker acts on the current composer. Never offer it for a different agent or a new draft.
       if (!target || target.id !== props.initialSkillTarget?.id || skillsLoading()
         || (target.kind !== 'active-agent' && target.kind !== 'draft-tab')) {
-        return skillOptions()
+        return withSettings(skillOptions())
       }
       const actions = availablePickerCommands(catalog().commands).flatMap((picker) => {
         const command = props.content.commands.find(entry => entry.id === `command:${picker.id}`)
@@ -206,11 +291,11 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
           ? [option(SKILLS, { ...command, label: `/${picker.mode}`, detail: 'LeapMux' }, { leading: icon(Sparkles), searchText: picker.description })]
           : []
       })
-      return [...actions, ...skillOptions()]
+      return withSettings([...actions, ...skillOptions()])
     }
     const current = all()
     if (mode === 'commands')
-      return current.after
+      return withSettings(current.after)
     if (mode === 'places') {
       return [
         ...current.before,
@@ -219,13 +304,15 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
       ]
     }
     return [
-      ...current.before,
-      ...(effectiveQuery === ''
-        ? []
-        : current.memory),
-      ...shownFiles(current.fileEntries, effectiveQuery).map(entry => current.files.get(entry.id)!),
-      ...skillOptions(),
-      ...current.after,
+      ...withSettings([
+        ...current.before,
+        ...(effectiveQuery === ''
+          ? []
+          : current.memory),
+        ...shownFiles(current.fileEntries, effectiveQuery).map(entry => current.files.get(entry.id)!),
+        ...skillOptions(),
+        ...current.after,
+      ]),
       // A prefix such as `/` narrows the list, so only the plain search offers to continue in Global Search.
       ...(effectiveQuery === ''
         ? []
@@ -244,8 +331,12 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     Object.values(props.content).flatMap((entries: PaletteEntry[]) => entries.map(entry => [entry.id, entry.run] as const)),
   ))
 
-  const rankOption = (opt: SelectMenuOption, rawQuery: string): number | null => {
-    const { effectiveQuery } = parsePaletteQuery(rawQuery)
+  const rankOption = (opt: SelectMenuOption): number | null => {
+    const setting = settingById().get(opt.value)
+    // `/model ` has no argument yet. The present value then comes first, so Enter changes nothing.
+    if (setting)
+      return settingSearch().query === '' && setting.isCurrent ? 1 : setting.score
+    const { effectiveQuery } = parsedQuery()
     if (effectiveQuery === '')
       return 1
     const labelMatch = fuzzyRank(effectiveQuery, opt.label)
@@ -284,6 +375,24 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
       props.onPrepareSkill?.(skill, target)
   }
 
+  function enterSetting(command: string) {
+    queryBeforeSetting = query()
+    // The list chooses its first highlight when the setting opens, so it must see the empty query then.
+    batch(() => {
+      setOpenSetting(command)
+      setQuery('')
+    })
+    search?.focus()
+  }
+
+  function leaveSetting() {
+    batch(() => {
+      setOpenSetting(undefined)
+      setQuery(queryBeforeSetting)
+    })
+    search?.focus()
+  }
+
   function select(id: string) {
     if (id === SEARCH_EVERYTHING_ID) {
       const q = query().trim()
@@ -293,6 +402,19 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
         props.onSearchEverything(q)
       else
         searchStore.openDialog(q)
+      return
+    }
+    const setting = settingById().get(id)
+    if (setting) {
+      if (setting.disabledReason !== undefined)
+        return
+      ignoreRepeatsUntilRelease({ key: 'Enter' })
+      if (!setting.apply) {
+        enterSetting(setting.command)
+        return
+      }
+      props.onClose()
+      setting.apply()
       return
     }
     const skill = skillById().get(id)
@@ -324,12 +446,18 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     return opt ? skillById().get(opt.value) : undefined
   })
 
+  const openSettingLabel = createMemo(() => {
+    const command = openSetting()
+    return command === undefined ? undefined : settingCommandLabel(settingsReader()(), command) ?? command
+  })
+
   const showTargetBar = createMemo(() => {
     const target = activeTarget()
     if (!target)
       return false
     return parsedQuery().mode === 'skills'
       || skillOptions().length > 0
+      || settingNames().length > 0
       || (props.availableSkillTargets?.length ?? 0) > 1
   })
 
@@ -347,25 +475,35 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
       <SelectMenuPanel
         ariaLabel="Command Palette"
         options={options()}
-        value=""
+        value={settingSearch().command ? settingEntries().find(entry => entry.isCurrent)?.id ?? '' : ''}
+        resetKey={openSetting}
+        onEscape={openSetting() === undefined ? undefined : leaveSetting}
         onSelect={select}
         onSecondaryAction={secondarySelect}
         onHighlightChange={setHighlightedOption}
         rank={rankOption}
         filter
-        filterRef={el => search = el}
+        filterRef={(el) => {
+          search = el
+          el.addEventListener('keydown', (event) => {
+            if (event.key !== 'Backspace' || openSetting() === undefined || query() !== '')
+              return
+            event.preventDefault()
+            leaveSetting()
+          })
+        }}
         query={query}
         setQuery={setQuery}
-        highlightQuery={() => parsedQuery().effectiveQuery}
+        highlightQuery={() => settingSearch().query}
         // Enter right after the palette opened must not run a command or skill without explicit navigation or search.
-        canStartOn={({ group }) => group !== COMMANDS && group !== SKILLS}
-        loadingLabel={parsedQuery().mode === 'skills' && skillsLoading() && skillOptions().length === 0
+        canStartOn={({ group }) => group !== COMMANDS && group !== SKILLS && group !== SETTINGS}
+        loadingLabel={parsedQuery().mode === 'skills' && skillsLoading() && skillOptions().length === 0 && settingOptions().length === 0
           ? 'Loading skills…'
           : undefined}
         emptyLabel={parsedQuery().mode === 'skills'
           ? (activeTarget() ? 'No skills available for this target' : 'No agent target available for skills')
           : 'No options'}
-        filterPlaceholder="Search tabs, files, /skills, >commands, @places…"
+        filterPlaceholder={openSettingLabel() ? `Search ${openSettingLabel()} options…` : 'Search tabs, files, /skills, >commands, @places…'}
         filterAriaLabel="Search the command palette"
         filterTestId="command-palette-search"
         headerLeading={<Icon icon={Search} size="sm" class={styles.searchIcon} />}
@@ -376,7 +514,21 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
               <div>
                 <div class={styles.targetBar} data-testid="command-palette-skill-target">
                   <span class={styles.targetLabel}>
-                    <span>Skills →</span>
+                    <Show when={openSettingLabel()} fallback={<span>Skills →</span>}>
+                      {label => (
+                        <Tooltip text="Back to All Results">
+                          <button
+                            type="button"
+                            class={styles.settingBack}
+                            data-testid="command-palette-setting-back"
+                            onClick={leaveSetting}
+                          >
+                            <Icon icon={ChevronLeft} size="xs" />
+                            {label()}
+                          </button>
+                        </Tooltip>
+                      )}
+                    </Show>
                     {' '}
                     <span class={styles.targetName}>{target().title}</span>
                     <Show when={catalog().origin === AgentCommandOrigin.PREDICTED}>
@@ -411,6 +563,8 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
                                 loadedTargetId = undefined
                                 fetchedTargetId = undefined
                                 setCatalog({ commands: [], origin: AgentCommandOrigin.UNSPECIFIED })
+                                if (openSetting() !== undefined)
+                                  leaveSetting()
                                 setActiveTarget(candidate)
                               }
                               setPickerOpen(false)

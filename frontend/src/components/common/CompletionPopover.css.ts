@@ -182,12 +182,6 @@ export const argumentHint = style({
   borderRadius: 'var(--radius-small)',
   fontSize: 'var(--text-8)',
   fontFamily: 'var(--font-mono)',
-  selectors: {
-    [`${rowActive} &`]: {
-      color: 'var(--primary-foreground)',
-      backgroundColor: 'color-mix(in srgb, var(--primary-foreground) 15%, transparent)',
-    },
-  },
 })
 
 export const rowLabel = style({
@@ -206,25 +200,13 @@ export const rowLabel = style({
 export const rowDetail = style({
   lineHeight: 1.3,
   fontSize: 'var(--text-8)',
-  opacity: 0.78,
+  color: 'var(--muted-foreground)',
+  selectors: {
+    [`${rowActive} &`]: { color: 'inherit' },
+  },
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',
-})
-
-export const rowBadge = style({
-  fontSize: 'var(--text-8)',
-  padding: '1px 5px',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  opacity: 0.85,
-  flexShrink: 0,
-  whiteSpace: 'nowrap',
-})
-
-export const rowBadgeActive = style({
-  borderColor: 'currentColor',
-  opacity: 0.95,
 })
 
 export const footer = style({

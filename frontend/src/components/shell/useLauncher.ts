@@ -1,6 +1,7 @@
 import type { NewTabTarget } from './AppShellDialogs'
 import type { AgentCreationSubmission, TabCreationCoordinator, TabCreationOrigin, TerminalCreationSubmission } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
+import type { GetAgentSettings } from '~/lib/completion/agentSettings'
 import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { ClosedTabEntry, ClosedTabItem, ClosedTabStore } from '~/stores/closedTabs.store'
@@ -190,6 +191,7 @@ export function useLauncher(opts: LauncherOptions) {
   const refreshHandlers = new Map<string, () => Promise<void> | void>()
   interface PromptWriter {
     openCharacterPicker?: (mode: PickerMode) => void
+    settings?: GetAgentSettings
     read: () => string | undefined
     write: (markdown: string) => boolean | void
     focus: () => void
@@ -1071,6 +1073,11 @@ export function useLauncher(opts: LauncherOptions) {
     registerPromptWriter,
     openCharacterPicker: (draftId: string, mode: PickerMode) => promptWriters.get(draftId)?.openCharacterPicker?.(mode),
     prependDraftPrompt,
+    /** The settings of a draft agent that still accepts changes. */
+    getDraftSettings: (draftId: string) => {
+      const d = drafts.get(draftId)
+      return d?.mode === 'agent' && d.phase === 'editing' ? promptWriters.get(draftId)?.settings?.() : undefined
+    },
     refresh,
     bind,
     changeMode,

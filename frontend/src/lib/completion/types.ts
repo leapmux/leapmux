@@ -1,3 +1,4 @@
+import type { AgentSettingsSnapshot } from './agentSettings'
 import type { AgentCommand, AgentCommandOrigin, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MentionKind } from '~/lib/mentions/mentionUri'
 
@@ -8,6 +9,8 @@ export type CompletionTriggerKind = 'skill' | 'mention' | 'emoji' | 'character'
 export type MentionCategoryFilter = 'all' | 'files' | 'tabs' | 'memory' | 'skills' | 'branches'
 
 export interface CompletionTargetContext {
+  /** Reads the live settings of the target. Without it, the composer offers no setting commands. */
+  getAgentSettings?: (() => AgentSettingsSnapshot | undefined) | undefined
   workerId?: string | undefined
   agentId?: string | undefined
   provider?: AgentProvider | undefined
@@ -47,6 +50,8 @@ export interface CompletionConfig {
 }
 
 export interface CompletionMatch {
+  /** The typed setting command, such as `model`. `query` then holds its argument. */
+  settingCommand?: string | undefined
   trigger: CompletionTriggerKind
   /** Leading trigger character (`'/'`, `'$'`, `'@'`, `':'`, `'&'`). */
   prefix: string
@@ -75,7 +80,9 @@ export interface CompletionItem {
   label: string
   detail?: string | undefined
   badge?: string | undefined
-  iconKind?: MentionKind | 'skill' | 'emoji' | 'character' | undefined
+  /** Changes a setting at once. The composer removes the typed token and inserts no text. */
+  settingAction?: { apply: () => void, isCurrent?: boolean | undefined } | undefined
+  iconKind?: MentionKind | 'setting' | 'skill' | 'emoji' | 'character' | undefined
   /** Visual glyph preview for emoji and Unicode character items. */
   glyph?: string | undefined
   /** Final text to insert into a plain textarea or Markdown source. */

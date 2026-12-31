@@ -1,3 +1,5 @@
+import { registerTestResetHook } from '~/lib/testResetHooks'
+
 /**
  * Pure decision logic for the Shift+Tab plan-mode toggle.
  *
@@ -43,4 +45,27 @@ export function decidePlanModeToggle(input: PlanModeToggleInput): PlanModeToggle
     nextMode: input.planValue,
     updatePreviousNonPlanMode: input.currentMode,
   }
+}
+
+const previousModes = new Map<string, string>()
+registerTestResetHook(() => previousModes.clear())
+
+export function rememberNonPlanMode(targetKey: string, mode: string): void {
+  if (mode)
+    previousModes.set(targetKey, mode)
+}
+
+export function planRestoreMode(targetKey: string, defaultValue: string): string {
+  return previousModes.get(targetKey) ?? defaultValue
+}
+
+export function togglePlanModeForTarget(targetKey: string, currentMode: string, planValue: string, defaultValue: string): PlanModeToggleDecision {
+  const decision = decidePlanModeToggle({
+    currentMode,
+    planValue,
+    previousNonPlanMode: planRestoreMode(targetKey, defaultValue),
+  })
+  if (decision.updatePreviousNonPlanMode !== undefined)
+    rememberNonPlanMode(targetKey, decision.updatePreviousNonPlanMode)
+  return decision
 }

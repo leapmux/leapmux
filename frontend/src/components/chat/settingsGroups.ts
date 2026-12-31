@@ -49,7 +49,7 @@ export interface SettingsItem {
 }
 
 /** Find an option group by id. */
-export function optionGroup(optionGroups: AvailableOptionGroup[] | undefined, id: string) {
+export function optionGroup(optionGroups: readonly AvailableOptionGroup[] | undefined, id: string) {
   return optionGroups?.find(g => g.id === id)
 }
 
@@ -77,7 +77,7 @@ export function hasOptions(group: AvailableOptionGroup | undefined): boolean {
  * user sees rather than the wire ids.
  */
 export function optionSideEffectText(
-  optionGroups: AvailableOptionGroup[] | undefined,
+  optionGroups: readonly AvailableOptionGroup[] | undefined,
   option: AvailableOption,
 ): string | undefined {
   // `?? []` because a catalog object does not always come from a decoded proto: the tab
@@ -96,7 +96,7 @@ export function optionSideEffectText(
 }
 
 /** Whether the catalog holds `id` AND that group offers at least one option. */
-export function groupHasOptions(optionGroups: AvailableOptionGroup[] | undefined, id: string): boolean {
+export function groupHasOptions(optionGroups: readonly AvailableOptionGroup[] | undefined, id: string): boolean {
   return hasOptions(optionGroup(optionGroups, id))
 }
 
@@ -175,13 +175,13 @@ export function mergeStableOptionGroupRefs(next: AvailableOptionGroup[], prev: A
 }
 
 /** Resolve the display label for an option-group id. */
-export function optionGroupLabel(optionGroups: AvailableOptionGroup[] | undefined, id: string): string {
+export function optionGroupLabel(optionGroups: readonly AvailableOptionGroup[] | undefined, id: string): string {
   const group = optionGroup(optionGroups, id)
   return group?.label || id
 }
 
 /** Resolve the provider-default option id for a group (its backend `defaultValue`). */
-export function optionGroupDefaultValue(optionGroups: AvailableOptionGroup[] | undefined, id: string): string {
+export function optionGroupDefaultValue(optionGroups: readonly AvailableOptionGroup[] | undefined, id: string): string {
   const group = optionGroup(optionGroups, id)
   if (!group || group.options.length === 0)
     return ''
@@ -195,7 +195,7 @@ export function optionGroupDefaultValue(optionGroups: AvailableOptionGroup[] | u
 }
 
 /** Whether `value` is one of the options the group currently offers. */
-export function valueValidForGroup(optionGroups: AvailableOptionGroup[] | undefined, id: string, value: string): boolean {
+export function valueValidForGroup(optionGroups: readonly AvailableOptionGroup[] | undefined, id: string, value: string): boolean {
   return optionGroup(optionGroups, id)?.options.some(o => o.id === value) ?? false
 }
 
@@ -219,7 +219,7 @@ export function valueValidForGroup(optionGroups: AvailableOptionGroup[] | undefi
  * so showing it beats rendering the picker blank. Other groups keep the blank-over-wrong
  * behavior, since their first option may be a meaningful non-default selection.
  */
-export function currentValueOrDefault(optionGroups: AvailableOptionGroup[] | undefined, id: string, value: string): string {
+export function currentValueOrDefault(optionGroups: readonly AvailableOptionGroup[] | undefined, id: string, value: string): string {
   if (valueValidForGroup(optionGroups, id, value))
     return value
   if (id === OPTION_ID_EFFORT)
@@ -243,7 +243,7 @@ export function currentValueOrDefault(optionGroups: AvailableOptionGroup[] | und
  * differently would disable an action the picker shows as unselected — or the
  * reverse.
  */
-export function resolvedCurrent(optionGroups: AvailableOptionGroup[] | undefined, optionValues: Record<string, string> | undefined, groupId: string): string {
+export function resolvedCurrent(optionGroups: readonly AvailableOptionGroup[] | undefined, optionValues: Record<string, string> | undefined, groupId: string): string {
   const raw = effectiveCurrent(optionValues, optionGroup(optionGroups, groupId))
   return currentValueOrDefault(optionGroups, groupId, raw)
 }
@@ -256,7 +256,7 @@ export interface ModelContextWindow {
 }
 
 /** Context window of the currently-selected model, or undefined if unknown. */
-export function selectedModelContextWindow(optionGroups: AvailableOptionGroup[] | undefined, modelId: string): ModelContextWindow | undefined {
+export function selectedModelContextWindow(optionGroups: readonly AvailableOptionGroup[] | undefined, modelId: string): ModelContextWindow | undefined {
   const opt = optionGroup(optionGroups, OPTION_ID_MODEL)?.options.find(o => o.id === modelId)
   return opt && opt.contextWindow > 0n
     ? {

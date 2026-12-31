@@ -17,9 +17,11 @@ import {
   ListAgentCommandsResponseSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createCompletionController } from '~/lib/completion/controller'
+import { resolveCompletion } from '~/lib/completion/resolveCompletion'
 import { loadAgentCommands, resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset, setUnicodeChunkLoadersForTests } from '~/lib/completion/unicodeLoader'
 import { exportMarkdown } from '~/lib/editor/documentMarkdown'
+import { claudeSettings } from '~/test-support/agentSettings'
 import { deferred } from '~/test-support/async'
 
 async function mountCompletionEditor(opts?: {
@@ -655,6 +657,77 @@ describe('completionPlugin (ProseMirror)', () => {
     }
     finally {
       resetSkillSourceCacheForTests()
+      await editor.destroy()
+    }
+  })
+})
+
+describe('setting commands in the editor', () => {
+  afterEach(() => {
+    resetSkillSourceCacheForTests()
+    document.body.innerHTML = ''
+  })
+
+  async function mountSettings(initialContent = '') {
+    const applySetting = vi.fn()
+    resetSkillSourceCacheForTests(async () => create(ListAgentCommandsResponseSchema))
+    const mounted = await mountCompletionEditor({
+      initialContent,
+      resolve: resolveCompletion,
+      target: { workerId: 'w', agentId: 'a', getAgentSettings: () => claudeSettings({ applySetting }) },
+    })
+    const press = (key: string) => mounted.view.dom.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    return { ...mounted, applySetting, press }
+  }
+
+  it('opens the options right after the command and starts on the present value', async () => {
+    const { editor, view, controller, applySetting, press } = await mountSettings()
+    try {
+      view.dispatch(view.state.tr.insertText('/model'))
+      await vi.waitFor(() => expect(controller.activeItem()?.label).toBe('/model'))
+      press('Enter')
+      expect(view.state.doc.textContent).toBe('/model ')
+      expect(controller.items().map(item => item.label)).toEqual(['Claude Sonnet 5.6', 'Claude Opus 5.6'])
+      expect(controller.activeItem()?.settingAction?.isCurrent).toBe(true)
+      expect(view.dom.querySelector('[data-testid="completion-argument-hint"]')).toBeNull()
+      press('ArrowDown')
+      press('Enter')
+      expect(view.state.doc.textContent).toBe('')
+      expect(controller.open()).toBe(false)
+      expect(applySetting).toHaveBeenCalledExactlyOnceWith({ sets: { model: 'opus' } })
+    }
+    finally {
+      await editor.destroy()
+    }
+  })
+
+  it.each([
+    ['/model opus', '/model opus fix the bug', 'opus'],
+    ['/opus', '/opus fix the bug', 'opus'],
+  ])('removes %s and keeps the prompt after it', async (token, content, model) => {
+    const { editor, view, controller, applySetting, press } = await mountSettings(content)
+    try {
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1 + token.length)))
+      await vi.waitFor(() => expect(controller.activeItem()?.settingAction).toBeDefined())
+      press('Tab')
+      expect(view.state.doc.textContent).toBe('fix the bug')
+      expect(applySetting).toHaveBeenCalledExactlyOnceWith({ sets: { model } })
+    }
+    finally {
+      await editor.destroy()
+    }
+  })
+
+  it('consumes the token of the present value without a change', async () => {
+    const { editor, view, controller, applySetting, press } = await mountSettings()
+    try {
+      view.dispatch(view.state.tr.insertText('/model sonnet'))
+      await vi.waitFor(() => expect(controller.activeItem()?.badge).toBe('Current'))
+      press('Enter')
+      expect(view.state.doc.textContent).toBe('')
+      expect(applySetting).not.toHaveBeenCalled()
+    }
+    finally {
       await editor.destroy()
     }
   })

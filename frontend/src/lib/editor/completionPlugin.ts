@@ -8,6 +8,7 @@ import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { $prose } from '@milkdown/utils'
 import { createRenderEffect, createRoot } from 'solid-js'
+import { getSettingCommandNames } from '~/lib/completion/agentSettings'
 import { createAutoReplace } from '~/lib/completion/autoReplace'
 import { handleCompletionKey } from '~/lib/completion/controller'
 import { recordCompletionAccepted } from '~/lib/completion/resolveCompletion'
@@ -178,6 +179,19 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
         return
       }
 
+      if (item.settingAction) {
+        // The space between the command and a prompt after it goes with the command.
+        const atStart = from === activeBlockStart
+        const following = state.doc.textBetween(to, state.selection.$from.end(), '\uFFFC', completionLeaf)
+        const end = atStart && /^ \S/.test(following) ? to + 1 : to
+        opts.controller.close()
+        view.dispatch(tr.delete(from, end).scrollIntoView())
+        view.focus()
+        syncComboboxAria(view, opts.controller, opts.listboxId)
+        item.settingAction.apply()
+        return
+      }
+
       if (item.insertMention && mentionType) {
         const mentionNode = mentionType.create(item.insertMention)
         tr.replaceWith(from, to, [mentionNode, state.schema.text(' ')])
@@ -188,7 +202,8 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
         tr.insertText(item.insertText, from, to)
         const nextPos = from + item.insertText.length
         tr.setSelection(TextSelection.create(tr.doc, nextPos))
-        if (item.trigger === 'skill' && item.argumentHint) {
+        // The list of the options opens after a setting command, so it needs no hint.
+        if (item.trigger === 'skill' && item.argumentHint && item.iconKind !== 'setting') {
           ghostHint = { pos: nextPos, hint: item.argumentHint }
         }
       }
@@ -230,6 +245,7 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
         afterCaret: $from.parent.textBetween($from.parentOffset, $from.parent.content.size, '', completionLeaf),
         knownInvocations: text.includes('@') ? peekCachedAgentCommands(target)?.commands.map(cmd => cmd.leadingText.trim()) : undefined,
         enabledTriggers: config.triggers,
+        settingCommands: /^[ \t]*\//.test(text) ? getSettingCommandNames(target.getAgentSettings?.()) : undefined,
         triggerPrefixes,
         isAtDocStart,
       })

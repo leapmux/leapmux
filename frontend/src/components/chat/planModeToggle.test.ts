@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decidePlanModeToggle } from './planModeToggle'
+import { decidePlanModeToggle, planRestoreMode, rememberNonPlanMode, togglePlanModeForTarget } from './planModeToggle'
 
 describe('decidePlanModeToggle', () => {
   it('switches into plan mode and remembers the previous mode', () => {
@@ -97,5 +97,16 @@ describe('decidePlanModeToggle', () => {
       prev = b.updatePreviousNonPlanMode
 
     expect(prev).toBe('default')
+  })
+})
+
+describe('togglePlanModeForTarget', () => {
+  it('restores the remembered mode of each target and never the mode of another one', () => {
+    rememberNonPlanMode('agent:round-trip', 'acceptEdits')
+    rememberNonPlanMode('agent:round-trip', '')
+    expect(togglePlanModeForTarget('agent:round-trip', 'plan', 'plan', 'default').nextMode).toBe('acceptEdits')
+    expect(togglePlanModeForTarget('draft:other', 'plan', 'plan', 'default').nextMode).toBe('default')
+    expect(togglePlanModeForTarget('draft:other', 'auto', 'plan', 'default').nextMode).toBe('plan')
+    expect(planRestoreMode('draft:other', 'default')).toBe('auto')
   })
 })

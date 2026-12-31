@@ -1,6 +1,6 @@
 import type { ListAgentCommandsResponse } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentCommandAvailability,
   AgentCommandKind,
@@ -11,6 +11,7 @@ import {
   ListAgentCommandsResponseSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { claudeSettings, settingGroup } from '~/test-support/agentSettings'
 import { deferred } from '~/test-support/async'
 import {
   getCachedTriggerPrefixes,
@@ -19,8 +20,10 @@ import {
   loadAgentCommands,
   peekCachedAgentCommands,
   resetSkillSourceCacheForTests,
+  resolveSettingOptions,
   resolveSkillCompletions,
 } from './skillSource'
+import '~/components/chat/providers'
 
 describe('skillSource', () => {
   afterEach(() => {
@@ -331,5 +334,55 @@ describe('skillSource', () => {
     }))
     await third
     expect(peekCachedAgentCommands(target)).toBeUndefined()
+  })
+})
+
+describe('setting commands in the skill source', () => {
+  const command = (name: string) => create(AgentCommandSchema, { name, leadingText: `/${name} `, source: AgentCommandSource.BUILTIN, userInvocable: true })
+  const slash = (query: string) => ({ trigger: 'skill', prefix: '/', query, from: 0, to: query.length + 1 }) as const
+  const target = { workerId: 'worker', agentId: 'agent', getAgentSettings: () => claudeSettings() }
+  const complete = async (query: string, host: Parameters<typeof resolveSkillCompletions>[1] = target) =>
+    (await resolveSkillCompletions(slash(query), host)).items
+
+  beforeEach(() => {
+    resetSkillSourceCacheForTests(async () => create(ListAgentCommandsResponseSchema, { commands: [command('model'), command('review')] }))
+  })
+  afterEach(() => resetSkillSourceCacheForTests())
+
+  it('replaces the command of the agent only while the setting can change', async () => {
+    expect((await complete('model')).filter(item => item.label === '/model')).toMatchObject([
+      { iconKind: 'setting', badge: 'LeapMux', insertText: '/model ', argumentHint: '[model]', settingAction: undefined },
+    ])
+    expect(await complete('model', { ...target, getAgentSettings: undefined })).toMatchObject([{ label: '/model', iconKind: 'skill' }])
+    const locked = () => claudeSettings({ optionGroups: [settingGroup({ id: 'model', mutable: false, options: [{ id: 'one' }] })] })
+    expect((await complete('model', { ...target, getAgentSettings: locked })).filter(item => item.label === '/model')).toMatchObject([{ iconKind: 'skill' }])
+  })
+
+  it('lists the commands without their options for an empty query', async () => {
+    expect((await complete('')).map(item => item.label)).toEqual(['/effort', '/model', '/permissions', '/plan', '/review'])
+  })
+
+  it('offers a direct option first and keeps an exact skill above a setting', async () => {
+    expect((await complete('xhigh'))[0]).toMatchObject({ label: 'Effort: Extra High', badge: 'Setting', insertText: '', settingAction: {} })
+    expect((await complete('review'))[0]).toMatchObject({ label: '/review' })
+    expect((await complete('plan'))[0]).toMatchObject({ label: '/plan', detail: 'Enter Plan Mode', settingAction: {} })
+    expect((await resolveSkillCompletions({ ...slash('opus'), prefix: '$' }, target)).items).toEqual([])
+  })
+
+  it('keeps the settings when the command catalog fails', async () => {
+    resetSkillSourceCacheForTests(() => Promise.reject(new Error('offline')))
+    expect((await complete('opus')).map(item => item.label)).toEqual(['Model: Claude Opus 5.6'])
+  })
+
+  it('lists the options of a typed command without a request', () => {
+    const rpc = vi.fn()
+    resetSkillSourceCacheForTests(rpc)
+    const result = resolveSettingOptions({ ...slash(''), settingCommand: 'model' }, target)
+    expect(result.items).toMatchObject([
+      { label: 'Claude Sonnet 5.6', badge: 'Current', settingAction: { isCurrent: true } },
+      { label: 'Claude Opus 5.6', badge: undefined },
+    ])
+    expect(resolveSettingOptions({ ...slash('opus'), settingCommand: 'model' }, target).items).toHaveLength(1)
+    expect(rpc).not.toHaveBeenCalled()
   })
 })

@@ -88,7 +88,7 @@ describe('mentionUri helpers and bounds', () => {
   it('enforces max URI and label lengths', () => {
     const tooLong = `leapmux:file/${'a'.repeat(MENTION_MAX_URI_LENGTH)}`
     expect(parseLeapMuxMentionHref(tooLong)).toBeNull()
-    expect(() => formatLeapMuxMentionHref('file', 'a'.repeat(MENTION_MAX_URI_LENGTH))).toThrow()
+    expect(() => formatLeapMuxMentionHref('file', 'a'.repeat(MENTION_MAX_URI_LENGTH))).toThrow(`Mention URI exceeds ${MENTION_MAX_URI_LENGTH} bytes`)
 
     const longLabel = sanitizeMentionLabel('x'.repeat(MENTION_MAX_LABEL_LENGTH + 20))
     expect(Array.from(longLabel)).toHaveLength(MENTION_MAX_LABEL_LENGTH)

@@ -7,6 +7,7 @@ import type { PromptAccess } from './useMemoryTask'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AvailableOptionGroup, PermissionPreset, PermissionPresetKind, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MemoryRoleView, RoleFile } from '~/generated/proto/leapmux/v1/memory_pb'
+import type { AgentSettingsSnapshot, GetAgentSettings } from '~/lib/completion/agentSettings'
 import type { CompletionConfig, CompletionTargetContext, CompletionTriggerKind } from '~/lib/completion/types'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { PickerMode } from '~/lib/shortcuts/commands'
@@ -19,8 +20,10 @@ import { composerAttachments } from '~/components/chat/AttachmentStrip.css'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { openAgentRequestOptions, pluginFor, providerFor } from '~/components/chat/providers/registry'
 import { resolveStartupOptionValues } from '~/components/chat/providers/startupOptions'
+import { PERMISSION_PRESET_SPECS, permissionPresetsFromProto } from '~/components/chat/providerSettings'
 import { OPTION_ID_EFFORT, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
+import { showInfoToast } from '~/components/common/Toast'
 import { machineName } from '~/components/memory/memoryNames'
 import { isRepositoryRole, isRoleGone, manageRoles, offersRoles } from '~/components/memory/roleMenu'
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
@@ -311,6 +314,8 @@ export interface AgentLaunchFieldsProps {
   editorDisabled?: boolean | undefined
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
+  /** Gets the reader of the draft's settings, and undefined when the form unmounts. */
+  settingsRef?: ((settings: GetAgentSettings | undefined) => void) | undefined
   characterPickerRef?: ((open: ((mode: PickerMode) => void) | undefined) => void) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
   writePromptRef?: ((write: ((markdown: string) => boolean | void) | undefined, read?: () => string) => void) | undefined
@@ -987,6 +992,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     writePrompt = undefined
     focusPrompt = undefined
     props.characterPickerRef?.(undefined)
+    props.settingsRef?.(undefined)
     props.focusPromptRef?.(undefined)
     props.writePromptRef?.(undefined)
   })
@@ -1045,6 +1051,37 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
 
   const isAutomationSurface = () => props.enterMode === 'new-line' || props.roleMode === 'automation'
 
+  const applyDraftSetting: AgentSettingsSnapshot['applySetting'] = ({ sets, permissionPreset }) => {
+    const kind = PERMISSION_PRESET_SPECS.find(spec => spec.kind === permissionPreset)?.protoKind
+    const preset = kind === undefined ? undefined : permissionPresets().find(candidate => candidate.kind === kind)
+    if (preset) {
+      handleApplyPermissionPreset(preset)
+      return
+    }
+    const provider = agentProvider()
+    for (const [id, value] of Object.entries(sets)) {
+      // The model menu also records the recent model, so the same handler serves both.
+      if (id === OPTION_ID_MODEL && provider !== undefined)
+        handleSelectProviderModel(provider, value)
+      else
+        handleOptionChange(id, value)
+    }
+  }
+
+  const draftSettings = (): AgentSettingsSnapshot => ({
+    targetId: `draft:${launch.draft.id}`,
+    provider: agentProvider(),
+    optionGroups: projectedOptionGroups(),
+    optionValues: effectiveOptionValues(),
+    permissionPresets: permissionPresetsFromProto(permissionPresets()),
+    disabledReason: submitting.loading() ? 'Launching agent…' : undefined,
+    applySetting: applyDraftSetting,
+    onFeedback: showInfoToast,
+  })
+  createEffect(() => {
+    props.settingsRef?.(isAutomationSurface() ? undefined : draftSettings)
+  })
+
   const launcherCompletionTarget = createMemo<CompletionTargetContext>(() => ({
     workerId: worker.workerId() || undefined,
     provider: agentProvider(),
@@ -1055,6 +1092,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     isDraft: true,
     allowClientBuiltins: false,
     supportsCharacterPicker: !isAutomationSurface() && !submitting.loading(),
+    getAgentSettings: isAutomationSurface() ? undefined : draftSettings,
   }))
 
   const launcherCompletion = createMemo<CompletionConfig>(() => {

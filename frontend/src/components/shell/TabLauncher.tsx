@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { Launcher } from './useLauncher'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { GetAgentSettings } from '~/lib/completion/agentSettings'
 import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
@@ -165,6 +166,7 @@ export const TabLauncher: Component<{
   }
   let container: HTMLDivElement | undefined
   let checkedAutoFull = false
+  let readSettings: GetAgentSettings | undefined
   let openCharacterPicker: ((mode: PickerMode) => void) | undefined
   let focusPrompt: (() => void) | undefined
   let readPrompt: (() => string) | undefined
@@ -228,6 +230,7 @@ export const TabLauncher: Component<{
       return
     const unregister = launcher.registerPromptWriter?.(draft.id, {
       openCharacterPicker: mode => openCharacterPicker?.(mode),
+      settings: () => readSettings?.(),
       read: () => readPrompt?.(),
       write: markdown => writePrompt?.(markdown),
       focus: () => { focusPrompt?.() },
@@ -584,6 +587,7 @@ export const TabLauncher: Component<{
                           editorDisabledPlaceholder={statusText()}
                           suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                           characterPickerRef={(fn) => { openCharacterPicker = fn }}
+                          settingsRef={(fn) => { readSettings = fn }}
                           focusPromptRef={(fn) => { focusPrompt = fn }}
                           writePromptRef={bindPrompt}
                           submitRef={(fn) => { submitForeground = fn }}
@@ -629,6 +633,7 @@ export const TabLauncher: Component<{
                             editorDisabledPlaceholder={statusText()}
                             suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                             characterPickerRef={(fn) => { openCharacterPicker = fn }}
+                            settingsRef={(fn) => { readSettings = fn }}
                             focusPromptRef={(fn) => { focusPrompt = fn }}
                             writePromptRef={bindPrompt}
                             submitRef={(fn) => { submitForeground = fn }}

@@ -20,12 +20,14 @@ import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { prependToAgentEditor, registerEditorRef, unregisterEditorRef } from '~/stores/editorRef.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
+import { claudeSettings } from '~/test-support/agentSettings'
 import { levels } from '~/test-support/fakeMemoryWorker'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
 import { agentCommandsToPaletteSkills, paletteContent, skillTargetToCompletionContext } from './commandPalette'
 import { CommandPaletteDialog } from './CommandPaletteDialog'
 import { canFastPathRunPaletteSkillWith, preparePaletteSkillWith, resolvePaletteSkillTargetsWith, runPaletteSkillWith } from './paletteSkillPolicy'
 import { createShellMentionActivator } from './shellMentionActivation'
+import '~/components/chat/providers'
 
 function agent(id: string, title: string, workspaceId = 'ws-1', fields: Partial<AgentTab> = {}): AgentTab {
   return { type: TabType.AGENT, id, title, workspaceId, workerId: 'w1', ...fields }
@@ -1262,5 +1264,147 @@ describe('activateMentionInShell', () => {
       },
     })
     expect(onActivate).toHaveBeenCalledExactlyOnceWith('src/local.ts', { literalPath: true, workingDir: undefined })
+  })
+})
+
+describe('the agent settings in the palette', () => {
+  const live: PaletteSkillTarget = { id: 'agent:claude', kind: 'active-agent', agentId: 'claude', workerId: 'w1', title: 'Claude', idle: true }
+  const draft: PaletteSkillTarget = { id: 'draft:d1', kind: 'draft-tab', draftId: 'd1', workerId: 'w1', title: 'Prompt (Draft)' }
+  const command = (name: string) => create(AgentCommandSchema, { name, leadingText: `/${name} `, source: AgentCommandSource.BUILTIN, userInvocable: true })
+
+  function openSettings(options: { target?: PaletteSkillTarget, disabledReason?: string, tabs?: string[] } = {}) {
+    const applied = vi.fn()
+    const [visible, setVisible] = createSignal(true)
+    onClose.mockImplementation(() => setVisible(false))
+    const loadSkills = async () => ({ commands: [command('model'), command('review')], origin: AgentCommandOrigin.LIVE })
+    const settingsOf = (target: PaletteSkillTarget) => claudeSettings({
+      targetId: target.id,
+      disabledReason: options.disabledReason,
+      applySetting: change => applied(target.id, change),
+    })
+    const tabs = (options.tabs ?? []).map((title, index) => agent(`t${index}`, title))
+    render(() => (
+      <Show when={visible()}>
+        <CommandPaletteDialog
+          content={content({ workspaces: { Main: tabs } })}
+          doubleTapShift={false}
+          initialSkillTarget={options.target ?? live}
+          availableSkillTargets={[live, draft]}
+          initialSkills={[command('model'), command('review')]}
+          loadSkills={loadSkills}
+          getTargetSettings={settingsOf}
+          onOpenPreferences={onOpenPreferences}
+          onClose={onClose}
+        />
+      </Show>
+    ))
+    const search = screen.getByTestId<HTMLInputElement>('command-palette-search')
+    return {
+      applied,
+      search,
+      type: (text: string) => fireEvent.input(search, { target: { value: text } }),
+      press: (key: string) => fireEvent.keyDown(search, { key }),
+      highlighted: () => document.getElementById(search.getAttribute('aria-activedescendant') ?? '')?.textContent,
+    }
+  }
+
+  it.each([
+    ['xhigh', { sets: { effort: 'xhigh' } }],
+    ['opus', { sets: { model: 'opus' } }],
+    ['plan', { sets: { permissionMode: 'plan' } }],
+    ['bypass', { sets: { permissionMode: 'bypassPermissions' }, permissionPreset: 'bypass' }],
+    ['smart', { sets: { permissionMode: 'auto' }, permissionPreset: 'smart' }],
+    ['/model opus', { sets: { model: 'opus' } }],
+    ['/opus', { sets: { model: 'opus' } }],
+    ['>opus', { sets: { model: 'opus' } }],
+  ])('applies %s with one Enter', (query, change) => {
+    const { applied, type, press } = openSettings()
+    type(query)
+    press('Enter')
+    expect(applied).toHaveBeenCalledExactlyOnceWith('agent:claude', change)
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('changes the settings of a draft', () => {
+    const { applied, type, press } = openSettings({ target: draft })
+    type('opus')
+    press('Enter')
+    expect(applied).toHaveBeenCalledExactlyOnceWith('draft:d1', { sets: { model: 'opus' } })
+  })
+
+  it('lists no setting before a search and starts on none', () => {
+    const { type, highlighted } = openSettings()
+    expect(screen.queryByText('Agent Settings')).toBeNull()
+    type('>')
+    expect(rows()).toEqual(expect.arrayContaining([expect.stringContaining('Switch Model…'), 'Enter Plan Mode']))
+    expect(highlighted()).toMatch(/^Open Preferences/)
+  })
+
+  it('leaves the first place to a tab that matches equally well', () => {
+    const { applied, type, press } = openSettings({ tabs: ['Compare claude prices'] })
+    type('claude')
+    press('Enter')
+    expect(applied).not.toHaveBeenCalled()
+    expect(actions.openTab).toHaveBeenCalledOnce()
+  })
+
+  it('opens the options of a setting, starts on the present one, and goes back without closing', () => {
+    const { applied, search, type, press, highlighted } = openSettings()
+    type('model')
+    press('Enter')
+    expect(search.value).toBe('')
+    expect(rows()).toEqual(['Claude Sonnet 5.6Current', 'Claude Opus 5.6'])
+    expect(highlighted()).toContain('Sonnet')
+    expect(screen.getByTestId('command-palette-setting-back')).toHaveTextContent('Model')
+    press('Escape')
+    expect(search.value).toBe('model')
+    press('Enter')
+    type('opus')
+    press('Backspace')
+    expect(rows()).toEqual(['Claude Opus 5.6'])
+    type('')
+    press('Backspace')
+    expect(search.value).toBe('model')
+    expect(onClose).not.toHaveBeenCalled()
+    press('Enter')
+    press('ArrowDown')
+    press('Enter')
+    expect(applied).toHaveBeenCalledExactlyOnceWith('agent:claude', { sets: { model: 'opus' } })
+  })
+
+  it('replaces the text command of the agent in slash mode', () => {
+    const { type } = openSettings()
+    type('/')
+    expect(rows().filter(row => row?.startsWith('/model'))).toEqual(['/modelCurrent: Claude Sonnet 5.6'])
+    type('/model ')
+    expect(rows()[0]).toBe('Claude Sonnet 5.6Current')
+  })
+
+  it('applies nothing for the present value', () => {
+    const { applied, type, press } = openSettings()
+    type('/model ')
+    press('Enter')
+    expect(applied).not.toHaveBeenCalled()
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('follows the target of Change… and leaves the open setting', () => {
+    const { applied, type, press } = openSettings()
+    type('model')
+    press('Enter')
+    fireEvent.click(screen.getByTestId('command-palette-change-target'))
+    fireEvent.click(screen.getByTestId('command-palette-target-draft:d1'))
+    expect(screen.queryByTestId('command-palette-setting-back')).toBeNull()
+    type('xhigh')
+    press('Enter')
+    expect(applied).toHaveBeenCalledExactlyOnceWith('draft:d1', { sets: { effort: 'xhigh' } })
+  })
+
+  it('disables the settings while a change is in progress', () => {
+    const { applied, type, press } = openSettings({ disabledReason: 'Applying a settings change…' })
+    type('opus')
+    expect(screen.getByRole('menuitemradio', { name: /Opus/ })).toBeDisabled()
+    press('Enter')
+    expect(applied).not.toHaveBeenCalled()
   })
 })

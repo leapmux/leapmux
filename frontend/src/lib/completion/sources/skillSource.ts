@@ -1,3 +1,4 @@
+import type { SettingEntry } from '../agentSettings'
 import type { CompletionItem, CompletionMatch, CompletionSourceResult, CompletionTargetContext } from '../types'
 import type { AgentCommand, ListAgentCommandsResponse } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
@@ -16,6 +17,7 @@ import { onStorageAccountChange } from '~/lib/browserStorage'
 import { lruGet, lruSet } from '~/lib/mapLru'
 import { PICKER_COMMANDS } from '~/lib/shortcuts/commands'
 import { registerTestResetHook } from '~/lib/testResetHooks'
+import { getSettingCommandNames, searchAgentSettings } from '../agentSettings'
 import { fuzzyRank } from '../fuzzyRank'
 
 export interface CachedSkillCatalog {
@@ -273,6 +275,63 @@ export function availablePickerCommands(commands: readonly AgentCommand[]) {
     || cmd.aliases.some(alias => alias.replace(/^\//, '').toLowerCase() === mode)))
 }
 
+/** The largest number of single setting options in the list of a leading `/`. */
+const MAX_SETTING_OPTIONS = 12
+/** The rank of a setting command without a query: directly above the commands of LeapMux. */
+const SETTING_COMMAND_SCORE = 450
+
+function settingItem(entry: SettingEntry, badge: string | undefined): CompletionItem {
+  const { apply, command, isCurrent } = entry
+  // Plan Mode is a command that acts at once, so it also shows its command name.
+  const isCommand = entry.id === `setting:${command}`
+  return {
+    id: entry.id,
+    trigger: 'skill',
+    label: isCommand ? `/${command}` : entry.label,
+    detail: entry.detail || undefined,
+    badge: isCurrent ? 'Current' : badge,
+    iconKind: 'setting',
+    insertText: apply ? '' : `/${command} `,
+    argumentHint: apply ? undefined : `[${command}]`,
+    settingAction: apply && { apply, isCurrent },
+    disabled: entry.disabledReason !== undefined,
+    disabledReason: entry.disabledReason,
+    score: entry.score,
+  }
+}
+
+/** The options of the setting command that the user typed. They come from the live settings, so no request delays them. */
+export function resolveSettingOptions(match: CompletionMatch, target: CompletionTargetContext): CompletionSourceResult {
+  return {
+    items: searchAgentSettings(() => target.getAgentSettings?.(), match.query, { command: match.settingCommand })
+      .map(entry => settingItem(entry, undefined)),
+  }
+}
+
+/**
+ * Remove each command of the agent that a setting of LeapMux replaces, such as `/model`. The setting
+ * shows its options and its present value, and the command of the agent only sends text.
+ */
+export function withoutSettingCommands(commands: readonly AgentCommand[], settingCommands: readonly string[]): readonly AgentCommand[] {
+  if (settingCommands.length === 0)
+    return commands
+  const replaced = new Set(settingCommands.map(name => `/${name}`))
+  return commands.filter(cmd => !replaced.has((cmd.leadingText.trim() || `/${cmd.name}`).toLowerCase()))
+}
+
+function settingItems(match: CompletionMatch, target: CompletionTargetContext, commands: readonly AgentCommand[]): CompletionItem[] {
+  if (match.prefix !== '/')
+    return []
+  // A read-only setting replaces no command of the agent, so the command keeps its name.
+  const taken = new Set(commands.map(cmd => (cmd.leadingText.trim() || `/${cmd.name}`).toLowerCase()))
+  return searchAgentSettings(() => target.getAgentSettings?.(), match.query, { maxOptions: MAX_SETTING_OPTIONS })
+    .map((entry) => {
+      const item = settingItem(entry, entry.id === `setting:${entry.command}` ? 'LeapMux' : 'Setting')
+      return match.query ? item : { ...item, score: SETTING_COMMAND_SCORE }
+    })
+    .filter(item => !taken.has(item.label))
+}
+
 export async function resolveSkillCompletions(
   match: CompletionMatch,
   target: CompletionTargetContext,
@@ -285,10 +344,11 @@ export async function resolveSkillCompletions(
   catch (error) {
     if (signal?.aborted || (error instanceof Error && error.name === 'AbortError'))
       return { items: [] }
+    // The settings do not come from the Worker's catalog, so they stay available without it.
     const stale = peekCachedAgentCommands(target)
     if (!stale) {
       return {
-        items: [],
+        items: settingItems(match, target, []),
         statusNote: target.workerOnline === false
           ? `${target.workerName || 'Worker'} is offline`
           : undefined,
@@ -298,7 +358,11 @@ export async function resolveSkillCompletions(
   }
 
   const isDollar = match.prefix === '$'
-  const ranked: Array<{ item: CompletionItem, score: number }> = []
+  const commands = isDollar
+    ? catalog.commands
+    : withoutSettingCommands(catalog.commands, getSettingCommandNames(target.getAgentSettings?.()))
+  const ranked: Array<{ item: CompletionItem, score: number }> = settingItems(match, target, commands)
+    .map(item => ({ item, score: item.score ?? 0 }))
 
   if (target.supportsCharacterPicker && match.prefix === '/') {
     for (const { mode, description } of availablePickerCommands(catalog.commands)) {
@@ -325,7 +389,7 @@ export async function resolveSkillCompletions(
     }
   }
 
-  for (const cmd of catalog.commands) {
+  for (const cmd of commands) {
     if (!cmd.userInvocable)
       continue
     if (isDollar && !cmd.inlineText && !catalog.triggerPrefixes.includes('$'))
