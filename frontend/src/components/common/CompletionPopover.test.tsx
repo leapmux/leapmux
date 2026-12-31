@@ -83,7 +83,7 @@ describe('CompletionPopover', () => {
     expect(matches()).toEqual(['rel'])
     expect(screen.getByRole('option')).toHaveAccessibleName('/release [version]')
     expect(screen.getByRole('option')).toHaveTextContent('[version]')
-    expect(keys()).toEqual(['↑↓', 'Tab', '↵', 'Esc'])
+    expect(keys()).toEqual(['↑↓', 'Tab', '⏎', 'Esc'])
   })
 
   it('mounts as a DOM descendant (no Portal), preserves focus on mousedown, enforces 2px pointermove threshold, and renders category pills + skin-tone picker', () => {
@@ -128,7 +128,7 @@ describe('CompletionPopover', () => {
     expect(screen.getByTestId('completion-footer').textContent).toContain('More skills may appear after launch')
 
     const footer = screen.getByTestId('completion-footer')
-    expect(Array.from(footer.querySelectorAll('kbd'), key => key.textContent)).toEqual(['↑↓', 'Tab', '↵', 'Esc', expect.stringMatching(/^(Alt\+|⌥)←→$/)])
+    expect(Array.from(footer.querySelectorAll('kbd'), key => key.textContent)).toEqual(['↑↓', 'Tab', '⏎', 'Esc', expect.stringMatching(/^(Alt\+|⌥)←→$/)])
     expect(footer).toHaveTextContent(/Navigate.*Insert.*Dismiss/)
 
     // mousedown prevents default so editor focus is preserved.

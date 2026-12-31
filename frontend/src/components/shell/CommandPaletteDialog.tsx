@@ -15,6 +15,7 @@ import { batch, createEffect, createMemo, createSignal, For, onCleanup, Show, un
 import { Dialog } from '~/components/common/Dialog'
 import { TabRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
+import { Kbd } from '~/components/common/Kbd'
 import { SelectMenuPanel } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
 import { LEVEL_ICONS } from '~/components/memory/levelIcons'
@@ -507,7 +508,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
         filterAriaLabel="Search the command palette"
         filterTestId="command-palette-search"
         headerLeading={<Icon icon={Search} size="sm" class={styles.searchIcon} />}
-        headerTrailing={<kbd class={styles.escape} aria-hidden="true">Esc</kbd>}
+        headerTrailing={<span class={styles.escape} aria-hidden="true"><Kbd>{formatShortcut('Escape')}</Kbd></span>}
         headerExtra={(
           <Show when={showTargetBar() && activeTarget()}>
             {target => (
@@ -609,12 +610,12 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
                     </div>
                     <div class={styles.previewActions}>
                       <span class={styles.previewKeyHint}>
-                        <kbd>Enter</kbd>
+                        <Kbd>{formatShortcut('Enter')}</Kbd>
                         <span>{isFastPath() ? 'Run' : 'Prepare'}</span>
                       </span>
                       <Show when={runState().allowed}>
                         <span class={styles.previewKeyHint} data-testid="command-palette-run-key-hint">
-                          <kbd>{modEnterLabel}</kbd>
+                          <Kbd>{modEnterLabel}</Kbd>
                           <span>Run</span>
                         </span>
                       </Show>
@@ -638,8 +639,8 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
               <span class={styles.hint}>
                 Open with
                 <Show when={props.doubleTapShift}>
-                  <kbd>Shift</kbd>
-                  <kbd>Shift</kbd>
+                  <Kbd>{formatShortcut('Shift')}</Kbd>
+                  <Kbd>{formatShortcut('Shift')}</Kbd>
                 </Show>
                 <Show when={getPrimaryShortcutHintText('app.commandPalette')}>
                   {keys => (
@@ -647,7 +648,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
                       {props.doubleTapShift
                         ? 'or'
                         : ''}
-                      <kbd>{keys()}</kbd>
+                      <Kbd>{keys()}</Kbd>
                     </>
                   )}
                 </Show>

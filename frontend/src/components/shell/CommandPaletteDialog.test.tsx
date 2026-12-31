@@ -738,7 +738,7 @@ describe('skills, prefix modes, and execution policy', () => {
     fireEvent.input(search, { target: { value: '/review' } })
     const preview = screen.getByTestId('command-palette-skill-preview')
     const modEnterLabel = formatShortcut('$mod+Enter')
-    expect(preview).toHaveTextContent(`EnterPrepare`)
+    expect(preview).toHaveTextContent(`⏎Prepare`)
     expect(preview).toHaveTextContent(`${modEnterLabel}Run`)
 
     const runButton = screen.getByTestId('command-palette-run-skill')

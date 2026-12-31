@@ -22,11 +22,12 @@ import Zap from 'lucide-solid/icons/zap'
 import { createEffect, For, onCleanup, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
+import { Kbd } from '~/components/common/Kbd'
 import { Tooltip } from '~/components/common/Tooltip'
 import { calcPopoverPosition, readViewportRect } from '~/lib/popoverPosition'
 import { escapeRegExp } from '~/lib/regexp'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
-import { isMac } from '~/lib/shortcuts/platform'
+import { formatShortcut } from '~/lib/shortcuts/display'
 import { subscribeVisualViewport } from '~/lib/visualViewport'
 import * as styles from './CompletionPopover.css'
 import { EmojiSkinToneSelector } from './EmojiSkinToneSelector'
@@ -389,24 +390,24 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
             <Show when={hasResults()}>
               <div class={styles.keyboardHints}>
                 <span class={styles.keyHint}>
-                  <kbd>↑↓</kbd>
+                  <Kbd>{`${formatShortcut('ArrowUp')}${formatShortcut('ArrowDown')}`}</Kbd>
                   Navigate
                 </span>
                 <span class={styles.keyHint}>
-                  <kbd>Tab</kbd>
+                  <Kbd>{formatShortcut('Tab')}</Kbd>
                   <Show when={activeMatch()?.trigger === 'skill' || activeMatch()?.trigger === 'mention'}>
                     /
-                    <kbd>↵</kbd>
+                    <Kbd>{formatShortcut('Enter')}</Kbd>
                   </Show>
                   {acceptVerb()}
                 </span>
                 <span class={styles.keyHint}>
-                  <kbd>Esc</kbd>
+                  <Kbd>{formatShortcut('Escape')}</Kbd>
                   Dismiss
                 </span>
                 <Show when={showCategoryBar()}>
                   <span class={styles.keyHint}>
-                    <kbd>{isMac() ? '⌥←→' : 'Alt+←→'}</kbd>
+                    <Kbd>{`${formatShortcut('Alt+ArrowLeft')}${formatShortcut('ArrowRight')}`}</Kbd>
                     Categories
                   </span>
                 </Show>

@@ -27,8 +27,7 @@ export const searchIcon = style({
 export const escape = style({
   flexShrink: 0,
   marginInline: 'var(--space-1)',
-  fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-chrome)',
 })
 
 export const footer = style({
