@@ -961,6 +961,11 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const nextModes = resolveFileModes(tab.fileViewMode, nextTarget, modes, force)
     if (nextModes && !archived && (tab.fileViewMode !== nextModes.fileViewMode || tab.fileDiffBase !== nextModes.fileDiffBase))
       emitSetTabPresentation(TabType.FILE, tab.id, nextModes)
+    // Record the semantic target BEFORE `focusExistingTab` flushes `selection.setActive(tab)`
+    // so switching from another tab attaches the target as a single arrival entry instead of
+    // pushing a bare tab arrival followed by a duplicate sub-location entry.
+    if (nextTarget !== undefined)
+      onFileNavigationTarget?.(tab, nextTarget)
     focusExistingTab(
       tab,
       nextTarget !== undefined
@@ -969,8 +974,6 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
           ? nextModes
           : undefined,
     )
-    if (nextTarget !== undefined)
-      onFileNavigationTarget?.(tab, nextTarget)
     observer?.onObserved?.(tab)
     return true
   }

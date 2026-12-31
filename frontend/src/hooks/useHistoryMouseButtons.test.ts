@@ -126,4 +126,48 @@ describe('useHistoryMouseButtons', () => {
 
     dispose()
   })
+
+  it('blocks navigation when a full-workspace overlay such as OverviewOverlay is open while still preventing browser escape', () => {
+    let blocked = true
+    let prefsTopmost = false
+    const onBack = vi.fn()
+    const onForward = vi.fn()
+    const onClosePreferences = vi.fn()
+    const dispose = createRoot((d) => {
+      useHistoryMouseButtons({
+        onBack,
+        onForward,
+        onClosePreferences,
+        isPreferencesTopmost: () => prefsTopmost,
+        isNavigationBlocked: () => blocked,
+      })
+      return d
+    })
+    onTestFinished(dispose)
+
+    const down3 = dispatchMouse('mousedown', 3)
+    const up3 = dispatchMouse('mouseup', 3)
+    expect(down3.defaultPrevented).toBe(true)
+    expect(up3.defaultPrevented).toBe(true)
+    expect(onBack).not.toHaveBeenCalled()
+
+    const down4 = dispatchMouse('mousedown', 4)
+    dispatchMouse('mouseup', 4)
+    expect(down4.defaultPrevented).toBe(true)
+    expect(onForward).not.toHaveBeenCalled()
+
+    // Preferences opened on top of Overview still closes on Back.
+    prefsTopmost = true
+    dispatchMouse('mousedown', 3)
+    dispatchMouse('mouseup', 3)
+    expect(onClosePreferences).toHaveBeenCalledTimes(1)
+    expect(onBack).not.toHaveBeenCalled()
+
+    // Closing Overview restores normal Back navigation.
+    prefsTopmost = false
+    blocked = false
+    dispatchMouse('mousedown', 3)
+    dispatchMouse('mouseup', 3)
+    expect(onBack).toHaveBeenCalledTimes(1)
+  })
 })

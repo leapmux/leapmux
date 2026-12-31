@@ -5,6 +5,8 @@ export interface HistoryHostGuardCallbacks<E = undefined> {
   onForward: (ev: E) => void
   onClosePreferences: () => void
   isPreferencesTopmost: () => boolean
+  /** Optional full-workspace overlay gate (for example `OverviewOverlay`) that blocks navigation underneath it. */
+  isNavigationBlocked?: () => boolean
 }
 
 /**
@@ -30,6 +32,8 @@ export function dispatchHostHistoryStep<E = undefined>(
     return
   }
   if (typeof document !== 'undefined' && document.querySelector(OPEN_DIALOG_SELECTOR) !== null)
+    return
+  if (callbacks.isNavigationBlocked?.())
     return
   if (opts?.allowNavigate !== false) {
     if (direction === 'back')

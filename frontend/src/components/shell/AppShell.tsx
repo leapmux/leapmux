@@ -810,6 +810,19 @@ export const AppShell: Component = () => {
       const focused = activeTab()
       applyAccountSync(msg)
       const replacements = applySyncDelta(msg, next)
+      for (const change of replacements) {
+        const retiredId = change.tab?.tabId
+        const replacementId = change.replacementTab?.tabId
+        if (!retiredId || !replacementId)
+          continue
+        const live = tabView.getById(TabType.AGENT, replacementId)
+        navHistoryRef?.replaceTabId(
+          retiredId,
+          replacementId,
+          live?.workspaceId ?? change.after?.workspaceId ?? change.before?.workspaceId ?? '',
+          live?.workerId,
+        )
+      }
       if (!focused || !isAgentTab(focused))
         return
       const fact = replacements.find(change => change.tab?.tabId === focused.id)
@@ -2862,7 +2875,10 @@ export const AppShell: Component = () => {
         return undefined
       }
     },
-    revealTab,
+    revealTab: (tab) => {
+      navHistoryRef?.captureDeparting()
+      revealTab(tab)
+    },
     clearTabParam: () => setSearchParams({ tab: undefined }, { replace: true }),
   })
 
@@ -3561,8 +3577,11 @@ export const AppShell: Component = () => {
     const abort = new AbortController()
     onCleanup(() => abort.abort())
     void layoutRuntime.locateReplacement(retired, abort.signal).then((id) => {
-      if (id && !abort.signal.aborted)
+      if (id && !abort.signal.aborted) {
+        const live = tabView.getById(TabType.AGENT, id)
+        navHistoryRef?.replaceTabId(retired, id, live?.workspaceId ?? activeWorkspace, live?.workerId)
         revealAgentReplacement(id, activeWorkspace)
+      }
     }).catch(() => {})
   }, { defer: true }))
   const sharedTabActions = {
@@ -3941,6 +3960,9 @@ export const AppShell: Component = () => {
   startupBannerVisibleRef.set(tileRenderer.startupBannerVisible)
   isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
 
+  const [overviewOpen, setOverviewOpen] = createSignal(false)
+  const [overviewOpener, setOverviewOpener] = createSignal<HTMLElement>()
+
   const navHistory = useNavigationHistory({
     browserTabId: browserTab.tabId,
     isBootstrapped,
@@ -3953,6 +3975,7 @@ export const AppShell: Component = () => {
     workspaceStore,
     workspaceTitle,
     archivedWorkspaces,
+    locateReplacement: layoutRuntime.locateReplacement,
     isTabVisible,
     visibleKeyForTile,
     hasBlockingPrompt,
@@ -3967,6 +3990,12 @@ export const AppShell: Component = () => {
     captureSurfaceSubLocation: tileRenderer.captureSurfaceSubLocation,
     restoreSurfaceSubLocation: tileRenderer.restoreSurfaceSubLocation,
     onAccountEnd: auth.onAccountEnd,
+    onBeforeReveal: () => {
+      if (isMobileLayout())
+        closeMobileOverlay()
+    },
+    isDeepLinkPending: () => Boolean(stringParam(searchParams.tab)?.trim()),
+    isNavigationBlocked: overviewOpen,
   })
   navHistoryRef = navHistory
 
@@ -3975,12 +4004,14 @@ export const AppShell: Component = () => {
     onForward: (ev) => { navHistory.goForward('mouse', ev) },
     onClosePreferences: closePreferences,
     isPreferencesTopmost: isPreferencesTopmostDialog,
+    isNavigationBlocked: overviewOpen,
   })
   useHistoryEscapeGuard({
     onBack: (ev) => { navHistory.goBack('keyboard', ev) },
     onForward: (ev) => { navHistory.goForward('keyboard', ev) },
     onClosePreferences: closePreferences,
     isPreferencesTopmost: isPreferencesTopmostDialog,
+    isNavigationBlocked: overviewOpen,
   })
 
   useChatAutoFocus(() => tileRenderer.focusedAgentId())
@@ -4020,8 +4051,6 @@ export const AppShell: Component = () => {
     navHistory.withCause('attention-cycle', () => handleSelectAttentionItem(next))
   }
 
-  const [overviewOpen, setOverviewOpen] = createSignal(false)
-  const [overviewOpener, setOverviewOpener] = createSignal<HTMLElement>()
   // Moving to another layout while Overview is open is part of the same visit.
   const [overviewSelection, setOverviewSelection] = createStore<OverviewSelection>({
     scope: 'current',
@@ -4441,6 +4470,7 @@ export const AppShell: Component = () => {
         get items() { return attentionItems() },
         actions: attentionActions,
         onSelect: (item) => {
+          navHistoryRef?.captureDeparting()
           setOverviewOpen(false)
           handleSelectAttentionItem(item)
         },
@@ -4450,6 +4480,7 @@ export const AppShell: Component = () => {
       onScopeChange={scope => setOverviewSelection('scope', scope)}
       onIntervalChange={interval => setOverviewSelection('interval', interval)}
       onJump={(tab) => {
+        navHistoryRef?.captureDeparting()
         setOverviewOpen(false)
         revealTab(tab)
       }}
@@ -4527,6 +4558,7 @@ export const AppShell: Component = () => {
         return
       }
       const { workingDir, absoluteFilePath: absPath } = resolved
+      navHistoryRef?.captureDeparting()
       setActiveDraftCommentJump({ workerId, resolvedFilePath: absPath, comment, nonce })
 
       if (target.case === 'fileDiff') {
@@ -4570,6 +4602,7 @@ export const AppShell: Component = () => {
     }
 
     if (target.case === 'artifact') {
+      navHistoryRef?.captureDeparting()
       setActiveDraftCommentJump({ workerId, comment, nonce })
       const tileId = layoutStore.focusedTileId() ?? ''
       const address = libraryArtifactAddress(target.value.artifactId, target.value.artifactRevisionId)
@@ -4589,11 +4622,27 @@ export const AppShell: Component = () => {
         showWarnToast('The agent tab for this comment is no longer open.')
         return
       }
+      const wasSameTab = activeTab()?.type === TabType.AGENT && activeTab()?.id === agentTab.id
+      const prevVisitId = navHistoryRef?.resolvedHistoryEntries().current?.visitId
+      navHistoryRef?.captureDeparting()
       tabOps.handleTabSelect(agentTab)
       setActiveDraftCommentJump({ workerId, comment, nonce })
       void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId).then((outcome) => {
-        if (outcome !== 'found')
+        if (outcome === 'found') {
+          if (wasSameTab && navHistoryRef?.resolvedHistoryEntries().current?.visitId === prevVisitId) {
+            navHistoryRef?.recordSubLocationJump(agentTab, {
+              kind: 'chat',
+              position: {
+                kind: 'message',
+                seq: String(target.value.messageSeq),
+                ...(target.value.messageId ? { messageId: target.value.messageId } : {}),
+              },
+            }, 'visit')
+          }
+        }
+        else {
           consumeDraftCommentJump(nonce)
+        }
       })
     }
   }

@@ -1,5 +1,5 @@
 import type { Tab } from '~/stores/tab.types'
-import { createRoot, createSignal } from 'solid-js'
+import { createEffect, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { useTabDeepLink } from './useTabDeepLink'
@@ -285,6 +285,41 @@ describe('useTabDeepLink', () => {
     expect(resolveTabId).toHaveBeenCalledExactlyOnceWith('tab-retired')
     expect(revealTab).toHaveBeenCalledExactlyOnceWith(successor)
     expect(clearTabParam).toHaveBeenCalledOnce()
+    dispose()
+  })
+
+  it('batches revealTab and clearTabParam so downstream observers see both updates atomically', () => {
+    let dispose!: () => void
+    let setReady!: (value: boolean) => void
+    const tab2 = makeTab('tab-2', 'ws-2')
+    const snapshots: Array<{ tabId: string | undefined, revealed: string | undefined }> = []
+
+    createRoot((d) => {
+      dispose = d
+      const [param, setParam] = createSignal<string | undefined>('tab-2')
+      const [revealed, setRevealed] = createSignal<string | undefined>(undefined)
+      const [ready, _setReady] = createSignal(false)
+      setReady = _setReady
+
+      createEffect(() => {
+        snapshots.push({ tabId: param(), revealed: revealed() })
+      })
+
+      useTabDeepLink({
+        tabId: param,
+        ready,
+        findTab: candidate => (candidate === 'tab-2' ? tab2 : undefined),
+        revealTab: tab => setRevealed(tab.id),
+        clearTabParam: () => setParam(undefined),
+      })
+    })
+
+    expect(snapshots).toEqual([{ tabId: 'tab-2', revealed: undefined }])
+    setReady(true)
+    expect(snapshots).toEqual([
+      { tabId: 'tab-2', revealed: undefined },
+      { tabId: undefined, revealed: 'tab-2' },
+    ])
     dispose()
   })
 })

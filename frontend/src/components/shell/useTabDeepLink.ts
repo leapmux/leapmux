@@ -1,5 +1,5 @@
 import type { Tab } from '~/stores/tab.types'
-import { createEffect, onCleanup, untrack } from 'solid-js'
+import { batch, createEffect, onCleanup, untrack } from 'solid-js'
 
 export interface UseTabDeepLinkOptions {
   /** Requested tab ID from `searchParams.tab`, if present. */
@@ -37,10 +37,10 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
 
     const existing = opts.findTab(id)
     if (existing) {
-      untrack(() => {
+      untrack(() => batch(() => {
         opts.revealTab(existing)
         opts.clearTabParam()
-      })
+      }))
       return
     }
 
@@ -66,10 +66,10 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
           targetId = located
         const archivedTab = untrack(() => opts.findTab(targetId))
         if (archivedTab) {
-          untrack(() => {
+          untrack(() => batch(() => {
             opts.revealTab(archivedTab)
             opts.clearTabParam()
-          })
+          }))
           return
         }
       }
@@ -87,10 +87,10 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
             successor = untrack(() => opts.findTab(targetId))
           }
           if (successor) {
-            untrack(() => {
+            untrack(() => batch(() => {
               opts.revealTab(successor)
               opts.clearTabParam()
-            })
+            }))
             return
           }
         }

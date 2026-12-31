@@ -212,4 +212,34 @@ describe('useHistoryEscapeGuard', () => {
     expect(altGrLeft.defaultPrevented).toBe(false)
     expect(onBack).not.toHaveBeenCalled()
   })
+
+  it('prevents host browser escape without navigating while OverviewOverlay blocks navigation', () => {
+    let blocked = true
+    const onBack = vi.fn()
+    const onForward = vi.fn()
+    const dispose = createRoot((d) => {
+      useHistoryEscapeGuard({
+        onBack,
+        onForward,
+        onClosePreferences: vi.fn(),
+        isPreferencesTopmost: () => false,
+        isNavigationBlocked: () => blocked,
+      })
+      return d
+    })
+    onTestFinished(dispose)
+
+    const altGrBack = keydown({ key: 'ArrowLeft' }, document.body, { AltGraph: true })
+    expect(altGrBack.defaultPrevented).toBe(true)
+    expect(onBack).not.toHaveBeenCalled()
+
+    const altLeft = keydown({ key: 'ArrowLeft', altKey: true })
+    expect(altLeft.defaultPrevented).toBe(true)
+    expect(onBack).not.toHaveBeenCalled()
+
+    blocked = false
+    const unblockedAltGr = keydown({ key: 'ArrowRight' }, document.body, { AltGraph: true })
+    expect(unblockedAltGr.defaultPrevented).toBe(true)
+    expect(onForward).toHaveBeenCalledTimes(1)
+  })
 })

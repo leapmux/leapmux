@@ -18,6 +18,7 @@ import { executeCommand, registerCommand, resetCommands } from '~/lib/shortcuts/
 import { endFocusRequest, keepsFocusElsewhere, wantsPromptFocus } from '~/stores/focusRequest.store'
 import { loadNavigationHistory, saveNavigationHistory } from '~/stores/navigationHistory.persistence'
 import { PROVISIONAL_AUTO_ACK_SETTLE_MS } from '~/stores/navigationHistory.types'
+import { createMobileOverlayState } from './MobileLayout'
 import { useNavigationHistory } from './useNavigationHistory'
 
 function makeTab(id: string, type: TabType, workspaceId = 'ws-1', tileId = 'tile-1'): Tab {
@@ -955,5 +956,380 @@ describe('useNavigationHistory', () => {
     expect(h.controller.backDestination()?.detail).toBeUndefined()
 
     h.dispose()
+  })
+
+  it('rewrites retired agent tabs via replaceTabId and falls back to locateReplacement during async restore', async () => {
+    let resolveLocate!: (id: string | undefined) => void
+    const locateReplacement = vi.fn((_retiredId: string, _signal: AbortSignal) =>
+      new Promise<string | undefined>((resolve) => {
+        resolveLocate = resolve
+      }),
+    )
+    const h = createHarness({ locateReplacement })
+    const retired = makeTab('agent-old', TabType.AGENT, 'ws-arch')
+    const successor = makeTab('agent-new', TabType.AGENT, 'ws-1')
+    const other = makeTab('term-1', TabType.TERMINAL, 'ws-1')
+    h.addTab(retired)
+    h.addTab(other)
+
+    h.setDisplayedItem({ kind: 'crdt', tab: retired })
+    h.setDisplayedItem({ kind: 'crdt', tab: other })
+
+    // Live replacement via replaceTabId updates history seamlessly without losing Back.
+    h.addTab(successor)
+    h.controller.replaceTabId('agent-old', 'agent-new', 'ws-1', 'w-1')
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(h.revealTab).toHaveBeenLastCalledWith(successor, { focusPrompt: false })
+
+    // Async fallback: archived agent retired while offline -> loadWorkspaceOfTab misses -> locateReplacement finds live successor.
+    const retired2 = makeTab('agent-old-2', TabType.AGENT, 'ws-arch-2')
+    const successor2 = makeTab('agent-new-2', TabType.AGENT, 'ws-1')
+    h.addTab(retired2)
+    h.setDisplayedItem({ kind: 'crdt', tab: retired2 })
+    h.setDisplayedItem({ kind: 'crdt', tab: other })
+    h.removeTab(retired2)
+    h.setArchivedIds(new Set(['ws-arch-2']))
+    h.addTab(successor2)
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.loadWorkspaceOfTab).toHaveBeenCalledWith('agent-old-2')
+    expect(locateReplacement).toHaveBeenCalledWith('agent-old-2', expect.any(AbortSignal))
+
+    resolveLocate('agent-new-2')
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.revealTab).toHaveBeenLastCalledWith(successor2, { focusPrompt: false })
+
+    // Stale traversal abort during locateReplacement must not reveal or commit.
+    const retired3 = makeTab('agent-old-3', TabType.AGENT, 'ws-arch-3')
+    const successor3 = makeTab('agent-new-3', TabType.AGENT, 'ws-1')
+    h.addTab(retired3)
+    h.setDisplayedItem({ kind: 'crdt', tab: retired3 })
+    h.setDisplayedItem({ kind: 'crdt', tab: other })
+    h.removeTab(retired3)
+    h.setArchivedIds(new Set(['ws-arch-3']))
+    h.addTab(successor3)
+    h.revealTab.mockClear()
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    h.setDisplayedItem({ kind: 'crdt', tab: successor })
+    resolveLocate('agent-new-3')
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.revealTab).not.toHaveBeenCalledWith(successor3, expect.anything())
+
+    // Archived successor: locateReplacement returns a successor that requires loadWorkspaceOfTab before reveal.
+    const retired4 = makeTab('agent-old-4', TabType.AGENT, 'ws-arch-4')
+    const archivedSuccessor = makeTab('agent-arch-succ', TabType.AGENT, 'ws-arch-5')
+    h.addTab(retired4)
+    h.setDisplayedItem({ kind: 'crdt', tab: retired4 })
+    h.setDisplayedItem({ kind: 'crdt', tab: other })
+    h.removeTab(retired4)
+    h.setArchivedIds(new Set(['ws-arch-4', 'ws-arch-5']))
+    h.loadWorkspaceOfTab.mockImplementation(async (id: string) => {
+      if (id === 'agent-arch-succ')
+        h.addTab(archivedSuccessor)
+    })
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    resolveLocate('agent-arch-succ')
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.loadWorkspaceOfTab).toHaveBeenCalledWith('agent-arch-succ')
+    expect(h.revealTab).toHaveBeenLastCalledWith(archivedSuccessor, { focusPrompt: false })
+
+    // No replacement found: locateReplacement resolves undefined -> prunes retired entry and advances to earlier reachable tab.
+    const retired5 = makeTab('agent-old-5', TabType.AGENT, 'ws-arch-6')
+    h.addTab(retired5)
+    h.setDisplayedItem({ kind: 'crdt', tab: successor })
+    h.setDisplayedItem({ kind: 'crdt', tab: retired5 })
+    h.setDisplayedItem({ kind: 'crdt', tab: other })
+    h.removeTab(retired5)
+    h.setArchivedIds(new Set(['ws-arch-6']))
+    h.loadWorkspaceOfTab.mockResolvedValue(undefined)
+
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    resolveLocate(undefined)
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(h.revealTab).toHaveBeenLastCalledWith(successor, { focusPrompt: false })
+
+    h.dispose()
+  })
+
+  it('gates Back/Forward, menu sync, and popover while OverviewOverlay blocks navigation and preserves departing sub-location on Overview jump', async () => {
+    const [overviewOpen, setOverviewOpen] = createSignal(false)
+    let scrollTop = 240
+    const captureSurfaceSubLocation = vi.fn(() => ({
+      kind: 'file' as const,
+      filePath: '/repo/app.ts',
+      viewerPosition: { outer: { top: scrollTop, left: 0 } },
+    }))
+    const restoreSurfaceSubLocation = vi.fn()
+    const h = createHarness({
+      isNavigationBlocked: overviewOpen,
+      captureSurfaceSubLocation,
+      restoreSurfaceSubLocation,
+    })
+    const fileTab = makeTab('file-1', TabType.FILE, 'ws-1')
+    const agentTab = makeTab('agent-2', TabType.AGENT, 'ws-2')
+    h.addTab(fileTab)
+    h.addTab(agentTab)
+
+    h.setDisplayedItem({ kind: 'crdt', tab: fileTab })
+    h.setDisplayedItem({ kind: 'crdt', tab: agentTab })
+    expect(h.controller.canGoBack()).toBe(true)
+
+    // Opening Overview disables navigation controls, macOS Go menu items, and blocks all step triggers.
+    h.syncMenuItemEnabled.mockClear()
+    setOverviewOpen(true)
+    expect(h.controller.canGoBack()).toBe(false)
+    expect(h.controller.canGoForward()).toBe(false)
+    expect(h.controller.hasAnyHistory()).toBe(false)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_BACK_MENU_ID, false)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_FORWARD_MENU_ID, false)
+
+    h.revealTab.mockClear()
+    expect(h.controller.goBack('keyboard')).toBe(false)
+    expect(h.controller.goBack('titlebar')).toBe(false)
+    expect(h.controller.goBack('menu')).toBe(false)
+    expect(h.controller.goBack('palette')).toBe(false)
+    const backVisitId = h.controller.resolvedHistoryEntries().back[0]!.visitId
+    expect(h.controller.jumpToVisit(backVisitId, 'popover')).toBe(false)
+    const prevPopoverSignal = h.controller.openHistoryPopoverSignal()
+    h.controller.requestOpenHistoryPopover()
+    expect(h.controller.openHistoryPopoverSignal()).toBe(prevPopoverSignal)
+    expect(h.revealTab).not.toHaveBeenCalled()
+
+    // Closing Overview restores canGoBack and macOS Go menu enabled state.
+    h.syncMenuItemEnabled.mockClear()
+    setOverviewOpen(false)
+    expect(h.controller.canGoBack()).toBe(true)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_BACK_MENU_ID, true)
+
+    // Return to fileTab, scroll to 640, open Overview, and simulate Overview "Jump to Tab"
+    // (captureDeparting -> close Overview -> switch tab): Back restores fileTab at scroll 640.
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    scrollTop = 640
+    setOverviewOpen(true)
+    h.controller.captureDeparting()
+    setOverviewOpen(false)
+    h.setDisplayedItem({ kind: 'crdt', tab: agentTab })
+
+    restoreSurfaceSubLocation.mockClear()
+    expect(h.controller.goBack('titlebar')).toBe(true)
+    expect(restoreSurfaceSubLocation).toHaveBeenCalledWith(
+      fileTab,
+      expect.objectContaining({
+        kind: 'file',
+        viewerPosition: { outer: { top: 640, left: 0 } },
+      }),
+      expect.any(AbortSignal),
+    )
+
+    h.dispose()
+  })
+
+  it('captures departing chat scroll on same-tab draft comment jumps and dismisses the mobile drafts overlay on history traversal', async () => {
+    const mobileOverlay = createMobileOverlayState()
+    const seekChatFromHistory = vi.fn(async () => 'moved' as const)
+    let chatPos: { kind: 'anchor', seq: string, offsetWithinRow: number } = {
+      kind: 'anchor',
+      seq: '10',
+      offsetWithinRow: 12,
+    }
+    const captureChatSubLocation = vi.fn(() => ({
+      kind: 'chat' as const,
+      position: chatPos,
+    }))
+    const h = createHarness({
+      captureChatSubLocation,
+      seekChatFromHistory,
+      onBeforeReveal: () => mobileOverlay.closeAll(),
+    })
+
+    const agent = makeTab('agent-1', TabType.AGENT, 'ws-1')
+    const draft = makeDraft('draft-1', 'ws-1', 'tile-1', false)
+    h.addTab(agent)
+    h.addDraft(draft)
+
+    // Visit agent at seq 10, then perform a same-tab chatMessage draft comment jump to seq 42.
+    h.setDisplayedItem({ kind: 'crdt', tab: agent })
+    h.controller.captureDeparting()
+    h.controller.recordSubLocationJump(agent, {
+      kind: 'chat',
+      position: { kind: 'message', seq: '42', messageId: 'msg-42' },
+    }, 'visit')
+    chatPos = { kind: 'anchor', seq: '42', offsetWithinRow: 0 }
+
+    // Open mobile Drafts overlay, then step Back: overlay dismisses to 'none' and chat seeks back to departing seq 10.
+    mobileOverlay.openDrafts()
+    expect(mobileOverlay.overlay()).toBe('drafts')
+    expect(h.controller.goBack('mobile')).toBe(true)
+    expect(mobileOverlay.overlay()).toBe('none')
+    expect(seekChatFromHistory).toHaveBeenLastCalledWith(
+      'agent-1',
+      { kind: 'anchor', seq: '10', offsetWithinRow: 12 },
+      expect.any(AbortSignal),
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+    chatPos = { kind: 'anchor', seq: '10', offsetWithinRow: 12 }
+
+    // Forward returns to jumped message seq 42.
+    expect(h.controller.goForward('mobile')).toBe(true)
+    expect(seekChatFromHistory).toHaveBeenLastCalledWith(
+      'agent-1',
+      { kind: 'anchor', seq: '42', offsetWithinRow: 0 },
+      expect.any(AbortSignal),
+    )
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // Restoring a same-workspace draft target while mobile Drafts overlay is open also dismisses it to 'none'.
+    h.setDisplayedItem({ kind: 'draft', draft })
+    h.setDisplayedItem({ kind: 'crdt', tab: agent })
+    mobileOverlay.openDrafts()
+    expect(mobileOverlay.overlay()).toBe('drafts')
+    expect(h.controller.goBack('mobile')).toBe(true)
+    expect(mobileOverlay.overlay()).toBe('none')
+    expect(h.selectDraft).toHaveBeenCalledWith('draft-1')
+
+    h.dispose()
+  })
+
+  it('hydrates persisted history before appending a startup /?tab=<id> deep link without recording transient default tabs', () => {
+    // Seed persisted session history for browserTabId 'bt-deeplink': [tabA, tabB] at tabB.
+    saveNavigationHistory({
+      version: 1,
+      browserTabId: 'bt-deeplink',
+      committedIndex: 1,
+      entries: [
+        {
+          visitId: 'v-1',
+          target: { kind: 'tab', tabType: TabType.AGENT, tabId: 'tab-a', workerId: 'w-1', workspaceHintId: 'ws-1' },
+          recordedAt: 1000,
+        },
+        {
+          visitId: 'v-2',
+          target: { kind: 'tab', tabType: TabType.TERMINAL, tabId: 'tab-b', workerId: 'w-1', workspaceHintId: 'ws-1' },
+          recordedAt: 2000,
+        },
+      ],
+    })
+
+    // Case 1: Deep link is pending while bootstrap mounts a transient default tab (tabX), then resolves to tabD.
+    const [deepLinkPending, setDeepLinkPending] = createSignal(true)
+    const h1 = createHarness({ isDeepLinkPending: deepLinkPending })
+    h1.setIsBootstrapped(false)
+    const tabA = makeTab('tab-a', TabType.AGENT, 'ws-1')
+    const tabB = makeTab('tab-b', TabType.TERMINAL, 'ws-1')
+    const tabX = makeTab('tab-x', TabType.AGENT, 'ws-1')
+    const tabD = makeTab('tab-d', TabType.AGENT, 'ws-2')
+    h1.addTab(tabA)
+    h1.addTab(tabB)
+    h1.addTab(tabX)
+    h1.addTab(tabD)
+
+    // Bootstrap completes with transient tabX visible while deep link is still resolving.
+    h1.setBrowserTabId('bt-deeplink')
+    h1.setDisplayedItem({ kind: 'crdt', tab: tabX })
+    h1.setIsBootstrapped(true)
+
+    // Persisted history hydrated ([tabA, tabB]) and transient tabX was NOT pushed onto the trail.
+    expect(h1.controller.resolvedHistoryEntries().current?.tab?.id).toBe('tab-b')
+    expect(h1.controller.backDestination()?.tab?.id).toBe('tab-a')
+
+    // Deep link resolves to tabD and clears the pending param atomically.
+    h1.setDisplayedItem({ kind: 'crdt', tab: tabD })
+    setDeepLinkPending(false)
+
+    // tabD appends cleanly on top of restored [tabA, tabB]; Back returns directly to tabB (not transient tabX).
+    expect(h1.controller.resolvedHistoryEntries().current?.tab?.id).toBe('tab-d')
+    expect(h1.controller.backDestination()?.tab?.id).toBe('tab-b')
+    expect(h1.controller.goBack('titlebar')).toBe(true)
+    expect(h1.revealTab).toHaveBeenLastCalledWith(tabB, { focusPrompt: false })
+    h1.dispose()
+
+    // Case 2: Deep link resolves synchronously BEFORE browserTabId finishes resolving.
+    saveNavigationHistory({
+      version: 1,
+      browserTabId: 'bt-deeplink-sync',
+      committedIndex: 1,
+      entries: [
+        {
+          visitId: 'v-1',
+          target: { kind: 'tab', tabType: TabType.AGENT, tabId: 'tab-a', workerId: 'w-1', workspaceHintId: 'ws-1' },
+          recordedAt: 1000,
+        },
+        {
+          visitId: 'v-2',
+          target: { kind: 'tab', tabType: TabType.TERMINAL, tabId: 'tab-b', workerId: 'w-1', workspaceHintId: 'ws-1' },
+          recordedAt: 2000,
+        },
+      ],
+    })
+    const h2 = createHarness({ isDeepLinkPending: () => false })
+    h2.setBrowserTabId('')
+    h2.addTab(tabA)
+    h2.addTab(tabB)
+    h2.addTab(tabD)
+    // Deep link already revealed tabD before browserTabId hydrated.
+    h2.setDisplayedItem({ kind: 'crdt', tab: tabD })
+    h2.setBrowserTabId('bt-deeplink-sync')
+
+    expect(h2.controller.resolvedHistoryEntries().current?.tab?.id).toBe('tab-d')
+    expect(h2.controller.backDestination()?.tab?.id).toBe('tab-b')
+    expect(h2.controller.goBack('titlebar')).toBe(true)
+    expect(h2.revealTab).toHaveBeenLastCalledWith(tabB, { focusPrompt: false })
+    h2.dispose()
+
+    // Case 3: Exhausted deep link clears pending gate without changing displayed tab -> default tab records cleanly.
+    saveNavigationHistory({
+      version: 1,
+      browserTabId: 'bt-deeplink-miss',
+      committedIndex: 1,
+      entries: [
+        {
+          visitId: 'v-1',
+          target: { kind: 'tab', tabType: TabType.AGENT, tabId: 'tab-a', workerId: 'w-1', workspaceHintId: 'ws-1' },
+          recordedAt: 1000,
+        },
+        {
+          visitId: 'v-2',
+          target: { kind: 'tab', tabType: TabType.TERMINAL, tabId: 'tab-b', workerId: 'w-1', workspaceHintId: 'ws-1' },
+          recordedAt: 2000,
+        },
+      ],
+    })
+    const [missPending, setMissPending] = createSignal(true)
+    const h3 = createHarness({ isDeepLinkPending: missPending })
+    h3.setIsBootstrapped(false)
+    h3.addTab(tabA)
+    h3.addTab(tabB)
+    h3.addTab(tabX)
+    h3.setBrowserTabId('bt-deeplink-miss')
+    h3.setDisplayedItem({ kind: 'crdt', tab: tabX })
+    h3.setIsBootstrapped(true)
+    expect(h3.controller.resolvedHistoryEntries().current?.tab?.id).toBe('tab-b')
+
+    setMissPending(false)
+    expect(h3.controller.resolvedHistoryEntries().current?.tab?.id).toBe('tab-x')
+    expect(h3.controller.backDestination()?.tab?.id).toBe('tab-b')
+    h3.dispose()
   })
 })

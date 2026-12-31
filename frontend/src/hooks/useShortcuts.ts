@@ -62,6 +62,7 @@ export interface UseShortcutsProps {
     requestOpenHistoryPopover: () => void
     withCause: <T>(cause: NavigationCause, fn: () => T) => T
     captureDeparting?: () => void
+    isNavigationBlocked?: () => boolean
   } | undefined
   /** Whether two quick taps of Shift open the command palette. */
   doubleTapShift?: Accessor<boolean>
@@ -291,12 +292,14 @@ export function useShortcuts(props: UseShortcutsProps): void {
       onForward: () => { navHistory.goForward('menu') },
       onClosePreferences: closePreferences,
       isPreferencesTopmost: isPreferencesTopmostDialog,
+      isNavigationBlocked: () => Boolean(navHistory.isNavigationBlocked?.()),
     }
+    const navAvailableInPalette = () => !navHistory.isNavigationBlocked?.()
     cleanups.push(registerCommand({
       id: 'app.goBack',
       title: 'Go Back',
       category: 'Navigation',
-      paletteAvailable: () => true,
+      paletteAvailable: navAvailableInPalette,
       handler: (invocation) => {
         if (invocation?.source === 'keyboard') {
           navHistory.goBack('keyboard', invocation.event)
@@ -313,7 +316,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
       id: 'app.goForward',
       title: 'Go Forward',
       category: 'Navigation',
-      paletteAvailable: () => true,
+      paletteAvailable: navAvailableInPalette,
       handler: (invocation) => {
         if (invocation?.source === 'keyboard') {
           navHistory.goForward('keyboard', invocation.event)
@@ -330,7 +333,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
       id: 'app.showNavigationHistory',
       title: 'Show Navigation History\u2026',
       category: 'Navigation',
-      paletteAvailable: () => true,
+      paletteAvailable: navAvailableInPalette,
       handler: () => {
         navHistory.requestOpenHistoryPopover()
       },

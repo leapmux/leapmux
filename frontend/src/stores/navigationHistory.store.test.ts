@@ -558,4 +558,77 @@ describe('createNavigationHistoryStore', () => {
     expect(rightStore.committedIndex()).toBe(3)
     expect((rightStore.currentEntry()!.target as { tabId: string }).tabId).toBe('a')
   })
+
+  it('rewrites retired agent tab IDs via replaceTabId while preserving committed, provisional, activeTraversal, and chat origin indices', () => {
+    const readTabIds = (s: ReturnType<typeof createNavigationHistoryStore>) =>
+      s.entries().map(e => (e.target.kind === 'tab' ? e.target.tabId : e.target.kind))
+    const store = createNavigationHistoryStore()
+    store.arrive({ target: tabTarget('old-a', TabType.AGENT), cause: 'visit' })
+    store.arrive({ target: tabTarget('new-a', TabType.AGENT), cause: 'visit' })
+    store.arrive({ target: tabTarget('b', TabType.TERMINAL), cause: 'visit' })
+    store.recordChatOrigin('old-a', {
+      originVisitId: store.entries()[0]!.visitId,
+      fallbackPosition: { kind: 'tail' },
+    })
+
+    // Step back onto 'new-a' (uncommitted activeTraversal at index 1, committed at index 2).
+    const step = store.beginStep({ direction: -1 }, alwaysReachable)!
+    expect(store.committedIndex()).toBe(2)
+    expect(store.requestedIndex()).toBe(1)
+
+    // Rewriting 'old-a' -> 'new-a' collapses adjacent [new-a, new-a] -> [new-a] and shifts indices cleanly,
+    // preserving the activeTraversal entry at requestedIndex.
+    store.replaceTabId('old-a', 'new-a', 'ws-next', 'w-next')
+    expect(readTabIds(store)).toEqual(['new-a', 'b'])
+    expect(store.committedIndex()).toBe(1)
+    expect(store.requestedIndex()).toBe(0)
+    expect(store.activeTraversal()?.entry.target).toEqual({
+      kind: 'tab',
+      tabType: TabType.AGENT,
+      tabId: 'new-a',
+      workspaceHintId: 'ws-1',
+    })
+    expect(store.commitStep(step.epoch)).toBe(true)
+    expect(store.committedIndex()).toBe(0)
+    expect(store.getChatOrigin('old-a')).toBeUndefined()
+    expect(store.getChatOrigin('new-a')?.fallbackPosition).toEqual({ kind: 'tail' })
+
+    // Rewriting a standalone retired agent updates tabId, workspaceHintId, and workerId in place.
+    const soloStore = createNavigationHistoryStore()
+    soloStore.arrive({ target: tabTarget('old-solo', TabType.AGENT, 'ws-1'), cause: 'visit' })
+    soloStore.replaceTabId('old-solo', 'new-solo', 'ws-next', 'w-next')
+    expect(soloStore.currentEntry()?.target).toEqual({
+      kind: 'tab',
+      tabType: TabType.AGENT,
+      tabId: 'new-solo',
+      workerId: 'w-next',
+      workspaceHintId: 'ws-next',
+    })
+
+    // Provisional cycle + savedForward rewrite: collapsing provisional into origin clears provisional cleanly.
+    const provStore = createNavigationHistoryStore()
+    provStore.arrive({ target: tabTarget('old-a', TabType.AGENT), cause: 'visit' })
+    provStore.arrive({ target: tabTarget('old-a', TabType.AGENT), cause: 'visit' })
+    provStore.arrive({ target: tabTarget('c', TabType.AGENT), cause: 'visit' })
+    const backToOld = provStore.beginStep({ direction: -1 }, alwaysReachable)!
+    provStore.commitStep(backToOld.epoch)
+    provStore.arrive({ target: tabTarget('new-a', TabType.AGENT), cause: 'cycle' })
+    expect(provStore.provisional()).not.toBeNull()
+    provStore.replaceTabId('old-a', 'new-a', 'ws-1')
+    expect(readTabIds(provStore)).toEqual(['new-a'])
+    expect(provStore.committedIndex()).toBe(0)
+    expect(provStore.provisional()).toBeNull()
+
+    // Non-matching provisional savedForward entries are rewritten and deduplicated without dropping Forward.
+    const fwdStore = createNavigationHistoryStore()
+    fwdStore.arrive({ target: tabTarget('x', TabType.AGENT), cause: 'visit' })
+    fwdStore.arrive({ target: tabTarget('old-f', TabType.AGENT), cause: 'visit' })
+    const backToX = fwdStore.beginStep({ direction: -1 }, alwaysReachable)!
+    fwdStore.commitStep(backToX.epoch)
+    fwdStore.arrive({ target: tabTarget('y', TabType.AGENT), cause: 'cycle' })
+    fwdStore.replaceTabId('old-f', 'new-f', 'ws-2')
+    // Cycling back to 'x' restores savedForward containing rewritten 'new-f'.
+    fwdStore.arrive({ target: tabTarget('x', TabType.AGENT), cause: 'cycle' })
+    expect(readTabIds(fwdStore)).toEqual(['x', 'new-f'])
+  })
 })

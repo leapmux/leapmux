@@ -14,6 +14,7 @@ import { createWorkspaceTabOrder } from '~/components/workspace/workspaceTabOrde
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { executeCommand, getCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/shortcuts/context'
+import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
 import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
@@ -1963,6 +1964,51 @@ describe('useShortcuts', () => {
       executeCommand('app.goForward', { source: 'palette' })
       expect(goBack).toHaveBeenNthCalledWith(2, 'palette')
       expect(goForward).toHaveBeenNthCalledWith(2, 'palette')
+    })
+
+    it('gates menu, palette availability, and keyboard chords when OverviewOverlay blocks navigation while keeping preventDefault active', () => {
+      let blocked = true
+      const goBack = vi.fn(() => !blocked)
+      const goForward = vi.fn(() => !blocked)
+      renderShortcuts({
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: (_cause, fn) => fn(),
+          isNavigationBlocked: () => blocked,
+        },
+      })
+
+      // Palette availability is false while Overview blocks navigation.
+      expect(isCommandAvailable('app.goBack')).toBe(false)
+      expect(isCommandAvailable('app.goForward')).toBe(false)
+      expect(isCommandAvailable('app.showNavigationHistory')).toBe(false)
+
+      // Menu invocation is blocked by dispatchHostHistoryStep without calling goBack.
+      executeCommand('app.goBack', { source: 'menu' })
+      executeCommand('app.goForward', { source: 'menu' })
+      expect(goBack).not.toHaveBeenCalled()
+      expect(goForward).not.toHaveBeenCalled()
+
+      // Keyboard chord still prevents default (preventing browser escape from '/').
+      const ev = new KeyboardEvent('keydown', {
+        key: isMac() ? '[' : 'ArrowLeft',
+        code: isMac() ? 'BracketLeft' : 'ArrowLeft',
+        metaKey: isMac(),
+        altKey: !isMac(),
+        bubbles: true,
+        cancelable: true,
+      })
+      window.dispatchEvent(ev)
+      expect(ev.defaultPrevented).toBe(true)
+
+      // Unblocking restores palette availability and menu dispatch.
+      blocked = false
+      expect(isCommandAvailable('app.goBack')).toBe(true)
+      executeCommand('app.goBack', { source: 'menu' })
+      expect(goBack).toHaveBeenCalledWith('menu')
     })
   })
 })

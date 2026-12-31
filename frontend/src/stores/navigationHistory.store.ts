@@ -10,8 +10,8 @@ import type {
   TabSubLocation,
 } from './navigationHistory.types'
 import type { ViewerPosition } from '~/components/common/viewerPosition'
-import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { batch, createSignal, untrack } from 'solid-js'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   CHAT_OFFSET_TOLERANCE_PX,
   FILE_LINE_TOLERANCE,
@@ -62,6 +62,7 @@ export interface NavigationHistoryStore {
   settleProvisional: () => void
   updateCurrentSubLocation: (target: HistoryTarget, subLocation: TabSubLocation) => void
   promoteDraftToTab: (draftId: string, tab: PromotedTabInfo) => void
+  replaceTabId: (retiredTabId: string, replacementTabId: string, workspaceId: string, workerId?: string) => void
   beginStep: (spec: BeginStepSpec, isReachable: (entry: HistoryEntry) => boolean) => BeginStepResult | null
   commitStep: (epoch: number, resolvedSubLocation?: TabSubLocation) => boolean
   abortStep: (epoch: number, opts?: { prune?: boolean }) => boolean
@@ -458,66 +459,145 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
     })
   }
 
-  const promoteDraftToTab = (draftId: string, tab: PromotedTabInfo): void => {
-    untrack(() => {
-      const rewrite = (entry: HistoryEntry): HistoryEntry => {
-        if (entry.target.kind !== 'draft' || entry.target.draftId !== draftId)
-          return entry
-        return {
-          ...entry,
-          target: {
-            kind: 'tab',
-            tabType: tab.type,
-            tabId: tab.id,
-            ...(tab.workerId !== undefined ? { workerId: tab.workerId } : {}),
-            workspaceHintId: tab.workspaceId,
-          },
+  const rewriteEntriesAndCollapse = (
+    matches: (entry: HistoryEntry) => boolean,
+    rewrite: (entry: HistoryEntry) => HistoryEntry,
+  ): boolean => {
+    const list = entries()
+    const prov = provisional()
+    const hasMatch = list.some(matches)
+      || (prov?.savedForward.some(matches) ?? false)
+    if (!hasMatch)
+      return false
+
+    batch(() => {
+      const rewritten = list.map(rewrite)
+      const idx = committedIndex()
+      const active = activeTraversal()
+      const deduped: HistoryEntry[] = []
+      const oldToNew: number[] = Array.from({ length: rewritten.length })
+      for (let i = 0; i < rewritten.length; i++) {
+        const entry = rewritten[i]!
+        const prev = deduped.at(-1)
+        if (prev && isSameHistoryLocation(prev, entry)) {
+          const targetSlot = deduped.length - 1
+          if (i === idx || (active !== null && i === active.requestedIndex && oldToNew[idx] !== targetSlot))
+            deduped[targetSlot] = entry
+          oldToNew[i] = targetSlot
+        }
+        else {
+          oldToNew[i] = deduped.length
+          deduped.push(entry)
         }
       }
 
-      const list = entries()
-      const prov = provisional()
-      const hasMatch = list.some(e => e.target.kind === 'draft' && e.target.draftId === draftId)
-        || (prov?.savedForward.some(e => e.target.kind === 'draft' && e.target.draftId === draftId) ?? false)
-      if (!hasMatch)
-        return
+      const nextIdx = deduped.length === 0 || idx < 0 || idx >= oldToNew.length
+        ? -1
+        : oldToNew[idx]!
+      setEntries(deduped)
+      setCommittedIndex(nextIdx)
 
-      batch(() => {
-        const rewritten = list.map(rewrite)
-        let idx = committedIndex()
-        // Collapse any newly adjacent duplicates without disturbing relative index.
-        const deduped: HistoryEntry[] = []
-        let newIdx = idx
-        for (let i = 0; i < rewritten.length; i++) {
-          const entry = rewritten[i]!
-          const prev = deduped.at(-1)
-          if (prev && isSameHistoryLocation(prev, entry)) {
-            if (i === idx) {
-              deduped[deduped.length - 1] = entry
-              newIdx = deduped.length - 1
-            }
-            else if (i < idx) {
-              newIdx--
-            }
-          }
-          else {
-            if (i === idx)
-              newIdx = deduped.length
-            deduped.push(entry)
-          }
+      if (prov) {
+        const nextEntryIdx = prov.entryIndex >= 0 && prov.entryIndex < oldToNew.length
+          ? oldToNew[prov.entryIndex]!
+          : nextIdx
+        const nextPrevIdx = prov.prevIndex >= 0 && prov.prevIndex < oldToNew.length
+          ? oldToNew[prov.prevIndex]!
+          : -1
+        if (nextPrevIdx < 0 || nextEntryIdx <= nextPrevIdx) {
+          setProvisional(null)
         }
-        idx = deduped.length === 0 ? -1 : Math.max(0, Math.min(newIdx, deduped.length - 1))
-        setEntries(deduped)
-        setCommittedIndex(idx)
-        if (prov) {
+        else {
           setProvisional({
             ...prov,
-            entryIndex: idx,
-            prevIndex: Math.min(prov.prevIndex, Math.max(0, idx - 1)),
+            entryIndex: nextEntryIdx,
+            prevIndex: nextPrevIdx,
             savedForward: collapseSegment(prov.savedForward.map(rewrite)),
           })
         }
-      })
+      }
+
+      if (active) {
+        const nextReqIdx = active.requestedIndex >= 0 && active.requestedIndex < oldToNew.length
+          ? oldToNew[active.requestedIndex]!
+          : nextIdx
+        const nextReqEntry = nextReqIdx >= 0 && nextReqIdx < deduped.length
+          ? deduped[nextReqIdx]
+          : undefined
+        setActiveTraversal(nextReqEntry
+          ? { ...active, requestedIndex: nextReqIdx, entry: nextReqEntry }
+          : null)
+      }
+    })
+    return true
+  }
+
+  const promoteDraftToTab = (draftId: string, tab: PromotedTabInfo): void => {
+    untrack(() => {
+      rewriteEntriesAndCollapse(
+        entry => entry.target.kind === 'draft' && entry.target.draftId === draftId,
+        (entry) => {
+          if (entry.target.kind !== 'draft' || entry.target.draftId !== draftId)
+            return entry
+          return {
+            ...entry,
+            target: {
+              kind: 'tab',
+              tabType: tab.type,
+              tabId: tab.id,
+              ...(tab.workerId !== undefined ? { workerId: tab.workerId } : {}),
+              workspaceHintId: tab.workspaceId,
+            },
+          }
+        },
+      )
+    })
+  }
+
+  const replaceTabId = (
+    retiredTabId: string,
+    replacementTabId: string,
+    workspaceId: string,
+    workerId?: string,
+  ): void => {
+    if (!retiredTabId || !replacementTabId || retiredTabId === replacementTabId)
+      return
+    untrack(() => {
+      rewriteEntriesAndCollapse(
+        entry => entry.target.kind === 'tab'
+          && entry.target.tabType === TabType.AGENT
+          && entry.target.tabId === retiredTabId,
+        (entry) => {
+          if (
+            entry.target.kind !== 'tab'
+            || entry.target.tabType !== TabType.AGENT
+            || entry.target.tabId !== retiredTabId
+          ) {
+            return entry
+          }
+          const nextWorkerId = workerId ?? entry.target.workerId
+          return {
+            ...entry,
+            target: {
+              kind: 'tab',
+              tabType: entry.target.tabType,
+              tabId: replacementTabId,
+              ...(nextWorkerId !== undefined ? { workerId: nextWorkerId } : {}),
+              workspaceHintId: workspaceId || entry.target.workspaceHintId,
+            },
+          }
+        },
+      )
+
+      const origins = chatOrigins()
+      const retiredOrigin = origins.get(retiredTabId)
+      if (retiredOrigin) {
+        const nextOrigins = new Map(origins)
+        nextOrigins.delete(retiredTabId)
+        if (!nextOrigins.has(replacementTabId))
+          nextOrigins.set(replacementTabId, retiredOrigin)
+        setChatOrigins(nextOrigins)
+      }
     })
   }
 
@@ -885,6 +965,7 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
     settleProvisional,
     updateCurrentSubLocation,
     promoteDraftToTab,
+    replaceTabId,
     beginStep,
     commitStep,
     abortStep,

@@ -791,4 +791,76 @@ describe('handleFileOpen', () => {
       gitInfoSpy.mockRestore()
     }
   }))
+
+  it('preserves forceModes on draft comment jumps without clobbering fileTarget and notifies onFileNavigationTarget before selection activates', () => withTestLayoutBridge(async ({ workspaceId, rootTileId }) => {
+    const stores = createTestTabStores(workspaceId)
+    addTestTab({
+      id: 'file-diff-1',
+      type: TabType.FILE,
+      workerId: 'w-1',
+      tileId: rootTileId,
+      workspaceId,
+    })
+    stores.metadata.patch('file-diff-1', {
+      filePath: '/repo/auth.go',
+      workingDir: '/repo',
+      fileViewMode: 'working',
+    })
+
+    const callOrder: string[] = []
+    const origSetActive = stores.selection.setActive
+    const setActiveSpy = vi.spyOn(stores.selection, 'setActive').mockImplementation((...args) => {
+      callOrder.push('setActive')
+      return origSetActive(...args)
+    })
+    const onFileNavigationTarget = vi.fn(() => {
+      callOrder.push('onFileNavigationTarget')
+    })
+
+    const payload = usePayloadTabOpen({
+      ...stores,
+      creation: { registerPayload: vi.fn() } as unknown as TabCreationCoordinator,
+      getActiveWorkspaceId: () => workspaceId,
+      getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
+      diffView: () => 'unified',
+      onFileNavigationTarget,
+    })
+
+    // 1. DraftCommentsDrawer jump passes forceModes without a FileNavigationRequest target:
+    // preserves forced diff mode and neither sets fileTarget nor triggers onFileNavigationTarget.
+    await payload.handleFileOpen(
+      '/repo/auth.go',
+      undefined,
+      {
+        workerId: 'w-1',
+        workingDir: '/repo',
+        workspaceId,
+        forceModes: { fileViewMode: 'unified-diff', fileDiffBase: 'merge-base-vs-working' },
+      },
+    )
+    expect(stores.metadata.get('file-diff-1')?.fileTarget).toBeUndefined()
+    expect(onFileNavigationTarget).not.toHaveBeenCalled()
+    expect(callOrder).toEqual(['setActive'])
+
+    // 2. Reopening with both forceModes and a target notifies onFileNavigationTarget BEFORE setActive
+    // so global history attaches the target to the arrival entry instead of pushing a duplicate entry.
+    callOrder.length = 0
+    await payload.handleFileOpen(
+      '/repo/auth.go',
+      undefined,
+      {
+        workerId: 'w-1',
+        workingDir: '/repo',
+        workspaceId,
+        forceModes: { fileViewMode: 'head' },
+      },
+      { lineRange: { startLine: 18, endLine: 20 } },
+    )
+    expect(callOrder).toEqual(['onFileNavigationTarget', 'setActive'])
+    expect(stores.metadata.get('file-diff-1')?.fileTarget).toEqual(
+      expect.objectContaining({ lineRange: { startLine: 18, endLine: 20 } }),
+    )
+
+    setActiveSpy.mockRestore()
+  }))
 })

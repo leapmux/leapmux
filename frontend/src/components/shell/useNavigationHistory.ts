@@ -112,6 +112,7 @@ export interface UseNavigationHistoryOpts {
   workspaceStore: { state: { workspaces: readonly { id: string, name?: string | undefined }[] } }
   workspaceTitle?: (workspaceId: string) => string | undefined
   archivedWorkspaces: Pick<ArchivedWorkspacesStore, 'archivedIds' | 'layout' | 'loadWorkspace' | 'loadWorkspaceOfTab'>
+  locateReplacement?: (retiredTabId: string, signal: AbortSignal) => Promise<string | undefined>
   isTabVisible: (tab: Tab) => boolean
   visibleKeyForTile: (tileId: string) => string | null
   hasBlockingPrompt: (tab: Tab) => boolean
@@ -125,6 +126,12 @@ export interface UseNavigationHistoryOpts {
   captureSurfaceSubLocation: (tab: Tab) => TabSubLocation | undefined
   restoreSurfaceSubLocation: (tab: Tab, subLocation: TabSubLocation, signal: AbortSignal) => void | Promise<void>
   onAccountEnd?: (cb: () => void) => () => void
+  /** Optional hook invoked right before revealing a history destination (e.g. closing mobile overlays including `'drafts'`). */
+  onBeforeReveal?: () => void
+  /** True while a `/?tab=<id>` startup deep link is still resolving so transient default tabs are not pushed ahead of it. */
+  isDeepLinkPending?: Accessor<boolean>
+  /** Optional full-workspace overlay gate (for example `OverviewOverlay`) that blocks Back/Forward underneath it. */
+  isNavigationBlocked?: Accessor<boolean>
 
   // Optional test/platform overrides.
   now?: () => number
@@ -146,6 +153,7 @@ export interface NavigationHistoryController {
   canGoBack: Accessor<boolean>
   canGoForward: Accessor<boolean>
   hasAnyHistory: Accessor<boolean>
+  isNavigationBlocked: Accessor<boolean>
   backDestination: Accessor<ResolvedNavigationHistoryItem | undefined>
   forwardDestination: Accessor<ResolvedNavigationHistoryItem | undefined>
   historyEntries: Accessor<NavigationHistoryList>
@@ -159,6 +167,7 @@ export interface NavigationHistoryController {
   recordFileNavigationTarget: (tab: FileTab, target: FileNavigationRequest) => void
   captureDeparting: () => void
   promoteDraftToTab: (draftId: string, tab: PromotedTabInfo) => void
+  replaceTabId: (retiredTabId: string, replacementTabId: string, workspaceId: string, workerId?: string) => void
   isAutoAckDeferred: (tab: Tab) => boolean
   highlightedTileId: Accessor<string | null>
   chatOriginBridge: ChatOriginBridge
@@ -508,10 +517,11 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     }
   }
 
+  const isNavigationBlocked = () => Boolean(opts.isNavigationBlocked?.())
   const backEntry = createMemo(() => store.peekReachable(-1, isEntryReachable))
   const forwardEntry = createMemo(() => store.peekReachable(1, isEntryReachable))
-  const canGoBack = createMemo(() => backEntry() !== undefined)
-  const canGoForward = createMemo(() => forwardEntry() !== undefined)
+  const canGoBack = createMemo(() => !isNavigationBlocked() && backEntry() !== undefined)
+  const canGoForward = createMemo(() => !isNavigationBlocked() && forwardEntry() !== undefined)
   const hasAnyHistory = createMemo(() => canGoBack() || canGoForward())
 
   const backDestination = createMemo(() => {
@@ -673,6 +683,9 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       if (loaded)
         store.hydratePersisted(loaded, tabId)
     }
+
+    if (opts.isDeepLinkPending?.())
+      return
 
     if (restoringDepth > 0)
       return
@@ -891,6 +904,31 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
               liveTab = untrack(() => opts.tabView.getById(target.tabType, target.tabId))
             }
           }
+          if (!liveTab && target.tabType === TabType.AGENT && opts.locateReplacement) {
+            const replacementId = await opts.locateReplacement(target.tabId, signal)
+            if (isStaleTraversal()) {
+              store.abortStep(epoch)
+              return
+            }
+            if (replacementId && replacementId !== target.tabId) {
+              liveTab = untrack(() => opts.tabView.getById(TabType.AGENT, replacementId))
+              if (!liveTab) {
+                await opts.archivedWorkspaces.loadWorkspaceOfTab(replacementId)
+                if (isStaleTraversal()) {
+                  store.abortStep(epoch)
+                  return
+                }
+                liveTab = untrack(() => opts.tabView.getById(TabType.AGENT, replacementId))
+              }
+              if (liveTab) {
+                store.replaceTabId(target.tabId, liveTab.id, liveTab.workspaceId, liveTab.workerId)
+                if (isStaleTraversal()) {
+                  store.abortStep(epoch)
+                  return
+                }
+              }
+            }
+          }
           if (!liveTab) {
             pruneAndAdvance()
             return
@@ -907,6 +945,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           restoringDepth += 1
           try {
             batch(() => {
+              opts.onBeforeReveal?.()
               if (holdModifierFocus) {
                 activateModifierHold({ kind: 'tab', tabType: liveTab.type, tabId: liveTab.id })
                 opts.revealTab(liveTab, { focusElsewhere: true })
@@ -984,6 +1023,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           restoringDepth += 1
           try {
             batch(() => {
+              opts.onBeforeReveal?.()
               if (holdModifierFocus)
                 activateModifierHold(null)
               else
@@ -1042,6 +1082,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           restoringDepth += 1
           try {
             batch(() => {
+              opts.onBeforeReveal?.()
               if (holdModifierFocus)
                 activateModifierHold(null)
               else
@@ -1093,6 +1134,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     source: NavigationTriggerSource,
     event?: KeyboardEvent | MouseEvent,
   ): boolean => {
+    if (untrack(isNavigationBlocked))
+      return false
     if (source === 'keyboard' || source === 'mouse') {
       const hoveredPane = event?.target instanceof Element
         ? getBrowserPaneForTarget(event.target)
@@ -1115,6 +1158,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     stepDirection(1, source, event)
 
   const jumpToVisit = (visitId: string, source: NavigationTriggerSource = 'popover'): boolean => {
+    if (untrack(isNavigationBlocked))
+      return false
     captureDeparting()
     return executeStep({ visitId }, source, undefined, false)
   }
@@ -1179,6 +1224,15 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
 
   const promoteDraftToTab = (draftId: string, tab: PromotedTabInfo) => {
     store.promoteDraftToTab(draftId, tab)
+  }
+
+  const replaceTabId = (
+    retiredTabId: string,
+    replacementTabId: string,
+    workspaceId: string,
+    workerId?: string,
+  ) => {
+    store.replaceTabId(retiredTabId, replacementTabId, workspaceId, workerId)
   }
 
   const isAutoAckDeferred = (tab: Tab): boolean =>
@@ -1258,6 +1312,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   }
 
   const requestOpenHistoryPopover = () => {
+    if (untrack(isNavigationBlocked))
+      return
     setOpenHistoryPopoverSignal(n => n + 1)
   }
 
@@ -1265,6 +1321,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     canGoBack,
     canGoForward,
     hasAnyHistory,
+    isNavigationBlocked,
     backDestination,
     forwardDestination,
     historyEntries,
@@ -1278,6 +1335,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     recordFileNavigationTarget,
     captureDeparting,
     promoteDraftToTab,
+    replaceTabId,
     isAutoAckDeferred,
     highlightedTileId,
     chatOriginBridge,
