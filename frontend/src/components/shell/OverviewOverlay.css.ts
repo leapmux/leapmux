@@ -55,13 +55,58 @@ export const row = style({
   borderRadius: 'var(--radius-medium)',
 })
 
-export const rowMain = style({ flex: '1 1 16rem', minWidth: 0 })
-export const badge = style({ color: 'var(--muted-foreground)', fontSize: 'var(--text-8)' })
+export const rowMain = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  flex: '1 1 16rem',
+  minWidth: 0,
+})
+
+export const rowHeader = style({
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const rowTitle = style({
+  fontSize: 'var(--text-7)',
+  fontWeight: 'var(--font-semibold)',
+  lineHeight: 'var(--leading-normal)',
+  color: 'var(--foreground)',
+  minWidth: 0,
+})
+
+export const badge = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  padding: '1px var(--space-2)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+  lineHeight: 1.4,
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--muted)',
+  color: 'var(--muted-foreground)',
+  whiteSpace: 'nowrap',
+})
+
 export const stats = style({ display: 'grid', gap: 'var(--space-2)', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))' })
 export const stat = style({
   display: 'grid',
+  gap: 'var(--space-1)',
   padding: 'var(--space-2) var(--space-3)',
   background: 'var(--card)',
   border: '1px solid var(--border)',
   borderRadius: 'var(--radius-medium)',
+})
+
+export const statValue = style({
+  fontSize: 'var(--text-6)',
+  fontWeight: 'var(--font-semibold)',
+  lineHeight: 1.3,
+  fontVariantNumeric: 'tabular-nums',
+  color: 'var(--foreground)',
 })

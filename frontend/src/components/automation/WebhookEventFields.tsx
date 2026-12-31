@@ -98,7 +98,7 @@ export const WebhookEventFields: Component<WebhookEventFieldsProps> = (props) =>
       <Show when={endpoint()} fallback={<p class={styles.note}>Save this webhook event to get its URL.</p>}>
         {value => (
           <LabeledField label="Webhook endpoint URL">
-            <div class={styles.webhookRow}>
+            <div class={styles.webhookEndpointRow}>
               <textarea aria-label="Webhook endpoint URL" class={styles.webhookEndpoint} readonly value={value()} rows={2} />
               <button type="button" class="outline small" onClick={() => void copyEndpoint.copy()}>{copyEndpoint.copied() ? 'Copied' : 'Copy'}</button>
             </div>
@@ -151,11 +151,13 @@ export const WebhookEventFields: Component<WebhookEventFieldsProps> = (props) =>
       </Show>
       <Show when={mailbox() && props.value.signatureHeader.trim()}>
         <div class={styles.webhookRow}>
-          <span>{hasSecret() ? 'Signing secret configured' : 'Signing secret required'}</span>
-          <button type="button" class="outline small" disabled={!canSetSecret() || working()} onClick={() => void changeSecret(false)}>{hasSecret() ? 'Rotate Secret' : 'Generate Secret'}</button>
-          <Show when={hasSecret()}>
-            <button type="button" class="outline small" disabled={!canSetSecret() || working()} onClick={() => void changeSecret(true)}>Clear</button>
-          </Show>
+          <span class={styles.webhookSecretStatus}>{hasSecret() ? 'Signing secret configured' : 'Signing secret required'}</span>
+          <div class={styles.webhookSecretActions}>
+            <button type="button" class="outline small" disabled={!canSetSecret() || working()} onClick={() => void changeSecret(false)}>{hasSecret() ? 'Rotate Secret' : 'Generate Secret'}</button>
+            <Show when={hasSecret()}>
+              <button type="button" class="outline small" disabled={!canSetSecret() || working()} onClick={() => void changeSecret(true)}>Clear</button>
+            </Show>
+          </div>
         </div>
         <Show when={!canSetSecret()}>
           <p class={styles.note}>

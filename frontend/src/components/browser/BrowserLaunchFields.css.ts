@@ -7,16 +7,15 @@ export const profileField = style({
   minWidth: 0,
 })
 
-export const profileHeading = style({
-  display: 'flex',
-  justifyContent: 'space-between',
-  alignItems: 'center',
-  flexWrap: 'wrap',
-  gap: 'var(--space-1)',
+export const manageProfilesButton = style({
+  marginInlineStart: 'auto',
+  flexShrink: 0,
 })
 
 export const profileHint = style({
   margin: 0,
+  fontSize: 'var(--text-8)',
+  lineHeight: 'var(--leading-normal)',
   color: 'var(--muted-foreground)',
 })
 
@@ -24,8 +23,9 @@ const ultraNarrowUrlRow = '(width < 380px)'
 
 export const urlRow = style({
   'display': 'flex',
-  'alignItems': 'flex-end',
+  'alignItems': 'stretch',
   'gap': 'var(--space-2)',
+  'marginBlockStart': 'var(--space-1)',
   'minWidth': 0,
   '@container': {
     [ultraNarrowUrlRow]: {
@@ -35,9 +35,10 @@ export const urlRow = style({
   },
 })
 
-export const urlField = style({
+export const urlInput = style({
   flex: '1 1 auto',
   minWidth: 0,
+  margin: 0,
 })
 
 export const openButton = style({

@@ -150,7 +150,7 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
           </div>
           <div class={css.controls}>
             <PillGroup label="Overview workspace" options={WORKSPACE_CHOICES} selectedKey={props.selection.scope} onSelect={props.onScopeChange} small />
-            <button ref={closeButton} type="button" class="outline" aria-label="Close Overview" onClick={() => props.onClose()}>Esc</button>
+            <button ref={closeButton} type="button" class="outline small" aria-label="Close Overview" onClick={() => props.onClose()}>Esc</button>
           </div>
         </header>
         <div class={css.body}>
@@ -167,16 +167,20 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
                 {row => (
                   <article class={css.row}>
                     <div class={css.rowMain}>
-                      <span class={css.badge}>Working</span>
-                      {' '}
-                      <strong>{`${row.workspaceTitle} · ${row.tab.title || 'Agent'}`}</strong>
-                      {' '}
-                      <span class={css.subtext}>{[row.tab.agentProvider === undefined ? '' : agentProviderLabel(row.tab.agentProvider), row.role, row.added || row.deleted ? `+${row.added ?? 0} −${row.deleted ?? 0}` : ''].filter(Boolean).join(' · ')}</span>
-                      <p class={css.subtext}>{[row.todoTotal > 0 && `Todo ${row.todoCompleted}/${row.todoTotal}`, row.todoCurrent, row.branch, row.background > 0 && pluralize(row.background, 'background task')].filter(Boolean).join(' · ')}</p>
+                      <div class={css.rowHeader}>
+                        <span class={css.badge}>Working</span>
+                        <strong class={css.rowTitle}>{`${row.workspaceTitle} · ${row.tab.title || 'Agent'}`}</strong>
+                        <Show when={[row.tab.agentProvider === undefined ? '' : agentProviderLabel(row.tab.agentProvider), row.role, row.added || row.deleted ? `+${row.added ?? 0} −${row.deleted ?? 0}` : ''].filter(Boolean).join(' · ')}>
+                          {meta => <span class={css.subtext}>{meta()}</span>}
+                        </Show>
+                      </div>
+                      <Show when={[row.todoTotal > 0 && `Todo ${row.todoCompleted}/${row.todoTotal}`, row.todoCurrent, row.branch, row.background > 0 && pluralize(row.background, 'background task')].filter(Boolean).join(' · ')}>
+                        {detail => <p class={css.subtext}>{detail()}</p>}
+                      </Show>
                     </div>
                     <div class={css.controls}>
-                      <button type="button" class="outline" onClick={() => props.onInterrupt(row.tab)}>Interrupt</button>
-                      <button type="button" class="outline" onClick={() => props.onJump(row.tab)}>Jump to Tab</button>
+                      <button type="button" class="outline small" onClick={() => props.onInterrupt(row.tab)}>Interrupt</button>
+                      <button type="button" class="outline small" onClick={() => props.onJump(row.tab)}>Jump to Tab</button>
                     </div>
                   </article>
                 )}
@@ -193,19 +197,19 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
                 <>
                   <div class={css.stats}>
                     <div class={css.stat}>
-                      <strong>{result().turnsFinished}</strong>
+                      <strong class={css.statValue}>{result().turnsFinished}</strong>
                       <span class={css.subtext}>Turns finished</span>
                     </div>
                     <div class={css.stat}>
-                      <strong>{`${result().todosCompleted} / ${result().todos}`}</strong>
+                      <strong class={css.statValue}>{`${result().todosCompleted} / ${result().todos}`}</strong>
                       <span class={css.subtext}>Todos completed</span>
                     </div>
                     <div class={css.stat}>
-                      <strong>{`${result().automationRuns} (${result().failedAutomationRuns} failed)`}</strong>
+                      <strong class={css.statValue}>{`${result().automationRuns} (${result().failedAutomationRuns} failed)`}</strong>
                       <span class={css.subtext}>Automation runs</span>
                     </div>
                     <div class={css.stat}>
-                      <strong>{usd.format(Number(result().costUsdMicros) / 1_000_000)}</strong>
+                      <strong class={css.statValue}>{usd.format(Number(result().costUsdMicros) / 1_000_000)}</strong>
                       <span class={css.subtext}>{`Usage (${number.format(result().tokens)} ${result().tokens === 1n ? 'token' : 'tokens'})`}</span>
                     </div>
                   </div>
@@ -216,7 +220,7 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
                     {row => (
                       <article class={css.row}>
                         <div class={css.rowMain}>
-                          <strong>{[props.workspaceTitle?.(row.workspaceId), row.title || 'Agent'].filter(Boolean).join(' · ')}</strong>
+                          <strong class={css.rowTitle}>{[props.workspaceTitle?.(row.workspaceId), row.title || 'Agent'].filter(Boolean).join(' · ')}</strong>
                           <p class={css.subtext}>
                             {[
                               row.turnsFinished > 0 && `${pluralize(row.turnsFinished, 'turn')} finished`,
@@ -241,7 +245,7 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
                     {run => (
                       <article class={css.row}>
                         <div class={css.rowMain}>
-                          <strong>{run.automationName}</strong>
+                          <strong class={css.rowTitle}>{run.automationName}</strong>
                           <p class={css.subtext}>{run.summary}</p>
                         </div>
                         <Show when={run.endedAt ?? run.startedAt}>

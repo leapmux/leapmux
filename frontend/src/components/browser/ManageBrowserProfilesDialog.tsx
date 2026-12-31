@@ -43,7 +43,7 @@ export const ManageBrowserProfilesDialog: Component<{
       <section class={styles.content}>
         <p class={styles.description}>Keep cookies and sign-ins on this Worker. Each profile can be open in one tab at a time.</p>
         <form
-          class={styles.row}
+          class={styles.createRow}
           onSubmit={(event) => {
             event.preventDefault()
             event.stopPropagation()
@@ -67,8 +67,8 @@ export const ManageBrowserProfilesDialog: Component<{
                   fallback={(
                     <>
                       <div class={styles.details}>
-                        <strong>{profile.name}</strong>
-                        <span class={styles.description}>{profile.activeTabId ? 'In use' : 'Idle'}</span>
+                        <strong class={styles.profileName}>{profile.name}</strong>
+                        <span class={styles.profileStatus}>{profile.activeTabId ? 'In use' : 'Idle'}</span>
                       </div>
                       <button
                         type="button"

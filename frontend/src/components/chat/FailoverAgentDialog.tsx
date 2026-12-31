@@ -126,7 +126,7 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
     <Dialog title="Failover to Another Agent" class={css.dialog} busy={busy()} onClose={props.onClose} data-testid="failover-agent-dialog">
       <form onSubmit={submitForm}>
         <section class={css.fields}>
-          <p>Replace this agent in place while keeping its tile, role, shared memory, and child tabs.</p>
+          <p class={css.subtitle}>Replace this agent in place while keeping its tile, role, shared memory, and child tabs.</p>
           <dl class={css.details}>
             <dt class={css.label}>Current tab</dt>
             <dd class={css.value}><strong>{currentTab()}</strong></dd>
@@ -135,17 +135,18 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
             <dt class={css.label}>Pending on this attempt</dt>
             <dd class={css.value}>{`${props.pendingInputCount} ${props.pendingInputCount === 1 ? 'message' : 'messages'}`}</dd>
           </dl>
-          <div>
-            <span>Target agent</span>
-            <OptionalAgentChoices
-              choices={choices()}
-              onChange={changeChoices}
-              workerId={workerId}
-              machine={chooser}
-              disabled={busy()}
-              testIdPrefix="failover"
-            />
-          </div>
+          <LabeledField label="Target agent">
+            <div class={css.targetChoices}>
+              <OptionalAgentChoices
+                choices={choices()}
+                onChange={changeChoices}
+                workerId={workerId}
+                machine={chooser}
+                disabled={busy()}
+                testIdPrefix="failover"
+              />
+            </div>
+          </LabeledField>
           <Show when={startupGroups().length > 0 || extraGroups().length > 0}>
             <LaunchOptionsToggle open={optionsOpen()} onOpenChange={setOptionsOpen} hasError={false} defaultHint="Agent startup options" controlsId={optionsId} overrides={[]} />
             <LaunchOptionsPanel open={optionsOpen()} id={optionsId}>
@@ -167,10 +168,15 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
               </For>
             </LaunchOptionsPanel>
           </Show>
-          <label>
-            Handoff note (optional)
-            <textarea class={css.note} value={note()} disabled={busy()} onInput={event => edit(() => setNote(event.currentTarget.value))} />
-          </label>
+          <LabeledField label="Handoff note (optional)">
+            <textarea
+              aria-label="Handoff note (optional)"
+              class={css.note}
+              value={note()}
+              disabled={busy()}
+              onInput={event => edit(() => setNote(event.currentTarget.value))}
+            />
+          </LabeledField>
           <NoticeBox>LeapMux starts the replacement first and keeps the previous transcript. Inputs that depend on the previous agent session stay with that attempt.</NoticeBox>
           <Show when={failure()}>{error => <div role="alert">{error()}</div>}</Show>
         </section>

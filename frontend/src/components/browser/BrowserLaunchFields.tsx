@@ -251,27 +251,26 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
     >
       <form aria-label="Open browser" class={launcherStyles.form} onSubmit={handleSubmit}>
         <div data-testid="new-browser-tab-dialog" class={launcherStyles.card}>
-          <div class={styles.urlRow}>
-            <div class={styles.urlField}>
-              <LabeledField label="URL" error={urlError()} errorId={urlErrorId}>
-                <input
-                  type="text"
-                  aria-label="URL"
-                  aria-invalid={urlError() !== null}
-                  {...(urlError() !== null
-                    ? { 'aria-describedby': urlErrorId }
-                    : {})}
-                  placeholder="http://localhost:5173 (empty opens a blank page)"
-                  autocomplete="off"
-                  spellcheck={false}
-                  value={form.url}
-                  onInput={e => edit({ url: e.currentTarget.value })}
-                  data-testid="new-browser-tab-url"
-                />
-              </LabeledField>
+          <LabeledField label="URL" error={urlError()} errorId={urlErrorId}>
+            <div class={styles.urlRow}>
+              <input
+                type="text"
+                class={styles.urlInput}
+                aria-label="URL"
+                aria-invalid={urlError() !== null}
+                {...(urlError() !== null
+                  ? { 'aria-describedby': urlErrorId }
+                  : {})}
+                placeholder="http://localhost:5173 (empty opens a blank page)"
+                autocomplete="off"
+                spellcheck={false}
+                value={form.url}
+                onInput={e => edit({ url: e.currentTarget.value })}
+                data-testid="new-browser-tab-url"
+              />
+              <button type="submit" class={styles.openButton} disabled={submitDisabled()}>Open</button>
             </div>
-            <button type="submit" class={styles.openButton} disabled={submitDisabled()}>Open</button>
-          </div>
+          </LabeledField>
           <div class={styles.endpointRow}>
             <LabeledField label="Run the browser on">
               <SelectMenu
@@ -324,22 +323,32 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
             </div>
           </Show>
           <div class={styles.profileField}>
-            <div class={styles.profileHeading}>
-              <span>Browser profile</span>
-              <button type="button" class="ghost small" disabled={!known(hostWorkerId())} onClick={() => setManageProfilesOn(hostWorkerId())}>Manage Profiles…</button>
-            </div>
-            <SelectMenu
-              ariaLabel="Browser profile"
-              value={profileId()}
-              onChange={id => edit({ profileId: id })}
-              options={profileOptions()}
-              emptyLabel="No profiles available"
-              placeholder="Temporary session"
-              {...(props.onPickerClose === undefined
-                ? {}
-                : { onClose: props.onPickerClose })}
-              data-testid="new-browser-tab-profile"
-            />
+            <LabeledField
+              label="Browser profile"
+              actions={(
+                <button
+                  type="button"
+                  class={`ghost small ${styles.manageProfilesButton}`}
+                  disabled={!known(hostWorkerId())}
+                  onClick={() => setManageProfilesOn(hostWorkerId())}
+                >
+                  Manage Profiles…
+                </button>
+              )}
+            >
+              <SelectMenu
+                ariaLabel="Browser profile"
+                value={profileId()}
+                onChange={id => edit({ profileId: id })}
+                options={profileOptions()}
+                emptyLabel="No profiles available"
+                placeholder="Temporary session"
+                {...(props.onPickerClose === undefined
+                  ? {}
+                  : { onClose: props.onPickerClose })}
+                data-testid="new-browser-tab-profile"
+              />
+            </LabeledField>
             <p class={styles.profileHint}>Persistent profiles keep cookies and sign-ins between restarts. Open each profile in one tab at a time.</p>
           </div>
         </div>

@@ -1,4 +1,5 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
+import { fieldTrigger } from '~/components/common/SelectMenu.css'
 
 export const section = style({
   display: 'flex',
@@ -38,7 +39,12 @@ export const workerPicker = style({
 })
 
 export const primaryAction = style({
-  marginInlineStart: 'auto',
+  'marginInlineStart': 'auto',
+  '@media': {
+    '(max-width: 560px)': {
+      marginInlineStart: 0,
+    },
+  },
 })
 
 export const cardList = style({
@@ -104,11 +110,16 @@ export const rowError = style({
 })
 
 export const rowActions = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  justifyContent: 'flex-end',
+  'display': 'flex',
+  'flexWrap': 'wrap',
+  'alignItems': 'center',
+  'gap': 'var(--space-2)',
+  'justifyContent': 'flex-end',
+  '@media': {
+    '(max-width: 560px)': {
+      justifyContent: 'flex-start',
+    },
+  },
 })
 
 export const badge = style({
@@ -185,6 +196,13 @@ export const field = style({
   minWidth: 0,
 })
 
+// `field` owns the label-to-control gap, and `workerPicker` sits inline beside `primaryAction`.
+// Remove `fieldTrigger`'s top margin so `SelectMenu` shares the exact vertical alignment and height
+// of `PillGroup` and sibling buttons.
+globalStyle(`${field} .${fieldTrigger}, ${workerPicker} .${fieldTrigger}`, {
+  marginBlockStart: 0,
+})
+
 export const fieldFull = style({
   gridColumn: '1 / -1',
 })
@@ -207,9 +225,14 @@ export const checksGroup = style({
 })
 
 export const checksRow = style({
-  display: 'flex',
-  flexWrap: 'wrap',
-  gap: 'var(--space-2) var(--space-4)',
+  'display': 'grid',
+  'gridTemplateColumns': 'repeat(2, minmax(0, 1fr))',
+  'gap': 'var(--space-2) var(--space-4)',
+  '@media': {
+    '(max-width: 560px)': {
+      gridTemplateColumns: 'minmax(0, 1fr)',
+    },
+  },
 })
 
 export const checkLabel = style({
@@ -220,6 +243,12 @@ export const checkLabel = style({
   color: 'var(--foreground)',
   cursor: 'pointer',
   margin: 0,
+})
+
+globalStyle(`${checkLabel} code`, {
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.2,
+  padding: '1px var(--space-1)',
 })
 
 export const dialogFooter = style({
