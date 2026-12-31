@@ -6,11 +6,14 @@ import type {
   MentionCategoryFilter,
 } from '../types'
 import type { FindFilesResponse } from '~/generated/proto/leapmux/v1/file_pb'
+import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { MentionKind } from '~/lib/mentions/mentionUri'
 import { create } from '@bufbuild/protobuf'
 import { onCleanup } from 'solid-js'
 import { workerFile } from '~/api/workerRpc'
+import { collectSearchStream, streamSearchArtifacts, streamSearchAutomations, streamSearchMemory } from '~/api/workerSearch'
 import { FindFilesRequestSchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { SearchResultMode, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
 import { formatLeapMuxMentionHref, formatMentionMarkdown, mentionDisplayLabel } from '~/lib/mentions/mentionUri'
 import { basename, detectFlavor, isFilesystemPath, resolvePath, toPosixSeparators } from '~/lib/paths'
 import { fuzzyRank } from '../fuzzyRank'
@@ -56,6 +59,51 @@ export function setFindFilesRpcForTests(rpc?: FindFilesRpc): void {
   findFilesRpc = rpc ?? ((workerId, req, opts) => workerFile.findFiles(workerId, req, opts))
 }
 
+type ContentDomain = 'artifact' | 'memory' | 'automation'
+type ContentSearch = (domain: ContentDomain, workerId: string, query: string, signal?: AbortSignal) => Promise<readonly SearchHit[]>
+
+/** The largest number of content matches of one domain. A longer list belongs in Global Search. */
+const MAX_CONTENT_HITS = 8
+
+const searchContent: ContentSearch = async (domain, workerId, rawQuery, signal) => {
+  const common = { rawQuery, sort: SearchSort.BEST, resultMode: SearchResultMode.RANKED, limit: MAX_CONTENT_HITS }
+  const stream = domain === 'artifact'
+    ? streamSearchArtifacts(workerId, { common }, signal)
+    : domain === 'memory'
+      ? streamSearchMemory(workerId, { common, includeRoles: true }, signal)
+      : streamSearchAutomations(workerId, { common }, signal)
+  return (await collectSearchStream(stream, undefined, signal)).hits
+}
+let contentSearch = searchContent
+
+export function setContentSearchForTests(search?: ContentSearch): void {
+  contentSearch = search ?? searchContent
+}
+
+/** The entity of a content match, or undefined for a match that no mention can address. */
+function entityOfHit(hit: SearchHit, workerId: string): CompletionMentionEntity | undefined {
+  const { target, title } = hit
+  const detail = hit.snippet.map(segment => segment.text).join('').replace(/\s+/g, ' ').trim() || undefined
+  const entity = (kind: MentionKind, id: string, rest: Partial<CompletionMentionEntity> = {}) =>
+    id ? { kind, id, label: title || id, detail, ...rest } : undefined
+  switch (target.case) {
+    case 'artifact':
+      return target.value.isGroup
+        ? entity('artifact-group', target.value.groupId, { workerId })
+        : entity('artifact', target.value.artifactId, { workerId, params: { rev: target.value.revisionId || undefined } })
+    case 'memory':
+      if (target.value.isInstruction)
+        return undefined
+      return target.value.isRole
+        ? entity('role', target.value.entryId.replace(/^role:/, ''))
+        : entity('memory', target.value.entryId)
+    case 'automation':
+      return entity('automation', target.value.automationId, { workerId })
+    default:
+      return undefined
+  }
+}
+
 function categoryForKind(kind: MentionKind): Exclude<MentionCategoryFilter, 'all'> {
   switch (kind) {
     case 'file':
@@ -80,6 +128,25 @@ function categoryForKind(kind: MentionKind): Exclude<MentionCategoryFilter, 'all
     case 'worktree':
       return 'branches'
   }
+}
+
+const KIND_BADGES: Readonly<Record<MentionKind, string>> = {
+  'file': 'File',
+  'dir': 'Folder',
+  'tab': 'Tab',
+  'agent': 'Agent',
+  'terminal': 'Terminal',
+  'browser': 'Browser',
+  'worker': 'Worker',
+  'workspace': 'Workspace',
+  'artifact': 'Artifact',
+  'artifact-group': 'Artifact Group',
+  'automation': 'Automation',
+  'memory': 'Memory',
+  'role': 'Role',
+  'skill': 'Skill',
+  'branch': 'Branch',
+  'worktree': 'Worktree',
 }
 
 function isDurableMentionKind(kind: MentionKind): boolean {
@@ -138,7 +205,7 @@ function buildMentionItem(
     trigger: 'mention',
     label: displayLabel,
     detail: mentionDetail(entity),
-    badge: entity.badge ?? entity.kind,
+    badge: entity.badge ?? KIND_BADGES[entity.kind],
     iconKind: entity.kind,
     insertText: `${insertText} `,
     insertMention: inCommandArgs
@@ -157,6 +224,10 @@ function buildMentionItem(
 
 const MAX_MENTION_RESULTS = 40
 export const FIND_FILES_DEBOUNCE_MS = 80
+/** A content search costs the Worker more than a search of the file names, so it waits for a longer pause. */
+export const CONTENT_SEARCH_DEBOUNCE_MS = 200
+/** Below each match of a name, and above a description that only has the letters of the query. */
+const CONTENT_MATCH_SCORE = 700
 
 function waitForDebounce(ms: number, signal?: AbortSignal): Promise<boolean> {
   if (ms <= 0)
@@ -200,6 +271,8 @@ export async function resolveMentionCompletions(
       candidates.push({ item, score })
     }
   }
+  /** The loaded entities that match by name, so that a content match does not repeat them. */
+  const named = new Set<string>()
   let statusNote: string | undefined
 
   // 1. Local shell entities (tabs, workspaces, workers, memory, roles, branches, artifacts, automations).
@@ -235,6 +308,7 @@ export async function resolveMentionCompletions(
       score += isDurableMentionKind(entity.kind) ? 350 : -100
     }
 
+    named.add(`${entity.kind}:${entity.id}`)
     add({
       score,
       item: buildMentionItem(entity, score, indices, inCommandArgs),
@@ -284,7 +358,7 @@ export async function resolveMentionCompletions(
                 id: cmd.name,
                 label: `/${cmd.name}`,
                 detail: cmd.description || undefined,
-                badge: cmd.sourceLabel || 'skill',
+                badge: cmd.sourceLabel || undefined,
               },
               score,
               indices,
@@ -342,7 +416,6 @@ export async function resolveMentionCompletions(
                     label: entry.path,
                     params: root ? { dir: toPosixSeparators(root), worker: target.workerId } : undefined,
                     detail: root ?? (entry.isChanged ? 'Modified' : undefined),
-                    badge: entry.isDir ? 'dir' : 'file',
                   },
                   score,
                   entry.matchIndices,
@@ -360,6 +433,47 @@ export async function resolveMentionCompletions(
     }
   }
 
-  await Promise.all([loadSkills().then(publish), loadFiles().then(publish)])
+  // 4. Artifacts, memory, roles, and Automations by their content, from the search index of the
+  // target's Worker. It also finds an artifact that no tab shows. The other Workers have their own index.
+  const loadContent = async () => {
+    const domains = ([
+      ['artifact', ['artifact', 'artifact-group']],
+      ['memory', ['memory', 'role']],
+      ['automation', ['automation']],
+    ] as const).filter(([, kinds]) => kinds.some(kind =>
+      scopeMatchesKind(scope, kind) && (category === 'all' || categoryForKind(kind) === category)))
+    // One character matches too much, and a query without a letter or a digit matches nothing.
+    if (!target.workerId || target.workerOnline === false || domains.length === 0
+      || Array.from(query).length < 2 || !/[\p{L}\p{N}]/u.test(query)
+      || !await waitForDebounce(CONTENT_SEARCH_DEBOUNCE_MS, opts.signal)) {
+      return
+    }
+    const { workerId } = target
+    const known = new Map(localEntities.map(entity => [`${entity.kind}:${entity.id}`, entity]))
+    await Promise.all(domains.map(async ([domain]) => {
+      try {
+        const hits = await contentSearch(domain, workerId, query, opts.signal)
+        hits.forEach((hit, index) => {
+          const found = entityOfHit(hit, workerId)
+          if (!found || !scopeMatchesKind(scope, found.kind))
+            return
+          const key = `${found.kind}:${found.id}`
+          if (named.has(key))
+            return
+          // An open artifact keeps the version that its tab shows.
+          const entity = { ...found, ...known.get(key), detail: found.detail }
+          const score = CONTENT_MATCH_SCORE - index
+            + (opts.prioritizeDurableMentions ? (isDurableMentionKind(entity.kind) ? 350 : -100) : 0)
+          add({ score, item: buildMentionItem(entity, score, undefined, inCommandArgs) })
+        })
+        publish()
+      }
+      catch {
+        // The matches of the names stay usable without the search index.
+      }
+    }))
+  }
+
+  await Promise.all([loadSkills().then(publish), loadFiles().then(publish), loadContent()])
   return result()
 }

@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
+source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -18,6 +18,7 @@ Der Composer ist das Nachrichtenfeld unter dem Chat. Geben Sie Ihre Nachricht ei
 - Wenn Sie mit `Enter` allein senden möchten, öffnen Sie das Menü **+** des Composers und schalten Sie **Send with ⌘⏎** aus (**Send with Ctrl+⏎** unter Windows und Linux). Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tastenkombinationen des Composers auf.
 - Eine Nachricht, die mit `/` beginnt, führt einen Befehl des Agents aus. Zwei Befehle funktionieren bei jedem Agent: `/clear` startet im selben Tab eine neue Sitzung mit leerem Kontext, und `/compact` weist den Agent an, die Unterhaltung zusammenzufassen, um Kontext freizugeben. Die früheren Nachrichten bleiben im Chat erhalten.
 - Geben Sie `/`, `$` (bei Agents, die es verwenden, zum Beispiel Codex), `@`, `:` oder `&` im Composer ein, um die Autovervollständigung für Skills, Workspace-Elemente und Dateien, Emoji-Shortcodes und Unicode-Zeichen zu öffnen. Sie können auch `⇧⌘P` / `Ctrl+Shift+P` drücken und `/` eingeben, um in der Befehlspalette einen Skill zu suchen und vorzubereiten oder auszuführen.
+- `@` findet einen Tab, einen Workspace oder eine Datei anhand des Namens. Ab zwei Zeichen [durchsucht](/docs/workspace/search/) es auch den Inhalt der Artefakte, des gemeinsamen Gedächtnisses und der Automatisierungen auf dem Worker des Agents.
 - Um ein Emoji einzufügen, drücken Sie `⇧⌘.` / `Ctrl+Shift+.` oder wählen Sie in der Befehlspalette **Insert Emoji** aus. Für ein Unicode-Zeichen drücken Sie `⌥⌘.` / `Ctrl+Alt+.` oder wählen **Insert Unicode Character** aus.
 - In einem Chat oder einem Agent-Entwurf können Sie auch `/emoji` oder `/unicode` aus den Vorschlägen für Slash-Befehle auswählen. Wenn der Agent einen gleichnamigen Skill anbietet, hat der Skill Vorrang. Öffnen Sie die Zeichenauswahl dann mit dem Tastenkürzel oder dem Befehl in der Befehlspalette.
 - Wechseln Sie in der Zeichenauswahl zwischen **Emoji** und **Unicode**. Durchsuchen Sie eine Kategorie oder suchen Sie nach einem Namen. Bei Unicode können Sie auch einen Codepunkt wie `U+2192` oder eine HTML-Zeichenentität wie `&middot;` eingeben. Klicken Sie auf einen Treffer oder drücken Sie `Enter`, um das Zeichen an der Cursorposition einzufügen oder den markierten Text zu ersetzen. Der gewählte Hautton gilt sowohl für die Zeichenauswahl als auch für die Vorschläge zu Emoji-Shortcodes.

@@ -263,6 +263,17 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await page.getByTestId('composer-plus-popover').getByRole('menuitemcheckbox', { name: /^Send with / }).click()
   })
 
+  test('mentions a memory entry by a word deep in its text', async ({ page, completionSession: _session, leapmuxServer }) => {
+    // The shell compares only the title and the start of the text, so the search index must find this word.
+    await addMemoryEntryViaAPI(leapmuxServer, 'Ledger export', `${'The export runs each night after the books close. '.repeat(4)}Quarantined rows need a manual check.`)
+    const editor = await focusComposer(page)
+    await page.keyboard.type('@quarantine')
+    const option = page.getByTestId('completion-popover').getByRole('option', { name: /Ledger export/ })
+    await expect(option).toContainText('Quarantined rows')
+    await option.click()
+    await expect(editor.locator('[data-leapmux-mention="memory"]')).toContainText('Ledger export')
+  })
+
   test('scrolls two-line completion rows without compressing the text or hiding the keyboard hints', async ({ page, completionSession: _session }) => {
     const editor = await focusComposer(page)
     await page.keyboard.type(':sm')

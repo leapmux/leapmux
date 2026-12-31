@@ -3,7 +3,7 @@ title: "Conversar com um agente"
 description: "Envie mensagens e arquivos a um agente, interrompa o turno, leia diffs e chamadas de ferramentas, acompanhe objetivos e subagentes e mude o modelo."
 type: docs
 weight: 2
-source_blob: 13f919d5dc1435a280f53270569782a5509b5b73
+source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
 ---
 
 Esta página mostra como enviar mensagens e arquivos a um agente, como interrompê-lo, como ler o trabalho dele e como mudar as configurações dele.
@@ -18,6 +18,7 @@ O composer é a caixa de mensagem abaixo do chat. Digite a sua mensagem e pressi
 - Para enviar apenas com `Enter`, abra o menu **+** do composer e desative **Send with ⌘⏎** (**Send with Ctrl+⏎** no Windows e no Linux). A página [Atalhos de teclado](/docs/preferences/keyboard-shortcuts/) lista todas as teclas do composer.
 - Uma mensagem que começa com `/` roda um comando do agente. Dois comandos funcionam em todos os agentes: `/clear` inicia uma nova sessão na mesma aba, com o contexto vazio, e `/compact` pede ao agente que resuma a conversa para liberar contexto. O chat mantém as mensagens anteriores.
 - Digite `/`, `$` (nos agentes que usam esse prefixo, como o Codex), `@`, `:` ou `&` no composer para abrir o preenchimento automático de skills, elementos e arquivos do workspace, códigos curtos de emoji e caracteres Unicode. Você também pode pressionar `⇧⌘P` / `Ctrl+Shift+P` e digitar `/` para encontrar e preparar ou rodar uma skill pela paleta de comandos.
+- `@` encontra uma aba, um workspace ou um arquivo pelo nome. A partir de dois caracteres, também [pesquisa](/docs/workspace/search/) o conteúdo dos artefatos, da memória compartilhada e das automações no Worker do agente.
 - Para inserir um emoji, pressione `⇧⌘.` / `Ctrl+Shift+.` ou escolha **Insert Emoji** na paleta de comandos. Para inserir um caractere Unicode, pressione `⌥⌘.` / `Ctrl+Alt+.` ou escolha **Insert Unicode Character**.
 - Em um chat ou rascunho de agente, você também pode selecionar `/emoji` ou `/unicode` no preenchimento automático de comandos de barra. Se o agente oferecer uma skill com o mesmo nome, a skill terá prioridade. Nesse caso, para abrir o seletor, use o atalho ou o comando da paleta de comandos.
 - No seletor, alterne entre **Emoji** e **Unicode**. Explore uma categoria ou pesquise pelo nome. Para caracteres Unicode, você também pode digitar um ponto de código, como `U+2192`, ou uma entidade, como `&middot;`. Clique em um resultado ou pressione `Enter` para inserir o caractere na posição do cursor ou substituir a seleção. O seletor e as sugestões de códigos curtos de emoji usam o mesmo tom de pele que você escolheu.

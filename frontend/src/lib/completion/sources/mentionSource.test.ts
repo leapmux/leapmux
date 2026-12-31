@@ -1,16 +1,21 @@
 import type { FindFilesResponse } from '~/generated/proto/leapmux/v1/file_pb'
 import { create } from '@bufbuild/protobuf'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FindFilesResponseSchema, FoundFileEntrySchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { SearchHitSchema } from '~/generated/proto/leapmux/v1/search_pb'
 import { deferred } from '~/test-support/async'
 import {
+  CONTENT_SEARCH_DEBOUNCE_MS,
   resolveMentionCompletions,
   setCompletionMentionsProviderForTests,
+  setContentSearchForTests,
   setFindFilesRpcForTests,
 } from './mentionSource'
 
 describe('mentionSource', () => {
+  beforeEach(() => setContentSearchForTests(async () => []))
   afterEach(() => {
+    setContentSearchForTests(undefined)
     vi.useRealTimers()
     setCompletionMentionsProviderForTests(undefined)
     setFindFilesRpcForTests(undefined)
@@ -173,12 +178,109 @@ describe('mentionSource', () => {
     // No FindFiles RPC should have fired before the debounce window elapses.
     expect(rpc).toHaveBeenCalledTimes(0)
 
-    await vi.advanceTimersByTimeAsync(120)
+    await vi.advanceTimersByTimeAsync(CONTENT_SEARCH_DEBOUNCE_MS)
     const [r1, r2, r3] = await Promise.all([p1, p2, p3])
     expect(rpc).toHaveBeenCalledTimes(1)
     expect(rpc.mock.calls[0]![1].query).toBe('auth')
     expect(r1.items).toEqual([])
     expect(r2.items).toEqual([])
     expect(r3.items.map(i => i.label)).toEqual(['src/auth.ts'])
+  })
+})
+
+describe('content matches of mentions', () => {
+  type Target = Parameters<typeof create<typeof SearchHitSchema>>[1] extends infer T ? NonNullable<T> extends { target?: infer U } ? U : never : never
+  const hit = (title: string, target: Target, text = `The body of ${title}`) =>
+    create(SearchHitSchema, { title, snippet: [{ text: 'The  ', matched: false }, { text, matched: true }], target })
+  const artifact = hit('Billing plan', { case: 'artifact', value: { artifactId: 'art', revisionId: 'r2' } })
+  const memory = hit('Release rules', { case: 'memory', value: { entryId: 'mem' } })
+  const role = hit('Reviewer', { case: 'memory', value: { entryId: 'role:rev', isRole: true } })
+  const automation = hit('Nightly', { case: 'automation', value: { automationId: 'auto' } })
+  const search = vi.fn(async (domain: string) => domain === 'artifact' ? [artifact] : domain === 'memory' ? [memory, role] : [automation])
+  const target = { workerId: 'wk' }
+  const resolve = (query: string, options: { scope?: string, category?: 'all' | 'memory' | 'tabs' | 'files', target?: Parameters<typeof resolveMentionCompletions>[1] } = {}) =>
+    resolveMentionCompletions(
+      { trigger: 'mention', prefix: '@', query, from: 0, to: query.length + 1, ...(options.scope && { scope: options.scope }) },
+      options.target ?? target,
+      { category: options.category ?? 'all' },
+    )
+
+  beforeEach(() => {
+    search.mockClear()
+    setContentSearchForTests(search)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    setContentSearchForTests(undefined)
+    setCompletionMentionsProviderForTests(undefined)
+  })
+
+  it('finds entities that the shell did not load, with an address and the text around the match', async () => {
+    const { items } = await resolve('idempotent')
+    expect(items.map(item => item.insertMention?.href)).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^leapmux:artifact\/art,.*rev=r2/),
+      'leapmux:memory/mem',
+      'leapmux:role/rev',
+      expect.stringMatching(/^leapmux:automation\/auto,worker=wk/),
+    ]))
+    expect(items.find(item => item.label === 'Billing plan')).toMatchObject({ detail: 'The The body of Billing plan', badge: 'Artifact' })
+  })
+
+  it('ranks a name above a content match and shows each entity once', async () => {
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem', label: 'Release rules' },
+      { kind: 'agent', id: 'a', label: 'Release agent' },
+      { kind: 'artifact', id: 'art', label: 'Plan of the open tab', workerId: 'wk', params: { rev: 'r1' } },
+    ])
+    const { items } = await resolve('release')
+    expect(items.slice(0, 2).map(item => item.label).toSorted()).toEqual(['Release agent', 'Release rules'])
+    expect(items.filter(item => item.iconKind === 'memory')).toHaveLength(1)
+    const open = items.filter(item => item.iconKind === 'artifact')
+    expect(open).toHaveLength(1)
+    expect(open[0]).toMatchObject({ label: 'Plan of the open tab', insertMention: { href: expect.stringContaining('rev=r1') } })
+  })
+
+  it.each([
+    [{ scope: 'memory' }, ['memory'], ['memory']],
+    [{ scope: 'role' }, ['memory'], ['role']],
+    [{ scope: 'artifact' }, ['artifact'], ['artifact']],
+    [{ scope: 'file' }, [], []],
+    [{ category: 'memory' }, ['memory'], ['memory', 'role']],
+    [{ category: 'tabs' }, ['artifact', 'automation'], ['artifact', 'automation']],
+    [{ category: 'files' }, [], []],
+  ] as const)('searches only what %j can show', async (options, domains, kinds) => {
+    const { items } = await resolve('plan', options)
+    expect(search.mock.calls.map(call => call[0])).toEqual(domains)
+    expect(items.map(item => item.iconKind).toSorted()).toEqual(kinds)
+  })
+
+  it('sends no search for a short query, a sign, an offline Worker, or no Worker', async () => {
+    await resolve('p')
+    await resolve('--')
+    await resolve('plan', { target: { workerId: 'wk', workerOnline: false } })
+    await resolve('plan', { target: {} })
+    expect(search).not.toHaveBeenCalled()
+    await resolve('검색')
+    expect(search).toHaveBeenCalled()
+  })
+
+  it('leaves out instructions and keeps the other matches when one search fails', async () => {
+    setContentSearchForTests(async (domain) => {
+      if (domain === 'artifact')
+        throw new Error('no index')
+      return domain === 'memory' ? [hit('Instructions', { case: 'memory', value: { entryId: 'instructions:user', isInstruction: true } }), memory] : []
+    })
+    expect((await resolve('plan')).items.map(item => item.label)).toEqual(['Release rules'])
+  })
+
+  it('waits for a pause and stops when the user types on', async () => {
+    vi.useFakeTimers()
+    const abort = new AbortController()
+    const result = resolveMentionCompletions({ trigger: 'mention', prefix: '@', query: 'pla', from: 0, to: 4 }, target, { category: 'memory', signal: abort.signal })
+    await vi.advanceTimersByTimeAsync(CONTENT_SEARCH_DEBOUNCE_MS - 1)
+    abort.abort()
+    await vi.advanceTimersByTimeAsync(CONTENT_SEARCH_DEBOUNCE_MS)
+    await result
+    expect(search).not.toHaveBeenCalled()
   })
 })
