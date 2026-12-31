@@ -29,6 +29,7 @@ import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
 import { WorkerMemoryService } from '~/generated/proto/leapmux/v1/memory_pb'
 import { WorkerNotificationChannelService } from '~/generated/proto/leapmux/v1/notification_channels_pb'
+import { WorkerSearchService } from '~/generated/proto/leapmux/v1/search_pb'
 import { SshHostService } from '~/generated/proto/leapmux/v1/ssh_pb'
 import { WorkerTerminalService } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
@@ -481,6 +482,9 @@ export const workerNotificationChannel = createWorkerServiceClient(WorkerNotific
 
 /** Tab payloads, which only the E2EE channel carries: the hub never sees a path. */
 export const workerPrivate = createWorkerServiceClient(WorkerPrivateService)
+
+/** Unary search index health and management RPCs on a Worker. */
+export const workerSearch = createWorkerServiceClient(WorkerSearchService)
 
 /** SSH host management supervised on a gateway Worker over the E2EE channel. */
 export const workerSshHost = createWorkerServiceClient(SshHostService)

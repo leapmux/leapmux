@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { canSatisfyWhen } from './context'
 import { COMMAND_DEFAULT_WHEN, CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
+import { mergeKeybindings } from './keybindings'
 
 const ALL_DEFAULTS = [
   ...CORE_KEYBINDINGS,
@@ -165,7 +166,6 @@ describe('default keybindings', () => {
       seen.set(slot, b.command)
     }
   })
-
   it('realigns tab switching, sidebars, and global navigation history defaults with COMMAND_DEFAULT_WHEN', () => {
     expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.previousTab')).toEqual([
       { key: '$mod+Shift+BracketLeft', command: 'app.previousTab' },
@@ -206,5 +206,26 @@ describe('default keybindings', () => {
 
     expect(WORKSPACE_KEYBINDINGS.filter(b => b.command === 'app.showNavigationHistory')).toEqual([])
     expect(COMMAND_DEFAULT_WHEN['app.showNavigationHistory']).toBe('!dialogOpen')
+  })
+
+  it('orders $mod+Shift+f precedence cleanly across launcher, non-mac terminal.find, and Global Search, and preserves app.findInPane across user rebinding', () => {
+    const shiftF = WORKSPACE_KEYBINDINGS.filter(b => b.key === '$mod+Shift+f')
+    expect(shiftF.map(b => b.command)).toEqual([
+      'app.toggleLauncherFullView',
+      'terminal.find',
+      'app.openGlobalSearch',
+    ])
+
+    const termFind = shiftF[1]!
+    const globalSearch = shiftF[2]!
+    expect(canSatisfyWhen(termFind.when, { terminalFocused: true, platform: 'linux', dialogOpen: false })).toBe(true)
+    expect(canSatisfyWhen(termFind.when, { terminalFocused: true, platform: 'mac', dialogOpen: false })).toBe(false)
+    expect(canSatisfyWhen(globalSearch.when, { launcherExpandable: false, dialogOpen: false, browserFocused: false, terminalFocused: true, platform: 'mac' })).toBe(true)
+    expect(canSatisfyWhen(globalSearch.when, { launcherExpandable: false, dialogOpen: false, browserFocused: false, terminalFocused: true, platform: 'linux' })).toBe(false)
+
+    // Rebinding app.findInPane must not drop terminal.find (distinct command IDs).
+    const merged = mergeKeybindings(WORKSPACE_KEYBINDINGS, [{ command: 'app.findInPane', key: '$mod+Alt+f' }])
+    expect(merged.some(b => b.command === 'terminal.find' && b.key === '$mod+Shift+f')).toBe(true)
+    expect(merged.some(b => b.command === 'app.findInPane' && b.key === '$mod+Alt+f')).toBe(true)
   })
 })

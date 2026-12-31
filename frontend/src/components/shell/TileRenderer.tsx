@@ -95,7 +95,7 @@ import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
-import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
+import { openTerminalFind, pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { UsageTabView } from '~/components/usage/UsageTabView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
@@ -336,6 +336,8 @@ interface TileRendererOpts {
   openInSystemBrowser?: ((target: SystemBrowserTarget) => void) | undefined
   /** Known Workers (online and offline) rendered by `UsageTabView`. */
   usageWorkers?: Accessor<readonly UsageWorkerTarget[]> | undefined
+  /** Open the mobile Global Search sheet from the mobile header trigger. */
+  onOpenMobileSearch?: (() => void) | undefined
   /**
    * Shared landmark-label cache instantiated by the shell alongside `chatStore`
    * so store invalidations and rail/outline reads observe the same cache.
@@ -548,6 +550,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const fileHistoryHandles = createSurfaceHandleRegistry<FileHistoryHandle>()
   const artifactGroupHistoryHandles = createSurfaceHandleRegistry<ArtifactGroupHistoryHandle>()
   const usageHistoryHandles = createSurfaceHandleRegistry<UsageHistoryHandle>()
+  const paneFindHandlers = new Map<string, (initialQuery?: string) => void>()
+  const registerPaneFindHandler = (tabId: string, openFind: (initialQuery?: string) => void): (() => void) => {
+    paneFindHandlers.set(tabId, openFind)
+    return () => {
+      if (paneFindHandlers.get(tabId) === openFind)
+        paneFindHandlers.delete(tabId)
+    }
+  }
   onCleanup(() => {
     chatHandlers.dispose()
     fileHistoryHandles.dispose()
@@ -623,18 +633,32 @@ export function createTileRenderer(opts: TileRendererOpts) {
     }
   })
 
-  const backToArtifactMessage = async (
-    viewerId: string,
-    workerId: string,
-    agentId: string,
-    seq: bigint,
-    messageId: string,
-    signal: AbortSignal,
-    notifyOnUnavailable = false,
-    recordHistory = true,
-  ) => {
+  const revealChatTarget = async (target: {
+    viewerId?: string | undefined
+    workerId: string
+    agentId: string
+    seq: bigint
+    messageId: string
+    partId?: string | undefined
+    query?: string | undefined
+    signal?: AbortSignal | undefined
+    notifyOnUnavailable?: boolean | undefined
+    recordHistory?: boolean | undefined
+  }): Promise<boolean> => {
+    const {
+      viewerId = '',
+      workerId,
+      agentId,
+      seq,
+      messageId,
+      partId,
+      query,
+      signal,
+      notifyOnUnavailable = false,
+      recordHistory = true,
+    } = target
     const fail = () => {
-      if (notifyOnUnavailable && !signal.aborted)
+      if (notifyOnUnavailable && !signal?.aborted)
         showWarnToast('The source message is unavailable.')
       return false
     }
@@ -651,7 +675,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       return fail()
     }
     const agent = view.getAgentTab(agentId)
-    if (!agent || agent.workerId !== workerId || signal.aborted || navigationVersion !== startedAt)
+    if (!agent || agent.workerId !== workerId || signal?.aborted || navigationVersion !== startedAt)
       return fail()
     if (!chatStore.getMessages(agentId).some(message => message.id === messageId && message.seq === seq))
       return fail()
@@ -673,14 +697,17 @@ export function createTileRenderer(opts: TileRendererOpts) {
     activeArtifactSeek = { navigation: sourceNavigation, controller: seekController }
     try {
       const api = (await chatHandlers.waitFor(agentId, seekController.signal))?.api
-      if (!api?.jumpToMessage || seekController.signal.aborted || untrack(navigation) !== sourceNavigation)
+      const useReveal = (query !== undefined || partId !== undefined) && api?.revealSearchMatch !== undefined
+      if ((!useReveal && !api?.jumpToMessage) || seekController.signal.aborted || untrack(navigation) !== sourceNavigation)
         return false
       const jumpOpts = (ownsArrivalHistory || !recordHistory)
         ? { recordHistory: false }
         : undefined
-      const outcome = jumpOpts
-        ? await api.jumpToMessage(seq, messageId, jumpOpts)
-        : await api.jumpToMessage(seq, messageId)
+      const outcome = useReveal
+        ? await api!.revealSearchMatch!(seq, messageId, partId, query, jumpOpts)
+        : (jumpOpts
+            ? await api!.jumpToMessage!(seq, messageId, jumpOpts)
+            : await api!.jumpToMessage!(seq, messageId))
       const stillCurrent = !seekController.signal.aborted && untrack(navigation) === sourceNavigation
       if (stillCurrent && outcome === 'missing') {
         const viewer = viewerId
@@ -700,6 +727,26 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activeArtifactSeek = undefined
     }
   }
+
+  const backToArtifactMessage = async (
+    viewerId: string,
+    workerId: string,
+    agentId: string,
+    seq: bigint,
+    messageId: string,
+    signal: AbortSignal,
+    notifyOnUnavailable = false,
+    recordHistory = true,
+  ) => revealChatTarget({
+    viewerId,
+    workerId,
+    agentId,
+    seq,
+    messageId,
+    signal,
+    notifyOnUnavailable,
+    recordHistory,
+  })
 
   // Track the single in-flight reveal from the sidebar or Artifacts Library so
   // repeated clicks or renderer disposal cancel stale history lookups.
@@ -1159,6 +1206,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 onCloseSheet: mobileOverlay.closeSheet,
                 draftCount: () => draftComments?.draftCount() ?? 0,
                 onToggleDrafts: mobileOverlay.toggleDrafts,
+                onOpenSearch: () => {
+                  mobileOverlay.closeAll()
+                  opts.onOpenMobileSearch?.()
+                },
               },
             }
           : {})}
@@ -2087,6 +2138,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 >
                   <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
                     <FileViewer
+                      onRegisterFind={fn => registerPaneFindHandler(fileTabId, fn)}
                       workerOnline={fileWorkerOnline()}
                       workerId={ft()?.workerId ?? ''}
                       filePath={filePath()}
@@ -2251,6 +2303,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                     {address => (
                       <MarkdownLocalLinkProvider value={host.localLinkContext}>
                         <ArtifactTabView
+                          onRegisterFind={fn => registerPaneFindHandler(artifactTabId, fn)}
                           workerId={artifact()?.workerId ?? ''}
                           workspaceId={artifact()?.workspaceId ?? ''}
                           workspaceArchived={workspaceArchived()}
@@ -3135,6 +3188,27 @@ export function createTileRenderer(opts: TileRendererOpts) {
     backFocusedChat() {
       focusedChatHandler()?.navigateBack()
     },
+    openFocusedPaneFind(initialQuery?: string): boolean {
+      const tab = focusedTab()
+      if (!tab)
+        return false
+      if (tab.type === TabType.TERMINAL) {
+        return openTerminalFind(tab.id, initialQuery)
+      }
+      const chatApi = chatHandlers.get(tab.id)?.api
+      if (chatApi?.openFind) {
+        chatApi.openFind(initialQuery)
+        return true
+      }
+      const paneOpen = paneFindHandlers.get(tab.id)
+      if (paneOpen) {
+        paneOpen(initialQuery)
+        return true
+      }
+      return false
+    },
+    registerPaneFindHandler,
+    revealChatTarget,
     FocusedAgentEditorPanel,
     // Reinserting a native modal removes it from the browser's top layer.
     // Keep its DOM outside responsive shell updates while retaining shell state.

@@ -14,6 +14,7 @@ import type { ArtifactAddress, ArtifactRevisionView, ArtifactSummary } from '~/g
 import type { GitFileStatusEntry } from '~/generated/proto/leapmux/v1/common_pb'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
+import type { WorkerFileWindowResult } from '~/lib/readWorkerFile'
 import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHistory.types'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
@@ -54,8 +55,10 @@ import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { resolveNavigationLineRange } from '~/lib/linkFragments'
 import { basename, detectFlavor, extname, parentDirectory, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import { readSelectedGitBlob } from '~/lib/readGitBlob'
+import { readWorkerFileWindow, splitNumberedLines } from '~/lib/readWorkerFile'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DiffModeToolbar } from './DiffModeToolbar'
+import { FileFindBar } from './FileFindBar'
 import * as styles from './FileViewer.css'
 import { FileViewerCommentsContext } from './fileViewerComments'
 import { isDiffSourceMode, isRefMode, leftRefOf, showsWorkingFile, statWorkingFile } from './fileViewerSource'
@@ -218,6 +221,16 @@ interface FileViewerProps {
   draftsDrawerOpen?: boolean | undefined
   onSubLocationJump?: ((sub: FileSubLocation) => void) | undefined
   onRegisterHistoryHandle?: ((handle: FileHistoryHandle) => (() => void) | void) | undefined
+  /** Register this FileViewer's contextual Find trigger with TileRenderer. */
+  onRegisterFind?: ((openFind: (initialQuery?: string) => void) => () => void) | undefined
+  /** Optional >1 MiB byte-window reveal request from Global Search. */
+  searchWindowRequest?: {
+    aroundByteOffset: number
+    matchEndByteOffset?: number | undefined
+    targetLine: number
+    query?: string | undefined
+    nonce: number
+  } | undefined
 }
 
 export const FileViewer: Component<FileViewerProps> = (props) => {
@@ -245,6 +258,26 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   let nextChildNavNonce = 0
   let lastExternalNonce = 0
   let lastExternalChildTarget: FileNavigationTarget | undefined
+  const [findOpen, setFindOpen] = createSignal(false)
+  const [findInitialQuery, setFindInitialQuery] = createSignal<string | undefined>(undefined)
+  const [findScrollToLine, setFindScrollToLine] = createSignal<{ line: number, nonce: number } | undefined>(undefined)
+  const [fileWindow, setFileWindow] = createSignal<WorkerFileWindowResult | null>(null)
+  const [windowAnchor, setWindowAnchor] = createSignal<{ aroundByteOffset: number, matchEndByteOffset?: number | undefined, targetLine: number } | null>(null)
+  const findOwnerId = `file-find-${randomUUID()}`
+  let findContainerEl: HTMLDivElement | undefined
+  let reapplyFileHighlights: (() => void) | undefined
+  let findScrollNonce = 0
+  let lastWindowRequestNonce = 0
+
+  onMount(() => {
+    const unregister = props.onRegisterFind?.((initialQuery) => {
+      if (initialQuery !== undefined)
+        setFindInitialQuery(initialQuery)
+      setFindOpen(true)
+    })
+    if (unregister)
+      onCleanup(unregister)
+  })
   createComputed(on(() => [
     workerIdValue(),
     filePathValue(),
@@ -260,6 +293,9 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     lastExternalNonce = 0
     lastExternalChildTarget = undefined
     setHistoryNavigationTarget(undefined)
+    setFileWindow(null)
+    setWindowAnchor(null)
+    setFindOpen(false)
   }, { defer: true }))
 
   createComputed(() => {
@@ -419,6 +455,76 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   const oversizeImage = createMemo(() => viewMode() === 'image' && totalSize() > MAX_FILE_IMAGE_BYTES)
   const isDiffMode = () => isDiffSourceMode(diffSourceMode())
+
+  const loadFileWindow = (
+    aroundByteOffset: number,
+    matchEndByteOffset: number | undefined,
+    targetLine: number,
+    signal?: AbortSignal,
+  ): void => {
+    setWindowAnchor({ aroundByteOffset, matchEndByteOffset, targetLine })
+    void readWorkerFileWindow({
+      workerId: workerIdValue(),
+      path: filePathValue(),
+      aroundByteOffset,
+      matchEndByteOffset,
+      targetLine,
+      signal,
+    }).then((win) => {
+      if (signal?.aborted)
+        return
+      setFileWindow(win)
+      findScrollNonce++
+      setFindScrollToLine({ line: targetLine, nonce: findScrollNonce })
+    }).catch(() => {
+      // Ignore cancelled or failed window reads; fallback prefix remains visible.
+    })
+  }
+
+  // Handle explicit >1 MiB search-window jumps from Global Search.
+  createEffect(() => {
+    const req = props.searchWindowRequest
+    if (!req || req.nonce === lastWindowRequestNonce)
+      return
+    lastWindowRequestNonce = req.nonce
+    if (req.query) {
+      setFindInitialQuery(req.query)
+      setFindOpen(true)
+    }
+    if (req.aroundByteOffset >= FILE_READ_LIMIT_BYTES) {
+      const ctrl = new AbortController()
+      onCleanup(() => ctrl.abort())
+      loadFileWindow(req.aroundByteOffset, req.matchEndByteOffset, req.targetLine, ctrl.signal)
+    }
+    else {
+      setFileWindow(null)
+      setWindowAnchor(null)
+      findScrollNonce++
+      setFindScrollToLine({ line: req.targetLine, nonce: findScrollNonce })
+    }
+  })
+
+  // Re-fetch the active >1 MiB window whenever working()'s modTime advances.
+  createEffect(on(() => working()?.modTime, (modTime, prevModTime) => {
+    const anchor = windowAnchor()
+    if (!anchor || !modTime || !prevModTime || modTime === prevModTime)
+      return
+    const ctrl = new AbortController()
+    onCleanup(() => ctrl.abort())
+    loadFileWindow(anchor.aroundByteOffset, anchor.matchEndByteOffset, anchor.targetLine, ctrl.signal)
+  }, { defer: true }))
+
+  const activeTextLines = createMemo(() => {
+    if (!findOpen())
+      return []
+    const win = fileWindow()
+    if (win)
+      return win.lines
+    const bytes = content()
+    if (!bytes)
+      return []
+    return splitNumberedLines(new TextDecoder().decode(bytes))
+  })
 
   // The selected diff can read Git versions before the status list arrives.
   // Keep its controls available even if the file is clean.
@@ -1512,6 +1618,35 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
               <Show when={isWorkingMode() && error()}>
                 <div class={styles.errorState}>{error()}</div>
               </Show>
+              <Show when={findOpen() && isWorkingMode()}>
+                <FileFindBar
+                  ownerId={findOwnerId}
+                  workerId={workerIdValue()}
+                  filePath={filePathValue()}
+                  lines={activeTextLines()}
+                  isTruncated={isTruncated()}
+                  containerEl={() => findContainerEl}
+                  initialQuery={findInitialQuery()}
+                  onRegisterReapply={(fn) => { reapplyFileHighlights = fn }}
+                  onNavigateMatch={(match) => {
+                    if (match.byteOffset !== undefined && match.byteOffset >= FILE_READ_LIMIT_BYTES) {
+                      loadFileWindow(match.byteOffset, match.matchEndByteOffset, match.line)
+                    }
+                    else {
+                      if (fileWindow() !== null && match.byteOffset !== undefined && match.byteOffset < FILE_READ_LIMIT_BYTES) {
+                        setFileWindow(null)
+                        setWindowAnchor(null)
+                      }
+                      findScrollNonce++
+                      setFindScrollToLine({ line: match.line, nonce: findScrollNonce })
+                    }
+                  }}
+                  onClose={() => {
+                    setFindOpen(false)
+                    setFindInitialQuery(undefined)
+                  }}
+                />
+              </Show>
               <Show when={!isWorkingMode() || (!loading() && !error())}>
                 {/* Ref mode shows the selected Git content. */}
                 <Show when={refVersion()}>
@@ -1610,17 +1745,21 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                               : {})}
                           />
                         </Match>
-                        <Match when={viewMode() === 'text' && content()}>
+                        <Match when={viewMode() === 'text' && (fileWindow() !== null || content())}>
                           <TextFileView
                             position={position}
                             viewerReadiness={viewerReadiness}
-                            content={content()!}
+                            content={content() ?? new Uint8Array()}
+                            lines={fileWindow()?.lines}
                             filePath={filePathValue()}
                             totalSize={totalSize()}
                             visible={props.visible !== false}
                             isTruncated={isTruncated()}
                             navigationTarget={pendingNavigationTarget()}
                             onNavigationConsumed={handleNavigationConsumed}
+                            scrollToLine={findScrollToLine()}
+                            containerRef={(el) => { findContainerEl = el }}
+                            onPostRender={() => reapplyFileHighlights?.()}
                             selectionDestination={props.selectionDestination}
                           />
                         </Match>

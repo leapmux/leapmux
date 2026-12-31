@@ -1380,6 +1380,7 @@ describe('tabBar mobile variant', () => {
     initialOverlay?: MobileOverlay
     closingTabKeys?: () => Set<string>
     navigation?: import('./NavigationControls').NavigationControlsProps
+    onOpenSearch?: () => void
   }
 
   /**
@@ -1434,6 +1435,7 @@ describe('tabBar mobile variant', () => {
             ...(opts.onToggleDrafts !== undefined
               ? { onToggleDrafts: opts.onToggleDrafts }
               : {}),
+            onOpenSearch: opts.onOpenSearch ?? (() => {}),
           }}
           {...(opts.navigation !== undefined
             ? { navigation: opts.navigation }
@@ -1667,6 +1669,12 @@ describe('tabBar mobile variant', () => {
     expect(onToggleDrafts).toHaveBeenCalledOnce()
   })
 
+  it('invokes onOpenSearch when the mobile header Search trigger is tapped', () => {
+    const onOpenSearch = vi.fn()
+    renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`, { onOpenSearch })
+    fireEvent.click(screen.getByTestId('mobile-search-trigger'))
+    expect(onOpenSearch).toHaveBeenCalledOnce()
+  })
   it('the files toggle sits at the right end of the bar, chip or no chip', () => {
     // The chip's `flex: 1` fills the bar's middle, which is what lands the
     // files toggle at the right end. With the chip hidden (no tabs) a spacer
@@ -1691,6 +1699,7 @@ describe('tabBar mobile variant', () => {
       'tab-chip',
       'New Tab',
       'More Tab Options',
+      'Search',
       'Toggle Files',
     ])
     expect(screen.queryByTestId('tab-bar-spacer')).toBeNull()
@@ -1702,13 +1711,14 @@ describe('tabBar mobile variant', () => {
       'Toggle Workspaces',
       'New Tab',
       'More Tab Options',
+      'Search',
       'Toggle Files',
     ])
     expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
     noTabs.view.unmount()
 
     renderMobileTabBar([], null, { showAddButton: false })
-    expect(barChromeLabels()).toEqual(['Menu', 'Toggle Workspaces', 'Toggle Files'])
+    expect(barChromeLabels()).toEqual(['Menu', 'Toggle Workspaces', 'Search', 'Toggle Files'])
     expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
     expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
   })
@@ -2253,6 +2263,7 @@ describe('tabBar mobile variant', () => {
             onToggleDrawer: vi.fn(),
             onToggleSheet: () => setOverlay(prev => prev === 'sheet' ? 'none' : 'sheet'),
             onCloseSheet: () => setOverlay('none'),
+            onOpenSearch: () => {},
           }}
         />
       </PreferencesProvider>
@@ -2375,6 +2386,7 @@ it.each(['desktop', 'mobile'] as const)('keeps real tabs outside drag registrati
               overlay: mobile.overlay,
               onCloseSheet: mobile.closeSheet,
               onToggleSheet: mobile.toggleSheet,
+              onOpenSearch: () => {},
               onToggleDrawer: mobile.toggleDrawer,
             },
           })}
@@ -2430,6 +2442,7 @@ it('offers arrangement for a selected real tab and opens its drawer after closin
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -2514,6 +2527,7 @@ it('keeps focus inside the open mobile sheet after deleting its selected local d
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -2558,6 +2572,7 @@ it('offers frozen recovery in the mobile sheet with a hidden pending Browser lau
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -2594,6 +2609,7 @@ it('restores a surviving mobile control when closing the final draft dismisses t
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -2652,6 +2668,7 @@ it('gives draft close button data-testid="tab-close" with stopPropagation, close
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -2734,6 +2751,7 @@ it('renders Reopen Closed Tab in More options, mobile menu, and TabContextMenu, 
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -2852,6 +2870,7 @@ it('marks the active working tab icon in the mobile TabBar chip', () => {
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -2922,6 +2941,7 @@ it('shows one progress badge on the strip, mobile chip and sheet for OSC 9;4 and
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -3119,6 +3139,7 @@ it('renders data-attention-mode and muted/delegated indicators before tab titles
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />
@@ -3318,6 +3339,7 @@ it('shows pin indicators in the mobile tab chip and a horizontal divider in the 
           overlay: mobile.overlay,
           onCloseSheet: mobile.closeSheet,
           onToggleSheet: mobile.toggleSheet,
+          onOpenSearch: () => {},
           onToggleDrawer: mobile.toggleDrawer,
         }}
       />

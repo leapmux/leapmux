@@ -683,6 +683,7 @@ leapmux agent messages [agent] [flags]
 |---|---|
 | `--anchor string` | page to print (one of: latest, oldest, before, after; default: latest) |
 | `--cursor-seq int` | the seq that `--anchor` before or after starts from; the page excludes it |
+| `--around int` | center the page around this sequence number |
 | `-n, --limit int` | messages per page (default: 50) |
 | `-f, --follow` | print new messages as they arrive, until interrupted |
 
@@ -694,6 +695,13 @@ leapmux agent messages [agent] [flags]
 | `--full` | do not truncate long message lines in text mode |
 | `--markdown` | render messages as Markdown sections |
 | `--summary` | append current goal, todos, and active background tasks after the messages |
+
+**Scope**
+
+| Flag | Description |
+|---|---|
+| `--include-closed` | allow reading retained messages of a closed agent |
+| `--worker string` | Worker hosting the agent (id, prefix, or name); helpful with `--include-closed` |
 
 _Common: `[agent]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -1399,6 +1407,9 @@ leapmux agent search <query> [flags]
 | `--agent string` | search only this agent (id, prefix, title, or "self") |
 | `--provider string` | search only agents using this provider (such as claude, codex) |
 | `--since string` | include only messages at or after this RFC 3339 time or lookback duration (such as 24h, 30m) |
+| `--in string` | limit matches to these transcript parts (prompt, reply, thinking, plan, tool_call, tool_output, error, notification) (repeatable) |
+| `--include-archived` | include messages from archived workspaces |
+| `--include-closed` | include retained messages from closed agents |
 | `--workspace string` | search only agents belonging to this workspace |
 | `--worker string` | read only this Worker (default: every online Worker): an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
 
@@ -1408,6 +1419,8 @@ leapmux agent search <query> [flags]
 |---|---|
 | `--regex` | treat &lt;query&gt; as an RE2 regular expression |
 | `--case-sensitive` | match case-sensitively (default is case-insensitive) |
+| `--sort string` | result ordering (one of: best, newest, oldest, source; default: best) |
+| `--cursor string` | pagination cursor from a previous search response |
 | `-n, --limit int` | maximum number of hits to return (max 200) (default: 50) |
 
 ```sh

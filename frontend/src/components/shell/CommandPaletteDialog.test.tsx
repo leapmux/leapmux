@@ -392,4 +392,28 @@ describe('the footer of the palette', () => {
     open(content(), false)
     expect(screen.getByTestId('command-palette')).not.toHaveTextContent('Shift')
   })
+
+  it('offers Search Everything handoff when the query is non-empty', () => {
+    const onSearchEverything = vi.fn()
+    const { type } = open(content(), true)
+    expect(screen.queryByTestId('command-palette-search-everything')).toBeNull()
+    type('retryDelay')
+    expect(screen.getByTestId('command-palette-search-everything')).toHaveTextContent('Search Everything for “retryDelay”')
+    // Also verify explicit callback handoff closes palette and passes trimmed query.
+    onClose.mockClear()
+    const handle = render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        onOpenPreferences={onOpenPreferences}
+        onSearchEverything={onSearchEverything}
+        onClose={onClose}
+      />
+    ))
+    const inputs = handle.getAllByTestId('command-palette-search')
+    fireEvent.input(inputs.at(-1)!, { target: { value: '  backoff  ' } })
+    fireEvent.click(handle.getAllByTestId('command-palette-search-everything').at(-1)!)
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onSearchEverything).toHaveBeenCalledExactlyOnceWith('backoff')
+  })
 })

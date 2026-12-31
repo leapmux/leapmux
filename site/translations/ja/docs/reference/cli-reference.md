@@ -3,7 +3,7 @@ title: "CLIリファレンス"
 description: "すべてのleapmuxコマンドに共通する内容を調べられます。短縮名、グローバルフラグ、終了コード、Hubを見つける方法、環境変数、使用するファイルを掲載しています。"
 type: docs
 weight: 1
-source_blob: da85fa8c823ae2fba721346fff98d5fb2344aa19
+source_blob: 2869dfe549d313b41cf825a0e311533473d85033
 ---
 
 このページには、すべての`leapmux`コマンドに共通する内容を掲載しています。個々のコマンドの引数とフラグについては、「[コマンドリファレンス](/docs/reference/commands/)」を参照してください。コマンドの使い方を学ぶには、「[コマンドラインを使う](/docs/cli/cli-guide/)」から始めてください。
@@ -14,7 +14,7 @@ source_blob: da85fa8c823ae2fba721346fff98d5fb2344aa19
 
 | グループ | コマンド | リファレンス |
 |---|---|---|
-| Daily Work | `tree`、`digest`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [ワークスペースとタブ](/docs/reference/commands/workspaces-and-tabs/)、[エージェント](/docs/reference/commands/agents/)、[アーティファクト](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/)、[共有メモリとロール](/docs/reference/commands/memory/)、[オートメーション](/docs/reference/commands/automations/) |
+| Daily Work | `tree`、`digest`、`search`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [ワークスペースとタブ](/docs/reference/commands/workspaces-and-tabs/)、[検索](/docs/reference/commands/search/)、[エージェント](/docs/reference/commands/agents/)、[アーティファクト](/docs/reference/commands/artifacts/)、[ターミナル](/docs/reference/commands/terminals/)、[ブラウザー](/docs/reference/commands/browser/)、[イベント](/docs/reference/commands/workers-and-events/)、[使用量](/docs/reference/commands/usage/)、[共有メモリとロール](/docs/reference/commands/memory/)、[オートメーション](/docs/reference/commands/automations/) |
 | Files & Git | `file`、`git`、`worktree` | [Gitとファイル](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [レイアウトとウィンドウ](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [認証とセッション](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[開発者ツール](/docs/reference/commands/devtools/) |

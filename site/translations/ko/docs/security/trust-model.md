@@ -3,7 +3,7 @@ title: "신뢰 모델"
 description: "LeapMux Hub가 볼 수 있는 것과 볼 수 없는 것, 암호화가 장악된 Hub로부터 사용자를 보호하지 못하는 이유, 에이전트와 탭과 SSH 컴퓨터가 접근할 수 있는 범위를 설명합니다."
 type: docs
 weight: 1
-source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
+source_blob: 8c12716bd87ba17a3992ccce078dd532ef377f63
 ---
 
 이 페이지에서는 Hub가 볼 수 있는 것, 암호화가 막아 주지 못하는 것, 에이전트가 접근할 수 있는 범위를 설명합니다. Hub는 앱과 컴퓨터 사이에 있는 서버입니다. LeapMux 홈페이지에서는 Hub를 릴레이 서버라고 부릅니다.
@@ -49,6 +49,7 @@ flowchart LR
 | 클라이언트가 다른 기기의 설정 알림을 닫아 달라고 Hub에 요청한 시각 | Worker에서 복구가 필요한 파일이 무엇인지 |
 | 웹훅 수신 메타데이터(대상 Worker, 이벤트 ID, 시각, 암호문 크기)와 메시징 리스너 임대(lease)를 보유한 Worker | Sealed Mailbox 웹훅 페이로드, Web Push 알림 텍스트, 메시징 채널의 토큰·대상·허용 목록 |
 | 암호화된 각 메시지의 시각과 크기 | 모든 암호화된 메시지의 내용 |
+| 검색어나 로컬 인덱스 파일에 관한 정보 없음 | 검색어, 검색 결과, Worker의 로컬 검색 인덱스 |
 
 ### LeapMux가 워크스페이스 제목을 보호하는 방법 {#how-leapmux-protects-workspace-titles}
 
@@ -60,6 +61,13 @@ Hub가 자신의 RAM, 데이터베이스, 트래픽을 읽기만 한다면 이 �
 - **Hub는 사용자의 컴퓨터에 가짜 키를 줄 수 있습니다.** 사용자의 컴퓨터가 처음 보는 컴퓨터의 키라고 속여 가짜 키를 준 다음, 그 컴퓨터로 보내는 내용을 읽을 수 있습니다. 사용자의 이름으로 자신의 컴퓨터를 등록할 수도 있으며, 그러면 그 컴퓨터가 모든 내용을 받습니다. 키가 가짜라도 앱은 이를 알려 줄 수 없습니다. 새 컴퓨터를 확인하려면, 새 컴퓨터에서 실행한 `leapmux daemon worker status`의 `Key SHA-256` 줄을 다른 컴퓨터에서 실행한 `leapmux daemon worker cross-worker-pins list`의 출력과 비교하세요.
 - **제거한 컴퓨터**에는 이미 받은 사본이 남아 있습니다. 그 뒤의 변경 사항은 받지 않습니다.
 - **모든 컴퓨터가 모든 내용을 저장합니다.** LeapMux는 채팅을 해당 에이전트의 컴퓨터에만 저장하지만, 제목과 공유 메모리는 사용자의 모든 컴퓨터에 저장합니다. [내 다른 Worker의 접근을 차단하는](/docs/self-hosting/managing-workers/#refuse-your-other-workers) 옵션을 사용해도 마찬가지입니다.
+
+### Worker의 로컬 검색 인덱스 {#local-search-indexes-on-a-worker}
+
+각 Worker는 자체 데이터 디렉터리에 파일 모드 `0600`으로 다시 만들 수 있는 로컬 SQLite 인덱스 파일 두 개를 유지합니다. 하나는 `search.db`(채팅, 아티팩트, 공유 메모리, 검토, 자동화)이고, 다른 하나는 `search-code.db`(워크스페이스 코드)입니다. Hub는 평문 검색어, 검색 결과, 인덱스 내용을 전혀 받지 않습니다. 모든 검색 RPC는 앱이나 CLI와 각 Worker 사이의 종단간 암호화 채널을 통해 전달됩니다.
+
+- **물리적 삭제:** 채팅, 아티팩트, 공유 메모리 항목, 또는 검토 의견을 삭제하거나 완전히 제거할 때, 또는 **Clear Search Data…**\ 를 실행할 때 Worker는 인덱싱된 행을 삭제하고, 어휘 테이블을 비우고, FTS5 인덱스를 최적화한 뒤 WAL을 체크포인트 처리해 삭제된 바이트가 `search.db`나 `search.db-wal`에 남지 않도록 합니다.
+- **소유자 재설정:** Worker가 다른 계정에 다시 등록되면, Worker가 소유자 변경을 감지하고 두 로컬 인덱스 파일을 모두 삭제한 뒤 새 소유자를 위해 다시 만듭니다.
 
 ## 암호화가 막아 주지 못하는 것 {#what-the-encryption-does-not-protect-you-from}
 

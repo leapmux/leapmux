@@ -22,6 +22,8 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/accountstore"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/search/docindex"
+	searchquery "github.com/leapmux/leapmux/internal/worker/search/query"
 )
 
 // The calls of WorkerMemoryService. The package memory has the rules, and the account store has
@@ -310,9 +312,20 @@ func (svc *Service) handleListMemory(ctx context.Context, caller channel.Caller,
 		sendMemoryError(sender, "find the levels of the memory", err)
 		return
 	}
-	term := strings.ToLower(r.GetSearch())
+	rawSearch := strings.TrimSpace(r.GetSearch())
+	term := strings.ToLower(rawSearch)
+	parsedSearch := searchquery.Parse(rawSearch)
 	matches := func(texts ...string) bool {
-		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(strings.ToLower(text), term) })
+		if term == "" {
+			return true
+		}
+		if slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(strings.ToLower(text), term) }) {
+			return true
+		}
+		if parsedSearch.Expr != nil {
+			return docindex.MatchesExpression(strings.Join(texts, "\n"), parsedSearch.Expr, false)
+		}
+		return false
 	}
 	resp := &leapmuxv1.ListMemoryResponse{State: svc.memoryState(m), Position: m.store.Level().GetPosition(), RepositoryGroups: m.RepositoryGroups(), Levels: found}
 	if seen := m.SeenUntil(); !seen.IsZero() {

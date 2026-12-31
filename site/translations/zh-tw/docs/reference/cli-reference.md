@@ -3,7 +3,7 @@ title: "CLI 參考資料"
 description: "查詢適用於所有 leapmux 命令的資訊：簡稱、全域旗標、結束代碼、尋找 Hub 的方式、環境變數，以及命令所使用的檔案。"
 type: docs
 weight: 1
-source_blob: da85fa8c823ae2fba721346fff98d5fb2344aa19
+source_blob: 2869dfe549d313b41cf825a0e311533473d85033
 ---
 
 本頁列出適用於所有 `leapmux` 命令的資訊。如需單一命令的引數與旗標，請使用[命令參考資料](/docs/reference/commands/)。若要學習此命令的用法，請從[使用命令列](/docs/cli/cli-guide/)開始。
@@ -14,7 +14,7 @@ source_blob: da85fa8c823ae2fba721346fff98d5fb2344aa19
 
 | 群組 | 命令 | 參考資料 |
 |---|---|---|
-| Daily Work | `tree`、`digest`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [工作空間與分頁](/docs/reference/commands/workspaces-and-tabs/)、[代理程式](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[終端機](/docs/reference/commands/terminals/)、[瀏覽器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享記憶與角色](/docs/reference/commands/memory/)、[自動化](/docs/reference/commands/automations/) |
+| Daily Work | `tree`、`digest`、`search`、`workspace`、`section`、`tab`、`agent`、`artifact`、`terminal`、`browser`、`events`、`notify`、`notification`、`usage`、`memory`、`role`、`automation` | [工作空間與分頁](/docs/reference/commands/workspaces-and-tabs/)、[搜尋](/docs/reference/commands/search/)、[代理程式](/docs/reference/commands/agents/)、[artifact](/docs/reference/commands/artifacts/)、[終端機](/docs/reference/commands/terminals/)、[瀏覽器](/docs/reference/commands/browser/)、[事件](/docs/reference/commands/workers-and-events/)、[用量](/docs/reference/commands/usage/)、[共享記憶與角色](/docs/reference/commands/memory/)、[自動化](/docs/reference/commands/automations/) |
 | Files & Git | `file`、`git`、`worktree` | [Git 與檔案](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`、`window`、`layout` | [版面配置與視窗](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`、`doctor`、`auth`、`context`、`settings`、`worker`、`ssh`、`tunnel`、`setup` | [驗證與工作階段](/docs/reference/commands/auth-and-session/)、[Worker](/docs/reference/commands/workers-and-events/)、[開發者工具](/docs/reference/commands/devtools/) |

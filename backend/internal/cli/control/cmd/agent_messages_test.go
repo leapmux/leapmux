@@ -630,3 +630,60 @@ func TestNewWorkerWatchTransport_WrapsChannelOpenFailure(t *testing.T) {
 	assert.Equal(t, stageChannelOpenFailed, coded.Code)
 	assert.Equal(t, cli.CodeWorkerOffline, cli.FromError(err).Code)
 }
+
+func TestAgentMessages_AroundAndIncludeClosed(t *testing.T) {
+	id := fullTestID("ag-closed")
+	reply := "Closed reply"
+	w := &summaryMessagesWorker{
+		messages: []*leapmuxv1.AgentChatMessage{
+			{Id: "m-42", Seq: 42, Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, ReplyText: &reply, Content: []byte(`{"text":"Closed reply"}`), ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE},
+		},
+	}
+
+	t.Run("around fetches centered window and rejects invalid values and follow conflicts", func(t *testing.T) {
+		startAgentWorker(t, id, w)
+		out := runControl(t, "agent", "messages", id, "--around", "42", "--limit", "10").Data(t)
+		msgs, ok := out["messages"].([]any)
+		require.True(t, ok)
+		require.Len(t, msgs, 1)
+		w.mu.Lock()
+		require.NotNil(t, w.lastListReq)
+		assert.Equal(t, leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_BEFORE, w.lastListReq.GetAnchor())
+		assert.Equal(t, int64(48), w.lastListReq.GetCursorSeq())
+		w.mu.Unlock()
+
+		runControl(t, "agent", "messages", id, "--around", "0").requireFailure(t, cli.CodeUsage)
+		runControl(t, "agent", "messages", id, "--around", "42", "--follow").requireFailure(t, cli.CodeUsage)
+		runControl(t, "agent", "messages", id, "--include-closed", "--follow").requireFailure(t, cli.CodeUsage)
+	})
+
+	t.Run("include-closed uses explicit worker resolution when LocateTab fails", func(t *testing.T) {
+		hub := &recordingHub{
+			locateTabErr: connect.NewError(connect.CodeNotFound, "tab closed"),
+			workers:      []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+		}
+		startSpawnIPC(t, hub, w)
+
+		out := runControl(t, "agent", "messages", id, "--include-closed", "--worker", "worker-A").Data(t)
+		msgs, ok := out["messages"].([]any)
+		require.True(t, ok)
+		require.Len(t, msgs, 1)
+		w.mu.Lock()
+		require.NotNil(t, w.lastListReq)
+		assert.True(t, w.lastListReq.GetIncludeClosed())
+		w.mu.Unlock()
+	})
+
+	t.Run("include-closed probes online workers when LocateTab fails and no worker flag is set", func(t *testing.T) {
+		hub := &recordingHub{
+			locateTabErr: connect.NewError(connect.CodeNotFound, "tab closed"),
+			workers:      []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+		}
+		startSpawnIPC(t, hub, w)
+
+		out := runControl(t, "agent", "messages", id, "--include-closed").Data(t)
+		msgs, ok := out["messages"].([]any)
+		require.True(t, ok)
+		require.Len(t, msgs, 1)
+	})
+}

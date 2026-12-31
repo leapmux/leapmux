@@ -781,7 +781,7 @@ export function shouldTerminalHandleKeyEvent(
     // emits CSI-u / CSI-~ sequences).
     if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey) {
       const key = e.key.toLowerCase()
-      if (key === 'v')
+      if (key === 'v' || key === 'f')
         return false
       if (key === 'c' && inst.terminal.hasSelection()) {
         if (e.type === 'keydown') {

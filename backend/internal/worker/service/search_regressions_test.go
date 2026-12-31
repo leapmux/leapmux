@@ -191,3 +191,90 @@ func TestAgentSearch_BuildSearchSnippetWindow(t *testing.T) {
 	assert.Contains(t, snippet, "NEEDLE WORD")
 	assert.LessOrEqual(t, len([]rune(snippet)), agentSearchSnippetMaxRunes+2)
 }
+
+func TestFileSearch_TrackedBuildDirAndPast16KiBLine(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	root := t.TempDir()
+	svc.HomeDir = root
+
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "build"), 0o700))
+	longLine := strings.Repeat("a", 20*1024) + "marker_after_16kib"
+	require.NoError(t, os.WriteFile(filepath.Join(root, "build", "rules.txt"), []byte(longLine+"\n"), 0o600))
+
+	w := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerFileServiceSearchFilesProcedure, &leapmuxv1.SearchFilesRequest{
+		Path:    root,
+		Pattern: "marker_after_16kib",
+	}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var resp leapmuxv1.SearchFilesResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+	require.Len(t, resp.GetMatches(), 1, "non-ignored build/ file and >16KiB line must both match")
+	assert.Equal(t, "build/rules.txt", resp.GetMatches()[0].GetPath())
+	assert.Equal(t, int32(1), resp.GetMatches()[0].GetLine())
+}
+
+func TestGetAgentMessages_ClosedAgentIncludeClosed(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, d, _ := setupTestService(t)
+
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID:            "closed-ag-1",
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		WorkingDir:    "/tmp",
+		Title:         "Closed Chat",
+		Options:       "{}",
+	}))
+	_, err := svc.DB.ExecContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES ('m-closed-1', 'closed-ag-1', 1, 'sess-1', 2, ?, 1, '2026-01-01T12:00:00.000Z')`,
+		[]byte(`{"content":"closed chat searchable message"}`))
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx, `UPDATE agents SET closed_at = '2026-01-02T00:00:00.000Z' WHERE id = 'closed-ag-1'`)
+	require.NoError(t, err)
+
+	// Default ListAgentMessages and GetAgentMessages return empty for closed agents.
+	wListDefault := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, &leapmuxv1.ListAgentMessagesRequest{
+		AgentId: "closed-ag-1",
+	}, wListDefault)
+	require.Empty(t, wListDefault.errors)
+	var listDefault leapmuxv1.ListAgentMessagesResponse
+	require.NoError(t, proto.Unmarshal(wListDefault.responses[0].GetPayload(), &listDefault))
+	assert.Empty(t, listDefault.GetMessages())
+
+	wGetDefault := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, &leapmuxv1.GetAgentMessagesRequest{
+		AgentId: "closed-ag-1",
+		Lookups: []*leapmuxv1.AgentMessageLookup{{Seq: 1}},
+	}, wGetDefault)
+	require.Empty(t, wGetDefault.errors)
+	var getDefault leapmuxv1.GetAgentMessagesResponse
+	require.NoError(t, proto.Unmarshal(wGetDefault.responses[0].GetPayload(), &getDefault))
+	assert.Empty(t, getDefault.GetMessages())
+
+	// With include_closed=true, owner with SCOPE_AGENT_READ can read the retained messages.
+	wListClosed := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, &leapmuxv1.ListAgentMessagesRequest{
+		AgentId:       "closed-ag-1",
+		IncludeClosed: true,
+	}, wListClosed)
+	require.Empty(t, wListClosed.errors)
+	var listClosed leapmuxv1.ListAgentMessagesResponse
+	require.NoError(t, proto.Unmarshal(wListClosed.responses[0].GetPayload(), &listClosed))
+	require.Len(t, listClosed.GetMessages(), 1)
+
+	wGetClosed := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, &leapmuxv1.GetAgentMessagesRequest{
+		AgentId:       "closed-ag-1",
+		Lookups:       []*leapmuxv1.AgentMessageLookup{{Seq: 1}},
+		IncludeClosed: true,
+	}, wGetClosed)
+	require.Empty(t, wGetClosed.errors)
+	var getClosed leapmuxv1.GetAgentMessagesResponse
+	require.NoError(t, proto.Unmarshal(wGetClosed.responses[0].GetPayload(), &getClosed))
+	require.Len(t, getClosed.GetMessages(), 1)
+}

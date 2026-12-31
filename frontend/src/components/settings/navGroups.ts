@@ -66,6 +66,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     admin: false,
   },
   {
+    id: 'search',
+    title: 'Search',
+    category: 'search',
+    admin: false,
+  },
+  {
     id: 'devtools',
     title: 'Developer Tools',
     category: 'devtools',

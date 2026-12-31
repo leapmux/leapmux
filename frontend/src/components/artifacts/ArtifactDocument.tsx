@@ -17,7 +17,7 @@ import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
 import { ArtifactPdf } from './ArtifactPdf'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
-import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
+import { artifactPanZoomInline, artifactPanZoomTab, artifactSource } from './artifacts.css'
 import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -71,6 +71,9 @@ function documentValue(body: ArtifactBody) {
     case ArtifactKind.HTML:
       return { kind: 'html' } as const
     case ArtifactKind.BINARY:
+      if (isValidUtf8TextArtifact(body.bytes)) {
+        return { kind: 'binary-text', text: artifactSourceText(body.bytes) } as const
+      }
       return { kind: 'binary' } as const
     case ArtifactKind.IMAGE:
       return { kind: 'image' } as const
@@ -84,6 +87,28 @@ function documentValue(body: ArtifactBody) {
 }
 
 type ArtifactDocumentValue = ReturnType<typeof documentValue>
+
+const MAX_UTF8_BINARY_TEXT_BYTES = 2 * 1024 * 1024
+
+/**
+ * Validate whether an `ArtifactKind.BINARY` payload is NUL-free, valid UTF-8
+ * text within the 2 MiB text-artifact cap (matching Go docindex/artifact_extract.go).
+ */
+export function isValidUtf8TextArtifact(bytes: Uint8Array): boolean {
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_UTF8_BINARY_TEXT_BYTES)
+    return false
+  for (let i = 0; i < bytes.byteLength; i++) {
+    if (bytes[i] === 0)
+      return false
+  }
+  try {
+    decoder.decode(bytes)
+    return true
+  }
+  catch {
+    return false
+  }
+}
 
 export function readArtifactDocument(body: ArtifactBody): ArtifactDocumentValue | undefined {
   try {
@@ -277,6 +302,11 @@ export function ArtifactDocument(props: {
                 ? undefined
                 : (familyView() ?? view())}
             />
+          </Match>
+          <Match when={props.document?.kind === 'binary-text'}>
+            <pre class={artifactSource} data-testid="artifact-binary-text">
+              {props.document?.kind === 'binary-text' ? props.document.text : ''}
+            </pre>
           </Match>
           <Match when={props.document?.kind === 'binary'}>
             <p>

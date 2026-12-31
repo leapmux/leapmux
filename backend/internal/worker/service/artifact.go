@@ -23,6 +23,8 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/search/docindex"
+	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -664,24 +666,26 @@ type artifactFilterRequest interface {
 }
 
 type parsedArtifactFilter struct {
-	sourcePath        string
-	kindsJSON         string
-	agentIDsJSON      string
-	workingDirsJSON   string
-	artifactIDsJSON   string
-	groupIDsJSON      string
-	kinds             []leapmuxv1.ArtifactKind
-	queryLower        string
-	sqlQueryLower     string
-	unicodeFilterInGo bool
-	includeHidden     int64
-	filterKinds       int64
-	enforceScope      int64
-	filterAgents      int64
-	filterWorkingDirs int64
-	filterArtifactIDs int64
-	filterGroupIDs    int64
-	excludeArchived   int64
+	sourcePath             string
+	kindsJSON              string
+	agentIDsJSON           string
+	workingDirsJSON        string
+	artifactIDsJSON        string
+	groupIDsJSON           string
+	kinds                  []leapmuxv1.ArtifactKind
+	queryLower             string
+	sqlQueryLower          string
+	unicodeFilterInGo      bool
+	searchMatchedArtifacts map[string]struct{}
+	searchMatchedGroups    map[string]struct{}
+	includeHidden          int64
+	filterKinds            int64
+	enforceScope           int64
+	filterAgents           int64
+	filterWorkingDirs      int64
+	filterArtifactIDs      int64
+	filterGroupIDs         int64
+	excludeArchived        int64
 }
 
 func (svc *Service) parseArtifactFilter(req artifactFilterRequest, direct bool) (parsedArtifactFilter, error) {
@@ -950,6 +954,7 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 	if err != nil {
 		return nil, err
 	}
+	svc.augmentArtifactFilterWithSearch(ctx, caller, req, direct, &filter)
 
 	tx, err := svc.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -969,6 +974,58 @@ func (svc *Service) listArtifacts(ctx context.Context, caller channel.Caller, re
 		return nil, err
 	}
 	return response, nil
+}
+
+func (svc *Service) augmentArtifactFilterWithSearch(ctx context.Context, caller channel.Caller, req *leapmuxv1.ListArtifactsRequest, direct bool, filter *parsedArtifactFilter) {
+	if filter.queryLower == "" || !svc.ensureSearchOwnerReady(ctx, caller) || svc.Search == nil || svc.Search.Docs == nil {
+		return
+	}
+	svc.Search.ownerMu.RLock()
+	defer svc.Search.ownerMu.RUnlock()
+	if !svc.Search.owner.MatchesUser(caller.UserID) {
+		return
+	}
+	snap := svc.Search.Docs.Status(ctx)
+	if !snap.BackfillComplete || snap.Paused || snap.State != leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_READY {
+		return
+	}
+	parsed := query.Parse(strings.TrimSpace(req.GetQuery()))
+	if parsed.Error != "" || parsed.Expr == nil {
+		return
+	}
+	res, err := svc.Search.Docs.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
+		},
+		Parsed:          parsed,
+		IncludeArchived: direct,
+		IncludeHidden:   req.GetIncludeHidden(),
+		AllVersions:     false,
+		Limit:           1000,
+	})
+	if err != nil || res.IndexWarming {
+		return
+	}
+	matchedArtifacts := make(map[string]struct{})
+	matchedGroups := make(map[string]struct{})
+	for _, c := range res.Candidates {
+		switch c.Domain {
+		case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT:
+			if c.ParentID != "" {
+				matchedArtifacts[c.ParentID] = struct{}{}
+			}
+		case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP:
+			if c.SourceID != "" {
+				matchedGroups[c.SourceID] = struct{}{}
+			}
+		default:
+		}
+	}
+	filter.searchMatchedArtifacts = matchedArtifacts
+	filter.searchMatchedGroups = matchedGroups
+	filter.sqlQueryLower = ""
+	filter.unicodeFilterInGo = true
 }
 
 func (svc *Service) setArtifactLibraryHidden(ctx context.Context, caller channel.Caller, artifactID string, hidden bool) error {

@@ -48,6 +48,7 @@ In this table, "the Hub" means everybody who can read its RAM, its logs, or its 
 | When a client asks the Hub to close a setup reminder on your other devices | Which files on a Worker need repair |
 | Webhook ingress metadata (target Worker, event ID, timestamp, and ciphertext size) and which Worker holds a messaging listener lease | Sealed Mailbox webhook payloads, Web Push notification text, and Messaging channel tokens, targets, and allowlists |
 | The time and the size of each encrypted message | The content of any encrypted message |
+| Nothing about your search queries or local index files | Your search queries, search results, and local Worker search indexes |
 
 ### How LeapMux protects workspace titles
 
@@ -59,6 +60,13 @@ The seal protects the titles and the memory from a Hub that only reads its own R
 - **It can give your machines a false key** for a machine that they never saw before, and then read what they send to it. It can also register a machine of its own in your name, which then gets everything. The app cannot tell you that a key is false. To check a new machine, compare its line `Key SHA-256` of `leapmux daemon worker status` with the output of `leapmux daemon worker cross-worker-pins list` on another machine.
 - **A machine that you removed** keeps the copy that it has. It gets no later change.
 - **Every machine holds everything.** LeapMux stores a chat only on the machine of its agent, but it stores the titles and the memory on all of your machines. The option that [refuses your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) does not change this.
+
+### Local search indexes on a Worker
+
+Each Worker maintains two local, disposable SQLite index files in its data directory with file mode `0600`: `search.db` (chats, artifacts, shared memory, reviews, and Automations) and `search-code.db` (workspace code). The Hub never receives plaintext search queries, results, or index contents; every search RPC travels over the end-to-end encrypted channel between the app or CLI and each Worker.
+
+- **Physical erasure:** When you delete or purge a chat, artifact, memory entry, or review comment, or when you run **Clear Search Data…**, the Worker deletes the indexed rows, clears the vocabulary tables, optimizes the FTS5 index, and checkpoints the WAL so deleted bytes do not linger in `search.db` or `search.db-wal`.
+- **Owner reset:** If a Worker is re-registered to a different account, the Worker detects the owner change, removes both local index files, and rebuilds them for the new owner.
 
 ## What the encryption does not protect you from
 

@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
+source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -101,6 +101,10 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Open Preferences（打开偏好设置） | `⌘,` | `Ctrl+,` | |
 | Open Usage（打开用量） | `⌘U` | `Ctrl+U` | 在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收此按键。 |
 | Command Palette（命令面板） | `⇧⌘P` | `Ctrl+Shift+P` | [搜索标签页、文件和命令](#find-anything-with-the-command-palette)。连按两次 `Shift` 的作用相同。 |
+| Global Search（全局搜索） | `⇧⌘F` | `Ctrl+Shift+F` | 打开[全局搜索](/docs/workspace/search/)。在 Windows 和 Linux 上，如果终端获得焦点，`Ctrl+Shift+F` 会改为用于终端内查找。可展开的启动器会使用此按键切换完整视图。 |
+| Find in Active Pane（在当前窗格中查找） | `⌘F` | `Ctrl+F` | 在当前聊天、文件、artifact 或终端中打开 [Find 栏](/docs/workspace/search/#find-inside-one-tab)。在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收 `Ctrl+F`。 |
+| Next Search Result（下一个搜索结果） | `F4` | `F4` | 跳转到全局搜索中的下一个结果。 |
+| Previous Search Result（上一个搜索结果） | `⇧F4` | `Shift+F4` | 跳转到全局搜索中的上一个结果。 |
 | New Workspace（新建工作空间） | `⌥⌘N` | `Ctrl+Alt+N` | 打开启动器。打开第一个标签页时会创建工作空间。 |
 | New Scratch Agent（在 Scratch 文件夹中新建智能体） | Unbound | Unbound | 以 [Scratch 文件夹](/docs/agents/start-an-agent/#work-without-a-project)打开启动器。 |
 | New Scratch Terminal（在 Scratch 文件夹中新建终端） | Unbound | Unbound | 与上一项相同，但用于新建终端。 |
@@ -199,6 +203,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | 操作 | macOS | Windows / Linux | 备注 |
 | --- | --- | --- | --- |
 | Toggle Quake Terminal（打开或关闭 Quake 终端） | ``⌃` `` | ``Ctrl+` `` | 在 macOS 上同样使用 Control，因为 macOS 使用 ``⌘` `` 切换窗口。 |
+| Find in Terminal（在终端中查找） | `⌘F` | `Ctrl+Shift+F` | 打开终端的 Find 栏。在 Windows 和 Linux 上，`Ctrl+F` 保留给 shell 使用。 |
 | Open Quake Terminal（打开 Quake 终端） | Unbound | Unbound | |
 | Close Quake Terminal（关闭 Quake 终端） | Unbound | Unbound | |
 | Go to Line Start（转到行首） | `⌘←` | | |
@@ -309,14 +314,14 @@ leapmux settings set keybindings '[
 
 | 分组 | ID |
 | --- | --- |
-| 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
+| 应用与工作空间 | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.openGlobalSearch`、`app.findInPane`、`app.searchNextResult`、`app.searchPreviousResult`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
 | 标签页 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 到 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | 导航 | `app.goBack`、`app.goForward`、`app.showNavigationHistory` |
 | 启动器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 布局与视图 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 文件 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
 | 聊天 | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
-| 终端 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
+| 终端 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | 浏览器标签页 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
 

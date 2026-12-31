@@ -116,6 +116,10 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | On Windows and Linux, a focused terminal gets this key instead. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Searches tabs, files, and commands](#find-anything-with-the-command-palette). `Shift` twice does the same. |
+| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | Opens [Global Search](/docs/workspace/search/). On Windows and Linux, a focused terminal uses `Ctrl+Shift+F` for Terminal Find instead. An expandable launcher uses this key to toggle full view. |
+| Find in Active Pane | `⌘F` | `Ctrl+F` | Opens the [Find bar](/docs/workspace/search/#find-inside-one-tab) in the active chat, file, artifact, or terminal. On Windows and Linux, a focused terminal gets `Ctrl+F` instead. |
+| Next Search Result | `F4` | `F4` | Jumps to the next result in Global Search. |
+| Previous Search Result | `⇧F4` | `Shift+F4` | Jumps to the previous result in Global Search. |
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Opens the launcher. The first tab creates the workspace. |
 | New Scratch Agent | Unbound | Unbound | Opens the launcher with a [scratch folder](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Does the same for a terminal. |
@@ -226,6 +230,7 @@ In a terminal on macOS, press [[cmd:terminal.lineStart]] and [[cmd:terminal.line
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
 | Toggle Quake Terminal | ``⌃` `` | ``Ctrl+` `` | Uses Control on macOS too, because macOS uses ``⌘` `` to change windows. |
+| Find in Terminal | `⌘F` | `Ctrl+Shift+F` | Opens the terminal Find bar. On Windows and Linux, `Ctrl+F` stays with the shell. |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
 | Go to Line Start | `⌘←` | | |
@@ -344,14 +349,14 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 
 | Group | IDs |
 | --- | --- |
-| App and workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
+| App and workspaces | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.openGlobalSearch`, `app.findInPane`, `app.searchNextResult`, `app.searchPreviousResult`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
 | Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` to `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Files | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | Chat | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
-| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Browser tabs | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 

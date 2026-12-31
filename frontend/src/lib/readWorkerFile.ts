@@ -1,3 +1,4 @@
+import type { NumberedFileLine } from '~/components/chat/model/readFileResult'
 import type { ReadFileRequest, ReadFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
 import { sha256 } from '@noble/hashes/sha2.js'
 import { workerFile } from '~/api/workerRpc'
@@ -25,6 +26,21 @@ const PAGE_BYTES = FILE_READ_LIMIT_BYTES
  * application.
  */
 const PAGE_CONCURRENCY = 4
+
+/** Split decoded file text into 1-based numbered lines, stripping trailing `\r` on CRLF lines and dropping a trailing empty line after a final `\n`. */
+export function splitNumberedLines(text: string): NumberedFileLine[] {
+  if (!text)
+    return []
+  const split = text.split('\n')
+  if (split.length > 0 && split.at(-1) === '')
+    split.pop()
+  return split.map((line, i) => ({
+    num: i + 1,
+    text: line.endsWith('\r')
+      ? line.slice(0, -1)
+      : line,
+  }))
+}
 
 /**
  * Send the first request of a file read, and check what the response to every such
@@ -223,4 +239,189 @@ export async function readWorkerFile(options: {
   signal?.throwIfAborted()
   validateContent(complete)
   return { ...response, content: complete }
+}
+
+export interface WorkerFileWindowLine {
+  num: number
+  text: string
+}
+
+export interface WorkerFileWindowResult {
+  readonly lines: WorkerFileWindowLine[]
+  readonly startByteOffset: number
+  readonly endByteOffset: number
+  readonly startLine: number
+  readonly endLine: number
+  readonly totalSize: bigint
+  readonly modTime: string
+}
+
+function isUtf8ContinuationByte(byte: number): boolean {
+  return (byte & 0xC0) === 0x80
+}
+
+/**
+ * Read a line-aligned byte window centered around `aroundByteOffset` for a file
+ * larger than the 1 MiB prefix preview limit, looping paged `ReadFile` calls
+ * while enforcing `modTime`/`totalSize` consistency and computing true 1-based
+ * `NumberedFileLine.num` values anchored at `targetLine`.
+ */
+export async function readWorkerFileWindow(options: {
+  workerId: string
+  path: string
+  aroundByteOffset: number
+  matchEndByteOffset?: number | undefined
+  targetLine: number
+  windowBytes?: number | undefined
+  signal?: AbortSignal | undefined
+}): Promise<WorkerFileWindowResult> {
+  const {
+    workerId,
+    path,
+    aroundByteOffset,
+    targetLine,
+    signal,
+  } = options
+  const windowBytes = Math.max(4096, options.windowBytes ?? 256 * 1024)
+  const safeAround = Math.max(0, Math.floor(aroundByteOffset))
+  const safeMatchEnd = Math.max(safeAround, Math.floor(options.matchEndByteOffset ?? safeAround))
+  const half = Math.floor(windowBytes / 2)
+
+  const initialStart = Math.max(0, safeAround - half)
+  const requestedEnd = Math.max(safeMatchEnd + 1, initialStart + windowBytes)
+
+  signal?.throwIfAborted()
+  const firstPage = await workerFile.readFile(workerId, {
+    path,
+    offset: BigInt(initialStart),
+    limit: BigInt(Math.min(PAGE_BYTES, requestedEnd - initialStart)),
+  }, signal ? { signal } : undefined)
+  signal?.throwIfAborted()
+
+  if (firstPage.totalSize < 0n)
+    throw new Error('The file has an invalid size')
+
+  const totalSizeNum = Number(firstPage.totalSize)
+  const clampedStart = Math.min(initialStart, totalSizeNum)
+  const clampedEnd = Math.min(requestedEnd, totalSizeNum)
+  const targetLen = Math.max(0, clampedEnd - clampedStart)
+
+  const buf = new Uint8Array(targetLen)
+  const firstCopyLen = Math.min(firstPage.content.length, targetLen)
+  buf.set(firstPage.content.subarray(0, firstCopyLen), 0)
+  let filled = firstCopyLen
+
+  while (filled < targetLen) {
+    signal?.throwIfAborted()
+    const offset = clampedStart + filled
+    const remaining = targetLen - filled
+    const page = await workerFile.readFile(workerId, {
+      path,
+      offset: BigInt(offset),
+      limit: BigInt(Math.min(PAGE_BYTES, remaining)),
+    }, signal ? { signal } : undefined)
+    signal?.throwIfAborted()
+    if (page.totalSize !== firstPage.totalSize || (page.modTime && firstPage.modTime && page.modTime !== firstPage.modTime)) {
+      throw new Error('The file changed while it was read')
+    }
+    if (page.content.length === 0)
+      break
+    const toCopy = Math.min(page.content.length, remaining)
+    buf.set(page.content.subarray(0, toCopy), filled)
+    filled += toCopy
+  }
+
+  const rawBytes = buf.subarray(0, filled)
+  const rawEndOffset = clampedStart + rawBytes.length
+
+  // Align leading edge to a valid UTF-8 codepoint boundary.
+  let trimStart = 0
+  if (clampedStart > 0) {
+    while (trimStart < rawBytes.length && isUtf8ContinuationByte(rawBytes[trimStart]!)) {
+      trimStart++
+    }
+  }
+
+  // Align trailing edge so we never split a trailing multi-byte UTF-8 sequence.
+  let trimEnd = rawBytes.length
+  if (rawEndOffset < totalSizeNum && trimEnd > trimStart) {
+    let leadIdx = trimEnd - 1
+    while (leadIdx > trimStart && isUtf8ContinuationByte(rawBytes[leadIdx]!)) {
+      leadIdx--
+    }
+    const leadByte = rawBytes[leadIdx]!
+    let expectedLen = 1
+    if ((leadByte & 0xE0) === 0xC0)
+      expectedLen = 2
+    else if ((leadByte & 0xF0) === 0xE0)
+      expectedLen = 3
+    else if ((leadByte & 0xF8) === 0xF0)
+      expectedLen = 4
+    if (leadIdx + expectedLen > trimEnd) {
+      trimEnd = leadIdx
+    }
+  }
+
+  // Trim leading partial line at the first '\n' ONLY when startOffset > 0 and firstNewline < aroundByteOffset.
+  if (clampedStart + trimStart > 0) {
+    let firstNl = -1
+    for (let i = trimStart; i < trimEnd; i++) {
+      if (rawBytes[i] === 0x0A) {
+        firstNl = i
+        break
+      }
+    }
+    if (firstNl !== -1 && clampedStart + firstNl < safeAround) {
+      trimStart = firstNl + 1
+    }
+  }
+
+  // Trim trailing partial line at the last '\n' ONLY when endOffset < totalSize and lastNewline >= matchEndByteOffset.
+  if (clampedStart + trimEnd < totalSizeNum) {
+    let lastNl = -1
+    for (let i = trimEnd - 1; i >= trimStart; i--) {
+      if (rawBytes[i] === 0x0A) {
+        lastNl = i
+        break
+      }
+    }
+    if (lastNl !== -1 && clampedStart + lastNl >= safeMatchEnd) {
+      trimEnd = lastNl
+    }
+  }
+
+  const finalStartOffset = clampedStart + trimStart
+  const finalEndOffset = clampedStart + trimEnd
+  const slice = rawBytes.subarray(trimStart, trimEnd)
+
+  // Count newlines strictly before safeAround within the trimmed slice to anchor 1-based line numbers.
+  const matchRelOffset = Math.max(0, Math.min(slice.length, safeAround - finalStartOffset))
+  let newlinesBeforeMatch = 0
+  for (let i = 0; i < matchRelOffset; i++) {
+    if (slice[i] === 0x0A)
+      newlinesBeforeMatch++
+  }
+
+  const startLine = Math.max(1, targetLine - newlinesBeforeMatch)
+  const decoded = new TextDecoder().decode(slice)
+  const rawLines = decoded.length === 0 ? [] : decoded.split('\n')
+  if (rawLines.length > 0 && rawLines.at(-1) === '' && finalEndOffset === totalSizeNum && decoded.endsWith('\n')) {
+    rawLines.pop()
+  }
+
+  const lines: WorkerFileWindowLine[] = rawLines.map((line, i) => ({
+    num: startLine + i,
+    text: line.endsWith('\r') ? line.slice(0, -1) : line,
+  }))
+  const endLine = lines.length > 0 ? lines[lines.length - 1]!.num : startLine
+
+  return {
+    lines,
+    startByteOffset: finalStartOffset,
+    endByteOffset: finalEndOffset,
+    startLine,
+    endLine,
+    totalSize: firstPage.totalSize,
+    modTime: firstPage.modTime,
+  }
 }

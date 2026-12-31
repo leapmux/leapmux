@@ -184,6 +184,16 @@ func TestEveryRegisteredProviderReadsItsReplyText(t *testing.T) {
 		"the tests of %s must run agenttest.RunReplyTextConformance over its cases of testdata/reply_text_conformance.json")
 }
 
+// TestEveryRegisteredProviderExtractsSearchText sweeps the registry, so a
+// provider added after this was written fails until its package replays its
+// cases of testdata/search_text_conformance.json through
+// agenttest.RunSearchTextConformance.
+func TestEveryRegisteredProviderExtractsSearchText(t *testing.T) {
+	t.Parallel()
+	assertEveryRegisteredProviderRunsSuite(t, "RunSearchTextConformance",
+		"the tests of %s must run agenttest.RunSearchTextConformance over its cases of testdata/search_text_conformance.json")
+}
+
 // TestEveryRegisteredProviderStatesARunningCompaction sweeps the registry, so a
 // provider added after this was written fails until its package publishes a
 // running compaction. The input queue reads that state to keep a preemption from

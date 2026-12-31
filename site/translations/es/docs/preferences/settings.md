@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
+source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -144,6 +144,21 @@ Estos ajustes controlan la [memoria compartida](/docs/workspace/shared-memory/) 
 | **Agent memories** | | Importa las notas que los programas de los agentes guardan en sus máquinas, o un archivo exportado. |
 | **Where LeapMux keeps it** | | Muestra cada máquina e indica si su copia está al día. |
 | **Entries** | | Abre la memoria. |
+
+## Búsqueda (Search) {#search}
+
+Estos controles gestionan los [índices de búsqueda](/docs/workspace/search/) locales en cada uno de sus Workers. Cada Worker almacena sus propios archivos de índice descartables y aplica sus propias cuotas.
+
+| Control | Valor predeterminado | Qué hace |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 MiB | Define el límite máximo de disco para chats, artefactos, memoria, revisiones y automatizaciones indexados en ese Worker. |
+| **Code (MiB)** | 1024 MiB | Define el límite máximo de disco para las raíces de código de espacios de trabajo indexadas en ese Worker. |
+| **Save Quotas** | | Aplica los límites de disco actualizados en ese Worker. |
+| **Pause Indexing** / **Resume Indexing** | En ejecución | Pausa o reanuda la indexación en segundo plano en ese Worker. Las eliminaciones siguen borrando datos del índice mientras la indexación está en pausa. |
+| **Rebuild Index** | | Reconstruye los índices de documentos y de código del Worker a partir de los datos de origen. |
+| **Forget** | | Quita una raíz de código indexada y elimina sus entradas de código en caché en ese Worker. |
+| **Clear Search Data…** | | Pide confirmación y, a continuación, elimina todos los datos de búsqueda indexados en ese Worker. |
+
 ## Herramientas de desarrollo (Developer Tools) {#developer-tools}
 
 Esta categoría instala dos cosas en cada una de sus máquinas:

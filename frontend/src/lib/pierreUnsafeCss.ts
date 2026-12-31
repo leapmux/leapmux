@@ -36,7 +36,6 @@ const PIERRE_SHARED_UNSAFE_CSS = `
 [data-expand-line] {
   border-radius: var(--radius-small);
 }
-
 [data-column-number][data-commented-line] {
   background-color: var(--primary-subtle);
 }
@@ -59,6 +58,16 @@ const PIERRE_SHARED_UNSAFE_CSS = `
 [data-line-annotation][data-hovered],
 [data-gutter-buffer='annotation'][data-hovered] {
   background-color: var(--diffs-bg);
+}
+
+::highlight(leapmux-search) {
+  background-color: color-mix(in oklab, var(--warning) 28%, transparent);
+  color: inherit;
+}
+
+::highlight(leapmux-search-active) {
+  background-color: color-mix(in oklab, var(--primary) 34%, transparent);
+  color: inherit;
 }
 `
 

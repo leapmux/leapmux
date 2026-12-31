@@ -15,6 +15,7 @@ import { LEVEL_ICONS } from '~/components/memory/levelIcons'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
+import { searchStore } from '~/stores/search.store'
 import { shownFiles } from './commandPalette'
 import * as styles from './CommandPaletteDialog.css'
 import { historyFallbackIcon } from './NavigationHistoryPopover'
@@ -27,6 +28,7 @@ export const CommandPaletteDialog: Component<{
   /** Whether two quick taps of Shift open the palette, for the hint. */
   doubleTapShift: boolean
   onOpenPreferences: () => void
+  onSearchEverything?: ((query: string) => void) | undefined
   onClose: () => void
 }> = (props) => {
   const [query, setQuery] = createSignal('')
@@ -137,6 +139,23 @@ export const CommandPaletteDialog: Component<{
                 )}
               </Show>
             </span>
+            <Show when={query().trim().length > 0}>
+              <button
+                type="button"
+                class={styles.preferences}
+                data-testid="command-palette-search-everything"
+                onClick={() => {
+                  const q = query().trim()
+                  props.onClose()
+                  if (props.onSearchEverything)
+                    props.onSearchEverything(q)
+                  else
+                    searchStore.openDialog(q)
+                }}
+              >
+                {`Search Everything for “${query().trim()}”`}
+              </button>
+            </Show>
             <button
               type="button"
               class={styles.preferences}

@@ -44,6 +44,30 @@ leapmux memory list --level repository:github.com/acme/app
 leapmux memory list --search "test database"
 ```
 
+### `leapmux memory search`
+
+Search shared memory entries, role definitions, and level instructions with multilingual matching.
+
+```text
+leapmux memory search <query> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--level string` | search only this level; repeat for several: "user", "repository", "workspace", or "role" for the ones of the calling tab, "repository:&lt;path or key&gt;", "workspace:&lt;workspace&gt;", or "role:&lt;role&gt;" (repeatable) |
+| `--agent string` | search only what this agent has |
+| `--deleted` | also search deleted entries that you can restore |
+| `--include-roles` | include role definitions in search results (default: true) |
+| `--include-instructions` | include level instructions in search results (default: true) |
+| `-n, --limit int` | maximum number of hits to return (default: 50) |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux memory search "test database"
+leapmux memory search "retry" --include-roles --include-instructions
+```
+
 ### `leapmux memory get`
 
 Show one entry of the shared memory.

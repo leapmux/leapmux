@@ -134,6 +134,8 @@ interface MobileLayoutProps {
    * owner's `applySwipe`; see `nextOverlayForSwipe` for what each swipe means.
    */
   onSwipe: (direction: SwipeDirection) => void
+  /** Suppress drawer swipe gestures while a modal mobile sheet (such as Search) is open. */
+  swipeDisabled?: boolean
 }
 
 /**
@@ -212,7 +214,7 @@ export const MobileLayout: Component<MobileLayoutProps> = (props) => {
     bandEl = el
     onCleanup(attachHorizontalSwipe(el, {
       onSwipe: (direction) => {
-        if (!props.overviewOpen)
+        if (!props.overviewOpen && !props.swipeDisabled)
           props.onSwipe(direction)
       },
     }))

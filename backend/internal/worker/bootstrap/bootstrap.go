@@ -213,6 +213,7 @@ func (w *Wiring) WaitHandlers() {
 		slog.Info("worker handlers joined")
 	}
 	w.Service.FinalizeSemanticEvents(handlersFinished)
+	w.Service.CloseSearchDatabases(handlersFinished)
 }
 
 // Shutdown drains the worker and then flushes everything that drain wrote to
@@ -489,6 +490,12 @@ func Wire(p Params) *Wiring {
 	controlIPCLifetime, endControlIPCLifetime := context.WithCancel(p.Ctx)
 	controlIPC := newControlIPCFactory(p, svc, dispatcher, controlIPCLifetime, siblings)
 	svc.ControlIPC = controlIPC
+	svc.Search = service.NewSearchEngine(p.DataDir, p.DB, agents.Registry())
+	if owner := svc.RegisteredBy(); !owner.IsZero() {
+		if err := svc.Search.ApplyOwner(p.Ctx, owner); err != nil {
+			slog.Warn("bootstrap: initial search owner apply failed", "error", err)
+		}
+	}
 
 	// Binds svc.Cleanup as the tracked-dispatch drain as well as
 	// registering the handlers -- see service.RegisterAll.
@@ -767,8 +774,15 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// Hard-delete agents and terminals closed longer than retention, and
 	// inputs removed from a queue longer than the queue's own retention.
 	loops.start("the retention cleanup", func(ctx context.Context) <-chan struct{} {
-		return service.StartCleanupLoop(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches)
+		var onSearchDeleted func()
+		if svc.Search != nil {
+			onSearchDeleted = svc.Search.RequestPhysicalScrub
+		}
+		return service.StartCleanupLoopWithSearch(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches, onSearchDeleted)
 	})
+	if svc.Search != nil {
+		loops.start("the search index", svc.Search.StartBackgroundLoop)
+	}
 	loops.start("the orphan sweep", svc.StartOrphanSweepLoop)
 	loops.start("the passages of the memory", svc.StartMemoryPassageLoop)
 	loops.start("the usage prune", svc.StartUsagePruneLoop)

@@ -749,3 +749,30 @@ func TestCleanupRetainsRetiringProcessCheckoutReferences(t *testing.T) {
 		})
 	}
 }
+
+func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, _, _ := setupTestService(t)
+	now := time.Now().UTC()
+	expired := now.Add(-10 * 24 * time.Hour)
+
+	require.NoError(t, svc.Queries.CreateAgent(ctx, gendb.CreateAgentParams{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		ID:            "agent-cleanup-scrub",
+		WorkingDir:    "/tmp",
+		Title:         "Expired Agent",
+		Options:       "{}",
+	}))
+	_, err := svc.DB.ExecContext(ctx, `UPDATE agents SET closed_at = ? WHERE id = 'agent-cleanup-scrub'`, timefmt.Format(expired))
+	require.NoError(t, err)
+
+	var scrubCalls int
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
+		scrubCalls++
+	})
+	assert.Equal(t, 1, scrubCalls, "deleting an expired closed agent must trigger search physical scrub")
+
+	// Nil callback safety when nothing or something is deleted.
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil)
+}

@@ -1,0 +1,112 @@
+package analyze_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/worker/search/analyze"
+	"github.com/leapmux/leapmux/internal/worker/search/analyze/stem"
+)
+
+func TestAnalyzeText_MultilingualAndMixedCode(t *testing.T) {
+	t.Parallel()
+
+	// Mixed script + code identifier splitting before folding.
+	got := analyze.Tokenize("JWTトークン検証HTTPServer")
+	assert.Contains(t, got, "jwt")
+	assert.Contains(t, got, "トー")
+	assert.Contains(t, got, "ーク")
+	assert.Contains(t, got, "クン")
+	assert.Contains(t, got, "トークン")
+	assert.Contains(t, got, "検証")
+	assert.Contains(t, got, "http")
+	assert.Contains(t, got, "server")
+	assert.Contains(t, got, "httpserver")
+
+	// Korean + English camelCase code.
+	kr := analyze.Tokenize("연결 retryDelay")
+	assert.Contains(t, kr, "연결")
+	assert.Contains(t, kr, "retry")
+	assert.Contains(t, kr, "delay")
+	assert.Contains(t, kr, "retrydelay")
+
+	// German ß -> ss and umlaut dual forms (ü -> u and ue).
+	de := analyze.Tokenize("Straße prüfen Datenbankverbindung")
+	assert.Contains(t, de, "strasse")
+	assert.Contains(t, de, "prufen")
+	assert.Contains(t, de, "pruefen")
+	assert.Contains(t, de, "datenbankverbindung")
+
+	// French apostrophe elision + diacritic folding.
+	fr := analyze.Tokenize("l'erreur réseau")
+	assert.Contains(t, fr, "erreur")
+	assert.Contains(t, fr, "reseau")
+
+	// Portuguese clitic hyphen + diacritic folding + -ão/-ões stemming parity.
+	pt := analyze.Tokenize("conectar-se ação ações")
+	assert.Contains(t, pt, "conectar")
+	assert.Contains(t, pt, "acao")
+	assert.Contains(t, pt, "acoes")
+	assert.Equal(t, stem.Portuguese("acao"), stem.Portuguese("acoes"))
+
+	// Spanish diacritics + stemming.
+	es := analyze.Tokenize("conexión conexiones")
+	assert.Contains(t, es, "conexion")
+	assert.Contains(t, es, "conexiones")
+	assert.Equal(t, stem.Spanish("conexion"), stem.Spanish("conexiones"))
+
+	// Short code keywords are never dropped as stopwords.
+	kw := analyze.Tokenize("if go in io id")
+	assert.Equal(t, []string{"if", "go", "in", "io", "id"}, kw)
+
+	// Every emitted token is strictly valid FTS5 ascii token bytes ([a-z0-9] or >= 0x80).
+	for _, tok := range analyze.Tokenize("Hello, 世界! café/src/foo_bar-baz.go\x00\xff") {
+		require.NotEmpty(t, tok)
+		for i := 0; i < len(tok); i++ {
+			b := tok[i]
+			assert.True(t, (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b >= 0x80,
+				"unexpected ASCII byte %q in token %q", b, tok)
+		}
+	}
+}
+
+func TestAnalyze_KoreanParticleAlternativesNonDestructive(t *testing.T) {
+	t.Parallel()
+
+	// Protected nouns keep exact form and never strip into truncated garbage.
+	assert.Empty(t, analyze.KoreanParticleAlternatives("고양이"))
+	assert.Empty(t, analyze.KoreanParticleAlternatives("바나나"))
+	assert.Contains(t, analyze.Tokenize("고양이 바나나"), "고양이")
+	assert.Contains(t, analyze.Tokenize("고양이 바나나"), "바나나")
+
+	// Inflected nouns yield stripped root for Tier 3 expansion.
+	assert.Contains(t, analyze.KoreanParticleAlternatives("설정을"), "설정")
+	assert.Contains(t, analyze.KoreanParticleAlternatives("연결에서"), "연결")
+	assert.Contains(t, analyze.KoreanParticleAlternatives("오류가"), "오류")
+}
+
+func TestAnalyze_ChineseSCAndTCVariants(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, analyze.ChineseScriptVariants("数据库"), "數據庫")
+	assert.Contains(t, analyze.ChineseScriptVariants("數據庫"), "数据库")
+	assert.Contains(t, analyze.ChineseScriptVariants("错误"), "錯誤")
+	assert.Empty(t, analyze.ChineseScriptVariants("ascii"))
+}
+
+func TestAnalyze_StemAllFiltersHashesAndLongTokens(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, analyze.StemAll(""))
+	assert.Empty(t, analyze.StemAll("ab"))
+	assert.Empty(t, analyze.StemAll("deadbeefdeadbeef")) // 16-char hex hash
+	assert.Empty(t, analyze.StemAll(strings.Repeat("a", 45)))
+	assert.Empty(t, analyze.StemAll("한글"))
+
+	stems := analyze.StemAll("connecting")
+	require.NotEmpty(t, stems)
+	assert.Equal(t, stem.English("connecting"), stem.English("connected"))
+}

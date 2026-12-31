@@ -1757,3 +1757,24 @@ describe('onTerminalInput', () => {
     ])
   })
 })
+
+describe('shouldTerminalHandleKeyEvent Find bypass', () => {
+  it('yields Cmd+F on macOS and Ctrl+Shift+F on non-macOS while keeping Ctrl+F for PTY on non-macOS', () => {
+    const fakeInst = {
+      terminal: {
+        hasSelection: () => false,
+        getSelection: () => '',
+        selectAll: () => {},
+      },
+    } as unknown as Parameters<typeof shouldTerminalHandleKeyEvent>[1]
+
+    const cmdF = new KeyboardEvent('keydown', { key: 'f', metaKey: true })
+    expect(shouldTerminalHandleKeyEvent(cmdF, fakeInst, true)).toBe(false)
+
+    const ctrlShiftF = new KeyboardEvent('keydown', { key: 'F', ctrlKey: true, shiftKey: true })
+    expect(shouldTerminalHandleKeyEvent(ctrlShiftF, fakeInst, false)).toBe(false)
+
+    const ctrlF = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true })
+    expect(shouldTerminalHandleKeyEvent(ctrlF, fakeInst, false)).toBe(true)
+  })
+})

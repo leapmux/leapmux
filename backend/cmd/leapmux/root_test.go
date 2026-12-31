@@ -296,6 +296,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"Daily Work:\n" +
 	"  tree          Show a hierarchical overview of sections, workspaces, tiles, agents, terminals and files\n" +
 	"  digest        Summarize recent agent work from online Workers\n" +
+	"  search        Search chats, code, artifacts, memory, reviews, and automations over E2EE\n" +
 	"  workspace     List, create, organize, export, apply, and delete workspaces\n" +
 	"  section       List and move built-in sidebar sections\n" +
 	"  tab           List, close, pin, rename, move, reveal and snooze tabs of every type, and set their status\n" +
@@ -790,7 +791,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		topLevel[top] = true
 	}
 	for _, wantTop := range []string{
-		"tree", "digest", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
+		"tree", "digest", "search", "agent", "memory", "role", "automation", "artifact", "terminal", "browser", "tab", "workspace", "section", "events",
 		"notify", "notification", "usage", "file", "git", "worktree", "tile", "window",
 		"layout", "worker", "ssh", "tunnel", "whoami", "auth", "context", "settings",
 		"doctor", "up", "down", "daemon", "admin", "recover", "rpc", "guide",
@@ -799,7 +800,7 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 		assert.True(t, topLevel[wantTop], "expected top-level command %q in binary tree", wantTop)
 	}
 	for _, path := range []string{
-		"publish", "revise", "get", "list", "hide", "close-view", "group",
+		"publish", "revise", "get", "list", "search", "hide", "close-view", "group",
 		"group publish", "group revise", "group create", "group get", "group list", "group hide",
 	} {
 		assert.True(t, seen["artifact "+path], "expected artifact command %q in binary tree", path)
@@ -994,6 +995,15 @@ var controlReferenceGroups = []controlReferenceGroup{
 		intro:       controlLocalIntro + " They open the database and the key file of the Hub directly. Read [Recover Access](/docs/self-hosting/recover/) first. It states which commands need a stopped Hub.",
 		weight:      16,
 		commands:    []string{"recover"},
+	},
+	{
+		slug:        "search",
+		title:       "Search",
+		description: "Reference for leapmux search commands: search across chats, code, artifacts, shared memory, draft review comments, and automations.",
+		icon:        "search",
+		subtitle:    "Search across chats, code, artifacts, shared memory, reviews, and automations over E2EE.",
+		weight:      17,
+		commands:    []string{"search"},
 	},
 }
 

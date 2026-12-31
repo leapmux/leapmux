@@ -141,6 +141,7 @@ func integerEnumColumns(t *testing.T) []integerEnumColumn {
 		{"automation_runs.alert", fmt.Sprintf("UPDATE automation_runs SET alert = ?1, status = %d, ended_at = '2026-01-01T00:00:00.000Z'", leapmuxv1.AutomationRunStatus_AUTOMATION_RUN_STATUS_FAILED), "SELECT typeof(alert), alert FROM automation_runs", int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED), int64(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT), nil, true},
 		{"automation_webhook_deliveries.mode", "UPDATE automation_webhook_deliveries SET mode = ?", "SELECT typeof(mode), mode FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookMode_name)), nil, false},
 		{"automation_webhook_deliveries.status", "UPDATE automation_webhook_deliveries SET status = ?", "SELECT typeof(status), status FROM automation_webhook_deliveries", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.AutomationWebhookDeliveryStatus_name)), nil, false},
+		{"search_dirty.kind", "UPDATE search_dirty SET kind = ? WHERE source_id = 'enum-search-dirty'", "SELECT typeof(kind), kind FROM search_dirty WHERE source_id = 'enum-search-dirty'", 1, int64(lastDeclaredOrdinal(t, leapmuxv1.SearchDirtyKind_name)), nil, false},
 	}
 }
 
@@ -186,6 +187,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO automations (id, owner_user_id, hub_url, workspace_id, workspace_state, spec, created_at, updated_at) VALUES ('enum-automation', 'enum-user', 'https://hub.example', 'enum-workspace', 1, X'', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO automation_runs (id, automation_id, event_id, status, title, agent_id, input_id, notify_when_done, started_at) VALUES ('enum-run', 'enum-automation', 'enum-event', 1, 'run', 'enum-run-agent', 'enum-run-input', 0, '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO automation_webhook_deliveries (id, automation_id, event_id, mode, status) VALUES ('enum-delivery', 'enum-automation', 'enum-event', 1, 1)",
+		"INSERT INTO search_dirty (kind, source_id) VALUES (1, 'enum-search-dirty')",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -791,6 +793,12 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AutomationRunAlertKind_name),
 			admitted:     []int32{int32(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_FAILED), int32(leapmuxv1.AutomationRunAlertKind_AUTOMATION_RUN_ALERT_KIND_TIME_LIMIT)},
 			narrower:     "the alerts of a run that waits or blocks follow from its present state and are stored nowhere",
+		},
+		{
+			column:       "search_dirty.kind",
+			check:        "CHECK (typeof(kind) = 'integer' AND kind BETWEEN 1 AND 6)",
+			lastAccepted: int32(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_TERMINAL),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SearchDirtyKind_name),
 		},
 	} {
 		t.Run(c.column, func(t *testing.T) {

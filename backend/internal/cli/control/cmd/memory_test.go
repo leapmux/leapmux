@@ -27,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
@@ -1672,4 +1673,38 @@ func TestMemoryNotices_CLIRegressions(t *testing.T) {
 		errOut := runControl(t, "memory", "instructions", "edit", "user", "New rule.").requireFailure(t, cli.CodeConflict)
 		assert.Contains(t, strings.ToLower(errOut.Message), "shared memory is off")
 	})
+}
+
+func TestMemorySearchCommand(t *testing.T) {
+	machine := newFakeMemory(portEntry())
+	disp := &unifiedSearchMockDispatcher{
+		onCall: func(method string, payload []byte, w channel.ResponseWriter) {
+			if method == leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure {
+				sendMockSearchStream(w, []*leapmuxv1.SearchHit{{
+					Domain:   leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY,
+					HitId:    "memory:8f2k",
+					WorkerId: "worker-A",
+					Title:    "Port of the test database",
+					Snippet:  []*leapmuxv1.SearchTextSegment{{Text: "needs port 5432", Matched: true}},
+					Target: &leapmuxv1.SearchHit_Memory{
+						Memory: &leapmuxv1.MemoryHitTarget{EntryId: "8f2k", Level: "user"},
+					},
+				}}, &leapmuxv1.SearchStreamEnd{Complete: true})
+				return
+			}
+			machine.DispatchWith(t.Context(), channel.Caller{}, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload}, w)
+		},
+	}
+	hub := &recordingHub{
+		workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+	}
+	startSpawnIPC(t, hub, disp)
+
+	data := runControl(t, "memory", "search", "5432", "--level", "user").Data(t)
+	hits, ok := data["hits"].([]any)
+	require.True(t, ok)
+	require.Len(t, hits, 1)
+	first := hits[0].(map[string]any)
+	assert.Equal(t, "memory:8f2k", first["locator"])
+	assert.Equal(t, "leapmux memory get 8f2k", first["follow_up"])
 }

@@ -4,12 +4,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/sync/errgroup"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -38,15 +37,21 @@ across every online Worker in parallel.`,
 			fs.String("agent", "", `search only this agent (id, prefix, title, or "self")`)
 			fs.String("provider", "", "search only agents using this provider (such as claude, codex)")
 			fs.String("since", "", "include only messages at or after this RFC 3339 time or lookback duration (such as 24h, 30m)")
+			fs.StringArray("in", nil, "limit matches to these transcript parts (prompt, reply, thinking, plan, tool_call, tool_output, error, notification)")
+			fs.Bool("include-archived", false, "include messages from archived workspaces")
+			fs.Bool("include-closed", false, "include retained messages from closed agents")
 			addTargetWorkspaceFlagWithUsage(fs, "search only agents belonging to this workspace")
 			addWorkerFilterFlag(fs)
-			for _, name := range []string{"agent", "provider", "since", "workspace", "worker"} {
+			for _, name := range []string{"agent", "provider", "since", "in", "include-archived", "include-closed", "workspace", "worker"} {
 				cli.SetFlagGroup(fs, name, "Filter")
 			}
 			fs.Bool("regex", false, "treat <query> as an RE2 regular expression")
 			fs.Bool("case-sensitive", false, "match case-sensitively (default is case-insensitive)")
+			fs.String("sort", "best", "result ordering")
+			cli.SetEnum(fs, "sort", "best", "newest", "oldest", "source")
+			fs.String("cursor", "", "pagination cursor from a previous search response")
 			fs.IntP("limit", "n", 50, "maximum number of hits to return (max 200)")
-			for _, name := range []string{"regex", "case-sensitive", "limit"} {
+			for _, name := range []string{"regex", "case-sensitive", "sort", "cursor", "limit"} {
 				cli.SetFlagGroup(fs, name, "Match")
 			}
 		},
@@ -69,9 +74,12 @@ type agentSearchHit struct {
 }
 
 type agentSearchResult struct {
-	Query     string           `json:"query"`
-	Hits      []agentSearchHit `json:"hits"`
-	Truncated bool             `json:"truncated,omitempty"`
+	Query      string              `json:"query"`
+	Hits       []agentSearchHit    `json:"hits"`
+	Truncated  bool                `json:"truncated,omitempty"`
+	NextCursor string              `json:"next_cursor,omitempty"`
+	Warnings   []string            `json:"warnings,omitempty"`
+	Coverage   *searchCoverageJSON `json:"coverage,omitempty"`
 }
 
 func (r agentSearchResult) QuietLines() []string {
@@ -102,8 +110,8 @@ func parseSinceFlag(raw string, now time.Time) (string, error) {
 }
 
 func runAgentSearch(inv *cli.Invocation) (any, error) {
-	query := strings.TrimSpace(inv.Arg("query"))
-	if query == "" {
+	queryText := strings.TrimSpace(inv.Arg("query"))
+	if queryText == "" {
 		return nil, cli.Usagef("query is empty")
 	}
 	limit, err := inv.Command.Flags().GetInt("limit")
@@ -123,8 +131,13 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 	}
 	regexMode := boolFlag(inv, "regex")
 	caseSensitive := boolFlag(inv, "case-sensitive")
+	partsFlag, _ := inv.Command.Flags().GetStringArray("in")
+	includeArchived := boolFlag(inv, "include-archived")
+	includeClosed := boolFlag(inv, "include-closed")
+	sortMode := parseSearchSortFlag(stringFlag(inv, "sort"))
+	cursor := stringFlag(inv, "cursor")
 
-	s, err := openSession(inv)
+	s, err := openStreamSession(inv)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +157,7 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 				return nil, err
 			}
 			if got.WorkerID != wid {
-				return agentSearchResult{Query: query, Hits: []agentSearchHit{}}, nil
+				return agentSearchResult{Query: queryText, Hits: []agentSearchHit{}}, nil
 			}
 		}
 		targets[got.WorkerID] = []string{got.ID}
@@ -175,8 +188,6 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		}
 		targets[wid] = nil
 	default:
-		// Fan out across all online workers (paginated), falling back to the
-		// local IPC worker only if listing workers is unavailable.
 		workers, err := listAllWorkers(s.ctx, s.c)
 		if err != nil {
 			if _, isIPC := s.c.(*control.WorkerIPCClient); isIPC {
@@ -197,92 +208,114 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 	}
 
 	if len(targets) == 0 {
-		return agentSearchResult{Query: query, Hits: []agentSearchHit{}}, nil
+		return agentSearchResult{Query: queryText, Hits: []agentSearchHit{}}, nil
 	}
 
-	var mu sync.Mutex
-	var hits []agentSearchHit
-	var failures []workerSearchFailure
-	succeeded := 0
-	truncated := false
-	g, gctx := errgroup.WithContext(s.ctx)
-	g.SetLimit(detailFanoutLimit)
+	workerIDs := make([]string, 0, len(targets))
+	for wid := range targets {
+		workerIDs = append(workerIDs, wid)
+	}
+	sort.Strings(workerIDs)
 
-	for wid, agentIDs := range targets {
-		g.Go(func() error {
-			req := &leapmuxv1.SearchAgentMessagesRequest{
-				Query:         query,
-				AgentIds:      agentIDs,
-				Provider:      provider,
-				Since:         since,
-				Limit:         clampInt32(limit),
-				Regex:         regexMode,
-				CaseSensitive: caseSensitive,
-			}
-			var resp leapmuxv1.SearchAgentMessagesResponse
-			if err := callInnerRPC(gctx, s.c, wid, leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure, req, &resp); err != nil {
-				// Single-worker searches fail immediately; multi-worker fan-out
-				// records failures and warns unless every worker fails.
-				if len(targets) == 1 {
-					return err
-				}
-				mu.Lock()
-				failures = append(failures, workerSearchFailure{workerID: wid, err: err})
-				mu.Unlock()
-				return nil
-			}
-			mu.Lock()
-			succeeded++
-			if resp.GetTruncated() {
-				truncated = true
-			}
-			for _, h := range resp.GetHits() {
-				hits = append(hits, agentSearchHit{
-					AgentID:   h.GetAgentId(),
-					Title:     h.GetAgentTitle(),
-					Provider:  agentlabels.CLIAlias(h.GetProvider()),
-					WorkerID:  wid,
-					Seq:       h.GetSeq(),
-					Source:    enumToken(h.GetSource()),
-					CreatedAt: h.GetCreatedAt(),
-					Snippet:   h.GetSnippet(),
-				})
-			}
-			mu.Unlock()
-			return nil
-		})
+	caseMode := leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_INSENSITIVE
+	if caseSensitive {
+		caseMode = leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SENSITIVE
 	}
-	if err := g.Wait(); err != nil {
-		return nil, err
+	var provs []leapmuxv1.AgentProvider
+	if provider != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+		provs = []leapmuxv1.AgentProvider{provider}
 	}
-	if len(failures) > 0 {
-		sort.Slice(failures, func(i, j int) bool {
-			return failures[i].workerID < failures[j].workerID
-		})
-		if succeeded == 0 {
-			return nil, selectSearchFailure(failures)
+
+	fanRes := executeDomainFanout(s.ctx, s.c, searchFanoutSpec{
+		domain:    leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+		procedure: leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure,
+		workerIDs: workerIDs,
+		sortMode:  sortMode,
+		limit:     limit,
+		cursor:    cursor,
+		baseCommon: &leapmuxv1.SearchCommonQuery{
+			RawQuery:     queryText,
+			Regex:        regexMode,
+			CaseMode:     caseMode,
+			Sort:         sortMode,
+			ResultMode:   leapmuxv1.SearchResultMode_SEARCH_RESULT_MODE_RANKED,
+			Limit:        uint32(limit),
+			SinceRfc3339: since,
+		},
+		buildRequest: func(wid string, common *leapmuxv1.SearchCommonQuery) proto.Message {
+			return &leapmuxv1.SearchTranscriptsRequest{
+				Common:          common,
+				AgentIds:        targets[wid],
+				Providers:       provs,
+				Parts:           partsFlag,
+				IncludeArchived: includeArchived,
+				IncludeClosed:   includeClosed,
+			}
+		},
+	})
+
+	if len(fanRes.failures) > 0 {
+		if len(workerIDs) == 1 {
+			return nil, fanRes.failures[0].err
 		}
-		if inv.Printer.Format == cli.FormatText {
-			labels := make([]string, 0, len(failures))
-			for _, f := range failures {
+		if fanRes.succeeded == 0 {
+			return nil, selectSearchFailure(fanRes.failures)
+		}
+		if inv.Printer != nil && inv.Printer.Format == cli.FormatText {
+			labels := make([]string, 0, len(fanRes.failures))
+			for _, f := range fanRes.failures {
 				labels = append(labels, fmt.Sprintf("%s (%v)", cli.ShortID(f.workerID), f.err))
 			}
 			_ = inv.Printer.Notice("warning: skipped unreachable worker(s): %s", strings.Join(labels, "; "))
 		}
 	}
 
-	sortAgentSearchHits(hits)
-	if len(hits) > limit {
-		hits = hits[:limit]
-		truncated = true
+	hits := make([]agentSearchHit, 0, len(fanRes.hits))
+	for _, h := range fanRes.hits {
+		chat := h.GetChat()
+		var snip strings.Builder
+		for _, seg := range h.GetSnippet() {
+			snip.WriteString(seg.GetText())
+		}
+		createdAt := ""
+		if h.GetTimestampMs() > 0 {
+			createdAt = timefmt.Format(time.UnixMilli(h.GetTimestampMs()).UTC())
+		}
+		src := chat.GetPartField()
+		if src == "" {
+			src = "agent"
+		}
+		hits = append(hits, agentSearchHit{
+			AgentID:   chat.GetAgentId(),
+			Title:     h.GetTitle(),
+			Provider:  agentlabels.CLIAlias(chat.GetProvider()),
+			WorkerID:  h.GetWorkerId(),
+			Seq:       chat.GetSeq(),
+			Source:    src,
+			CreatedAt: createdAt,
+			Snippet:   snip.String(),
+		})
 	}
-	if hits == nil {
-		hits = []agentSearchHit{}
+	if !inv.Changed("sort") {
+		sortAgentSearchHits(hits)
+	}
+
+	var cov *searchCoverageJSON
+	if len(fanRes.failures) > 0 || len(fanRes.warnings) > 0 {
+		cov = &searchCoverageJSON{
+			WorkersQueried:   fanRes.queried,
+			WorkersSucceeded: fanRes.succeeded,
+			WorkersFailed:    len(fanRes.failures),
+			Warnings:         fanRes.warnings,
+		}
 	}
 	return agentSearchResult{
-		Query:     query,
-		Hits:      hits,
-		Truncated: truncated,
+		Query:      queryText,
+		Hits:       hits,
+		Truncated:  fanRes.hasMore,
+		NextCursor: fanRes.nextCursor,
+		Warnings:   fanRes.warnings,
+		Coverage:   cov,
 	}, nil
 }
 

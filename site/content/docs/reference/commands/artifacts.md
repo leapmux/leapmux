@@ -163,6 +163,30 @@ leapmux artifact list
 leapmux artifact list --kind markdown,svg --query design --json
 ```
 
+### `leapmux artifact search`
+
+Full-text search across artifact titles, summaries, rendered content, and optional raw source or historical revisions.
+
+```text
+leapmux artifact search <query> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--kind string` | filter by artifact kind (repeatable or comma-separated) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
+| `--versions string` | which revisions to search (one of: latest, all; default: latest) |
+| `--include-hidden` | include artifacts hidden from the library |
+| `--include-archived` | include artifacts from archived workspaces |
+| `--search-source` | also search raw HTML/SVG/JSON source text |
+| `-n, --limit int` | maximum number of hits to return (default: 50) |
+
+_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux artifact search "architecture"
+leapmux artifact search "latency" --versions all --kind chart,markdown
+```
+
 ### `leapmux artifact hide`
 
 Take an artifact out of the Artifacts Library. The cards in chats still open it. `--undo` puts it back into the library.

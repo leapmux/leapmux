@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
+source_blob: 8c12716bd87ba17a3992ccce078dd532ef377f63
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -49,6 +49,7 @@ Nesta tabela, “o Hub” se refere a qualquer pessoa que possa ler a memória R
 | Quando um cliente pede ao Hub que feche um lembrete de instalação nos seus outros dispositivos | Quais arquivos de um Worker precisam de reparo |
 | Metadados de entrada de webhooks (Worker de destino, ID do evento, timestamp e tamanho do texto cifrado) e qual Worker mantém a concessão (lease) de escuta de um canal de mensagens | Payloads de webhooks Sealed Mailbox, o texto das notificações Web Push e os tokens, os destinos e as listas de autorização dos canais de mensagens |
 | O horário e o tamanho de cada mensagem criptografada | O conteúdo de qualquer mensagem criptografada |
+| Nada sobre as suas consultas de pesquisa nem sobre os arquivos de índice locais | As suas consultas de pesquisa, os resultados de pesquisa e os índices de pesquisa locais do Worker |
 
 ### Como o LeapMux protege os títulos dos workspaces {#how-leapmux-protects-workspace-titles}
 
@@ -60,6 +61,13 @@ Essa criptografia protege os títulos e a memória compartilhada contra um Hub q
 - **Ele pode fornecer às suas máquinas uma chave falsa** de uma máquina que elas nunca viram antes e, em seguida, ler o que elas enviam a essa máquina. Ele também pode registrar em seu nome uma máquina própria, que passa a receber tudo. O aplicativo não consegue avisar você de que uma chave é falsa. Para verificar uma nova máquina, compare a linha `Key SHA-256` que `leapmux daemon worker status` mostra nela com a saída de `leapmux daemon worker cross-worker-pins list` em outra máquina.
 - **Uma máquina que você removeu** mantém a cópia que tem. Ela não recebe nenhuma alteração posterior.
 - **Todas as máquinas contêm tudo.** O LeapMux armazena um chat somente na máquina do agente dele, mas armazena os títulos e a memória em todas as suas máquinas. A opção que [recusa os seus outros Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) não muda isso.
+
+### Índices de pesquisa locais em um Worker {#local-search-indexes-on-a-worker}
+
+Cada Worker mantém dois arquivos de índice SQLite locais e descartáveis no diretório de dados dele com permissão de arquivo `0600`: `search.db` (chats, artefatos, memória compartilhada, revisões e automações) e `search-code.db` (código de workspaces). O Hub nunca recebe consultas de pesquisa, resultados nem conteúdo dos índices em texto simples; todas as chamadas RPC de pesquisa trafegam pelo canal criptografado de ponta a ponta entre o aplicativo ou a CLI e cada Worker.
+
+- **Exclusão física:** Quando você exclui ou remove permanentemente um chat, um artefato, uma entrada de memória ou um comentário de revisão, ou quando executa **Clear Search Data…**, o Worker exclui as linhas indexadas, limpa as tabelas de vocabulário, otimiza o índice FTS5 e faz checkpoint do WAL para que os bytes excluídos não permaneçam em `search.db` nem em `search.db-wal`.
+- **Redefinição por mudança de proprietário:** Se um Worker for registrado novamente em uma conta diferente, o Worker detecta a mudança de proprietário, remove os dois arquivos de índice locais e os reconstrói para o novo proprietário.
 
 ## Do que a criptografia não protege você {#what-the-encryption-does-not-protect-you-from}
 

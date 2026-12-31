@@ -794,6 +794,7 @@ describe('buildProtoRows', () => {
       'agents': true,
       'devtools': true,
       'memory': true,
+      'search': true,
       'desktop': true,
       'appearance': true,
       'apps': true,

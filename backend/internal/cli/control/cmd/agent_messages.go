@@ -44,7 +44,21 @@ func runAgentMessages(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	aroundSeq, err := inv.Command.Flags().GetInt64("around")
+	if err != nil {
+		return nil, err
+	}
+	if inv.Changed("around") && aroundSeq < 1 {
+		return nil, cli.Usagef("--around must be at least 1")
+	}
+	includeClosed := boolFlag(inv, "include-closed")
 	follow := boolFlag(inv, "follow")
+	if follow && includeClosed {
+		return nil, cli.Usagef("--follow cannot be combined with --include-closed")
+	}
+	if follow && inv.Changed("around") {
+		return nil, cli.Usagef("--follow cannot be combined with --around")
+	}
 	opts := messageFormatOptions{
 		raw:      boolFlag(inv, "raw"),
 		full:     boolFlag(inv, "full"),
@@ -58,10 +72,20 @@ func runAgentMessages(inv *cli.Invocation) (any, error) {
 	if inv.Changed("anchor") && strings.TrimSpace(anchor) == "" {
 		return nil, cli.Usagef("invalid --anchor %q: want latest, oldest, before, or after", anchor)
 	}
+	if inv.Changed("around") {
+		if inv.Changed("anchor") || inv.Changed("cursor-seq") {
+			return nil, cli.Usagef("--around cannot be combined with --anchor or --cursor-seq")
+		}
+		// Fetch a window centered around aroundSeq by anchoring BEFORE aroundSeq + halfWindow + 1.
+		half := max(int64(limit/2), 1)
+		anchor = "before"
+		cursorSeq = aroundSeq + half + 1
+	}
 	req, err := listMessagesPageRequest("", anchor, cursorSeq, limit)
 	if err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "")
 	}
+	req.IncludeClosed = includeClosed
 	if err := followSelectorError(follow, req.GetAnchor()); err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "")
 	}
@@ -79,9 +103,42 @@ func runAgentMessages(inv *cli.Invocation) (any, error) {
 	defer s.Close()
 	timed := s.timed()
 	defer timed.Close()
-	got, err := timed.resolveTab(resolve.KindAgent, agentArg, resolve.Need{WorkerID: true})
+	var got tabTarget
+	got, err = timed.resolveTab(resolve.KindAgent, agentArg, resolve.Need{WorkerID: true})
 	if err != nil {
-		return nil, err
+		if !includeClosed || !errors.Is(err, resolve.ErrTabNotLocatable) {
+			return nil, err
+		}
+		// Closed agents are no longer placed on Hub LocateTab; resolve via explicit --worker
+		// or probe online Workers for retained closed-agent rows.
+		resolvedID := strings.TrimSpace(agentArg)
+		resolvedWorker := ""
+		if wf := strings.TrimSpace(stringFlag(inv, "worker")); wf != "" {
+			wTarget, wErr := timed.resolveOne(resolve.KindWorker, wf)
+			if wErr != nil {
+				return nil, wErr
+			}
+			resolvedWorker = wTarget.ID
+		} else if workers, wErr := listAllWorkers(timed.ctx, s.c); wErr == nil {
+			for _, w := range workers {
+				if !w.GetOnline() {
+					continue
+				}
+				var probe leapmuxv1.ListAgentMessagesResponse
+				if callInnerRPC(timed.ctx, s.c, w.GetId(), leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, &leapmuxv1.ListAgentMessagesRequest{
+					AgentId:       resolvedID,
+					Limit:         1,
+					IncludeClosed: true,
+				}, &probe) == nil && (len(probe.GetMessages()) > 0 || probe.LatestSeq != nil) {
+					resolvedWorker = w.GetId()
+					break
+				}
+			}
+		}
+		if resolvedWorker == "" {
+			return nil, err
+		}
+		got = tabTarget{ID: resolvedID, WorkerID: resolvedWorker}
 	}
 	if err := maybePreflightWorker(timed.ctx, s.c, got.WorkerID); err != nil {
 		return nil, err

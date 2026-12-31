@@ -1416,12 +1416,13 @@ describe('useShortcuts', () => {
       collapse: vi.fn(() => { expandedId = null }),
     } as unknown as Launcher
 
-    renderShortcuts({ ...props, launcher })
+    const onOpenGlobalSearch = vi.fn()
+    renderShortcuts({ ...props, launcher, onOpenGlobalSearch })
     const mod = /mac/i.test(navigator.platform)
       ? { metaKey: true }
       : { ctrlKey: true }
 
-    // On a real tab, draftTabActive is false so $mod+Shift+f must NOT claim the chord.
+    // On a real tab, draftTabActive is false so $mod+Shift+f opens Global Search instead of launcher Full View.
     expect(getContext('draftTabActive')).toBe(false)
     const onRealTab = new KeyboardEvent('keydown', {
       key: 'F',
@@ -1432,7 +1433,8 @@ describe('useShortcuts', () => {
       cancelable: true,
     })
     window.dispatchEvent(onRealTab)
-    expect(onRealTab.defaultPrevented).toBe(false)
+    expect(onRealTab.defaultPrevented).toBe(true)
+    expect(onOpenGlobalSearch).toHaveBeenCalledOnce()
     expect(launcher.expand).not.toHaveBeenCalled()
 
     // $mod+Shift+b opens a new Browser draft when on a real tab.
@@ -1468,9 +1470,11 @@ describe('useShortcuts', () => {
     }))
     expect(launcher.collapse).toHaveBeenCalledWith(draft.id)
 
-    // On a welcome draft (canExpand === false), $mod+Shift+f must not claim the chord.
+    // On a welcome draft (canExpand === false), $mod+Shift+f yields launcher full-view
+    // and falls through to Global Search (app.openGlobalSearch).
     ;(launcher.canExpand as ReturnType<typeof vi.fn>).mockReturnValue(false)
     expect(getContext('launcherExpandable')).toBe(false)
+    const expandBefore = (launcher.expand as ReturnType<typeof vi.fn>).mock.calls.length
     const onNonExpandable = new KeyboardEvent('keydown', {
       key: 'F',
       code: 'KeyF',
@@ -1480,7 +1484,8 @@ describe('useShortcuts', () => {
       cancelable: true,
     })
     window.dispatchEvent(onNonExpandable)
-    expect(onNonExpandable.defaultPrevented).toBe(false)
+    expect(launcher.expand).toHaveBeenCalledTimes(expandBefore)
+    expect(onNonExpandable.defaultPrevented).toBe(true)
 
     tabs = []
     cleanup()

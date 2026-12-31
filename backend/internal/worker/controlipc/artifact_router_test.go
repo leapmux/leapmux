@@ -125,3 +125,48 @@ func TestRouterRefusesCrossWorkerGroupPublicationAndStaging(t *testing.T) {
 		assert.Nil(t, reply.GetError(), "%s runs on the Worker of the tab", procedure)
 	}
 }
+
+func TestArtifactRelayRefusalAppliesToSearchArtifacts(t *testing.T) {
+	t.Parallel()
+	owner := userid.MustNew("owner")
+	method := "worker." + leapmuxv1connect.WorkerSearchServiceSearchArtifactsProcedure
+
+	// 1. Missing ArtifactRelayRefusal callback fails closed on both CallInner and StreamInner.
+	sibling := &fakeCrossWorker{}
+	router := &controlipc.Router{
+		WorkerID: "local", UserID: owner, CrossWorker: sibling, CallSource: controlipctest.SourceOfToken,
+	}
+	info := controlipc.TokenInfo{UserID: owner, TabID: "tab-archived", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, ControlLaunchID: "launch-old"}
+	err := router.StreamInner(t.Context(), info, method, nil, "sibling", "", func(*leapmuxv1.InnerStreamMessage) error { return nil })
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	assert.Zero(t, sibling.calls)
+
+	// 2. Archived tab, retired launch, and Quake terminal (TAB_TYPE_UNSPECIFIED) refused by ArtifactRelayRefusal.
+	refusalCases := []struct {
+		name string
+		tok  controlipc.TokenInfo
+	}{
+		{"archived tab", controlipc.TokenInfo{UserID: owner, TabID: "archived-agent", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, ControlLaunchID: "l1"}},
+		{"retired launch", controlipc.TokenInfo{UserID: owner, TabID: "agent-1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, ControlLaunchID: "retired"}},
+		{"quake terminal", controlipc.TokenInfo{UserID: owner, TabID: "", TabType: leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED}},
+	}
+	for _, tc := range refusalCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sib := &fakeCrossWorker{}
+			r := &controlipc.Router{
+				WorkerID: "local", UserID: owner, CrossWorker: sib, CallSource: controlipctest.SourceOfToken,
+				ArtifactRelayRefusal: func(_ context.Context, caller channel.Caller) *channelwire.RPCError {
+					assert.True(t, caller.IsLocalIPC())
+					return &channelwire.RPCError{
+						Code:    int32(codes.PermissionDenied),
+						Domain:  leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT,
+						Message: "artifact source or revision is unavailable",
+					}
+				},
+			}
+			err := r.StreamInner(t.Context(), tc.tok, method, nil, "sibling", "", func(*leapmuxv1.InnerStreamMessage) error { return nil })
+			assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+			assert.Zero(t, sib.calls)
+		})
+	}
+}

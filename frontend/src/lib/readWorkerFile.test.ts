@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile } from '~/api/workerRpc'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { MAX_CHUNK_SIZE } from '~/generated/contracts/wire'
-import { readWorkerFile, readWorkerFileHead, statWorkerFile } from './readWorkerFile'
+import { readWorkerFile, readWorkerFileHead, readWorkerFileWindow, statWorkerFile } from './readWorkerFile'
 
 vi.mock('~/api/workerRpc', () => ({
   workerFile: {
@@ -442,5 +442,48 @@ describe('statWorkerFile', () => {
 
     stat.mockRejectedValueOnce(new Error('worker offline'))
     await expect(statWorkerFile({ workerId: 'worker', path: '/file.png' })).rejects.toThrow('worker offline')
+  })
+})
+
+describe('readWorkerFileWindow', () => {
+  it('reads a line-aligned UTF-8 window past 1 MiB with accurate 1-based line numbers', async () => {
+    const enc = new TextEncoder()
+    const line2 = 'second line with 한글\n'
+    const line3 = 'target line with needle here\n'
+    const line4 = 'trailing-partial'
+    const windowBytes = 4096
+    const half = Math.floor(windowBytes / 2)
+    const line2Bytes = enc.encode(line2).length
+    const leadBytes = half - line2Bytes - 17
+    const line1 = `${'a'.repeat(leadBytes - 1)}\n`
+    const fullWindow = enc.encode(line1 + line2 + line3 + line4)
+    const expectedStart = 2_000_000
+    const matchByte = expectedStart + half
+    const totalSize = BigInt(expectedStart + fullWindow.length + 500)
+
+    read.mockImplementation(async (_wid, req) => {
+      const reqOff = Number(req.offset ?? 0n)
+      if (reqOff >= expectedStart + fullWindow.length)
+        return response(new Uint8Array(), totalSize)
+      const rel = Math.max(0, reqOff - expectedStart)
+      return response(fullWindow.subarray(rel), totalSize)
+    })
+
+    const win = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/huge.log',
+      aroundByteOffset: matchByte,
+      matchEndByteOffset: matchByte + 6,
+      targetLine: 50_000,
+      windowBytes,
+    })
+
+    // First and last partial lines are trimmed because startOffset > 0 and endOffset < totalSize.
+    expect(win.lines).toEqual([
+      { num: 49_999, text: 'second line with 한글' },
+      { num: 50_000, text: 'target line with needle here' },
+    ])
+    expect(win.startLine).toBe(49_999)
+    expect(win.endLine).toBe(50_000)
   })
 })

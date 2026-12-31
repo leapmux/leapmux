@@ -640,6 +640,7 @@ Use consistent filenames across concrete provider packages, creating a file only
 | `launch_env.go` | Launch environment detection |
 | `sign_in.go` | `CheckSignIn`: reads the sign-in state without a session |
 | `reply_text.go` | `ReplyText`: reply text of a stored row matching browser transcript extraction |
+| `search_text.go` | `SearchText`: typed searchable parts of a stored row matching browser transcript extraction |
 
 Additional package conventions:
 
@@ -689,7 +690,7 @@ Control requests follow the same split: the Worker translates each provider requ
 - `no-provider-markup` bans JSX under `providers/` outside tests and the two `testUtils.tsx` helpers.
 - `src/test-support/chatLayerStructure.test.ts` and `src/test-support/lintRulesCoverTheirTrees.test.ts` guard the directory structure and the lint configuration.
 
-**Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. The sole exception is `Provider.ReplyText` in Go (needed by `leapmux agent send --wait`, where no browser runs). `testdata/reply_text_conformance.json` pins Go `ReplyText` implementations to layer 1's extraction (`replyTextConformance.test.ts`).
+**Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. Two stated exceptions exist in Go, both pinned to layer 1 by cross-language conformance fixtures: `Provider.ReplyText` (needed by `leapmux agent send --wait`, where no browser runs; pinned by `testdata/reply_text_conformance.json` and `replyTextConformance.test.ts`) and `Provider.SearchText` (needed by Worker-local full-text indexing across transcripts; pinned by `testdata/search_text_conformance.json` and `searchTextConformance.test.ts`).
 
 ### Design Language (Warm Precision)
 

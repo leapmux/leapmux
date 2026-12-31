@@ -19,6 +19,7 @@ import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
+import { splitNumberedLines } from '~/lib/readWorkerFile'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { isCodeGutterEventPath } from './codeGutter'
@@ -28,20 +29,7 @@ import { FileViewerCommentsContext, renderInlineAnnotationSlot } from './fileVie
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
 
-/** Split decoded file text into 1-based numbered lines, stripping trailing `\r` on CRLF lines and dropping a trailing empty line after a final `\n`. */
-export function splitNumberedLines(text: string): NumberedFileLine[] {
-  if (!text)
-    return []
-  const split = text.split('\n')
-  if (split.length > 0 && split.at(-1) === '')
-    split.pop()
-  return split.map((line, i) => ({
-    num: i + 1,
-    text: line.endsWith('\r')
-      ? line.slice(0, -1)
-      : line,
-  }))
-}
+export { splitNumberedLines }
 
 /** Build the user-facing toast message when a requested line exceeds the displayed preview or file length. */
 export function formatLineOutOfBoundsMessage(
@@ -58,15 +46,17 @@ export function formatLineOutOfBoundsMessage(
   return `Line ${startLine} is out of range (file has ${totalLines} lines)`
 }
 
-/** Validate `range.startLine` against `displayedCount` and clamp `endLine`, or return the out-of-bounds message. */
+/** Validate `range.startLine` against displayed line bounds and clamp `endLine`, or return the out-of-bounds message. */
 export function resolveDisplayedLineRange(
   range: LineRange,
   totalLines: number,
   displayedCount: number,
   displayLimited: boolean,
   isTruncated: boolean,
+  displayedStartLine = 1,
+  displayedEndLine = displayedCount,
 ): { range: LineRange, errorMessage?: undefined } | { range?: undefined, errorMessage: string } {
-  if (range.startLine > displayedCount) {
+  if (range.startLine < displayedStartLine || range.startLine > displayedEndLine) {
     return {
       errorMessage: formatLineOutOfBoundsMessage(
         range.startLine,
@@ -80,7 +70,7 @@ export function resolveDisplayedLineRange(
   return {
     range: {
       startLine: range.startLine,
-      endLine: Math.min(range.endLine, displayedCount),
+      endLine: Math.min(range.endLine, displayedEndLine),
     },
   }
 }
@@ -106,6 +96,7 @@ export function TextFileView(props: {
   containerClass?: string | undefined
   containerRef?: ((el: HTMLDivElement) => void) | undefined
   onScroll?: ((event: Event) => void) | undefined
+  onPostRender?: (() => void) | undefined
 }): JSX.Element {
   const comments = useContext(FileViewerCommentsContext)
   const draftCommentsStore = useContext(DraftCommentsContext)
@@ -173,9 +164,10 @@ export function TextFileView(props: {
       lines: { startLine: staticStartLine, endLine: staticEndLine },
       getText: () => {
         const currentLines = lines()
-        const startIdx = Math.max(0, staticStartLine - 1)
-        const endIdx = Math.min(currentLines.length, staticEndLine)
-        return currentLines.slice(startIdx, endIdx).map(line => line.text).join('\n')
+        return currentLines
+          .filter(line => line.num !== null && line.num >= staticStartLine && line.num <= staticEndLine)
+          .map(line => line.text)
+          .join('\n')
       },
       language: guessLanguage(props.filePath) ?? '',
       anchorRect,
@@ -236,12 +228,26 @@ export function TextFileView(props: {
 
     const allLines = lines()
     const { lines: displayedLines, limited: displayLimited } = limitTextLinesForDisplay(allLines)
+    let minDisplayed = 1
+    let maxDisplayed = displayedLines.length
+    let sawNum = false
+    for (const ln of displayedLines) {
+      if (ln.num !== null) {
+        if (!sawNum || ln.num < minDisplayed)
+          minDisplayed = ln.num
+        if (!sawNum || ln.num > maxDisplayed)
+          maxDisplayed = ln.num
+        sawNum = true
+      }
+    }
     const resolved = resolveDisplayedLineRange(
       range,
       allLines.length,
       displayedLines.length,
       displayLimited,
       props.isTruncated === true,
+      sawNum ? minDisplayed : 1,
+      sawNum ? maxDisplayed : displayedLines.length,
     )
     if (resolved.errorMessage !== undefined) {
       if (target.origin !== 'history')
@@ -392,6 +398,7 @@ export function TextFileView(props: {
           commentedLines={lineDraftsBySlot().commented}
           scrollToLine={effectiveScrollToLine()}
           onProgrammaticScroll={props.onProgrammaticScroll}
+          onPostRender={props.onPostRender}
         />
       </SelectionQuotePopover>
     </div>

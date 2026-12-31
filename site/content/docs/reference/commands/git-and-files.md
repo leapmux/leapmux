@@ -930,7 +930,7 @@ leapmux file get --worker name:build /srv/result ./result
 
 ### `leapmux file search`
 
-Search text files under [path] (default: the working directory of this tab) directly on the Worker over E2EE. Binary files, .git, and node_modules are skipped automatically.
+Search text files under [path] (default: the working directory of this tab) directly on the Worker over E2EE. Respects .gitignore by default and skips binary files automatically.
 
 _Aliases: `grep`._
 
@@ -938,12 +938,29 @@ _Aliases: `grep`._
 leapmux file search <pattern> [path] [flags]
 ```
 
+**Scope**
+
 | Flag | Description |
 |---|---|
 | `--glob string` | restrict matches to paths matching this glob (such as "**/*.go") |
+| `--no-ignore` | do not skip files excluded by .gitignore |
+| `--hidden` | search hidden dotfiles and dot-directories |
+
+**Match**
+
+| Flag | Description |
+|---|---|
 | `--regex` | treat &lt;pattern&gt; as an RE2 regular expression |
 | `-i, --ignore-case` | match case-insensitively |
+| `--exhaustive` | bypass scan limits for thorough search |
 | `-n, --limit int` | maximum number of matching lines to return (max 1000) (default: 100) |
+
+**Output**
+
+| Flag | Description |
+|---|---|
+| `-C, --context int` | number of surrounding context lines to include |
+| `-l, --files-with-matches` | print only matching file paths |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 

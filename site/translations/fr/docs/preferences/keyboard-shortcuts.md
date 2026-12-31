@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
+source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -101,6 +101,10 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Sous Windows et Linux, un terminal qui a le focus reçoit ce raccourci à la place. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Recherche des onglets, des fichiers et des commandes](#find-anything-with-the-command-palette). Un double appui sur `Shift` a le même effet. |
+| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | Ouvre [Global Search](/docs/workspace/search/). Sous Windows et Linux, un terminal qui a le focus utilise plutôt `Ctrl+Shift+F` pour la recherche dans le terminal. Un lanceur pouvant être agrandi utilise ce raccourci pour activer ou désactiver l’affichage agrandi. |
+| Find in Active Pane | `⌘F` | `Ctrl+F` | Ouvre la [barre de recherche](/docs/workspace/search/#find-inside-one-tab) dans la discussion, le fichier, l’artefact ou le terminal actif. Sous Windows et Linux, un terminal qui a le focus reçoit `Ctrl+F` à la place. |
+| Next Search Result | `F4` | `F4` | Passe au résultat suivant dans Global Search. |
+| Previous Search Result | `⇧F4` | `Shift+F4` | Passe au résultat précédent dans Global Search. |
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | Ouvre le lanceur. Le premier onglet crée l’espace de travail. |
 | New Scratch Agent | Unbound | Unbound | Ouvre le lanceur avec un [dossier Scratch](/docs/agents/start-an-agent/#work-without-a-project). |
 | New Scratch Terminal | Unbound | Unbound | Fait de même pour un terminal. |
@@ -199,6 +203,7 @@ Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre l
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
 | Toggle Quake Terminal | ``⌃` `` | ``Ctrl+` `` | Utilise Contrôle sous macOS également, car macOS utilise ``⌘` `` pour changer de fenêtre. |
+| Find in Terminal | `⌘F` | `Ctrl+Shift+F` | Ouvre la barre de recherche du terminal. Sous Windows et Linux, `Ctrl+F` reste attribué au shell. |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
 | Go to Line Start | `⌘←` | | |
@@ -309,14 +314,14 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 
 | Groupe | ID |
 | --- | --- |
-| Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
+| Application et espaces de travail | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.openGlobalSearch`, `app.findInPane`, `app.searchNextResult`, `app.searchPreviousResult`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
 | Onglets | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` à `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | Navigation | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Fichiers | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | Discussion | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
-| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Onglets de navigateur | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 

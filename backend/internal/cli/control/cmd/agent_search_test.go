@@ -152,21 +152,49 @@ type searchTestDispatcher struct {
 }
 
 func (d *searchTestDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
-	if req.GetMethod() != leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure {
+	if req.GetMethod() != leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure {
 		_ = rw.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+		return
+	}
+	var in leapmuxv1.SearchTranscriptsRequest
+	_ = proto.Unmarshal(req.GetPayload(), &in)
+	if in.GetCommon().GetStatsOnly() {
+		sendMockSearchStream(rw, nil, &leapmuxv1.SearchStreamEnd{Complete: true, CorpusStats: &leapmuxv1.SearchCorpusStats{DocCount: 1, TotalTokenLen: 10}})
 		return
 	}
 	d.calls.Add(1)
 	if d.errCode != codes.OK {
-		_ = rw.SendError(int32(d.errCode), d.errMsg)
+		sendMockSearchStreamError(rw, d.errCode, d.errMsg)
 		return
 	}
-	writeProtoResponse(rw, &leapmuxv1.SearchAgentMessagesResponse{Hits: d.hits})
+	protoHits := make([]*leapmuxv1.SearchHit, 0, len(d.hits))
+	for _, h := range d.hits {
+		tsMs := int64(0)
+		if t, err := time.Parse(time.RFC3339Nano, h.GetCreatedAt()); err == nil {
+			tsMs = t.UnixMilli()
+		}
+		protoHits = append(protoHits, &leapmuxv1.SearchHit{
+			Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+			HitId:       "chat:" + h.GetAgentId(),
+			Title:       h.GetAgentTitle(),
+			TimestampMs: tsMs,
+			Snippet:     []*leapmuxv1.SearchTextSegment{{Text: h.GetSnippet(), Matched: true}},
+			Target: &leapmuxv1.SearchHit_Chat{
+				Chat: &leapmuxv1.ChatHitTarget{
+					AgentId:   h.GetAgentId(),
+					Seq:       h.GetSeq(),
+					Provider:  h.GetProvider(),
+					PartField: "reply",
+				},
+			},
+		})
+	}
+	sendMockSearchStream(rw, protoHits, &leapmuxv1.SearchStreamEnd{Complete: true})
 }
 
 func mountWorkerSearchDispatcher(h *hubChannelHarness, workerID string, disp *searchTestDispatcher) {
 	d := harnessDispatcher(disp)
-	d.Handle(leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure, channel.Registration{}, disp.DispatchWith)
+	d.Handle(leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, channel.Registration{Streaming: true}, disp.DispatchWith)
 	h.managerForWorker(workerID).SetDispatcher(d)
 }
 
@@ -279,37 +307,43 @@ func TestRunAgentSearch_MultiWorkerFailurePriorityAndPartialWarning(t *testing.T
 		assert.Contains(t, out.Stdout, "recovered hit")
 		assert.Contains(t, out.Stderr, "warning: skipped unreachable worker(s)")
 		assert.Contains(t, out.Stderr, "worker-A down")
+
+		// Regression: --json mode must surface partial Worker failures in warnings/coverage instead of dropping them.
+		jsonOut := runControl(t, "agent", "search", "recovered", "--hub", h.url).Data(t)
+		assert.NotEmpty(t, jsonOut["warnings"], "--json mode must preserve unreachable Worker warnings")
+		cov := jsonOut["coverage"].(map[string]any)
+		assert.Equal(t, float64(1), cov["workers_failed"])
+		assert.Equal(t, float64(1), cov["workers_succeeded"])
 	})
 }
 
 func TestRunAgentSearch_EmitsCLIAliasProvider(t *testing.T) {
 	agID := fullTestID("ag-search-alias")
-	startPhase3BIPC(t,
-		func(method string, _ []byte) (proto.Message, error) {
-			if method == leapmuxv1connect.WorkerManagementServiceListWorkersProcedure {
-				return &leapmuxv1.ListWorkersResponse{
-					Workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
-				}, nil
+	disp := &unifiedSearchMockDispatcher{
+		onCall: func(method string, _ []byte, w channel.ResponseWriter) {
+			if method != leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure {
+				sendMockSearchStreamError(w, codes.Unimplemented, method)
+				return
 			}
-			return &leapmuxv1.ListWorkspacesResponse{}, nil
+			sendMockSearchStream(w, []*leapmuxv1.SearchHit{{
+				Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+				HitId:       "chat:" + agID + ":7",
+				WorkerId:    "worker-A",
+				Title:       "Reviewer",
+				TimestampMs: 1_795_435_200_000,
+				Snippet:     []*leapmuxv1.SearchTextSegment{{Text: "found match", Matched: true}},
+				Target: &leapmuxv1.SearchHit_Chat{
+					Chat: &leapmuxv1.ChatHitTarget{
+						AgentId:   agID,
+						Seq:       7,
+						Provider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+						PartField: "reply",
+					},
+				},
+			}}, &leapmuxv1.SearchStreamEnd{Complete: true})
 		},
-		func(method string, _ []byte) (proto.Message, error) {
-			if method != leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure {
-				return nil, assert.AnError
-			}
-			return &leapmuxv1.SearchAgentMessagesResponse{
-				Hits: []*leapmuxv1.AgentMessageSearchHit{{
-					AgentId:    agID,
-					AgentTitle: "Reviewer",
-					Provider:   leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-					Seq:        7,
-					Source:     leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
-					Snippet:    "found match",
-					CreatedAt:  "2026-11-23T12:00:00Z",
-				}},
-			}, nil
-		},
-	)
+	}
+	startSpawnIPC(t, &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}, disp)
 
 	res := runControl(t, "agent", "search", "match").Data(t)
 	hits, ok := res["hits"].([]any)

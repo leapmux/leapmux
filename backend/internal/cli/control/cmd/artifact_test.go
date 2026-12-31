@@ -730,3 +730,44 @@ func TestArtifactHintErrorGating(t *testing.T) {
 	errPlain := artifactHintError(invImplicit, connect.NewError(connect.CodeInvalidArgument, "bad markdown"))
 	assert.NotErrorAs(t, errPlain, &hp)
 }
+
+func TestArtifactSearchCommand_VersionsAll(t *testing.T) {
+	var lastReq *leapmuxv1.SearchArtifactsRequest
+	disp := &unifiedSearchMockDispatcher{
+		onCall: func(method string, payload []byte, w channel.ResponseWriter) {
+			if method == leapmuxv1connect.WorkerSearchServiceSearchArtifactsProcedure {
+				var req leapmuxv1.SearchArtifactsRequest
+				require.NoError(t, proto.Unmarshal(payload, &req))
+				lastReq = &req
+				sendMockSearchStream(w, []*leapmuxv1.SearchHit{{
+					Domain:   leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT,
+					HitId:    "artifact:a1:r1",
+					WorkerId: "worker-A",
+					Title:    "Migration Plan",
+					Snippet:  []*leapmuxv1.SearchTextSegment{{Text: "old token", Matched: true}},
+					Target: &leapmuxv1.SearchHit_Artifact{
+						Artifact: &leapmuxv1.ArtifactHitTarget{
+							ArtifactId:     "a1",
+							RevisionId:     "r1",
+							RevisionNumber: 1,
+							Kind:           leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN,
+						},
+					},
+				}}, &leapmuxv1.SearchStreamEnd{Complete: true})
+				return
+			}
+			_ = w.SendError(int32(codes.Unimplemented), method)
+		},
+	}
+	hub := &recordingHub{
+		workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+	}
+	startSpawnIPC(t, hub, disp)
+
+	data := runControl(t, "artifact", "search", "old token", "--versions", "all").Data(t)
+	hits, ok := data["hits"].([]any)
+	require.True(t, ok)
+	require.Len(t, hits, 1)
+	require.NotNil(t, lastReq)
+	assert.True(t, lastReq.GetAllVersions())
+}

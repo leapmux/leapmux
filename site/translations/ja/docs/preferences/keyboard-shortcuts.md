@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
+source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -101,6 +101,10 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | WindowsとLinuxでは、ターミナルにフォーカスがあると、このキーはターミナルに渡されます。 |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [タブ、ファイル、コマンドを検索します](#find-anything-with-the-command-palette)。`Shift`を2回押しても、同じように開きます。 |
+| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | [グローバル検索](/docs/workspace/search/)を開きます。WindowsとLinuxでは、ターミナルにフォーカスがあると、`Ctrl+Shift+F`は代わりにターミナル内検索に使われます。大きい表示に切り替えられるランチャーでは、このキーで大きい表示を切り替えます。 |
+| Find in Active Pane | `⌘F` | `Ctrl+F` | アクティブなチャット、ファイル、アーティファクト、またはターミナルで[Findバー](/docs/workspace/search/#find-inside-one-tab)を開きます。WindowsとLinuxでは、ターミナルにフォーカスがあると、`Ctrl+F`はターミナルに渡されます。 |
+| Next Search Result | `F4` | `F4` | グローバル検索の次の結果に移動します。 |
+| Previous Search Result | `⇧F4` | `Shift+F4` | グローバル検索の前の結果に移動します。 |
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | ランチャーを開きます。最初のタブを開くと、ワークスペースが作成されます。 |
 | New Scratch Agent | Unbound | Unbound | [スクラッチフォルダー](/docs/agents/start-an-agent/#work-without-a-project)が選択された状態でランチャーを開きます。 |
 | New Scratch Terminal | Unbound | Unbound | ターミナル用のランチャーを、同じように開きます。 |
@@ -199,6 +203,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
 | Toggle Quake Terminal | ``⌃` `` | ``Ctrl+` `` | macOSは``⌘` ``をウィンドウの切り替えに使用するため、macOSでもControlを使用します。 |
+| Find in Terminal | `⌘F` | `Ctrl+Shift+F` | ターミナルのFindバーを開きます。WindowsとLinuxでは、`Ctrl+F`はそのままシェルに渡されます。 |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
 | Go to Line Start | `⌘←` | | |
@@ -309,14 +314,14 @@ leapmux settings set keybindings '[
 
 | グループ | ID |
 | --- | --- |
-| アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
+| アプリとワークスペース | `app.openPreferences`、`app.openUsage`、`app.commandPalette`、`app.openGlobalSearch`、`app.findInPane`、`app.searchNextResult`、`app.searchPreviousResult`、`app.newWorkspace`、`app.newScratchAgent`、`app.newScratchTerminal`、`app.newAutomation` |
 | タブ | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1`～`app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab`、`app.togglePinTab` |
 | ナビゲーション | `app.goBack`、`app.goForward`、`app.showNavigationHistory` |
 | ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | ファイル | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
 | チャット | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
-| ターミナル | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
+| ターミナル | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | ブラウザータブ | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
 

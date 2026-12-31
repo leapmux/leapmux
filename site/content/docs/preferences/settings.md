@@ -163,6 +163,21 @@ These settings control the [shared memory](/docs/workspace/shared-memory/) of yo
 | **Agent memories** | | Imports the notes that the agent programs keep on your machines, or an exported file. |
 | **Where LeapMux keeps it** | | Shows each machine, and whether its copy is up to date. |
 | **Entries** | | Opens the memory. |
+
+## Search
+
+These controls manage the local [search indexes](/docs/workspace/search/) on each of your Workers. Each Worker stores its own disposable index files and enforces its own quotas.
+
+| Control | Default | What it does |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 MiB | Sets the maximum disk budget for indexed chats, artifacts, memory, reviews, and Automations on that Worker. |
+| **Code (MiB)** | 1024 MiB | Sets the maximum disk budget for indexed workspace code roots on that Worker. |
+| **Save Quotas** | | Applies the updated disk budgets on that Worker. |
+| **Pause Indexing** / **Resume Indexing** | Running | Pauses or resumes background indexing on that Worker. Deletions continue to scrub while paused. |
+| **Rebuild Index** | | Rebuilds the Worker's document and code indexes from source data. |
+| **Forget** | | Removes one indexed code root and deletes its cached code entries on that Worker. |
+| **Clear Search Data…** | | Asks for confirmation, then deletes all indexed search data on that Worker. |
+
 ## Developer Tools
 
 This category installs two things on each of your machines:

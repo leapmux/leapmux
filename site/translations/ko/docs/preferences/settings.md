@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
+source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -144,6 +144,21 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 | **Agent memories** | | 에이전트 프로그램이 사용자의 컴퓨터에 저장한 메모나 내보낸 파일을 가져옵니다. |
 | **Where LeapMux keeps it** | | 컴퓨터마다 사본이 최신 상태인지 보여 줍니다. |
 | **Entries** | | 메모리를 엽니다. |
+
+## 검색(Search) {#search}
+
+이 컨트롤은 각 Worker의 로컬 [검색 인덱스](/docs/workspace/search/)를 관리합니다. 각 Worker는 다시 만들 수 있는 자체 인덱스 파일을 저장하고 자체 할당량을 적용합니다.
+
+| 컨트롤 | 기본값 | 하는 일 |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 MiB | 해당 Worker에서 인덱싱된 채팅, 아티팩트, 공유 메모리, 검토, 자동화의 최대 디스크 용량을 설정합니다. |
+| **Code (MiB)** | 1024 MiB | 해당 Worker에서 인덱싱된 워크스페이스 코드 루트의 최대 디스크 용량을 설정합니다. |
+| **Save Quotas** | | 변경한 디스크 용량 한도를 해당 Worker에 적용합니다. |
+| **Pause Indexing** / **Resume Indexing** | 실행 중 | 해당 Worker의 백그라운드 인덱싱을 일시 정지하거나 재개합니다. 일시 정지 중에도 삭제 시 인덱스 데이터 제거는 계속 진행됩니다. |
+| **Rebuild Index** | | 원본 데이터에서 Worker의 문서 인덱스와 코드 인덱스를 다시 만듭니다. |
+| **Forget** | | 인덱싱된 코드 루트 하나를 제외하고 해당 Worker에 캐시된 코드 항목을 삭제합니다. |
+| **Clear Search Data…** | | 확인을 요청한 뒤 해당 Worker에서 인덱싱된 모든 검색 데이터를 삭제합니다. |
+
 ## 개발자 도구(Developer Tools) {#developer-tools}
 
 이 카테고리는 각 컴퓨터에 두 가지를 설치합니다.

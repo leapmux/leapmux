@@ -47,6 +47,10 @@ export interface ChatScrollRailProps {
   onSeekInterrupt?: () => void
   labelFor: (seq: bigint) => string | undefined
   warmLabels: (seqs: readonly bigint[]) => void
+  /** Optional search-match sequence numbers rendered as a lightweight tick overlay. */
+  searchMatchSeqs?: readonly bigint[] | undefined
+  /** Currently active search-match sequence number highlighted on the rail. */
+  activeSearchMatchSeq?: bigint | undefined
 }
 
 function densityClass(level: 1 | 2 | 3, hasError: boolean): string {
@@ -381,6 +385,25 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
                   style={{ top: `${y}px` }}
                 />
               )}
+            </For>
+
+            <For each={props.searchMatchSeqs ?? []}>
+              {(seq) => {
+                const topPx = () => railYOfSeq(seq, props.range, railHeight(), thumbHeightNow())
+                const isActive = () => props.activeSearchMatchSeq === seq
+                return (
+                  <Show when={topPx() !== null}>
+                    <div
+                      class={styles.searchTick}
+                      classList={{ [styles.searchTickActive]: isActive() }}
+                      data-testid="chat-scroll-rail-search-tick"
+                      data-active={isActive() ? 'true' : undefined}
+                      data-seq={seq.toString()}
+                      style={{ top: `${topPx()!}px` }}
+                    />
+                  </Show>
+                )
+              }}
             </For>
 
             <Show when={readLinePx() !== null}>

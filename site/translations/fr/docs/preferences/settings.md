@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
+source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -144,6 +144,21 @@ Ces paramètres contrôlent la [mémoire partagée](/docs/workspace/shared-memor
 | **Agent memories** | | Importe les notes que les programmes des agents conservent sur vos machines, ou un fichier exporté. |
 | **Where LeapMux keeps it** | | Affiche chaque machine, et indique si sa copie est à jour. |
 | **Entries** | | Ouvre la mémoire. |
+
+## Recherche (Search) {#search}
+
+Ces contrôles gèrent les [index de recherche](/docs/workspace/search/) locaux sur chacun de vos Workers. Chaque Worker stocke ses propres fichiers d’index jetables et applique ses propres quotas.
+
+| Contrôle | Valeur par défaut | Effet |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 Mio | Définit le budget disque maximal pour les discussions, les artefacts, la mémoire, les relectures et les automatisations indexés sur ce Worker. |
+| **Code (MiB)** | 1 024 Mio | Définit le budget disque maximal pour les racines de code d’espaces de travail indexées sur ce Worker. |
+| **Save Quotas** | | Applique les budgets disque mis à jour sur ce Worker. |
+| **Pause Indexing** / **Resume Indexing** | En cours | Met en pause ou reprend l’indexation en arrière-plan sur ce Worker. Les suppressions continuent d’être purgées pendant la pause. |
+| **Rebuild Index** | | Reconstruit les index de documents et de code du Worker à partir des données source. |
+| **Forget** | | Retire une racine de code indexée et supprime ses entrées de code mises en cache sur ce Worker. |
+| **Clear Search Data…** | | Demande confirmation, puis supprime toutes les données de recherche indexées sur ce Worker. |
+
 ## Outils de développement (Developer Tools) {#developer-tools}
 
 Cette catégorie installe deux éléments sur chacune de vos machines :

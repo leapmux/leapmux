@@ -164,6 +164,7 @@ var userOnlyProcedures = map[string]string{
 	leapmuxv1connect.WorkerNotificationChannelServiceUpdateMessagingChannelProcedure:    msgNotificationSettingsByAgent,
 	leapmuxv1connect.WorkerNotificationChannelServiceDeleteMessagingChannelProcedure:    msgNotificationSettingsByAgent,
 	leapmuxv1connect.WorkerNotificationChannelServiceTestMessagingChannelProcedure:      msgNotificationSettingsByAgent,
+	leapmuxv1connect.WorkerSearchServiceManageSearchIndexProcedure:                      msgManageSearchIndex,
 }
 
 // relayOnlyProcedures lists procedures that accept only an authenticated sibling
@@ -355,6 +356,7 @@ const (
 	msgMemoryNotice                = "an agent cannot hide from the user what an agent changed in shared memory or launch defaults; ask the user"
 	msgBrowserProfileByAgent       = "an agent cannot manage browser profiles; ask the user"
 	msgNotificationSettingsByAgent = "an agent cannot manage notification settings; ask the user"
+	msgManageSearchIndex           = "an agent cannot rebuild, pause, clear, or change quotas on the search index; ask the user"
 )
 
 // changesOnlyModelOrEffort reports whether settings leaves every permission and the role alone. An agent

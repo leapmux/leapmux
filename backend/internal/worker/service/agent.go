@@ -424,7 +424,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// cancels the remaining page query instead of wasting DB load.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
 		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			if r.GetHistoricalAttempt() {
+			if r.GetIncludeClosed() {
+				// IncludeClosed reads the exact agent_id rows (closed or historical failover
+				// attempt) under owner + SCOPE_AGENT_READ without redirecting to a live successor.
+			} else if r.GetHistoricalAttempt() {
 				if err := svc.allowExactAttemptRead(ctx, caller.UserID, agentRow); err != nil {
 					if errors.Is(err, sql.ErrNoRows) {
 						sendNotFoundError(sender, "the historical agent attempt is unavailable")
@@ -441,7 +444,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					return
 				}
 			}
-			if agentRow.ClosedAt.Valid && !r.GetHistoricalAttempt() {
+			if agentRow.ClosedAt.Valid && !r.GetHistoricalAttempt() && !r.GetIncludeClosed() {
 				sendProtoResponse(sender, &leapmuxv1.ListAgentMessagesResponse{})
 				return
 			}
@@ -485,8 +488,15 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	// GetAgentMessages fetches rows for a batch of sequence lookups, stopping
 	// before the first lookup whose rows would exceed the channel payload budget.
-	registerLiveAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, dispatchPlain,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure,
+		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			if !r.GetIncludeClosed() {
+				var ok bool
+				agentRow, ok = svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
+				if !ok {
+					return
+				}
+			}
 			agentID := agentRow.ID
 			lookups := r.GetLookups()
 
@@ -512,9 +522,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 
-			// Return no messages for closed agents (mirrors ListAgentMessages), with
-			// every lookup counted as served.
-			if agentRow.ClosedAt.Valid {
+			// Return no messages for closed agents unless include_closed is requested
+			// (mirrors ListAgentMessages), with every lookup counted as served.
+			if agentRow.ClosedAt.Valid && !r.GetIncludeClosed() {
 				sendProtoResponse(sender, &leapmuxv1.GetAgentMessagesResponse{
 					ServedLookups: int32(len(lookups)),
 				})

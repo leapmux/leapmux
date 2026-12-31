@@ -77,20 +77,32 @@ func (d *fileTestDispatcher) DispatchWith(_ context.Context, _ channel.Caller, r
 			resp = &leapmuxv1.ListFilesystemRootsResponse{}
 		}
 		writeProtoResponse(w, resp)
-	case leapmuxv1connect.WorkerFileServiceSearchFilesProcedure:
-		var in leapmuxv1.SearchFilesRequest
+	case leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure:
+		var in leapmuxv1.SearchCodeRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
-			_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+			sendMockSearchStreamError(w, codes.InvalidArgument, err.Error())
 			return
 		}
 		d.mu.Lock()
-		d.searchPaths = append(d.searchPaths, in.GetPath())
-		d.mu.Unlock()
-		resp := d.searchResp
-		if resp == nil {
-			resp = &leapmuxv1.SearchFilesResponse{}
+		if len(in.GetRoots()) > 0 {
+			d.searchPaths = append(d.searchPaths, in.GetRoots()[0])
 		}
-		writeProtoResponse(w, resp)
+		d.mu.Unlock()
+		var protoHits []*leapmuxv1.SearchHit
+		hasMore := false
+		if d.searchResp != nil {
+			hasMore = d.searchResp.GetTruncated()
+			for _, m := range d.searchResp.GetMatches() {
+				protoHits = append(protoHits, &leapmuxv1.SearchHit{
+					Domain:  leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+					Title:   m.GetPath(),
+					Snippet: []*leapmuxv1.SearchTextSegment{{Text: m.GetText()}},
+					Locator: &leapmuxv1.SearchSourceLocator{Line: uint32(m.GetLine())},
+					Target:  &leapmuxv1.SearchHit_Code{Code: &leapmuxv1.CodeHitTarget{RelPath: m.GetPath()}},
+				})
+			}
+		}
+		sendMockSearchStream(w, protoHits, &leapmuxv1.SearchStreamEnd{Complete: true, HasMore: hasMore})
 	case leapmuxv1connect.WorkerFileServiceGlobFilesProcedure:
 		var in leapmuxv1.GlobFilesRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {

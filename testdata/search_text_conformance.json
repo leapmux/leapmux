@@ -1,0 +1,349 @@
+{
+  "_readme": [
+    "Cross-language conformance corpus for Provider.SearchText and agent.SearchText.",
+    "Both backend/internal/worker/agent/providers/*/search_text_test.go (via agenttest.RunSearchTextConformance) and frontend/src/components/chat/searchTextConformance.test.ts (via prepareChatRow) replay every case and assert identical extracted fields, text, tool_kind, and truncation.",
+    "Every registered provider has at least one positive case and one negative (empty parts) case."
+  ],
+  "cases": [
+    {
+      "name": "claude: assembled text reply",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "assembled_message", "kind": "text", "text": "The build passed.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "The build passed." }]
+    },
+    {
+      "name": "claude: assembled reasoning block",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "assembled_message", "kind": "reasoning", "text": "Check the retry delay.", "completion": "complete" },
+      "assembled_kind": "reasoning",
+      "parts": [{ "field": "thinking", "text": "Check the retry delay." }]
+    },
+    {
+      "name": "claude: assembled plan block",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "assembled_message", "kind": "plan", "text": "Step 1: Add search index.", "completion": "complete" },
+      "assembled_kind": "plan",
+      "parts": [{ "field": "plan", "text": "Step 1: Add search index." }]
+    },
+    {
+      "name": "claude: neutral user prompt with attachment filename",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "source": "user",
+      "content": { "content": "Inspect the log", "attachments": [{ "filename": "crash.log", "mime_type": "text/plain" }] },
+      "parts": [{ "field": "prompt", "text": "Inspect the log\ncrash.log" }]
+    },
+    {
+      "name": "claude: native assistant thinking block",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "thinking", "thinking": "Comparing database locks." }]
+        }
+      },
+      "parts": [{ "field": "thinking", "text": "Comparing database locks." }]
+    },
+    {
+      "name": "claude: native assistant reply text",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Fixed the race condition." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Fixed the race condition." }]
+    },
+    {
+      "name": "claude: unknown raw JSON frame yields no parts",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "internal_debug", "secret": "never index raw unknown frames" },
+      "parts": []
+    },
+    {
+      "name": "claude: result divider yields no parts",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "result", "subtype": "success", "result": "Done.", "num_turns": 1 },
+      "parts": []
+    },
+    {
+      "name": "codex: native agentMessage reply",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "type": "agentMessage", "text": "Updated the SQLite query." },
+      "parts": [{ "field": "reply", "text": "Updated the SQLite query." }]
+    },
+    {
+      "name": "codex: native reasoning item",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "type": "reasoning", "summary": ["Tracing WAL contention."] },
+      "parts": [{ "field": "thinking", "text": "- Tracing WAL contention." }]
+    },
+    {
+      "name": "codex: native plan item",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "type": "plan", "text": "Implement trigram index." },
+      "parts": [{ "field": "plan", "text": "Implement trigram index." }]
+    },
+    {
+      "name": "codex: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "method": "rawResponseItem/completed", "params": { "raw": "hidden internal payload" } },
+      "parts": []
+    },
+    {
+      "name": "copilot: native assistant.message reply",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "assistant.message",
+            "data": { "content": "Copilot reply text." }
+          }
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Copilot reply text." }]
+    },
+    {
+      "name": "copilot: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": { "type": "unknown_copilot_blob", "payload": "do not expose" },
+      "parts": []
+    },
+    {
+      "name": "opencode: assembled reply",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "content": { "type": "assembled_message", "kind": "text", "text": "OpenCode answer.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "OpenCode answer." }]
+    },
+    {
+      "name": "opencode: assembled reasoning",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "content": { "type": "assembled_message", "kind": "reasoning", "text": "Inspecting OpenCode state.", "completion": "complete" },
+      "assembled_kind": "reasoning",
+      "parts": [{ "field": "thinking", "text": "Inspecting OpenCode state." }]
+    },
+    {
+      "name": "opencode: hidden permission_asked yields no parts",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "content": { "type": "permission.asked", "secret": "hidden" },
+      "parts": []
+    },
+    {
+      "name": "pi: assistant message_end reply",
+      "provider": "AGENT_PROVIDER_PI",
+      "content": {
+        "type": "message_end",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Pi finished the check." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Pi finished the check." }]
+    },
+    {
+      "name": "pi: hidden custom message yields no parts",
+      "provider": "AGENT_PROVIDER_PI",
+      "content": {
+        "type": "message_end",
+        "message": {
+          "role": "custom",
+          "display": false,
+          "content": "Hidden extension note"
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "zcode: model response reply",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "session.updated",
+        "payload": { "content": "ZCode analysis complete.", "stopReason": "stop" }
+      },
+      "parts": [{ "field": "reply", "text": "ZCode analysis complete." }]
+    },
+    {
+      "name": "zcode: unknown event yields no parts",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": { "type": "unknown.zcode.event", "payload": { "text": "ignore me" } },
+      "parts": []
+    },
+    {
+      "name": "devin: assembled reply",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": { "type": "assembled_message", "kind": "text", "text": "Devin completed the refactor.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "Devin completed the refactor." }]
+    },
+    {
+      "name": "devin: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": { "sessionUpdate": "current_mode_update", "currentModeId": "code" },
+      "parts": []
+    },
+    {
+      "name": "hermes: assembled reply",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": { "type": "assembled_message", "kind": "text", "text": "Hermes gateway is ready.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "Hermes gateway is ready." }]
+    },
+    {
+      "name": "hermes: message.complete divider yields no parts",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": { "type": "message.complete" },
+      "parts": []
+    },
+    {
+      "name": "ohmypi: assistant message_end reply",
+      "provider": "AGENT_PROVIDER_OH_MY_PI",
+      "content": {
+        "type": "message_end",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Oh My Pi summary." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Oh My Pi summary." }]
+    },
+    {
+      "name": "ohmypi: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_OH_MY_PI",
+      "content": { "type": "debug_frame", "text": "skip raw frame" },
+      "parts": []
+    },
+    {
+      "name": "grok: assembled reply",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": { "type": "assembled_message", "kind": "text", "text": "Grok Build patch applied.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "Grok Build patch applied." }]
+    },
+    {
+      "name": "grok: hidden session update yields no parts",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": { "sessionUpdate": "available_commands_update", "availableCommands": [] },
+      "parts": []
+    },
+    {
+      "name": "qoder: assistant text reply",
+      "provider": "AGENT_PROVIDER_QODER",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Qoder patch verified." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Qoder patch verified." }]
+    },
+    {
+      "name": "qoder: result frame yields no parts",
+      "provider": "AGENT_PROVIDER_QODER",
+      "content": { "type": "result", "subtype": "success", "result": "Done." },
+      "parts": []
+    },
+    {
+      "name": "commandcode: message_end reply",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "message_end",
+          "content": [{ "type": "text", "text": "Command Code result." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Command Code result." }]
+    },
+    {
+      "name": "commandcode: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": { "type": "unrecognized", "data": "ignore" },
+      "parts": []
+    },
+    {
+      "name": "deepseekharness: assistant text block",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "assistant/message",
+        "blockIndex": 0,
+        "data": {
+          "message": {
+            "content": [{ "type": "text", "text": "DeepSeek Harness reply." }]
+          }
+        }
+      },
+      "parts": [{ "field": "reply", "text": "DeepSeek Harness reply." }]
+    },
+    {
+      "name": "deepseekharness: out-of-range blockIndex yields no parts",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "assistant/message",
+        "blockIndex": 99,
+        "data": {
+          "message": {
+            "content": [{ "type": "text", "text": "Out of bounds." }]
+          }
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "muse: agentMessage item reply",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": { "itemId": "item-1", "kind": "agentMessage", "text": "Muse response text." }
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Muse response text." }]
+    },
+    {
+      "name": "muse: view projection unavailable hides frame",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": { "itemId": "item-2", "kind": "agentMessage", "text": "Hidden unprojected text." }
+        }
+      },
+      "supplemental": {
+        "provider": {
+          "nativeViewProjectionUnavailable": {
+            "sessionId": "muse-sess-1",
+            "reason": "projection unavailable"
+          }
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "antigravity: planner response reply",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "plannerResponse": { "response": "Antigravity answer." }
+      },
+      "parts": [{ "field": "reply", "text": "Antigravity answer." }]
+    },
+    {
+      "name": "antigravity: turn end frame yields no parts",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "name": "antigravity_turn_end",
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "plannerResponse": { "response": "Ignored on turn_end." }
+      },
+      "parts": []
+    }
+  ]
+}

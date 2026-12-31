@@ -7,69 +7,76 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 func TestPhase4_AgentSearchAndFileSearchGlob(t *testing.T) {
 	agID := fullTestID("ag-s1")
-	startPhase3BIPC(t,
-		func(method string, _ []byte) (proto.Message, error) {
+	disp := &unifiedSearchMockDispatcher{
+		onCall: func(method string, body []byte, w channel.ResponseWriter) {
 			switch method {
-			case leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:
-				return &leapmuxv1.ListWorkersResponse{
-					Workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
-				}, nil
-			default:
-				return &leapmuxv1.ListWorkspacesResponse{}, nil
-			}
-		},
-		func(method string, body []byte) (proto.Message, error) {
-			switch method {
-			case leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure:
-				var req leapmuxv1.SearchAgentMessagesRequest
+			case leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure:
+				var req leapmuxv1.SearchTranscriptsRequest
 				if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
-					return nil, err
+					sendMockSearchStreamError(w, codes.InvalidArgument, err.Error())
+					return
 				}
-				assert.Equal(t, "timeout", req.GetQuery())
-				assert.True(t, req.GetRegex())
-				return &leapmuxv1.SearchAgentMessagesResponse{
-					Hits: []*leapmuxv1.AgentMessageSearchHit{{
-						AgentId:    agID,
-						AgentTitle: "Fixer",
-						Provider:   leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-						Seq:        42,
-						Source:     leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
-						Snippet:    "increased timeout to 30s",
-						CreatedAt:  "2026-11-23T12:00:00Z",
-					}},
-				}, nil
-			case leapmuxv1connect.WorkerFileServiceSearchFilesProcedure:
-				var req leapmuxv1.SearchFilesRequest
+				assert.Equal(t, "timeout", req.GetCommon().GetRawQuery())
+				assert.True(t, req.GetCommon().GetRegex())
+				sendMockSearchStream(w, []*leapmuxv1.SearchHit{{
+					Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+					HitId:       "chat:" + agID + ":42",
+					WorkerId:    "worker-A",
+					Title:       "Fixer",
+					TimestampMs: 1_795_435_200_000,
+					Snippet:     []*leapmuxv1.SearchTextSegment{{Text: "increased timeout to 30s", Matched: true}},
+					Target: &leapmuxv1.SearchHit_Chat{
+						Chat: &leapmuxv1.ChatHitTarget{
+							AgentId:   agID,
+							Seq:       42,
+							Provider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+							PartField: "reply",
+						},
+					},
+				}}, &leapmuxv1.SearchStreamEnd{Complete: true})
+			case leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure:
+				var req leapmuxv1.SearchCodeRequest
 				if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
-					return nil, err
+					sendMockSearchStreamError(w, codes.InvalidArgument, err.Error())
+					return
 				}
-				assert.Equal(t, "NewLeaf", req.GetPattern())
-				assert.True(t, req.GetIgnoreCase())
-				assert.Equal(t, "**/*.go", req.GetGlob())
-				return &leapmuxv1.SearchFilesResponse{
-					Matches: []*leapmuxv1.FileSearchMatch{{Path: "cmd/root.go", Line: 18, Text: "cli.NewLeaf(...)"}},
-				}, nil
+				assert.Equal(t, "NewLeaf", req.GetCommon().GetRawQuery())
+				assert.Equal(t, leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_INSENSITIVE, req.GetCommon().GetCaseMode())
+				assert.Equal(t, []string{"**/*.go"}, req.GetGlob())
+				sendMockSearchStream(w, []*leapmuxv1.SearchHit{{
+					Domain:  leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+					Title:   "cmd/root.go",
+					Snippet: []*leapmuxv1.SearchTextSegment{{Text: "cli.NewLeaf(...)"}},
+					Locator: &leapmuxv1.SearchSourceLocator{Line: 18},
+					Target:  &leapmuxv1.SearchHit_Code{Code: &leapmuxv1.CodeHitTarget{RelPath: "cmd/root.go"}},
+				}}, &leapmuxv1.SearchStreamEnd{Complete: true})
 			case leapmuxv1connect.WorkerFileServiceGlobFilesProcedure:
 				var req leapmuxv1.GlobFilesRequest
 				if err := proto.Unmarshal(body, &req); !assert.NoError(t, err) {
-					return nil, err
+					_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+					return
 				}
 				assert.Equal(t, "**/*.proto", req.GetPattern())
-				return &leapmuxv1.GlobFilesResponse{Paths: []string{"leapmux/v1/agent.proto", "leapmux/v1/git.proto"}}, nil
+				writeProtoResponse(w, &leapmuxv1.GlobFilesResponse{Paths: []string{"leapmux/v1/agent.proto", "leapmux/v1/git.proto"}})
 			default:
-				return nil, assert.AnError
+				_ = w.SendError(int32(codes.Unimplemented), method)
 			}
 		},
-	)
+	}
+	startSpawnIPC(t, &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 
 	// agent search
 	res := runControl(t, "agent", "search", "timeout", "--regex", "--since", "24h").Data(t)

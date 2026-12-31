@@ -64,6 +64,26 @@ agent does not have yet, and "no longer" for one that it does not get any more.`
 			Run:          runMemoryList,
 		}),
 		cli.NewLeaf(cli.Leaf{
+			Use:   "search <query>",
+			Short: "Search shared memory entries, roles, and instructions",
+			Long:  "Search shared memory entries, role definitions, and level instructions with multilingual matching.",
+			Examples: []cli.Example{
+				{Command: `leapmux memory search "test database"`},
+				{Command: `leapmux memory search "retry" --include-roles --include-instructions`},
+			},
+			Flags: func(fs *pflag.FlagSet) {
+				fs.StringArray("level", nil, "search only this level; repeat for several: "+memoryLevelHelp)
+				fs.String("agent", "", "search only what this agent has")
+				fs.Bool("deleted", false, "also search deleted entries that you can restore")
+				fs.Bool("include-roles", true, "include role definitions in search results")
+				fs.Bool("include-instructions", true, "include level instructions in search results")
+				fs.IntP("limit", "n", 50, "maximum number of hits to return")
+				workerFlag(fs)
+			},
+			FlagComplete: mergeFlagCompletions(levelComplete, map[string]cobra.CompletionFunc{"agent": completeAgentFlag}),
+			Run:          runMemorySearch,
+		}),
+		cli.NewLeaf(cli.Leaf{
 			Use:   "get <entry>",
 			Short: "Show one entry of the shared memory",
 			Args:  map[string]string{"entry": memoryEntryHelp},

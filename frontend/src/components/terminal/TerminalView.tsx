@@ -1,11 +1,19 @@
 import type { ITheme } from '@xterm/xterm'
 import type { Component } from 'solid-js'
+import type { TerminalBufferMatch } from './terminalSearch'
 import type { TerminalInstance } from '~/lib/terminal'
 import type { SentSize } from '~/lib/terminalResizer'
 import type { TerminalTab } from '~/stores/tab.types'
-import { createEffect, createMemo, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
+import ArrowDown from 'lucide-solid/icons/arrow-down'
+import ArrowUp from 'lucide-solid/icons/arrow-up'
+import Search from 'lucide-solid/icons/search'
+import X from 'lucide-solid/icons/x'
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
 import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
+import { Tooltip } from '~/components/common/Tooltip'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
+import * as findStyles from '~/components/fileviewer/FileFindBar.css'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { scheduleDeferredFrame } from '~/lib/animationFrame'
@@ -23,6 +31,7 @@ import { webglPool } from '~/lib/webglTerminalPool'
 import { contentYieldsFocus } from '~/stores/focusRequest.store'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
+import { highlightTerminalMatch, searchTerminalBuffer } from './terminalSearch'
 import { forgetTerminalInput, installTerminalTestHooks, recordTerminalInput } from './terminalTestHooks'
 import * as styles from './TerminalView.css'
 import '@xterm/xterm/css/xterm.css'
@@ -210,6 +219,17 @@ export function focusTerminalInstance(id: string): void {
   const inst = instances.get(id)
   if (inst?.terminal.textarea && document.activeElement !== inst.terminal.textarea)
     inst.terminal.focus()
+}
+
+const terminalFindOpeners = new Map<string, (initialQuery?: string) => void>()
+
+/** Open the contextual in-terminal Find bar for a mounted terminal. */
+export function openTerminalFind(id: string, initialQuery?: string): boolean {
+  const opener = terminalFindOpeners.get(id)
+  if (!opener)
+    return false
+  opener(initialQuery)
+  return true
 }
 
 /** Blur a mounted terminal's helper textarea when it currently holds DOM focus. */
@@ -668,8 +688,79 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     notifyTerminalDeactivated(props.terminalId)
   }))
 
-  /** Somebody else has the focus on purpose: an open rename, or the place that selected this terminal. */
-  const leavesFocus = () => props.tabEditing?.() === true || contentYieldsFocus(props.terminalId)
+  const [findOpen, setFindOpen] = createSignal(false)
+  const [findQuery, setFindQuery] = createSignal('')
+  const [findCase, setFindCase] = createSignal(false)
+  const [findWord, setFindWord] = createSignal(false)
+  const [findRegex, setFindRegex] = createSignal(false)
+  const [findMatches, setFindMatches] = createSignal<readonly TerminalBufferMatch[]>([])
+  const [findActiveIndex, setFindActiveIndex] = createSignal(-1)
+  let findInputEl: HTMLInputElement | undefined
+  let disposeTerminalHighlight: (() => void) | undefined
+
+  const clearTerminalHighlight = (): void => {
+    disposeTerminalHighlight?.()
+    disposeTerminalHighlight = undefined
+  }
+
+  const runTerminalFind = (selectIdx?: number): void => {
+    clearTerminalHighlight()
+    const inst = instances.get(props.terminalId)
+    const q = findQuery().trim()
+    if (!findOpen() || !inst || !q) {
+      setFindMatches([])
+      setFindActiveIndex(-1)
+      return
+    }
+    const found = searchTerminalBuffer(inst.terminal, q, {
+      caseSensitive: findCase(),
+      wholeWord: findWord(),
+      regex: findRegex(),
+    })
+    setFindMatches(found)
+    if (found.length === 0) {
+      setFindActiveIndex(-1)
+      return
+    }
+    const nextIdx = selectIdx !== undefined
+      ? ((selectIdx % found.length) + found.length) % found.length
+      : Math.max(0, Math.min(findActiveIndex() < 0 ? found.length - 1 : findActiveIndex(), found.length - 1))
+    setFindActiveIndex(nextIdx)
+    disposeTerminalHighlight = highlightTerminalMatch(inst.terminal, found[nextIdx], found)
+  }
+
+  onMount(() => {
+    const opener = (initialQuery?: string): void => {
+      if (initialQuery !== undefined)
+        setFindQuery(initialQuery)
+      setFindOpen(true)
+      queueMicrotask(() => {
+        findInputEl?.focus()
+        findInputEl?.select()
+      })
+    }
+    terminalFindOpeners.set(props.terminalId, opener)
+    onCleanup(() => {
+      clearTerminalHighlight()
+      if (terminalFindOpeners.get(props.terminalId) === opener)
+        terminalFindOpeners.delete(props.terminalId)
+    })
+  })
+
+  createEffect(() => {
+    if (!findOpen()) {
+      clearTerminalHighlight()
+      return
+    }
+    const _q = findQuery()
+    const _c = findCase()
+    const _w = findWord()
+    const _r = findRegex()
+    runTerminalFind()
+  })
+
+  /** Somebody else has the focus on purpose: an open rename, in-terminal Find, or the place that selected this terminal. */
+  const leavesFocus = () => findOpen() || props.tabEditing?.() === true || contentYieldsFocus(props.terminalId)
   createEffect(on([onScreen, tileFocused], ([visible]) => {
     if (!visible)
       return
@@ -778,6 +869,115 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       data-active={onScreen() ? 'true' : 'false'}
     >
       <div ref={ref} class={styles.xtermHost} />
+      <Show when={findOpen()}>
+        <div
+          class={findStyles.findBar}
+          role="search"
+          aria-label="Find in Terminal"
+          data-testid="terminal-find-bar"
+          style={{ 'position': 'absolute', 'top': '8px', 'right': '12px', 'z-index': '20', 'margin': '0' }}
+        >
+          <div class={findStyles.inputGroup}>
+            <Icon icon={Search} size="xs" />
+            <input
+              ref={findInputEl}
+              type="text"
+              class={findStyles.input}
+              data-testid="terminal-find-input"
+              placeholder="Find in Terminal…"
+              aria-label="Find in Terminal"
+              value={findQuery()}
+              onInput={e => setFindQuery(e.currentTarget.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  setFindOpen(false)
+                  clearTerminalHighlight()
+                  instances.get(props.terminalId)?.terminal.focus()
+                }
+                else if (e.key === 'Enter' && findMatches().length > 0) {
+                  e.preventDefault()
+                  runTerminalFind(findActiveIndex() + (e.shiftKey ? -1 : 1))
+                }
+              }}
+            />
+            <span class={findStyles.countBadge} data-testid="terminal-find-count">
+              {findQuery().trim()
+                ? (findMatches().length === 0 ? '0 / 0' : `${findActiveIndex() + 1} / ${findMatches().length}`)
+                : ''}
+            </span>
+          </div>
+          <div class={findStyles.toggleGroup}>
+            <Tooltip text="Match Case" ariaLabel>
+              <button
+                type="button"
+                class={findStyles.toggleButton}
+                classList={{ [findStyles.toggleButtonActive]: findCase() }}
+                aria-pressed={findCase()}
+                onClick={() => setFindCase(v => !v)}
+              >
+                Aa
+              </button>
+            </Tooltip>
+            <Tooltip text="Match Whole Word" ariaLabel>
+              <button
+                type="button"
+                class={findStyles.toggleButton}
+                classList={{ [findStyles.toggleButtonActive]: findWord() }}
+                aria-pressed={findWord()}
+                onClick={() => setFindWord(v => !v)}
+              >
+                ab
+              </button>
+            </Tooltip>
+            <Tooltip text="Use Regular Expression" ariaLabel>
+              <button
+                type="button"
+                class={findStyles.toggleButton}
+                classList={{ [findStyles.toggleButtonActive]: findRegex() }}
+                aria-pressed={findRegex()}
+                onClick={() => setFindRegex(v => !v)}
+              >
+                .*
+              </button>
+            </Tooltip>
+          </div>
+          <Tooltip text="Previous Match" ariaLabel>
+            <button
+              type="button"
+              class={findStyles.toggleButton}
+              disabled={findMatches().length === 0}
+              onClick={() => runTerminalFind(findActiveIndex() - 1)}
+            >
+              <Icon icon={ArrowUp} size="xs" />
+            </button>
+          </Tooltip>
+          <Tooltip text="Next Match" ariaLabel>
+            <button
+              type="button"
+              class={findStyles.toggleButton}
+              disabled={findMatches().length === 0}
+              onClick={() => runTerminalFind(findActiveIndex() + 1)}
+            >
+              <Icon icon={ArrowDown} size="xs" />
+            </button>
+          </Tooltip>
+          <Tooltip text="Close Find" ariaLabel>
+            <button
+              type="button"
+              class={findStyles.toggleButton}
+              onClick={() => {
+                setFindOpen(false)
+                clearTerminalHighlight()
+                instances.get(props.terminalId)?.terminal.focus()
+              }}
+            >
+              <Icon icon={X} size="xs" />
+            </button>
+          </Tooltip>
+        </div>
+      </Show>
       <Show when={!props.contentReady}>
         <div class={styles.startupOverlay} data-testid="terminal-startup-overlay">
           <StartupSpinner label={props.startupMessage || 'Starting terminal…'} />

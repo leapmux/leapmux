@@ -1,0 +1,92 @@
+import { style } from '@vanilla-extract/css'
+
+export const findBar = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flexWrap: 'wrap',
+  margin: 'var(--space-2) var(--space-3) 0',
+  padding: 'var(--space-1) var(--space-2)',
+  borderRadius: 'var(--radius-medium)',
+  backgroundColor: 'var(--card)',
+  border: '1px solid var(--overlay-border)',
+  boxShadow: 'var(--shadow-medium)',
+})
+
+export const inputGroup = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  flex: '1 1 180px',
+  minWidth: 0,
+})
+
+export const input = style({
+  flex: '1 1 auto',
+  minWidth: '100px',
+  height: '26px',
+  padding: '0 var(--space-2)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--foreground)',
+  backgroundColor: 'transparent',
+  border: 'none',
+  outline: 'none',
+  selectors: {
+    '&::placeholder': {
+      color: 'var(--muted-foreground)',
+    },
+  },
+})
+
+export const countBadge = style({
+  fontSize: 'var(--text-8)',
+  fontVariantNumeric: 'tabular-nums',
+  color: 'var(--muted-foreground)',
+  whiteSpace: 'nowrap',
+  padding: '0 var(--space-1)',
+})
+
+export const toggleGroup = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: '2px',
+})
+
+export const toggleButton = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  height: '24px',
+  minWidth: '24px',
+  padding: '0 6px',
+  borderRadius: 'var(--radius-small)',
+  border: '1px solid transparent',
+  backgroundColor: 'transparent',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
+  fontFamily: 'var(--font-mono)',
+  cursor: 'pointer',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--accent)',
+      color: 'var(--foreground)',
+    },
+    '&:disabled': {
+      opacity: 0.45,
+      cursor: 'default',
+    },
+  },
+})
+
+export const toggleButtonActive = style({
+  backgroundColor: 'color-mix(in oklab, var(--primary) 16%, transparent)',
+  borderColor: 'color-mix(in oklab, var(--primary) 42%, transparent)',
+  color: 'var(--primary)',
+})
+
+export const divider = style({
+  width: '1px',
+  height: '16px',
+  backgroundColor: 'var(--overlay-border)',
+  flexShrink: 0,
+})
