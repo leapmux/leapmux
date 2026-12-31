@@ -3726,6 +3726,8 @@ func TestLiveBridgeCloseUsesInjectedClock(t *testing.T) {
 	clk := testutil.NewQuartzMock(t)
 	sessTrap := clk.Trap().NewTimer(bridgeCloseSessWaitTimerTag)
 	defer sessTrap.Close()
+	keepaliveStopTrap := clk.Trap().TickerStop(mux.KeepalivePingTimerTag)
+	defer keepaliveStopTrap.Close()
 
 	gateAddr, enteredClose, releaseClose := startProcessGate(t)
 	// The test server waits for the remote helper even after the local SSH
@@ -3769,6 +3771,10 @@ func TestLiveBridgeCloseUsesInjectedClock(t *testing.T) {
 	// its sessWait timer on clk instead of real wall clock.
 	closeDelay := testutil.WaitForTimer(t, ctx, sessTrap)
 	require.Equal(t, 20*time.Second, closeDelay)
+	// Session.Close does not wait for the keepalive goroutine, so its 15s ticker
+	// can outlive the start of the 20s close timer. The mock clock refuses to
+	// advance past a pending ticker event, so wait until the ticker stops.
+	keepaliveStopTrap.MustWait(ctx).MustRelease(ctx)
 	clk.Advance(closeDelay).MustWait(ctx)
 	select {
 	case err := <-discDone:
