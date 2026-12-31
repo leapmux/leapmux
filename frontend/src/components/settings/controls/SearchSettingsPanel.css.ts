@@ -48,7 +48,7 @@ export const statusBadge = style({
 
 export const statusBadgeReady = style({
   backgroundColor: 'color-mix(in oklab, var(--success) 16%, transparent)',
-  color: 'var(--success)',
+  color: 'var(--success-text)',
 })
 
 export const summaryGrid = style({
@@ -139,9 +139,7 @@ export const rootPath = style({
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
   color: 'var(--foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  minWidth: 0,
 })
 
 export const actionsRow = style({
@@ -156,6 +154,6 @@ export const actionError = style({
   padding: 'var(--space-2) var(--space-3)',
   borderRadius: 'var(--radius-small)',
   backgroundColor: 'color-mix(in oklab, var(--danger) 14%, transparent)',
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',
 })

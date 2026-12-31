@@ -1419,7 +1419,7 @@ leapmux agent search <query> [flags]
 |---|---|
 | `--regex` | treat &lt;query&gt; as an RE2 regular expression |
 | `--case-sensitive` | match case-sensitively (default is case-insensitive) |
-| `--sort string` | result ordering (one of: best, newest, oldest, source; default: best) |
+| `--sort string` | result ordering (one of: best, newest, oldest, source; default: newest) |
 | `--cursor string` | pagination cursor from a previous search response |
 | `-n, --limit int` | maximum number of hits to return (max 200) (default: 50) |
 

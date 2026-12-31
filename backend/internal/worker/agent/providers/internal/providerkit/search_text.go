@@ -159,8 +159,9 @@ func ToolCallSummary(name string, input json.RawMessage) string {
 	}
 	keys := []string{
 		"command", "cmd",
+		"pattern", "query", "glob",
 		"file_path", "filePath", "path", "target_file", "old_path", "new_path",
-		"pattern", "query", "glob", "url", "uri",
+		"url", "uri",
 		"description", "title", "prompt", "message", "plan",
 		"old_string", "new_string", "oldText", "newText", "content",
 	}

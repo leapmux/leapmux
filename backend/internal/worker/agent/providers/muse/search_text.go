@@ -1,7 +1,6 @@
 package muse
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -57,7 +56,7 @@ func (museProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 	case contracts.MuseItemKindToolCall, contracts.MuseItemKindUserShell:
 		toolName := providerkit.ObjectString(item, "tool")
 		toolKind := museToolKind(toolName)
-		argsRaw := decodeMuseArgsObject(item["args"])
+		argsRaw := providerkit.DecodeJSONObject(item["args"])
 		var parts []agent.SearchPart
 		if callText := providerkit.ToolCallSummary(toolName, argsRaw); callText != "" {
 			parts = append(parts, agent.SearchPart{
@@ -90,20 +89,6 @@ func (museProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 			})
 		}
 		return parts
-	}
-	return nil
-}
-
-func decodeMuseArgsObject(raw json.RawMessage) json.RawMessage {
-	if s, ok := providerkit.RawString(raw); ok {
-		trimmed := strings.TrimSpace(s)
-		if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
-			return json.RawMessage(trimmed)
-		}
-		return nil
-	}
-	if _, ok := providerkit.RawObject(raw); ok {
-		return raw
 	}
 	return nil
 }

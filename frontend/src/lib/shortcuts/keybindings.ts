@@ -411,9 +411,10 @@ export function activateBindings(bindings: readonly Keybinding[], slot: BindingS
         return
       const commandId = resolve(group.bindings, group.key)
       if (commandId) {
-        e.preventDefault()
-        e.stopPropagation()
-        executeCommand(commandId, { source: 'keyboard', event: e })
+        if (executeCommand(commandId, { source: 'keyboard', event: e })) {
+          e.preventDefault()
+          e.stopPropagation()
+        }
       }
     }
   }

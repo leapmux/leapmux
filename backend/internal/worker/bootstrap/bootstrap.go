@@ -775,10 +775,12 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 	// inputs removed from a queue longer than the queue's own retention.
 	loops.start("the retention cleanup", func(ctx context.Context) <-chan struct{} {
 		var onSearchDeleted func()
+		var onCodeRootsPruned func(context.Context)
 		if svc.Search != nil {
 			onSearchDeleted = svc.Search.RequestPhysicalScrub
+			onCodeRootsPruned = svc.Search.PruneMissingCodeRoots
 		}
-		return service.StartCleanupLoopWithSearch(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches, onSearchDeleted)
+		return service.StartCleanupLoopWithSearch(ctx, svc.DB, svc.InputQueue, svc.Clock, svc.PurgeArtifactCaches, onSearchDeleted, onCodeRootsPruned)
 	})
 	if svc.Search != nil {
 		loops.start("the search index", svc.Search.StartBackgroundLoop)

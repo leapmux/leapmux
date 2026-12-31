@@ -533,7 +533,7 @@ func TestPhysicalScrubZeroBytesAndBusyRetry(t *testing.T) {
 	}
 }
 
-func TestPauseDrainsDeletesAndBoundsPendingOverflow(t *testing.T) {
+func TestPauseDrainsDeletesAndCapsPendingOverflow(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	wdb, dir := openTestWorkerDB(t)
@@ -1140,7 +1140,7 @@ func TestBackfillTenThousandMessages(t *testing.T) {
 		if done {
 			break
 		}
-		require.Less(t, steps, 200, "10k backfill must converge within bounded steps")
+		require.Less(t, steps, 200, "10k backfill must converge within the step limit")
 	}
 
 	snap := store.Status(ctx)
@@ -1232,4 +1232,224 @@ func TestConcurrentLiveWritesDuringBackfill(t *testing.T) {
 		require.NoError(t, sErr)
 		require.Len(t, res.Candidates, 1, "expected hit for %s", needle)
 	}
+}
+
+func TestDeepReviewClusterARegressions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("TRAPS-5 deterministic JSON artifact extraction", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte(`{"zeta":"last","alpha":"first","middle":"mid","beta":"second","gamma":"third"}`)
+		first := docindex.ExtractArtifactText(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE, raw, nil).Body
+		for range 25 {
+			assert.Equal(t, first, docindex.ExtractArtifactText(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE, raw, nil).Body)
+		}
+	})
+
+	t.Run("TRAPS-2 BuildVerifiedSnippet handles Unicode case-fold byte-length drift", func(t *testing.T) {
+		t.Parallel()
+		text := "İ K alpha_target suffix"
+		segs, start, end := docindex.BuildVerifiedSnippet(text, []string{"alpha_target"}, 60, false)
+		require.NotEmpty(t, segs)
+		wantStart := strings.Index(text, "alpha_target")
+		assert.Equal(t, uint64(wantStart), start)
+		assert.Equal(t, uint64(wantStart+len("alpha_target")), end)
+		var matched string
+		for _, s := range segs {
+			if s.GetMatched() {
+				matched += s.GetText()
+			}
+		}
+		assert.Equal(t, "alpha_target", matched)
+	})
+
+	t.Run("TRAPS-3 SQLite URI escaping for ? and # paths", func(t *testing.T) {
+		t.Parallel()
+		wdb, _ := openTestWorkerDB(t)
+		specialDir := filepath.Join(t.TempDir(), "dir#with?special%chars")
+		store := docindex.NewStore(specialDir, wdb, providers.Registry())
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		_, statErr := os.Stat(store.DBPath())
+		require.NoError(t, statErr, "search.db must be created at the exact path with special URI characters")
+	})
+
+	t.Run("SCAN-6 fallback filter-only scan marks Approximate when capped", func(t *testing.T) {
+		t.Parallel()
+		wdb, dir := openTestWorkerDB(t)
+		store := docindex.NewStore(dir, wdb, providers.Registry())
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+		for i := range 140 {
+			require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+				Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+				SourceID:    fmt.Sprintf("cap-%03d", i),
+				CreatedAtMs: int64(1000 + i),
+				UpdatedAtMs: int64(1000 + i),
+				Body:        fmt.Sprintf("message body %03d", i),
+			}))
+		}
+		res, err := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  query.Parse("-nonexistent_term"),
+			Limit:   10,
+		})
+		require.NoError(t, err)
+		assert.True(t, res.Approximate, "capped queryFilterOnly fallback must report Approximate=true")
+	})
+
+	t.Run("SCAN-7 mergePendingRows reflects pending agent rename before drain", func(t *testing.T) {
+		t.Parallel()
+		wdb, dir := openTestWorkerDB(t)
+		store := docindex.NewStore(dir, wdb, providers.Registry())
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+		insertAgent(t, wdb, "ag-pend", "", "ws-1", "Original Title", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		insertMessage(t, wdb, "m-pend", "ag-pend", 1, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, `{"content":"body content"}`)
+		drainAll(t, ctx, store)
+
+		_, err := wdb.ExecContext(ctx, `UPDATE agents SET title = 'RenamedUniqueHeader' WHERE id = 'ag-pend'`)
+		require.NoError(t, err)
+
+		res, err := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  query.Parse("RenamedUniqueHeader"),
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Candidates, 1, "pending AGENT dirty ticket must be reflected immediately in live search")
+		assert.Equal(t, "m-pend", res.Candidates[0].SourceID)
+	})
+
+	t.Run("SCAN-8 paused deletion does not re-upsert surviving docs after Clear", func(t *testing.T) {
+		t.Parallel()
+		wdb, dir := openTestWorkerDB(t)
+		store := docindex.NewStore(dir, wdb, providers.Registry())
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+		now := "2026-01-01T00:00:00.000Z"
+		_, err := wdb.ExecContext(ctx, `
+			INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size)
+			VALUES ('snap-p', 1, 1, 'text/markdown', 'body_paused_clear', 1, 17)`)
+		require.NoError(t, err)
+		_, err = wdb.ExecContext(ctx, `
+			INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, created_at, updated_at)
+			VALUES ('grp-p-root', 'user-1', 'grp-p-root', 0, '', 'Paused Root', 'root', ?, ?)`, now, now)
+		require.NoError(t, err)
+		_, err = wdb.ExecContext(ctx, `
+			INSERT INTO artifact_families (id, owner_user_id, latest_revision_created_at, parent_group_id, root_group_id, group_relative_path, created_at)
+			VALUES ('fam-p', 'user-1', ?, 'grp-p-root', 'grp-p-root', 'a.md', ?)`, now, now)
+		require.NoError(t, err)
+		_, err = wdb.ExecContext(ctx, `
+			INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, created_at)
+			VALUES ('rev-p-1', 'fam-p', 1, 'snap-p', 'Rev 1', ?)`, now)
+		require.NoError(t, err)
+		drainAll(t, ctx, store)
+
+		require.NoError(t, store.Clear(ctx))
+		assert.Zero(t, store.Status(ctx).DocCount)
+
+		_, err = wdb.ExecContext(ctx, `DELETE FROM artifact_revisions WHERE id = 'rev-p-1'`)
+		require.NoError(t, err)
+		_, err = store.DrainDirtyOnce(ctx)
+		require.NoError(t, err)
+		assert.Zero(t, store.Status(ctx).DocCount, "paused deletion must never re-upsert surviving docs into a cleared index")
+	})
+
+	t.Run("HANDOFF-31 deleting entire artifact_family recomputes former root group archived flag", func(t *testing.T) {
+		t.Parallel()
+		wdb, dir := openTestWorkerDB(t)
+		store := docindex.NewStore(dir, wdb, providers.Registry())
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+		now := "2026-01-01T00:00:00.000Z"
+		insertAgent(t, wdb, "ag-fam-arch", "", "ws-1", "Archived", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		_, err := wdb.ExecContext(ctx, `UPDATE agents SET workspace_archived = 1 WHERE id = 'ag-fam-arch'`)
+		require.NoError(t, err)
+		_, err = wdb.ExecContext(ctx, `
+			INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size)
+			VALUES ('snap-fam', 1, 1, 'text/markdown', 'body', 1, 4)`)
+		require.NoError(t, err)
+		_, err = wdb.ExecContext(ctx, `
+			INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, author_agent_id, created_at, updated_at)
+			VALUES ('grp-fam-root', 'user-1', 'grp-fam-root', 0, '', 'Fam Root', 'fam_del_root_needle', 'ag-fam-arch', ?, ?)`, now, now)
+		require.NoError(t, err)
+		_, err = wdb.ExecContext(ctx, `
+			INSERT INTO artifact_families (id, owner_user_id, latest_revision_created_at, parent_group_id, root_group_id, group_relative_path, created_at)
+			VALUES ('fam-del-whole', 'user-1', ?, 'grp-fam-root', 'grp-fam-root', 'doc.md', ?)`, now, now)
+		require.NoError(t, err)
+		_, err = wdb.ExecContext(ctx, `
+			INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, created_at)
+			VALUES ('rev-fam-whole', 'fam-del-whole', 1, 'snap-fam', 'Direct Rev', ?)`, now)
+		require.NoError(t, err)
+		drainAll(t, ctx, store)
+
+		res, err := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+			Parsed:  query.Parse("fam_del_root_needle"),
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Candidates, 1)
+
+		_, err = wdb.ExecContext(ctx, `DELETE FROM artifact_families WHERE id = 'fam-del-whole'`)
+		require.NoError(t, err)
+		drainAll(t, ctx, store)
+
+		res, err = store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+			Parsed:  query.Parse("fam_del_root_needle"),
+		})
+		require.NoError(t, err)
+		assert.Empty(t, res.Candidates, "deleting entire artifact_family must recompute former root group archived flag")
+	})
+
+	t.Run("SCAN-9 failed Rebuild clears rebuilding and records LastError", func(t *testing.T) {
+		t.Parallel()
+		wdb, _ := openTestWorkerDB(t)
+		roDir := t.TempDir()
+		roStore := docindex.NewStore(roDir, wdb, providers.Registry())
+		defer func() { _ = roStore.Close() }()
+		require.NoError(t, roStore.ApplyOwner(ctx, "user-1"))
+		searchDir := filepath.Dir(roStore.DBPath())
+		require.NoError(t, os.Chmod(searchDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(searchDir, 0o700) })
+
+		err := roStore.Rebuild(ctx)
+		require.Error(t, err)
+		snap := roStore.Status(ctx)
+		assert.Equal(t, leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_ERROR, snap.State, "failed Rebuild must transition to ERROR, not stay REBUILDING")
+		assert.NotEmpty(t, snap.LastError)
+	})
+
+	t.Run("SCAN-15 lowering doc_quota_bytes evicts oldest documents", func(t *testing.T) {
+		t.Parallel()
+		wdb, dir := openTestWorkerDB(t)
+		store := docindex.NewStore(dir, wdb, providers.Registry())
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+		// Insert enough large unique-token documents to exceed 1 MiB.
+		payload := strings.Repeat("token_alpha_beta_gamma_delta_epsilon ", 180)
+		for i := range 220 {
+			require.NoError(t, store.UpsertDocument(ctx, docindex.DocInput{
+				Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+				SourceID:    fmt.Sprintf("quota-%04d", i),
+				CreatedAtMs: int64(1000 + i),
+				UpdatedAtMs: int64(1000 + i),
+				Body:        fmt.Sprintf("unique_doc_%04d %s", i, payload),
+			}))
+		}
+		before := store.Status(ctx)
+		require.Equal(t, uint64(220), before.DocCount)
+		require.Greater(t, before.DiskBytes, uint64(1048576), "test corpus must exceed 1 MiB minimum quota")
+
+		require.NoError(t, store.SetQuotaBytes(ctx, 1048576))
+		after := store.Status(ctx)
+		assert.Less(t, after.DocCount, before.DocCount, "enforcing doc_quota_bytes must evict oldest docs")
+		assert.LessOrEqual(t, after.DiskBytes, uint64(1048576), "disk usage must shrink to or below doc_quota_bytes")
+	})
 }

@@ -1,4 +1,5 @@
-import { batch, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
+import type { ChatScrollApi } from './ChatView'
+import { batch, createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
 import { Dialog } from '~/components/common/Dialog'
 import { MESSAGE_PAGE_LIMIT, RETAINED_MESSAGE_LIMIT } from '~/generated/contracts/chat-history'
@@ -20,6 +21,10 @@ export function PreviousAttemptDialog(props: {
   agentId: string
   workerId: string
   workingDir?: string | undefined
+  targetSeq?: bigint | undefined
+  targetMessageId?: string | undefined
+  targetPartId?: string | undefined
+  highlightQuery?: string | undefined
   onClose: () => void
 }) {
   // The caller remounts this dialog for a different attempt. Every page uses this identity.
@@ -27,6 +32,8 @@ export function PreviousAttemptDialog(props: {
   const [transcript, setTranscript] = createSignal<TranscriptWindow>()
   const [loading, setLoading] = createSignal<MessagePageAnchor>()
   const [failed, setFailed] = createSignal<MessagePageAnchor>()
+  const [chatApi, setChatApi] = createSignal<ChatScrollApi | undefined>(undefined)
+  let revealApplied = false
   const history = createChatStore()
   const messages = () => history.getMessages(agentId)
   const messageContext = createMessageContextResolver({
@@ -55,18 +62,20 @@ export function PreviousAttemptDialog(props: {
   const lifetime = new AbortController()
   onCleanup(() => lifetime.abort())
 
-  async function load(anchor: MessagePageAnchor, navigationSignal?: AbortSignal): Promise<boolean> {
+  async function load(anchor: MessagePageAnchor, navigationSignal?: AbortSignal, explicitCursorSeq?: bigint): Promise<boolean> {
     if (loading() !== undefined)
       return false
     const previous = transcript()
     const previousMessages = messages()
     const older = anchor === MessagePageAnchor.BEFORE
     const newer = anchor === MessagePageAnchor.AFTER
-    const cursorSeq = older
-      ? firstMessageSeq(previousMessages)
-      : newer
-        ? lastMessageSeq(previousMessages)
-        : undefined
+    const cursorSeq = explicitCursorSeq !== undefined
+      ? explicitCursorSeq
+      : (older
+          ? firstMessageSeq(previousMessages)
+          : newer
+            ? lastMessageSeq(previousMessages)
+            : undefined)
     if ((older || newer) && cursorSeq === undefined)
       return false
     const signal = navigationSignal
@@ -89,9 +98,9 @@ export function PreviousAttemptDialog(props: {
         return false
 
       let nextMessages = page.messages
-      let hasOlder = anchor === MessagePageAnchor.LATEST && page.hasMore
-      let hasNewer = anchor === MessagePageAnchor.OLDEST && page.hasMore
-      if (previous && (older || newer)) {
+      let hasOlder = (anchor === MessagePageAnchor.LATEST || (explicitCursorSeq !== undefined && older)) && page.hasMore
+      let hasNewer = (anchor === MessagePageAnchor.OLDEST && page.hasMore) || (explicitCursorSeq !== undefined && older)
+      if (previous && explicitCursorSeq === undefined && (older || newer)) {
         nextMessages = mergeWindow(previousMessages, nextMessages, older ? 'older' : 'newer')
         const evicted = nextMessages.length > RETAINED_MESSAGE_LIMIT
         if (evicted)
@@ -117,7 +126,27 @@ export function PreviousAttemptDialog(props: {
     }
   }
 
-  onMount(() => void load(MessagePageAnchor.LATEST))
+  onMount(() => {
+    const seq = untrack(() => props.targetSeq)
+    if (seq !== undefined && seq > 0n) {
+      void load(MessagePageAnchor.BEFORE, undefined, seq + 1n)
+    }
+    else {
+      void load(MessagePageAnchor.LATEST)
+    }
+  })
+
+  createEffect(() => {
+    if (revealApplied)
+      return
+    const seq = props.targetSeq
+    const api = chatApi()
+    const loaded = messages()
+    if (seq === undefined || seq <= 0n || !api?.revealSearchMatch || loaded.length === 0)
+      return
+    revealApplied = true
+    void api.revealSearchMatch(seq, props.targetMessageId ?? '', props.targetPartId, props.highlightQuery)
+  })
 
   return (
     <Dialog title="Previous Attempt" tall wide onClose={props.onClose} data-testid="previous-attempt-dialog">
@@ -138,6 +167,7 @@ export function PreviousAttemptDialog(props: {
                 messages={messages()}
                 messageContext={messageContext}
                 workingDir={props.workingDir}
+                onScrollApiReady={(api) => { setChatApi(api) }}
                 pagination={{
                   get hasOlderMessages() { return window().hasOlder && failed() === undefined },
                   get hasNewerMessages() { return window().hasNewer && failed() === undefined },

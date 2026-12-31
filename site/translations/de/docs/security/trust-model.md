@@ -3,7 +3,7 @@ title: "Vertrauensmodell"
 description: "Was ein LeapMux-Hub sehen kann, warum die Verschlüsselung nicht vor einem kompromittierten Hub schützt und was Agents, Tabs und SSH-Rechner erreichen können."
 type: docs
 weight: 1
-source_blob: 8c12716bd87ba17a3992ccce078dd532ef377f63
+source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
 ---
 
 Diese Seite beschreibt, was der Hub sehen kann, wovor die Verschlüsselung Sie nicht schützt und was ein Agent erreichen kann. Der Hub ist der Server zwischen Ihrer App und Ihren Rechnern. Auf der Startseite von LeapMux heißt er Relay-Server.
@@ -64,9 +64,9 @@ Diese Verschlüsselung schützt die Titel und das Gedächtnis vor einem Hub, der
 
 ### Lokale Suchindizes auf einem Worker {#local-search-indexes-on-a-worker}
 
-Jeder Worker führt zwei lokale, verwerfbare SQLite-Indexdateien in seinem Datenverzeichnis mit den Dateiberechtigungen `0600`: `search.db` (Chats, Artefakte, gemeinsames Gedächtnis, Reviews und Automatisierungen) und `search-code.db` (Workspace-Code). Der Hub erhält niemals Suchanfragen, Ergebnisse oder Indexinhalte im Klartext; jeder Such-RPC läuft über den Ende-zu-Ende-verschlüsselten Kanal zwischen der App oder CLI und dem jeweiligen Worker.
+Jeder Worker führt zwei lokale, verwerfbare SQLite-Indexdateien in seinem Datenverzeichnis mit den Dateiberechtigungen `0600`: `search.db` (Chats und Artefakte) und `search-code.db` (Workspace-Code). Das gemeinsame Gedächtnis, Kommentarentwürfe und Automatisierungen werden direkt auf jedem Worker durchsucht, ohne dass ihre Inhalte in `search.db` geschrieben werden. Der Hub erhält niemals Suchanfragen, Ergebnisse oder Indexinhalte im Klartext; jeder Such-RPC läuft über den Ende-zu-Ende-verschlüsselten Kanal zwischen der App oder CLI und dem jeweiligen Worker.
 
-- **Physische Löschung:** Wenn Sie einen Chat, ein Artefakt, einen Eintrag im Gedächtnis oder einen Review-Kommentar löschen oder endgültig entfernen oder **Clear Search Data…** ausführen, löscht der Worker die indizierten Zeilen, leert die Vokabulartabellen, optimiert den FTS5-Index und führt einen WAL-Checkpoint durch, damit gelöschte Bytes nicht in `search.db` oder `search.db-wal` verbleiben.
+- **Physische Löschung:** Wenn Sie einen Chat oder ein Artefakt löschen oder endgültig entfernen oder **Clear Search Data…** ausführen, löscht der Worker die indizierten Zeilen, leert die Vokabulartabellen, optimiert den FTS5-Index und führt einen WAL-Checkpoint durch, damit gelöschte Bytes nicht in `search.db` oder `search.db-wal` verbleiben.
 - **Zurücksetzen bei Besitzerwechsel:** Wenn ein Worker erneut für ein anderes Konto registriert wird, erkennt der Worker den Besitzerwechsel, entfernt beide lokalen Indexdateien und baut sie für den neuen Besitzer neu auf.
 
 ## Wovor die Verschlüsselung Sie nicht schützt {#what-the-encryption-does-not-protect-you-from}

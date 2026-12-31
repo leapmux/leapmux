@@ -374,7 +374,7 @@ describe('SearchExperience and DockedSearchPanel', () => {
     expect(getByTestId('search-preview-open').textContent).toBe('Open Earlier Attempt')
 
     const reviewRow = rows.find(r => r.getAttribute('data-hit-id') === 'review:c-art')!
-    expect(reviewRow.textContent).toContain('Artifact Review')
+    expect(reviewRow.textContent).toContain('Artifact review')
     expect(reviewRow.textContent).toContain('diagram.png')
     fireEvent.click(reviewRow)
     expect(getByTestId('search-preview-review-anchor').textContent).toContain('Architecture Plan')

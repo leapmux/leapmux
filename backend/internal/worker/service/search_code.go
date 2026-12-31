@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
-	"github.com/leapmux/leapmux/internal/worker/search/docindex"
+	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -30,13 +33,89 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 		stream.SendError(codes.InvalidArgument, "query is required")
 		return
 	}
-	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, err.Error())
+	if common.GetRegex() && common.GetLiteral() {
+		stream.SendError(codes.InvalidArgument, "cannot combine regex and literal modes")
 		return
 	}
-	limit := clampSearchLimit(common.GetLimit())
-	snippetChars := clampSnippetChars(common.GetMaxSnippetChars())
+	meta, metaErr := parseSearchRequestMeta(common, false, false)
+	if metaErr != nil {
+		stream.SendError(codes.InvalidArgument, metaErr.Error())
+		return
+	}
+	offset := meta.offset
+	limit := meta.limit
+	if common.GetExhaustive() && common.GetLimit() > 0 {
+		limit = min(int(common.GetLimit()), maxFileSearchLimit)
+	}
+	snippetChars := meta.snippetChars
+
+	includeGlobs := slices.Clone(r.GetGlob())
+	excludeGlobs := slices.Clone(r.GetExcludeGlob())
+	languages := slices.Clone(r.GetLanguages())
+	includeHidden := r.GetIncludeHidden()
+	noIgnore := r.GetNoIgnore()
+
+	codeQuery := queryText
+	useRegex := common.GetRegex()
+	caseSensitive := resolveCaseSensitive(common.GetCaseMode(), queryText)
+	var postPlan searchQueryPlan
+	needPostVerify := false
+
+	if !common.GetLiteral() && !common.GetRegex() {
+		plan, planErr := buildSearchQueryPlan(common)
+		if planErr != nil {
+			stream.SendError(codes.InvalidArgument, planErr.Error())
+			return
+		}
+		for _, f := range plan.parsed.Filters {
+			val := strings.TrimSpace(f.Value)
+			if val == "" {
+				continue
+			}
+			switch f.Key {
+			case "lang", "language":
+				if !f.Negated {
+					languages = append(languages, val)
+				}
+			case "glob", "path", "file":
+				if f.Negated {
+					excludeGlobs = append(excludeGlobs, val)
+				} else {
+					includeGlobs = append(includeGlobs, val)
+				}
+			case "is":
+				if !f.Negated {
+					switch strings.ToLower(val) {
+					case "hidden":
+						includeHidden = true
+					case "noignore", "unignored":
+						noIgnore = true
+					}
+				}
+			}
+		}
+		if plan.parsed.Expr == nil {
+			stream.SendError(codes.InvalidArgument, "query is required")
+			return
+		}
+		caseSensitive = plan.caseSensitive
+		switch plan.parsed.Expr.Kind {
+		case query.NodeTerm, query.NodePhrase:
+			codeQuery = plan.parsed.Expr.Value
+			useRegex = false
+		case query.NodeRegex:
+			codeQuery = plan.parsed.Expr.Value
+			useRegex = true
+		default:
+			needPostVerify = true
+			postPlan = plan
+			codeQuery, useRegex = extractCodeIndexQuery(plan)
+			if codeQuery == "" {
+				stream.SendError(codes.InvalidArgument, "code search requires at least one positive term or regex")
+				return
+			}
+		}
+	}
 
 	useIndex := svc.ensureSearchOwnerReady(stream.ctx, caller)
 	if useIndex {
@@ -56,7 +135,18 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 				stream.SendError(codes.PermissionDenied, "access denied")
 				return
 			}
-			roots = append(roots, pathutil.Canonicalize(resolved))
+			canon := pathutil.Canonicalize(resolved)
+			if _, statErr := os.Stat(canon); statErr != nil {
+				if os.IsNotExist(statErr) {
+					stream.SendError(codes.NotFound, fmt.Sprintf("search path not found: %s", rawRoot))
+				} else if os.IsPermission(statErr) {
+					stream.SendError(codes.PermissionDenied, "access denied")
+				} else {
+					stream.SendError(codes.Internal, fmt.Sprintf("failed to stat search path: %v", statErr))
+				}
+				return
+			}
+			roots = append(roots, canon)
 		}
 	} else {
 		roots = svc.discoverWorkerCodeRoots(stream.ctx, caller.UserID.String(), useIndex)
@@ -75,32 +165,35 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 		codeStore = codeindex.NewStore("")
 	}
 
+	maxMatches := max(offset+limit*4, 500)
+	maxPerFile := 50
+	if common.GetExhaustive() {
+		maxMatches = max(offset+limit+1, 1000)
+		maxPerFile = limit
+	}
+
 	searchOpts := codeindex.SearchRootOptions{
 		Roots:               roots,
 		ActiveWorkingDir:    common.GetActiveWorkingDir(),
-		QueryText:           queryText,
-		Regex:               common.GetRegex(),
-		CaseSensitive:       resolveCaseSensitive(common.GetCaseMode(), queryText),
+		QueryText:           codeQuery,
+		Regex:               useRegex,
+		CaseSensitive:       caseSensitive,
 		WholeWord:           common.GetWholeWord(),
-		IncludeGlobs:        r.GetGlob(),
-		ExcludeGlobs:        r.GetExcludeGlob(),
-		Languages:           r.GetLanguages(),
-		IncludeHidden:       r.GetIncludeHidden(),
-		NoIgnore:            r.GetNoIgnore(),
+		IncludeGlobs:        includeGlobs,
+		ExcludeGlobs:        excludeGlobs,
+		Languages:           languages,
+		IncludeHidden:       includeHidden,
+		NoIgnore:            noIgnore,
 		MaxFileBytes:        r.GetMaxFileBytes(),
 		ContextLines:        int(common.GetContextLines()),
-		MaxMatches:          max(offset+limit*4, 500),
-		MaxPerFile:          50,
+		MaxMatches:          maxMatches,
+		MaxPerFile:          maxPerFile,
 		IncludeAllWorktrees: r.GetIncludeAllWorktrees(),
 	}
 
 	res, err := codeStore.SearchRoots(stream.ctx, searchOpts)
 	if err != nil {
-		if stream.ctx.Err() != nil {
-			stream.SendError(codes.DeadlineExceeded, "code search timed out")
-			return
-		}
-		stream.SendError(codes.InvalidArgument, err.Error())
+		stream.SendContextOrError(err, codes.InvalidArgument, err.Error())
 		return
 	}
 
@@ -112,8 +205,11 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 
 	hits := make([]*leapmuxv1.SearchHit, 0, len(res.Matches))
 	for _, m := range res.Matches {
+		if needPostVerify && !postPlan.matches(m.LineText) {
+			continue
+		}
 		wsMatch := canonActive != "" && m.RootPath == canonActive
-		score := rank.ScoreCodeHit(m.RelPath, m.LineText, queryText, m.MatchStart, m.MatchEnd, m.TotalInFile, wsMatch, m.MtimeMs, nowMs)
+		score := rank.ScoreCodeHit(m.RelPath, m.LineText, codeQuery, m.MatchStart, m.MatchEnd, m.TotalInFile, m.MtimeMs, nowMs)
 		segs := buildCodeLineSegments(m.LineText, m.MatchStart, m.MatchEnd, snippetChars)
 		hits = append(hits, &leapmuxv1.SearchHit{
 			Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
@@ -150,30 +246,51 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 		})
 	}
 
-	rank.SortHits(hits, common.GetSort(), nil, nowMs, common.GetActiveWorkspaceId())
-	total := uint64(len(hits))
-	if offset > len(hits) {
-		offset = len(hits)
-	}
-	pageEnd := min(offset+limit, len(hits))
-	pageHits := hits[offset:pageEnd]
-	hasMore := pageEnd < len(hits) || res.Truncated
-	nextCursor := ""
-	if pageEnd < len(hits) {
-		nextCursor = rank.EncodeWorkerCursor(pageEnd)
-	}
-
-	if !stream.SendHits(pageHits) {
-		return
-	}
-	stream.SendEnd(&leapmuxv1.SearchStreamEnd{
-		Complete:           true,
-		HasMore:            hasMore,
-		NextCursor:         nextCursor,
-		TotalEstimated:     total,
+	sendRankedSearchPage(stream, common, hits, nil, nowMs, offset, limit, &leapmuxv1.SearchStreamEnd{
+		HasMore:            res.Truncated,
 		SkippedBinaryFiles: res.SkippedBinaryFiles,
 		SkippedLargeFiles:  res.SkippedLargeFiles,
 	})
+}
+
+func extractCodeIndexQuery(plan searchQueryPlan) (string, bool) {
+	if len(plan.parsed.PositiveTerms) == 1 && len(plan.inlineRegexes) == 0 {
+		return plan.parsed.PositiveTerms[0], false
+	}
+	var branches []string
+	for _, term := range plan.parsed.PositiveTerms {
+		if term != "" {
+			branches = append(branches, regexp.QuoteMeta(term))
+		}
+	}
+	collectRawPositiveRegexes(plan.parsed.Expr, false, &branches)
+	if len(branches) == 0 {
+		return "", false
+	}
+	if len(branches) == 1 && len(plan.inlineRegexes) == 0 && len(plan.parsed.PositiveTerms) == 1 {
+		return plan.parsed.PositiveTerms[0], false
+	}
+	return strings.Join(branches, "|"), true
+}
+
+func collectRawPositiveRegexes(node *query.Node, negated bool, out *[]string) {
+	if node == nil {
+		return
+	}
+	switch node.Kind {
+	case query.NodeNot:
+		if len(node.Children) > 0 {
+			collectRawPositiveRegexes(node.Children[0], !negated, out)
+		}
+	case query.NodeRegex:
+		if !negated && node.Value != "" {
+			*out = append(*out, "(?:"+node.Value+")")
+		}
+	default:
+		for _, ch := range node.Children {
+			collectRawPositiveRegexes(ch, negated, out)
+		}
+	}
 }
 
 // discoverWorkerCodeRoots collects deduplicated canonical roots for Worker-wide
@@ -203,44 +320,42 @@ func (svc *Service) discoverWorkerCodeRoots(ctx context.Context, owner string, u
 	}
 
 	if svc.DB != nil {
-		// 1. Active tab_locations
-		if rows, err := svc.DB.QueryContext(ctx, `
-			SELECT DISTINCT working_dir FROM tab_locations
-			WHERE workspace_archived = 0 AND working_dir <> '' AND user_id IN ('', ?)`, owner); err == nil {
+		queryDirList := func(sqlQuery string, arg any) []string {
+			rows, err := svc.DB.QueryContext(ctx, sqlQuery, arg)
+			if err != nil {
+				return nil
+			}
+			defer func() { _ = rows.Close() }()
+			var dirs []string
 			for rows.Next() {
 				var dir string
 				if rows.Scan(&dir) == nil {
-					addActive(dir)
+					dirs = append(dirs, dir)
 				}
 			}
 			_ = rows.Err()
-			_ = rows.Close()
+			return dirs
+		}
+
+		// 1. Active tab_locations
+		for _, dir := range queryDirList(`
+			SELECT DISTINCT working_dir FROM tab_locations
+			WHERE workspace_archived = 0 AND working_dir <> '' AND user_id IN ('', ?)`, owner) {
+			addActive(dir)
 		}
 		// 2. checkout_pin_payloads
-		if rows, err := svc.DB.QueryContext(ctx, `
+		for _, dir := range queryDirList(`
 			SELECT DISTINCT path FROM checkout_pin_payloads
-			WHERE owner_user_id = ? AND path <> ''`, owner); err == nil {
-			for rows.Next() {
-				var dir string
-				if rows.Scan(&dir) == nil {
-					addActive(dir)
-				}
-			}
-			_ = rows.Err()
-			_ = rows.Close()
+			WHERE owner_user_id = ? AND path <> ''`, owner) {
+			addActive(dir)
 		}
 		// Archived tab_locations exclusion set
-		if rows, err := svc.DB.QueryContext(ctx, `
+		for _, dir := range queryDirList(`
 			SELECT DISTINCT working_dir FROM tab_locations
-			WHERE workspace_archived = 1 AND working_dir <> '' AND user_id IN ('', ?)`, owner); err == nil {
-			for rows.Next() {
-				var dir string
-				if rows.Scan(&dir) == nil && strings.TrimSpace(dir) != "" {
-					archivedRoots[pathutil.Canonicalize(dir)] = struct{}{}
-				}
+			WHERE workspace_archived = 1 AND working_dir <> '' AND user_id IN ('', ?)`, owner) {
+			if strings.TrimSpace(dir) != "" {
+				archivedRoots[pathutil.Canonicalize(dir)] = struct{}{}
 			}
-			_ = rows.Err()
-			_ = rows.Close()
 		}
 	}
 
@@ -268,7 +383,7 @@ func buildCodeLineSegments(line string, matchStart, matchEnd, maxChars int) []*l
 	if matchStart < 0 || matchEnd <= matchStart || matchEnd > len(line) {
 		return []*leapmuxv1.SearchTextSegment{{Text: truncateRunes(line, maxChars), Matched: false}}
 	}
-	if len(line) <= maxChars {
+	if utf8.RuneCountInString(line) <= maxChars {
 		var segs []*leapmuxv1.SearchTextSegment
 		if matchStart > 0 {
 			segs = append(segs, &leapmuxv1.SearchTextSegment{Text: line[:matchStart], Matched: false})
@@ -279,6 +394,6 @@ func buildCodeLineSegments(line string, matchStart, matchEnd, maxChars int) []*l
 		}
 		return segs
 	}
-	segs, _, _ := docindex.BuildVerifiedSnippet(line, []string{line[matchStart:matchEnd]}, maxChars, true)
+	segs, _, _ := buildSnippetForByteSpan(line, matchStart, matchEnd, maxChars)
 	return segs
 }

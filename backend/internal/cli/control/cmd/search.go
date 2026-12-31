@@ -1,17 +1,20 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/coder/quartz"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"google.golang.org/protobuf/proto"
@@ -398,6 +401,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 	includeArchived := boolFlag(inv, "include-archived") || hasIsFilter(parsed.Filters, "archived")
 	includeClosed := boolFlag(inv, "include-closed") || hasIsFilter(parsed.Filters, "closed")
 	includeHidden := boolFlag(inv, "include-hidden") || hasIsFilter(parsed.Filters, "hidden")
+	includeDeleted := hasIsFilter(parsed.Filters, "deleted")
 	allVersions := boolFlag(inv, "all-versions") || hasFilterVal(parsed.Filters, "versions", "all")
 
 	s, err := openStreamSession(inv)
@@ -409,6 +413,12 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 	// Scope resolution: inside a tab defaults to current workspace unless --everywhere or explicit worker/root/agent.
 	everywhere := boolFlag(inv, "everywhere")
 	explicitRoots, _ := inv.Command.Flags().GetStringArray("root")
+	repoFilterVals := filterValues(parsed.Filters, "repo")
+	for _, rv := range repoFilterVals {
+		if strings.HasPrefix(rv, "/") || strings.HasPrefix(rv, "~") || strings.HasPrefix(rv, ".") {
+			explicitRoots = appendUniqueStrings(explicitRoots, []string{rv})
+		}
+	}
 	workspaceID := ""
 	ambientWorkspace := false
 	var targetWorkers []string
@@ -416,13 +426,23 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 	workerCodeRoots := map[string][]string{}
 	var agentIDs []string
 
+	inlineWorkspaceVals := filterValues(parsed.Filters, "workspace")
+	inlineWorkerVals := filterValues(parsed.Filters, "worker")
+	inlineAgentVals := filterValues(parsed.Filters, "agent")
+
 	if inv.Changed("workspace") {
 		ws, wsErr := s.resolveWorkspaceOrDefault(stringFlag(inv, "workspace"))
 		if wsErr != nil {
 			return nil, wsErr
 		}
 		workspaceID = ws.ID
-	} else if !everywhere && len(explicitRoots) == 0 && !inv.Changed("agent") && !s.hasActiveWorkerFilter() && s.selfTabID() != "" {
+	} else if len(inlineWorkspaceVals) > 0 {
+		if ws, wsErr := s.resolveWorkspaceOrDefault(inlineWorkspaceVals[len(inlineWorkspaceVals)-1]); wsErr == nil && ws.ID != "" {
+			workspaceID = ws.ID
+		} else {
+			workspaceID = inlineWorkspaceVals[len(inlineWorkspaceVals)-1]
+		}
+	} else if !everywhere && len(explicitRoots) == 0 && !inv.Changed("agent") && len(inlineAgentVals) == 0 && !s.hasActiveWorkerFilter() && len(inlineWorkerVals) == 0 && s.selfTabID() != "" {
 		if ws, wsErr := s.resolveWorkspaceOrDefault(""); wsErr == nil && ws.ID != "" {
 			workspaceID = ws.ID
 			ambientWorkspace = true
@@ -437,46 +457,51 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		}
 		targetWorkers = []string{got.WorkerID}
 		agentIDs = []string{got.ID}
-	case s.hasActiveWorkerFilter():
-		wid, wErr := s.workerScope()
-		if wErr != nil {
-			return nil, wErr
-		}
-		targetWorkers = []string{wid}
 	default:
-		workers, listErr := listAllWorkers(s.ctx, s.c)
+		online, offline, listErr := resolveSearchWorkersWithOffline(s)
 		if listErr != nil {
-			if _, isIPC := s.c.(*control.WorkerIPCClient); isIPC {
-				if wid, wErr := s.workerScope(); wErr == nil && wid != "" {
-					targetWorkers = []string{wid}
+			return nil, listErr
+		}
+		targetWorkers = online
+		offlineWorkers = offline
+		if len(inlineWorkerVals) > 0 && !s.hasActiveWorkerFilter() {
+			var narrowed []string
+			for _, w := range targetWorkers {
+				if slices.Contains(inlineWorkerVals, w) {
+					narrowed = append(narrowed, w)
 				}
 			}
-			if len(targetWorkers) == 0 {
-				return nil, listErr
+			if len(narrowed) == 0 {
+				narrowed = inlineWorkerVals
 			}
-		} else {
-			for _, w := range workers {
-				if w.GetOnline() {
-					targetWorkers = append(targetWorkers, w.GetId())
-				} else if w.GetId() != "" {
-					offlineWorkers = append(offlineWorkers, w.GetId())
+			targetWorkers = narrowed
+		}
+		for _, ag := range inlineAgentVals {
+			if got, resErr := s.resolveTab(resolve.KindAgent, ag, resolve.Need{WorkerID: true}); resErr == nil {
+				agentIDs = appendUniqueStrings(agentIDs, []string{got.ID})
+				if got.WorkerID != "" && !s.hasActiveWorkerFilter() && len(inlineWorkerVals) == 0 && len(inlineAgentVals) == 1 {
+					targetWorkers = []string{got.WorkerID}
 				}
+			} else {
+				agentIDs = appendUniqueStrings(agentIDs, []string{ag})
 			}
-			slices.Sort(offlineWorkers)
 		}
 	}
 
-	// If workspace-scoped and searching CODE or REVIEW without explicit roots, discover workspace roots per Worker.
+	// If workspace-scoped and searching CODE or REVIEW without explicit roots, discover workspace roots per Worker in parallel.
 	if workspaceID != "" && len(explicitRoots) == 0 && (slices.Contains(domains, leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE) || slices.Contains(domains, leapmuxv1.SearchDomain_SEARCH_DOMAIN_REVIEW)) {
+		var rootMu sync.Mutex
 		addRoot := func(wid, wd string) {
 			wid = strings.TrimSpace(wid)
 			wd = strings.TrimSpace(wd)
 			if wid == "" || wd == "" {
 				return
 			}
+			rootMu.Lock()
 			if !slices.Contains(workerCodeRoots[wid], wd) {
 				workerCodeRoots[wid] = append(workerCodeRoots[wid], wd)
 			}
+			rootMu.Unlock()
 		}
 		if ambientWorkspace && s.selfTabID() != "" {
 			addRoot(os.Getenv(controlenv.WorkerIDVariable), os.Getenv(controlenv.WorkingDirVariable))
@@ -503,37 +528,57 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 				default:
 				}
 			}
+			var discWG sync.WaitGroup
 			for wid, tabSet := range agentTabsByWorker {
-				var resp leapmuxv1.ListAgentsResponse
-				if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{}, &resp); err == nil {
-					for _, ag := range resp.GetAgents() {
-						if _, ok := tabSet[ag.GetId()]; ok {
-							addRoot(wid, ag.GetWorkingDir())
+				discWG.Add(1)
+				go func(w string, set map[string]struct{}) {
+					defer discWG.Done()
+					var resp leapmuxv1.ListAgentsResponse
+					if err := callInnerRPC(s.ctx, s.c, w, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, &leapmuxv1.ListAgentsRequest{}, &resp); err == nil {
+						for _, ag := range resp.GetAgents() {
+							if _, ok := set[ag.GetId()]; ok {
+								addRoot(w, ag.GetWorkingDir())
+							}
 						}
 					}
-				}
+				}(wid, tabSet)
 			}
 			for wid, tabIDs := range termTabsByWorker {
-				var resp leapmuxv1.ListTerminalsResponse
-				if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{TabIds: tabIDs}, &resp); err == nil {
-					for _, term := range resp.GetTerminals() {
-						addRoot(wid, term.GetWorkingDir())
+				discWG.Add(1)
+				go func(w string, ids []string) {
+					defer discWG.Done()
+					var resp leapmuxv1.ListTerminalsResponse
+					if err := callInnerRPC(s.ctx, s.c, w, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, &leapmuxv1.ListTerminalsRequest{TabIds: ids}, &resp); err == nil {
+						for _, term := range resp.GetTerminals() {
+							addRoot(w, term.GetWorkingDir())
+						}
 					}
-				}
+				}(wid, tabIDs)
 			}
+			discWG.Wait()
 		}
 	}
 
 	caseMode := leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SMART
 	if boolFlag(inv, "case-sensitive") {
 		caseMode = leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SENSITIVE
+	} else if caseVals := filterValues(parsed.Filters, "case"); len(caseVals) > 0 {
+		switch strings.ToLower(strings.TrimSpace(caseVals[len(caseVals)-1])) {
+		case "sensitive", "exact", "true", "yes":
+			caseMode = leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SENSITIVE
+		case "insensitive", "ignore", "false", "no":
+			caseMode = leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_INSENSITIVE
+		case "smart":
+			caseMode = leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SMART
+		}
 	}
+	wholeWord := boolFlag(inv, "whole-word") || parseInlineBoolFilter(parsed.Filters, "word") || parseInlineBoolFilter(parsed.Filters, "exact")
 	baseCommon := &leapmuxv1.SearchCommonQuery{
 		RawQuery:          rawQuery,
 		Literal:           boolFlag(inv, "literal"),
 		Regex:             boolFlag(inv, "regex"),
 		CaseMode:          caseMode,
-		WholeWord:         boolFlag(inv, "whole-word"),
+		WholeWord:         wholeWord,
 		Sort:              sortMode,
 		ResultMode:        leapmuxv1.SearchResultMode_SEARCH_RESULT_MODE_RANKED,
 		Limit:             uint32(limit),
@@ -593,50 +638,88 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 	partsFlag, _ := inv.Command.Flags().GetStringArray("in")
 	parts := appendUniqueStrings(partsFlag, filterValues(parsed.Filters, "in", "part"))
 	globsFlag, _ := inv.Command.Flags().GetStringArray("glob")
-	globs := appendUniqueStrings(globsFlag, filterValues(parsed.Filters, "path"))
+	pathFilters := filterValues(parsed.Filters, "path")
+	extGlobs := extFiltersToGlobs(filterValues(parsed.Filters, "ext"))
+	negExtGlobs := extFiltersToGlobs(negatedFilterValues(parsed.Filters, "ext"))
+	globs := appendUniqueStrings(globsFlag, appendUniqueStrings(pathFilters, extGlobs))
 	excludeGlobsFlag, _ := inv.Command.Flags().GetStringArray("exclude-glob")
-	excludeGlobs := appendUniqueStrings(excludeGlobsFlag, negatedFilterValues(parsed.Filters, "path"))
+	excludeGlobs := appendUniqueStrings(excludeGlobsFlag, appendUniqueStrings(negatedFilterValues(parsed.Filters, "path"), negExtGlobs))
 	langsFlag, _ := inv.Command.Flags().GetStringArray("lang")
 	langs := appendUniqueStrings(langsFlag, filterValues(parsed.Filters, "lang"))
 	kindsFlag, _ := inv.Command.Flags().GetStringArray("kind")
 	kinds := appendUniqueStrings(kindsFlag, filterValues(parsed.Filters, "kind"))
 	levelsFlag, _ := inv.Command.Flags().GetStringArray("level")
 	levels := appendUniqueStrings(levelsFlag, filterValues(parsed.Filters, "level"))
+	for _, rv := range repoFilterVals {
+		levels = appendUniqueStrings(levels, []string{"repo:" + rv})
+	}
+	branchFilter := ""
+	if bVals := filterValues(parsed.Filters, "branch"); len(bVals) > 0 {
+		branchFilter = bVals[len(bVals)-1]
+	}
+	reviewPathGlob := ""
+	if len(globs) > 0 {
+		reviewPathGlob = globs[0]
+	}
+	artifactSourcePath := ""
+	if len(pathFilters) > 0 {
+		artifactSourcePath = pathFilters[0]
+	}
+	codeIncludeHidden := boolFlag(inv, "hidden") || includeHidden
+	codeNoIgnore := boolFlag(inv, "no-ignore") || hasIsFilter(parsed.Filters, "noignore") || hasIsFilter(parsed.Filters, "unignored")
 
-	var (
-		allProtoHits []*leapmuxv1.SearchHit
-		domainStats  = make(map[leapmuxv1.SearchDomain]*leapmuxv1.SearchCorpusStats, len(domains))
-		warnings     []string
-		anyMore      bool
-		anyApprox    bool
-		anyWarming   bool
-		complete     = len(offlineWorkers) == 0
-		nextCursor   string
-		queriedSet   = map[string]struct{}{}
-		succeededSet = map[string]struct{}{}
-		failedSet    = map[string]struct{}{}
-	)
-	for _, wid := range offlineWorkers {
-		warnings = append(warnings, fmt.Sprintf("worker %s: offline", wid))
+	rawCursor := strings.TrimSpace(stringFlag(inv, "cursor"))
+	domainCursorsIn, exhaustedDomainsIn, isMultiCursor, cursorErr := rank.DecodeMultiDomainCursor(rawCursor)
+	if cursorErr != nil {
+		return nil, cli.Usagef("%s", cursorErr.Error())
 	}
 
-	for _, dom := range domains {
+	// Resolve preferred memory Worker once if searching MEMORY across multiple Workers.
+	memoryWorkers := targetWorkers
+	if slices.Contains(domains, leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY) && len(memoryWorkers) > 1 {
+		if machine, mErr := s.findMemoryMachine(quartz.NewReal()); mErr == nil && machine != nil {
+			wid := ""
+			if machine.channel != nil {
+				wid = machine.channel.workerID
+			}
+			machine.close()
+			if wid != "" {
+				memoryWorkers = []string{wid}
+			} else {
+				memoryWorkers = memoryWorkers[:1]
+			}
+		} else {
+			memoryWorkers = memoryWorkers[:1]
+		}
+	}
+
+	type domainExecResult struct {
+		dom        leapmuxv1.SearchDomain
+		domWorkers []string
+		exhausted  bool
+		res        searchFanoutResult
+	}
+	domExecs := make([]domainExecResult, len(domains))
+
+	runOneDomain := func(idx int, dom leapmuxv1.SearchDomain) {
+		if exhaustedDomainsIn[dom] {
+			domExecs[idx] = domainExecResult{dom: dom, exhausted: true}
+			return
+		}
 		if streamNDJSON {
 			streamMu.Lock()
 			capped := streamCapped
 			streamMu.Unlock()
 			if capped {
-				anyMore = true
-				break
+				domExecs[idx] = domainExecResult{dom: dom, res: searchFanoutResult{domain: dom, complete: true, hasMore: true}}
+				return
 			}
 		}
 		domWorkers := targetWorkers
-		if dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY && len(domWorkers) > 1 {
-			// Route shared memory to a single leader Worker so entries are never duplicated.
-			domWorkers = domWorkers[:1]
+		if dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY {
+			domWorkers = memoryWorkers
 		}
 		if dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE && workspaceID != "" && len(explicitRoots) == 0 {
-			// Skip Workers without roots in this workspace.
 			var filtered []string
 			for _, w := range domWorkers {
 				if len(workerCodeRoots[w]) > 0 {
@@ -645,8 +728,11 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 			}
 			domWorkers = filtered
 		}
-		for _, w := range domWorkers {
-			queriedSet[w] = struct{}{}
+		domCursor := ""
+		if isMultiCursor {
+			domCursor = domainCursorsIn[dom]
+		} else if len(domains) == 1 {
+			domCursor = rawCursor
 		}
 
 		res := executeDomainFanout(s.ctx, s.c, searchFanoutSpec{
@@ -655,7 +741,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 			workerIDs:   domWorkers,
 			sortMode:    sortMode,
 			limit:       limit,
-			cursor:      stringFlag(inv, "cursor"),
+			cursor:      domCursor,
 			activeWS:    baseCommon.GetActiveWorkspaceId(),
 			baseCommon:  baseCommon,
 			onStreamHit: onHit,
@@ -682,8 +768,8 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 						Glob:                globs,
 						ExcludeGlob:         excludeGlobs,
 						Languages:           langs,
-						IncludeHidden:       boolFlag(inv, "hidden"),
-						NoIgnore:            boolFlag(inv, "no-ignore"),
+						IncludeHidden:       codeIncludeHidden,
+						NoIgnore:            codeNoIgnore,
 						IncludeAllWorktrees: boolFlag(inv, "all-worktrees"),
 					}
 				case leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT:
@@ -691,6 +777,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 						Common:          common,
 						Kinds:           parseArtifactKindsFlag(kinds),
 						AgentIds:        agentIDs,
+						SourcePath:      artifactSourcePath,
 						AllVersions:     allVersions,
 						IncludeHidden:   includeHidden,
 						IncludeArchived: includeArchived,
@@ -699,6 +786,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 					return &leapmuxv1.SearchMemoryRequest{
 						Common:              common,
 						Levels:              levels,
+						IncludeDeleted:      includeDeleted,
 						IncludeRoles:        true,
 						IncludeInstructions: true,
 					}
@@ -711,6 +799,8 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 						Common:      common,
 						WorkspaceId: workspaceID,
 						RepoRoots:   roots,
+						Branch:      branchFilter,
+						PathGlob:    reviewPathGlob,
 					}
 				case leapmuxv1.SearchDomain_SEARCH_DOMAIN_AUTOMATION:
 					return &leapmuxv1.SearchAutomationsRequest{
@@ -723,10 +813,54 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 				}
 			},
 		})
+		domExecs[idx] = domainExecResult{
+			dom:        dom,
+			domWorkers: domWorkers,
+			res:        res,
+		}
+	}
 
+	if len(domains) == 1 || streamNDJSON {
+		for i, dom := range domains {
+			runOneDomain(i, dom)
+		}
+	} else {
+		var domWG sync.WaitGroup
+		for i, dom := range domains {
+			domWG.Add(1)
+			go func(idx int, d leapmuxv1.SearchDomain) {
+				defer domWG.Done()
+				runOneDomain(idx, d)
+			}(i, dom)
+		}
+		domWG.Wait()
+	}
+
+	var (
+		allProtoHits []*leapmuxv1.SearchHit
+		domainStats  = make(map[leapmuxv1.SearchDomain]*leapmuxv1.SearchCorpusStats, len(domains))
+		warnings     []string
+		anyMore      bool
+		anyApprox    bool
+		anyWarming   bool
+		complete     = len(offlineWorkers) == 0
+		queriedSet   = map[string]struct{}{}
+		failedSet    = map[string]struct{}{}
+	)
+	for _, wid := range offlineWorkers {
+		warnings = append(warnings, fmt.Sprintf("worker %s: offline", wid))
+	}
+	for _, de := range domExecs {
+		if de.exhausted {
+			continue
+		}
+		for _, w := range de.domWorkers {
+			queriedSet[w] = struct{}{}
+		}
+		res := de.res
 		allProtoHits = append(allProtoHits, res.hits...)
 		if res.corpusStats != nil {
-			domainStats[dom] = res.corpusStats
+			domainStats[de.dom] = res.corpusStats
 		}
 		if !res.complete {
 			complete = false
@@ -740,17 +874,9 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		if res.indexWarming {
 			anyWarming = true
 		}
-		if nextCursor == "" && res.nextCursor != "" {
-			nextCursor = res.nextCursor
-		}
 		warnings = append(warnings, res.warnings...)
 		for _, f := range res.failures {
 			failedSet[f.workerID] = struct{}{}
-		}
-		for _, w := range domWorkers {
-			if _, failed := failedSet[w]; !failed {
-				succeededSet[w] = struct{}{}
-			}
 		}
 	}
 
@@ -758,6 +884,46 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 	if len(allProtoHits) > limit {
 		allProtoHits = allProtoHits[:limit]
 		anyMore = true
+	}
+
+	// Build exact consumed-offset cursor after final cross-domain merge & truncation.
+	consumedPerDomain := make(map[leapmuxv1.SearchDomain]map[string]int, len(domains))
+	for _, h := range allProtoHits {
+		d := h.GetDomain()
+		if consumedPerDomain[d] == nil {
+			consumedPerDomain[d] = make(map[string]int)
+		}
+		consumedPerDomain[d][h.GetWorkerId()]++
+	}
+	nextCursor := ""
+	if len(domains) == 1 {
+		if !domExecs[0].exhausted {
+			if cur, more := domExecs[0].res.buildCompositeNextCursor(consumedPerDomain[domains[0]]); more {
+				nextCursor = cur
+				anyMore = true
+			}
+		}
+	} else {
+		nextDomainCursors := make(map[leapmuxv1.SearchDomain]string, len(domains))
+		var nextExhaustedDomains []leapmuxv1.SearchDomain
+		hasAnyDomainMore := false
+		for i := range domExecs {
+			de := &domExecs[i]
+			if de.exhausted {
+				nextExhaustedDomains = append(nextExhaustedDomains, de.dom)
+				continue
+			}
+			if cur, more := de.res.buildCompositeNextCursor(consumedPerDomain[de.dom]); more {
+				nextDomainCursors[de.dom] = cur
+				hasAnyDomainMore = true
+			} else {
+				nextExhaustedDomains = append(nextExhaustedDomains, de.dom)
+			}
+		}
+		if hasAnyDomainMore {
+			anyMore = true
+			nextCursor = rank.EncodeMultiDomainCursor(nextDomainCursors, nextExhaustedDomains)
+		}
 	}
 
 	jsonHits := make([]searchHitJSON, 0, len(allProtoHits))
@@ -770,6 +936,12 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		failedWorkers = append(failedWorkers, wid)
 	}
 	slices.Sort(failedWorkers)
+	succeededCount := 0
+	for wid := range queriedSet {
+		if _, failed := failedSet[wid]; !failed {
+			succeededCount++
+		}
+	}
 	coverageComplete := complete && len(failedWorkers) == 0 && len(offlineWorkers) == 0
 
 	var colorMode cli.ColorMode
@@ -783,7 +955,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		Coverage: searchCoverageJSON{
 			Complete:         coverageComplete,
 			WorkersQueried:   len(queriedSet),
-			WorkersSucceeded: len(succeededSet),
+			WorkersSucceeded: succeededCount,
 			WorkersFailed:    len(failedWorkers),
 			OfflineWorkers:   offlineWorkers,
 			FailedWorkers:    failedWorkers,
@@ -945,19 +1117,6 @@ func searchDomainWireName(d leapmuxv1.SearchDomain) string {
 	}
 }
 
-func parseSearchSortFlag(raw string) leapmuxv1.SearchSort {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "newest":
-		return leapmuxv1.SearchSort_SEARCH_SORT_NEWEST
-	case "oldest":
-		return leapmuxv1.SearchSort_SEARCH_SORT_OLDEST
-	case "source":
-		return leapmuxv1.SearchSort_SEARCH_SORT_SOURCE
-	default:
-		return leapmuxv1.SearchSort_SEARCH_SORT_BEST
-	}
-}
-
 func parseSearchSortStrict(raw string) (leapmuxv1.SearchSort, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "", "best":
@@ -1019,69 +1178,64 @@ func resolveSearchDomains(typesFlag []string, filters []query.Filter) ([]leapmux
 
 func parseArtifactKindsFlag(raw []string) []leapmuxv1.ArtifactKind {
 	var out []leapmuxv1.ArtifactKind
-	add := func(kind leapmuxv1.ArtifactKind) {
-		if !slices.Contains(out, kind) {
+	for _, k := range raw {
+		trimmed := strings.ToLower(strings.TrimSpace(k))
+		if trimmed == "md" {
+			trimmed = "markdown"
+		}
+		if kind, err := parseArtifactKindToken(trimmed); err == nil && !slices.Contains(out, kind) {
 			out = append(out, kind)
 		}
 	}
-	for _, k := range raw {
-		switch strings.ToLower(strings.TrimSpace(k)) {
-		case "markdown", "md":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
-		case "html":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML)
-		case "svg":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG)
-		case "mermaid":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID)
-		case "table":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE)
-		case "chart":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART)
-		case "csv":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV)
-		case "tsv":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV)
-		case "image":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE)
-		case "pdf":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF)
-		case "carousel":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL)
-		case "binary":
-			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY)
+	return out
+}
+
+func filterValuesByNegation(filters []query.Filter, negated bool, keys ...string) []string {
+	var out []string
+	for _, f := range filters {
+		if f.Negated != negated {
+			continue
+		}
+		for _, k := range keys {
+			if strings.EqualFold(f.Key, k) {
+				out = append(out, f.Value)
+				break
+			}
 		}
 	}
 	return out
 }
 
 func filterValues(filters []query.Filter, keys ...string) []string {
-	var out []string
-	for _, f := range filters {
-		if f.Negated {
-			continue
-		}
-		for _, k := range keys {
-			if strings.EqualFold(f.Key, k) {
-				out = append(out, f.Value)
-				break
-			}
-		}
-	}
-	return out
+	return filterValuesByNegation(filters, false, keys...)
 }
 
 func negatedFilterValues(filters []query.Filter, keys ...string) []string {
-	var out []string
-	for _, f := range filters {
-		if !f.Negated {
-			continue
-		}
-		for _, k := range keys {
-			if strings.EqualFold(f.Key, k) {
-				out = append(out, f.Value)
-				break
-			}
+	return filterValuesByNegation(filters, true, keys...)
+}
+
+func parseInlineBoolFilter(filters []query.Filter, key string) bool {
+	vals := filterValues(filters, key)
+	if len(vals) == 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(vals[len(vals)-1])) {
+	case "true", "1", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+func extFiltersToGlobs(exts []string) []string {
+	if len(exts) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(exts))
+	for _, ext := range exts {
+		clean := strings.TrimPrefix(strings.TrimSpace(ext), ".")
+		if clean != "" {
+			out = append(out, "**/*."+clean)
 		}
 	}
 	return out
@@ -1119,15 +1273,29 @@ func hasFilterVal(filters []query.Filter, key, val string) bool {
 }
 
 func applyMaxBytesCap(res unifiedSearchResult, maxBytes int) unifiedSearchResult {
-	for len(res.Hits) > 0 {
-		b, err := json.Marshal(res)
-		if err != nil || len(b) <= maxBytes {
-			return res
-		}
-		res.Hits = res.Hits[:len(res.Hits)-1]
-		res.Truncated = true
-		res.More = true
+	if len(res.Hits) == 0 {
+		return res
 	}
+	if b, err := json.Marshal(res); err != nil || len(b) <= maxBytes {
+		return res
+	}
+	// Binary search the largest hit prefix whose serialized result fits in maxBytes.
+	allHits := res.Hits
+	best := sort.Search(len(allHits)+1, func(n int) bool {
+		if n == 0 {
+			return false
+		}
+		cand := res
+		cand.Hits = allHits[:n]
+		cand.Truncated = true
+		cand.More = true
+		b, err := json.Marshal(cand)
+		return err == nil && len(b) > maxBytes
+	}) - 1
+	best = max(best, 0)
+	res.Hits = allHits[:best]
+	res.Truncated = true
+	res.More = true
 	return res
 }
 
@@ -1161,6 +1329,7 @@ func runSearchShow(inv *cli.Invocation) (any, error) {
 			return nil, cli.Usagef("invalid seq in chat locator %q", loc)
 		}
 		wid := ""
+		probedClosed := false
 		if s.hasActiveWorkerFilter() {
 			wid, err = s.workerScope()
 			if err != nil {
@@ -1168,21 +1337,12 @@ func runSearchShow(inv *cli.Invocation) (any, error) {
 			}
 		} else if got, resErr := s.resolveTab(resolve.KindAgent, parts[1], resolve.Need{WorkerID: true}); resErr == nil {
 			wid = got.WorkerID
-		} else if boolFlag(inv, "include-closed") {
-			if workers, wErr := listAllWorkers(s.ctx, s.c); wErr == nil {
-				for _, w := range workers {
-					if w.GetOnline() {
-						var probe leapmuxv1.GetAgentMessagesResponse
-						if callInnerRPC(s.ctx, s.c, w.GetId(), leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, &leapmuxv1.GetAgentMessagesRequest{
-							AgentId:       parts[1],
-							Lookups:       []*leapmuxv1.AgentMessageLookup{{Seq: seq, PrecedingRows: int32(ctxCount)}},
-							IncludeClosed: true,
-						}, &probe) == nil && len(probe.GetMessages()) > 0 {
-							wid = w.GetId()
-							break
-						}
-					}
-				}
+		} else {
+			// Open-tab failover predecessors and retained closed chats are not in LocateTab;
+			// probe online Workers with IncludeClosed: true so both work seamlessly.
+			if probed := probeClosedAgentWorkerWithSeq(s.ctx, s.c, parts[1], seq, ctxCount); probed != "" {
+				wid = probed
+				probedClosed = true
 			}
 		}
 		if wid == "" {
@@ -1192,7 +1352,7 @@ func runSearchShow(inv *cli.Invocation) (any, error) {
 		if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, &leapmuxv1.GetAgentMessagesRequest{
 			AgentId:       parts[1],
 			Lookups:       []*leapmuxv1.AgentMessageLookup{{Seq: seq, PrecedingRows: int32(ctxCount)}},
-			IncludeClosed: boolFlag(inv, "include-closed"),
+			IncludeClosed: boolFlag(inv, "include-closed") || probedClosed,
 		}, &resp); err != nil {
 			return nil, err
 		}
@@ -1216,13 +1376,11 @@ func runSearchShow(inv *cli.Invocation) (any, error) {
 		if parseErr != nil || lineNum < 1 {
 			return nil, cli.Usagef("invalid line number in code locator %q", loc)
 		}
-		var resp leapmuxv1.ReadFileResponse
-		if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileRequest{
-			Path: filePath,
-		}, &resp); err != nil {
-			return nil, err
+		content, readErr := readFileUpToLine(s.ctx, s.c, wid, filePath, lineNum+ctxCount)
+		if readErr != nil {
+			return nil, readErr
 		}
-		startLine, endLine, excerpt := sliceCodeContextLines(string(resp.GetContent()), lineNum, ctxCount)
+		startLine, endLine, excerpt := sliceCodeContextLines(content, lineNum, ctxCount)
 		return searchShowCodeResult{
 			Locator:   loc,
 			WorkerID:  wid,
@@ -1283,8 +1441,8 @@ func runSearchShow(inv *cli.Invocation) (any, error) {
 		}
 		return nil, cli.Newf(cli.CodeNotFound, "artifact %s not found", artifactID)
 
-	case "artifact-group":
-		groupID := strings.TrimSpace(strings.TrimPrefix(loc, "artifact-group:"))
+	case "artifact-group", "artifact_group":
+		groupID := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(loc, "artifact-group:"), "artifact_group:"))
 		if groupID == "" {
 			return nil, cli.Usagef("artifact-group locator must be artifact-group:<group_id>")
 		}
@@ -1314,14 +1472,61 @@ func runSearchShow(inv *cli.Invocation) (any, error) {
 		return nil, cli.Newf(cli.CodeNotFound, "artifact group %s not found", groupID)
 
 	case "memory":
-		entryID := strings.TrimSpace(strings.TrimPrefix(loc, "memory:"))
-		if entryID == "" {
+		rest := strings.TrimSpace(strings.TrimPrefix(loc, "memory:"))
+		if rest == "" {
 			return nil, cli.Usagef("memory locator must be memory:<entry_id>")
 		}
 		workers, wErr := resolveSearchTargetWorkers(s)
 		if wErr != nil {
 			return nil, wErr
 		}
+		if wantLabel, ok := strings.CutPrefix(rest, "instructions:"); ok {
+			for _, wid := range workers {
+				var resp leapmuxv1.ListMemoryResponse
+				if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerMemoryServiceListMemoryProcedure, &leapmuxv1.ListMemoryRequest{}, &resp); err != nil {
+					continue
+				}
+				for _, iv := range resp.GetInstructions() {
+					ins := iv.GetInstructions()
+					if ins == nil {
+						continue
+					}
+					if formatProtoMemoryLevelLabel(ins.GetLevel()) == wantLabel {
+						return searchShowMemoryResult{
+							Locator:  loc,
+							WorkerID: wid,
+							EntryID:  rest,
+							Title:    "Instructions (" + wantLabel + ")",
+							Text:     ins.GetText(),
+							Revision: iv.GetRevision(),
+						}, nil
+					}
+				}
+			}
+			return nil, cli.Newf(cli.CodeNotFound, "memory instructions %s not found", wantLabel)
+		}
+		if wantRole, ok := strings.CutPrefix(rest, "role:"); ok {
+			for _, wid := range workers {
+				var resp leapmuxv1.ListMemoryRolesResponse
+				if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerMemoryServiceListMemoryRolesProcedure, &leapmuxv1.ListMemoryRolesRequest{}, &resp); err != nil {
+					continue
+				}
+				for _, rv := range resp.GetRoles() {
+					if rv.GetRoleId() == wantRole || rv.GetRole().GetName() == wantRole {
+						return searchShowMemoryResult{
+							Locator:  loc,
+							WorkerID: wid,
+							EntryID:  rest,
+							Title:    rv.GetRole().GetName(),
+							Text:     rv.GetRole().GetInstructions(),
+							Revision: rv.GetRevision(),
+						}, nil
+					}
+				}
+			}
+			return nil, cli.Newf(cli.CodeNotFound, "memory role %s not found", wantRole)
+		}
+		entryID, _, _ := strings.Cut(rest, ":")
 		for _, wid := range workers {
 			var resp leapmuxv1.GetMemoryEntryResponse
 			if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure, &leapmuxv1.GetMemoryEntryRequest{
@@ -1715,6 +1920,22 @@ type searchStatusRow struct {
 	IndexedRoots    []string `json:"indexed_roots,omitempty"`
 }
 
+func appendSearchStatusRows(rows []searchStatusRow, wid string, domains []*leapmuxv1.SearchIndexDomainStatus) []searchStatusRow {
+	for _, d := range domains {
+		rows = append(rows, searchStatusRow{
+			WorkerID:        wid,
+			Domain:          searchDomainWireName(d.GetDomain()),
+			State:           enumToken(d.GetState()),
+			DocCount:        d.GetDocCount(),
+			DiskBytes:       d.GetDiskBytes(),
+			ProgressPercent: d.GetProgressPercent(),
+			Paused:          d.GetPaused(),
+			IndexedRoots:    d.GetIndexedRoots(),
+		})
+	}
+	return rows
+}
+
 func runSearchStatus(inv *cli.Invocation) (any, error) {
 	s, err := openSession(inv)
 	if err != nil {
@@ -1725,27 +1946,32 @@ func runSearchStatus(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	type statusOut struct {
+		wid     string
+		domains []*leapmuxv1.SearchIndexDomainStatus
+		err     error
+	}
+	outs := make([]statusOut, len(workers))
+	var wg sync.WaitGroup
+	for i, wid := range workers {
+		wg.Add(1)
+		go func(idx int, w string) {
+			defer wg.Done()
+			var resp leapmuxv1.GetSearchIndexStatusResponse
+			callErr := callInnerRPC(s.ctx, s.c, w, leapmuxv1connect.WorkerSearchServiceGetSearchIndexStatusProcedure, &leapmuxv1.GetSearchIndexStatusRequest{}, &resp)
+			outs[idx] = statusOut{wid: w, domains: resp.GetDomains(), err: callErr}
+		}(i, wid)
+	}
+	wg.Wait()
 	var rows []searchStatusRow
-	for _, wid := range workers {
-		var resp leapmuxv1.GetSearchIndexStatusResponse
-		if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerSearchServiceGetSearchIndexStatusProcedure, &leapmuxv1.GetSearchIndexStatusRequest{}, &resp); err != nil {
+	for _, o := range outs {
+		if o.err != nil {
 			if len(workers) == 1 {
-				return nil, err
+				return nil, o.err
 			}
 			continue
 		}
-		for _, d := range resp.GetDomains() {
-			rows = append(rows, searchStatusRow{
-				WorkerID:        wid,
-				Domain:          searchDomainWireName(d.GetDomain()),
-				State:           enumToken(d.GetState()),
-				DocCount:        d.GetDocCount(),
-				DiskBytes:       d.GetDiskBytes(),
-				ProgressPercent: d.GetProgressPercent(),
-				Paused:          d.GetPaused(),
-				IndexedRoots:    d.GetIndexedRoots(),
-			})
-		}
+		rows = appendSearchStatusRows(rows, o.wid, o.domains)
 	}
 	return map[string]any{"domains": rows}, nil
 }
@@ -1799,50 +2025,157 @@ func runSearchRebuild(inv *cli.Invocation) (any, error) {
 		CodeQuotaBytes: codeQuota,
 	}
 
+	type manageOut struct {
+		wid     string
+		domains []*leapmuxv1.SearchIndexDomainStatus
+		err     error
+	}
+	outs := make([]manageOut, len(workers))
+	var wg sync.WaitGroup
+	for i, wid := range workers {
+		wg.Add(1)
+		go func(idx int, w string) {
+			defer wg.Done()
+			var resp leapmuxv1.ManageSearchIndexResponse
+			callErr := callInnerRPC(s.ctx, s.c, w, leapmuxv1connect.WorkerSearchServiceManageSearchIndexProcedure, req, &resp)
+			outs[idx] = manageOut{wid: w, domains: resp.GetDomains(), err: callErr}
+		}(i, wid)
+	}
+	wg.Wait()
 	var rows []searchStatusRow
-	for _, wid := range workers {
-		var resp leapmuxv1.ManageSearchIndexResponse
-		if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerSearchServiceManageSearchIndexProcedure, req, &resp); err != nil {
-			return nil, err
+	for _, o := range outs {
+		if o.err != nil {
+			return nil, o.err
 		}
-		for _, d := range resp.GetDomains() {
-			rows = append(rows, searchStatusRow{
-				WorkerID:        wid,
-				Domain:          searchDomainWireName(d.GetDomain()),
-				State:           enumToken(d.GetState()),
-				DocCount:        d.GetDocCount(),
-				DiskBytes:       d.GetDiskBytes(),
-				ProgressPercent: d.GetProgressPercent(),
-				Paused:          d.GetPaused(),
-				IndexedRoots:    d.GetIndexedRoots(),
-			})
-		}
+		rows = appendSearchStatusRows(rows, o.wid, o.domains)
 	}
 	return map[string]any{"domains": rows}, nil
 }
 
 func resolveSearchTargetWorkers(s *session) ([]string, error) {
+	online, _, err := resolveSearchWorkersWithOffline(s)
+	return online, err
+}
+
+func resolveSearchWorkersWithOffline(s *session) ([]string, []string, error) {
 	if s.hasActiveWorkerFilter() {
 		wid, err := s.workerScope()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		return []string{wid}, nil
+		return []string{wid}, nil, nil
 	}
 	workers, err := listAllWorkers(s.ctx, s.c)
 	if err != nil {
 		if _, isIPC := s.c.(*control.WorkerIPCClient); isIPC {
 			if wid, wErr := s.workerScope(); wErr == nil && wid != "" {
-				return []string{wid}, nil
+				return []string{wid}, nil, nil
 			}
 		}
-		return nil, err
+		return nil, nil, err
 	}
-	var out []string
+	var online, offline []string
 	for _, w := range workers {
 		if w.GetOnline() {
-			out = append(out, w.GetId())
+			online = append(online, w.GetId())
+		} else if w.GetId() != "" {
+			offline = append(offline, w.GetId())
 		}
 	}
-	return out, nil
+	slices.Sort(offline)
+	return online, offline, nil
+}
+
+func probeClosedAgentWorker(ctx context.Context, peer control.Peer, agentID string) string {
+	workers, err := listAllWorkers(ctx, peer)
+	if err != nil {
+		return ""
+	}
+	for _, w := range workers {
+		if !w.GetOnline() {
+			continue
+		}
+		var probe leapmuxv1.ListAgentMessagesResponse
+		if callInnerRPC(ctx, peer, w.GetId(), leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, &leapmuxv1.ListAgentMessagesRequest{
+			AgentId:       agentID,
+			Limit:         1,
+			IncludeClosed: true,
+		}, &probe) == nil && (len(probe.GetMessages()) > 0 || probe.LatestSeq != nil) {
+			return w.GetId()
+		}
+	}
+	return ""
+}
+
+func probeClosedAgentWorkerWithSeq(ctx context.Context, peer control.Peer, agentID string, seq int64, ctxCount int) string {
+	workers, err := listAllWorkers(ctx, peer)
+	if err != nil {
+		return ""
+	}
+	for _, w := range workers {
+		if !w.GetOnline() {
+			continue
+		}
+		var probe leapmuxv1.GetAgentMessagesResponse
+		if callInnerRPC(ctx, peer, w.GetId(), leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, &leapmuxv1.GetAgentMessagesRequest{
+			AgentId:       agentID,
+			Lookups:       []*leapmuxv1.AgentMessageLookup{{Seq: seq, PrecedingRows: int32(ctxCount)}},
+			IncludeClosed: true,
+		}, &probe) == nil && len(probe.GetMessages()) > 0 {
+			return w.GetId()
+		}
+	}
+	return ""
+}
+
+func readFileUpToLine(ctx context.Context, peer control.Peer, workerID, filePath string, targetEndLine int) (string, error) {
+	var buf strings.Builder
+	var offset int64
+	linesSeen := 0
+	for {
+		var resp leapmuxv1.ReadFileResponse
+		if err := callInnerRPC(ctx, peer, workerID, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileRequest{
+			Path:   filePath,
+			Offset: offset,
+		}, &resp); err != nil {
+			return "", err
+		}
+		chunk := resp.GetContent()
+		if len(chunk) == 0 {
+			break
+		}
+		buf.Write(chunk)
+		offset += int64(len(chunk))
+		linesSeen += strings.Count(string(chunk), "\n")
+		if targetEndLine > 0 && linesSeen >= targetEndLine {
+			break
+		}
+		if resp.GetTotalSize() > 0 && offset >= resp.GetTotalSize() {
+			break
+		}
+		if resp.GetTotalSize() == 0 {
+			break
+		}
+	}
+	return buf.String(), nil
+}
+
+func formatProtoMemoryLevelLabel(lvl *leapmuxv1.MemoryLevel) string {
+	if lvl == nil {
+		return ""
+	}
+	switch t := lvl.Level.(type) {
+	case *leapmuxv1.MemoryLevel_User:
+		return "user"
+	case *leapmuxv1.MemoryLevel_RepositoryKey:
+		return "repository:" + t.RepositoryKey
+	case *leapmuxv1.MemoryLevel_RepositoryPath:
+		return "repository:" + t.RepositoryPath
+	case *leapmuxv1.MemoryLevel_WorkspaceId:
+		return "workspace:" + t.WorkspaceId
+	case *leapmuxv1.MemoryLevel_RoleId:
+		return "role:" + t.RoleId
+	default:
+		return ""
+	}
 }

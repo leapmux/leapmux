@@ -3,10 +3,10 @@ title: "Suche"
 description: "Durchsuchen Sie Chats, Code, Artefakte, Gedächtnis, Kommentarentwürfe und Automatisierungen auf Ihren Rechnern oder suchen Sie Text in geöffneten Tabs."
 type: docs
 weight: 15
-source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
+source_blob: 8f8184b6f492cfbb966494a556dd38f076416755
 ---
 
-LeapMux indiziert Ihre Chats, Ihren Workspace-Code, Ihre Artefakte, Ihr gemeinsames Gedächtnis, Ihre Kommentarentwürfe und Ihre Automatisierungen auf jedem Worker. Diese Seite erklärt, wie Sie die globale Suche öffnen, das Such-Panel neben Ihren Kacheln andocken, Text in einem einzelnen Tab suchen, Suchfilter schreiben und die lokalen Indizes verwalten.
+LeapMux indiziert Ihre Chats, Ihre Artefakte und Ihren Workspace-Code auf jedem Worker und durchsucht das gemeinsame Gedächtnis, Kommentarentwürfe und Automatisierungen direkt auf jedem Worker. Diese Seite erklärt, wie Sie die globale Suche öffnen, das Such-Panel neben Ihren Kacheln andocken, Text in einem einzelnen Tab suchen, Suchfilter schreiben und die lokalen Indizes verwalten.
 
 ## Globale Suche öffnen {#open-global-search}
 

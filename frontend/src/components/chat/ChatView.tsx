@@ -43,9 +43,11 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { messageSpanIdentity } from '~/lib/messageSpan'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { searchStore } from '~/stores/search.store'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
 import { createChatCommentTargetResolver } from './chatCommentTarget'
@@ -70,7 +72,7 @@ import { createScrollActivity } from './chatScrollActivity'
 import { firstServerRowIndexAtOrAfterSeq, nearestServerRowIndexBySeq } from './chatScrollAnchor'
 import { isListScrollKey } from './chatScrollInput'
 import { ChatScrollRail } from './ChatScrollRail'
-import { applyChatSearchHighlights, clearChatSearchHighlights } from './chatSearchHighlight'
+import { applyChatSearchHighlights, clearChatSearchHighlights, updateActiveChatSearchHighlight } from './chatSearchHighlight'
 import { createDelayedSet, createFlingSkeletonRegistry, createLingerSet } from './chatSkeletonCrossfade'
 import * as styles from './ChatView.css'
 import { computeOverscanPx, createViewportSizeObserver, measureSpaceToken } from './chatViewportGeometry'
@@ -550,7 +552,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | undefined>()
 
   // In-chat Find state + temporary auto-expansion tracking for collapsed thinking/tool/plan blocks.
+  const isMobileLayout = useIsMobileLayout()
   const [findOpen, setFindOpen] = createSignal(false)
+  const [findFocusNonce, setFindFocusNonce] = createSignal(0)
   const [findInitialQuery, setFindInitialQuery] = createSignal<string | undefined>(undefined)
   const [searchMatchSeqs, setSearchMatchSeqs] = createSignal<readonly bigint[]>([])
   const [activeSearchMatchSeq, setActiveSearchMatchSeq] = createSignal<bigint | undefined>(undefined)
@@ -603,12 +607,20 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       setActiveFindQuery(initialQuery)
     }
     setFindOpen(true)
+    setFindFocusNonce(n => n + 1)
   }
 
   const closeFind = (): void => {
     setFindOpen(false)
     setFindInitialQuery(undefined)
     setSearchMatchSeqs([])
+    setActiveSearchMatchSeq(undefined)
+    setActiveFindQuery('')
+    restoreAutoExpandedByFind()
+    clearChatSearchHighlights(chatInstanceID, listEl)
+  }
+
+  const clearRevealHighlights = (): void => {
     setActiveSearchMatchSeq(undefined)
     setActiveFindQuery('')
     restoreAutoExpandedByFind()
@@ -1189,11 +1201,10 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     return all.slice(r.start, r.end)
   })
 
-  // Re-apply CSS highlights whenever query/options/active match change, when
-  // virtualized rows mount via virt.range(), or after jumps/auto-expansions settle.
+  // Re-collect CSS highlight ranges only when query, options, messages, virtualized
+  // window, or expansion tick change; active-match stepping reuses cached ranges below.
   createEffect(() => {
     const q = activeFindQuery()
-    const seq = activeSearchMatchSeq()
     const opts = activeFindOpts()
     const _msgs = props.messages
     const _range = virt.range()
@@ -1207,10 +1218,57 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       applyChatSearchHighlights(chatInstanceID, container, {
         query: q,
         options: opts,
-        activeSeq: seq,
+        activeSeq: untrack(activeSearchMatchSeq),
       })
     })
     onCleanup(() => cancelAnimationFrame(rafId))
+  })
+
+  createEffect(on(activeSearchMatchSeq, (seq) => {
+    const q = untrack(activeFindQuery)
+    const container = untrack(scrollEl)
+    if (!q || !container)
+      return
+    if (updateActiveChatSearchHighlight(chatInstanceID, container, seq) === null) {
+      applyChatSearchHighlights(chatInstanceID, container, {
+        query: q,
+        options: untrack(activeFindOpts),
+        activeSeq: seq,
+      })
+    }
+  }, { defer: true }))
+
+  const liveFindMessages = createMemo<readonly ChatFindLiveMessage[]>(() => {
+    if (!findOpen())
+      return []
+    const resolver = props.messageContext
+    const out: ChatFindLiveMessage[] = []
+    for (const entry of visibleEntries()) {
+      const identity = messageSpanIdentity(entry.message)
+      const request = resolver?.request(identity)
+      const row = extractedRow(cachedChatRow({
+        renderCache: renderCacheStore.forRow(renderKeyForEntry(entry)),
+        spanId: entry.message.spanId,
+        spanType: entry.message.spanType,
+        sources: {
+          request: () => request?.resolved,
+          role: () => entry.freshness.role,
+          visibleRows: () => ({
+            request: requestRowDrawn(identity),
+          }),
+        },
+      }, entry.message.agentProvider, entry.resolved, entry.category, entry.message.completion))
+      const text = searchableTextForRow(row)
+        || (typeof entry.message.replyText === 'string' ? entry.message.replyText : '')
+      if (text) {
+        out.push({
+          seq: entry.message.seq,
+          id: entry.message.id,
+          text,
+        })
+      }
+    }
+    return out
   })
 
   // The rows at the two ends of the live text selection, as ids, or null when an end lies outside
@@ -1872,6 +1930,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       class={styles.container}
       data-testid="chat-container"
       data-chat-instance-id={chatInstanceID}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !findOpen() && (activeFindQuery() || autoExpandedByFind.size > 0)) {
+          e.preventDefault()
+          clearRevealHighlights()
+        }
+      }}
     >
       {/* One shared menu for every row below. The host renders a trigger-less
           popover and is `display: contents`, so it adds no box to this column --
@@ -1919,38 +1983,11 @@ export const ChatView: Component<ChatViewProps> = (props) => {
             workerId={props.artifactWorkerId!}
             agentId={props.agentId!}
             initialQuery={findInitialQuery()}
-            liveMessages={() => {
-              const resolver = props.messageContext
-              const out: ChatFindLiveMessage[] = []
-              for (const entry of visibleEntries()) {
-                const identity = messageSpanIdentity(entry.message)
-                const request = resolver?.request(identity)
-                const row = extractedRow(cachedChatRow({
-                  renderCache: renderCacheStore.forRow(renderKeyForEntry(entry)),
-                  spanId: entry.message.spanId,
-                  spanType: entry.message.spanType,
-                  sources: {
-                    request: () => request?.resolved,
-                    role: () => entry.freshness.role,
-                    visibleRows: () => ({
-                      request: requestRowDrawn(identity),
-                    }),
-                  },
-                }, entry.message.agentProvider, entry.resolved, entry.category, entry.message.completion))
-                const text = searchableTextForRow(row)
-                  || (typeof entry.message.replyText === 'string' ? entry.message.replyText : '')
-                if (text) {
-                  out.push({
-                    seq: entry.message.seq,
-                    id: entry.message.id,
-                    text,
-                  })
-                }
-              }
-              return out
-            }}
+            focusNonce={findFocusNonce()}
+            liveMessages={liveFindMessages}
             onMatchesChange={(seqs, activeSeq, q, opts) => {
-              setSearchMatchSeqs(seqs)
+              if (seqs !== untrack(searchMatchSeqs))
+                setSearchMatchSeqs(seqs)
               setActiveSearchMatchSeq(activeSeq)
               setActiveFindQuery(q)
               setActiveFindOpts(opts)
@@ -1963,6 +2000,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               void Promise.resolve(timeline.navigator.jumpTo(match.seq)).finally(() => {
                 setFindHighlightTick(t => t + 1)
               })
+            }}
+            onSearchEverywhere={(q) => {
+              if (isMobileLayout())
+                searchStore.openMobile(q)
+              else
+                searchStore.openDialog(q)
             }}
             onClose={closeFind}
           />

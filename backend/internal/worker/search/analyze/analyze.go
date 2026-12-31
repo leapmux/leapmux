@@ -16,7 +16,15 @@ import (
 // changes in a way that requires rebuilding the disposable index.
 const AnalyzerVersion = "1"
 
-var caseFolder = cases.Fold()
+var (
+	caseFolder           = cases.Fold()
+	germanUmlautReplacer = strings.NewReplacer(
+		"ä", "ae",
+		"ö", "oe",
+		"ü", "ue",
+		"ß", "ss",
+	)
+)
 
 // LangStem re-exports stem.LangStem for callers of package analyze.
 type LangStem = stem.LangStem
@@ -212,9 +220,7 @@ func emitLatinTokens(raw string) []string {
 		for _, part := range parts {
 			out = append(out, foldLatinWithGermanDual(part)...)
 		}
-		if full := foldLatinPrimary(base); full != "" {
-			out = append(out, full)
-		}
+		out = append(out, foldLatinWithGermanDual(base)...)
 		return out
 	}
 	return foldLatinWithGermanDual(base)
@@ -233,6 +239,9 @@ func foldLatinWithGermanDual(word string) []string {
 }
 
 func foldLatinPrimary(word string) string {
+	if isASCII(word) {
+		return cleanASCIIToken(word)
+	}
 	folded := caseFolder.String(word)
 	// German ß folds to "ss" under cases.Fold, handle explicitly too for safety.
 	folded = strings.ReplaceAll(folded, "ß", "ss")
@@ -251,17 +260,14 @@ func foldLatinPrimary(word string) string {
 }
 
 func expandGermanUmlauts(word string) string {
+	if isASCII(word) {
+		return ""
+	}
 	lower := strings.ToLower(word)
 	if !strings.ContainsAny(lower, "äöü") {
 		return ""
 	}
-	r := strings.NewReplacer(
-		"ä", "ae",
-		"ö", "oe",
-		"ü", "ue",
-		"ß", "ss",
-	)
-	return foldLatinPrimary(r.Replace(lower))
+	return foldLatinPrimary(germanUmlautReplacer.Replace(lower))
 }
 
 func stripFrenchElision(word string) string {

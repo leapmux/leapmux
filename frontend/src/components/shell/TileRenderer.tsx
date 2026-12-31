@@ -96,7 +96,7 @@ import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
-import { openTerminalFind, pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
+import { focusedTerminalId, openTerminalFind, pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { UsageTabView } from '~/components/usage/UsageTabView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
@@ -2391,6 +2391,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                                 opts.draftCommentJump?.onConsumed(jump.nonce)
                             }}
                             searchQuery={matchedArtifactSearch()?.query}
+                            searchMatchedInSource={matchedArtifactSearch()?.matchedInSource}
                             searchQueryNonce={matchedArtifactSearch()?.nonce}
                             onSearchQueryConsumed={nonce => opts.artifactSearchQuery?.onConsumed(nonce)}
                           />
@@ -3230,6 +3231,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
       focusedChatHandler()?.navigateBack()
     },
     openFocusedPaneFind(initialQuery?: string): boolean {
+      const termId = focusedTerminalId()
+      if (termId && openTerminalFind(termId, initialQuery)) {
+        return true
+      }
       const tab = focusedTab()
       if (!tab)
         return false

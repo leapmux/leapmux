@@ -79,10 +79,10 @@ func TestBackgroundCycleEnforcesBackfillDutyCycleWhileKeepingDrainResponsive(t *
 		[]byte(`{"content":"hot_live_dirty_during_cooldown"}`))
 	require.NoError(t, err)
 
-	// Cycle 2 during cooldown: DrainDirtyOnce MUST index m-live-hot while BackfillStep stays gated.
+	// Cycle 2 during cooldown: DrainDirtyOnce MUST index m-live-hot while BackfillStep stays paused.
 	store.runBackgroundCycle(ctx)
 	assert.Equal(t, uint64(backfillBatchSize+1), store.Status(ctx).ChatDocCount,
-		"backfill must stay gated during 3x cooldown while DrainDirtyOnce remains responsive")
+		"backfill must stay paused during 3x cooldown while DrainDirtyOnce remains responsive")
 	res, err := store.Search(ctx, SearchOptions{
 		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
 		Parsed:  query.Parse("hot_live_dirty_during_cooldown"),

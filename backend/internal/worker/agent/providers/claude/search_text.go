@@ -104,11 +104,11 @@ func claudeToolKind(name string) string {
 	case "write":
 		return "write"
 	case "grep":
-		return "search"
+		return "grep"
 	case "glob":
 		return "glob"
 	case "webfetch":
-		return "web_fetch"
+		return "fetch"
 	case "websearch":
 		return "web_search"
 	case "todowrite", "taskcreate", "taskupdate", "tasklist", "taskget":

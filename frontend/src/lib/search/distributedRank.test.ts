@@ -119,7 +119,9 @@ describe('distributedRank', () => {
     ]
     const grouped = groupHitsByDomain(hits, 3)
     expect(grouped.bestMatches.map(h => h.hitId)).toEqual(['chat-1', 'code-1', 'chat-2'])
-    expect(grouped.groups.map(g => g.domain)).toEqual([SearchDomain.CHAT, SearchDomain.CODE])
+    // Promoted bestMatches are omitted from lower domain sections so no hit duplicates.
+    expect(grouped.groups.map(g => g.domain)).toEqual([SearchDomain.CODE])
+    expect(grouped.groups[0]!.hits.map(h => h.hitId)).toEqual(['code-2'])
 
     // Single domain produces no Best Matches duplicate header.
     const singleDomain = groupHitsByDomain([hits[0]!, hits[2]!], 3)

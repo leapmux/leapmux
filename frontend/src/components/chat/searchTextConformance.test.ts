@@ -233,7 +233,7 @@ function toolRequestLines(call: ToolCall): string[] {
         ? [call.request.url.trim()]
         : []
     case 'web_search':
-      return [call.request.query, ...(call.request.queries ?? [])].filter(v => v.trim() !== '')
+      return Array.from(new Set([call.request.query, ...(call.request.queries ?? [])].map(v => v.trim()).filter(Boolean)))
     case 'agent':
       return [call.request.description, call.request.prompt].filter(v => v.trim() !== '')
     case 'message':

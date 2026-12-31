@@ -21,6 +21,7 @@ import * as styles from './CommandPaletteDialog.css'
 import { historyFallbackIcon } from './NavigationHistoryPopover'
 
 const COMMANDS = 'Commands'
+const SEARCH_EVERYTHING_ID = '__search_everything__'
 
 /** One search field for everything that the user can open: a prompt, a workspace, a tab, an entry of the memory, a file, or a command. */
 export const CommandPaletteDialog: Component<{
@@ -71,19 +72,43 @@ export const CommandPaletteDialog: Component<{
       after: commands.map(entry => option(COMMANDS, entry)),
     }
   })
-  const options = createMemo(() => [
-    ...all().before,
-    ...(query().trim() === ''
-      ? []
-      : all().memory),
-    ...shownFiles(props.content.files, query()).map(entry => all().files.get(entry)!),
-    ...all().after,
-  ])
+  const options = createMemo(() => {
+    const trimmed = query().trim()
+    const base = [
+      ...all().before,
+      ...(trimmed === ''
+        ? []
+        : all().memory),
+      ...shownFiles(props.content.files, query()).map(entry => all().files.get(entry)!),
+      ...all().after,
+    ]
+    if (trimmed !== '') {
+      base.push({
+        value: SEARCH_EVERYTHING_ID,
+        label: `Search Everything for “${trimmed}”`,
+        leading: icon(Search),
+        pinned: true,
+        dividerBefore: true,
+        testId: 'command-palette-search-everything',
+      })
+    }
+    return base
+  })
   const runs = createMemo(() => new Map(
     Object.values(props.content).flatMap((entries: PaletteEntry[]) => entries.map(entry => [entry.id, entry.run] as const)),
   ))
 
   function select(id: string) {
+    if (id === SEARCH_EVERYTHING_ID) {
+      const q = query().trim()
+      ignoreRepeatsUntilRelease({ key: 'Enter' })
+      props.onClose()
+      if (props.onSearchEverything)
+        props.onSearchEverything(q)
+      else
+        searchStore.openDialog(q)
+      return
+    }
     const run = runs().get(id)
     if (!run)
       return
@@ -139,23 +164,6 @@ export const CommandPaletteDialog: Component<{
                 )}
               </Show>
             </span>
-            <Show when={query().trim().length > 0}>
-              <button
-                type="button"
-                class={styles.preferences}
-                data-testid="command-palette-search-everything"
-                onClick={() => {
-                  const q = query().trim()
-                  props.onClose()
-                  if (props.onSearchEverything)
-                    props.onSearchEverything(q)
-                  else
-                    searchStore.openDialog(q)
-                }}
-              >
-                {`Search Everything for “${query().trim()}”`}
-              </button>
-            </Show>
             <button
               type="button"
               class={styles.preferences}

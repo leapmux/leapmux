@@ -88,7 +88,7 @@ func qoderToolKind(name string) string {
 	case "write":
 		return "write"
 	case "grep":
-		return "search"
+		return "grep"
 	case "glob":
 		return "glob"
 	default:

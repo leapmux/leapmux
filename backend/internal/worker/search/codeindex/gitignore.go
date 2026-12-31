@@ -52,6 +52,16 @@ func (m *GitIgnoreMatcher) Clone() *GitIgnoreMatcher {
 // IsIgnored reports whether relPath (slash-separated, relative to scan root)
 // is ignored by the accumulated rules.
 func (m *GitIgnoreMatcher) IsIgnored(relPath string, isDir bool) bool {
+	return m.isIgnored(relPath, isDir, true)
+}
+
+// isIgnoredWalked evaluates rules during a top-down WalkDir traversal where
+// ignored directories are already pruned, skipping redundant parent-dir checks.
+func (m *GitIgnoreMatcher) isIgnoredWalked(relPath string, isDir bool) bool {
+	return m.isIgnored(relPath, isDir, false)
+}
+
+func (m *GitIgnoreMatcher) isIgnored(relPath string, isDir, checkParentDirs bool) bool {
 	if m == nil || len(m.rules) == 0 {
 		return false
 	}
@@ -62,7 +72,7 @@ func (m *GitIgnoreMatcher) IsIgnored(relPath string, isDir bool) bool {
 			// A directory-only rule also ignores files inside a matched directory,
 			// which the walker prunes when visiting the directory itself; also check
 			// ancestor prefixes for standalone file queries.
-			if matchesAnyParentDir(r, relPath) {
+			if checkParentDirs && matchesAnyParentDir(r, relPath) {
 				ignored = !r.negated
 			}
 			continue
@@ -123,9 +133,6 @@ func parseGitIgnoreLine(rawLine, baseRel string) (gitIgnoreRule, bool) {
 	if strings.HasPrefix(line, "#") {
 		return gitIgnoreRule{}, false
 	}
-	if strings.HasPrefix(line, `\#`) || strings.HasPrefix(line, `\!`) {
-		line = line[1:]
-	}
 	negated := false
 	if strings.HasPrefix(line, "!") {
 		negated = true
@@ -133,6 +140,8 @@ func parseGitIgnoreLine(rawLine, baseRel string) (gitIgnoreRule, bool) {
 		if line == "" {
 			return gitIgnoreRule{}, false
 		}
+	} else if strings.HasPrefix(line, `\#`) || strings.HasPrefix(line, `\!`) {
+		line = line[1:]
 	}
 	dirOnly := false
 	if strings.HasSuffix(line, "/") {

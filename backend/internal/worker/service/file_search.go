@@ -119,12 +119,14 @@ func (svc *Service) handleSearchFiles(parentCtx context.Context, _ channel.Calle
 	}
 
 	res, scanErr := codeindex.ScanRoot(ctx, codeindex.ScanOptions{
-		RootPath:     rootPath,
-		IncludeGlobs: includeGlobs,
-		MaxFileBytes: maxSearchableFileBytes,
-		MaxMatches:   limit,
-		MaxPerFile:   limit,
-		MatchMode:    matcher,
+		RootPath:      rootPath,
+		IncludeGlobs:  includeGlobs,
+		IncludeHidden: true,
+		BinaryNulOnly: true,
+		MaxFileBytes:  maxSearchableFileBytes,
+		MaxMatches:    limit,
+		MaxPerFile:    limit,
+		MatchMode:     matcher,
 	})
 	if scanErr != nil {
 		if sendSearchContextError(parentCtx, ctx, sender, "file search timed out") {
@@ -188,22 +190,18 @@ func (svc *Service) handleGlobFiles(parentCtx context.Context, _ channel.Caller,
 			return strings.Contains(candidate, needle)
 		}
 	} else {
-		globPattern := pattern
+		var compiled func(string) bool
+		var compileErr error
 		if ignoreCase {
-			globPattern = strings.ToLower(globPattern)
+			compiled, compileErr = codeindex.CompileGlobPatternCaseInsensitive(pattern)
+		} else {
+			compiled, compileErr = compileGlobPattern(pattern)
 		}
-		compiled, err := compileGlobPattern(globPattern)
-		if err != nil {
-			sendInvalidArgument(sender, fmt.Sprintf("invalid glob pattern: %v", err))
+		if compileErr != nil {
+			sendInvalidArgument(sender, fmt.Sprintf("invalid glob pattern: %v", compileErr))
 			return
 		}
-		if ignoreCase {
-			matchFn = func(candidate string) bool {
-				return compiled(strings.ToLower(candidate))
-			}
-		} else {
-			matchFn = compiled
-		}
+		matchFn = compiled
 	}
 
 	info, err := os.Stat(rootPath)
@@ -260,10 +258,6 @@ func (svc *Service) handleGlobFiles(parentCtx context.Context, _ channel.Caller,
 // `?`, character classes `[...]`, and `**` multi-segment wildcards.
 func compileGlobPattern(pattern string) (func(string) bool, error) {
 	return codeindex.CompileGlobPattern(pattern)
-}
-
-func compilePathGlobPattern(pattern string) (func(string) bool, error) {
-	return codeindex.CompilePathGlobPattern(pattern)
 }
 
 func truncateRunes(s string, maxRunes int) string {

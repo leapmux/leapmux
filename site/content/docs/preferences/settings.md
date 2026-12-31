@@ -170,7 +170,7 @@ These controls manage the local [search indexes](/docs/workspace/search/) on eac
 
 | Control | Default | What it does |
 | --- | --- | --- |
-| **Docs (MiB)** | 512 MiB | Sets the maximum disk budget for indexed chats, artifacts, memory, reviews, and Automations on that Worker. |
+| **Docs (MiB)** | 512 MiB | Sets the maximum disk budget for indexed chats and artifacts on that Worker. |
 | **Code (MiB)** | 1024 MiB | Sets the maximum disk budget for indexed workspace code roots on that Worker. |
 | **Save Quotas** | | Applies the updated disk budgets on that Worker. |
 | **Pause Indexing** / **Resume Indexing** | Running | Pauses or resumes background indexing on that Worker. Deletions continue to scrub while paused. |

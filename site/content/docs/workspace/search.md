@@ -5,7 +5,7 @@ type: docs
 weight: 15
 ---
 
-LeapMux indexes your chats, workspace code, artifacts, shared memory, draft review comments, and Automations on each Worker. This page explains how to open Global Search, dock the search panel beside your tiles, find text inside one tab, write query filters, and manage the local indexes.
+LeapMux indexes your chats, artifacts, and workspace code on each Worker, and searches shared memory, draft review comments, and Automations directly on each Worker. This page explains how to open Global Search, dock the search panel beside your tiles, find text inside one tab, write query filters, and manage the local indexes.
 
 ## Open Global Search
 
@@ -39,7 +39,7 @@ Each tab type keeps its own Find bar and match toggles (**Case**, **Whole Word**
 
 - **Chats:** Searches the full transcript on the Worker, including messages that have not loaded into the scroll view yet and collapsed tool outputs. Match ticks appear on the scroll rail, and clicking **Search Everywhere** hands your query to **Global Search**.
 - **Files:** Searches the full file on the Worker and highlights visible matches. For files larger than 1 MiB, jumping to a distant match loads a line-numbered window around that match without downloading the entire file.
-- **Artifacts:** Searches rendered previews and text or code source views, including valid UTF-8 text stored in binary artifacts. Opening a historical revision from **Global Search** keeps that exact revision pinned instead of jumping to the latest revision.
+- **Artifacts:** Searches rendered previews and text or code source views, including valid UTF-8 text stored in binary artifacts. Opening a historical version from **Global Search** keeps that exact version pinned instead of jumping to the latest version.
 - **Terminals:** Searches the scrollback and visible buffer of the active terminal without taking focus away from the Find input.
 
 ## Query syntax
@@ -54,7 +54,7 @@ Plain words match across all indexed domains. Add operators to narrow the query:
 | `in:` / `part:` | `in:tool_output`, `part:prompt` | Specific parts of a chat transcript (`prompt`, `reply`, `thinking`, `plan`, `tool_call`, `tool_output`, `error`, `notification`) |
 | `is:closed` | `retryDelay is:closed` | Includes closed agent transcripts kept during the 7-day retention window |
 | `is:archived` | `migration is:archived` | Includes archived workspaces and tabs |
-| `versions:all` | `design versions:all` | Searches all historical revisions of artifacts, not only the latest revision |
+| `versions:all` | `design versions:all` | Searches all historical versions of artifacts, not only the latest version |
 | `path:` | `path:backend/internal/` | Files matching that path or glob pattern |
 | `lang:` | `lang:go` | Files written in that language |
 

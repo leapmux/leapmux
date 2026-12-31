@@ -116,7 +116,7 @@ An action that **Preferences → Keyboard Shortcuts** lists has the same name he
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | On Windows and Linux, a focused terminal gets this key instead. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Searches tabs, files, and commands](#find-anything-with-the-command-palette). `Shift` twice does the same. |
-| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | Opens [Global Search](/docs/workspace/search/). On Windows and Linux, a focused terminal uses `Ctrl+Shift+F` for Terminal Find instead. An expandable launcher uses this key to toggle full view. |
+| Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | Opens [Global Search](/docs/workspace/search/). On Windows and Linux, a focused terminal uses `Ctrl+Shift+F` for Terminal Find instead. An expandable launcher uses this key to toggle full view. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | Opens the [Find bar](/docs/workspace/search/#find-inside-one-tab) in the active chat, file, artifact, or terminal. On Windows and Linux, a focused terminal gets `Ctrl+F` instead. |
 | Next Search Result | `F4` | `F4` | Jumps to the next result in Global Search. |
 | Previous Search Result | `⇧F4` | `Shift+F4` | Jumps to the previous result in Global Search. |

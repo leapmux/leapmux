@@ -65,7 +65,7 @@ type SearchResult struct {
 	IndexWarming bool
 }
 
-// Search executes the 4-tier query plan against search.db, merges bounded live
+// Search executes the 4-tier query plan against search.db, merges capped live
 // pending rows from worker.db's search_dirty table, and returns corpus stats.
 func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, error) {
 	s.mu.RLock()
@@ -113,9 +113,12 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 	seen := make(map[string]Candidate)
 	if opts.Parsed.Expr == nil {
 		// Filter-only search: return newest matching rows directly from search_docs.
-		cands, err := s.queryFilterOnly(ctx, r, opts, fetchLimit)
+		cands, truncated, err := s.queryFilterOnly(ctx, r, opts, fetchLimit)
 		if err != nil {
 			return res, err
+		}
+		if truncated {
+			res.Approximate = true
 		}
 		for _, c := range cands {
 			seen[c.SourceID] = c
@@ -125,19 +128,25 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 		tier1Expr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 1)
 		if tier1Expr == "" {
 			// Expression cannot be narrowed safely via FTS5 (e.g., alternation/short-literal
-			// regex or purely negative query); fall back to bounded metadata-filtered scan
+			// regex or purely negative query); fall back to a capped metadata-filtered scan
 			// for authoritative verification.
-			cands, err := s.queryFilterOnly(ctx, r, opts, fetchLimit)
+			cands, truncated, err := s.queryFilterOnly(ctx, r, opts, fetchLimit)
 			if err != nil {
 				return res, err
+			}
+			if truncated {
+				res.Approximate = true
 			}
 			for _, c := range cands {
 				seen[c.SourceID] = c
 			}
 		} else {
-			cands, err := s.runFTSQuery(ctx, r, opts, tier1Expr, 1, fetchLimit, useCommonWindowCap)
+			cands, truncated, err := s.runFTSQuery(ctx, r, opts, tier1Expr, 1, fetchLimit, useCommonWindowCap)
 			if err != nil {
 				return res, err
+			}
+			if truncated {
+				res.Approximate = true
 			}
 			for _, c := range cands {
 				if _, ok := seen[c.SourceID]; !ok {
@@ -147,9 +156,12 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 			// Tier 3: stems + Korean particle alternatives + Chinese SC<->TC folding
 			if len(seen) < limit {
 				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 3); ftsExpr != "" && ftsExpr != tier1Expr {
-					cands, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 3, fetchLimit, useCommonWindowCap)
+					cands, truncated, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 3, fetchLimit, useCommonWindowCap)
 					if err != nil {
 						return res, fmt.Errorf("tier 3 query %q: %w", ftsExpr, err)
+					}
+					if truncated {
+						res.Approximate = true
 					}
 					for _, c := range cands {
 						if _, ok := seen[c.SourceID]; !ok {
@@ -161,9 +173,12 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 			// Tier 4: checked-compound trigrams from search_vocab_tri (for terms len >= 5)
 			if len(seen) < limit {
 				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 4); ftsExpr != "" && ftsExpr != tier1Expr {
-					cands, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 4, fetchLimit, useCommonWindowCap)
+					cands, truncated, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 4, fetchLimit, useCommonWindowCap)
 					if err != nil {
 						return res, fmt.Errorf("tier 4 query %q: %w", ftsExpr, err)
+					}
+					if truncated {
+						res.Approximate = true
 					}
 					for _, c := range cands {
 						if _, ok := seen[c.SourceID]; !ok {
@@ -175,7 +190,7 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 		}
 	}
 
-	// Merge live pending rows from worker.db search_dirty (bounded by SearchPendingMergeMaxRows).
+	// Merge live pending rows from worker.db search_dirty (capped by SearchPendingMergeMaxRows).
 	if s.workerDB != nil {
 		pendingApprox, err := s.mergePendingRows(ctx, owner, opts, seen)
 		if err != nil {
@@ -197,25 +212,44 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 
 func (s *Store) computeCorpusStats(ctx context.Context, r *sql.DB, domains []leapmuxv1.SearchDocDomain, terms []string) (*leapmuxv1.SearchCorpusStats, error) {
 	stats := &leapmuxv1.SearchCorpusStats{}
-	where, args := domainFilterSQL(domains)
-	row := r.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(token_len), 0) FROM search_docs WHERE `+where, args...)
+	where, args := domainFilterSQLWithAlias(domains, "")
+	row := r.QueryRowContext(ctx, `SELECT COALESCE(SUM(doc_count), 0), COALESCE(SUM(total_token_len), 0) FROM search_domain_stats WHERE `+where, args...)
 	if err := row.Scan(&stats.DocCount, &stats.TotalTokenLen); err != nil {
 		return nil, err
 	}
+	if len(terms) == 0 {
+		return stats, nil
+	}
+	dfByTerm := make(map[string]uint32, len(terms))
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(terms)), ",")
+	termArgs := make([]any, len(terms))
+	for i, term := range terms {
+		termArgs[i] = term
+	}
+	rows, err := r.QueryContext(ctx, `SELECT term, doc_freq FROM search_vocab WHERE term IN (`+ph+`)`, termArgs...)
+	if err == nil {
+		for rows.Next() {
+			var term string
+			var df uint32
+			if rows.Scan(&term, &df) == nil {
+				dfByTerm[term] = df
+			}
+		}
+		_ = rows.Err()
+		_ = rows.Close()
+	}
 	for _, term := range terms {
-		var df uint32
-		_ = r.QueryRowContext(ctx, `SELECT doc_freq FROM search_vocab WHERE term = ?`, term).Scan(&df)
 		stats.DocFreqs = append(stats.DocFreqs, &leapmuxv1.SearchTermCount{
 			Term:  term,
-			Count: df,
+			Count: dfByTerm[term],
 		})
 	}
 	return stats, nil
 }
 
-func (s *Store) queryFilterOnly(ctx context.Context, r *sql.DB, opts SearchOptions, limit int) ([]Candidate, error) {
+func (s *Store) queryFilterOnly(ctx context.Context, r *sql.DB, opts SearchOptions, limit int) ([]Candidate, bool, error) {
 	where, args := buildMetaWhereSQL(opts, "d")
-	args = append(args, limit)
+	args = append(args, limit+1)
 	rows, err := r.QueryContext(ctx, `
 		SELECT d.domain, d.source_id, d.parent_id, d.workspace_id, d.provider, d.flags,
 		       d.source_version, d.created_at_ms, d.updated_at_ms, d.token_len
@@ -224,20 +258,28 @@ func (s *Store) queryFilterOnly(ctx context.Context, r *sql.DB, opts SearchOptio
 		ORDER BY d.updated_at_ms DESC
 		LIMIT ?`, args...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
-	return scanCandidates(rows, 1)
+	cands, err := scanCandidates(rows, 1)
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(cands) > limit
+	if truncated {
+		cands = cands[:limit]
+	}
+	return cands, truncated, nil
 }
 
-func (s *Store) runFTSQuery(ctx context.Context, r *sql.DB, opts SearchOptions, ftsMatch string, tier uint32, limit int, useCommonWindowCap bool) ([]Candidate, error) {
+func (s *Store) runFTSQuery(ctx context.Context, r *sql.DB, opts SearchOptions, ftsMatch string, tier uint32, limit int, useCommonWindowCap bool) ([]Candidate, bool, error) {
 	where, args := buildMetaWhereSQL(opts, "d")
 	var querySQL string
 	allArgs := make([]any, 0, len(args)+3)
 	if useCommonWindowCap {
 		// Restrict scan to the newest commonTermDocFreqCap matching metadata rows.
 		allArgs = append(allArgs, args...)
-		allArgs = append(allArgs, commonTermDocFreqCap, ftsMatch, limit)
+		allArgs = append(allArgs, commonTermDocFreqCap, ftsMatch, limit+1)
 		querySQL = `
 			WITH recent_docs AS (
 				SELECT d.doc_id, d.domain, d.source_id, d.parent_id, d.workspace_id, d.provider, d.flags,
@@ -257,7 +299,7 @@ func (s *Store) runFTSQuery(ctx context.Context, r *sql.DB, opts SearchOptions, 
 	} else {
 		allArgs = append(allArgs, ftsMatch)
 		allArgs = append(allArgs, args...)
-		allArgs = append(allArgs, limit)
+		allArgs = append(allArgs, limit+1)
 		querySQL = `
 			SELECT d.domain, d.source_id, d.parent_id, d.workspace_id, d.provider, d.flags,
 			       d.source_version, d.created_at_ms, d.updated_at_ms, d.token_len
@@ -269,10 +311,18 @@ func (s *Store) runFTSQuery(ctx context.Context, r *sql.DB, opts SearchOptions, 
 	}
 	rows, err := r.QueryContext(ctx, querySQL, allArgs...)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
-	return scanCandidates(rows, tier)
+	cands, err := scanCandidates(rows, tier)
+	if err != nil {
+		return nil, false, err
+	}
+	truncated := len(cands) > limit
+	if truncated {
+		cands = cands[:limit]
+	}
+	return cands, truncated, nil
 }
 
 func scanCandidates(rows *sql.Rows, tier uint32) ([]Candidate, error) {
@@ -293,21 +343,39 @@ func scanCandidates(rows *sql.Rows, tier uint32) ([]Candidate, error) {
 }
 
 func (s *Store) mergePendingRows(ctx context.Context, owner string, opts SearchOptions, seen map[string]Candidate) (bool, error) {
-	var kinds []int
-	for _, d := range opts.Domains {
-		switch d {
-		case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT:
-			kinds = append(kinds, int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_MESSAGE))
-		case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT:
-			kinds = append(kinds, int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_REVISION))
-		case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP:
-			kinds = append(kinds, int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_GROUP))
-		case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_UNSPECIFIED:
-		}
+	wantChat := slices.Contains(opts.Domains, leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT)
+	wantArtifact := slices.Contains(opts.Domains, leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT)
+	wantGroup := slices.Contains(opts.Domains, leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP)
+	if len(opts.Domains) == 0 {
+		wantChat, wantArtifact, wantGroup = true, true, true
 	}
-	if len(kinds) == 0 {
+
+	kindSet := make(map[int]struct{}, 6)
+	if wantChat {
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_MESSAGE)] = struct{}{}
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_AGENT)] = struct{}{}
+	}
+	if wantArtifact {
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_REVISION)] = struct{}{}
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_FAMILY)] = struct{}{}
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_AGENT)] = struct{}{}
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_TERMINAL)] = struct{}{}
+	}
+	if wantGroup {
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_GROUP)] = struct{}{}
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_FAMILY)] = struct{}{}
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_AGENT)] = struct{}{}
+		kindSet[int(leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_TERMINAL)] = struct{}{}
+	}
+	if len(kindSet) == 0 {
 		return false, nil
 	}
+	kinds := make([]int, 0, len(kindSet))
+	for k := range kindSet {
+		kinds = append(kinds, k)
+	}
+	slices.Sort(kinds)
+
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(kinds)), ",")
 	args := make([]any, 0, len(kinds)+1)
 	for _, k := range kinds {
@@ -348,34 +416,41 @@ func (s *Store) mergePendingRows(ctx context.Context, owner string, opts SearchO
 	}
 
 	q := gendb.New(s.workerDB)
-	for _, it := range items {
-		var doc DocInput
-		var exists bool
-		switch it.kind {
-		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_MESSAGE:
-			doc, exists, err = s.loadMessageDoc(ctx, it.sourceID)
-		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_REVISION:
-			doc, _, exists, err = s.loadArtifactRevisionDoc(ctx, owner, it.sourceID)
-		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_GROUP:
-			doc, exists, err = s.loadArtifactGroupDoc(ctx, q, owner, it.sourceID)
-		default:
-			continue
-		}
-		if err != nil {
-			continue
+	agentCache := make(map[string]cachedAgentMeta)
+	artCache := newArtifactLoadCache()
+	compiledExpr := CompileExpression(opts.Parsed.Expr, false)
+	evaluatedDocs := 0
+	evaluatedIDs := make(map[string]struct{})
+
+	applyDoc := func(sourceID string, doc DocInput, exists bool, loadErr error) error {
+		if loadErr != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			delete(seen, sourceID)
+			overflow = true
+			return nil
 		}
 		if !exists {
-			delete(seen, it.sourceID)
-			continue
+			delete(seen, sourceID)
+			return nil
 		}
 		if !docMatchesMetaFilters(doc, opts) {
-			delete(seen, it.sourceID)
-			continue
+			delete(seen, sourceID)
+			return nil
 		}
 		combined := strings.Join([]string{doc.Title, doc.Path, doc.Identifier, doc.Body, doc.Auxiliary}, "\n")
-		if opts.Parsed.Expr != nil && !MatchesExpression(combined, opts.Parsed.Expr, false) {
-			delete(seen, it.sourceID)
-			continue
+		var evalState docEvalState
+		evalState.text = combined
+		if opts.Parsed.Expr != nil && !compiledExpr.matchesState(&evalState) {
+			delete(seen, sourceID)
+			return nil
+		}
+		var tokLen uint32
+		if evalState.docToks != nil {
+			tokLen = uint32(len(evalState.docToks))
+		} else {
+			tokLen = uint32(len(analyze.Tokenize(combined)))
 		}
 		seen[doc.SourceID] = Candidate{
 			Domain:        doc.Domain,
@@ -387,12 +462,307 @@ func (s *Store) mergePendingRows(ctx context.Context, owner string, opts SearchO
 			SourceVersion: doc.SourceVersion,
 			CreatedAtMs:   doc.CreatedAtMs,
 			UpdatedAtMs:   doc.UpdatedAtMs,
-			TokenLen:      uint32(len(analyze.Tokenize(combined))),
+			TokenLen:      tokLen,
 			MatchTier:     1,
 			FromPending:   true,
 		}
+		return nil
+	}
+
+	consumeBudget := func(sourceID string) bool {
+		if _, dup := evaluatedIDs[sourceID]; dup {
+			return false
+		}
+		if evaluatedDocs >= contracts.SearchPendingMergeMaxRows {
+			overflow = true
+			return false
+		}
+		evaluatedIDs[sourceID] = struct{}{}
+		evaluatedDocs++
+		return true
+	}
+
+	for _, it := range items {
+		if ctx.Err() != nil {
+			return overflow, ctx.Err()
+		}
+		switch it.kind {
+		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_MESSAGE:
+			if !wantChat || !consumeBudget("msg:"+it.sourceID) {
+				continue
+			}
+			doc, exists, loadErr := s.loadMessageDocWithCache(ctx, it.sourceID, agentCache)
+			if err := applyDoc(it.sourceID, doc, exists, loadErr); err != nil {
+				return overflow, err
+			}
+
+		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_REVISION:
+			if !wantArtifact || !consumeBudget("rev:"+it.sourceID) {
+				continue
+			}
+			doc, _, exists, loadErr := s.loadArtifactRevisionDocWithCache(ctx, owner, it.sourceID, artCache)
+			if err := applyDoc(it.sourceID, doc, exists, loadErr); err != nil {
+				return overflow, err
+			}
+
+		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_GROUP:
+			if !wantGroup || !consumeBudget("grp:"+it.sourceID) {
+				continue
+			}
+			doc, exists, loadErr := s.loadArtifactGroupDocWithCache(ctx, q, owner, it.sourceID, artCache)
+			if err := applyDoc(it.sourceID, doc, exists, loadErr); err != nil {
+				return overflow, err
+			}
+
+		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_AGENT:
+			if wantChat {
+				agentIDs := s.collectAffectedAgentIDs(ctx, it.sourceID)
+				if len(agentIDs) > 0 {
+					ph := strings.TrimSuffix(strings.Repeat("?,", len(agentIDs)), ",")
+					mArgs := make([]any, 0, len(agentIDs)+1)
+					for _, id := range agentIDs {
+						mArgs = append(mArgs, id)
+					}
+					remaining := contracts.SearchPendingMergeMaxRows - evaluatedDocs
+					if remaining <= 0 {
+						overflow = true
+						break
+					}
+					mArgs = append(mArgs, remaining+1)
+					mRows, mErr := s.workerDB.QueryContext(ctx, `
+						SELECT id, CAST(created_at AS TEXT), seq,
+						       agent_id, agent_session_id, source, content, content_compression,
+						       supplemental_content, supplemental_content_compression, supplemental_revision,
+						       completion
+						FROM messages
+						WHERE agent_id IN (`+ph+`)
+						ORDER BY created_at DESC, seq DESC, id DESC
+						LIMIT ?`, mArgs...)
+					if mErr != nil {
+						if ctx.Err() != nil {
+							return overflow, ctx.Err()
+						}
+						overflow = true
+					} else {
+						var scanned []rawMessageRow
+						for mRows.Next() {
+							var row rawMessageRow
+							if scanErr := mRows.Scan(
+								&row.id, &row.createdAt, &row.seq,
+								&row.agentID, &row.sessionID, &row.source, &row.rawContent, &row.contentComp,
+								&row.rawSupp, &row.suppComp, &row.suppRev, &row.completionNull,
+							); scanErr == nil {
+								scanned = append(scanned, row)
+							}
+						}
+						_ = mRows.Err()
+						_ = mRows.Close()
+						if len(scanned) > remaining {
+							overflow = true
+							scanned = scanned[:remaining]
+						}
+						// Remove stale indexed messages for any deleted agent in this chain.
+						for _, aid := range agentIDs {
+							if _, exists, rErr := s.resolveRootAgentMetaCached(ctx, aid, agentCache); rErr == nil && !exists {
+								for sid, cand := range seen {
+									if cand.Domain == leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT && cand.ParentID == aid {
+										delete(seen, sid)
+									}
+								}
+							}
+						}
+						for _, row := range scanned {
+							if !consumeBudget("msg:" + row.id) {
+								continue
+							}
+							doc, exists, buildErr := s.buildMessageDoc(ctx, row, agentCache)
+							if err := applyDoc(row.id, doc, exists, buildErr); err != nil {
+								return overflow, err
+							}
+						}
+					}
+				}
+			}
+			if wantArtifact || wantGroup {
+				if err := s.mergePendingAuthorArtifacts(ctx, q, owner, "author_agent_id", it.sourceID, wantArtifact, wantGroup, artCache, consumeBudget, applyDoc, &overflow); err != nil {
+					return overflow, err
+				}
+			}
+
+		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_TERMINAL:
+			if wantArtifact || wantGroup {
+				if err := s.mergePendingAuthorArtifacts(ctx, q, owner, "author_terminal_id", it.sourceID, wantArtifact, wantGroup, artCache, consumeBudget, applyDoc, &overflow); err != nil {
+					return overflow, err
+				}
+			}
+
+		case leapmuxv1.SearchDirtyKind_SEARCH_DIRTY_KIND_ARTIFACT_FAMILY:
+			var curRootGroupID string
+			famErr := s.workerDB.QueryRowContext(ctx, `SELECT root_group_id FROM artifact_families WHERE owner_user_id = ? AND id = ?`, owner, it.sourceID).Scan(&curRootGroupID)
+			prevRootGroupID := s.lookupArtifactFamilyRootGroup(ctx, it.sourceID)
+			if famErr != nil {
+				if ctx.Err() != nil {
+					return overflow, ctx.Err()
+				}
+				// Family deleted (or belongs to another owner): remove any seen revisions under it.
+				for sid, cand := range seen {
+					if cand.Domain == leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT && cand.ParentID == it.sourceID {
+						delete(seen, sid)
+					}
+				}
+			} else if wantArtifact {
+				revRows, rErr := s.workerDB.QueryContext(ctx, `SELECT id FROM artifact_revisions WHERE artifact_id = ? LIMIT ?`, it.sourceID, contracts.SearchPendingMergeMaxRows)
+				if rErr == nil {
+					var revIDs []string
+					for revRows.Next() {
+						var rid string
+						if revRows.Scan(&rid) == nil {
+							revIDs = append(revIDs, rid)
+						}
+					}
+					_ = revRows.Err()
+					_ = revRows.Close()
+					for _, rid := range revIDs {
+						if !consumeBudget("rev:" + rid) {
+							continue
+						}
+						doc, _, exists, loadErr := s.loadArtifactRevisionDocWithCache(ctx, owner, rid, artCache)
+						if err := applyDoc(rid, doc, exists, loadErr); err != nil {
+							return overflow, err
+						}
+					}
+				}
+			}
+			if wantGroup {
+				for _, rgid := range []string{curRootGroupID, prevRootGroupID} {
+					if rgid == "" {
+						continue
+					}
+					if err := s.mergePendingGroupTree(ctx, q, owner, rgid, artCache, consumeBudget, applyDoc, &overflow); err != nil {
+						return overflow, err
+					}
+				}
+			}
+
+		default:
+			continue
+		}
 	}
 	return overflow, nil
+}
+
+func (s *Store) mergePendingAuthorArtifacts(
+	ctx context.Context,
+	q *gendb.Queries,
+	owner, column, authorID string,
+	wantArtifact, wantGroup bool,
+	artCache *artifactLoadCache,
+	consumeBudget func(string) bool,
+	applyDoc func(string, DocInput, bool, error) error,
+	overflow *bool,
+) error {
+	rootGroups := make(map[string]struct{})
+	revRows, err := s.workerDB.QueryContext(ctx, `
+		SELECT r.id, f.root_group_id
+		FROM artifact_revisions r
+		JOIN artifact_families f ON f.id = r.artifact_id
+		WHERE f.owner_user_id = ? AND r.`+column+` = ?
+		LIMIT ?`, owner, authorID, contracts.SearchPendingMergeMaxRows+1)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		*overflow = true
+	} else {
+		var revIDs []string
+		for revRows.Next() {
+			var rid, rgid string
+			if revRows.Scan(&rid, &rgid) == nil {
+				revIDs = append(revIDs, rid)
+				if rgid != "" {
+					rootGroups[rgid] = struct{}{}
+				}
+			}
+		}
+		_ = revRows.Err()
+		_ = revRows.Close()
+		if len(revIDs) > contracts.SearchPendingMergeMaxRows {
+			*overflow = true
+			revIDs = revIDs[:contracts.SearchPendingMergeMaxRows]
+		}
+		if wantArtifact {
+			for _, rid := range revIDs {
+				if !consumeBudget("rev:" + rid) {
+					continue
+				}
+				doc, _, exists, loadErr := s.loadArtifactRevisionDocWithCache(ctx, owner, rid, artCache)
+				if err := applyDoc(rid, doc, exists, loadErr); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if !wantGroup {
+		return nil
+	}
+	grpRows, err := s.workerDB.QueryContext(ctx, `
+		SELECT DISTINCT root_group_id FROM artifact_groups
+		WHERE owner_user_id = ? AND `+column+` = ?`, owner, authorID)
+	if err == nil {
+		for grpRows.Next() {
+			var rgid string
+			if grpRows.Scan(&rgid) == nil && rgid != "" {
+				rootGroups[rgid] = struct{}{}
+			}
+		}
+		_ = grpRows.Err()
+		_ = grpRows.Close()
+	}
+	for rgid := range rootGroups {
+		if err := s.mergePendingGroupTree(ctx, q, owner, rgid, artCache, consumeBudget, applyDoc, overflow); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Store) mergePendingGroupTree(
+	ctx context.Context,
+	q *gendb.Queries,
+	owner, rootGroupID string,
+	artCache *artifactLoadCache,
+	consumeBudget func(string) bool,
+	applyDoc func(string, DocInput, bool, error) error,
+	overflow *bool,
+) error {
+	rows, err := s.workerDB.QueryContext(ctx, `
+		SELECT id FROM artifact_groups WHERE owner_user_id = ? AND root_group_id = ?`, owner, rootGroupID)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		*overflow = true
+		return nil
+	}
+	var grpIDs []string
+	for rows.Next() {
+		var gid string
+		if rows.Scan(&gid) == nil {
+			grpIDs = append(grpIDs, gid)
+		}
+	}
+	_ = rows.Err()
+	_ = rows.Close()
+	for _, gid := range grpIDs {
+		if !consumeBudget("grp:" + gid) {
+			continue
+		}
+		doc, exists, loadErr := s.loadArtifactGroupDocWithCache(ctx, q, owner, gid, artCache)
+		if err := applyDoc(gid, doc, exists, loadErr); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func docMatchesMetaFilters(doc DocInput, opts SearchOptions) bool {
@@ -471,10 +841,6 @@ func buildMetaWhereSQL(opts SearchOptions, alias string) (string, []any) {
 	return strings.Join(clauses, " AND "), args
 }
 
-func domainFilterSQL(domains []leapmuxv1.SearchDocDomain) (string, []any) {
-	return domainFilterSQLWithAlias(domains, "")
-}
-
 func domainFilterSQLWithAlias(domains []leapmuxv1.SearchDocDomain, alias string) (string, []any) {
 	col := "domain"
 	if alias != "" {
@@ -550,7 +916,7 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 			sub := buildFTSQuery(ctx, r, cache, ch, tier)
 			if sub == "" {
 				// Any branch that cannot be narrowed in FTS5 forces the whole OR
-				// expression to fall back to bounded metadata scan rather than drop hits.
+				// expression to fall back to a capped metadata scan rather than drop hits.
 				return ""
 			}
 			parts = append(parts, "("+sub+")")
@@ -742,9 +1108,13 @@ func expandTermForTier(ctx context.Context, r *sql.DB, cache *termLRU, tok strin
 			}
 			_ = rows.Err()
 			_ = rows.Close()
-			for _, cand := range candidates {
-				if isCheckedCompound(ctx, r, cand, tok) {
-					add(cand)
+			if len(candidates) > 0 {
+				needTerms := collectCompoundRemainderLookups(candidates, tok)
+				known := existingVocabTerms(ctx, r, needTerms)
+				for _, cand := range candidates {
+					if isCheckedCompoundWithSet(cand, tok, known) {
+						add(cand)
+					}
 				}
 			}
 		}
@@ -754,7 +1124,69 @@ func expandTermForTier(ctx context.Context, r *sql.DB, cache *termLRU, tok strin
 	return out
 }
 
-func isCheckedCompound(ctx context.Context, r *sql.DB, compound, queryTerm string) bool {
+func collectCompoundRemainderLookups(candidates []string, queryTerm string) []string {
+	seen := make(map[string]struct{}, len(candidates)*3)
+	var out []string
+	addLookup := func(rem string) {
+		if len(rem) < 3 {
+			return
+		}
+		if _, dup := seen[rem]; !dup {
+			seen[rem] = struct{}{}
+			out = append(out, rem)
+		}
+		if strings.HasPrefix(rem, "s") && len(rem) >= 4 {
+			trimmed := rem[1:]
+			if _, dup := seen[trimmed]; !dup {
+				seen[trimmed] = struct{}{}
+				out = append(out, trimmed)
+			}
+		}
+		if strings.HasSuffix(rem, "s") && len(rem) >= 4 {
+			trimmed := rem[:len(rem)-1]
+			if _, dup := seen[trimmed]; !dup {
+				seen[trimmed] = struct{}{}
+				out = append(out, trimmed)
+			}
+		}
+	}
+	for _, cand := range candidates {
+		prefix, suffix, ok := strings.Cut(cand, queryTerm)
+		if !ok {
+			continue
+		}
+		addLookup(prefix)
+		addLookup(suffix)
+	}
+	return out
+}
+
+func existingVocabTerms(ctx context.Context, r *sql.DB, terms []string) map[string]struct{} {
+	out := make(map[string]struct{}, len(terms))
+	if len(terms) == 0 {
+		return out
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(terms)), ",")
+	args := make([]any, len(terms))
+	for i, t := range terms {
+		args[i] = t
+	}
+	rows, err := r.QueryContext(ctx, `SELECT term FROM search_vocab WHERE term IN (`+ph+`)`, args...)
+	if err != nil {
+		return out
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var t string
+		if rows.Scan(&t) == nil {
+			out[t] = struct{}{}
+		}
+	}
+	_ = rows.Err()
+	return out
+}
+
+func isCheckedCompoundWithSet(compound, queryTerm string, known map[string]struct{}) bool {
 	prefix, suffix, ok := strings.Cut(compound, queryTerm)
 	if !ok {
 		return false
@@ -767,18 +1199,17 @@ func isCheckedCompound(ctx context.Context, r *sql.DB, compound, queryTerm strin
 		if len(rem) < 3 {
 			return false
 		}
-		var exists int
-		if err := r.QueryRowContext(ctx, `SELECT 1 FROM search_vocab WHERE term = ? LIMIT 1`, rem).Scan(&exists); err == nil {
+		if _, ok := known[rem]; ok {
 			return true
 		}
 		// German Fugenelement (e.g., verbindungs... -> verbindung + s + ...)
 		if strings.HasPrefix(rem, "s") && len(rem) >= 4 {
-			if err := r.QueryRowContext(ctx, `SELECT 1 FROM search_vocab WHERE term = ? LIMIT 1`, rem[1:]).Scan(&exists); err == nil {
+			if _, ok := known[rem[1:]]; ok {
 				return true
 			}
 		}
 		if strings.HasSuffix(rem, "s") && len(rem) >= 4 {
-			if err := r.QueryRowContext(ctx, `SELECT 1 FROM search_vocab WHERE term = ? LIMIT 1`, rem[:len(rem)-1]).Scan(&exists); err == nil {
+			if _, ok := known[rem[:len(rem)-1]]; ok {
 				return true
 			}
 		}
@@ -807,8 +1238,8 @@ const (
 // buildRegexFTSQuery parses pattern with regexp/syntax to build a sound FTS5
 // candidate-narrowing expression (via search_vocab_tri for substring safety on
 // Latin literals and 2-rune bigrams for CJK/Hangul). Returns "" whenever the
-// regex has no safe FTS narrowing, causing Store.Search to fall back to bounded
-// metadata-filtered scanning.
+// regex has no safe FTS narrowing, causing Store.Search to fall back to a
+// capped metadata-filtered scan.
 func buildRegexFTSQuery(ctx context.Context, r *sql.DB, pattern string) string {
 	re, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
@@ -946,22 +1377,134 @@ func regexLiteralToFTS(ctx context.Context, r *sql.DB, lit string) string {
 	return strings.Join(clauses, " AND ")
 }
 
-// MatchesExpression verifies a parsed query AST against authoritative text.
-func MatchesExpression(text string, node *query.Node, caseSensitive bool) bool {
+// CompiledExpression holds pre-compiled regexes for evaluating a parsed query
+// AST across many documents without recompiling patterns per candidate.
+type CompiledExpression struct {
+	root          *query.Node
+	caseSensitive bool
+	regexes       map[*query.Node]*regexp.Regexp
+}
+
+// CompileExpression pre-compiles regex nodes in root for repeated evaluation.
+func CompileExpression(root *query.Node, caseSensitive bool) *CompiledExpression {
+	ce := &CompiledExpression{
+		root:          root,
+		caseSensitive: caseSensitive,
+	}
+	if root != nil {
+		ce.collectRegexes(root)
+	}
+	return ce
+}
+
+func (ce *CompiledExpression) collectRegexes(node *query.Node) {
+	if node == nil {
+		return
+	}
+	if node.Kind == query.NodeRegex {
+		pat := node.Value
+		if !ce.caseSensitive {
+			pat = "(?i)" + pat
+		}
+		if re, err := regexp.Compile(pat); err == nil {
+			if ce.regexes == nil {
+				ce.regexes = make(map[*query.Node]*regexp.Regexp)
+			}
+			ce.regexes[node] = re
+		}
+		return
+	}
+	for _, ch := range node.Children {
+		ce.collectRegexes(ch)
+	}
+}
+
+// Matches evaluates the compiled expression against text, reusing lazily
+// computed lowercasing, tokenization, stems, and phrase sequences across nodes.
+func (ce *CompiledExpression) Matches(text string) bool {
+	if ce == nil || ce.root == nil {
+		return true
+	}
+	state := docEvalState{text: text}
+	return ce.matchesState(&state)
+}
+
+func (ce *CompiledExpression) matchesState(state *docEvalState) bool {
+	if ce == nil || ce.root == nil {
+		return true
+	}
+	return ce.evalNode(state, ce.root)
+}
+
+type docEvalState struct {
+	text      string
+	hasLower  bool
+	lowerText string
+	docToks   []string
+	hasToks   bool
+	docSet    map[string]struct{}
+	docStems  map[analyze.LangStem]struct{}
+	hasDocSeq bool
+	docSeq    [][]string
+}
+
+func (d *docEvalState) lower() string {
+	if !d.hasLower {
+		d.lowerText = strings.ToLower(d.text)
+		d.hasLower = true
+	}
+	return d.lowerText
+}
+
+func (d *docEvalState) ensureTokens() ([]string, map[string]struct{}) {
+	if !d.hasToks {
+		d.docToks = analyze.Tokenize(d.text)
+		d.docSet = make(map[string]struct{}, len(d.docToks))
+		for _, dt := range d.docToks {
+			d.docSet[dt] = struct{}{}
+		}
+		d.hasToks = true
+	}
+	return d.docToks, d.docSet
+}
+
+func (d *docEvalState) ensureStems() map[analyze.LangStem]struct{} {
+	if d.docStems != nil {
+		return d.docStems
+	}
+	docToks, _ := d.ensureTokens()
+	d.docStems = make(map[analyze.LangStem]struct{}, len(docToks)*2)
+	for _, dt := range docToks {
+		for _, st := range analyze.StemAll(dt) {
+			d.docStems[st] = struct{}{}
+		}
+	}
+	return d.docStems
+}
+
+func (d *docEvalState) ensureSeq() [][]string {
+	if !d.hasDocSeq {
+		d.docSeq = analyze.TokenizeQueryWithAlternatives(d.text)
+		d.hasDocSeq = true
+	}
+	return d.docSeq
+}
+
+func (ce *CompiledExpression) evalNode(state *docEvalState, node *query.Node) bool {
 	if node == nil {
 		return true
 	}
 	switch node.Kind {
 	case query.NodeAnd:
 		for _, ch := range node.Children {
-			if !MatchesExpression(text, ch, caseSensitive) {
+			if !ce.evalNode(state, ch) {
 				return false
 			}
 		}
 		return true
 	case query.NodeOr:
 		for _, ch := range node.Children {
-			if MatchesExpression(text, ch, caseSensitive) {
+			if ce.evalNode(state, ch) {
 				return true
 			}
 		}
@@ -970,45 +1513,55 @@ func MatchesExpression(text string, node *query.Node, caseSensitive bool) bool {
 		if len(node.Children) == 0 {
 			return true
 		}
-		return !MatchesExpression(text, node.Children[0], caseSensitive)
+		return !ce.evalNode(state, node.Children[0])
 	case query.NodeTerm:
-		if caseSensitive {
-			return strings.Contains(text, node.Value)
+		if ce.caseSensitive {
+			return strings.Contains(state.text, node.Value)
 		}
-		if strings.Contains(strings.ToLower(text), strings.ToLower(node.Value)) {
+		if strings.Contains(state.lower(), strings.ToLower(node.Value)) {
 			return true
 		}
-		return matchesAnalyzedTerm(text, node.Value)
+		return matchesAnalyzedTermState(state, node.Value)
 	case query.NodePhrase:
-		if caseSensitive {
-			return strings.Contains(text, node.Value)
+		if ce.caseSensitive {
+			return strings.Contains(state.text, node.Value)
 		}
-		if strings.Contains(strings.ToLower(text), strings.ToLower(node.Value)) {
+		if strings.Contains(state.lower(), strings.ToLower(node.Value)) {
 			return true
 		}
-		return matchesAnalyzedPhrase(text, node.Value)
+		return matchesAnalyzedPhraseState(state, node.Value)
 	case query.NodeRegex:
+		if ce.regexes != nil {
+			if re, ok := ce.regexes[node]; ok {
+				return re.MatchString(state.text)
+			}
+			return false
+		}
 		pat := node.Value
-		if !caseSensitive {
+		if !ce.caseSensitive {
 			pat = "(?i)" + pat
 		}
 		re, err := regexp.Compile(pat)
 		if err != nil {
 			return false
 		}
-		return re.MatchString(text)
+		return re.MatchString(state.text)
 	}
 	return true
 }
 
-func matchesAnalyzedTerm(text, rawTerm string) bool {
-	docToks := analyze.Tokenize(text)
+// MatchesExpression verifies a parsed query AST against authoritative text.
+func MatchesExpression(text string, node *query.Node, caseSensitive bool) bool {
+	if node == nil {
+		return true
+	}
+	return CompileExpression(node, caseSensitive).Matches(text)
+}
+
+func matchesAnalyzedTermState(state *docEvalState, rawTerm string) bool {
+	docToks, docSet := state.ensureTokens()
 	if len(docToks) == 0 {
 		return false
-	}
-	docSet := make(map[string]struct{}, len(docToks))
-	for _, dt := range docToks {
-		docSet[dt] = struct{}{}
 	}
 
 	// Whole-term Korean particle roots and Chinese SC<->TC script variants.
@@ -1034,20 +1587,6 @@ func matchesAnalyzedTerm(text, rawTerm string) bool {
 	qGroups := analyze.TokenizeQueryWithAlternatives(rawTerm)
 	if len(qGroups) == 0 {
 		return false
-	}
-
-	var docStems map[analyze.LangStem]struct{}
-	ensureDocStems := func() map[analyze.LangStem]struct{} {
-		if docStems != nil {
-			return docStems
-		}
-		docStems = make(map[analyze.LangStem]struct{}, len(docToks)*2)
-		for _, dt := range docToks {
-			for _, st := range analyze.StemAll(dt) {
-				docStems[st] = struct{}{}
-			}
-		}
-		return docStems
 	}
 
 	for _, grp := range qGroups {
@@ -1076,7 +1615,7 @@ func matchesAnalyzedTerm(text, rawTerm string) bool {
 				break
 			}
 			if qStems := analyze.StemAll(qt); len(qStems) > 0 {
-				dStems := ensureDocStems()
+				dStems := state.ensureStems()
 				for _, st := range qStems {
 					if _, ok := dStems[st]; ok {
 						matched = true
@@ -1095,8 +1634,8 @@ func matchesAnalyzedTerm(text, rawTerm string) bool {
 	return true
 }
 
-func matchesAnalyzedPhrase(text, rawPhrase string) bool {
-	docSeq := analyze.TokenizeQueryWithAlternatives(text)
+func matchesAnalyzedPhraseState(state *docEvalState, rawPhrase string) bool {
+	docSeq := state.ensureSeq()
 	if len(docSeq) == 0 {
 		return false
 	}
@@ -1189,25 +1728,15 @@ func BuildVerifiedSnippet(text string, terms []string, maxChars int, caseSensiti
 }
 
 func findFirstMatchSpan(text string, terms []string, caseSensitive bool) (int, int) {
-	haystack := text
-	if !caseSensitive {
-		haystack = strings.ToLower(text)
-	}
 	bestStart := -1
 	bestEnd := -1
 	for _, term := range terms {
 		if term == "" {
 			continue
 		}
-		needle := term
-		if !caseSensitive {
-			needle = strings.ToLower(term)
-		}
-		if idx := strings.Index(haystack, needle); idx >= 0 {
-			// Guard against length mismatch if case folding changed byte length (e.g. Turkish İ).
-			end := idx + len(needle)
-			if end <= len(text) && (bestStart < 0 || idx < bestStart) {
-				bestStart = idx
+		if start, end := analyze.FindLiteralSpan(text, term, caseSensitive, false); start >= 0 {
+			if bestStart < 0 || start < bestStart {
+				bestStart = start
 				bestEnd = end
 			}
 		}
@@ -1223,7 +1752,7 @@ func truncateRunes(s string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-// Bounded LRU cache for Tier 3/4 vocabulary query expansions.
+// Size-limited LRU cache for Tier 3/4 vocabulary query expansions.
 type termLRU struct {
 	mu    sync.Mutex
 	cap   int

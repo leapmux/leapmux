@@ -11,8 +11,46 @@ export interface TerminalBufferMatch {
   readonly length: number
 }
 
+interface BufferLineLike {
+  readonly length: number
+  translateToString: (trimRight?: boolean) => string
+  getCell?: (x: number) => { getChars: () => string, getWidth: () => number } | undefined
+}
+
 /**
- * Scan `terminal.buffer.active` lines and return every match in buffer order.
+ * Build a UTF-16 character index -> xterm cell column map for a buffer line.
+ * Wide CJK/emoji cells occupy 2 columns (with a width-0 continuation cell),
+ * while combining marks occupy 1 cell with >1 UTF-16 code units.
+ */
+function buildUtf16ToCellMap(line: BufferLineLike, textLen: number): number[] | null {
+  if (typeof line.getCell !== 'function' || typeof line.length !== 'number')
+    return null
+  const colAtUtf16 = Array.from<number>({ length: textLen + 1 })
+  let strPos = 0
+  let lastCol = 0
+  for (let col = 0; col < line.length && strPos < textLen; col++) {
+    const cell = line.getCell(col)
+    if (!cell)
+      break
+    const width = cell.getWidth()
+    if (width === 0)
+      continue
+    const chars = cell.getChars()
+    const step = chars.length > 0 ? chars.length : 1
+    for (let k = 0; k < step && strPos < textLen; k++) {
+      colAtUtf16[strPos++] = col
+    }
+    lastCol = col + width
+  }
+  while (strPos <= textLen) {
+    colAtUtf16[strPos++] = lastCol
+  }
+  return colAtUtf16
+}
+
+/**
+ * Scan `terminal.buffer.active` lines and return every match in buffer order
+ * with xterm cell column coordinates and cell widths.
  */
 export function searchTerminalBuffer(
   terminal: Pick<Terminal, 'buffer'>,
@@ -27,19 +65,33 @@ export function searchTerminalBuffer(
   const matches: TerminalBufferMatch[] = []
 
   for (let y = 0; y < totalLines; y++) {
-    const line = buf.getLine(y)
+    const line = buf.getLine(y) as BufferLineLike | undefined
     if (!line)
       continue
     const text = line.translateToString(true)
     if (!text)
       continue
     const hits = matcher(text)
+    if (hits.length === 0)
+      continue
+    const colMap = buildUtf16ToCellMap(line, text.length)
     for (const hit of hits) {
-      matches.push({
-        line: y,
-        col: hit.start,
-        length: hit.end - hit.start,
-      })
+      if (colMap) {
+        const startCol = colMap[hit.start] ?? hit.start
+        const endCol = colMap[hit.end] ?? (startCol + (hit.end - hit.start))
+        matches.push({
+          line: y,
+          col: startCol,
+          length: Math.max(1, endCol - startCol),
+        })
+      }
+      else {
+        matches.push({
+          line: y,
+          col: hit.start,
+          length: hit.end - hit.start,
+        })
+      }
     }
   }
   return matches

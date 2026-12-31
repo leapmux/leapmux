@@ -1188,6 +1188,182 @@
         { "field": "tool_call", "text": "run_command\nfalse", "tool_kind": "execute" },
         { "field": "error", "text": "boom", "tool_kind": "execute" }
       ]
+    },
+    {
+      "name": "claude: Grep tool_use emits canonical grep tool kind",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "content": [
+            { "type": "tool_use", "id": "tu-grep", "name": "Grep", "input": { "pattern": "SearchIndex", "path": "backend" } }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "Grep\nSearchIndex\nbackend", "tool_kind": "grep" }
+      ]
+    },
+    {
+      "name": "claude: WebFetch tool_use emits canonical fetch tool kind",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "content": [
+            { "type": "tool_use", "id": "tu-fetch", "name": "WebFetch", "input": { "url": "https://leapmux.dev/docs" } }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "WebFetch\nhttps://leapmux.dev/docs", "tool_kind": "fetch" }
+      ]
+    },
+    {
+      "name": "copilot: web_fetch emits canonical fetch tool kind",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_start",
+            "data": { "toolCallId": "tc-wf", "toolName": "web_fetch", "arguments": { "url": "https://example.com" } }
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "web_fetch\nhttps://example.com", "tool_kind": "fetch" }
+      ]
+    },
+    {
+      "name": "codex: commandExecution prefixes commandExecution and separates failed output",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "commandExecution",
+        "id": "cmd-1",
+        "command": "go test ./...",
+        "status": "completed",
+        "aggregatedOutput": "ok all"
+      },
+      "parts": [
+        { "field": "tool_call", "text": "commandExecution\ngo test ./...", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "ok all", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "codex: failed fileChange emits aggregatedOutput error without unapplied diff",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "fileChange",
+        "id": "fc-fail",
+        "status": "failed",
+        "aggregatedOutput": "patch does not apply",
+        "changes": [
+          { "path": "src/old.go", "kind": { "type": "update", "move_path": "src/new.go" }, "diff": "+line" }
+        ]
+      },
+      "parts": [
+        { "field": "tool_call", "text": "fileChange\nsrc/new.go", "tool_kind": "move" },
+        { "field": "error", "text": "patch does not apply", "tool_kind": "move" }
+      ]
+    },
+    {
+      "name": "codex: webSearch openPage uses fetch kind and action url",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "webSearch",
+        "id": "ws-open",
+        "action": { "type": "openPage", "url": "https://leapmux.dev/search" }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "webSearch\nhttps://leapmux.dev/search", "tool_kind": "fetch" }
+      ]
+    },
+    {
+      "name": "codex: webSearch search extracts action queries",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "webSearch",
+        "id": "ws-q",
+        "action": { "type": "search", "query": "fts5 trigram", "queries": ["fts5 trigram", "sqlite wal"] }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "webSearch\nfts5 trigram\nsqlite wal", "tool_kind": "web_search" }
+      ]
+    },
+    {
+      "name": "devin: ACP plan frame extracts todo tool_call and tool_output",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "sessionUpdate": "plan",
+        "entries": [
+          { "content": "Inspect schema", "status": "completed" },
+          { "content": "Write tests", "status": "in_progress" }
+        ]
+      },
+      "parts": [
+        { "field": "tool_call", "text": "plan\nInspect schema\nWrite tests", "tool_kind": "todo" },
+        { "field": "tool_output", "text": "Inspect schema\nWrite tests", "tool_kind": "todo" }
+      ]
+    },
+    {
+      "name": "devin: native connection retry notification",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          { "jsonrpc": "2.0", "method": "_cognition.ai/connection_retry", "params": { "attempt": 2, "maxAttempts": 5 } }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "API retry 2/5" }
+      ]
+    },
+    {
+      "name": "devin: native compaction completed notification",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          { "jsonrpc": "2.0", "method": "_cognition.ai/compaction", "params": { "status": "completed" } }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "Context compacted" }
+      ]
+    },
+    {
+      "name": "grok: native auto_compact_completed and auto_compact_cancelled notifications",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "update": {
+                "sessionUpdate": "auto_compact_completed",
+                "tokens_before": 12000,
+                "tokens_after": 3500
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "update": {
+                "sessionUpdate": "auto_compact_cancelled"
+              }
+            }
+          }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "Context compacted (12.0k → 3.5k)" },
+        { "field": "notification", "text": "Context compaction aborted" }
+      ]
     }
   ]
 }

@@ -93,11 +93,19 @@ func extractACPPlanParts(frame map[string]json.RawMessage) []agent.SearchPart {
 	if len(lines) == 0 {
 		return nil
 	}
-	return []agent.SearchPart{{
-		Field:    agent.SearchFieldPlan,
-		Text:     strings.Join(lines, "\n"),
-		ToolKind: "plan",
-	}}
+	joined := strings.Join(lines, "\n")
+	return []agent.SearchPart{
+		{
+			Field:    agent.SearchFieldToolCall,
+			Text:     providerkit.JoinSearchLines(contracts.ACPUpdatePlan, joined),
+			ToolKind: "todo",
+		},
+		{
+			Field:    agent.SearchFieldToolOutput,
+			Text:     joined,
+			ToolKind: "todo",
+		},
+	}
 }
 
 func normalizeACPToolKind(raw string) string {
@@ -117,7 +125,7 @@ func normalizeACPToolKind(raw string) string {
 	case "search":
 		return "search"
 	case "fetch":
-		return "web_fetch"
+		return "fetch"
 	case "think":
 		return "think"
 	default:

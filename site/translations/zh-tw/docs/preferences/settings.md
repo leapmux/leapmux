@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -151,7 +151,7 @@ composer 是聊天下方的訊息輸入框。
 
 | 控制項 | 預設值 | 作用 |
 | --- | --- | --- |
-| **Docs (MiB)** | 512 MiB | 設定該 Worker 上已建立索引的聊天、artifact、共享記憶、審查與自動化的磁碟空間上限。 |
+| **Docs (MiB)** | 512 MiB | 設定該 Worker 上已建立索引的聊天與 artifact 的磁碟空間上限。 |
 | **Code (MiB)** | 1024 MiB | 設定該 Worker 上已建立索引的工作空間程式碼根目錄的磁碟空間上限。 |
 | **Save Quotas** | | 在該 Worker 上套用更新後的磁碟空間上限。 |
 | **Pause Indexing** / **Resume Indexing** | 執行中 | 暫停或繼續該 Worker 上的背景索引作業。暫停期間，刪除操作仍會繼續清除已刪資料。 |

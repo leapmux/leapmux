@@ -3,7 +3,7 @@ title: "Modelo de confiança"
 description: "O que um Hub do LeapMux pode e não pode ver, por que a criptografia não protege de um Hub comprometido e o que um agente, uma aba e uma máquina SSH acessam."
 type: docs
 weight: 1
-source_blob: 8c12716bd87ba17a3992ccce078dd532ef377f63
+source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
 ---
 
 Esta página explica o que o Hub pode ver, do que a criptografia não protege você e o que um agente pode acessar. O Hub é o servidor entre o seu aplicativo e as suas máquinas. A página inicial do LeapMux o chama de servidor de retransmissão.
@@ -64,9 +64,9 @@ Essa criptografia protege os títulos e a memória compartilhada contra um Hub q
 
 ### Índices de pesquisa locais em um Worker {#local-search-indexes-on-a-worker}
 
-Cada Worker mantém dois arquivos de índice SQLite locais e descartáveis no diretório de dados dele com permissão de arquivo `0600`: `search.db` (chats, artefatos, memória compartilhada, revisões e automações) e `search-code.db` (código de workspaces). O Hub nunca recebe consultas de pesquisa, resultados nem conteúdo dos índices em texto simples; todas as chamadas RPC de pesquisa trafegam pelo canal criptografado de ponta a ponta entre o aplicativo ou a CLI e cada Worker.
+Cada Worker mantém dois arquivos de índice SQLite locais e descartáveis no diretório de dados dele com permissão de arquivo `0600`: `search.db` (chats e artefatos) e `search-code.db` (código de workspaces). A pesquisa em memória compartilhada, rascunhos de comentários de revisão e automações acontece diretamente em cada Worker, sem gravar esse conteúdo em `search.db`. O Hub nunca recebe consultas de pesquisa, resultados nem conteúdo dos índices em texto simples; todas as chamadas RPC de pesquisa trafegam pelo canal criptografado de ponta a ponta entre o aplicativo ou a CLI e cada Worker.
 
-- **Exclusão física:** Quando você exclui ou remove permanentemente um chat, um artefato, uma entrada de memória ou um comentário de revisão, ou quando executa **Clear Search Data…**, o Worker exclui as linhas indexadas, limpa as tabelas de vocabulário, otimiza o índice FTS5 e faz checkpoint do WAL para que os bytes excluídos não permaneçam em `search.db` nem em `search.db-wal`.
+- **Exclusão física:** Quando você exclui ou remove permanentemente um chat ou um artefato, ou quando executa **Clear Search Data…**, o Worker exclui as linhas indexadas, limpa as tabelas de vocabulário, otimiza o índice FTS5 e faz checkpoint do WAL para que os bytes excluídos não permaneçam em `search.db` nem em `search.db-wal`.
 - **Redefinição por mudança de proprietário:** Se um Worker for registrado novamente em uma conta diferente, o Worker detecta a mudança de proprietário, remove os dois arquivos de índice locais e os reconstrói para o novo proprietário.
 
 ## Do que a criptografia não protege você {#what-the-encryption-does-not-protect-you-from}

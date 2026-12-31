@@ -1,11 +1,12 @@
 import type { Theme } from '@pierre/highlights/core'
-import type { ChatRow } from '~/components/chat/model/row'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SearchHit, SearchTextSegment } from '~/generated/proto/leapmux/v1/search_pb'
 import type { CachedToken } from '~/lib/tokenLines'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
+import { searchableTextForRow } from '~/components/chat/results/rowText'
 import { prepareChatRow } from '~/components/chat/rowPreparation'
+import { ClippedText } from '~/components/common/ClippedText'
 import { SearchDomain } from '~/generated/proto/leapmux/v1/search_pb'
 import {
   ensureHighlightsWasmSync,
@@ -85,132 +86,13 @@ function overlaySnippetHighlights(
   return out
 }
 
-function extractToolPreviewText(row: Extract<ChatRow, { kind: 'tool' }>): string | null {
-  const parts: string[] = []
-  const heading = (row.call.title || row.call.label || row.call.name).trim()
-  if (heading)
-    parts.push(heading)
-  if ('result' in row.call && row.call.result) {
-    const res = row.call.result as unknown as Record<string, unknown>
-    for (const key of ['text', 'output', 'stdout', 'stderr']) {
-      const value = res[key]
-      if (typeof value === 'string' && value.trim()) {
-        parts.push(value.trim())
-        break
-      }
-    }
-  }
-  return parts.length > 0 ? parts.join('\n') : null
-}
-
-function extractNotificationPreviewText(row: Extract<ChatRow, { kind: 'notification' }>): string | null {
-  const parts: string[] = []
-  for (const entry of row.thread.entries) {
-    switch (entry.kind) {
-      case 'text':
-      case 'status':
-      case 'divider':
-        if (entry.text.trim())
-          parts.push(entry.text.trim())
-        break
-      case 'subagent-report':
-        if (entry.text.trim())
-          parts.push(entry.text.trim())
-        break
-      case 'group':
-        if (entry.entry.trim())
-          parts.push(`${entry.prefix}: ${entry.entry}`.trim())
-        break
-      case 'command-output':
-        if (entry.command?.trim())
-          parts.push(entry.command.trim())
-        if (entry.result.output.trim())
-          parts.push(entry.result.output.trim())
-        break
-      case 'auto-review':
-        if (entry.action.trim())
-          parts.push(entry.action.trim())
-        break
-      case 'hook':
-        if (entry.detail?.trim())
-          parts.push(entry.detail.trim())
-        break
-      case 'retry':
-        if (entry.error?.trim())
-          parts.push(entry.error.trim())
-        break
-      default:
-        break
-    }
-  }
-  return parts.length > 0 ? parts.join('\n') : null
-}
-
 function extractPreviewMessageText(message: AgentChatMessage): string | null {
   try {
     const { extraction } = prepareChatRow(message)
     if (extraction.kind === 'row') {
-      const { row } = extraction
-      switch (row.kind) {
-        case 'assistant-text':
-        case 'assistant-thinking':
-        case 'assistant-plan':
-        case 'plan-execution': {
-          const text = row.text.trim()
-          if (text)
-            return text
-          break
-        }
-        case 'user': {
-          const fragments: string[] = []
-          const trimmed = row.text.trim()
-          if (trimmed)
-            fragments.push(trimmed)
-          for (const att of row.attachments) {
-            const name = att.filename?.trim()
-            if (name)
-              fragments.push(name)
-          }
-          if (fragments.length > 0)
-            return fragments.join('\n')
-          break
-        }
-        case 'artifactPublication': {
-          const joined = [row.title, row.summary, row.fileName].map(v => v.trim()).filter(Boolean).join('\n')
-          if (joined)
-            return joined
-          break
-        }
-        case 'artifactGroupPublication': {
-          const joined = [row.title, row.summary].map(v => v.trim()).filter(Boolean).join('\n')
-          if (joined)
-            return joined
-          break
-        }
-        case 'tool': {
-          const text = extractToolPreviewText(row)
-          if (text)
-            return text
-          break
-        }
-        case 'notification': {
-          const text = extractNotificationPreviewText(row)
-          if (text)
-            return text
-          break
-        }
-        case 'control-response': {
-          const text = row.display.kind === 'label'
-            ? row.display.text.trim()
-            : row.display.message.trim()
-          if (text)
-            return text
-          break
-        }
-        case 'hidden':
-        case 'divider':
-          break
-      }
+      const text = searchableTextForRow(extraction.row).trim()
+      if (text)
+        return text
     }
   }
   catch {
@@ -220,14 +102,18 @@ function extractPreviewMessageText(message: AgentChatMessage): string | null {
   return reply && reply.length > 0 ? reply : null
 }
 
+function SyntaxTokenSpan(props: { readonly text: string, readonly tokenClass?: string | undefined }) {
+  return (
+    <Show when={props.tokenClass} fallback={props.text}>
+      {cls => <span data-syntax-token="" class={cls()}>{props.text}</span>}
+    </Show>
+  )
+}
+
 function TokenizedLine(props: { readonly tokens: readonly CachedToken[] }) {
   return (
     <For each={props.tokens}>
-      {tok => (
-        <Show when={tok.className} fallback={tok.content}>
-          {cls => <span data-syntax-token="" class={cls()}>{tok.content}</span>}
-        </Show>
-      )}
+      {tok => <SyntaxTokenSpan text={tok.content} tokenClass={tok.className} />}
     </For>
   )
 }
@@ -404,15 +290,14 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
           <>
             <div class={styles.previewHeader}>
               <div class={styles.previewHeaderTitle}>
-                <div class={styles.previewTitleText}>{hit().title || hit().hitId}</div>
+                <ClippedText text={hit().title || hit().hitId} class={styles.previewTitleText} />
                 <div class={styles.previewSubtitleText}>
-                  {[props.workerLabel, hit().subtitle].filter(Boolean).join(' · ')}
+                  <ClippedText text={[props.workerLabel, hit().subtitle].filter(Boolean).join(' · ')} />
                   <Show when={(() => {
                     const t = hit().target
                     return t.case === 'chat' && t.value.isHistoricalAttempt
                   })()}
                   >
-                    {' '}
                     <span class={styles.resultBadge} data-testid="search-preview-earlier-attempt">Earlier attempt</span>
                   </Show>
                 </div>
@@ -496,16 +381,10 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                             {piece => (
                               <Show
                                 when={piece.matched}
-                                fallback={(
-                                  <Show when={piece.className} fallback={<span>{piece.text}</span>}>
-                                    {cls => <span data-syntax-token="" class={cls()}>{piece.text}</span>}
-                                  </Show>
-                                )}
+                                fallback={<SyntaxTokenSpan text={piece.text} tokenClass={piece.className} />}
                               >
                                 <mark class={styles.matchMark} classList={{ [styles.matchMarkActive]: true }}>
-                                  <Show when={piece.className} fallback={piece.text}>
-                                    {cls => <span data-syntax-token="" class={cls()}>{piece.text}</span>}
-                                  </Show>
+                                  <SyntaxTokenSpan text={piece.text} tokenClass={piece.className} />
                                 </mark>
                               </Show>
                             )}

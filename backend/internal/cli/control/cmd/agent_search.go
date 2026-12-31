@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -13,7 +14,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
-	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
@@ -47,7 +47,7 @@ across every online Worker in parallel.`,
 			}
 			fs.Bool("regex", false, "treat <query> as an RE2 regular expression")
 			fs.Bool("case-sensitive", false, "match case-sensitively (default is case-insensitive)")
-			fs.String("sort", "best", "result ordering")
+			fs.String("sort", "newest", "result ordering")
 			cli.SetEnum(fs, "sort", "best", "newest", "oldest", "source")
 			fs.String("cursor", "", "pagination cursor from a previous search response")
 			fs.IntP("limit", "n", 50, "maximum number of hits to return (max 200)")
@@ -136,7 +136,10 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 	partsFlag, _ := inv.Command.Flags().GetStringArray("in")
 	includeArchived := boolFlag(inv, "include-archived")
 	includeClosed := boolFlag(inv, "include-closed")
-	sortMode := parseSearchSortFlag(stringFlag(inv, "sort"))
+	sortMode, err := parseSearchSortStrict(stringFlag(inv, "sort"))
+	if err != nil {
+		return nil, err
+	}
 	cursor := stringFlag(inv, "cursor")
 
 	s, err := openStreamSession(inv)
@@ -144,18 +147,38 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
+	timed := s.timed()
+	defer timed.Close()
 
 	// Build map of workerID -> optional agentIDs filter.
 	targets := map[string][]string{}
 	var offlineWorkers []string
 	switch {
 	case inv.Changed("agent"):
-		got, err := s.resolveTab(resolve.KindAgent, stringFlag(inv, "agent"), resolve.Need{WorkerID: true})
+		agentArg := stringFlag(inv, "agent")
+		got, err := timed.resolveTab(resolve.KindAgent, agentArg, resolve.Need{WorkerID: true})
 		if err != nil {
-			return nil, err
+			if !includeClosed || !errors.Is(err, resolve.ErrTabNotLocatable) {
+				return nil, err
+			}
+			resolvedID := strings.TrimSpace(agentArg)
+			resolvedWorker := ""
+			if s.hasActiveWorkerFilter() {
+				wid, wErr := timed.resolveFilterWorker()
+				if wErr != nil {
+					return nil, wErr
+				}
+				resolvedWorker = wid
+			} else {
+				resolvedWorker = probeClosedAgentWorker(timed.ctx, s.c, resolvedID)
+			}
+			if resolvedWorker == "" {
+				return nil, err
+			}
+			got = tabTarget{ID: resolvedID, WorkerID: resolvedWorker}
 		}
 		if s.hasActiveWorkerFilter() {
-			wid, err := s.resolveFilterWorker()
+			wid, err := timed.resolveFilterWorker()
 			if err != nil {
 				return nil, err
 			}
@@ -165,13 +188,13 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		}
 		targets[got.WorkerID] = []string{got.ID}
 	case inv.Changed("workspace"):
-		tabs, err := s.listWorkspaceTabs(leapmuxv1.TabType_TAB_TYPE_AGENT)
+		tabs, err := timed.listWorkspaceTabs(leapmuxv1.TabType_TAB_TYPE_AGENT)
 		if err != nil {
 			return nil, err
 		}
 		filterWorker := ""
 		if s.hasActiveWorkerFilter() {
-			wid, err := s.resolveFilterWorker()
+			wid, err := timed.resolveFilterWorker()
 			if err != nil {
 				return nil, err
 			}
@@ -184,33 +207,15 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 			}
 			targets[wid] = append(targets[wid], t.GetTab().GetTabId())
 		}
-	case s.hasActiveWorkerFilter():
-		wid, err := s.workerScope()
+	default:
+		online, offline, err := resolveSearchWorkersWithOffline(timed)
 		if err != nil {
 			return nil, err
 		}
-		targets[wid] = nil
-	default:
-		workers, err := listAllWorkers(s.ctx, s.c)
-		if err != nil {
-			if _, isIPC := s.c.(*control.WorkerIPCClient); isIPC {
-				if wid, werr := s.workerScope(); werr == nil && wid != "" {
-					targets[wid] = nil
-				}
-			}
-			if len(targets) == 0 {
-				return nil, err
-			}
-		} else {
-			for _, w := range workers {
-				if w.GetOnline() {
-					targets[w.GetId()] = nil
-				} else if w.GetId() != "" {
-					offlineWorkers = append(offlineWorkers, w.GetId())
-				}
-			}
-			sort.Strings(offlineWorkers)
+		for _, wid := range online {
+			targets[wid] = nil
 		}
+		offlineWorkers = offline
 	}
 
 	var offlineWarnings []string
@@ -262,6 +267,7 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		cursor:    cursor,
 		baseCommon: &leapmuxv1.SearchCommonQuery{
 			RawQuery:     queryText,
+			Literal:      !regexMode,
 			Regex:        regexMode,
 			CaseMode:     caseMode,
 			Sort:         sortMode,
@@ -308,10 +314,7 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		if h.GetTimestampMs() > 0 {
 			createdAt = timefmt.Format(time.UnixMilli(h.GetTimestampMs()).UTC())
 		}
-		src := chat.GetPartField()
-		if src == "" {
-			src = "agent"
-		}
+		src := agentSearchSourceFromPartField(chat.GetPartField())
 		hits = append(hits, agentSearchHit{
 			AgentID:   chat.GetAgentId(),
 			Title:     h.GetTitle(),
@@ -322,9 +325,6 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 			CreatedAt: createdAt,
 			Snippet:   snip.String(),
 		})
-	}
-	if !inv.Changed("sort") {
-		sortAgentSearchHits(hits)
 	}
 
 	allWarnings := append(append([]string(nil), offlineWarnings...), fanRes.warnings...)
@@ -354,6 +354,17 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		Warnings:   allWarnings,
 		Coverage:   cov,
 	}, nil
+}
+
+func agentSearchSourceFromPartField(partField string) string {
+	switch strings.ToLower(strings.TrimSpace(partField)) {
+	case "prompt":
+		return "user"
+	case "notification":
+		return "system"
+	default:
+		return "agent"
+	}
 }
 
 type workerSearchFailure struct {

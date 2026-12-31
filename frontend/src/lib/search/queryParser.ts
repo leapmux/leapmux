@@ -113,6 +113,28 @@ function tryReadRegex(raw: string, start: number): { pattern: string, next: numb
   return { pattern: '', next: start, ok: false }
 }
 
+const RE2_STANDALONE_FLAGS_RE = /\(\?[imsU-]+\)/g
+const RE2_SCOPED_FLAGS_RE = /\(\?[imsU-]+:/g
+
+/**
+ * Validate a regex pattern without rejecting valid Go RE2 inline flag syntax
+ * such as `(?i)foo`, `(?m)^bar`, or `(?i:baz)`. The Go Worker remains the
+ * authoritative RE2 compiler.
+ */
+export function validateSearchRegex(pattern: string): string | undefined {
+  const jsCompatible = pattern
+    .replace(RE2_STANDALONE_FLAGS_RE, '')
+    .replace(RE2_SCOPED_FLAGS_RE, '(?:')
+  try {
+    const compiled = new RegExp(jsCompatible)
+    void compiled
+    return undefined
+  }
+  catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
 function lex(raw: string): { tokens: Token[], error?: string } {
   const tokens: Token[] = []
   const n = raw.length
@@ -158,14 +180,9 @@ function lex(raw: string): { tokens: Token[], error?: string } {
     if (raw[i] === '/') {
       const rx = tryReadRegex(raw, i)
       if (rx.ok) {
-        try {
-          // Validate regular expression syntax matching Go's regexp diagnostic behavior.
-          const compiled = new RegExp(rx.pattern)
-          void compiled
-        }
-        catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          return { tokens: [], error: `invalid regular expression /${rx.pattern}/: ${msg}` }
+        const regexErr = validateSearchRegex(rx.pattern)
+        if (regexErr !== undefined) {
+          return { tokens: [], error: `invalid regular expression /${rx.pattern}/: ${regexErr}` }
         }
         tokens.push({ kind: TokenKind.Regex, value: rx.pattern, negated })
         i = rx.next
@@ -222,14 +239,14 @@ class Parser {
 
   constructor(private readonly tokens: readonly Token[]) {}
 
-  parseOr(): QueryNode | null {
-    const left = this.parseAnd()
+  parseOr(stopOnRParen = false): QueryNode | null {
+    const left = this.parseAnd(stopOnRParen)
     if (!left)
       return null
     const children: QueryNode[] = [left]
     while (this.pos < this.tokens.length && this.tokens[this.pos]!.kind === TokenKind.Or) {
       this.pos++
-      const right = this.parseAnd()
+      const right = this.parseAnd(stopOnRParen)
       if (!right) {
         children.push({ kind: 'term', value: 'OR' })
         break
@@ -241,12 +258,19 @@ class Parser {
     return { kind: 'or', children }
   }
 
-  private parseAnd(): QueryNode | null {
+  private parseAnd(stopOnRParen: boolean): QueryNode | null {
     const children: QueryNode[] = []
     while (this.pos < this.tokens.length) {
       const tok = this.tokens[this.pos]!
-      if (tok.kind === TokenKind.Or || tok.kind === TokenKind.RParen)
+      if (tok.kind === TokenKind.Or)
         break
+      if (tok.kind === TokenKind.RParen) {
+        if (stopOnRParen)
+          break
+        // Ignore stray unmatched closing parentheses at top level instead of truncating remaining tokens.
+        this.pos++
+        continue
+      }
       const atom = this.parseAtom()
       if (atom)
         children.push(atom)
@@ -266,7 +290,7 @@ class Parser {
     let node: QueryNode
     switch (tok.kind) {
       case TokenKind.LParen: {
-        const inner = this.parseOr()
+        const inner = this.parseOr(true)
         if (this.pos < this.tokens.length && this.tokens[this.pos]!.kind === TokenKind.RParen) {
           this.pos++
         }
@@ -300,32 +324,30 @@ class Parser {
 function collectPositiveTerms(node: QueryNode | null): string[] {
   const out: string[] = []
   const seen = new Set<string>()
-  const walk = (n: QueryNode | null, negated: boolean): void => {
+  const walk = (n: QueryNode | null): void => {
     if (!n)
       return
     switch (n.kind) {
       case 'not':
-        for (const c of n.children ?? []) {
-          walk(c, !negated)
-        }
-        break
+        // Match Go query.collectPositiveTerms: never descend into negated subtrees.
+        return
       case 'and':
       case 'or':
         for (const c of n.children ?? []) {
-          walk(c, negated)
+          walk(c)
         }
         break
       case 'term':
       case 'phrase':
       case 'regex':
-        if (!negated && n.value && !seen.has(n.value)) {
+        if (n.value && !seen.has(n.value)) {
           seen.add(n.value)
           out.push(n.value)
         }
         break
     }
   }
-  walk(node, false)
+  walk(node)
   return out
 }
 
@@ -404,5 +426,12 @@ export function filterValues(parsed: ParsedSearchQuery, key: string): string[] {
   const lowerKey = key.toLowerCase()
   return parsed.filters
     .filter(f => f.key === lowerKey && !f.negated)
+    .map(f => f.value)
+}
+
+export function negatedFilterValues(parsed: ParsedSearchQuery, key: string): string[] {
+  const lowerKey = key.toLowerCase()
+  return parsed.filters
+    .filter(f => f.key === lowerKey && f.negated === true)
     .map(f => f.value)
 }

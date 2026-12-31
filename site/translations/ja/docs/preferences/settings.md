@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -151,7 +151,7 @@ Workerで**Web Push**をオンにすると、そのデバイスでLeapMuxを閉�
 
 | コントロール | デフォルト | 機能 |
 | --- | --- | --- |
-| **Docs (MiB)** | 512 MiB | そのWorkerでインデックス化されたチャット、アーティファクト、共有メモリ、レビュー、オートメーションの最大ディスク容量を設定します。 |
+| **Docs (MiB)** | 512 MiB | そのWorkerでインデックス化されたチャットとアーティファクトの最大ディスク容量を設定します。 |
 | **Code (MiB)** | 1024 MiB | そのWorkerでインデックス化されたワークスペースのコードルートの最大ディスク容量を設定します。 |
 | **Save Quotas** | | そのWorkerに変更後のディスク容量の上限を適用します。 |
 | **Pause Indexing** / **Resume Indexing** | 動作中 | そのWorkerでのバックグラウンドのインデックス作成を一時停止または再開します。一時停止中も、削除されたデータの消去は引き続き行われます。 |

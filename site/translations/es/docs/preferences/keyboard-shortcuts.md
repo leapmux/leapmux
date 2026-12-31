@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
+source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -101,7 +101,7 @@ Cuando una acción aparece en **Preferences → Keyboard Shortcuts**, las tablas
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | En Windows y Linux, una terminal que tiene el foco recibe esta combinación en su lugar. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Busca pestañas, archivos y comandos](#find-anything-with-the-command-palette). Presionar `Shift` dos veces hace lo mismo. |
-| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | Abre la [búsqueda global](/docs/workspace/search/). En Windows y Linux, una terminal que tiene el foco usa `Ctrl+Shift+F` para buscar en la terminal en su lugar. Un lanzador ampliable usa esta combinación para alternar la vista ampliada. |
+| Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | Abre la [búsqueda global](/docs/workspace/search/). En Windows y Linux, una terminal que tiene el foco usa `Ctrl+Shift+F` para buscar en la terminal en su lugar. Un lanzador ampliable usa esta combinación para alternar la vista ampliada. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | Abre la [barra Find](/docs/workspace/search/#find-inside-one-tab) en el chat, el archivo, el artefacto o la terminal activos. En Windows y Linux, una terminal que tiene el foco recibe `Ctrl+F` en su lugar. |
 | Next Search Result | `F4` | `F4` | Salta al resultado siguiente de la búsqueda global. |
 | Previous Search Result | `⇧F4` | `Shift+F4` | Salta al resultado anterior de la búsqueda global. |

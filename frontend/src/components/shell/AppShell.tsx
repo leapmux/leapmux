@@ -56,7 +56,7 @@ import { artifactGroupLinkAddress, artifactLinkAddress, clearArtifactContinuatio
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { snoozeEntry } from '~/components/automation/automationActions'
 import { isDirPinned } from '~/components/automation/AutomationRunRow'
-import { closeAutomationDialog, closeAutomationForm, newAutomation, openAutomationDialog, provideAutomationShell } from '~/components/automation/automationShell'
+import { closeAutomationDialog, closeAutomationForm, editAutomation, newAutomation, openAutomationDialog, provideAutomationShell } from '~/components/automation/automationShell'
 import { automationState } from '~/components/automation/automationState'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -4142,13 +4142,19 @@ export const AppShell: Component = () => {
     if (launcher.expandedDraft() || searchStore.dialogOpen() || searchStore.mobileOpen())
       setOverviewOpen(false)
   })
-  onCleanup(auth.onAccountEnd(() => setOverviewOpen(false)))
-
   const [searchPreviousAttempt, setSearchPreviousAttempt] = createSignal<{
     agentId: string
     workerId: string
     workingDir?: string | undefined
+    targetSeq?: bigint | undefined
+    targetMessageId?: string | undefined
+    targetPartId?: string | undefined
+    highlightQuery?: string | undefined
   } | undefined>(undefined)
+  onCleanup(auth.onAccountEnd(() => {
+    setOverviewOpen(false)
+    setSearchPreviousAttempt(undefined)
+  }))
 
   const resolveTabForSearch = async (tabId: string): Promise<Tab | undefined> => {
     const existing = tabView.all().find(candidate => candidate.id === tabId)
@@ -4223,7 +4229,7 @@ export const AppShell: Component = () => {
   }
 
   onMount(() => {
-    searchStore.setContextProvider(readSearchContext)
+    onCleanup(searchStore.setContextProvider(readSearchContext))
   })
 
   const consumeDraftCommentJump = (nonce: number) => {
@@ -4384,6 +4390,10 @@ export const AppShell: Component = () => {
               agentId: chatTarget.agentId,
               workerId: hit.workerId,
               workingDir,
+              targetSeq: chatTarget.seq,
+              targetMessageId: chatTarget.messageId,
+              targetPartId: hit.locator?.partId || undefined,
+              highlightQuery,
             })
           })()
           return
@@ -4398,6 +4408,10 @@ export const AppShell: Component = () => {
               agentId: chatTarget.agentId,
               workerId: hit.workerId,
               workingDir: resolved.workingDir,
+              targetSeq: chatTarget.seq,
+              targetMessageId: chatTarget.messageId,
+              targetPartId: hit.locator?.partId || undefined,
+              highlightQuery,
             })
             return
           }
@@ -4491,8 +4505,23 @@ export const AppShell: Component = () => {
       }
       case 'automation': {
         const autoTarget = hit.target.value
-        if (autoTarget.workspaceId) {
-          workspace.setActiveWorkspaceId(autoTarget.workspaceId)
+        if (autoTarget.workspaceId && autoTarget.workspaceId !== workspace.activeWorkspaceId()) {
+          showWorkspace(autoTarget.workspaceId)
+        }
+        if (autoTarget.automationId) {
+          const known = automationsStore.find(autoTarget.automationId)
+          const ref = {
+            automationId: autoTarget.automationId,
+            name: known?.automation.name || hit.title,
+            workerId: known?.workerId || hit.workerId,
+            workspaceId: known?.automation.workspaceId || autoTarget.workspaceId,
+          }
+          if (autoTarget.isRun || autoTarget.runId) {
+            openAutomationDialog({ kind: 'runs', automation: ref })
+          }
+          else {
+            editAutomation(ref)
+          }
         }
         break
       }
@@ -4534,9 +4563,7 @@ export const AppShell: Component = () => {
       else
         searchStore.openDialog()
     },
-    onFindInPane: () => {
-      tileRenderer.openFocusedPaneFind()
-    },
+    onFindInPane: () => tileRenderer.openFocusedPaneFind(),
     onSearchNextResult: () => {
       const next = searchStore.stepNextResult()
       if (next)
@@ -5311,6 +5338,10 @@ export const AppShell: Component = () => {
                               agentId={target.agentId}
                               workerId={target.workerId}
                               workingDir={target.workingDir}
+                              targetSeq={target.targetSeq}
+                              targetMessageId={target.targetMessageId}
+                              targetPartId={target.targetPartId}
+                              highlightQuery={target.highlightQuery}
                               onClose={() => setSearchPreviousAttempt(undefined)}
                             />
                           )}

@@ -3,7 +3,7 @@ title: "Modèle de confiance"
 description: "Ce qu’un Hub LeapMux peut voir ou non, pourquoi le chiffrement ne protège pas d’un Hub compromis, et à quoi un agent, un onglet et une machine SSH ont accès."
 type: docs
 weight: 1
-source_blob: 8c12716bd87ba17a3992ccce078dd532ef377f63
+source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
 ---
 
 Cette page indique ce que le Hub peut voir, ce contre quoi le chiffrement ne vous protège pas et ce à quoi un agent peut accéder. Le Hub est le serveur situé entre votre application et vos machines. La page d’accueil de LeapMux l’appelle le serveur relais.
@@ -64,9 +64,9 @@ Ce chiffrement protège les titres et la mémoire partagée contre un Hub qui se
 
 ### Index de recherche locaux sur un Worker {#local-search-indexes-on-a-worker}
 
-Chaque Worker gère deux fichiers d’index SQLite locaux et jetables dans son répertoire de données avec le mode de fichier `0600` : `search.db` (discussions, artefacts, mémoire partagée, relectures et automatisations) et `search-code.db` (code des espaces de travail). Le Hub ne reçoit jamais de requêtes de recherche, de résultats ni de contenus d’index en clair ; chaque RPC de recherche transite par le canal chiffré de bout en bout entre l’application ou la CLI et chaque Worker.
+Chaque Worker gère deux fichiers d’index SQLite locaux et jetables dans son répertoire de données avec le mode de fichier `0600` : `search.db` (discussions et artefacts) et `search-code.db` (code des espaces de travail). La recherche dans la mémoire partagée, les brouillons de commentaires de relecture et les automatisations s’effectue directement sur chaque Worker, sans que leur contenu soit écrit dans `search.db`. Le Hub ne reçoit jamais de requêtes de recherche, de résultats ni de contenus d’index en clair ; chaque RPC de recherche transite par le canal chiffré de bout en bout entre l’application ou la CLI et chaque Worker.
 
-- **Effacement physique :** lorsque vous supprimez ou purgez une discussion, un artefact, une entrée de mémoire ou un commentaire de relecture, ou lorsque vous exécutez **Clear Search Data…**, le Worker supprime les lignes indexées, vide les tables de vocabulaire, optimise l’index FTS5 et effectue un point de contrôle du WAL afin qu’aucun octet supprimé ne subsiste dans `search.db` ou `search.db-wal`.
+- **Effacement physique :** lorsque vous supprimez ou purgez une discussion ou un artefact, ou lorsque vous exécutez **Clear Search Data…**, le Worker supprime les lignes indexées, vide les tables de vocabulaire, optimise l’index FTS5 et effectue un point de contrôle du WAL afin qu’aucun octet supprimé ne subsiste dans `search.db` ou `search.db-wal`.
 - **Réinitialisation en cas de changement de propriétaire :** si un Worker est réenregistré sur un autre compte, le Worker détecte le changement de propriétaire, supprime les deux fichiers d’index locaux et les reconstruit pour le nouveau propriétaire.
 
 ## Ce contre quoi le chiffrement ne vous protège pas {#what-the-encryption-does-not-protect-you-from}

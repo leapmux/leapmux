@@ -498,6 +498,8 @@ CREATE UNIQUE INDEX idx_native_reply_items_message_by_turn
 CREATE INDEX idx_messages_notification_entries
     ON messages (agent_id, agent_session_id, seq)
     WHERE notification_entry_count <> 0;
+CREATE INDEX idx_messages_search_backfill
+    ON messages (created_at DESC, seq DESC, id DESC);
 
 -- Record processed native message retractions separately from stored messages.
 -- A provider evicting a native message (Claude Code's retracted_message_uuids
@@ -1038,6 +1040,8 @@ CREATE INDEX idx_artifact_groups_owner_root_hidden
 CREATE INDEX idx_artifact_groups_owner_root_updated
     ON artifact_groups(owner_user_id, updated_at DESC, id DESC)
     WHERE parent_group_id IS NULL;
+CREATE INDEX idx_artifact_groups_owner_updated_id
+    ON artifact_groups(owner_user_id, updated_at DESC, id DESC);
 CREATE INDEX idx_artifact_groups_parent
     ON artifact_groups(parent_group_id, sort_order, title, id);
 CREATE INDEX idx_artifact_groups_root
@@ -1141,6 +1145,8 @@ CREATE TABLE artifact_revisions (
     UNIQUE (artifact_id, ordinal)
 );
 CREATE INDEX idx_artifact_revision_snapshot ON artifact_revisions(snapshot_id);
+CREATE INDEX idx_artifact_revisions_search_backfill
+    ON artifact_revisions(created_at DESC, id DESC);
 
 -- Keep artifact_families' denormalized head summary synchronized with revisions
 -- so ListArtifactFamilies uses index-backed keyset pagination with no temp sort.
@@ -2203,6 +2209,8 @@ CREATE TABLE search_dirty (
     source_id TEXT NOT NULL CHECK (source_id <> ''),
     UNIQUE (kind, source_id)
 );
+CREATE INDEX idx_search_dirty_kind_ticket
+    ON search_dirty(kind, ticket DESC);
 
 -- +goose StatementBegin
 CREATE TRIGGER trg_search_dirty_messages_insert

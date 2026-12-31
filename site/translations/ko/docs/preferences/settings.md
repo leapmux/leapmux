@@ -4,7 +4,7 @@ description: "LeapMux의 Preferences 대화 상자에 있는 모든 설정을 �
 type: docs
 weight: 1
 llms_full: false
-source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 **Preferences** 대화 상자에는 LeapMux의 모든 개인 설정이 있습니다. 이 페이지에서는 먼저 설정을 바꾸는 방법을 설명하고, 이어서 각 설정과 기본값을 나열합니다.
@@ -151,7 +151,7 @@ LeapMux가 매번 소리를 내는 것은 아닙니다.
 
 | 컨트롤 | 기본값 | 하는 일 |
 | --- | --- | --- |
-| **Docs (MiB)** | 512 MiB | 해당 Worker에서 인덱싱된 채팅, 아티팩트, 공유 메모리, 검토, 자동화의 최대 디스크 용량을 설정합니다. |
+| **Docs (MiB)** | 512 MiB | 해당 Worker에서 인덱싱된 채팅과 아티팩트의 최대 디스크 용량을 설정합니다. |
 | **Code (MiB)** | 1024 MiB | 해당 Worker에서 인덱싱된 워크스페이스 코드 루트의 최대 디스크 용량을 설정합니다. |
 | **Save Quotas** | | 변경한 디스크 용량 한도를 해당 Worker에 적용합니다. |
 | **Pause Indexing** / **Resume Indexing** | 실행 중 | 해당 Worker의 백그라운드 인덱싱을 일시 정지하거나 재개합니다. 일시 정지 중에도 삭제 시 인덱스 데이터 제거는 계속 진행됩니다. |

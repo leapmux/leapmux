@@ -16,7 +16,6 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
-	"github.com/leapmux/leapmux/internal/worker/search/docindex"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -35,29 +34,13 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 		stream.SendError(codes.PermissionDenied, workerOwnerDenial)
 		return
 	}
-	plan, planErr := buildSearchQueryPlan(common)
-	if planErr != nil {
-		stream.SendError(codes.InvalidArgument, planErr.Error())
+	meta, metaErr := parseSearchRequestMeta(common, true, true)
+	if metaErr != nil {
+		stream.SendError(codes.InvalidArgument, metaErr.Error())
 		return
 	}
+	plan := meta.plan
 	parsed := plan.parsed
-	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, err.Error())
-		return
-	}
-	sinceMs, err := parseRFC3339Ms(common.GetSinceRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid since_rfc3339: "+err.Error())
-		return
-	}
-	beforeMs, err := parseRFC3339Ms(common.GetBeforeRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid before_rfc3339: "+err.Error())
-		return
-	}
-	limit := clampSearchLimit(common.GetLimit())
-	snippetChars := clampSnippetChars(common.GetMaxSnippetChars())
 
 	var pathGlobFn func(string) bool
 	if gp := strings.TrimSpace(r.GetPathGlob()); gp != "" {
@@ -82,7 +65,10 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 	}
 
 	stats := &leapmuxv1.SearchCorpusStats{}
-	dfMap := make(map[string]uint32)
+	queryToks := uniqueQueryTokens(parsed.PositiveTerms)
+	queryTokSet := uniqueQueryTokenSet(queryToks)
+	needLocalDF := common.GetStatsOnly() || common.GetGlobalCorpusStats() == nil
+	dfMap := make(map[string]uint32, len(queryToks))
 	var hits []*leapmuxv1.SearchHit
 
 	if svc.DB != nil {
@@ -95,7 +81,7 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 			WHERE c.user_id = ?
 			ORDER BY a.comment_id, a.ordinal`, owner)
 		if attErr != nil {
-			stream.SendError(codes.Internal, "failed to search review comments")
+			stream.SendContextOrError(attErr, codes.Internal, "failed to search review comments")
 			return
 		}
 		for attRows.Next() {
@@ -104,9 +90,9 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 				attNamesByComment[cid] = append(attNamesByComment[cid], fname)
 			}
 		}
-		if attRows.Err() != nil {
+		if attErr := attRows.Err(); attErr != nil {
 			_ = attRows.Close()
-			stream.SendError(codes.Internal, "failed to read review comment attachments")
+			stream.SendContextOrError(attErr, codes.Internal, "failed to read review comment attachments")
 			return
 		}
 		_ = attRows.Close()
@@ -122,7 +108,7 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 			       quoted_hunk, body, revision, created_at
 			FROM review_draft_comments WHERE user_id = ? ORDER BY created_at DESC`, owner)
 		if qErr != nil {
-			stream.SendError(codes.Internal, "failed to search review comments")
+			stream.SendContextOrError(qErr, codes.Internal, "failed to search review comments")
 			return
 		}
 		defer func() { _ = rows.Close() }()
@@ -174,12 +160,8 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 			toks := analyze.Tokenize(combined)
 			stats.DocCount++
 			stats.TotalTokenLen += uint64(len(toks))
-			seen := make(map[string]struct{}, len(toks))
-			for _, tok := range toks {
-				if _, dup := seen[tok]; !dup {
-					seen[tok] = struct{}{}
-					dfMap[tok]++
-				}
+			if needLocalDF {
+				accumulateDocFreqs(toks, queryTokSet, dfMap)
 			}
 			if common.GetStatsOnly() {
 				continue
@@ -202,10 +184,10 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 				continue
 			}
 			tsMs := parseWorkerTimeMs(createdAtStr)
-			if sinceMs > 0 && tsMs < sinceMs {
+			if meta.sinceMs > 0 && tsMs < meta.sinceMs {
 				continue
 			}
-			if beforeMs > 0 && tsMs > beforeMs {
+			if meta.beforeMs > 0 && tsMs > meta.beforeMs {
 				continue
 			}
 			if parsed.Expr != nil && !plan.matches(combined) {
@@ -215,12 +197,8 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 			anchor := reviewAnchorProto(row)
 			hitTitle, hitSubtitle, primaryLine := formatReviewHitDisplay(row)
 			snippetText := selectReviewSnippetSource(row, attNames, plan)
-			segs, startByte, endByte := plan.buildSnippet(snippetText, snippetChars)
-			tfMap := docindex.CountTermFreqs(combined, parsed.PositiveTerms)
-			termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
-			for term, cnt := range tfMap {
-				termFreqs = append(termFreqs, &leapmuxv1.SearchTermCount{Term: term, Count: cnt})
-			}
+			segs, startByte, endByte := plan.buildSnippet(snippetText, meta.snippetChars)
+			termFreqs := buildTermFreqsFromTokens(toks, queryToks)
 			hits = append(hits, &leapmuxv1.SearchHit{
 				Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_REVIEW,
 				HitId:              "review:" + row.ID,
@@ -255,47 +233,19 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 				},
 			})
 		}
-		if rows.Err() != nil {
-			stream.SendError(codes.Internal, "failed to read review comments")
+		if rErr := rows.Err(); rErr != nil {
+			stream.SendContextOrError(rErr, codes.Internal, "failed to read review comments")
 			return
 		}
 	}
 
-	for _, term := range parsed.PositiveTerms {
-		for _, tok := range analyze.TokenizeQuery(term) {
-			stats.DocFreqs = append(stats.DocFreqs, &leapmuxv1.SearchTermCount{Term: tok, Count: dfMap[tok]})
-		}
-	}
+	stats.DocFreqs = buildDocFreqs(parsed.PositiveTerms, dfMap)
 	if common.GetStatsOnly() {
 		stream.SendEnd(&leapmuxv1.SearchStreamEnd{Complete: true, CorpusStats: stats})
 		return
 	}
 
-	rankStats := common.GetGlobalCorpusStats()
-	if rankStats == nil {
-		rankStats = stats
-	}
-	rank.SortHits(hits, common.GetSort(), rankStats, svc.Clock.Now().UnixMilli(), common.GetActiveWorkspaceId())
-	total := uint64(len(hits))
-	if offset > len(hits) {
-		offset = len(hits)
-	}
-	pageEnd := min(offset+limit, len(hits))
-	hasMore := pageEnd < len(hits)
-	nextCursor := ""
-	if hasMore {
-		nextCursor = rank.EncodeWorkerCursor(pageEnd)
-	}
-	if !stream.SendHits(hits[offset:pageEnd]) {
-		return
-	}
-	stream.SendEnd(&leapmuxv1.SearchStreamEnd{
-		Complete:       true,
-		HasMore:        hasMore,
-		NextCursor:     nextCursor,
-		TotalEstimated: total,
-		CorpusStats:    stats,
-	})
+	sendRankedSearchPage(stream, common, hits, stats, svc.Clock.Now().UnixMilli(), meta.offset, meta.limit, nil)
 }
 
 func formatReviewHitDisplay(row db.ReviewDraftComment) (title, subtitle string, line uint32) {
@@ -381,7 +331,7 @@ func selectReviewSnippetSource(row db.ReviewDraftComment, attNames []string, pla
 		row.FilePath,
 	}
 	for _, cand := range candidates {
-		if cand != "" && plan.matches(cand) {
+		if cand != "" && plan.matchesAnyPositive(cand) {
 			return cand
 		}
 	}
@@ -401,32 +351,19 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 		stream.SendError(codes.PermissionDenied, workerOwnerDenial)
 		return
 	}
-	plan, planErr := buildSearchQueryPlan(common)
-	if planErr != nil {
-		stream.SendError(codes.InvalidArgument, planErr.Error())
+	meta, metaErr := parseSearchRequestMeta(common, true, true)
+	if metaErr != nil {
+		stream.SendError(codes.InvalidArgument, metaErr.Error())
 		return
 	}
+	plan := meta.plan
 	parsed := plan.parsed
-	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, err.Error())
-		return
-	}
-	sinceMs, err := parseRFC3339Ms(common.GetSinceRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid since_rfc3339: "+err.Error())
-		return
-	}
-	beforeMs, err := parseRFC3339Ms(common.GetBeforeRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid before_rfc3339: "+err.Error())
-		return
-	}
-	limit := clampSearchLimit(common.GetLimit())
-	snippetChars := clampSnippetChars(common.GetMaxSnippetChars())
 
 	stats := &leapmuxv1.SearchCorpusStats{}
-	dfMap := make(map[string]uint32)
+	queryToks := uniqueQueryTokens(parsed.PositiveTerms)
+	queryTokSet := uniqueQueryTokenSet(queryToks)
+	needLocalDF := common.GetStatsOnly() || common.GetGlobalCorpusStats() == nil
+	dfMap := make(map[string]uint32, len(queryToks))
 	var hits []*leapmuxv1.SearchHit
 
 	if svc.DB != nil {
@@ -434,10 +371,9 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 			SELECT id, workspace_id, spec, updated_at
 			FROM automations WHERE owner_user_id = ?`, owner)
 		if qErr != nil {
-			stream.SendError(codes.Internal, "failed to search automations")
+			stream.SendContextOrError(qErr, codes.Internal, "failed to search automations")
 			return
 		}
-		defer func() { _ = rows.Close() }()
 
 		type autoMeta struct {
 			id, wsID, name string
@@ -460,12 +396,8 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 			toks := analyze.Tokenize(combined)
 			stats.DocCount++
 			stats.TotalTokenLen += uint64(len(toks))
-			seen := make(map[string]struct{}, len(toks))
-			for _, tok := range toks {
-				if _, dup := seen[tok]; !dup {
-					seen[tok] = struct{}{}
-					dfMap[tok]++
-				}
+			if needLocalDF {
+				accumulateDocFreqs(toks, queryTokSet, dfMap)
 			}
 			if common.GetStatsOnly() {
 				continue
@@ -474,10 +406,10 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 				continue
 			}
 			tsMs := parseWorkerTimeMs(updatedAtStr)
-			if sinceMs > 0 && tsMs < sinceMs {
+			if meta.sinceMs > 0 && tsMs < meta.sinceMs {
 				continue
 			}
-			if beforeMs > 0 && tsMs > beforeMs {
+			if meta.beforeMs > 0 && tsMs > meta.beforeMs {
 				continue
 			}
 			if parsed.Expr != nil && !plan.matches(combined) {
@@ -487,12 +419,8 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 			if snippetTarget == "" {
 				snippetTarget = spec.GetName()
 			}
-			segs, startByte, endByte := plan.buildSnippet(snippetTarget, snippetChars)
-			tfMap := docindex.CountTermFreqs(combined, parsed.PositiveTerms)
-			termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
-			for term, cnt := range tfMap {
-				termFreqs = append(termFreqs, &leapmuxv1.SearchTermCount{Term: term, Count: cnt})
-			}
+			segs, startByte, endByte := plan.buildSnippet(snippetTarget, meta.snippetChars)
+			termFreqs := buildTermFreqsFromTokens(toks, queryToks)
 			hits = append(hits, &leapmuxv1.SearchHit{
 				Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_AUTOMATION,
 				HitId:              "automation:" + id,
@@ -518,8 +446,10 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 				},
 			})
 		}
-		if rows.Err() != nil {
-			stream.SendError(codes.Internal, "failed to read automations")
+		rowsErr := rows.Err()
+		_ = rows.Close()
+		if rowsErr != nil {
+			stream.SendContextOrError(rowsErr, codes.Internal, "failed to read automations")
 			return
 		}
 
@@ -532,7 +462,8 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 					SELECT id, title, cause_text, started_at
 					FROM automation_runs WHERE automation_id = ? ORDER BY sequence DESC LIMIT 100`, a.id)
 				if runErr != nil {
-					continue
+					stream.SendContextOrError(runErr, codes.Internal, "failed to search automation runs")
+					return
 				}
 				for runRows.Next() {
 					var runID, runTitle, causeText, startedAtStr string
@@ -543,13 +474,24 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 					toks := analyze.Tokenize(combined)
 					stats.DocCount++
 					stats.TotalTokenLen += uint64(len(toks))
+					if needLocalDF {
+						accumulateDocFreqs(toks, queryTokSet, dfMap)
+					}
 					if common.GetStatsOnly() {
+						continue
+					}
+					tsMs := parseWorkerTimeMs(startedAtStr)
+					if meta.sinceMs > 0 && tsMs < meta.sinceMs {
+						continue
+					}
+					if meta.beforeMs > 0 && tsMs > meta.beforeMs {
 						continue
 					}
 					if parsed.Expr != nil && !plan.matches(combined) {
 						continue
 					}
-					segs, startByte, endByte := plan.buildSnippet(combined, snippetChars)
+					segs, startByte, endByte := plan.buildSnippet(combined, meta.snippetChars)
+					termFreqs := buildTermFreqsFromTokens(toks, queryToks)
 					hits = append(hits, &leapmuxv1.SearchHit{
 						Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_AUTOMATION,
 						HitId:              "automation_run:" + runID,
@@ -557,13 +499,15 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 						Title:              runTitle,
 						Subtitle:           a.name + " · Run",
 						Snippet:            segs,
-						TimestampMs:        parseWorkerTimeMs(startedAtStr),
+						TimestampMs:        tsMs,
 						TotalMatchesInItem: plan.countMatches(combined),
 						Locator:            &leapmuxv1.SearchSourceLocator{StartByte: startByte, EndByte: endByte},
 						Stats: &leapmuxv1.SearchHitStats{
-							MatchTier:   1,
-							DocTokenLen: uint32(len(toks)),
-							FieldMask:   rank.FieldMaskBody,
+							MatchTier:      1,
+							DocTokenLen:    uint32(len(toks)),
+							TermFreqs:      termFreqs,
+							FieldMask:      rank.FieldMaskBody,
+							WorkspaceMatch: common.GetActiveWorkspaceId() != "" && a.wsID == common.GetActiveWorkspaceId(),
 						},
 						Target: &leapmuxv1.SearchHit_Automation{
 							Automation: &leapmuxv1.AutomationHitTarget{
@@ -575,47 +519,23 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 						},
 					})
 				}
-				_ = runRows.Err()
+				runRowsErr := runRows.Err()
 				_ = runRows.Close()
+				if runRowsErr != nil {
+					stream.SendContextOrError(runRowsErr, codes.Internal, "failed to read automation runs")
+					return
+				}
 			}
 		}
 	}
 
-	for _, term := range parsed.PositiveTerms {
-		for _, tok := range analyze.TokenizeQuery(term) {
-			stats.DocFreqs = append(stats.DocFreqs, &leapmuxv1.SearchTermCount{Term: tok, Count: dfMap[tok]})
-		}
-	}
+	stats.DocFreqs = buildDocFreqs(parsed.PositiveTerms, dfMap)
 	if common.GetStatsOnly() {
 		stream.SendEnd(&leapmuxv1.SearchStreamEnd{Complete: true, CorpusStats: stats})
 		return
 	}
 
-	rankStats := common.GetGlobalCorpusStats()
-	if rankStats == nil {
-		rankStats = stats
-	}
-	rank.SortHits(hits, common.GetSort(), rankStats, svc.Clock.Now().UnixMilli(), common.GetActiveWorkspaceId())
-	total := uint64(len(hits))
-	if offset > len(hits) {
-		offset = len(hits)
-	}
-	pageEnd := min(offset+limit, len(hits))
-	hasMore := pageEnd < len(hits)
-	nextCursor := ""
-	if hasMore {
-		nextCursor = rank.EncodeWorkerCursor(pageEnd)
-	}
-	if !stream.SendHits(hits[offset:pageEnd]) {
-		return
-	}
-	stream.SendEnd(&leapmuxv1.SearchStreamEnd{
-		Complete:       true,
-		HasMore:        hasMore,
-		NextCursor:     nextCursor,
-		TotalEstimated: total,
-		CorpusStats:    stats,
-	})
+	sendRankedSearchPage(stream, common, hits, stats, svc.Clock.Now().UnixMilli(), meta.offset, meta.limit, nil)
 }
 
 func (svc *Service) collectSearchIndexStatus(ctx context.Context, caller channel.Caller) []*leapmuxv1.SearchIndexDomainStatus {
@@ -683,7 +603,8 @@ func (svc *Service) handleGetSearchIndexStatus(ctx context.Context, caller chann
 }
 
 func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.Caller, r *leapmuxv1.ManageSearchIndexRequest, sender channel.ResponseWriter) {
-	if r.GetAction() == leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_UNSPECIFIED {
+	action := r.GetAction()
+	if action == leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_UNSPECIFIED {
 		sendInvalidArgument(sender, "action is required")
 		return
 	}
@@ -692,8 +613,18 @@ func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.
 		return
 	}
 	_ = svc.ensureSearchOwnerReady(ctx, caller)
-	svc.Search.ownerMu.RLock()
-	defer svc.Search.ownerMu.RUnlock()
+
+	// REBUILD and CLEAR close and recreate SQLite handles, so acquire the
+	// exclusive write lock to serialize against concurrent search readers.
+	needsWriteLock := action == leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_REBUILD ||
+		action == leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_CLEAR
+	if needsWriteLock {
+		svc.Search.ownerMu.Lock()
+		defer svc.Search.ownerMu.Unlock()
+	} else {
+		svc.Search.ownerMu.RLock()
+		defer svc.Search.ownerMu.RUnlock()
+	}
 	if !svc.Search.owner.MatchesUser(caller.UserID) {
 		sendPermissionDenied(sender, workerOwnerDenial)
 		return
@@ -707,7 +638,7 @@ func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.
 		dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE
 
 	var err error
-	switch r.GetAction() {
+	switch action {
 	case leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_REBUILD:
 		if applyDoc && svc.Search.Docs != nil {
 			err = svc.Search.Docs.Rebuild(ctx)
@@ -745,6 +676,10 @@ func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.
 			err = svc.Search.Code.ForgetRoot(ctx, r.GetRootPath())
 		}
 	case leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_SET_QUOTAS:
+		if r.GetDocQuotaBytes() == 0 && r.GetCodeQuotaBytes() == 0 {
+			sendInvalidArgument(sender, "at least one of doc_quota_bytes or code_quota_bytes must be positive")
+			return
+		}
 		if r.GetDocQuotaBytes() > 0 && svc.Search.Docs != nil {
 			err = svc.Search.Docs.SetQuotaBytes(ctx, r.GetDocQuotaBytes())
 		}

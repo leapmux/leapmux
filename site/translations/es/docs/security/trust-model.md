@@ -3,7 +3,7 @@ title: "Modelo de confianza"
 description: "Qué puede ver y qué no un Hub de LeapMux, por qué el cifrado no protege de un Hub comprometido y a qué pueden acceder un agente, una pestaña y una máquina SSH."
 type: docs
 weight: 1
-source_blob: 8c12716bd87ba17a3992ccce078dd532ef377f63
+source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
 ---
 
 Esta página indica qué puede ver el Hub, frente a qué no protege el cifrado y a qué puede acceder un agente. El Hub es el servidor situado entre su aplicación y sus máquinas. La página de inicio de LeapMux lo llama servidor de retransmisión.
@@ -64,9 +64,9 @@ Este cifrado protege los títulos y la memoria compartida frente a un Hub que so
 
 ### Índices de búsqueda locales en un Worker {#local-search-indexes-on-a-worker}
 
-Cada Worker mantiene dos archivos de índice SQLite locales y descartables en su directorio de datos con permisos de archivo `0600`: `search.db` (chats, artefactos, memoria compartida, revisiones y automatizaciones) y `search-code.db` (código de espacios de trabajo). El Hub nunca recibe consultas de búsqueda, resultados ni contenido de los índices en texto plano; todas las llamadas RPC de búsqueda viajan por el canal cifrado de extremo a extremo entre la aplicación o la CLI y cada Worker.
+Cada Worker mantiene dos archivos de índice SQLite locales y descartables en su directorio de datos con permisos de archivo `0600`: `search.db` (chats y artefactos) y `search-code.db` (código de espacios de trabajo). La búsqueda en la memoria compartida, los borradores de comentarios de revisión y las automatizaciones se realiza directamente en cada Worker sin escribir ese contenido en `search.db`. El Hub nunca recibe consultas de búsqueda, resultados ni contenido de los índices en texto plano; todas las llamadas RPC de búsqueda viajan por el canal cifrado de extremo a extremo entre la aplicación o la CLI y cada Worker.
 
-- **Borrado físico:** Cuando usted elimina o purga un chat, un artefacto, una entrada de memoria o un comentario de revisión, o cuando ejecuta **Clear Search Data…**, el Worker elimina las filas indexadas, vacía las tablas de vocabulario, optimiza el índice FTS5 y realiza un checkpoint del WAL para que no queden bytes eliminados en `search.db` ni en `search.db-wal`.
+- **Borrado físico:** Cuando usted elimina o purga un chat o un artefacto, o cuando ejecuta **Clear Search Data…**, el Worker elimina las filas indexadas, vacía las tablas de vocabulario, optimiza el índice FTS5 y realiza un checkpoint del WAL para que no queden bytes eliminados en `search.db` ni en `search.db-wal`.
 - **Restablecimiento por cambio de propietario:** Si un Worker se vuelve a registrar en otra cuenta, el Worker detecta el cambio de propietario, elimina ambos archivos de índice locales y los reconstruye para el nuevo propietario.
 
 ## Frente a qué no protege el cifrado {#what-the-encryption-does-not-protect-you-from}

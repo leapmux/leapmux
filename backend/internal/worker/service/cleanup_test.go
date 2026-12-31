@@ -771,10 +771,14 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 	require.NoError(t, err)
 
 	var scrubCalls int
+	var pruneCalls int
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
 		scrubCalls++
+	}, func(context.Context) {
+		pruneCalls++
 	})
 	assert.Equal(t, 1, scrubCalls, "deleting an expired closed agent must trigger search physical scrub")
+	assert.Equal(t, 1, pruneCalls, "cleanup must prune missing indexed code roots")
 
 	// 2. Expired standalone artifact family triggers search physical scrub.
 	_, err = svc.DB.ExecContext(ctx, `
@@ -793,7 +797,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
 		scrubCalls++
-	})
+	}, nil)
 	assert.Equal(t, 2, scrubCalls, "deleting an expired artifact family must trigger search physical scrub")
 	_, err = svc.Queries.GetArtifactFamilyOwner(ctx, gendb.GetArtifactFamilyOwnerParams{OwnerUserID: owner, ID: "fam-cleanup-exp"})
 	assert.ErrorIs(t, err, sql.ErrNoRows)
@@ -807,7 +811,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
 		scrubCalls++
-	})
+	}, nil)
 	assert.Equal(t, 3, scrubCalls, "deleting an expired artifact group must trigger search physical scrub")
 	var grpCount int
 	require.NoError(t, svc.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_groups WHERE id = 'grp-cleanup-exp'`).Scan(&grpCount))
@@ -819,6 +823,6 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 		VALUES ('grp-cleanup-nil', ?, 'grp-cleanup-nil', 0, '', 'Expired Nil Callback Group', 'summary', 0, ?, ?)`,
 		owner, expiredStr, expiredStr)
 	require.NoError(t, err)
-	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil)
-	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil)
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil, nil)
 }

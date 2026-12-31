@@ -3,10 +3,10 @@ title: "Búsqueda"
 description: "Busque en chats, código, artefactos, memoria compartida, borradores de comentarios de revisión y automatizaciones en sus máquinas, o texto en una pestaña."
 type: docs
 weight: 15
-source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
+source_blob: 8f8184b6f492cfbb966494a556dd38f076416755
 ---
 
-LeapMux indexa sus chats, el código de sus espacios de trabajo, los artefactos, la memoria compartida, los borradores de comentarios de revisión y las automatizaciones en cada Worker. Esta página explica cómo abrir la búsqueda global, acoplar el panel de búsqueda junto a sus tiles, buscar texto dentro de una pestaña, escribir filtros de consulta y gestionar los índices locales.
+LeapMux indexa sus chats, los artefactos y el código de sus espacios de trabajo en cada Worker, y busca directamente en la memoria compartida, los borradores de comentarios de revisión y las automatizaciones en cada Worker. Esta página explica cómo abrir la búsqueda global, acoplar el panel de búsqueda junto a sus tiles, buscar texto dentro de una pestaña, escribir filtros de consulta y gestionar los índices locales.
 
 ## Abrir la búsqueda global {#open-global-search}
 
@@ -40,7 +40,7 @@ Cada tipo de pestaña mantiene su propia barra Find y sus interruptores de coinc
 
 - **Chats:** Busca en todo el historial en el Worker, incluidos los mensajes que todavía no se han cargado en la vista de desplazamiento y las salidas contraídas de herramientas. Las marcas de coincidencia aparecen en el riel de desplazamiento y, al hacer clic en **Search Everywhere**, la consulta pasa a **Global Search**.
 - **Archivos:** Busca en todo el archivo en el Worker y resalta las coincidencias visibles. En archivos de más de 1 MiB, saltar a una coincidencia lejana carga una ventana con números de línea alrededor de esa coincidencia sin descargar el archivo completo.
-- **Artefactos:** Busca en las vistas previas renderizadas y en las vistas de texto o código fuente, incluido el texto UTF-8 válido guardado en artefactos binarios. Al abrir una revisión histórica desde **Global Search**, esa revisión exacta permanece anclada en lugar de saltar a la última revisión.
+- **Artefactos:** Busca en las vistas previas renderizadas y en las vistas de texto o código fuente, incluido el texto UTF-8 válido guardado en artefactos binarios. Al abrir una versión histórica desde **Global Search**, esa versión exacta permanece anclada en lugar de saltar a la última versión.
 - **Terminales:** Busca en el historial de desplazamiento (scrollback) y en el búfer visible de la terminal activa sin quitar el foco del campo Find.
 
 ## Sintaxis de consulta {#query-syntax}
@@ -55,7 +55,7 @@ Las palabras simples coinciden en todas las categorías indexadas. Añada operad
 | `in:` / `part:` | `in:tool_output`, `part:prompt` | Partes concretas del historial de un chat (`prompt`, `reply`, `thinking`, `plan`, `tool_call`, `tool_output`, `error`, `notification`) |
 | `is:closed` | `retryDelay is:closed` | Incluye los historiales de agentes cerrados que se conservan durante el periodo de retención de 7 días |
 | `is:archived` | `migration is:archived` | Incluye los espacios de trabajo y las pestañas archivados |
-| `versions:all` | `design versions:all` | Busca en todas las revisiones históricas de los artefactos, no solo en la última revisión |
+| `versions:all` | `design versions:all` | Busca en todas las versiones históricas de los artefactos, no solo en la última versión |
 | `path:` | `path:backend/internal/` | Archivos que coinciden con esa ruta o patrón glob |
 | `lang:` | `lang:go` | Archivos escritos en ese lenguaje |
 

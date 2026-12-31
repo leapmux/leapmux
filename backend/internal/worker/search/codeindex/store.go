@@ -5,12 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/fsnotify/fsnotify"
 	_ "modernc.org/sqlite"
 
@@ -139,8 +142,12 @@ type Store struct {
 	watchDone       chan struct{}
 
 	// Serializes background adaptive promotions.
-	promoteSem chan struct{}
-	promoting  sync.Map // canonical root -> struct{}
+	promoteSem     chan struct{}
+	promoteMu      sync.Mutex
+	promoteCancels map[string]context.CancelFunc
+	promoteDone    map[string]chan struct{}
+	promoteWG      sync.WaitGroup
+	clock          quartz.Clock
 }
 
 // NewStore constructs a codeindex Store rooted at <dataDir>/search/search-code.db.
@@ -154,7 +161,30 @@ func NewStore(dataDir string) *Store {
 		worktreeWatched: make(map[string]bool),
 		dirtyWorktree:   make(map[string]bool),
 		promoteSem:      make(chan struct{}, 1),
+		promoteCancels:  make(map[string]context.CancelFunc),
+		promoteDone:     make(map[string]chan struct{}),
+		clock:           quartz.NewReal(),
 	}
+}
+
+// SetClock overrides the clock used for LRU timestamps (primarily for tests).
+func (s *Store) SetClock(c quartz.Clock) {
+	if c == nil {
+		return
+	}
+	s.mu.Lock()
+	s.clock = c
+	s.mu.Unlock()
+}
+
+func (s *Store) now() time.Time {
+	s.mu.RLock()
+	c := s.clock
+	s.mu.RUnlock()
+	if c != nil {
+		return c.Now()
+	}
+	return time.Now()
 }
 
 // DBPath returns the path to search-code.db on disk.
@@ -219,7 +249,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 	}
 
 	if needRebuild {
-		removeCodeSQLiteFiles(s.dbPath)
+		_ = removeCodeSQLiteFiles(s.dbPath)
 	}
 	w, r, err := openCodeSQLite(ctx, s.dbPath)
 	if err != nil {
@@ -308,8 +338,20 @@ func openCodeSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, error
 		_ = f.Close()
 		_ = os.Chmod(dbPath, 0o600)
 	}
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=secure_delete(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=busy_timeout(5000)", dbPath)
-	writer, err := sql.Open("sqlite", dsn)
+	basePragmas := "_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=secure_delete(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=busy_timeout(5000)"
+	writerDSN := (&url.URL{
+		Scheme:   "file",
+		OmitHost: true,
+		Path:     filepath.ToSlash(dbPath),
+		RawQuery: basePragmas + "&_txlock=immediate",
+	}).String()
+	readerDSN := (&url.URL{
+		Scheme:   "file",
+		OmitHost: true,
+		Path:     filepath.ToSlash(dbPath),
+		RawQuery: basePragmas,
+	}).String()
+	writer, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open search-code.db writer: %w", err)
 	}
@@ -318,7 +360,7 @@ func openCodeSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, error
 		_ = writer.Close()
 		return nil, nil, fmt.Errorf("ping search-code.db writer: %w", err)
 	}
-	reader, err := sql.Open("sqlite", dsn)
+	reader, err := sql.Open("sqlite", readerDSN)
 	if err != nil {
 		_ = writer.Close()
 		return nil, nil, fmt.Errorf("open search-code.db reader: %w", err)
@@ -335,10 +377,13 @@ func openCodeSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, error
 	return writer, reader, nil
 }
 
-func removeCodeSQLiteFiles(dbPath string) {
+func removeCodeSQLiteFiles(dbPath string) error {
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Remove(dbPath + suffix)
+		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
+	return nil
 }
 
 func readCodeMeta(ctx context.Context, q interface {
@@ -371,12 +416,15 @@ func (s *Store) closeHandlesLocked() {
 
 // Close stops the Git metadata watcher and closes search-code.db handles.
 func (s *Store) Close() error {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	s.cancelAndWaitAllPromotions()
 	s.stopWatcher()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.closed = true
 	s.closeHandlesLocked()
 	return nil
 }
@@ -441,6 +489,7 @@ func (s *Store) Rebuild(ctx context.Context) error {
 }
 
 func (s *Store) resetCodeDB(ctx context.Context, pauseAfter bool) error {
+	s.cancelAndWaitAllPromotions()
 	s.stopWatcher()
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
@@ -456,7 +505,17 @@ func (s *Store) resetCodeDB(ctx context.Context, pauseAfter bool) error {
 	s.closeHandlesLocked()
 	s.mu.Unlock()
 
-	removeCodeSQLiteFiles(s.dbPath)
+	failReset := func(err error) error {
+		s.mu.Lock()
+		s.rebuilding = false
+		s.lastError = err.Error()
+		s.mu.Unlock()
+		return err
+	}
+
+	if err := removeCodeSQLiteFiles(s.dbPath); err != nil {
+		return failReset(err)
+	}
 
 	if owner == "" {
 		s.mu.Lock()
@@ -466,16 +525,16 @@ func (s *Store) resetCodeDB(ctx context.Context, pauseAfter bool) error {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(s.dbPath), 0o700); err != nil {
-		return err
+		return failReset(err)
 	}
 	w, r, err := openCodeSQLite(ctx, s.dbPath)
 	if err != nil {
-		return err
+		return failReset(err)
 	}
 	if err := initFreshCodeDB(ctx, w, owner, quota); err != nil {
 		_ = r.Close()
 		_ = w.Close()
-		return err
+		return failReset(err)
 	}
 	if pauseAfter {
 		_ = writeCodeMeta(ctx, w, "paused", "1")
@@ -494,7 +553,8 @@ func (s *Store) resetCodeDB(ctx context.Context, pauseAfter bool) error {
 // decrementing blob ref_counts and explicitly deleting zero-ref file_trigrams
 // and file_cjk_bigrams rows BEFORE deleting code_blobs/code_repos.
 func (s *Store) ForgetRoot(ctx context.Context, rootPath string) error {
-	canonRoot := pathutil.Canonicalize(rootPath)
+	canonRoot := pathutil.CanonicalizeAbsent(rootPath)
+	s.cancelAndWaitPromotion(canonRoot)
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	s.mu.RLock()
@@ -588,6 +648,44 @@ func forgetWorktreeTx(ctx context.Context, tx *sql.Tx, canonRoot string) error {
 	return nil
 }
 
+type blobFTSRef struct {
+	id     int64
+	hasCJK int
+}
+
+func deleteBlobFTSTx(ctx context.Context, tx *sql.Tx, blobs []blobFTSRef) error {
+	if len(blobs) == 0 {
+		return nil
+	}
+	allIDs := make([]int64, 0, len(blobs))
+	var cjkIDs []int64
+	for _, b := range blobs {
+		allIDs = append(allIDs, b.id)
+		if b.hasCJK != 0 {
+			cjkIDs = append(cjkIDs, b.id)
+		}
+	}
+	deleteByRowIDs := func(table string, ids []int64) error {
+		for start := 0; start < len(ids); start += 500 {
+			end := min(start+500, len(ids))
+			chunk := ids[start:end]
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+			args := make([]any, len(chunk))
+			for i, id := range chunk {
+				args[i] = id
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE rowid IN (`+ph+`)`, args...); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := deleteByRowIDs("file_trigrams", allIDs); err != nil {
+		return err
+	}
+	return deleteByRowIDs("file_cjk_bigrams", cjkIDs)
+}
+
 // gcUnreferencedBlobsTx explicitly deletes FTS5 postings in file_trigrams and
 // file_cjk_bigrams BEFORE deleting zero-ref rows from code_blobs.
 func gcUnreferencedBlobsTx(ctx context.Context, tx *sql.Tx) error {
@@ -595,13 +693,9 @@ func gcUnreferencedBlobsTx(ctx context.Context, tx *sql.Tx) error {
 	if err != nil {
 		return err
 	}
-	type deadBlob struct {
-		id     int64
-		hasCJK int
-	}
-	var dead []deadBlob
+	var dead []blobFTSRef
 	for rows.Next() {
-		var b deadBlob
+		var b blobFTSRef
 		if err := rows.Scan(&b.id, &b.hasCJK); err != nil {
 			_ = rows.Close()
 			return err
@@ -613,17 +707,21 @@ func gcUnreferencedBlobsTx(ctx context.Context, tx *sql.Tx) error {
 		return err
 	}
 	_ = rows.Close()
-
-	for _, b := range dead {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM file_trigrams WHERE rowid = ?`, b.id); err != nil {
-			return err
+	if len(dead) == 0 {
+		return nil
+	}
+	if err := deleteBlobFTSTx(ctx, tx, dead); err != nil {
+		return err
+	}
+	for start := 0; start < len(dead); start += 500 {
+		end := min(start+500, len(dead))
+		chunk := dead[start:end]
+		ph := strings.TrimSuffix(strings.Repeat("?,", len(chunk)), ",")
+		args := make([]any, len(chunk))
+		for i, b := range chunk {
+			args[i] = b.id
 		}
-		if b.hasCJK != 0 {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM file_cjk_bigrams WHERE rowid = ?`, b.id); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM code_blobs WHERE blob_id = ?`, b.id); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM code_blobs WHERE blob_id IN (`+ph+`)`, args...); err != nil {
 			return err
 		}
 	}
@@ -638,13 +736,9 @@ func deleteRepoWithFTSTx(ctx context.Context, tx *sql.Tx, repoID int64) error {
 	if err != nil {
 		return err
 	}
-	type blobInfo struct {
-		id     int64
-		hasCJK int
-	}
-	var blobs []blobInfo
+	var blobs []blobFTSRef
 	for rows.Next() {
-		var b blobInfo
+		var b blobFTSRef
 		if err := rows.Scan(&b.id, &b.hasCJK); err != nil {
 			_ = rows.Close()
 			return err
@@ -657,15 +751,8 @@ func deleteRepoWithFTSTx(ctx context.Context, tx *sql.Tx, repoID int64) error {
 	}
 	_ = rows.Close()
 
-	for _, b := range blobs {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM file_trigrams WHERE rowid = ?`, b.id); err != nil {
-			return err
-		}
-		if b.hasCJK != 0 {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM file_cjk_bigrams WHERE rowid = ?`, b.id); err != nil {
-				return err
-			}
-		}
+	if err := deleteBlobFTSTx(ctx, tx, blobs); err != nil {
+		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM code_entries WHERE repo_id = ?`, repoID); err != nil {
 		return err
@@ -681,15 +768,19 @@ func (s *Store) evictToQuotaLocked(ctx context.Context, w *sql.DB, quotaBytes ui
 	if s.diskBytes() <= quotaBytes {
 		return nil
 	}
-	rows, err := w.QueryContext(ctx, `SELECT repo_id FROM code_repos ORDER BY last_used_ms ASC`)
+	type evictCandidate struct {
+		repoID      int64
+		approxBytes uint64
+	}
+	rows, err := w.QueryContext(ctx, `SELECT repo_id, MAX(0, approx_bytes) FROM code_repos ORDER BY last_used_ms ASC`)
 	if err != nil {
 		return err
 	}
-	var repoIDs []int64
+	var candidates []evictCandidate
 	for rows.Next() {
-		var rid int64
-		if rows.Scan(&rid) == nil {
-			repoIDs = append(repoIDs, rid)
+		var c evictCandidate
+		if rows.Scan(&c.repoID, &c.approxBytes) == nil {
+			candidates = append(candidates, c)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -698,22 +789,71 @@ func (s *Store) evictToQuotaLocked(ctx context.Context, w *sql.DB, quotaBytes ui
 	}
 	_ = rows.Close()
 
-	for _, rid := range repoIDs {
-		if s.diskBytes() <= quotaBytes {
-			break
+	idx := 0
+	for idx < len(candidates) && s.diskBytes() > quotaBytes {
+		excess := s.diskBytes() - quotaBytes
+		var batch []evictCandidate
+		var estReclaimed uint64
+		for idx < len(candidates) {
+			c := candidates[idx]
+			idx++
+			batch = append(batch, c)
+			estReclaimed += c.approxBytes
+			// Stop batching once estimated reclaimed raw bytes cover the excess
+			// (always evict at least one repo per reclaim pass).
+			if estReclaimed >= excess {
+				break
+			}
 		}
+
 		tx, err := w.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
-		if err := deleteRepoWithFTSTx(ctx, tx, rid); err != nil {
-			_ = tx.Rollback()
-			return err
+		var evictedWorktrees []string
+		for _, c := range batch {
+			wtRows, wtErr := tx.QueryContext(ctx, `SELECT DISTINCT worktree FROM code_entries WHERE repo_id = ?`, c.repoID)
+			if wtErr != nil {
+				_ = tx.Rollback()
+				return wtErr
+			}
+			for wtRows.Next() {
+				var wt string
+				if wtRows.Scan(&wt) == nil && wt != "" {
+					evictedWorktrees = append(evictedWorktrees, wt)
+				}
+			}
+			_ = wtRows.Err()
+			_ = wtRows.Close()
+
+			if err := deleteRepoWithFTSTx(ctx, tx, c.repoID); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
 		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		for _, wt := range evictedWorktrees {
+			s.unwatchWorktree(wt)
+		}
 		s.reclaimCodeDBSpace(ctx, w, quotaBytes)
+	}
+	return nil
+}
+
+// PruneMissingRoots removes any indexed worktrees whose directories no longer
+// exist on disk so deleted worktrees release both SQLite storage and watches.
+func (s *Store) PruneMissingRoots(ctx context.Context) error {
+	for _, root := range s.ListIndexedWorktrees(ctx) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, err := os.Stat(root); errors.Is(err, os.ErrNotExist) {
+			if err := s.ForgetRoot(ctx, root); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }

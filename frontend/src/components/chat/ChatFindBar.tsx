@@ -1,12 +1,7 @@
 import type { FindMatcherOptions } from '~/lib/search/documentHighlights'
-import ArrowDown from 'lucide-solid/icons/arrow-down'
-import ArrowUp from 'lucide-solid/icons/arrow-up'
-import Search from 'lucide-solid/icons/search'
-import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { collectSearchStream, streamSearchTranscripts } from '~/api/workerSearch'
-import { Icon } from '~/components/common/Icon'
-import { Tooltip } from '~/components/common/Tooltip'
+import { PaneFindBar, paneFindBarTextActionButton } from '~/components/common/PaneFindBar'
 import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import {
   SearchCaseMode,
@@ -15,7 +10,6 @@ import {
 } from '~/generated/proto/leapmux/v1/search_pb'
 import { buildFindMatcher } from '~/lib/search/documentHighlights'
 import { searchStore } from '~/stores/search.store'
-import * as styles from './ChatFindBar.css'
 
 export interface ChatFindMatch {
   readonly seq: bigint
@@ -35,6 +29,7 @@ export interface ChatFindBarProps {
   readonly workerId: string
   readonly agentId: string
   readonly initialQuery?: string | undefined
+  readonly focusNonce?: number | undefined
   /** Optional live in-memory tail messages merged with backend MATCH_LOCATIONS. */
   readonly liveMessages?: (() => readonly ChatFindLiveMessage[]) | undefined
   readonly onMatchesChange?: ((seqs: readonly bigint[], activeSeq: bigint | undefined, query: string, opts: FindMatcherOptions) => void) | undefined
@@ -42,6 +37,10 @@ export interface ChatFindBarProps {
   readonly onSearchEverywhere?: ((query: string) => void) | undefined
   readonly onClose: () => void
   readonly streamFn?: typeof streamSearchTranscripts | undefined
+}
+
+function matchKey(m: Pick<ChatFindMatch, 'seq' | 'partId'>): string {
+  return `${m.seq.toString()}:${m.partId}`
 }
 
 export function ChatFindBar(props: ChatFindBarProps) {
@@ -54,9 +53,10 @@ export function ChatFindBar(props: ChatFindBarProps) {
   const [activeIndex, setActiveIndex] = createSignal(-1)
   const [loading, setLoading] = createSignal(false)
 
-  let inputEl: HTMLInputElement | undefined
   let activeAbort: AbortController | null = null
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
+  let userStepped = false
+  let lastPublishedKey: string | null = null
 
   const matcherOptions = createMemo<FindMatcherOptions>(() => ({
     caseSensitive: caseSensitive(),
@@ -64,10 +64,22 @@ export function ChatFindBar(props: ChatFindBarProps) {
     regex: regexMode(),
   }))
 
-  onMount(() => {
-    inputEl?.focus()
-    inputEl?.select()
+  const matchSeqs = createMemo(() => {
+    const out: bigint[] = []
+    let prev: bigint | undefined
+    for (const m of matches()) {
+      if (m.seq !== prev) {
+        out.push(m.seq)
+        prev = m.seq
+      }
+    }
+    return out
   })
+
+  createEffect(on(() => [props.initialQuery, props.focusNonce] as const, ([nextQuery]) => {
+    if (nextQuery !== undefined && nextQuery !== query())
+      setQuery(nextQuery)
+  }, { defer: true }))
 
   const cancelRun = (): void => {
     if (debounceTimer !== null) {
@@ -87,9 +99,11 @@ export function ChatFindBar(props: ChatFindBarProps) {
   const runSearch = async (q: string, opts: FindMatcherOptions): Promise<void> => {
     cancelRun()
     const trimmed = q.trim()
+    userStepped = false
+    lastPublishedKey = null
+    setActiveIndex(-1)
     if (!trimmed) {
       setMatches([])
-      setActiveIndex(-1)
       setLoading(false)
       props.onMatchesChange?.([], undefined, '', opts)
       return
@@ -99,7 +113,8 @@ export function ChatFindBar(props: ChatFindBarProps) {
     activeAbort = abortCtrl
     setLoading(true)
 
-    const mergedBySeq = new Map<bigint, ChatFindMatch>()
+    const mergedByKey = new Map<string, ChatFindMatch>()
+    const authoritativeSeqs = new Set<bigint>()
 
     // Merge live in-memory tail immediately for 0 ms feedback on brand-new messages.
     const matcher = buildFindMatcher(trimmed, opts)
@@ -107,39 +122,51 @@ export function ChatFindBar(props: ChatFindBarProps) {
       for (const msg of props.liveMessages()) {
         const hits = matcher(msg.text)
         if (hits.length > 0) {
-          mergedBySeq.set(msg.seq, {
+          const item: ChatFindMatch = {
             seq: msg.seq,
             messageId: msg.id,
             partId: '',
             partField: 'reply',
             matchCount: hits.length,
-          })
+          }
+          mergedByKey.set(matchKey(item), item)
         }
       }
     }
 
-    const publish = (selectFirstIfUnset: boolean): void => {
+    const publish = (): void => {
       if (abortCtrl.signal.aborted)
         return
-      const sorted = [...mergedBySeq.values()].sort((a, b) => (a.seq < b.seq ? -1 : a.seq > b.seq ? 1 : 0))
+      const sorted = [...mergedByKey.values()].sort((a, b) => {
+        if (a.seq !== b.seq)
+          return a.seq < b.seq ? -1 : 1
+        return a.partId < b.partId ? -1 : a.partId > b.partId ? 1 : 0
+      })
       setMatches(sorted)
-      let idx = activeIndex()
-      if (sorted.length === 0) {
-        idx = -1
-      }
-      else if (selectFirstIfUnset || idx < 0 || idx >= sorted.length) {
-        idx = 0
+
+      let idx = -1
+      if (sorted.length > 0) {
+        if (userStepped && lastPublishedKey) {
+          const foundIdx = sorted.findIndex(m => matchKey(m) === lastPublishedKey)
+          idx = foundIdx >= 0 ? foundIdx : 0
+        }
+        else {
+          idx = 0
+        }
       }
       setActiveIndex(idx)
       const active = idx >= 0 ? sorted[idx] : undefined
-      props.onMatchesChange?.(sorted.map(m => m.seq), active?.seq, trimmed, opts)
-      if (selectFirstIfUnset && active) {
+      const nextKey = active ? matchKey(active) : null
+      const activeChanged = nextKey !== lastPublishedKey
+      lastPublishedKey = nextKey
+      props.onMatchesChange?.(matchSeqs(), active?.seq, trimmed, opts)
+      if (active && activeChanged && !userStepped) {
         props.onNavigateMatch(active, trimmed, opts)
       }
     }
 
-    if (mergedBySeq.size > 0) {
-      publish(true)
+    if (mergedByKey.size > 0) {
+      publish()
     }
 
     try {
@@ -158,6 +185,8 @@ export function ChatFindBar(props: ChatFindBarProps) {
             limit: 500,
           },
           agentIds: [props.agentId],
+          includeArchived: true,
+          includeClosed: true,
         },
         abortCtrl.signal,
       )
@@ -168,21 +197,27 @@ export function ChatFindBar(props: ChatFindBarProps) {
             if (abortCtrl.signal.aborted)
               return
             for (const loc of locs) {
-              mergedBySeq.set(loc.seq, {
+              if (!authoritativeSeqs.has(loc.seq)) {
+                authoritativeSeqs.add(loc.seq)
+                // Remove provisional live-tail placeholder once authoritative Worker locations arrive for this seq.
+                mergedByKey.delete(`${loc.seq.toString()}:`)
+              }
+              const item: ChatFindMatch = {
                 seq: loc.seq,
                 messageId: loc.messageId,
                 partId: loc.partId,
                 partField: loc.partField,
                 matchCount: Math.max(1, loc.matchCount),
-              })
+              }
+              mergedByKey.set(matchKey(item), item)
             }
-            publish(activeIndex() < 0)
+            publish()
           },
         },
         abortCtrl.signal,
       )
       if (!abortCtrl.signal.aborted) {
-        publish(activeIndex() < 0 && mergedBySeq.size > 0)
+        publish()
       }
     }
     catch {
@@ -216,30 +251,17 @@ export function ChatFindBar(props: ChatFindBarProps) {
     const list = matches()
     if (list.length === 0)
       return
+    userStepped = true
     const cur = activeIndex()
     const next = cur < 0
       ? (delta > 0 ? 0 : list.length - 1)
       : (cur + delta + list.length) % list.length
     setActiveIndex(next)
     const target = list[next]!
+    lastPublishedKey = matchKey(target)
     const opts = matcherOptions()
-    props.onMatchesChange?.(list.map(m => m.seq), target.seq, query().trim(), opts)
+    props.onMatchesChange?.(matchSeqs(), target.seq, query().trim(), opts)
     props.onNavigateMatch(target, query().trim(), opts)
-  }
-
-  const handleKeyDown = (e: KeyboardEvent): void => {
-    if (composing())
-      return
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      props.onClose()
-      return
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      step(e.shiftKey ? -1 : 1)
-    }
   }
 
   const countLabel = createMemo(() => {
@@ -254,128 +276,42 @@ export function ChatFindBar(props: ChatFindBarProps) {
   })
 
   return (
-    <div
-      class={styles.findBar}
-      role="search"
-      aria-label="Find in Chat"
-      data-testid="chat-find-bar"
-    >
-      <div class={styles.inputGroup}>
-        <Icon icon={Search} size="xs" />
-        <input
-          ref={inputEl}
-          type="text"
-          class={styles.input}
-          data-testid="chat-find-input"
-          placeholder="Find in Chat…"
-          aria-label="Find in Chat"
-          value={query()}
-          onInput={e => setQuery(e.currentTarget.value)}
-          onCompositionStart={() => setComposing(true)}
-          onCompositionEnd={(e) => {
-            setComposing(false)
-            setQuery(e.currentTarget.value)
-          }}
-          onKeyDown={handleKeyDown}
-        />
-        <span class={styles.countBadge} data-testid="chat-find-count">
-          {countLabel()}
-        </span>
-      </div>
-
-      <div class={styles.toggleGroup}>
-        <Tooltip text="Match Case" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            classList={{ [styles.toggleButtonActive]: caseSensitive() }}
-            data-testid="chat-find-case"
-            aria-pressed={caseSensitive()}
-            onClick={() => setCaseSensitive(v => !v)}
-          >
-            Aa
-          </button>
-        </Tooltip>
-        <Tooltip text="Match Whole Word" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            classList={{ [styles.toggleButtonActive]: wholeWord() }}
-            data-testid="chat-find-word"
-            aria-pressed={wholeWord()}
-            onClick={() => setWholeWord(v => !v)}
-          >
-            ab
-          </button>
-        </Tooltip>
-        <Tooltip text="Use Regular Expression" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            classList={{ [styles.toggleButtonActive]: regexMode() }}
-            data-testid="chat-find-regex"
-            aria-pressed={regexMode()}
-            onClick={() => setRegexMode(v => !v)}
-          >
-            .*
-          </button>
-        </Tooltip>
-      </div>
-
-      <span class={styles.divider} aria-hidden="true" />
-
-      <div class={styles.toggleGroup}>
-        <Tooltip text="Previous Match" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            data-testid="chat-find-prev"
-            disabled={matches().length === 0}
-            onClick={() => step(-1)}
-          >
-            <Icon icon={ArrowUp} size="xs" />
-          </button>
-        </Tooltip>
-        <Tooltip text="Next Match" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            data-testid="chat-find-next"
-            disabled={matches().length === 0}
-            onClick={() => step(1)}
-          >
-            <Icon icon={ArrowDown} size="xs" />
-          </button>
-        </Tooltip>
-      </div>
-
-      <span class={styles.divider} aria-hidden="true" />
-
-      <button
-        type="button"
-        class={styles.textActionButton}
-        data-testid="chat-find-search-everywhere"
-        onClick={() => {
-          const q = query().trim()
-          if (props.onSearchEverywhere)
-            props.onSearchEverywhere(q)
-          else
-            searchStore.openDialog(q)
-        }}
-      >
-        Search Everywhere
-      </button>
-
-      <Tooltip text="Close Find" ariaLabel>
+    <PaneFindBar
+      testIdPrefix="chat-find"
+      ariaLabel="Find in Chat"
+      placeholder="Find in Chat…"
+      sticky
+      focusNonce={props.focusNonce}
+      query={query()}
+      onQueryChange={setQuery}
+      onComposingChange={setComposing}
+      countLabel={countLabel()}
+      caseSensitive={caseSensitive()}
+      onToggleCaseSensitive={() => setCaseSensitive(v => !v)}
+      wholeWord={wholeWord()}
+      onToggleWholeWord={() => setWholeWord(v => !v)}
+      regexMode={regexMode()}
+      onToggleRegexMode={() => setRegexMode(v => !v)}
+      hasMatches={matches().length > 0}
+      onPrevious={() => step(-1)}
+      onNext={() => step(1)}
+      onClose={props.onClose}
+      extraAction={(
         <button
           type="button"
-          class={styles.toggleButton}
-          data-testid="chat-find-close"
-          onClick={() => props.onClose()}
+          class={paneFindBarTextActionButton}
+          data-testid="chat-find-search-everywhere"
+          onClick={() => {
+            const q = query().trim()
+            if (props.onSearchEverywhere)
+              props.onSearchEverywhere(q)
+            else
+              searchStore.openDialog(q)
+          }}
         >
-          <Icon icon={X} size="xs" />
+          Search Everywhere
         </button>
-      </Tooltip>
-    </div>
+      )}
+    />
   )
 }

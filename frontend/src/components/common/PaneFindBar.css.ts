@@ -1,9 +1,6 @@
 import { style } from '@vanilla-extract/css'
 
 export const findBar = style({
-  position: 'sticky',
-  top: 'var(--space-2)',
-  zIndex: 14,
   display: 'flex',
   alignItems: 'center',
   gap: 'var(--space-1)',
@@ -11,10 +8,17 @@ export const findBar = style({
   margin: 'var(--space-2) var(--space-3) 0',
   padding: 'var(--space-1) var(--space-2)',
   borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--card)',
+  backgroundColor: 'var(--overlay-surface)',
+  WebkitBackdropFilter: 'var(--overlay-backdrop)',
+  backdropFilter: 'var(--overlay-backdrop)',
   border: '1px solid var(--overlay-border)',
-  boxShadow: 'var(--shadow-medium)',
-  backdropFilter: 'blur(12px)',
+  boxShadow: 'var(--overlay-shadow)',
+})
+
+export const findBarSticky = style({
+  position: 'sticky',
+  top: 'var(--space-2)',
+  zIndex: 14,
 })
 
 export const inputGroup = style({

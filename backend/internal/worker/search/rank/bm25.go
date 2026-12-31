@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 )
 
 const (
@@ -115,10 +115,8 @@ func ScoreBM25(hit *leapmuxv1.SearchHit, globalStats *leapmuxv1.SearchCorpusStat
 		if df < 0 {
 			df = 0
 		}
-		if df > n {
-			n = df
-		}
-		idf := math.Log(1.0 + (n-df+0.5)/(df+0.5))
+		effN := max(n, df)
+		idf := math.Log(1.0 + (effN-df+0.5)/(df+0.5))
 		denom := tf + bm25K1*(1.0-bm25B+bm25B*(dl/avgDL))
 		bm25 += idf * (tf * (bm25K1 + 1.0)) / denom
 	}
@@ -158,17 +156,34 @@ func ScoreBM25(hit *leapmuxv1.SearchHit, globalStats *leapmuxv1.SearchCorpusStat
 	if stats.GetExactPhrase() {
 		score *= 1.25
 	}
-	if stats.GetWorkspaceMatch() || (activeWorkspaceID != "" && hit.GetChat().GetWorkspaceId() == activeWorkspaceID) {
+	if stats.GetWorkspaceMatch() || (activeWorkspaceID != "" && hitWorkspaceID(hit) == activeWorkspaceID) {
 		score *= 1.15
 	}
 	score += recencyBonus(hit.GetTimestampMs(), nowMs)
 	return score
 }
 
-// ScoreCodeHit computes a deterministic non-IDF score for a CODE hit using
-// exact filename/path match, identifier boundary match, match density, active
-// workspace boost, and recency.
-func ScoreCodeHit(relPath, lineText, queryText string, matchStart, matchEnd int, totalInFile uint32, workspaceMatch bool, mtimeMs, nowMs int64) float64 {
+func hitWorkspaceID(hit *leapmuxv1.SearchHit) string {
+	if hit == nil {
+		return ""
+	}
+	if c := hit.GetChat(); c != nil {
+		return c.GetWorkspaceId()
+	}
+	if r := hit.GetReview(); r != nil {
+		return r.GetWorkspaceId()
+	}
+	if a := hit.GetAutomation(); a != nil {
+		return a.GetWorkspaceId()
+	}
+	return ""
+}
+
+// ScoreCodeHit computes a deterministic non-IDF base score for a CODE hit using
+// exact filename/path match, identifier boundary match, match density, and
+// recency. Active-workspace boosting is applied once by ScoreHit via
+// Stats.WorkspaceMatch.
+func ScoreCodeHit(relPath, lineText, queryText string, matchStart, matchEnd int, totalInFile uint32, mtimeMs, nowMs int64) float64 {
 	score := 10.0
 	lowerQ := strings.ToLower(strings.TrimSpace(queryText))
 	lowerRel := strings.ToLower(relPath)
@@ -186,7 +201,7 @@ func ScoreCodeHit(relPath, lineText, queryText string, matchStart, matchEnd int,
 
 	// Identifier boundary bonus (whole word or symbol boundary).
 	if matchStart >= 0 && matchEnd > matchStart && matchEnd <= len(lineText) {
-		if isIdentBoundary(lineText, matchStart, matchEnd) {
+		if analyze.IsWordBoundary(lineText, matchStart, matchEnd) {
 			score += 3.0
 		}
 		if queryText != "" && lineText[matchStart:matchEnd] == queryText {
@@ -198,30 +213,8 @@ func ScoreCodeHit(relPath, lineText, queryText string, matchStart, matchEnd int,
 	if totalInFile > 1 {
 		score += math.Min(3.0, math.Log2(float64(totalInFile)))
 	}
-	if workspaceMatch {
-		score *= 1.15
-	}
 	score += recencyBonus(mtimeMs, nowMs)
 	return score
-}
-
-func isIdentBoundary(s string, start, end int) bool {
-	isIdent := func(r rune) bool {
-		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
-	}
-	if start > 0 {
-		r, _ := utf8.DecodeLastRuneInString(s[:start])
-		if isIdent(r) {
-			return false
-		}
-	}
-	if end < len(s) {
-		r, _ := utf8.DecodeRuneInString(s[end:])
-		if isIdent(r) {
-			return false
-		}
-	}
-	return true
 }
 
 func recencyBonus(tsMs, nowMs int64) float64 {
@@ -287,12 +280,11 @@ func sortHitsWithStats(hits []*leapmuxv1.SearchHit, sortMode leapmuxv1.SearchSor
 				return c
 			}
 		default: // SEARCH_SORT_BEST
-			sa, sb := scores[a], scores[b]
-			if math.Abs(sa-sb) > 1e-9 {
-				if sb > sa {
-					return 1
-				}
-				return -1
+			// Quantize to 1e-9 so comparison is a strict weak ordering without float noise.
+			qa := math.Round(scores[a] * 1e9)
+			qb := math.Round(scores[b] * 1e9)
+			if c := cmp.Compare(qb, qa); c != 0 {
+				return c
 			}
 		}
 		// Deterministic tie-breakers: timestamp DESC, worker_id ASC, hit_id ASC.
@@ -343,18 +335,31 @@ func DecodeWorkerCursor(raw string) (int, error) {
 	return c.Offset, nil
 }
 
-// CompositeCursor stores per-Worker cursors and frozen global_corpus_stats across pages.
+// CompositeCursor stores per-Worker cursors, exhausted Worker IDs, and frozen
+// global_corpus_stats across pages.
 type CompositeCursor struct {
-	WorkerCursors map[string]string `json:"w,omitempty"`
-	DocCount      uint64            `json:"n,omitempty"`
-	TotalTokenLen uint64            `json:"l,omitempty"`
-	DocFreqs      map[string]uint32 `json:"df,omitempty"`
+	WorkerCursors    map[string]string `json:"w,omitempty"`
+	ExhaustedWorkers []string          `json:"x,omitempty"`
+	DocCount         uint64            `json:"n,omitempty"`
+	TotalTokenLen    uint64            `json:"l,omitempty"`
+	DocFreqs         map[string]uint32 `json:"df,omitempty"`
 }
 
 // EncodeCompositeCursor serializes per-Worker cursors and global corpus stats.
 func EncodeCompositeCursor(workerCursors map[string]string, globalStats *leapmuxv1.SearchCorpusStats) string {
+	return EncodeCompositeCursorWithExhausted(workerCursors, nil, globalStats)
+}
+
+// EncodeCompositeCursorWithExhausted serializes per-Worker cursors, exhausted
+// Worker IDs (which must not be re-queried on later pages), and global corpus stats.
+func EncodeCompositeCursorWithExhausted(workerCursors map[string]string, exhaustedWorkers []string, globalStats *leapmuxv1.SearchCorpusStats) string {
 	c := CompositeCursor{
 		WorkerCursors: workerCursors,
+	}
+	if len(exhaustedWorkers) > 0 {
+		ex := slices.Clone(exhaustedWorkers)
+		slices.Sort(ex)
+		c.ExhaustedWorkers = slices.Compact(ex)
 	}
 	if globalStats != nil {
 		c.DocCount = globalStats.GetDocCount()
@@ -372,16 +377,32 @@ func EncodeCompositeCursor(workerCursors map[string]string, globalStats *leapmux
 
 // DecodeCompositeCursor parses a composite multi-Worker cursor.
 func DecodeCompositeCursor(raw string) (map[string]string, *leapmuxv1.SearchCorpusStats, error) {
+	cursors, _, stats, err := DecodeCompositeCursorWithExhausted(raw)
+	return cursors, stats, err
+}
+
+// DecodeCompositeCursorWithExhausted parses a composite multi-Worker cursor
+// along with any exhausted Worker IDs.
+func DecodeCompositeCursorWithExhausted(raw string) (map[string]string, map[string]bool, *leapmuxv1.SearchCorpusStats, error) {
 	if strings.TrimSpace(raw) == "" {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	decoded, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil {
-		return nil, nil, fmt.Errorf("invalid composite cursor: %w", err)
+		return nil, nil, nil, fmt.Errorf("invalid composite cursor: %w", err)
 	}
 	var c CompositeCursor
 	if err := json.Unmarshal(decoded, &c); err != nil {
-		return nil, nil, fmt.Errorf("invalid composite cursor: %w", err)
+		return nil, nil, nil, fmt.Errorf("invalid composite cursor: %w", err)
+	}
+	var exhausted map[string]bool
+	if len(c.ExhaustedWorkers) > 0 {
+		exhausted = make(map[string]bool, len(c.ExhaustedWorkers))
+		for _, wid := range c.ExhaustedWorkers {
+			if wid != "" {
+				exhausted[wid] = true
+			}
+		}
 	}
 	var stats *leapmuxv1.SearchCorpusStats
 	if c.DocCount > 0 || c.TotalTokenLen > 0 || len(c.DocFreqs) > 0 {
@@ -401,5 +422,73 @@ func DecodeCompositeCursor(raw string) (map[string]string, *leapmuxv1.SearchCorp
 			})
 		}
 	}
-	return c.WorkerCursors, stats, nil
+	return c.WorkerCursors, exhausted, stats, nil
+}
+
+// MultiDomainCursor stores per-domain composite cursors and exhausted domain
+// IDs for lossless multi-domain CLI pagination.
+type MultiDomainCursor struct {
+	Domains          map[string]string `json:"d,omitempty"`
+	ExhaustedDomains []string          `json:"ex,omitempty"`
+}
+
+// EncodeMultiDomainCursor serializes per-domain cursors and exhausted domains.
+func EncodeMultiDomainCursor(domainCursors map[leapmuxv1.SearchDomain]string, exhaustedDomains []leapmuxv1.SearchDomain) string {
+	mc := MultiDomainCursor{
+		Domains: make(map[string]string, len(domainCursors)),
+	}
+	for dom, cur := range domainCursors {
+		if cur != "" {
+			mc.Domains[dom.String()] = cur
+		}
+	}
+	if len(exhaustedDomains) > 0 {
+		ex := make([]string, 0, len(exhaustedDomains))
+		for _, dom := range exhaustedDomains {
+			ex = append(ex, dom.String())
+		}
+		slices.Sort(ex)
+		mc.ExhaustedDomains = slices.Compact(ex)
+	}
+	raw, _ := json.Marshal(mc)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+// DecodeMultiDomainCursor parses a multi-domain cursor. If raw is a legacy
+// single-domain CompositeCursor (no "d" or "ex" keys), isMulti is false so
+// single-domain callers continue to work transparently.
+func DecodeMultiDomainCursor(raw string) (map[leapmuxv1.SearchDomain]string, map[leapmuxv1.SearchDomain]bool, bool, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil, false, nil
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("invalid multi-domain cursor: %w", err)
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(decoded, &probe); err != nil {
+		return nil, nil, false, fmt.Errorf("invalid multi-domain cursor: %w", err)
+	}
+	_, hasD := probe["d"]
+	_, hasEx := probe["ex"]
+	if !hasD && !hasEx {
+		return nil, nil, false, nil
+	}
+	var mc MultiDomainCursor
+	if err := json.Unmarshal(decoded, &mc); err != nil {
+		return nil, nil, false, fmt.Errorf("invalid multi-domain cursor: %w", err)
+	}
+	outCursors := make(map[leapmuxv1.SearchDomain]string, len(mc.Domains))
+	for k, v := range mc.Domains {
+		if val, ok := leapmuxv1.SearchDomain_value[k]; ok {
+			outCursors[leapmuxv1.SearchDomain(val)] = v
+		}
+	}
+	outExhausted := make(map[leapmuxv1.SearchDomain]bool, len(mc.ExhaustedDomains))
+	for _, k := range mc.ExhaustedDomains {
+		if val, ok := leapmuxv1.SearchDomain_value[k]; ok {
+			outExhausted[leapmuxv1.SearchDomain(val)] = true
+		}
+	}
+	return outCursors, outExhausted, true, nil
 }

@@ -34,15 +34,16 @@ const (
 // that deleted the content of an artifact, and can be nil. The returned channel
 // closes after the loop stops.
 func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted func()) <-chan struct{} {
-	return StartCleanupLoopWithSearch(ctx, database, inputs, clock, onSnapshotsDeleted, nil)
+	return StartCleanupLoopWithSearch(ctx, database, inputs, clock, onSnapshotsDeleted, nil, nil)
 }
 
-// StartCleanupLoopWithSearch runs the periodic retention cleanup and invokes
+// StartCleanupLoopWithSearch runs the periodic retention cleanup, invokes
 // onSearchDeleted after any pass that deletes closed agents, expired artifact
-// families, or expired artifact groups so search.db physically scrubs removed tokens.
-func StartCleanupLoopWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted, onSearchDeleted func()) <-chan struct{} {
+// families, or expired artifact groups so search.db physically scrubs removed tokens,
+// and invokes onCodeRootsPruned to drop indexed code roots removed from disk.
+func StartCleanupLoopWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context)) <-chan struct{} {
 	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
-		runCleanupWithSearch(ctx, database, inputs, clock.Now(), onSnapshotsDeleted, onSearchDeleted)
+		runCleanupWithSearch(ctx, database, inputs, clock.Now(), onSnapshotsDeleted, onSearchDeleted, onCodeRootsPruned)
 	})
 }
 
@@ -95,10 +96,10 @@ func (svc *Service) SweepOrphanedAgentState() {
 }
 
 func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted func()) {
-	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil)
+	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil, nil)
 }
 
-func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted, onSearchDeleted func()) {
+func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context)) {
 	// Bound as a SQLiteNullTime: the sweeps compare closed_at/deleted_at as raw
 	// strings, so the cutoff must be byte-exact against the stored bytes.
 	// SQLiteNullTime.Value() emits the canonical strftime layout; a raw time.Time
@@ -122,6 +123,9 @@ func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqu
 	}
 	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return deleteClosedTerminalsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "worktrees", func() (sql.Result, error) { return queries.HardDeleteWorktreesBefore(ctx, cutoff) })
+	if onCodeRootsPruned != nil {
+		onCodeRootsPruned(ctx)
+	}
 	// No retention: a closed tab never needs attention again. The close clears the
 	// row itself, unless the Worker stops between the two.
 	cleanupStep(ctx, "attention of closed tabs", func() (sql.Result, error) {

@@ -73,3 +73,28 @@ func TestParse_EmptyQuotedFilterEdgeCases(t *testing.T) {
 	assert.Nil(t, adjacent.Expr)
 	assert.False(t, adjacent.HasPositive)
 }
+
+func TestParse_UnmatchedClosingParenDoesNotTruncate(t *testing.T) {
+	t.Parallel()
+
+	after := query.Parse(`foo) bar`)
+	assert.Empty(t, after.Error)
+	assert.Equal(t, &query.Node{
+		Kind: query.NodeAnd,
+		Children: []*query.Node{
+			{Kind: query.NodeTerm, Value: "foo"},
+			{Kind: query.NodeTerm, Value: "bar"},
+		},
+	}, after.Expr)
+	assert.Equal(t, []string{"foo", "bar"}, after.PositiveTerms)
+
+	leading := query.Parse(`) bar`)
+	assert.Empty(t, leading.Error)
+	assert.Equal(t, &query.Node{Kind: query.NodeTerm, Value: "bar"}, leading.Expr)
+	assert.Equal(t, []string{"bar"}, leading.PositiveTerms)
+
+	doubleNeg := query.Parse(`-(-foo)`)
+	assert.Empty(t, doubleNeg.Error)
+	assert.Empty(t, doubleNeg.PositiveTerms)
+	assert.False(t, doubleNeg.HasPositive)
+}

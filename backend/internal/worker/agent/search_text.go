@@ -253,16 +253,18 @@ func extractNotificationThreadSearchParts(provider Provider, frame []byte, conte
 	}
 	var parts []SearchPart
 	for _, msg := range wrapper.Messages {
-		if part, ok := extractNotificationEntryPart(msg); ok {
-			parts = append(parts, part)
-			continue
-		}
 		if provider != nil {
-			parts = append(parts, provider.SearchText(MessageContent{
+			if provParts := provider.SearchText(MessageContent{
 				Original:       msg,
 				AgentSessionID: content.AgentSessionID,
 				Completion:     content.Completion,
-			})...)
+			}); len(provParts) > 0 {
+				parts = append(parts, provParts...)
+				continue
+			}
+		}
+		if part, ok := extractNotificationEntryPart(msg); ok {
+			parts = append(parts, part)
 		}
 	}
 	return parts
@@ -292,38 +294,6 @@ func extractNotificationEntryPart(raw json.RawMessage) (SearchPart, bool) {
 		}
 		if json.Unmarshal(obj["error"], &nested) == nil {
 			errText = nested.Message
-		}
-	}
-	// Nested params (e.g. Codex error/warning notifications).
-	if paramsRaw, ok := obj["params"]; ok && bytes.HasPrefix(bytes.TrimSpace(paramsRaw), []byte("{")) {
-		var p struct {
-			Message string `json:"message"`
-			Error   struct {
-				Message string `json:"message"`
-			} `json:"error"`
-			Text   string `json:"text"`
-			Detail string `json:"detail"`
-			Event  struct {
-				Type string `json:"type"`
-				Data struct {
-					Message string `json:"message"`
-					Error   string `json:"error"`
-				} `json:"data"`
-			} `json:"event"`
-		}
-		if json.Unmarshal(paramsRaw, &p) == nil {
-			if msgText == "" {
-				msgText = firstNonEmpty(p.Message, p.Text, p.Event.Data.Message)
-			}
-			if errText == "" {
-				errText = firstNonEmpty(p.Error.Message, p.Event.Data.Error)
-			}
-			if detail == "" {
-				detail = p.Detail
-			}
-			if kind == "" && p.Event.Type != "" {
-				kind = p.Event.Type
-			}
 		}
 	}
 	var method string
@@ -458,13 +428,4 @@ func joinNonEmpty(sep string, values ...string) string {
 		}
 	}
 	return strings.Join(out, sep)
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if t := TrimJavaScriptSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
 }

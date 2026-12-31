@@ -3,10 +3,10 @@ title: "搜索"
 description: "在所有机器上搜索聊天、代码、artifact、共享记忆、审查评论草稿和自动化，或在任意已打开的标签页中查找文本。"
 type: docs
 weight: 15
-source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
+source_blob: 8f8184b6f492cfbb966494a556dd38f076416755
 ---
 
-LeapMux 会在每个 Worker 上为您索引聊天、工作空间代码、artifact、共享记忆、审查评论草稿和自动化。本页介绍如何打开全局搜索、将搜索面板停靠在 tile 旁、在单个标签页中查找文本、编写查询筛选条件，以及管理本地索引。
+LeapMux 会在每个 Worker 上为您索引聊天、artifact 和工作空间代码，并在每个 Worker 上直接搜索共享记忆、审查评论草稿和自动化。本页介绍如何打开全局搜索、将搜索面板停靠在 tile 旁、在单个标签页中查找文本、编写查询筛选条件，以及管理本地索引。
 
 ## 打开全局搜索 {#open-global-search}
 

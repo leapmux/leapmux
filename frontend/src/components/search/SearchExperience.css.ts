@@ -1,5 +1,6 @@
 import { style } from '@vanilla-extract/css'
 import { codeSurface } from '~/components/chat/syntaxTokenColors.css'
+import { overlineProperties } from '~/styles/shared.css'
 
 export const experienceRoot = style({
   display: 'flex',
@@ -140,6 +141,10 @@ export const bodySingleColumn = style({
   minWidth: 0,
 })
 
+export const hiddenColumn = style({
+  display: 'none',
+})
+
 export const verticalDivider = style({
   width: '1px',
   height: '100%',
@@ -157,15 +162,12 @@ export const resultsList = style({
 })
 
 export const sectionHeader = style({
+  ...overlineProperties,
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
   padding: 'var(--space-2) var(--space-2) var(--space-1)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 600,
   color: 'var(--muted-foreground)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
 })
 
 export const sectionShowAll = style({
@@ -236,9 +238,7 @@ export const resultBadge = style({
 export const resultMeta = style({
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  minWidth: 0,
 })
 
 export const resultSnippet = style({
@@ -294,17 +294,16 @@ export const previewTitleText = style({
   fontSize: 'var(--text-6)',
   fontWeight: 600,
   color: 'var(--foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  minWidth: 0,
 })
 
 export const previewSubtitleText = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
+  minWidth: 0,
 })
 
 export const previewActions = style({
@@ -393,7 +392,7 @@ export const errorBanner = style({
   padding: 'var(--space-2) var(--space-3)',
   borderRadius: 'var(--radius-small)',
   backgroundColor: 'color-mix(in oklab, var(--danger) 14%, transparent)',
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',
   margin: '0 var(--space-3)',
 })

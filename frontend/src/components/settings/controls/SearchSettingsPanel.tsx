@@ -4,6 +4,7 @@ import type { SearchIndexDomainStatus } from '~/generated/proto/leapmux/v1/searc
 import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerSearch } from '~/api/workerRpc'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Dialog } from '~/components/common/Dialog'
 import { SEARCH_DEFAULT_CODE_QUOTA_BYTES, SEARCH_DEFAULT_DOC_QUOTA_BYTES } from '~/generated/contracts/search'
 import {
@@ -104,7 +105,7 @@ function summarizeWorker(view: WorkerIndexView) {
 
 export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) => {
   const [views, setViews] = createSignal<readonly WorkerIndexView[]>([])
-  const [busyWorker, setBusyWorker] = createSignal<string | null>(null)
+  const [busyWorkers, setBusyWorkers] = createSignal<ReadonlySet<string>>(new Set())
   const [confirmClearWorker, setConfirmClearWorker] = createSignal<SearchSettingsWorkerRef | null>(null)
   const [quotaDrafts, setQuotaDrafts] = createSignal<Record<string, { docMiB: string, codeMiB: string }>>({})
   const [actionErrors, setActionErrors] = createSignal<Record<string, string>>({})
@@ -194,7 +195,11 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
     workerId: string,
     req: Parameters<typeof workerSearch.manageSearchIndex>[1],
   ): Promise<void> => {
-    setBusyWorker(workerId)
+    setBusyWorkers((prev) => {
+      const next = new Set(prev)
+      next.add(workerId)
+      return next
+    })
     clearActionError(workerId)
     try {
       const resp = await manageIndex()(workerId, req)
@@ -206,7 +211,13 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
       setActionError(workerId, err instanceof Error ? err.message : String(err))
     }
     finally {
-      setBusyWorker(null)
+      setBusyWorkers((prev) => {
+        if (!prev.has(workerId))
+          return prev
+        const next = new Set(prev)
+        next.delete(workerId)
+        return next
+      })
     }
   }
 
@@ -237,7 +248,7 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
                 },
               }))
             }
-            const busy = () => busyWorker() === view.workerId
+            const busy = () => busyWorkers().has(view.workerId)
             const actionError = () => actionErrors()[view.workerId]
 
             return (
@@ -342,11 +353,11 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
                   <Show when={sum().roots.length > 0}>
                     <div class={styles.divider} />
                     <div class={styles.rootsSection}>
-                      <div class={styles.sectionTitle}>Indexed Code Roots</div>
+                      <div class={styles.sectionTitle}>Indexed code roots</div>
                       <For each={sum().roots}>
                         {root => (
                           <div class={styles.rootRow}>
-                            <span class={styles.rootPath}>{root}</span>
+                            <ClippedText text={root} class={styles.rootPath} />
                             <button
                               type="button"
                               class="outline"

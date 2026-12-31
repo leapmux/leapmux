@@ -142,3 +142,15 @@ func TestAnalyze_TokenizeQueryParityAndNoHangulDuplicates(t *testing.T) {
 	assert.Equal(t, []string{"연결"}, analyze.Tokenize("연결"))
 	assert.Equal(t, []string{"데이터", "데이", "이터", "오류"}, analyze.Tokenize("데이터 오류"))
 }
+
+func TestAnalyze_CamelCaseGermanDualFullToken(t *testing.T) {
+	t.Parallel()
+
+	// R1-B-1: Combined full token of split camelCase German identifier gets umlaut dual expansion.
+	got := analyze.Tokenize("prüfungsErgebnis")
+	assert.Contains(t, got, "prufungs")
+	assert.Contains(t, got, "pruefungs")
+	assert.Contains(t, got, "ergebnis")
+	assert.Contains(t, got, "prufungsergebnis")
+	assert.Contains(t, got, "pruefungsergebnis")
+}

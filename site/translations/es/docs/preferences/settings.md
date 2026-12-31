@@ -4,7 +4,7 @@ description: "Todos los ajustes del cuadro de diálogo Preferences de LeapMux: q
 type: docs
 weight: 1
 llms_full: false
-source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 El cuadro de diálogo **Preferences** contiene todos los ajustes personales de LeapMux. Esta página explica cómo cambiar un ajuste y después enumera cada uno con su valor predeterminado.
@@ -151,7 +151,7 @@ Estos controles gestionan los [índices de búsqueda](/docs/workspace/search/) l
 
 | Control | Valor predeterminado | Qué hace |
 | --- | --- | --- |
-| **Docs (MiB)** | 512 MiB | Define el límite máximo de disco para chats, artefactos, memoria, revisiones y automatizaciones indexados en ese Worker. |
+| **Docs (MiB)** | 512 MiB | Define el límite máximo de disco para chats y artefactos indexados en ese Worker. |
 | **Code (MiB)** | 1024 MiB | Define el límite máximo de disco para las raíces de código de espacios de trabajo indexadas en ese Worker. |
 | **Save Quotas** | | Aplica los límites de disco actualizados en ese Worker. |
 | **Pause Indexing** / **Resume Indexing** | En ejecución | Pausa o reanuda la indexación en segundo plano en ese Worker. Las eliminaciones siguen borrando datos del índice mientras la indexación está en pausa. |

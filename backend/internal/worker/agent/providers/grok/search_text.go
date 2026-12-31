@@ -3,7 +3,7 @@ package grok
 import (
 	"encoding/json"
 	"fmt"
-	"math"
+	"strconv"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -44,6 +44,11 @@ func (grokProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 			Field: agent.SearchFieldNotification,
 			Text:  formatGrokRetryNotification(update),
 		}}
+	case contracts.GrokNotificationAutoCompactCompleted:
+		return []agent.SearchPart{{
+			Field: agent.SearchFieldNotification,
+			Text:  formatGrokCompactedNotification(update),
+		}}
 	case contracts.GrokNotificationAutoCompactFailed:
 		text := "Compaction failed"
 		if errText := agent.TrimJavaScriptSpace(providerkit.ObjectString(update, "error")); errText != "" {
@@ -53,6 +58,11 @@ func (grokProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 			Field: agent.SearchFieldNotification,
 			Text:  text,
 		}}
+	case contracts.GrokNotificationAutoCompactCancelled:
+		return []agent.SearchPart{{
+			Field: agent.SearchFieldNotification,
+			Text:  "Context compaction aborted",
+		}}
 	}
 	return nil
 }
@@ -60,9 +70,9 @@ func (grokProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 func formatGrokRetryNotification(update map[string]json.RawMessage) string {
 	var b strings.Builder
 	b.WriteString("API retry")
-	if attempt, ok := safeNonNegativeInt(update["attempt"]); ok {
+	if attempt, ok := nonNegativeWholeNumber(update["attempt"]); ok {
 		fmt.Fprintf(&b, " %d", attempt)
-		if maxAttempts, ok := safeNonNegativeInt(update["max_retries"]); ok {
+		if maxAttempts, ok := nonNegativeWholeNumber(update["max_retries"]); ok {
 			fmt.Fprintf(&b, "/%d", maxAttempts)
 		}
 	}
@@ -76,18 +86,35 @@ func formatGrokRetryNotification(update map[string]json.RawMessage) string {
 	return b.String()
 }
 
-func safeNonNegativeInt(raw json.RawMessage) (int64, bool) {
-	if len(raw) == 0 {
+func formatGrokCompactedNotification(update map[string]json.RawMessage) string {
+	pre, hasPre := nonNegativeWholeNumber(update["tokens_before"])
+	post, hasPost := nonNegativeWholeNumber(update["tokens_after"])
+	switch {
+	case hasPre && hasPost:
+		return fmt.Sprintf("Context compacted (%s → %s)", formatGrokTokenCount(pre), formatGrokTokenCount(post))
+	case hasPre:
+		return fmt.Sprintf("Context compacted (%s)", formatGrokTokenCount(pre))
+	case hasPost:
+		return fmt.Sprintf("Context compacted (→ %s)", formatGrokTokenCount(post))
+	default:
+		return "Context compacted"
+	}
+}
+
+func formatGrokTokenCount(n int64) string {
+	if n >= 999950 {
+		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	}
+	if n >= 1000 {
+		return fmt.Sprintf("%.1fk", float64(n)/1_000)
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+func nonNegativeWholeNumber(raw json.RawMessage) (int64, bool) {
+	v, ok := providerkit.RawWholeNumber(raw)
+	if !ok || v < 0 {
 		return 0, false
 	}
-	var n *float64
-	if json.Unmarshal(raw, &n) != nil || n == nil {
-		return 0, false
-	}
-	const maxSafeInteger = 1<<53 - 1
-	v := *n
-	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > maxSafeInteger || math.Trunc(v) != v {
-		return 0, false
-	}
-	return int64(v), true
+	return v, true
 }

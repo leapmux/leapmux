@@ -119,21 +119,8 @@ func runAgentMessages(inv *cli.Invocation) (any, error) {
 				return nil, wErr
 			}
 			resolvedWorker = wTarget.ID
-		} else if workers, wErr := listAllWorkers(timed.ctx, s.c); wErr == nil {
-			for _, w := range workers {
-				if !w.GetOnline() {
-					continue
-				}
-				var probe leapmuxv1.ListAgentMessagesResponse
-				if callInnerRPC(timed.ctx, s.c, w.GetId(), leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, &leapmuxv1.ListAgentMessagesRequest{
-					AgentId:       resolvedID,
-					Limit:         1,
-					IncludeClosed: true,
-				}, &probe) == nil && (len(probe.GetMessages()) > 0 || probe.LatestSeq != nil) {
-					resolvedWorker = w.GetId()
-					break
-				}
-			}
+		} else {
+			resolvedWorker = probeClosedAgentWorker(timed.ctx, s.c, resolvedID)
 		}
 		if resolvedWorker == "" {
 			return nil, err

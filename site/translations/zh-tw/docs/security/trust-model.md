@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: 8c12716bd87ba17a3992ccce078dd532ef377f63
+source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -64,9 +64,9 @@ flowchart LR
 
 ### Worker 上的本機搜尋索引 {#local-search-indexes-on-a-worker}
 
-每個 Worker 都會在自己的資料目錄中維護兩個本機、可隨時捨棄的 SQLite 索引檔案，檔案權限為 `0600`：`search.db`（聊天、artifact、共享記憶、審查與自動化）與 `search-code.db`（工作空間程式碼）。Hub 絕不會收到明文搜尋查詢、搜尋結果或索引內容；每次搜尋 RPC 都會透過應用程式或 CLI 與各個 Worker 之間的端對端加密連線傳輸。
+每個 Worker 都會在自己的資料目錄中維護兩個本機、可隨時捨棄的 SQLite 索引檔案，檔案權限為 `0600`：`search.db`（聊天與 artifact）與 `search-code.db`（工作空間程式碼）。共享記憶、審查評論草稿與自動化會直接在各個 Worker 上搜尋，不會將其內容寫入 `search.db`。Hub 絕不會收到明文搜尋查詢、搜尋結果或索引內容；每次搜尋 RPC 都會透過應用程式或 CLI 與各個 Worker 之間的端對端加密連線傳輸。
 
-- **實體清除：**\ 當您刪除或徹底清除聊天、artifact、共享記憶條目或審查評論，或執行 **Clear Search Data…** 時，Worker 會刪除對應的索引列、清空詞彙表、最佳化 FTS5 索引，並對 WAL 執行檢查點作業，避免已刪除的位元組殘留在 `search.db` 或 `search.db-wal` 中。
+- **實體清除：**\ 當您刪除或徹底清除聊天或 artifact，或執行 **Clear Search Data…** 時，Worker 會刪除對應的索引列、清空詞彙表、最佳化 FTS5 索引，並對 WAL 執行檢查點作業，避免已刪除的位元組殘留在 `search.db` 或 `search.db-wal` 中。
 - **擁有者重設：**\ 如果某個 Worker 重新註冊至不同的帳號，Worker 會偵測到擁有者變更、移除這兩個本機索引檔案，並為新的擁有者重新建立索引。
 
 ## 加密無法防範的風險 {#what-the-encryption-does-not-protect-you-from}

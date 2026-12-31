@@ -25,9 +25,11 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
 	"github.com/leapmux/leapmux/internal/worker/search/query"
+	"github.com/leapmux/leapmux/internal/worker/search/rank"
 )
 
 // SearchEngine coordinates the Worker's disposable document index (search.db)
@@ -83,6 +85,11 @@ func (e *SearchEngine) ApplyOwner(ctx context.Context, uid userid.UserID) error 
 		e.invalidateMemoryCache()
 		return nil
 	}
+	// Clear prior owner and cached memory corpus on partial failure so neither
+	// store serves under a stale owner identity.
+	e.owner = userid.UserID{}
+	e.generation.Add(1)
+	e.invalidateMemoryCache()
 	return errors.Join(docErr, codeErr)
 }
 
@@ -160,6 +167,28 @@ func (e *SearchEngine) RequestPhysicalScrub() {
 	e.Docs.RequestPhysicalScrub(bgCtx())
 }
 
+// ForgetCodeRoot removes one deleted worktree or root from search-code.db and
+// releases its Git metadata watches.
+func (e *SearchEngine) ForgetCodeRoot(ctx context.Context, rootPath string) {
+	if e == nil || e.Code == nil || rootPath == "" {
+		return
+	}
+	if err := e.Code.ForgetRoot(ctx, rootPath); err != nil {
+		slog.Warn("search: forget code root failed", "path", rootPath, "error", err)
+	}
+}
+
+// PruneMissingCodeRoots removes any indexed code roots whose directories no
+// longer exist on disk.
+func (e *SearchEngine) PruneMissingCodeRoots(ctx context.Context) {
+	if e == nil || e.Code == nil {
+		return
+	}
+	if err := e.Code.PruneMissingRoots(ctx); err != nil {
+		slog.Warn("search: prune missing code roots failed", "error", err)
+	}
+}
+
 func (e *SearchEngine) invalidateMemoryCache() {
 	e.memCacheMu.Lock()
 	e.memCacheKey = ""
@@ -192,27 +221,42 @@ func registerSearchHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 // searchStreamControl binds StreamCancel to cancel an active search handler.
 type searchStreamControl struct {
-	cancel context.CancelFunc
+	canceled *atomic.Bool
+	cancel   context.CancelFunc
 }
 
 func (c searchStreamControl) OnClientFrame([]byte) {}
-func (c searchStreamControl) OnCancel()            { c.cancel() }
+func (c searchStreamControl) OnCancel() {
+	if c.canceled != nil {
+		c.canceled.Store(true)
+	}
+	c.cancel()
+}
 
 // searchStream wraps a server-streaming ResponseWriter for WorkerSearchService.
 // It never calls SendResponse (respecting TestNoUnaryHandlerSendsStreamFrames).
 type searchStream struct {
-	ctx      context.Context
-	cancel   context.CancelFunc
-	release  func()
-	sender   channel.ResponseWriter
-	gen      uint64
-	maxBytes int
-	closed   bool
+	parentCtx      context.Context
+	ctx            context.Context
+	cancel         context.CancelFunc
+	clientCanceled atomic.Bool
+	release        func()
+	sender         channel.ResponseWriter
+	gen            uint64
+	maxBytes       int
+	closed         bool
 }
 
 func (svc *Service) openSearchStream(parentCtx context.Context, sender channel.ResponseWriter, generation uint64) (*searchStream, bool) {
 	ctx, cancel := context.WithTimeout(parentCtx, 30*time.Second)
-	release, ok := sender.BindStream(searchStreamControl{cancel: cancel})
+	st := &searchStream{
+		parentCtx: parentCtx,
+		ctx:       ctx,
+		cancel:    cancel,
+		sender:    sender,
+		gen:       generation,
+	}
+	release, ok := sender.BindStream(searchStreamControl{canceled: &st.clientCanceled, cancel: cancel})
 	if !ok {
 		cancel()
 		_ = sender.SendStream(context.Background(), channelwire.NewStreamError(int32(codes.FailedPrecondition), "stream binding unavailable"))
@@ -223,14 +267,9 @@ func (svc *Service) openSearchStream(parentCtx context.Context, sender channel.R
 	if budget > 0 && budget < maxBytes {
 		maxBytes = max(4096, budget-1024)
 	}
-	return &searchStream{
-		ctx:      ctx,
-		cancel:   cancel,
-		release:  release,
-		sender:   sender,
-		gen:      generation,
-		maxBytes: maxBytes,
-	}, true
+	st.release = release
+	st.maxBytes = maxBytes
+	return st, true
 }
 
 func (st *searchStream) Close() {
@@ -252,6 +291,20 @@ func (st *searchStream) SendError(code codes.Code, msg string) {
 	_ = st.sender.SendStream(context.Background(), channelwire.NewStreamError(int32(code), msg))
 }
 
+// SendContextOrError sends DeadlineExceeded or Canceled when err or stream context
+// ended due to timeout or cancellation, otherwise falls back to fallbackCode/fallbackMsg.
+func (st *searchStream) SendContextOrError(err error, fallbackCode codes.Code, fallbackMsg string) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(st.ctx.Err(), context.DeadlineExceeded) {
+		st.SendError(codes.DeadlineExceeded, "search timed out")
+		return
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(st.ctx.Err(), context.Canceled) || (st.parentCtx != nil && st.parentCtx.Err() != nil) {
+		st.SendError(codes.Canceled, "search canceled")
+		return
+	}
+	st.SendError(fallbackCode, fallbackMsg)
+}
+
 func (st *searchStream) SendDomainError(code codes.Code, domain leapmuxv1.RpcErrorDomain, msg string) {
 	if st.closed {
 		return
@@ -260,28 +313,27 @@ func (st *searchStream) SendDomainError(code codes.Code, domain leapmuxv1.RpcErr
 	_ = st.sender.SendStream(context.Background(), channelwire.NewStreamDomainError(int32(code), msg, domain))
 }
 
-func (st *searchStream) SendHits(hits []*leapmuxv1.SearchHit) bool {
-	if st.closed || len(hits) == 0 {
+func sendSearchBatch[T proto.Message](st *searchStream, items []T, buildEvent func([]T) *leapmuxv1.SearchStreamEvent) bool {
+	if st.closed || len(items) == 0 {
 		return !st.closed
 	}
-	batch := make([]*leapmuxv1.SearchHit, 0, min(len(hits), contracts.SearchStreamFrameMaxHits))
+	batch := make([]T, 0, min(len(items), contracts.SearchStreamFrameMaxHits))
 	batchBytes := 0
 	flush := func() bool {
 		if len(batch) == 0 {
 			return true
 		}
-		ev := &leapmuxv1.SearchStreamEvent{
-			QueryGeneration: st.gen,
-			Event: &leapmuxv1.SearchStreamEvent_Hits{
-				Hits: &leapmuxv1.SearchHitsBatch{Hits: batch},
-			},
-		}
-		raw, err := proto.Marshal(ev)
+		raw, err := proto.Marshal(buildEvent(batch))
 		if err != nil {
+			st.SendError(codes.Internal, "marshal search stream batch")
 			return false
 		}
 		if err := st.sender.SendStream(st.ctx, &leapmuxv1.InnerStreamMessage{Payload: raw}); err != nil {
-			st.closed = true
+			if st.clientCanceled.Load() {
+				st.closed = true
+				return false
+			}
+			st.SendContextOrError(err, codes.Internal, "send search stream batch")
 			return false
 		}
 		batch = batch[:0]
@@ -289,59 +341,39 @@ func (st *searchStream) SendHits(hits []*leapmuxv1.SearchHit) bool {
 		return true
 	}
 
-	for _, h := range hits {
-		sz := proto.Size(h)
+	for _, item := range items {
+		sz := proto.Size(item)
 		if len(batch) > 0 && (len(batch) >= contracts.SearchStreamFrameMaxHits || batchBytes+sz > st.maxBytes) {
 			if !flush() {
 				return false
 			}
 		}
-		batch = append(batch, h)
+		batch = append(batch, item)
 		batchBytes += sz
 	}
 	return flush()
 }
 
-func (st *searchStream) SendMatchLocations(locs []*leapmuxv1.SearchMatchLocation) bool {
-	if st.closed || len(locs) == 0 {
-		return !st.closed
-	}
-	batch := make([]*leapmuxv1.SearchMatchLocation, 0, min(len(locs), contracts.SearchStreamFrameMaxHits))
-	batchBytes := 0
-	flush := func() bool {
-		if len(batch) == 0 {
-			return true
+func (st *searchStream) SendHits(hits []*leapmuxv1.SearchHit) bool {
+	return sendSearchBatch(st, hits, func(batch []*leapmuxv1.SearchHit) *leapmuxv1.SearchStreamEvent {
+		return &leapmuxv1.SearchStreamEvent{
+			QueryGeneration: st.gen,
+			Event: &leapmuxv1.SearchStreamEvent_Hits{
+				Hits: &leapmuxv1.SearchHitsBatch{Hits: batch},
+			},
 		}
-		ev := &leapmuxv1.SearchStreamEvent{
+	})
+}
+
+func (st *searchStream) SendMatchLocations(locs []*leapmuxv1.SearchMatchLocation) bool {
+	return sendSearchBatch(st, locs, func(batch []*leapmuxv1.SearchMatchLocation) *leapmuxv1.SearchStreamEvent {
+		return &leapmuxv1.SearchStreamEvent{
 			QueryGeneration: st.gen,
 			Event: &leapmuxv1.SearchStreamEvent_Locations{
 				Locations: &leapmuxv1.SearchMatchLocationsBatch{Locations: batch},
 			},
 		}
-		raw, err := proto.Marshal(ev)
-		if err != nil {
-			return false
-		}
-		if err := st.sender.SendStream(st.ctx, &leapmuxv1.InnerStreamMessage{Payload: raw}); err != nil {
-			st.closed = true
-			return false
-		}
-		batch = batch[:0]
-		batchBytes = 0
-		return true
-	}
-
-	for _, loc := range locs {
-		sz := proto.Size(loc)
-		if len(batch) > 0 && (len(batch) >= contracts.SearchStreamFrameMaxHits || batchBytes+sz > st.maxBytes) {
-			if !flush() {
-				return false
-			}
-		}
-		batch = append(batch, loc)
-		batchBytes += sz
-	}
-	return flush()
+	})
 }
 
 func (st *searchStream) SendEnd(end *leapmuxv1.SearchStreamEnd) {
@@ -521,16 +553,204 @@ func normalizeLowerSet(values []string) map[string]struct{} {
 	return out
 }
 
+// parsedSearchMeta holds the validated common request parameters shared by
+// all WorkerSearchService handlers.
+type parsedSearchMeta struct {
+	plan         searchQueryPlan
+	offset       int
+	sinceMs      int64
+	beforeMs     int64
+	limit        int
+	snippetChars int
+}
+
+func parseSearchRequestMeta(common *leapmuxv1.SearchCommonQuery, buildPlan, parseTime bool) (parsedSearchMeta, error) {
+	var meta parsedSearchMeta
+	if buildPlan {
+		plan, err := buildSearchQueryPlan(common)
+		if err != nil {
+			return parsedSearchMeta{}, err
+		}
+		meta.plan = plan
+	}
+	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
+	if err != nil {
+		return parsedSearchMeta{}, err
+	}
+	meta.offset = offset
+	if parseTime {
+		sinceMs, sErr := parseRFC3339Ms(common.GetSinceRfc3339())
+		if sErr != nil {
+			return parsedSearchMeta{}, fmt.Errorf("invalid since_rfc3339: %w", sErr)
+		}
+		beforeMs, bErr := parseRFC3339Ms(common.GetBeforeRfc3339())
+		if bErr != nil {
+			return parsedSearchMeta{}, fmt.Errorf("invalid before_rfc3339: %w", bErr)
+		}
+		meta.sinceMs = sinceMs
+		meta.beforeMs = beforeMs
+	}
+	meta.limit = clampSearchLimit(common.GetLimit())
+	meta.snippetChars = clampSnippetChars(common.GetMaxSnippetChars())
+	return meta, nil
+}
+
+// sendRankedSearchPage sorts hits, paginates [offset:offset+limit], streams the
+// page batch, and emits the closing SearchStreamEnd frame.
+func sendRankedSearchPage(
+	stream *searchStream,
+	common *leapmuxv1.SearchCommonQuery,
+	hits []*leapmuxv1.SearchHit,
+	corpusStats *leapmuxv1.SearchCorpusStats,
+	nowMs int64,
+	offset, limit int,
+	extra *leapmuxv1.SearchStreamEnd,
+) {
+	rankStats := common.GetGlobalCorpusStats()
+	if rankStats == nil {
+		rankStats = corpusStats
+	}
+	rank.SortHits(hits, common.GetSort(), rankStats, nowMs, common.GetActiveWorkspaceId())
+
+	total := uint64(len(hits))
+	if offset > len(hits) {
+		offset = len(hits)
+	}
+	pageEnd := min(offset+limit, len(hits))
+	pageHits := hits[offset:pageEnd]
+	hasMore := pageEnd < len(hits)
+	nextCursor := ""
+	if hasMore {
+		nextCursor = rank.EncodeWorkerCursor(pageEnd)
+	}
+
+	if !stream.SendHits(pageHits) {
+		return
+	}
+	end := &leapmuxv1.SearchStreamEnd{}
+	if extra != nil {
+		end = proto.CloneOf(extra)
+		if end.HasMore {
+			hasMore = true
+		}
+	}
+	end.Complete = true
+	end.HasMore = hasMore
+	end.NextCursor = nextCursor
+	end.TotalEstimated = total
+	if end.CorpusStats == nil {
+		end.CorpusStats = corpusStats
+	}
+	stream.SendEnd(end)
+}
+
+func uniqueQueryTokens(positiveTerms []string) []string {
+	if len(positiveTerms) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(positiveTerms)*2)
+	out := make([]string, 0, len(positiveTerms)*2)
+	for _, term := range positiveTerms {
+		for _, tok := range analyze.TokenizeQuery(term) {
+			if _, dup := seen[tok]; dup {
+				continue
+			}
+			seen[tok] = struct{}{}
+			out = append(out, tok)
+		}
+	}
+	return out
+}
+
+func uniqueQueryTokenSet(tokens []string) map[string]struct{} {
+	if len(tokens) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(tokens))
+	for _, tok := range tokens {
+		set[tok] = struct{}{}
+	}
+	return set
+}
+
+func buildDocFreqs(positiveTerms []string, dfMap map[string]uint32) []*leapmuxv1.SearchTermCount {
+	tokens := uniqueQueryTokens(positiveTerms)
+	if len(tokens) == 0 {
+		return nil
+	}
+	out := make([]*leapmuxv1.SearchTermCount, 0, len(tokens))
+	for _, tok := range tokens {
+		out = append(out, &leapmuxv1.SearchTermCount{
+			Term:  tok,
+			Count: dfMap[tok],
+		})
+	}
+	return out
+}
+
+func buildTermFreqs(text string, positiveTerms []string) []*leapmuxv1.SearchTermCount {
+	tfMap := docindex.CountTermFreqs(text, positiveTerms)
+	if len(tfMap) == 0 {
+		return nil
+	}
+	out := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
+	for term, cnt := range tfMap {
+		out = append(out, &leapmuxv1.SearchTermCount{Term: term, Count: cnt})
+	}
+	return out
+}
+
+func buildTermFreqsFromTokens(docTokens []string, queryTokens []string) []*leapmuxv1.SearchTermCount {
+	if len(docTokens) == 0 || len(queryTokens) == 0 {
+		return nil
+	}
+	wanted := uniqueQueryTokenSet(queryTokens)
+	counts := make(map[string]uint32, len(wanted))
+	for _, tok := range docTokens {
+		if _, ok := wanted[tok]; ok {
+			counts[tok]++
+		}
+	}
+	if len(counts) == 0 {
+		return nil
+	}
+	out := make([]*leapmuxv1.SearchTermCount, 0, len(counts))
+	for _, tok := range queryTokens {
+		if cnt := counts[tok]; cnt > 0 {
+			out = append(out, &leapmuxv1.SearchTermCount{Term: tok, Count: cnt})
+		}
+	}
+	return out
+}
+
+func accumulateDocFreqs(docTokens []string, queryTokenSet map[string]struct{}, dfMap map[string]uint32) {
+	if len(docTokens) == 0 || len(queryTokenSet) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, min(len(docTokens), len(queryTokenSet)))
+	for _, tok := range docTokens {
+		if _, want := queryTokenSet[tok]; !want {
+			continue
+		}
+		if _, dup := seen[tok]; !dup {
+			seen[tok] = struct{}{}
+			dfMap[tok]++
+		}
+	}
+}
+
 // searchQueryPlan encapsulates parsed query semantics and common match modifiers
 // (regex, literal, case_mode, whole_word) for all non-code search handlers.
 type searchQueryPlan struct {
 	parsed        query.ParsedQuery
+	compiledExpr  *docindex.CompiledExpression
 	caseSensitive bool
 	wholeWord     bool
 	literal       bool
 	regex         bool
 	regexRe       *regexp.Regexp
-	literalRe     *regexp.Regexp
+	inlineRegexes []*regexp.Regexp
+	nodeRegexes   map[*query.Node]*regexp.Regexp
 }
 
 func buildSearchQueryPlan(common *leapmuxv1.SearchCommonQuery) (searchQueryPlan, error) {
@@ -573,9 +793,6 @@ func buildSearchQueryPlan(common *leapmuxv1.SearchCommonQuery) (searchQueryPlan,
 	}
 	if plan.literal {
 		plan.caseSensitive = resolveCaseSensitive(common.GetCaseMode(), raw)
-		if !plan.caseSensitive {
-			plan.literalRe = regexp.MustCompile("(?i)" + regexp.QuoteMeta(raw))
-		}
 		plan.parsed = query.ParsedQuery{
 			Raw:           raw,
 			Filters:       []query.Filter{},
@@ -591,7 +808,37 @@ func buildSearchQueryPlan(common *leapmuxv1.SearchCommonQuery) (searchQueryPlan,
 	}
 	plan.parsed = parsed
 	plan.caseSensitive = resolveCaseSensitiveExpr(common.GetCaseMode(), parsed.Expr)
+	plan.compiledExpr = docindex.CompileExpression(parsed.Expr, plan.caseSensitive)
+	plan.nodeRegexes = make(map[*query.Node]*regexp.Regexp)
+	collectCompiledNodeRegexes(parsed.Expr, plan.caseSensitive, false, plan.nodeRegexes, &plan.inlineRegexes)
 	return plan, nil
+}
+
+func collectCompiledNodeRegexes(node *query.Node, caseSensitive, negated bool, byNode map[*query.Node]*regexp.Regexp, positive *[]*regexp.Regexp) {
+	if node == nil {
+		return
+	}
+	switch node.Kind {
+	case query.NodeNot:
+		if len(node.Children) > 0 {
+			collectCompiledNodeRegexes(node.Children[0], caseSensitive, !negated, byNode, positive)
+		}
+	case query.NodeRegex:
+		pat := node.Value
+		if !caseSensitive {
+			pat = "(?i)" + pat
+		}
+		if re, err := regexp.Compile(pat); err == nil {
+			byNode[node] = re
+			if !negated {
+				*positive = append(*positive, re)
+			}
+		}
+	default:
+		for _, ch := range node.Children {
+			collectCompiledNodeRegexes(ch, caseSensitive, negated, byNode, positive)
+		}
+	}
 }
 
 func (p searchQueryPlan) docindexOptions(opts docindex.SearchOptions) docindex.SearchOptions {
@@ -616,12 +863,41 @@ func (p searchQueryPlan) matches(text string) bool {
 		return matchesRegexWithBoundary(text, p.regexRe, p.wholeWord)
 	}
 	if p.literal {
-		return matchesLiteralWithBoundary(text, p.parsed.Raw, p.literalRe, p.caseSensitive, p.wholeWord)
+		return matchesLiteralWithBoundary(text, p.parsed.Raw, p.caseSensitive, p.wholeWord)
 	}
 	if !p.wholeWord {
+		if p.compiledExpr != nil {
+			return p.compiledExpr.Matches(text)
+		}
 		return docindex.MatchesExpression(text, p.parsed.Expr, p.caseSensitive)
 	}
-	return matchesExpressionWholeWord(text, p.parsed.Expr, p.caseSensitive)
+	return p.matchesExpressionWholeWord(text, p.parsed.Expr)
+}
+
+// matchesAnyPositive reports whether text contains at least one positive literal
+// term or positive inline regex from the query (used to pick the best display
+// field after a combined-document match succeeds).
+func (p searchQueryPlan) matchesAnyPositive(text string) bool {
+	if p.parsed.Expr == nil {
+		return true
+	}
+	if p.regex {
+		return matchesRegexWithBoundary(text, p.regexRe, p.wholeWord)
+	}
+	if p.literal {
+		return matchesLiteralWithBoundary(text, p.parsed.Raw, p.caseSensitive, p.wholeWord)
+	}
+	for _, term := range p.parsed.PositiveTerms {
+		if matchesLiteralWithBoundary(text, term, p.caseSensitive, p.wholeWord) {
+			return true
+		}
+	}
+	for _, re := range p.inlineRegexes {
+		if matchesRegexWithBoundary(text, re, p.wholeWord) {
+			return true
+		}
+	}
+	return false
 }
 
 func (p searchQueryPlan) buildSnippet(text string, maxChars int) ([]*leapmuxv1.SearchTextSegment, uint64, uint64) {
@@ -631,14 +907,21 @@ func (p searchQueryPlan) buildSnippet(text string, maxChars int) ([]*leapmuxv1.S
 		}
 	}
 	if p.literal && p.parsed.Raw != "" {
-		if start, end, ok := findFirstLiteralSpan(text, p.parsed.Raw, p.literalRe, p.caseSensitive, p.wholeWord); ok && end > start {
+		if start, end := analyze.FindLiteralSpan(text, p.parsed.Raw, p.caseSensitive, p.wholeWord); start >= 0 && end > start {
 			return buildSnippetForByteSpan(text, start, end, maxChars)
 		}
 	}
-	if p.wholeWord && len(p.parsed.PositiveTerms) > 0 {
+	if p.wholeWord || len(p.inlineRegexes) > 0 {
 		bestStart, bestEnd := -1, -1
 		for _, term := range p.parsed.PositiveTerms {
-			if start, end, ok := findFirstLiteralSpan(text, term, nil, p.caseSensitive, true); ok && end > start {
+			if start, end := analyze.FindLiteralSpan(text, term, p.caseSensitive, p.wholeWord); start >= 0 && end > start {
+				if bestStart < 0 || start < bestStart {
+					bestStart, bestEnd = start, end
+				}
+			}
+		}
+		for _, re := range p.inlineRegexes {
+			if start, end, ok := findFirstRegexSpan(text, re, p.wholeWord); ok && end > start {
 				if bestStart < 0 || start < bestStart {
 					bestStart, bestEnd = start, end
 				}
@@ -656,48 +939,35 @@ func (p searchQueryPlan) countMatches(text string) uint32 {
 		return 1
 	}
 	if p.regex && p.regexRe != nil {
-		var total uint32
-		for _, loc := range p.regexRe.FindAllStringIndex(text, -1) {
-			if !p.wholeWord || isSearchWordBoundary(text, loc[0], loc[1]) {
-				total++
-			}
+		if total := countRegexMatches(text, p.regexRe, p.wholeWord); total > 0 {
+			return total
 		}
-		if total == 0 {
-			return 1
-		}
-		return total
+		return 1
 	}
-	if p.wholeWord {
-		var total uint32
-		for _, term := range p.parsed.PositiveTerms {
-			total += countLiteralOccurrencesWithBoundary(text, term, p.caseSensitive, true)
-		}
-		if total == 0 {
-			return 1
-		}
-		return total
+	var total uint32
+	for _, term := range p.parsed.PositiveTerms {
+		total += countLiteralOccurrencesWithBoundary(text, term, p.caseSensitive, p.wholeWord)
 	}
-	return countLiteralOccurrences(text, p.parsed.PositiveTerms, p.caseSensitive)
+	for _, re := range p.inlineRegexes {
+		total += countRegexMatches(text, re, p.wholeWord)
+	}
+	if total == 0 {
+		return 1
+	}
+	return total
 }
 
-func isSearchWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
-}
-
-func isSearchWordBoundary(s string, start, end int) bool {
-	if start > 0 {
-		r, _ := utf8.DecodeLastRuneInString(s[:start])
-		if isSearchWordRune(r) {
-			return false
+func countRegexMatches(text string, re *regexp.Regexp, wholeWord bool) uint32 {
+	if re == nil {
+		return 0
+	}
+	var total uint32
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		if !wholeWord || analyze.IsWordBoundary(text, loc[0], loc[1]) {
+			total++
 		}
 	}
-	if end < len(s) {
-		r, _ := utf8.DecodeRuneInString(s[end:])
-		if isSearchWordRune(r) {
-			return false
-		}
-	}
-	return true
+	return total
 }
 
 func matchesRegexWithBoundary(text string, re *regexp.Regexp, wholeWord bool) bool {
@@ -723,102 +993,48 @@ func findFirstRegexSpan(text string, re *regexp.Regexp, wholeWord bool) (int, in
 		return loc[0], loc[1], true
 	}
 	for _, loc := range re.FindAllStringIndex(text, -1) {
-		if isSearchWordBoundary(text, loc[0], loc[1]) {
+		if analyze.IsWordBoundary(text, loc[0], loc[1]) {
 			return loc[0], loc[1], true
 		}
 	}
 	return 0, 0, false
 }
 
-func matchesLiteralWithBoundary(text, needle string, ciRe *regexp.Regexp, caseSensitive, wholeWord bool) bool {
+func matchesLiteralWithBoundary(text, needle string, caseSensitive, wholeWord bool) bool {
 	if needle == "" {
 		return true
 	}
-	_, _, ok := findFirstLiteralSpan(text, needle, ciRe, caseSensitive, wholeWord)
-	return ok
-}
-
-func findFirstLiteralSpan(text, needle string, ciRe *regexp.Regexp, caseSensitive, wholeWord bool) (int, int, bool) {
-	if needle == "" {
-		return 0, 0, false
-	}
-	if caseSensitive {
-		offset := 0
-		for offset <= len(text)-len(needle) {
-			idx := strings.Index(text[offset:], needle)
-			if idx < 0 {
-				return 0, 0, false
-			}
-			start := offset + idx
-			end := start + len(needle)
-			if !wholeWord || isSearchWordBoundary(text, start, end) {
-				return start, end, true
-			}
-			_, w := utf8.DecodeRuneInString(text[start:])
-			if w <= 0 {
-				w = 1
-			}
-			offset = start + w
-		}
-		return 0, 0, false
-	}
-	re := ciRe
-	if re == nil {
-		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(needle))
-	}
-	return findFirstRegexSpan(text, re, wholeWord)
+	start, _ := analyze.FindLiteralSpan(text, needle, caseSensitive, wholeWord)
+	return start >= 0
 }
 
 func countLiteralOccurrencesWithBoundary(text, needle string, caseSensitive, wholeWord bool) uint32 {
 	if needle == "" || text == "" {
 		return 0
 	}
-	if caseSensitive {
-		var total uint32
-		offset := 0
-		for offset <= len(text)-len(needle) {
-			idx := strings.Index(text[offset:], needle)
-			if idx < 0 {
-				break
-			}
-			start := offset + idx
-			end := start + len(needle)
-			if !wholeWord || isSearchWordBoundary(text, start, end) {
-				total++
-			}
-			_, w := utf8.DecodeRuneInString(text[start:])
-			if w <= 0 {
-				w = 1
-			}
-			offset = start + w
-		}
-		return total
-	}
-	re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(needle))
 	var total uint32
-	for _, loc := range re.FindAllStringIndex(text, -1) {
-		if !wholeWord || isSearchWordBoundary(text, loc[0], loc[1]) {
-			total++
-		}
-	}
+	analyze.ForEachLiteralSpan(text, needle, caseSensitive, wholeWord, func(_, _ int) bool {
+		total++
+		return true
+	})
 	return total
 }
 
-func matchesExpressionWholeWord(text string, node *query.Node, caseSensitive bool) bool {
+func (p searchQueryPlan) matchesExpressionWholeWord(text string, node *query.Node) bool {
 	if node == nil {
 		return true
 	}
 	switch node.Kind {
 	case query.NodeAnd:
 		for _, ch := range node.Children {
-			if !matchesExpressionWholeWord(text, ch, caseSensitive) {
+			if !p.matchesExpressionWholeWord(text, ch) {
 				return false
 			}
 		}
 		return true
 	case query.NodeOr:
 		for _, ch := range node.Children {
-			if matchesExpressionWholeWord(text, ch, caseSensitive) {
+			if p.matchesExpressionWholeWord(text, ch) {
 				return true
 			}
 		}
@@ -827,20 +1043,24 @@ func matchesExpressionWholeWord(text string, node *query.Node, caseSensitive boo
 		if len(node.Children) == 0 {
 			return true
 		}
-		return !matchesExpressionWholeWord(text, node.Children[0], caseSensitive)
+		return !p.matchesExpressionWholeWord(text, node.Children[0])
 	case query.NodeTerm, query.NodePhrase:
-		if !docindex.MatchesExpression(text, node, caseSensitive) {
+		if !docindex.MatchesExpression(text, node, p.caseSensitive) {
 			return false
 		}
-		return matchesLiteralWithBoundary(text, node.Value, nil, caseSensitive, true)
+		return matchesLiteralWithBoundary(text, node.Value, p.caseSensitive, true)
 	case query.NodeRegex:
-		pat := node.Value
-		if !caseSensitive {
-			pat = "(?i)" + pat
-		}
-		re, err := regexp.Compile(pat)
-		if err != nil {
-			return false
+		re := p.nodeRegexes[node]
+		if re == nil {
+			pat := node.Value
+			if !p.caseSensitive {
+				pat = "(?i)" + pat
+			}
+			var err error
+			re, err = regexp.Compile(pat)
+			if err != nil {
+				return false
+			}
 		}
 		return matchesRegexWithBoundary(text, re, true)
 	default:

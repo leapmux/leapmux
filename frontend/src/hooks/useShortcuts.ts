@@ -64,7 +64,7 @@ export interface UseShortcutsProps {
     isNavigationBlocked?: () => boolean
   } | undefined
   onOpenGlobalSearch?: () => void
-  onFindInPane?: () => void
+  onFindInPane?: () => boolean | void
   onSearchNextResult?: () => void
   onSearchPreviousResult?: () => void
   /** Whether two quick taps of Shift open the command palette. */
@@ -156,7 +156,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
 
   const cleanups: (() => void)[] = []
 
-  function cmd(id: string, title: string, handler: () => void | Promise<void>, category?: string) {
+  function cmd(id: string, title: string, handler: () => boolean | void | Promise<void>, category?: string) {
     cleanups.push(registerCommand({
       id,
       title,
@@ -234,15 +234,11 @@ export function useShortcuts(props: UseShortcutsProps): void {
     else if (props.launcher.canExpand(draft))
       props.launcher.expand(draft.id)
   }, 'View')
-  cmd('terminal.find', 'Find in Terminal', () => {
-    props.onFindInPane?.()
-  }, 'Search')
+  cmd('terminal.find', 'Find in Terminal', () => props.onFindInPane?.() ?? false, 'Search')
   cmd('app.openGlobalSearch', 'Search Everywhere…', () => {
     props.onOpenGlobalSearch?.()
   }, 'Search')
-  cmd('app.findInPane', 'Find in Active Pane', () => {
-    props.onFindInPane?.()
-  }, 'Search')
+  cmd('app.findInPane', 'Find in Active Pane', () => props.onFindInPane?.() ?? false, 'Search')
   cmd('app.searchNextResult', 'Next Search Result', () => {
     props.onSearchNextResult?.()
   }, 'Search')

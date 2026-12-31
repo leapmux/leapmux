@@ -11,6 +11,7 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
 import { SearchDomain, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
+import { formatShortcut } from '~/lib/shortcuts/display'
 import { searchStore } from '~/stores/search.store'
 import * as styles from './SearchExperience.css'
 import { SearchPreviewPane } from './SearchPreviewPane'
@@ -54,10 +55,10 @@ const DOMAIN_TAB_FOR_ENUM: Partial<Record<SearchDomain, SearchDomainTab>> = {
 }
 
 const SORT_OPTIONS: readonly SelectMenuOption[] = [
-  { value: String(SearchSort.BEST), label: 'Best Match' },
+  { value: String(SearchSort.BEST), label: 'Best match' },
   { value: String(SearchSort.NEWEST), label: 'Newest' },
   { value: String(SearchSort.OLDEST), label: 'Oldest' },
-  { value: String(SearchSort.SOURCE), label: 'Source Order' },
+  { value: String(SearchSort.SOURCE), label: 'Source order' },
 ]
 
 export function SearchExperience(props: SearchExperienceProps) {
@@ -128,6 +129,13 @@ export function SearchExperience(props: SearchExperienceProps) {
         store().toggleRegexMode()
         return
       }
+    }
+    if (e.key === 'Escape') {
+      if (props.onClose) {
+        e.preventDefault()
+        props.onClose()
+      }
+      return
     }
     if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -227,7 +235,7 @@ export function SearchExperience(props: SearchExperienceProps) {
         >
           <Show when={store().activeDomain() === 'all' && store().groupedResults().bestMatches.length > 0}>
             <div class={styles.sectionHeader}>
-              <span>Best Matches</span>
+              <span>Best matches</span>
             </div>
             <For each={store().groupedResults().bestMatches}>
               {hit => (
@@ -399,7 +407,7 @@ export function SearchExperience(props: SearchExperienceProps) {
             <SelectMenu
               variant="chip"
               ariaLabel="Sort search results"
-              emptyLabel="Best Match"
+              emptyLabel="Best match"
               options={SORT_OPTIONS}
               value={String(store().sort())}
               onChange={v => store().setSort(Number(v) as SearchSort)}
@@ -429,35 +437,40 @@ export function SearchExperience(props: SearchExperienceProps) {
       <Show
         when={props.mode === 'dialog'}
         fallback={(
-          <Show
-            when={props.mode === 'mobile' && mobilePreviewOpen() && store().selectedHit()}
-            fallback={<div class={styles.bodySingleColumn}>{resultsListContent()}</div>}
-          >
-            <div class={styles.bodySingleColumn}>
-              <div class={styles.sectionHeader}>
-                <button
-                  type="button"
-                  class="outline"
-                  data-testid="search-mobile-back"
-                  onClick={() => setMobilePreviewOpen(false)}
-                >
-                  <Icon icon={ArrowLeft} size="xs" />
-                  {' '}
-                  Back to Results
-                </button>
-              </div>
-              <SearchPreviewPane
-                hit={store().selectedHit()}
-                workerLabel={store().selectedHit()
-                  ? (workerLabelMap().get(store().selectedHit()!.workerId) ?? store().selectedHit()!.workerId)
-                  : undefined}
-                canStep={store().hits().length > 1}
-                onPrevious={() => store().stepPreviousResult()}
-                onNext={() => store().stepNextResult()}
-                onOpen={props.onOpenHit}
-              />
+          <>
+            <div
+              class={styles.bodySingleColumn}
+              classList={{ [styles.hiddenColumn]: props.mode === 'mobile' && mobilePreviewOpen() && Boolean(store().selectedHit()) }}
+            >
+              {resultsListContent()}
             </div>
-          </Show>
+            <Show when={props.mode === 'mobile' && mobilePreviewOpen() && store().selectedHit()}>
+              <div class={styles.bodySingleColumn}>
+                <div class={styles.sectionHeader}>
+                  <button
+                    type="button"
+                    class="outline"
+                    data-testid="search-mobile-back"
+                    onClick={() => setMobilePreviewOpen(false)}
+                  >
+                    <Icon icon={ArrowLeft} size="xs" />
+                    {' '}
+                    Back to Results
+                  </button>
+                </div>
+                <SearchPreviewPane
+                  hit={store().selectedHit()}
+                  workerLabel={store().selectedHit()
+                    ? (workerLabelMap().get(store().selectedHit()!.workerId) ?? store().selectedHit()!.workerId)
+                    : undefined}
+                  canStep={store().orderedHits().length > 1}
+                  onPrevious={() => store().stepPreviousResult()}
+                  onNext={() => store().stepNextResult()}
+                  onOpen={props.onOpenHit}
+                />
+              </div>
+            </Show>
+          </>
         )}
       >
         <div class={styles.bodySplit}>
@@ -468,7 +481,7 @@ export function SearchExperience(props: SearchExperienceProps) {
             workerLabel={store().selectedHit()
               ? (workerLabelMap().get(store().selectedHit()!.workerId) ?? store().selectedHit()!.workerId)
               : undefined}
-            canStep={store().hits().length > 1}
+            canStep={store().orderedHits().length > 1}
             onPrevious={() => stepAndOpen(-1)}
             onNext={() => stepAndOpen(1)}
             onOpen={props.onOpenHit}
@@ -483,9 +496,9 @@ export function SearchExperience(props: SearchExperienceProps) {
           <Show when={coverageSummary()}>
             {summary => <span class={styles.warningPill} data-testid="search-coverage-warning">{summary()}</span>}
           </Show>
-          <Show when={!coverageSummary() && store().hits().length > 0}>
+          <Show when={!coverageSummary() && store().orderedHits().length > 0}>
             <span data-testid="search-result-counter">
-              {`${Math.max(0, store().selectedHitIndex()) + 1} of ${store().hits().length}`}
+              {`${Math.max(0, store().selectedHitIndex()) + 1} of ${store().orderedHits().length}`}
             </span>
           </Show>
         </div>
@@ -497,7 +510,7 @@ export function SearchExperience(props: SearchExperienceProps) {
               <span>↑↓ Navigate</span>
               <span>Enter Open</span>
               <Show when={props.mode === 'dialog'}>
-                <span>⌘Enter Dock</span>
+                <span>{`${formatShortcut('$mod+Enter')} Dock`}</span>
               </Show>
               <span>Esc Close</span>
             </div>

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -108,6 +109,17 @@ CREATE TABLE IF NOT EXISTS search_doc_terms (
     term_id INTEGER NOT NULL REFERENCES search_vocab(term_id) ON DELETE CASCADE,
     PRIMARY KEY (doc_id, term_id)
 ) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS search_domain_stats (
+    domain          INTEGER PRIMARY KEY,
+    doc_count       INTEGER NOT NULL DEFAULT 0,
+    total_token_len INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS search_artifact_family_groups (
+    family_id     TEXT PRIMARY KEY,
+    root_group_id TEXT NOT NULL
+);
 `
 
 // StatusSnapshot reports current search.db health and quota state.
@@ -134,18 +146,19 @@ type Store struct {
 	workerDB *sql.DB
 	registry *agent.Registry
 
-	mu             sync.RWMutex
-	writeMu        sync.Mutex
-	writer         *sql.DB
-	reader         *sql.DB
-	ownerUserID    string
-	paused         bool
-	rebuilding     bool
-	docQuota       uint64
-	lastError      string
-	backfillDone   bool
-	nextBackfillAt time.Time
-	closed         bool
+	mu                      sync.RWMutex
+	writeMu                 sync.Mutex
+	writer                  *sql.DB
+	reader                  *sql.DB
+	ownerUserID             string
+	paused                  bool
+	rebuilding              bool
+	docQuota                uint64
+	lastError               string
+	backfillDone            bool
+	nextBackfillAt          time.Time
+	pausedScannedUpToTicket int64
+	closed                  bool
 
 	vocabCache *termLRU
 	nowFunc    func() time.Time
@@ -240,6 +253,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 				s.writer = w
 				s.reader = r
 				s.ownerUserID = ownerUserID
+				s.pausedScannedUpToTicket = 0
 				s.lastError = ""
 				s.mu.Unlock()
 				s.vocabCache.Clear()
@@ -252,7 +266,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 	}
 
 	if needRebuild {
-		removeSQLiteFiles(s.dbPath)
+		_ = removeSQLiteFiles(s.dbPath)
 	}
 	w, r, err := openSearchSQLite(ctx, s.dbPath)
 	if err != nil {
@@ -270,6 +284,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 	s.paused = false
 	s.backfillDone = false
 	s.nextBackfillAt = time.Time{}
+	s.pausedScannedUpToTicket = 0
 	s.lastError = ""
 	s.mu.Unlock()
 	s.vocabCache.Clear()
@@ -285,6 +300,20 @@ func (s *Store) verifyAndAdoptMeta(ctx context.Context, w *sql.DB, ownerUserID s
 	// Ensure tables exist.
 	if _, err := w.ExecContext(ctx, searchDBSchema); err != nil {
 		return false, err
+	}
+	var statsRows, docsExist int
+	_ = w.QueryRowContext(ctx, `SELECT COUNT(*) FROM search_domain_stats`).Scan(&statsRows)
+	if statsRows == 0 {
+		_ = w.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM search_docs)`).Scan(&docsExist)
+		if docsExist != 0 {
+			if _, err := w.ExecContext(ctx, `
+				INSERT INTO search_domain_stats(domain, doc_count, total_token_len)
+				SELECT domain, COUNT(*), COALESCE(SUM(token_len), 0)
+				FROM search_docs
+				GROUP BY domain`); err != nil {
+				return false, err
+			}
+		}
 	}
 	schemaVer := readMeta(ctx, w, "schema_version")
 	analyzerVer := readMeta(ctx, w, "analyzer_version")
@@ -317,6 +346,9 @@ func (s *Store) verifyAndAdoptMeta(ctx context.Context, w *sql.DB, ownerUserID s
 }
 
 func initFreshSearchDB(ctx context.Context, w *sql.DB, ownerUserID string, quota uint64) error {
+	if _, err := w.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`); err != nil {
+		return fmt.Errorf("enable incremental auto_vacuum: %w", err)
+	}
 	if _, err := w.ExecContext(ctx, searchDBSchema); err != nil {
 		return fmt.Errorf("init search.db schema: %w", err)
 	}
@@ -347,8 +379,20 @@ func openSearchSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, err
 		_ = f.Close()
 		_ = os.Chmod(dbPath, 0o600)
 	}
-	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=secure_delete(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=busy_timeout(5000)", dbPath)
-	writer, err := sql.Open("sqlite", dsn)
+	basePragmas := "_pragma=journal_mode(WAL)&_pragma=foreign_keys(ON)&_pragma=secure_delete(1)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-32000)&_pragma=busy_timeout(5000)"
+	writerDSN := (&url.URL{
+		Scheme:   "file",
+		OmitHost: true,
+		Path:     filepath.ToSlash(dbPath),
+		RawQuery: basePragmas + "&_txlock=immediate",
+	}).String()
+	readerDSN := (&url.URL{
+		Scheme:   "file",
+		OmitHost: true,
+		Path:     filepath.ToSlash(dbPath),
+		RawQuery: basePragmas,
+	}).String()
+	writer, err := sql.Open("sqlite", writerDSN)
 	if err != nil {
 		return nil, nil, fmt.Errorf("open search.db writer: %w", err)
 	}
@@ -357,7 +401,7 @@ func openSearchSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, err
 		_ = writer.Close()
 		return nil, nil, fmt.Errorf("ping search.db writer: %w", err)
 	}
-	reader, err := sql.Open("sqlite", dsn)
+	reader, err := sql.Open("sqlite", readerDSN)
 	if err != nil {
 		_ = writer.Close()
 		return nil, nil, fmt.Errorf("open search.db reader: %w", err)
@@ -374,10 +418,13 @@ func openSearchSQLite(ctx context.Context, dbPath string) (*sql.DB, *sql.DB, err
 	return writer, reader, nil
 }
 
-func removeSQLiteFiles(dbPath string) {
+func removeSQLiteFiles(dbPath string) error {
 	for _, suffix := range []string{"", "-wal", "-shm"} {
-		_ = os.Remove(dbPath + suffix)
+		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
 	}
+	return nil
 }
 
 func readMeta(ctx context.Context, q interface {
@@ -451,6 +498,7 @@ func (s *Store) Resume(ctx context.Context) error {
 	defer s.writeMu.Unlock()
 	s.mu.Lock()
 	s.paused = false
+	s.pausedScannedUpToTicket = 0
 	w := s.writer
 	s.mu.Unlock()
 	if w != nil {
@@ -462,7 +510,8 @@ func (s *Store) Resume(ctx context.Context) error {
 	return nil
 }
 
-// SetQuotaBytes updates the persisted document index disk quota.
+// SetQuotaBytes updates the persisted document index disk quota and enforces it
+// immediately if current disk usage exceeds the new limit.
 func (s *Store) SetQuotaBytes(ctx context.Context, quotaBytes uint64) error {
 	if quotaBytes < 1048576 {
 		return fmt.Errorf("document search quota must be at least 1 MiB")
@@ -474,7 +523,101 @@ func (s *Store) SetQuotaBytes(ctx context.Context, quotaBytes uint64) error {
 	w := s.writer
 	s.mu.Unlock()
 	if w != nil {
-		return writeMeta(ctx, w, "doc_quota_bytes", strconv.FormatUint(quotaBytes, 10))
+		if err := writeMeta(ctx, w, "doc_quota_bytes", strconv.FormatUint(quotaBytes, 10)); err != nil {
+			return err
+		}
+		return s.enforceDocQuotaLocked(ctx, w, quotaBytes)
+	}
+	return nil
+}
+
+func (s *Store) diskBytes() uint64 {
+	var total uint64
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if info, err := os.Stat(s.dbPath + suffix); err == nil {
+			total += uint64(info.Size())
+		}
+	}
+	return total
+}
+
+func (s *Store) quotaBytes() uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.docQuota
+}
+
+func (s *Store) enforceDocQuotaIfNeeded(ctx context.Context) error {
+	quota := s.quotaBytes()
+	if quota == 0 || s.diskBytes() <= quota {
+		return nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.RLock()
+	w := s.writer
+	quota = s.docQuota
+	s.mu.RUnlock()
+	if w == nil {
+		return nil
+	}
+	return s.enforceDocQuotaLocked(ctx, w, quota)
+}
+
+func (s *Store) enforceDocQuotaLocked(ctx context.Context, w *sql.DB, quota uint64) error {
+	if w == nil || quota == 0 || s.diskBytes() <= quota {
+		return nil
+	}
+	for round := 0; round < 32 && s.diskBytes() > quota; round++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		rows, err := w.QueryContext(ctx, `SELECT doc_id FROM search_docs ORDER BY updated_at_ms ASC, doc_id ASC LIMIT 128`)
+		if err != nil {
+			return err
+		}
+		var evictIDs []int64
+		for rows.Next() {
+			var id int64
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return err
+			}
+			evictIDs = append(evictIDs, id)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		_ = rows.Close()
+
+		if len(evictIDs) > 0 {
+			tx, err := w.BeginTx(ctx, nil)
+			if err != nil {
+				return err
+			}
+			if err := deleteDocsByIDsTx(ctx, tx, evictIDs); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+			if err := tx.Commit(); err != nil {
+				return err
+			}
+			s.vocabCache.Clear()
+		}
+
+		_, _ = w.ExecContext(ctx, `INSERT INTO search_fts(search_fts) VALUES('optimize')`)
+		_, _ = w.ExecContext(ctx, `INSERT INTO search_vocab_tri(search_vocab_tri) VALUES('optimize')`)
+		_, _ = w.ExecContext(ctx, `PRAGMA incremental_vacuum`)
+		var busy, logFrames, checkpointed int
+		_ = w.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed)
+		if s.diskBytes() > quota {
+			_, _ = w.ExecContext(ctx, `VACUUM`)
+			_ = w.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed)
+		}
+		if len(evictIDs) == 0 {
+			break
+		}
 	}
 	return nil
 }
@@ -504,7 +647,17 @@ func (s *Store) resetDB(ctx context.Context, pauseAfter bool) error {
 	s.closeHandlesLocked()
 	s.mu.Unlock()
 
-	removeSQLiteFiles(s.dbPath)
+	failReset := func(err error) error {
+		s.mu.Lock()
+		s.rebuilding = false
+		s.lastError = err.Error()
+		s.mu.Unlock()
+		return err
+	}
+
+	if err := removeSQLiteFiles(s.dbPath); err != nil {
+		return failReset(err)
+	}
 	s.vocabCache.Clear()
 
 	if owner == "" {
@@ -518,16 +671,16 @@ func (s *Store) resetDB(ctx context.Context, pauseAfter bool) error {
 	}
 
 	if err := os.MkdirAll(filepath.Dir(s.dbPath), 0o700); err != nil {
-		return err
+		return failReset(err)
 	}
 	w, r, err := openSearchSQLite(ctx, s.dbPath)
 	if err != nil {
-		return err
+		return failReset(err)
 	}
 	if err := initFreshSearchDB(ctx, w, owner, quota); err != nil {
 		_ = r.Close()
 		_ = w.Close()
-		return err
+		return failReset(err)
 	}
 	if pauseAfter {
 		_ = writeMeta(ctx, w, "paused", "1")
@@ -539,6 +692,7 @@ func (s *Store) resetDB(ctx context.Context, pauseAfter bool) error {
 	s.rebuilding = false
 	s.backfillDone = false
 	s.nextBackfillAt = time.Time{}
+	s.pausedScannedUpToTicket = 0
 	s.lastError = ""
 	s.mu.Unlock()
 	if !pauseAfter {
@@ -578,24 +732,34 @@ func (s *Store) Status(ctx context.Context) StatusSnapshot {
 		snap.ProgressPercent = 50
 	}
 
-	for _, suffix := range []string{"", "-wal", "-shm"} {
-		if info, err := os.Stat(s.dbPath + suffix); err == nil {
-			snap.DiskBytes += uint64(info.Size())
-		}
-	}
+	snap.DiskBytes = s.diskBytes()
 
 	if r == nil {
 		return snap
 	}
-	var total, chatCount, artCount uint64
-	_ = r.QueryRowContext(ctx, `SELECT COUNT(*) FROM search_docs`).Scan(&total)
-	_ = r.QueryRowContext(ctx, `SELECT COUNT(*) FROM search_docs WHERE domain = ?`, int(leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT)).Scan(&chatCount)
-	_ = r.QueryRowContext(ctx, `SELECT COUNT(*) FROM search_docs WHERE domain IN (?, ?)`,
-		int(leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT),
-		int(leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP)).Scan(&artCount)
-	snap.DocCount = total
-	snap.ChatDocCount = chatCount
-	snap.ArtifactDocCount = artCount
+	if rows, err := r.QueryContext(ctx, `SELECT domain, doc_count FROM search_domain_stats`); err == nil {
+		var total, chatCount, artCount uint64
+		for rows.Next() {
+			var dom int32
+			var count uint64
+			if rows.Scan(&dom, &count) == nil {
+				total += count
+				switch leapmuxv1.SearchDocDomain(dom) {
+				case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT:
+					chatCount += count
+				case leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+					leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP:
+					artCount += count
+				default:
+				}
+			}
+		}
+		_ = rows.Err()
+		_ = rows.Close()
+		snap.DocCount = total
+		snap.ChatDocCount = chatCount
+		snap.ArtifactDocCount = artCount
+	}
 	if msStr := readMeta(ctx, r, "last_reconciled_ms"); msStr != "" {
 		if ms, err := strconv.ParseInt(msStr, 10, 64); err == nil {
 			snap.LastReconciledMs = ms

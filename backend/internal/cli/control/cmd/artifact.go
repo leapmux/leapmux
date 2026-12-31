@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -1213,9 +1214,13 @@ func runArtifactSearch(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	workers, err := resolveSearchTargetWorkers(s)
+	workers, offlineWorkers, err := resolveSearchWorkersWithOffline(s)
 	if err != nil {
 		return nil, err
+	}
+	var offlineWarnings []string
+	for _, wid := range offlineWorkers {
+		offlineWarnings = append(offlineWarnings, fmt.Sprintf("worker %s: offline", wid))
 	}
 	kindsFlag, _ := inv.Command.Flags().GetStringSlice("kind")
 	allVersions := strings.EqualFold(stringFlag(inv, "versions"), "all")
@@ -1253,7 +1258,13 @@ func runArtifactSearch(inv *cli.Invocation) (any, error) {
 	if inv.Printer != nil {
 		colorMode = inv.Printer.Color
 	}
-	covComplete := fanRes.complete && len(fanRes.failures) == 0
+	allWarnings := append(append([]string(nil), offlineWarnings...), fanRes.warnings...)
+	failedWorkers := make([]string, 0, len(fanRes.failures))
+	for _, f := range fanRes.failures {
+		failedWorkers = append(failedWorkers, f.workerID)
+	}
+	slices.Sort(failedWorkers)
+	covComplete := fanRes.complete && len(fanRes.failures) == 0 && len(offlineWorkers) == 0
 	return unifiedSearchResult{
 		Query: q,
 		Hits:  hits,
@@ -1262,7 +1273,9 @@ func runArtifactSearch(inv *cli.Invocation) (any, error) {
 			WorkersQueried:   fanRes.queried,
 			WorkersSucceeded: fanRes.succeeded,
 			WorkersFailed:    len(fanRes.failures),
-			Warnings:         fanRes.warnings,
+			OfflineWorkers:   offlineWorkers,
+			FailedWorkers:    failedWorkers,
+			Warnings:         allWarnings,
 		},
 		Complete:   covComplete,
 		More:       fanRes.hasMore,

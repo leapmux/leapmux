@@ -3,10 +3,10 @@ title: "Recherche"
 description: "Recherchez dans vos discussions, code, artefacts, mémoire partagée, brouillons et automatisations sur vos machines, ou du texte dans tout onglet."
 type: docs
 weight: 15
-source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
+source_blob: 8f8184b6f492cfbb966494a556dd38f076416755
 ---
 
-LeapMux indexe vos discussions, le code de vos espaces de travail, vos artefacts, votre mémoire partagée, vos brouillons de commentaires de relecture et vos automatisations sur chaque Worker. Cette page explique comment ouvrir la recherche globale, ancrer le panneau de recherche à côté de vos tuiles, rechercher du texte dans un onglet, écrire des filtres de requête et gérer les index locaux.
+LeapMux indexe vos discussions, vos artefacts et le code de vos espaces de travail sur chaque Worker, et recherche directement dans la mémoire partagée, les brouillons de commentaires de relecture et les automatisations sur chaque Worker. Cette page explique comment ouvrir la recherche globale, ancrer le panneau de recherche à côté de vos tuiles, rechercher du texte dans un onglet, écrire des filtres de requête et gérer les index locaux.
 
 ## Ouvrir la recherche globale {#open-global-search}
 

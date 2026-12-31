@@ -1,23 +1,16 @@
 import type { NumberedFileLine } from '~/components/chat/model/readFileResult'
 import type { FindMatcherOptions } from '~/lib/search/documentHighlights'
-import ArrowDown from 'lucide-solid/icons/arrow-down'
-import ArrowUp from 'lucide-solid/icons/arrow-up'
-import Search from 'lucide-solid/icons/search'
-import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js'
 import { collectSearchStream, streamSearchCode } from '~/api/workerSearch'
-import { Icon } from '~/components/common/Icon'
-import { Tooltip } from '~/components/common/Tooltip'
+import { PaneFindBar } from '~/components/common/PaneFindBar'
 import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import { SearchCaseMode, SearchResultMode, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
-import { basename } from '~/lib/paths'
 import {
   buildFindMatcher,
   clearPaneHighlights,
   collectTextRangesInRoot,
   setPaneHighlights,
 } from '~/lib/search/documentHighlights'
-import * as styles from './FileFindBar.css'
 
 export interface FileFindMatch {
   readonly line: number
@@ -34,6 +27,7 @@ export interface FileFindBarProps {
   readonly containerEl: () => HTMLElement | undefined
   readonly initialQuery?: string | undefined
   readonly initialTargetLine?: number | undefined
+  readonly focusNonce?: number | undefined
   readonly onNavigateMatch: (match: FileFindMatch, query: string, opts: FindMatcherOptions) => void
   readonly onRegisterReapply?: ((reapply: () => void) => void) | undefined
   readonly onClose: () => void
@@ -50,17 +44,93 @@ export function FileFindBar(props: FileFindBarProps) {
   const [activeIndex, setActiveIndex] = createSignal(-1)
   const [loading, setLoading] = createSignal(false)
 
-  let inputEl: HTMLInputElement | undefined
   let activeAbort: AbortController | null = null
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   let pendingInitialTargetLine: number | undefined = props.initialTargetLine
+  let cachedRanges: Range[] = []
+  let highlightScheduled = false
   let disposed = false
+
+  const matcherOptions = createMemo<FindMatcherOptions>(() => ({
+    caseSensitive: caseSensitive(),
+    wholeWord: wholeWord(),
+    regex: regexMode(),
+  }))
+
+  const activeLineRangesFrom = (ranges: readonly Range[], active: FileFindMatch | undefined): Range[] => {
+    if (!active)
+      return []
+    const lineStr = String(active.line)
+    const activeRanges: Range[] = []
+    for (const r of ranges) {
+      const hostEl = r.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+        ? (r.commonAncestorContainer as Element)
+        : r.commonAncestorContainer.parentElement
+      if (hostEl?.closest(`[data-line-num="${lineStr}"]`)) {
+        activeRanges.push(r)
+      }
+    }
+    return activeRanges
+  }
+
+  const applyHighlights = (): void => {
+    highlightScheduled = false
+    if (disposed)
+      return
+    const root = props.containerEl()
+    const q = query().trim()
+    if (!root || !q) {
+      cachedRanges = []
+      clearPaneHighlights(props.ownerId)
+      return
+    }
+    const matcher = buildFindMatcher(q, matcherOptions())
+    if (!matcher) {
+      cachedRanges = []
+      clearPaneHighlights(props.ownerId)
+      return
+    }
+    cachedRanges = collectTextRangesInRoot(root, matcher)
+    const active = matches()[activeIndex()]
+    setPaneHighlights(props.ownerId, cachedRanges, activeLineRangesFrom(cachedRanges, active))
+  }
+
+  const scheduleHighlights = (): void => {
+    if (highlightScheduled || disposed)
+      return
+    highlightScheduled = true
+    queueMicrotask(applyHighlights)
+  }
+
+  const applyActiveHighlightOnly = (): void => {
+    if (disposed)
+      return
+    if (cachedRanges.length === 0) {
+      scheduleHighlights()
+      return
+    }
+    const active = matches()[activeIndex()]
+    setPaneHighlights(props.ownerId, cachedRanges, activeLineRangesFrom(cachedRanges, active))
+  }
 
   createEffect(on(() => [props.initialQuery, props.initialTargetLine] as const, ([nextQuery, nextTargetLine]) => {
     if (nextTargetLine !== undefined)
       pendingInitialTargetLine = nextTargetLine
-    if (nextQuery !== undefined && nextQuery !== query())
+    if (nextQuery !== undefined && nextQuery !== query()) {
       setQuery(nextQuery)
+      return
+    }
+    // Same-query jump to a different target line: update activeIndex and navigate immediately.
+    if (nextTargetLine !== undefined) {
+      const list = matches()
+      const matchedIdx = list.findIndex(m => m.line === nextTargetLine)
+      if (matchedIdx >= 0) {
+        pendingInitialTargetLine = undefined
+        setActiveIndex(matchedIdx)
+        props.onNavigateMatch(list[matchedIdx]!, query().trim(), matcherOptions())
+        applyActiveHighlightOnly()
+      }
+    }
   }, { defer: true }))
 
   const pickInitialIndex = (found: readonly FileFindMatch[]): number => {
@@ -76,47 +146,7 @@ export function FileFindBar(props: FileFindBarProps) {
     return 0
   }
 
-  const matcherOptions = createMemo<FindMatcherOptions>(() => ({
-    caseSensitive: caseSensitive(),
-    wholeWord: wholeWord(),
-    regex: regexMode(),
-  }))
-
-  const applyHighlights = (): void => {
-    if (disposed)
-      return
-    const root = props.containerEl()
-    const q = query().trim()
-    if (!root || !q) {
-      clearPaneHighlights(props.ownerId)
-      return
-    }
-    const matcher = buildFindMatcher(q, matcherOptions())
-    if (!matcher) {
-      clearPaneHighlights(props.ownerId)
-      return
-    }
-    const ranges = collectTextRangesInRoot(root, matcher)
-    const active = matches()[activeIndex()]
-    const activeRanges: Range[] = []
-    if (active) {
-      const lineStr = String(active.line)
-      for (const r of ranges) {
-        const hostEl = r.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
-          ? (r.commonAncestorContainer as Element)
-          : r.commonAncestorContainer.parentElement
-        const lineEl = hostEl?.closest(`[data-line-num="${lineStr}"]`)
-        if (lineEl) {
-          activeRanges.push(r)
-        }
-      }
-    }
-    setPaneHighlights(props.ownerId, ranges, activeRanges)
-  }
-
   onMount(() => {
-    inputEl?.focus()
-    inputEl?.select()
     props.onRegisterReapply?.(applyHighlights)
   })
 
@@ -133,6 +163,7 @@ export function FileFindBar(props: FileFindBarProps) {
 
   onCleanup(() => {
     disposed = true
+    cachedRanges = []
     cancelRun()
     clearPaneHighlights(props.ownerId)
   })
@@ -141,6 +172,7 @@ export function FileFindBar(props: FileFindBarProps) {
     cancelRun()
     const trimmed = q.trim()
     if (!trimmed) {
+      cachedRanges = []
       setMatches([])
       setActiveIndex(-1)
       setLoading(false)
@@ -167,18 +199,16 @@ export function FileFindBar(props: FileFindBarProps) {
       if (nextIdx >= 0) {
         props.onNavigateMatch(localMatches[nextIdx]!, trimmed, opts)
       }
-      queueMicrotask(applyHighlights)
+      scheduleHighlights()
       return
     }
 
-    // Large truncated file (>1 MiB): stream SearchCode scoped to this file so matches past 1 MiB are found.
+    // Large truncated file (>1 MiB): pass the exact file path as a single-file root
+    // so codeindex scans only this file without basename glob collisions or metacharacter failures.
     const abortCtrl = new AbortController()
     activeAbort = abortCtrl
     setLoading(true)
     try {
-      const slash = Math.max(props.filePath.lastIndexOf('/'), props.filePath.lastIndexOf('\\'))
-      const dir = slash > 0 ? props.filePath.slice(0, slash) : ''
-      const name = basename(props.filePath)
       const streamFn = props.streamCodeFn ?? streamSearchCode
       const collected = await collectSearchStream(
         streamFn(
@@ -195,8 +225,7 @@ export function FileFindBar(props: FileFindBarProps) {
               limit: 500,
               exhaustive: true,
             },
-            roots: dir ? [dir] : [],
-            glob: name ? [name] : [],
+            roots: props.filePath ? [props.filePath] : [],
             noIgnore: true,
             includeHidden: true,
           },
@@ -209,7 +238,7 @@ export function FileFindBar(props: FileFindBarProps) {
         return
       const remoteMatches: FileFindMatch[] = []
       for (const h of collected.hits) {
-        if (h.target.case === 'code' && h.target.value.absPath !== props.filePath && basename(h.target.value.absPath) !== name) {
+        if (h.target.case === 'code' && h.target.value.absPath && h.target.value.absPath !== props.filePath) {
           continue
         }
         const line = h.locator?.line ?? 1
@@ -225,7 +254,7 @@ export function FileFindBar(props: FileFindBarProps) {
       if (nextIdx >= 0) {
         props.onNavigateMatch(remoteMatches[nextIdx]!, trimmed, opts)
       }
-      queueMicrotask(applyHighlights)
+      scheduleHighlights()
     }
     catch {
       // Ignore abort / stream errors on close.
@@ -267,7 +296,7 @@ export function FileFindBar(props: FileFindBarProps) {
   // without re-running SearchCode or resetting activeIndex.
   createEffect(() => {
     void props.lines
-    queueMicrotask(applyHighlights)
+    scheduleHighlights()
   })
 
   const step = (delta: -1 | 1): void => {
@@ -280,22 +309,7 @@ export function FileFindBar(props: FileFindBarProps) {
       : (cur + delta + list.length) % list.length
     setActiveIndex(next)
     props.onNavigateMatch(list[next]!, query().trim(), matcherOptions())
-    queueMicrotask(applyHighlights)
-  }
-
-  const handleKeyDown = (e: KeyboardEvent): void => {
-    if (composing())
-      return
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      props.onClose()
-      return
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      step(e.shiftKey ? -1 : 1)
-    }
+    applyActiveHighlightOnly()
   }
 
   const countLabel = createMemo(() => {
@@ -310,115 +324,28 @@ export function FileFindBar(props: FileFindBarProps) {
   })
 
   return (
-    <div
-      class={styles.findBar}
-      role="search"
-      aria-label="Find in File"
-      data-testid="file-find-bar"
-    >
-      <div class={styles.inputGroup}>
-        <Icon icon={Search} size="xs" />
-        <input
-          ref={inputEl}
-          type="text"
-          class={styles.input}
-          data-testid="file-find-input"
-          placeholder="Find in File…"
-          aria-label="Find in File"
-          value={query()}
-          onInput={(e) => {
-            pendingInitialTargetLine = undefined
-            setQuery(e.currentTarget.value)
-          }}
-          onCompositionStart={() => setComposing(true)}
-          onCompositionEnd={(e) => {
-            setComposing(false)
-            pendingInitialTargetLine = undefined
-            setQuery(e.currentTarget.value)
-          }}
-          onKeyDown={handleKeyDown}
-        />
-        <span class={styles.countBadge} data-testid="file-find-count">
-          {countLabel()}
-        </span>
-      </div>
-
-      <div class={styles.toggleGroup}>
-        <Tooltip text="Match Case" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            classList={{ [styles.toggleButtonActive]: caseSensitive() }}
-            data-testid="file-find-case"
-            aria-pressed={caseSensitive()}
-            onClick={() => setCaseSensitive(v => !v)}
-          >
-            Aa
-          </button>
-        </Tooltip>
-        <Tooltip text="Match Whole Word" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            classList={{ [styles.toggleButtonActive]: wholeWord() }}
-            data-testid="file-find-word"
-            aria-pressed={wholeWord()}
-            onClick={() => setWholeWord(v => !v)}
-          >
-            ab
-          </button>
-        </Tooltip>
-        <Tooltip text="Use Regular Expression" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            classList={{ [styles.toggleButtonActive]: regexMode() }}
-            data-testid="file-find-regex"
-            aria-pressed={regexMode()}
-            onClick={() => setRegexMode(v => !v)}
-          >
-            .*
-          </button>
-        </Tooltip>
-      </div>
-
-      <span class={styles.divider} aria-hidden="true" />
-
-      <div class={styles.toggleGroup}>
-        <Tooltip text="Previous Match" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            data-testid="file-find-prev"
-            disabled={matches().length === 0}
-            onClick={() => step(-1)}
-          >
-            <Icon icon={ArrowUp} size="xs" />
-          </button>
-        </Tooltip>
-        <Tooltip text="Next Match" ariaLabel>
-          <button
-            type="button"
-            class={styles.toggleButton}
-            data-testid="file-find-next"
-            disabled={matches().length === 0}
-            onClick={() => step(1)}
-          >
-            <Icon icon={ArrowDown} size="xs" />
-          </button>
-        </Tooltip>
-      </div>
-
-      <Tooltip text="Close Find" ariaLabel>
-        <button
-          type="button"
-          class={styles.toggleButton}
-          data-testid="file-find-close"
-          onClick={() => props.onClose()}
-        >
-          <Icon icon={X} size="xs" />
-        </button>
-      </Tooltip>
-    </div>
+    <PaneFindBar
+      testIdPrefix="file-find"
+      ariaLabel="Find in File"
+      placeholder="Find in File…"
+      focusNonce={props.focusNonce}
+      query={query()}
+      onQueryChange={(next) => {
+        pendingInitialTargetLine = undefined
+        setQuery(next)
+      }}
+      onComposingChange={setComposing}
+      countLabel={countLabel()}
+      caseSensitive={caseSensitive()}
+      onToggleCaseSensitive={() => setCaseSensitive(v => !v)}
+      wholeWord={wholeWord()}
+      onToggleWholeWord={() => setWholeWord(v => !v)}
+      regexMode={regexMode()}
+      onToggleRegexMode={() => setRegexMode(v => !v)}
+      hasMatches={matches().length > 0}
+      onPrevious={() => step(-1)}
+      onNext={() => step(1)}
+      onClose={props.onClose}
+    />
   )
 }

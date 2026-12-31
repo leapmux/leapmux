@@ -3,7 +3,7 @@ import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { SearchStore } from '~/stores/search.store'
 import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
-import { Show } from 'solid-js'
+import { onCleanup, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { searchStore } from '~/stores/search.store'
@@ -19,19 +19,31 @@ export interface DockedSearchPanelProps {
 export function DockedSearchPanel(props: DockedSearchPanelProps) {
   const store = () => props.store ?? searchStore
 
+  let stopActiveResize: (() => void) | null = null
+  onCleanup(() => {
+    stopActiveResize?.()
+    stopActiveResize = null
+  })
+
   const startResize = (e: PointerEvent): void => {
     e.preventDefault()
+    stopActiveResize?.()
     const startX = e.clientX
     const startWidth = store().dockedWidth()
     const onMove = (ev: PointerEvent): void => {
       store().setDockedWidth(startWidth + (startX - ev.clientX))
     }
-    const onUp = (): void => {
+    const onEnd = (): void => {
       window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointerup', onEnd)
+      window.removeEventListener('pointercancel', onEnd)
+      if (stopActiveResize === onEnd)
+        stopActiveResize = null
     }
+    stopActiveResize = onEnd
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointerup', onEnd)
+    window.addEventListener('pointercancel', onEnd)
   }
 
   return (
@@ -54,7 +66,7 @@ export function DockedSearchPanel(props: DockedSearchPanelProps) {
             <div class={styles.dockedTitleGroup}>
               <Icon icon={Search} size="xs" />
               <span>Search</span>
-              <span class={styles.windowLocalBadge}>Window-Local</span>
+              <span class={styles.windowLocalBadge}>Window-local</span>
             </div>
             <div class={styles.dockedHeaderActions}>
               <button

@@ -77,7 +77,7 @@ func ompToolKind(name string) string {
 	case "write":
 		return "write"
 	case "grep":
-		return "search"
+		return "grep"
 	case "find", "ls":
 		return "glob"
 	default:

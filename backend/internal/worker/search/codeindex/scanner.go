@@ -21,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
+	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
 
@@ -63,6 +64,8 @@ type ScanOptions struct {
 	MaxPerFile      int
 	MatchMode       LineMatcher
 	CollectAllFiles bool // when true with nil MatchMode, enumerates matching file paths (for glob)
+	// BinaryNulOnly restricts binary detection to NUL bytes (for legacy SearchFiles compatibility with non-UTF-8 text files).
+	BinaryNulOnly bool
 	// PathFilter optionally filters slash-separated relative paths during scanning
 	// (used by GlobFiles for literal and case-folded matching parity).
 	PathFilter func(slashRel string) bool
@@ -94,32 +97,11 @@ type LiteralMatcher struct {
 }
 
 func (m LiteralMatcher) FindLineMatch(line string) (int, int, bool) {
-	if m.Needle == "" {
+	start, end := analyze.FindLiteralSpan(line, m.Needle, m.CaseSensitive, m.WholeWord)
+	if start < 0 {
 		return 0, 0, false
 	}
-	haystack := line
-	needle := m.Needle
-	if !m.CaseSensitive {
-		haystack = strings.ToLower(line)
-		needle = strings.ToLower(m.Needle)
-	}
-	offset := 0
-	for offset <= len(haystack)-len(needle) {
-		idx := strings.Index(haystack[offset:], needle)
-		if idx < 0 {
-			return 0, 0, false
-		}
-		absStart := offset + idx
-		absEnd := absStart + len(needle)
-		if absEnd > len(line) {
-			return 0, 0, false
-		}
-		if !m.WholeWord || isWordBoundaryMatch(line, absStart, absEnd) {
-			return absStart, absEnd, true
-		}
-		offset = absStart + 1
-	}
-	return 0, 0, false
+	return start, end, true
 }
 
 // RegexMatcher matches lines using a compiled regular expression.
@@ -138,29 +120,14 @@ func (m RegexMatcher) FindLineMatch(line string) (int, int, bool) {
 	return loc[0], loc[1], true
 }
 
-func isWordBoundaryMatch(s string, start, end int) bool {
-	isWord := func(r rune) bool {
-		return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_'
-	}
-	if start > 0 {
-		r, _ := utf8.DecodeLastRuneInString(s[:start])
-		if isWord(r) {
-			return false
-		}
-	}
-	if end < len(s) {
-		r, _ := utf8.DecodeRuneInString(s[end:])
-		if isWord(r) {
-			return false
-		}
-	}
-	return true
-}
-
-// ReadTextFile reads a regular file safely (no symlinks, bounded by maxBytes),
+// ReadTextFile reads a regular file safely (no symlinks, capped at maxBytes),
 // performs an 8 KiB binary check with UTF-16 LE/BE BOM decoding, and returns
 // normalized UTF-8 content.
 func ReadTextFile(absPath string, maxBytes uint64) (content []byte, fi os.FileInfo, skippedBinary bool, skippedLarge bool, err error) {
+	return readTextFileWithMode(absPath, maxBytes, false)
+}
+
+func readTextFileWithMode(absPath string, maxBytes uint64, binaryNulOnly bool) (content []byte, fi os.FileInfo, skippedBinary bool, skippedLarge bool, err error) {
 	if maxBytes == 0 {
 		maxBytes = contracts.SearchMaxIndexedCodeFileBytes
 	}
@@ -180,7 +147,7 @@ func ReadTextFile(absPath string, maxBytes uint64) (content []byte, fi os.FileIn
 	if uint64(len(raw)) > maxBytes {
 		return nil, info, false, true, nil
 	}
-	decoded, isBin := DecodeTextOrBinary(raw)
+	decoded, isBin := decodeTextOrBinaryWithMode(raw, binaryNulOnly)
 	if isBin {
 		return nil, info, true, false, nil
 	}
@@ -190,6 +157,10 @@ func ReadTextFile(absPath string, maxBytes uint64) (content []byte, fi os.FileIn
 // DecodeTextOrBinary checks the first 8 KiB for UTF-16 BOM or binary NUL/invalid
 // UTF-8 sequences. UTF-16 LE/BE files with BOM are decoded to UTF-8.
 func DecodeTextOrBinary(raw []byte) ([]byte, bool) {
+	return decodeTextOrBinaryWithMode(raw, false)
+}
+
+func decodeTextOrBinaryWithMode(raw []byte, nulOnly bool) ([]byte, bool) {
 	if len(raw) == 0 {
 		return raw, false
 	}
@@ -224,6 +195,9 @@ func DecodeTextOrBinary(raw []byte) ([]byte, bool) {
 	}
 	if utf8.Valid(probe) {
 		return raw, false
+	}
+	if nulOnly {
+		return []byte(strings.ToValidUTF8(string(raw), "\ufffd")), false
 	}
 	// Non-UTF-8 files without NUL bytes may be legacy Latin-1/ISO-8859-1 source
 	// files or binary data without NULs. Reject when control bytes exceed 5% or
@@ -296,6 +270,10 @@ func enumerateViaGit(ctx context.Context, canonRoot string, includeHidden, noIgn
 	if err != nil || wt.TopLevel == "" {
 		return nil, false
 	}
+	return enumerateViaGitKnownRepo(ctx, canonRoot, includeHidden, noIgnore)
+}
+
+func enumerateViaGitKnownRepo(ctx context.Context, canonRoot string, includeHidden, noIgnore bool) ([]string, bool) {
 	args := []string{"-C", canonRoot, "ls-files", "--cached", "--others", "-z"}
 	if !noIgnore {
 		args = append(args, "--exclude-standard")
@@ -308,6 +286,7 @@ func enumerateViaGit(ctx context.Context, canonRoot string, includeHidden, noIgn
 	parts := bytes.Split(out, []byte{0})
 	paths := make([]string, 0, len(parts))
 	seen := make(map[string]struct{}, len(parts))
+	dirCache := newDirContainmentCache(canonRoot)
 	for _, raw := range parts {
 		if len(raw) == 0 {
 			continue
@@ -320,6 +299,11 @@ func enumerateViaGit(ctx context.Context, canonRoot string, includeHidden, noIgn
 			continue
 		}
 		if _, dup := seen[rel]; dup {
+			continue
+		}
+		// Filter out unstaged-deleted tracked files, symlinks, and gitlinks.
+		absPath := filepath.Join(canonRoot, filepath.FromSlash(rel))
+		if _, ok := lstatContainedRegularFile(canonRoot, absPath, dirCache); !ok {
 			continue
 		}
 		seen[rel] = struct{}{}
@@ -382,7 +366,7 @@ func enumerateViaWalk(ctx context.Context, canonRoot string, includeHidden, noIg
 		if parentMatcher == nil {
 			parentMatcher = baseMatcher
 		}
-		if !noIgnore && parentMatcher.IsIgnored(slashRel, d.IsDir()) {
+		if !noIgnore && parentMatcher.isIgnoredWalked(slashRel, d.IsDir()) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -421,29 +405,22 @@ func hasHiddenSegment(slashRel string) bool {
 	return false
 }
 
-// ScanRoot performs a bounded parallel scan of rootPath (or a single file),
+// ScanRoot performs a capped parallel scan of rootPath (or a single file),
 // respecting .gitignore, include/exclude globs, language filters, and symlink
 // containment, without silent 16 KiB line truncation.
 func ScanRoot(ctx context.Context, opts ScanOptions) (ScanResult, error) {
+	filter, err := compilePathFilter(opts.IncludeGlobs, opts.ExcludeGlobs, opts.Languages)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	return scanRootWithFilter(ctx, opts, filter)
+}
+
+func scanRootWithFilter(ctx context.Context, opts ScanOptions, filter compiledPathFilter) (ScanResult, error) {
 	canonRoot := pathutil.Canonicalize(opts.RootPath)
 	info, err := os.Stat(canonRoot)
 	if err != nil {
 		return ScanResult{}, err
-	}
-
-	incGlobs, err := compileGlobs(opts.IncludeGlobs)
-	if err != nil {
-		return ScanResult{}, err
-	}
-	excGlobs, err := compileGlobs(opts.ExcludeGlobs)
-	if err != nil {
-		return ScanResult{}, err
-	}
-	langSet := make(map[string]struct{}, len(opts.Languages))
-	for _, l := range opts.Languages {
-		if trimmed := strings.ToLower(strings.TrimSpace(l)); trimmed != "" {
-			langSet[trimmed] = struct{}{}
-		}
 	}
 
 	var relFiles []string
@@ -461,7 +438,7 @@ func ScanRoot(ctx context.Context, opts ScanOptions) (ScanResult, error) {
 	// Filter paths by include/exclude globs, custom path filter, and language.
 	filtered := make([]string, 0, len(relFiles))
 	for _, rel := range relFiles {
-		if !passesPathFilters(rel, incGlobs, excGlobs, langSet) {
+		if !filter.matches(rel) {
 			continue
 		}
 		if opts.PathFilter != nil && !opts.PathFilter(rel) {
@@ -487,7 +464,7 @@ func ScanRoot(ctx context.Context, opts ScanOptions) (ScanResult, error) {
 }
 
 // VerifyFiles scans a candidate list of relative paths in parallel with
-// bounded concurrency min(8, GOMAXPROCS), verifying every match against the
+// capped concurrency min(8, GOMAXPROCS), verifying every match against the
 // current bytes on disk.
 func VerifyFiles(ctx context.Context, canonRoot string, singleFile bool, relFiles []string, opts ScanOptions, preTruncated bool) (ScanResult, error) {
 	res := ScanResult{Truncated: preTruncated}
@@ -519,6 +496,8 @@ func VerifyFiles(ctx context.Context, canonRoot string, singleFile bool, relFile
 		wg            sync.WaitGroup
 	)
 
+	dirCache := newDirContainmentCache(canonRoot)
+
 	workerFn := func() {
 		defer wg.Done()
 		for idx := range idxCh {
@@ -530,11 +509,11 @@ func VerifyFiles(ctx context.Context, canonRoot string, singleFile bool, relFile
 			if !singleFile {
 				absPath = filepath.Join(canonRoot, filepath.FromSlash(rel))
 				// Enforce strict containment inside canonRoot (reject symlink escape).
-				if !isStrictlyContained(canonRoot, absPath) {
+				if _, ok := lstatContainedRegularFile(canonRoot, absPath, dirCache); !ok {
 					continue
 				}
 			}
-			content, fi, isBin, isLarge, readErr := ReadTextFile(absPath, maxBytes)
+			content, fi, isBin, isLarge, readErr := readTextFileWithMode(absPath, maxBytes, opts.BinaryNulOnly)
 			if readErr != nil {
 				continue
 			}
@@ -665,28 +644,103 @@ func scanContentLines(rootPath, relPath, absPath string, content []byte, fi os.F
 	return out
 }
 
-func isStrictlyContained(canonRoot, candidate string) bool {
-	// Reject symlinks on the file itself via Lstat; also check real parent path
-	// does not escape canonRoot through an intermediate symlinked directory.
-	linfo, err := os.Lstat(candidate)
-	if err != nil || linfo.Mode()&os.ModeSymlink != 0 {
-		return false
-	}
-	resolved, err := filepath.EvalSymlinks(candidate)
-	if err != nil {
-		return false
-	}
-	resolved = pathutil.Canonicalize(resolved)
-	if resolved == canonRoot {
-		return true
-	}
+type dirContainmentCache struct {
+	canonRoot string
+	prefix    string
+	mu        sync.RWMutex
+	dirs      map[string]bool
+}
+
+func newDirContainmentCache(canonRoot string) *dirContainmentCache {
 	sep := string(filepath.Separator)
-	return strings.HasPrefix(resolved, strings.TrimRight(canonRoot, sep)+sep)
+	return &dirContainmentCache{
+		canonRoot: canonRoot,
+		prefix:    strings.TrimRight(canonRoot, sep) + sep,
+		dirs:      map[string]bool{canonRoot: true},
+	}
+}
+
+func (c *dirContainmentCache) isDirContained(dir string) bool {
+	c.mu.RLock()
+	ok, cached := c.dirs[dir]
+	c.mu.RUnlock()
+	if cached {
+		return ok
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	contained := false
+	if err == nil {
+		resolved = filepath.Clean(resolved)
+		contained = resolved == c.canonRoot || strings.HasPrefix(resolved, c.prefix)
+	}
+	c.mu.Lock()
+	c.dirs[dir] = contained
+	c.mu.Unlock()
+	return contained
+}
+
+func lstatContainedRegularFile(canonRoot, candidate string, cache *dirContainmentCache) (os.FileInfo, bool) {
+	linfo, err := os.Lstat(candidate)
+	if err != nil || !linfo.Mode().IsRegular() {
+		return nil, false
+	}
+	parentDir := filepath.Dir(candidate)
+	if cache != nil {
+		if !cache.isDirContained(parentDir) {
+			return nil, false
+		}
+		return linfo, true
+	}
+	resolved, err := filepath.EvalSymlinks(parentDir)
+	if err != nil {
+		return nil, false
+	}
+	resolved = filepath.Clean(resolved)
+	sep := string(filepath.Separator)
+	if resolved != canonRoot && !strings.HasPrefix(resolved, strings.TrimRight(canonRoot, sep)+sep) {
+		return nil, false
+	}
+	return linfo, true
 }
 
 type compiledGlob struct {
 	hasSlash bool
 	fn       func(string) bool
+}
+
+type compiledPathFilter struct {
+	incGlobs []compiledGlob
+	excGlobs []compiledGlob
+	langSet  map[string]struct{}
+}
+
+func compilePathFilter(includeGlobs, excludeGlobs, languages []string) (compiledPathFilter, error) {
+	incGlobs, err := compileGlobs(includeGlobs)
+	if err != nil {
+		return compiledPathFilter{}, err
+	}
+	excGlobs, err := compileGlobs(excludeGlobs)
+	if err != nil {
+		return compiledPathFilter{}, err
+	}
+	var langSet map[string]struct{}
+	if len(languages) > 0 {
+		langSet = make(map[string]struct{}, len(languages))
+		for _, l := range languages {
+			if trimmed := strings.ToLower(strings.TrimSpace(l)); trimmed != "" {
+				langSet[trimmed] = struct{}{}
+			}
+		}
+	}
+	return compiledPathFilter{
+		incGlobs: incGlobs,
+		excGlobs: excGlobs,
+		langSet:  langSet,
+	}, nil
+}
+
+func (f compiledPathFilter) matches(slashRel string) bool {
+	return passesPathFilters(slashRel, f.incGlobs, f.excGlobs, f.langSet)
 }
 
 func compileGlobs(patterns []string) ([]compiledGlob, error) {

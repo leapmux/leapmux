@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 和 Linux 上的快捷键、网页浏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
+source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
 ---
 
 本页列出 LeapMux 的键盘快捷键，并介绍如何更改它们。LeapMux 中的按钮或菜单项也会显示其当前的快捷键。
@@ -101,7 +101,7 @@ composer 为空时，`⌘Enter` / `Ctrl+Enter` 作用于队列。它会恢复已
 | Open Preferences（打开偏好设置） | `⌘,` | `Ctrl+,` | |
 | Open Usage（打开用量） | `⌘U` | `Ctrl+U` | 在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收此按键。 |
 | Command Palette（命令面板） | `⇧⌘P` | `Ctrl+Shift+P` | [搜索标签页、文件和命令](#find-anything-with-the-command-palette)。连按两次 `Shift` 的作用相同。 |
-| Global Search（全局搜索） | `⇧⌘F` | `Ctrl+Shift+F` | 打开[全局搜索](/docs/workspace/search/)。在 Windows 和 Linux 上，如果终端获得焦点，`Ctrl+Shift+F` 会改为用于终端内查找。可展开的启动器会使用此按键切换完整视图。 |
+| Search Everywhere…（全局搜索） | `⇧⌘F` | `Ctrl+Shift+F` | 打开[全局搜索](/docs/workspace/search/)。在 Windows 和 Linux 上，如果终端获得焦点，`Ctrl+Shift+F` 会改为用于终端内查找。可展开的启动器会使用此按键切换完整视图。 |
 | Find in Active Pane（在当前窗格中查找） | `⌘F` | `Ctrl+F` | 在当前聊天、文件、artifact 或终端中打开 [Find 栏](/docs/workspace/search/#find-inside-one-tab)。在 Windows 和 Linux 上，如果终端获得焦点，则由终端接收 `Ctrl+F`。 |
 | Next Search Result（下一个搜索结果） | `F4` | `F4` | 跳转到全局搜索中的下一个结果。 |
 | Previous Search Result（上一个搜索结果） | `⇧F4` | `Shift+F4` | 跳转到全局搜索中的上一个结果。 |

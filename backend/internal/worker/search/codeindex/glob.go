@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 type globTokenKind uint8
@@ -47,6 +49,62 @@ func (tok globToken) matchesRune(r rune) bool {
 	default:
 		return false
 	}
+}
+
+func (tok globToken) matchesRuneFold(r rune) bool {
+	switch tok.kind {
+	case globTokLit:
+		return runeEqualsFold(r, tok.lit)
+	case globTokAnyOne:
+		return true
+	case globTokClass:
+		inClass := false
+		for _, rg := range tok.ranges {
+			if runeInRangeFold(r, rg.lo, rg.hi) {
+				inClass = true
+				break
+			}
+		}
+		if tok.negated {
+			return !inClass
+		}
+		return inClass
+	default:
+		return false
+	}
+}
+
+func runeEqualsFold(a, b rune) bool {
+	if a == b {
+		return true
+	}
+	if a < utf8.RuneSelf && b < utf8.RuneSelf {
+		if a >= 'A' && a <= 'Z' {
+			a += 'a' - 'A'
+		}
+		if b >= 'A' && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		return a == b
+	}
+	for f := unicode.SimpleFold(a); f != a; f = unicode.SimpleFold(f) {
+		if f == b {
+			return true
+		}
+	}
+	return false
+}
+
+func runeInRangeFold(r, lo, hi rune) bool {
+	if r >= lo && r <= hi {
+		return true
+	}
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f >= lo && f <= hi {
+			return true
+		}
+	}
+	return false
 }
 
 type globSegment struct {
@@ -117,22 +175,44 @@ func compileGlobSegment(seg string) (globSegment, error) {
 	return globSegment{tokens: tokens}, nil
 }
 
-func matchGlobSegment(tokens []globToken, seg string) bool {
-	runes := []rune(seg)
-	ti, ri := 0, 0
-	starIdx, matchIdx := -1, 0
-	for ri < len(runes) {
+func matchGlobSegment(tokens []globToken, seg string, ignoreCase bool) bool {
+	ti, bi := 0, 0
+	starIdx, matchByte := -1, 0
+	for bi < len(seg) {
 		if ti < len(tokens) && tokens[ti].kind == globTokAnyMany {
 			starIdx = ti
-			matchIdx = ri
+			matchByte = bi
 			ti++
-		} else if ti < len(tokens) && tokens[ti].matchesRune(runes[ri]) {
+			continue
+		}
+		var r rune
+		var sz int
+		if seg[bi] < utf8.RuneSelf {
+			r = rune(seg[bi])
+			sz = 1
+		} else {
+			r, sz = utf8.DecodeRuneInString(seg[bi:])
+		}
+		matched := false
+		if ti < len(tokens) {
+			if ignoreCase {
+				matched = tokens[ti].matchesRuneFold(r)
+			} else {
+				matched = tokens[ti].matchesRune(r)
+			}
+		}
+		if matched {
 			ti++
-			ri++
+			bi += sz
 		} else if starIdx >= 0 {
 			ti = starIdx + 1
-			matchIdx++
-			ri = matchIdx
+			if seg[matchByte] < utf8.RuneSelf {
+				matchByte++
+			} else {
+				_, msz := utf8.DecodeRuneInString(seg[matchByte:])
+				matchByte += msz
+			}
+			bi = matchByte
 		} else {
 			return false
 		}
@@ -146,12 +226,22 @@ func matchGlobSegment(tokens []globToken, seg string) bool {
 // CompileGlobPattern compiles a slash-separated glob pattern supporting `*`,
 // `?`, character classes `[...]`, and `**` multi-segment wildcards.
 func CompileGlobPattern(pattern string) (func(string) bool, error) {
-	return CompilePathGlobPattern(strings.TrimSpace(pattern))
+	return compilePathGlob(strings.TrimSpace(pattern), false)
+}
+
+// CompileGlobPatternCaseInsensitive compiles a case-insensitive glob pattern,
+// validating character-class ranges `[lo-hi]` before case-folding.
+func CompileGlobPatternCaseInsensitive(pattern string) (func(string) bool, error) {
+	return compilePathGlob(strings.TrimSpace(pattern), true)
 }
 
 // CompilePathGlobPattern compiles a slash-separated path glob pattern without
 // trimming surrounding whitespace (preserving exact callers in service).
 func CompilePathGlobPattern(pattern string) (func(string) bool, error) {
+	return compilePathGlob(pattern, false)
+}
+
+func compilePathGlob(pattern string, ignoreCase bool) (func(string) bool, error) {
 	if pattern == "" {
 		return nil, errors.New("empty pattern")
 	}
@@ -167,7 +257,18 @@ func CompilePathGlobPattern(pattern string) (func(string) bool, error) {
 	trailingDoublestar := len(segs) > 1 && segs[len(segs)-1].doublestar
 
 	return func(candidate string) bool {
-		pathSegs := strings.Split(candidate, "/")
+		var stackBuf [16]string
+		pathSegs := stackBuf[:0]
+		rest := candidate
+		for {
+			idx := strings.IndexByte(rest, '/')
+			if idx < 0 {
+				pathSegs = append(pathSegs, rest)
+				break
+			}
+			pathSegs = append(pathSegs, rest[:idx])
+			rest = rest[idx+1:]
+		}
 		pi, si := 0, 0
 		starPi, starSi := -1, 0
 		for si < len(pathSegs) {
@@ -178,7 +279,7 @@ func CompilePathGlobPattern(pattern string) (func(string) bool, error) {
 				starPi = pi
 				starSi = si
 				pi++
-			} else if pi < len(segs) && matchGlobSegment(segs[pi].tokens, pathSegs[si]) {
+			} else if pi < len(segs) && matchGlobSegment(segs[pi].tokens, pathSegs[si], ignoreCase) {
 				pi++
 				si++
 			} else if starPi >= 0 {

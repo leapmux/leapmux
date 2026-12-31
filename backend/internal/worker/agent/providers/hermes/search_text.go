@@ -135,7 +135,7 @@ func extractHermesStoredSubagentRow(frame map[string]json.RawMessage) []agent.Se
 		if name == "" {
 			return nil
 		}
-		argsRaw := decodeJSONObjectString(fnObj["arguments"])
+		argsRaw := providerkit.DecodeJSONObject(fnObj["arguments"])
 		argsObj, _ := providerkit.RawObject(argsRaw)
 		name, argsObj, argsRaw = unwrapHermesToolCall(name, argsObj, argsRaw)
 		if summary := providerkit.ToolCallSummary(name, argsRaw); summary != "" {
@@ -188,20 +188,6 @@ func unwrapHermesToolCall(name string, argsObj map[string]json.RawMessage, argsR
 	}
 	innerArgs, _ := providerkit.RawObject(inner["arguments"])
 	return innerName, innerArgs, inner["arguments"]
-}
-
-func decodeJSONObjectString(raw json.RawMessage) json.RawMessage {
-	if s, ok := providerkit.RawString(raw); ok {
-		trimmed := strings.TrimSpace(s)
-		if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
-			return json.RawMessage(trimmed)
-		}
-		return nil
-	}
-	if _, ok := providerkit.RawObject(raw); ok {
-		return raw
-	}
-	return nil
 }
 
 func extractHermesAnswer(toolName, toolKind string, raw json.RawMessage, isErr bool) (text string, failed bool, truncated bool) {

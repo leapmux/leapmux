@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
+source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -101,7 +101,7 @@ Les actions répertoriées dans **Preferences → Keyboard Shortcuts** portent i
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Sous Windows et Linux, un terminal qui a le focus reçoit ce raccourci à la place. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Recherche des onglets, des fichiers et des commandes](#find-anything-with-the-command-palette). Un double appui sur `Shift` a le même effet. |
-| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | Ouvre [Global Search](/docs/workspace/search/). Sous Windows et Linux, un terminal qui a le focus utilise plutôt `Ctrl+Shift+F` pour la recherche dans le terminal. Un lanceur pouvant être agrandi utilise ce raccourci pour activer ou désactiver l’affichage agrandi. |
+| Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | Ouvre [Global Search](/docs/workspace/search/). Sous Windows et Linux, un terminal qui a le focus utilise plutôt `Ctrl+Shift+F` pour la recherche dans le terminal. Un lanceur pouvant être agrandi utilise ce raccourci pour activer ou désactiver l’affichage agrandi. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | Ouvre la [barre de recherche](/docs/workspace/search/#find-inside-one-tab) dans la discussion, le fichier, l’artefact ou le terminal actif. Sous Windows et Linux, un terminal qui a le focus reçoit `Ctrl+F` à la place. |
 | Next Search Result | `F4` | `F4` | Passe au résultat suivant dans Global Search. |
 | Previous Search Result | `⇧F4` | `Shift+F4` | Passe au résultat précédent dans Global Search. |

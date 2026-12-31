@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"strings"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
@@ -152,6 +153,23 @@ func RawObjectOrEmpty(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage("{}")
 	}
 	return raw
+}
+
+// DecodeJSONObject returns raw when it holds a JSON object, or parses raw as a
+// JSON string whose trimmed contents form a valid JSON object. Returns nil for
+// any other input.
+func DecodeJSONObject(raw json.RawMessage) json.RawMessage {
+	if s, ok := RawString(raw); ok {
+		trimmed := strings.TrimSpace(s)
+		if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+			return json.RawMessage(trimmed)
+		}
+		return nil
+	}
+	if _, ok := RawObject(raw); ok {
+		return raw
+	}
+	return nil
 }
 
 // ObjectString reads the string member key of fields, or "" when the member

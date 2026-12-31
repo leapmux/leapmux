@@ -239,7 +239,7 @@ describe('the entries of the palette', () => {
     const palette = open(content({ files: Array.from({ length: 30 }, (_, i) => `src/file-${i}.ts`) }))
     expect(rows().filter(row => row?.startsWith('src/'))).toHaveLength(10)
     palette.type('file-29')
-    expect(rows()).toEqual(['src/file-29.ts+46 -9'])
+    expect(rows()).toEqual(['src/file-29.ts+46 -9', 'Search Everything for “file-29”'])
   })
 })
 
@@ -278,7 +278,13 @@ describe('Enter in the palette', () => {
     expect(screen.queryByText('Memory')).toBeNull()
     expect(screen.queryByText(/Docker for the user/)).toBeNull()
     palette.type('docker')
-    expect(rows()).toEqual([expect.stringContaining('Workspace'), 'The tests need Dockeracme/app', 'Docker for the userYou', expect.stringContaining('docker/Dockerfile')])
+    expect(rows()).toEqual([
+      expect.stringContaining('Workspace'),
+      'The tests need Dockeracme/app',
+      'Docker for the userYou',
+      expect.stringContaining('docker/Dockerfile'),
+      'Search Everything for “docker”',
+    ])
     expect(screen.getByText('Memory')).toBeInTheDocument()
     fireEvent.click(screen.getAllByRole('menuitemradio')[1]!)
     expect(actions.openMemory).toHaveBeenCalledExactlyOnceWith({ level: 'repository:github.com/acme/app', entryId: 'e1' })

@@ -72,8 +72,8 @@ func TestDistributedBM25RareTermBeatsCommonTermAcrossWorkers(t *testing.T) {
 func TestCodeScoreAndCursorRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	exactFile := rank.ScoreCodeHit("src/search.go", "func search() {}", "search.go", 5, 11, 3, true, 1000, 2000)
-	nestedSubstr := rank.ScoreCodeHit("src/util/helper.go", "mysearchfunc()", "search", 2, 8, 1, false, 1000, 2000)
+	exactFile := rank.ScoreCodeHit("src/search.go", "func search() {}", "search.go", 5, 11, 3, 1000, 2000)
+	nestedSubstr := rank.ScoreCodeHit("src/util/helper.go", "mysearchfunc()", "search", 2, 8, 1, 1000, 2000)
 	assert.Greater(t, exactFile, nestedSubstr)
 
 	// Worker cursor round-trip
@@ -507,4 +507,66 @@ func TestSortHitsByDomainIsolatesCorpusStatsAcrossDomains(t *testing.T) {
 	}
 	rank.SortHitsByDomain(byNewest, leapmuxv1.SearchSort_SEARCH_SORT_NEWEST, nil, nowMs, "")
 	assert.Equal(t, []string{"newer", "older"}, []string{byNewest[0].GetHitId(), byNewest[1].GetHitId()})
+}
+
+func TestScoreBM25_OrderIndependentWhenDFExceedsDocCountAndWorkspaceBoost(t *testing.T) {
+	t.Parallel()
+
+	nowMs := int64(1_700_000_000_000)
+	stats := &leapmuxv1.SearchCorpusStats{
+		DocCount:      10,
+		TotalTokenLen: 1000,
+		DocFreqs: []*leapmuxv1.SearchTermCount{
+			{Term: "stale_high", Count: 50},
+			{Term: "rare_term", Count: 2},
+		},
+	}
+	hitAB := &leapmuxv1.SearchHit{
+		Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+		HitId:       "ab",
+		TimestampMs: nowMs,
+		Stats: &leapmuxv1.SearchHitStats{
+			MatchTier:   1,
+			DocTokenLen: 100,
+			FieldMask:   rank.FieldMaskBody,
+			TermFreqs: []*leapmuxv1.SearchTermCount{
+				{Term: "stale_high", Count: 1},
+				{Term: "rare_term", Count: 1},
+			},
+		},
+	}
+	hitBA := &leapmuxv1.SearchHit{
+		Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
+		HitId:       "ba",
+		TimestampMs: nowMs,
+		Stats: &leapmuxv1.SearchHitStats{
+			MatchTier:   1,
+			DocTokenLen: 100,
+			FieldMask:   rank.FieldMaskBody,
+			TermFreqs: []*leapmuxv1.SearchTermCount{
+				{Term: "rare_term", Count: 1},
+				{Term: "stale_high", Count: 1},
+			},
+		},
+	}
+	scoreAB := rank.ScoreBM25(hitAB, stats, nowMs, "")
+	scoreBA := rank.ScoreBM25(hitBA, stats, nowMs, "")
+	assert.InDelta(t, scoreAB, scoreBA, 1e-12, "ScoreBM25 must not depend on TermFreqs iteration order when df > n")
+
+	// ALTITUDE-10: Active workspace fallback applies uniformly to Review and Automation hits too.
+	reviewMatch := &leapmuxv1.SearchHit{
+		Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_REVIEW,
+		HitId:       "rev-ws",
+		TimestampMs: nowMs,
+		Stats:       &leapmuxv1.SearchHitStats{MatchTier: 1, DocTokenLen: 50, FieldMask: rank.FieldMaskBody, TermFreqs: []*leapmuxv1.SearchTermCount{{Term: "rare_term", Count: 1}}},
+		Target:      &leapmuxv1.SearchHit_Review{Review: &leapmuxv1.ReviewHitTarget{WorkspaceId: "ws-active"}},
+	}
+	reviewOther := &leapmuxv1.SearchHit{
+		Domain:      leapmuxv1.SearchDomain_SEARCH_DOMAIN_REVIEW,
+		HitId:       "rev-other",
+		TimestampMs: nowMs,
+		Stats:       &leapmuxv1.SearchHitStats{MatchTier: 1, DocTokenLen: 50, FieldMask: rank.FieldMaskBody, TermFreqs: []*leapmuxv1.SearchTermCount{{Term: "rare_term", Count: 1}}},
+		Target:      &leapmuxv1.SearchHit_Review{Review: &leapmuxv1.ReviewHitTarget{WorkspaceId: "ws-other"}},
+	}
+	assert.Greater(t, rank.ScoreBM25(reviewMatch, stats, nowMs, "ws-active"), rank.ScoreBM25(reviewOther, stats, nowMs, "ws-active"))
 }

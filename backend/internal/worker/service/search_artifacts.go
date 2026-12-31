@@ -16,11 +16,132 @@ import (
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/channel"
-	"github.com/leapmux/leapmux/internal/worker/search/analyze"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
+
+type artifactVerifyCache struct {
+	authorArchived map[string]bool
+	ancestorHidden map[string]bool
+	groupMatches   map[string]bool
+}
+
+func newArtifactVerifyCache() *artifactVerifyCache {
+	return &artifactVerifyCache{
+		authorArchived: make(map[string]bool),
+		ancestorHidden: make(map[string]bool),
+		groupMatches:   make(map[string]bool),
+	}
+}
+
+type loadedArtifactRevision struct {
+	revisionID        string
+	artifactID        string
+	ordinal           uint32
+	snapshotID        string
+	title             string
+	summary           string
+	authorAgentID     string
+	authorTerminalID  string
+	sourcePath        string
+	workingDir        string
+	createdAtStr      string
+	familyOwner       string
+	familyLatestID    string
+	familyHiddenAt    sql.NullString
+	familyParentGrpID sql.NullString
+	familyRootGrpID   string
+	familyGrpPath     string
+	snapKind          leapmuxv1.ArtifactKind
+	snapFileName      string
+	snapSource        []byte
+	snapComp          leapmuxv1.ContentCompression
+	snapSize          int
+	snapPreview       []byte
+	snapPreviewComp   leapmuxv1.ContentCompression
+	snapPreviewSize   int
+}
+
+type loadedArtifactGroup struct {
+	groupID       string
+	parentGroupID sql.NullString
+	rootGroupID   string
+	relPath       string
+	title         string
+	summary       string
+	hiddenAt      sql.NullString
+	updatedAtStr  string
+}
+
+func dbCountGroupParams(owner, groupID string) db.CountActiveArtifactGroupContributorsParams {
+	return db.CountActiveArtifactGroupContributorsParams{
+		OwnerUserID: owner,
+		GroupID:     groupID,
+	}
+}
+
+func (svc *Service) loadArtifactRevisionRow(ctx context.Context, owner, revisionID string) (*loadedArtifactRevision, bool) {
+	if svc.DB == nil || revisionID == "" {
+		return nil, false
+	}
+	row := &loadedArtifactRevision{revisionID: revisionID}
+	var snapKind, snapComp, snapPreviewComp int32
+	err := svc.DB.QueryRowContext(ctx, `
+		SELECT r.artifact_id, r.ordinal, r.snapshot_id, r.title, r.summary,
+		       r.author_agent_id, r.author_terminal_id, r.source_path, r.working_dir, r.created_at,
+		       f.owner_user_id, f.latest_revision_id, f.hidden_from_library_at, f.parent_group_id, f.root_group_id, f.group_relative_path,
+		       s.kind, s.file_name, s.source, s.content_compression, s.uncompressed_size,
+		       s.markdown_preview, s.markdown_preview_compression, s.markdown_preview_size
+		FROM artifact_revisions r
+		JOIN artifact_families f ON f.id = r.artifact_id
+		JOIN artifact_snapshots s ON s.id = r.snapshot_id
+		WHERE r.id = ?`, revisionID).Scan(
+		&row.artifactID, &row.ordinal, &row.snapshotID, &row.title, &row.summary,
+		&row.authorAgentID, &row.authorTerminalID, &row.sourcePath, &row.workingDir, &row.createdAtStr,
+		&row.familyOwner, &row.familyLatestID, &row.familyHiddenAt, &row.familyParentGrpID, &row.familyRootGrpID, &row.familyGrpPath,
+		&snapKind, &row.snapFileName, &row.snapSource, &snapComp, &row.snapSize,
+		&row.snapPreview, &snapPreviewComp, &row.snapPreviewSize)
+	if err != nil || row.familyOwner != owner {
+		return nil, false
+	}
+	row.snapKind = leapmuxv1.ArtifactKind(snapKind)
+	row.snapComp = leapmuxv1.ContentCompression(snapComp)
+	row.snapPreviewComp = leapmuxv1.ContentCompression(snapPreviewComp)
+	return row, true
+}
+
+func (svc *Service) loadArtifactGroupRow(ctx context.Context, owner, groupID string) (*loadedArtifactGroup, bool) {
+	if svc.DB == nil || groupID == "" {
+		return nil, false
+	}
+	row := &loadedArtifactGroup{groupID: groupID}
+	err := svc.DB.QueryRowContext(ctx, `
+		SELECT parent_group_id, root_group_id, relative_path, title, summary, hidden_from_library_at, updated_at
+		FROM artifact_groups WHERE owner_user_id = ? AND id = ?`, owner, groupID).Scan(
+		&row.parentGroupID, &row.rootGroupID, &row.relPath, &row.title, &row.summary, &row.hiddenAt, &row.updatedAtStr)
+	if err != nil {
+		return nil, false
+	}
+	return row, true
+}
+
+func decodeAndExtractArtifact(row *loadedArtifactRevision) docindex.ExtractedArtifact {
+	rawBytes, decErr := artifact.DecodeSnapshot(artifact.Snapshot{
+		Source:           row.snapSource,
+		Compression:      row.snapComp,
+		UncompressedSize: row.snapSize,
+	})
+	if decErr != nil {
+		return docindex.ExtractedArtifact{}
+	}
+	var previewBytes []byte
+	if len(row.snapPreview) > 0 && row.snapPreviewSize > 0 {
+		previewBytes, _ = msgcodec.DecompressExact(row.snapPreview, row.snapPreviewComp, row.snapPreviewSize, contracts.MaxArtifactSourceBytes)
+	}
+	return docindex.ExtractArtifactText(row.snapKind, rawBytes, previewBytes)
+}
 
 func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller channel.Caller, r *leapmuxv1.SearchArtifactsRequest, sender channel.ResponseWriter) {
 	common := r.GetCommon()
@@ -42,6 +163,10 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 			stream.SendDomainError(codes.PermissionDenied, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, errArtifactAccess.Error())
 			return
 		}
+		if stream.ctx.Err() != nil {
+			stream.SendContextOrError(err, codes.Internal, "failed to verify artifact caller workspace")
+			return
+		}
 		stream.SendDomainError(codes.Internal, leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT, "failed to verify artifact caller workspace")
 		return
 	}
@@ -50,28 +175,12 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		return
 	}
 
-	plan, planErr := buildSearchQueryPlan(common)
-	if planErr != nil {
-		stream.SendError(codes.InvalidArgument, planErr.Error())
+	meta, metaErr := parseSearchRequestMeta(common, true, true)
+	if metaErr != nil {
+		stream.SendError(codes.InvalidArgument, metaErr.Error())
 		return
 	}
-	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, err.Error())
-		return
-	}
-	sinceMs, err := parseRFC3339Ms(common.GetSinceRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid since_rfc3339: "+err.Error())
-		return
-	}
-	beforeMs, err := parseRFC3339Ms(common.GetBeforeRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid before_rfc3339: "+err.Error())
-		return
-	}
-	limit := clampSearchLimit(common.GetLimit())
-	snippetChars := clampSnippetChars(common.GetMaxSnippetChars())
+	plan := meta.plan
 	ownerStr := caller.UserID.String()
 
 	useIndex := svc.ensureSearchOwnerReady(stream.ctx, caller)
@@ -94,9 +203,9 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		IncludeHidden:   r.GetIncludeHidden(),
 		IncludeClosed:   true,
 		AllVersions:     r.GetAllVersions(),
-		SinceMs:         sinceMs,
-		BeforeMs:        beforeMs,
-		Limit:           max(offset+limit*4, 256),
+		SinceMs:         meta.sinceMs,
+		BeforeMs:        meta.beforeMs,
+		Limit:           max(meta.offset+meta.limit*4, 256),
 		StatsOnly:       common.GetStatsOnly(),
 	})
 
@@ -109,7 +218,7 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 	if useIndex && svc.Search.Docs != nil {
 		res, searchErr := svc.Search.Docs.Search(stream.ctx, opts)
 		if searchErr != nil {
-			stream.SendError(codes.Internal, "artifact search failed")
+			stream.SendContextOrError(searchErr, codes.Internal, "artifact search failed")
 			return
 		}
 		cands = res.Candidates
@@ -120,7 +229,7 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		var fbErr error
 		cands, corpusStats, fbErr = svc.fallbackArtifactCandidates(stream.ctx, ownerStr, opts)
 		if fbErr != nil {
-			stream.SendError(codes.Internal, "artifact search failed")
+			stream.SendContextOrError(fbErr, codes.Internal, "artifact search failed")
 			return
 		}
 	}
@@ -135,37 +244,10 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		return
 	}
 
-	hits := svc.verifyArtifactHits(stream.ctx, ownerStr, directAccount, cands, r, plan, snippetChars)
-	rankStats := common.GetGlobalCorpusStats()
-	if rankStats == nil {
-		rankStats = corpusStats
-	}
-	nowMs := svc.Clock.Now().UnixMilli()
-	rank.SortHits(hits, common.GetSort(), rankStats, nowMs, common.GetActiveWorkspaceId())
-
-	total := uint64(len(hits))
-	if offset > len(hits) {
-		offset = len(hits)
-	}
-	pageEnd := min(offset+limit, len(hits))
-	pageHits := hits[offset:pageEnd]
-	hasMore := pageEnd < len(hits)
-	nextCursor := ""
-	if hasMore {
-		nextCursor = rank.EncodeWorkerCursor(pageEnd)
-	}
-
-	if !stream.SendHits(pageHits) {
-		return
-	}
-	stream.SendEnd(&leapmuxv1.SearchStreamEnd{
-		Complete:       true,
-		HasMore:        hasMore,
-		NextCursor:     nextCursor,
-		TotalEstimated: total,
-		CorpusStats:    corpusStats,
-		Approximate:    approximate,
-		IndexWarming:   indexWarming,
+	hits := svc.verifyArtifactHits(stream.ctx, ownerStr, directAccount, cands, r, plan, meta.snippetChars)
+	sendRankedSearchPage(stream, common, hits, corpusStats, svc.Clock.Now().UnixMilli(), meta.offset, meta.limit, &leapmuxv1.SearchStreamEnd{
+		Approximate:  approximate,
+		IndexWarming: indexWarming,
 	})
 }
 
@@ -185,6 +267,7 @@ func (svc *Service) verifyArtifactHits(
 			normWorkingDirs = append(normWorkingDirs, pathutil.Canonicalize(wd))
 		}
 	}
+	cache := newArtifactVerifyCache()
 
 	for _, c := range cands {
 		if ctx.Err() != nil {
@@ -194,12 +277,12 @@ func (svc *Service) verifyArtifactHits(
 			if len(r.GetKinds()) > 0 || len(r.GetArtifactIds()) > 0 || r.GetSourcePath() != "" {
 				continue
 			}
-			if hit, ok := svc.verifyArtifactGroupCandidate(ctx, owner, directAccount, c, r, plan, snippetChars); ok {
+			if hit, ok := svc.verifyArtifactGroupCandidate(ctx, owner, directAccount, c, r, normWorkingDirs, plan, snippetChars, cache); ok {
 				hits = append(hits, hit)
 			}
 			continue
 		}
-		if hit, ok := svc.verifyArtifactRevisionCandidate(ctx, owner, directAccount, c, r, normWorkingDirs, plan, snippetChars); ok {
+		if hit, ok := svc.verifyArtifactRevisionCandidate(ctx, owner, directAccount, c, r, normWorkingDirs, plan, snippetChars, cache); ok {
 			hits = append(hits, hit)
 		}
 	}
@@ -215,92 +298,49 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 	normWorkingDirs []string,
 	plan searchQueryPlan,
 	snippetChars int,
+	cache *artifactVerifyCache,
 ) (*leapmuxv1.SearchHit, bool) {
-	if svc.DB == nil {
+	row, ok := svc.loadArtifactRevisionRow(ctx, owner, c.SourceID)
+	if !ok {
 		return nil, false
 	}
 	parsed := plan.parsed
-	var (
-		artifactID        string
-		ordinal           uint32
-		snapshotID        string
-		title             string
-		summary           string
-		authorAgentID     string
-		authorTerminalID  string
-		sourcePath        string
-		workingDir        string
-		createdAtStr      string
-		familyOwner       string
-		familyLatestID    string
-		familyHiddenAt    sql.NullString
-		familyParentGrpID sql.NullString
-		familyRootGrpID   string
-		familyGrpPath     string
-		snapKind          int32
-		snapFileName      string
-		snapSource        []byte
-		snapComp          int32
-		snapSize          int
-		snapPreview       []byte
-		snapPreviewComp   int32
-		snapPreviewSize   int
-	)
-	err := svc.DB.QueryRowContext(ctx, `
-		SELECT r.artifact_id, r.ordinal, r.snapshot_id, r.title, r.summary,
-		       r.author_agent_id, r.author_terminal_id, r.source_path, r.working_dir, r.created_at,
-		       f.owner_user_id, f.latest_revision_id, f.hidden_from_library_at, f.parent_group_id, f.root_group_id, f.group_relative_path,
-		       s.kind, s.file_name, s.source, s.content_compression, s.uncompressed_size,
-		       s.markdown_preview, s.markdown_preview_compression, s.markdown_preview_size
-		FROM artifact_revisions r
-		JOIN artifact_families f ON f.id = r.artifact_id
-		JOIN artifact_snapshots s ON s.id = r.snapshot_id
-		WHERE r.id = ?`, c.SourceID).Scan(
-		&artifactID, &ordinal, &snapshotID, &title, &summary,
-		&authorAgentID, &authorTerminalID, &sourcePath, &workingDir, &createdAtStr,
-		&familyOwner, &familyLatestID, &familyHiddenAt, &familyParentGrpID, &familyRootGrpID, &familyGrpPath,
-		&snapKind, &snapFileName, &snapSource, &snapComp, &snapSize,
-		&snapPreview, &snapPreviewComp, &snapPreviewSize)
-	if err != nil || familyOwner != owner {
-		return nil, false
-	}
 
-	kind := leapmuxv1.ArtifactKind(snapKind)
-	if len(r.GetKinds()) > 0 && !slices.Contains(r.GetKinds(), kind) {
+	if len(r.GetKinds()) > 0 && !slices.Contains(r.GetKinds(), row.snapKind) {
 		return nil, false
 	}
-	if len(r.GetArtifactIds()) > 0 && !slices.Contains(r.GetArtifactIds(), artifactID) {
+	if len(r.GetArtifactIds()) > 0 && !slices.Contains(r.GetArtifactIds(), row.artifactID) {
 		return nil, false
 	}
-	if len(r.GetGroupIds()) > 0 && !svc.matchesArtifactGroupFilter(ctx, owner, familyRootGrpID, familyParentGrpID.String, "", familyGrpPath, r.GetGroupIds()) {
+	if len(r.GetGroupIds()) > 0 && !svc.matchesArtifactGroupFilterCached(ctx, owner, row.familyRootGrpID, row.familyParentGrpID.String, "", row.familyGrpPath, r.GetGroupIds(), cache) {
 		return nil, false
 	}
-	if len(r.GetAgentIds()) > 0 && !slices.Contains(r.GetAgentIds(), authorAgentID) {
+	if len(r.GetAgentIds()) > 0 && !slices.Contains(r.GetAgentIds(), row.authorAgentID) {
 		return nil, false
 	}
 	if len(normWorkingDirs) > 0 {
-		canonWD := pathutil.Canonicalize(workingDir)
+		canonWD := pathutil.Canonicalize(row.workingDir)
 		if !slices.Contains(normWorkingDirs, canonWD) {
 			return nil, false
 		}
 	}
 	if sp := strings.TrimSpace(r.GetSourcePath()); sp != "" {
-		if !strings.Contains(strings.ToLower(sourcePath), strings.ToLower(sp)) &&
-			!strings.Contains(strings.ToLower(snapFileName), strings.ToLower(sp)) {
+		if !strings.Contains(strings.ToLower(row.sourcePath), strings.ToLower(sp)) &&
+			!strings.Contains(strings.ToLower(row.snapFileName), strings.ToLower(sp)) {
 			return nil, false
 		}
 	}
-	if !r.GetAllVersions() && familyLatestID != c.SourceID {
+	if !r.GetAllVersions() && row.familyLatestID != c.SourceID {
 		return nil, false
 	}
 
-	archived := svc.isArtifactAuthorArchived(ctx, authorAgentID, authorTerminalID)
+	archived := svc.isArtifactAuthorArchivedCached(ctx, row.authorAgentID, row.authorTerminalID, cache)
 	if archived && (!r.GetIncludeArchived() || !directAccount) {
 		return nil, false
 	}
-	hidden := familyHiddenAt.Valid && familyHiddenAt.String != ""
-	if !hidden && familyRootGrpID != "" {
-		hidden = svc.isAnyAncestorArtifactGroupHidden(ctx, owner, familyRootGrpID, familyGrpPath)
+	hidden := row.familyHiddenAt.Valid && row.familyHiddenAt.String != ""
+	if !hidden && row.familyRootGrpID != "" {
+		hidden = svc.isAnyAncestorArtifactGroupHiddenCached(ctx, owner, row.familyRootGrpID, row.familyGrpPath, cache)
 	}
 	if hidden && !r.GetIncludeHidden() {
 		return nil, false
@@ -308,26 +348,27 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 
 	var extracted docindex.ExtractedArtifact
 	if !r.GetMetadataOnly() {
-		rawBytes, decErr := artifact.DecodeSnapshot(artifact.Snapshot{
-			Source:           snapSource,
-			Compression:      leapmuxv1.ContentCompression(snapComp),
-			UncompressedSize: snapSize,
-		})
-		if decErr == nil {
-			var previewBytes []byte
-			if len(snapPreview) > 0 && snapPreviewSize > 0 {
-				previewBytes, _ = msgcodec.DecompressExact(snapPreview, leapmuxv1.ContentCompression(snapPreviewComp), snapPreviewSize, contracts.MaxArtifactSourceBytes)
-			}
-			extracted = docindex.ExtractArtifactText(kind, rawBytes, previewBytes)
-		}
+		extracted = decodeAndExtractArtifact(row)
 	}
 
-	metaText := strings.TrimSpace(strings.Join([]string{title, summary, snapFileName, sourcePath, familyGrpPath}, "\n"))
+	metaText := strings.TrimSpace(strings.Join([]string{row.title, row.summary, row.snapFileName, row.sourcePath, row.familyGrpPath}, "\n"))
 	bodyText := extracted.Body
 	sourceText := ""
 	if r.GetSearchSource() {
 		sourceText = extracted.SourceText
 	}
+
+	var combinedBuilder strings.Builder
+	combinedBuilder.WriteString(metaText)
+	if !r.GetMetadataOnly() && bodyText != "" {
+		combinedBuilder.WriteByte('\n')
+		combinedBuilder.WriteString(bodyText)
+	}
+	if !r.GetMetadataOnly() && r.GetSearchSource() && sourceText != "" {
+		combinedBuilder.WriteByte('\n')
+		combinedBuilder.WriteString(sourceText)
+	}
+	combined := combinedBuilder.String()
 
 	matchedInSource := false
 	snippetTarget := bodyText
@@ -335,49 +376,43 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 		snippetTarget = metaText
 	}
 	if parsed.Expr != nil {
-		inMeta := plan.matches(metaText)
-		inBody := !r.GetMetadataOnly() && bodyText != "" && plan.matches(bodyText)
-		inSrc := !r.GetMetadataOnly() && r.GetSearchSource() && sourceText != "" && plan.matches(sourceText)
-		if !inMeta && !inBody && !inSrc {
+		if !plan.matches(combined) {
 			return nil, false
 		}
-		if inBody {
+		switch {
+		case !r.GetMetadataOnly() && bodyText != "" && plan.matchesAnyPositive(bodyText):
 			snippetTarget = bodyText
-		} else if inSrc {
+		case !r.GetMetadataOnly() && r.GetSearchSource() && sourceText != "" && plan.matchesAnyPositive(sourceText):
 			snippetTarget = sourceText
 			matchedInSource = true
-		} else {
+		default:
 			snippetTarget = metaText
 		}
 	}
 
 	segs, startByte, endByte := plan.buildSnippet(snippetTarget, snippetChars)
-	tfMap := docindex.CountTermFreqs(metaText+"\n"+bodyText+"\n"+sourceText, parsed.PositiveTerms)
-	termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
-	for term, cnt := range tfMap {
-		termFreqs = append(termFreqs, &leapmuxv1.SearchTermCount{Term: term, Count: cnt})
-	}
+	termFreqs := buildTermFreqs(combined, parsed.PositiveTerms)
 	fieldMask := rank.FieldMaskBody
-	if parsed.Expr != nil && plan.matches(title) {
+	if parsed.Expr != nil && plan.matchesAnyPositive(row.title) {
 		fieldMask |= rank.FieldMaskTitle
 	}
-	if parsed.Expr != nil && plan.matches(snapFileName+" "+sourcePath) {
+	if parsed.Expr != nil && plan.matchesAnyPositive(row.snapFileName+" "+row.sourcePath) {
 		fieldMask |= rank.FieldMaskPath
 	}
 
 	tsMs := c.UpdatedAtMs
 	if tsMs == 0 {
-		tsMs = parseWorkerTimeMs(createdAtStr)
+		tsMs = parseWorkerTimeMs(row.createdAtStr)
 	}
-	sub := fmt.Sprintf("v%d", ordinal)
-	if snapFileName != "" {
-		sub = fmt.Sprintf("%s · v%d", snapFileName, ordinal)
+	sub := fmt.Sprintf("v%d", row.ordinal)
+	if row.snapFileName != "" {
+		sub = fmt.Sprintf("%s · v%d", row.snapFileName, row.ordinal)
 	}
 	return &leapmuxv1.SearchHit{
 		Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT,
-		HitId:              fmt.Sprintf("artifact:%s:%s", artifactID, c.SourceID),
+		HitId:              fmt.Sprintf("artifact:%s:%s", row.artifactID, c.SourceID),
 		WorkerId:           svc.WorkerID,
-		Title:              title,
+		Title:              row.title,
 		Subtitle:           sub,
 		Snippet:            segs,
 		TimestampMs:        tsMs,
@@ -387,7 +422,7 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 		Locator: &leapmuxv1.SearchSourceLocator{
 			StartByte:     startByte,
 			EndByte:       endByte,
-			SourceVersion: snapshotID,
+			SourceVersion: row.snapshotID,
 		},
 		Stats: &leapmuxv1.SearchHitStats{
 			MatchTier:   c.MatchTier,
@@ -397,11 +432,11 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 		},
 		Target: &leapmuxv1.SearchHit_Artifact{
 			Artifact: &leapmuxv1.ArtifactHitTarget{
-				ArtifactId:      artifactID,
+				ArtifactId:      row.artifactID,
 				RevisionId:      c.SourceID,
-				RevisionNumber:  ordinal,
-				GroupId:         familyRootGrpID,
-				Kind:            kind,
+				RevisionNumber:  row.ordinal,
+				GroupId:         row.familyRootGrpID,
+				Kind:            row.snapKind,
 				MatchedInSource: matchedInSource,
 				Utf8BinaryText:  extracted.UTF8BinaryText,
 			},
@@ -415,30 +450,25 @@ func (svc *Service) verifyArtifactGroupCandidate(
 	directAccount bool,
 	c docindex.Candidate,
 	r *leapmuxv1.SearchArtifactsRequest,
+	normWorkingDirs []string,
 	plan searchQueryPlan,
 	snippetChars int,
+	cache *artifactVerifyCache,
 ) (*leapmuxv1.SearchHit, bool) {
-	if svc.DB == nil || svc.Queries == nil {
+	if svc.Queries == nil {
 		return nil, false
 	}
-	var (
-		parentGroupID sql.NullString
-		rootGroupID   string
-		relPath       string
-		title         string
-		summary       string
-		hiddenAt      sql.NullString
-		updatedAtStr  string
-	)
-	err := svc.DB.QueryRowContext(ctx, `
-		SELECT parent_group_id, root_group_id, relative_path, title, summary, hidden_from_library_at, updated_at
-		FROM artifact_groups WHERE owner_user_id = ? AND id = ?`, owner, c.SourceID).Scan(
-		&parentGroupID, &rootGroupID, &relPath, &title, &summary, &hiddenAt, &updatedAtStr)
-	if err != nil {
+	row, ok := svc.loadArtifactGroupRow(ctx, owner, c.SourceID)
+	if !ok {
 		return nil, false
 	}
-	if len(r.GetGroupIds()) > 0 && !svc.matchesArtifactGroupFilter(ctx, owner, rootGroupID, parentGroupID.String, c.SourceID, relPath, r.GetGroupIds()) {
+	if len(r.GetGroupIds()) > 0 && !svc.matchesArtifactGroupFilterCached(ctx, owner, row.rootGroupID, row.parentGroupID.String, c.SourceID, row.relPath, r.GetGroupIds(), cache) {
 		return nil, false
+	}
+	if len(r.GetAgentIds()) > 0 || len(normWorkingDirs) > 0 {
+		if !svc.artifactGroupMatchesContributorFilters(ctx, owner, row.rootGroupID, row.relPath, r.GetAgentIds(), normWorkingDirs) {
+			return nil, false
+		}
 	}
 	active, err := svc.Queries.CountActiveArtifactGroupContributors(ctx, dbCountGroupParams(owner, c.SourceID))
 	if err != nil {
@@ -448,28 +478,29 @@ func (svc *Service) verifyArtifactGroupCandidate(
 	if archived && (!r.GetIncludeArchived() || !directAccount) {
 		return nil, false
 	}
-	hidden := (hiddenAt.Valid && hiddenAt.String != "") || svc.isAnyAncestorArtifactGroupHidden(ctx, owner, rootGroupID, relPath)
+	hidden := (row.hiddenAt.Valid && row.hiddenAt.String != "") || svc.isAnyAncestorArtifactGroupHiddenCached(ctx, owner, row.rootGroupID, row.relPath, cache)
 	if hidden && !r.GetIncludeHidden() {
 		return nil, false
 	}
-	combined := strings.TrimSpace(strings.Join([]string{title, summary, relPath}, "\n"))
+	combined := strings.TrimSpace(strings.Join([]string{row.title, row.summary, row.relPath}, "\n"))
 	if plan.parsed.Expr != nil && !plan.matches(combined) {
 		return nil, false
 	}
 	segs, startByte, endByte := plan.buildSnippet(combined, snippetChars)
+	termFreqs := buildTermFreqs(combined, plan.parsed.PositiveTerms)
 	tsMs := c.UpdatedAtMs
 	if tsMs == 0 {
-		tsMs = parseWorkerTimeMs(updatedAtStr)
+		tsMs = parseWorkerTimeMs(row.updatedAtStr)
 	}
 	return &leapmuxv1.SearchHit{
 		Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT,
 		HitId:              "artifact_group:" + c.SourceID,
 		WorkerId:           svc.WorkerID,
-		Title:              title,
+		Title:              row.title,
 		Subtitle:           "Artifact Group",
 		Snippet:            segs,
 		TimestampMs:        tsMs,
-		TotalMatchesInItem: 1,
+		TotalMatchesInItem: plan.countMatches(combined),
 		IsArchived:         archived,
 		IsHidden:           hidden,
 		Locator: &leapmuxv1.SearchSourceLocator{
@@ -479,6 +510,7 @@ func (svc *Service) verifyArtifactGroupCandidate(
 		Stats: &leapmuxv1.SearchHitStats{
 			MatchTier:   c.MatchTier,
 			DocTokenLen: c.TokenLen,
+			TermFreqs:   termFreqs,
 			FieldMask:   rank.FieldMaskTitle,
 		},
 		Target: &leapmuxv1.SearchHit_Artifact{
@@ -488,6 +520,76 @@ func (svc *Service) verifyArtifactGroupCandidate(
 			},
 		},
 	}, true
+}
+
+func (svc *Service) artifactGroupMatchesContributorFilters(
+	ctx context.Context,
+	owner, rootGroupID, groupRelPath string,
+	agentIDs, normWorkingDirs []string,
+) bool {
+	if svc.DB == nil {
+		return false
+	}
+	rows, err := svc.DB.QueryContext(ctx, `
+		SELECT DISTINCT r.author_agent_id, r.working_dir
+		FROM artifact_families f
+		JOIN artifact_revisions r ON r.id = f.latest_revision_id
+		WHERE f.owner_user_id = ? AND f.root_group_id = ?
+		  AND (? = '' OR f.group_relative_path = ? OR substr(f.group_relative_path, 1, length(?) + 1) = ? || '/')`,
+		owner, rootGroupID, groupRelPath, groupRelPath, groupRelPath, groupRelPath)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var authorAgentID, workingDir string
+		if rows.Scan(&authorAgentID, &workingDir) != nil {
+			continue
+		}
+		if len(agentIDs) > 0 && !slices.Contains(agentIDs, authorAgentID) {
+			continue
+		}
+		if len(normWorkingDirs) > 0 && !slices.Contains(normWorkingDirs, pathutil.Canonicalize(workingDir)) {
+			continue
+		}
+		return true
+	}
+	_ = rows.Err()
+	return false
+}
+
+func (svc *Service) matchesArtifactGroupFilterCached(
+	ctx context.Context,
+	owner, rootGroupID, parentGroupID, selfGroupID, relPath string,
+	groupIDs []string,
+	cache *artifactVerifyCache,
+) bool {
+	if len(groupIDs) == 0 {
+		return true
+	}
+	if selfGroupID != "" && slices.Contains(groupIDs, selfGroupID) {
+		return true
+	}
+	if rootGroupID != "" && slices.Contains(groupIDs, rootGroupID) {
+		return true
+	}
+	if parentGroupID != "" && slices.Contains(groupIDs, parentGroupID) {
+		return true
+	}
+	if svc.DB == nil || rootGroupID == "" {
+		return false
+	}
+	key := rootGroupID + "\x00" + relPath
+	if cache != nil {
+		if v, ok := cache.groupMatches[key]; ok {
+			return v
+		}
+	}
+	matched := svc.matchesArtifactGroupFilter(ctx, owner, rootGroupID, parentGroupID, selfGroupID, relPath, groupIDs)
+	if cache != nil {
+		cache.groupMatches[key] = matched
+	}
+	return matched
 }
 
 func (svc *Service) matchesArtifactGroupFilter(ctx context.Context, owner, rootGroupID, parentGroupID, selfGroupID, relPath string, groupIDs []string) bool {
@@ -531,6 +633,23 @@ func (svc *Service) matchesArtifactGroupFilter(ctx context.Context, owner, rootG
 	return err == nil && cnt > 0
 }
 
+func (svc *Service) isArtifactAuthorArchivedCached(ctx context.Context, agentID, terminalID string, cache *artifactVerifyCache) bool {
+	if agentID == "" && terminalID == "" {
+		return false
+	}
+	key := agentID + "\x00" + terminalID
+	if cache != nil {
+		if v, ok := cache.authorArchived[key]; ok {
+			return v
+		}
+	}
+	res := svc.isArtifactAuthorArchived(ctx, agentID, terminalID)
+	if cache != nil {
+		cache.authorArchived[key] = res
+	}
+	return res
+}
+
 func (svc *Service) isArtifactAuthorArchived(ctx context.Context, agentID, terminalID string) bool {
 	if svc.DB == nil {
 		return false
@@ -550,6 +669,23 @@ func (svc *Service) isArtifactAuthorArchived(ctx context.Context, agentID, termi
 		return false
 	}
 	return false
+}
+
+func (svc *Service) isAnyAncestorArtifactGroupHiddenCached(ctx context.Context, owner, rootGroupID, relPath string, cache *artifactVerifyCache) bool {
+	if rootGroupID == "" {
+		return false
+	}
+	key := rootGroupID + "\x00" + relPath
+	if cache != nil {
+		if v, ok := cache.ancestorHidden[key]; ok {
+			return v
+		}
+	}
+	res := svc.isAnyAncestorArtifactGroupHidden(ctx, owner, rootGroupID, relPath)
+	if cache != nil {
+		cache.ancestorHidden[key] = res
+	}
+	return res
 }
 
 func (svc *Service) isAnyAncestorArtifactGroupHidden(ctx context.Context, owner, rootGroupID, relPath string) bool {
@@ -575,44 +711,66 @@ func (svc *Service) fallbackArtifactCandidates(ctx context.Context, owner string
 		SELECT r.id, r.artifact_id, r.created_at FROM artifact_revisions r
 		JOIN artifact_families f ON f.id = r.artifact_id
 		WHERE f.owner_user_id = ? ORDER BY r.created_at DESC LIMIT ?`, owner, max(opts.Limit, 500))
-	if err == nil {
-		for revRows.Next() {
-			var rid, fid, createdAt string
-			if revRows.Scan(&rid, &fid, &createdAt) == nil {
-				stats.DocCount++
-				out = append(out, docindex.Candidate{
-					Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
-					SourceID:    rid,
-					ParentID:    fid,
-					UpdatedAtMs: parseWorkerTimeMs(createdAt),
-					MatchTier:   1,
-				})
-			}
-		}
-		_ = revRows.Err()
-		_ = revRows.Close()
+	if err != nil {
+		return nil, stats, err
 	}
+	for revRows.Next() {
+		var rid, fid, createdAt string
+		if revRows.Scan(&rid, &fid, &createdAt) == nil {
+			tsMs := parseWorkerTimeMs(createdAt)
+			if opts.SinceMs > 0 && tsMs > 0 && tsMs < opts.SinceMs {
+				continue
+			}
+			if opts.BeforeMs > 0 && tsMs > 0 && tsMs > opts.BeforeMs {
+				continue
+			}
+			stats.DocCount++
+			out = append(out, docindex.Candidate{
+				Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+				SourceID:    rid,
+				ParentID:    fid,
+				UpdatedAtMs: tsMs,
+				MatchTier:   1,
+			})
+		}
+	}
+	revErr := revRows.Err()
+	_ = revRows.Close()
+	if revErr != nil {
+		return nil, stats, revErr
+	}
+
 	grpRows, err := svc.DB.QueryContext(ctx, `
 		SELECT id, root_group_id, updated_at FROM artifact_groups
 		WHERE owner_user_id = ? ORDER BY updated_at DESC LIMIT ?`, owner, max(opts.Limit, 200))
-	if err == nil {
-		for grpRows.Next() {
-			var gid, rgid, updatedAt string
-			if grpRows.Scan(&gid, &rgid, &updatedAt) == nil {
-				stats.DocCount++
-				out = append(out, docindex.Candidate{
-					Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
-					SourceID:    gid,
-					ParentID:    rgid,
-					UpdatedAtMs: parseWorkerTimeMs(updatedAt),
-					MatchTier:   1,
-				})
-			}
-		}
-		_ = grpRows.Err()
-		_ = grpRows.Close()
+	if err != nil {
+		return nil, stats, err
 	}
-	_ = analyze.AnalyzerVersion
+	for grpRows.Next() {
+		var gid, rgid, updatedAt string
+		if grpRows.Scan(&gid, &rgid, &updatedAt) == nil {
+			tsMs := parseWorkerTimeMs(updatedAt)
+			if opts.SinceMs > 0 && tsMs > 0 && tsMs < opts.SinceMs {
+				continue
+			}
+			if opts.BeforeMs > 0 && tsMs > 0 && tsMs > opts.BeforeMs {
+				continue
+			}
+			stats.DocCount++
+			out = append(out, docindex.Candidate{
+				Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
+				SourceID:    gid,
+				ParentID:    rgid,
+				UpdatedAtMs: tsMs,
+				MatchTier:   1,
+			})
+		}
+	}
+	grpErr := grpRows.Err()
+	_ = grpRows.Close()
+	if grpErr != nil {
+		return nil, stats, grpErr
+	}
 	return out, stats, nil
 }
 
@@ -624,7 +782,7 @@ func parseWorkerTimeMs(raw string) int64 {
 		"2006-01-02 15:04:05",
 	} {
 		if t, err := time.Parse(layout, raw); err == nil {
-			return t.UnixMilli()
+			return t.UTC().UnixMilli()
 		}
 	}
 	return 0

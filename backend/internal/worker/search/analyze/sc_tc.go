@@ -126,10 +126,11 @@ func ChineseScriptVariants(term string) []string {
 func mapRunes(s string, table map[rune]rune) string {
 	var b strings.Builder
 	changed := false
-	for _, r := range s {
+	for i, r := range s {
 		if mapped, ok := table[r]; ok {
 			if !changed {
 				b.Grow(len(s))
+				b.WriteString(s[:i])
 				changed = true
 			}
 			b.WriteRune(mapped)
@@ -140,15 +141,5 @@ func mapRunes(s string, table map[rune]rune) string {
 	if !changed {
 		return s
 	}
-	// Replay prefix before first change if needed — simpler: always build when any rune is in table.
-	var full strings.Builder
-	full.Grow(len(s))
-	for _, r := range s {
-		if mapped, ok := table[r]; ok {
-			full.WriteRune(mapped)
-		} else {
-			full.WriteRune(r)
-		}
-	}
-	return full.String()
+	return b.String()
 }

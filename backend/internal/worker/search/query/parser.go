@@ -111,7 +111,7 @@ func Parse(raw string) ParsedQuery {
 	}
 
 	p := &parser{tokens: exprTokens}
-	expr, err := p.parseOr()
+	expr, err := p.parseOr(false)
 	if err != "" {
 		res.Error = err
 		return res
@@ -326,8 +326,8 @@ type parser struct {
 	pos    int
 }
 
-func (p *parser) parseOr() (*Node, string) {
-	left, err := p.parseAnd()
+func (p *parser) parseOr(stopOnRParen bool) (*Node, string) {
+	left, err := p.parseAnd(stopOnRParen)
 	if err != "" {
 		return nil, err
 	}
@@ -337,7 +337,7 @@ func (p *parser) parseOr() (*Node, string) {
 	children := []*Node{left}
 	for p.pos < len(p.tokens) && p.tokens[p.pos].kind == tokOr {
 		p.pos++
-		right, err := p.parseAnd()
+		right, err := p.parseAnd(stopOnRParen)
 		if err != "" {
 			return nil, err
 		}
@@ -354,12 +354,20 @@ func (p *parser) parseOr() (*Node, string) {
 	return &Node{Kind: NodeOr, Children: children}, ""
 }
 
-func (p *parser) parseAnd() (*Node, string) {
+func (p *parser) parseAnd(stopOnRParen bool) (*Node, string) {
 	var children []*Node
 	for p.pos < len(p.tokens) {
 		tok := p.tokens[p.pos]
-		if tok.kind == tokOr || tok.kind == tokRParen {
+		if tok.kind == tokOr {
 			break
+		}
+		if tok.kind == tokRParen {
+			if stopOnRParen {
+				break
+			}
+			// Ignore stray unmatched closing parentheses at top level instead of truncating remaining tokens.
+			p.pos++
+			continue
 		}
 		atom, err := p.parseAtom()
 		if err != "" {
@@ -388,7 +396,7 @@ func (p *parser) parseAtom() (*Node, string) {
 	var node *Node
 	switch tok.kind {
 	case tokLParen:
-		inner, err := p.parseOr()
+		inner, err := p.parseOr(true)
 		if err != "" {
 			return nil, err
 		}

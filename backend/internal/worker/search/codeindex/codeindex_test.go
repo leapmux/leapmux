@@ -11,9 +11,11 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -532,12 +534,14 @@ func TestCodeIndex_VC3_LRUEvictionShrinksDiskAndPreservesNewerRepo(t *testing.T)
 	writeBulkRepo(repoOld, "oldrep", "old_repo_evict_marker", "古い検索")
 	writeBulkRepo(repoNew, "newrep", "new_repo_keep_marker", "新規検索")
 
+	mockClock := quartz.NewMock(t)
 	store := codeindex.NewStore(dataDir)
+	store.SetClock(mockClock)
 	defer func() { _ = store.Close() }()
 	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
 
 	require.NoError(t, store.PromoteRoot(ctx, repoOld))
-	time.Sleep(15 * time.Millisecond)
+	mockClock.Advance(time.Second)
 	require.NoError(t, store.PromoteRoot(ctx, repoNew))
 
 	// Checkpoint WAL first so the main search-code.db file itself exceeds 1 MiB.
@@ -824,4 +828,185 @@ func TestCodeIndex_SC1_GitSubdirectoryDirtyAndUntrackedReconciliation(t *testing
 	})
 	require.NoError(t, err)
 	assert.Empty(t, resOutside.Matches)
+}
+
+func TestDeepReviewClusterBRegressions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("TRAPS-1 LiteralMatcher handles Unicode case-fold byte-length drift", func(t *testing.T) {
+		t.Parallel()
+		line := "İ K target_word suffix"
+		m := codeindex.LiteralMatcher{Needle: "target_word", CaseSensitive: false, WholeWord: true}
+		start, end, ok := m.FindLineMatch(line)
+		require.True(t, ok)
+		assert.Equal(t, "target_word", line[start:end])
+		assert.Equal(t, strings.Index(line, "target_word"), start)
+	})
+
+	t.Run("TRAPS-4 codeindex SQLite URI escaping for ? and # paths", func(t *testing.T) {
+		t.Parallel()
+		specialDir := filepath.Join(t.TempDir(), "code#dir?with%special")
+		store := codeindex.NewStore(specialDir)
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		_, statErr := os.Stat(store.DBPath())
+		require.NoError(t, statErr)
+	})
+
+	t.Run("SCAN-9 codeindex failed Rebuild transitions to ERROR", func(t *testing.T) {
+		t.Parallel()
+		roDir := t.TempDir()
+		store := codeindex.NewStore(roDir)
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		searchDir := filepath.Dir(store.DBPath())
+		require.NoError(t, os.Chmod(searchDir, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(searchDir, 0o700) })
+
+		err := store.Rebuild(ctx)
+		require.Error(t, err)
+		snap := store.Status(ctx)
+		assert.Equal(t, leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_ERROR, snap.State)
+		assert.NotEmpty(t, snap.LastError)
+	})
+
+	t.Run("SCAN-11 gitignore escaped leading exclamation marks", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("\\!secret.txt\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "!secret.txt"), []byte("hidden_bang\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "keep.txt"), []byte("keep_bang\n"), 0o600))
+
+		res, err := codeindex.ScanRoot(ctx, codeindex.ScanOptions{
+			RootPath:        root,
+			CollectAllFiles: true,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"keep.txt"}, res.MatchedPaths)
+	})
+
+	t.Run("SCAN-12 git CollectAllFiles excludes unstaged-deleted tracked files and symlinks", func(t *testing.T) {
+		t.Parallel()
+		repo := t.TempDir()
+		runGit(t, ctx, repo, "init", "-b", "main")
+		runGit(t, ctx, repo, "config", "user.email", "test@leapmux.dev")
+		runGit(t, ctx, repo, "config", "user.name", "LeapMux Test")
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "alive.go"), []byte("package a\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "deleted.go"), []byte("package d\n"), 0o600))
+		require.NoError(t, os.Symlink(filepath.Join(repo, "alive.go"), filepath.Join(repo, "link.go")))
+		runGit(t, ctx, repo, "add", ".")
+		runGit(t, ctx, repo, "commit", "-m", "init")
+		require.NoError(t, os.Remove(filepath.Join(repo, "deleted.go")))
+
+		res, err := codeindex.ScanRoot(ctx, codeindex.ScanOptions{
+			RootPath:        repo,
+			CollectAllFiles: true,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"alive.go"}, res.MatchedPaths)
+	})
+
+	t.Run("HANDOFF-7 ForgetRoot removes already-deleted worktree under symlinked parent", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		realParent := filepath.Join(t.TempDir(), "real")
+		linkParent := filepath.Join(t.TempDir(), "link")
+		wtDir := filepath.Join(realParent, "wt")
+		require.NoError(t, os.MkdirAll(wtDir, 0o700))
+		require.NoError(t, os.Symlink(realParent, linkParent))
+		require.NoError(t, os.WriteFile(filepath.Join(wtDir, "a.go"), []byte("package a\n// forget_symlink_token\n"), 0o600))
+
+		store := codeindex.NewStore(dataDir)
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		require.NoError(t, store.PromoteRoot(ctx, filepath.Join(linkParent, "wt")))
+		require.Len(t, store.ListIndexedWorktrees(ctx), 1)
+
+		// Delete worktree before ForgetRoot via the symlinked parent path.
+		require.NoError(t, os.RemoveAll(wtDir))
+		require.NoError(t, store.ForgetRoot(ctx, filepath.Join(linkParent, "wt")))
+		assert.Empty(t, store.ListIndexedWorktrees(ctx))
+	})
+
+	t.Run("HANDOFF-41 MaxFileBytes above 2 MiB bypasses index and indexed search bumps last_used_ms", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "small.go"), []byte("package s\n// small_lru_token\n"), 0o600))
+		bigContent := strings.Repeat("a", 2*1024*1024+1024) + "\nlarge_file_needle_token\n"
+		require.NoError(t, os.WriteFile(filepath.Join(root, "big.txt"), []byte(bigContent), 0o600))
+
+		mockClock := quartz.NewMock(t)
+		store := codeindex.NewStore(dataDir)
+		store.SetClock(mockClock)
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		require.NoError(t, store.PromoteRoot(ctx, root))
+
+		db, err := sql.Open("sqlite", store.DBPath())
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+		var beforeMs int64
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT last_used_ms FROM code_repos LIMIT 1`).Scan(&beforeMs))
+
+		mockClock.Advance(5 * time.Second)
+		resSmall, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:     []string{root},
+			QueryText: "small_lru_token",
+		})
+		require.NoError(t, err)
+		require.Len(t, resSmall.Matches, 1)
+		var afterMs int64
+		require.NoError(t, db.QueryRowContext(ctx, `SELECT last_used_ms FROM code_repos LIMIT 1`).Scan(&afterMs))
+		assert.Greater(t, afterMs, beforeMs, "indexed search must update code_repos.last_used_ms")
+
+		resBig, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:        []string{root},
+			QueryText:    "large_file_needle_token",
+			MaxFileBytes: 4 * 1024 * 1024,
+		})
+		require.NoError(t, err)
+		require.Len(t, resBig.Matches, 1, "MaxFileBytes > 2 MiB must bypass 2 MiB indexed fast path")
+		assert.Equal(t, "big.txt", resBig.Matches[0].RelPath)
+	})
+
+	t.Run("SCAN-14 slash-named branch ref updates detected after reopen", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		repo := t.TempDir()
+		runGit(t, ctx, repo, "init", "-b", "feat/nested")
+		runGit(t, ctx, repo, "config", "user.email", "test@leapmux.dev")
+		runGit(t, ctx, repo, "config", "user.name", "LeapMux Test")
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "a.go"), []byte("package a\n// initial_slash_token\n"), 0o600))
+		runGit(t, ctx, repo, "add", ".")
+		runGit(t, ctx, repo, "commit", "-m", "init")
+
+		store := codeindex.NewStore(dataDir)
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		require.NoError(t, store.PromoteRoot(ctx, repo))
+		require.NoError(t, store.Close())
+
+		// Make an offline commit on feat/nested, then backdate HEAD/index so ONLY refs/heads/feat/nested is newer.
+		require.NoError(t, os.WriteFile(filepath.Join(repo, "b.go"), []byte("package b\n// slash_branch_offline_token\n"), 0o600))
+		runGit(t, ctx, repo, "add", ".")
+		runGit(t, ctx, repo, "commit", "-m", "nested commit")
+		old := time.Now().Add(-1 * time.Hour)
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(filepath.Join(repo, ".git", "HEAD"), old, old))
+		require.NoError(t, os.Chtimes(filepath.Join(repo, ".git", "index"), old, old))
+		require.NoError(t, os.Chtimes(filepath.Join(repo, ".git", "refs", "heads"), old, old))
+		require.NoError(t, os.Chtimes(filepath.Join(repo, ".git", "refs", "heads", "feat"), old, old))
+		require.NoError(t, os.Chtimes(filepath.Join(repo, ".git", "refs", "heads", "feat", "nested"), future, future))
+
+		store2 := codeindex.NewStore(dataDir)
+		defer func() { _ = store2.Close() }()
+		require.NoError(t, store2.ApplyOwner(ctx, "user-1"))
+		res, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:     []string{repo},
+			QueryText: "slash_branch_offline_token",
+		})
+		require.NoError(t, err)
+		require.Len(t, res.Matches, 1, "nested refs/heads/feat/nested update must invalidate stale index")
+	})
 }

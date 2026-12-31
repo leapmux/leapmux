@@ -6,6 +6,7 @@ import {
   SearchSort,
   SearchTermCountSchema,
 } from '~/generated/proto/leapmux/v1/search_pb'
+import { base64ToUint8Array, uint8ArrayToBase64 } from '~/lib/base64'
 
 const BM25_K1 = 1.2
 const BM25_B = 0.75
@@ -54,20 +55,13 @@ function recencyBonus(tsMs: bigint, nowMs: number): number {
   return 0.5 / (1.0 + ageDays / 30.0)
 }
 
-/**
- * Compute Distributed Okapi BM25 over globalStats combined with tier, field,
- * exact-phrase, workspace, and recency multipliers — matching Go rank.ScoreBM25.
- */
-export function scoreBM25(
-  hit: SearchHit,
-  globalStats: SearchCorpusStats | undefined,
-  nowMs: number,
-  activeWorkspaceId: string,
-): number {
-  const stats = hit.stats
-  if (!stats)
-    return recencyBonus(hit.timestampMs, nowMs)
+interface PreparedCorpusStats {
+  readonly n: number
+  readonly avgDL: number
+  readonly dfMap: ReadonlyMap<string, number>
+}
 
+function prepareCorpusStats(globalStats: SearchCorpusStats | undefined): PreparedCorpusStats {
   let n = 1
   let avgDL = 64
   const dfMap = new Map<string, number>()
@@ -82,7 +76,33 @@ export function scoreBM25(
       dfMap.set(tc.term, tc.count)
     }
   }
+  return { n, avgDL, dfMap }
+}
 
+function hitWorkspaceId(hit: SearchHit): string {
+  switch (hit.target.case) {
+    case 'chat':
+      return hit.target.value.workspaceId
+    case 'review':
+      return hit.target.value.workspaceId
+    case 'automation':
+      return hit.target.value.workspaceId
+    default:
+      return ''
+  }
+}
+
+function scoreBM25Prepared(
+  hit: SearchHit,
+  prepared: PreparedCorpusStats,
+  nowMs: number,
+  activeWorkspaceId: string,
+): number {
+  const stats = hit.stats
+  if (!stats)
+    return recencyBonus(hit.timestampMs, nowMs)
+
+  const { n, avgDL, dfMap } = prepared
   const dl = stats.docTokenLen > 0 ? stats.docTokenLen : avgDL
   let bm25 = 0
   for (const tfItem of stats.termFreqs) {
@@ -90,9 +110,8 @@ export function scoreBM25(
     if (tf <= 0)
       continue
     const df = Math.max(0, dfMap.get(tfItem.term) ?? 0)
-    if (df > n)
-      n = df
-    const idf = Math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+    const effN = Math.max(n, df)
+    const idf = Math.log(1.0 + (effN - df + 0.5) / (df + 0.5))
     const denom = tf + BM25_K1 * (1.0 - BM25_B + BM25_B * (dl / avgDL))
     bm25 += (idf * (tf * (BM25_K1 + 1.0))) / denom
   }
@@ -129,12 +148,39 @@ export function scoreBM25(
   let score = bm25 * tierMult * fieldMult
   if (stats.exactPhrase)
     score *= 1.25
-  const chatWs = hit.target.case === 'chat' ? hit.target.value.workspaceId : ''
-  if (stats.workspaceMatch || (activeWorkspaceId !== '' && chatWs === activeWorkspaceId)) {
+  if (stats.workspaceMatch || (activeWorkspaceId !== '' && hitWorkspaceId(hit) === activeWorkspaceId)) {
     score *= 1.15
   }
   score += recencyBonus(hit.timestampMs, nowMs)
   return score
+}
+
+/**
+ * Compute Distributed Okapi BM25 over globalStats combined with tier, field,
+ * exact-phrase, workspace, and recency multipliers — matching Go rank.ScoreBM25.
+ */
+export function scoreBM25(
+  hit: SearchHit,
+  globalStats: SearchCorpusStats | undefined,
+  nowMs: number,
+  activeWorkspaceId: string,
+): number {
+  return scoreBM25Prepared(hit, prepareCorpusStats(globalStats), nowMs, activeWorkspaceId)
+}
+
+function scoreHitPrepared(
+  hit: SearchHit,
+  prepared: PreparedCorpusStats,
+  nowMs: number,
+  activeWorkspaceId: string,
+): number {
+  if (hit.domain === SearchDomain.CODE) {
+    let score = hit.stats?.domainScore ?? 0
+    if (hit.stats?.workspaceMatch)
+      score *= 1.15
+    return score
+  }
+  return scoreBM25Prepared(hit, prepared, nowMs, activeWorkspaceId)
 }
 
 /**
@@ -147,13 +193,7 @@ export function scoreHit(
   nowMs: number,
   activeWorkspaceId: string,
 ): number {
-  if (hit.domain === SearchDomain.CODE) {
-    let score = hit.stats?.domainScore ?? 0
-    if (hit.stats?.workspaceMatch)
-      score *= 1.15
-    return score
-  }
-  return scoreBM25(hit, globalStats, nowMs, activeWorkspaceId)
+  return scoreHitPrepared(hit, prepareCorpusStats(globalStats), nowMs, activeWorkspaceId)
 }
 
 function hitSortPath(h: SearchHit): string {
@@ -192,9 +232,25 @@ export function sortHits(
   const effectiveSort = sortMode === SearchSort.UNSPECIFIED ? SearchSort.BEST : sortMode
   const scores = new Map<SearchHit, number>()
   if (effectiveSort === SearchSort.BEST) {
-    for (const h of out) {
-      const statsForDomain = globalStats instanceof Map ? globalStats.get(h.domain) : globalStats
-      scores.set(h, scoreHit(h, statsForDomain, nowMs, activeWorkspaceId))
+    if (globalStats && 'get' in globalStats) {
+      const statsMap = globalStats as ReadonlyMap<SearchDomain, SearchCorpusStats>
+      const preparedByDomain = new Map<SearchDomain, PreparedCorpusStats>()
+      const emptyPrepared = prepareCorpusStats(undefined)
+      for (const h of out) {
+        let prepared = preparedByDomain.get(h.domain)
+        if (!prepared) {
+          const statsForDomain = statsMap.get(h.domain)
+          prepared = statsForDomain ? prepareCorpusStats(statsForDomain) : emptyPrepared
+          preparedByDomain.set(h.domain, prepared)
+        }
+        scores.set(h, scoreHitPrepared(h, prepared, nowMs, activeWorkspaceId))
+      }
+    }
+    else {
+      const prepared = prepareCorpusStats(globalStats)
+      for (const h of out) {
+        scores.set(h, scoreHitPrepared(h, prepared, nowMs, activeWorkspaceId))
+      }
     }
   }
   out.sort((a, b) => {
@@ -222,10 +278,11 @@ export function sortHits(
         break
       }
       default: {
-        const sa = scores.get(a) ?? 0
-        const sb = scores.get(b) ?? 0
-        if (Math.abs(sa - sb) > 1e-9) {
-          return sb > sa ? 1 : -1
+        // Quantize to 1e-9 so comparison is a strict weak ordering without float noise (matching Go rank/bm25.go).
+        const qa = Math.round((scores.get(a) ?? 0) * 1e9)
+        const qb = Math.round((scores.get(b) ?? 0) * 1e9)
+        if (qa !== qb) {
+          return qb > qa ? 1 : -1
         }
         break
       }
@@ -277,19 +334,42 @@ export function groupHitsByDomain(
       byDomain.set(h.domain, [h])
   }
 
+  let domainCount = 0
+  for (const domain of DOMAIN_DISPLAY_ORDER) {
+    if ((byDomain.get(domain)?.length ?? 0) > 0)
+      domainCount++
+  }
+
+  const bestMatches = domainCount > 1 && maxBestMatches > 0
+    ? sortedHits.slice(0, maxBestMatches)
+    : []
+  const bestIds = new Set(bestMatches.map(h => h.hitId))
+
   const groups: SearchDomainGroup[] = []
   for (const domain of DOMAIN_DISPLAY_ORDER) {
-    const hits = byDomain.get(domain)
-    if (hits && hits.length > 0) {
-      groups.push({ domain, hits })
+    const raw = byDomain.get(domain)
+    if (!raw || raw.length === 0)
+      continue
+    const remaining = bestIds.size > 0 ? raw.filter(h => !bestIds.has(h.hitId)) : raw
+    if (remaining.length > 0) {
+      groups.push({ domain, hits: remaining })
     }
   }
 
-  const bestMatches = groups.length > 1 && maxBestMatches > 0
-    ? sortedHits.slice(0, maxBestMatches)
-    : []
-
   return { bestMatches, groups }
+}
+
+/**
+ * Flatten grouped search results in exact rendered top-to-bottom order so
+ * keyboard navigation follows what is visible on screen.
+ */
+export function flattenGroupedHits(grouped: GroupedSearchResults): SearchHit[] {
+  const out: SearchHit[] = [...grouped.bestMatches]
+  for (const g of grouped.groups) {
+    for (const h of g.hits)
+      out.push(h)
+  }
+  return out
 }
 
 /**
@@ -320,23 +400,12 @@ interface CompositeCursorPayload {
 }
 
 function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = ''
-  for (const b of bytes) {
-    binary += String.fromCharCode(b)
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+  return uint8ArrayToBase64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
 }
 
 function base64UrlToBytes(input: string): Uint8Array {
   const normalized = input.replace(/-/g, '+').replace(/_/g, '/')
-  const padLen = (4 - (normalized.length % 4)) % 4
-  const padded = normalized + '='.repeat(padLen)
-  const binary = atob(padded)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i)
-  }
-  return bytes
+  return base64ToUint8Array(normalized)
 }
 
 export function encodeCompositeCursor(

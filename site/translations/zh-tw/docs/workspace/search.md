@@ -3,10 +3,10 @@ title: "搜尋"
 description: "在所有機器上搜尋聊天、程式碼、artifact、共享記憶、審查評論草稿與自動化，或在任何已開啟的分頁中尋找文字。"
 type: docs
 weight: 15
-source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
+source_blob: 8f8184b6f492cfbb966494a556dd38f076416755
 ---
 
-LeapMux 會在每個 Worker 上為您的聊天、工作空間程式碼、artifact、共享記憶、審查評論草稿與自動化建立索引。本頁說明如何開啟全域搜尋、將搜尋面板停靠在 tile 旁、在單一分頁中尋找文字、撰寫查詢篩選條件，以及管理本機索引。
+LeapMux 會在每個 Worker 上為您的聊天、artifact 與工作空間程式碼建立索引，並在每個 Worker 上直接搜尋共享記憶、審查評論草稿與自動化。本頁說明如何開啟全域搜尋、將搜尋面板停靠在 tile 旁、在單一分頁中尋找文字、撰寫查詢篩選條件，以及管理本機索引。
 
 ## 開啟全域搜尋 {#open-global-search}
 

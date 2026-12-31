@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -12,9 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/accountstore"
 	"github.com/leapmux/leapmux/internal/worker/channel"
-	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
-	"github.com/leapmux/leapmux/internal/worker/search/docindex"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 )
 
@@ -52,13 +51,6 @@ func formatMemoryLevelLabel(lvl memory.Level) string {
 		return "role:" + lvl.ID
 	default:
 		return lvl.ID
-	}
-}
-
-func dbCountGroupParams(owner, groupID string) db.CountActiveArtifactGroupContributorsParams {
-	return db.CountActiveArtifactGroupContributorsParams{
-		OwnerUserID: owner,
-		GroupID:     groupID,
 	}
 }
 
@@ -191,6 +183,24 @@ func (svc *Service) getOrBuildMemoryCorpus(m memoryView, owner string) *cachedMe
 	return corpus
 }
 
+func sendSearchMemoryStreamError(stream *searchStream, err error, fallbackCode codes.Code, fallbackMsg string) {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || stream.ctx.Err() != nil {
+		stream.SendContextOrError(err, fallbackCode, fallbackMsg)
+		return
+	}
+	var refusal *memory.Refusal
+	switch {
+	case errors.As(err, &refusal):
+		stream.SendError(refusal.Code, refusal.Text)
+	case errors.Is(err, accountstore.ErrOffline):
+		stream.SendError(codes.Unavailable, "This machine does not reach the Hub, so it can only save new entries.")
+	case errors.Is(err, accountstore.ErrWaitsForCopy):
+		stream.SendError(codes.FailedPrecondition, "This machine waits for a copy of the shared memory, so it can only save new entries.")
+	default:
+		stream.SendError(fallbackCode, fallbackMsg)
+	}
+}
+
 func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel.Caller, r *leapmuxv1.SearchMemoryRequest, sender channel.ResponseWriter) {
 	common := r.GetCommon()
 	stream, ok := svc.openSearchStream(parentCtx, sender, common.GetQueryGeneration())
@@ -199,29 +209,13 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 	}
 	defer stream.Close()
 
-	plan, planErr := buildSearchQueryPlan(common)
-	if planErr != nil {
-		stream.SendError(codes.InvalidArgument, planErr.Error())
+	meta, metaErr := parseSearchRequestMeta(common, true, true)
+	if metaErr != nil {
+		stream.SendError(codes.InvalidArgument, metaErr.Error())
 		return
 	}
+	plan := meta.plan
 	parsed := plan.parsed
-	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, err.Error())
-		return
-	}
-	sinceMs, err := parseRFC3339Ms(common.GetSinceRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid since_rfc3339: "+err.Error())
-		return
-	}
-	beforeMs, err := parseRFC3339Ms(common.GetBeforeRfc3339())
-	if err != nil {
-		stream.SendError(codes.InvalidArgument, "invalid before_rfc3339: "+err.Error())
-		return
-	}
-	limit := clampSearchLimit(common.GetLimit())
-	snippetChars := clampSnippetChars(common.GetMaxSnippetChars())
 
 	// Read memory snapshot via the same loadMemory + admits path as handleListMemory.
 	if svc.AccountStore == nil {
@@ -230,7 +224,7 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 	}
 	m, readErr := svc.loadMemory(stream.ctx, caller, memoryView.admits, false)
 	if readErr != nil {
-		stream.SendError(codes.PermissionDenied, readErr.Error())
+		sendSearchMemoryStreamError(stream, readErr, codes.Internal, "failed to read shared memory")
 		return
 	}
 
@@ -240,9 +234,12 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		IncludeDeleted: r.GetIncludeDeleted(),
 	}
 	for _, lvlStr := range r.GetLevels() {
-		if lvl, parseErr := parseMemoryLevelString(lvlStr); parseErr == nil {
-			listReq.Levels = append(listReq.Levels, lvl)
+		lvl, parseErr := parseMemoryLevelString(lvlStr)
+		if parseErr != nil {
+			stream.SendError(codes.InvalidArgument, parseErr.Error())
+			return
 		}
+		listReq.Levels = append(listReq.Levels, lvl)
 	}
 	requested, err := svc.withOwnWorkspace(stream.ctx, caller, listReq.GetLevels())
 	var stated, lists func(memory.Level) bool
@@ -253,7 +250,7 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		lists, err = svc.listedLevels(stream.ctx, m, caller, listReq, stated)
 	}
 	if err != nil {
-		stream.SendError(codes.InvalidArgument, err.Error())
+		sendSearchMemoryStreamError(stream, err, codes.InvalidArgument, err.Error())
 		return
 	}
 
@@ -261,14 +258,7 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 	stats := &leapmuxv1.SearchCorpusStats{
 		DocCount:      uint64(len(corpus.docs)),
 		TotalTokenLen: corpus.totalTokenLen,
-	}
-	for _, term := range parsed.PositiveTerms {
-		for _, tok := range analyze.TokenizeQuery(term) {
-			stats.DocFreqs = append(stats.DocFreqs, &leapmuxv1.SearchTermCount{
-				Term:  tok,
-				Count: corpus.docFreqs[tok],
-			})
-		}
+		DocFreqs:      buildDocFreqs(parsed.PositiveTerms, corpus.docFreqs),
 	}
 	if common.GetStatsOnly() {
 		stream.SendEnd(&leapmuxv1.SearchStreamEnd{
@@ -278,6 +268,7 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		return
 	}
 
+	activeWS := common.GetActiveWorkspaceId()
 	var hits []*leapmuxv1.SearchHit
 	for _, d := range corpus.docs {
 		if d.isDeleted && !r.GetIncludeDeleted() {
@@ -292,10 +283,10 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		if !d.isRole && !lists(d.level) {
 			continue
 		}
-		if sinceMs > 0 && d.timestampMs > 0 && d.timestampMs < sinceMs {
+		if meta.sinceMs > 0 && d.timestampMs > 0 && d.timestampMs < meta.sinceMs {
 			continue
 		}
-		if beforeMs > 0 && d.timestampMs > 0 && d.timestampMs > beforeMs {
+		if meta.beforeMs > 0 && d.timestampMs > 0 && d.timestampMs > meta.beforeMs {
 			continue
 		}
 		combined := d.title + "\n" + d.body
@@ -307,16 +298,13 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		if snippetTarget == "" {
 			snippetTarget = d.title
 		}
-		segs, startByte, endByte := plan.buildSnippet(snippetTarget, snippetChars)
-		tfMap := docindex.CountTermFreqs(combined, parsed.PositiveTerms)
-		termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
-		for term, cnt := range tfMap {
-			termFreqs = append(termFreqs, &leapmuxv1.SearchTermCount{Term: term, Count: cnt})
-		}
+		segs, startByte, endByte := plan.buildSnippet(snippetTarget, meta.snippetChars)
+		termFreqs := buildTermFreqs(combined, parsed.PositiveTerms)
 		fieldMask := rank.FieldMaskBody
-		if parsed.Expr != nil && plan.matches(d.title) {
+		if parsed.Expr != nil && plan.matchesAnyPositive(d.title) {
 			fieldMask |= rank.FieldMaskTitle
 		}
+		wsMatch := activeWS != "" && d.level.Kind == memory.LevelWorkspace && d.level.ID == activeWS
 		hits = append(hits, &leapmuxv1.SearchHit{
 			Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY,
 			HitId:              "memory:" + d.entryID + ":" + d.changeID,
@@ -332,10 +320,11 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 				SourceVersion: d.changeID,
 			},
 			Stats: &leapmuxv1.SearchHitStats{
-				MatchTier:   1,
-				DocTokenLen: d.tokenLen,
-				TermFreqs:   termFreqs,
-				FieldMask:   fieldMask,
+				MatchTier:      1,
+				DocTokenLen:    d.tokenLen,
+				TermFreqs:      termFreqs,
+				FieldMask:      fieldMask,
+				WorkspaceMatch: wsMatch,
 			},
 			Target: &leapmuxv1.SearchHit_Memory{
 				Memory: &leapmuxv1.MemoryHitTarget{
@@ -350,35 +339,20 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		})
 	}
 
-	rankStats := common.GetGlobalCorpusStats()
-	if rankStats == nil {
-		rankStats = stats
-	}
-	nowMs := svc.Clock.Now().UnixMilli()
-	rank.SortHits(hits, common.GetSort(), rankStats, nowMs, common.GetActiveWorkspaceId())
+	sendRankedSearchPage(stream, common, hits, stats, svc.Clock.Now().UnixMilli(), meta.offset, meta.limit, nil)
+}
 
-	total := uint64(len(hits))
-	if offset > len(hits) {
-		offset = len(hits)
+func looksLikeFilesystemPath(v string) bool {
+	if v == "" {
+		return false
 	}
-	pageEnd := min(offset+limit, len(hits))
-	pageHits := hits[offset:pageEnd]
-	hasMore := pageEnd < len(hits)
-	nextCursor := ""
-	if hasMore {
-		nextCursor = rank.EncodeWorkerCursor(pageEnd)
+	if strings.HasPrefix(v, "/") || strings.HasPrefix(v, `\`) || strings.HasPrefix(v, "~") || strings.HasPrefix(v, ".") {
+		return true
 	}
-
-	if !stream.SendHits(pageHits) {
-		return
+	if len(v) >= 2 && ((v[0] >= 'a' && v[0] <= 'z') || (v[0] >= 'A' && v[0] <= 'Z')) && v[1] == ':' {
+		return true
 	}
-	stream.SendEnd(&leapmuxv1.SearchStreamEnd{
-		Complete:       true,
-		HasMore:        hasMore,
-		NextCursor:     nextCursor,
-		TotalEstimated: total,
-		CorpusStats:    stats,
-	})
+	return false
 }
 
 func parseMemoryLevelString(raw string) (*leapmuxv1.MemoryLevel, error) {
@@ -399,6 +373,9 @@ func parseMemoryLevelString(raw string) (*leapmuxv1.MemoryLevel, error) {
 		return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_RepositoryPath{RepositoryPath: p}}, nil
 	case strings.HasPrefix(lower, "repo:") || strings.HasPrefix(lower, "repository:"):
 		id := trimmed[strings.IndexByte(trimmed, ':')+1:]
+		if looksLikeFilesystemPath(id) {
+			return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_RepositoryPath{RepositoryPath: id}}, nil
+		}
 		return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_RepositoryKey{RepositoryKey: id}}, nil
 	default:
 		return nil, fmt.Errorf("unknown memory level %q", raw)

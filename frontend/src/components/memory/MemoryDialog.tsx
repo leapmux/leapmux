@@ -347,8 +347,8 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   const localMatches = (entry: MemoryEntryView) => matchesWords(words(), entry.entry?.title, entry.entry?.text)
   const matches = (entry: MemoryEntryView) => {
     const ranks = activeRemoteRanks()
-    if (ranks && ranks.has(entry.entryId))
-      return true
+    if (ranks !== undefined)
+      return ranks.has(entry.entryId)
     return localMatches(entry)
   }
   const rankMatchedEntries = (items: readonly MemoryEntryView[]): readonly MemoryEntryView[] => {

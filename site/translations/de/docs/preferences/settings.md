@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -151,7 +151,7 @@ Diese Bedienelemente verwalten die lokalen [Suchindizes](/docs/workspace/search/
 
 | Bedienelement | Standardwert | Wirkung |
 | --- | --- | --- |
-| **Docs (MiB)** | 512 MiB | Legt das maximale Speicherbudget für indizierte Chats, Artefakte, das Gedächtnis, Reviews und Automatisierungen auf diesem Worker fest. |
+| **Docs (MiB)** | 512 MiB | Legt das maximale Speicherbudget für indizierte Chats und Artefakte auf diesem Worker fest. |
 | **Code (MiB)** | 1024 MiB | Legt das maximale Speicherbudget für indizierte Code-Wurzelverzeichnisse von Workspaces auf diesem Worker fest. |
 | **Save Quotas** | | Wendet die aktualisierten Speicherbudgets auf diesem Worker an. |
 | **Pause Indexing** / **Resume Indexing** | Aktiv | Hält die Hintergrundindizierung auf diesem Worker an oder setzt sie fort. Löschvorgänge bereinigen den Index auch im angehaltenen Zustand weiter. |

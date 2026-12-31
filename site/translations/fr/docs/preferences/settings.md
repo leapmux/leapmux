@@ -4,7 +4,7 @@ description: "Tous les paramètres de la boîte de dialogue Preferences de LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 558b72ee60ad8f073ae148c3e1e383e73781665e
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 La boîte de dialogue **Preferences** contient tous les paramètres personnels de LeapMux. Cette page explique comment modifier un paramètre, puis répertorie chacun d’eux avec sa valeur par défaut.
@@ -151,7 +151,7 @@ Ces contrôles gèrent les [index de recherche](/docs/workspace/search/) locaux 
 
 | Contrôle | Valeur par défaut | Effet |
 | --- | --- | --- |
-| **Docs (MiB)** | 512 Mio | Définit le budget disque maximal pour les discussions, les artefacts, la mémoire, les relectures et les automatisations indexés sur ce Worker. |
+| **Docs (MiB)** | 512 Mio | Définit le budget disque maximal pour les discussions et les artefacts indexés sur ce Worker. |
 | **Code (MiB)** | 1 024 Mio | Définit le budget disque maximal pour les racines de code d’espaces de travail indexées sur ce Worker. |
 | **Save Quotas** | | Applique les budgets disque mis à jour sur ce Worker. |
 | **Pause Indexing** / **Resume Indexing** | En cours | Met en pause ou reprend l’indexation en arrière-plan sur ce Worker. Les suppressions continuent d’être purgées pendant la pause. |

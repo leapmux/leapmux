@@ -3,6 +3,7 @@ import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { SearchStore } from '~/stores/search.store'
 import { Show } from 'solid-js'
 import { Dialog } from '~/components/common/Dialog'
+import { isOpenableSearchHit } from '~/components/shell/searchHitTargets'
 import { searchStore } from '~/stores/search.store'
 import { SearchExperience } from './SearchExperience'
 
@@ -35,6 +36,8 @@ export function GlobalSearchDialog(props: GlobalSearchDialogProps) {
           inputRef={(el) => { searchInputRef = el }}
           onDock={() => store().dockDialogToPanel()}
           onOpenHit={(hit) => {
+            if (!isOpenableSearchHit(hit))
+              return
             props.onOpenHit(hit)
             props.onClose()
           }}

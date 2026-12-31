@@ -4,7 +4,7 @@ description: "Die LeapMux-Tastenkürzel für macOS, Windows und Linux, die Kombi
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
+source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
 ---
 
 Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
@@ -101,7 +101,7 @@ Aktionen, die in **Preferences → Keyboard Shortcuts** aufgeführt sind, haben 
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Unter Windows und Linux erhält stattdessen ein fokussiertes Terminal diese Tastenkombination. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [Durchsucht Tabs, Dateien und Befehle](#find-anything-with-the-command-palette). Zweimal `Shift` bewirkt dasselbe. |
-| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | Öffnet [Global Search](/docs/workspace/search/). Unter Windows und Linux verwendet ein fokussiertes Terminal `Ctrl+Shift+F` stattdessen für die Terminalsuche. Ein erweiterbarer Launcher schaltet mit dieser Tastenkombination die Vollansicht um. |
+| Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | Öffnet [Global Search](/docs/workspace/search/). Unter Windows und Linux verwendet ein fokussiertes Terminal `Ctrl+Shift+F` stattdessen für die Terminalsuche. Ein erweiterbarer Launcher schaltet mit dieser Tastenkombination die Vollansicht um. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | Öffnet die [Suchleiste](/docs/workspace/search/#find-inside-one-tab) im aktiven Chat, in der aktiven Datei, im aktiven Artefakt oder im aktiven Terminal. Unter Windows und Linux erhält stattdessen ein fokussiertes Terminal `Ctrl+F`. |
 | Next Search Result | `F4` | `F4` | Springt zum nächsten Ergebnis in Global Search. |
 | Previous Search Result | `⇧F4` | `Shift+F4` | Springt zum vorherigen Ergebnis in Global Search. |

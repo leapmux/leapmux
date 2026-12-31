@@ -314,24 +314,66 @@ export async function readWorkerFileWindow(options: {
   buf.set(firstPage.content.subarray(0, firstCopyLen), 0)
   let filled = firstCopyLen
 
-  while (filled < targetLen) {
-    signal?.throwIfAborted()
-    const offset = clampedStart + filled
-    const remaining = targetLen - filled
-    const page = await workerFile.readFile(workerId, {
-      path,
-      offset: BigInt(offset),
-      limit: BigInt(Math.min(PAGE_BYTES, remaining)),
-    }, signal ? { signal } : undefined)
-    signal?.throwIfAborted()
-    if (page.totalSize !== firstPage.totalSize || (page.modTime && firstPage.modTime && page.modTime !== firstPage.modTime)) {
-      throw new Error('The file changed while it was read')
+  if (filled < targetLen) {
+    const pageSize = Math.max(1, Math.min(PAGE_BYTES, firstCopyLen > 0 ? firstCopyLen : PAGE_BYTES))
+    const ranges: Array<{ start: number, end: number }> = []
+    for (let start = filled; start < targetLen; start += pageSize) {
+      ranges.push({
+        start,
+        end: Math.min(start + pageSize, targetLen),
+      })
     }
-    if (page.content.length === 0)
-      break
-    const toCopy = Math.min(page.content.length, remaining)
-    buf.set(page.content.subarray(0, toCopy), filled)
-    filled += toCopy
+    const pages = new AbortController()
+    const forwardAbort = () => {
+      if (!pages.signal.aborted)
+        pages.abort(signal?.reason)
+    }
+    signal?.addEventListener('abort', forwardAbort, { once: true })
+
+    let nextIdx = 0
+    let shortEofOffset = targetLen
+    const readRange = async (range: { start: number, end: number }): Promise<void> => {
+      let localOffset = range.start
+      while (localOffset < range.end && localOffset < shortEofOffset) {
+        signal?.throwIfAborted()
+        const page = await workerFile.readFile(workerId, {
+          path,
+          offset: BigInt(clampedStart + localOffset),
+          limit: BigInt(range.end - localOffset),
+        }, { signal: pages.signal })
+        signal?.throwIfAborted()
+        if (page.totalSize !== firstPage.totalSize || (page.modTime && firstPage.modTime && page.modTime !== firstPage.modTime)) {
+          throw new Error('The file changed while it was read')
+        }
+        if (page.content.length === 0) {
+          shortEofOffset = Math.min(shortEofOffset, localOffset)
+          break
+        }
+        const toCopy = Math.min(page.content.length, range.end - localOffset)
+        buf.set(page.content.subarray(0, toCopy), localOffset)
+        localOffset += toCopy
+      }
+    }
+    const worker = async (): Promise<void> => {
+      while (nextIdx < ranges.length && !pages.signal.aborted) {
+        const range = ranges[nextIdx++]
+        if (!range)
+          break
+        await readRange(range)
+      }
+    }
+    try {
+      await Promise.all(Array.from({ length: Math.min(PAGE_CONCURRENCY, ranges.length) }, () => worker()))
+      filled = Math.min(targetLen, shortEofOffset)
+    }
+    catch (err) {
+      if (!pages.signal.aborted)
+        pages.abort(err)
+      throw err
+    }
+    finally {
+      signal?.removeEventListener('abort', forwardAbort)
+    }
   }
 
   const rawBytes = buf.subarray(0, filled)

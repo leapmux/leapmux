@@ -57,11 +57,13 @@ func streamWorkerSearchEvents(
 		mu       sync.Mutex
 		doneCh   = make(chan struct{})
 		doneOnce sync.Once
+		finished bool
 		finalErr error
 		rawRef   *innerstream.Stream
 	)
 	finish := func(err error) {
 		mu.Lock()
+		finished = true
 		if finalErr == nil && err != nil {
 			finalErr = err
 		}
@@ -124,6 +126,16 @@ func streamWorkerSearchEvents(
 		CancelTimeout: searchStreamCancelTimeout,
 	}
 
+	attachStream := func(raw *innerstream.Stream) {
+		mu.Lock()
+		rawRef = raw
+		alreadyDone := finished
+		mu.Unlock()
+		if alreadyDone {
+			raw.Cancel()
+		}
+	}
+
 	switch c := peer.(type) {
 	case *control.WorkerIPCClient:
 		ipcClient, ipcErr := c.ControlIPCStreamService()
@@ -134,13 +146,7 @@ func streamWorkerSearchEvents(
 		if openErr != nil {
 			return rpcErrorToCLI(workerID, openErr)
 		}
-		mu.Lock()
-		rawRef = raw
-		alreadyDone := finalErr != nil
-		mu.Unlock()
-		if alreadyDone {
-			raw.Cancel()
-		}
+		attachStream(raw)
 		defer raw.Cancel()
 
 	case *control.HubClient:
@@ -155,13 +161,7 @@ func streamWorkerSearchEvents(
 		if streamErr != nil {
 			return rpcErrorToCLI(workerID, streamErr)
 		}
-		mu.Lock()
-		rawRef = raw
-		alreadyDone := finalErr != nil
-		mu.Unlock()
-		if alreadyDone {
-			raw.Cancel()
-		}
+		attachStream(raw)
 		defer raw.Cancel()
 
 	default:
@@ -171,13 +171,15 @@ func streamWorkerSearchEvents(
 	select {
 	case <-doneCh:
 	case <-ctx.Done():
+		// Mark finished BEFORE calling ref.Cancel() because innerstream.Stream.Cancel
+		// sets closed=true and suppresses cb.OnCancel, which would otherwise deadlock <-doneCh.
+		finish(rpcErrorToCLI(workerID, ctx.Err()))
 		mu.Lock()
 		ref := rawRef
 		mu.Unlock()
 		if ref != nil {
 			ref.Cancel()
 		}
-		<-doneCh
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -188,36 +190,14 @@ func rpcErrorToCLI(workerID string, err error) error {
 	if err == nil {
 		return nil
 	}
-	if rpcErr, ok := errors.AsType[*channelwire.RPCError](err); ok {
-		return mapRPCError(workerID, rpcErr)
-	}
 	if _, ok := errors.AsType[*cli.Error](err); ok {
 		return err
 	}
-	return cli.Wrap(cli.CodeUnavailable, err, fmt.Sprintf("worker %s search stream failed", workerID))
-}
-
-func mapRPCError(workerID string, rpcErr *channelwire.RPCError) error {
-	msg := strings.TrimSpace(rpcErr.Message)
-	if msg == "" {
-		msg = fmt.Sprintf("worker %s returned error code %d", workerID, rpcErr.Code)
+	mapped := cli.FromError(inBandError(err))
+	if strings.TrimSpace(mapped.Message) == "" {
+		mapped.Message = fmt.Sprintf("worker %s search stream failed", workerID)
 	}
-	switch rpcErr.Code {
-	case 3: // InvalidArgument
-		return cli.Newf(cli.CodeInvalidArgument, "%s", msg)
-	case 4: // DeadlineExceeded
-		return cli.Newf(cli.CodeUnavailable, "%s", msg)
-	case 5: // NotFound
-		return cli.Newf(cli.CodeNotFound, "%s", msg)
-	case 7: // PermissionDenied
-		return cli.Newf(cli.CodePermissionDenied, "%s", msg)
-	case 9: // FailedPrecondition
-		return cli.Newf(cli.CodeConflict, "%s", msg)
-	case 14: // Unavailable
-		return cli.Newf(cli.CodeUnavailable, "%s", msg)
-	default:
-		return cli.Newf(cli.CodeInternal, "%s", msg)
-	}
+	return mapped
 }
 
 // collectWorkerSearch executes one streaming WorkerSearchService call and returns
@@ -250,6 +230,9 @@ func collectWorkerSearch(
 		}
 		return nil
 	})
+	if err == nil && out.end == nil {
+		err = cli.Newf(cli.CodeUnavailable, "worker %s closed search stream before completion", workerID)
+	}
 	out.err = err
 	return out
 }
@@ -269,7 +252,18 @@ type searchFanoutSpec struct {
 	onStreamHit  func(*leapmuxv1.SearchHit) error
 }
 
+type workerPageState struct {
+	startOffset   int
+	returned      int
+	hasMore       bool
+	failed        bool
+	exhaustedIn   bool
+	priorCursor   string
+	endNextCursor string
+}
+
 type searchFanoutResult struct {
+	domain       leapmuxv1.SearchDomain
 	hits         []*leapmuxv1.SearchHit
 	corpusStats  *leapmuxv1.SearchCorpusStats
 	nextCursor   string
@@ -283,6 +277,48 @@ type searchFanoutResult struct {
 	succeeded    int
 	failures     []workerSearchFailure
 	warnings     []string
+	workerStates map[string]workerPageState
+}
+
+// buildCompositeNextCursor computes the next per-Worker composite cursor and
+// exhausted-Worker set from the exact number of hits actually consumed per Worker.
+func (r *searchFanoutResult) buildCompositeNextCursor(consumedByWorker map[string]int) (cursor string, hasMore bool) {
+	if len(r.workerStates) == 0 {
+		return "", false
+	}
+	nextCursors := make(map[string]string, len(r.workerStates))
+	var exhausted []string
+	anyMore := false
+	for wid, st := range r.workerStates {
+		if st.exhaustedIn {
+			exhausted = append(exhausted, wid)
+			continue
+		}
+		if st.failed {
+			if st.priorCursor != "" {
+				nextCursors[wid] = st.priorCursor
+			}
+			continue
+		}
+		consumed := consumedByWorker[wid]
+		if consumed < st.returned || st.hasMore {
+			switch {
+			case consumed == st.returned && st.hasMore && st.endNextCursor != "":
+				nextCursors[wid] = st.endNextCursor
+			case consumed == 0 && st.priorCursor != "":
+				nextCursors[wid] = st.priorCursor
+			default:
+				nextCursors[wid] = rank.EncodeWorkerCursor(st.startOffset + consumed)
+			}
+			anyMore = true
+		} else {
+			exhausted = append(exhausted, wid)
+		}
+	}
+	if !anyMore {
+		return "", false
+	}
+	return rank.EncodeCompositeCursorWithExhausted(nextCursors, exhausted, r.corpusStats), true
 }
 
 // executeDomainFanout runs a domain search across spec.workerIDs, performing
@@ -291,36 +327,55 @@ type searchFanoutResult struct {
 // global_corpus_stats.
 func executeDomainFanout(ctx context.Context, peer control.Peer, spec searchFanoutSpec) searchFanoutResult {
 	res := searchFanoutResult{
-		complete: true,
-		queried:  len(spec.workerIDs),
+		domain:       spec.domain,
+		complete:     true,
+		queried:      len(spec.workerIDs),
+		workerStates: make(map[string]workerPageState, len(spec.workerIDs)),
 	}
 	if len(spec.workerIDs) == 0 {
 		return res
 	}
 
-	workerCursors, globalStats, cursorErr := rank.DecodeCompositeCursor(spec.cursor)
+	workerCursors, exhaustedIn, globalStats, cursorErr := rank.DecodeCompositeCursorWithExhausted(spec.cursor)
 	if cursorErr != nil {
 		// If caller passed a single-Worker cursor, apply it when querying 1 Worker.
 		if len(spec.workerIDs) == 1 {
-			workerCursors = map[string]string{spec.workerIDs[0]: spec.cursor}
-		} else {
+			if _, wErr := rank.DecodeWorkerCursor(spec.cursor); wErr == nil {
+				workerCursors = map[string]string{spec.workerIDs[0]: spec.cursor}
+				cursorErr = nil
+			}
+		}
+		if cursorErr != nil {
 			res.complete = false
 			res.failures = append(res.failures, workerSearchFailure{workerID: spec.workerIDs[0], err: cli.Newf(cli.CodeInvalidArgument, "%s", cursorErr.Error())})
 			return res
 		}
 	}
 
+	var activeWorkers []string
+	for _, wid := range spec.workerIDs {
+		if exhaustedIn[wid] {
+			res.workerStates[wid] = workerPageState{exhaustedIn: true}
+			res.succeeded++
+			continue
+		}
+		activeWorkers = append(activeWorkers, wid)
+	}
+	if len(activeWorkers) == 0 {
+		return res
+	}
+
 	invertedDomain := spec.domain != leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE
 	needStatsPrepass := invertedDomain &&
-		len(spec.workerIDs) > 1 &&
+		len(activeWorkers) > 1 &&
 		globalStats == nil &&
 		(spec.sortMode == leapmuxv1.SearchSort_SEARCH_SORT_UNSPECIFIED || spec.sortMode == leapmuxv1.SearchSort_SEARCH_SORT_BEST)
 
 	// Step 1: fast stats_only pre-pass for multi-Worker Distributed BM25 on page 1.
 	if needStatsPrepass {
-		statsList := make([]*leapmuxv1.SearchCorpusStats, len(spec.workerIDs))
+		statsList := make([]*leapmuxv1.SearchCorpusStats, len(activeWorkers))
 		var wg sync.WaitGroup
-		for i, wid := range spec.workerIDs {
+		for i, wid := range activeWorkers {
 			wg.Add(1)
 			go func(idx int, w string) {
 				defer wg.Done()
@@ -337,11 +392,17 @@ func executeDomainFanout(ctx context.Context, peer control.Peer, spec searchFano
 		globalStats = rank.MergeCorpusStats(statsList)
 	}
 
-	// Step 2: parallel fan-out across target Workers.
-	outcomes := make([]workerStreamOutcome, len(spec.workerIDs))
+	// Step 2: parallel fan-out across active Workers.
+	outcomes := make([]workerStreamOutcome, len(activeWorkers))
+	startOffsets := make([]int, len(activeWorkers))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, detailFanoutLimit)
-	for i, wid := range spec.workerIDs {
+	for i, wid := range activeWorkers {
+		if cur, ok := workerCursors[wid]; ok && cur != "" {
+			if off, err := rank.DecodeWorkerCursor(cur); err == nil {
+				startOffsets[i] = off
+			}
+		}
 		wg.Add(1)
 		go func(idx int, w string) {
 			defer wg.Done()
@@ -363,15 +424,23 @@ func executeDomainFanout(ctx context.Context, peer control.Peer, spec searchFano
 	wg.Wait()
 
 	var corpusList []*leapmuxv1.SearchCorpusStats
-	nextWorkerCursors := make(map[string]string)
-	for _, out := range outcomes {
+	for i, out := range outcomes {
+		st := workerPageState{
+			startOffset: startOffsets[i],
+			returned:    len(out.hits),
+			priorCursor: workerCursors[out.workerID],
+		}
 		if out.err != nil {
 			if errors.Is(out.err, errStreamCapReached) {
 				res.succeeded++
 				res.hits = append(res.hits, out.hits...)
+				st.hasMore = true
 				res.hasMore = true
+				res.workerStates[out.workerID] = st
 				continue
 			}
+			st.failed = true
+			res.workerStates[out.workerID] = st
 			res.complete = false
 			res.failures = append(res.failures, workerSearchFailure{workerID: out.workerID, err: out.err})
 			res.warnings = append(res.warnings, fmt.Sprintf("worker %s: %v", out.workerID, out.err))
@@ -387,6 +456,8 @@ func executeDomainFanout(ctx context.Context, peer control.Peer, spec searchFano
 				res.complete = false
 			}
 			if out.end.GetHasMore() {
+				st.hasMore = true
+				st.endNextCursor = out.end.GetNextCursor()
 				res.hasMore = true
 			}
 			if out.end.GetApproximate() {
@@ -395,15 +466,13 @@ func executeDomainFanout(ctx context.Context, peer control.Peer, spec searchFano
 			if out.end.GetIndexWarming() {
 				res.indexWarming = true
 			}
-			if out.end.GetNextCursor() != "" {
-				nextWorkerCursors[out.workerID] = out.end.GetNextCursor()
-			}
 			if out.end.GetWarning() != "" {
 				res.warnings = append(res.warnings, out.end.GetWarning())
 			}
 			res.skippedBin += out.end.GetSkippedBinaryFiles()
 			res.skippedLarge += out.end.GetSkippedLargeFiles()
 		}
+		res.workerStates[out.workerID] = st
 	}
 
 	if globalStats == nil {
@@ -416,8 +485,14 @@ func executeDomainFanout(ctx context.Context, peer control.Peer, spec searchFano
 		res.hits = res.hits[:spec.limit]
 		res.hasMore = true
 	}
-	if res.hasMore && len(nextWorkerCursors) > 0 {
-		res.nextCursor = rank.EncodeCompositeCursor(nextWorkerCursors, globalStats)
+	consumed := make(map[string]int, len(activeWorkers))
+	for _, h := range res.hits {
+		consumed[h.GetWorkerId()]++
+	}
+	nextCur, more := res.buildCompositeNextCursor(consumed)
+	if more {
+		res.hasMore = true
+		res.nextCursor = nextCur
 	}
 	slices.Sort(res.warnings)
 	return res

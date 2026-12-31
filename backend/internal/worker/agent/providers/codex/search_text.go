@@ -63,7 +63,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 		if cmd := providerkit.ObjectString(item, "command"); cmd != "" {
 			parts = append(parts, agent.SearchPart{
 				Field:    agent.SearchFieldToolCall,
-				Text:     cmd,
+				Text:     providerkit.JoinSearchLines(contracts.CodexItemTypeCommandExecution, cmd),
 				ToolKind: "execute",
 				SpanID:   spanID,
 			})
@@ -82,27 +82,7 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 		}
 		return parts
 	case contracts.CodexItemTypeFileChange:
-		var lines []string
-		if changes, ok := providerkit.RawArray(item["changes"]); ok {
-			for _, rawChange := range changes {
-				change, ok := providerkit.RawObject(rawChange)
-				if !ok {
-					continue
-				}
-				lines = append(lines, providerkit.JoinSearchLines(
-					providerkit.ObjectString(change, "path"),
-					providerkit.ObjectString(change, "diff"),
-				))
-			}
-		}
-		if text := providerkit.JoinSearchLines(lines...); text != "" {
-			return []agent.SearchPart{{
-				Field:    agent.SearchFieldToolOutput,
-				Text:     text,
-				ToolKind: "edit",
-				SpanID:   spanID,
-			}}
-		}
+		return extractCodexFileChangeParts(item, spanID, message.Completion)
 	case contracts.CodexItemTypeMcpToolCall:
 		var parts []agent.SearchPart
 		name := providerkit.JoinSearchLines(
@@ -137,16 +117,154 @@ func (codexProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 		}
 		return parts
 	case contracts.CodexItemTypeWebSearch:
-		if q := providerkit.ObjectString(item, "query"); q != "" {
-			return []agent.SearchPart{{
-				Field:    agent.SearchFieldToolCall,
-				Text:     q,
-				ToolKind: "web_search",
-				SpanID:   spanID,
-			}}
-		}
+		return extractCodexWebSearchParts(item, spanID)
 	}
 	return nil
+}
+
+func extractCodexFileChangeParts(item map[string]json.RawMessage, spanID string, completion agent.MessageCompletion) []agent.SearchPart {
+	var paths []string
+	var diffLines []string
+	var ops []string
+	if changes, ok := providerkit.RawArray(item["changes"]); ok {
+		for _, rawChange := range changes {
+			change, ok := providerkit.RawObject(rawChange)
+			if !ok {
+				continue
+			}
+			kindObj, _ := providerkit.RawObject(change["kind"])
+			kindType := providerkit.ObjectString(kindObj, "type")
+			if kindType == "" {
+				kindType = providerkit.ObjectString(change, "kind")
+			}
+			movePath := providerkit.ObjectString(kindObj, "move_path")
+			filePath := movePath
+			if filePath == "" {
+				filePath = providerkit.ObjectString(change, "path")
+			}
+			if filePath == "" {
+				continue
+			}
+			op := "edit"
+			switch {
+			case kindType == "add":
+				op = "write"
+			case kindType == "delete":
+				op = "delete"
+			case movePath != "":
+				op = "move"
+			}
+			ops = append(ops, op)
+			paths = append(paths, filePath)
+			diffLines = append(diffLines, providerkit.JoinSearchLines(filePath, providerkit.ObjectString(change, "diff")))
+		}
+	}
+	toolKind := "edit"
+	if len(ops) > 0 {
+		firstOp := ops[0]
+		allSame := true
+		for _, op := range ops[1:] {
+			if op != firstOp {
+				allSame = false
+				break
+			}
+		}
+		if allSame {
+			toolKind = firstOp
+		}
+	}
+
+	var parts []agent.SearchPart
+	if len(paths) > 0 {
+		reqArgs := append([]string{contracts.CodexItemTypeFileChange}, paths...)
+		if reqText := providerkit.JoinSearchLines(reqArgs...); reqText != "" {
+			parts = append(parts, agent.SearchPart{
+				Field:    agent.SearchFieldToolCall,
+				Text:     reqText,
+				ToolKind: toolKind,
+				SpanID:   spanID,
+			})
+		}
+	}
+	status := providerkit.ObjectString(item, "status")
+	if status == "completed" {
+		if text := providerkit.JoinSearchLines(diffLines...); text != "" {
+			parts = append(parts, agent.SearchPart{
+				Field:    agent.SearchFieldToolOutput,
+				Text:     text,
+				ToolKind: toolKind,
+				SpanID:   spanID,
+			})
+		}
+		return parts
+	}
+	finished := (status != "" && status != "inProgress") || completion != ""
+	if finished {
+		if failure := agent.TrimJavaScriptSpace(providerkit.ObjectString(item, "aggregatedOutput")); failure != "" {
+			parts = append(parts, agent.SearchPart{
+				Field:    agent.SearchFieldError,
+				Text:     failure,
+				ToolKind: toolKind,
+				SpanID:   spanID,
+			})
+		}
+	}
+	return parts
+}
+
+func extractCodexWebSearchParts(item map[string]json.RawMessage, spanID string) []agent.SearchPart {
+	action, _ := providerkit.RawObject(item["action"])
+	actionType := providerkit.ObjectString(action, "type")
+	query := providerkit.ObjectString(item, "query")
+
+	toolKind := "web_search"
+	var lines []string
+	switch actionType {
+	case "openPage":
+		toolKind = "fetch"
+		url := providerkit.ObjectString(action, "url")
+		if url == "" {
+			url = query
+		}
+		if url != "" {
+			lines = append(lines, url)
+		}
+	case "findInPage":
+		if pat := providerkit.ObjectString(action, "pattern"); pat != "" {
+			lines = append(lines, pat)
+		}
+	case "search":
+		seen := make(map[string]struct{})
+		addQ := func(raw string) {
+			if t := agent.TrimJavaScriptSpace(raw); t != "" {
+				if _, dup := seen[t]; !dup {
+					seen[t] = struct{}{}
+					lines = append(lines, t)
+				}
+			}
+		}
+		addQ(providerkit.ObjectString(action, "query"))
+		for _, q := range providerkit.RawStrings(action["queries"]) {
+			addQ(q)
+		}
+		if len(lines) == 0 {
+			addQ(query)
+		}
+	default:
+		if q := agent.TrimJavaScriptSpace(query); q != "" {
+			lines = append(lines, q)
+		}
+	}
+	if len(lines) == 0 {
+		return nil
+	}
+	all := append([]string{contracts.CodexItemTypeWebSearch}, lines...)
+	return []agent.SearchPart{{
+		Field:    agent.SearchFieldToolCall,
+		Text:     providerkit.JoinSearchLines(all...),
+		ToolKind: toolKind,
+		SpanID:   spanID,
+	}}
 }
 
 func codexRawItemOf(frame map[string]json.RawMessage) (map[string]json.RawMessage, bool) {

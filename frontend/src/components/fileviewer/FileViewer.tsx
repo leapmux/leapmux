@@ -19,7 +19,7 @@ import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHist
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
 import Search from 'lucide-solid/icons/search'
-import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
 import { libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
@@ -262,11 +262,13 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   let lastExternalNonce = 0
   let lastExternalChildTarget: FileNavigationTarget | undefined
   const [findOpen, setFindOpen] = createSignal(false)
+  const [findFocusNonce, setFindFocusNonce] = createSignal(0)
   const [findInitialQuery, setFindInitialQuery] = createSignal<string | undefined>(undefined)
   const [findInitialTargetLine, setFindInitialTargetLine] = createSignal<number | undefined>(undefined)
   const [findScrollToLine, setFindScrollToLine] = createSignal<{ line: number, nonce: number } | undefined>(undefined)
   const [fileWindow, setFileWindow] = createSignal<WorkerFileWindowResult | null>(null)
   const [windowAnchor, setWindowAnchor] = createSignal<{ aroundByteOffset: number, matchEndByteOffset?: number | undefined, targetLine: number } | null>(null)
+  const [windowLoading, setWindowLoading] = createSignal(false)
   const findOwnerId = `file-find-${randomUUID()}`
   let findContainerEl: HTMLDivElement | undefined
   let reapplyFileHighlights: (() => void) | undefined
@@ -282,15 +284,6 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   }
   onCleanup(abortFileWindowLoad)
 
-  onMount(() => {
-    const unregister = props.onRegisterFind?.((initialQuery) => {
-      if (initialQuery !== undefined)
-        setFindInitialQuery(initialQuery)
-      setFindOpen(true)
-    })
-    if (unregister)
-      onCleanup(unregister)
-  })
   createComputed(on(() => [
     workerIdValue(),
     filePathValue(),
@@ -321,6 +314,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   })
 
   const pendingNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
+    // Hold line-fragment navigation while a >1 MiB search window is loading so
+    // TextFileView does not reject the target line against the 1 MiB prefix.
+    const req = props.searchWindowRequest
+    if ((req && req.nonce !== lastWindowRequestNonce && req.aroundByteOffset >= FILE_READ_LIMIT_BYTES) || windowLoading())
+      return undefined
     const external = props.navigationTarget
     if (external && external.nonce > lastConsumedExternalNonce()) {
       if (external.nonce !== lastExternalNonce || lastExternalChildTarget === undefined) {
@@ -431,6 +429,26 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const isWorkingMode = () => diffSourceMode() === 'working'
   createComputed(on(diffSourceMode, () => setHistoryNavigationTarget(undefined), { defer: true }))
 
+  onMount(() => {
+    const unregister = props.onRegisterFind?.((initialQuery) => {
+      if (!untrack(isWorkingMode))
+        return
+      if (initialQuery !== undefined)
+        setFindInitialQuery(initialQuery)
+      setFindOpen(true)
+      setFindFocusNonce(n => n + 1)
+    })
+    if (unregister)
+      onCleanup(unregister)
+  })
+
+  // Close in-file Find when switching away from working mode (e.g. into Diff/Ref mode)
+  // so an invisible `findOpen(true)` does not stay stuck when returning later.
+  createEffect(() => {
+    if (!isWorkingMode() && findOpen())
+      setFindOpen(false)
+  })
+
   const pageVisible = useDocumentVisibility()
   const [mounted, setMounted] = createSignal(false)
   onMount(() => setMounted(true))
@@ -481,6 +499,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     const ctrl = new AbortController()
     activeWindowAbort = ctrl
     setWindowAnchor({ aroundByteOffset, matchEndByteOffset, targetLine })
+    setWindowLoading(true)
     void readWorkerFileWindow({
       workerId: workerIdValue(),
       path: filePathValue(),
@@ -494,11 +513,14 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       if (activeWindowAbort === ctrl)
         activeWindowAbort = null
       setFileWindow(win)
+      setWindowLoading(false)
       findScrollNonce++
       setFindScrollToLine({ line: targetLine, nonce: findScrollNonce })
     }).catch(() => {
-      if (activeWindowAbort === ctrl)
+      if (activeWindowAbort === ctrl) {
         activeWindowAbort = null
+        setWindowLoading(false)
+      }
       // Ignore cancelled or failed window reads; fallback prefix remains visible.
     })
   }
@@ -535,16 +557,19 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     loadFileWindow(anchor.aroundByteOffset, anchor.matchEndByteOffset, anchor.targetLine)
   }, { defer: true }))
 
-  const activeTextLines = createMemo(() => {
-    if (!findOpen())
-      return []
-    const win = fileWindow()
-    if (win)
-      return win.lines
+  // Decode and split working-file bytes once so TextFileView and FileFindBar share the same lines.
+  const decodedWorkingLines = createMemo(() => {
     const bytes = content()
     if (!bytes)
       return []
     return splitNumberedLines(new TextDecoder().decode(bytes))
+  })
+
+  const activeTextLines = createMemo(() => {
+    const win = fileWindow()
+    if (win)
+      return win.lines
+    return decodedWorkingLines()
   })
 
   // The selected diff can read Git versions before the status list arrives.
@@ -1685,6 +1710,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                   containerEl={() => findContainerEl}
                   initialQuery={findInitialQuery()}
                   initialTargetLine={findInitialTargetLine()}
+                  focusNonce={findFocusNonce()}
                   onRegisterReapply={(fn) => { reapplyFileHighlights = fn }}
                   onNavigateMatch={(match) => {
                     if (match.byteOffset !== undefined && match.byteOffset >= FILE_READ_LIMIT_BYTES) {
@@ -1820,7 +1846,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             position={position}
                             viewerReadiness={viewerReadiness}
                             content={content() ?? new Uint8Array()}
-                            lines={fileWindow()?.lines}
+                            lines={activeTextLines()}
                             filePath={filePathValue()}
                             totalSize={totalSize()}
                             visible={props.visible !== false}
@@ -1833,35 +1859,38 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             selectionDestination={props.selectionDestination}
                           />
                         </Match>
-                        <Match when={viewMode() === 'html' && content()} keyed>
-                          {bytes => (
-                            <HtmlFileView
-                              position={position}
-                              onStaticMount={setStaticRegion}
-                              filePreview={working()?.filePreview}
-                              bytes={bytes}
-                              totalSize={totalSize()}
-                              filePath={filePathValue()}
-                              visible={props.visible !== false}
-                              mode={htmlMode()}
-                              onModeChange={setHtmlMode}
-                              onOpenInOfflineBrowserTab={openHtmlOffline()}
-                              readiness={viewerReadiness}
-                              isTruncated={isTruncated()}
-                              navigationTarget={pendingNavigationTarget()}
-                              onNavigationConsumed={handleNavigationConsumed}
-                              selectionDestination={props.selectionDestination}
-                            />
-                          )}
+                        <Match when={viewMode() === 'html' && (fileWindow() !== null || content())}>
+                          <HtmlFileView
+                            position={position}
+                            onStaticMount={setStaticRegion}
+                            filePreview={working()?.filePreview}
+                            bytes={content() ?? new Uint8Array()}
+                            lines={fileWindow()?.lines}
+                            totalSize={totalSize()}
+                            filePath={filePathValue()}
+                            visible={props.visible !== false}
+                            mode={fileWindow() !== null ? 'source' : htmlMode()}
+                            onModeChange={setHtmlMode}
+                            onOpenInOfflineBrowserTab={openHtmlOffline()}
+                            readiness={viewerReadiness}
+                            isTruncated={isTruncated()}
+                            navigationTarget={pendingNavigationTarget()}
+                            onNavigationConsumed={handleNavigationConsumed}
+                            scrollToLine={findScrollToLine()}
+                            containerRef={(el) => { findContainerEl = el }}
+                            onPostRender={() => reapplyFileHighlights?.()}
+                            selectionDestination={props.selectionDestination}
+                          />
                         </Match>
-                        <Match when={viewMode() === 'markdown' && content()}>
+                        <Match when={viewMode() === 'markdown' && (fileWindow() !== null || content())}>
                           <MarkdownFileView
                             position={position}
                             viewerReadiness={viewerReadiness}
-                            content={content()!}
+                            content={content() ?? new Uint8Array()}
+                            lines={fileWindow()?.lines}
                             filePath={filePathValue()}
                             totalSize={totalSize()}
-                            mode={displayMode()}
+                            mode={fileWindow() !== null ? 'source' : displayMode()}
                             visible={props.visible !== false}
                             isTruncated={isTruncated()}
                             navigationTarget={pendingNavigationTarget()}
@@ -1872,6 +1901,9 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                               filePath: filePathValue(),
                               fragment: anchor,
                             })}
+                            scrollToLine={findScrollToLine()}
+                            containerRef={(el) => { findContainerEl = el }}
+                            onPostRender={() => reapplyFileHighlights?.()}
                             selectionDestination={props.selectionDestination}
                           />
                         </Match>

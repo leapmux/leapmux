@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
+source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -101,7 +101,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 이 키를 대신 받습니다. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [탭, 파일, 명령을 검색합니다](#find-anything-with-the-command-palette). `Shift`를 두 번 눌러도 됩니다. |
-| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | [전체 검색](/docs/workspace/search/)을 엽니다. Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 `Ctrl+Shift+F`를 터미널 찾기에 대신 사용합니다. 더 큰 보기를 열 수 있는 런처에서는 이 키로 전체 보기를 전환합니다. |
+| Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | [전체 검색](/docs/workspace/search/)을 엽니다. Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 `Ctrl+Shift+F`를 터미널 찾기에 대신 사용합니다. 더 큰 보기를 열 수 있는 런처에서는 이 키로 전체 보기를 전환합니다. |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | 활성 채팅, 파일, 아티팩트, 또는 터미널에서 [찾기 표시줄](/docs/workspace/search/#find-inside-one-tab)을 엽니다. Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 `Ctrl+F`를 대신 받습니다. |
 | Next Search Result | `F4` | `F4` | 전체 검색의 다음 결과로 이동합니다. |
 | Previous Search Result | `⇧F4` | `Shift+F4` | 전체 검색의 이전 결과로 이동합니다. |

@@ -80,9 +80,92 @@ export function clearPaneHighlights(ownerId: string): void {
   syncDocumentHighlights()
 }
 
+const BLOCK_BREAK_TAGS = new Set([
+  'ADDRESS',
+  'ARTICLE',
+  'ASIDE',
+  'BLOCKQUOTE',
+  'BR',
+  'DD',
+  'DETAILS',
+  'DIALOG',
+  'DIV',
+  'DL',
+  'DT',
+  'FIELDSET',
+  'FIGCAPTION',
+  'FIGURE',
+  'FOOTER',
+  'FORM',
+  'H1',
+  'H2',
+  'H3',
+  'H4',
+  'H5',
+  'H6',
+  'HEADER',
+  'HR',
+  'LI',
+  'MAIN',
+  'NAV',
+  'OL',
+  'P',
+  'PRE',
+  'SECTION',
+  'SUMMARY',
+  'TABLE',
+  'TBODY',
+  'TD',
+  'TFOOT',
+  'TH',
+  'THEAD',
+  'TR',
+  'UL',
+])
+
+interface TextSegment {
+  readonly node: Text
+  readonly start: number
+  readonly end: number
+}
+
+function locateSegment(segments: readonly TextSegment[], offset: number, isEnd: boolean): { node: Text, offset: number } | null {
+  let lo = 0
+  let hi = segments.length - 1
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1
+    const seg = segments[mid]!
+    if (isEnd) {
+      if (offset <= seg.start) {
+        hi = mid - 1
+      }
+      else if (offset > seg.end) {
+        lo = mid + 1
+      }
+      else {
+        return { node: seg.node, offset: offset - seg.start }
+      }
+    }
+    else {
+      if (offset < seg.start) {
+        hi = mid - 1
+      }
+      else if (offset >= seg.end) {
+        lo = mid + 1
+      }
+      else {
+        return { node: seg.node, offset: offset - seg.start }
+      }
+    }
+  }
+  return null
+}
+
 /**
  * Collect DOM `Range` objects for every match of `matcher` inside `root`,
  * skipping any element matching `excludeSelector` (for example `[data-chat-premeasure-root]`).
+ * Contiguous inline `Text` nodes inside the same block/shadow container are matched
+ * together so queries spanning adjacent syntax-highlighted or formatted `<span>` elements match.
  */
 export function collectTextRangesInRoot(
   root: Node,
@@ -92,41 +175,77 @@ export function collectTextRangesInRoot(
 ): Range[] {
   const doc = root.ownerDocument ?? (root.nodeType === Node.DOCUMENT_NODE ? (root as Document) : document)
   const ranges: Range[] = []
+  let segments: TextSegment[] = []
+  let combined = ''
+
+  const flush = (): void => {
+    if (segments.length === 0 || ranges.length >= maxRanges) {
+      segments = []
+      combined = ''
+      return
+    }
+    const hits = matcher(combined)
+    for (const hit of hits) {
+      if (ranges.length >= maxRanges)
+        break
+      if (hit.start < 0 || hit.end <= hit.start || hit.end > combined.length)
+        continue
+      const s = locateSegment(segments, hit.start, false)
+      const e = locateSegment(segments, hit.end, true)
+      if (!s || !e)
+        continue
+      const r = doc.createRange()
+      r.setStart(s.node, s.offset)
+      r.setEnd(e.node, e.offset)
+      ranges.push(r)
+    }
+    segments = []
+    combined = ''
+  }
 
   const walk = (node: Node): void => {
     if (ranges.length >= maxRanges)
       return
-    if (node.nodeType === Node.ELEMENT_NODE && excludeSelector) {
-      if ((node as Element).matches(excludeSelector))
-        return
-    }
-    if (node.nodeType === Node.TEXT_NODE) {
-      const value = node.nodeValue ?? ''
-      if (value.length > 0) {
-        const hits = matcher(value)
-        for (const hit of hits) {
-          if (ranges.length >= maxRanges)
-            return
-          if (hit.start < 0 || hit.end <= hit.start || hit.end > value.length)
-            continue
-          const r = doc.createRange()
-          r.setStart(node, hit.start)
-          r.setEnd(node, hit.end)
-          ranges.push(r)
-        }
-      }
-      return
-    }
-    // Walk shadowRoot if present (e.g., Pierre `<diffs-container>`).
     if (node.nodeType === Node.ELEMENT_NODE) {
-      const sr = (node as HTMLElement).shadowRoot
+      const el = node as Element
+      if (excludeSelector && el.matches(excludeSelector)) {
+        flush()
+        return
+      }
+      const isBlock = BLOCK_BREAK_TAGS.has(el.tagName)
+      if (isBlock)
+        flush()
+
+      // Walk shadowRoot if present (e.g., Pierre `<diffs-container>`).
+      // Flush before and after because a DOM Range cannot cross a ShadowRoot boundary.
+      const sr = (el as HTMLElement).shadowRoot
       if (sr) {
+        flush()
         for (let c = sr.firstChild; c; c = c.nextSibling) {
           walk(c)
           if (ranges.length >= maxRanges)
             return
         }
+        flush()
       }
+
+      for (let c = el.firstChild; c; c = c.nextSibling) {
+        walk(c)
+        if (ranges.length >= maxRanges)
+          return
+      }
+      if (isBlock)
+        flush()
+      return
+    }
+    if (node.nodeType === Node.TEXT_NODE) {
+      const value = node.nodeValue ?? ''
+      if (value.length > 0) {
+        const start = combined.length
+        combined += value
+        segments.push({ node: node as Text, start, end: combined.length })
+      }
+      return
     }
     for (let c = node.firstChild; c; c = c.nextSibling) {
       walk(c)
@@ -136,6 +255,7 @@ export function collectTextRangesInRoot(
   }
 
   walk(root)
+  flush()
   return ranges
 }
 
@@ -176,7 +296,12 @@ export function buildFindMatcher(
     while ((m = re.exec(text)) !== null) {
       const matched = m[0]
       if (matched.length === 0) {
-        re.lastIndex++
+        // Under the 'u' flag, advance past a full Unicode code point (2 UTF-16 units
+        // for astral surrogate pairs) so zero-width regexes never stall in an infinite loop.
+        if (re.lastIndex >= text.length)
+          break
+        const cp = text.codePointAt(re.lastIndex)
+        re.lastIndex += cp !== undefined && cp > 0xFFFF ? 2 : 1
         continue
       }
       out.push({ start: m.index, end: m.index + matched.length })

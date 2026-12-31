@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -181,8 +182,13 @@ func extractJSONReadableStrings(raw []byte) string {
 				walk(elem)
 			}
 		case map[string]any:
-			for _, val := range x {
-				walk(val)
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				walk(x[k])
 			}
 		}
 	}

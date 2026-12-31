@@ -377,10 +377,12 @@ func TestSearchService_Rev5_FailoverPredecessorDefaultSearchAndExactIncludeClose
 		ID: "ag-old", WorkspaceID: "ws-old", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		WorkingDir: dataDir, Title: "Original Attempt", Options: "{}",
 	}))
+	seedSideQuestionCreation(t, svc, "ag-old", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	require.NoError(t, svc.Queries.CreateAgent(ctx, gendb.CreateAgentParams{
 		ID: "ag-live", WorkspaceID: "ws-live", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
 		WorkingDir: dataDir, Title: "Live Successor", Options: "{}",
 	}))
+	seedSideQuestionCreation(t, svc, "ag-live", svc.RegisteredBy().String(), svc.WorkerID, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	_, err := svc.DB.ExecContext(ctx, `
 		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
 		VALUES ('m-old-1', 'ag-old', 1, 's-old', ?, ?, 1, '2026-01-01T12:00:00.000Z')`,
@@ -1517,13 +1519,13 @@ func TestSearchService_SearchMemoryAdmitsLevelsOutboxArchiveToggleAndFlags(t *te
 		return w
 	}
 
-	// 1. memoryView.admits: when memory is disabled, agent caller is refused with PermissionDenied.
+	// 1. memoryView.admits: when memory is disabled, agent caller is refused with memory.ErrOff's FailedPrecondition code.
 	wDisabled := runMemSearch(agentTabCaller("agent-1"), &leapmuxv1.SearchMemoryRequest{
 		Common: &leapmuxv1.SearchCommonQuery{RawQuery: "anything"},
 	})
 	disErr := collectSearchStreamError(wDisabled)
 	require.NotNil(t, disErr)
-	assert.Equal(t, int32(codes.PermissionDenied), disErr.GetCode())
+	assert.Equal(t, int32(codes.FailedPrecondition), disErr.GetCode())
 
 	// Enable memory and populate user entry, workspace entries (ws1, ws2), deleted entry, role, and instructions.
 	f.enable()

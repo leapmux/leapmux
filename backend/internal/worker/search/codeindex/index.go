@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -72,19 +73,9 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 		return MultiRootResult{}, err
 	}
 
-	incGlobs, err := compileGlobs(opts.IncludeGlobs)
+	filter, err := compilePathFilter(opts.IncludeGlobs, opts.ExcludeGlobs, opts.Languages)
 	if err != nil {
 		return MultiRootResult{}, err
-	}
-	excGlobs, err := compileGlobs(opts.ExcludeGlobs)
-	if err != nil {
-		return MultiRootResult{}, err
-	}
-	langSet := make(map[string]struct{}, len(opts.Languages))
-	for _, l := range opts.Languages {
-		if trimmed := strings.ToLower(strings.TrimSpace(l)); trimmed != "" {
-			langSet[trimmed] = struct{}{}
-		}
 	}
 
 	// Order active working directory first so duplicate-worktree collapsing prefers it.
@@ -94,24 +85,20 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 	}
 	roots := deduplicateRoots(opts.Roots, canonActive)
 
-	var out MultiRootResult
-	// Track (commonGitDir, relPath, contentHash) -> index in out.Matches for worktree collapsing.
-	type dupKey struct {
+	type rootSearchOutcome struct {
+		root      string
 		commonDir string
-		relPath   string
-		line      uint32
-		lineHash  uint64
+		res       ScanResult
+		err       error
 	}
-	dupIndex := make(map[dupKey]int)
-	dupWorktrees := make(map[int]map[string]struct{})
 
-	for _, root := range roots {
+	searchOneRoot := func(root string) rootSearchOutcome {
 		if ctx.Err() != nil {
-			return out, ctx.Err()
+			return rootSearchOutcome{root: root, err: ctx.Err()}
 		}
 		info, statErr := os.Stat(root)
 		if statErr != nil {
-			continue
+			return rootSearchOutcome{root: root}
 		}
 
 		commonDir := root
@@ -136,24 +123,27 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 		}
 
 		var rootRes ScanResult
+		var runErr error
 		usedIndex := false
-		if info.IsDir() && !opts.NoIgnore && !opts.IncludeHidden && s.isRootIndexed(ctx, root) {
-			if candPaths, ok, idxErr := s.queryIndexedCandidates(ctx, root, literals, incGlobs, excGlobs, langSet); idxErr == nil && ok {
+		maxFileOK := opts.MaxFileBytes == 0 || opts.MaxFileBytes <= contracts.SearchMaxIndexedCodeFileBytes
+		if info.IsDir() && !opts.NoIgnore && !opts.IncludeHidden && maxFileOK && s.isRootIndexed(ctx, root) {
+			if candPaths, ok, idxErr := s.queryIndexedCandidates(ctx, root, literals, filter); idxErr == nil && ok {
 				usedIndex = true
-				rootRes, err = VerifyFiles(ctx, root, false, candPaths, scanOpts, false)
-				if err != nil && !errors.Is(err, context.Canceled) {
-					return out, err
+				s.touchRepoLastUsed(ctx, root)
+				rootRes, runErr = VerifyFiles(ctx, root, false, candPaths, scanOpts, false)
+				if runErr != nil && !errors.Is(runErr, context.Canceled) {
+					return rootSearchOutcome{root: root, err: runErr}
 				}
 			}
 		}
 
 		if !usedIndex {
-			started := time.Now()
-			rootRes, err = ScanRoot(ctx, scanOpts)
-			if err != nil && !errors.Is(err, context.Canceled) {
-				return out, err
+			started := s.now()
+			rootRes, runErr = scanRootWithFilter(ctx, scanOpts, filter)
+			if runErr != nil && !errors.Is(runErr, context.Canceled) {
+				return rootSearchOutcome{root: root, err: runErr}
 			}
-			elapsedMs := time.Since(started).Milliseconds()
+			elapsedMs := s.now().Sub(started).Milliseconds()
 			if info.IsDir() && !opts.NoIgnore && !opts.IncludeHidden &&
 				(elapsedMs > int64(contracts.SearchCodePromoteScanMs) ||
 					int(rootRes.ScannedFiles) > contracts.SearchCodePromoteFileCount ||
@@ -161,18 +151,56 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 				s.schedulePromotion(root)
 			}
 		}
+		return rootSearchOutcome{root: root, commonDir: commonDir, res: rootRes}
+	}
 
-		out.ScannedFiles += rootRes.ScannedFiles
-		out.SkippedBinaryFiles += rootRes.SkippedBinaryFiles
-		out.SkippedLargeFiles += rootRes.SkippedLargeFiles
-		if rootRes.Truncated {
+	outcomes := make([]rootSearchOutcome, len(roots))
+	if len(roots) <= 1 {
+		for i, root := range roots {
+			outcomes[i] = searchOneRoot(root)
+		}
+	} else {
+		concurrency := min(len(roots), 4)
+		sem := make(chan struct{}, concurrency)
+		var wg sync.WaitGroup
+		for i, root := range roots {
+			wg.Add(1)
+			go func(idx int, r string) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				outcomes[idx] = searchOneRoot(r)
+			}(i, root)
+		}
+		wg.Wait()
+	}
+
+	var out MultiRootResult
+	// Track (commonGitDir, relPath, contentHash) -> index in out.Matches for worktree collapsing.
+	type dupKey struct {
+		commonDir string
+		relPath   string
+		line      uint32
+		lineHash  uint64
+	}
+	dupIndex := make(map[dupKey]int)
+	dupWorktrees := make(map[int]map[string]struct{})
+
+	for _, oc := range outcomes {
+		if oc.err != nil {
+			return out, oc.err
+		}
+		out.ScannedFiles += oc.res.ScannedFiles
+		out.SkippedBinaryFiles += oc.res.SkippedBinaryFiles
+		out.SkippedLargeFiles += oc.res.SkippedLargeFiles
+		if oc.res.Truncated {
 			out.Truncated = true
 		}
 
-		for _, m := range rootRes.Matches {
-			if !opts.IncludeAllWorktrees && commonDir != root {
+		for _, m := range oc.res.Matches {
+			if !opts.IncludeAllWorktrees && oc.commonDir != oc.root {
 				k := dupKey{
-					commonDir: commonDir,
+					commonDir: oc.commonDir,
 					relPath:   m.RelPath,
 					line:      m.Line,
 					lineHash:  hashString64(m.LineText),
@@ -190,7 +218,7 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 			}
 			out.Matches = append(out.Matches, CodeMatchResult{
 				LineMatch:    m,
-				CommonGitDir: commonDir,
+				CommonGitDir: oc.commonDir,
 			})
 		}
 	}
@@ -204,6 +232,23 @@ func (s *Store) SearchRoots(ctx context.Context, opts SearchRootOptions) (MultiR
 		}
 	}
 	return out, nil
+}
+
+func (s *Store) touchRepoLastUsed(ctx context.Context, canonRoot string) {
+	nowMs := s.now().UnixMilli()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.RLock()
+	w := s.writer
+	s.mu.RUnlock()
+	if w == nil {
+		return
+	}
+	_, _ = w.ExecContext(ctx, `
+		UPDATE code_repos
+		SET last_used_ms = ?
+		WHERE repo_id IN (SELECT DISTINCT repo_id FROM code_entries WHERE worktree = ?)`,
+		nowMs, canonRoot)
 }
 
 // PromoteRoot indexes (or reconciles) a canonical root into search-code.db
@@ -223,6 +268,7 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 
 	commonDir := canonRoot
 	gitDir := ""
+	topLevel := ""
 	isGit := 0
 	var gitBlobOIDs map[string]string
 	var smudgePaths map[string]struct{}
@@ -230,6 +276,7 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 	if wt, err := gitutil.QueryWorktreePaths(ctx, canonRoot); err == nil && wt.CommonDir != "" {
 		commonDir = pathutil.Canonicalize(wt.CommonDir)
 		gitDir = pathutil.Canonicalize(wt.GitDir)
+		topLevel = wt.TopLevel
 		isGit = 1
 		gitBlobOIDs = queryGitBlobOIDs(ctx, canonRoot)
 		if len(gitBlobOIDs) > 0 {
@@ -237,7 +284,17 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 		}
 	}
 
-	files, _, err := EnumerateFiles(ctx, canonRoot, false, false)
+	var files []string
+	var err error
+	if isGit == 1 {
+		var ok bool
+		files, ok = enumerateViaGitKnownRepo(ctx, canonRoot, false, false)
+		if !ok {
+			files, _, err = enumerateViaWalk(ctx, canonRoot, false, false)
+		}
+	} else {
+		files, _, err = enumerateViaWalk(ctx, canonRoot, false, false)
+	}
 	if err != nil {
 		return err
 	}
@@ -246,19 +303,24 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 	// tracked blobs without smudge attrs can safely share "git:<oid>".
 	dirtyPaths := make(map[string]struct{})
 	if isGit == 1 {
-		dirtyPaths = queryGitDirtyPaths(ctx, canonRoot)
+		dirtyPaths = queryGitDirtyPathsWithTopLevel(ctx, canonRoot, topLevel)
 	}
 
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	s.mu.RLock()
 	w = s.writer
+	paused = s.paused
+	closed := s.closed
 	s.mu.RUnlock()
-	if w == nil {
+	if w == nil || paused || closed {
 		return nil
 	}
 
-	nowMs := time.Now().UnixMilli()
+	nowMs := s.now().UnixMilli()
 	tx, err := w.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -310,6 +372,43 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 	}
 	_ = eRows.Close()
 
+	selBlobStmt, err := tx.PrepareContext(ctx, `SELECT blob_id FROM code_blobs WHERE repo_id = ? AND content_key = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = selBlobStmt.Close() }()
+	insBlobStmt, err := tx.PrepareContext(ctx, `INSERT INTO code_blobs (repo_id, content_key, byte_len, has_cjk, ref_count) VALUES (?, ?, ?, ?, 0)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insBlobStmt.Close() }()
+	insTriStmt, err := tx.PrepareContext(ctx, `INSERT INTO file_trigrams (rowid, text) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insTriStmt.Close() }()
+	insCJKStmt, err := tx.PrepareContext(ctx, `INSERT INTO file_cjk_bigrams (rowid, bigrams) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insCJKStmt.Close() }()
+	updRefStmt, err := tx.PrepareContext(ctx, `UPDATE code_blobs SET ref_count = ref_count + ? WHERE blob_id = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = updRefStmt.Close() }()
+	updEntryStmt, err := tx.PrepareContext(ctx, `UPDATE code_entries SET blob_id = ?, mtime_ns = ?, size_bytes = ?, is_dirty = ? WHERE entry_id = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = updEntryStmt.Close() }()
+	insEntryStmt, err := tx.PrepareContext(ctx, `INSERT INTO code_entries (repo_id, worktree, rel_path, blob_id, mtime_ns, size_bytes, is_dirty) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insEntryStmt.Close() }()
+
+	dirCache := newDirContainmentCache(canonRoot)
 	seenRel := make(map[string]struct{}, len(files))
 	var approxBytes int64
 	for _, rel := range files {
@@ -317,11 +416,8 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 			return ctx.Err()
 		}
 		absPath := filepath.Join(canonRoot, filepath.FromSlash(rel))
-		if !isStrictlyContained(canonRoot, absPath) {
-			continue
-		}
-		linfo, lerr := os.Lstat(absPath)
-		if lerr != nil || !linfo.Mode().IsRegular() || uint64(linfo.Size()) > contracts.SearchMaxIndexedCodeFileBytes {
+		linfo, ok := lstatContainedRegularFile(canonRoot, absPath, dirCache)
+		if !ok || uint64(linfo.Size()) > contracts.SearchMaxIndexedCodeFileBytes {
 			continue
 		}
 		seenRel[rel] = struct{}{}
@@ -347,7 +443,7 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 
 		if canShareGitBlob {
 			contentKey = "git:" + oid
-			if err := tx.QueryRowContext(ctx, `SELECT blob_id FROM code_blobs WHERE repo_id = ? AND content_key = ?`, repoID, contentKey).Scan(&blobID); err == nil {
+			if err := selBlobStmt.QueryRowContext(ctx, repoID, contentKey).Scan(&blobID); err == nil {
 				// Reuse existing indexed blob from another linked worktree!
 				needIndexBlob = false
 			} else {
@@ -367,7 +463,7 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 				continue
 			}
 			contentKey = fmt.Sprintf("disk:%016x:%d", hashBytes64(decoded), len(decoded))
-			if err := tx.QueryRowContext(ctx, `SELECT blob_id FROM code_blobs WHERE repo_id = ? AND content_key = ?`, repoID, contentKey).Scan(&blobID); err == nil {
+			if err := selBlobStmt.QueryRowContext(ctx, repoID, contentKey).Scan(&blobID); err == nil {
 				needIndexBlob = false
 			} else {
 				needIndexBlob = true
@@ -381,9 +477,7 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 			if len(cjkBigrams) > 0 {
 				hasCJK = 1
 			}
-			ins, err := tx.ExecContext(ctx, `
-				INSERT INTO code_blobs (repo_id, content_key, byte_len, has_cjk, ref_count)
-				VALUES (?, ?, ?, ?, 0)`, repoID, contentKey, len(decoded), hasCJK)
+			ins, err := insBlobStmt.ExecContext(ctx, repoID, contentKey, len(decoded), hasCJK)
 			if err != nil {
 				return err
 			}
@@ -391,11 +485,11 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 			if err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO file_trigrams (rowid, text) VALUES (?, ?)`, blobID, text); err != nil {
+			if _, err := insTriStmt.ExecContext(ctx, blobID, text); err != nil {
 				return err
 			}
 			if hasCJK == 1 {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO file_cjk_bigrams (rowid, bigrams) VALUES (?, ?)`, blobID, strings.Join(cjkBigrams, " ")); err != nil {
+				if _, err := insCJKStmt.ExecContext(ctx, blobID, strings.Join(cjkBigrams, " ")); err != nil {
 					return err
 				}
 			}
@@ -407,21 +501,17 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 		}
 		if prev, ok := existing[rel]; ok {
 			if prev.blobID != blobID {
-				_, _ = tx.ExecContext(ctx, `UPDATE code_blobs SET ref_count = ref_count - 1 WHERE blob_id = ?`, prev.blobID)
-				_, _ = tx.ExecContext(ctx, `UPDATE code_blobs SET ref_count = ref_count + 1 WHERE blob_id = ?`, blobID)
+				_, _ = updRefStmt.ExecContext(ctx, -1, prev.blobID)
+				_, _ = updRefStmt.ExecContext(ctx, 1, blobID)
 			}
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE code_entries SET blob_id = ?, mtime_ns = ?, size_bytes = ?, is_dirty = ?
-				WHERE entry_id = ?`, blobID, mtimeNs, sizeBytes, dirtyFlag, prev.entryID); err != nil {
+			if _, err := updEntryStmt.ExecContext(ctx, blobID, mtimeNs, sizeBytes, dirtyFlag, prev.entryID); err != nil {
 				return err
 			}
 		} else {
-			if _, err := tx.ExecContext(ctx, `UPDATE code_blobs SET ref_count = ref_count + 1 WHERE blob_id = ?`, blobID); err != nil {
+			if _, err := updRefStmt.ExecContext(ctx, 1, blobID); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO code_entries (repo_id, worktree, rel_path, blob_id, mtime_ns, size_bytes, is_dirty)
-				VALUES (?, ?, ?, ?, ?, ?, ?)`, repoID, canonRoot, rel, blobID, mtimeNs, sizeBytes, dirtyFlag); err != nil {
+			if _, err := insEntryStmt.ExecContext(ctx, repoID, canonRoot, rel, blobID, mtimeNs, sizeBytes, dirtyFlag); err != nil {
 				return err
 			}
 		}
@@ -435,7 +525,7 @@ func (s *Store) PromoteRoot(ctx context.Context, rootPath string) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM code_entries WHERE entry_id = ?`, prev.entryID); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE code_blobs SET ref_count = ref_count - 1 WHERE blob_id = ?`, prev.blobID); err != nil {
+		if _, err := updRefStmt.ExecContext(ctx, -1, prev.blobID); err != nil {
 			return err
 		}
 	}
@@ -476,8 +566,7 @@ func (s *Store) queryIndexedCandidates(
 	ctx context.Context,
 	canonRoot string,
 	literals []string,
-	incGlobs, excGlobs []compiledGlob,
-	langSet map[string]struct{},
+	filter compiledPathFilter,
 ) ([]string, bool, error) {
 	s.mu.RLock()
 	r := s.reader
@@ -499,12 +588,13 @@ func (s *Store) queryIndexedCandidates(
 	if isGit == 1 {
 		s.ensureGitWatch(ctx, r, canonRoot)
 		if s.isWorktreeDirty(canonRoot) {
-			if paused {
-				return nil, false, nil
+			// Avoid blocking the search hot path with a synchronous full-repo
+			// PromoteRoot; schedule async reconciliation and fall back to a
+			// live parallel scan for exact results right now.
+			if !paused {
+				s.schedulePromotion(canonRoot)
 			}
-			if err := s.PromoteRoot(ctx, canonRoot); err != nil {
-				return nil, false, nil
-			}
+			return nil, false, nil
 		}
 	}
 
@@ -583,7 +673,7 @@ func (s *Store) queryIndexedCandidates(
 			<-diffCh
 			return nil, false, err
 		}
-		if passesPathFilters(rel, incGlobs, excGlobs, langSet) {
+		if filter.matches(rel) {
 			cands = append(cands, rel)
 			seen[rel] = struct{}{}
 		}
@@ -607,7 +697,7 @@ func (s *Store) queryIndexedCandidates(
 		if _, exists := seen[rel]; exists {
 			continue
 		}
-		if passesPathFilters(rel, incGlobs, excGlobs, langSet) {
+		if filter.matches(rel) {
 			seen[rel] = struct{}{}
 			cands = append(cands, rel)
 		}
@@ -618,7 +708,7 @@ func (s *Store) queryIndexedCandidates(
 	return cands, true, nil
 }
 
-// reconcileNonGitRoot walks an indexed non-Git root and runs bounded parallel
+// reconcileNonGitRoot walks an indexed non-Git root and runs capped parallel
 // Lstat checks against stored (mtime_ns, size_bytes) metadata to detect added,
 // modified, or deleted files without recursive fsnotify watches.
 func reconcileNonGitRoot(ctx context.Context, r *sql.DB, canonRoot string) (addedOrModified []string, deleted map[string]struct{}, anyDiff bool) {
@@ -704,41 +794,42 @@ func reconcileNonGitRoot(ctx context.Context, r *sql.DB, canonRoot string) (adde
 	return addedOrModified, deleted, anyDiff
 }
 
+func buildDistinctFTSANDQuery(literals []string, emit func(lit string, add func(tok string))) string {
+	seen := make(map[string]struct{})
+	var quoted []string
+	add := func(tok string) {
+		if tok == "" {
+			return
+		}
+		if _, ok := seen[tok]; ok {
+			return
+		}
+		seen[tok] = struct{}{}
+		quoted = append(quoted, `"`+strings.ReplaceAll(tok, `"`, `""`)+`"`)
+	}
+	for _, lit := range literals {
+		emit(lit, add)
+	}
+	return strings.Join(quoted, " AND ")
+}
+
 // buildTrigramANDQuery splits each required literal (>= 3 runes) into distinct
 // 3-rune trigrams joined with AND (never FTS5 phrase queries against detail='none').
 func buildTrigramANDQuery(literals []string) string {
-	seen := make(map[string]struct{})
-	var tris []string
-	for _, lit := range literals {
+	return buildDistinctFTSANDQuery(literals, func(lit string, add func(string)) {
 		runes := []rune(strings.ToLower(lit))
-		if len(runes) < 3 {
-			continue
-		}
 		for i := 0; i+3 <= len(runes); i++ {
-			tri := string(runes[i : i+3])
-			if _, ok := seen[tri]; ok {
-				continue
-			}
-			seen[tri] = struct{}{}
-			tris = append(tris, `"`+strings.ReplaceAll(tri, `"`, `""`)+`"`)
+			add(string(runes[i : i+3]))
 		}
-	}
-	return strings.Join(tris, " AND ")
+	})
 }
 
 func buildCJKBigramANDQuery(literals []string) string {
-	seen := make(map[string]struct{})
-	var bgs []string
-	for _, lit := range literals {
+	return buildDistinctFTSANDQuery(literals, func(lit string, add func(string)) {
 		for _, bg := range analyze.CJKBigramTokens(lit) {
-			if _, ok := seen[bg]; ok {
-				continue
-			}
-			seen[bg] = struct{}{}
-			bgs = append(bgs, `"`+strings.ReplaceAll(bg, `"`, `""`)+`"`)
+			add(bg)
 		}
-	}
-	return strings.Join(bgs, " AND ")
+	})
 }
 
 // ExtractRequiredLiterals uses regexp/syntax to extract mandatory literal
@@ -835,21 +926,75 @@ func buildMatcherAndLiterals(queryText string, isRegex, caseSensitive, wholeWord
 }
 
 func (s *Store) schedulePromotion(canonRoot string) {
-	if _, loaded := s.promoting.LoadOrStore(canonRoot, struct{}{}); loaded {
+	s.mu.RLock()
+	closedOrPaused := s.closed || s.paused || s.writer == nil
+	s.mu.RUnlock()
+	if closedOrPaused {
 		return
 	}
+	s.promoteMu.Lock()
+	if _, exists := s.promoteCancels[canonRoot]; exists {
+		s.promoteMu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	done := make(chan struct{})
+	s.promoteCancels[canonRoot] = cancel
+	s.promoteDone[canonRoot] = done
+	s.promoteWG.Add(1)
+	s.promoteMu.Unlock()
+
 	go func() {
-		defer s.promoting.Delete(canonRoot)
+		defer func() {
+			cancel()
+			s.promoteMu.Lock()
+			if s.promoteDone[canonRoot] == done {
+				delete(s.promoteCancels, canonRoot)
+				delete(s.promoteDone, canonRoot)
+			}
+			s.promoteMu.Unlock()
+			close(done)
+			s.promoteWG.Done()
+		}()
 		select {
 		case s.promoteSem <- struct{}{}:
 			defer func() { <-s.promoteSem }()
+		case <-ctx.Done():
+			return
 		default:
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer cancel()
+		if ctx.Err() != nil {
+			return
+		}
 		_ = s.PromoteRoot(ctx, canonRoot)
 	}()
+}
+
+func (s *Store) cancelAndWaitPromotion(canonRoot string) {
+	s.promoteMu.Lock()
+	cancel := s.promoteCancels[canonRoot]
+	done := s.promoteDone[canonRoot]
+	s.promoteMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+func (s *Store) cancelAndWaitAllPromotions() {
+	s.promoteMu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(s.promoteCancels))
+	for _, cancel := range s.promoteCancels {
+		cancels = append(cancels, cancel)
+	}
+	s.promoteMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	s.promoteWG.Wait()
 }
 
 // reattachIndexedWatches restores 3-fd Git metadata watches for every indexed
@@ -924,24 +1069,31 @@ func gitMetadataModifiedSince(gitDir, commonDir string, lastRecMs int64) bool {
 	for _, p := range []string{
 		filepath.Join(gitDir, "HEAD"),
 		filepath.Join(gitDir, "index"),
+		filepath.Join(commonDir, "packed-refs"),
 		filepath.Join(commonDir, "refs", "heads"),
 	} {
 		if info, err := os.Stat(p); err == nil && info.ModTime().UnixMilli() >= lastRecMs {
 			return true
 		}
 	}
-	if entries, err := os.ReadDir(filepath.Join(commonDir, "refs", "heads")); err == nil {
-		for _, entry := range entries {
-			if info, err := entry.Info(); err == nil && info.ModTime().UnixMilli() >= lastRecMs {
-				return true
-			}
+	refsHeads := filepath.Join(commonDir, "refs", "heads")
+	modified := false
+	_ = filepath.WalkDir(refsHeads, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return nil
 		}
-	}
-	return false
+		if info, err := d.Info(); err == nil && info.ModTime().UnixMilli() >= lastRecMs {
+			modified = true
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return modified
 }
 
-// watchGitMetadata watches ONLY the 3 Git metadata paths (HEAD, index, refs/heads)
-// for a promoted worktree — never recursive directory trees.
+// watchGitMetadata watches the Git metadata paths (HEAD, index, packed-refs,
+// and refs/heads directories including slash-named branch subdirectories) for
+// a promoted worktree — never watching source code trees.
 func (s *Store) watchGitMetadata(canonRoot, gitDir, commonDir string) {
 	s.watchMu.Lock()
 	defer s.watchMu.Unlock()
@@ -958,8 +1110,15 @@ func (s *Store) watchGitMetadata(canonRoot, gitDir, commonDir string) {
 	targets := []string{
 		filepath.Join(gitDir, "HEAD"),
 		filepath.Join(gitDir, "index"),
-		filepath.Join(commonDir, "refs", "heads"),
+		filepath.Join(commonDir, "packed-refs"),
 	}
+	refsHeads := filepath.Join(commonDir, "refs", "heads")
+	_ = filepath.WalkDir(refsHeads, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr == nil && d.IsDir() {
+			targets = append(targets, p)
+		}
+		return nil
+	})
 	for _, target := range targets {
 		info, err := os.Stat(target)
 		if err != nil {
@@ -973,7 +1132,7 @@ func (s *Store) watchGitMetadata(canonRoot, gitDir, commonDir string) {
 			wts = make(map[string]struct{})
 			s.watchedPaths[target] = wts
 		} else if !info.IsDir() {
-			// Re-bind file targets (HEAD, index) to the current inode after atomic renames.
+			// Re-bind file targets (HEAD, index, packed-refs) to the current inode after atomic renames.
 			_ = s.watcher.Remove(target)
 			if err := s.watcher.Add(target); err != nil {
 				delete(s.watchedPaths, target)
@@ -1016,6 +1175,20 @@ func (s *Store) runWatchLoop(w *fsnotify.Watcher, stopCh, doneCh chan struct{}) 
 			if wts, found := s.watchedPaths[filepath.Dir(ev.Name)]; found {
 				for wt := range wts {
 					s.dirtyWorktree[wt] = true
+				}
+				// Watch newly created slash-named branch subdirectories under refs/heads.
+				if ev.Has(fsnotify.Create) {
+					if info, err := os.Stat(ev.Name); err == nil && info.IsDir() {
+						if _, already := s.watchedPaths[ev.Name]; !already {
+							if addErr := w.Add(ev.Name); addErr == nil {
+								copied := make(map[string]struct{}, len(wts))
+								for wt := range wts {
+									copied[wt] = struct{}{}
+								}
+								s.watchedPaths[ev.Name] = copied
+							}
+						}
+					}
 				}
 			}
 			s.watchMu.Unlock()
@@ -1146,9 +1319,17 @@ func queryGitSmudgeAttrPaths(ctx context.Context, canonRoot string, blobOIDs map
 }
 
 func queryGitDirtyPaths(ctx context.Context, canonRoot string) map[string]struct{} {
+	topLevel := ""
+	if wt, err := gitutil.QueryWorktreePaths(ctx, canonRoot); err == nil {
+		topLevel = wt.TopLevel
+	}
+	return queryGitDirtyPathsWithTopLevel(ctx, canonRoot, topLevel)
+}
+
+func queryGitDirtyPathsWithTopLevel(ctx context.Context, canonRoot, topLevel string) map[string]struct{} {
 	var prefix string
-	if wt, err := gitutil.QueryWorktreePaths(ctx, canonRoot); err == nil && wt.TopLevel != "" {
-		canonTop := pathutil.Canonicalize(wt.TopLevel)
+	if topLevel != "" {
+		canonTop := pathutil.Canonicalize(topLevel)
 		if relPrefix, relErr := filepath.Rel(canonTop, pathutil.Canonicalize(canonRoot)); relErr == nil {
 			relPrefix = filepath.ToSlash(relPrefix)
 			if relPrefix != "" && relPrefix != "." && !strings.HasPrefix(relPrefix, "..") {

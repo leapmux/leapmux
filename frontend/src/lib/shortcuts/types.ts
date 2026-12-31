@@ -9,7 +9,8 @@ export interface Command {
   id: string
   title: string
   category?: string
-  handler: (invocation?: CommandInvocation) => void | Promise<void>
+  /** Return `false` to indicate the command did not handle the event so the browser default can proceed. */
+  handler: (invocation?: CommandInvocation) => boolean | void | Promise<void>
   /** Override Command Palette availability independently of current-focus keybindings. */
   paletteAvailable?: () => boolean
 }

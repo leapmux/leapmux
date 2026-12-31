@@ -15,7 +15,7 @@ export function domainBadgeLabel(hit: SearchHit): string {
   switch (hit.domain) {
     case SearchDomain.CHAT:
       if (hit.isClosed)
-        return 'Closed Chat'
+        return 'Closed chat'
       if (hit.target.case === 'chat' && hit.target.value.isHistoricalAttempt)
         return 'Earlier attempt'
       return 'Chat'
@@ -33,15 +33,15 @@ export function domainBadgeLabel(hit: SearchHit): string {
       if (hit.target.case === 'review') {
         switch (hit.target.value.anchor?.target.case) {
           case 'fileDiff':
-            return 'Diff Review'
+            return 'Diff review'
           case 'fileLines':
-            return 'File Review'
+            return 'File review'
           case 'fileQuote':
-            return 'Quote Review'
+            return 'Quote review'
           case 'artifact':
-            return 'Artifact Review'
+            return 'Artifact review'
           case 'chatMessage':
-            return 'Chat Review'
+            return 'Chat review'
           case undefined:
             break
         }
@@ -132,7 +132,7 @@ export function SearchResultRow(props: SearchResultRowProps) {
         </Show>
       </div>
       <Show when={subtitle()}>
-        {meta => <div class={styles.resultMeta}>{meta()}</div>}
+        {meta => <ClippedText text={meta()} class={styles.resultMeta} />}
       </Show>
       <Show when={props.hit.snippet.length > 0}>
         <div class={styles.resultSnippet}>

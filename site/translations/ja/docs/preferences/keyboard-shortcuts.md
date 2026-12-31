@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 9de6ad1f7cb5e97445bb0782ab2c7d66e05f0f64
+source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -101,7 +101,7 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | WindowsとLinuxでは、ターミナルにフォーカスがあると、このキーはターミナルに渡されます。 |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [タブ、ファイル、コマンドを検索します](#find-anything-with-the-command-palette)。`Shift`を2回押しても、同じように開きます。 |
-| Global Search | `⇧⌘F` | `Ctrl+Shift+F` | [グローバル検索](/docs/workspace/search/)を開きます。WindowsとLinuxでは、ターミナルにフォーカスがあると、`Ctrl+Shift+F`は代わりにターミナル内検索に使われます。大きい表示に切り替えられるランチャーでは、このキーで大きい表示を切り替えます。 |
+| Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | [グローバル検索](/docs/workspace/search/)を開きます。WindowsとLinuxでは、ターミナルにフォーカスがあると、`Ctrl+Shift+F`は代わりにターミナル内検索に使われます。大きい表示に切り替えられるランチャーでは、このキーで大きい表示を切り替えます。 |
 | Find in Active Pane | `⌘F` | `Ctrl+F` | アクティブなチャット、ファイル、アーティファクト、またはターミナルで[Findバー](/docs/workspace/search/#find-inside-one-tab)を開きます。WindowsとLinuxでは、ターミナルにフォーカスがあると、`Ctrl+F`はターミナルに渡されます。 |
 | Next Search Result | `F4` | `F4` | グローバル検索の次の結果に移動します。 |
 | Previous Search Result | `⇧F4` | `Shift+F4` | グローバル検索の前の結果に移動します。 |

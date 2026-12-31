@@ -125,11 +125,11 @@ func copilotToolKind(name string) string {
 	case "create", "create_file":
 		return "write"
 	case "grep", "grep_search":
-		return "search"
+		return "grep"
 	case "glob", "file_search":
 		return "glob"
 	case "web_fetch":
-		return "web_fetch"
+		return "fetch"
 	case "web_search":
 		return "web_search"
 	default:

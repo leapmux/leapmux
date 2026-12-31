@@ -63,9 +63,9 @@ The seal protects the titles and the memory from a Hub that only reads its own R
 
 ### Local search indexes on a Worker
 
-Each Worker maintains two local, disposable SQLite index files in its data directory with file mode `0600`: `search.db` (chats, artifacts, shared memory, reviews, and Automations) and `search-code.db` (workspace code). The Hub never receives plaintext search queries, results, or index contents; every search RPC travels over the end-to-end encrypted channel between the app or CLI and each Worker.
+Each Worker maintains two local, disposable SQLite index files in its data directory with file mode `0600`: `search.db` (chats and artifacts) and `search-code.db` (workspace code). Shared memory, draft review comments, and Automations are searched directly on each Worker without writing their contents to `search.db`. The Hub never receives plaintext search queries, results, or index contents; every search RPC travels over the end-to-end encrypted channel between the app or CLI and each Worker.
 
-- **Physical erasure:** When you delete or purge a chat, artifact, memory entry, or review comment, or when you run **Clear Search Data…**, the Worker deletes the indexed rows, clears the vocabulary tables, optimizes the FTS5 index, and checkpoints the WAL so deleted bytes do not linger in `search.db` or `search.db-wal`.
+- **Physical erasure:** When you delete or purge a chat or artifact, or when you run **Clear Search Data…**, the Worker deletes the indexed rows, clears the vocabulary tables, optimizes the FTS5 index, and checkpoints the WAL so deleted bytes do not linger in `search.db` or `search.db-wal`.
 - **Owner reset:** If a Worker is re-registered to a different account, the Worker detects the owner change, removes both local index files, and rebuilds them for the new owner.
 
 ## What the encryption does not protect you from

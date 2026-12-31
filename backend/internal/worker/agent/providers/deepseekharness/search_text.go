@@ -81,7 +81,7 @@ func (deepseekHarnessProvider) SearchText(message agent.MessageContent) []agent.
 			return nil
 		}
 		name := providerkit.ObjectString(data, "name")
-		argsRaw := decodeDeepseekArgsObject(data["arguments"])
+		argsRaw := providerkit.DecodeJSONObject(data["arguments"])
 		if summary := providerkit.ToolCallSummary(name, argsRaw); summary != "" {
 			return []agent.SearchPart{{
 				Field:    agent.SearchFieldToolCall,
@@ -134,20 +134,6 @@ func deepseekContentText(blocks []json.RawMessage) string {
 		}
 	}
 	return b.String()
-}
-
-func decodeDeepseekArgsObject(raw json.RawMessage) json.RawMessage {
-	if s, ok := providerkit.RawString(raw); ok {
-		trimmed := strings.TrimSpace(s)
-		if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
-			return json.RawMessage(trimmed)
-		}
-		return nil
-	}
-	if _, ok := providerkit.RawObject(raw); ok {
-		return raw
-	}
-	return nil
 }
 
 func deepseekToolKind(name string) string {

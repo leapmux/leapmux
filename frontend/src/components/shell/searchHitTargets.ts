@@ -22,7 +22,19 @@ export interface ArtifactSearchQueryRequest {
   readonly artifactId: string
   readonly revisionId?: string | undefined
   readonly query: string
+  readonly matchedInSource?: boolean | undefined
   readonly nonce: number
+}
+
+/**
+ * Return false for closed chats that have no live successor tab to open.
+ * Keeps Global Search open on Enter / double-click so the user stays in the preview.
+ */
+export function isOpenableSearchHit(hit: SearchHit): boolean {
+  if (hit.target.case === 'chat' && hit.isClosed) {
+    return Boolean(hit.target.value.isHistoricalAttempt && hit.target.value.liveAgentId)
+  }
+  return true
 }
 
 export interface PendingSearchJumps {
@@ -171,6 +183,7 @@ export function buildArtifactSearchQuery(
     artifactId: artTarget.artifactId,
     ...(artTarget.revisionId ? { revisionId: artTarget.revisionId } : {}),
     query,
+    ...(artTarget.matchedInSource ? { matchedInSource: true } : {}),
     nonce,
   }
 }
