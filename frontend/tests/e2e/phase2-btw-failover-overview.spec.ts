@@ -170,7 +170,7 @@ failoverTest('replaces a failed agent in its tile and opens Overview and the fil
   await banner.getByRole('button', { name: 'Failover…' }).click()
   const dialog = page.getByTestId('failover-agent-dialog')
   await expect(dialog.getByRole('button', { name: 'Fail Over' })).toBeEnabled()
-  const notice = dialog.getByRole('status').filter({ hasText: 'LeapMux starts the replacement first and keeps the previous transcript. Inputs that depend on the previous provider session stay with that attempt.' })
+  const notice = dialog.getByRole('status').filter({ hasText: 'LeapMux starts the replacement first and keeps the previous transcript. Inputs that depend on the previous agent session stay with that attempt.' })
   await expect(notice).toBeInViewport({ ratio: 1 })
   await expect.poll(async () => {
     const [noticeBox, footerBox] = await Promise.all([notice.boundingBox(), dialog.locator('footer').boundingBox()])
