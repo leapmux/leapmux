@@ -113,46 +113,6 @@ export const gitErrorHint = style({
   fontSize: 'var(--text-7)',
 })
 
-/** Two-button segmented Tree View / Flat List toggle in the Files section header. */
-export const segmentedToggle = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  backgroundColor: 'var(--muted)',
-  padding: '2px',
-  borderRadius: 'var(--radius-medium)',
-  gap: '1px',
-  flexShrink: 0,
-})
-
-export const segmentedButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  width: '22px',
-  height: '20px',
-  borderRadius: 'var(--radius-small)',
-  color: 'var(--muted-foreground)',
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  cursor: 'pointer',
-  transition: 'color 0.1s, background-color 0.1s',
-  selectors: {
-    '&:hover': {
-      color: 'var(--foreground)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring)',
-      outlineOffset: '-1px',
-    },
-  },
-})
-
-export const segmentedButtonActive = style({
-  backgroundColor: 'var(--background)',
-  color: 'var(--foreground)',
-  boxShadow: 'var(--shadow-small)',
-})
-
 /** Inline search field directly below the filter tabs. */
 export const searchWrap = style({
   padding: 'var(--space-1) var(--space-2)',

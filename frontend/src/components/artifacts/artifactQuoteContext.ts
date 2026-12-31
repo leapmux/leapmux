@@ -1,4 +1,11 @@
-import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
+import type {
+  ResolvedArtifactQuoteContext,
+  SelectionCommentInput,
+  SelectionCommentTargetOf,
+} from '~/components/common/selectionComment'
+import { create } from '@bufbuild/protobuf'
+import { ReviewCommentAnchorSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { extractQuoteContextFromRanges } from '~/lib/quoteUtils'
 import { isShadowRoot } from '~/lib/shadowDomSelection'
 
 function nearestContext(node: Node, attr: 'data-artifact-revision' | 'data-artifact-element'): Element | undefined {
@@ -27,7 +34,7 @@ function elementLabel(element: Element | undefined): string | undefined {
   return undefined
 }
 
-export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (ArtifactQuoteContext & { isCurrent: () => boolean }) | undefined {
+export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): ResolvedArtifactQuoteContext | undefined {
   const first = ranges[0]
   if (first === undefined)
     return undefined
@@ -74,6 +81,7 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
     ...(originUrl
       ? { originUrl }
       : {}),
+    scope,
     isCurrent: () => scope.isConnected
       && scope.getAttribute('data-artifact-revision') === identity
       && scope.getAttribute('data-artifact-ordinal') === revision
@@ -84,5 +92,64 @@ export function resolveArtifactQuoteContext(ranges: readonly AbstractRange[]): (
         && nearestContext(exactElement, 'data-artifact-revision') === scope
         && (exactElement.getAttribute('data-artifact-element-id') ?? undefined) === elementId
         && elementLabel(exactElement) === label)),
+  }
+}
+
+/** Surface-owned comment target resolver for artifact preview tabs and inline artifact cards. */
+export function resolveArtifactCommentTarget(
+  input: SelectionCommentInput,
+): SelectionCommentTargetOf<'artifact'> | undefined {
+  if (input.kind === 'lines')
+    return undefined
+  const quoteContext = input.quoteContext
+  if (!quoteContext?.artifactId || !quoteContext?.revisionId)
+    return undefined
+  const artifactOrdinal = BigInt(Number.parseInt(quoteContext.revision, 10) || 1)
+  if (input.kind === 'element') {
+    const anchor = create(ReviewCommentAnchorSchema, {
+      target: {
+        case: 'artifact',
+        value: {
+          artifactId: quoteContext.artifactId,
+          artifactRevisionId: quoteContext.revisionId,
+          artifactOrdinal,
+          artifactTitle: quoteContext.title,
+          elementId: quoteContext.elementId ?? '',
+          elementLabel: quoteContext.element ?? '',
+          quoteExact: input.excerpt,
+          quotePrefix: '',
+          quoteSuffix: '',
+        },
+      },
+    })
+    return {
+      anchor: anchor as SelectionCommentTargetOf<'artifact'>['anchor'],
+      quotedHunk: input.excerpt,
+    }
+  }
+  // Use the ShadowRoot-traversed `scope` element directly so inline HTML artifacts inside
+  // ChatView never fall back to the enclosing chat transcript.
+  const artifactContainer = quoteContext.scope ?? input.container
+  const snippet = extractQuoteContextFromRanges(input.ranges, artifactContainer)
+  const quotedHunk = snippet.exact || input.excerpt.map(p => p.markdown).join('\n\n')
+  const anchor = create(ReviewCommentAnchorSchema, {
+    target: {
+      case: 'artifact',
+      value: {
+        artifactId: quoteContext.artifactId,
+        artifactRevisionId: quoteContext.revisionId,
+        artifactOrdinal,
+        artifactTitle: quoteContext.title,
+        elementId: quoteContext.elementId ?? '',
+        elementLabel: quoteContext.element ?? '',
+        quoteExact: snippet.exact || quotedHunk,
+        quotePrefix: snippet.prefix,
+        quoteSuffix: snippet.suffix,
+      },
+    },
+  })
+  return {
+    anchor: anchor as SelectionCommentTargetOf<'artifact'>['anchor'],
+    quotedHunk,
   }
 }

@@ -328,6 +328,9 @@
                       "size_bytes": {
                         "type": "integer",
                         "minimum": 0
+                      },
+                      "data": {
+                        "type": "string"
                       }
                     }
                   }
@@ -342,6 +345,19 @@
           "message": {
             "type": "string",
             "minLength": 1
+          },
+          "input_ids_agent_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "input_ids": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{48}$"
+            }
           }
         }
       }

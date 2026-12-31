@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { extractQuoteContextFromRanges } from '~/lib/quoteUtils'
 import { resolveTextQuote } from './textQuoteMatcher'
 
 function stubRangeRects(): () => void {
@@ -142,5 +143,70 @@ describe('resolveTextQuote', () => {
     const container = document.createElement('div')
     container.innerHTML = '<p>Completely different text</p>'
     expect(resolveTextQuote(container, { quoteExact: 'missing phrase' })).toBeNull()
+  })
+
+  it('round-trips a cross-root Light DOM to ShadowRoot quote extracted via extractQuoteContextFromRanges', () => {
+    const restore = stubRangeRects()
+    try {
+      const root = document.createElement('div')
+      root.innerHTML = '<p>Intro prefix selected prose</p><div id="code-slot"></div><p>After light</p>'
+      const shadow = root.querySelector('#code-slot')!.attachShadow({ mode: 'open' })
+      shadow.innerHTML = '<div data-line>selected code</div><div data-line>trailing shadow suffix</div>'
+
+      const proseText = root.querySelector('p')!.firstChild as Text
+      const codeText = shadow.querySelector('[data-line]')!.firstChild as Text
+      const lightRange = document.createRange()
+      lightRange.setStart(proseText, 'Intro prefix '.length)
+      lightRange.setEnd(proseText, proseText.data.length)
+      const shadowRange = document.createRange()
+      shadowRange.setStart(codeText, 0)
+      shadowRange.setEnd(codeText, codeText.data.length)
+
+      const snippet = extractQuoteContextFromRanges([lightRange, shadowRange], root)
+      const resolved = resolveTextQuote(root, {
+        quoteExact: snippet.exact,
+        quotePrefix: snippet.prefix,
+        quoteSuffix: snippet.suffix,
+      })
+      expect(resolved).not.toBeNull()
+      expect(resolved!.inShadowRoot).toBe(true)
+      expect(resolved!.ranges).toHaveLength(2)
+      expect(resolved!.ranges[0]!.toString()).toBe('selected prose')
+      expect(resolved!.ranges[1]!.toString()).toBe('selected code')
+    }
+    finally {
+      restore()
+    }
+  })
+
+  it('disambiguates identical quotes across two open ShadowRoots using Light DOM prefix context', () => {
+    const restore = stubRangeRects()
+    try {
+      const root = document.createElement('div')
+      root.innerHTML = '<p>Alpha</p><div id="s1"></div><p>Beta</p><div id="s2"></div>'
+      const shadow1 = root.querySelector('#s1')!.attachShadow({ mode: 'open' })
+      shadow1.innerHTML = '<p>shared shadow phrase</p>'
+      const shadow2 = root.querySelector('#s2')!.attachShadow({ mode: 'open' })
+      shadow2.innerHTML = '<p>shared shadow phrase</p>'
+
+      const targetText = shadow2.querySelector('p')!.firstChild as Text
+      const range = document.createRange()
+      range.setStart(targetText, 0)
+      range.setEnd(targetText, targetText.data.length)
+
+      const snippet = extractQuoteContextFromRanges([range], root)
+      expect(snippet.prefix).toMatch(/Beta\n$/)
+
+      const resolved = resolveTextQuote(root, {
+        quoteExact: snippet.exact,
+        quotePrefix: snippet.prefix,
+        quoteSuffix: snippet.suffix,
+      })
+      expect(resolved).not.toBeNull()
+      expect(resolved!.ranges[0]!.startContainer.getRootNode()).toBe(shadow2)
+    }
+    finally {
+      restore()
+    }
   })
 })

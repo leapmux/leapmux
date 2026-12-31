@@ -20,12 +20,10 @@ import LocateFixed from 'lucide-solid/icons/locate-fixed'
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { workerFile } from '~/api/workerRpc'
 import { FilterTabBar } from '~/components/common/FilterTabBar'
-import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { SelectMenu } from '~/components/common/SelectMenu'
-import { Tooltip } from '~/components/common/Tooltip'
 import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { PREFIX_FILES_SHOW_HIDDEN, PREFIX_FILES_SORT_ORDER, PREFIX_FILES_VIEW_MODE } from '~/lib/browserStorage'
 import { createPersistedSignal, persistedBoolean } from '~/lib/createPersistedSignal'
@@ -161,6 +159,11 @@ const GIT_ENTRY_SORT_FIELDS: FileSortFields<GitFileStatusEntry> = {
   compareReviewRisk,
 }
 
+const FILES_VIEW_MODE_OPTIONS: PillOptions<FilesViewMode> = [
+  { key: 'tree', label: 'Tree View', icon: FolderTree },
+  { key: 'flat', label: 'Flat List', icon: List },
+]
+
 /**
  * Toolbar buttons rendered in the section header.
  *
@@ -174,60 +177,17 @@ export const FilesSectionHeaderActions: Component<FilesSectionHeaderActionsProps
   const effectiveSortOrder = () => props.handle()?.effectiveSortOrder() ?? DEFAULT_FILE_SORT_ORDER
   const allowReviewRisk = () => props.handle()?.allowReviewRisk() ?? false
 
-  const onViewModeKeyDown = (event: KeyboardEvent) => {
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-      event.preventDefault()
-      const next: FilesViewMode = viewMode() === 'tree'
-        ? 'flat'
-        : 'tree'
-      props.handle()?.setViewMode(next)
-      const container = event.currentTarget as HTMLElement | null
-      const selector = next === 'tree'
-        ? '[data-testid="files-view-mode-tree"]'
-        : '[data-testid="files-view-mode-flat"]'
-      container?.querySelector<HTMLButtonElement>(selector)?.focus()
-    }
-  }
-
   return (
     <>
       <Show when={props.handle()?.isFiltered() ?? false}>
-        <div
-          class={styles.segmentedToggle}
-          role="radiogroup"
-          aria-label="View Mode"
-          data-testid="files-view-mode-toggle"
-          onKeyDown={onViewModeKeyDown}
-        >
-          <Tooltip text="Tree View" ariaLabel>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={viewMode() === 'tree'}
-              tabIndex={viewMode() === 'tree' ? 0 : -1}
-              class={styles.segmentedButton}
-              classList={{ [styles.segmentedButtonActive]: viewMode() === 'tree' }}
-              data-testid="files-view-mode-tree"
-              onClick={() => props.handle()?.setViewMode('tree')}
-            >
-              <Icon icon={FolderTree} size="xs" />
-            </button>
-          </Tooltip>
-          <Tooltip text="Flat List" ariaLabel>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={viewMode() === 'flat'}
-              tabIndex={viewMode() === 'flat' ? 0 : -1}
-              class={styles.segmentedButton}
-              classList={{ [styles.segmentedButtonActive]: viewMode() === 'flat' }}
-              data-testid="files-view-mode-flat"
-              onClick={() => props.handle()?.setViewMode('flat')}
-            >
-              <Icon icon={List} size="xs" />
-            </button>
-          </Tooltip>
-        </div>
+        <PillGroup<FilesViewMode>
+          label="View Mode"
+          options={FILES_VIEW_MODE_OPTIONS}
+          selectedKey={viewMode()}
+          onSelect={mode => props.handle()?.setViewMode(mode)}
+          xs
+          subtle
+        />
       </Show>
       <Show when={props.hasActiveFileTab}>
         <IconButton

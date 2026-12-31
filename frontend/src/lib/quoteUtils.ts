@@ -8,6 +8,7 @@ import {
 import { dropNeedlessEscapes } from './markdownEscapes'
 import { diffSelectionRuns } from './selectionDiff'
 import {
+  composedContains,
   isShadowRoot,
   selectionRangesInContainer,
   serializePierreNodeText,
@@ -618,13 +619,42 @@ function nearestElement(node: Node | null): Element | null {
   return node instanceof Element ? node : node.parentElement
 }
 
-function isSkippedElement(node: Node): boolean {
-  return node instanceof Element && node.matches(SKIPPED_SELECTION_SELECTOR)
+/**
+ * Reports whether `node` is a non-quoteable chrome or non-text element.
+ * Shared between quote extraction and quote matching so both skip identical subtrees.
+ */
+export function isSkippedQuoteElement(node: Node): boolean {
+  if (!(node instanceof Element))
+    return false
+  if (node.hasAttribute('data-inline-comment-overlay') || node.hasAttribute('data-selection-skip'))
+    return true
+  const tag = node.tagName
+  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE')
+    return true
+  try {
+    return node.matches(SKIPPED_SELECTION_SELECTOR)
+  }
+  catch {
+    return false
+  }
 }
 
-function isSkippedNode(node: Node): boolean {
-  const el = nearestElement(node)
-  return Boolean(el?.closest(SKIPPED_SELECTION_SELECTOR))
+function isSkippedNode(node: Node, stopRoot?: Node): boolean {
+  let current: Node | null = nearestElement(node)
+  while (current && current !== stopRoot) {
+    if (isSkippedQuoteElement(current))
+      return true
+    if (current.parentNode) {
+      current = current.parentNode
+    }
+    else if (isShadowRoot(current)) {
+      current = current.host
+    }
+    else {
+      break
+    }
+  }
+  return false
 }
 
 function createVisibleTextWalker(doc: Document, root: Node): TreeWalker {
@@ -651,132 +681,178 @@ function extractRangeText(range: Range): string {
   return out
 }
 
-function walkRootForRange(boundaryNode: Node, fallbackContainer: Node): Node {
-  const root = boundaryNode.getRootNode()
-  if (isShadowRoot(root))
-    return root
-  return fallbackContainer.getRootNode() === root
-    ? fallbackContainer
-    : root
+function rightmostComposedChild(node: Node): Node | null {
+  if (node instanceof Element && node.shadowRoot)
+    return node.shadowRoot.lastChild
+  return node.lastChild
+}
+
+function leftmostComposedChild(node: Node): Node | null {
+  if (node instanceof Element && node.shadowRoot)
+    return node.shadowRoot.firstChild
+  return node.firstChild
 }
 
 function rightmostNonSkippedLeaf(node: Node): Node {
   let cur = node
-  while (cur.lastChild && !isSkippedElement(cur))
-    cur = cur.lastChild
+  while (!isSkippedQuoteElement(cur)) {
+    const child = rightmostComposedChild(cur)
+    if (!child)
+      break
+    cur = child
+  }
   return cur
 }
 
 function leftmostNonSkippedLeaf(node: Node): Node {
   let cur = node
-  while (cur.firstChild && !isSkippedElement(cur))
-    cur = cur.firstChild
+  while (!isSkippedQuoteElement(cur)) {
+    const child = leftmostComposedChild(cur)
+    if (!child)
+      break
+    cur = child
+  }
   return cur
 }
 
-function previousVisibleTextNode(start: Node, root: Node): Text | null {
+function previousVisibleTextNode(start: Node, stopRoot: Node): Text | null {
   let node: Node | null = start
-  while (node && node !== root) {
+  while (node && node !== stopRoot) {
     if (node.previousSibling) {
       node = node.previousSibling
-      if (isSkippedElement(node))
+      if (isSkippedQuoteElement(node))
         continue
       node = rightmostNonSkippedLeaf(node)
-      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node))
+      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node, stopRoot))
         return node as Text
     }
-    else {
+    else if (node.parentNode) {
       node = node.parentNode
+    }
+    else if (isShadowRoot(node)) {
+      node = node.host
+    }
+    else {
+      break
     }
   }
   return null
 }
 
-function nextVisibleTextNode(start: Node, root: Node): Text | null {
+function nextVisibleTextNode(start: Node, stopRoot: Node): Text | null {
   let node: Node | null = start
-  while (node && node !== root) {
+  while (node && node !== stopRoot) {
     if (node.nextSibling) {
       node = node.nextSibling
-      if (isSkippedElement(node))
+      if (isSkippedQuoteElement(node))
         continue
       node = leftmostNonSkippedLeaf(node)
-      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node))
+      if (node.nodeType === Node.TEXT_NODE && !isSkippedNode(node, stopRoot))
         return node as Text
     }
-    else {
+    else if (node.parentNode) {
       node = node.parentNode
+    }
+    else if (isShadowRoot(node)) {
+      node = node.host
+    }
+    else {
+      break
     }
   }
   return null
 }
 
-function extractPrefixForRange(range: Range, walkRoot: Node, maxContextChars: number): string {
-  if (maxContextChars <= 0 || !walkRoot.contains(range.startContainer))
+function extractPrefixForRange(range: Range, stopRoot: Node, maxContextChars: number): string {
+  if (maxContextChars <= 0 || !composedContains(stopRoot, range.startContainer))
     return ''
   let prefix = ''
+  let lastRoot: Node = range.startContainer.getRootNode()
   let cur: Node
   if (range.startContainer.nodeType === Node.TEXT_NODE) {
-    if (!isSkippedNode(range.startContainer))
+    if (!isSkippedNode(range.startContainer, stopRoot))
       prefix = (range.startContainer.textContent ?? '').slice(0, range.startOffset)
     cur = range.startContainer
   }
   else if (range.startOffset > 0 && range.startContainer.childNodes.length > 0) {
     const prevChild = range.startContainer.childNodes[Math.min(range.startOffset - 1, range.startContainer.childNodes.length - 1)]!
-    cur = isSkippedElement(prevChild) ? prevChild : rightmostNonSkippedLeaf(prevChild)
-    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur))
-      prefix = cur.textContent ?? ''
+    cur = isSkippedQuoteElement(prevChild) ? prevChild : rightmostNonSkippedLeaf(prevChild)
+    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur, stopRoot)) {
+      const text = cur.textContent ?? ''
+      if (text) {
+        const curRoot = cur.getRootNode()
+        prefix = curRoot !== lastRoot ? `${text}\n` : text
+        lastRoot = curRoot
+      }
+    }
   }
   else {
     cur = range.startContainer
   }
   while (prefix.length < maxContextChars) {
-    const prev = previousVisibleTextNode(cur, walkRoot)
+    const prev = previousVisibleTextNode(cur, stopRoot)
     if (!prev)
       break
     cur = prev
     const text = prev.textContent ?? ''
-    if (text)
-      prefix = text + prefix
+    if (!text)
+      continue
+    const prevRoot = prev.getRootNode()
+    if (prevRoot !== lastRoot)
+      prefix = `\n${prefix}`
+    prefix = text + prefix
+    lastRoot = prevRoot
   }
   return prefix.slice(-maxContextChars)
 }
 
-function extractSuffixForRange(range: Range, walkRoot: Node, maxContextChars: number): string {
-  if (maxContextChars <= 0 || !walkRoot.contains(range.endContainer))
+function extractSuffixForRange(range: Range, stopRoot: Node, maxContextChars: number): string {
+  if (maxContextChars <= 0 || !composedContains(stopRoot, range.endContainer))
     return ''
   let suffix = ''
+  let lastRoot: Node = range.endContainer.getRootNode()
   let cur: Node
   if (range.endContainer.nodeType === Node.TEXT_NODE) {
-    if (!isSkippedNode(range.endContainer))
+    if (!isSkippedNode(range.endContainer, stopRoot))
       suffix = (range.endContainer.textContent ?? '').slice(range.endOffset)
     cur = range.endContainer
   }
   else if (range.endOffset < range.endContainer.childNodes.length) {
     const nextChild = range.endContainer.childNodes[range.endOffset]!
-    cur = isSkippedElement(nextChild) ? nextChild : leftmostNonSkippedLeaf(nextChild)
-    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur))
-      suffix = cur.textContent ?? ''
+    cur = isSkippedQuoteElement(nextChild) ? nextChild : leftmostNonSkippedLeaf(nextChild)
+    if (cur.nodeType === Node.TEXT_NODE && !isSkippedNode(cur, stopRoot)) {
+      const text = cur.textContent ?? ''
+      if (text) {
+        const curRoot = cur.getRootNode()
+        suffix = curRoot !== lastRoot ? `\n${text}` : text
+        lastRoot = curRoot
+      }
+    }
   }
   else {
     cur = range.endContainer
   }
   while (suffix.length < maxContextChars) {
-    const next = nextVisibleTextNode(cur, walkRoot)
+    const next = nextVisibleTextNode(cur, stopRoot)
     if (!next)
       break
     cur = next
     const text = next.textContent ?? ''
-    if (text)
-      suffix += text
+    if (!text)
+      continue
+    const nextRoot = next.getRootNode()
+    if (nextRoot !== lastRoot)
+      suffix += '\n'
+    suffix += text
+    lastRoot = nextRoot
   }
   return suffix.slice(0, maxContextChars)
 }
 
 /**
  * Extracts exact selected text plus up to `maxContextChars` (default 64) of surrounding prefix
- * and suffix text from each endpoint's DOM root (Light DOM or open ShadowRoot), skipping
- * `SKIPPED_SELECTION_SELECTOR` subtrees so floating comment pins and diff chrome never pollute
- * quote anchors.
+ * and suffix text across Light DOM and open ShadowRoots within `fallbackContainer`, inserting
+ * `'\n'` at root boundaries to match `textQuoteMatcher` and skipping non-quoteable chrome.
  */
 export function extractQuoteContextFromRanges(
   ranges: readonly Range[],
@@ -789,13 +865,10 @@ export function extractQuoteContextFromRanges(
     return { exact: '', prefix: '', suffix: '' }
 
   const exact = ranges.map(extractRangeText).filter(Boolean).join('\n').trim()
-  const prefixWalkRoot = walkRootForRange(first.startContainer, fallbackContainer)
-  const suffixWalkRoot = walkRootForRange(last.endContainer, fallbackContainer)
-
   return {
     exact,
-    prefix: extractPrefixForRange(first, prefixWalkRoot, maxContextChars),
-    suffix: extractSuffixForRange(last, suffixWalkRoot, maxContextChars),
+    prefix: extractPrefixForRange(first, fallbackContainer, maxContextChars),
+    suffix: extractSuffixForRange(last, fallbackContainer, maxContextChars),
   }
 }
 

@@ -1,16 +1,13 @@
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
-import type { InlineLinesComposerState, TextSelectionOrigin } from './TextFileView'
-import type { FileAttachment } from '~/components/chat/attachments'
+import type { TextSelectionOrigin } from './TextFileView'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
-import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, on, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { MarkdownText } from '~/components/chat/MarkdownText'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
@@ -35,8 +32,9 @@ import {
 } from '~/lib/linkFragments'
 import { requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
+import { createFileQuoteCommentTargetResolver } from './fileCommentTargets'
 import * as styles from './FileViewer.css'
-import { FileQuoteOverlay } from './fileViewerComments'
+import { FileQuoteOverlay, FileViewerCommentsContext } from './fileViewerComments'
 import { resolveDisplayedLineRange, splitNumberedLines, TextFileView } from './TextFileView'
 
 type MarkdownSelectionOrigin = 'navigation' | 'gutter' | 'anchor' | null
@@ -60,15 +58,6 @@ export function MarkdownFileView(props: {
   onRequestDisplayMode?: ((mode: FileDisplayMode) => void) | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
-  workerId?: string | undefined
-  draftComments?: readonly ReviewDraftComment[] | undefined
-  activeLinesComposer?: InlineLinesComposerState | undefined
-  pendingQuoteTarget?: Extract<SelectionCommentTarget, { kind: 'file_quote' }> | undefined
-  onSaveQuoteComment?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
-  onCancelQuoteComment?: (() => void) | undefined
-  highlightedCommentId?: string | undefined
-  onHighlightedCommentHandled?: (() => void) | undefined
-  commentsDisabled?: boolean | undefined
 }): JSX.Element {
   const [renderedSelectionActive, setRenderedSelectionActive] = createSignal(false)
   const [selectedLines, setSelectedLines] = createSignal<LineRange | null>(null)
@@ -513,16 +502,15 @@ export function MarkdownFileView(props: {
         ? () => syncScroll(rightRef, untrack(renderedScrollEl))
         : undefined}
       selectionDestination={props.selectionDestination}
-      workerId={props.workerId}
-      draftComments={props.draftComments}
-      activeComposer={props.activeLinesComposer}
-      highlightedCommentId={props.highlightedCommentId}
-      commentsDisabled={props.commentsDisabled}
     />
   )
 
   const bindRenderedScrollRef = bindElementSignal(setRenderedScrollEl)
   const bindRenderedContentRef = bindElementSignal(setRenderedContentEl)
+  const viewerComments = useContext(FileViewerCommentsContext)
+  const resolveQuoteCommentTarget = createFileQuoteCommentTargetResolver(() =>
+    viewerComments?.fileAnchorMeta?.() ?? { filePath: props.filePath, workingDir: '', diffBase: 'working' },
+  )
 
   const renderRenderedPane = (split: boolean): JSX.Element => (
     <>
@@ -544,22 +532,15 @@ export function MarkdownFileView(props: {
             active={props.visible !== false}
             destination={props.selectionDestination}
             sourceFilePath={props.filePath}
+            resolveCommentTarget={resolveQuoteCommentTarget}
             onSelectionActiveChange={setRenderedSelectionActive}
           >
             <MarkdownText text={text()} context={renderedContext} />
           </SelectionQuotePopover>
           <FileQuoteOverlay
             container={renderedContentEl}
-            workerId={props.workerId}
-            draftComments={props.draftComments}
             contentVersion={renderedRevision}
             contentReady={() => renderedRevision() > 0}
-            pendingQuoteTarget={props.pendingQuoteTarget}
-            onSaveQuoteComment={props.onSaveQuoteComment}
-            onCancelQuoteComment={props.onCancelQuoteComment}
-            highlightedCommentId={props.highlightedCommentId}
-            onHighlightedCommentHandled={props.onHighlightedCommentHandled}
-            commentsDisabled={props.commentsDisabled}
           />
         </div>
       </div>

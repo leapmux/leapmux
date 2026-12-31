@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -498,19 +499,42 @@ func eachReviewPath(inv *cli.Invocation, viewed bool, change func(r *reviewCall,
 		if err := prepare(r); err != nil {
 			return err
 		}
-		for _, arg := range paths {
-			file, err := r.file(arg)
-			if err == nil {
-				err = change(r, file)
+		files := make([]string, len(paths))
+		errs := make([]error, len(paths))
+		var agentRefused atomic.Bool
+		var g errgroup.Group
+		g.SetLimit(detailFanoutLimit)
+		for i, arg := range paths {
+			if agentRefused.Load() {
+				break
 			}
-			if err != nil {
-				failures = append(failures, err)
-				if errors.Is(err, errReviewByAgent) {
-					return err // The Worker refuses every other path for the same reason.
+			g.Go(func() error {
+				if agentRefused.Load() {
+					return nil
 				}
+				file, err := r.file(arg)
+				if err == nil {
+					err = change(r, file)
+				}
+				files[i], errs[i] = file, err
+				if errors.Is(err, errReviewByAgent) {
+					agentRefused.Store(true)
+				}
+				return nil
+			})
+		}
+		_ = g.Wait()
+		for i := range paths {
+			if errs[i] != nil {
+				if errors.Is(errs[i], errReviewByAgent) {
+					return errs[i] // The Worker refuses every other path for the same reason.
+				}
+				failures = append(failures, errs[i])
 				continue
 			}
-			result.Files = append(result.Files, gitReviewMark{Path: file, Viewed: viewed})
+			if files[i] != "" {
+				result.Files = append(result.Files, gitReviewMark{Path: files[i], Viewed: viewed})
+			}
 		}
 		return nil
 	})
@@ -522,22 +546,32 @@ func eachReviewPath(inv *cli.Invocation, viewed bool, change func(r *reviewCall,
 
 func runGitReviewMark(inv *cli.Invocation) (any, error) {
 	var changes *leapmuxv1.ListGitBranchChangesResponse
+	var changedByPath map[string]*leapmuxv1.GitBranchChange
 	return eachReviewPath(inv, true, func(r *reviewCall, file string) error {
-		i := slices.IndexFunc(changes.GetFiles(), func(c *leapmuxv1.GitBranchChange) bool { return c.GetPath() == file })
-		if i < 0 {
+		changed, ok := changedByPath[file]
+		if !ok {
 			if changes.GetTruncated() {
 				return cli.Newf(cli.CodeNotFound, "%s is not among the changed files that the Worker lists, and the branch has more of them", file)
 			}
 			return cli.Newf(cli.CodeNotFound, "%s has no change since %s", file, changes.GetBaseRef())
 		}
 		return r.write(leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure, &leapmuxv1.MarkFileReviewedRequest{
-			Path: r.onWorker(file), Reviewed: true, ExpectedBlobOid: changes.GetFiles()[i].GetBlobOid(),
+			Path: r.onWorker(file), Reviewed: true, ExpectedBlobOid: changed.GetBlobOid(),
 		}, &leapmuxv1.MarkFileReviewedResponse{})
 	}, func(r *reviewCall) error {
 		var g errgroup.Group
 		g.Go(r.locate)
 		g.Go(func() (err error) { changes, err = r.changes(); return err })
-		return g.Wait()
+		if err := g.Wait(); err != nil {
+			return err
+		}
+		changedByPath = make(map[string]*leapmuxv1.GitBranchChange, len(changes.GetFiles()))
+		for _, c := range changes.GetFiles() {
+			if _, exists := changedByPath[c.GetPath()]; !exists {
+				changedByPath[c.GetPath()] = c
+			}
+		}
+		return nil
 	})
 }
 

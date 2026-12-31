@@ -202,7 +202,7 @@ test.describe('Git File Status', () => {
     await page.locator('[data-testid="files-filter-changes"]').click()
     const treeFile = treeRow(page, 'untracked.txt')
     await expectSidebarBadgeOverlay(treeFile, treeFile.getByTestId('git-diff-stats'), treeFile.getByTestId('tree-context-button'))
-    await page.locator('[data-testid="files-view-mode-flat"]').click()
+    await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
     await expect(page.locator('[data-testid="files-flat-list"]:visible')).toBeVisible()
 
     // The untracked file row should have a diff stats badge showing *1.
@@ -229,7 +229,7 @@ test.describe('Git File Status', () => {
 
     const section = sidebarSectionHeader(page, 'files')
     await section.getByTestId('files-filter-branch').click()
-    await section.getByTestId('files-view-mode-flat').click()
+    await section.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
     const list = section.getByTestId('files-flat-list')
     const rows = list.getByRole('treeitem')
     await expect(rows).toHaveCount(40)
@@ -280,7 +280,7 @@ test.describe('Git File Status', () => {
     await expect(treeRow(page, 'file_a.txt')).toBeVisible()
 
     // Click Flat List in the segmented view-mode toggle.
-    await page.locator('[data-testid="files-view-mode-flat"]').click()
+    await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
 
     // Flat list should be visible. Its rows are not tree rows, so the names are
     // read inside the list.
@@ -290,7 +290,7 @@ test.describe('Git File Status', () => {
     await expect(flatList.getByText('file_b.txt')).toBeVisible()
 
     // Toggle back to Tree View.
-    await page.locator('[data-testid="files-view-mode-tree"]').click()
+    await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Tree View' }).click()
 
     // Tree view should return (flat list hidden).
     await expect(flatList).not.toBeVisible()
@@ -304,7 +304,7 @@ test.describe('Git File Status', () => {
     await expect(page.locator('[data-testid="tree-root-node"]')).toBeVisible()
 
     await page.locator('[data-testid="files-filter-changes"]').click()
-    await page.locator('[data-testid="files-view-mode-flat"]').click()
+    await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
     const rows = page.locator('[data-testid="files-flat-list"]:visible').locator(':scope > div')
     await expect(rows).toHaveCount(3)
 

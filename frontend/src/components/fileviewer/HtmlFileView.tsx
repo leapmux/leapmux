@@ -1,16 +1,12 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
-import type { InlineLinesComposerState } from './TextFileView'
 import type { FilePreviewState, HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
-import type { FileAttachment } from '~/components/chat/attachments'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
-import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import Globe from 'lucide-solid/icons/globe'
 import { parse as parseHtml } from 'parse5'
-import { batch, createEffect, createMemo, createRenderEffect, createSignal, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createRenderEffect, createSignal, Show, untrack, useContext } from 'solid-js'
 import { ArtifactHtmlPreview, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from '~/components/artifacts/ArtifactHtmlPreview'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -19,8 +15,9 @@ import { showWarnToast } from '~/components/common/Toast'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
+import { createFileQuoteCommentTargetResolver } from './fileCommentTargets'
 import * as styles from './FileViewer.css'
-import { FileQuoteOverlay } from './fileViewerComments'
+import { FileQuoteOverlay, FileViewerCommentsContext } from './fileViewerComments'
 import { TextFileView } from './TextFileView'
 
 /**
@@ -82,16 +79,11 @@ export function HtmlFileView(props: {
   navigationTarget?: FileNavigationTarget | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   selectionDestination?: SelectionDestination | undefined
-  workerId?: string | undefined
-  draftComments?: readonly ReviewDraftComment[] | undefined
-  activeLinesComposer?: InlineLinesComposerState | undefined
-  pendingQuoteTarget?: Extract<SelectionCommentTarget, { kind: 'file_quote' }> | undefined
-  onSaveQuoteComment?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
-  onCancelQuoteComment?: (() => void) | undefined
-  highlightedCommentId?: string | undefined
-  onHighlightedCommentHandled?: (() => void) | undefined
-  commentsDisabled?: boolean | undefined
 }) {
+  const viewerComments = useContext(FileViewerCommentsContext)
+  const resolveQuoteCommentTarget = createFileQuoteCommentTargetResolver(() =>
+    viewerComments?.fileAnchorMeta?.() ?? { filePath: props.filePath, workingDir: '', diffBase: 'working' },
+  )
   const initialMode = untrack<'source' | 'preview'>(() => {
     if (props.mode !== undefined)
       return props.mode
@@ -245,11 +237,6 @@ export function HtmlFileView(props: {
               props.onNavigationConsumed?.(nonce)
             }}
             selectionDestination={props.selectionDestination}
-            workerId={props.workerId}
-            draftComments={props.draftComments}
-            activeComposer={props.activeLinesComposer}
-            highlightedCommentId={props.highlightedCommentId}
-            commentsDisabled={props.commentsDisabled}
           />
         )}
       >
@@ -258,6 +245,7 @@ export function HtmlFileView(props: {
             class={styles.htmlPreviewBody}
             destination={props.selectionDestination}
             sourceFilePath={props.filePath}
+            resolveCommentTarget={resolveQuoteCommentTarget}
             active={previewActive()}
           >
             <ArtifactHtmlPreview
@@ -276,16 +264,8 @@ export function HtmlFileView(props: {
           </SelectionQuotePopover>
           <FileQuoteOverlay
             container={previewContainerEl}
-            workerId={props.workerId}
-            draftComments={props.draftComments}
             contentVersion={previewMountVersion}
             contentReady={() => previewMountVersion() > 0}
-            pendingQuoteTarget={props.pendingQuoteTarget}
-            onSaveQuoteComment={props.onSaveQuoteComment}
-            onCancelQuoteComment={props.onCancelQuoteComment}
-            highlightedCommentId={props.highlightedCommentId}
-            onHighlightedCommentHandled={props.onHighlightedCommentHandled}
-            commentsDisabled={props.commentsDisabled}
           />
         </div>
       </Show>

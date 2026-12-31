@@ -484,7 +484,13 @@
           "created_at_ms": 4
         }
       ],
-      "message": "Review comments:\n\n@api.go, line 7\n\n> return nil\n\nReturn the sentinel error.\n\nAt Architecture v1\n\nAdd the queue consumer box.\n\nAt Design Spec v2, Section 3: Auth\n\n> Session cookie lasts 30 days\n\nShorten this to 7 days.\n\nAttachments: mockup.png, notes.txt\n\nFrom Planner (message #12)\n\n> Skip the retry loop\n\nWe still need bounded retries on 503."
+      "message": "Review comments:\n\n@api.go, line 7\n\n> return nil\n\nReturn the sentinel error.\n\nAt Architecture v1\n\nAdd the queue consumer box.\n\nAt Design Spec v2, Section 3: Auth\n\n> Session cookie lasts 30 days\n\nShorten this to 7 days.\n\nAttachments: mockup.png, notes.txt\n\nFrom Planner (message #12)\n\n> Skip the retry loop\n\nWe still need bounded retries on 503.",
+      "input_ids_agent_id": "agent-conformance",
+      "input_ids": [
+        "16b4ef016db7c1373d83879ac894d0565c07ad90f8764de5",
+        "3d3e7a0da1d65e83fb3d8f84f81a6edab5177656c1c25ca9",
+        "217f20ad33de1df9b1841c41021367009b79dda2778d5498"
+      ]
     },
     {
       "name": "formats multi-part chunk header on a single branch",
@@ -508,7 +514,13 @@
           "created_at_ms": 1
         }
       ],
-      "message": "Review comments on the branch feat/chunk (part 2/3):\n\n@a.go, line 1\n\n> x := 1\n\nRename x."
+      "message": "Review comments on the branch feat/chunk (part 2/3):\n\n@a.go, line 1\n\n> x := 1\n\nRename x.",
+      "input_ids_agent_id": "agent-conformance",
+      "input_ids": [
+        "deefad36d677970e8527477548255b25f1e4f4fcc421df0f",
+        "a03f961ffc820c895a272678b7d4320bc16a88afbf216c10",
+        "017c1742f40a9ec6f5ac307058326f39fc98a79768b5f30b"
+      ]
     },
     {
       "name": "formats multi-part chunk header across workspace sources",

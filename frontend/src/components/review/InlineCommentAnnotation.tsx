@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
-import type { ReviewDraftAttachment, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import type { ReviewCommentAnchor, ReviewDraftAttachment, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import Paperclip from 'lucide-solid/icons/paperclip'
@@ -63,9 +63,9 @@ function formatChatMessageLabel(messageSeq: number | bigint): string {
   return `Message #${messageSeq.toString()}`
 }
 
-/** Human-readable compact location badge for a persisted draft comment. */
-export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
-  const target = comment.anchor?.target
+/** Human-readable compact location badge for a proto `ReviewCommentAnchor`. */
+export function formatAnchorRangeLabel(anchor: ReviewCommentAnchor | undefined): string {
+  const target = anchor?.target
   if (!target)
     return 'Comment'
   switch (target.case) {
@@ -73,14 +73,14 @@ export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
       const a = target.value
       return formatFileDiffLabel(
         a.side,
-        { startLine: a.oldStartLine, endLine: a.oldEndLine },
-        { startLine: a.newStartLine, endLine: a.newEndLine },
+        a.oldStartLine >= 1 ? { startLine: a.oldStartLine, endLine: a.oldEndLine } : undefined,
+        a.newStartLine >= 1 ? { startLine: a.newStartLine, endLine: a.newEndLine } : undefined,
       )
     }
     case 'fileLines':
       return formatFileLinesLabel(target.value.startLine, target.value.endLine)
     case 'fileQuote':
-      return formatFileQuoteLabel({ startLine: target.value.startLine, endLine: target.value.endLine })
+      return formatFileQuoteLabel(target.value.startLine >= 1 ? { startLine: target.value.startLine, endLine: target.value.endLine } : undefined)
     case 'artifact':
       return formatArtifactLabel(target.value.artifactOrdinal, target.value.elementLabel)
     case 'chatMessage':
@@ -90,20 +90,14 @@ export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
   }
 }
 
+/** Human-readable compact location badge for a persisted draft comment. */
+export function formatCommentRangeLabel(comment: ReviewDraftComment): string {
+  return formatAnchorRangeLabel(comment.anchor)
+}
+
 /** Human-readable compact location badge for a new-comment selection target. */
 export function formatTargetRangeLabel(target: SelectionCommentTarget): string {
-  switch (target.kind) {
-    case 'file_diff':
-      return formatFileDiffLabel(target.side, target.oldLines, target.newLines)
-    case 'file_lines':
-      return formatFileLinesLabel(target.lines.startLine, target.lines.endLine)
-    case 'file_quote':
-      return formatFileQuoteLabel(target.lines)
-    case 'artifact':
-      return formatArtifactLabel(target.artifactOrdinal, target.elementLabel)
-    case 'chat_message':
-      return formatChatMessageLabel(target.messageSeq)
-  }
+  return formatAnchorRangeLabel(target.anchor)
 }
 
 export function InlineCommentAttachments(props: {

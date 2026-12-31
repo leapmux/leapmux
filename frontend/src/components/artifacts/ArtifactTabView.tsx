@@ -5,7 +5,7 @@ import type { ArtifactStepping } from './ArtifactStepping'
 import type { RevealMessage } from './createBackToMessage'
 import type { FileAttachment } from '~/components/chat/attachments'
 import type { PillOptions } from '~/components/common/pillOptions'
-import type { SelectionComment, SelectionCommentTarget } from '~/components/common/selectionComment'
+import type { SelectionComment, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { ArtifactViewMode } from '~/stores/tab.types'
@@ -25,6 +25,7 @@ import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
 import Table from 'lucide-solid/icons/table'
 import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, useContext } from 'solid-js'
+import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { MarkdownToc } from '~/components/chat/markdownToc/MarkdownToc'
 import { VIEWER_TOC_RIGHT_OFFSET } from '~/components/chat/markdownToc/MarkdownToc.css'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -51,12 +52,12 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { breakpoints } from '~/styles/tokens'
 import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
-import { createArtifactOverlayReadiness, toArtifactCommentInit } from './artifactDraftComments'
+import { createArtifactOverlayReadiness } from './artifactDraftComments'
 import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
 import { previewRegion } from './artifactHtmlPreview.css'
 import { artifactAddressLink, copyArtifactRevisionLink } from './artifactLinks'
-import { resolveArtifactQuoteContext } from './artifactQuoteContext'
+import { resolveArtifactCommentTarget, resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { artifactCompareCandidates, ArtifactRasterCompare } from './ArtifactRasterCompare'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
@@ -650,7 +651,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     </Show>
   )
   const draftComments = useContext(DraftCommentsContext)
-  const [pendingCommentTarget, setPendingCommentTarget] = createSignal<Extract<SelectionCommentTarget, { kind: 'artifact' }> | undefined>(undefined)
+  const [pendingCommentTarget, setPendingCommentTarget] = createSignal<SelectionCommentTargetOf<'artifact'> | undefined>(undefined)
   const overlayReadiness = createArtifactOverlayReadiness({
     loaded: displayedBody,
     documentKind: () => document()?.kind,
@@ -675,9 +676,9 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     return {
       disabledReason: () => props.workspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
       start: (target) => {
-        if (target.kind !== 'artifact')
+        if (target.anchor.target.case !== 'artifact')
           return false
-        setPendingCommentTarget(target)
+        setPendingCommentTarget(target as SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -686,7 +687,14 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     const target = pendingCommentTarget()
     if (!draftComments || !target)
       return false
-    await draftComments.addComment(props.workerId, toArtifactCommentInit(target, body, attachments))
+    await draftComments.addComment(props.workerId, {
+      comment: {
+        anchor: target.anchor,
+        quotedHunk: target.quotedHunk,
+        body,
+        attachments: toReviewDraftAttachments(attachments),
+      },
+    })
     return true
   }
 
@@ -697,6 +705,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         destination={quoteDestination()}
         active={scrollVisible() && !!body() && measurable()}
         resolveQuoteContext={resolveArtifactQuoteContext}
+        resolveCommentTarget={resolveArtifactCommentTarget}
       >
         <section
           ref={pane}

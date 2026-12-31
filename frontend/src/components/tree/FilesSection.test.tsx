@@ -364,36 +364,42 @@ describe('FilesSectionHeaderActions', () => {
     expect(screen.getByTestId('files-show-hidden-toggle')).toBeInTheDocument()
     expect(screen.getByTestId('files-collapse-all')).toBeInTheDocument()
     expect(screen.getByTestId('files-refresh')).toBeInTheDocument()
-    expect(screen.queryByTestId('files-view-mode-toggle')).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'View Mode' })).not.toBeInTheDocument()
   })
 
   it('shows the segmented view-mode toggle only while a filter is active', () => {
     const { unmount } = renderActions(stubHandle({
       isFiltered: () => true,
     }))
-    expect(screen.getByTestId('files-view-mode-toggle')).toBeInTheDocument()
-    expect(screen.getByTestId('files-view-mode-tree')).toHaveAttribute('aria-checked', 'true')
-    expect(screen.getByTestId('files-view-mode-flat')).toHaveAttribute('aria-checked', 'false')
+    const group = screen.getByRole('radiogroup', { name: 'View Mode' })
+    expect(group).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Tree View' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('radio', { name: 'Flat List' })).toHaveAttribute('aria-checked', 'false')
     unmount()
 
     renderActions(stubHandle({
       isFiltered: () => false,
     }))
-    expect(screen.queryByTestId('files-view-mode-toggle')).not.toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'View Mode' })).not.toBeInTheDocument()
   })
 
   it('routes each toolbar click to the handle', () => {
     const calls: string[] = []
+    const [viewMode, setViewModeState] = createSignal<'tree' | 'flat'>('tree')
     renderActions(stubHandle({
       isFiltered: () => true,
+      viewMode,
       collapseAll: () => calls.push('collapseAll'),
-      setViewMode: mode => calls.push(`setViewMode:${mode}`),
+      setViewMode: (mode) => {
+        calls.push(`setViewMode:${mode}`)
+        setViewModeState(mode)
+      },
       toggleShowHiddenFiles: () => calls.push('toggleShowHiddenFiles'),
     }))
 
     fireEvent.click(screen.getByTestId('files-collapse-all'))
-    fireEvent.click(screen.getByTestId('files-view-mode-flat'))
-    fireEvent.click(screen.getByTestId('files-view-mode-tree'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Flat List' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Tree View' }))
     fireEvent.click(screen.getByTestId('files-show-hidden-toggle'))
 
     expect(calls).toEqual(['collapseAll', 'setViewMode:flat', 'setViewMode:tree', 'toggleShowHiddenFiles'])

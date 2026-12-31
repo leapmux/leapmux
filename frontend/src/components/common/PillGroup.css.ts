@@ -59,6 +59,19 @@ export const pillOptionSmallIcon = style({
   minHeight: `calc(${compactControlHeight} - 2px)`,
 })
 
+/** Extra-compact metrics for tight toolbars (24px total height with the group's 2px border). */
+export const pillOptionXs = style({
+  padding: '2px var(--space-2)',
+  fontSize: 'var(--text-8)',
+  minHeight: '22px',
+})
+
+/** Extra-compact icon-only pill metrics (24px total height with the group's 2px border). */
+export const pillOptionXsIcon = style({
+  padding: '2px 5px',
+  minHeight: '22px',
+})
+
 /** Shape and behavior for each real radio. */
 export const pillOption = style([
   pillOptionLayout,

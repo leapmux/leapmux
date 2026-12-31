@@ -12,7 +12,7 @@ import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './FloatingCommentOverlay.css'
 import { formatTargetRangeLabel, InlineCommentCard } from './InlineCommentAnnotation'
-import { anchorFromDraftComment, createTextQuoteResolver, resolveTextQuote } from './textQuoteMatcher'
+import { anchorFromDraftComment, anchorFromReviewCommentAnchor, createTextQuoteResolver, resolveTextQuote } from './textQuoteMatcher'
 
 const HIGHLIGHT_NAME = 'leapmux-draft-comment'
 
@@ -93,34 +93,6 @@ function clampPopoverPosition(anchor: DOMRect | null, width = 420, height = 280)
   if (top < pad)
     top = pad
   return { top: Math.round(top), left: Math.round(left) }
-}
-
-function pendingTargetToQuoteAnchor(target: SelectionCommentTarget): TextQuoteAnchor | null {
-  switch (target.kind) {
-    case 'file_quote':
-      return {
-        quoteExact: target.quoteExact,
-        quotePrefix: target.quotePrefix,
-        quoteSuffix: target.quoteSuffix,
-        startLine: target.lines?.startLine,
-        endLine: target.lines?.endLine,
-      }
-    case 'artifact':
-      return {
-        elementId: target.elementId,
-        quoteExact: target.quoteExact,
-        quotePrefix: target.quotePrefix,
-        quoteSuffix: target.quoteSuffix,
-      }
-    case 'chat_message':
-      return {
-        quoteExact: target.quoteExact,
-        quotePrefix: target.quotePrefix,
-        quoteSuffix: target.quoteSuffix,
-      }
-    default:
-      return null
-  }
 }
 
 export interface FloatingCommentOverlayProps {
@@ -339,7 +311,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     setOpenCommentId(undefined)
     setPendingError(undefined)
     const el = props.container()
-    const anchor = el ? pendingTargetToQuoteAnchor(pending) : null
+    const anchor = el ? anchorFromReviewCommentAnchor(pending.anchor) : null
     const resolved = el && anchor ? resolveTextQuote(el, anchor) : null
     const anchorRect = resolved?.rects[0] ?? el?.getBoundingClientRect() ?? null
     setPopoverCoords(clampPopoverPosition(anchorRect))
@@ -416,8 +388,9 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     const pending = props.pendingTarget?.()
     if (!pending)
       return ''
-    if (pending.kind === 'file_quote' || pending.kind === 'artifact' || pending.kind === 'chat_message')
-      return pending.quoteExact || pending.quotedHunk
+    const target = pending.anchor.target
+    if (target.case === 'fileQuote' || target.case === 'artifact' || target.case === 'chatMessage')
+      return target.value.quoteExact || pending.quotedHunk
     return ''
   })
 

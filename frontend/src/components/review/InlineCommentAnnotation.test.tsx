@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import {
+  ReviewCommentAnchorSchema,
   ReviewCommentSide,
   ReviewDraftAttachmentSchema,
   ReviewDraftCommentSchema,
@@ -162,8 +163,17 @@ describe('InlineCommentAnnotation', () => {
       <PreferencesProvider>
         <InlineNewCommentCard
           target={{
-            kind: 'file_lines',
-            lines: { startLine: 12, endLine: 14 },
+            anchor: create(ReviewCommentAnchorSchema, {
+              target: {
+                case: 'fileLines',
+                value: {
+                  filePath: 'a.ts',
+                  workingDir: '/repo',
+                  startLine: 12,
+                  endLine: 14,
+                },
+              },
+            }),
             quotedHunk: 'code',
           }}
           value="Initial draft"

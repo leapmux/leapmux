@@ -1,40 +1,5 @@
 import type { Accessor } from 'solid-js'
-import type { FileAttachment } from '~/components/chat/attachments'
-import type { SelectionCommentTarget } from '~/components/common/selectionComment'
-import type { DraftCommentsStore } from '~/stores/draftComments.store'
 import { batch, createEffect, createRenderEffect, createSignal } from 'solid-js'
-import { toReviewDraftAttachments } from '~/components/chat/attachments'
-
-/** Builds the `SaveReviewDraftCommentRequest` payload for an artifact selection comment target. */
-export function toArtifactCommentInit(
-  target: Extract<SelectionCommentTarget, { kind: 'artifact' }>,
-  body: string,
-  attachments: readonly FileAttachment[],
-): Parameters<DraftCommentsStore['addComment']>[1] {
-  return {
-    comment: {
-      anchor: {
-        target: {
-          case: 'artifact',
-          value: {
-            artifactId: target.artifactId,
-            artifactRevisionId: target.artifactRevisionId,
-            artifactOrdinal: BigInt(target.artifactOrdinal),
-            artifactTitle: target.artifactTitle,
-            elementId: target.elementId ?? '',
-            elementLabel: target.elementLabel ?? '',
-            quoteExact: target.quoteExact,
-            quotePrefix: target.quotePrefix,
-            quoteSuffix: target.quoteSuffix,
-          },
-        },
-      },
-      quotedHunk: target.quotedHunk,
-      body,
-      attachments: toReviewDraftAttachments(attachments),
-    },
-  }
-}
 
 /**
  * Shared overlay readiness and version controller for hosts that render `<ArtifactDocument>`

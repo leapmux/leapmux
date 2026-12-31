@@ -20,6 +20,7 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore, fakeFileReview, reviewDraft } from '~/test-support/fileReview'
 import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { FileViewer } from './FileViewer'
+import { FileViewerCommentsContext } from './fileViewerComments'
 import '~/test-support/preloadPierreSurface'
 
 const toast = vi.hoisted(() => ({ showInfoToast: vi.fn(), showWarnToast: vi.fn() }))
@@ -41,27 +42,24 @@ vi.mock('~/context/PreferencesContext', () => ({
 /** What the selection toolbar of the shown view can do, without a real selection. */
 let selection: () => SelectionComment | undefined
 let lastTextComposer: {
-  target: { lines: { startLine: number, endLine: number } }
+  target: { anchor: { target: { case: 'fileLines', value: { startLine: number, endLine: number } } } }
   value: () => string
   onChange: (text: string) => void
 } | undefined
 let lastTextDraftComments: readonly { id: string, body: string }[] | undefined
 let lastDiffComposer: unknown
 vi.mock('./TextFileView', () => ({
-  TextFileView: (props: {
-    content: Uint8Array
-    activeComposer?: typeof lastTextComposer
-    draftComments?: readonly { id: string, body: string }[]
-  }) => {
+  TextFileView: (props: { content: Uint8Array }) => {
     selection = useContext(SelectionCommentContext)!
+    const comments = useContext(FileViewerCommentsContext)
     createEffect(() => {
-      lastTextComposer = props.activeComposer
-      lastTextDraftComments = props.draftComments
+      lastTextComposer = comments?.activeLinesComposer?.()
+      lastTextDraftComments = comments?.draftComments()
     })
     return (
       <div>
         <pre>{new TextDecoder().decode(props.content)}</pre>
-        {props.activeComposer ? <div data-testid="inline-lines-composer" /> : null}
+        {comments?.activeLinesComposer?.() ? <div data-testid="inline-lines-composer" /> : null}
       </div>
     )
   },
@@ -71,8 +69,9 @@ vi.mock('./VersionDiffView', async (importOriginal) => {
   return {
     VersionDiffView: (props: Parameters<typeof original.VersionDiffView>[0]) => {
       selection = useContext(SelectionCommentContext)!
+      const comments = useContext(FileViewerCommentsContext)
       createEffect(() => {
-        lastDiffComposer = props.activeComposer
+        lastDiffComposer = comments?.activeDiffComposer?.()
       })
       return (
         <div data-testid="diff" data-view={props.view}>
@@ -526,15 +525,61 @@ describe('Since Last Review', () => {
 
 describe('a comment on selected lines', () => {
   const LINES = { startLine: 2, endLine: 3 }
+  const makeLinesTarget = (
+    lines: { startLine: number, endLine: number },
+    quotedHunk: string,
+    opts: { filePath?: string, workingDir?: string, diffBase?: string } = {},
+  ) => ({
+    anchor: create(ReviewCommentAnchorSchema, {
+      target: {
+        case: 'fileLines',
+        value: {
+          filePath: opts.filePath ?? 'notes.txt',
+          workingDir: opts.workingDir ?? '/repo',
+          diffBase: opts.diffBase ?? 'working',
+          startLine: lines.startLine,
+          endLine: lines.endLine,
+        },
+      },
+    }),
+    quotedHunk,
+  })
+  const makeDiffTarget = (
+    side: ReviewCommentSide,
+    opts: {
+      filePath?: string
+      workingDir?: string
+      diffBase?: string
+      oldLines?: { startLine: number, endLine: number } | undefined
+      newLines?: { startLine: number, endLine: number } | undefined
+      quotedHunk: string
+    },
+  ) => ({
+    anchor: create(ReviewCommentAnchorSchema, {
+      target: {
+        case: 'fileDiff',
+        value: {
+          filePath: opts.filePath ?? 'notes.txt',
+          workingDir: opts.workingDir ?? '/repo',
+          diffBase: opts.diffBase ?? 'merge-base-vs-working',
+          side,
+          oldStartLine: opts.oldLines?.startLine ?? 0,
+          oldEndLine: opts.oldLines?.endLine ?? 0,
+          newStartLine: opts.newLines?.startLine ?? 0,
+          newEndLine: opts.newLines?.endLine ?? 0,
+        },
+      },
+    }),
+    quotedHunk: opts.quotedHunk,
+  })
 
   it('starts an inline file_lines comment in Working mode and works without a Git review', async () => {
     const draftsStore = makeDraftCommentsStore()
     await renderViewer({ draftsStore })
-    expect(selection()?.start({ kind: 'file_lines', lines: LINES, quotedHunk: 'two\nthree' })).toBe(true)
+    const target = makeLinesTarget(LINES, 'two\nthree')
+    expect(selection()?.start(target)).toBe(true)
     expect(screen.getByTestId('inline-lines-composer')).toBeInTheDocument()
-    expect(lastTextComposer).toMatchObject({
-      target: { kind: 'file_lines', lines: LINES, quotedHunk: 'two\nthree' },
-    })
+    expect(lastTextComposer).toMatchObject({ target })
   })
 
   it.each([
@@ -547,15 +592,16 @@ describe('a comment on selected lines', () => {
     worker.versions[GitFileRef.STAGED] = 'staged\n'
     const draftsStore = makeDraftCommentsStore()
     await renderViewer({ mode: 'unified-diff', diffBase, fake: fakeFileReview(), draftsStore })
-    const accepted = selection()?.start({
-      kind: 'file_diff',
-      side,
+    const accepted = selection()?.start(makeDiffTarget(side, {
+      diffBase,
       oldLines: side === ReviewCommentSide.NEW ? undefined : { startLine: 1, endLine: 2 },
       newLines: side === ReviewCommentSide.OLD ? undefined : { startLine: 1, endLine: 2 },
       quotedHunk: '-old\n+new',
-    })
+    }))
     expect(accepted).toBe(true)
-    expect(lastDiffComposer).toMatchObject({ target: { kind: 'file_diff', side } })
+    expect(lastDiffComposer).toMatchObject({
+      target: { anchor: { target: { case: 'fileDiff', value: { side } } } },
+    })
   })
 
   it.each([
@@ -570,15 +616,16 @@ describe('a comment on selected lines', () => {
     fireEvent.click(button('Since Last Review'))
     await shown()
 
-    const accepted = selection()?.start({
-      kind: 'file_diff',
-      side,
+    const accepted = selection()?.start(makeDiffTarget(side, {
+      diffBase: 'reviewed-vs-working',
       oldLines: { startLine: 1, endLine: 2 },
       newLines: side === ReviewCommentSide.OLD ? undefined : { startLine: 1, endLine: 2 },
       quotedHunk: '-reviewed\n+two',
-    })
+    }))
     expect(accepted).toBe(true)
-    expect(lastDiffComposer).toMatchObject({ target: { kind: 'file_diff', side } })
+    expect(lastDiffComposer).toMatchObject({
+      target: { anchor: { target: { case: 'fileDiff', value: { side } } } },
+    })
 
     const composer = lastDiffComposer as { onSubmit: (body: string, attachments: readonly unknown[]) => void }
     composer.onSubmit('Check since last review.', [])
@@ -587,7 +634,7 @@ describe('a comment on selected lines', () => {
     expect(draftsStore.addComment).toHaveBeenCalledExactlyOnceWith('one', expect.objectContaining({
       path: '/repo',
       comment: expect.objectContaining({
-        anchor: {
+        anchor: expect.objectContaining({
           target: {
             case: 'fileDiff',
             value: expect.objectContaining({
@@ -601,7 +648,7 @@ describe('a comment on selected lines', () => {
               newEndLine: side === ReviewCommentSide.OLD ? 0 : 2,
             }),
           },
-        },
+        }),
         quotedHunk: '-reviewed\n+two',
         body: 'Check since last review.',
       }),
@@ -612,7 +659,7 @@ describe('a comment on selected lines', () => {
     const draftsStore = makeDraftCommentsStore()
     await renderViewer({ draftsStore, workspaceArchived: true })
     expect(selection()?.disabledReason()).toBe('Unarchive this workspace to add comments.')
-    expect(selection()?.start({ kind: 'file_lines', lines: LINES, quotedHunk: 'two\nthree' })).toBe(false)
+    expect(selection()?.start(makeLinesTarget(LINES, 'two\nthree'))).toBe(false)
     expect(toast.showWarnToast).toHaveBeenCalledWith('Unarchive this workspace to add comments.')
   })
 
@@ -818,12 +865,12 @@ describe('a comment on selected lines', () => {
       workingDir: expectedRepoPath,
     })
 
-    const accepted = selection()?.start({
-      kind: 'file_diff',
-      side: ReviewCommentSide.NEW,
+    const accepted = selection()?.start(makeDiffTarget(ReviewCommentSide.NEW, {
+      filePath: expectedFilePath,
+      workingDir: expectedRepoPath,
       newLines: { startLine: 2, endLine: 2 },
       quotedHunk: '+two',
-    })
+    }))
     expect(accepted).toBe(true)
     const composer = lastDiffComposer as { onSubmit: (body: string, attachments: readonly unknown[]) => void }
     composer.onSubmit('Verify repo-root-relative path.', [])
@@ -832,7 +879,7 @@ describe('a comment on selected lines', () => {
     expect(draftsStore.addComment).toHaveBeenCalledExactlyOnceWith('one', expect.objectContaining({
       path: expectedRepoPath,
       comment: expect.objectContaining({
-        anchor: {
+        anchor: expect.objectContaining({
           target: {
             case: 'fileDiff',
             value: expect.objectContaining({
@@ -840,7 +887,7 @@ describe('a comment on selected lines', () => {
               workingDir: expectedRepoPath,
             }),
           },
-        },
+        }),
         body: 'Verify repo-root-relative path.',
       }),
     }))
@@ -996,10 +1043,18 @@ describe('a comment on selected lines', () => {
     const draftsStore = makeDraftCommentsStore()
     await renderViewer({ mode: 'working', draftsStore })
     const started = selection()?.start({
-      kind: 'file_quote',
-      quoteExact: 'line 1',
-      quotePrefix: '',
-      quoteSuffix: '',
+      anchor: create(ReviewCommentAnchorSchema, {
+        target: {
+          case: 'fileQuote',
+          value: {
+            filePath: 'notes.txt',
+            workingDir: '/repo',
+            quoteExact: 'line 1',
+            quotePrefix: '',
+            quoteSuffix: '',
+          },
+        },
+      }),
       quotedHunk: 'line 1',
     })
     expect(started).toBe(false)
@@ -1009,25 +1064,17 @@ describe('a comment on selected lines', () => {
   it('preserves unsaved composer text when selecting a new line range', async () => {
     const draftsStore = makeDraftCommentsStore()
     await renderViewer({ mode: 'working', draftsStore })
-    expect(selection()?.start({
-      kind: 'file_lines',
-      lines: { startLine: 1, endLine: 1 },
-      quotedHunk: 'first',
-    })).toBe(true)
+    expect(selection()?.start(makeLinesTarget({ startLine: 1, endLine: 1 }, 'first'))).toBe(true)
     await shown()
 
-    expect(lastTextComposer?.target.lines).toEqual({ startLine: 1, endLine: 1 })
+    expect(lastTextComposer?.target.anchor.target.value).toMatchObject({ startLine: 1, endLine: 1 })
     lastTextComposer!.onChange('Unsaved review note')
     expect(lastTextComposer!.value()).toBe('Unsaved review note')
 
     // Retargeting to line 2 keeps unsaved text intact instead of clearing composerBody.
-    expect(selection()?.start({
-      kind: 'file_lines',
-      lines: { startLine: 2, endLine: 2 },
-      quotedHunk: 'second',
-    })).toBe(true)
+    expect(selection()?.start(makeLinesTarget({ startLine: 2, endLine: 2 }, 'second'))).toBe(true)
     await shown()
-    expect(lastTextComposer?.target.lines).toEqual({ startLine: 2, endLine: 2 })
+    expect(lastTextComposer?.target.anchor.target.value).toMatchObject({ startLine: 2, endLine: 2 })
     expect(lastTextComposer?.value()).toBe('Unsaved review note')
   })
 

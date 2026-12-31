@@ -697,7 +697,7 @@ describe('extractQuoteContextFromRanges', () => {
     expect(extractQuoteContextFromRanges(ranges, root)).toEqual({
       exact: 'selected prose\nselected code',
       prefix: 'Intro prefix ',
-      suffix: 'trailing shadow suffix',
+      suffix: 'trailing shadow suffix\nAfter light',
     })
   })
 
@@ -727,7 +727,7 @@ describe('extractQuoteContextFromRanges', () => {
     expect(extractQuoteContextFromRanges([rangeA, rangeB], root)).toEqual({
       exact: 'part one\npart two',
       prefix: 'prefix A ',
-      suffix: ' suffix B',
+      suffix: ' suffix B\n trailing light',
     })
 
     const lightText = root.querySelector('p')!.firstChild as Text

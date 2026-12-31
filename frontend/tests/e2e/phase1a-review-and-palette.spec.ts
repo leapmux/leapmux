@@ -80,7 +80,7 @@ test('reviews the commits of an agent against a base branch, and sends two comme
   await expect(base).toHaveText('2 changed since main')
   const progress = page.getByTestId('files-branch-viewed')
   await expect(progress).toHaveText('0 of 2 viewed')
-  await page.getByTestId('files-view-mode-flat').click()
+  await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
   const files = page.getByTestId('files-flat-list')
   await files.getByText('src/login.ts').click()
   await expect(page.locator('[data-testid="diff-mode-toolbar"]:visible')).toBeVisible()
@@ -131,7 +131,7 @@ test('shows the review of another device and of the command line at once, and de
     await tabById(client, agentId).click()
     await client.getByTestId('files-filter-branch').click()
     await expect(client.getByTestId('files-branch-viewed')).toHaveText('0 of 2 viewed')
-    await client.getByTestId('files-view-mode-flat').click()
+    await client.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
     await client.getByTestId('files-flat-list').getByText('src/login.ts').click()
     await expect(client.locator('[data-testid="review-mark-viewed"]:visible')).toBeVisible()
   }
@@ -181,7 +181,7 @@ test('keeps the first line of a reviewed file below the toolbar, in a narrow til
   await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
   await tabById(page, agentId).click()
   await page.getByTestId('files-filter-branch').click()
-  await page.getByTestId('files-view-mode-flat').click()
+  await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
   await page.getByTestId('files-flat-list').getByText('src/login.ts').click()
 
   const bar = page.locator('[data-testid="file-viewer-top-bar"]:visible')
@@ -223,7 +223,7 @@ test('opens a tall diff at the top of the file, and in a short window at its fir
   await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
   await tabById(page, agentId).click()
   await page.getByTestId('files-filter-branch').click()
-  await page.getByTestId('files-view-mode-flat').click()
+  await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
   await page.getByTestId('files-flat-list').getByText('tall.txt').click()
 
   const bar = page.locator('[data-testid="file-viewer-top-bar"]:visible')
@@ -307,7 +307,7 @@ test('closes the Files drawer of a phone when a file opens from it, and not befo
   await drawer.getByTestId('files-filter-branch').click()
   await expect(drawer.getByTestId('files-branch-viewed')).toHaveText('0 of 1 viewed')
   await expect(drawer, 'another tab of Files keeps the drawer').toBeInViewport()
-  await drawer.getByTestId('files-view-mode-flat').click()
+  await drawer.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
   await drawer.getByTestId('files-flat-list').getByText('src/login.ts').click()
   await expectFile('login.ts')
 
@@ -1083,7 +1083,7 @@ test('manages universal draft comments with attachments across diff, artifact, a
 
   // 1. Open src/app.ts in Branch diff and select across deletion + addition (mixed BOTH hunk), attaching a PNG + PDF.
   await page.getByTestId('files-filter-branch').click()
-  await page.getByTestId('files-view-mode-flat').click()
+  await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
   await page.getByTestId('files-flat-list').getByText('src/app.ts').click()
   await expect(page.locator('[data-testid="diff-mode-toolbar"]:visible')).toBeVisible()
 

@@ -1,5 +1,6 @@
-import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import { collectShadowRoots, SKIPPED_SELECTION_SELECTOR } from '~/lib/shadowDomSelection'
+import type { ReviewCommentAnchor, ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import { isSkippedQuoteElement } from '~/lib/quoteUtils'
+import { collectShadowRoots } from '~/lib/shadowDomSelection'
 
 export interface TextQuoteAnchor {
   quoteExact?: string | undefined
@@ -35,36 +36,26 @@ function collectElementRoots(container: Element): (Element | ShadowRoot)[] {
   return [container, ...collectShadowRoots(container)]
 }
 
-function isSkippedElement(el: Element): boolean {
-  if (el.hasAttribute('data-inline-comment-overlay') || el.hasAttribute('data-selection-skip'))
-    return true
-  const tag = el.tagName
-  if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE')
-    return true
-  try {
-    return el.matches(SKIPPED_SELECTION_SELECTOR)
-  }
-  catch {
-    return false
-  }
-}
-
 function collectTextSegments(container: Element): { text: string, segments: TextSegment[] } {
   const segments: TextSegment[] = []
   let text = ''
+  let lastRoot: Node | undefined
 
   const walk = (node: Node, root: Node): void => {
     if (node.nodeType === Node.TEXT_NODE) {
       const value = node.nodeValue ?? ''
       if (value.length > 0) {
+        if (lastRoot !== undefined && lastRoot !== root)
+          text += '\n'
         const start = text.length
         text += value
         segments.push({ node: node as Text, start, end: text.length, root })
+        lastRoot = root
       }
       return
     }
     if (node instanceof Element) {
-      if (node !== container && isSkippedElement(node))
+      if (node !== container && isSkippedQuoteElement(node))
         return
       if (node.shadowRoot) {
         for (let child = node.shadowRoot.firstChild; child; child = child.nextSibling)
@@ -335,8 +326,9 @@ export function resolveTextQuote(container: Element, anchor: TextQuoteAnchor): R
 }
 
 /** Extract a `TextQuoteAnchor` from any floating-overlay `ReviewDraftComment` anchor. */
-export function anchorFromDraftComment(comment: ReviewDraftComment): TextQuoteAnchor | null {
-  const target = comment.anchor?.target
+/** Converts a proto `ReviewCommentAnchor` into a `TextQuoteAnchor` for quote-based comment kinds. */
+export function anchorFromReviewCommentAnchor(anchor: ReviewCommentAnchor | undefined): TextQuoteAnchor | null {
+  const target = anchor?.target
   if (!target)
     return null
   switch (target.case) {
@@ -364,4 +356,9 @@ export function anchorFromDraftComment(comment: ReviewDraftComment): TextQuoteAn
     default:
       return null
   }
+}
+
+/** Converts a `ReviewDraftComment` into a `TextQuoteAnchor` for quote-based comment kinds. */
+export function anchorFromDraftComment(comment: ReviewDraftComment): TextQuoteAnchor | null {
+  return anchorFromReviewCommentAnchor(comment.anchor)
 }

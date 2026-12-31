@@ -11,8 +11,6 @@ import type { ReviewChanged } from '~/generated/proto/leapmux/v1/worker_private_
 import type { AgentInputAttachment, SendAgentInputRequest } from '~/lib/sendAgentInput'
 import type { AgentTab, Tab } from '~/stores/tab.types'
 import { ConnectError } from '@connectrpc/connect'
-import { sha256 } from '@noble/hashes/sha2.js'
-import { bytesToHex } from '@noble/hashes/utils.js'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
 import { workerGit } from '~/api/workerRpc'
@@ -32,12 +30,13 @@ import { AgentActivityState as AgentActivityStateEnum } from '~/generated/proto/
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { createStableContext } from '~/lib/createStableContext'
+import { extractFileAnchor, matchesFileAnchor, sameResolvedFilePath } from '~/lib/draftCommentFileAnchor'
 import { createKeyedReload } from '~/lib/keyedReload'
 import { createLogger } from '~/lib/logger'
 import { createBudgetedLru } from '~/lib/mapLru'
-import { cleanPath, detectFlavor, isAbsolute, join, pathEq, relativeUnder, toPosixSeparators } from '~/lib/paths'
 import {
   compareReviewComments,
+  deriveReviewMessageInputIds,
   partitionReviewCommentChunks,
   reviewMessage,
 } from '~/lib/reviewMessage'
@@ -55,9 +54,6 @@ const SEND_TIMEOUT_MS = 45_000
 const SEND_AGAIN_MS = [500, 2000]
 const ATTACHMENT_CACHE_MAX_ENTRIES = 32
 const ATTACHMENT_CACHE_MAX_BYTES = 20 * 1024 * 1024
-const GENERATED_ID_LENGTH = 48
-
-const utf8Encoder = new TextEncoder()
 
 export interface WorkspaceDraftComment {
   workerId: string
@@ -115,141 +111,6 @@ interface PendingSentClaim {
 interface AcquiredClaim extends PendingSentClaim {
   comments: readonly ReviewDraftComment[]
   inputIds: readonly string[]
-}
-
-function sha256Hex(data: Uint8Array): string {
-  return bytesToHex(sha256(data))
-}
-
-function deriveId(domain: string, parts: readonly string[]): string {
-  let payload = domain
-  for (const part of parts) {
-    payload += `:${utf8ByteLength(part)}:${part}`
-  }
-  return sha256Hex(utf8Encoder.encode(payload)).slice(0, GENERATED_ID_LENGTH)
-}
-
-/**
- * Derives 3 deterministic 48-char input IDs for a multi-Worker chunk using
- * SHA-256 (`@noble/hashes/sha2.js`, safe on non-HTTPS origins) over `(agentId,
- * message, attachment (filename, mimeType, SHA-256(data)) tuples in canonical
- * wire order)`.
- */
-export async function deriveMultiWorkerInputIds(
-  agentId: string,
-  message: string,
-  attachments: readonly AgentInputAttachment[],
-): Promise<string[]> {
-  const parts: string[] = [agentId, message, String(attachments.length)]
-  for (const att of attachments) {
-    const dataHash = sha256Hex(att.data ?? new Uint8Array())
-    parts.push(att.filename ?? '', att.mimeType ?? '', dataHash)
-  }
-  return [
-    deriveId('leapmux review multi-worker message', [...parts, '1']),
-    deriveId('leapmux review multi-worker message', [...parts, '2']),
-    deriveId('leapmux review multi-worker message', [...parts, '3']),
-  ]
-}
-
-function commentFileAnchor(comment: ReviewDraftComment): { filePath: string, workingDir: string } | undefined {
-  const target = comment.anchor?.target
-  switch (target?.case) {
-    case 'fileDiff':
-      return { filePath: target.value.filePath, workingDir: target.value.workingDir }
-    case 'fileLines':
-      return { filePath: target.value.filePath, workingDir: target.value.workingDir }
-    case 'fileQuote':
-      return { filePath: target.value.filePath, workingDir: target.value.workingDir }
-    default:
-      return undefined
-  }
-}
-
-interface MatchFilePathContext {
-  checkoutRoot?: string | undefined
-  checkoutRepoRoot?: string | undefined
-  checkoutBranch?: string | undefined
-}
-
-function matchesFilePath(
-  comment: ReviewDraftComment,
-  absoluteFilePath: string,
-  ctx: MatchFilePathContext = {},
-): boolean {
-  const fileAnchor = commentFileAnchor(comment)
-  if (!fileAnchor)
-    return false
-  const flavor = detectFlavor(absoluteFilePath)
-  const cleanTarget = cleanPath(absoluteFilePath, flavor)
-
-  const { checkoutRoot, checkoutRepoRoot, checkoutBranch } = ctx
-  if (checkoutBranch && comment.branchName && checkoutBranch !== comment.branchName)
-    return false
-
-  // Direct match when filePath is already absolute or matches verbatim.
-  if (pathEq(cleanPath(fileAnchor.filePath, flavor), cleanTarget, flavor))
-    return true
-  if (isAbsolute(fileAnchor.filePath, flavor))
-    return false
-
-  const bases: string[] = []
-  const addBase = (candidate: string | undefined) => {
-    if (candidate && !bases.some(existing => pathEq(cleanPath(existing, flavor), cleanPath(candidate, flavor), flavor)))
-      bases.push(candidate)
-  }
-
-  if (fileAnchor.workingDir) {
-    addBase(fileAnchor.workingDir)
-    // Include repoRoot as well when workingDir is inside repoRoot (such as a subdirectory
-    // checkout), but not when workingDir points to a separate sibling worktree.
-    if (
-      comment.repoRoot
-      && (pathEq(cleanPath(fileAnchor.workingDir, flavor), cleanPath(comment.repoRoot, flavor), flavor)
-        || relativeUnder(cleanPath(fileAnchor.workingDir, flavor), cleanPath(comment.repoRoot, flavor), flavor) !== null)
-    ) {
-      addBase(comment.repoRoot)
-    }
-  }
-  else if (comment.repoRoot) {
-    addBase(comment.repoRoot)
-  }
-
-  // Only allow the viewer's checkoutRoot as a base when the comment recorded no scope at all,
-  // or when checkoutRoot resolves to the same Git repository as the comment (for example, a CLI
-  // comment with empty workingDir viewed from a linked worktree on the same branch).
-  if (checkoutRoot) {
-    const cleanCheckout = cleanPath(checkoutRoot, flavor)
-    const noCommentScope = !fileAnchor.workingDir && !comment.repoRoot
-    const resolvedRoot = checkoutRepoRoot || checkoutRoot
-    const sameRepo = Boolean(comment.repoRoot)
-      && pathEq(cleanPath(resolvedRoot, flavor), cleanPath(comment.repoRoot, flavor), flavor)
-    const sameWorkingDir = Boolean(fileAnchor.workingDir)
-      && pathEq(cleanCheckout, cleanPath(fileAnchor.workingDir, flavor), flavor)
-    if (noCommentScope || sameWorkingDir || (sameRepo && !fileAnchor.workingDir)) {
-      addBase(checkoutRoot)
-    }
-    else if (sameRepo && fileAnchor.workingDir && checkoutBranch && comment.branchName && checkoutBranch === comment.branchName) {
-      addBase(checkoutRoot)
-    }
-  }
-
-  for (const base of bases) {
-    const rel = relativeUnder(cleanTarget, base, flavor)
-    if (rel) {
-      const normalizedRel = flavor === 'posix' ? rel : toPosixSeparators(rel)
-      const anchorNorm = toPosixSeparators(fileAnchor.filePath)
-      if (flavor === 'win32'
-        ? normalizedRel.toLowerCase() === anchorNorm.toLowerCase()
-        : normalizedRel === anchorNorm) {
-        return true
-      }
-    }
-    const joined = join([base, ...toPosixSeparators(fileAnchor.filePath).split('/')], flavor)
-    if (pathEq(cleanPath(joined, flavor), cleanTarget, flavor))
-      return true
-  }
-  return false
 }
 
 /**
@@ -502,7 +363,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     const checkoutBranch = checkoutRoot ? deps.branchOf?.(workerId, checkoutRoot) : undefined
     return allDrafts().filter(entry =>
       entry.workerId === workerId
-      && matchesFilePath(entry.comment, filePath, { checkoutRoot, checkoutRepoRoot, checkoutBranch }),
+      && matchesFileAnchor(entry.comment, filePath, { checkoutRoot, checkoutRepoRoot, checkoutBranch }),
     )
   }
 
@@ -634,7 +495,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
   ): Promise<ReviewDraftComment> {
     const fallbackPath = existing.workspaceId
       ? ''
-      : (existing.repoRoot || commentFileAnchor(existing)?.workingDir || '')
+      : (existing.repoRoot || extractFileAnchor(existing)?.workingDir || '')
     return saveComment(workerId, {
       path: fallbackPath,
       comment: {
@@ -747,12 +608,10 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
     const refCheckout = refWorkerId ? deps.checkoutOf(refSource!) : ''
     if (refWorkerId && refCheckout) {
       const visible = deps.visibleAgentIds()
-      const flavor = detectFlavor(refCheckout)
-      const cleanRef = cleanPath(refCheckout, flavor)
       const sameCheckoutVisible = options.find(opt =>
         visible.has(opt.agentId)
         && opt.workerId === refWorkerId
-        && pathEq(cleanPath(deps.checkoutOf({ workerId: opt.workerId, workingDir: opt.workingDir, gitToplevel: opt.gitToplevel }), flavor), cleanRef, flavor),
+        && sameResolvedFilePath(deps.checkoutOf({ workerId: opt.workerId, workingDir: opt.workingDir, gitToplevel: opt.gitToplevel }), refCheckout),
       )
       if (sameCheckoutVisible)
         return sameCheckoutVisible
@@ -1029,7 +888,7 @@ export function createDraftCommentsStore(deps: DraftCommentsStoreDeps) {
 
           const inputIds = chunkClaims.length === 1
             ? chunkClaims[0]!.inputIds
-            : await deriveMultiWorkerInputIds(target.agentId, message, attachments)
+            : deriveReviewMessageInputIds(target.agentId, claimedSorted, part)
 
           preparedChunks.push({ message, attachments, inputIds })
         }

@@ -1,17 +1,17 @@
 import type { JSX } from 'solid-js'
 import type { SelectionAction } from './SelectionActions'
-import type { SelectionCommentTarget } from './selectionComment'
+import type {
+  ResolvedArtifactQuoteContext,
+  SelectionCommentInput,
+  SelectionCommentTarget,
+} from './selectionComment'
 import type { SelectionDestination } from './selectionDestination'
 import type { ToolbarAnchor, ToolbarBox } from './selectionToolbarPlacement'
 import type { LineRange } from '~/lib/linkFragments'
-import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack, useContext } from 'solid-js'
-import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import {
   escapeMarkdownProse,
-  extractMarkdownSourceLines,
-  extractQuoteContextFromRanges,
   extractSelectionExcerpt,
   fenceCode,
   formatArtifactQuote,
@@ -31,9 +31,8 @@ import { SelectionCommentContext } from './selectionComment'
 import { onElementSelection } from './selectionIntent'
 import * as styles from './SelectionQuotePopover.css'
 import { boxesIntersect, placeSelectionToolbar, visibleBand } from './selectionToolbarPlacement'
-import { showWarnToast } from './Toast'
 
-type QuoteContext = ArtifactQuoteContext & { isCurrent: () => boolean }
+type QuoteContext = ResolvedArtifactQuoteContext
 
 function textSelectionIdentity(selection: Selection, ranges: readonly Range[]) {
   // Selection and Range are live objects. Store their endpoints by value.
@@ -54,6 +53,12 @@ function textSelectionIdentity(selection: Selection, ranges: readonly Range[]) {
 
 function sameTextSelection(a: ReturnType<typeof textSelectionIdentity> | undefined, b: ReturnType<typeof textSelectionIdentity> | undefined): boolean {
   return a === b || (a !== undefined && b !== undefined && a.length === b.length && a.every((value, index) => value === b[index]))
+}
+
+function elementOf(node: Node | null): Element | null {
+  return node instanceof Element
+    ? node
+    : node?.parentElement ?? null
 }
 
 export interface SelectedLineExcerpt {
@@ -85,6 +90,8 @@ interface SelectionQuotePopoverProps {
   destination?: SelectionDestination | undefined
   sourceFilePath?: string | undefined
   resolveQuoteContext?: (ranges: readonly Range[]) => QuoteContext | undefined
+  /** Surface-owned resolver converting a line, element, or text selection into a complete draft comment target. */
+  resolveCommentTarget?: ((input: SelectionCommentInput) => SelectionCommentTarget | undefined) | undefined
   /** Manual gutter line-range excerpt; keeps `textSelectionActive` false so Pierre never freezes. */
   selectedLineExcerpt?: SelectedLineExcerpt | undefined
   /**
@@ -145,45 +152,6 @@ function eventInInlineOverlay(event: Event): boolean {
     return false
   }
   return event.target instanceof Node && nodeInInlineOverlay(event.target)
-}
-
-function findChatRowContext(ranges: readonly Range[], boundary: Element): { messageSeq: number, messageId: string, rowEl: Element } | { pending: true } | undefined {
-  const first = ranges[0]
-  if (!first)
-    return undefined
-  let current: Element | null = elementOf(first.startContainer)
-  while (current && current !== boundary) {
-    if (current.hasAttribute('data-seq')) {
-      const seq = Number.parseInt(current.getAttribute('data-seq') ?? '', 10)
-      if (Number.isSafeInteger(seq) && seq >= 1) {
-        return {
-          messageSeq: seq,
-          messageId: current.getAttribute('data-message-id') ?? '',
-          rowEl: current,
-        }
-      }
-      if (current.hasAttribute('data-chat-row-id'))
-        return { pending: true }
-    }
-    else if (current.hasAttribute('data-chat-row-id')) {
-      return { pending: true }
-    }
-    if (current.parentElement) {
-      current = current.parentElement
-    }
-    else {
-      const root = current.getRootNode()
-      current = root instanceof ShadowRoot ? root.host : null
-    }
-  }
-  return undefined
-}
-
-/** The element that holds `node`, or `node` itself when it is an element. */
-function elementOf(node: Node): Element | null {
-  return node instanceof Element
-    ? node
-    : node.parentElement
 }
 
 /** Half the height of the band around the pointer that anchors the toolbar after a mouse drag. */
@@ -593,34 +561,8 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         return
       }
       if (action === 'comment') {
-        const quotedHunk = lineExcerpt.getText()
-        let commentTarget: SelectionCommentTarget | undefined
-        if (lineExcerpt.isDiff || lineExcerpt.patch || lineExcerpt.beforeChange || lineExcerpt.oldLines) {
-          const side = lineExcerpt.patch
-            ? ReviewCommentSide.BOTH
-            : lineExcerpt.beforeChange
-              ? ReviewCommentSide.OLD
-              : ReviewCommentSide.NEW
-          commentTarget = {
-            kind: 'file_diff',
-            side,
-            oldLines: lineExcerpt.oldLines ?? (side === ReviewCommentSide.OLD ? lineExcerpt.lines : undefined),
-            newLines: lineExcerpt.newLines ?? (side === ReviewCommentSide.NEW ? lineExcerpt.lines : undefined),
-            quotedHunk,
-          }
-        }
-        else if (lineExcerpt.lines) {
-          commentTarget = {
-            kind: 'file_lines',
-            lines: lineExcerpt.lines,
-            quotedHunk,
-          }
-        }
-        if (!commentTarget) {
-          showWarnToast('Select lines to comment on them.')
-          return
-        }
-        if (commentContext?.()?.start(commentTarget))
+        const commentTarget = props.resolveCommentTarget?.({ kind: 'lines', lineExcerpt })
+        if (commentTarget && commentContext?.()?.start(commentTarget))
           dismissLineSelection()
         return
       }
@@ -691,115 +633,23 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     }
     if (action === 'comment') {
       const commentHandler = commentContext?.()
-      if (!commentHandler)
+      if (!commentHandler || !props.resolveCommentTarget)
         return
-      let commentTarget: SelectionCommentTarget | undefined
-      if (element && quoteContext?.artifactId && quoteContext?.revisionId) {
-        commentTarget = {
-          kind: 'artifact',
-          artifactId: quoteContext.artifactId,
-          artifactRevisionId: quoteContext.revisionId,
-          artifactOrdinal: Number.parseInt(quoteContext.revision, 10) || 1,
-          artifactTitle: quoteContext.title,
-          elementId: quoteContext.elementId,
-          elementLabel: quoteContext.element,
-          quoteExact: element.excerpt,
-          quotePrefix: '',
-          quoteSuffix: '',
-          quotedHunk: element.excerpt,
-        }
-      }
-      else if (text !== null) {
-        const ranges = text.ranges
-        if (quoteContext?.artifactId && quoteContext?.revisionId) {
-          const startNode = ranges[0]?.startContainer
-          const startEl = startNode instanceof Element ? startNode : startNode?.parentElement
-          const artifactContainer = startEl?.closest('[data-artifact-revision]') ?? wrapperRef
-          const snippet = extractQuoteContextFromRanges(ranges, artifactContainer)
-          const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')
-          commentTarget = {
-            kind: 'artifact',
-            artifactId: quoteContext.artifactId,
-            artifactRevisionId: quoteContext.revisionId,
-            artifactOrdinal: Number.parseInt(quoteContext.revision, 10) || 1,
-            artifactTitle: quoteContext.title,
-            elementId: quoteContext.elementId,
-            elementLabel: quoteContext.element,
-            quoteExact: snippet.exact || quotedHunk,
-            quotePrefix: snippet.prefix,
-            quoteSuffix: snippet.suffix,
-            quotedHunk,
-          }
-        }
-        else {
-          const chatCtx = findChatRowContext(ranges, wrapperRef)
-          if (chatCtx && 'messageSeq' in chatCtx) {
-            const snippet = extractQuoteContextFromRanges(ranges, chatCtx.rowEl)
-            const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')
-            commentTarget = {
-              kind: 'chat_message',
-              messageSeq: chatCtx.messageSeq,
-              messageId: chatCtx.messageId,
-              quoteExact: snippet.exact || quotedHunk,
-              quotePrefix: snippet.prefix,
-              quoteSuffix: snippet.suffix,
-              quotedHunk,
-            }
-          }
-          else if (chatCtx) {
-            showWarnToast('Wait for this message to finish before commenting on it.')
-            return
-          }
-          else if (text.excerpt.some(part => part.source?.isDiff) && text.excerpt.length > 1) {
-            showWarnToast('Select lines within a single diff hunk to comment.')
-            return
-          }
-          else if (text.excerpt.length === 1 && text.excerpt[0]?.source && (text.excerpt[0].source.isDiff || text.excerpt[0].source.lines)) {
-            const src = text.excerpt[0].source
-            const quotedHunk = src.rawText ?? text.excerpt[0].markdown
-            if (src.isDiff || src.patch || src.oldLines || src.beforeChange) {
-              const side = src.patch
-                ? ReviewCommentSide.BOTH
-                : src.beforeChange
-                  ? ReviewCommentSide.OLD
-                  : ReviewCommentSide.NEW
-              commentTarget = {
-                kind: 'file_diff',
-                side,
-                oldLines: src.oldLines ?? (side === ReviewCommentSide.OLD ? src.lines : undefined),
-                newLines: src.newLines ?? (side === ReviewCommentSide.NEW ? src.lines : undefined),
-                quotedHunk,
-              }
-            }
-            else if (src.lines) {
-              commentTarget = {
-                kind: 'file_lines',
-                lines: src.lines,
-                quotedHunk,
-              }
-            }
-            else {
-              showWarnToast('Select lines to comment on them.')
-              return
-            }
-          }
-          else {
-            const snippet = extractQuoteContextFromRanges(ranges, wrapperRef)
-            const mdLines = extractMarkdownSourceLines(ranges)
-            const quotedHunk = snippet.exact || text.excerpt.map(p => p.markdown).join('\n\n')
-            if (quotedHunk) {
-              commentTarget = {
-                kind: 'file_quote',
-                quoteExact: snippet.exact || quotedHunk,
-                quotePrefix: snippet.prefix,
-                quoteSuffix: snippet.suffix,
-                lines: mdLines,
-                quotedHunk,
-              }
-            }
-          }
-        }
-      }
+      const commentTarget = element
+        ? props.resolveCommentTarget({
+            kind: 'element',
+            excerpt: element.excerpt,
+            quoteContext,
+          })
+        : text !== null
+          ? props.resolveCommentTarget({
+              kind: 'text',
+              ranges: text.ranges,
+              excerpt: text.excerpt,
+              quoteContext,
+              container: wrapperRef,
+            })
+          : undefined
       if (commentTarget && commentHandler.start(commentTarget))
         finishAction()
       return

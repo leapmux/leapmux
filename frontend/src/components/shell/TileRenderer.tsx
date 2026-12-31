@@ -99,6 +99,7 @@ import { AgentInputQueuePauseReason, AgentStatus } from '~/generated/proto/leapm
 import { GitFileStatusCode, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { resolveDisplayedTileItem } from '~/hooks/watchPlan'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { sameResolvedFilePath } from '~/lib/draftCommentFileAnchor'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
@@ -2050,7 +2051,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         const jump = opts.draftCommentJump?.active()
                         if (!jump || jump.workerId !== (ft()?.workerId ?? ''))
                           return undefined
-                        if (jump.resolvedFilePath && jump.resolvedFilePath !== filePath())
+                        if (jump.resolvedFilePath && !sameResolvedFilePath(jump.resolvedFilePath, filePath()))
                           return undefined
                         const target = jump.comment.anchor?.target
                         if (target?.case !== 'fileDiff' && target?.case !== 'fileLines' && target?.case !== 'fileQuote')

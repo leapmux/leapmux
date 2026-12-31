@@ -39,12 +39,15 @@ test.describe('Files sidebar redesign', () => {
     // 2. Changes tab shows conditional All / Staged / Unstaged pills when staged files exist, and defaults to Tree View.
     await changesTab.click()
     const subFilter = page.getByTestId('files-changes-subfilter')
+    const viewMode = page.getByRole('radiogroup', { name: 'View Mode' })
+    const treeViewRadio = viewMode.getByRole('radio', { name: 'Tree View' })
+    const flatListRadio = viewMode.getByRole('radio', { name: 'Flat List' })
     await expect(subFilter).toBeVisible()
-    await expect(page.getByTestId('files-view-mode-tree')).toHaveAttribute('aria-checked', 'true')
+    await expect(treeViewRadio).toHaveAttribute('aria-checked', 'true')
 
     // Filter to Staged only, then Unstaged only, then back to All.
     await subFilter.getByRole('radio', { name: /^Staged/ }).click()
-    await page.getByTestId('files-view-mode-flat').click()
+    await flatListRadio.click()
     const flatList = page.getByTestId('files-flat-list')
     await expect(flatList).toContainText('alpha-staged.ts')
     await expect(flatList).not.toContainText('beta-unstaged.ts')
@@ -59,19 +62,19 @@ test.describe('Files sidebar redesign', () => {
 
     // 3. Tree/List toggle is unified across Changes and Branch and persists across reload.
     await branchTab.click()
-    await expect(page.getByTestId('files-view-mode-flat')).toHaveAttribute('aria-checked', 'true')
+    await expect(flatListRadio).toHaveAttribute('aria-checked', 'true')
     await expect(flatList).toContainText('branch-only.ts')
 
     await page.reload()
     await expect(page.getByTestId('files-filter-changes')).toBeVisible()
     await page.getByTestId('files-filter-branch').click()
-    await expect(page.getByTestId('files-view-mode-flat')).toHaveAttribute('aria-checked', 'true')
+    await expect(flatListRadio).toHaveAttribute('aria-checked', 'true')
 
     // Switch back to Tree View and verify parity on Changes.
-    await page.getByTestId('files-view-mode-tree').click()
-    await expect(page.getByTestId('files-view-mode-tree')).toHaveAttribute('aria-checked', 'true')
+    await treeViewRadio.click()
+    await expect(treeViewRadio).toHaveAttribute('aria-checked', 'true')
     await page.getByTestId('files-filter-changes').click()
-    await expect(page.getByTestId('files-view-mode-tree')).toHaveAttribute('aria-checked', 'true')
+    await expect(treeViewRadio).toHaveAttribute('aria-checked', 'true')
 
     // 4. Inline search works across All (including nested unexpanded bracketed filename [id].tsx), Branch, and Changes.
     const searchInput = page.getByTestId('files-search-input')

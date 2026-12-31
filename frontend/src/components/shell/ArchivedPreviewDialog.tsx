@@ -16,6 +16,7 @@ import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { checkoutKeyOfFolder } from '~/components/workspace/branchKeys'
 import { usePreferences } from '~/context/PreferencesContext'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
+import { sameResolvedFilePath } from '~/lib/draftCommentFileAnchor'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, parentDirectory } from '~/lib/paths'
 import { reviewBaseOf } from '~/stores/reviewBases'
@@ -176,7 +177,7 @@ const ArchivedFilePreviewDialog: Component<{
                 const jump = props.draftCommentJump
                 if (!jump || jump.workerId !== props.preview.workerId)
                   return undefined
-                if (jump.resolvedFilePath && jump.resolvedFilePath !== props.preview.filePath)
+                if (jump.resolvedFilePath && !sameResolvedFilePath(jump.resolvedFilePath, props.preview.filePath))
                   return undefined
                 const target = jump.comment.anchor?.target
                 if (target?.case !== 'fileDiff' && target?.case !== 'fileLines' && target?.case !== 'fileQuote')

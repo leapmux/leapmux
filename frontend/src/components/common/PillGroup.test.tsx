@@ -654,6 +654,41 @@ describe('pill group small variant', () => {
     ])
       expect(element).toHaveClass(styles.pillOptionSmall)
   })
+
+  it('applies xs and xs icon metrics to both radios and their label copies, superseding small', () => {
+    const iconOption = { key: 'icon', label: 'Tree View', icon: Minus }
+    const textOption = { key: 'text', label: 'Flat List' }
+    render(() => (
+      <PillGroup
+        label="View Mode"
+        options={[iconOption, textOption]}
+        selectedKey="icon"
+        onSelect={vi.fn()}
+        small
+        xs
+      />
+    ))
+    const group = screen.getByRole('radiogroup', { name: 'View Mode' })
+    const radios = [
+      screen.getByRole('radio', { name: iconOption.label }),
+      screen.getByRole('radio', { name: textOption.label }),
+    ]
+    stubSelectionGeometry(group, radios[0]!, { groupWidth: 100, left: 0, width: 25 })
+    stubSelectionGeometry(group, radios[1]!, { groupWidth: 100, left: 25, width: 75 })
+    triggerResizeObserversSync()
+    const copies = [...group.querySelectorAll('[data-label]')]
+
+    expect(copies).toHaveLength(2)
+    for (const element of [...radios, ...copies]) {
+      expect(element).toHaveClass(styles.pillOptionXs)
+      expect(element).not.toHaveClass(styles.pillOptionSmall)
+      expect(element).not.toHaveClass(styles.pillOptionSmallIcon)
+    }
+    expect(radios[0]).toHaveClass(styles.pillOptionXsIcon)
+    expect(copies[0]).toHaveClass(styles.pillOptionXsIcon)
+    expect(radios[1]).not.toHaveClass(styles.pillOptionXsIcon)
+    expect(copies[1]).not.toHaveClass(styles.pillOptionXsIcon)
+  })
 })
 
 describe('pill group icon option', () => {

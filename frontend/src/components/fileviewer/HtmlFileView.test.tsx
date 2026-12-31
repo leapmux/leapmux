@@ -11,6 +11,7 @@ import { SelectionCommentContext } from '~/components/common/selectionComment'
 import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { FileViewerCommentsContext } from './fileViewerComments'
 
 const showWarnToastMock = vi.fn()
 vi.mock('~/components/common/Toast', () => ({
@@ -574,21 +575,26 @@ describe('HtmlFileView', () => {
       render(() => (
         <DraftCommentsContext.Provider value={fakeStore}>
           <SelectionCommentContext.Provider value={selectionComment}>
-            <HtmlFileView
-              bytes={html}
-              totalSize={html.length}
-              filePath="/work/report.html"
-              visible
-              workerId="w-1"
-              draftComments={[quoteDraft, missingDraft]}
-              highlightedCommentId={highlightedId()}
-              onHighlightedCommentHandled={onHighlightedHandled}
-              selectionDestination={{
-                title: 'Agent',
-                insert: () => true,
-                formatSourcePath: p => p,
+            <FileViewerCommentsContext.Provider
+              value={{
+                workerId: () => 'w-1',
+                draftComments: () => [quoteDraft, missingDraft],
+                highlightedCommentId: highlightedId,
+                onHighlightedCommentHandled: onHighlightedHandled,
               }}
-            />
+            >
+              <HtmlFileView
+                bytes={html}
+                totalSize={html.length}
+                filePath="/work/report.html"
+                visible
+                selectionDestination={{
+                  title: 'Agent',
+                  insert: () => true,
+                  formatSourcePath: p => p,
+                }}
+              />
+            </FileViewerCommentsContext.Provider>
           </SelectionCommentContext.Provider>
         </DraftCommentsContext.Provider>
       ))
@@ -625,8 +631,14 @@ describe('HtmlFileView', () => {
       const commentBtn = screen.getByRole('button', { name: 'Comment' })
       fireEvent.click(commentBtn)
       expect(startComment).toHaveBeenCalledWith(expect.objectContaining({
-        kind: 'file_quote',
-        quoteExact: 'Preview fixture',
+        anchor: expect.objectContaining({
+          target: {
+            case: 'fileQuote',
+            value: expect.objectContaining({
+              quoteExact: 'Preview fixture',
+            }),
+          },
+        }),
       }))
 
       // Once onStaticMount fires, contentReady becomes true: overlay reports anchor states and consumes deferred focus.

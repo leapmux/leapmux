@@ -10,6 +10,7 @@ import {
 } from '~/generated/proto/leapmux/v1/git_pb'
 import {
   compareReviewComments,
+  deriveReviewMessageInputIds,
   partitionReviewCommentChunks,
   quotedLines,
   reviewCommentLines,
@@ -22,6 +23,8 @@ interface MessageCase {
   part_count?: number
   comments: JsonValue[]
   message: string
+  input_ids_agent_id?: string
+  input_ids?: string[]
 }
 
 const { cases } = JSON.parse(readFileSync(
@@ -69,11 +72,14 @@ function fileDiffComment(
 }
 
 describe('reviewMessage', () => {
-  it.each(cases)('$name', ({ part_index, part_count, comments, message }) => {
+  it.each(cases)('$name', ({ part_index, part_count, comments, message, input_ids_agent_id, input_ids }) => {
     const drafts = comments.map(raw => fromJson(ReviewDraftCommentSchema, raw))
     const given = [...drafts]
     const part = part_index && part_count ? { index: part_index, count: part_count } : undefined
     expect(reviewMessage(drafts, part)).toBe(message)
+    if (input_ids_agent_id) {
+      expect(deriveReviewMessageInputIds(input_ids_agent_id, drafts, part)).toEqual(input_ids)
+    }
     // The store holds this array, so the message must not reorder it.
     expect(drafts).toEqual(given)
   })

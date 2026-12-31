@@ -122,7 +122,7 @@ export async function captureBranchReview(
       return Boolean(text && text.includes('3 changed since main'))
     }, 15_000)
 
-    await page.getByTestId('files-view-mode-flat').click()
+    await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
     const flatList = page.getByTestId('files-flat-list')
     await flatList.getByText('internal/handler/webhook.go').click()
     const markViewed = page.locator('[data-testid="review-mark-viewed"]:visible').first()

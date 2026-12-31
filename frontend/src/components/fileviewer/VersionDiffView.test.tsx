@@ -1,5 +1,5 @@
+import type { InlineDiffComposerState } from './fileViewerComments'
 import type { ShownVersionDiff } from './versionDiff'
-import type { InlineDiffComposerState } from './VersionDiffView'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
 import { render, waitFor } from '@solidjs/testing-library'
@@ -8,11 +8,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computedPatchDiff } from '~/components/chat/diff/diffCompute'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { PreferencesProvider } from '~/context/PreferencesContext'
-import { ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { ReviewCommentAnchorSchema, ReviewCommentSide, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { fakeDraftCommentsStore } from '~/test-support/fileReview'
 import { composedTextContent, queryComposed } from '~/test-support/shadowDomQueries'
+import { FileViewerCommentsContext } from './fileViewerComments'
 import { VersionDiffView } from './VersionDiffView'
 import { versionDiffMounting } from './VersionDiffView.css'
 
@@ -122,15 +125,15 @@ describe('VersionDiffView', () => {
     ])
 
     const { container } = render(() => (
-      <VersionDiffView
-        shown={makeShownDiff('const a = 1', 'const a = 2')}
-        view="unified"
-        filePath="example.ts"
-        readLimit={1024}
-        readiness={scope}
-        workerId="w-1"
-        draftComments={drafts()}
-      />
+      <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts }}>
+        <VersionDiffView
+          shown={makeShownDiff('const a = 1', 'const a = 2')}
+          view="unified"
+          filePath="example.ts"
+          readLimit={1024}
+          readiness={scope}
+        />
+      </FileViewerCommentsContext.Provider>
     ))
 
     await settleWorkerReplies()
@@ -196,9 +199,19 @@ describe('VersionDiffView', () => {
     const [submitting, setSubmitting] = createSignal(false)
     const [composer, setComposer] = createSignal<InlineDiffComposerState | undefined>({
       target: {
-        kind: 'file_diff',
-        side: ReviewCommentSide.NEW,
-        newLines: { startLine: 1, endLine: 1 },
+        anchor: create(ReviewCommentAnchorSchema, {
+          target: {
+            case: 'fileDiff',
+            value: {
+              filePath: 'example.ts',
+              workingDir: '/repo',
+              diffBase: 'merge-base-vs-working',
+              side: ReviewCommentSide.NEW,
+              newStartLine: 1,
+              newEndLine: 1,
+            },
+          },
+        }) as InlineDiffComposerState['target']['anchor'],
         quotedHunk: '+const a = 2',
       },
       value: composerText,
@@ -213,16 +226,15 @@ describe('VersionDiffView', () => {
 
     const { container } = render(() => (
       <PreferencesProvider>
-        <VersionDiffView
-          shown={makeShownDiff('const a = 1', 'const a = 2')}
-          view="unified"
-          filePath="example.ts"
-          readLimit={1024}
-          readiness={scope}
-          workerId="w-1"
-          draftComments={drafts()}
-          activeComposer={composer()}
-        />
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: drafts, activeDiffComposer: composer }}>
+          <VersionDiffView
+            shown={makeShownDiff('const a = 1', 'const a = 2')}
+            view="unified"
+            filePath="example.ts"
+            readLimit={1024}
+            readiness={scope}
+          />
+        </FileViewerCommentsContext.Provider>
       </PreferencesProvider>
     ))
 
@@ -303,15 +315,15 @@ describe('VersionDiffView', () => {
 
     const { container } = render(() => (
       <PreferencesProvider>
-        <VersionDiffView
-          shown={makeShownDiff('const a = 1', 'const a = 2')}
-          view="unified"
-          filePath="example.ts"
-          readLimit={1024}
-          readiness={scope}
-          workerId="w-1"
-          draftComments={[comment]}
-        />
+        <FileViewerCommentsContext.Provider value={{ workerId: () => 'w-1', draftComments: () => [comment] }}>
+          <VersionDiffView
+            shown={makeShownDiff('const a = 1', 'const a = 2')}
+            view="unified"
+            filePath="example.ts"
+            readLimit={1024}
+            readiness={scope}
+          />
+        </FileViewerCommentsContext.Provider>
       </PreferencesProvider>
     ))
 
@@ -323,5 +335,81 @@ describe('VersionDiffView', () => {
     expect(slotRow).toHaveAttribute('data-selection-skip', '')
     expect(slotRow).toHaveAttribute('data-no-tap-select', '')
     expect(slotRow!.textContent).toContain('New 1')
+  })
+
+  it('reports anchor-moved state for out-of-range or reverted diffs while respecting diffBase and stopsAtCut guards', () => {
+    const scope = createRenderReadinessScope()
+    const reportOverlayAnchors = vi.fn()
+    const clearOverlayAnchors = vi.fn()
+    const store = fakeDraftCommentsStore({ reportOverlayAnchors, clearOverlayAnchors })
+
+    const makeDiffDraft = (id: string, diffBase: string, newLine: number) => create(ReviewDraftCommentSchema, {
+      id,
+      workspaceId: 'ws-1',
+      body: id,
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: {
+            filePath: 'example.ts',
+            workingDir: '/repo',
+            diffBase,
+            side: ReviewCommentSide.NEW,
+            newStartLine: newLine,
+            newEndLine: newLine,
+          },
+        },
+      },
+    })
+
+    const inRange = makeDiffDraft('c-ok', 'merge-base-vs-working', 1)
+    const missingLine = makeDiffDraft('c-oob', 'merge-base-vs-working', 42)
+    const otherBase = makeDiffDraft('c-other', 'head-vs-staged', 42)
+
+    const [shown, setShown] = createSignal<ShownVersionDiff>(makeShownDiff('const a = 1', 'const a = 2'))
+    const view = render(() => (
+      <DraftCommentsContext.Provider value={store}>
+        <FileViewerCommentsContext.Provider
+          value={{
+            workerId: () => 'w-1',
+            draftComments: () => [inRange, missingLine, otherBase],
+            activeDiffBase: () => 'merge-base-vs-working',
+          }}
+        >
+          <VersionDiffView
+            shown={shown()}
+            view="unified"
+            filePath="example.ts"
+            readLimit={1024}
+            readiness={scope}
+          />
+        </FileViewerCommentsContext.Provider>
+      </DraftCommentsContext.Provider>
+    ))
+
+    const firstReport = reportOverlayAnchors.mock.lastCall?.[1] as Map<string, boolean>
+    expect(firstReport.get('c-ok')).toBe(false)
+    expect(firstReport.get('c-oob')).toBe(true)
+    expect(firstReport.has('c-other')).toBe(false)
+
+    // Reverted equal-versions diff marks all matching fileDiff comments moved.
+    setShown({
+      diff: computedPatchDiff({ kind: 'hunks', hunks: [] }),
+      originalFile: 'const a = 1',
+      stopsAtCut: false,
+    })
+    const emptyReport = reportOverlayAnchors.mock.lastCall?.[1] as Map<string, boolean>
+    expect(emptyReport.get('c-ok')).toBe(true)
+    expect(emptyReport.get('c-oob')).toBe(true)
+    expect(emptyReport.has('c-other')).toBe(false)
+
+    // Truncated diff omits lines past the cut instead of reporting false positives.
+    setShown({ ...makeShownDiff('const a = 1', 'const a = 2'), stopsAtCut: true })
+    const truncatedReport = reportOverlayAnchors.mock.lastCall?.[1] as Map<string, boolean>
+    expect(truncatedReport.get('c-ok')).toBe(false)
+    expect(truncatedReport.has('c-oob')).toBe(false)
+
+    view.unmount()
+    expect(clearOverlayAnchors).toHaveBeenCalledOnce()
   })
 })

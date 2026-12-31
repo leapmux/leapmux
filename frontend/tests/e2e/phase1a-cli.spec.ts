@@ -76,7 +76,7 @@ test('reviews a branch, and shows each mark and comment in the app', async ({ pa
   await runCLI(cli, ['git', 'review', 'comment', 'delete', written[1]!.id, '--dir', repo, '--worker', workerId])
   expect((await comments()).map(comment => comment.path)).toEqual(['src/login.ts'])
 
-  await page.getByTestId('files-view-mode-flat').click()
+  await page.getByRole('radiogroup', { name: 'View Mode' }).getByRole('radio', { name: 'Flat List' }).click()
   await page.getByTestId('files-flat-list').getByText('src/login.ts').click()
   const draft = page.getByTestId('inline-comment-card').filter({ visible: true })
   await expect(draft).toHaveCount(1)

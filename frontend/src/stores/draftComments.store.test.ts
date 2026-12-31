@@ -18,10 +18,11 @@ import {
 } from '~/generated/proto/leapmux/v1/git_pb'
 import { deleteAccountData, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
+import { deriveReviewMessageInputIds } from '~/lib/reviewMessage'
 import { registerEditorRef } from '~/stores/editorRef.store'
 import { deferred, settle } from '~/test-support/async'
 import { TEST_ACCOUNT, TEST_USER_ID } from '~/test-support/testAccount'
-import { createDraftCommentsStore, deriveMultiWorkerInputIds } from './draftComments.store'
+import { createDraftCommentsStore } from './draftComments.store'
 import '~/components/chat/providers/claude/plugin'
 import '~/components/chat/providers/commandcode/plugin'
 
@@ -471,21 +472,23 @@ describe('createDraftCommentsStore', () => {
     })
   })
 
-  it('derives deterministic WebCrypto input IDs for multi-Worker chunks sensitive to attachment bytes and positional order', async () => {
-    const x = { filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([1, 2, 3]) }
-    const y = { filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([4, 5, 6]) }
-    const idsXY = await deriveMultiWorkerInputIds('ag-1', 'Review comments:\n\nbody', [x, y])
-    const idsXYRetry = await deriveMultiWorkerInputIds('ag-1', 'Review comments:\n\nbody', [x, y])
-    const idsYX = await deriveMultiWorkerInputIds('ag-1', 'Review comments:\n\nbody', [y, x])
-    const idsSingleChanged = await deriveMultiWorkerInputIds('ag-1', 'Review comments:\n\nbody', [
-      { filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([1, 2, 4]) },
-      y,
-    ])
-    expect(idsXY).toHaveLength(3)
-    expect(idsXY[0]).toHaveLength(48)
-    expect(idsXY).toEqual(idsXYRetry)
-    expect(idsXY).not.toEqual(idsYX)
-    expect(idsXY).not.toEqual(idsSingleChanged)
+  it('derives deterministic input IDs sensitive to comment IDs, attachment bytes, and attachment order', () => {
+    const c1 = makeDraft('c1', { filePath: 'a.ts', body: 'Check nil', filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([1, 2, 3]) })
+    const c2 = makeDraft('c2', { filePath: 'b.ts', body: 'Check nil', filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([4, 5, 6]) })
+    const c3 = makeDraft('c3', { filePath: 'a.ts', body: 'Check nil', filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([1, 2, 3]) })
+    const c4 = makeDraft('c4', { filePath: 'b.ts', body: 'Check nil', filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([4, 5, 6]) })
+    const c1MutatedBytes = makeDraft('c1', { filePath: 'a.ts', body: 'Check nil', filename: 'dup.png', mimeType: 'image/png', data: new Uint8Array([1, 2, 4]) })
+
+    const ids12 = deriveReviewMessageInputIds('ag-1', [c1, c2])
+    const ids21 = deriveReviewMessageInputIds('ag-1', [c2, c1])
+    const idsNewComments = deriveReviewMessageInputIds('ag-1', [c3, c4])
+    const idsMutatedBytes = deriveReviewMessageInputIds('ag-1', [c1MutatedBytes, c2])
+
+    expect(ids12).toHaveLength(3)
+    expect(ids12[0]).toHaveLength(48)
+    expect(ids12).toEqual(ids21)
+    expect(ids12).not.toEqual(idsNewComments)
+    expect(ids12).not.toEqual(idsMutatedBytes)
   })
 
   it('deletes Worker A drafts and retries only Worker B on refresh when Worker B delete fails in a two-Worker send', async () => {

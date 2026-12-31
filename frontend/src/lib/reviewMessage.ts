@@ -1,4 +1,6 @@
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
+import { sha256 } from '@noble/hashes/sha2.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import {
   MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM,
   MAX_AGENT_INPUT_ITEM_BYTES,
@@ -6,6 +8,12 @@ import {
 import { ReviewCommentSide } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatChatQuote, formatFileMention } from './quoteUtils'
 import { utf8ByteLength } from './validate'
+
+const REVIEW_INPUT_ID_LENGTH = 48
+const REVIEW_INPUT_ID_DOMAIN = 'leapmux review message'
+const utf8Encoder = new TextEncoder()
+
+export const REVIEW_INPUT_ID_COUNT = 3
 
 export interface ReviewMessagePart {
   index: number
@@ -265,6 +273,53 @@ export function reviewMessage(
   const header = messageHeader(sharedBranchName(sorted), part)
   const parts = [header, ...sorted.map(formatCommentBlock)]
   return parts.join('\n\n')
+}
+
+function deriveReviewId(parts: readonly string[]): string {
+  let payload = REVIEW_INPUT_ID_DOMAIN
+  for (const part of parts) {
+    payload += `:${utf8ByteLength(part)}:${part}`
+  }
+  return bytesToHex(sha256(utf8Encoder.encode(payload))).slice(0, REVIEW_INPUT_ID_LENGTH)
+}
+
+/**
+ * Derives `REVIEW_INPUT_ID_COUNT` deterministic 48-char idempotency input IDs
+ * matching Go's `reviewmessage.DeriveInputIDs` byte-for-byte.
+ */
+export function deriveReviewMessageInputIds(
+  agentId: string,
+  comments: readonly ReviewDraftComment[],
+  part?: ReviewMessagePart,
+): string[] {
+  const sorted = comments.toSorted(compareReviewComments)
+  const message = reviewMessage(sorted, part)
+  const sortedIds = sorted.map(c => c.id).toSorted(compareText)
+  const attachmentParts: string[] = []
+  let attachmentCount = 0
+  for (const comment of sorted) {
+    for (const att of comment.attachments) {
+      attachmentCount++
+      attachmentParts.push(
+        att.filename,
+        att.mimeType,
+        bytesToHex(sha256(att.data ?? new Uint8Array())),
+      )
+    }
+  }
+  const baseParts: string[] = [
+    agentId,
+    String(sortedIds.length),
+    ...sortedIds,
+    message,
+    String(attachmentCount),
+    ...attachmentParts,
+  ]
+  const out: string[] = []
+  for (let i = 1; i <= REVIEW_INPUT_ID_COUNT; i++) {
+    out.push(deriveReviewId([...baseParts, String(i)]))
+  }
+  return out
 }
 
 function reviewCommentAttachmentBytes(comment: ReviewDraftComment): number {

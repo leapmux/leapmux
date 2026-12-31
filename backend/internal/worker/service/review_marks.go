@@ -1355,17 +1355,18 @@ func (svc *Service) handleClaimReviewDraftComments(ctx context.Context, caller c
 	for i, row := range claimedRows {
 		protoComments[i] = reviewDraftProto(row, attsByComment[row.ID])
 	}
-	compiledBytes := int64(len(reviewmessage.FormatMessage(protoComments, reviewmessage.Part{
+	part := reviewmessage.Part{
 		Index: partIndex,
 		Count: partCount,
-	})))
+	}
+	compiledBytes := int64(len(reviewmessage.FormatMessage(protoComments, part)))
 	if compiledBytes+totalAttBytes > contracts.MaxAgentInputItemBytes {
 		svc.reviewClaims.release(claimID)
 		_ = sender.SendError(int32(codes.InvalidArgument), fmt.Sprintf("claimed comments exceed the %d-byte input limit; split into smaller chunks", contracts.MaxAgentInputItemBytes))
 		return
 	}
 
-	inputIDs := reviewMessageInputIDs(r.GetAgentId(), partIndex, partCount, protoComments)
+	inputIDs := reviewmessage.DeriveInputIDs(r.GetAgentId(), part, protoComments)
 	response := &leapmuxv1.ClaimReviewDraftCommentsResponse{
 		ClaimId:  claimID,
 		Comments: protoComments,

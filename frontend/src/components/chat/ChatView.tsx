@@ -13,7 +13,7 @@ import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrol
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
 import type { ArtifactGroupLeafSelection } from '~/components/artifacts/artifactGroupData'
 import type { FileAttachment } from '~/components/chat/attachments'
-import type { SelectionComment, SelectionCommentTarget } from '~/components/common/selectionComment'
+import type { SelectionComment, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -28,7 +28,6 @@ import type { AgentRestartAction, ArtifactViewMode } from '~/stores/tab.types'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack, useContext } from 'solid-js'
 import { workspaceArtifactDiscovery } from '~/components/artifacts/artifactDiscovery'
-import { toArtifactCommentInit } from '~/components/artifacts/artifactDraftComments'
 import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuoteContext'
 import { toReviewDraftAttachments } from '~/components/chat/attachments'
 import { Icon } from '~/components/common/Icon'
@@ -45,6 +44,7 @@ import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
+import { createChatCommentTargetResolver } from './chatCommentTarget'
 import { createClassifiedEntryCache, createRequestRowPresence, heightKeyForEntry, renderKeyForEntry } from './chatEntryCache'
 import { ChatExpansion } from './ChatExpansion'
 import { createChatFonts } from './chatFonts'
@@ -349,17 +349,24 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const prefs = usePreferences()
   const chatInstanceID = createUniqueId()
   const draftComments = useContext(DraftCommentsContext)
-  const [pendingChatComment, setPendingChatComment] = createSignal<Extract<SelectionCommentTarget, { kind: 'chat_message' | 'artifact' }> | undefined>(undefined)
+  const [pendingChatComment, setPendingChatComment] = createSignal<
+    SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'> | undefined
+  >(undefined)
   let messageListContentEl: HTMLDivElement | undefined
+  const resolveChatCommentTarget = createChatCommentTargetResolver({
+    agentId: () => props.agentId ?? '',
+    agentTitle: () => (props.agentId ? props.tabTitle?.(props.agentId) : undefined) || props.agentLifecycle?.providerLabel || 'Agent',
+  })
   const chatSelectionComment = createMemo((): SelectionComment | undefined => {
     if (!draftComments || !props.agentId)
       return undefined
     return {
       disabledReason: () => props.artifactWorkspaceArchived ? 'Unarchive this workspace to add comments.' : undefined,
       start: (target) => {
-        if (target.kind !== 'chat_message' && target.kind !== 'artifact')
+        const anchorCase = target.anchor.target.case
+        if (anchorCase !== 'chatMessage' && anchorCase !== 'artifact')
           return false
-        setPendingChatComment(target)
+        setPendingChatComment(target as SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>)
         return true
       },
     }
@@ -382,53 +389,37 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
 
   const savePendingChatOrArtifactComment = async (
-    target: Extract<SelectionCommentTarget, { kind: 'chat_message' | 'artifact' }>,
+    target: SelectionCommentTargetOf<'chatMessage'> | SelectionCommentTargetOf<'artifact'>,
     body: string,
     attachments: readonly FileAttachment[],
   ): Promise<boolean> => {
     if (!draftComments || !props.artifactWorkerId || !props.agentId)
       return false
-    const protoAttachments = toReviewDraftAttachments(attachments)
-    if (target.kind === 'chat_message') {
-      const agentTitle = props.tabTitle?.(props.agentId) || props.agentLifecycle?.providerLabel || 'Agent'
-      await draftComments.addComment(props.artifactWorkerId, {
-        comment: {
-          anchor: {
-            target: {
-              case: 'chatMessage',
-              value: {
-                agentId: props.agentId,
-                agentTitle,
-                messageSeq: BigInt(target.messageSeq),
-                messageId: target.messageId,
-                quoteExact: target.quoteExact,
-                quotePrefix: target.quotePrefix,
-                quoteSuffix: target.quoteSuffix,
-              },
-            },
-          },
-          quotedHunk: target.quotedHunk,
-          body,
-          attachments: protoAttachments,
-        },
-      })
-      return true
-    }
-    await draftComments.addComment(props.artifactWorkerId, toArtifactCommentInit(target, body, attachments))
+    await draftComments.addComment(props.artifactWorkerId, {
+      comment: {
+        anchor: target.anchor,
+        quotedHunk: target.quotedHunk,
+        body,
+        attachments: toReviewDraftAttachments(attachments),
+      },
+    })
     return true
   }
 
-  const pendingInlineArtifactTarget = createMemo(() => {
+  const pendingInlineArtifactTarget = createMemo((): SelectionCommentTargetOf<'artifact'> | undefined => {
     const target = pendingChatComment()
-    return target?.kind === 'artifact' ? target : undefined
+    return target?.anchor.target.case === 'artifact'
+      ? target as SelectionCommentTargetOf<'artifact'>
+      : undefined
   })
 
   const pendingInlineArtifactContainer = createMemo((): HTMLElement | undefined => {
     const target = pendingInlineArtifactTarget()
     if (!target || !messageListContentEl)
       return undefined
+    const a = target.anchor.target.value
     return messageListContentEl.querySelector<HTMLElement>(
-      `[data-artifact-id="${CSS.escape(target.artifactId)}"][data-artifact-revision="${CSS.escape(target.artifactRevisionId)}"]`,
+      `[data-artifact-id="${CSS.escape(a.artifactId)}"][data-artifact-revision="${CSS.escape(a.artifactRevisionId)}"]`,
     ) ?? messageListContentEl
   })
 
@@ -1826,6 +1817,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                   destination={props.selectionDestination}
                   active={props.tabActive}
                   resolveQuoteContext={resolveArtifactQuoteContext}
+                  resolveCommentTarget={resolveChatCommentTarget}
                   onSelectionActiveChange={setTextSelectionActive}
                 >
                   <div ref={messageListContentEl} class={styles.messageListContent}>
@@ -1973,9 +1965,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                                 if (entry.pending)
                                   return undefined
                                 const pending = pendingChatComment()
-                                if (pending?.kind !== 'chat_message')
+                                if (pending?.anchor.target.case !== 'chatMessage')
                                   return undefined
-                                return BigInt(pending.messageSeq) === message.seq ? pending : undefined
+                                return pending.anchor.target.value.messageSeq === message.seq ? pending : undefined
                               })
 
                               return (

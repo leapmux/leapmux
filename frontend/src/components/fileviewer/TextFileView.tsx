@@ -1,7 +1,6 @@
 import type { LineAnnotation } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
-import type { InlineLinesComposerState } from './fileViewerComments'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
@@ -10,7 +9,7 @@ import type { ViewerPositionController } from '~/components/common/viewerPositio
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import { getLineAnnotationName } from '@pierre/diffs'
-import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, useContext } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
 import { limitTextLinesForDisplay } from '~/components/chat/safeTextDisplay'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
@@ -21,11 +20,11 @@ import { formatBytes } from '~/lib/formatBytes'
 import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
+import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { isCodeGutterEventPath } from './codeGutter'
+import { createFileLinesCommentTargetResolver } from './fileCommentTargets'
 import * as styles from './FileViewer.css'
-import { renderInlineAnnotationSlot } from './fileViewerComments'
-
-export type { InlineLinesComposerState } from './fileViewerComments'
+import { FileViewerCommentsContext, renderInlineAnnotationSlot } from './fileViewerComments'
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
 
@@ -107,12 +106,11 @@ export function TextFileView(props: {
   containerClass?: string | undefined
   containerRef?: ((el: HTMLDivElement) => void) | undefined
   onScroll?: ((event: Event) => void) | undefined
-  workerId?: string | undefined
-  draftComments?: readonly ReviewDraftComment[] | undefined
-  activeComposer?: InlineLinesComposerState | undefined
-  highlightedCommentId?: string | undefined
-  commentsDisabled?: boolean | undefined
 }): JSX.Element {
+  const comments = useContext(FileViewerCommentsContext)
+  const draftCommentsStore = useContext(DraftCommentsContext)
+  const overlayKey = `text-file:${createUniqueId()}`
+  onCleanup(() => draftCommentsStore?.clearOverlayAnchors(overlayKey))
   const [textSelectionActive, setTextSelectionActive] = createSignal(false)
   const readContext: MarkdownRenderContext = { textSelectionActive }
   const decodedLines = createMemo((): NumberedFileLine[] => {
@@ -271,7 +269,7 @@ export function TextFileView(props: {
       return slotName
     }
 
-    for (const comment of props.draftComments ?? []) {
+    for (const comment of comments?.draftComments() ?? []) {
       const target = comment.anchor?.target
       let startLine: number
       let endLine: number
@@ -307,9 +305,10 @@ export function TextFileView(props: {
     }
 
     let composerSlot: string | undefined
-    const composer = props.activeComposer
+    const composer = comments?.activeLinesComposer?.()
     if (composer) {
-      const lineNum = composer.target.lines.endLine || composer.target.lines.startLine
+      const a = composer.target.anchor.target.value
+      const lineNum = a.endLine || a.startLine
       if (lineNum >= 1)
         composerSlot = registerSlot(lineNum)
     }
@@ -317,15 +316,49 @@ export function TextFileView(props: {
     return { map, commented, annotations, composerSlot }
   })
 
+  createEffect(() => {
+    if (!draftCommentsStore)
+      return
+    const normalizeRefBase = (base: string) =>
+      (!base || base === 'working' ? 'working' : base === 'base' ? 'merge-base' : base)
+    const activeBase = comments?.activeDiffBase?.()
+    const normalizedActive = activeBase ? normalizeRefBase(activeBase) : undefined
+    const allLines = lines()
+    const { lines: displayedLines, limited: displayLimited } = limitTextLinesForDisplay(allLines)
+
+    const states = new Map<string, boolean>()
+    for (const comment of comments?.draftComments() ?? []) {
+      const target = comment.anchor?.target
+      if (target?.case !== 'fileLines')
+        continue
+      const a = target.value
+      if (normalizedActive && normalizeRefBase(a.diffBase) !== normalizedActive)
+        continue
+      const anchorLine = a.endLine || a.startLine
+      if (anchorLine < 1) {
+        states.set(comment.id, true)
+        continue
+      }
+      if ((props.isTruncated || displayLimited) && anchorLine > displayedLines.length)
+        continue
+      states.set(comment.id, anchorLine > allLines.length)
+    }
+    draftCommentsStore.reportOverlayAnchors(overlayKey, states)
+  })
+
   const renderAnnotationSlot = (slotName: string): JSX.Element => renderInlineAnnotationSlot({
     slotName,
-    workerId: () => props.workerId,
+    workerId: () => comments?.workerId(),
     comments: () => lineDraftsBySlot().map.get(slotName) ?? [],
-    highlightedCommentId: () => props.highlightedCommentId,
-    disabled: () => props.commentsDisabled,
-    activeComposer: () => props.activeComposer,
+    highlightedCommentId: () => comments?.highlightedCommentId?.(),
+    disabled: () => comments?.disabled?.(),
+    activeComposer: () => comments?.activeLinesComposer?.(),
     composerSlot: () => lineDraftsBySlot().composerSlot,
   })
+
+  const resolveLineCommentTarget = createFileLinesCommentTargetResolver(() =>
+    comments?.fileAnchorMeta?.() ?? { filePath: props.filePath, workingDir: '', diffBase: 'working' },
+  )
 
   return (
     <div
@@ -341,6 +374,7 @@ export function TextFileView(props: {
         destination={props.selectionDestination}
         sourceFilePath={props.filePath}
         selectedLineExcerpt={selectedLineExcerpt()}
+        resolveCommentTarget={resolveLineCommentTarget}
         onSelectionActiveChange={setTextSelectionActive}
       >
         <ReadResultView

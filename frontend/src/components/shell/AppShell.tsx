@@ -128,6 +128,7 @@ import { createBrowserTabIdentity } from '~/lib/browserTabIdentity'
 import { createCheckoutDiscovery } from '~/lib/checkoutDiscovery'
 import { hasWorkspaceDesktopChrome } from '~/lib/desktopChrome'
 import { attachDismissSoftKeyboardOnTap } from '~/lib/dismissSoftKeyboardOnTap'
+import { resolveFileAnchorJump } from '~/lib/draftCommentFileAnchor'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
@@ -136,7 +137,6 @@ import { canNotifyOnTabCompletion, canParentTab, getLayoutBridge, ordinaryTabRec
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from '~/lib/pageTitle'
-import { cleanPath, detectFlavor, isAbsolute, join, pathEq } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
@@ -4265,39 +4265,25 @@ export const AppShell: Component = () => {
     const nonce = ++draftJumpNonce
 
     if (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') {
-      const resolveWorkingDir = (): string => {
-        if (target.value.workingDir)
-          return target.value.workingDir
-        if (comment.repoRoot) {
-          const wsTabs = tabView.forWorkspace(workspaceId)
-          let fallbackWorktree: string | undefined
-          for (const tab of wsTabs) {
-            if (tab.workerId !== workerId)
-              continue
-            const candidateDir = tabGitToplevelForKey(tab, repoGitStore) || tab.workingDir || ''
-            if (!candidateDir)
-              continue
-            const candidateFlavor = detectFlavor(candidateDir)
-            const git = repoGitStore.get(repoKey(workerId, candidateDir))
-            const rootToCompare = git?.repoRoot || candidateDir
-            if (!pathEq(cleanPath(rootToCompare, candidateFlavor), cleanPath(comment.repoRoot, candidateFlavor), candidateFlavor))
-              continue
-            if (!comment.branchName || git?.branch === comment.branchName)
-              return candidateDir
-            fallbackWorktree ??= candidateDir
-          }
-          if (fallbackWorktree)
-            return fallbackWorktree
-        }
-        return comment.repoRoot || ''
-      }
+      const openCheckouts = tabView.forWorkspace(workspaceId)
+        .filter(tab => tab.workerId === workerId)
+        .map((tab) => {
+          const dir = tabGitToplevelForKey(tab, repoGitStore) || tab.workingDir || ''
+          if (!dir)
+            return undefined
+          const key = repoKey(workerId, dir)
+          const git = repoGitStore.get(key)
+          const branch = git?.branch || undefined
+          return { dir, repoRoot: git?.repoRoot || undefined, branch }
+        })
+        .filter((c): c is NonNullable<typeof c> => c !== undefined)
 
-      const workingDir = resolveWorkingDir()
-      const rawFilePath = target.value.filePath
-      const flavor = detectFlavor(workingDir || rawFilePath)
-      const absPath = isAbsolute(rawFilePath, flavor) || !workingDir
-        ? rawFilePath
-        : join([workingDir, rawFilePath], flavor)
+      const resolved = resolveFileAnchorJump(comment, openCheckouts)
+      if (!resolved.ok) {
+        showWarnToast('Cannot open comment', { message: resolved.reason })
+        return
+      }
+      const { workingDir, absoluteFilePath: absPath } = resolved
       setActiveDraftCommentJump({ workerId, resolvedFilePath: absPath, comment, nonce })
 
       if (target.case === 'fileDiff') {

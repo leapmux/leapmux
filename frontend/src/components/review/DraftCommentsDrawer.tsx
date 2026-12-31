@@ -22,6 +22,7 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { isPillOptions } from '~/components/common/pillOptions'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
+import { fileAnchorGroupScope } from '~/lib/draftCommentFileAnchor'
 import { pluralize } from '~/lib/plural'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
@@ -67,15 +68,23 @@ function kindBadgeLabel(entry: WorkspaceDraftComment): string {
   }
 }
 
-function groupInfoOf(entry: WorkspaceDraftComment): { key: string, title: string, category: Exclude<DraftSourceCategory, 'all'> } {
+function groupInfoOf(entry: WorkspaceDraftComment): {
+  key: string
+  title: string
+  scopeLabel?: string | undefined
+  category: Exclude<DraftSourceCategory, 'all'>
+} {
+  const fileScope = fileAnchorGroupScope(entry.workerId, entry.comment)
+  if (fileScope) {
+    return {
+      key: fileScope.key,
+      title: fileScope.title,
+      scopeLabel: fileScope.scopeLabel,
+      category: 'files',
+    }
+  }
   const target = entry.comment.anchor?.target
   switch (target?.case) {
-    case 'fileDiff':
-      return { key: `file:${entry.workerId}:${target.value.filePath}`, title: target.value.filePath, category: 'files' }
-    case 'fileLines':
-      return { key: `file:${entry.workerId}:${target.value.filePath}`, title: target.value.filePath, category: 'files' }
-    case 'fileQuote':
-      return { key: `file:${entry.workerId}:${target.value.filePath}`, title: target.value.filePath, category: 'files' }
     case 'artifact':
       return {
         key: `artifact:${entry.workerId}:${target.value.artifactId}:${target.value.artifactRevisionId}`,
@@ -205,7 +214,13 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
   const groupedDrafts = createMemo(() => {
     if (!props.open)
       return []
-    const groups = new Map<string, { key: string, title: string, category: Exclude<DraftSourceCategory, 'all'>, items: WorkspaceDraftComment[] }>()
+    const groups = new Map<string, {
+      key: string
+      title: string
+      scopeLabel?: string | undefined
+      category: Exclude<DraftSourceCategory, 'all'>
+      items: WorkspaceDraftComment[]
+    }>()
     for (const entry of filteredDrafts()) {
       const info = groupInfoOf(entry)
       const existing = groups.get(info.key)
@@ -216,7 +231,17 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
         groups.set(info.key, { ...info, items: [entry] })
       }
     }
-    return [...groups.values()]
+    const list = [...groups.values()]
+    const fileTitleCounts = new Map<string, number>()
+    for (const g of list) {
+      if (g.category === 'files')
+        fileTitleCounts.set(g.title, (fileTitleCounts.get(g.title) ?? 0) + 1)
+    }
+    return list.map(g => (
+      g.category === 'files' && g.scopeLabel && (fileTitleCounts.get(g.title) ?? 0) > 1
+        ? { ...g, title: `${g.title} · ${g.scopeLabel}` }
+        : g
+    ))
   })
 
   const resolvedTarget = createMemo(() => (props.open ? draftComments?.resolvedTargetAgent() : undefined))

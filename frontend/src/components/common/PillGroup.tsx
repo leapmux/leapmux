@@ -53,6 +53,7 @@ function PillOption(props: {
   state: PillOptionState
   separated: boolean
   small: boolean
+  xs: boolean
   label: string
   icon?: LucideIcon | undefined
   showLabel?: boolean | undefined
@@ -104,8 +105,10 @@ function PillOption(props: {
           && props.selectionSettled,
         [styles.pillOptionDimmed]: optionRefused() && !props.selected,
         [styles.pillOptionSeparated]: props.separated,
-        [styles.pillOptionSmall]: props.small,
-        [styles.pillOptionSmallIcon]: props.small && iconOnly(),
+        [styles.pillOptionSmall]: props.small && !props.xs,
+        [styles.pillOptionSmallIcon]: props.small && !props.xs && iconOnly(),
+        [styles.pillOptionXs]: props.xs,
+        [styles.pillOptionXsIcon]: props.xs && iconOnly(),
         [styles.pillOptionUnavailable]: optionRefused(),
       }}
       role="radio"
@@ -162,6 +165,8 @@ export function PillGroup<K>(props: {
   disabled?: boolean
   /** Draw the group at the shared compact-control metrics. */
   small?: boolean
+  /** Draw the group at extra-compact metrics for tight headers (24px total height). */
+  xs?: boolean
   /** Use a quiet neutral selection fill instead of the primary accent fill. */
   subtle?: boolean
   /** Explanation that assistive technology associates with the radio group. */
@@ -446,8 +451,10 @@ export function PillGroup<K>(props: {
                         class={styles.selectionLabel}
                         classList={{
                           [styles.pillOptionSeparated]: index() > 0,
-                          [styles.pillOptionSmall]: props.small === true,
-                          [styles.pillOptionSmallIcon]: props.small === true && isIconOnlyPill(option().icon, option().showLabel),
+                          [styles.pillOptionSmall]: props.small === true && props.xs !== true,
+                          [styles.pillOptionSmallIcon]: props.small === true && props.xs !== true && isIconOnlyPill(option().icon, option().showLabel),
+                          [styles.pillOptionXs]: props.xs === true,
+                          [styles.pillOptionXsIcon]: props.xs === true && isIconOnlyPill(option().icon, option().showLabel),
                         }}
                         data-label={option().label}
                       >
@@ -477,6 +484,7 @@ export function PillGroup<K>(props: {
                 state={stateFor(option())}
                 separated={index() > 0}
                 small={props.small === true}
+                xs={props.xs === true}
                 label={option().label}
                 icon={option().icon}
                 showLabel={option().showLabel}

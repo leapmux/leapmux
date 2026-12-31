@@ -7,6 +7,8 @@ package reviewmessage
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strconv"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 )
 
 // Part describes the 1-based position of a chunk when an oversized review send
@@ -258,6 +261,54 @@ func FormatMessage(comments []*leapmuxv1.ReviewDraftComment, part Part) string {
 		parts = append(parts, formatCommentBlock(comment))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// InputIDCount is how many idempotency input IDs a review chunk offers.
+// The second serves a message that somebody removed from the agent queue,
+// and the third a repetition of that.
+const InputIDCount = 3
+
+// DeriveInputIDs derives InputIDCount deterministic 48-char input IDs for a
+// compiled review chunk. Both single-Worker claims (Go) and multi-Worker browser
+// sends (TypeScript) use this exact formula over:
+//
+//	(agentID, sorted comment IDs, compiled message, canonical attachment tuples, attempt index)
+//
+// Including sorted comment IDs prevents newly created comments whose text happens
+// to match an earlier deleted review from being silently deduplicated by inputqueue.
+func DeriveInputIDs(agentID string, part Part, comments []*leapmuxv1.ReviewDraftComment) []string {
+	sorted := slices.Clone(comments)
+	SortComments(sorted)
+	message := FormatMessage(sorted, part)
+
+	sortedIDs := make([]string, len(sorted))
+	attCount := 0
+	for i, c := range sorted {
+		sortedIDs[i] = c.GetId()
+		attCount += len(c.GetAttachments())
+	}
+	slices.Sort(sortedIDs)
+
+	parts := make([]string, 0, 4+len(sortedIDs)+3*attCount+1)
+	parts = append(parts, agentID, strconv.Itoa(len(sortedIDs)))
+	parts = append(parts, sortedIDs...)
+	parts = append(parts, message, strconv.Itoa(attCount))
+	for _, c := range sorted {
+		for _, att := range c.GetAttachments() {
+			sum := sha256.Sum256(att.GetData())
+			parts = append(parts,
+				att.GetFilename(),
+				att.GetMimeType(),
+				hex.EncodeToString(sum[:]),
+			)
+		}
+	}
+
+	inputIDs := make([]string, InputIDCount)
+	for i := range inputIDs {
+		inputIDs[i] = id.Derive("leapmux review message", append(slices.Clone(parts), strconv.Itoa(i+1))...)
+	}
+	return inputIDs
 }
 
 // AttachmentBytes returns the total byte size of all attachments on comment,

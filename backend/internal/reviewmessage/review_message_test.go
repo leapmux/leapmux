@@ -22,11 +22,13 @@ func TestReviewMessage_Conformance(t *testing.T) {
 
 	var corpus struct {
 		Cases []struct {
-			Name      string            `json:"name"`
-			PartIndex int               `json:"part_index"`
-			PartCount int               `json:"part_count"`
-			Comments  []json.RawMessage `json:"comments"`
-			Message   string            `json:"message"`
+			Name            string            `json:"name"`
+			PartIndex       int               `json:"part_index"`
+			PartCount       int               `json:"part_count"`
+			Comments        []json.RawMessage `json:"comments"`
+			Message         string            `json:"message"`
+			InputIDsAgentID string            `json:"input_ids_agent_id"`
+			InputIDs        []string          `json:"input_ids"`
 		} `json:"cases"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &corpus))
@@ -42,12 +44,16 @@ func TestReviewMessage_Conformance(t *testing.T) {
 				comments[i] = c
 			}
 			first := comments[0].GetId()
-			got := reviewmessage.FormatMessage(comments, reviewmessage.Part{
+			part := reviewmessage.Part{
 				Index: tc.PartIndex,
 				Count: tc.PartCount,
-			})
+			}
+			got := reviewmessage.FormatMessage(comments, part)
 			assert.Equal(t, tc.Message, got)
 			assert.Equal(t, first, comments[0].GetId(), "FormatMessage must not mutate the input slice order")
+			if tc.InputIDsAgentID != "" {
+				assert.Equal(t, tc.InputIDs, reviewmessage.DeriveInputIDs(tc.InputIDsAgentID, part, comments))
+			}
 		})
 	}
 }

@@ -1,10 +1,12 @@
 import type { Accessor, JSX } from 'solid-js'
+import type { FileCommentAnchorMeta } from './fileCommentTargets'
 import type { FileAttachment } from '~/components/chat/attachments'
-import type { SelectionCommentTarget } from '~/components/common/selectionComment'
+import type { SelectionCommentTarget, SelectionCommentTargetOf } from '~/components/common/selectionComment'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
-import { createMemo, Show } from 'solid-js'
+import { createMemo, Show, useContext } from 'solid-js'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { InlineCommentSlotGroup, InlineNewCommentCard } from '~/components/review/InlineCommentAnnotation'
+import { createStableContext } from '~/lib/createStableContext'
 
 /**
  * Stable inline composer descriptor shared by `TextFileView` and `VersionDiffView`.
@@ -25,8 +27,26 @@ export interface InlineComposerState<T extends SelectionCommentTarget = Selectio
   readonly onCancel: () => void
 }
 
-export type InlineDiffComposerState = InlineComposerState<Extract<SelectionCommentTarget, { kind: 'file_diff' }>>
-export type InlineLinesComposerState = InlineComposerState<Extract<SelectionCommentTarget, { kind: 'file_lines' }>>
+export type InlineDiffComposerState = InlineComposerState<SelectionCommentTargetOf<'fileDiff'>>
+export type InlineLinesComposerState = InlineComposerState<SelectionCommentTargetOf<'fileLines'>>
+
+/** Reactive draft-comment state provided once by `FileViewer` and consumed by leaf views. */
+export interface FileViewerComments {
+  readonly workerId: Accessor<string | undefined>
+  readonly draftComments: Accessor<readonly ReviewDraftComment[]>
+  readonly activeDiffBase?: Accessor<string | undefined>
+  readonly fileAnchorMeta?: Accessor<FileCommentAnchorMeta>
+  readonly activeLinesComposer?: Accessor<InlineLinesComposerState | undefined>
+  readonly activeDiffComposer?: Accessor<InlineDiffComposerState | undefined>
+  readonly pendingQuoteTarget?: Accessor<SelectionCommentTargetOf<'fileQuote'> | undefined>
+  readonly onSaveQuoteComment?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
+  readonly onCancelQuoteComment?: (() => void) | undefined
+  readonly highlightedCommentId?: Accessor<string | undefined>
+  readonly onHighlightedCommentHandled?: (() => void) | undefined
+  readonly disabled?: Accessor<boolean | undefined>
+}
+
+export const FileViewerCommentsContext = createStableContext<FileViewerComments | undefined>('fileviewer/comments')
 
 /** Renders one Pierre inline annotation slot containing saved comments and an optional new-comment composer. */
 export function renderInlineAnnotationSlot<T extends SelectionCommentTarget>(opts: {
@@ -67,38 +87,31 @@ export function renderInlineAnnotationSlot<T extends SelectionCommentTarget>(opt
 
 export interface FileQuoteOverlayProps {
   container: Accessor<HTMLElement | undefined>
-  workerId?: string | undefined
-  draftComments?: readonly ReviewDraftComment[] | undefined
   contentVersion: Accessor<number>
   contentReady: Accessor<boolean>
-  pendingQuoteTarget?: Extract<SelectionCommentTarget, { kind: 'file_quote' }> | undefined
-  onSaveQuoteComment?: ((body: string, attachments: readonly FileAttachment[]) => Promise<boolean>) | undefined
-  onCancelQuoteComment?: (() => void) | undefined
-  highlightedCommentId?: string | undefined
-  onHighlightedCommentHandled?: (() => void) | undefined
-  commentsDisabled?: boolean | undefined
 }
 
 /** Shared `FloatingCommentOverlay` wrapper for rendered file surfaces (`HtmlFileView`, `MarkdownFileView`). */
 export function FileQuoteOverlay(props: FileQuoteOverlayProps): JSX.Element {
+  const comments = useContext(FileViewerCommentsContext)
   const quoteDrafts = createMemo(() =>
-    (props.draftComments ?? []).filter(c => c.anchor?.target.case === 'fileQuote'),
+    (comments?.draftComments() ?? []).filter(c => c.anchor?.target.case === 'fileQuote'),
   )
 
   return (
-    <Show when={quoteDrafts().length > 0 || props.pendingQuoteTarget !== undefined}>
+    <Show when={quoteDrafts().length > 0 || comments?.pendingQuoteTarget?.() !== undefined}>
       <FloatingCommentOverlay
         container={props.container}
-        workerId={() => props.workerId ?? ''}
+        workerId={() => comments?.workerId() ?? ''}
         comments={quoteDrafts}
         contentVersion={props.contentVersion}
         contentReady={props.contentReady}
-        pendingTarget={() => props.pendingQuoteTarget}
-        onSavePending={props.onSaveQuoteComment}
-        onCancelPending={props.onCancelQuoteComment}
-        focusedCommentId={() => props.highlightedCommentId}
-        onFocusedCommentHandled={props.onHighlightedCommentHandled}
-        disabled={props.commentsDisabled}
+        pendingTarget={() => comments?.pendingQuoteTarget?.()}
+        onSavePending={comments?.onSaveQuoteComment}
+        onCancelPending={comments?.onCancelQuoteComment}
+        focusedCommentId={() => comments?.highlightedCommentId?.()}
+        onFocusedCommentHandled={comments?.onHighlightedCommentHandled}
+        disabled={comments?.disabled?.()}
       />
     </Show>
   )

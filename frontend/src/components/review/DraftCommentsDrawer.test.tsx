@@ -317,4 +317,49 @@ describe('DraftCommentsDrawer', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledOnce()
   })
+
+  it('disambiguates colliding relative file paths across different repositories or branches', () => {
+    const a = create(ReviewDraftCommentSchema, {
+      id: 'c-repo-a',
+      workspaceId: 'ws-1',
+      repoRoot: '/repo-a',
+      branchName: 'feat-1',
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: { filePath: 'README.md', workingDir: '/repo-a', side: ReviewCommentSide.NEW, newStartLine: 1, newEndLine: 1 },
+        },
+      },
+      body: 'Comment on repo A',
+    })
+    const b = create(ReviewDraftCommentSchema, {
+      id: 'c-repo-b',
+      workspaceId: 'ws-1',
+      repoRoot: '/repo-b',
+      branchName: 'feat-2',
+      anchor: {
+        target: {
+          case: 'fileDiff',
+          value: { filePath: 'README.md', workingDir: '/repo-b', side: ReviewCommentSide.NEW, newStartLine: 2, newEndLine: 2 },
+        },
+      },
+      body: 'Comment on repo B',
+    })
+    const { store, setList } = makeFakeStore()
+    setList([
+      { workerId: 'w-1', comment: a },
+      { workerId: 'w-1', comment: b },
+    ])
+
+    render(() => (
+      <PreferencesProvider>
+        <DraftCommentsContext.Provider value={store}>
+          <DraftCommentsDrawer open workspaceId="ws-1" onClose={vi.fn()} onJump={vi.fn()} />
+        </DraftCommentsContext.Provider>
+      </PreferencesProvider>
+    ))
+
+    expect(screen.getByText('README.md · repo-a · feat-1')).toBeInTheDocument()
+    expect(screen.getByText('README.md · repo-b · feat-2')).toBeInTheDocument()
+  })
 })

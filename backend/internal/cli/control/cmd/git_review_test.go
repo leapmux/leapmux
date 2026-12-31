@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,6 +70,7 @@ type reviewWorker struct {
 	inputAttempts    int
 	loseInputAnswers int
 	onInput          func()
+	onMark           func(path string)
 	// editsAfterList changes files after the next list of the branch.
 	editsAfterList map[string]string
 
@@ -197,6 +200,11 @@ func (w *reviewWorker) DispatchWith(_ context.Context, _ channel.Caller, req *le
 	case leapmuxv1connect.WorkerGitServiceMarkFileReviewedProcedure:
 		in := &leapmuxv1.MarkFileReviewedRequest{}
 		decode(in)
+		if onMark := w.onMark; onMark != nil {
+			w.mu.Unlock()
+			onMark(in.GetPath())
+			w.mu.Lock()
+		}
 		if refused() {
 			return
 		}
@@ -439,7 +447,69 @@ func TestGitReviewMark_SendsTheContentThatTheFileHasNow(t *testing.T) {
 		assert.True(t, request.GetReviewed())
 		sent = append(sent, request.GetPath()+" "+request.GetExpectedBlobOid())
 	}
-	assert.Equal(t, []string{"/repo/src/a.go oid:a\n", "/repo/src/b.go oid:b\n", "/repo/c.go oid:c\n", "/repo/gone/old.go "}, sent, "a deleted file has no blob")
+	assert.ElementsMatch(t, []string{"/repo/src/a.go oid:a\n", "/repo/src/b.go oid:b\n", "/repo/c.go oid:c\n", "/repo/gone/old.go "}, sent, "a deleted file has no blob")
+}
+
+func TestGitReviewMark_FansOutConcurrentlyAndPreservesOrder(t *testing.T) {
+	t.Run("mark", func(t *testing.T) {
+		w := newReviewWorker()
+		total := detailFanoutLimit + 2
+		args := make([]string, 0, total+1)
+		args = append(args, "mark")
+		expected := make([]any, 0, total)
+		for i := range total {
+			name := fmt.Sprintf("f%02d.go", i)
+			w.working[name] = fmt.Sprintf("content-%d\n", i)
+			args = append(args, name)
+			expected = append(expected, map[string]any{"path": name, "viewed": true})
+		}
+
+		var inFlight, maxInFlight atomic.Int32
+		secondEntered := make(chan struct{})
+		var closeOnce sync.Once
+		w.onMark = func(path string) {
+			cur := inFlight.Add(1)
+			for {
+				prev := maxInFlight.Load()
+				if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			defer inFlight.Add(-1)
+			if cur >= 2 {
+				closeOnce.Do(func() { close(secondEntered) })
+			}
+			if path == "/repo/f00.go" {
+				// Wait for a concurrent sibling RPC (with a short cap so sequential execution fails cleanly).
+				select {
+				case <-secondEntered:
+				case <-time.After(150 * time.Millisecond):
+				}
+			}
+		}
+		startReviewWorker(t, w)
+
+		data := runReview(t, args...).Data(t)
+		assert.GreaterOrEqual(t, int(maxInFlight.Load()), 2, "mark should fan out RPCs concurrently")
+		assert.LessOrEqual(t, int(maxInFlight.Load()), detailFanoutLimit, "mark fanout must stay capped at detailFanoutLimit")
+		assert.Equal(t, expected, data["files"], "output order must match CLI argument order")
+	})
+
+	t.Run("unmark_partial_failure_preserves_first_error_order", func(t *testing.T) {
+		w := newReviewWorker()
+		w.working["ok.go"] = "ok\n"
+		startReviewWorker(t, w)
+
+		// Both "../bad1.go" (InvalidArgument) and "missing" work with concurrent unmark;
+		// verify failure order and exit code always reflect CLI argument order.
+		out := runReview(t, "unmark", "../outside.go", "ok.go", ".")
+		assert.Equal(t, cli.ExitUsage, out.Code)
+		assert.Contains(t, out.Stdout, `"path":"ok.go"`)
+		idxFirst := strings.Index(out.Stderr, "../outside.go")
+		idxSecond := strings.Index(out.Stderr, ". is not a file")
+		require.GreaterOrEqual(t, idxFirst, 0)
+		require.Greater(t, idxSecond, idxFirst)
+	})
 }
 
 func TestGitReviewMark_GoesOnAfterAFailure(t *testing.T) {
