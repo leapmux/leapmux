@@ -43,8 +43,8 @@ LEFT JOIN agents AS a ON a.id = r.agent_id
 WHERE automation.owner_user_id = sqlc.arg(owner_user_id)
   AND automation.hub_url = sqlc.arg(hub_url)
   AND (r.ended_at >= sqlc.arg(since) OR r.started_at >= sqlc.arg(since))
-  AND (sqlc.arg(workspace_id) = '' OR automation.workspace_id = sqlc.arg(workspace_id)
-       OR a.workspace_id = sqlc.arg(workspace_id))
+  AND (CAST(sqlc.arg(workspace_id) AS TEXT) = '' OR automation.workspace_id = CAST(sqlc.arg(workspace_id) AS TEXT)
+       OR a.workspace_id = CAST(sqlc.arg(workspace_id) AS TEXT))
 ORDER BY COALESCE(r.ended_at, r.started_at) DESC, r.id ASC;
 
 -- name: ListDigestAgents :many
@@ -60,5 +60,5 @@ WITH RECURSIVE owned_agents(id, workspace_id) AS (
 )
 SELECT sqlc.embed(a), CAST(o.workspace_id AS TEXT) AS effective_workspace
 FROM owned_agents AS o JOIN agents AS a ON a.id = o.id
-WHERE (sqlc.arg(workspace_id) = '' OR o.workspace_id = sqlc.arg(workspace_id))
+WHERE (CAST(sqlc.arg(workspace_id) AS TEXT) = '' OR o.workspace_id = CAST(sqlc.arg(workspace_id) AS TEXT))
 ORDER BY a.id;
