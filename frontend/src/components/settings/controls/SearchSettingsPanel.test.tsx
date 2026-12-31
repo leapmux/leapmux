@@ -270,4 +270,60 @@ describe('SearchSettingsPanel', () => {
     expect(getByTestId('search-rebuild-w1')).toBeTruthy()
     expect(getByTestId('search-worker-card-w1').textContent).toContain('Up to date')
   })
+
+  it('tracks busy state independently per Worker so actions on one Worker do not block another (HANDOFF-50)', async () => {
+    const domains = [
+      create(SearchIndexDomainStatusSchema, {
+        domain: SearchDomain.CHAT,
+        state: SearchIndexState.READY,
+        docCount: 50n,
+        diskBytes: 1024n * 1024n,
+        progressPercent: 100,
+      }),
+    ]
+    let resolveW1!: (val: ReturnType<typeof create<typeof ManageSearchIndexResponseSchema>>) => void
+    const w1Pending = new Promise<ReturnType<typeof create<typeof ManageSearchIndexResponseSchema>>>((resolve) => {
+      resolveW1 = resolve
+    })
+    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { domains }))
+    const manageIndexFn = vi.fn(async (workerId: string) => {
+      if (workerId === 'w1')
+        return await w1Pending
+      return create(ManageSearchIndexResponseSchema, { domains })
+    })
+
+    const { getByTestId } = render(() => (
+      <SearchSettingsPanel
+        workers={[
+          { id: 'w1', name: 'mac-mini' },
+          { id: 'w2', name: 'linux-box' },
+        ]}
+        getStatusFn={getStatusFn}
+        manageIndexFn={manageIndexFn}
+      />
+    ))
+
+    await waitFor(() => {
+      expect(getByTestId('search-rebuild-w1')).toBeTruthy()
+      expect(getByTestId('search-toggle-pause-w2')).toBeTruthy()
+    })
+
+    fireEvent.click(getByTestId('search-rebuild-w1'))
+    await waitFor(() => {
+      expect((getByTestId('search-rebuild-w1') as HTMLButtonElement).disabled).toBe(true)
+    })
+    // Worker w2 remains enabled while w1's rebuild is in flight.
+    expect((getByTestId('search-toggle-pause-w2') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(getByTestId('search-toggle-pause-w2'))
+    await waitFor(() => {
+      expect(manageIndexFn).toHaveBeenCalledWith('w2', expect.objectContaining({
+        action: SearchIndexAction.PAUSE,
+      }))
+    })
+
+    resolveW1(create(ManageSearchIndexResponseSchema, { domains }))
+    await waitFor(() => {
+      expect((getByTestId('search-rebuild-w1') as HTMLButtonElement).disabled).toBe(false)
+    })
+  })
 })

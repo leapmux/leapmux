@@ -26,6 +26,7 @@ import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest } from 
 import { createSearchStore } from '~/stores/search.store'
 import { makeMessage, rawContent } from '~/test-support/messageFactory'
 import { DockedSearchPanel } from './DockedSearchPanel'
+import { GlobalSearchDialog } from './GlobalSearchDialog'
 import { SearchExperience } from './SearchExperience'
 
 const getAgentMessagesMock = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ messages: AgentChatMessage[] }>>(async () => ({ messages: [] })))
@@ -778,5 +779,85 @@ describe('SearchExperience and DockedSearchPanel', () => {
       )
       expect(view.getByTestId('search-preview-pane').textContent).toContain('Predecessor attempt transcript context')
     })
+  })
+
+  it('keeps GlobalSearchDialog open on non-openable closed chat hits and closes on Escape (SCAN-33, WRAPPERS-13)', async () => {
+    const onOpenHit = vi.fn()
+    const onClose = vi.fn()
+    const closedChatHit = create(SearchHitSchema, {
+      domain: SearchDomain.CHAT,
+      hitId: 'chat:closed-1:9',
+      workerId: 'w1',
+      title: 'Archived thread',
+      isClosed: true,
+      snippet: [create(SearchTextSegmentSchema, { text: 'closedNeedle', matched: true })],
+      target: {
+        case: 'chat',
+        value: create(ChatHitTargetSchema, { agentId: 'closed-1', seq: 9n, messageId: 'm-9' }),
+      },
+    })
+    const store = createSearchStore({
+      debounceMs: 0,
+      getContext: () => ({
+        activeWorkspaceId: 'ws-1',
+        activeWorkingDir: '/repo',
+        onlineWorkerIds: ['w1'],
+        offlineWorkerIds: [],
+        workspaceRootsByWorker: new Map(),
+      }),
+      transport: {
+        streamTranscripts: async () => makeStream([
+          create(SearchStreamEventSchema, { event: { case: 'hits', value: create(SearchHitsBatchSchema, { hits: [closedChatHit] }) } }),
+          create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+        ]),
+        streamCode: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamArtifacts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamMemory: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamReviews: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamAutomations: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+      },
+    })
+
+    const view = render(() => (
+      <GlobalSearchDialog open store={store} onOpenHit={onOpenHit} onClose={onClose} />
+    ))
+
+    fireEvent.input(view.getByTestId('global-search-input'), { target: { value: 'closedNeedle' } })
+    await waitFor(() => {
+      expect(view.getByTestId('search-result-row')).toBeTruthy()
+    })
+
+    // Pressing Enter on a non-openable closed chat hit must NOT call onOpenHit or close the dialog.
+    fireEvent.keyDown(view.getByTestId('search-experience-dialog'), { key: 'Enter' })
+    expect(onOpenHit).not.toHaveBeenCalled()
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Pressing Escape inside SearchExperience invokes onClose cleanly.
+    fireEvent.keyDown(view.getByTestId('search-experience-dialog'), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('cleans up DockedSearchPanel resize listeners on pointercancel and unmount (TRAPS-10)', () => {
+    const store = createSearchStore({ debounceMs: 0 })
+    store.openDocked()
+    const initialWidth = store.dockedWidth()
+    const view = render(() => <DockedSearchPanel store={store} onOpenHit={() => {}} />)
+
+    const handle = view.getByRole('separator', { name: 'Resize Search panel' })
+    fireEvent.pointerDown(handle, { clientX: 500 })
+    fireEvent.pointerMove(window, { clientX: 460 })
+    const resizedWidth = store.dockedWidth()
+    expect(resizedWidth).toBeGreaterThan(initialWidth)
+
+    // pointercancel stops tracking further moves.
+    fireEvent.pointerCancel(window)
+    fireEvent.pointerMove(window, { clientX: 300 })
+    expect(store.dockedWidth()).toBe(resizedWidth)
+
+    // Unmounting mid-drag also removes window listeners cleanly.
+    fireEvent.pointerDown(handle, { clientX: 500 })
+    view.unmount()
+    fireEvent.pointerMove(window, { clientX: 200 })
+    expect(store.dockedWidth()).toBe(resizedWidth)
   })
 })

@@ -2,7 +2,7 @@ import type { MessageContextResolver } from './messageContextResolver'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { For } from 'solid-js'
+import { For, onMount } from 'solid-js'
 import { afterEach, expect, it, vi } from 'vitest'
 import { workerAgent } from '~/api/workerRpc'
 import { AgentProvider, ListAgentMessagesResponseSchema, MessagePageAnchor } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -12,19 +12,33 @@ import { makeMessage, makeTranscriptMessage } from '~/test-support/messageFactor
 import { PreviousAttemptDialog } from './PreviousAttemptDialog'
 import './providers/commandcode/plugin'
 
+const revealSearchMatchMock = vi.hoisted(() => vi.fn())
+
 vi.mock('./ChatView', () => ({
-  ChatView: (props: { messages: AgentChatMessage[], messageContext?: MessageContextResolver }) => (
-    <ol aria-label="Transcript">
-      <For each={props.messages}>
-        {message => (
-          <li data-related-request={props.messageContext?.request(messageSpanIdentity(message))?.message.id}>{message.id}</li>
-        )}
-      </For>
-    </ol>
-  ),
+  ChatView: (props: {
+    messages: AgentChatMessage[]
+    messageContext?: MessageContextResolver
+    onScrollApiReady?: (api: { revealSearchMatch: (...args: unknown[]) => void }) => void
+  }) => {
+    onMount(() => {
+      props.onScrollApiReady?.({ revealSearchMatch: revealSearchMatchMock })
+    })
+    return (
+      <ol aria-label="Transcript">
+        <For each={props.messages}>
+          {message => (
+            <li data-related-request={props.messageContext?.request(messageSpanIdentity(message))?.message.id}>{message.id}</li>
+          )}
+        </For>
+      </ol>
+    )
+  },
 }))
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  revealSearchMatchMock.mockReset()
+})
 
 it('keeps the exact attempt and the older cursor when retrying a failed page', async () => {
   const latest = create(ListAgentMessagesResponseSchema, {
@@ -87,4 +101,36 @@ it('aborts a pending historical request when the view closes', () => {
   expect(signal?.aborted).toBe(false)
   removed()
   expect(signal?.aborted).toBe(true)
+})
+
+it('loads around targetSeq, preserves the cursor on initial retry, and reveals the matched message', async () => {
+  const targeted = create(ListAgentMessagesResponseSchema, {
+    messages: [makeMessage({ id: 'Target message', seq: 42n })],
+    hasMore: true,
+  })
+  const list = vi.spyOn(workerAgent, 'listAgentMessages')
+    .mockRejectedValueOnce(new Error('temporary disconnect'))
+    .mockResolvedValueOnce(targeted)
+
+  render(() => (
+    <PreviousAttemptDialog
+      agentId="source"
+      workerId="worker"
+      targetSeq={42n}
+      targetMessageId="Target message"
+      targetPartId="part-1"
+      highlightQuery="retryDelay"
+      onClose={() => {}}
+    />
+  ))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the previous transcript.')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+  await screen.findByText('Target message')
+
+  expect(list.mock.calls.map(([workerId, request]) => [workerId, request.agentId, request.historicalAttempt, request.anchor, request.cursorSeq])).toEqual([
+    ['worker', 'source', true, MessagePageAnchor.BEFORE, 43n],
+    ['worker', 'source', true, MessagePageAnchor.BEFORE, 43n],
+  ])
+  expect(revealSearchMatchMock).toHaveBeenCalledWith(42n, 'Target message', 'part-1', 'retryDelay')
 })

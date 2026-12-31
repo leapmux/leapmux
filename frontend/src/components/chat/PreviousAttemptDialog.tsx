@@ -31,7 +31,7 @@ export function PreviousAttemptDialog(props: {
   const [agentId, workerId] = untrack(() => [props.agentId, props.workerId] as const)
   const [transcript, setTranscript] = createSignal<TranscriptWindow>()
   const [loading, setLoading] = createSignal<MessagePageAnchor>()
-  const [failed, setFailed] = createSignal<MessagePageAnchor>()
+  const [failed, setFailed] = createSignal<{ anchor: MessagePageAnchor, cursorSeq?: bigint | undefined }>()
   const [chatApi, setChatApi] = createSignal<ChatScrollApi | undefined>(undefined)
   let revealApplied = false
   const history = createChatStore()
@@ -117,7 +117,7 @@ export function PreviousAttemptDialog(props: {
     }
     catch {
       if (!signal.aborted)
-        setFailed(anchor)
+        setFailed({ anchor, cursorSeq: explicitCursorSeq })
       return false
     }
     finally {
@@ -151,10 +151,10 @@ export function PreviousAttemptDialog(props: {
   return (
     <Dialog title="Previous Attempt" tall wide onClose={props.onClose} data-testid="previous-attempt-dialog">
       <Show when={failed()}>
-        {anchor => (
+        {failure => (
           <div class={css.controls}>
             <p role="alert">Could not load the previous transcript.</p>
-            <button type="button" class="outline" onClick={() => void load(anchor())}>Retry</button>
+            <button type="button" class="outline" onClick={() => void load(failure().anchor, undefined, failure().cursorSeq)}>Retry</button>
           </div>
         )}
       </Show>

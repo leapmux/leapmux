@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { filterValues, hasFilterValue, hasIsFilter, parseSearchQuery } from './queryParser'
+import { filterValues, hasFilterValue, hasIsFilter, negatedFilterValues, parseSearchQuery, validateSearchRegex } from './queryParser'
 
 interface ConformanceCase {
   name: string
@@ -45,10 +45,22 @@ describe('parseSearchQuery', () => {
   })
 
   it('exposes filter helper predicates cleanly', () => {
-    const parsed = parseSearchQuery('is:closed versions:all type:chat type:code -is:archived')
+    const parsed = parseSearchQuery('is:closed versions:all type:chat type:code -is:archived -ext:lock')
     expect(hasIsFilter(parsed, 'closed')).toBe(true)
     expect(hasIsFilter(parsed, 'archived')).toBe(false)
     expect(hasFilterValue(parsed, 'versions', 'all')).toBe(true)
     expect(filterValues(parsed, 'type')).toEqual(['chat', 'code'])
+    expect(negatedFilterValues(parsed, 'ext')).toEqual(['lock'])
+  })
+
+  it('handles empty queries and validates regex syntax including RE2 inline flags', () => {
+    const empty = parseSearchQuery('   \t\n  ')
+    expect(empty.error).toBeUndefined()
+    expect(empty.expr).toBeNull()
+    expect(empty.filters).toEqual([])
+    expect(empty.hasPositive).toBe(false)
+
+    expect(validateSearchRegex('(?im)retry\\d+')).toBeUndefined()
+    expect(validateSearchRegex('[unterminated')).toBeTruthy()
   })
 })

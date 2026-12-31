@@ -89,5 +89,18 @@ describe('documentHighlights', () => {
     expect(ranges[0]!.toString()).toBe('retry')
 
     expect(buildFindMatcher('[invalid', { regex: true })).toBeNull()
+    expect(buildFindMatcher('')).toBeNull()
+    expect(buildFindMatcher('   ')).not.toBeNull()
+  })
+
+  it('handles case-sensitive literal matching and astral Unicode characters without skipping code units', () => {
+    const sensitive = buildFindMatcher('Alpha', { caseSensitive: true })!
+    expect(sensitive('alpha Alpha ALPHA')).toEqual([{ start: 6, end: 11 }])
+
+    const emoji = buildFindMatcher('🚀')!
+    expect(emoji('a🚀b🚀')).toEqual([
+      { start: 1, end: 3 },
+      { start: 4, end: 6 },
+    ])
   })
 })

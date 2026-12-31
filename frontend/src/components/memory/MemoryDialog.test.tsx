@@ -60,6 +60,7 @@ afterEach(() => {
   cleanup()
   memoryMachines.clear()
   localStorageRemove(KEY_BROWSER_PREFS)
+  mockSearchMemory.mockReset()
   vi.clearAllMocks()
 })
 
@@ -2088,10 +2089,53 @@ describe('multilingual SearchMemory integration', () => {
     }, { timeout: 2000 })
 
     // Error path: SearchMemory rejection keeps instant local matchesWords results intact.
+    mockSearchMemory.mockClear()
     mockSearchMemory.mockRejectedValueOnce(new Error('worker offline'))
     await search('alpha')
     await waitFor(() => {
+      expect(mockSearchMemory).toHaveBeenCalledTimes(1)
       expect(cards()).toEqual(['First Entry'])
+    }, { timeout: 2000 })
+  })
+
+  it('excludes entries absent from resolved remote SearchMemory ranks instead of appending local matches (ALTITUDE-15)', async () => {
+    mockSearchMemory.mockImplementation(async () => ({
+      onEvent: (cb: (ev: unknown) => void) => {
+        queueMicrotask(() => {
+          cb(create(SearchStreamEventSchema, {
+            event: {
+              case: 'hits',
+              value: create(SearchHitsBatchSchema, {
+                hits: [
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.MEMORY,
+                    hitId: 'memory:keep',
+                    workerId: 'mac-mini',
+                    title: 'Keep Entry',
+                    target: { case: 'memory', value: create(MemoryHitTargetSchema, { entryId: 'keep', level: 'user' }) },
+                  }),
+                ],
+              }),
+            },
+          }))
+          cb(create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }))
+        })
+      },
+      onEnd: (cb: () => void) => {
+        queueMicrotask(() => setTimeout(cb, 0))
+      },
+      onError: () => {},
+      cancel: () => {},
+    }))
+
+    const machine = memoryMachine('mac-mini')
+    machine.give('keep', { title: 'Keep Entry', text: 'shared token allowed' })
+    machine.give('drop', { title: 'Drop Entry', text: 'shared token excluded' })
+    await renderMemoryView(parts)
+
+    await search('shared')
+    await waitFor(() => {
+      expect(cards()).toEqual(['Keep Entry'])
     }, { timeout: 2000 })
   })
 })

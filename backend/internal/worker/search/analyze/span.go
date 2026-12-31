@@ -74,9 +74,9 @@ func ForEachLiteralSpan(text, needle string, caseSensitive, wholeWord bool, fn f
 		origEnd   int
 	}
 	spans := make([]runeSpan, 0, len(text))
-	for origStart, r := range text {
-		w := utf8.RuneLen(r)
-		if w < 0 {
+	for origStart := 0; origStart < len(text); {
+		r, w := utf8.DecodeRuneInString(text[origStart:])
+		if w <= 0 {
 			w = 1
 		}
 		lowStart := lowBuf.Len()
@@ -86,6 +86,9 @@ func ForEachLiteralSpan(text, needle string, caseSensitive, wholeWord bool, fn f
 			} else {
 				lowBuf.WriteByte(byte(r))
 			}
+		} else if r == utf8.RuneError && w == 1 {
+			// Preserve an invalid UTF-8 byte as-is so subsequent byte offsets stay aligned.
+			lowBuf.WriteByte(text[origStart])
 		} else {
 			lowBuf.WriteString(strings.ToLower(text[origStart : origStart+w]))
 		}
@@ -96,6 +99,7 @@ func ForEachLiteralSpan(text, needle string, caseSensitive, wholeWord bool, fn f
 			origStart: origStart,
 			origEnd:   origStart + w,
 		})
+		origStart += w
 	}
 	lowText := lowBuf.String()
 	lowToOrigStart := make([]int, len(lowText)+1)
