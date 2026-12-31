@@ -17,12 +17,12 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/aymerick/douceur v0.2.0](#githubcomaymerickdouceur-v020)
 - [github.com/Azure/go-ansiterm v0.0.0-20261013165250-51075c6ea6bc](#githubcomazurego-ansiterm-v000-20261013165250-51075c6ea6bc)
 - [github.com/cenkalti/backoff/v4 v4.3.0](#githubcomcenkaltibackoffv4-v430)
-- [github.com/cenkalti/backoff/v7 v7.0.3](#githubcomcenkaltibackoffv7-v703)
+- [github.com/cenkalti/backoff/v7 v7.1.1](#githubcomcenkaltibackoffv7-v711)
 - [github.com/cespare/xxhash/v2 v2.3.0](#githubcomcesparexxhashv2-v230)
-- [github.com/chromedp/cdproto v0.162.1](#githubcomchromedpcdproto-v01621)
+- [github.com/chromedp/cdproto v0.162.7](#githubcomchromedpcdproto-v01627)
 - [github.com/cloudflare/circl v1.6.5](#githubcomcloudflarecircl-v165)
 - [github.com/coder/quartz v0.3.1](#githubcomcoderquartz-v031)
-- [github.com/coder/websocket v1.8.16](#githubcomcoderwebsocket-v1816)
+- [github.com/coder/websocket v1.8.17](#githubcomcoderwebsocket-v1817)
 - [github.com/containerd/errdefs v1.0.0](#githubcomcontainerderrdefs-v100)
 - [github.com/containerd/errdefs/pkg v0.3.0](#githubcomcontainerderrdefspkg-v030)
 - [github.com/containerd/log v0.2.0](#githubcomcontainerdlog-v020)
@@ -47,7 +47,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/go-ole/go-ole v1.3.0](#githubcomgo-olego-ole-v130)
 - [github.com/go-sourcemap/sourcemap v2.1.4+incompatible](#githubcomgo-sourcemapsourcemap-v214incompatible)
 - [github.com/go-sql-driver/mysql v1.11.0](#githubcomgo-sql-drivermysql-v1110)
-- [github.com/go-viper/mapstructure/v2 v2.5.0](#githubcomgo-vipermapstructurev2-v250)
+- [github.com/go-viper/mapstructure/v2 v2.6.0](#githubcomgo-vipermapstructurev2-v260)
 - [github.com/go-webauthn/webauthn v0.18.2](#githubcomgo-webauthnwebauthn-v0182)
 - [github.com/go-webauthn/x v0.3.1](#githubcomgo-webauthnx-v031)
 - [github.com/godbus/dbus/v5 v5.2.4](#githubcomgodbusdbusv5-v524)
@@ -107,7 +107,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [github.com/tklauser/numcpus v0.12.0](#githubcomtklausernumcpus-v0120)
 - [github.com/u-root/u-root v0.16.0](#githubcomu-rootu-root-v0160)
 - [github.com/x448/float16 v0.8.4](#githubcomx448float16-v084)
-- [github.com/yuin/goldmark/v2 v2.2.0](#githubcomyuingoldmarkv2-v220)
+- [github.com/yuin/goldmark/v2 v2.2.1](#githubcomyuingoldmarkv2-v221)
 - [github.com/yusufpapurcu/wmi v1.2.4](#githubcomyusufpapurcuwmi-v124)
 - [go.opentelemetry.io/auto/sdk v1.2.1](#goopentelemetryioautosdk-v121)
 - [go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0](#goopentelemetryiocontribinstrumentationnethttpotelhttp-v0720)
@@ -1163,7 +1163,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/cenkalti/backoff/v7 v7.0.3
+### github.com/cenkalti/backoff/v7 v7.1.1
 
 ```
 The MIT License (MIT)
@@ -1215,7 +1215,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
-### github.com/chromedp/cdproto v0.162.1
+### github.com/chromedp/cdproto v0.162.7
 
 ```
 The MIT License (MIT)
@@ -1326,7 +1326,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### github.com/coder/websocket v1.8.16
+### github.com/coder/websocket v1.8.17
 
 ```
 Copyright (c) 2025 Coder
@@ -4428,7 +4428,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   defined by the Mozilla Public License, v. 2.0.
 ```
 
-### github.com/go-viper/mapstructure/v2 v2.5.0
+### github.com/go-viper/mapstructure/v2 v2.6.0
 
 ```
 The MIT License (MIT)
@@ -9125,7 +9125,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### github.com/yuin/goldmark/v2 v2.2.0
+### github.com/yuin/goldmark/v2 v2.2.1
 
 ```
 MIT License
