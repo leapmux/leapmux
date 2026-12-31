@@ -75,8 +75,8 @@ func TestCopilotChildIdleSendPublishesExactReply(t *testing.T) {
 	pauseCopilotSubagent(t, h.agent)
 	result, err := h.agent.SendChildInput("agent-1", agent.ChildInput{Content: "Now say CHILD_AGAIN."})
 	require.NoError(t, err)
-	require.Equal(t, "session-1", result.NativeReceipt.SessionID)
-	require.NotEmpty(t, result.NativeReceipt.InputID)
+	require.Equal(t, "session-1", result.Receipt.SessionID)
+	require.NotEmpty(t, result.Receipt.InputID)
 
 	deliverCopilotReplyEvents(t, h.agent, []copilotReplyTestEvent{
 		{agentID: "agent-1", kind: contracts.CopilotEventUserMessage, id: "child-user-1", data: map[string]any{
@@ -100,7 +100,7 @@ func TestCopilotChildIdleSendPublishesExactReply(t *testing.T) {
 	require.Equal(t, []agent.NativeReplyTurn{{
 		SessionID: "session-1", TurnID: "int-idle-1",
 		Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs:  []agent.NativeReplyBoundary{{InputID: result.NativeReceipt.InputID, AfterOrdinal: 1}},
+		Inputs:  []agent.NativeReplyBoundary{{InputID: result.Receipt.InputID, AfterOrdinal: 1}},
 		Items:   []agent.NativeReplyItem{{Ordinal: 2, MessageKey: copilotReplyMessageKey("child-reply-1")}},
 	}}, childSink.NativeReplyTurns())
 	assert.Empty(t, h.sink.NativeReplyTurns())
@@ -237,7 +237,7 @@ func TestCopilotChildEarlyEchoDeferredUntilRPCReceipt(t *testing.T) {
 	require.Equal(t, []agent.NativeReplyTurn{{
 		SessionID: "session-1", TurnID: "int-early",
 		Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs:  []agent.NativeReplyBoundary{{InputID: result.NativeReceipt.InputID, AfterOrdinal: 1}},
+		Inputs:  []agent.NativeReplyBoundary{{InputID: result.Receipt.InputID, AfterOrdinal: 1}},
 		Items:   []agent.NativeReplyItem{{Ordinal: 2, MessageKey: copilotReplyMessageKey("early-reply")}},
 	}}, childSink.NativeReplyTurns())
 }

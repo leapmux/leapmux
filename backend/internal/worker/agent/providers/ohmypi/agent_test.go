@@ -26,13 +26,13 @@ func TestSendInputArmsTheTurnAndReturnsAReceipt(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 
-	receipt, err := r.agent.SendInput(agent.Input{Text: "say hello"})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "say hello"})
 	require.NoError(t, err)
 
 	prompts := r.commandsOfType(CommandPrompt)
 	require.Len(t, prompts, 1)
-	assert.Equal(t, receipt.InputID, prompts[0].ID)
-	assert.NotEmpty(t, receipt.SessionID)
+	assert.Equal(t, delivery.Receipt.InputID, prompts[0].ID)
+	assert.NotEmpty(t, delivery.Receipt.SessionID)
 	assert.Equal(t, "say hello", prompts[0].Payload["message"])
 	assert.NotContains(t, prompts[0].Payload, "streamingBehavior",
 		"a tracked prompt omits streamingBehavior so omp refuses if a background run started first")
@@ -70,10 +70,10 @@ func TestSendInputForSessionRejectsMissingAndReplacedSessions(t *testing.T) {
 	r.agent.Mu.Lock()
 	sessionID := r.agent.sessionIdentityLocked()
 	r.agent.Mu.Unlock()
-	receipt, err := r.agent.SendInputForSession(sessionID, agent.Input{Text: "for this session"})
+	delivery, err := r.agent.SendInputForSession(sessionID, agent.Input{Text: "for this session"})
 	require.NoError(t, err)
-	assert.Equal(t, sessionID, receipt.SessionID)
-	assert.NotEmpty(t, receipt.InputID)
+	assert.Equal(t, sessionID, delivery.Receipt.SessionID)
+	assert.NotEmpty(t, delivery.Receipt.InputID)
 	assert.Len(t, r.commandsOfType(CommandPrompt), 1)
 }
 
@@ -1039,7 +1039,7 @@ func TestPDFPathDelivery(t *testing.T) {
 				}
 				observed := observeOMPPDF(r, CommandPrompt, r.agent.workingDir)
 				agenttest.PDFDispatch(t, r.agent.workingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
-					var receipt agent.NativeInputReceipt
+					var receipt agent.InputDelivery
 					var err error
 					if mode == "send" {
 						receipt, err = r.agent.SendInputForSession(r.agent.sessionID, agent.Input{Text: text, Attachments: files})

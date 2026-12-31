@@ -700,7 +700,7 @@ func TestCompactOperationFallsBackToProviderInputWhenNativeCompactionIsUnsupport
 		Text:    "/compact",
 	})
 	require.NoError(t, err)
-	assert.True(t, result.StartsTurn)
+	assert.Equal(t, agent.InputStartedTurn, result.Disposition)
 }
 
 func TestAgentInputQueueEditReturnsDataAndReclassifiesHumanCommand(t *testing.T) {
@@ -1476,14 +1476,10 @@ func startGoalTextAgent(t *testing.T, svc *Service, agentID string) {
 	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
 		AgentID: agentID, WorkingDir: t.TempDir(),
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-	}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), claudetest.StartEcho)
+	}, newTestRootOutputSink(t, svc.Output, agentID, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), claudetest.StartEchoWithGoalCommand)
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
-	require.NoError(t, svc.Agents.SendRawInput(agentID, agent.RawInput{Data: []byte(
-		"{\"type\":\"system\",\"subtype\":\"init\",\"slash_commands\":[\"goal\"]}\n")}))
-	require.Eventually(t, func() bool {
-		return len(svc.Agents.SupportedGoalActions(agentID)) > 0
-	}, inputQueueWait, 5*time.Millisecond)
+	require.NotEmpty(t, svc.Agents.SupportedGoalActions(agentID))
 }
 
 // A text-route goal command enters the durable input queue. The local goal row
@@ -2070,7 +2066,7 @@ func TestDispatchRefusesAnAgentThatFailedToStartInMemory(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "agent failed to start")
-	assert.False(t, result.StartsTurn, "a refused dispatch must claim no turn")
+	assert.Zero(t, result.InputDelivery, "a refused dispatch must claim no turn")
 
 	// The same fixture without the failed startup delivers, so the refusal
 	// above comes from the registry and not from the process the test started.
@@ -2081,7 +2077,7 @@ func TestDispatchRefusesAnAgentThatFailedToStartInMemory(t *testing.T) {
 		Text:    "hello",
 	})
 	require.NoError(t, err)
-	assert.True(t, healthy.StartsTurn)
+	assert.Equal(t, agent.InputStartedTurn, healthy.Disposition)
 }
 
 // A one-word objective that equals a clear word would reach the CLI as a clear.
@@ -2314,12 +2310,12 @@ func newRequeueFixture(t *testing.T) (*Service, agent.ProviderServices) {
 
 type echoSinkAgent struct{ agenttest.IdleAgent }
 
-func (*echoSinkAgent) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (*echoSinkAgent) SteerInput(agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 }
-func (*echoSinkAgent) SupportsSteering() bool     { return true }
-func (*echoSinkAgent) SteerRowAtEcho() bool       { return true }
-func (*echoSinkAgent) SteerSurvivesTurnEnd() bool { return true }
+func (*echoSinkAgent) SupportsSteering() bool                   { return true }
+func (*echoSinkAgent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
+func (*echoSinkAgent) SteerSurvivesTurnEnd() bool               { return true }
 
 func newSteerEchoServiceFixture(t *testing.T) (*Service, agent.ProviderServices) {
 	t.Helper()
@@ -2726,15 +2722,15 @@ type recordingChildSteererAgent struct {
 
 var _ agent.ChildSteerer = (*recordingChildSteererAgent)(nil)
 
-func (a *recordingChildSteererAgent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *recordingChildSteererAgent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	a.mu.Lock()
 	a.childInputs = append(a.childInputs, childKey+":"+input.Content)
 	a.mu.Unlock()
-	return agent.ChildInputResult{StartsTurn: false}, nil
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 
-func (a *recordingChildSteererAgent) SteerChildInput(string, agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (a *recordingChildSteererAgent) SteerChildInput(string, agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 
 func (a *recordingChildSteererAgent) ChildSteerPolicy() agent.SteerPolicy {
@@ -3180,8 +3176,8 @@ func (a *planClearTestAgent) ClearContext(string) (string, error) {
 	return a.newSessionID, nil
 }
 
-func (*planClearTestAgent) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (*planClearTestAgent) SendInputForSession(string, agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
 func TestPlanExecutionPrepareContextKeepsEmptySpanLines(t *testing.T) {
@@ -3781,4 +3777,83 @@ func assertQueueUnchanged(t *testing.T, first, second *leapmuxv1.AgentInputQueue
 	expected := proto.CloneOf(first)
 	expected.ObservationSequence = second.ObservationSequence
 	assert.True(t, proto.Equal(expected, second), "queue changed from %v to %v", first, second)
+}
+
+type syncCommandTestAgent struct {
+	*agenttest.RunningAgent
+	delivery agent.InputDelivery
+	inputs   []agent.Input
+}
+
+func (a *syncCommandTestAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	a.inputs = append(a.inputs, input)
+	return a.delivery, nil
+}
+
+func (a *syncCommandTestAgent) SteerInput(agent.SteerRequest) (agent.InputDelivery, error) {
+	return a.delivery, nil
+}
+
+func (*syncCommandTestAgent) SupportsSteering() bool { return true }
+
+func TestSteerQueuedCommandRefusedAndSyncCommandLeavesTurnIdle(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("non-steerable command cannot steer via RPC or adapter defense in depth", func(t *testing.T) {
+		t.Parallel()
+		svc, d := setupInputQueueRPCService(t)
+		_, err := svc.InputQueue.TurnStarted(ctx, "agent-1", true)
+		require.NoError(t, err)
+		_, err = svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+			ID: "cmd-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/review",
+		})
+		require.NoError(t, err)
+
+		snap, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+		require.NoError(t, err)
+		require.Len(t, snap.Items, 1)
+		assert.False(t, snap.Items[0].CanSteer)
+
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceSteerQueuedAgentInputProcedure, &leapmuxv1.SteerQueuedAgentInputRequest{
+			AgentId: "agent-1", InputId: "cmd-1",
+		}, w)
+		require.Len(t, w.errors, 1)
+		assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+
+		adapter := &agentInputQueueAdapter{svc: svc}
+		var steerItem inputqueue.DispatchItem
+		steerItem.ID = "cmd-1"
+		steerItem.AgentID = "agent-1"
+		steerItem.Kind = leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE
+		steerItem.Text = "/review"
+		_, steerErr := adapter.Steer(steerItem)
+		require.ErrorIs(t, steerErr, inputqueue.ErrSteeringUnsupported)
+	})
+
+	t.Run("a synchronous command leaves the queue idle", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID:            "agent-sync",
+			WorkingDir:    t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		}))
+		fake := &syncCommandTestAgent{
+			RunningAgent: agenttest.NewRunningAgent("agent-sync"),
+			delivery:     agent.InputDelivery{Disposition: agent.InputCompleted},
+		}
+		svc.Agents.PutAgentForTest("agent-sync", fake)
+
+		_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+			ID: "sync-1", AgentID: "agent-sync", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/status",
+		})
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-sync")
+			return snapErr == nil && len(snap.Items) == 0 && !snap.ActiveTurn
+		}, inputQueueWait, 10*time.Millisecond)
+		assert.Len(t, fake.inputs, 1)
+	})
 }

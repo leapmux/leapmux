@@ -19,6 +19,7 @@ import remarkStringify from 'remark-stringify'
 import { unified } from 'unified'
 import { SKIP, visit } from 'unist-util-visit'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
+import { MENTION_SCHEME } from '~/generated/contracts/mentions'
 import { resolveHighlightsLang, tokenizeLines } from './highlightsCore'
 import {
   createHeadingSlugger,
@@ -28,7 +29,7 @@ import {
   MARKDOWN_LINE_END_ATTRIBUTE,
   MARKDOWN_LINE_START_ATTRIBUTE,
 } from './linkFragments'
-import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
+import { isLocalLinkHref, LOCAL_IMAGE_ATTRIBUTE, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
 import {
   CAROUSEL_MAX_DEPTH,
@@ -37,6 +38,15 @@ import {
   RICH_SLOT_ATTRIBUTE,
 } from './markdownSegments'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
+import {
+  formatLeapMuxMentionHref,
+  MENTION_CHIP_ATTRIBUTE,
+  MENTION_CHIP_CLASS,
+  MENTION_HREF_ATTRIBUTE,
+  MENTION_UNAVAILABLE_ATTRIBUTE,
+  parseLeapMuxMentionHref,
+  scanBareMentionUris,
+} from './mentions/mentionUri'
 import { BLOCKED_IMAGE_LABEL_CLASS, rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
 import { isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
 import { remarkCjkFormats } from './remarkCjkFormats'
@@ -67,6 +77,9 @@ const HTTP_URL_RE = /^https?:\/\//
 
 /** Internal HAST property verifying a slot element was created by this render pass. */
 const RICH_SLOT_TOKEN_PROP = 'dataMdRichSlotToken'
+/** Internal HAST property verifying a mention chip span was created by this render pass. */
+const MENTION_CHIP_TOKEN_PROP = 'dataMdMentionChipToken'
+const BARE_MENTION_SKIP_TAGS = new Set(['code', 'pre', 'a', 'kbd', 'samp', 'var'])
 
 const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
 const SOURCE_LINE_BLOCK_TAGS = new Set([
@@ -117,6 +130,7 @@ interface RichFileData {
   sourceLines?: boolean
   anchors?: Record<string, number>
   richSlotToken?: string
+  mentionChipToken?: string
   richSlotMeta?: Map<string, RichSlotRecord>
   richSegments?: MarkdownSegment[]
 }
@@ -686,13 +700,57 @@ function rehypeSourceLines() {
  * rehypeBlockRemoteImages emits, which is why it runs AFTER that plugin.
  */
 function rehypeMarkdownLinks() {
-  return (tree: Root) => {
+  return (tree: Root, file: VFile) => {
+    const data = file.data as RichFileData
+    const ensureMentionToken = (): string => {
+      if (!data.mentionChipToken)
+        data.mentionChipToken = `m${++nextSlotTokenId}`
+      return data.mentionChipToken
+    }
+
+    const createMentionSpan = (kind: string, canonical: string, label: string): Element => ({
+      type: 'element',
+      tagName: 'span',
+      properties: {
+        className: [MENTION_CHIP_CLASS],
+        [MENTION_CHIP_ATTRIBUTE]: kind,
+        [MENTION_HREF_ATTRIBUTE]: canonical,
+        [MENTION_CHIP_TOKEN_PROP]: ensureMentionToken(),
+      },
+      children: [{ type: 'text', value: label }],
+    })
+
     visit(tree, 'element', (node, index, parent) => {
       if (isHighlightedPre(node))
         return SKIP
       if (node.tagName !== 'a')
         return undefined
       const href = node.properties?.href
+      if (typeof href === 'string' && href.startsWith(MENTION_SCHEME)
+        && !node.children.some(child => child.type === 'element' && (child.tagName === 'img' || child.properties[LOCAL_IMAGE_ATTRIBUTE] !== undefined))) {
+        const parsed = parseLeapMuxMentionHref(href)
+        let canonical: string | null = null
+        if (parsed) {
+          try {
+            canonical = formatLeapMuxMentionHref(parsed.kind, parsed.id, parsed.params)
+          }
+          catch {
+            canonical = null
+          }
+        }
+        if (parsed && canonical) {
+          const label = extractElementText(node) || parsed.id
+          node.tagName = 'span'
+          node.properties = {
+            className: [MENTION_CHIP_CLASS],
+            [MENTION_CHIP_ATTRIBUTE]: parsed.kind,
+            [MENTION_HREF_ATTRIBUTE]: canonical,
+            [MENTION_CHIP_TOKEN_PROP]: ensureMentionToken(),
+          }
+          node.children = [{ type: 'text', value: label }]
+          return SKIP
+        }
+      }
       if (typeof href === 'string' && HTTP_URL_RE.test(href)) {
         // No `properties ??= {}` guard: reaching here means `properties.href`
         // already yielded a string, so `properties` is necessarily present.
@@ -737,6 +795,44 @@ function rehypeMarkdownLinks() {
       }
       return undefined
     })
+
+    // Convert bare `leapmux:` URIs in plain text nodes outside code/link/chip contexts.
+    const replaceBareMentions = (children: RootContent[]): void => {
+      for (let i = 0; i < children.length; i++) {
+        const child = children[i]!
+        if (child.type === 'element') {
+          if (
+            isHighlightedPre(child)
+            || BARE_MENTION_SKIP_TAGS.has(child.tagName)
+            || child.properties[LOCAL_LINK_ATTRIBUTE] !== undefined
+            || child.properties[FRAGMENT_LINK_ATTRIBUTE] !== undefined
+            || child.properties?.[MENTION_CHIP_ATTRIBUTE] !== undefined
+          ) {
+            continue
+          }
+          replaceBareMentions(child.children)
+          continue
+        }
+        if (child.type !== 'text' || !child.value.includes(MENTION_SCHEME))
+          continue
+        const matches = scanBareMentionUris(child.value)
+        if (matches.length === 0)
+          continue
+        const replacement: ElementContent[] = []
+        let cursor = 0
+        for (const match of matches) {
+          if (match.start > cursor)
+            replacement.push({ type: 'text', value: child.value.slice(cursor, match.start) })
+          replacement.push(createMentionSpan(match.parsed.kind, match.canonical, match.parsed.id))
+          cursor = match.end
+        }
+        if (cursor < child.value.length)
+          replacement.push({ type: 'text', value: child.value.slice(cursor) })
+        children.splice(i, 1, ...replacement)
+        i += replacement.length - 1
+      }
+    }
+    replaceBareMentions(tree.children)
   }
 }
 
@@ -771,23 +867,65 @@ function stripForgedSlotAttrs(el: Element): void {
     delete el.properties[RICH_SLOT_TOKEN_PROP]
 }
 
+function stripForgedMentionAttrs(el: Element): void {
+  if (!el.properties)
+    return
+  for (const key of Object.keys(el.properties)) {
+    if (
+      key === MENTION_CHIP_ATTRIBUTE
+      || key === 'dataLeapmuxMention'
+      || key === MENTION_HREF_ATTRIBUTE
+      || key === 'dataMentionHref'
+      || key === MENTION_UNAVAILABLE_ATTRIBUTE
+      || key === 'dataMentionUnavailable'
+      || key === MENTION_CHIP_TOKEN_PROP
+      || key.startsWith('data-mention-')
+      || key.startsWith('dataMention')
+    ) {
+      delete el.properties[key]
+    }
+  }
+  const className: unknown = el.properties.className
+  if (Array.isArray(className)) {
+    const filtered = className.filter(c => c !== MENTION_CHIP_CLASS)
+    if (filtered.length === 0)
+      delete el.properties.className
+    else if (filtered.length !== className.length)
+      el.properties.className = filtered
+  }
+  else if (typeof className === 'string' && className.includes(MENTION_CHIP_CLASS)) {
+    const filtered = className.split(/\s+/).filter((c: string) => c && c !== MENTION_CHIP_CLASS)
+    if (filtered.length === 0)
+      delete el.properties.className
+    else
+      el.properties.className = filtered
+  }
+}
+
 /**
  * Strip native `title` attributes from every surviving element in rendered
  * Markdown so browser-native tooltips never collide with custom tooltips or
  * let untrusted Markdown spoof hover labels (including on inline `data:`/`blob:`
- * images inside links), and strip any forged rich-slot attributes that were not
- * emitted by the current render pass. Skips descending into `<pre class="highlights">`
- * subtrees because `rehypeHighlights` builds every child token span from scratch.
+ * images inside links), and strip any forged rich-slot or mention-chip attributes
+ * that were not emitted by the current render pass. Skips descending into
+ * `<pre class="highlights">` subtrees because `rehypeHighlights` builds every
+ * child token span from scratch.
  */
 function rehypeStripNativeTitles() {
   return (tree: Root, file: VFile) => {
-    const token = (file.data as RichFileData).richSlotToken
+    const data = file.data as RichFileData
+    const token = data.richSlotToken
+    const mentionToken = data.mentionChipToken
     visit(tree, 'element', (node) => {
       if (node.properties) {
         if ('title' in node.properties)
           delete node.properties.title
         if (!token || node.properties[RICH_SLOT_TOKEN_PROP] !== token)
           stripForgedSlotAttrs(node)
+        if (mentionToken && node.properties[MENTION_CHIP_TOKEN_PROP] === mentionToken)
+          delete node.properties[MENTION_CHIP_TOKEN_PROP]
+        else
+          stripForgedMentionAttrs(node)
       }
       if (isHighlightedPre(node))
         return SKIP

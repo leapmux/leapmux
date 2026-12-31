@@ -124,9 +124,11 @@ type controlRequestEnvelope struct {
 
 // systemInitMessage is the part of a system/init line the worker reads.
 type systemInitMessage struct {
-	SessionID    string   `json:"session_id"`
-	Permission   string   `json:"permissionMode"`
-	Capabilities []string `json:"capabilities"`
+	SessionID     string          `json:"session_id"`
+	Permission    string          `json:"permissionMode"`
+	Capabilities  []string        `json:"capabilities"`
+	SlashCommands []string        `json:"slash_commands"`
+	Commands      json.RawMessage `json:"commands"`
 }
 
 // qoderToolBlock is one tool_use or tool_result block inside message.content.

@@ -76,6 +76,9 @@ type Agent struct {
 	memoryUnchecked      bool
 	autoSettingsPath     string
 	slashCommands        []listedSlashCommand
+	slashCommandsReady   bool
+	slashCommandsRev     uint64
+	seenSlashCommands    map[string]struct{}
 	swarmPath            string
 	slashDiscoveryFailed bool
 	accountIdentityKey   string

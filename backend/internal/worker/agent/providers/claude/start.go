@@ -448,6 +448,7 @@ func (a *Agent) initializeControl(ctx context.Context, opts agent.Options) error
 		a.fastMode = FastModeOff
 	}
 	a.recordInitializeAccount(initResp.Account)
+	a.observeInitializeCommands(initResp.Commands, initResp.TerminalSlashCommands)
 	return nil
 }
 

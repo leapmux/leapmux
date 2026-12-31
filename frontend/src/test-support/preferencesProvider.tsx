@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import { render } from '@solidjs/testing-library'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 
 /**
@@ -11,4 +12,8 @@ import { PreferencesProvider } from '~/context/PreferencesContext'
  */
 export function withPreferences(ui: () => JSX.Element): () => JSX.Element {
   return () => <PreferencesProvider>{ui()}</PreferencesProvider>
+}
+
+export function renderWithPreferences(ui: () => JSX.Element) {
+  return render(withPreferences(ui))
 }

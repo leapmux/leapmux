@@ -7,6 +7,7 @@ import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { Icon } from '~/components/common/Icon'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
+import { formatPathMentionMarkdown, MENTION_DRAG_MIME } from '~/lib/mentions/mentionUri'
 import { join } from '~/lib/paths'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { fileEntryToDiffStats } from '~/stores/repoGit.store'
@@ -119,6 +120,15 @@ export const FlatFileList: Component<FlatFileListProps> = (props) => {
               tabIndex={isTabStop(key)
                 ? 0
                 : -1}
+              draggable={true}
+              onDragStart={(e) => {
+                const md = formatPathMentionMarkdown(path() === undefined ? 'dir' : 'file', key, props.root, {
+                  worker: props.workerId,
+                  dir: props.root.replace(/\\/g, '/'),
+                })
+                e.dataTransfer?.setData(MENTION_DRAG_MIME, md)
+                e.dataTransfer?.setData('text/plain', md)
+              }}
               onFocus={() => setFocused(key)}
               onClick={() => {
                 const target = path()

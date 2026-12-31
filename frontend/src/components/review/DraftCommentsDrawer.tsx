@@ -496,6 +496,12 @@ export const DraftCommentsDrawer: Component<DraftCommentsDrawerProps> = (props) 
                               initialMarkdown={entry.comment.body}
                               existingAttachments={entry.comment.attachments}
                               submitting={busyId() === entry.comment.id}
+                              completionTarget={() => ({
+                                workerId: entry.workerId,
+                                workspaceId: props.workspaceId,
+                                agentId: resolvedTarget()?.agentId,
+                                workingDir: resolvedTarget()?.workingDir,
+                              })}
                               onPreviewExistingAttachment={att => handlePreviewExisting(entry, att)}
                               onCancel={() => {
                                 setEditingId(undefined)

@@ -235,4 +235,15 @@ describe('extractFirstLineInlineMarkdown', () => {
       hasMore: true,
     })
   })
+
+  it('outputs clean label text for leapmux: mention links and bare URIs', () => {
+    expect(extractFirstLineInlineMarkdown('Check [ChatInput.tsx](leapmux:file/src/ChatInput.tsx) and leapmux:agent/ag_1')).toEqual({
+      nodes: [
+        { kind: 'text', value: 'Check ' },
+        { kind: 'text', value: 'ChatInput.tsx' },
+        { kind: 'text', value: ' and ag_1' },
+      ],
+      hasMore: false,
+    })
+  })
 })

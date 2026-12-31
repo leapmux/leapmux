@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import * as toast from '~/components/common/Toast'
 import { menuTrigger, sidebarActions, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import {
@@ -23,6 +24,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
+import { resolveMentionCompletions } from '~/lib/completion/sources/mentionSource'
 import * as systemInfo from '~/lib/systemInfo'
 import { artifactListPage } from '~/test-support/artifactListPage'
 import { deferred, settle } from '~/test-support/async'
@@ -1423,5 +1425,44 @@ describe('ArtifactsSection', () => {
     expect(await screen.findByText('Pinned Group')).toBeInTheDocument()
     expect(list.mock.calls.some(([, req]) => req.mode === ArtifactListMode.GROUPS_ONLY && req.groupIds?.includes('deep-group'))).toBe(true)
     expect(scroll).toHaveBeenCalled()
+  })
+
+  it('offers Mention in Chat on artifact rows and emits canonical leapmux:artifact-group mention markdown', async () => {
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(artifactListPage({
+      entries: [{
+        item: {
+          case: 'group',
+          value: create(ArtifactGroupSummarySchema, {
+            groupId: 'grp_1',
+            rootGroupId: 'grp_1',
+            title: 'Design Docs',
+            itemCount: 3,
+            updatedAt: '2026-01-01T00:00:00Z',
+          }),
+        },
+      }],
+    }))
+    const insert = vi.fn(() => true)
+    render(() => (
+      <ContextSelectionComposer.Provider value={() => ({
+        title: 'Main Agent',
+        insert,
+        formatSourcePath: p => p,
+      })}
+      >
+        <ArtifactsSection
+          workspaceId="ws"
+          workers={[{ workerId: 'wk_1' }]}
+        />
+      </ContextSelectionComposer.Provider>
+    ))
+    expect(await screen.findByText('Design Docs')).toBeInTheDocument()
+    const trigger = screen.getByRole('button', { name: 'Actions for Design Docs' })
+    fireEvent.click(trigger)
+    const matches = await resolveMentionCompletions({ trigger: 'mention', prefix: '@', query: 'design', scope: 'artifact', from: 0, to: 16 }, {}, { category: 'all' })
+    expect(matches.items[0]?.insertMention?.href).toBe('leapmux:artifact-group/grp_1,worker=wk_1')
+    const mentionBtn = screen.getByTestId('artifact-mention-button')
+    fireEvent.click(mentionBtn)
+    expect(insert).toHaveBeenCalledExactlyOnceWith('[Design Docs](leapmux:artifact-group/grp_1,worker=wk_1)', 'inline')
   })
 })

@@ -2,7 +2,7 @@
  * End-to-end coverage for tree, section, workspace, tab, notify, and
  * notification CLI commands against a live Hub, Worker, and browser UI:
  *
- *   tree,
+ *   tree, show,
  *   section list|move,
  *   workspace list|get|create|rename|archive|unarchive|move|delete|export|apply,
  *   tab list|get|close|rename|move|reveal|status set|status list|status clear,
@@ -425,6 +425,23 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
 
     const gotTab = await runCLI(cli, ['tab', 'get', t1.id]) as { id: string, title?: string }
     expect(gotTab.id).toBe(t1.id)
+
+    // `show` resolves a mention address through the Hub, and answers for a file from the address alone.
+    const shownTab = await runCLI(cli, ['show', `leapmux:terminal/${t1.id}`])
+    expect(shownTab).toMatchObject({
+      kind: 'terminal',
+      id: t1.id,
+      title: 'Tab Alpha',
+      worker_id: leapmuxServer.workerId,
+      suggested_commands: [`leapmux terminal read ${t1.id}`, `leapmux tab get ${t1.id}`],
+    })
+    const shownFile = await runCLI(cli, ['show', 'leapmux:file/src/app.ts,dir=/repo'])
+    expect(shownFile).toMatchObject({
+      kind: 'file',
+      id: 'src/app.ts',
+      suggested_commands: ['leapmux file read /repo/src/app.ts'],
+    })
+    await expect(runCLI(cli, ['show', 'not-an-address'])).rejects.toBeInstanceOf(CLIError)
 
     await runCLI(cli, [
       'tab',

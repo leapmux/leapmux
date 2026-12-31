@@ -65,7 +65,7 @@ func (dispatcher readinessDispatcher) SteerPolicy(string) (agent.SteerPolicy, er
 }
 func (dispatcher readinessDispatcher) Dispatch(item inputqueue.DispatchItem) (inputqueue.DispatchResult, error) {
 	dispatcher.calls <- item.AgentID
-	return inputqueue.DispatchResult{StartsTurn: true}, nil
+	return inputqueue.DispatchResult{Disposition: agent.InputStartedTurn}, nil
 }
 
 func TestChildInputReadinessSchedulesOnlyItsChildQueue(t *testing.T) {

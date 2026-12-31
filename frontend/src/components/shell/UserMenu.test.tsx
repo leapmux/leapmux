@@ -1,9 +1,10 @@
 import type { PreferencesDialog } from '~/components/settings/PreferencesDialog'
 import type { MemoryStore } from '~/stores/memory.store'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal, Show, untrack } from 'solid-js'
+import { createSignal, Show, untrack, useContext } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { memoryTarget, openMemory } from '~/components/memory/memoryShell'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
+import { memoryTarget, openMemory, provideMemoryShell } from '~/components/memory/memoryShell'
 import { provideMemory } from '~/stores/memory.store'
 import { deferred } from '~/test-support/async'
 import { _resetPreferencesDialogLoaderForTest, UserMenuDialogs } from './UserMenu'
@@ -31,10 +32,16 @@ vi.mock('~/components/settings/PreferencesDialog', () => ({
     <input aria-label={props.category} value="13" />
   ),
 }))
+const mockCapturedSelectionComposer = vi.hoisted(() => ({
+  current: undefined as ((source?: unknown) => unknown) | undefined,
+}))
 vi.mock('~/components/memory/MemoryDialog', () => ({
-  MemoryDialog: (props: { target: { entryId?: string }, onClose: () => void }) => (
-    <button type="button" onClick={() => props.onClose()}>{`memory at ${props.target.entryId ?? 'the start'}`}</button>
-  ),
+  MemoryDialog: (props: { target: { entryId?: string }, onClose: () => void }) => {
+    mockCapturedSelectionComposer.current = useContext(ContextSelectionComposer) as ((source?: unknown) => unknown) | undefined
+    return (
+      <button type="button" onClick={() => props.onClose()}>{`memory at ${props.target.entryId ?? 'the start'}`}</button>
+    )
+  },
 }))
 vi.mock('./UserMenuState', () => ({
   showPreferencesDialog: () => mockPreferencesCategory.current(),
@@ -244,5 +251,33 @@ describe('the memory view beside the shell', () => {
     setShell(false)
     expect(memoryTarget()).toBeUndefined()
     expect(screen.queryByRole('button')).toBeNull()
+  })
+
+  it('provides ContextSelectionComposer from memoryShell resolveSelectionDestination to MemoryDialog', async () => {
+    mockCapturedSelectionComposer.current = undefined
+    const insert = vi.fn()
+    const destination = { title: 'Agent 1', insert, formatSourcePath: (path: string) => path }
+    const resolveSelectionDestination = vi.fn(() => destination)
+
+    render(() => {
+      provideMemory(store)
+      provideMemoryShell({
+        activeWorkspaces: () => [],
+        workspaceTitle: () => undefined,
+        workspacesLoaded: () => true,
+        repositories: () => [],
+        incorporate: () => {},
+        resolveSelectionDestination,
+      })
+      return <UserMenuDialogs />
+    })
+
+    openMemory()
+    await screen.findByRole('button', { name: 'memory at the start' })
+
+    expect(mockCapturedSelectionComposer.current).toBeTypeOf('function')
+    const source = { workerId: 'wk_1' }
+    expect(mockCapturedSelectionComposer.current!(source)).toBe(destination)
+    expect(resolveSelectionDestination).toHaveBeenCalledWith(source)
   })
 })

@@ -221,6 +221,38 @@ func (r openCodeRPC) command(ctx context.Context, id string, request openCodeCom
 	return r.sessionCall(ctx, http.MethodPost, id, "/command", request, nil)
 }
 
+type openCodeCommandDescriptor struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Hint        string `json:"hint"`
+	Source      string `json:"source"`
+	Path        string `json:"path"`
+}
+
+func (r openCodeRPC) listCommands(ctx context.Context) ([]openCodeCommandDescriptor, bool, error) {
+	list, err := openCodeData[[]openCodeCommandDescriptor](ctx, r, http.MethodGet, "/api/command", nil)
+	if err != nil {
+		var statusErr *providerkit.HTTPStatusError
+		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return list, true, nil
+}
+
+func (r openCodeRPC) listSkills(ctx context.Context) ([]openCodeCommandDescriptor, bool, error) {
+	list, err := openCodeData[[]openCodeCommandDescriptor](ctx, r, http.MethodGet, "/api/skill", nil)
+	if err != nil {
+		var statusErr *providerkit.HTTPStatusError
+		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return list, true, nil
+}
+
 func (r openCodeRPC) sessionCall(ctx context.Context, method, id, suffix string, body, out any) error {
 	path, err := openCodeSessionRoute(id, suffix)
 	if err != nil {

@@ -92,11 +92,11 @@ func (v *fixtureViewer) PublishTurnActive() agent.TurnState {
 	v.sink.SetTurnState(agent.TurnState{}, v.sequence.Add(1))
 	return agent.TurnState{}
 }
-func (v *fixtureViewer) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, agent.ErrGatewayUnsupported
+func (v *fixtureViewer) SendInput(agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, agent.ErrGatewayUnsupported
 }
-func (v *fixtureViewer) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, agent.ErrGatewayUnsupported
+func (v *fixtureViewer) SendInputForSession(string, agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, agent.ErrGatewayUnsupported
 }
 func (v *fixtureViewer) SendRawInput(agent.RawInput) error { return agent.ErrGatewayUnsupported }
 func (v *fixtureViewer) Stop()                             { v.stop.Do(func() { close(v.done) }) }

@@ -62,7 +62,15 @@ Type a few letters, select an entry with `↑` and `↓`, and press `Enter`. The
 - Your workspaces and open tabs, also the tabs after the ninth one.
 - The files that the active branch changes.
 - The entries of the [shared memory](/docs/workspace/shared-memory/), after you type at least one word.
+- The skills and commands of the target agent.
+- The [settings](/docs/agents/chat/#change-the-settings-during-a-session) of the target agent or draft, after you type at least one letter. `opus` or `xhigh` finds the option itself. `model` finds **Switch Model…**, which opens the list of the models. Press `Esc` to return from this list to your search.
 - The commands of LeapMux. An entry also shows the shortcut of its command.
+
+Start your search with a prefix to narrow the list:
+
+- `/` searches only skills, commands, and settings of the target agent. Click **Change…** to pick another target agent or draft. Press `Enter` to prepare a skill in the composer, or press `⌘Enter` / `Ctrl+Enter` (or click **Run**) to run or queue it immediately. Built-in commands such as `/compact` and `/clear` run immediately on `Enter` when the active agent is idle and its composer is empty.
+- `>` searches only commands of LeapMux and settings of the target agent.
+- `@` searches only workspaces, tabs, shared memory, and changed branch files.
 
 If another tool uses two presses of `Shift`, open **Preferences → Keyboard Shortcuts**, and turn off **Open the command palette with Shift Shift**. This changes only the device that you use now.
 
@@ -211,6 +219,8 @@ In a long chat, press [[cmd:chat.previousPrompt]] and [[cmd:chat.nextPrompt]] to
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | Opens the [picker](/docs/agents/chat/#send-a-message) in a chat or agent draft. You can also choose **Insert Emoji** in the Command Palette or select `/emoji` in slash completion. |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | Opens the same picker on **Unicode**. You can also choose **Insert Unicode Character** in the Command Palette or select `/unicode` in slash completion. |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Only while the composer is empty. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -269,6 +279,10 @@ You cannot change these keys.
 | The edge of inline code | `←`, `→` | Moves the cursor into or out of the code. The position of the cursor shows on which side you type. |
 | Any text | `Shift+Tab` | Turns plan mode on or off, when the agent supports it. |
 | The end of a format that you just typed, such as bold text or a link | `Backspace`, or `⌘Z` / `Ctrl+Z` | Brings back the characters that you typed. |
+| An open autocompletion popup (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Moves through matches, accepts the highlighted item, or closes the popup. When you accept an agent setting, such as `/model opus`, it applies at once. |
+| A mention popup with category tabs or an emoji popup | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Changes the mention category or emoji skin tone. |
+| A selected mention in the composer | `Shift+F10` | Opens the actions for the mention. |
+| Right after an auto-replaced emoji (`:laugh:`) or HTML entity (`&middot;`) | `Backspace` | Restores the literal shortcode or entity text in one step. |
 | A list item, a quote, or a code block | `Tab` | Adds one level of indentation. |
 | The start of a list item or a quote | `Backspace` | Removes one level of indentation. |
 | A heading | `Tab` | Makes the heading one level smaller. |
@@ -277,6 +291,8 @@ You cannot change these keys.
 | An empty list item | `Enter` | Moves the item out of the list by one level. In the middle of a list, this splits the list. |
 | The first or last line of a code block, or the first or last row of a table | `↑`, `↓` | Moves the cursor to the text above or below. When no line for text is there, it adds one, which goes away if you leave it empty. |
 | An empty code block | `Backspace` | Turns the block into a normal paragraph. |
+
+For emoji and character suggestions (`:` and `&`), press `↑` or `↓` before `Enter` to accept a match. Otherwise, `Enter` keeps its usual function.
 
 ## Change a shortcut
 
@@ -355,7 +371,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Files | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
-| Chat | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
+| Chat | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Browser tabs | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |

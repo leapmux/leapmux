@@ -99,23 +99,23 @@ func (a *recoveryAgent) PublishTurnActive() agent.TurnState {
 	return state
 }
 
-func (a *recoveryAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *recoveryAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	content, attachments := input.Text, input.Attachments
 	a.mu.Lock()
 	a.sentTexts = append(a.sentTexts, content)
 	a.sentAttachments = append(a.sentAttachments, attachments)
 	a.mu.Unlock()
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
-func (a *recoveryAgent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *recoveryAgent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
 	content, attachments := input.Text, input.Attachments
 	a.mu.Lock()
 	a.sentTexts = append(a.sentTexts, content)
 	a.sentAttachments = append(a.sentAttachments, attachments)
 	a.sentSessions = append(a.sentSessions, sessionID)
 	a.mu.Unlock()
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
 func (a *recoveryAgent) Stop() {

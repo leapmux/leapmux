@@ -366,6 +366,9 @@ type OutputHandler struct {
 	// inputProcessState refreshes root metadata after process health changes.
 	// It reads current health rather than retaining provider-supplied state.
 	inputProcessState func(agentID string)
+	// Store each catalog under the source lease and publish after release.
+	onCommandsChanged      func(*agentOutputSink, []agent.CommandEntry) uint64
+	publishCommandsChanged func(string, uint64)
 	// untrustedFolder receives each report of a folder that the program of an agent does not
 	// trust. Set via SetUntrustedFolderFunc; nil drops the report.
 	untrustedFolder func(agentID string, provider leapmuxv1.AgentProvider, path string, configuration []string)
@@ -1385,6 +1388,8 @@ func (s *agentOutputSink) detachChildSink(agentID string) *agentOutputSink {
 
 // agentOutputSink supplies every provider-service facet for one agent.
 type agentOutputSink struct {
+	commands          atomic.Pointer[liveAgentCommandsSnapshot]
+	commandRefresh    commandQueueRefreshState
 	restartStatusMu   sync.Mutex
 	restartStatusHeld bool
 	resumeOutput      *agent.ResumeOutput
@@ -2877,6 +2882,70 @@ func (s *agentOutputSink) PublishInputProcessState() {
 	// Carry only the root identity, and hold no source lock across the
 	// callback. It reads the current process if replacement overtook this call.
 	s.h.inputProcessState(s.rootAgentID)
+}
+
+type commandQueueRefreshState struct {
+	mu      sync.Mutex
+	running bool
+	pending bool
+}
+
+// NotifyCommandsChanged updates the lock-free steerable-command snapshot,
+// publishes AgentCommandsRevisionLevel, and schedules a coalesced async
+// InputQueue.RefreshSnapshot without blocking the provider's reader goroutine.
+func (s *agentOutputSink) NotifyCommandsChanged(commands []agent.CommandEntry) {
+	if s.root != nil || s.h.onCommandsChanged == nil {
+		return
+	}
+	cloned := agent.CloneCommands(commands)
+	source := nativeSessionSource{sink: s, publisher: s}
+	unlock := source.lock()
+	if !s.registeredCurrent() || s.processOutputRetired.Load() {
+		unlock()
+		return
+	}
+	rev := s.h.onCommandsChanged(s, cloned)
+	unlock()
+	s.h.publishCommandsChanged(s.agentID, rev)
+	s.scheduleCommandQueueRefresh()
+}
+
+func (s *agentOutputSink) scheduleCommandQueueRefresh() {
+	h, rootAgentID := s.h, s.rootAgentID
+	if h.inputProcessState == nil {
+		return
+	}
+	state := &s.commandRefresh
+	state.mu.Lock()
+	if state.running {
+		state.pending = true
+		state.mu.Unlock()
+		return
+	}
+	finish := h.beginActivityRefresh(rootAgentID)
+	if finish == nil {
+		state.mu.Unlock()
+		return
+	}
+	state.running = true
+	state.mu.Unlock()
+	go func() {
+		defer finish()
+		for {
+			if !h.shuttingDown.Load() {
+				h.inputProcessState(rootAgentID)
+			}
+			state.mu.Lock()
+			if !state.pending || h.shuttingDown.Load() {
+				state.running = false
+				state.pending = false
+				state.mu.Unlock()
+				return
+			}
+			state.pending = false
+			state.mu.Unlock()
+		}
+	}()
 }
 
 type runningToolSpanKey struct {

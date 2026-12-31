@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { DIALOG_HEIGHT_VAR, popoverCard, popoverFieldMenuClamp, popoverMenuClamp, TRIGGER_WIDTH_VAR } from '~/styles/popover.css'
 import { motion } from '~/styles/tokens'
-import { hoverForTooltip, stubClipped, stubRect } from '~/test-support/clipStub'
+import { hoverForTooltip, stubClipped, stubRect, unhoverTooltip } from '~/test-support/clipStub'
 import { classSelector } from '~/test-support/composedClass'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { pointerEvent } from '~/test-support/pointer'
@@ -1177,6 +1177,34 @@ describe('DropdownMenuCheckableItem', () => {
   // disabled; `Tooltip` keeps at most one open, so a second tooltip inside the
   // button would dismiss that reason and replace it with a verbatim repeat of
   // the label.
+  it('reveals a clipped argument hint without replacing the command name or source', () => {
+    vi.useFakeTimers()
+    try {
+      const hint = `[${'x'.repeat(118)}]`
+      render(() => (
+        <DropdownMenuCheckableItem
+          kind="radio"
+          label="/code-review"
+          tag={hint}
+          detail={() => 'Built-in'}
+          checked={false}
+          revealClippedLabel
+          onSelect={() => {}}
+        />
+      ))
+      const badge = screen.getByText(hint)
+      expect(hoverForTooltip(badge)).toBeNull()
+      unhoverTooltip(badge)
+      stubClipped(badge)
+      expect(hoverForTooltip(badge)?.textContent).toBe(hint)
+      expect(screen.getByText('/code-review')).toBeVisible()
+      expect(screen.getByText('Built-in')).toBeVisible()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('opens no tooltip of its own on a clipped label by default', () => {
     vi.useFakeTimers()
     try {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 // wallClockWindow limits a wait on real work: a process start, a shell run,
@@ -22,4 +24,12 @@ func WallClockContext(t testing.TB) context.Context {
 	ctx, cancel := context.WithTimeout(t.Context(), wallClockWindow)
 	t.Cleanup(cancel)
 	return ctx
+}
+
+// RequireEventuallyWallClock is RequireEventually for a condition that real work
+// must meet, such as the end of a Git command. It has the window of
+// WallClockContext.
+func RequireEventuallyWallClock(t testing.TB, condition func() bool, msgAndArgs ...any) {
+	t.Helper()
+	require.Eventually(t, condition, wallClockWindow, 10*time.Millisecond, msgAndArgs...)
 }

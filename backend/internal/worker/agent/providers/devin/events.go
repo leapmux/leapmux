@@ -28,7 +28,6 @@ var devinKnownNotifications = map[string]bool{
 	// The end of a thinking block carries no owner, so it fits no transcript.
 	"_cognition.ai/thinking_complete":  true,
 	"_cognition.ai/mcp/serversChanged": true,
-	"_cognition.ai/plugins/changed":    true,
 	"_cognition.ai/processMemory":      true,
 	"_cognition.ai/loadStarting":       true,
 	"_cognition.ai/loadRead":           true,
@@ -44,6 +43,9 @@ func (a *Agent) handleExtraMethod(line *providerkit.ParsedLine) bool {
 		return false
 	}
 	switch line.Method {
+	case "_cognition.ai/plugins/changed":
+		a.NotifyCommandsRefreshed()
+		return true
 	case contracts.DevinMethodAgentStopped, contracts.DevinMethodCompaction,
 		contracts.DevinMethodConnectionRetry, contracts.DevinMethodAgentNotification:
 		return a.RouteSessionNotification(acp.SessionNotification{

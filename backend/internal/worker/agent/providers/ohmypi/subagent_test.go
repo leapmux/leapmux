@@ -1286,17 +1286,15 @@ func TestPDFChildDelivery(t *testing.T) {
 					r.emit(subagentEvent("Probe", `{"type":"agent_start"}`))
 				}
 				send := func(text string, files []*leapmuxv1.Attachment) error {
-					var receipt agent.NativeInputReceipt
+					var delivery agent.InputDelivery
 					var err error
 					if active {
-						receipt, err = a.SteerChildInput(key, agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
+						delivery, err = a.SteerChildInput(key, agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
 					} else {
-						var result agent.ChildInputResult
-						result, err = a.SendChildInput(key, agent.ChildInput{Content: text, Attachments: files, InputID: "input"})
-						receipt = result.NativeReceipt
+						delivery, err = a.SendChildInput(key, agent.ChildInput{Content: text, Attachments: files, InputID: "input"})
 					}
 					if err != nil {
-						assert.Empty(t, receipt)
+						assert.Empty(t, delivery)
 						assert.Empty(t, r.commandsOfType(CommandSteerSubagent))
 						assert.Empty(t, r.commandsOfType(CommandPrompt))
 						a.Mu.Lock()

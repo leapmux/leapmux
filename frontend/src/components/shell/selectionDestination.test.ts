@@ -30,16 +30,18 @@ afterEach(() => {
 function mountEditor(id: string, writable = () => true) {
   let draft = 'Existing draft'
   const focus = vi.fn()
+  const insert = vi.fn()
   registerEditorRef(id, {
     get: () => draft,
     set: (text) => { draft = text },
-    insert: vi.fn(),
+    insert,
     writable,
     focus,
   })
   registered.add(id)
   return {
     draft: () => draft,
+    insert,
     focus,
   }
 }
@@ -114,7 +116,8 @@ describe('createSelectionDestinationResolver', () => {
     const destination = resolve(source)
     expect(destination?.title).toBe(writable.title)
     expect(destination?.insert(`@${destination.formatSourcePath('/repo/file.ts')}`, 'inline')).toBe(true)
-    expect(editor.draft()).toBe('Existing draft @/repo/file.ts')
+    expect(editor.insert).toHaveBeenCalledExactlyOnceWith('@/repo/file.ts')
+    expect(editor.focus).toHaveBeenCalledOnce()
     expect(activate).toHaveBeenCalledExactlyOnceWith(writable)
   })
 

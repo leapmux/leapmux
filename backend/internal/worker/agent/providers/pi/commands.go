@@ -1,12 +1,59 @@
 package pi
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"path/filepath"
 	"strings"
 	"time"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 )
+
+var _ agent.LiveCommandCatalog = (*Agent)(nil)
+
+func (piProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
+	var roots []skills.ScanRoot
+
+	piDir := ""
+	if v, ok := q.LookupEnv("PI_CODING_AGENT_DIR"); ok && strings.TrimSpace(v) != "" {
+		piDir = strings.TrimSpace(v)
+	} else if q.HomeDir != "" {
+		piDir = filepath.Join(q.HomeDir, ".pi", "agent")
+	}
+	if piDir != "" {
+		roots = append(roots,
+			skills.ScanRoot{
+				Dir:         filepath.Join(piDir, "skills"),
+				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER,
+				SourceLabel: "User",
+				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
+			},
+			skills.ScanRoot{
+				Dir:          filepath.Join(piDir, "prompts"),
+				Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER,
+				SourceLabel:  "User",
+				Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_PROMPT,
+				FlatMarkdown: true,
+			},
+		)
+	}
+	cfg := agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".pi", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+		{Dir: filepath.Join(".pi", "prompts"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_PROMPT, FlatMarkdown: true},
+	}, false)
+	cfg.LeadingFormat = func(e skills.DiscoveredEntry) string {
+		if e.Kind == leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL {
+			return "/skill:" + e.Name + " "
+		}
+		return "/" + e.Name + " "
+	}
+	return cfg
+}
 
 // refreshPiCommands supplies both command dispatch and optional extension capabilities.
 //
@@ -20,10 +67,17 @@ func (a *Agent) refreshPiCommands(timeout time.Duration) bool {
 		slog.Warn("read Pi extension commands", "agent_id", a.AgentID(), "error", err)
 		return false
 	}
+	return a.applyPiCommandsPayload(raw)
+}
+
+func (a *Agent) applyPiCommandsPayload(raw json.RawMessage) bool {
 	var catalog struct {
 		Commands *[]struct {
-			Name   string `json:"name"`
-			Source string `json:"source"`
+			Name        string `json:"name"`
+			Description string `json:"description"`
+			Source      string `json:"source"`
+			Path        string `json:"path"`
+			Location    string `json:"location"`
 		} `json:"commands"`
 	}
 	if err := json.Unmarshal(raw, &catalog); err != nil {
@@ -35,25 +89,101 @@ func (a *Agent) refreshPiCommands(timeout time.Duration) bool {
 		return false
 	}
 	commands := make(map[string]bool)
+	live := make([]agent.CommandEntry, 0, len(*catalog.Commands))
 	bridgeReady := false
 	for _, command := range *catalog.Commands {
-		if command.Source == "extension" && command.Name != "" {
-			if a.steerBridge != nil && command.Name == a.steerBridge.Capability {
-				bridgeReady = true
-				continue
+		name := strings.TrimPrefix(strings.TrimSpace(command.Name), "/")
+		if name == "" {
+			continue
+		}
+		if command.Source == "extension" && a.steerBridge != nil && name == a.steerBridge.Capability {
+			bridgeReady = true
+			continue
+		}
+		switch command.Source {
+		case "extension":
+			commands[name] = true
+			live = append(live, agent.CommandEntry{
+				Name:          name,
+				Description:   strings.TrimSpace(command.Description),
+				Kind:          leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
+				Source:        leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_EXTENSION,
+				SourceLabel:   "Extension",
+				Steerable:     true,
+				SourcePath:    command.Path,
+				LeadingText:   "/" + name + " ",
+				Availability:  leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
+				UserInvocable: true,
+			})
+		case "skill":
+			skillName := strings.TrimPrefix(name, "skill:")
+			src := leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER
+			srcLabel := "User"
+			if strings.EqualFold(command.Location, "project") {
+				src = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT
+				srcLabel = "Project"
 			}
-			commands[command.Name] = true
+			live = append(live, agent.CommandEntry{
+				Name:          skillName,
+				Description:   strings.TrimSpace(command.Description),
+				Kind:          leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
+				Source:        src,
+				SourceLabel:   srcLabel,
+				SourcePath:    command.Path,
+				Aliases:       []string{"skill:" + skillName},
+				LeadingText:   "/skill:" + skillName + " ",
+				Availability:  leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
+				UserInvocable: true,
+			})
+		case "prompt":
+			src := leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER
+			srcLabel := "User"
+			if strings.EqualFold(command.Location, "project") {
+				src = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT
+				srcLabel = "Project"
+			}
+			live = append(live, agent.CommandEntry{
+				Name:          name,
+				Description:   strings.TrimSpace(command.Description),
+				Kind:          leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_PROMPT,
+				Source:        src,
+				SourceLabel:   srcLabel,
+				SourcePath:    command.Path,
+				LeadingText:   "/" + name + " ",
+				Availability:  leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
+				UserInvocable: true,
+			})
 		}
 	}
 	a.Mu.Lock()
-	changed := !maps.Equal(a.extensionCommands, commands)
+	extChanged := !maps.Equal(a.extensionCommands, commands)
+	liveChanged := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, live)
 	a.extensionCommands = commands
 	a.steerBridgeReady = bridgeReady
+	a.liveCommands = agent.CloneCommands(live)
+	a.liveCommandsReady = true
+	if liveChanged {
+		a.liveCommandsRev++
+	}
+	snapshot := agent.CloneCommands(live)
+	sink := a.sink
 	a.Mu.Unlock()
-	if changed {
-		a.sink.PublishGoalCapabilities()
+	if extChanged && sink != nil {
+		sink.PublishGoalCapabilities()
+	}
+	if liveChanged && sink != nil {
+		sink.NotifyCommandsChanged(snapshot)
 	}
 	return true
+}
+
+func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uint64) {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	if !a.liveCommandsReady {
+		return nil, false, a.liveCommandsRev
+	}
+	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
 }
 
 // refreshPiGoalControl re-reads the extension catalog, then asks for a goal

@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -55,7 +55,15 @@ Saisissez quelques lettres, sélectionnez un résultat avec `↑` et `↓`, puis
 - Vos espaces de travail et vos onglets ouverts, y compris les onglets au-delà du neuvième.
 - Les fichiers que la branche active modifie.
 - Les entrées de la [mémoire partagée](/docs/workspace/shared-memory/), dès que vous avez saisi au moins un mot.
+- Les skills et les commandes de l’agent cible.
+- Les [paramètres](/docs/agents/chat/#change-the-settings-during-a-session) de l’agent ou du brouillon cible, dès que vous avez saisi au moins une lettre. `opus` ou `xhigh` trouve l’option elle-même. `model` trouve **Switch Model…**, qui ouvre la liste des modèles. Appuyez sur `Esc` pour revenir de cette liste à votre recherche.
 - Les commandes de LeapMux. Le résultat affiche aussi le raccourci de la commande.
+
+Commencez votre recherche par un préfixe pour affiner la liste :
+
+- `/` recherche uniquement les skills, les commandes et les paramètres de l’agent cible. Cliquez sur **Change…** pour choisir un autre agent cible ou un brouillon. Appuyez sur `Enter` pour préparer un skill dans le composer, ou appuyez sur `⌘Enter` / `Ctrl+Enter` (ou cliquez sur **Run**) pour l’exécuter ou le placer dans la file d’attente immédiatement. Les commandes intégrées comme `/compact` et `/clear` s’exécutent immédiatement avec `Enter` lorsque l’agent actif ne travaille pas et que son composer est vide.
+- `>` recherche uniquement les commandes de LeapMux et les paramètres de l’agent cible.
+- `@` recherche uniquement les espaces de travail, les onglets, la mémoire partagée et les fichiers modifiés de la branche.
 
 Si un autre outil utilise un double appui sur `Shift`, ouvrez **Preferences → Keyboard Shortcuts** et désactivez **Open the command palette with Shift Shift**. Ce changement ne concerne que l’appareil que vous utilisez.
 
@@ -188,6 +196,8 @@ Ces touches fonctionnent lorsque la barre d’onglets ou une ligne de la barre l
 
 | Action | macOS | Windows / Linux | Remarques |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | Ouvre le [sélecteur](/docs/agents/chat/#send-a-message) dans une discussion ou un brouillon de nouvel agent. Vous pouvez aussi choisir **Insert Emoji** dans la palette de commandes ou sélectionner `/emoji` dans le menu d’autocomplétion des commandes slash. |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | Ouvre le même sélecteur sur **Unicode**. Vous pouvez aussi choisir **Insert Unicode Character** dans la palette de commandes ou sélectionner `/unicode` dans le menu d’autocomplétion des commandes slash. |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Uniquement lorsque le composer est vide. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -238,6 +248,10 @@ Vous ne pouvez pas modifier ces raccourcis.
 | Le bord d’un passage de code en ligne | `←`, `→` | Fait entrer le curseur dans le code ou l’en fait sortir. La position du curseur indique de quel côté vous écrivez. |
 | N’importe quel texte | `Shift+Tab` | Active ou désactive le mode Plan, lorsque l’agent le prend en charge. |
 | La fin d’une mise en forme que vous venez de saisir, comme du texte en gras ou un lien | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Rétablit les caractères que vous avez saisis. |
+| Un menu d’autocomplétion ouvert (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Parcourt les correspondances, accepte l’élément mis en surbrillance ou ferme le menu. Lorsque vous acceptez un paramètre de l’agent, comme `/model opus`, il s’applique immédiatement. |
+| Un menu de mentions avec des onglets de catégorie ou un menu d’émojis | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Change la catégorie des mentions ou la couleur de peau de l’émoji. |
+| Une mention sélectionnée dans le composer | `Shift+F10` | Affiche les actions disponibles pour la mention. |
+| Juste après le remplacement automatique d’un émoji (`:laugh:`) ou d’une entité HTML (`&middot;`) | `Backspace` | Rétablit en une étape le texte littéral du code court ou de l’entité. |
 | Un élément de liste, une citation ou un bloc de code | `Tab` | Ajoute un niveau de retrait. |
 | Le début d’un élément de liste ou d’une citation | `Backspace` | Supprime un niveau de retrait. |
 | Un titre | `Tab` | Rend le titre plus petit d’un niveau. |
@@ -246,6 +260,8 @@ Vous ne pouvez pas modifier ces raccourcis.
 | Un élément de liste vide | `Enter` | Déplace l’élément d’un niveau vers l’extérieur de la liste. Au milieu d’une liste, cela divise la liste en deux. |
 | La première ou la dernière ligne d’un bloc de code ou d’un tableau | `↑`, `↓` | Déplace le curseur vers le texte situé au-dessus ou au-dessous. S’il n’y a pas de ligne où saisir du texte à cet endroit, la touche en ajoute une, qui disparaît si vous la laissez vide. |
 | Un bloc de code vide | `Backspace` | Transforme le bloc en paragraphe normal. |
+
+Pour accepter une suggestion d’émoji ou de caractère (`:` et `&`), appuyez sur `↑` ou `↓` avant d’appuyer sur `Enter`. Sinon, `Enter` conserve sa fonction habituelle.
 
 ## Modifier un raccourci {#change-a-shortcut}
 
@@ -320,7 +336,7 @@ Une entrée peut comporter une condition dans `when`, comme `"when": "activeTabT
 | Lanceur | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Disposition et affichage | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Fichiers | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
-| Discussion | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
+| Discussion | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Onglets de navigateur | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |

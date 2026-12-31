@@ -2,6 +2,7 @@ import type { Tab } from '~/stores/tab.types'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createEffect, createMemo, createSignal, Show } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
@@ -19,72 +20,76 @@ const captured: {
 // Mock DropdownMenu to render children directly (jsdom lacks the popover API).
 // Submenus pass a `trigger` + `onToggle` so clicking the trigger mounts the
 // submenu popover's children via `<Show when={open()}>`.
-vi.mock('~/components/common/DropdownMenu', () => ({
-  DropdownMenu(props: any) {
-    const [open, setOpen] = createSignal(false)
-    createEffect(() => {
-      if (!props.trigger) {
-        captured.contextMenuFor = props.contextMenuFor
-        captured.onBeforeToggle = props.onBeforeToggle
+vi.mock('~/components/common/DropdownMenu', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/components/common/DropdownMenu')>()
+  return {
+    DropdownMenuOpen: actual.DropdownMenuOpen,
+    DropdownMenu(props: any) {
+      const [open, setOpen] = createSignal(false)
+      createEffect(() => {
+        if (!props.trigger) {
+          captured.contextMenuFor = props.contextMenuFor
+          captured.onBeforeToggle = props.onBeforeToggle
+        }
+      })
+      const toggle = () => {
+        const next = !open()
+        setOpen(next)
+        props.onToggle?.(next)
       }
-    })
-    const toggle = () => {
-      const next = !open()
-      setOpen(next)
-      props.onToggle?.(next)
-    }
-    const triggerEl = createMemo(() => {
-      const trigger = props.trigger
-      if (typeof trigger === 'function' && trigger.length > 0) {
-        return trigger({
-          'aria-expanded': open(),
-          'ref': () => {},
-          'onPointerDown': () => {},
-          'onClick': toggle,
-        })
-      }
-      return trigger
-    })
-    return (
-      <Show when={props.trigger} fallback={<>{props.children}</>}>
-        {triggerEl()}
-        {props['data-testid']
-          ? <div data-testid={props['data-testid']}>{props.children}</div>
-          : props.children}
-      </Show>
-    )
-  },
-  DropdownMenuSectionHeader(props: any) {
-    return <div>{props.children}</div>
-  },
-  DropdownMenuItemContent(props: any) {
-    return (
-      <>
-        <span>{props.label}</span>
-        {props.detail
-          ? <span>{props.detail}</span>
-          : null}
-      </>
-    )
-  },
-  DropdownMenuCheckableItem(props: any) {
-    return (
-      <button
-        type="button"
-        role={props.kind === 'checkbox'
-          ? 'menuitemcheckbox'
-          : 'menuitemradio'}
-        aria-checked={props.checked}
-        disabled={props.disabled}
-        data-testid={props['data-testid']}
-        onClick={() => props.onSelect()}
-      >
-        {props.leading}
-        <span>{props.label}</span>
-      </button>
-    )
-  },
-}))
+      const triggerEl = createMemo(() => {
+        const trigger = props.trigger
+        if (typeof trigger === 'function' && trigger.length > 0) {
+          return trigger({
+            'aria-expanded': open(),
+            'ref': () => {},
+            'onPointerDown': () => {},
+            'onClick': toggle,
+          })
+        }
+        return trigger
+      })
+      return (
+        <Show when={props.trigger} fallback={<>{props.children}</>}>
+          {triggerEl()}
+          {props['data-testid']
+            ? <div data-testid={props['data-testid']}>{props.children}</div>
+            : props.children}
+        </Show>
+      )
+    },
+    DropdownMenuSectionHeader(props: any) {
+      return <div>{props.children}</div>
+    },
+    DropdownMenuItemContent(props: any) {
+      return (
+        <>
+          <span>{props.label}</span>
+          {props.detail
+            ? <span>{props.detail}</span>
+            : null}
+        </>
+      )
+    },
+    DropdownMenuCheckableItem(props: any) {
+      return (
+        <button
+          type="button"
+          role={props.kind === 'checkbox'
+            ? 'menuitemcheckbox'
+            : 'menuitemradio'}
+          aria-checked={props.checked}
+          disabled={props.disabled}
+          data-testid={props['data-testid']}
+          onClick={() => props.onSelect()}
+        >
+          {props.leading}
+          <span>{props.label}</span>
+        </button>
+      )
+    },
+  }
+})
 
 describe('TabContextMenu', () => {
   it('updates an open tile submenu and moves the clicked inactive tab', () => {
@@ -549,7 +554,25 @@ describe('TabContextMenu', () => {
 
     expect(sharedTabMenuActions(nativeTab, { onTogglePin }, true)).toEqual({})
     // The menu blocks Close from `pinned`, so a surface without the pin action passes it also.
-    expect(sharedTabMenuActions(nativeTab, undefined, false)).toEqual({ pinned: true })
+    expect(sharedTabMenuActions(nativeTab, undefined, false)).toEqual({
+      mention: { id: 'native-1', kind: 'agent', label: 'Agent' },
+      pinned: true,
+    })
+
+    const insert = vi.fn(() => true)
+    const { unmount: u3 } = render(() => (
+      <ContextSelectionComposer.Provider value={() => ({
+        title: 'Target Agent',
+        insert,
+        formatSourcePath: p => p,
+      })}
+      >
+        <TabContextMenu {...sharedTabMenuActions(nativeTab, { onTogglePin }, false)} />
+      </ContextSelectionComposer.Provider>
+    ))
+    fireEvent.click(screen.getByTestId('tab-menu-mention'))
+    expect(insert).toHaveBeenCalledExactlyOnceWith('[Agent](leapmux:agent/native-1)', 'inline')
+    u3()
   })
 
   it('omits a leading divider before Close when destinations resolves empty or the tab is closing', () => {

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/reviewmessage"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
@@ -467,7 +467,8 @@ func TestGitReviewMark_FansOutConcurrentlyAndPreservesOrder(t *testing.T) {
 		var inFlight, maxInFlight atomic.Int32
 		secondEntered := make(chan struct{})
 		var closeOnce sync.Once
-		w.onMark = func(path string) {
+		waitCtx := testutil.DeadlineContext(t)
+		w.onMark = func(string) {
 			cur := inFlight.Add(1)
 			for {
 				prev := maxInFlight.Load()
@@ -479,12 +480,11 @@ func TestGitReviewMark_FansOutConcurrentlyAndPreservesOrder(t *testing.T) {
 			if cur >= 2 {
 				closeOnce.Do(func() { close(secondEntered) })
 			}
-			if path == "/repo/f00.go" {
-				// Wait for a concurrent sibling RPC (with a short cap so sequential execution fails cleanly).
-				select {
-				case <-secondEntered:
-				case <-time.After(150 * time.Millisecond):
-				}
+			// Every call waits for a second one, so concurrent calls always meet. Sequential calls
+			// never do, and then the end of the context releases them.
+			select {
+			case <-secondEntered:
+			case <-waitCtx.Done():
 			}
 		}
 		startReviewWorker(t, w)

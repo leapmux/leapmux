@@ -113,6 +113,9 @@ func (a *Agent) handleCodexOutputLocked(line *providerkit.ParsedLine) {
 	case contracts.CodexMethodMcpServerStartupStatusUpdated:
 		a.handleMcpStartupStatusUpdated(line.Raw, line.Params)
 
+	case contracts.CodexMethodSkillsChanged:
+		a.refreshSkillsCatalog()
+
 	case contracts.CodexMethodRawResponseItemCompleted:
 		// Native exec has no typed mirror. Other raw items retain their existing filtering.
 		a.handleRawResponseItemCompleted(line.Params)

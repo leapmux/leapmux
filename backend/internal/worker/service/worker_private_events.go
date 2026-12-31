@@ -299,6 +299,8 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, entityKey: v.AgentRemoved.GetAgentId()}, true
 	case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, entityKey: "input-queue:" + v.AgentInputQueueRevision.GetAgentId()}, true
+	case *leapmuxv1.WorkerStateUpdate_AgentCommandsRevision:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS, entityKey: "commands:" + v.AgentCommandsRevision.GetAgentId()}, true
 	case *leapmuxv1.WorkerStateUpdate_TerminalState:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_TERMINALS, entityKey: v.TerminalState.GetTerminalId()}, true
 	case *leapmuxv1.WorkerStateUpdate_TerminalRemoved:
@@ -450,6 +452,8 @@ func stateUpdateEntityFilter(u *leapmuxv1.WorkerStateUpdate) (agentID, terminalI
 		return v.AgentRemoved.GetAgentId(), ""
 	case *leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
 		return v.AgentInputQueueRevision.GetAgentId(), ""
+	case *leapmuxv1.WorkerStateUpdate_AgentCommandsRevision:
+		return v.AgentCommandsRevision.GetAgentId(), ""
 	case *leapmuxv1.WorkerStateUpdate_AgentControls:
 		return v.AgentControls.GetAgentId(), ""
 	case *leapmuxv1.WorkerStateUpdate_TerminalState:
@@ -732,6 +736,19 @@ func (b *PrivateEventsBus) PublishAgentInputQueueRevision(owner userid.UserID, a
 	b.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
 		Update: &leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision{
 			AgentInputQueueRevision: &leapmuxv1.AgentInputQueueRevisionLevel{
+				AgentId:  agentID,
+				Revision: revision,
+			},
+		},
+	}, revision, "", 0)
+}
+
+// PublishAgentCommandsRevision publishes a command-catalog invalidation pulse
+// for one agent, or worker-wide when agentID is empty.
+func (b *PrivateEventsBus) PublishAgentCommandsRevision(owner userid.UserID, agentID string, revision uint64) {
+	b.PublishStateWithVersion(owner, &leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_AgentCommandsRevision{
+			AgentCommandsRevision: &leapmuxv1.AgentCommandsRevisionLevel{
 				AgentId:  agentID,
 				Revision: revision,
 			},

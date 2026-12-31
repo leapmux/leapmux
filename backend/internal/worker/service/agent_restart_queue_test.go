@@ -162,8 +162,8 @@ func (a *restartChildQueueAgent) Stop() {
 
 func (*restartChildQueueAgent) SupportsSteering() bool { return true }
 
-func (*restartChildQueueAgent) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
+func (*restartChildQueueAgent) SteerInput(agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, agent.ErrSteeringUnsupported
 }
 
 func (a *restartChildQueueAgent) IsStopped() bool {
@@ -176,10 +176,10 @@ func (a *restartChildQueueAgent) crash() {
 }
 
 func (*restartChildQueueAgent) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 
-func (a *restartChildQueueAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *restartChildQueueAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	text, attachments := input.Text, input.Attachments
 	if a.send != nil {
 		a.send(text)
@@ -187,19 +187,19 @@ func (a *restartChildQueueAgent) SendInput(input agent.Input) (agent.NativeInput
 	return a.recoveryAgent.SendInput(agent.Input{Text: text, Attachments: attachments})
 }
 
-func (a *restartChildQueueAgent) SendChildInput(key string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *restartChildQueueAgent) SendChildInput(key string, input agent.ChildInput) (agent.InputDelivery, error) {
 	if a.send != nil {
 		a.send(input.Content)
 	}
 	return a.children.SendChildInput(key, input)
 }
 
-func (a *restartChildQueueAgent) SteerChildInput(key string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *restartChildQueueAgent) SteerChildInput(key string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	a.calls.Add(1)
 	if a.steer != nil {
-		return a.steer(key, request)
+		return agent.InputPendingEcho.WithReceipt(a.steer(key, request))
 	}
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 }
 
 func (*restartChildQueueAgent) ActiveChildTurnState(string) agent.TurnState {

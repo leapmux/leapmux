@@ -154,6 +154,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		return nil, a.FormatStartupError("session restore", err)
 	}
 	if !opts.SideQuestion {
+		a.scheduleCommandRefresh(a.Context())
 		a.startUsageRefresh()
 		a.requestUsageRefresh()
 	}

@@ -842,6 +842,9 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		"notification_channels_changed": {Update: &leapmuxv1.WorkerStateUpdate_NotificationChannelsChanged{
 			NotificationChannelsChanged: &leapmuxv1.NotificationChannelsChanged{},
 		}},
+		"agent_commands_revision": {Update: &leapmuxv1.WorkerStateUpdate_AgentCommandsRevision{
+			AgentCommandsRevision: &leapmuxv1.AgentCommandsRevisionLevel{AgentId: "a1", Revision: 1},
+		}},
 	}
 
 	updateOneof := (&leapmuxv1.WorkerStateUpdate{}).ProtoReflect().Descriptor().Oneofs().ByName("update")
@@ -2052,4 +2055,68 @@ func TestPrivateStateKey_ReviewChangedSeparatesWorkspaces(t *testing.T) {
 	require.True(t, ok2)
 	assert.Equal(t, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_GIT_REPOS, k1.domain)
 	assert.NotEqual(t, k1, k2, "distinct workspace-scoped ReviewChanged events must not coalesce")
+}
+
+func TestPublishAgentCommandsRevision(t *testing.T) {
+	t.Parallel()
+
+	bus := NewPrivateEventsBus()
+	defer bus.Stop()
+	owner := userid.MustNew("user-1")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	gotAll := make(chan *leapmuxv1.AgentCommandsRevisionLevel, 8)
+	gotFiltered := make(chan *leapmuxv1.AgentCommandsRevisionLevel, 8)
+
+	subscribeReady(t, ctx, bus, owner.String(), PrivateSubscribeOptions{}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+		if rev := evt.GetStateUpdate().GetAgentCommandsRevision(); rev != nil {
+			gotAll <- rev
+		}
+		return nil
+	})
+	subscribeReady(t, ctx, bus, owner.String(), PrivateSubscribeOptions{
+		AgentIDs: map[string]bool{"agent-1": true},
+	}, func(evt *leapmuxv1.WorkerPrivateEvent) error {
+		if rev := evt.GetStateUpdate().GetAgentCommandsRevision(); rev != nil {
+			gotFiltered <- rev
+		}
+		return nil
+	})
+
+	// Agent-scoped pulse reaches matching subscriber and unfiltered subscriber.
+	bus.PublishAgentCommandsRevision(owner, "agent-1", 3)
+	// Stale revision for agent-1 is ignored.
+	bus.PublishAgentCommandsRevision(owner, "agent-1", 2)
+	// Other agent pulse reaches unfiltered subscriber only.
+	bus.PublishAgentCommandsRevision(owner, "agent-2", 1)
+	// Worker-wide pulse (empty agentID) reaches every subscriber including filtered ones.
+	bus.PublishAgentCommandsRevision(owner, "", 5)
+
+	receive := func(ch <-chan *leapmuxv1.AgentCommandsRevisionLevel) *leapmuxv1.AgentCommandsRevisionLevel {
+		t.Helper()
+		select {
+		case item := <-ch:
+			return item
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for AgentCommandsRevisionLevel")
+			return nil
+		}
+	}
+
+	first := receive(gotFiltered)
+	assert.Equal(t, "agent-1", first.GetAgentId())
+	assert.Equal(t, uint64(3), first.GetRevision())
+
+	second := receive(gotFiltered)
+	assert.Equal(t, "", second.GetAgentId())
+	assert.Equal(t, uint64(5), second.GetRevision())
+
+	var seenAll []string
+	for range 3 {
+		item := receive(gotAll)
+		seenAll = append(seenAll, fmt.Sprintf("%s:%d", item.GetAgentId(), item.GetRevision()))
+	}
+	assert.Equal(t, []string{"agent-1:3", "agent-2:1", ":5"}, seenAll)
 }

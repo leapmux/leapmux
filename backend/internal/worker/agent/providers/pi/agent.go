@@ -119,6 +119,9 @@ type Agent struct {
 	freshImplementationPending bool
 	goal                       piGoalSync
 	extensionCommands          map[string]bool
+	liveCommands               []agent.CommandEntry
+	liveCommandsReady          bool
+	liveCommandsRev            uint64
 
 	availableModels []*agent.ModelInfo
 	// modelProviders maps modelID -> underlying provider (e.g.
@@ -262,8 +265,8 @@ func (a *Agent) applyPiSessionIdentityLocked(sessionID, sessionFile string) piSe
 
 // SendInput starts a regular Pi prompt. SteerInput sends explicit guidance
 // with streamingBehavior:"steer" during an active turn.
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(nil, providerkit.JoinMemory(input), input.Attachments, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputForSession(nil, input, nil))
 }
 
 // Agent steers. Manager.SupportsSteering answers false, with no build error, for a
@@ -273,7 +276,7 @@ var _ agent.InputSteerer = (*Agent)(nil)
 var _ agent.SteerEchoReporter = (*Agent)(nil)
 var _ agent.SteerSurvivor = (*Agent)(nil)
 
-func (*Agent) SteerRowAtEcho() bool { return true }
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 
@@ -282,9 +285,9 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // handshake discovery.
 func (a *Agent) SupportsSteering() bool { return true }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	_, err := a.sendInputForSession(nil, providerkit.JoinMemory(request.Input()), request.Attachments, &request)
-	return agent.NativeInputReceipt{}, err
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	_, err := a.sendInputForSession(nil, request.Input(), &request)
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
 type piInputDispatch struct {
@@ -292,8 +295,8 @@ type piInputDispatch struct {
 	wait    func() error
 }
 
-func (a *Agent) sendInputForSession(expected *string, content string, attachments []*leapmuxv1.Attachment, steerReq *agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	dispatch, err := a.preparePiInput(expected, content, attachments, steerReq)
+func (a *Agent) sendInputForSession(expected *string, input agent.Input, steerReq *agent.SteerRequest) (agent.NativeInputReceipt, error) {
+	dispatch, err := a.preparePiInput(expected, input, steerReq)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
@@ -306,9 +309,10 @@ func (a *Agent) sendInputForSession(expected *string, content string, attachment
 // preparePiInput checks eligibility under the session lock, runs attachment and
 // PDF upload preparation outside it, and re-acquires the session lock to
 // revalidate state and write the command without waiting for its response.
-func (a *Agent) preparePiInput(expected *string, content string, attachments []*leapmuxv1.Attachment, steerReq *agent.SteerRequest) (piInputDispatch, error) {
+func (a *Agent) preparePiInput(expected *string, input agent.Input, steerReq *agent.SteerRequest) (piInputDispatch, error) {
 	var dispatch piInputDispatch
 	steer := steerReq != nil
+	attachments := input.Attachments
 	a.sessionMu.Lock()
 	a.Mu.Lock()
 	sessionID := a.sessionIdentityLocked()
@@ -324,14 +328,20 @@ func (a *Agent) preparePiInput(expected *string, content string, attachments []*
 	}
 	turnGeneration := a.turnGeneration
 	a.Mu.Unlock()
-	if instructions, compact := piCompactInstruction(content); compact && !steer {
+	if instructions, compact := piCompactInstruction(input.Text); compact && !steer {
 		defer a.sessionMu.Unlock()
 		return a.preparePiCompact(instructions, attachments)
 	}
 	a.sessionMu.Unlock()
 
+	isSlashCommand := a.isPiExtensionCommand(input.Text) || agent.DefaultIsCommandText(input.Text, nil)
+	content := providerkit.JoinMemory(input)
+	if input.Memory != "" && isSlashCommand {
+		content = providerkit.AppendMemory(input)
+	}
+
 	classified := agent.ClassifyAttachments(attachments)
-	if err := a.validatePiExtensionCommand(content, classified); err != nil {
+	if err := a.validatePiExtensionCommand(input.Text, classified); err != nil {
 		return dispatch, err
 	}
 	plan, err := providerkit.PlanClassifiedPDFInput(a.workingDir, content, classified)
@@ -373,11 +383,11 @@ func (a *Agent) preparePiInput(expected *string, content string, attachments []*
 	}
 	if len(classified) > 0 {
 		// The extension catalog can refresh while preparation or upload runs.
-		if err := a.validatePiExtensionCommand(content, classified); err != nil {
+		if err := a.validatePiExtensionCommand(input.Text, classified); err != nil {
 			return dispatch, err
 		}
 	}
-	extension := a.isPiExtensionCommand(content)
+	extension := a.isPiExtensionCommand(input.Text)
 	if steer {
 		identifiedSteer := bridgeReady && sessionID != "" && steerReq.InputID != "" && steerReq.AttemptID != ""
 		if identifiedSteer && !extension {
@@ -458,11 +468,17 @@ func piPromptPayload(content string, classified []agent.ClassifiedAttachment, st
 		messageBuilder.WriteString(content)
 	}
 	images := make([]map[string]any, 0)
+	isArgFreeSkill := strings.HasPrefix(content, "/skill:") && !strings.ContainsAny(content, " \t\r\n")
 	for _, attachment := range classified {
 		switch attachment.Kind {
 		case contracts.AttachmentMediaKindText:
 			if messageBuilder.Len() > 0 {
-				messageBuilder.WriteString("\n\n")
+				if isArgFreeSkill {
+					messageBuilder.WriteString(" \n\n")
+					isArgFreeSkill = false
+				} else {
+					messageBuilder.WriteString("\n\n")
+				}
 			}
 			messageBuilder.WriteString(providerkit.BuildInlineTextAttachmentBlock(attachment))
 		case contracts.AttachmentMediaKindImage:
@@ -673,6 +689,6 @@ func (a *Agent) restateSelection(selected piSettingsValues) {
 	}
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(&sessionID, providerkit.JoinMemory(input), input.Attachments, nil)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputForSession(&sessionID, input, nil))
 }

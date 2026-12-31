@@ -1,0 +1,49 @@
+{
+  "scheme": "leapmux:",
+  "paramSeparator": ",",
+  "maxUriLength": 512,
+  "maxLabelLength": 80,
+  "kinds": [
+    "agent",
+    "terminal",
+    "browser",
+    "tab",
+    "worker",
+    "workspace",
+    "memory",
+    "role",
+    "artifact",
+    "artifact-group",
+    "automation",
+    "branch",
+    "worktree",
+    "file",
+    "dir",
+    "skill"
+  ],
+  "pathBearingKinds": ["file", "dir", "branch", "worktree", "skill"],
+  "allowedParams": {
+    "agent": ["worker"],
+    "terminal": ["worker"],
+    "browser": ["worker"],
+    "tab": ["worker", "kind"],
+    "worker": [],
+    "workspace": [],
+    "memory": ["worker"],
+    "role": ["worker"],
+    "artifact": ["worker", "rev"],
+    "artifact-group": ["worker"],
+    "automation": ["worker"],
+    "branch": ["worker", "dir"],
+    "worktree": ["worker", "branch"],
+    "file": ["worker", "dir"],
+    "dir": ["worker", "dir"],
+    "skill": ["worker", "path"]
+  },
+  "neutralizedLabelChars": {
+    "@": "＠",
+    "$": "＄",
+    "`": "｀",
+    "/": "／"
+  }
+}

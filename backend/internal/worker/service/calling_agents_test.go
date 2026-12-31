@@ -17,6 +17,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
@@ -466,11 +467,109 @@ func TestIsProviderCommand(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]bool{
 		"/permission bypass": true, "\n/yolo": true, "/mcp\nargs": true, "/clear now": true,
+		"/apps/web:deploy prod": true, "/ns:cmd": true,
 		"/clear": false, " /compact ": false, "/reset": false, "/new": false,
 		"": false, "/": false, "/ x": false, "/etc/hosts": false, "/usr/bin/env x": false,
 		"run /permission": false, "Fix the tests": false,
 	} {
 		assert.Equal(t, want, isProviderCommand(text), "%q", text)
+	}
+	assert.True(t, isProviderCommandForPlugin(agent.ProviderDefaults{}, []string{"my-plugin/search"}, "/my-plugin/search query"))
+	assert.False(t, isProviderCommandForPlugin(agent.ProviderDefaults{}, []string{"my-plugin/search"}, "/etc/hosts"))
+}
+
+func TestRefuseAgentCall_QualifiedAndKnownMultiSegmentCommands(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "req-1", claudeEditRequest)
+	pauseQueue(t, svc)
+	sink, err := svc.Output.NewRootSink("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, err)
+	sink.NotifyCommandsChanged([]agent.CommandEntry{
+		{Name: "team/review", LeadingText: "/team/review "},
+	})
+	own := agentTabCaller("agent-1")
+
+	for i, blocked := range []string{"/apps/web:deploy prod", "/team/review src/"} {
+		errs := callAs(t, d, own, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: "agent-1", InputId: "blocked-" + string(rune('a'+i)), Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: blocked,
+		})
+		require.Len(t, errs, 1, blocked)
+		assert.Equal(t, codePermissionDenied, errs[0].code, blocked)
+	}
+
+	for i, allowed := range []string{"/etc/hosts is wrong", "/clear", "/compact"} {
+		errs := callAs(t, d, own, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+			AgentId: "agent-1", InputId: "allowed-" + string(rune('a'+i)), Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: allowed,
+		})
+		assert.Empty(t, errs, allowed)
+	}
+}
+
+func TestRefuseAgentCall_CodexDollarSkillSelfAndOpenerRunningAndStopped(t *testing.T) {
+	t.Parallel()
+
+	for _, running := range []bool{false, true} {
+		stateLabel := "stopped"
+		if running {
+			stateLabel = "running"
+		}
+		t.Run(stateLabel, func(t *testing.T) {
+			t.Parallel()
+			svc, d, _ := setupTestService(t)
+
+			for _, id := range []string{"codex-self", "codex-opener"} {
+				require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+					ID:            id,
+					WorkingDir:    t.TempDir(),
+					AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+				}))
+				_, err := svc.InputQueue.SetPaused(t.Context(), id, true)
+				require.NoError(t, err)
+				if running {
+					svc.Agents.PutAgentForTest(id, agenttest.NewRunningAgent(id))
+				}
+			}
+
+			targets := []struct {
+				name     string
+				targetID string
+				caller   channel.Caller
+			}{
+				{
+					name:     "self",
+					targetID: "codex-self",
+					caller:   tabCaller("codex-self", codexAgent("codex-self")),
+				},
+				{
+					name:     "opener",
+					targetID: "codex-opener",
+					caller:   tabCaller("child-agent", claudeAgent("child-agent"), codexAgent("codex-opener")),
+				},
+			}
+
+			for _, target := range targets {
+				for i, blocked := range []string{"$review src/", "/apps/web:deploy prod"} {
+					errs := callAs(t, d, target.caller, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+						AgentId: target.targetID,
+						InputId: target.name + "-blocked-" + string(rune('a'+i)),
+						Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+						Text:    blocked,
+					})
+					require.Len(t, errs, 1, "%s/%s: %q", stateLabel, target.name, blocked)
+					assert.Equal(t, codePermissionDenied, errs[0].code, "%s/%s: %q", stateLabel, target.name, blocked)
+				}
+
+				for i, allowed := range []string{"Fix the flaky test", "$100 budget", "/etc/hosts is wrong", "/clear", "/compact"} {
+					errs := callAs(t, d, target.caller, leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure, &leapmuxv1.EnqueueAgentInputRequest{
+						AgentId: target.targetID,
+						InputId: target.name + "-allowed-" + string(rune('a'+i)),
+						Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+						Text:    allowed,
+					})
+					assert.Empty(t, errs, "%s/%s: %q", stateLabel, target.name, allowed)
+				}
+			}
+		})
 	}
 }
 

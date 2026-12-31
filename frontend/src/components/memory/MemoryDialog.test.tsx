@@ -3,6 +3,7 @@ import { timestampDate, timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
 import { HIDE_DELAY_MS, SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_pb'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -228,6 +229,26 @@ describe('an entry', () => {
     machine.give('a', { title: 'A', text: 'x', statedAt }, { changedAt: timestampFromDate(new Date()) })
     await renderMemoryView(parts)
     expect(within(card('A')).getByText(/^\s*12d$/)).toBeVisible()
+  })
+
+  it('mentions a memory entry in chat using a canonical leapmux:memory link', async () => {
+    const machine = memoryMachine('mac-mini')
+    machine.give('mem_42', { title: 'Port number', text: 'Use 5433.' })
+    const insert = vi.fn()
+    const destination = { title: 'Agent 1', insert, formatSourcePath: (path: string) => path }
+    await renderMemoryView({
+      ...parts,
+      MemoryDialog: (dialogProps: Parameters<typeof MemoryDialog>[0]) => (
+        <ContextSelectionComposer.Provider value={() => destination}>
+          <MemoryDialog {...dialogProps} />
+        </ContextSelectionComposer.Provider>
+      ),
+    })
+
+    fireEvent.click(within(card('Port number')).getByTestId('memory-entry-more'))
+    await idle()
+    fireEvent.click(screen.getByTestId('memory-entry-mention-button'))
+    expect(insert).toHaveBeenCalledWith('[Port number](leapmux:memory/mem_42)', 'inline')
   })
 
   it('lets the user only copy an entry that did not reach the Hub', async () => {

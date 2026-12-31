@@ -207,7 +207,7 @@ func TestFirstInput_ASlashCommandAsTheInstruction(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, strings.HasPrefix(input, taskLine+"\n\n/alert\n\n<leapmux-event>\n"), input)
 	assert.False(t, startsWithCommand(input))
-	assert.True(t, takesMemory(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, input), "the shared memory can go before it")
+	assert.True(t, takesMemory(nil, nil, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION, input), "the shared memory can go before it")
 }
 
 // A save can remove the event between the decision and the opening of the tab. The run still gets its data.

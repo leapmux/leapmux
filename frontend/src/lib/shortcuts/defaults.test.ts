@@ -25,6 +25,14 @@ describe('default keybindings', () => {
     expect(escapeBindings).toEqual([])
   })
 
+  it.each([['$mod+Shift+Period', 'chat.insertEmoji'], ['$mod+Alt+Period', 'chat.insertUnicode']])('binds %s to %s for composers', (key, command) => {
+    expect(ALL_DEFAULTS.filter(b => b.key === key)).toEqual([{
+      key,
+      command,
+      when: '(activeTabType == "agent" || draftTabActive) && !terminalFocused && !browserFocused && !dialogOpen',
+    }])
+  })
+
   // The chord the composer's own Cmd+Enter also answers. The `when` is the whole
   // contract: `activateBindings` calls preventDefault ONLY for a binding that
   // resolves, so every conjunct here is what lets a keypress fall through to

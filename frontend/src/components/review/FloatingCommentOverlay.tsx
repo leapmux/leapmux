@@ -11,7 +11,7 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { DraftCommentEditor } from './DraftCommentEditor'
 import * as styles from './FloatingCommentOverlay.css'
-import { formatTargetRangeLabel, InlineCommentCard } from './InlineCommentAnnotation'
+import { commentCompletionTarget, formatTargetRangeLabel, InlineCommentCard } from './InlineCommentAnnotation'
 import { anchorFromDraftComment, anchorFromReviewCommentAnchor, createTextQuoteResolver, resolveTextQuote } from './textQuoteMatcher'
 
 const HIGHLIGHT_NAME = 'leapmux-draft-comment'
@@ -643,6 +643,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                   <DraftCommentEditor
                     mode="create"
                     submitting={pendingSaving()}
+                    completionTarget={() => commentCompletionTarget(props.workerId(), pending().anchor)}
                     onCancel={() => props.onCancelPending?.()}
                     onSubmit={result => handlePendingSubmit(result)}
                   />

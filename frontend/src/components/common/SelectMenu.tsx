@@ -202,6 +202,19 @@ export interface SelectMenuPanelProps {
   /** Controlled filter text (provide both or neither). */
   query?: Accessor<string> | undefined
   setQuery?: ((value: string) => void) | undefined
+  /** Optional text to highlight inside matching rows (defaults to trimmed `query`). */
+  highlightQuery?: Accessor<string> | undefined
+  /**
+   * Optional relevance ranker used when filtering is active and query is non-empty.
+   * Return a numeric score (higher ranks earlier within each group) or `null` to exclude.
+   */
+  rank?: ((option: SelectMenuOption, query: string) => number | null) | undefined
+  /** Optional secondary action invoked on `Mod+Enter` for the highlighted enabled option. */
+  onSecondaryAction?: ((value: string) => void) | undefined
+  /** Notifies host when the highlighted option changes (e.g., footer preview card). */
+  onHighlightChange?: ((option: SelectMenuOption | undefined) => void) | undefined
+  /** Optional content rendered between the sticky search header and the scrollable list. */
+  headerExtra?: JSX.Element | undefined
 }
 
 /**
@@ -240,8 +253,40 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
   const visible = createMemo<readonly SelectMenuOption[]>((prev) => {
     if (!rowsMounted())
       return prev ?? []
+    if (!filtering())
+      return props.options
+    if (props.rank) {
+      const q = trimmedQuery()
+      if (q === '')
+        return props.options
+      const rankFn = props.rank
+      // Group matching items by section while preserving first-seen section order,
+      // then sort within each section by relevance score descending.
+      const groups: { key: string | undefined, items: { option: SelectMenuOption, score: number, idx: number }[] }[] = []
+      const groupMap = new Map<string | undefined, { option: SelectMenuOption, score: number, idx: number }[]>()
+      for (let i = 0; i < props.options.length; i++) {
+        const option = props.options[i]!
+        const score = option.pinned === true ? Number.POSITIVE_INFINITY : rankFn(option, q)
+        if (score === null)
+          continue
+        let bucket = groupMap.get(option.group)
+        if (!bucket) {
+          bucket = []
+          groupMap.set(option.group, bucket)
+          groups.push({ key: option.group, items: bucket })
+        }
+        bucket.push({ option, score, idx: i })
+      }
+      const out: SelectMenuOption[] = []
+      for (const group of groups) {
+        group.items.sort((a, b) => (b.score - a.score) || (a.idx - b.idx))
+        for (const entry of group.items)
+          out.push(entry.option)
+      }
+      return out
+    }
     const words = searchWords(query())
-    if (!filtering() || words.length === 0)
+    if (words.length === 0)
       return props.options
     return props.options.filter(o => o.pinned === true || matchesWords(words, o.label, o.detail?.text(), o.searchText))
   })
@@ -335,6 +380,14 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
       }
       return findFirstEnabledIndex(rows)
     })
+  })
+
+  createEffect(() => {
+    if (!props.onHighlightChange)
+      return
+    const idx = highlightedIndex()
+    const row = idx >= 0 ? drawn().options[idx] : undefined
+    props.onHighlightChange(row)
   })
 
   let wasOpen = false
@@ -437,7 +490,12 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
           return
         const item = rows[highlightedIndex()]
         if (item && !item.disabled) {
-          props.onSelect(item.value)
+          if ((e.metaKey || e.ctrlKey) && props.onSecondaryAction) {
+            props.onSecondaryAction(item.value)
+          }
+          else {
+            props.onSelect(item.value)
+          }
           if (!props.query)
             setInternalQuery('')
         }
@@ -517,7 +575,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
             const detailMono = option.detail?.mono
             const rowDisabled = () => Boolean(props.disabled || option.disabled)
             const tip = () => (rowDisabled()
-              ? (props.disabledReason || undefined)
+              ? (props.disabledReason || option.tooltip)
               : option.tooltip)
             const shouldRevealClipped = () => props.revealClippedLabel !== false && !tip()
             const rowButton = () => (
@@ -528,7 +586,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
                 tag={option.tag}
                 leading={option.leading?.()}
                 highlight={filtering()
-                  ? trimmedQuery()
+                  ? (props.highlightQuery?.() ?? trimmedQuery())
                   : undefined}
                 detail={detail}
                 detailMono={detailMono}
@@ -603,6 +661,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
           )}
         />
       </Show>
+      {props.headerExtra}
       <Show when={rowsMounted()}>
         <DropdownMenuList
           id={listId}

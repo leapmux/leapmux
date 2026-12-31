@@ -33,11 +33,11 @@ func (*interruptingAgent) InterruptChild(childKey string, stop agentapi.StopCont
 // steeringAgent can do both.
 type steeringAgent struct{ interruptingAgent }
 
-func (*steeringAgent) SendChildInput(string, agentapi.ChildInput) (agentapi.ChildInputResult, error) {
-	return agentapi.ChildInputResult{StartsTurn: true}, nil
+func (*steeringAgent) SendChildInput(string, agentapi.ChildInput) (agentapi.InputDelivery, error) {
+	return agentapi.InputDelivery{Disposition: agentapi.InputStartedTurn}, nil
 }
-func (*steeringAgent) SteerChildInput(string, agentapi.SteerRequest) (agentapi.NativeInputReceipt, error) {
-	return agentapi.NativeInputReceipt{}, nil
+func (*steeringAgent) SteerChildInput(string, agentapi.SteerRequest) (agentapi.InputDelivery, error) {
+	return agentapi.InputDelivery{Disposition: agentapi.InputAdmitted}, nil
 }
 func (*steeringAgent) ChildSteerPolicy() agentapi.SteerPolicy         { return agentapi.SteerPolicy{} }
 func (*steeringAgent) ActiveChildTurnState(string) agentapi.TurnState { return agentapi.TurnState{} }

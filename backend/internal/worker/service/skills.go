@@ -120,5 +120,11 @@ func (svc *Service) updateWorkerSkills(ctx context.Context, r *leapmuxv1.UpdateW
 	if err != nil {
 		return nil, workerSkillsErrorCode(err), err
 	}
+	if !r.GetDryRun() {
+		svc.invalidateAgentCommandsCache()
+		if owner := svc.RegisteredBy(); svc.PrivateEvents != nil && !owner.IsZero() {
+			svc.PrivateEvents.PublishAgentCommandsRevision(owner, "", svc.nextAgentCommandsRevision())
+		}
+	}
 	return resp, codes.OK, nil
 }

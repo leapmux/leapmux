@@ -23,6 +23,7 @@ import { WorkerIcon } from '~/components/common/WorkerIcon'
 import { choicesOf, labelOf, permissionOptions } from '~/components/shell/agentChoices'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
 import { MemoryImportState } from '~/generated/proto/leapmux/v1/memory_pb'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatBytes } from '~/lib/formatBytes'
 import { pluralize } from '~/lib/plural'
@@ -46,6 +47,7 @@ import {
 import { levelKey, USER_LEVEL } from './levelKeys'
 import * as memoryStyles from './memory.css'
 import { createMemoryNames, LEVEL_GROUPS, machineName } from './memoryNames'
+import { resolveMemoryCompletionTarget } from './MemoryTextEditor'
 
 const FILE = 'file'
 const { BOTH_CHANGED, SAVED, TOO_LONG, UNREADABLE } = MemoryImportState
@@ -61,6 +63,42 @@ export interface ImportMemoriesDialogProps {
   /** The repository whose menu opened the dialog. Its notes come first. */
   repositoryKey?: string | undefined
   onClose: () => void
+}
+
+const ImportItemTextField: Component<{
+  ariaLabel: string
+  value: () => string
+  readOnly: () => boolean
+  workerId: () => string | undefined
+  onInput: (next: string) => void
+}> = (fieldProps) => {
+  const [el, setEl] = createSignal<HTMLTextAreaElement | undefined>(undefined)
+  const completion = useTextareaCompletion({
+    element: el,
+    value: () => fieldProps.value(),
+    setValue: next => fieldProps.onInput(next),
+    config: () => (fieldProps.readOnly()
+      ? undefined
+      : {
+          triggers: ['mention', 'emoji', 'character'],
+          getTarget: () => resolveMemoryCompletionTarget({ workerId: fieldProps.workerId() }, undefined),
+          prioritizeDurableMentions: true,
+          placement: 'below',
+        }),
+  })
+  return (
+    <>
+      <textarea
+        ref={setEl}
+        class={memoryStyles.textField}
+        aria-label={fieldProps.ariaLabel}
+        value={fieldProps.value()}
+        readOnly={fieldProps.readOnly()}
+        onInput={e => fieldProps.onInput(e.currentTarget.value)}
+      />
+      <completion.Popover />
+    </>
+  )
 }
 
 /** Copy the notes that an agent program keeps itself, or read an exported file back. */
@@ -464,12 +502,12 @@ export const ImportMemoriesDialog: Component<ImportMemoriesDialogProps> = (props
         </Show>
         <Show when={isOpen()}>
           <div class={styles.details}>
-            <textarea
-              class={memoryStyles.textField}
-              aria-label={`Text of “${itemTitle(item())}”`}
-              value={text()}
-              readOnly={busy() || item().other.case !== undefined || (!usable(item()) && item().state !== TOO_LONG)}
-              onInput={e => choose([item()], { text: e.currentTarget.value })}
+            <ImportItemTextField
+              ariaLabel={`Text of “${itemTitle(item())}”`}
+              value={text}
+              readOnly={() => busy() || item().other.case !== undefined || (!usable(item()) && item().state !== TOO_LONG)}
+              workerId={() => machine() || undefined}
+              onInput={next => choose([item()], { text: next })}
             />
           </div>
         </Show>

@@ -1,6 +1,8 @@
 import type { Component } from 'solid-js'
 import type { Launcher } from './useLauncher'
 import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { GetAgentSettings } from '~/lib/completion/agentSettings'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { DraftTab, LaunchMode } from '~/stores/draftTabs.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import type { TabView } from '~/stores/tabView'
@@ -164,8 +166,15 @@ export const TabLauncher: Component<{
   }
   let container: HTMLDivElement | undefined
   let checkedAutoFull = false
+  let readSettings: GetAgentSettings | undefined
+  let openCharacterPicker: ((mode: PickerMode) => void) | undefined
   let focusPrompt: (() => void) | undefined
-  let writePrompt: ((markdown: string) => void) | undefined
+  let readPrompt: (() => string) | undefined
+  let writePrompt: ((markdown: string) => boolean | void) | undefined
+  const bindPrompt = (write: typeof writePrompt, read?: () => string) => {
+    writePrompt = write
+    readPrompt = read
+  }
   let submitForeground: (() => void) | undefined
   let submitBackground: (() => void) | undefined
   let refreshFields: (() => Promise<void>) | undefined
@@ -213,6 +222,19 @@ export const TabLauncher: Component<{
     if (expandedInOverlay() || props.closing)
       return
     const unregister = launcher.registerRefresh?.(draft.id, handleRefresh)
+    if (unregister)
+      onCleanup(unregister)
+  })
+  createEffect(() => {
+    if (expandedInOverlay() || props.closing || draft.mode !== 'agent')
+      return
+    const unregister = launcher.registerPromptWriter?.(draft.id, {
+      openCharacterPicker: mode => openCharacterPicker?.(mode),
+      settings: () => readSettings?.(),
+      read: () => readPrompt?.(),
+      write: markdown => writePrompt?.(markdown),
+      focus: () => { focusPrompt?.() },
+    })
     if (unregister)
       onCleanup(unregister)
   })
@@ -564,8 +586,10 @@ export const TabLauncher: Component<{
                           editorDisabled={draft.phase !== 'editing'}
                           editorDisabledPlaceholder={statusText()}
                           suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
+                          characterPickerRef={(fn) => { openCharacterPicker = fn }}
+                          settingsRef={(fn) => { readSettings = fn }}
                           focusPromptRef={(fn) => { focusPrompt = fn }}
-                          writePromptRef={(fn) => { writePrompt = fn }}
+                          writePromptRef={bindPrompt}
                           submitRef={(fn) => { submitForeground = fn }}
                           submitBackgroundRef={(fn) => { submitBackground = fn }}
                           refreshRef={(fn) => { refreshFields = fn }}
@@ -608,7 +632,10 @@ export const TabLauncher: Component<{
                             editorDisabled={draft.phase !== 'editing'}
                             editorDisabledPlaceholder={statusText()}
                             suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
+                            characterPickerRef={(fn) => { openCharacterPicker = fn }}
+                            settingsRef={(fn) => { readSettings = fn }}
                             focusPromptRef={(fn) => { focusPrompt = fn }}
+                            writePromptRef={bindPrompt}
                             submitRef={(fn) => { submitForeground = fn }}
                             refreshRef={(fn) => { refreshFields = fn }}
                             onPickerClose={restoreFocus}

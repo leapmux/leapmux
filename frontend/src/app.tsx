@@ -4,6 +4,7 @@ import { FileRoutes } from '@solidjs/start/router'
 import { createEffect, createSignal, ErrorBoundary, getOwner, Match, onCleanup, onMount, runWithOwner, Show, Switch } from 'solid-js'
 import { getRuntimeState, isTauriApp, platformBridge, refreshRuntimeState } from '~/api/platformBridge'
 import { channelManager } from '~/api/workerRpc'
+import { MentionActivationProvider } from '~/components/chat/markdownMentionChips'
 import { ElevationPromptHost } from '~/components/common/ElevationPromptHost'
 import { renderErrorFallback } from '~/components/common/ErrorFallback'
 import { SetupGate } from '~/components/common/SetupGate'
@@ -288,7 +289,7 @@ export default function App() {
                 <PreferencesProvider>
                   <PreferencesApplier>
                     <Router root={props => (
-                      <>
+                      <MentionActivationProvider>
                         <DesktopRouteChrome>
                           {/* A render error in the route can reset its view without
                               resetting authentication, preferences, or channels. */}
@@ -343,7 +344,7 @@ export default function App() {
                         {/* Beside the outlet for the same reason: the menu of
                             the app and the page of a recovery link both sign out. */}
                         <LogOutDialogHost />
-                      </>
+                      </MentionActivationProvider>
                     )}
                     >
                       {fileRoutesWithModuleLoading(FileRoutes())}

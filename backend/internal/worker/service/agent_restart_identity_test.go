@@ -545,14 +545,14 @@ type uncertainResumeInput struct {
 	sent  chan string
 }
 
-func (p *uncertainResumeInput) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (p *uncertainResumeInput) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	text := input.Text
 	p.sent <- text
 	<-p.proof.Done()
-	return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+	return agent.InputDelivery{}, agent.ErrDeliveryUncertain
 }
 
-func (p *uncertainResumeInput) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (p *uncertainResumeInput) SendInputForSession(_ string, input agent.Input) (agent.InputDelivery, error) {
 	return p.SendInput(agent.Input{Text: input.Text, Attachments: input.Attachments})
 }
 

@@ -4115,8 +4115,8 @@ func TestRestartClaudeInitFirstDelivery(t *testing.T) {
 			}
 			reply := make(chan response, 1)
 			go func() {
-				receipt, err := a.SendInput(agent.Input{Text: "first"})
-				reply <- response{receipt, err}
+				delivery, err := a.SendInput(agent.Input{Text: "first"})
+				reply <- response{delivery.Receipt, err}
 			}()
 			// Do not wait for ctx here: the agent ends it after a partial write,
 			// which can come before this test reads the line.

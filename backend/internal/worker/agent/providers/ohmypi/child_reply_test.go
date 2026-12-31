@@ -24,13 +24,13 @@ func TestOMPIdleChildReplyBelongsToTheNativeSession(t *testing.T) {
 
 	result, err := r.agent.SendChildInput(key, agent.ChildInput{InputID: "first", Content: "Next check."})
 	require.NoError(t, err)
-	require.Equal(t, "/s/Probe.jsonl", result.NativeReceipt.SessionID)
-	require.NotEmpty(t, result.NativeReceipt.InputID)
+	require.Equal(t, "/s/Probe.jsonl", result.Receipt.SessionID)
+	require.NotEmpty(t, result.Receipt.InputID)
 	commands := r.commandsOfType(CommandSteerSubagent)
 	require.Len(t, commands, 1)
-	assert.Equal(t, "child-prefix:"+result.NativeReceipt.InputID+"\nNext check.", commands[0].Payload["message"])
+	assert.Equal(t, "child-prefix:"+result.Receipt.InputID+"\nNext check.", commands[0].Payload["message"])
 
-	echo := fmt.Sprintf(`{"type":"message_end","message":{"role":"user","leapmuxInputId":%q}}`, result.NativeReceipt.InputID)
+	echo := fmt.Sprintf(`{"type":"message_end","message":{"role":"user","leapmuxInputId":%q}}`, result.Receipt.InputID)
 	reply := `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"The check passed."}]}}`
 	turnEnd := `{"type":"turn_end","message":{"role":"assistant","stopReason":"stop"}}`
 	yield := `{"type":"agent_pause","yielded":true,"messages":[{"role":"assistant","stopReason":"stop"}]}`
@@ -42,7 +42,7 @@ func TestOMPIdleChildReplyBelongsToTheNativeSession(t *testing.T) {
 		subagentEvent("Probe", `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Later autonomous output."}]}}`),
 		frameCompleted)
 
-	inputID := result.NativeReceipt.InputID
+	inputID := result.Receipt.InputID
 	assert.Equal(t, []agent.NativeReplyTurn{{
 		SessionID: "/s/Probe.jsonl", TurnID: inputID,
 		Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
@@ -311,7 +311,7 @@ func TestOMPFinishChildReplyAtYieldVariantsAndOutcomes(t *testing.T) {
 
 		res, err := r.agent.SendChildInput(key, agent.ChildInput{InputID: "c1", Content: "Work."})
 		require.NoError(t, err)
-		inputID := res.NativeReceipt.InputID
+		inputID := res.Receipt.InputID
 		r.emit(
 			subagentEvent("Probe", `{"type":"agent_start"}`),
 			subagentEvent("Probe", fmt.Sprintf(`{"type":"message_end","message":{"role":"user","leapmuxInputId":%q}}`, inputID)),
@@ -379,7 +379,7 @@ func TestOMPFinishChildReplyAtYieldVariantsAndOutcomes(t *testing.T) {
 				require.NoError(t, err)
 				r.emit(
 					subagentEvent("Probe", `{"type":"agent_start"}`),
-					subagentEvent("Probe", fmt.Sprintf(`{"type":"message_end","message":{"role":"user","leapmuxInputId":%q}}`, res.NativeReceipt.InputID)),
+					subagentEvent("Probe", fmt.Sprintf(`{"type":"message_end","message":{"role":"user","leapmuxInputId":%q}}`, res.Receipt.InputID)),
 					subagentEvent("Probe", `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]}}`),
 					subagentEvent("Probe", `{"type":"turn_end","message":{"role":"assistant","stopReason":"stop"}}`),
 					subagentEvent("Probe", tc.agentEnd),
@@ -466,7 +466,7 @@ func TestOMPFinishChildReplyAtYieldVariantsAndOutcomes(t *testing.T) {
 
 				res, err := r.agent.SendChildInput(key, agent.ChildInput{InputID: "c1", Content: "Work."})
 				require.NoError(t, err)
-				inputID := res.NativeReceipt.InputID
+				inputID := res.Receipt.InputID
 				r.emit(
 					subagentEvent("Probe", `{"type":"agent_start"}`),
 					subagentEvent("Probe", fmt.Sprintf(`{"type":"message_end","message":{"role":"user","leapmuxInputId":%q}}`, inputID)),

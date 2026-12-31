@@ -21,8 +21,8 @@ type steeringStub struct {
 	supports bool
 }
 
-func (s *steeringStub) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (s *steeringStub) SteerInput(agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 func (s *steeringStub) SupportsSteering() bool { return s.supports }
 
@@ -61,11 +61,11 @@ type busyProvider struct {
 	supports  bool
 }
 
-func (p *busyProvider) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, p.refuse
+func (p *busyProvider) SendInput(agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, p.refuse
 }
-func (p *busyProvider) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (p *busyProvider) SteerInput(agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 func (p *busyProvider) SupportsSteering() bool { return p.supports }
 func (p *busyProvider) PublishTurnActive() agent.TurnState {
@@ -129,29 +129,29 @@ func TestManagerSendInputRepublishesTheTurnARefusalDisproves(t *testing.T) {
 // of each session-checked steer.
 type steerRecorder struct {
 	agenttest.IdleAgent
-	sendReceipt  agent.NativeInputReceipt
-	steerReceipt agent.NativeInputReceipt
-	steerErr     error
-	prepareErr   error
-	requests     []agent.SteerRequest
-	sessions     []string
+	sendReceipt   agent.NativeInputReceipt
+	steerDelivery agent.InputDelivery
+	steerErr      error
+	prepareErr    error
+	requests      []agent.SteerRequest
+	sessions      []string
 }
 
-func (r *steerRecorder) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
-	return r.sendReceipt, nil
+func (r *steerRecorder) SendInput(agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(r.sendReceipt, nil)
 }
 
-func (r *steerRecorder) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (r *steerRecorder) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
 	r.sessions = append(r.sessions, sessionID)
-	return r.sendReceipt, nil
+	return agent.InputStartedTurn.WithReceipt(r.sendReceipt, nil)
 }
 
-func (r *steerRecorder) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (r *steerRecorder) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	r.requests = append(r.requests, request)
-	return r.steerReceipt, r.steerErr
+	return r.steerDelivery, r.steerErr
 }
 
-func (r *steerRecorder) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (r *steerRecorder) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	r.sessions = append(r.sessions, sessionID)
 	return r.SteerInput(request)
 }
@@ -174,7 +174,7 @@ func TestManagerSteerInputHandsTheProviderTheWholeRequest(t *testing.T) {
 
 	wantSend := agent.NativeInputReceipt{SessionID: "session-1", InputID: "send-1", TurnID: "turn-1"}
 	wantSteer := agent.NativeInputReceipt{SessionID: "session-1", InputID: "steer-1", TurnID: "turn-1"}
-	provider := &steerRecorder{sendReceipt: wantSend, steerReceipt: wantSteer}
+	provider := &steerRecorder{sendReceipt: wantSend, steerDelivery: agent.InputDelivery{Receipt: wantSteer}}
 	m := agent.NewManager(testRegistry, nil)
 	m.PutAgentForTest("agent-1", provider)
 	request := agent.SteerRequest{
@@ -184,20 +184,20 @@ func TestManagerSteerInputHandsTheProviderTheWholeRequest(t *testing.T) {
 
 	gotSend, err := m.SendInput("agent-1", agent.Input{Text: "Start a turn."})
 	require.NoError(t, err)
-	assert.Equal(t, wantSend, gotSend)
+	assert.Equal(t, wantSend, gotSend.Receipt)
 
 	gotSessionSend, err := agent.SendInputToSession(provider, "session-1", agent.Input{Text: "Follow up."})
 	require.NoError(t, err)
-	assert.Equal(t, wantSend, gotSessionSend)
+	assert.Equal(t, wantSend, gotSessionSend.Receipt)
 
-	receipt, err := m.SteerInput("agent-1", request)
+	delivery, err := m.SteerInput("agent-1", request)
 	require.NoError(t, err)
-	assert.Equal(t, wantSteer, receipt)
+	assert.Equal(t, wantSteer, delivery.Receipt)
 	assert.Equal(t, []agent.SteerRequest{request}, provider.requests)
 
-	sessionReceipt, err := agent.SteerInputToSession(provider, "session-1", request)
+	sessionDelivery, err := agent.SteerInputToSession(provider, "session-1", request)
 	require.NoError(t, err)
-	assert.Equal(t, wantSteer, sessionReceipt)
+	assert.Equal(t, wantSteer, sessionDelivery.Receipt)
 	assert.Equal(t, []string{"session-1", "session-1"}, provider.sessions)
 	assert.Equal(t, []agent.SteerRequest{request, request}, provider.requests)
 }
@@ -227,22 +227,22 @@ type observedGoalCommand struct {
 
 type rowAtEchoSteerStub struct {
 	steerRecorder
-	rowAtEcho     bool
+	disposition   agent.InputDisposition
 	observedGoals []observedGoalCommand
 }
 
-func (s *rowAtEchoSteerStub) SteerRowAtEcho() bool { return s.rowAtEcho }
+func (s *rowAtEchoSteerStub) SteerDisposition() agent.InputDisposition { return s.disposition }
 
-func (s *rowAtEchoSteerStub) SendChildInput(string, agent.ChildInput) (agent.ChildInputResult, error) {
-	return agent.ChildInputResult{}, nil
+func (s *rowAtEchoSteerStub) SendChildInput(string, agent.ChildInput) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, nil
 }
 
-func (s *rowAtEchoSteerStub) SteerChildInput(_ string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (s *rowAtEchoSteerStub) SteerChildInput(_ string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	return s.SteerInput(request)
 }
 
 func (s *rowAtEchoSteerStub) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: s.rowAtEcho}
+	return agent.SteerPolicy{Disposition: s.disposition}
 }
 
 func (*rowAtEchoSteerStub) ActiveChildTurnState(string) agent.TurnState { return agent.TurnState{} }
@@ -265,33 +265,38 @@ var (
 
 func TestSteerRejectsSynchronousReceiptWhenRowAtEcho(t *testing.T) {
 	t.Parallel()
-	for name, badReceipt := range map[string]agent.NativeInputReceipt{
-		"session and input": {SessionID: "s-1", InputID: "i-1"},
-		"session only":      {SessionID: "s-1"},
-		"input only":        {InputID: "i-1"},
-		"turn only":         {TurnID: "t-1"},
+	for name, delivery := range map[string]agent.InputDelivery{
+		"session and input":           {Disposition: agent.InputPendingEcho, Receipt: agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1"}},
+		"session only":                {Disposition: agent.InputPendingEcho, Receipt: agent.NativeInputReceipt{SessionID: "s-1"}},
+		"input only":                  {Disposition: agent.InputPendingEcho, Receipt: agent.NativeInputReceipt{InputID: "i-1"}},
+		"turn only":                   {Disposition: agent.InputPendingEcho, Receipt: agent.NativeInputReceipt{TurnID: "t-1"}},
+		"completed with turn":         {Disposition: agent.InputCompleted, Receipt: agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1", TurnID: "t-1"}},
+		"completed with session only": {Disposition: agent.InputCompleted, Receipt: agent.NativeInputReceipt{SessionID: "s-1"}},
+		"completed with input only":   {Disposition: agent.InputCompleted, Receipt: agent.NativeInputReceipt{InputID: "i-1"}},
+		"started another turn":        {Disposition: agent.InputStartedTurn},
+		"missing expected echo":       {Disposition: agent.InputAdmitted},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			provider := &rowAtEchoSteerStub{
-				steerReceipt: badReceipt,
-				rowAtEcho:    true,
+				steerDelivery: delivery,
+				disposition:   agent.InputPendingEcho,
 			}
 			m := agent.NewManager(testRegistry, nil)
 			m.PutAgentForTest("agent-1", provider)
 			req := agent.SteerRequest{InputID: "input-1", Content: "steer"}
 
-			receipt, err := m.SteerInput("agent-1", req)
+			delivery, err := m.SteerInput("agent-1", req)
 			require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
-			assert.Empty(t, receipt)
+			assert.Empty(t, delivery.Receipt)
 
-			receipt, err = agent.SteerInputToSession(provider, "s-1", req)
+			delivery, err = agent.SteerInputToSession(provider, "s-1", req)
 			require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
-			assert.Empty(t, receipt)
+			assert.Empty(t, delivery.Receipt)
 
-			receipt, err = m.SteerChildInput("agent-1", "child-1", req)
+			delivery, err = m.SteerChildInput("agent-1", "child-1", req)
 			require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
-			assert.Empty(t, receipt)
+			assert.Empty(t, delivery.Receipt)
 
 			assert.Empty(t, provider.observedGoals, "rejected steers must not observe goal commands")
 		})
@@ -301,24 +306,24 @@ func TestSteerRejectsSynchronousReceiptWhenRowAtEcho(t *testing.T) {
 func TestSteerReceiptValidationHappyPathsAndGoalObservation(t *testing.T) {
 	t.Parallel()
 
-	t.Run("RowAtEcho true accepts empty receipt and observes goal command", func(t *testing.T) {
+	t.Run("pending echo preserves the empty receipt and observes the goal command", func(t *testing.T) {
 		t.Parallel()
-		provider := &rowAtEchoSteerStub{rowAtEcho: true}
+		provider := &rowAtEchoSteerStub{disposition: agent.InputPendingEcho, steerDelivery: agent.InputDelivery{Disposition: agent.InputPendingEcho}}
 		m := agent.NewManager(testRegistry, nil)
 		m.PutAgentForTest("agent-1", provider)
 		req := agent.SteerRequest{InputID: "input-1", Content: "/goal ship"}
 
-		receipt, err := m.SteerInput("agent-1", req)
+		delivery, err := m.SteerInput("agent-1", req)
 		require.NoError(t, err)
-		assert.Empty(t, receipt)
+		assert.Equal(t, agent.InputDelivery{Disposition: agent.InputPendingEcho}, delivery)
 
-		receipt, err = agent.SteerInputToSession(provider, "s-1", req)
+		delivery, err = agent.SteerInputToSession(provider, "s-1", req)
 		require.NoError(t, err)
-		assert.Empty(t, receipt)
+		assert.Equal(t, agent.InputDelivery{Disposition: agent.InputPendingEcho}, delivery)
 
-		receipt, err = m.SteerChildInput("agent-1", "child-1", req)
+		delivery, err = m.SteerChildInput("agent-1", "child-1", req)
 		require.NoError(t, err)
-		assert.Empty(t, receipt)
+		assert.Equal(t, agent.InputDelivery{Disposition: agent.InputPendingEcho}, delivery)
 
 		assert.Equal(t, []observedGoalCommand{
 			{delivery: agent.GoalDeliverySteer, text: "/goal ship"},
@@ -326,28 +331,47 @@ func TestSteerReceiptValidationHappyPathsAndGoalObservation(t *testing.T) {
 		}, provider.observedGoals)
 	})
 
-	t.Run("RowAtEcho false preserves non-empty receipt across all steer paths", func(t *testing.T) {
+	t.Run("a synchronous command completes before any echo", func(t *testing.T) {
+		t.Parallel()
+		want := agent.InputDelivery{Disposition: agent.InputCompleted, Receipt: agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1"}}
+		provider := &rowAtEchoSteerStub{steerDelivery: want, disposition: agent.InputPendingEcho}
+		m := agent.NewManager(testRegistry, nil)
+		m.PutAgentForTest("agent-1", provider)
+		req := agent.SteerRequest{InputID: "input-1", Content: "/status"}
+
+		root, err := m.SteerInput("agent-1", req)
+		assert.NoError(t, err)
+		assert.Equal(t, want, root)
+		session, err := agent.SteerInputToSession(provider, "s-1", req)
+		assert.NoError(t, err)
+		assert.Equal(t, want, session)
+		child, err := m.SteerChildInput("agent-1", "child-1", req)
+		assert.NoError(t, err)
+		assert.Equal(t, want, child)
+	})
+
+	t.Run("immediate admission preserves the receipt across all steer paths", func(t *testing.T) {
 		t.Parallel()
 		want := agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1", TurnID: "t-1"}
 		provider := &rowAtEchoSteerStub{
-			steerReceipt: want,
-			rowAtEcho:    false,
+			steerDelivery: agent.InputDelivery{Receipt: want},
+			disposition:   agent.InputAdmitted,
 		}
 		m := agent.NewManager(testRegistry, nil)
 		m.PutAgentForTest("agent-1", provider)
 		req := agent.SteerRequest{InputID: "input-1", Content: "/goal keep"}
 
-		receipt, err := m.SteerInput("agent-1", req)
+		delivery, err := m.SteerInput("agent-1", req)
 		require.NoError(t, err)
-		assert.Equal(t, want, receipt)
+		assert.Equal(t, want, delivery.Receipt)
 
-		receipt, err = agent.SteerInputToSession(provider, "s-1", req)
+		delivery, err = agent.SteerInputToSession(provider, "s-1", req)
 		require.NoError(t, err)
-		assert.Equal(t, want, receipt)
+		assert.Equal(t, want, delivery.Receipt)
 
-		receipt, err = m.SteerChildInput("agent-1", "child-1", req)
+		delivery, err = m.SteerChildInput("agent-1", "child-1", req)
 		require.NoError(t, err)
-		assert.Equal(t, want, receipt)
+		assert.Equal(t, want, delivery.Receipt)
 
 		assert.Equal(t, []observedGoalCommand{
 			{delivery: agent.GoalDeliverySteer, text: "/goal keep"},
@@ -359,9 +383,9 @@ func TestSteerReceiptValidationHappyPathsAndGoalObservation(t *testing.T) {
 func TestSteerProviderErrorTakesPrecedenceOverRowAtEchoReceipt(t *testing.T) {
 	t.Parallel()
 	provider := &rowAtEchoSteerStub{
-		steerReceipt: agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1", TurnID: "t-1"},
-		steerErr:     agent.ErrNoActiveTurn,
-		rowAtEcho:    true,
+		steerDelivery: agent.InputDelivery{Receipt: agent.NativeInputReceipt{SessionID: "s-1", InputID: "i-1", TurnID: "t-1"}},
+		steerErr:      agent.ErrNoActiveTurn,
+		disposition:   agent.InputPendingEcho,
 	}
 	m := agent.NewManager(testRegistry, nil)
 	m.PutAgentForTest("agent-1", provider)
@@ -389,13 +413,13 @@ func TestSteerErrorPaths(t *testing.T) {
 	t.Run("unknown agent", func(t *testing.T) {
 		t.Parallel()
 		m := agent.NewManager(testRegistry, nil)
-		receipt, err := m.SteerInput("missing", req)
+		delivery, err := m.SteerInput("missing", req)
 		require.ErrorIs(t, err, agent.ErrAgentNotFound)
-		assert.Empty(t, receipt)
+		assert.Empty(t, delivery.Receipt)
 
-		receipt, err = m.SteerChildInput("missing", "child-1", req)
+		delivery, err = m.SteerChildInput("missing", "child-1", req)
 		require.ErrorIs(t, err, agent.ErrAgentNotFound)
-		assert.Empty(t, receipt)
+		assert.Empty(t, delivery.Receipt)
 	})
 
 	t.Run("unsupported provider interfaces", func(t *testing.T) {
@@ -404,17 +428,17 @@ func TestSteerErrorPaths(t *testing.T) {
 		m.PutAgentForTest("plain", agenttest.IdleAgent{})
 		m.PutAgentForTest("root-only", &steeringStub{supports: true})
 
-		receipt, err := m.SteerInput("plain", req)
+		delivery, err := m.SteerInput("plain", req)
 		require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
-		assert.Empty(t, receipt)
+		assert.Empty(t, delivery.Receipt)
 
-		receipt, err = agent.SteerInputToSession(&steeringStub{supports: true}, "s-1", req)
+		delivery, err = agent.SteerInputToSession(&steeringStub{supports: true}, "s-1", req)
 		require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
-		assert.Empty(t, receipt)
+		assert.Empty(t, delivery.Receipt)
 
-		receipt, err = m.SteerChildInput("root-only", "child-1", req)
+		delivery, err = m.SteerChildInput("root-only", "child-1", req)
 		require.ErrorIs(t, err, agent.ErrChildOperationUnsupported)
-		assert.Empty(t, receipt)
+		assert.Empty(t, delivery.Receipt)
 	})
 
 	t.Run("PrepareInputProcess error stops steer before provider call", func(t *testing.T) {
@@ -426,9 +450,9 @@ func TestSteerErrorPaths(t *testing.T) {
 		m := agent.NewManager(testRegistry, nil)
 		m.PutAgentForTest("agent-1", provider)
 
-		receipt, err := m.SteerInput("agent-1", req)
+		delivery, err := m.SteerInput("agent-1", req)
 		require.ErrorIs(t, err, prepareErr)
-		assert.Empty(t, receipt)
+		assert.Empty(t, delivery.Receipt)
 		assert.Empty(t, provider.requests)
 		assert.Empty(t, provider.observedGoals)
 	})

@@ -178,3 +178,9 @@ describe('formatShortcut', () => {
     expect(formatShortcut('Control+Shift+Minus', 'mac')).toBe('\u2303\u21E7-')
   })
 })
+
+describe('formatShortcut with a modifier alone', () => {
+  it.each([['mac', '\u21E7'], ['windows', 'Shift'], ['linux', 'Shift']] as const)('formats Shift on %s', (platform, text) => {
+    expect(formatShortcut('Shift', platform)).toBe(text)
+  })
+})

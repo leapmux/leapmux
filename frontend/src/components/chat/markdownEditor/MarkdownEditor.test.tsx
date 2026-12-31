@@ -1,8 +1,11 @@
 import type { EditorFocusRequest, MarkdownEditorAttachments } from './MarkdownEditor'
-import { render, waitFor } from '@solidjs/testing-library'
+import type { PickerMode } from '~/lib/shortcuts/commands'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { batch, createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
+import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
+import { MentionActivationProvider } from '~/components/chat/markdownMentionChips'
 import { showWarnToast } from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { accountStorageKey, flushStorageWrites, localStorageLoad, localStorageStore, onAsyncKeyInvalidated, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_EDITOR_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
@@ -127,6 +130,53 @@ afterEach(() => {
  * rejection instead of a message.
  */
 describe('MarkdownEditor send', () => {
+  it.each(['chat', 'launcher'] as const)('inserts an emoji and a Unicode character at the selection and caret in the %s editor', async (surface) => {
+    let open!: (mode: PickerMode) => void
+    const [disabled, setDisabled] = createSignal(false)
+    const ready = deferred<void>()
+    const { container, queryByTestId, findByRole, getByRole, queryByRole } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface={surface}
+          initialMarkdown="AxxB"
+          onSend={() => {}}
+          completion={{ triggers: ['skill'], getTarget: () => ({ supportsCharacterPicker: true }) }}
+          disabled={disabled()}
+          imperative={{ characterPickerRef: fn => open = fn, onReady: () => ready.resolve() }}
+        />
+      </PreferencesProvider>
+    ))
+    await ready.promise
+    const editor = container.querySelector<HTMLElement>('.ProseMirror')!
+    editor.focus()
+    const text = editor.querySelector('p')!.firstChild!
+    const range = document.createRange()
+    range.setStart(text, 1)
+    range.setEnd(text, 3)
+    window.getSelection()?.removeAllRanges()
+    window.getSelection()?.addRange(range)
+    document.dispatchEvent(new Event('selectionchange'))
+    expect(queryByTestId('emoji-picker-trigger')).toBeNull()
+    open('emoji')
+    fireEvent.input(getByRole('combobox', { name: 'Search emoji' }), { target: { value: 'rocket' } })
+    fireEvent.click(await findByRole('gridcell', { name: 'rocket' }))
+    expect(editor.textContent).toBe('A🚀B')
+    expect(editor).toHaveFocus()
+    open('unicode')
+    fireEvent.click(await findByRole('gridcell', { name: 'MIDDLE DOT' }))
+    expect(editor.textContent).toBe('A🚀·B')
+    expect(editor).toHaveFocus()
+    open('emoji')
+    fireEvent.click(getByRole('tab', { name: 'Unicode' }))
+    expect(getByRole('combobox')).toHaveAccessibleName('Search Unicode characters')
+    open('emoji')
+    expect(getByRole('combobox')).toHaveAccessibleName('Search emoji')
+    setDisabled(true)
+    expect(queryByRole('dialog')).toBeNull()
+    open('unicode')
+    expect(queryByRole('dialog')).toBeNull()
+  })
+
   it('retains a hidden input draft and prevents focus and submission until the input returns', async () => {
     const [hidden, setHidden] = createSignal(true)
     const onSend = vi.fn()
@@ -2389,5 +2439,128 @@ describe('MarkdownEditor paste and drop', () => {
 
     expect(content()).toBe('see')
     await waitFor(() => expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('The pasted content has embedded images, which were left out'))
+  })
+
+  it('inserts atomic mention chips via insertRef inline/prepend, supports single-step undo, and isolates Shift mention drag-drop from file drop and send', async () => {
+    let insertFn: ((text: string, mode?: 'inline' | 'prepend') => void) | undefined
+    let readContent: (() => string) | undefined
+    const onDrop = vi.fn()
+    const onSend = vi.fn()
+    const ready = deferred<void>()
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="chat"
+          initialMarkdown="check this"
+          onSend={onSend}
+          attachments={{ onDrop }}
+          imperative={{
+            contentRef: (get) => { readContent = get },
+            insertRef: (fn) => { insertFn = fn },
+            onReady: () => ready.resolve(),
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    await ready.promise
+    insertFn!('/review ', 'prepend')
+    expect(readContent!()).toBe('/review check this')
+
+    insertFn!('[app.ts](leapmux:file/src/app.ts)', 'inline')
+    expect(readContent!()).toContain('[app.ts](leapmux:file/src/app.ts)')
+    expect(container.querySelector('[data-leapmux-mention="file"]')).toHaveAttribute('data-mention-id', 'src/app.ts')
+
+    // Single-step Mod+Z undoes the inline mention insertion atomically.
+    const proseMirror = container.querySelector('.ProseMirror') as HTMLElement
+    proseMirror.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true, cancelable: true }))
+    expect(readContent!()).toBe('/review check this')
+
+    const editorHost = container.querySelector('[data-testid="composer-editor"]') as HTMLElement
+    const dropEvent = new Event('drop', { bubbles: true, cancelable: true }) as DragEvent
+    Object.defineProperty(dropEvent, 'shiftKey', { value: true })
+    Object.defineProperty(dropEvent, 'dataTransfer', {
+      value: {
+        files: [],
+        getData: (type: string) => type === 'application/x-leapmux-mention'
+          ? '[dropped.ts](leapmux:file/src/dropped.ts)'
+          : '',
+      },
+    })
+    Object.defineProperty(dropEvent, 'clientX', { value: 10 })
+    Object.defineProperty(dropEvent, 'clientY', { value: 10 })
+    editorHost.dispatchEvent(dropEvent)
+    expect(onDrop).not.toHaveBeenCalled()
+    expect(onSend).not.toHaveBeenCalled()
+    expect(readContent!()).toContain('[dropped.ts](leapmux:file/src/dropped.ts)')
+  })
+
+  it('activates same-checkout file mention chips via Open using MarkdownLocalLinkProvider or completion target fallback', async () => {
+    const activateWithLocalLinks = vi.fn()
+    const localLinks = {
+      workerId: 'wk_local',
+      baseDir: '/repo',
+      workingDir: '/repo',
+      homeDir: '/home/dev',
+      flavor: 'posix' as const,
+      onActivate: vi.fn(),
+    }
+    const ready1 = deferred<void>()
+    const first = render(() => (
+      <PreferencesProvider>
+        <MentionActivationProvider value={{ activate: activateWithLocalLinks }}>
+          <MarkdownLocalLinkProvider value={localLinks}>
+            <MarkdownEditor
+              surface="chat"
+              initialMarkdown="[app.ts](leapmux:file/src/app.ts)"
+              onSend={() => {}}
+              imperative={{ onReady: () => ready1.resolve() }}
+            />
+          </MarkdownLocalLinkProvider>
+        </MentionActivationProvider>
+      </PreferencesProvider>
+    ))
+    await ready1.promise
+    const chip1 = first.container.querySelector('[data-leapmux-mention="file"]') as HTMLElement
+    expect(chip1).not.toBeNull()
+    chip1.click()
+    const openBtn1 = Array.from(first.container.querySelectorAll('button')).find(b => b.textContent === 'Open')
+    expect(openBtn1).toBeDefined()
+    openBtn1!.click()
+    expect(activateWithLocalLinks).toHaveBeenCalledTimes(1)
+    expect(activateWithLocalLinks.mock.calls[0]![0].localLinks).toBe(localLinks)
+    first.unmount()
+
+    // Without MarkdownLocalLinkProvider, enrich missing worker/dir params from completion target.
+    const activateWithTarget = vi.fn()
+    const ready2 = deferred<void>()
+    const second = render(() => (
+      <PreferencesProvider>
+        <MentionActivationProvider value={{ activate: activateWithTarget }}>
+          <MarkdownEditor
+            surface="launcher"
+            initialMarkdown="[app.ts](leapmux:file/src/app.ts)"
+            completion={{
+              triggers: ['mention'],
+              getTarget: () => ({ workerId: 'wk_target', workingDir: '/workspace/proj' }),
+            }}
+            onSend={() => {}}
+            imperative={{ onReady: () => ready2.resolve() }}
+          />
+        </MentionActivationProvider>
+      </PreferencesProvider>
+    ))
+    await ready2.promise
+    const chip2 = second.container.querySelector('[data-leapmux-mention="file"]') as HTMLElement
+    expect(chip2).not.toBeNull()
+    chip2.click()
+    const openBtn2 = Array.from(second.container.querySelectorAll('button')).find(b => b.textContent === 'Open')
+    expect(openBtn2).toBeDefined()
+    openBtn2!.click()
+    expect(activateWithTarget).toHaveBeenCalledTimes(1)
+    expect(activateWithTarget.mock.calls[0]![0].mention).toEqual({
+      kind: 'file',
+      id: 'src/app.ts',
+      params: { worker: 'wk_target', dir: '/workspace/proj' },
+    })
   })
 })

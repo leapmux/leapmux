@@ -122,6 +122,7 @@ type Sink struct {
 	goalClearSnapshots         []bool
 	goalCapabilityPublishes    int
 	inputProcessStatePublishes int
+	commandUpdates             [][]agent.CommandEntry
 	autoSchedules              []agent.AutoRetrySchedule
 	autoCancels                []leapmuxv1.AgentInputKind
 	usageMatcher               agent.UsageLimitMatch
@@ -1419,6 +1420,34 @@ func (s *Sink) InputProcessStatePublishes() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.inputProcessStatePublishes
+}
+
+// NotifyCommandsChanged records an immutable snapshot of live commands.
+func (s *Sink) NotifyCommandsChanged(commands []agent.CommandEntry) {
+	s.mu.Lock()
+	s.commandUpdates = append(s.commandUpdates, agent.CloneCommands(commands))
+	s.mu.Unlock()
+}
+
+// CommandUpdates returns all NotifyCommandsChanged snapshots in arrival order.
+func (s *Sink) CommandUpdates() [][]agent.CommandEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([][]agent.CommandEntry, len(s.commandUpdates))
+	for i, u := range s.commandUpdates {
+		out[i] = agent.CloneCommands(u)
+	}
+	return out
+}
+
+// LastCommands returns the most recent NotifyCommandsChanged snapshot.
+func (s *Sink) LastCommands() ([]agent.CommandEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.commandUpdates) == 0 {
+		return nil, false
+	}
+	return agent.CloneCommands(s.commandUpdates[len(s.commandUpdates)-1]), true
 }
 
 // Goals returns the goal reports in arrival order.

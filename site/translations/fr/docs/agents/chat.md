@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
+source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -17,6 +17,12 @@ Le composer est la zone de saisie des messages, située sous la discussion. Sais
 - Le composer met en forme le Markdown pendant la saisie, comme `**bold**`, les listes et les blocs de code. `Enter` commence une nouvelle ligne. Les commandes et le code, comme `cp ~/a ~/b` ou `*.ts`, restent tels que vous les saisissez, et l’agent reçoit exactement ces caractères.
 - Pour envoyer un message avec `Enter` seul, ouvrez le menu **+** du composer et désactivez **Send with ⌘⏎** (**Send with Ctrl+⏎** sous Windows et Linux). La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie tous les raccourcis du composer.
 - Un message qui commence par `/` exécute une commande de l’agent. Deux commandes fonctionnent avec tous les agents : `/clear` démarre une nouvelle session dans le même onglet avec un contexte vide, et `/compact` demande à l’agent de résumer la conversation pour libérer du contexte. La discussion conserve les messages précédents.
+- Saisissez `/`, `$` (pour les agents qui l’utilisent, comme Codex), `@`, `:` ou `&` dans le composer pour ouvrir l’autocomplétion des skills, des éléments et fichiers de l’espace de travail, des codes courts d’émoji et des caractères Unicode. Vous pouvez aussi appuyer sur `⇧⌘P` / `Ctrl+Shift+P` et saisir `/` pour rechercher un skill et le préparer ou l’exécuter depuis la palette de commandes.
+- `@` trouve un onglet, un espace de travail ou un fichier par son nom. À partir de deux caractères, il [recherche](/docs/workspace/search/) aussi dans le contenu des artefacts, de la mémoire partagée et des automatisations sur le Worker de l’agent.
+- Pour insérer un émoji, appuyez sur `⇧⌘.` / `Ctrl+Shift+.` ou choisissez **Insert Emoji** dans la palette de commandes. Pour insérer un caractère Unicode, appuyez sur `⌥⌘.` / `Ctrl+Alt+.` ou choisissez **Insert Unicode Character**.
+- Dans une discussion ou un brouillon de nouvel agent, vous pouvez aussi sélectionner `/emoji` ou `/unicode` dans le menu d’autocomplétion des commandes slash. Si l’agent propose un skill du même nom, ce skill est prioritaire. Pour ouvrir le sélecteur, utilisez le raccourci ou choisissez la commande correspondante dans la palette de commandes.
+- Dans le sélecteur, alternez entre **Emoji** et **Unicode**. Parcourez une catégorie ou effectuez une recherche par nom. Pour les caractères Unicode, vous pouvez aussi saisir un point de code comme `U+2192` ou une entité comme `&middot;`. Cliquez sur un résultat ou appuyez sur `Enter` pour l’insérer à l’emplacement du curseur ou remplacer la sélection. La couleur de peau que vous choisissez s’applique à la fois au sélecteur et aux suggestions de codes courts d’émoji.
+- Lorsque vous saisissez un code court d’émoji complet comme `:laugh:` ou une entité de caractère HTML visible comme `&middot;`, ce texte est automatiquement remplacé par le caractère correspondant. Appuyez une fois sur `Backspace` juste après pour rétablir le texte que vous avez saisi. Vous pouvez désactiver cette option dans **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes**.
 
 Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) explique à quel moment l’agent le lit.
 
@@ -73,6 +79,8 @@ Placez le pointeur sur un message ou sur un appel d’outil pour afficher ses bo
 - **Copy Markdown** copie le texte d’un message.
 - **Copy Raw JSON** copie les données d’origine de l’agent.
 
+Les liens de mention (fichiers `@`, onglets, branches, entrées de la mémoire partagée, artefacts et skills) s’affichent sous forme de pastilles interactives dans les messages. Survolez une pastille pour voir ses détails, ou cliquez dessus pour ouvrir ce fichier, cet onglet, cette entrée de la mémoire partagée ou les détails de ce skill.
+
 Pour accéder directement à un prompt ou à une erreur, consultez la page [Se repérer dans une longue discussion](/docs/agents/transcript-navigation/).
 
 ### Images et diagrammes {#images-and-diagrams}
@@ -107,6 +115,16 @@ Certains agents acceptent des messages dans l’onglet d’un sous-agent. Pour l
 {{< screenshot src="composer-plus-menu" alt="Le menu + ouvert du composer avec Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, la branche, Agent Info, Restart Agent, Smart permissions, Bypass permissions, et les interrupteurs Send with, Send and Steer et Show Status Bar" caption="Le menu + contient tous les paramètres de l’agent." >}}
 
 La barre d’état située sous le composer affiche la branche, le modèle, le niveau d’effort et le mode de l’agent. Cliquez sur l’un de ces éléments pour le modifier. Le menu **+** contient les mêmes paramètres et tous les autres, et il fonctionne aussi lorsque **Show Status Bar** est désactivé.
+
+Vous pouvez aussi modifier un paramètre au clavier, dans le composer d’une discussion ou d’un brouillon d’agent :
+
+- **Saisissez la valeur.** `/opus`, `/xhigh` ou `/bypass` trouve l’option qui porte ce nom. Appuyez sur `Enter` pour l’appliquer.
+- **Saisissez d’abord le paramètre.** Saisissez `/model`, `/effort` ou `/permissions`, puis appuyez sur `Enter` pour ouvrir la liste de ses options. Continuez la saisie pour rechercher dans la liste, par exemple `/model opus`.
+- **Activez ou désactivez le mode Plan** avec `/plan`.
+
+Le menu affiche uniquement les paramètres dont dispose l’agent. Certains agents ont aussi d’autres paramètres, comme `/mode`. LeapMux supprime la commande saisie et n’envoie aucun message, et le prompt qui suit la commande est conservé. Si l’agent possède sa propre commande du même nom qu’un paramètre que vous pouvez modifier, comme `/model`, LeapMux affiche le paramètre à la place.
+
+La [palette de commandes](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) trouve les mêmes paramètres.
 
 La plupart des modifications s’appliquent immédiatement. Pour quelques paramètres, LeapMux redémarre le programme de l’agent, et la conversation continue.
 

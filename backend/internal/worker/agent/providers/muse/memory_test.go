@@ -110,9 +110,9 @@ func TestMuseRetryRepeatsTheFirstBlock(t *testing.T) {
 			}})
 			_, err := a.SendInput(agent.Input{Text: "Pay the invoice.", Memory: one})
 			require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
-			receipt, err := a.SendInput(agent.Input{Text: "Pay the invoice.", Memory: second})
+			delivery, err := a.SendInput(agent.Input{Text: "Pay the invoice.", Memory: second})
 			require.NoError(t, err)
-			assert.Equal(t, without, receipt.WithoutMemory)
+			assert.Equal(t, without, delivery.Receipt.WithoutMemory)
 			assert.Len(t, known, 1, "Muse reads the input once")
 		})
 	}

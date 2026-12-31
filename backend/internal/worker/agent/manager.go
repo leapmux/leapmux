@@ -687,31 +687,31 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 // after the lifecycle call returns, the way the plan-execution path does. The
 // same applies to an ExitHandler, which runs while a lifecycle caller waits --
 // see the contract on that type.
-func (m *Manager) SendInput(agentID string, input Input) (NativeInputReceipt, error) {
+func (m *Manager) SendInput(agentID string, input Input) (InputDelivery, error) {
 
 	p, err := m.providerAfterLifecycle(agentID)
 	if err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	return deliverProviderInput(p, nil, input)
 }
 
 // SendInputToSession uses a provider instance that the caller validated under its lifecycle lock.
 // The provider checks the expected session while constructing the native request.
-func SendInputToSession(provider Agent, sessionID string, input Input) (NativeInputReceipt, error) {
+func SendInputToSession(provider Agent, sessionID string, input Input) (InputDelivery, error) {
 	return deliverProviderInput(provider, &sessionID, input)
 }
 
-func deliverProviderInput(p Agent, expected *string, input Input) (NativeInputReceipt, error) {
+func deliverProviderInput(p Agent, expected *string, input Input) (InputDelivery, error) {
 	if err := prepareProviderProcessForInput(p); err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	var err error
-	var receipt NativeInputReceipt
+	var delivery InputDelivery
 	if expected != nil {
-		receipt, err = p.SendInputForSession(*expected, input)
+		delivery, err = p.SendInputForSession(*expected, input)
 	} else {
-		receipt, err = p.SendInput(input)
+		delivery, err = p.SendInput(input)
 	}
 	if errors.Is(err, ErrAgentBusy) {
 		// The refusal disproves the Worker's view of the turn, and both consumers
@@ -721,13 +721,13 @@ func deliverProviderInput(p Agent, expected *string, input Input) (NativeInputRe
 		// leaving it out. SendChildInput does NOT do this: a collab child's
 		// activity comes from its background-task registry row.
 		state := p.PublishTurnActive()
-		return NativeInputReceipt{}, &AgentBusyError{Err: err, ActiveTurnSteerable: state.Steerable}
+		return InputDelivery{}, &AgentBusyError{Err: err, ActiveTurnSteerable: state.Steerable}
 	}
 	if err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	observeGoalCommand(p, GoalDeliverySend, input.Text)
-	return receipt, nil
+	return delivery, nil
 }
 
 // Prepare the retained delivery target. A readiness check in the service may
@@ -795,38 +795,38 @@ func (m *Manager) CompactContext(agentID string) error {
 // Claude Code steers by writing the same user message.
 //
 // It refuses a request that states no queue item before any provider reads it.
-func (m *Manager) SteerInput(agentID string, request SteerRequest) (NativeInputReceipt, error) {
+func (m *Manager) SteerInput(agentID string, request SteerRequest) (InputDelivery, error) {
 	if err := request.validate(); err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	p, err := m.providerAfterLifecycle(agentID)
 	if err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	steerer, ok := p.(InputSteerer)
 	if !ok {
-		return NativeInputReceipt{}, ErrSteeringUnsupported
+		return InputDelivery{}, ErrSteeringUnsupported
 	}
 	if err := prepareProviderProcessForInput(p); err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
-	receipt, err := steerer.SteerInput(request)
+	delivery, err := steerer.SteerInput(request)
 	if err == nil {
 		if reporter, ok := p.(SteerEchoReporter); ok {
-			receipt, err = validateSteerReceipt(reporter.SteerRowAtEcho(), receipt)
+			delivery, err = validateSteerDelivery(reporter.SteerDisposition(), delivery)
 		}
 	}
 	if err == nil {
 		observeGoalCommand(p, GoalDeliverySteer, request.Content)
 	}
-	return receipt, err
+	return delivery, err
 }
 
-func validateSteerReceipt(rowAtEcho bool, receipt NativeInputReceipt) (NativeInputReceipt, error) {
-	if rowAtEcho && (receipt.SessionID != "" || receipt.InputID != "" || receipt.TurnID != "") {
-		return NativeInputReceipt{}, fmt.Errorf("%w: SteerRowAtEcho provider returned a synchronous native input receipt", ErrDeliveryUncertain)
+func validateSteerDelivery(expected InputDisposition, result InputDelivery) (InputDelivery, error) {
+	if err := result.ValidateSteer(expected); err != nil {
+		return InputDelivery{}, fmt.Errorf("%w: %w", ErrDeliveryUncertain, err)
 	}
-	return receipt, nil
+	return result, nil
 }
 
 // SteerPolicy reads the running provider's constant steering declarations.
@@ -836,7 +836,7 @@ func (m *Manager) SteerPolicy(agentID string) SteerPolicy {
 	m.mu.RUnlock()
 	var policy SteerPolicy
 	if reporter, ok := provider.(SteerEchoReporter); ok {
-		policy.RowAtEcho = reporter.SteerRowAtEcho()
+		policy.Disposition = reporter.SteerDisposition()
 	}
 	if survivor, ok := provider.(SteerSurvivor); ok {
 		policy.SurvivesTurnEnd = survivor.SteerSurvivesTurnEnd()
@@ -857,24 +857,24 @@ func (m *Manager) PrepareSteer(agentID string) {
 
 // SteerInputToSession uses the provider instance and session that the caller validated.
 // It refuses a request that states no queue item, as Manager.SteerInput does.
-func SteerInputToSession(provider Agent, sessionID string, request SteerRequest) (NativeInputReceipt, error) {
+func SteerInputToSession(provider Agent, sessionID string, request SteerRequest) (InputDelivery, error) {
 	if err := request.validate(); err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	steerer, ok := provider.(SessionInputSteerer)
 	if !ok {
-		return NativeInputReceipt{}, ErrSteeringUnsupported
+		return InputDelivery{}, ErrSteeringUnsupported
 	}
-	receipt, err := steerer.SteerInputForSession(sessionID, request)
+	delivery, err := steerer.SteerInputForSession(sessionID, request)
 	if err == nil {
 		if reporter, ok := provider.(SteerEchoReporter); ok {
-			receipt, err = validateSteerReceipt(reporter.SteerRowAtEcho(), receipt)
+			delivery, err = validateSteerDelivery(reporter.SteerDisposition(), delivery)
 		}
 	}
 	if err == nil {
 		observeGoalCommand(provider, GoalDeliverySteer, request.Content)
 	}
-	return receipt, err
+	return delivery, err
 }
 
 // SupportsSteering reports whether the running agent can steer its active turn.
@@ -980,39 +980,39 @@ func (m *Manager) InterruptEscalationReady(agentID string) bool {
 // before calling here.
 // Like SendInput, it waits for an active lifecycle operation on the owner.
 // The lock covers only provider resolution because child steering can block.
-func (m *Manager) SendChildInput(rootAgentID, childKey string, input ChildInput) (ChildInputResult, error) {
+func (m *Manager) SendChildInput(rootAgentID, childKey string, input ChildInput) (InputDelivery, error) {
 	p, err := m.providerAfterLifecycle(rootAgentID)
 	if err != nil {
-		return ChildInputResult{StartsTurn: true}, err
+		return InputDelivery{}, err
 	}
 	steerer, ok := p.(ChildSteerer)
 	if !ok {
-		return ChildInputResult{StartsTurn: true}, ErrChildOperationUnsupported
+		return InputDelivery{}, ErrChildOperationUnsupported
 	}
 	result, err := steerer.SendChildInput(childKey, input)
 	if errors.Is(err, ErrAgentBusy) {
-		return ChildInputResult{StartsTurn: true}, &AgentBusyError{Err: err, ActiveTurnSteerable: steerer.ActiveChildTurnState(childKey).Steerable}
+		return InputDelivery{}, &AgentBusyError{Err: err, ActiveTurnSteerable: steerer.ActiveChildTurnState(childKey).Steerable}
 	}
 	return result, err
 }
 
-func (m *Manager) SteerChildInput(rootAgentID, childKey string, request SteerRequest) (NativeInputReceipt, error) {
+func (m *Manager) SteerChildInput(rootAgentID, childKey string, request SteerRequest) (InputDelivery, error) {
 	if err := request.validate(); err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	p, err := m.providerAfterLifecycle(rootAgentID)
 	if err != nil {
-		return NativeInputReceipt{}, err
+		return InputDelivery{}, err
 	}
 	steerer, ok := p.(ChildSteerer)
 	if !ok {
-		return NativeInputReceipt{}, ErrChildOperationUnsupported
+		return InputDelivery{}, ErrChildOperationUnsupported
 	}
-	receipt, err := steerer.SteerChildInput(childKey, request)
+	delivery, err := steerer.SteerChildInput(childKey, request)
 	if err == nil {
-		receipt, err = validateSteerReceipt(steerer.ChildSteerPolicy().RowAtEcho, receipt)
+		delivery, err = validateSteerDelivery(steerer.ChildSteerPolicy().Disposition, delivery)
 	}
-	return receipt, err
+	return delivery, err
 }
 
 // ChildSteerPolicy reads the owner's declarations for its child queues.

@@ -1,0 +1,7 @@
+{
+  "name": "Unicode Character Database (DerivedName 16.0.0)",
+  "version": "16.0.0",
+  "license": "Unicode-3.0",
+  "url": "https://www.unicode.org/Public/16.0.0/ucd/extracted/DerivedName.txt",
+  "description": "Vendored Unicode 16.0.0 DerivedName.txt used at build time to enrich HTML5 character entities and build the offline Unicode name search index."
+}

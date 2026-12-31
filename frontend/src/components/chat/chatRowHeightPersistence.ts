@@ -71,8 +71,9 @@ type StoredRow = [id: string, digest: string, height: number]
  *     segments with distinct layout heights from plain `<pre><code>` blocks.
  * 11: IEC units can wrap a Web Fetch summary onto another line.
  * 12: Hidden animated images reserve the playback viewport.
+ * 13: Rendered `leapmux:` mention chips add pill padding and inline icons that alter line wrapping.
  */
-export const STORED_ROW_HEIGHTS_VERSION = 12
+export const STORED_ROW_HEIGHTS_VERSION = 13
 
 interface StoredRowHeights {
   v: typeof STORED_ROW_HEIGHTS_VERSION

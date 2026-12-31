@@ -1129,6 +1129,27 @@ describe('SelectMenuPanel', () => {
     expect(menuTriggerText(MENU)).toContain('Beta')
   })
 
+  it('shows the option reason when a disabled row has no menu-wide reason', () => {
+    vi.useFakeTimers()
+    try {
+      render(() => (
+        <SelectMenu
+          ariaLabel="Thing"
+          value="a"
+          onChange={vi.fn()}
+          emptyLabel="Empty"
+          options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true, tooltip: 'Needs trust' }]}
+          data-testid={MENU}
+        />
+      ))
+      openMenu(MENU)
+      expect(hoverForTooltip(screen.getByTestId('loading-menu-option-b').parentElement!)?.textContent).toBe('Needs trust')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows option tooltips when enabled and gives disabledReason precedence when disabled', () => {
     vi.useFakeTimers()
     try {
@@ -1434,5 +1455,92 @@ describe('SelectMenuPanel', () => {
     expect(list.style.height).toBe('280px')
     screen.getByTestId(MENU).hidePopover()
     expect(list.style.height).toBe('')
+  })
+
+  it('orders filtered options within each group using rank while preserving group order and pinned items', () => {
+    const onSelect = vi.fn()
+    render(() => (
+      <SelectMenuPanel
+        ariaLabel="Ranked"
+        value=""
+        onSelect={onSelect}
+        filter
+        options={[
+          { value: 'g1-low', label: 'Review low', group: 'Skills' },
+          { value: 'g1-high', label: 'Review high', group: 'Skills' },
+          { value: 'g1-pinned', label: 'Pinned skill', group: 'Skills', pinned: true },
+          { value: 'g1-drop', label: 'Unrelated', group: 'Skills' },
+          { value: 'g2-low', label: 'Command low', group: 'Commands' },
+          { value: 'g2-high', label: 'Command high', group: 'Commands' },
+        ]}
+        rank={(opt, q) => {
+          if (opt.value === 'g1-drop')
+            return null
+          if (!opt.label.toLowerCase().includes(q.toLowerCase()))
+            return null
+          return opt.value.endsWith('-high') ? 100 : 10
+        }}
+      />
+    ))
+
+    const input = screen.getByRole('combobox', { name: 'Filter Ranked' })
+    fireEvent.input(input, { target: { value: 'e' } })
+    const items = screen.getAllByRole('menuitemradio').map(row => row.textContent)
+    expect(items).toEqual(['Pinned skill', 'Review high', 'Review low'])
+
+    fireEvent.input(input, { target: { value: 'high' } })
+    const bothGroups = screen.getAllByRole('menuitemradio').map(row => row.textContent)
+    expect(bothGroups).toEqual(['Pinned skill', 'Review high', 'Command high'])
+  })
+
+  it('invokes onSecondaryAction on Mod+Enter for enabled highlighted options and falls back to onSelect when omitted', () => {
+    const onSelect = vi.fn()
+    const onSecondaryAction = vi.fn()
+    const { unmount } = render(() => (
+      <SelectMenuPanel
+        ariaLabel="Actions"
+        value=""
+        onSelect={onSelect}
+        onSecondaryAction={onSecondaryAction}
+        filter
+        options={[
+          { value: 'first', label: 'First action' },
+          { value: 'second', label: 'Second action' },
+          { value: 'blocked', label: 'Blocked action', disabled: true },
+        ]}
+      />
+    ))
+
+    const input = screen.getByRole('combobox', { name: 'Filter Actions' })
+    fireEvent.input(input, { target: { value: 'action' } })
+
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
+    expect(onSecondaryAction).toHaveBeenCalledExactlyOnceWith('first')
+    expect(onSelect).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true })
+    expect(onSecondaryAction).toHaveBeenLastCalledWith('second')
+    expect(onSelect).not.toHaveBeenCalled()
+
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('second')
+    unmount()
+
+    // Without onSecondaryAction, Mod+Enter falls back to onSelect.
+    onSelect.mockClear()
+    render(() => (
+      <SelectMenuPanel
+        ariaLabel="Fallback"
+        value=""
+        onSelect={onSelect}
+        filter
+        options={[{ value: 'only', label: 'Only option' }]}
+      />
+    ))
+    const input2 = screen.getByRole('combobox', { name: 'Filter Fallback' })
+    fireEvent.input(input2, { target: { value: 'only' } })
+    fireEvent.keyDown(input2, { key: 'Enter', metaKey: true })
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('only')
   })
 })

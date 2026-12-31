@@ -22,16 +22,25 @@ type antigravityMedia struct {
 }
 
 // buildMessageItems builds the input items of a message. command is the info
-// object of the slash command that the message runs, or nil for none. The
-// caller holds a.Mu.
-func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attachment, command json.RawMessage) ([]map[string]any, []antigravityMedia, error) {
+// object of the slash command that the message runs, or nil for none. When a
+// slash command is present alongside non-empty memory, memory is always
+// appended after the slash command so the command remains leading while the
+// model still receives the shared memory block. The caller holds a.Mu.
+func (a *Agent) buildMessageItems(content, memory string, attachments []*leapmuxv1.Attachment, command json.RawMessage) ([]map[string]any, []antigravityMedia, error) {
 	variant, _, err := a.catalog.resolveModel(a.model, a.effort)
 	if err != nil {
 		return nil, nil, err
 	}
 	blocks := []string{}
-	if content != "" {
-		blocks = append(blocks, content)
+	if len(command) == 0 {
+		joined := providerkit.JoinMemory(agent.Input{Text: content, Memory: memory})
+		if joined != "" {
+			blocks = append(blocks, joined)
+		}
+	} else {
+		if content != "" {
+			blocks = append(blocks, content)
+		}
 	}
 	media := []antigravityMedia{}
 	total := 0
@@ -52,6 +61,9 @@ func (a *Agent) buildMessageItems(content string, attachments []*leapmuxv1.Attac
 			return nil, nil, fmt.Errorf("%s cannot read %s. Choose another model or remove the attachment", label, attachment.MIMEType)
 		}
 		media = append(media, antigravityMedia{MIMEType: attachment.MIMEType, InlineData: attachment.Data, DisplayName: attachment.Filename})
+	}
+	if len(command) > 0 && memory != "" {
+		blocks = append(blocks, memory)
 	}
 	if len(command) == 0 && a.mode == contracts.AntigravityModePlan {
 		command = a.systemSlashCommandInfoLocked(antigravityPlanCommand)

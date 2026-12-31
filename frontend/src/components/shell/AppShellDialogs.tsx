@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import type { ArchivedPreviewDialogProps, ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { BusyTabConfirmState } from './BusyTabCloseDialog'
-import type { PaletteContent } from './commandPalette'
+import type { PaletteContent, PaletteSkill, PaletteSkillTarget } from './commandPalette'
 import type { LastTabConfirmState } from './LastTabCloseDialog'
 import type { LaunchLocation } from './launchContext'
 import type { LocalLinkActivationSource } from './localLinkActivation'
@@ -15,10 +15,12 @@ import type { WorkspaceMemory } from '~/components/memory/workspaceMemory'
 import type { AutomationDeletionResult, WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
 import type { PromptReview } from '~/components/workspace/PromptReviewDialog'
 import type { ScratchFolderRef } from '~/components/workspace/scratchFolders'
+import type { AgentCommand, AgentCommandOrigin } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { AgentSettingsSnapshot } from '~/lib/completion/agentSettings'
 import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
 import type { TabPlacement } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
@@ -221,6 +223,14 @@ export interface PromptReviewState extends PromptReview {
 export interface CommandPaletteState {
   content: PaletteContent
   doubleTapShift: boolean
+  initialSkillTarget?: PaletteSkillTarget | undefined
+  availableSkillTargets?: readonly PaletteSkillTarget[] | undefined
+  initialSkills?: readonly AgentCommand[] | undefined
+  initialSkillOrigin?: AgentCommandOrigin | undefined
+  onPrepareSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => void) | undefined
+  onRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => void) | undefined
+  getTargetSettings?: ((target: PaletteSkillTarget) => AgentSettingsSnapshot | undefined) | undefined
+  canFastPathRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => boolean) | undefined
 }
 
 /** What the session-goal editor acts on. */
@@ -412,13 +422,22 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       <AutomationDialogsHost shown={props.automationStart} repoGitStore={props.repoGitStore} />
 
       <Show when={props.dialogs.setGoal.value()} keyed>
-        {state => (
-          <SetGoalDialog
-            initialObjective={state.initialObjective}
-            onSubmit={objective => props.onSetGoal(state.agentId, objective)}
-            onClose={() => props.dialogs.setGoal.close()}
-          />
-        )}
+        {(state) => {
+          const goalTab = () => props.tabView?.getAgentTab(state.agentId)
+          return (
+            <SetGoalDialog
+              initialObjective={state.initialObjective}
+              completionTarget={{
+                workerId: goalTab()?.workerId,
+                agentId: state.agentId,
+                workingDir: goalTab()?.workingDir,
+                workspaceId: goalTab()?.workspaceId,
+              }}
+              onSubmit={objective => props.onSetGoal(state.agentId, objective)}
+              onClose={() => props.dialogs.setGoal.close()}
+            />
+          )
+        }}
       </Show>
 
       {/* Keyed: this payload is never patched in place, unlike lastTabConfirm.

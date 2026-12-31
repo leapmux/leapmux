@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -55,7 +55,15 @@ Digite algumas letras, selecione uma entrada com `↑` e `↓` e pressione `Ente
 - Os seus workspaces e as suas abas abertas, inclusive as que vêm depois da nona aba.
 - Os arquivos que o branch ativo altera.
 - As entradas da [memória compartilhada](/docs/workspace/shared-memory/), depois que você digita pelo menos uma palavra.
+- As skills e os comandos do agente de destino.
+- As [configurações](/docs/agents/chat/#change-the-settings-during-a-session) do agente ou rascunho de destino, depois que você digita pelo menos uma letra. `opus` ou `xhigh` encontra a própria opção. `model` encontra **Switch Model…**, que abre a lista dos modelos. Pressione `Esc` para voltar dessa lista à pesquisa.
 - Os comandos do LeapMux. Uma entrada também mostra o atalho do respectivo comando.
+
+Comece a pesquisa com um prefixo para filtrar a lista:
+
+- `/` pesquisa apenas skills, comandos e configurações do agente de destino. Clique em **Change…** para escolher outro agente de destino ou rascunho. Pressione `Enter` para preparar uma skill no composer, ou pressione `⌘Enter` / `Ctrl+Enter` (ou clique em **Run**) para rodá-la ou enfileirá-la imediatamente. Comandos integrados, como `/compact` e `/clear`, rodam imediatamente com `Enter` quando o agente ativo está ocioso e o composer dele está vazio.
+- `>` pesquisa apenas comandos do LeapMux e configurações do agente de destino.
+- `@` pesquisa apenas workspaces, abas, memória compartilhada e arquivos alterados do branch.
 
 Se outra ferramenta usa dois toques em `Shift`, abra **Preferences → Keyboard Shortcuts** e desative **Open the command palette with Shift Shift**. Essa mudança vale somente para o dispositivo que você usa agora.
 
@@ -188,6 +196,8 @@ Estas teclas funcionam enquanto a barra de abas ou uma linha da barra lateral es
 
 | Ação | macOS | Windows / Linux | Observações |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | Abre o [seletor](/docs/agents/chat/#send-a-message) em um chat ou rascunho de agente. Você também pode escolher **Insert Emoji** na paleta de comandos ou selecionar `/emoji` no preenchimento automático de comandos de barra. |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | Abre o mesmo seletor em **Unicode**. Você também pode escolher **Insert Unicode Character** na paleta de comandos ou selecionar `/unicode` no preenchimento automático de comandos de barra. |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Somente enquanto o composer está vazio. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -238,6 +248,10 @@ Você não pode mudar estas teclas.
 | A borda do código em linha | `←`, `→` | Move o cursor para dentro ou para fora do código. A posição do cursor mostra de que lado você digita. |
 | Qualquer texto | `Shift+Tab` | Ativa ou desativa o modo Plan, quando o agente é compatível com ele. |
 | O fim de um formato que você acabou de digitar, como texto em negrito ou um link | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Recupera os caracteres que você digitou. |
+| Um popup de preenchimento automático aberto (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Percorre as correspondências, aceita o item destacado ou fecha o popup. Quando você aceita uma configuração do agente, como `/model opus`, ela é aplicada imediatamente. |
+| Um popup de menções com abas de categorias ou um popup de emojis | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Muda a categoria das menções ou o tom de pele do emoji. |
+| Uma menção selecionada no composer | `Shift+F10` | Mostra as ações disponíveis para a menção. |
+| Logo após um emoji (`:laugh:`) ou uma entidade HTML (`&middot;`) substituídos automaticamente | `Backspace` | Restaura o texto literal do código curto ou da entidade em uma única etapa. |
 | Um item de lista, uma citação ou um bloco de código | `Tab` | Adiciona um nível de recuo. |
 | O início de um item de lista ou de uma citação | `Backspace` | Remove um nível de recuo. |
 | Um título | `Tab` | Diminui o título em um nível. |
@@ -246,6 +260,8 @@ Você não pode mudar estas teclas.
 | Um item de lista vazio | `Enter` | Move o item um nível para fora da lista. No meio de uma lista, isso divide a lista em duas. |
 | A primeira ou a última linha de um bloco de código ou de uma tabela | `↑`, `↓` | Move o cursor para o texto acima ou abaixo. Se não houver uma linha para texto ali, adiciona uma, que desaparece se você a deixar vazia. |
 | Um bloco de código vazio | `Backspace` | Transforma o bloco em um parágrafo normal. |
+
+Para aceitar uma sugestão de emoji ou de caractere (`:` e `&`), pressione `↑` ou `↓` antes de pressionar `Enter`. Caso contrário, `Enter` mantém a função habitual.
 
 ## Mudar um atalho {#change-a-shortcut}
 
@@ -320,7 +336,7 @@ Uma entrada pode ter uma condição em `when`, como `"when": "activeTabType == \
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout e visualização | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Arquivos | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
-| Chat | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
+| Chat | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Abas de navegador | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |

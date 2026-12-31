@@ -21,17 +21,27 @@ func (a *Agent) acceptNativeEvent(ctx context.Context, raw json.RawMessage) erro
 		return err
 	}
 	a.dispatch.Lock()
-	defer a.dispatch.Unlock()
 	if event.sessionID == "global" {
-		return a.dispatchGlobalControlLocked(event)
+		err = a.dispatchGlobalControlLocked(event)
+		a.dispatch.Unlock()
+		return err
 	}
 	if event.sessionID == "" {
+		refresh := false
 		switch event.Type {
 		case "agent.updated", "model.updated", "provider.updated", "config.updated":
-			return a.refreshNativeCatalogLocked(ctx)
+			err = a.refreshNativeCatalogLocked(ctx)
+			refresh = true
+		case "command.updated", "skill.updated", "plugin.updated":
+			refresh = true
 		}
-		return nil
+		a.dispatch.Unlock()
+		if refresh {
+			a.scheduleCommandRefresh(ctx)
+		}
+		return err
 	}
+	defer a.dispatch.Unlock()
 	a.Mu.Lock()
 	run := a.runs[event.sessionID]
 	a.Mu.Unlock()

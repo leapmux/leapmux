@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "unicode-aliases.schema.json",
+  "title": "Curated Unicode and Emoji Aliases",
+  "description": "Curated shortcode aliases consumed by scripts/generate-unicode-data.mjs.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["emojiAliases", "characterAliases"],
+  "properties": {
+    "emojiAliases": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z0-9_+-]{1,32}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9A-F]{4,6}(?:-[0-9A-F]{4,6})*$"
+      }
+    },
+    "characterAliases": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,31}$"
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^[0-9A-F]{4,6}$"
+      }
+    }
+  }
+}

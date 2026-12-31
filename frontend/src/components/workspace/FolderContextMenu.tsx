@@ -7,8 +7,8 @@ import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
+import { selectionPathMention } from '~/components/common/selectionDestination'
 import { copyTextToClipboard } from '~/lib/clipboard'
-import { formatFileMention } from '~/lib/quoteUtils'
 import { LocalPathMenuItems } from './LocalPathMenuItems'
 import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 import { menuItem } from './workspaceMenuItem'
@@ -65,7 +65,7 @@ export const FolderContextMenu: Component<FolderContextMenuProps> = (props) => {
             workerId: props.workerId,
             gitToplevel: props.dir,
           }}
-          text={destination => formatFileMention(destination.formatSourcePath(props.dir))}
+          text={destination => selectionPathMention(destination, 'dir', props.dir, props.workerId)}
           testId="folder-mention-button"
         />
       </Show>

@@ -122,9 +122,9 @@ func TestACPReopenSessionReportsAResumeThatLeftTheSessionClosed(t *testing.T) {
 	err := a.ReopenSession("session-1")
 	require.ErrorIs(t, err, ErrSessionNotResumed)
 	assert.Contains(t, err.Error(), "refused")
-	receipt, err := a.SendInput(agent.Input{Text: "Do not lose this."})
+	delivery, err := a.SendInput(agent.Input{Text: "Do not lose this."})
 	assert.ErrorIs(t, err, ErrSessionNotResumed)
-	assert.Empty(t, receipt)
+	assert.Empty(t, delivery.Receipt)
 }
 
 func TestACPReopenOwnsSessionUpdatesDuringRefresh(t *testing.T) {

@@ -513,7 +513,7 @@ func TestSteerDeclaresRowAtEchoAndSurvival(t *testing.T) {
 	a := &Agent{}
 	echo, ok := any(a).(agent.SteerEchoReporter)
 	require.True(t, ok)
-	assert.True(t, echo.SteerRowAtEcho())
+	assert.Equal(t, agent.InputPendingEcho, echo.SteerDisposition())
 	survivor, ok := any(a).(agent.SteerSurvivor)
 	require.True(t, ok)
 	assert.True(t, survivor.SteerSurvivesTurnEnd())

@@ -4,6 +4,7 @@ package procutil
 
 import (
 	"errors"
+	"os"
 
 	"golang.org/x/sys/windows"
 )
@@ -28,4 +29,14 @@ func ProcessRuns(pid int) bool {
 		return true
 	}
 	return code == stillActive
+}
+
+// killFoundEndingProcess reports whether os.Process.Kill failed because the
+// process already ends. TerminateProcess then returns ERROR_ACCESS_DENIED, also
+// before the exit code changes. A missing permission looks different: Kill gets a
+// handle with the right to terminate first, so OpenProcess or DuplicateHandle
+// fails instead.
+func killFoundEndingProcess(err error) bool {
+	var call *os.SyscallError
+	return errors.As(err, &call) && call.Syscall == "TerminateProcess" && errors.Is(call.Err, windows.ERROR_ACCESS_DENIED)
 }

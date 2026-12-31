@@ -99,7 +99,7 @@ func TestAcceptedSteeringPreservesTheRunningTurn(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
 	require.Positive(t, prepared.ReservedSeq)
-	accepted, after, err := store.Accept(ctx, *prepared, DispatchResult{Steering: true})
+	accepted, after, err := store.Accept(ctx, *prepared, DispatchResult{})
 	require.NoError(t, err)
 	assert.Positive(t, accepted.Seq)
 	assert.True(t, after.ActiveTurn)

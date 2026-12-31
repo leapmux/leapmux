@@ -25,6 +25,9 @@ service WorkerFileService {
   rpc GlobFiles(GlobFilesRequest) returns (GlobFilesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
   }
+  rpc FindFiles(FindFilesRequest) returns (FindFilesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
 }
 
 message ListDirectoryRequest {
@@ -217,4 +220,34 @@ message GlobFilesRequest {
 message GlobFilesResponse {
   repeated string paths = 1;
   bool truncated = 2;
+}
+
+message FindFilesRequest {
+  string root_path = 1;
+  repeated string additional_roots = 2;
+  string query = 3;
+  uint32 limit = 4;
+  bool include_dirs = 5;
+  bool include_hidden = 6;
+  repeated string open_paths = 7;
+  repeated string changed_paths = 8;
+  bool directories_only = 9;
+}
+
+message FoundFileEntry {
+  string path = 1;
+  bool is_dir = 2;
+  int32 score = 3;
+  repeated uint32 match_indices = 4;
+  bool is_changed = 5;
+  bool is_open = 6;
+  bool is_untracked = 7;
+  uint32 root_index = 8;
+}
+
+message FindFilesResponse {
+  repeated FoundFileEntry entries = 1;
+  uint32 total_indexed = 2;
+  bool truncated = 3;
+  bool used_git_index = 4;
 }

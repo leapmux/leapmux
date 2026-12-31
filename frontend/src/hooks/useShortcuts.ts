@@ -22,13 +22,14 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { dispatchHostHistoryStep } from '~/hooks/historyHostGuard'
 import { launchExternalApp, loadExternalApps, resolvePreferredExternalApp } from '~/lib/externalApps'
 import { refreshDialogFileTree, refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
-import { registerCommand } from '~/lib/shortcuts/commands'
+import { PICKER_COMMANDS, registerCommand } from '~/lib/shortcuts/commands'
 import { getContext, registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
 import { createModifierDoubleTap } from '~/lib/shortcuts/doubleTapShift'
 import { activateBindings, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 import { isTypingContext } from '~/lib/textInputBehavior'
 import { NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
+import { getEditorRef } from '~/stores/editorRef.store'
 import { BROWSER_PANE_ATTRIBUTE, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { getActiveChatPanel, getFocusedChatPanel } from '~/stores/focusedChatPanel.store'
 import { quakeKeyForTab } from '~/stores/quakeTerminal.store'
@@ -443,6 +444,20 @@ export function useShortcuts(props: UseShortcutsProps): void {
   cmd('app.scrollActiveTabPageUp', 'Scroll Active Tab Up One Page', () => scrollActiveTabPage(-1), 'View')
   cmd('app.scrollActiveTabPageDown', 'Scroll Active Tab Down One Page', () => scrollActiveTabPage(1), 'View')
 
+  for (const { mode, id, title } of PICKER_COMMANDS) {
+    cmd(id, title, () => {
+      const draft = activeDraftIncludingImplicit()
+      if (draft) {
+        if (draft.mode === 'agent' && draft.phase === 'editing')
+          props.launcher?.openCharacterPicker(draft.id, mode)
+        return
+      }
+      const tab = resolveFocusedTab()
+      if (tab?.type === TabType.AGENT)
+        getEditorRef(tab.id)?.openCharacterPicker?.(mode)
+    }, 'Chat')
+  }
+
   cmd('chat.sendMessage', 'Send Message', () => {
     void getFocusedChatPanel()?.send()
   }, 'Chat')
@@ -555,6 +570,15 @@ export function useShortcuts(props: UseShortcutsProps): void {
 
   const isFocusInside = (selector: string) => () => !!document.activeElement?.closest(selector)
 
+  // Global bindings run during capture. Let the focused editor handle
+  // Alt+Left and Alt+Right when its picker offers both shortcuts.
+  registerLazyContext('completionPickerOpen', () => {
+    const field = document.activeElement
+    if (!field?.matches('[role="combobox"][aria-expanded="true"]'))
+      return false
+    const listId = field.getAttribute('aria-controls')
+    return !!listId && !!document.getElementById(listId)?.querySelector('[aria-keyshortcuts~="Alt+ArrowLeft"][aria-keyshortcuts~="Alt+ArrowRight"]')
+  })
   registerLazyContext('inputFocused', isTypingContext)
   registerLazyContext('editorFocused', isFocusInside('.ProseMirror'))
   registerLazyContext('chatInputFocused', isFocusInside('[data-chat-input]'))
@@ -612,6 +636,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
     unregisterLazyContext('dialogOpen')
     unregisterLazyContext('draftTabActive')
     unregisterLazyContext('launcherExpandable')
+    unregisterLazyContext('completionPickerOpen')
     unregisterLazyContext('inputFocused')
     unregisterLazyContext('editorFocused')
     unregisterLazyContext('chatInputFocused')

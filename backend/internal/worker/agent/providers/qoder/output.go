@@ -303,6 +303,12 @@ func (a *Agent) handleSystemTo(target agent.ProviderServices, raw []byte, owner 
 				if sessionID != "" {
 					a.sink.UpdateSessionID(sessionID)
 				}
+				a.observeInitCommands(init.Commands, init.SlashCommands)
+			}
+			return
+		case qoderSubtypeCommandsChanged:
+			if root {
+				a.observeCommandsChanged(raw)
 			}
 			return
 		case contracts.QoderSystemSubtypeGoalUpdated:
@@ -442,7 +448,7 @@ func qoderDropsFrame(frameType, subtype string) bool {
 	case contracts.QoderFrameKindSystem:
 		switch subtype {
 		case qoderSubtypeHookStarted, qoderSubtypeHookProgress, qoderSubtypePermissionDenied,
-			qoderSubtypeElicitationComplete, qoderSubtypeArtifactsUpdate, qoderSubtypeCommandsChanged,
+			qoderSubtypeElicitationComplete, qoderSubtypeArtifactsUpdate,
 			qoderSubtypeControlRequestProgress, qoderSubtypeTaskProgress, qoderSubtypeMCPServerUpdated:
 			return true
 		}

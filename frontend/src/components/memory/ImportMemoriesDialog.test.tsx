@@ -1,11 +1,21 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ImportableMemorySchema } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { FakeMemoryWorker } from '~/test-support/fakeMemoryWorker'
+import { create } from '@bufbuild/protobuf'
 import { timestampFromDate } from '@bufbuild/protobuf/wkt'
 import { Code } from '@connectrpc/connect'
 import { cleanup, fireEvent, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProvider, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentProvider,
+  ListAgentCommandsResponseSchema,
+  PermissionPresetKind,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { MemoryImportState } from '~/generated/proto/leapmux/v1/memory_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
@@ -18,6 +28,7 @@ vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: { getName: (id: s
 vi.mock('~/api/workerRpc', () => memoryWorkerRpc())
 const { MemoryDialog } = await import('./MemoryDialog')
 const { createMemoryStore } = await import('~/stores/memory.store')
+const { resetSkillSourceCacheForTests } = await import('~/lib/completion/sources/skillSource')
 const parts = { MemoryDialog, createMemoryStore }
 
 const { NEW, SAVED, CHANGED, BOTH_CHANGED, DELETED, SECRET, TOO_LONG, UNREADABLE, INCOMPLETE } = MemoryImportState
@@ -32,6 +43,7 @@ const inRepository = (itemId: string, item: Omit<Item, '$typeName'> = {}) => not
 beforeEach(() => setStorageAccountForTests('user-1'))
 afterEach(() => {
   cleanup()
+  resetSkillSourceCacheForTests()
   memoryMachines.clear()
   vi.clearAllMocks()
 })
@@ -251,6 +263,49 @@ describe('the notes of a program', () => {
     expect(within(dialog()).getByText('0 of 1 entries are saved. “a”: This text contains a GitHub token.')).toBeVisible()
     expect(within(dialog()).queryByRole('button', { name: 'Import the Rest' })).toBeNull()
     expect(box('a').checked).toBe(true)
+  })
+
+  it('resolves @skill: mentions in ImportItemTextField when editing an importable note', async () => {
+    const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'audit-notes',
+          description: 'Audit memory notes',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.USER,
+          leadingText: '/audit-notes ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.PREDICTED,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+
+    const machine = memoryMachine('mac-mini')
+    await open(machine, [inRepository('a', { title: 'Architecture notes', text: 'Initial.' })])
+    fireEvent.click(within(row('a')).getByRole('button', { name: 'Architecture notes' }))
+    const textarea = within(row('a')).getByLabelText('Text of “Architecture notes”') as HTMLTextAreaElement
+
+    textarea.value = 'Run @skill:aud'
+    textarea.setSelectionRange(14, 14)
+    fireEvent.input(textarea)
+
+    expect(await within(dialog()).findByRole('option', { name: /\/audit-notes/ })).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith(
+      'mac-mini',
+      expect.objectContaining({
+        target: expect.objectContaining({
+          case: 'draft',
+          value: expect.objectContaining({ provider: AgentProvider.UNSPECIFIED }),
+        }),
+      }),
+    )
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(textarea.value).toBe('Run [／audit-notes](leapmux:skill/audit-notes) ')
   })
 })
 

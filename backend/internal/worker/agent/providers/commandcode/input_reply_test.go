@@ -50,18 +50,18 @@ func TestCommandCodeReplyKeysAreDistinctAcrossProcessRestarts(t *testing.T) {
 	var replyKeys []string
 	for _, text := range []string{"The original reply.", "The resumed reply."} {
 		a, sink := commandCodeReplyAgent(t, nil)
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
 		require.NoError(t, err)
-		require.Equal(t, "native-session", receipt.SessionID)
+		require.Equal(t, "native-session", delivery.Receipt.SessionID)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		feedCommandCodeReplyText(t, a, 10, text)
 		finishCommandCodeReply(t, a, "turn_1")
 		turns := sink.NativeReplyTurns()
 		require.Len(t, turns, 1)
-		assert.Equal(t, receipt.TurnID, turns[0].TurnID)
-		assert.Equal(t, []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
+		assert.Equal(t, delivery.Receipt.TurnID, turns[0].TurnID)
+		assert.Equal(t, []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
 		require.Len(t, turns[0].Items, 1)
-		receipts = append(receipts, receipt)
+		receipts = append(receipts, delivery.Receipt)
 		replyKeys = append(replyKeys, turns[0].Items[0].MessageKey)
 	}
 	assert.NotEqual(t, receipts[0].InputID, receipts[1].InputID)
@@ -87,10 +87,10 @@ func TestCommandCodeReplyUsesTheAcknowledgedTurnAfterItsEarlyEnd(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{"turnId":"turn_1"}`)}
 	})
 
-	receipt, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
+	delivery, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
 	require.NoError(t, err)
 	durableTurnID := a.commandCodeDurableTurnID("turn_1")
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-session", InputID: durableTurnID, TurnID: durableTurnID}, receipt)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-session", InputID: durableTurnID, TurnID: durableTurnID}, delivery.Receipt)
 	turns := sink.NativeReplyTurns()
 	require.Len(t, turns, 1)
 	assert.Equal(t, durableTurnID, turns[0].TurnID)
@@ -119,7 +119,7 @@ func TestCommandCodeReplyUsesTheAcknowledgedTurnAfterItsEarlyEnd(t *testing.T) {
 func TestCommandCodeReplyRetainsTextFlushedByNativeCompletion(t *testing.T) {
 	t.Parallel()
 	a, sink := commandCodeReplyAgent(t, nil)
-	receipt, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
+	delivery, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
 	require.NoError(t, err)
 	feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 	feedEvent(t, a, map[string]any{"type": "thinking_delta", "delta": "Reasoning."})
@@ -136,7 +136,7 @@ func TestCommandCodeReplyRetainsTextFlushedByNativeCompletion(t *testing.T) {
 		}
 	}
 	require.Len(t, items, 2)
-	assert.Equal(t, receipt.TurnID, items[1].NativeTurnID)
+	assert.Equal(t, delivery.Receipt.TurnID, items[1].NativeTurnID)
 	assert.Equal(t, turns[0].Items[0].MessageKey, items[1].IdempotencyKey)
 	text, ok := agent.ReplyText(commandcodeProvider{}, agent.MessageContent{Original: items[1].Content})
 	require.True(t, ok)
@@ -156,17 +156,17 @@ func TestCommandCodeReplyKeepsOldBufferedTextOutOfANewerTurn(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{"turnId":"turn_1"}`)}
 	})
 
-	receipt, err := a.SendInput(agent.Input{Text: "Start the new turn."})
+	delivery, err := a.SendInput(agent.Input{Text: "Start the new turn."})
 	require.NoError(t, err)
 	turns := sink.NativeReplyTurns()
 	require.Len(t, turns, 1)
-	assert.Equal(t, receipt.TurnID, turns[0].TurnID)
+	assert.Equal(t, delivery.Receipt.TurnID, turns[0].TurnID)
 	assert.Empty(t, turns[0].Items)
 	for _, row := range sink.Messages() {
 		_, text, completion, assembled := agenttest.DecodeAssembledMessage(row.Content)
 		if assembled && text == "Text from the older turn." {
 			assert.Equal(t, agent.MessageCompletionInterrupted, completion)
-			assert.NotEqual(t, receipt.TurnID, row.NativeTurnID)
+			assert.NotEqual(t, delivery.Receipt.TurnID, row.NativeTurnID)
 			return
 		}
 	}
@@ -189,13 +189,13 @@ func TestCommandCodeReplyNeedsANativeStartAndCompletion(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, sink := commandCodeReplyAgent(t, nil)
-			receipt, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
+			delivery, err := a.SendInput(agent.Input{Text: "Summarize the checks."})
 			require.NoError(t, err)
 
 			tc.end(t, a, "turn_1")
 
 			assert.Empty(t, sink.NativeReplyTurns())
-			assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+			assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[delivery.Receipt])
 		})
 	}
 }
@@ -203,10 +203,10 @@ func TestCommandCodeReplyNeedsANativeStartAndCompletion(t *testing.T) {
 func TestCommandCodeSendInputForSessionReturnsReceiptAndTracksReply(t *testing.T) {
 	t.Parallel()
 	a, sink := commandCodeReplyAgent(t, nil)
-	receipt, err := a.SendInputForSession("native-session", agent.Input{Text: "Summarize the checks."})
+	delivery, err := a.SendInputForSession("native-session", agent.Input{Text: "Summarize the checks."})
 	require.NoError(t, err)
 	durableTurnID := a.commandCodeDurableTurnID("turn_1")
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-session", InputID: durableTurnID, TurnID: durableTurnID}, receipt)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-session", InputID: durableTurnID, TurnID: durableTurnID}, delivery.Receipt)
 
 	feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 	feedCommandCodeReplyText(t, a, 10, "Session-checked reply.")
@@ -214,8 +214,8 @@ func TestCommandCodeSendInputForSessionReturnsReceiptAndTracksReply(t *testing.T
 
 	turns := sink.NativeReplyTurns()
 	require.Len(t, turns, 1)
-	assert.Equal(t, receipt.TurnID, turns[0].TurnID)
-	assert.Equal(t, []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
+	assert.Equal(t, delivery.Receipt.TurnID, turns[0].TurnID)
+	assert.Equal(t, []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}}, turns[0].Inputs)
 	require.Len(t, turns[0].Items, 1)
 }
 
@@ -331,13 +331,13 @@ func TestCommandCodeReplySettlementPrecedesIdleTurnState(t *testing.T) {
 		recorder := &commandCodeLifecycleOrderSink{Sink: sink}
 		a.sink = agent.NewOrderedProviderServices(nil, agent.NewModelProgressResetSink(agent.NewProviderServices(recorder)))
 
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		a.finishStream()
 
 		assert.Equal(t, []string{"persist_turn_end", "retire_native_input_turn", "set_turn_inactive"}, recorder.events())
-		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[delivery.Receipt])
 	})
 
 	t.Run("discarding finishStream retires reply before idle without persisting turn end", func(t *testing.T) {
@@ -346,14 +346,14 @@ func TestCommandCodeReplySettlementPrecedesIdleTurnState(t *testing.T) {
 		recorder := &commandCodeLifecycleOrderSink{Sink: sink}
 		a.sink = agent.NewOrderedProviderServices(nil, agent.NewModelProgressResetSink(agent.NewProviderServices(recorder)))
 
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		a.DiscardOutput()
 		a.finishStream()
 
 		assert.Equal(t, []string{"retire_native_input_turn", "set_turn_inactive"}, recorder.events())
-		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[delivery.Receipt])
 	})
 }
 
@@ -367,7 +367,7 @@ func TestCommandCodeDiscardingFinishStreamRetiresRepliesDropsSteersAndFinishesCo
 			}
 			return agenttest.RPCReply{Result: json.RawMessage(`{"turnId":"turn_1","queued":1}`)}
 		})
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		require.NoError(t, agenttest.SteerInput(a, testCommandCodeSteer(1, "pending")))
@@ -380,7 +380,7 @@ func TestCommandCodeDiscardingFinishStreamRetiresRepliesDropsSteersAndFinishesCo
 		assert.Empty(t, sink.SteerResolutions(), "discarding exit drops pending steers without emitting resolutions")
 		assert.Empty(t, a.pendingSteers)
 		assert.Zero(t, a.replies.Len())
-		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[delivery.Receipt])
 		assert.False(t, a.PublishTurnActive().Active)
 	})
 
@@ -482,7 +482,7 @@ func TestCommandCodeReplyEdgeCases(t *testing.T) {
 	t.Run("turn/completed for inactive turn settles tracked native reply", func(t *testing.T) {
 		t.Parallel()
 		a, sink := commandCodeReplyAgent(t, nil)
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		feedCommandCodeReplyText(t, a, 0, "Zero-seq reply.")
@@ -494,7 +494,7 @@ func TestCommandCodeReplyEdgeCases(t *testing.T) {
 
 		turns := sink.NativeReplyTurns()
 		require.Len(t, turns, 1)
-		assert.Equal(t, receipt.TurnID, turns[0].TurnID)
+		assert.Equal(t, delivery.Receipt.TurnID, turns[0].TurnID)
 		require.Len(t, turns[0].Items, 1)
 		assert.Contains(t, turns[0].Items[0].MessageKey, ":row:0")
 		assert.Zero(t, a.replies.Len())
@@ -505,14 +505,14 @@ func TestCommandCodeReplyEdgeCases(t *testing.T) {
 		a, sink := commandCodeReplyAgent(t, nil)
 		a.sink = &failCommandCodePersistSink{ProviderServices: a.sink, turnEndErr: assert.AnError}
 
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		feedCommandCodeReplyText(t, a, 10, "Reply.")
 		finishCommandCodeReply(t, a, "turn_1")
 
 		assert.Empty(t, sink.NativeReplyTurns())
-		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[delivery.Receipt])
 	})
 
 	t.Run("non-retained PersistMessage error marks turn unproved", func(t *testing.T) {
@@ -520,26 +520,26 @@ func TestCommandCodeReplyEdgeCases(t *testing.T) {
 		a, sink := commandCodeReplyAgent(t, nil)
 		a.sink = &failCommandCodePersistSink{ProviderServices: a.sink, messageErr: assert.AnError}
 
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		feedCommandCodeReplyText(t, a, 10, "Lost reply.")
 		finishCommandCodeReply(t, a, "turn_1")
 
 		assert.Empty(t, sink.NativeReplyTurns())
-		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[delivery.Receipt])
 	})
 
 	t.Run("unknown stopReason retires turn as unproved", func(t *testing.T) {
 		t.Parallel()
 		a, sink := commandCodeReplyAgent(t, nil)
-		receipt, err := a.SendInput(agent.Input{Text: "Summarize."})
+		delivery, err := a.SendInput(agent.Input{Text: "Summarize."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 		feedMethod(t, a, contracts.CommandCodeMethodTurnCompleted, map[string]any{"turnId": "turn_1", "stopReason": "unknown_reason"})
 
 		assert.Empty(t, sink.NativeReplyTurns())
-		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[receipt])
+		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, sink.NativeReplyRetirements()[delivery.Receipt])
 	})
 
 	t.Run("discarding finishStream with nil sink discards buffered generation and ends compaction", func(t *testing.T) {

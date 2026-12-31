@@ -2,6 +2,7 @@ import type { Ctx } from '@milkdown/ctx'
 import type { Node, NodeType, Schema } from '@milkdown/prose/model'
 import type { TrailingDebounced } from '~/lib/debounce'
 import type { CodeLangHandlers } from '~/lib/editor/codeLangPlugin'
+import type { CompletionProsePluginOptions } from '~/lib/editor/completionPlugin'
 import type { Draft, DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import type { PluginRefs } from '~/lib/editor/keyboardPlugins'
 import type { LinkClickHandlers } from '~/lib/editor/linkPlugin'
@@ -26,6 +27,7 @@ import { createCodeHighlightPlugin } from '~/lib/editor/codeHighlightPlugin'
 import { createAutoDetectLanguageExtractor, createCodeLangPlugin } from '~/lib/editor/codeLangPlugin'
 import { createCodeSpanCaretPlugin } from '~/lib/editor/codeSpanCaretPlugin'
 import { createCodeTokenCache } from '~/lib/editor/codeTokenCache'
+import { createCompletionProsePlugin } from '~/lib/editor/completionPlugin'
 import { exportMarkdown } from '~/lib/editor/documentMarkdown'
 import { saveDraft } from '~/lib/editor/draftPersistence'
 import { createLinkBoundaryPlugin, createListItemEnterPlugin, createMarkdownPastePlugin, createSelectionWrapPlugin } from '~/lib/editor/inputPlugins'
@@ -49,6 +51,7 @@ import {
   makeInlineCodeInclusive,
 } from '~/lib/editor/keyboardPlugins'
 import { createLinkClickPlugin, createLinkShortcutPlugin } from '~/lib/editor/linkPlugin'
+import { createMentionChipPlugin, mentionNode } from '~/lib/editor/mentionNode'
 import { readAsTypedPlugin } from '~/lib/editor/readAsTyped'
 import { tokenizeUncached } from '~/lib/highlightWorkerClient'
 import { remarkCjkFormats, STRIKETHROUGH_OPTIONS } from '~/lib/remarkCjkFormats'
@@ -155,6 +158,10 @@ export interface EditorSetupOptions {
   codeLangHandlers: CodeLangHandlers
   /** Link-edit popover state setters + getters (getters enable toggle-on-reclick). */
   linkClickHandlers: LinkClickHandlers
+  /** Optional handler invoked when the user activates an inline `leapmux:` mention chip. */
+  getOnActivateMention?: () => ((href: string) => void) | undefined
+  /** Optional completion plugin configuration; registered FIRST in the `.use(...)` chain. */
+  completion?: CompletionProsePluginOptions | undefined
   /**
    * The `id` of the element whose text names this editor.
    *
@@ -278,6 +285,10 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
   const inlineCodeInputRules = createInlineCodeInputRules()
   const strikethroughInputRules = createStrikethroughInputRules()
 
+  const mentionChipPlugin = createMentionChipPlugin(
+    opts.getOnActivateMention ? { getOnActivate: opts.getOnActivateMention } : {},
+  )
+
   // Code blocks tokenize in the highlight worker; see createCodeHighlightPlugin.
   const codeHighlightPlugin = $prose(() => createCodeHighlightPlugin({
     languageExtractor: createAutoDetectLanguageExtractor(),
@@ -285,7 +296,11 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
     tokenCache: editorCodeTokens,
   }))
 
-  const editor = Editor.make()
+  const completionProsePlugin = opts.completion
+    ? createCompletionProsePlugin(opts.completion)
+    : undefined
+
+  let editorBuilder = Editor.make()
     .config((ctx: Ctx) => {
       ctx.set(rootCtx, opts.editorRoot)
       ctx.set(defaultValueCtx, opts.initialContent)
@@ -375,11 +390,18 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
         }
       })
     })
+  if (completionProsePlugin)
+    editorBuilder = editorBuilder.use(completionProsePlugin)
+
+  const editor = editorBuilder
     .use(selectAllPlugin)
     .use(undoFormatPlugin)
     .use(selectionWrapPlugin)
     // Before the table plugin of the GFM preset, which also handles the arrow keys.
     .use(blockEscapePlugin)
+    // Register atomic `mention` node before CommonMark's `link` mark so validated
+    // `leapmux:` links parse into mention atoms while regular links remain editable marks.
+    .use(mentionNode)
     .use(commonmark.filter(p =>
       p !== milkdownInsertHrInputRule
       && p !== milkdownCreateCodeBlockInputRule
@@ -412,6 +434,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
     .use(formatResetPlugin)
     .use(suppressTextSubstitutionPlugin)
     .use(codeLangPlugin)
+    .use(mentionChipPlugin)
     .use(linkClickPlugin)
     .use(linkShortcutPlugin)
     .use(linkBoundaryPlugin)

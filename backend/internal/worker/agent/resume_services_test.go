@@ -206,6 +206,9 @@ func (r *resumeRecorder) BroadcastSessionInfo(info map[string]any) {
 	r.record("BroadcastSessionInfo")
 }
 func (r *resumeRecorder) PublishInputProcessState() { r.record("PublishInputProcessState") }
+func (r *resumeRecorder) NotifyCommandsChanged([]agent.CommandEntry) {
+	r.record("NotifyCommandsChanged")
+}
 func (r *resumeRecorder) PersistLeapMuxNotification(content map[string]any) {
 	r.record("PersistLeapMuxNotification")
 }

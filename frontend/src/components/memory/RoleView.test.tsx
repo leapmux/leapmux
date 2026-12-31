@@ -1,9 +1,20 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { AvailableAgentProviderSchema } from '~/generated/proto/leapmux/v1/agent_pb'
-import { cleanup, fireEvent, screen, within } from '@solidjs/testing-library'
+import { create } from '@bufbuild/protobuf'
+import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProvider, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentProvider,
+  ListAgentCommandsResponseSchema,
+  PermissionPresetKind,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { memoryMachine, memoryMachines, memoryWorkerRpc } from '~/test-support/fakeMemoryWorker'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { idle, openLevel, renderMemoryView, type } from '~/test-support/memoryView'
@@ -14,6 +25,8 @@ vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: { getName: (id: s
 vi.mock('~/api/workerRpc', () => memoryWorkerRpc(() => PROVIDERS))
 const { MemoryDialog } = await import('./MemoryDialog')
 const { createMemoryStore } = await import('~/stores/memory.store')
+const { setCompletionMentionsProviderForTests } = await import('~/lib/completion/sources/mentionSource')
+const { resetSkillSourceCacheForTests } = await import('~/lib/completion/sources/skillSource')
 const parts = { MemoryDialog, createMemoryStore }
 
 const CLAUDE: MessageInitShape<typeof AvailableAgentProviderSchema> = {
@@ -42,6 +55,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  resetSkillSourceCacheForTests()
+  setCompletionMentionsProviderForTests(undefined)
   memoryMachines.clear()
   vi.clearAllMocks()
 })
@@ -209,5 +224,155 @@ describe('RoleView and repository roles in MemoryDialog', () => {
     expect(screen.getByRole('heading', { name: 'Release notes' })).toBeVisible()
     expect(screen.getByText('Write the notes of a release from its commits.')).toBeVisible()
     expect(screen.queryByText(/No entry contains/)).toBeNull()
+  })
+
+  it('wires @, :, and & completion into RoleFormFields When to use it and Instructions while excluding the role Name input', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem_role', label: 'Review Checklist' },
+    ])
+
+    const machine = memoryMachine('mac-mini')
+    machine.giveRole('reviewer', {
+      name: 'Reviewer',
+      whenToUse: '',
+      instructions: '',
+      agents: [{ provider: AgentProvider.CLAUDE_CODE, model: 'opus', effort: 'high' }],
+    }, { allowedHere: [true] })
+
+    await renderMemoryView(parts, { level: 'role:reviewer' })
+    await settleWorkerReplies()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Role…' }))
+    const dialog = await screen.findByTestId('memory-role-dialog')
+
+    // 1. Role `Name` input never attaches completion or auto-replaces.
+    const nameInput = within(dialog).getByLabelText('Name') as HTMLInputElement
+    nameInput.value = ':laugh:'
+    nameInput.setSelectionRange(7, 7)
+    fireEvent.input(nameInput)
+    expect(nameInput.value).toBe(':laugh:')
+    nameInput.value = '@Rev'
+    nameInput.setSelectionRange(4, 4)
+    fireEvent.input(nameInput)
+    await idle()
+    expect(within(dialog).queryByRole('option')).toBeNull()
+    expect(nameInput.getAttribute('role')).toBeNull()
+
+    // 2. `"When to use it"` input supports `@`, `:`, `&` and blocks `/`.
+    const whenInput = within(dialog).getByTestId('role-when-input') as HTMLInputElement
+    whenInput.value = '/review'
+    whenInput.setSelectionRange(7, 7)
+    fireEvent.input(whenInput)
+    await idle()
+    expect(within(dialog).queryByRole('option')).toBeNull()
+
+    whenInput.value = 'Use @Rev'
+    whenInput.setSelectionRange(8, 8)
+    fireEvent.input(whenInput)
+    expect(await within(dialog).findByRole('option', { name: /Review Checklist/ })).toBeInTheDocument()
+    whenInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(whenInput.value).toBe('Use [Review Checklist](leapmux:memory/mem_role) ')
+
+    whenInput.value = ':laugh:'
+    whenInput.setSelectionRange(7, 7)
+    fireEvent.input(whenInput)
+    expect(whenInput.value).toBe('😆')
+    whenInput.value = '&middot;'
+    whenInput.setSelectionRange(8, 8)
+    fireEvent.input(whenInput)
+    expect(whenInput.value).toBe('·')
+
+    // 3. Instructions body (`MemoryTextEditor`) supports `@`, `:`, `&` without leading `/`.
+    const editorBox = within(dialog).getByTestId('memory-text-box')
+    const editorHost = within(dialog).getByTestId('memory-text-editor')
+    const pm = await waitFor(() => {
+      const el = editorHost.querySelector<HTMLElement>('.ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+    const pasteBody = (text: string) => {
+      pm.focus()
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          getData: (mime: string) => (mime === 'text/plain' ? text : ''),
+          items: [],
+          files: [],
+          types: ['text/plain'],
+        },
+      })
+      pm.dispatchEvent(event)
+    }
+
+    pasteBody('/review')
+    await idle()
+    expect(within(editorBox).queryByRole('option')).toBeNull()
+
+    pasteBody('x @Rev')
+    expect(await within(editorBox).findByRole('option', { name: /Review Checklist/ })).toBeInTheDocument()
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await waitFor(() => expect(within(editorBox).queryByRole('option')).toBeNull())
+
+    pasteBody('x :sm')
+    expect(await within(editorBox).findByRole('option', { name: /:smile:/ })).toBeInTheDocument()
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await waitFor(() => expect(within(editorBox).queryByRole('option')).toBeNull())
+
+    pasteBody('x &mid')
+    expect(await within(editorBox).findByRole('option', { name: /&middot;/ })).toBeInTheDocument()
+  })
+
+  it('resolves @skill: mentions in RoleFormFields When to use it input', async () => {
+    const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'review-diff',
+          description: 'Review current diff',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.USER,
+          leadingText: '/review-diff ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.PREDICTED,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+
+    const machine = memoryMachine('mac-mini')
+    machine.giveRole('reviewer', {
+      name: 'Reviewer',
+      whenToUse: '',
+      instructions: '',
+      agents: [{ provider: AgentProvider.CLAUDE_CODE, model: 'opus', effort: 'high' }],
+    }, { allowedHere: [true] })
+
+    await renderMemoryView(parts, { level: 'role:reviewer' })
+    await settleWorkerReplies()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Role…' }))
+    const dialog = await screen.findByTestId('memory-role-dialog')
+    const whenInput = within(dialog).getByTestId('role-when-input') as HTMLInputElement
+
+    whenInput.value = 'Run @skill:rev'
+    whenInput.setSelectionRange(14, 14)
+    fireEvent.input(whenInput)
+
+    expect(await within(dialog).findByRole('option', { name: /\/review-diff/ })).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith(
+      'mac-mini',
+      expect.objectContaining({
+        target: expect.objectContaining({
+          case: 'draft',
+          value: expect.objectContaining({ provider: AgentProvider.UNSPECIFIED }),
+        }),
+      }),
+    )
+
+    whenInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(whenInput.value).toBe('Run [／review-diff](leapmux:skill/review-diff) ')
   })
 })

@@ -3,9 +3,26 @@ import type { AgentLaunchSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProvider, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, DefaultPermission, ListAvailableProvidersResponseSchema, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentProvider,
+  AvailableAgentProviderSchema,
+  AvailableOptionGroupSchema,
+  AvailableOptionSchema,
+  DefaultPermission,
+  ListAgentCommandsResponseSchema,
+  ListAvailableProvidersResponseSchema,
+  PermissionPresetKind,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { deferred } from '~/test-support/async'
 import { addEvent, automationSpec, form, idle, pickGitMode, press, renderAutomationForm, saveButton, type } from '~/test-support/automationForm'
 import { automationWorkerRpc, REPOSITORY } from '~/test-support/automationWorker'
@@ -55,6 +72,8 @@ async function chooseFolder(path: string) {
 beforeEach(() => setStorageAccountForTests('user-1'))
 afterEach(() => {
   cleanup()
+  resetSkillSourceCacheForTests()
+  setCompletionMentionsProviderForTests(undefined)
   vi.useRealTimers()
   vi.clearAllMocks()
 })
@@ -451,5 +470,69 @@ describe('the branch prefix', () => {
     await press('Scratch')
     await chooseFolder(REPOSITORY)
     expect(prefix()).toHaveValue('automation/x')
+  })
+})
+
+function pasteIntoProseMirror(pm: HTMLElement, text: string): void {
+  pm.focus()
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      getData: (mime: string) => (mime === 'text/plain' ? text : ''),
+      items: [],
+      files: [],
+      types: ['text/plain'],
+    },
+  })
+  pm.dispatchEvent(event)
+}
+
+describe('automation editor completion', () => {
+  it('keeps leading / closed while opening @skill: mentions and supporting : and & completion', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'triage',
+          description: 'Triage new failures',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/triage ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.PREDICTED,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+
+    await renderAutomationForm(AutomationDialog, { start: { workerId: 'w-1', workingDir: REPOSITORY } })
+    const pm = await waitFor(() => {
+      const el = form().querySelector<HTMLElement>('[data-testid="automation-text-editor"] .ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+
+    // Leading `/` stays closed and does not fetch executable slash skills in automations.
+    pasteIntoProseMirror(pm, '/tri')
+    await idle()
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(listCommandsRpc).not.toHaveBeenCalled()
+
+    // `@skill:` opens reference-only skill completion for the automation's Worker/provider/dir.
+    pasteIntoProseMirror(pm, 'x @skill:tri')
+    const skillOption = await screen.findByRole('option', { name: /\/triage/ })
+    expect(skillOption).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      target: expect.objectContaining({ case: 'draft' }),
+    }))
+
+    // `:` emoji and `&` character completion also open.
+    pasteIntoProseMirror(pm, 'x :sm')
+    expect(await screen.findByRole('option', { name: /:smile:/ })).toBeInTheDocument()
+    pasteIntoProseMirror(pm, 'x &mid')
+    expect(await screen.findByRole('option', { name: /&middot;/ })).toBeInTheDocument()
   })
 })

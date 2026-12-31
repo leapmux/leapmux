@@ -662,7 +662,8 @@ const openSSHPassphrasePromptPathLimit = 100
 func resolveCandidateKeyPath(keyPath string, candidates []string) string {
 	home, _ := os.UserHomeDir()
 	expanded := pathutil.ExpandHome(keyPath, home)
-	if _, err := os.Stat(expanded); err == nil {
+	// A directory is no key. It is what remains when the limit cuts the path at a separator.
+	if info, err := os.Stat(expanded); err == nil && !info.IsDir() {
 		return keyPath
 	}
 	if len(keyPath) < openSSHPassphrasePromptPathLimit || len(candidates) == 0 {

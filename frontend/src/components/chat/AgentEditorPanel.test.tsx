@@ -15,14 +15,36 @@ import { compactControl } from '~/components/common/CompactControl.css'
 import * as toast from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { CLAUDE_MODE } from '~/generated/contracts/claude-protocol'
-import { AgentActivityState, AgentInfoSchema, AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AskSideQuestionChunkSchema, AvailableOptionGroupSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentActivityState,
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentInfoSchema,
+  AgentInputKind,
+  AgentInputProcessRecoverySchema,
+  AgentInputQueuePauseReason,
+  AgentInputQueueSnapshotSchema,
+  AgentInputState,
+  AgentProvider,
+  AskSideQuestionChunkSchema,
+  AvailableOptionGroupSchema,
+  ListAgentCommandsResponseSchema,
+  PermissionPresetKind,
+  PermissionPresetSchema,
+  QueuedInputDispatch,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { AttachmentSchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { accountStorageKey, flushStorageWrites, localStorageGet, localStorageSet, localStorageStore, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_CONTROL_STATE, setStorageAccountForTests } from '~/lib/browserStorage'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import * as documentMarkdown from '~/lib/editor/documentMarkdown'
 import { clearDraft, loadDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { formatResetTimestamp } from '~/lib/rateLimitUtils'
 import { controlDraftKey, createControlStore } from '~/stores/control.store'
-import { getEditorRef, insertIntoAgentEditor } from '~/stores/editorRef.store'
+import { getEditorRef, insertIntoAgentEditor, openAgentSideQuestion } from '~/stores/editorRef.store'
 import { getActiveChatPanel } from '~/stores/focusedChatPanel.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -559,6 +581,40 @@ describe('AgentEditorPanel side questions', () => {
     getEditorRef('a1')?.set('Control draft')
     fireEvent.click(insert)
     expect(getEditorRef('a1')?.get()).toBe('Control draft')
+  })
+
+  it('opens SideQuestionPopover through openAgentSideQuestion only when supported and no control request is active', async () => {
+    const controlStore = createControlStore()
+    const answer: ControlAnswerHandler = async () => 'answered'
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ supportsSideQuestion: true })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          controlRequests={controlStore.getRequests('a1')}
+          onControlAnswer={answer}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+
+    // Active control request blocks opening SideQuestionPopover via editorRef.
+    addControlRequest(controlStore, {
+      requestId: 'side-question-gate',
+      prompt: { kind: 'question', questions: [{ question: 'Pick one', allowCustomText: true, options: [{ label: 'One' }] }] },
+    })
+    await screen.findByTestId('question-option-One')
+    openAgentSideQuestion('a1', 'Blocked question')
+    expect(screen.queryByTestId('side-question-popover')).toBeNull()
+
+    // Once the control request clears, openAgentSideQuestion opens the popover directly.
+    controlStore.removeRequest('a1', 'side-question-gate')
+    await waitFor(() => expect(screen.queryByTestId('question-option-One')).toBeNull())
+    openAgentSideQuestion('a1', 'Quick check')
+    await waitFor(() => expect(screen.getByTestId('side-question-popover')).toBeInTheDocument())
+    expect(askSideQuestion).toHaveBeenCalledWith('Quick check', expect.any(Function), expect.any(AbortSignal))
   })
 })
 
@@ -4959,5 +5015,232 @@ describe('agent editor panel queue edit drafts', () => {
     // Reactivating must drain the pending text into the composer.
     setActive(true)
     await waitFor(() => expect(editorText()).toBe('deferred queued text'))
+  })
+})
+
+function pasteIntoComposer(text: string): HTMLElement {
+  const pm = screen.getByTestId('composer-editor').querySelector<HTMLElement>('.ProseMirror')!
+  expect(pm).toBeTruthy()
+  pm.focus()
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      getData: (mime: string) => (mime === 'text/plain' ? text : ''),
+      items: [],
+      files: [],
+      types: ['text/plain'],
+    },
+  })
+  pm.dispatchEvent(event)
+  return pm
+}
+
+describe('AgentEditorPanel completion', () => {
+  beforeEach(() => {
+    vi.useRealTimers()
+  })
+
+  afterEach(() => {
+    resetSkillSourceCacheForTests()
+    setCompletionMentionsProviderForTests(undefined)
+  })
+
+  const makeCommandsRpc = () => vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+    commands: [
+      create(AgentCommandSchema, {
+        name: 'review',
+        description: 'Review current diff',
+        kind: AgentCommandKind.SKILL,
+        source: AgentCommandSource.PROJECT,
+        leadingText: '/review ',
+        availability: AgentCommandAvailability.AVAILABLE,
+        userInvocable: true,
+      }),
+    ],
+    origin: AgentCommandOrigin.LIVE,
+    triggerPrefixes: ['/'],
+    revision: 1n,
+  }))
+
+  it('gates completion skill fetches on props.active()', async () => {
+    const rpc = makeCommandsRpc()
+    resetSkillSourceCacheForTests(rpc)
+    const [active, setActive] = createSignal(false)
+
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          active={active()}
+          agentId="a1"
+          agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+
+    await settle()
+    expect(rpc).not.toHaveBeenCalled()
+
+    setActive(true)
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith('w1', expect.objectContaining({
+      target: { case: 'agentId', value: 'a1' },
+    })))
+  })
+
+  it('shows /btw in / completion only when supportsSideQuestion is true and composer is in normal message mode', async () => {
+    const rpc = makeCommandsRpc()
+    resetSkillSourceCacheForTests(rpc)
+
+    // 1. supportsSideQuestion: true in normal message mode -> /btw appears.
+    const view1 = render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    pasteIntoComposer('/b')
+    expect(await screen.findByRole('option', { name: /\/btw/, hidden: true })).toBeInTheDocument()
+    expect(screen.getByTestId('completion-popover')).toHaveAttribute('data-open', 'true')
+    view1.unmount()
+
+    // 2. supportsSideQuestion: false -> /btw is hidden while backend /review still appears.
+    const view2 = render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ workerId: 'w1', supportsSideQuestion: false })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getEditorRef('a1')).toBeDefined())
+    pasteIntoComposer('/b')
+    await settle()
+    expect(screen.queryByRole('option', { name: /\/btw/, hidden: true })).toBeNull()
+    getEditorRef('a1')!.set('')
+    pasteIntoComposer('/rev')
+    expect(await screen.findByRole('option', { name: /\/review/, hidden: true })).toBeInTheDocument()
+    view2.unmount()
+
+    // 3. During an active queue edit, /btw is hidden even when supportsSideQuestion is true, while /review stays available.
+    const ownedQueue = create(AgentInputQueueSnapshotSchema, {
+      revision: 2n,
+      pauseReason: AgentInputQueuePauseReason.MANUAL,
+      items: [
+        {
+          id: 'queued-1',
+          text: '',
+          kind: AgentInputKind.USER_MESSAGE,
+          state: AgentInputState.QUEUED,
+          editOwnerClientId: 'client-a',
+        },
+      ],
+    })
+    const onBeginQueueEdit = vi.fn<NonNullable<AgentEditorPanelProps['onBeginQueueEdit']>>(async () => ({
+      snapshot: ownedQueue,
+      attachments: [],
+      text: '',
+    }))
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          inputQueue={ownedQueue}
+          queueClientId="client-a"
+          onBeginQueueEdit={onBeginQueueEdit}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(onBeginQueueEdit).toHaveBeenCalledOnce())
+    await waitFor(() => expect(getEditorRef('a1')?.composerMode?.()).toBe('queue-edit'))
+    pasteIntoComposer('/b')
+    await settle()
+    expect(screen.queryByRole('option', { name: /\/btw/, hidden: true })).toBeNull()
+    getEditorRef('a1')!.set('')
+    pasteIntoComposer('/rev')
+    expect(await screen.findByRole('option', { name: /\/review/, hidden: true })).toBeInTheDocument()
+  })
+
+  it('disables leading / completion (and hides /btw) in answer and feedback control-request modes while keeping @ mentions active', async () => {
+    const rpc = makeCommandsRpc()
+    resetSkillSourceCacheForTests(rpc)
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem_ctrl', label: 'Release Policy' },
+    ])
+    const answerControl: ControlAnswerHandler = async () => 'answered'
+
+    // 1. 'answer' mode (AskUserQuestion).
+    const answerStore = createControlStore()
+    addControlRequest(answerStore, {
+      requestId: 'q-comp',
+      claimToken: 'tok-q-comp',
+      prompt: {
+        kind: 'question',
+        questions: [{ question: 'Details?', allowCustomText: true, options: [{ label: 'Alpha' }] }],
+      },
+    })
+    const answerView = render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          controlRequests={answerStore.getRequests('a1')}
+          onControlAnswer={answerControl}
+        />
+      </PreferencesProvider>
+    ))
+    await screen.findByTestId('question-option-Alpha')
+    await waitFor(() => expect(getEditorRef('a1')?.composerMode?.()).toBe('control'))
+    pasteIntoComposer('/rev')
+    await settle()
+    expect(screen.queryByRole('option', { hidden: true })).toBeNull()
+    getEditorRef('a1')!.set('')
+    pasteIntoComposer('/btw')
+    await settle()
+    expect(screen.queryByRole('option', { hidden: true })).toBeNull()
+    getEditorRef('a1')!.set('')
+    pasteIntoComposer('@Rel')
+    expect(await screen.findByRole('option', { name: /Release Policy/, hidden: true })).toBeInTheDocument()
+    answerView.unmount()
+
+    // 2. 'feedback' mode (permission request with editorRole: 'feedback').
+    const feedbackStore = createControlStore()
+    addControlRequest(feedbackStore, {
+      requestId: 'p-comp',
+      claimToken: 'tok-p-comp',
+      editorRole: 'feedback',
+      ...permissionRequest(),
+    })
+    render(() => (
+      <PreferencesProvider>
+        <AgentEditorPanel
+          agentId="a1"
+          agent={agent({ workerId: 'w1', supportsSideQuestion: true })}
+          repoGitStore={createRepoGitStore()}
+          onSendMessage={() => {}}
+          controlRequests={feedbackStore.getRequests('a1')}
+          onControlAnswer={answerControl}
+        />
+      </PreferencesProvider>
+    ))
+    await waitFor(() => expect(getEditorRef('a1')?.composerMode?.()).toBe('control'))
+    pasteIntoComposer('/rev')
+    await settle()
+    expect(screen.queryByRole('option', { hidden: true })).toBeNull()
+    getEditorRef('a1')!.set('')
+    pasteIntoComposer('@Rel')
+    expect(await screen.findByRole('option', { name: /Release Policy/, hidden: true })).toBeInTheDocument()
   })
 })

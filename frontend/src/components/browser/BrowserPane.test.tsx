@@ -2230,24 +2230,17 @@ describe('BrowserPane', () => {
     })
 
     it('warns and sends nothing if an agent disappears right as Send runs', async () => {
-      let dropOnNextRead = false
       let dropped = false
       await pickedPane({
         boundAgentId: '',
         agents: directory({
-          agents: () => {
-            if (dropOnNextRead) {
-              if (dropped)
-                return [OTHER]
-              dropped = true
-            }
-            return [OWNER, OTHER]
-          },
+          agents: () => dropped ? [OTHER] : [OWNER, OTHER],
         }),
       })
       chooseAgent('agent-1')
-      // Return OWNER for BrowserPickPopover's check, then drop it for sendOpenPick's check.
-      dropOnNextRead = true
+      // The popover keeps the chosen agent in a memo, and `dropped` is no signal. So the popover still
+      // sends to OWNER, and only the check in sendOpenPick reads the list without it.
+      dropped = true
       fireEvent.click(screen.getByTestId('browser-pick-send'))
       await waitFor(() => expect(toasts.showWarnToast).toHaveBeenCalledExactlyOnceWith('Cannot send the element to the agent', expect.objectContaining({
         message: 'That agent can no longer receive a pick.',

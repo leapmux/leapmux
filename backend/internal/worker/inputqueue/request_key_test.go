@@ -12,6 +12,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -46,7 +47,7 @@ func moveInputTo(t *testing.T, store *Store, inputID string, place inputPlace) {
 		require.NoError(t, err)
 		require.NotNil(t, prepared)
 		require.Equal(t, inputID, prepared.Item.ID)
-		_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+		_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 		require.NoError(t, err)
 	case placeAcceptedAtEcho:
 		_, _, err := store.TurnStarted(ctx, "agent-1", true)

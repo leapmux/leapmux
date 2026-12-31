@@ -162,6 +162,8 @@ type Base struct {
 	// A late update from a replaced session can only repeat the commands that the same binary offers.
 	// Claude's hasGoalCommand describes the binary for the same reason.
 	availableCommands map[string]struct{}
+	liveCommands      []agentapi.CommandEntry
+	liveCommandsRev   uint64
 	// subagentPrompts holds each spawn prompt until its child transcript exists. See SubagentObservation.Prompt.
 	// The registry RowKey identifies each entry, and PendingPrompts protects the map.
 	// Child creation consumes an entry, and row closure removes it.
@@ -452,18 +454,12 @@ func (b *Base) observeAvailableCommands(update json.RawMessage) {
 	if err := json.Unmarshal(update, &envelope); err != nil || len(envelope.AvailableCommands) == 0 {
 		return
 	}
-	var values []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(envelope.AvailableCommands, &values); err != nil {
+	entries, err := ParseAvailableCommands(envelope.AvailableCommands)
+	if err != nil {
 		slog.Warn("acp available commands unmarshal failed", "provider", b.ProviderName(), "agent_id", b.AgentID(), "error", err)
 		return
 	}
-	names := make([]string, 0, len(values))
-	for _, value := range values {
-		names = append(names, value.Name)
-	}
-	b.ReplaceAvailableCommands(names)
+	b.ReplaceAvailableCommandEntries(entries)
 }
 
 // ReplaceAvailableCommands replaces the command set that the agent offers.
@@ -473,19 +469,17 @@ func (b *Base) observeAvailableCommands(update json.RawMessage) {
 // The goal control therefore need not wait for the first prompt.
 // A change can add or remove a goal command, so the method publishes goal capabilities again.
 func (b *Base) ReplaceAvailableCommands(names []string) {
-	commands := make(map[string]struct{}, len(names))
+	entries := make([]agentapi.CommandEntry, 0, len(names))
 	for _, name := range names {
 		if name != "" {
-			commands[name] = struct{}{}
+			entries = append(entries, agentapi.CommandEntry{
+				Name:          name,
+				LeadingText:   "/" + name + " ",
+				UserInvocable: true,
+			})
 		}
 	}
-	b.Mu.Lock()
-	changed := !maps.Equal(b.availableCommands, commands)
-	b.availableCommands = commands
-	b.Mu.Unlock()
-	if changed && b.sink != nil {
-		b.sink.PublishGoalCapabilities()
-	}
+	b.ReplaceAvailableCommandEntries(entries)
 }
 
 // CurrentModelContextWindow returns the context window of the current model,

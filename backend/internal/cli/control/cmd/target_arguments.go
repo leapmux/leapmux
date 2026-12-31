@@ -42,6 +42,7 @@ var extraTargetArguments = map[string]struct{}{
 
 	"automation": {},
 	"run":        {},
+	"address":    {},
 }
 
 // noTargetCompletion marks a flag that shares its name with an entry of

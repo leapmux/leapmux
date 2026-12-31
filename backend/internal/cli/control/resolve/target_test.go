@@ -174,6 +174,43 @@ func TestCanonical_ExactCustomIDWinsOverALongerMatch(t *testing.T) {
 	assert.Zero(t, f.titleCalls)
 }
 
+func TestCanonical_LeapMuxURI(t *testing.T) {
+	t.Run("accepts matching mention URI and keeps worker hint", func(t *testing.T) {
+		f := sampleListing()
+		tabUUID := "87a19d5f-4838-4e34-9f0f-56130f0a62b1"
+		uri := "leapmux:agent/" + tabUUID + ",worker=wk_1"
+
+		assert.Empty(t, resolve.ExplicitID(resolve.KindAgent, uri), "ExplicitID must skip leapmux: URIs so Canonical checks kind")
+
+		got, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindAgent, uri)
+		require.NoError(t, err)
+		assert.Equal(t, tabUUID, got.ID)
+		assert.Equal(t, "wk_1", got.WorkerID)
+		assert.Zero(t, f.calls)
+
+		gotTab, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindTab, uri)
+		require.NoError(t, err)
+		assert.Equal(t, tabUUID, gotTab.ID)
+	})
+
+	t.Run("resolves short prefix inside mention URI", func(t *testing.T) {
+		f := sampleListing()
+		got, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindWorkspace, "leapmux:workspace/1aszUbNs")
+		require.NoError(t, err)
+		assert.Equal(t, "1aszUbNsWorkspaceOne", got.ID)
+	})
+
+	t.Run("refuses mismatched kind and malformed URIs", func(t *testing.T) {
+		f := sampleListing()
+		_, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindAgent, "leapmux:terminal/87a19d5f-4838-4e34-9f0f-56130f0a62b1")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "terminal")
+
+		_, err = resolve.Canonical(t.Context(), f.listing(), resolve.KindAgent, "leapmux:unknown/abc")
+		require.Error(t, err)
+	})
+}
+
 func TestCanonical_IDQualifierMatchesExactOrPrefixNeverTitleOrName(t *testing.T) {
 	t.Run("complete generated id and tab uuid skip listing", func(t *testing.T) {
 		f := sampleListing()
@@ -1472,4 +1509,13 @@ func TestCanonical_UnknownWorkspaceTitles(t *testing.T) {
 		assert.Equal(t, cli.CodeUnavailable, e.Code)
 		assert.Contains(t, e.Message, "metadata is unavailable for 1 of the listed objects")
 	})
+}
+
+func TestCanonical_LeapMuxTitle(t *testing.T) {
+	t.Parallel()
+	f := sampleListing()
+	f.titles["87a1ffff-bbbb"] = "leapmux:docs"
+	got, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindTab, "leapmux:docs")
+	require.NoError(t, err)
+	assert.Equal(t, "87a1ffff-bbbb", got.ID)
 }

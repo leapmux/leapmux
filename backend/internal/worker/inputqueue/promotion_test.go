@@ -76,7 +76,7 @@ func TestStorePrepareSteerMovesARowBehindTheHeadToTheHead(t *testing.T) {
 	assert.Equal(t, 0, snapshot.HeadIndex(), "the steered input is the head while it dispatches")
 	assertQueueOrder(t, storedSnapshot(t, store), "c", "a", "b")
 
-	_, accepted, err := store.Accept(ctx, *prepared, DispatchResult{Steering: true})
+	_, accepted, err := store.Accept(ctx, *prepared, DispatchResult{})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "b"}, itemIDs(accepted), "the inputs that wait for the turn end keep their order")
 	for _, item := range accepted.Items {
@@ -547,7 +547,7 @@ func TestManagerSteerOfARowBehindTheHeadWaitsForTheSteerInFlight(t *testing.T) {
 	started := make(chan struct{})
 	release := make(chan struct{})
 	dispatcher := &recordingDispatcher{
-		steering: true, policy: agent.SteerPolicy{RowAtEcho: true},
+		steering: true, policy: agent.SteerPolicy{Disposition: agent.InputPendingEcho},
 		steerStarted: started, steerRelease: release,
 	}
 	manager := NewManager(store, dispatcher, &recordingObserver{})

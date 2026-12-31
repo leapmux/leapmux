@@ -310,21 +310,21 @@ func (a *Agent) childTurnState(id string, active bool, completion agent.MessageC
 	return err
 }
 
-func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	receipt, err := a.sendChild(childKey, input.Content, input.Attachments, nil, true)
-	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
+	return agent.InputStartedTurn.WithReceipt(receipt, err)
 }
 
-func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	_, err := a.sendChild(childKey, request.Content, request.Attachments, &request, request.AttemptID != "")
-	return agent.NativeInputReceipt{}, err
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
 // ChildSteerPolicy holds the steer row until echo and keeps it pending when
 // the child finishes its running turn while delivery is in flight: DeepSeek
 // Harness retains the message in the child's inbox for the next turn.
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 
 func (a *Agent) sendChild(childKey, content string, attachments []*leapmuxv1.Attachment, steer *agent.SteerRequest, trackReply bool) (agent.NativeInputReceipt, error) {

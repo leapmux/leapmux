@@ -129,6 +129,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 	if !opts.SideQuestion {
 		a.reportMCPStartupNotices(a.sessionID)
+		a.refreshSkillsInBackground()
 	}
 	return a, nil
 }

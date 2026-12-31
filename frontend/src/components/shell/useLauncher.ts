@@ -1,6 +1,8 @@
 import type { NewTabTarget } from './AppShellDialogs'
 import type { AgentCreationSubmission, TabCreationCoordinator, TabCreationOrigin, TerminalCreationSubmission } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
+import type { GetAgentSettings } from '~/lib/completion/agentSettings'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { ClosedTabEntry, ClosedTabItem, ClosedTabStore } from '~/stores/closedTabs.store'
 import type { DraftForms, DraftSeed, DraftTab, DraftTabStore, FormLaunchMode, LaunchMode, ParentChoice } from '~/stores/draftTabs.store'
@@ -38,6 +40,7 @@ import {
   parentChoiceTabId,
   scratchFormPatch,
 } from '~/stores/draftTabs.store'
+import { prependEditorText } from '~/stores/editorRef.store'
 import { withoutTaskText } from '~/stores/memoryTask'
 import { agentTabToInfo, isTabReadyForGitStatus } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
@@ -186,12 +189,39 @@ export function useLauncher(opts: LauncherOptions) {
   }[]>([])
   const [expandedDraftId, setExpandedDraftId] = createSignal<string | null>(null)
   const refreshHandlers = new Map<string, () => Promise<void> | void>()
+  interface PromptWriter {
+    openCharacterPicker?: (mode: PickerMode) => void
+    settings?: GetAgentSettings
+    read: () => string | undefined
+    write: (markdown: string) => boolean | void
+    focus: () => void
+  }
+  const promptWriters = new Map<string, PromptWriter>()
   function registerRefresh(draftId: string, handler: () => Promise<void> | void): () => void {
     refreshHandlers.set(draftId, handler)
     return () => {
       if (refreshHandlers.get(draftId) === handler)
         refreshHandlers.delete(draftId)
     }
+  }
+  function registerPromptWriter(draftId: string, writer: PromptWriter): () => void {
+    promptWriters.set(draftId, writer)
+    return () => {
+      if (promptWriters.get(draftId) === writer)
+        promptWriters.delete(draftId)
+    }
+  }
+  function prependDraftPrompt(draftId: string, prefix: string): boolean {
+    const d = drafts.get(draftId)
+    if (!d || d.mode !== 'agent' || d.phase !== 'editing')
+      return false
+    const writer = promptWriters.get(draftId)
+    const next = prependEditorText(prefix, writer?.read() ?? d.forms.agent.prompt)
+    if (writer?.write(next) === false)
+      return false
+    drafts.editForm(draftId, 'agent', { prompt: next })
+    writer?.focus()
+    return true
   }
   function refresh(draftId: string): Promise<void> | undefined {
     const handler = refreshHandlers.get(draftId)
@@ -377,7 +407,7 @@ export function useLauncher(opts: LauncherOptions) {
   }
   function open(
     mode: LaunchMode = 'agent',
-    target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory'> = {},
+    target: NewTabTarget & Pick<DraftSeed, 'forkId' | 'stickyKey' | 'pathInfoSeed' | 'showInventory' | 'initialPrompt'> = {},
     tile?: string,
     openOpts?: { select?: boolean },
   ) {
@@ -417,6 +447,11 @@ export function useLauncher(opts: LauncherOptions) {
       mode,
     }
     const d = drafts.openDraft(seed, tabs, active?.id, select)
+    if (target.initialPrompt !== undefined && d.mode === 'agent') {
+      const writer = promptWriters.get(d.id)
+      writer?.write(d.forms.agent.prompt)
+      writer?.focus()
+    }
     const pinId = draftCheckoutPinId(d)
     if (pinId)
       void opts.pins.ensureResolved?.(pinId)
@@ -1035,6 +1070,14 @@ export function useLauncher(opts: LauncherOptions) {
     expand,
     collapse,
     registerRefresh,
+    registerPromptWriter,
+    openCharacterPicker: (draftId: string, mode: PickerMode) => promptWriters.get(draftId)?.openCharacterPicker?.(mode),
+    prependDraftPrompt,
+    /** The settings of a draft agent that still accepts changes. */
+    getDraftSettings: (draftId: string) => {
+      const d = drafts.get(draftId)
+      return d?.mode === 'agent' && d.phase === 'editing' ? promptWriters.get(draftId)?.settings?.() : undefined
+    },
     refresh,
     bind,
     changeMode,

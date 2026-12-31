@@ -29,6 +29,7 @@ import (
 const eventuallyWait = 30 * time.Second
 
 type recordingDispatcher struct {
+	completed             bool
 	loginRecoveryRequired func(string) bool
 	// refusedKind lets a test refuse one kind the way a subagent refuses a
 	// clear or a compact.
@@ -77,7 +78,7 @@ func (d *recordingDispatcher) Dispatch(item DispatchItem) (DispatchResult, error
 	if release != nil {
 		<-release
 	}
-	return DispatchResult{StartsTurn: true, TurnSteerable: d.steering}, dispatchErr
+	return DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: d.steering}, dispatchErr
 }
 
 func (d *recordingDispatcher) Steer(item DispatchItem) (DispatchResult, error) {
@@ -85,7 +86,10 @@ func (d *recordingDispatcher) Steer(item DispatchItem) (DispatchResult, error) {
 	d.steered = append(d.steered, item.ID)
 	started, release, steerFail := d.steerStarted, d.steerRelease, d.steerFail
 	onSteer := d.onSteer
-	receipt := d.steerReceipt
+	delivery := agent.InputDelivery{Receipt: d.steerReceipt, Disposition: d.policy.Disposition}
+	if d.completed {
+		delivery.Disposition = agent.InputCompleted
+	}
 	d.mu.Unlock()
 	if onSteer != nil {
 		onSteer(item)
@@ -96,7 +100,7 @@ func (d *recordingDispatcher) Steer(item DispatchItem) (DispatchResult, error) {
 	if release != nil {
 		<-release
 	}
-	return DispatchResult{StartsTurn: true, NativeReceipt: receipt}, steerFail
+	return DispatchResult{InputDelivery: delivery}, steerFail
 }
 
 func (d *recordingDispatcher) SupportsSteering(string) bool { return d.steering }
@@ -230,9 +234,9 @@ func TestManagerRefusesASteerOrPreemptionWhenNoTurnHoldsTheInputBack(t *testing.
 
 func TestManagerSteerOfASurvivorIsNotRequeuedWhenTheTurnEndsDuringTheCall(t *testing.T) {
 	t.Parallel()
-	for _, rowAtEcho := range []bool{false, true} {
+	for _, disposition := range []agent.InputDisposition{agent.InputAdmitted, agent.InputPendingEcho} {
 		_, store := newStoreFixture(t)
-		dispatcher := &recordingDispatcher{steering: true, policy: agent.SteerPolicy{RowAtEcho: rowAtEcho, SurvivesTurnEnd: true}}
+		dispatcher := &recordingDispatcher{steering: true, policy: agent.SteerPolicy{Disposition: disposition, SurvivesTurnEnd: true}}
 		manager := NewManager(store, dispatcher, &recordingObserver{})
 		t.Cleanup(manager.StopAndWait)
 		_, err := manager.TurnStarted(t.Context(), "agent-1", true)
@@ -245,7 +249,7 @@ func TestManagerSteerOfASurvivorIsNotRequeuedWhenTheTurnEndsDuringTheCall(t *tes
 		}
 		snapshot, err := manager.Steer(t.Context(), "agent-1", "steer")
 		require.NoError(t, err)
-		if rowAtEcho {
+		if disposition == agent.InputPendingEcho {
 			require.Len(t, snapshot.Items, 1)
 			assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO, snapshot.Items[0].State)
 		} else {
@@ -391,7 +395,7 @@ type echoQueueFixture struct {
 func newEchoQueueFixture(t *testing.T, survives bool) echoQueueFixture {
 	t.Helper()
 	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{steering: true, policy: agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: survives}}
+	dispatcher := &recordingDispatcher{steering: true, policy: agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: survives}}
 	observer := &recordingObserver{}
 	manager := NewManager(store, dispatcher, observer)
 	t.Cleanup(manager.StopAndWait)
@@ -2199,7 +2203,7 @@ func TestAutomaticQuestionSteeringAfterTheTurnBecomesSteerable(t *testing.T) {
 func TestAutomaticQuestionSteeringAcceptsItsRowAtTheSteer(t *testing.T) {
 	t.Parallel()
 	_, store := newStoreFixture(t)
-	dispatcher := &recordingDispatcher{steering: true, policy: agent.SteerPolicy{RowAtEcho: true}}
+	dispatcher := &recordingDispatcher{steering: true, policy: agent.SteerPolicy{Disposition: agent.InputPendingEcho}}
 	observer := &recordingObserver{}
 	manager := NewManager(store, dispatcher, observer)
 	t.Cleanup(manager.StopAndWait)
@@ -2729,7 +2733,7 @@ func TestManagerAdvanceSteersRunningQueueAndNoOpsWhenIdle(t *testing.T) {
 		_, store := newStoreFixture(t)
 		dispatcher := &recordingDispatcher{
 			steering: true,
-			policy:   agent.SteerPolicy{RowAtEcho: true},
+			policy:   agent.SteerPolicy{Disposition: agent.InputPendingEcho},
 		}
 		manager := NewManager(store, dispatcher, &recordingObserver{})
 		t.Cleanup(manager.StopAndWait)
@@ -3880,6 +3884,54 @@ func TestManagerRetryLoginAdmission(t *testing.T) {
 			_, err = m.Retry(ctx, id, "retry", true)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"retry"}, d.dispatches())
+		})
+	}
+}
+
+func TestManagerSteer_CompletedWithoutTurnAcceptsImmediatelyOnRowAtEcho(t *testing.T) {
+	t.Parallel()
+	for _, turnEndsConcurrently := range []bool{false, true} {
+		name := "turn stays active"
+		if turnEndsConcurrently {
+			name = "turn ends concurrently"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, store := newStoreFixture(t)
+			observer := &recordingObserver{}
+			dispatcher := &recordingDispatcher{
+				steering:     true,
+				policy:       agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: false},
+				completed:    true,
+				steerReceipt: agent.NativeInputReceipt{SessionID: "session", InputID: "command"},
+			}
+			manager := NewManager(store, dispatcher, observer)
+			t.Cleanup(manager.StopAndWait)
+
+			_, err := manager.TurnStarted(ctx, "agent-1", true)
+			require.NoError(t, err)
+			_, err = store.Enqueue(ctx, NewItem{
+				ID: "cmd-steer", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/status",
+			})
+			require.NoError(t, err)
+
+			if turnEndsConcurrently {
+				dispatcher.onSteer = func(DispatchItem) {
+					_, turnErr := manager.TurnEnded(ctx, "agent-1")
+					require.NoError(t, turnErr)
+				}
+			}
+
+			snap, err := manager.Steer(ctx, "agent-1", "cmd-steer")
+			require.NoError(t, err)
+			assert.Empty(t, snap.Items, "synchronous steered command must accept immediately without entering AWAITING_ECHO")
+			assert.Equal(t, !turnEndsConcurrently, snap.ActiveTurn)
+			observer.mu.Lock()
+			accepted := slices.Clone(observer.accepted)
+			observer.mu.Unlock()
+			require.Len(t, accepted, 1)
+			assert.Positive(t, accepted[0].Seq)
 		})
 	}
 }

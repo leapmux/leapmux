@@ -67,7 +67,11 @@ type Agent struct {
 	// not the same answer as false: before the frame the capability is UNKNOWN,
 	// and ObserveGoalCommand must not drop a delivered command for a process
 	// that has the feature but has not said so yet. Guarded by a.Mu.
-	goalCommandKnown bool
+	goalCommandKnown      bool
+	liveCommands          []agent.CommandEntry
+	liveCommandsReady     bool
+	liveCommandsRev       uint64
+	terminalSlashCommands map[string]struct{}
 
 	controlReplies          providerkit.Correlator[string]
 	heldAPIErrorMu          sync.Mutex
@@ -519,8 +523,8 @@ func (a *Agent) noteInterruptRequested() bool {
 }
 
 // SendInput writes a user message to the agent's stdin.
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendClaudeInput(nil, input)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendClaudeInput(nil, input))
 }
 
 // PublishTurnActive republishes the Worker-visible turn state from turnActive,
@@ -629,8 +633,8 @@ var _ agent.InputSteerer = (*Agent)(nil)
 var _ agent.SteerEchoReporter = (*Agent)(nil)
 var _ agent.SteerSurvivor = (*Agent)(nil)
 
-func (*Agent) SteerRowAtEcho() bool       { return true }
-func (*Agent) SteerSurvivesTurnEnd() bool { return true }
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
+func (*Agent) SteerSurvivesTurnEnd() bool               { return true }
 
 // SupportsSteering always reports true. The Claude Code stream-json protocol
 // accepts a priority:"next" user message during any turn, so the capability
@@ -645,18 +649,18 @@ func (a *Agent) SupportsSteering() bool { return true }
 // image as unsupported, and the worker sends that input as the next turn, where
 // the CLI reads every block. The refusal depends on the input alone, so it
 // comes before the turn check.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	if !a.resumeOutput.SettingsReady() {
-		return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
+		return agent.InputDelivery{}, agent.ErrSteeringUnsupported
 	}
 	classified := agent.ClassifyAttachments(request.Attachments)
 	for _, attachment := range classified {
 		if attachment.Kind != contracts.AttachmentMediaKindText && attachment.Kind != contracts.AttachmentMediaKindImage {
-			return agent.NativeInputReceipt{}, fmt.Errorf("%w: a steered turn of Claude Code keeps text and images only, so %q goes in the next turn",
+			return agent.InputDelivery{}, fmt.Errorf("%w: a steered turn of Claude Code keeps text and images only, so %q goes in the next turn",
 				agent.ErrSteeringUnsupported, attachment.Filename)
 		}
 	}
-	return agent.NativeInputReceipt{}, a.steerClaudeInput(request, classified)
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, a.steerClaudeInput(request, classified))
 }
 
 func marshalClaudeUserInput(inputID, priority string, input agent.Input, classified []agent.ClassifiedAttachment) ([]byte, error) {
@@ -987,6 +991,6 @@ func claudeBase64Block(blockType string, attachment agent.ClassifiedAttachment) 
 	}
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendClaudeInput(&sessionID, input)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendClaudeInput(&sessionID, input))
 }

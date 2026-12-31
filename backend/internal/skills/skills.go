@@ -305,7 +305,14 @@ type frontmatter struct {
 	Name          string `yaml:"name"`
 	Description   string `yaml:"description"`
 	ArgumentHint  string `yaml:"argument-hint"`
-	UserInvocable bool   `yaml:"user-invocable"`
+	UserInvocable *bool  `yaml:"user-invocable"`
+}
+
+func (f frontmatter) isUserInvocable() bool {
+	if f.UserInvocable == nil {
+		return true
+	}
+	return *f.UserInvocable
 }
 
 var loadBundledSkills = sync.OnceValue(loadCatalog)
@@ -436,7 +443,7 @@ func loadCatalog() []Skill {
 			Name:          fm.Name,
 			Description:   strings.TrimSpace(fm.Description),
 			ArgumentHint:  strings.TrimSpace(fm.ArgumentHint),
-			UserInvocable: fm.UserInvocable,
+			UserInvocable: fm.isUserInvocable(),
 			ContentHash:   bundleHash(files),
 			Files:         files,
 			References:    refs,

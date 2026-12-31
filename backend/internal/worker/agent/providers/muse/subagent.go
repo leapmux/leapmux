@@ -246,19 +246,19 @@ func (a *Agent) ActiveChildTurnState(key string) agent.TurnState {
 	active := state != nil && state.childTurnActive()
 	return agent.TurnState{Active: active, Steerable: active}
 }
-func (a *Agent) SendChildInput(key string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(key string, input agent.ChildInput) (agent.InputDelivery, error) {
 	receipt, err := a.childInput(key, input, false, "")
-	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
+	return agent.InputStartedTurn.WithReceipt(receipt, err)
 }
 
-func (a *Agent) SteerChildInput(key string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerChildInput(key string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	_, err := a.childInput(key, agent.ChildInput{InputID: request.InputID, Content: request.Content, Attachments: request.Attachments}, true, request.AttemptID)
-	return agent.NativeInputReceipt{}, err
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
 // ChildSteerPolicy holds the steer row until echo and keeps an admitted note until its receiving run is proved.
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 
 type museChildInputCommand struct {

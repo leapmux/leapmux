@@ -124,11 +124,11 @@ type inputRecoveryDeliveryAgent struct {
 
 func (a *inputRecoveryDeliveryAgent) SupportsSteering() bool { return true }
 
-func (a *inputRecoveryDeliveryAgent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *inputRecoveryDeliveryAgent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	return a.SendInput(agent.Input{Text: request.Content, Attachments: request.Attachments})
 }
 
-func (a *inputRecoveryDeliveryAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *inputRecoveryDeliveryAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	return a.SendInputForSession(sessionID, agent.Input{Text: request.Content, Attachments: request.Attachments})
 }
 

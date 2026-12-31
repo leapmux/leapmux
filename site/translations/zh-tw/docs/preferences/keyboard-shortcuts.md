@@ -4,7 +4,7 @@ description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏�
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
 ---
 
 本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
@@ -55,7 +55,15 @@ Firefox 還會保留 `⇧⌘P` / `Ctrl+Shift+P`，用來開啟私密視窗。在
 - 您的工作空間與已開啟的分頁，包括第 9 個之後的分頁。
 - 目前分支變更的檔案。
 - [共享記憶](/docs/workspace/shared-memory/)的條目。輸入至少一個字詞之後才會搜尋。
+- 目標代理程式的技能與命令。
+- 目標代理程式或草稿的[設定](/docs/agents/chat/#change-the-settings-during-a-session)。輸入至少一個字母之後才會搜尋。`opus` 或 `xhigh` 會直接找到選項。`model` 會找到 **Switch Model…**，選取後會開啟模型清單。按 `Esc` 可從此清單返回搜尋。
 - LeapMux 的命令。項目也會顯示其命令的快速鍵。
+
+若要縮小清單範圍，請在搜尋開頭加上前綴：
+
+- `/` 只會搜尋目標代理程式的技能、命令與設定。按一下 **Change…** 可以選取其他目標代理程式或草稿。按 `Enter` 可在 composer 中準備技能，或按 `⌘Enter` / `Ctrl+Enter`（或按一下 **Run**）立即執行或排入佇列。當目前代理程式處於閒置狀態且其 composer 為空時，`/compact` 與 `/clear` 等內建命令在按 `Enter` 後會立即執行。
+- `>` 只會搜尋 LeapMux 的命令與目標代理程式的設定。
+- `@` 只會搜尋工作空間、分頁、共享記憶與分支中變更的檔案。
 
 如果其他工具也使用連按兩次 `Shift` 的操作，請開啟 **Preferences → Keyboard Shortcuts**，然後停用 **Open the command palette with Shift Shift**。這項變更只適用於您目前使用的裝置。
 
@@ -188,6 +196,8 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 
 | 動作 | macOS | Windows / Linux | 備註 |
 | --- | --- | --- | --- |
+| Insert Emoji（插入表情符號） | `⇧⌘.` | `Ctrl+Shift+.` | 在聊天或代理程式的啟動草稿中開啟[選取器](/docs/agents/chat/#send-a-message)。也可以在命令選擇區中選取 **Insert Emoji**，或從斜線命令的自動完成清單中選取 `/emoji`。 |
+| Insert Unicode Character（插入 Unicode 字元） | `⌥⌘.` | `Ctrl+Alt+.` | 開啟同一個選取器，直接顯示 **Unicode**。也可以在命令選擇區中選取 **Insert Unicode Character**，或從斜線命令的自動完成清單中選取 `/unicode`。 |
 | Resume Queue and Steer or Preempt（恢復佇列，並引導或搶先傳送） | `⌘Enter` | `Ctrl+Enter` | 只有在 composer 為空時才適用。 |
 | Go to Previous Prompt（前往上一則提示詞） | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt（前往下一則提示詞） | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -238,6 +248,10 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | 行內程式碼的邊緣 | `←`、`→` | 將游標移入或移出程式碼。游標的位置會顯示輸入的內容是在程式碼內還是程式碼外。 |
 | 任何文字 | `Shift+Tab` | 在代理程式支援時，啟用或停用 Plan 模式。 |
 | 剛輸入的格式（例如粗體文字或連結）的結尾 | `Backspace`，或 `⌘Z` / `Ctrl+Z` | 取消格式，並還原您輸入的字元。 |
+| 開啟中的自動完成彈出式選單（`/`、`$`、`@`、`:`、`&`） | `↑`、`↓`、`Tab`、`Enter`、`Esc` | 在符合項目之間移動、接受醒目提示的項目，或關閉彈出式選單。接受代理程式的設定（例如 `/model opus`）後，該設定會立即套用。 |
+| 設有類別分頁的提及彈出式選單，或表情符號彈出式選單 | `⌥←`、`⌥→` / `Alt+←`、`Alt+→` | 切換提及類別或表情符號的膚色。 |
+| 在 composer 中選取的提及項目 | `Shift+F10` | 顯示該提及項目可用的操作。 |
+| 緊接在自動替換的表情符號（`:laugh:`）或 HTML 實體（`&middot;`）之後 | `Backspace` | 一步還原原本的短碼或實體文字。 |
 | 清單項目、引用或程式碼區塊 | `Tab` | 增加一層縮排。 |
 | 清單項目或引用的開頭 | `Backspace` | 減少一層縮排。 |
 | 標題 | `Tab` | 將標題降低一個層級。 |
@@ -246,6 +260,8 @@ composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個�
 | 空的清單項目 | `Enter` | 將項目向清單外移出一層。如果項目位於清單中間，清單會分成兩個。 |
 | 程式碼區塊的第一行或最後一行，或表格的第一列或最後一列 | `↑`、`↓` | 將游標移至上方或下方的文字。如果該處沒有可輸入文字的行，會新增一行；如果游標離開時這一行仍是空白，這一行就會消失。 |
 | 空的程式碼區塊 | `Backspace` | 將區塊轉換為一般段落。 |
+
+若要接受表情符號或字元的自動完成建議（`:` 與 `&`），請先按 `↑` 或 `↓`，再按 `Enter`。否則，`Enter` 會保留原有的功能。
 
 ## 變更快速鍵 {#change-a-shortcut}
 
@@ -320,7 +336,7 @@ leapmux settings set keybindings '[
 | 啟動器 | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | 檔案 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
-| 聊天 | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
+| 聊天 | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
 | 終端機 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | 瀏覽器分頁 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |

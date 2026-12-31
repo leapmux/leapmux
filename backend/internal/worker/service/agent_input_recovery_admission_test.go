@@ -40,7 +40,7 @@ type recoveryHeldSendAgent struct {
 	release <-chan struct{}
 }
 
-func (a *recoveryHeldSendAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *recoveryHeldSendAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	content, attachments := input.Text, input.Attachments
 	close(a.entered)
 	<-a.release

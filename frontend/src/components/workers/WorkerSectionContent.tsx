@@ -1015,7 +1015,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        workerMention={`Worker ${workerName() || workerId}`}
+                        workerId={workerId}
+                        workerMention={workerName() || workerId}
                         onRename={canRename()
                           ? beginRename
                           : undefined}

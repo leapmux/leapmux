@@ -46,6 +46,8 @@ type Agent struct {
 	directoryGrants  []openCodePermissionRule
 	sideQuestion     bool
 	sideQuestionText func(string)
+	commands         openCodeCommands
+	commandWork      providerkit.CoalescingWork
 }
 
 type openCodeRun struct {
@@ -80,6 +82,7 @@ var (
 	_ agent.SteerEchoReporter   = (*Agent)(nil)
 	_ agent.SteerSurvivor       = (*Agent)(nil)
 	_ agent.LiveQuotaRefresher  = (*Agent)(nil)
+	_ agent.LiveCommandCatalog  = (*Agent)(nil)
 )
 
 func (a *Agent) rootRun() (*openCodeRun, error) {
@@ -95,38 +98,36 @@ func (a *Agent) rootRun() (*openCodeRun, error) {
 	}
 	return root, nil
 }
-func (a *Agent) SupportsSteering() bool   { _, err := a.rootRun(); return err == nil }
-func (*Agent) SteerRowAtEcho() bool       { return true }
-func (*Agent) SteerSurvivesTurnEnd() bool { return true }
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *Agent) SupportsSteering() bool                 { _, err := a.rootRun(); return err == nil }
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
+func (*Agent) SteerSurvivesTurnEnd() bool               { return true }
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	run, err := a.rootRun()
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	return run.SendInput(input)
 }
-func (a *Agent) SendInputForSession(id string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *Agent) SendInputForSession(id string, input agent.Input) (agent.InputDelivery, error) {
 	run, err := a.rootRun()
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	return run.SendInputForSession(id, input)
 }
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	run, err := a.rootRun()
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	_, err = run.steerQueuedInput(nil, request)
-	return agent.NativeInputReceipt{}, err
+	return run.steerQueuedInput(nil, request)
 }
-func (a *Agent) SteerInputForSession(id string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInputForSession(id string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	run, err := a.rootRun()
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	_, err = run.steerQueuedInput(&id, request)
-	return agent.NativeInputReceipt{}, err
+	return run.steerQueuedInput(&id, request)
 }
 func (a *Agent) PublishTurnActive() agent.TurnState {
 	run, err := a.rootRun()
@@ -239,30 +240,28 @@ func (a *Agent) interruptRun(run *openCodeRun) error {
 	}
 	return nil
 }
-func (a *Agent) SendChildInput(key string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(key string, input agent.ChildInput) (agent.InputDelivery, error) {
 	run, err := a.ensureOwnedRun(a.Context(), key)
 	if err != nil {
-		return agent.ChildInputResult{StartsTurn: true}, err
+		return agent.InputDelivery{}, err
 	}
 	if run.parentID == "" {
-		return agent.ChildInputResult{StartsTurn: true}, errors.New("the native child key identifies the root conversation")
+		return agent.InputDelivery{}, errors.New("the native child key identifies the root conversation")
 	}
-	receipt, err := run.SendInput(agent.Input{Text: input.Content, Attachments: input.Attachments})
-	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
+	return run.SendInput(agent.Input{Text: input.Content, Attachments: input.Attachments})
 }
-func (a *Agent) SteerChildInput(key string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerChildInput(key string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	run, err := a.ensureOwnedRun(a.Context(), key)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	if run.parentID == "" {
-		return agent.NativeInputReceipt{}, errors.New("the native child key identifies the root conversation")
+		return agent.InputDelivery{}, errors.New("the native child key identifies the root conversation")
 	}
-	_, err = run.steerQueuedInput(nil, request)
-	return agent.NativeInputReceipt{}, err
+	return run.steerQueuedInput(nil, request)
 }
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 func (a *Agent) ActiveChildTurnState(key string) agent.TurnState {
 	a.Mu.Lock()
@@ -320,6 +319,8 @@ func (a *Agent) newRun(info openCodeSessionInfo, sink agent.ProviderServices) (*
 			return a.NextTurnSeq()
 		},
 		requestRecovery: a.requestRecovery,
+		commands:        &a.commands,
+		commandSink:     a.sink,
 	})
 	if err != nil {
 		cancel()
@@ -364,6 +365,7 @@ func (a *Agent) finishNative() error {
 		if a.streamWatchDone != nil {
 			<-a.streamWatchDone
 		}
+		a.commandWork.CloseAndWait()
 		a.closeNativeShellReaders()
 		if a.controls != nil {
 			a.controls.close()

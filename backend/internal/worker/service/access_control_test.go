@@ -485,6 +485,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure, func() proto.Message {
 			return &leapmuxv1.OpenAgentRequest{Launch: &leapmuxv1.AgentLaunch{WorkingDir: "/tmp"}}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceListAgentCommandsProcedure, leapmuxv1connect.WorkerAgentServiceListAgentCommandsProcedure, func() proto.Message {
+			return &leapmuxv1.ListAgentCommandsRequest{Target: &leapmuxv1.ListAgentCommandsRequest_AgentId{AgentId: "agent-1"}}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure, func() proto.Message {
 			return &leapmuxv1.OpenTerminalRequest{WorkingDir: "/tmp"}
 		}},
@@ -973,6 +976,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerFileServiceGlobFilesProcedure, leapmuxv1connect.WorkerFileServiceGlobFilesProcedure, func() proto.Message {
 			return &leapmuxv1.GlobFilesRequest{Path: "/tmp", Pattern: "*.go"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerFileServiceFindFilesProcedure, leapmuxv1connect.WorkerFileServiceFindFilesProcedure, func() proto.Message {
+			return &leapmuxv1.FindFilesRequest{RootPath: "/tmp", Query: "main"}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure, leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure, func() proto.Message {
 			return &leapmuxv1.InspectTerminalProcessesRequest{TerminalIds: []string{"term-1"}}

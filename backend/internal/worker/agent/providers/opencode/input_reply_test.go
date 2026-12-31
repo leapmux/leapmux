@@ -42,12 +42,12 @@ func openCodeInputReplyFixture(t *testing.T, messages func(query url.Values, inp
 		}
 	})
 	a, sink := assemblyAgent(t, rpc)
-	receipt, err := a.SendInput(agent.Input{Text: "ordinary prompt"})
+	delivery, err := a.SendInput(agent.Input{Text: "ordinary prompt"})
 	require.NoError(t, err)
-	require.Equal(t, "ses_1", receipt.SessionID)
-	require.Equal(t, submitted.Load(), receipt.InputID)
-	require.NotEmpty(t, receipt.InputID)
-	return a, sink, receipt
+	require.Equal(t, "ses_1", delivery.Receipt.SessionID)
+	require.Equal(t, submitted.Load(), delivery.Receipt.InputID)
+	require.NotEmpty(t, delivery.Receipt.InputID)
+	return a, sink, delivery.Receipt
 }
 
 func TestOpenCodeInputReplyUsesTheExactProjectedExecution(t *testing.T) {
@@ -143,7 +143,7 @@ func TestOpenCodeInputReplyKeepsEachBoundaryInTheSharedExecution(t *testing.T) {
 			request := openCodeTestSteerRequest("queued-steer", "steer prompt")
 			steer, err := a.SteerInput(request)
 			require.NoError(t, err)
-			assert.Zero(t, steer)
+			assert.Zero(t, steer.Receipt)
 			if restore {
 				require.NoError(t, a.restoreRun(t.Context(), a.root))
 				require.NoError(t, a.restoreRun(t.Context(), a.root))
@@ -247,24 +247,24 @@ func TestOpenCodeSendAndSteerInputForSessionReturnReceipts(t *testing.T) {
 
 	badSend, err := a.SendInputForSession("ses_wrong", agent.Input{Text: "rejected"})
 	require.ErrorIs(t, err, agent.ErrInputSessionChanged)
-	assert.Empty(t, badSend)
+	assert.Empty(t, badSend.Receipt)
 
 	lead, err := a.SendInputForSession("ses_1", agent.Input{Text: "session lead"})
 	require.NoError(t, err)
-	require.Equal(t, "ses_1", lead.SessionID)
-	require.NotEmpty(t, lead.InputID)
+	require.Equal(t, "ses_1", lead.Receipt.SessionID)
+	require.NotEmpty(t, lead.Receipt.InputID)
 
 	badSteer, err := a.SteerInputForSession("ses_wrong", openCodeTestSteerRequest("queued-bad", "rejected steer"))
 	require.ErrorIs(t, err, agent.ErrInputSessionChanged)
-	assert.Empty(t, badSteer)
+	assert.Empty(t, badSteer.Receipt)
 
 	request := openCodeTestSteerRequest("queued-steer", "session steer")
 	steer, err := a.SteerInputForSession("ses_1", request)
 	require.NoError(t, err)
-	assert.Zero(t, steer)
+	assert.Zero(t, steer.Receipt)
 	require.Len(t, submittedIDs, 2)
 	steerID := submittedIDs[1]
-	require.NotEqual(t, lead.InputID, steerID)
+	require.NotEqual(t, lead.Receipt.InputID, steerID)
 
 	require.NoError(t, a.acceptNativeEvent(t.Context(), []byte(`{"id":"evt_done","created":9,"type":"session.execution.succeeded","data":{"sessionID":"ses_1"}}`)))
 	assert.Equal(t, []agent.SteerResolution{{
@@ -273,7 +273,7 @@ func TestOpenCodeSendAndSteerInputForSessionReturnReceipts(t *testing.T) {
 	}}, sink.SteerResolutions())
 	assert.Equal(t, []agent.NativeReplyTurn{{
 		SessionID: "ses_1", TurnID: "msg_done", Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs: []agent.NativeReplyBoundary{{InputID: lead.InputID, AfterOrdinal: 1}, {InputID: steerID, AfterOrdinal: 2}},
+		Inputs: []agent.NativeReplyBoundary{{InputID: lead.Receipt.InputID, AfterOrdinal: 1}, {InputID: steerID, AfterOrdinal: 2}},
 		Items:  []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "opencode:msg_first:text:0"}, {Ordinal: 3, MessageKey: "opencode:msg_second:text:0"}},
 	}}, sink.NativeReplyTurns())
 }
@@ -299,20 +299,20 @@ func TestOpenCodeSteerInputReturnsEmptyReceiptAndAllowsEmptyAttemptID(t *testing
 	_, err := a.SendInput(agent.Input{Text: "lead"})
 	require.NoError(t, err)
 
-	// SteerRowAtEcho() is true, so SteerInput and SteerInputForSession must return an empty receipt.
-	receipt, err := a.SteerInput(openCodeTestSteerRequest("queued-1", "steer 1"))
+	// ordinary steers wait for an echo, so SteerInput and SteerInputForSession must return an empty receipt.
+	delivery, err := a.SteerInput(openCodeTestSteerRequest("queued-1", "steer 1"))
 	require.NoError(t, err)
-	assert.Zero(t, receipt, "SteerInput must not return a confirmed receipt when SteerRowAtEcho is true")
+	assert.Zero(t, delivery.Receipt, "SteerInput must not return a confirmed receipt when ordinary steers wait for an echo")
 
 	receiptForSession, err := a.SteerInputForSession("ses_1", openCodeTestSteerRequest("queued-2", "steer 2"))
 	require.NoError(t, err)
-	assert.Zero(t, receiptForSession, "SteerInputForSession must not return a confirmed receipt when SteerRowAtEcho is true")
+	assert.Zero(t, receiptForSession.Receipt, "SteerInputForSession must not return a confirmed receipt when ordinary steers wait for an echo")
 
 	// Control-reply steers carry an empty AttemptID and must still be accepted without tracking steers or replyInputs.
 	beforeReplies := len(a.root.pendingInputReplies())
-	controlReplyReceipt, err := a.SteerInput(agent.SteerRequest{InputID: "control-reply-1", Content: "feedback text"})
+	controlReplyDelivery, err := a.SteerInput(agent.SteerRequest{InputID: "control-reply-1", Content: "feedback text"})
 	require.NoError(t, err)
-	assert.Zero(t, controlReplyReceipt)
+	assert.Zero(t, controlReplyDelivery.Receipt)
 	assert.Len(t, submitted, 4)
 	assert.Len(t, a.root.pendingInputReplies(), beforeReplies, "empty-AttemptID steer must not be tracked in replyInputs")
 }

@@ -26,6 +26,9 @@ const TWO_SPELLINGS = new Set([
   'filter workspaces',
   // The button without an application, and the start of "Open in Zed".
   'open in',
+  // A command, and the title of a tool call of Claude Code.
+  'enter plan mode',
+  'exit plan mode',
   // A command, and the title of a tool call of Pi.
   'send message',
   // The menu item, and the title of a workspace whose launch says nothing about its work.

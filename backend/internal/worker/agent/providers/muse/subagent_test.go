@@ -834,9 +834,9 @@ func TestChildInputReturnsProvedReceiptWhenLogProofPrecedesRPCFailure(t *testing
 			}})
 
 			if tc.steer {
-				receipt, err := a.SteerChildInput("key", agent.SteerRequest{Content: "note", InputID: "steer-input", AttemptID: "attempt-1"})
+				delivery, err := a.SteerChildInput("key", agent.SteerRequest{Content: "note", InputID: "steer-input", AttemptID: "attempt-1"})
 				require.NoError(t, err)
-				assert.Empty(t, receipt)
+				assert.Empty(t, delivery.Receipt)
 				assert.Equal(t, []agent.SteerResolution{{
 					InputID: "steer-input", AttemptID: "attempt-1", Outcome: agent.SteerOutcomeEchoed,
 					Receipt: agent.NativeInputReceipt{SessionID: "child", InputID: commandID, TurnID: "child-run"},
@@ -844,7 +844,7 @@ func TestChildInputReturnsProvedReceiptWhenLogProofPrecedesRPCFailure(t *testing
 			} else {
 				res, err := a.SendChildInput("key", agent.ChildInput{InputID: "ordinary-input", Content: "note"})
 				require.NoError(t, err)
-				assert.Equal(t, agent.NativeInputReceipt{SessionID: "child", InputID: commandID, TurnID: "child-run"}, res.NativeReceipt)
+				assert.Equal(t, agent.NativeInputReceipt{SessionID: "child", InputID: commandID, TurnID: "child-run"}, res.Receipt)
 				assert.Empty(t, childSink.NativeReplyRetirements())
 			}
 			assert.NotContains(t, a.uncertainChildCommands, "key")
@@ -965,10 +965,11 @@ func TestPDFChildDelivery(t *testing.T) {
 			inputID := "input"
 			dispatch := func(text string, files []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
 				if steer {
-					return a.SteerChildInput("key", agent.SteerRequest{InputID: inputID, AttemptID: "try", Content: text, Attachments: files})
+					delivery, err := a.SteerChildInput("key", agent.SteerRequest{InputID: inputID, AttemptID: "try", Content: text, Attachments: files})
+					return delivery.Receipt, err
 				}
 				result, err := a.SendChildInput("key", agent.ChildInput{InputID: inputID, Content: text, Attachments: files})
-				return result.NativeReceipt, err
+				return result.Receipt, err
 			}
 			send := func(text string, files []*leapmuxv1.Attachment) error {
 				_, err := dispatch(text, files)

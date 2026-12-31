@@ -341,7 +341,7 @@ func TestFailoverLineageIdempotentRetryAndUnscopedDispatchGate(t *testing.T) {
 		ID: "queued-1", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hold during failover",
 	})
 	require.NoError(t, err)
-	gate, err := readDispatchGateFor(ctx, database, "agent-1", clock.Now(), OrderingMetadata{ID: "queued-1"}, true, nil, creationOwnerScope{})
+	gate, err := readDispatchGateFor(ctx, database, "agent-1", clock.Now(), dispatchCandidate{ID: "queued-1"}, true, nil, creationOwnerScope{}, nil)
 	require.NoError(t, err)
 	assert.True(t, gate.CreationBlocksDispatch, "unscoped dispatch gate must block during active failover")
 

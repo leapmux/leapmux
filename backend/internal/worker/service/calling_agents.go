@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"unicode"
 
 	"google.golang.org/protobuf/proto"
 
@@ -107,6 +106,9 @@ type agentRule struct {
 	refusal string
 	// decides reports whether a request needs the rule. Nil means every request.
 	decides func(proto.Message) bool
+	// commandText extracts text that must be checked against the target agent's
+	// provider command syntax before admitting an agent call.
+	commandText func(proto.Message) string
 	// startsProgram reports whether a request can start the program of its target without an input. Every
 	// agent is refused such a call for an ended Automation run, because only the user continues a run. Nil
 	// means that no request can.
@@ -191,13 +193,13 @@ var agentRules = map[string]agentRule{
 	leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure: {callers: notItself, refusal: msgSettings, decides: func(m proto.Message) bool {
 		return !changesOnlyModelOrEffort(m.(*leapmuxv1.UpdateAgentSettingsRequest).GetSettings())
 	}},
-	leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure: {callers: notItself, refusal: msgCommand, decides: func(m proto.Message) bool {
-		return isProviderCommand(m.(*leapmuxv1.EnqueueAgentInputRequest).GetText())
+	leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure: {callers: notItself, refusal: msgCommand, commandText: func(m proto.Message) string {
+		return m.(*leapmuxv1.EnqueueAgentInputRequest).GetText()
 	}},
 	// A runtime can read the objective as an input of its own, and then run the slash
 	// command that it holds.
-	leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure: {callers: notItself, refusal: msgCommand, decides: func(m proto.Message) bool {
-		return isProviderCommand(m.(*leapmuxv1.UpdateAgentGoalRequest).GetObjective())
+	leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure: {callers: notItself, refusal: msgCommand, commandText: func(m proto.Message) string {
+		return m.(*leapmuxv1.UpdateAgentGoalRequest).GetObjective()
 	}},
 
 	leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure:                       {callers: anyAgent},
@@ -273,7 +275,20 @@ func (svc *Service) refuseAgentCall(caller channel.Caller, rule agentRule, reque
 	if len(caller.Agents) == 0 {
 		return false
 	}
-	decides := rule.callers == notItself && (rule.decides == nil || rule.decides(request))
+	var decides bool
+	if rule.callers == notItself {
+		if rule.commandText != nil {
+			cmd, err := svc.isProviderCommandForAgent(bgCtx(), targetID, rule.commandText(request))
+			if err != nil {
+				slog.Error("failed to resolve the target agent provider for command check", "agent_id", targetID, "error", err)
+				sendInternalError(sender, "failed to verify the caller")
+				return true
+			}
+			decides = cmd
+		} else {
+			decides = rule.decides == nil || rule.decides(request)
+		}
+	}
 	starts := rule.startsProgram != nil && rule.startsProgram(request)
 	if !decides && !starts {
 		return false
@@ -380,19 +395,45 @@ func changesOnlyModelOrEffort(settings *leapmuxv1.AgentSettings) bool {
 // runtime of an agent interprets, such as `/permission` of DeepSeek Harness. The
 // commands that LeapMux handles itself, `/clear` and `/compact`, are none.
 func isProviderCommand(text string) bool {
-	kind := inputqueue.ExactCommandClassifier{}.Classify(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, text)
-	return kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE && startsWithCommand(text)
+	return isProviderCommandForPlugin(agent.ProviderDefaults{}, nil, text)
 }
 
-// startsWithCommand reports whether text starts with a slash command.
-func startsWithCommand(text string) bool {
-	name, slash := strings.CutPrefix(strings.TrimSpace(text), "/")
-	if !slash {
+// isProviderCommandForPlugin applies fail-closed command detection for a
+// provider plugin: LeapMux's own exact /clear and /compact commands are allowed,
+// while any provider-owned leading command (single-segment /cmd, colon-qualified
+// /apps/web:deploy, provider trigger prefixes such as Codex $skill, or matched
+// multi-segment commands from knownCommands) is blocked.
+func isProviderCommandForPlugin(plugin agent.Provider, knownCommands []string, text string) bool {
+	kind := inputqueue.ExactCommandClassifier{}.Classify(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, text)
+	if kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE {
 		return false
 	}
-	if end := strings.IndexFunc(name, unicode.IsSpace); end >= 0 {
-		name = name[:end]
+	if plugin == nil {
+		plugin = agent.ProviderDefaults{}
 	}
-	// A path such as /etc/hosts is no command.
-	return name != "" && !strings.Contains(name, "/")
+	return plugin.IsCommandText(text, knownCommands) || agent.DefaultIsCommandText(text, knownCommands)
+}
+
+// isProviderCommandForAgent resolves the target agent's provider first (failing
+// closed on lookup error) and classifies text against that provider's command syntax.
+func (svc *Service) isProviderCommandForAgent(ctx context.Context, targetID, text string) (bool, error) {
+	if !agent.MayStartCommand(strings.TrimSpace(text)) {
+		return false, nil
+	}
+	provider, err := svc.Queries.GetAgentProvider(ctx, targetID)
+	if err != nil {
+		return false, err
+	}
+	p := agent.ProviderOrDefault(provider)
+	plugin := svc.Agents.Registry().Plugin(p)
+	if agent.DefaultIsCommandText(text, nil) {
+		return isProviderCommandForPlugin(plugin, nil, text), nil
+	}
+	known := svc.knownCommandNamesForAgent(ctx, targetID, p)
+	return isProviderCommandForPlugin(plugin, known, text), nil
+}
+
+// startsWithCommand reports whether text starts with a default slash command.
+func startsWithCommand(text string) bool {
+	return agent.DefaultIsCommandText(text, nil)
 }

@@ -466,10 +466,8 @@ type AcceptedTranscript struct {
 }
 
 type DispatchResult struct {
-	StartsTurn    bool
+	agent.InputDelivery
 	TurnSteerable bool
-	Steering      bool
-	NativeReceipt agent.NativeInputReceipt
 	// SupplementalContent stores the original provider source for frontend extraction.
 	SupplementalContent []byte
 	AfterAccept         func()

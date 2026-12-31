@@ -3,7 +3,7 @@ title: "Conversar com um agente"
 description: "Envie mensagens e arquivos a um agente, interrompa o turno, leia diffs e chamadas de ferramentas, acompanhe objetivos e subagentes e mude o modelo."
 type: docs
 weight: 2
-source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
+source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
 ---
 
 Esta página mostra como enviar mensagens e arquivos a um agente, como interrompê-lo, como ler o trabalho dele e como mudar as configurações dele.
@@ -17,6 +17,12 @@ O composer é a caixa de mensagem abaixo do chat. Digite a sua mensagem e pressi
 - O composer formata o Markdown enquanto você digita, como `**bold**`, listas e blocos de código. `Enter` inicia uma nova linha. Comandos e código, como `cp ~/a ~/b` ou `*.ts`, permanecem como você os digita, e o agente recebe exatamente esses caracteres.
 - Para enviar apenas com `Enter`, abra o menu **+** do composer e desative **Send with ⌘⏎** (**Send with Ctrl+⏎** no Windows e no Linux). A página [Atalhos de teclado](/docs/preferences/keyboard-shortcuts/) lista todas as teclas do composer.
 - Uma mensagem que começa com `/` roda um comando do agente. Dois comandos funcionam em todos os agentes: `/clear` inicia uma nova sessão na mesma aba, com o contexto vazio, e `/compact` pede ao agente que resuma a conversa para liberar contexto. O chat mantém as mensagens anteriores.
+- Digite `/`, `$` (nos agentes que usam esse prefixo, como o Codex), `@`, `:` ou `&` no composer para abrir o preenchimento automático de skills, elementos e arquivos do workspace, códigos curtos de emoji e caracteres Unicode. Você também pode pressionar `⇧⌘P` / `Ctrl+Shift+P` e digitar `/` para encontrar e preparar ou rodar uma skill pela paleta de comandos.
+- `@` encontra uma aba, um workspace ou um arquivo pelo nome. A partir de dois caracteres, também [pesquisa](/docs/workspace/search/) o conteúdo dos artefatos, da memória compartilhada e das automações no Worker do agente.
+- Para inserir um emoji, pressione `⇧⌘.` / `Ctrl+Shift+.` ou escolha **Insert Emoji** na paleta de comandos. Para inserir um caractere Unicode, pressione `⌥⌘.` / `Ctrl+Alt+.` ou escolha **Insert Unicode Character**.
+- Em um chat ou rascunho de agente, você também pode selecionar `/emoji` ou `/unicode` no preenchimento automático de comandos de barra. Se o agente oferecer uma skill com o mesmo nome, a skill terá prioridade. Nesse caso, para abrir o seletor, use o atalho ou o comando da paleta de comandos.
+- No seletor, alterne entre **Emoji** e **Unicode**. Explore uma categoria ou pesquise pelo nome. Para caracteres Unicode, você também pode digitar um ponto de código, como `U+2192`, ou uma entidade, como `&middot;`. Clique em um resultado ou pressione `Enter` para inserir o caractere na posição do cursor ou substituir a seleção. O seletor e as sugestões de códigos curtos de emoji usam o mesmo tom de pele que você escolheu.
+- Digitar um código curto de emoji completo, como `:laugh:`, ou uma entidade de caractere HTML visível, como `&middot;`, substitui o texto automaticamente pelo caractere correspondente. Pressione `Backspace` uma vez logo em seguida para restaurar o texto que você digitou. Você pode desativar isso em **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes**.
 
 Você também pode enviar uma mensagem enquanto o agente trabalha. A página [Enfileirar, agendar e enviar mensagens durante o turno](/docs/agents/input-queue/) explica quando o agente a lê.
 
@@ -73,6 +79,8 @@ Passe o ponteiro sobre uma mensagem ou uma chamada de ferramenta para ver os bot
 - **Copy Markdown** copia o texto de uma mensagem.
 - **Copy Raw JSON** copia os dados originais do agente.
 
+Links de menção (arquivos com `@`, abas, branches, entradas da memória compartilhada, artefatos e skills) aparecem como chips interativos nas mensagens. Passe o ponteiro sobre um chip para ver os detalhes dele, ou clique nele para abrir esse arquivo, essa aba, essa entrada da memória compartilhada ou os detalhes da skill.
+
 Para ir até um prompt ou um erro, consulte [Encontrar um ponto em um chat longo](/docs/agents/transcript-navigation/).
 
 ### Imagens e diagramas {#images-and-diagrams}
@@ -107,6 +115,16 @@ Alguns agentes aceitam mensagens na aba de um subagente. Nos demais, a aba é so
 {{< screenshot src="composer-plus-menu" alt="Menu + do composer aberto, com Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, o branch, Agent Info, Restart Agent, Smart permissions, Bypass permissions e as opções Send with, Send and Steer e Show Status Bar" caption="O menu + contém todas as configurações do agente." >}}
 
 A barra de status abaixo do composer mostra o branch, o modelo, o nível de esforço e o modo do agente. Clique em um deles para mudá-lo. O menu **+** contém as mesmas configurações e todas as outras, e também funciona quando **Show Status Bar** está desativada.
+
+Você também pode mudar uma configuração pelo teclado, no composer de um chat ou de um rascunho de agente:
+
+- **Digite o valor.** `/opus`, `/xhigh` ou `/bypass` encontra a opção com esse nome. Pressione `Enter` para aplicá-la.
+- **Digite primeiro a configuração.** Digite `/model`, `/effort` ou `/permissions` e pressione `Enter` para abrir a lista das opções dela. Continue digitando para pesquisar na lista, por exemplo `/model opus`.
+- **Ative ou desative o modo Plan** com `/plan`.
+
+O popup mostra apenas as configurações que o agente tem. Alguns agentes também têm outras configurações, como `/mode`. O LeapMux remove o comando digitado e não envia nenhuma mensagem, e o prompt depois do comando permanece. Se o agente tiver um comando próprio com o nome de uma configuração que você pode mudar, como `/model`, o LeapMux mostrará a configuração no lugar do comando.
+
+A [paleta de comandos](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) encontra as mesmas configurações.
 
 A maioria das alterações é aplicada imediatamente. Para algumas configurações, o LeapMux reinicia o programa do agente, e a conversa continua.
 

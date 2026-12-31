@@ -80,6 +80,7 @@ const MAC_MODIFIER_ORDER = ['\u2303', '\u2325', '\u21E7', '\u2318']
  * Format a single chord (e.g. '$mod+Shift+n') for display.
  */
 function formatChord(chord: string, platform: Platform): string {
+  // A modifier alone, such as the two taps of Shift, has no key after it.
   const parts = chord.split('+')
   const modifiers: string[] = []
   let key = ''
@@ -97,7 +98,7 @@ function formatChord(chord: string, platform: Platform): string {
   }
 
   // Format the key part
-  const displayKey = displayKeyName(key)
+  const displayKey = key && displayKeyName(key)
 
   if (platform === 'mac') {
     // Sort modifiers to follow Apple HIG order: ⌃ ⌥ ⇧ ⌘
@@ -107,7 +108,7 @@ function formatChord(chord: string, platform: Platform): string {
   }
 
   // Windows/Linux: Modifier+Modifier+Key with + separators
-  return [...modifiers, displayKey].join('+')
+  return [...modifiers, displayKey].filter(Boolean).join('+')
 }
 
 /**

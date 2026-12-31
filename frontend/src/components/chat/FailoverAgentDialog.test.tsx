@@ -1,8 +1,10 @@
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { expect, it, vi } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
+import { afterEach, expect, it, vi } from 'vitest'
 import { AgentInputKind, AgentProvider, AvailableAgentProviderSchema, FailoverAgentResponseSchema, QueuedAgentInputSchema, RoleAgentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { countFailoverPendingInputs, FailoverAgentDialog } from './FailoverAgentDialog'
 
 vi.mock('~/hooks/useAvailableProviders', () => ({
@@ -22,7 +24,7 @@ vi.mock('~/hooks/useAvailableProviders', () => ({
 it('preselects another provider and sends the handoff once', async () => {
   const failover = vi.fn().mockResolvedValue(create(FailoverAgentResponseSchema, { replacedAgentId: 'source' }))
   const replaced = vi.fn()
-  render(() => (
+  renderWithPreferences(() => (
     <FailoverAgentDialog
       tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE, failedTurnSummary: 'The turn failed.' }}
       childCount={2}
@@ -47,7 +49,7 @@ it('preselects another provider and sends the handoff once', async () => {
 
 it('preselects and submits a saved extra option from the replacement role', async () => {
   const failover = vi.fn().mockResolvedValue(create(FailoverAgentResponseSchema, { replacedAgentId: 'source' }))
-  render(() => (
+  renderWithPreferences(() => (
     <FailoverAgentDialog
       tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE }}
       roleChoices={[
@@ -79,7 +81,7 @@ it('excludes queued auto-retry items from pendingInputCount', () => {
   expect(countFailoverPendingInputs([])).toBe(0)
   expect(countFailoverPendingInputs(items)).toBe(2)
 
-  render(() => (
+  renderWithPreferences(() => (
     <FailoverAgentDialog
       tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE }}
       childCount={0}
@@ -91,4 +93,67 @@ it('excludes queued auto-retry items from pendingInputCount', () => {
   ))
   const details = within(screen.getByRole('dialog'))
   expect(details.getByText('Pending on this attempt').nextElementSibling).toHaveTextContent('2 messages')
+})
+
+afterEach(() => {
+  setCompletionMentionsProviderForTests(undefined)
+})
+
+it('wires @ completion into the handoff note, updates requestId via edit, blocks /, and consumes Escape before closing the dialog', async () => {
+  setCompletionMentionsProviderForTests(() => [
+    { kind: 'memory', id: 'mem_failover', label: 'Handoff Guide' },
+  ])
+  const onClose = vi.fn()
+  const failover = vi.fn()
+    .mockRejectedValueOnce(new Error('temporary error'))
+    .mockResolvedValueOnce(create(FailoverAgentResponseSchema, { replacedAgentId: 'source' }))
+
+  renderWithPreferences(() => (
+    <FailoverAgentDialog
+      tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE }}
+      childCount={0}
+      pendingInputCount={0}
+      onClose={onClose}
+      onFailover={failover}
+      onReplaced={() => {}}
+    />
+  ))
+
+  const submit = screen.getByRole('button', { name: 'Fail Over' })
+  await waitFor(() => expect(submit).toBeEnabled())
+  fireEvent.click(submit)
+  await waitFor(() => expect(failover).toHaveBeenCalledTimes(1))
+  const firstRequestId = failover.mock.calls[0]?.[0]?.requestId
+
+  const note = screen.getByLabelText('Handoff note (optional)') as HTMLTextAreaElement
+  // Leading `/` does not open skill completion in handoff notes.
+  note.value = '/compact'
+  note.setSelectionRange(8, 8)
+  fireEvent.input(note)
+  expect(screen.queryByRole('option')).toBeNull()
+
+  // `@` opens mention completion, and Escape dismisses the popup without closing the dialog.
+  note.value = 'See @Hand'
+  note.setSelectionRange(9, 9)
+  fireEvent.input(note)
+  await screen.findByRole('option')
+  const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  note.dispatchEvent(esc)
+  expect(esc.defaultPrevented).toBe(true)
+  expect(onClose).not.toHaveBeenCalled()
+
+  // Accepting `@Hand` routes through `edit(...)`, updating both handoffNote and requestId.
+  note.value = 'Check @Hand'
+  note.setSelectionRange(11, 11)
+  fireEvent.input(note)
+  await screen.findByRole('option')
+  note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  expect(note.value).toBe('Check [Handoff Guide](leapmux:memory/mem_failover) ')
+
+  fireEvent.click(submit)
+  await waitFor(() => expect(failover).toHaveBeenCalledTimes(2))
+  expect(failover.mock.calls[1]?.[0]).toMatchObject({
+    handoffNote: 'Check [Handoff Guide](leapmux:memory/mem_failover) ',
+  })
+  expect(failover.mock.calls[1]?.[0]?.requestId).not.toBe(firstRequestId)
 })

@@ -10,6 +10,7 @@ import { flavorFromOs } from '~/lib/paths'
  * local link or standalone local image in rendered Markdown.
  */
 export interface MarkdownLocalLinkActivationSource extends LocalLinkResolveOptions {
+  literalPath?: boolean
   workerId: string
   placement?: 'child'
   /** Bring the originating tile/tab into focus before opening or revealing. */
@@ -26,6 +27,7 @@ export interface MarkdownLocalLinkActivationSource extends LocalLinkResolveOptio
  * without remounting the pane or re-running effects on unrelated tab metadata.
  */
 export interface MarkdownLocalLinkActivateOptions {
+  literalPath?: boolean
   placement?: 'child' | undefined
   /** Resolve relative links against this directory instead of the context's directories. */
   workingDir?: string | undefined
@@ -82,6 +84,7 @@ export function createMarkdownLocalLinkContext(
       const overrideDir = options?.workingDir
       handler(rawHref, {
         workerId: currentWorkerId,
+        ...(options?.literalPath && { literalPath: true }),
         baseDir: overrideDir || spec.baseDir(currentFlavor),
         workingDir: overrideDir || spec.workingDir(),
         homeDir: spec.homeDir(),
@@ -145,10 +148,11 @@ export function createMarkdownLocalLinkWorkingDir(
     onActivate: (rawHref: string, options?: MarkdownLocalLinkActivateOptions) => {
       const workingDir = options?.workingDir || getWorkingDir()
       const next: MarkdownLocalLinkActivateOptions = {
+        ...(options?.literalPath && { literalPath: true }),
         ...(options?.placement ? { placement: options.placement } : {}),
         ...(workingDir ? { workingDir } : {}),
       }
-      if (next.placement || next.workingDir)
+      if (next.placement || next.workingDir || next.literalPath)
         parent.onActivate(rawHref, next)
       else
         parent.onActivate(rawHref)

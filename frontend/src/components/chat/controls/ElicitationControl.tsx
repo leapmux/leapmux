@@ -8,6 +8,7 @@ import { isPillOptions } from '~/components/common/pillOptions'
 import { SecretInput } from '~/components/common/SecretInput'
 import { SelectMenu } from '~/components/common/SelectMenu'
 import { MCP_ELICITATION_ACTION, MCP_ELICITATION_MODE } from '~/generated/contracts/mcp-elicitation'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { themeStore } from '~/lib/themeStore'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import * as styles from '../ControlRequestBanner.css'
@@ -44,6 +45,53 @@ function setFieldValue(state: ControlAnswerState, field: ElicitationField, value
     state.setSecrets(update)
   else
     state.setChoices(update)
+}
+
+/** Free-text elicitation input or textarea wired with `:` and `&` completion (never secrets, numbers, or JSON). */
+const ElicitationFreeTextField: Component<{
+  id: string
+  multiline: boolean
+  value: () => string
+  placeholder: string | undefined
+  onInput: (value: string) => void
+}> = (props) => {
+  const [el, setEl] = createSignal<HTMLTextAreaElement | HTMLInputElement | undefined>(undefined)
+  const completion = useTextareaCompletion({
+    element: el,
+    value: () => props.value(),
+    setValue: next => props.onInput(next),
+    config: () => ({
+      triggers: ['emoji', 'character'],
+      getTarget: () => ({}),
+      placement: 'above',
+    }),
+  })
+  return (
+    <>
+      <Show
+        when={props.multiline}
+        fallback={(
+          <input
+            ref={setEl}
+            id={props.id}
+            type="text"
+            value={props.value()}
+            placeholder={props.placeholder}
+            onInput={event => props.onInput(event.currentTarget.value)}
+          />
+        )}
+      >
+        <textarea
+          ref={setEl}
+          id={props.id}
+          value={props.value()}
+          placeholder={props.placeholder}
+          onInput={event => props.onInput(event.currentTarget.value)}
+        />
+      </Show>
+      <completion.Popover />
+    </>
+  )
 }
 
 export const ElicitationContent: Component<ContentProps & { elicitation: ElicitationRequest }> = (props) => {
@@ -198,20 +246,28 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
                           />
                         </Match>
                         <Match when={field.type === 'text' && field.multiline}>
-                          <textarea
+                          <ElicitationFreeTextField
                             id={id}
-                            value={value()}
+                            multiline
+                            value={value}
                             placeholder={field.placeholder || undefined}
-                            onInput={event => setValue(field, event.currentTarget.value)}
+                            onInput={next => setValue(field, next)}
                           />
                         </Match>
-                        <Match when={field.type === 'text' || field.type === 'number'}>
+                        <Match when={field.type === 'text'}>
+                          <ElicitationFreeTextField
+                            id={id}
+                            multiline={false}
+                            value={value}
+                            placeholder={field.placeholder || undefined}
+                            onInput={next => setValue(field, next)}
+                          />
+                        </Match>
+                        <Match when={field.type === 'number'}>
                           <input
                             id={id}
                             type="text"
-                            inputMode={field.type === 'number'
-                              ? 'decimal'
-                              : undefined}
+                            inputMode="decimal"
                             value={value()}
                             placeholder={field.placeholder || undefined}
                             onInput={event => setValue(field, event.currentTarget.value)}

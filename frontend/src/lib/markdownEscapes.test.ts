@@ -97,6 +97,11 @@ describe('writeAsTyped', () => {
     expect(writeAsTyped('plain *text* `code`')).toBe('plain *text* `code`')
   })
 
+  it('preserves escapes inside leapmux: mention link labels', () => {
+    const mention = '[\\[WIP\\] \\*all\\*](leapmux:agent/ag_1,worker=wk_1)'
+    expect(writeAsTyped(`check ${mention} and arr\\[0]`)).toBe(`check ${mention} and arr[0]`)
+  })
+
   it('stays fast and correct for a block with very many necessary escapes', () => {
     const line = '\\[a](b) and \\[c](d) in arr\\[0]'
     const result = writeAsTyped(Array.from({ length: 200 }).fill(line).join('\n'))

@@ -223,7 +223,7 @@ type ordinaryInputSteerer struct {
 	recorder *recordingQuestionAgent
 }
 
-func (p ordinaryInputSteerer) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (p ordinaryInputSteerer) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	return p.recorder.SteerInput(request)
 }
 
@@ -273,26 +273,26 @@ type receiptQuestionAgent struct {
 	steerReceipt agent.NativeInputReceipt
 }
 
-func (a *receiptQuestionAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *receiptQuestionAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	content, attachments := input.Text, input.Attachments
 	_, err := a.recordingQuestionAgent.SendInputForSession("", agent.Input{Text: content, Attachments: attachments})
-	return a.sendReceipt, err
+	return agent.InputStartedTurn.WithReceipt(a.sendReceipt, err)
 }
 
-func (a *receiptQuestionAgent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *receiptQuestionAgent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
 	content, attachments := input.Text, input.Attachments
 	_, err := a.recordingQuestionAgent.SendInputForSession(sessionID, agent.Input{Text: content, Attachments: attachments})
-	return a.sendReceipt, err
+	return agent.InputStartedTurn.WithReceipt(a.sendReceipt, err)
 }
 
-func (a *receiptQuestionAgent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *receiptQuestionAgent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	_, err := a.recordingQuestionAgent.SteerInput(request)
-	return a.steerReceipt, err
+	return agent.InputAdmitted.WithReceipt(a.steerReceipt, err)
 }
 
-func (a *receiptQuestionAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *receiptQuestionAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	_, err := a.recordingQuestionAgent.SteerInputForSession(sessionID, request)
-	return a.steerReceipt, err
+	return agent.InputAdmitted.WithReceipt(a.steerReceipt, err)
 }
 
 func TestControlLinkedInputPropagatesNativeReceipt(t *testing.T) {
@@ -360,7 +360,7 @@ func TestControlLinkedInputPropagatesNativeReceipt(t *testing.T) {
 		t.Run("dispatch/"+tc.name, func(t *testing.T) {
 			result, err := adapter.Dispatch(tc.item)
 			require.NoError(t, err)
-			assert.Equal(t, wantSend, result.NativeReceipt)
+			assert.Equal(t, wantSend, result.Receipt)
 		})
 	}
 
@@ -369,7 +369,7 @@ func TestControlLinkedInputPropagatesNativeReceipt(t *testing.T) {
 		Text: "Red",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, wantSteer, steerResult.NativeReceipt)
+	assert.Equal(t, wantSteer, steerResult.Receipt)
 }
 
 func TestCompactContextFallbackPropagatesNativeReceipt(t *testing.T) {
@@ -386,7 +386,7 @@ func TestCompactContextFallbackPropagatesNativeReceipt(t *testing.T) {
 		Text: "/compact",
 	})
 	require.NoError(t, err)
-	assert.Equal(t, wantSend, result.NativeReceipt)
+	assert.Equal(t, wantSend, result.Receipt)
 	_, sent := recorder.deliveries()
 	assert.Equal(t, []string{"/compact"}, sent)
 }

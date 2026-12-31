@@ -13,6 +13,7 @@ import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuIt
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { age, source, sourcePart } from '~/components/common/sourceLine.css'
 import { SubMenu } from '~/components/common/SubMenu'
@@ -20,6 +21,7 @@ import { showInfoToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
 import { copyTextToClipboard } from '~/lib/clipboard'
+import { formatMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { basename } from '~/lib/paths'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { keyOfLevel, levelOfKey } from './levelKeys'
@@ -28,6 +30,7 @@ import { MemoryConflict } from './MemoryConflict'
 import { MemoryEntryForm } from './MemoryEntryForm'
 import { entryBranch, writtenText } from './memoryNames'
 import { MemoryText } from './MemoryText'
+import { memoryLevelCompletionTarget } from './MemoryTextEditor'
 import { editChange, isoTime, useMemoryView } from './memoryView'
 import { MoveTargets } from './MoveMenu'
 import { readersText } from './useMemoryWriter'
@@ -85,6 +88,11 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
     return `${who} ${deleted ? 'deleted' : 'changed'} this entry while you edited it.`
   }
 
+  const completionTarget = () => memoryLevelCompletionTarget(
+    keyOfLevel(present().entry?.level ?? seen.entry?.level),
+    store.workerId(),
+  )
+
   return (
     <Show
       when={mine()}
@@ -101,6 +109,7 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
           onConflict={setMine}
           onCancel={view.cancelForm}
           onDirty={view.setDirty}
+          completionTarget={completionTarget}
         />
       )}
     >
@@ -120,6 +129,7 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
           onSaveMine={(next, changeId) => save(present(), next, changeId)}
           onSaved={() => void finish()}
           onConflict={setMine}
+          completionTarget={completionTarget}
         />
       )}
     </Show>
@@ -257,6 +267,10 @@ export const MemoryEntryRow: Component<MemoryEntryRowProps> = (props) => {
                 </Show>
                 <button type="button" role="menuitem" onClick={() => props.onHistory()}>History…</button>
               </Show>
+              <MentionInChatMenuItem
+                text={() => formatMentionMarkdown('memory', props.entry.entryId, entry().title || props.entry.entryId)}
+                testId="memory-entry-mention-button"
+              />
               <button type="button" role="menuitem" onClick={() => void copy()}>Copy</button>
               <Show when={!props.entry.waiting}>
                 <DisabledReasonMenuItem reason={view.block()} class={dangerMenuItem} onClick={() => props.onDelete()}>Delete</DisabledReasonMenuItem>

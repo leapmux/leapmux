@@ -417,8 +417,8 @@ type blockingSendAgent struct {
 	release chan struct{}
 }
 
-func (a *blockingSendAgent) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
+func (a *blockingSendAgent) SendInput(agent.Input) (agent.InputDelivery, error) {
 	close(a.entered)
 	<-a.release
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }

@@ -1640,3 +1640,50 @@ describe('formats beside a letter of a script without spaces in both processors'
     }
   })
 })
+
+describe('leapmux: mention chips', () => {
+  it('preserves linked images and keeps local and fragment links free of nested mention buttons', () => {
+    const html = expectHtmlDoc(renderPlainOrSource('[leapmux:skill/review](./README.md) [leapmux:skill/test](#intro) [![Screenshot](./shot.png)](leapmux:agent/ag_1)'))
+    expect.soft(html).not.toContain('data-leapmux-mention')
+    expect(html).toContain('data-local-image')
+  })
+
+  it('converts validated leapmux: Markdown links into mention chip spans with escaped text children', () => {
+    const html = expectHtmlDoc(renderPlainOrSource('Inspect [ChatInput.tsx](leapmux:file/src/ChatInput.tsx,worker=wk_1) and [Agent <script>](leapmux:agent/ag_1).'))
+    expect(html).toContain('class="leapmux-mention-chip"')
+    expect(html).toContain('data-leapmux-mention="file"')
+    expect(html).toContain('data-mention-href="leapmux:file/src/ChatInput.tsx,worker=wk_1"')
+    expect(html).toContain('data-leapmux-mention="agent"')
+    expect(html).toContain('Agent &#x3C;script>')
+    expect(html).not.toContain('<script>')
+    expect(html).not.toContain('dataMdMentionChipToken')
+    expect(html).not.toContain('data-md-mention-chip-token')
+  })
+
+  it('converts bare leapmux: URIs in prose while leaving code, pre, kbd, and invalid URIs literal', () => {
+    const md = [
+      'Run /review leapmux:file/src/app.ts,worker=wk_1.',
+      '',
+      'Literal inline `leapmux:file/src/app.ts` and <kbd>leapmux:agent/ag_1</kbd> and bad leapmux:file/../etc/passwd.',
+      '',
+      '```',
+      'leapmux:agent/ag_2',
+      '```',
+    ].join('\n')
+    const html = expectHtmlDoc(renderPlainOrSource(md))
+    expect(html).toContain('<span class="leapmux-mention-chip" data-leapmux-mention="file" data-mention-href="leapmux:file/src/app.ts,worker=wk_1">src/app.ts</span>.')
+    expect(html).toContain('<code>leapmux:file/src/app.ts</code>')
+    expect(html).toContain('<kbd>leapmux:agent/ag_1</kbd>')
+    expect(html).toContain('leapmux:file/../etc/passwd')
+    expect(html).not.toContain('data-mention-href="leapmux:agent/ag_2"')
+  })
+
+  it('strips forged raw HTML mention attributes and classes', () => {
+    const html = expectHtmlDoc(renderPlainOrSource('<span class="leapmux-mention-chip" data-leapmux-mention="agent" data-mention-href="leapmux:agent/evil" data-mention-unavailable="">Spoof</span>'))
+    expect(html).not.toContain('data-leapmux-mention')
+    expect(html).not.toContain('data-mention-href')
+    expect(html).not.toContain('data-mention-unavailable')
+    expect(html).not.toContain('leapmux-mention-chip')
+    expect(html).toContain('Spoof')
+  })
+})

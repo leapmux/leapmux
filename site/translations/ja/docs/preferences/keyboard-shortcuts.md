@@ -4,7 +4,7 @@ description: "macOS、Windows、LinuxでのLeapMuxのショートカット、Web
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
 ---
 
 このページでは、LeapMuxのキーボードショートカットの一覧と、その変更方法を示します。LeapMuxのボタンやメニュー項目にも、現在のショートカットが表示されます。
@@ -55,7 +55,15 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 - ワークスペースと、開いているタブ。10番目以降のタブも含みます。
 - アクティブなブランチで変更されたファイル
 - [共有メモリ](/docs/workspace/shared-memory/)のエントリー。1語以上入力すると、検索の対象になります。
+- 対象エージェントのスキルとコマンド
+- 対象のエージェントまたは下書きの[設定](/docs/agents/chat/#change-the-settings-during-a-session)。1文字以上入力すると、検索の対象になります。`opus`や`xhigh`では、選択肢そのものが見つかります。`model`では、モデルの一覧を開く**Switch Model…**\ が見つかります。この一覧から検索に戻るには、`Esc`を押してください。
 - LeapMuxのコマンド。項目には、そのコマンドのショートカットも表示されます。
+
+検索の先頭に接頭辞を付けると、一覧を絞り込めます。
+
+- `/`は、対象エージェントのスキル、コマンド、設定だけを検索します。別の対象エージェントや下書きを選ぶには、**Change…**\ をクリックしてください。`Enter`を押すとスキルがコンポーザーに準備され、`⌘Enter` / `Ctrl+Enter`を押す（または**Run**をクリックする）とすぐに実行されるかキューに追加されます。アクティブなエージェントがアイドル状態でコンポーザーが空の場合、`/compact`や`/clear`などの組み込みコマンドは`Enter`ですぐに実行されます。
+- `>`は、LeapMuxのコマンドと対象エージェントの設定だけを検索します。
+- `@`は、ワークスペース、タブ、共有メモリ、ブランチで変更されたファイルだけを検索します。
 
 `Shift`を2回押す操作を別のツールで使っている場合は、**Preferences → Keyboard Shortcuts**を開き、**Open the command palette with Shift Shift**をオフにしてください。この変更は、現在使用しているデバイスにだけ適用されます。
 
@@ -188,6 +196,8 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 
 | 操作 | macOS | Windows / Linux | 備考 |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | チャットやエージェントタブの下書きで[ピッカー](/docs/agents/chat/#send-a-message)を開きます。コマンドパレットで**Insert Emoji**を選択するか、スラッシュコマンドの補完候補から`/emoji`を選択しても開けます。 |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | **Unicode**を選択した状態で同じピッカーを開きます。コマンドパレットで**Insert Unicode Character**を選択するか、スラッシュコマンドの補完候補から`/unicode`を選択しても開けます。 |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | コンポーザーが空のときだけ機能します。 |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -238,6 +248,10 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | インラインコードの境界 | `←`、`→` | カーソルをコードの中または外に移動します。カーソルの位置で、コードの中と外のどちらに入力されるかがわかります。 |
 | 任意のテキスト | `Shift+Tab` | エージェントが対応している場合に、Planモードをオンまたはオフにします。 |
 | 入力したばかりの書式（太字やリンクなど）の末尾 | `Backspace`、または`⌘Z` / `Ctrl+Z` | 書式を取り消し、入力した文字に戻します。 |
+| 開いている自動補完ポップアップ（`/`、`$`、`@`、`:`、`&`） | `↑`、`↓`、`Tab`、`Enter`、`Esc` | 候補間を移動したり、選択中の項目を確定したり、ポップアップを閉じたりします。`/model opus`などのエージェントの設定は、選択するとすぐに適用されます。 |
+| カテゴリーのタブがあるメンションのポップアップ、または絵文字のポップアップ | `⌥←`、`⌥→` / `Alt+←`、`Alt+→` | メンションのカテゴリーまたは絵文字の肌の色を切り替えます。 |
+| コンポーザーで選択したメンション | `Shift+F10` | 選択したメンションで使える操作を表示します。 |
+| 自動置換された絵文字（`:laugh:`）またはHTMLエンティティ（`&middot;`）の直後 | `Backspace` | 元のショートコードまたはエンティティのテキストを1回の操作で復元します。 |
 | リスト項目、引用、またはコードブロック | `Tab` | インデントを1段階増やします。 |
 | リスト項目または引用の先頭 | `Backspace` | インデントを1段階減らします。 |
 | 見出し | `Tab` | 見出しを1段階小さくします。 |
@@ -246,6 +260,8 @@ Firefoxは、`⇧⌘P` / `Ctrl+Shift+P`も処理し、プライベートウィ�
 | 空のリスト項目 | `Enter` | 項目を1段階外側に移動します。リストの途中にある場合は、リストが2つに分かれます。 |
 | コードブロックの最初または最後の行、または表の最初または最後の行 | `↑`、`↓` | カーソルを上または下のテキストに移動します。そこにテキストを入力できる行がない場合は、1行追加します。この行は、空のままにすると消えます。 |
 | 空のコードブロック | `Backspace` | ブロックを通常の段落に変換します。 |
+
+絵文字や文字の候補（`:`と`&`）を確定するには、`↑`または`↓`を押してから`Enter`を押してください。それ以外の場合、`Enter`は通常どおりに動作します。
 
 ## ショートカットを変更する {#change-a-shortcut}
 
@@ -320,7 +336,7 @@ leapmux settings set keybindings '[
 | ランチャー | `app.refreshNewTab`、`app.toggleLauncherFullView` |
 | レイアウトと表示 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
 | ファイル | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
-| チャット | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
+| チャット | `chat.insertEmoji`、`chat.insertUnicode`、`chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
 | ターミナル | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.find`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
 | ブラウザータブ | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |

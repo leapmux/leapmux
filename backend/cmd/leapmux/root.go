@@ -69,6 +69,7 @@ func assignRootCommandGroups(root *cobra.Command) {
 		"tree":         "Daily Work",
 		"digest":       "Daily Work",
 		"search":       "Daily Work",
+		"show":         "Daily Work",
 		"agent":        "Daily Work",
 		"memory":       "Daily Work",
 		"role":         "Daily Work",

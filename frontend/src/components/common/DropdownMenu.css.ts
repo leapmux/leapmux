@@ -23,6 +23,21 @@ export const checkboxInput = style({
   flexShrink: 0,
 })
 
+// Give the label first claim on space while leaving room for the tag
+// and the fixed detail at the end of the row.
+export const taggedLabel = style({
+  flexShrink: 0,
+  maxWidth: '55%',
+})
+
+export const itemTag = style({
+  minWidth: 0,
+  flexShrink: 1,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
 export const itemRight = style({
   display: 'inline-flex',
   alignItems: 'center',

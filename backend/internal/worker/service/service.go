@@ -130,6 +130,7 @@ type Service struct {
 	Watchers   *WatcherManager // Fan-out manager for event broadcasting
 	Output     *OutputHandler  // Agent output NDJSON processor
 	InputQueue *inputqueue.Manager
+	commands   *agentCommandsStore
 	// ModelCatalog supplies the prices and the context windows of the models.
 	ModelCatalog *modelcatalog.Service
 	Usage        *usage.Engine
@@ -242,6 +243,7 @@ type Service struct {
 	// spawning git subprocesses on the subscribe path. Always non-nil after New.
 	GitRepos      *gitRepoCache
 	checkoutRoots *checkoutRootPool
+	fileFinder    *filePathIndexCache
 	// closeOutcomes keeps the outcome of each close that a client requested
 	// with a close_id, and publishes it on PrivateEvents. Always non-nil after
 	// New.
@@ -997,6 +999,7 @@ func New(cfg Config) *Service {
 		Queries:                queries,
 		Watchers:               watchers,
 		Output:                 output,
+		commands:               newAgentCommandsStore(cfg.Clock),
 		AgentStartup:           newAgentStartupRegistry(cfg.Clock),
 		TerminalStartup:        newTerminalStartupRegistry(cfg.Clock),
 		QuakeTerminals:         NewQuakeTerminalStore(),
@@ -1055,7 +1058,10 @@ func New(cfg Config) *Service {
 	queueStore.SetSpanLinesSnapshot(func(agentID string) string {
 		return svc.Output.snapshotSpanLines(agentID, "")
 	})
+	queueStore.SetCanSteerText(svc.canSteerText)
 	svc.InputQueue = inputqueue.NewManager(queueStore, queueAdapter, queueAdapter)
+	svc.Output.onCommandsChanged = svc.handleCommandsChanged
+	svc.Output.publishCommandsChanged = svc.publishCommandsChanged
 	svc.Output.SetQueuedInputDispatchFunc(svc.queuedInputDispatch)
 	svc.Output.SetInputProcessStateFunc(func(agentID string) {
 		if _, err := svc.InputQueue.RefreshSnapshot(bgCtx(), agentID); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {
@@ -1187,8 +1193,10 @@ func New(cfg Config) *Service {
 			}
 		},
 	)
+	svc.fileFinder = newFilePathIndexCache(svc.Clock)
 	svc.GitRepos.SetOnDirsResolved(svc.republishTabsForGitDirs)
 	svc.GitRepos.SetOnFlushed(svc.lookForMemoryPassages)
+	svc.GitRepos.SetOnToplevelChanged(svc.fileFinder.InvalidateToplevel)
 
 	// Wire automatic retries to the input queue, which owns the scheduled
 	// items, their deadlines, and the server-error backoff. A provider asks
@@ -2493,6 +2501,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerGitHandlers(ownerOnly, svc)
 	registerTerminalHandlers(ownerOnly, svc)
 	registerAgentHandlers(ownerOnly, svc)
+	registerAgentCommandsHandler(ownerOnly, svc)
 	registerAgentSessionHandlers(ownerOnly, svc)
 	registerArtifactHandlers(ownerOnly, svc)
 	registerSearchHandlers(ownerOnly, svc)

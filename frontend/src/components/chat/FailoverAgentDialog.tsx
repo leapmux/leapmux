@@ -15,6 +15,7 @@ import { LaunchOptionsPanel, LaunchOptionsToggle } from '~/components/shell/Laun
 import { OptionalAgentChoices } from '~/components/shell/OptionalAgentChoices'
 import { AgentInputKind, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useAvailableProviders } from '~/hooks/useAvailableProviders'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import * as css from './FailoverAgentDialog.css'
 import { pluginFor } from './providers/registry'
 import { resolveStartupOptionValues } from './providers/startupOptions'
@@ -45,6 +46,7 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
   const machine = useAvailableProviders(workerId)
   const [choices, setChoices] = createSignal<AgentChoices>(choicesOf(undefined))
   const [note, setNote] = createSignal(untrack(() => props.tab.failedTurnSummary || props.tab.startupError || ''))
+  const [noteEl, setNoteEl] = createSignal<HTMLTextAreaElement | undefined>(undefined)
   const [extra, setExtra] = createSignal<Record<string, string>>({})
   const [optionsOpen, setOptionsOpen] = createSignal(false)
   const optionsId = createUniqueId()
@@ -82,6 +84,21 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
     setFailure('')
     update()
   }
+  const noteCompletion = useTextareaCompletion({
+    element: noteEl,
+    value: note,
+    setValue: nextValue => edit(() => setNote(nextValue)),
+    config: () => ({
+      triggers: ['mention', 'emoji', 'character'],
+      getTarget: () => ({
+        workerId: props.tab.workerId || undefined,
+        agentId: props.tab.id || undefined,
+        workingDir: props.tab.workingDir || undefined,
+        workspaceId: props.tab.workspaceId || undefined,
+      }),
+      placement: 'above',
+    }),
+  })
   async function submit() {
     const choice = choices()
     if (busy() || candidates().target(choice) === undefined)
@@ -179,12 +196,14 @@ export function FailoverAgentDialog(props: FailoverAgentDialogProps) {
           </Show>
           <LabeledField label="Handoff note (optional)">
             <textarea
+              ref={setNoteEl}
               aria-label="Handoff note (optional)"
               class={css.note}
               value={note()}
               disabled={busy()}
               onInput={event => edit(() => setNote(event.currentTarget.value))}
             />
+            <noteCompletion.Popover />
           </LabeledField>
           <NoticeBox>LeapMux starts the replacement first and keeps the previous transcript. Inputs that depend on the previous agent session stay with that attempt.</NoticeBox>
           <Show when={failure()}>{error => <div role="alert">{error()}</div>}</Show>

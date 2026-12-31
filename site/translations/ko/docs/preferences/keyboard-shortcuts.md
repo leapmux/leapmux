@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
+source_blob: 0ad270e972907d04c0ccf81f3dfbf6b3d7684165
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -55,7 +55,15 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 - 워크스페이스와 열려 있는 탭. 열 번째 이후의 탭도 찾을 수 있습니다.
 - 활성 브랜치에서 변경된 파일
 - [공유 메모리](/docs/workspace/shared-memory/)의 항목. 단어를 하나 이상 입력해야 검색됩니다.
+- 대상 에이전트의 스킬과 명령
+- 대상 에이전트나 초안의 [설정](/docs/agents/chat/#change-the-settings-during-a-session). 글자를 하나 이상 입력해야 검색됩니다. `opus`나 `xhigh`를 입력하면 옵션 자체를 찾습니다. `model`을 입력하면 모델 목록을 여는 **Switch Model…** 항목을 찾습니다. 이 목록에서 검색으로 돌아가려면 `Esc`를 누르세요.
 - LeapMux의 명령. 항목에는 명령의 단축키도 표시됩니다.
+
+목록을 좁히려면 접두사로 검색을 시작하세요.
+
+- `/`는 대상 에이전트의 스킬, 명령, 설정만 검색합니다. 다른 대상 에이전트나 초안을 선택하려면 **Change…**\ 를 클릭하세요. `Enter`를 눌러 컴포저에 스킬을 준비하거나, `⌘Enter` / `Ctrl+Enter`를 누르거나 **Run**을 클릭해 바로 실행하거나 대기열에 넣으세요. 활성 에이전트가 유휴 상태이고 컴포저가 비어 있으면 `/compact`나 `/clear` 같은 기본 제공 명령은 `Enter`를 누를 때 바로 실행됩니다.
+- `>`는 LeapMux의 명령과 대상 에이전트의 설정만 검색합니다.
+- `@`는 워크스페이스, 탭, 공유 메모리, 브랜치에서 변경된 파일만 검색합니다.
 
 다른 도구가 `Shift`를 두 번 누르는 동작을 사용한다면, **Preferences → Keyboard Shortcuts**를 열고 **Open the command palette with Shift Shift**를 끄세요. 이 설정은 지금 사용하는 기기에만 적용됩니다.
 
@@ -188,6 +196,8 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | 채팅이나 에이전트 초안에서 [선택기](/docs/agents/chat/#send-a-message)를 엽니다. 명령 팔레트에서 **Insert Emoji**를 선택하거나 슬래시 명령 자동 완성 목록에서 `/emoji`를 선택할 수도 있습니다. |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | **Unicode**가 선택된 상태로 같은 선택기를 엽니다. 명령 팔레트에서 **Insert Unicode Character**를 선택하거나 슬래시 명령 자동 완성 목록에서 `/unicode`를 선택할 수도 있습니다. |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | 컴포저가 비어 있을 때만 작동합니다. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -238,6 +248,10 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | 인라인 코드의 경계 | `←`, `→` | 커서를 코드 안이나 밖으로 옮깁니다. 커서의 위치를 보면 코드 안에 입력하는지 밖에 입력하는지 알 수 있습니다. |
 | 모든 텍스트 | `Shift+Tab` | 에이전트가 지원하면 Plan 모드를 켜거나 끕니다. |
 | 굵은 텍스트나 링크처럼 방금 입력한 서식의 끝 | `Backspace` 또는 `⌘Z` / `Ctrl+Z` | 서식을 취소하고, 입력했던 문자로 되돌립니다. |
+| 열려 있는 자동 완성 팝업(`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | 일치 항목 사이를 이동하거나, 강조 표시된 항목을 선택하거나, 팝업을 닫습니다. `/model opus` 같은 에이전트 설정은 선택하면 바로 적용됩니다. |
+| 카테고리 탭이 있는 멘션 팝업 또는 이모지 팝업 | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | 멘션 카테고리나 이모지 피부색을 바꿉니다. |
+| 컴포저에서 선택한 멘션 | `Shift+F10` | 해당 멘션에 사용할 수 있는 작업을 표시합니다. |
+| 자동으로 바뀐 이모지(`:laugh:`)나 HTML 엔티티(`&middot;`) 바로 뒤 | `Backspace` | 원래의 쇼트코드나 엔티티 텍스트를 한 번에 복원합니다. |
 | 목록 항목, 인용문 또는 코드 블록 | `Tab` | 들여쓰기를 한 단계 늘립니다. |
 | 목록 항목이나 인용문의 시작 | `Backspace` | 들여쓰기를 한 단계 줄입니다. |
 | 제목 | `Tab` | 제목을 한 단계 작게 만듭니다. |
@@ -246,6 +260,8 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | 빈 목록 항목 | `Enter` | 항목을 목록에서 한 단계 바깥으로 꺼냅니다. 목록 중간에 있는 항목이면 목록이 둘로 나뉩니다. |
 | 코드 블록의 첫 줄이나 마지막 줄, 또는 표의 첫 행이나 마지막 행 | `↑`, `↓` | 커서를 위나 아래에 있는 텍스트로 옮깁니다. 그곳에 텍스트를 입력할 줄이 없으면 한 줄을 추가하며, 이 줄은 비워 두면 사라집니다. |
 | 빈 코드 블록 | `Backspace` | 코드 블록을 일반 단락으로 바꿉니다. |
+
+이모지나 문자 자동 완성(`:` 및 `&`)에서 제안을 선택하려면 `↑` 또는 `↓`를 누른 다음 `Enter`를 누르세요. 그렇지 않으면 `Enter`는 평소와 같이 작동합니다.
 
 ## 단축키 바꾸기 {#change-a-shortcut}
 
@@ -320,7 +336,7 @@ leapmux settings set keybindings '[
 | 런처 | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | 파일 | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
-| 채팅 | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
+| 채팅 | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | 터미널 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | 브라우저 탭 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |

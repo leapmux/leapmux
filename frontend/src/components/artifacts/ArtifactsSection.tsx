@@ -5,16 +5,20 @@ import type {
   CatalogOpenHandlers,
   OpenArtifactTabInfo,
 } from './artifactCatalog'
+import type { SelectionSource } from '~/components/common/selectionDestination'
 import { batch, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { ClippedText } from '~/components/common/ClippedText'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
+import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
 import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { provideCompletionMentions } from '~/lib/completion/sources/mentionSource'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
+import { formatMentionMarkdown, MENTION_DRAG_MIME } from '~/lib/mentions/mentionUri'
 import { createOwnedTimers } from '~/lib/ownedTimers'
 import { pluralize } from '~/lib/plural'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
@@ -24,6 +28,7 @@ import {
   canOpenCatalogEntryAsChild,
   catalogEntryInfo,
   catalogEntryOpenVerb,
+  catalogItemDetails,
   catalogItemId,
   copyCatalogEntryLink,
   createArtifactCatalogController,
@@ -51,6 +56,7 @@ export interface ArtifactsSectionProps extends CatalogOpenHandlers {
   visible?: boolean | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
   onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string) => void | Promise<boolean>) | undefined
+  selectionSource?: SelectionSource | undefined
   onCountChange?: ((count: number) => void) | undefined
   ref?: ((handle: ArtifactsSectionHandle | undefined) => void) | undefined
 }
@@ -114,6 +120,17 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   })
   onCleanup(onStorageAccountChange(cancelLocate))
   onCleanup(cancelLocate)
+
+  provideCompletionMentions(() => catalog.entries().map((entry) => {
+    const info = catalogItemDetails(entry)
+    return {
+      kind: entry.kind === 'group' ? 'artifact-group' : 'artifact',
+      id: catalogItemId(entry),
+      label: info.title,
+      workerId: entry.workerId,
+      params: { rev: info.revision?.ref?.revisionId },
+    }
+  }))
 
   const displayedEntries = createMemo(() => {
     const list = catalog.entries()
@@ -329,10 +346,22 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                 : `v${info().ordinal}`,
             ].join(' · ')
             const primaryActionLabel = () => catalogEntryOpenVerb(info(), props.workspaceArchived)
+            const mentionMarkdown = () => entry.kind === 'group'
+              ? formatMentionMarkdown('artifact-group', info().id, info().title, { worker: entry.workerId })
+              : formatMentionMarkdown('artifact', info().id, info().title, {
+                  worker: entry.workerId,
+                  ...(info().revision?.ref?.revisionId ? { rev: info().revision!.ref!.revisionId } : {}),
+                })
             const [rowEl, setRowEl] = createContextMenuAnchor()
             return (
               <div
                 ref={setRowEl}
+                draggable={true}
+                onDragStart={(e) => {
+                  const md = mentionMarkdown()
+                  e.dataTransfer?.setData(MENTION_DRAG_MIME, md)
+                  e.dataTransfer?.setData('text/plain', md)
+                }}
                 class={[
                   styles.sectionRow,
                   info().isActive
@@ -380,6 +409,11 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                     >
                       {primaryActionLabel()}
                     </button>
+                    <MentionInChatMenuItem
+                      source={props.selectionSource ?? { workerId: entry.workerId }}
+                      text={mentionMarkdown}
+                      testId="artifact-mention-button"
+                    />
                     <Show when={!props.workspaceArchived && canOpenCatalogEntryAsChild(entry, props)}>
                       <button
                         type="button"

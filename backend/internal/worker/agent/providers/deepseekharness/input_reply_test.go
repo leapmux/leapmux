@@ -73,8 +73,8 @@ func TestHarnessExactReplyCompletesBeforePromptAcknowledgement(t *testing.T) {
 			}
 			done := make(chan result, 1)
 			go func() {
-				receipt, err := a.SendInput(agent.Input{Text: "Check the result."})
-				done <- result{receipt, err}
+				delivery, err := a.SendInput(agent.Input{Text: "Check the result."})
+				done <- result{delivery.Receipt, err}
 			}()
 			var requestID string
 			select {
@@ -298,7 +298,7 @@ func TestHarnessChildReplyAndControlOwnership(t *testing.T) {
 	mu.Lock()
 	gotRequestID := receivedRequestID
 	mu.Unlock()
-	require.Equal(t, agent.NativeInputReceipt{SessionID: "native-child", InputID: gotRequestID}, result.NativeReceipt)
+	require.Equal(t, agent.NativeInputReceipt{SessionID: "native-child", InputID: gotRequestID}, result.Receipt)
 
 	applyChildEvent := func(seq int, kind, data string) {
 		t.Helper()
@@ -580,13 +580,13 @@ func TestHarnessSendInputForSessionReturnsReceiptAndTracksReply(t *testing.T) {
 	defer endpoint.Close()
 	a.rpc = remoteRPC{endpoint: endpoint, timeout: 30 * time.Second}
 
-	receipt, err := a.SendInputForSession("native-root", agent.Input{Text: "Check the result."})
+	delivery, err := a.SendInputForSession("native-root", agent.Input{Text: "Check the result."})
 	require.NoError(t, err)
 	reqMu.Lock()
 	gotRequestID := requestID
 	reqMu.Unlock()
 	require.NotEmpty(t, gotRequestID)
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-root", InputID: gotRequestID}, receipt)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-root", InputID: gotRequestID}, delivery.Receipt)
 
 	applyReplyEvent(t, a, 1, "turn/start", `{"turn":12}`)
 	applyReplyEvent(t, a, 2, "user/message", harnessInputEcho(gotRequestID))

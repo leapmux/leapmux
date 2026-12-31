@@ -269,9 +269,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 			}
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		return inputqueue.DispatchResult{
-			StartsTurn: result.StartsTurn, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: result.NativeReceipt,
-		}, nil
+		return inputqueue.DispatchResult{InputDelivery: result, TurnSteerable: a.SupportsSteering(item.AgentID)}, nil
 	}
 
 	ensureRunning := func() error {
@@ -308,20 +306,20 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		return inputqueue.DispatchResult{StartsTurn: false, AfterAccept: afterAccept}, nil
+		return inputqueue.DispatchResult{AfterAccept: afterAccept}, nil
 	case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT:
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		var receipt agent.NativeInputReceipt
+		delivery := agent.InputDelivery{Disposition: agent.InputStartedTurn}
 		err := svc.Agents.CompactContext(item.AgentID)
 		if errors.Is(err, agent.ErrCompactionUnsupported) {
-			receipt, err = svc.Agents.SendInput(item.AgentID, agent.Input{Text: text, Attachments: attachments})
+			delivery, err = svc.Agents.SendInput(item.AgentID, agent.Input{Text: text, Attachments: attachments})
 		}
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		return inputqueue.DispatchResult{StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: receipt}, nil
+		return inputqueue.DispatchResult{InputDelivery: delivery, TurnSteerable: a.SupportsSteering(item.AgentID)}, nil
 	case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION:
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
@@ -331,27 +329,26 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 				return inputqueue.DispatchResult{}, err
 			}
 		}
-		receipt, err := svc.sendResolvedInput(item, resolvedInput, attachments)
+		delivery, err := svc.sendResolvedInput(item, resolvedInput, attachments)
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn:    true,
 			TurnSteerable: a.SupportsSteering(item.AgentID),
-			NativeReceipt: receipt,
+			InputDelivery: delivery,
 		}, nil
 	default:
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		receipt, err := svc.sendResolvedInput(item, resolvedInput, attachments)
+		delivery, err := svc.sendResolvedInput(item, resolvedInput, attachments)
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID),
+			TurnSteerable:       a.SupportsSteering(item.AgentID),
 			SupplementalContent: resolvedInput.supplementalContent,
-			NativeReceipt:       receipt,
+			InputDelivery:       delivery,
 		}, nil
 	}
 }
@@ -449,7 +446,7 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 	// The request states the item, so a provider that drops the steer can hand
 	// it back (see Service.requeueDroppedInput).
 	request := agent.SteerRequest{InputID: item.ID, AttemptID: item.SteerAttemptID, Content: resolvedInput.text, Attachments: attachments}
-	var receipt agent.NativeInputReceipt
+	var delivery agent.InputDelivery
 	if dbAgent.ParentAgentID.Valid {
 		row, rowErr := a.svc.queueChildRouteRow(item.AgentID)
 		if rowErr != nil {
@@ -464,7 +461,7 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		if err := a.svc.requireCurrentHostedAgent(item.AgentID); err != nil {
 			return inputqueue.DispatchResult{}, err
 		}
-		receipt, err = a.svc.Agents.SteerChildInput(row.OwnerAgentID, row.RowKey, request)
+		delivery, err = a.svc.Agents.SteerChildInput(row.OwnerAgentID, row.RowKey, request)
 	} else if item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {
 		if !a.svc.Agents.AgentAlive(item.AgentID) && a.svc.Agents.HasAgent(item.AgentID) {
 			return inputqueue.DispatchResult{}, &inputqueue.DeliveryError{Err: agent.ErrAgentNotFound, Outcome: inputqueue.DispatchNotReady}
@@ -473,8 +470,12 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		// reaching the process whose question asked it, even while new prompts
 		// wait for recovery approval. An
 		// idle question ends its steer and returns through Dispatch readiness.
-		receipt, err = a.svc.steerResolvedInput(item.AgentID, resolvedInput, request)
+		delivery, err = a.svc.steerResolvedInput(item.AgentID, resolvedInput, request)
 	} else {
+		if item.Kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK &&
+			!a.svc.canSteerTextForProvider(item.AgentID, dbAgent.AgentProvider, resolvedInput.text) {
+			return inputqueue.DispatchResult{}, classifyQueueSteerError(fmt.Errorf("%w: this command cannot be steered into an active turn", agent.ErrSteeringUnsupported))
+		}
 		if !a.svc.Agents.AgentAlive(item.AgentID) && a.svc.Agents.HasAgent(item.AgentID) {
 			return inputqueue.DispatchResult{}, &inputqueue.DeliveryError{Err: agent.ErrAgentNotFound, Outcome: inputqueue.DispatchNotReady}
 		}
@@ -485,12 +486,11 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 			return inputqueue.DispatchResult{}, classifyQueueSteerError(err)
 		}
 		request.Memory = a.svc.memoryBlockFor(item, request.Content)
-		receipt, err = a.svc.Agents.SteerInput(item.AgentID, request)
+		delivery, err = a.svc.Agents.SteerInput(item.AgentID, request)
 	}
 	return inputqueue.DispatchResult{
-		StartsTurn:          true,
 		SupplementalContent: resolvedInput.supplementalContent,
-		NativeReceipt:       receipt,
+		InputDelivery:       delivery,
 	}, classifyQueueSteerError(err)
 }
 

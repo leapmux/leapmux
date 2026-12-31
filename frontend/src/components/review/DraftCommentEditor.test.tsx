@@ -1,8 +1,8 @@
 import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   ATTACHMENT_COUNT_WARNING,
   ATTACHMENT_READ_PENDING_WARNING,
@@ -11,7 +11,18 @@ import {
 import { MAX_ATTACHMENTS_PER_ITEM, MAX_TOTAL_ATTACHMENT_SIZE } from '~/components/chat/attachments'
 import { showWarnToast } from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  ListAgentCommandsResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { ReviewDraftAttachmentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { DraftCommentEditor } from './DraftCommentEditor'
 
 vi.mock('~/components/common/Toast', async (importActual) => {
@@ -56,6 +67,11 @@ function pasteTextIntoEditor(editorHost: HTMLElement, text: string): void {
 
 beforeEach(() => {
   warnToast.mockReset()
+})
+
+afterEach(() => {
+  resetSkillSourceCacheForTests()
+  setCompletionMentionsProviderForTests(undefined)
 })
 
 describe('DraftCommentEditor', () => {
@@ -557,5 +573,78 @@ describe('DraftCommentEditor', () => {
     fireEvent.keyDown(prose2, { key: 'Enter', metaKey: true })
     await waitFor(() => expect(onSubmitReject).toHaveBeenCalledOnce())
     expect(prose2).toHaveTextContent('Keep me on reject')
+  })
+
+  it('supports @, @skill:, :, and & completion without leading /, and closes completion on Escape before cancelling', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'lint-fix',
+          description: 'Fix lint issues',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/lint-fix ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem_review', label: 'Style Guide' },
+    ])
+
+    const onCancel = vi.fn()
+    const { getByTestId, queryByTestId } = render(() => (
+      <PreferencesProvider>
+        <DraftCommentEditor
+          mode="create"
+          completionTarget={() => ({ workerId: 'w-1', agentId: 'a-1', workingDir: '/repo' })}
+          onSubmit={vi.fn()}
+          onCancel={onCancel}
+        />
+      </PreferencesProvider>
+    ))
+
+    const editorHost = await waitFor(() => getByTestId('draft-comment-editor'))
+    const pm = await waitFor(() => {
+      const el = editorHost.querySelector<HTMLElement>('.ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+
+    // Leading `/` stays closed and does not fetch skills.
+    pasteTextIntoEditor(editorHost, '/lint')
+    await Promise.resolve()
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(listCommandsRpc).not.toHaveBeenCalled()
+
+    // `@` opens mention options, and Escape closes completion without cancelling or showing discard prompt.
+    pasteTextIntoEditor(editorHost, 'x @Style')
+    expect(await screen.findByRole('option', { name: /Style Guide/ })).toBeInTheDocument()
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    pm.dispatchEvent(esc)
+    expect(esc.defaultPrevented).toBe(true)
+    expect(onCancel).not.toHaveBeenCalled()
+    expect(queryByTestId('draft-comment-discard-confirm')).toBeNull()
+    await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+    // `@skill:`, `:`, and `&` all open options.
+    pasteTextIntoEditor(editorHost, 'x @skill:lint')
+    expect(await screen.findByRole('option', { name: /\/lint-fix/ })).toBeInTheDocument()
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+    pasteTextIntoEditor(editorHost, 'x :sm')
+    expect(await screen.findByRole('option', { name: /:smile:/ })).toBeInTheDocument()
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+    pasteTextIntoEditor(editorHost, 'x &mid')
+    expect(await screen.findByRole('option', { name: /&middot;/ })).toBeInTheDocument()
   })
 })

@@ -861,6 +861,24 @@ leapmux digest --since 24h
 leapmux digest --workspace self
 ```
 
+## `leapmux show`
+
+Resolve a leapmux:&lt;kind&gt;/&lt;id&gt;[,k=v] mention URI and print its structured details (kind, title or name, ID, state, Worker, and suggested read-only commands). Quote addresses containing commas in PowerShell.
+
+```text
+leapmux show <address> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<address>` | A leapmux:&lt;kind&gt;/&lt;id&gt;[,k=v] mention URI (quote commas in PowerShell). |
+
+```sh
+leapmux show "leapmux:agent/ag_01HXYZ,worker=wk_1"
+leapmux show "leapmux:file/src/app.ts,dir=/repo"
+leapmux show "leapmux:artifact/art_123,rev=rev_7" --json
+```
+
 ## Common arguments and flags
 
 Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.

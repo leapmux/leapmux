@@ -7,6 +7,7 @@
 
 import type { LevelKey } from './levelKeys'
 import type { AutomationRef } from '~/components/automation/automationShell'
+import type { SelectionDestination, SelectionSource } from '~/components/common/selectionDestination'
 import type { AutomationSpec } from '~/generated/proto/leapmux/v1/automation_pb'
 import type { MemoryEntryView } from '~/generated/proto/leapmux/v1/memory_pb'
 import { createSignal, onCleanup } from 'solid-js'
@@ -34,6 +35,8 @@ export interface MemoryShell {
   activeFolder?: (() => MemoryFolder | undefined) | undefined
   /** Open a file on a machine in a tab, for **Open File** on a repository role. */
   openFile?: ((workerId: string, path: string, workingDir: string) => void) | undefined
+  /** Resolve the active chat destination for Mention in Chat actions inside MemoryDialog. */
+  resolveSelectionDestination?: ((source?: SelectionSource) => SelectionDestination | undefined) | undefined
 }
 
 /** A machine and working folder whose repository may hold `.leapmux/conf/roles.yaml`. */

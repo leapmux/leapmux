@@ -188,6 +188,15 @@ export function InlineCommentAttachments(props: {
   )
 }
 
+export function commentCompletionTarget(workerId: string | undefined, anchor: ReviewCommentAnchor | undefined) {
+  const t = anchor?.target
+  const workingDir = t?.case === 'fileDiff' || t?.case === 'fileLines' || t?.case === 'fileQuote'
+    ? t.value.workingDir || undefined
+    : undefined
+  const agentId = t?.case === 'chatMessage' ? t.value.agentId || undefined : undefined
+  return { workerId: workerId || undefined, workingDir, agentId }
+}
+
 export interface InlineCommentCardProps {
   workerId: string
   comment: ReviewDraftComment
@@ -341,6 +350,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
             initialMarkdown={props.comment.body}
             existingAttachments={props.comment.attachments}
             submitting={busy()}
+            completionTarget={() => commentCompletionTarget(props.workerId, props.comment.anchor)}
             onPreviewExistingAttachment={att => handlePreviewExisting(att)}
             onCancel={() => {
               setEditing(false)
@@ -355,6 +365,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
 }
 
 export interface InlineNewCommentCardProps {
+  workerId: string | undefined
   target: SelectionCommentTarget
   value: string
   onChange: (value: string) => void
@@ -386,6 +397,7 @@ export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Elem
         attachments={props.attachments}
         onAttachmentsChange={props.onAttachmentsChange}
         submitting={props.submitting}
+        completionTarget={() => commentCompletionTarget(props.workerId, props.target.anchor)}
         onSubmit={result => props.onSubmit(result.body, result.newAttachments)}
         onCancel={props.onCancel}
       />

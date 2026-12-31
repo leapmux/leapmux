@@ -74,9 +74,9 @@ type listeningAgent struct {
 
 func (a *listeningAgent) IsStopped() bool { return !a.crashed.Load() && a.RunningAgent.IsStopped() }
 
-func (a *listeningAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *listeningAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	if refuses := a.f.takeRefusal(); refuses != nil {
-		return agent.NativeInputReceipt{}, refuses()
+		return agent.InputDelivery{}, refuses()
 	}
 	a.f.mu.Lock()
 	a.f.sent = append(a.f.sent, a.id+": "+input.Text)
@@ -88,7 +88,7 @@ func (a *listeningAgent) SendInput(input agent.Input) (agent.NativeInputReceipt,
 	if reports && !a.crashed.Load() && !a.RunningAgent.IsStopped() { // A program that ended reports nothing.
 		a.sink.SetTurnState(agent.TurnState{Active: true}, seq)
 	}
-	return receipt, nil
+	return agent.InputStartedTurn.WithReceipt(receipt, nil)
 }
 
 func (a *listeningAgent) Interrupt(agent.StopContext) error {
@@ -102,7 +102,7 @@ func (a *listeningAgent) Interrupt(agent.StopContext) error {
 	return nil
 }
 
-func (a *listeningAgent) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *listeningAgent) SendInputForSession(_ string, input agent.Input) (agent.InputDelivery, error) {
 	return a.SendInput(input)
 }
 

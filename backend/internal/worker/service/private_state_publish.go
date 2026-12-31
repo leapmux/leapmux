@@ -885,7 +885,8 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 	case *leapmuxv1.WorkerStateUpdate_AgentState,
 		*leapmuxv1.WorkerStateUpdate_AgentRemoved,
 		*leapmuxv1.WorkerStateUpdate_AgentControls,
-		*leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision:
+		*leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision,
+		*leapmuxv1.WorkerStateUpdate_AgentCommandsRevision:
 		return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	case *leapmuxv1.WorkerStateUpdate_TerminalState:
 		if v.TerminalState.GetIsQuake() {

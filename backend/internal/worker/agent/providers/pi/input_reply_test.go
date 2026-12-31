@@ -75,14 +75,14 @@ func TestPiExactReplyKeepsTheSamePromptAcrossNativeRetry(t *testing.T) {
 		assert.Empty(t, sink.NativeReplyTurns(), "the final low-level run still needs native settlement")
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 	})
-	receipt, err := a.SendInput(agent.Input{Text: "Original input."})
+	delivery, err := a.SendInput(agent.Input{Text: "Original input."})
 	require.NoError(t, err)
-	require.NotEmpty(t, receipt.InputID)
-	require.Equal(t, receipt.InputID, receipt.TurnID)
+	require.NotEmpty(t, delivery.Receipt.InputID)
+	require.Equal(t, delivery.Receipt.InputID, delivery.Receipt.TurnID)
 	assert.Equal(t, []agent.NativeReplyTurn{{
-		SessionID: "session-file", TurnID: receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs: []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}},
-		Items:  []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "pi-reply:" + receipt.TurnID + ":2"}},
+		SessionID: "session-file", TurnID: delivery.Receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+		Inputs: []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}},
+		Items:  []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "pi-reply:" + delivery.Receipt.TurnID + ":2"}},
 	}}, sink.NativeReplyTurns())
 	assert.Empty(t, sink.NativeReplyRetirements())
 }
@@ -101,12 +101,12 @@ func TestPiExactReplySkipsNonReplyAssistantRows(t *testing.T) {
 		a.HandleOutput(piSuccessfulReplyEnd)
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 	})
-	receipt, err := a.SendInput(agent.Input{Text: "Check the files."})
+	delivery, err := a.SendInput(agent.Input{Text: "Check the files."})
 	require.NoError(t, err)
 	assert.Equal(t, []agent.NativeReplyTurn{{
-		SessionID: "session-file", TurnID: receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs: []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}},
-		Items:  []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "pi-reply:" + receipt.TurnID + ":2"}},
+		SessionID: "session-file", TurnID: delivery.Receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+		Inputs: []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}},
+		Items:  []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "pi-reply:" + delivery.Receipt.TurnID + ":2"}},
 	}}, sink.NativeReplyTurns())
 }
 
@@ -122,7 +122,7 @@ func TestPiReplyAdmissionStaysBehindOlderBufferedEvents(t *testing.T) {
 	setPiReplyWriter(t, a, func(id string) {
 		a.HandleOutput(piReplyResponse(id, "started"))
 	})
-	receipt, err := a.SendInput(agent.Input{Text: "New input."})
+	delivery, err := a.SendInput(agent.Input{Text: "New input."})
 	require.NoError(t, err)
 	a.HandleOutput([]byte(`{"type":"agent_start"}`))
 	a.HandleOutput([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"New native reply."}]}}`))
@@ -132,8 +132,8 @@ func TestPiReplyAdmissionStaysBehindOlderBufferedEvents(t *testing.T) {
 	a.interruptOutput.finish(func() {}, a.dispatchPiOutput)
 	turns := sink.NativeReplyTurns()
 	require.Len(t, turns, 1)
-	assert.Equal(t, receipt.TurnID, turns[0].TurnID)
-	assert.Equal(t, []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "pi-reply:" + receipt.TurnID + ":2"}}, turns[0].Items)
+	assert.Equal(t, delivery.Receipt.TurnID, turns[0].TurnID)
+	assert.Equal(t, []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "pi-reply:" + delivery.Receipt.TurnID + ":2"}}, turns[0].Items)
 	assert.Empty(t, sink.NativeReplyRetirements())
 }
 
@@ -167,7 +167,7 @@ func TestPiExactReplyRequiresNativeAdmissionAndSettlement(t *testing.T) {
 			setPiReplyWriter(t, a, func(id string) {
 				a.HandleOutput(tc.response(id))
 			})
-			receipt, err := a.SendInput(agent.Input{Text: "One input."})
+			delivery, err := a.SendInput(agent.Input{Text: "One input."})
 			require.NoError(t, err)
 			a.HandleOutput([]byte(`{"type":"agent_start"}`))
 			a.HandleOutput(piSuccessfulReplyEnd)
@@ -177,7 +177,7 @@ func TestPiExactReplyRequiresNativeAdmissionAndSettlement(t *testing.T) {
 				a.settleHeldPiTurn(agent.MessageCompletionInterrupted)
 			}
 			assert.Empty(t, sink.NativeReplyTurns())
-			assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{receipt: tc.outcome}, sink.NativeReplyRetirements())
+			assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{delivery.Receipt: tc.outcome}, sink.NativeReplyRetirements())
 		})
 	}
 }
@@ -219,19 +219,19 @@ func TestPiExactReplyReportsNativeOutcomes(t *testing.T) {
 			sink := &agenttest.Sink{}
 			a := newPiAgentWithSink(agent.NewProviderServices(sink))
 			setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, tc.disposition)) })
-			receipt, err := a.SendInput(agent.Input{Text: "One input."})
+			delivery, err := a.SendInput(agent.Input{Text: "One input."})
 			require.NoError(t, err)
 			for _, event := range tc.events {
 				a.HandleOutput([]byte(event))
 			}
 			if tc.unproved {
 				assert.Empty(t, sink.NativeReplyTurns())
-				assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{receipt: tc.outcome}, sink.NativeReplyRetirements())
+				assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{delivery.Receipt: tc.outcome}, sink.NativeReplyRetirements())
 				return
 			}
 			assert.Equal(t, []agent.NativeReplyTurn{{
-				SessionID: receipt.SessionID, TurnID: receipt.TurnID, Outcome: tc.outcome,
-				Inputs: []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}},
+				SessionID: delivery.Receipt.SessionID, TurnID: delivery.Receipt.TurnID, Outcome: tc.outcome,
+				Inputs: []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}},
 			}}, sink.NativeReplyTurns())
 			assert.Empty(t, sink.NativeReplyRetirements())
 		})
@@ -306,10 +306,10 @@ func TestPiQueuedReplyDispositionDoesNotPublishIdleTurn(t *testing.T) {
 	setPiReplyWriter(t, a, func(id string) {
 		a.HandleOutput(piReplyResponse(id, "queued"))
 	})
-	receipt, err := a.SendInput(agent.Input{Text: "Queued input."})
+	delivery, err := a.SendInput(agent.Input{Text: "Queued input."})
 	require.NoError(t, err)
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 	}, sink.NativeReplyRetirements())
 	assert.Empty(t, sink.TurnActives(), "queued disposition must not publish an idle turn before agent_start")
 }
@@ -572,7 +572,7 @@ func TestPiFlushGenerationJSWhitespaceAndThinking(t *testing.T) {
 			a := newPiAgentWithSink(agent.NewProviderServices(sink))
 			a.sessionFile = "session"
 			setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-			receipt, err := a.SendInput(agent.Input{Text: "prompt"})
+			delivery, err := a.SendInput(agent.Input{Text: "prompt"})
 			require.NoError(t, err)
 			a.HandleOutput([]byte(`{"type":"agent_start"}`))
 			a.HandleOutput([]byte(tc.deltaEvent))
@@ -581,12 +581,12 @@ func TestPiFlushGenerationJSWhitespaceAndThinking(t *testing.T) {
 			if tc.wantUnproved {
 				assert.Empty(t, sink.NativeReplyTurns())
 				assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-					receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+					delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 				}, sink.NativeReplyRetirements())
 			} else {
 				assert.Equal(t, []agent.NativeReplyTurn{{
-					SessionID: receipt.SessionID, TurnID: receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-					Inputs: []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}},
+					SessionID: delivery.Receipt.SessionID, TurnID: delivery.Receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+					Inputs: []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}},
 				}}, sink.NativeReplyTurns())
 				assert.Empty(t, sink.NativeReplyRetirements())
 			}
@@ -616,7 +616,7 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 		a := newPiAgentWithSink(agent.NewProviderServices(sink))
 		a.sessionFile = "session"
 		setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-		receipt, err := a.SendInput(agent.Input{Text: "Make a plan"})
+		delivery, err := a.SendInput(agent.Input{Text: "Make a plan"})
 		require.NoError(t, err)
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		// Non-plan tool: start and end must both be excluded from NativeReplyTurn.Items.
@@ -629,10 +629,10 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 		a.HandleOutput(piSuccessfulReplyEnd)
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 
-		wantKey := "pi-reply:" + receipt.TurnID + ":2"
+		wantKey := "pi-reply:" + delivery.Receipt.TurnID + ":2"
 		assert.Equal(t, []agent.NativeReplyTurn{{
-			SessionID: receipt.SessionID, TurnID: receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-			Inputs: []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}},
+			SessionID: delivery.Receipt.SessionID, TurnID: delivery.Receipt.TurnID, Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
+			Inputs: []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}},
 			Items:  []agent.NativeReplyItem{{Ordinal: 2, MessageKey: wantKey}},
 		}}, sink.NativeReplyTurns())
 
@@ -641,8 +641,8 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 			if strings.Contains(string(msg.Content), `"toolCallId":"plan-1"`) && msg.Closing {
 				planEndCount++
 				assert.Equal(t, wantKey, msg.IdempotencyKey)
-				assert.Equal(t, receipt.SessionID, msg.AgentSessionID)
-				assert.Equal(t, receipt.TurnID, msg.NativeTurnID)
+				assert.Equal(t, delivery.Receipt.SessionID, msg.AgentSessionID)
+				assert.Equal(t, delivery.Receipt.TurnID, msg.NativeTurnID)
 			} else {
 				assert.Empty(t, msg.IdempotencyKey)
 			}
@@ -657,7 +657,7 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 		a := newPiAgentWithSink(agent.NewProviderServices(failing))
 		a.sessionFile = "session"
 		setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-		receipt, err := a.SendInput(agent.Input{Text: "Make a plan"})
+		delivery, err := a.SendInput(agent.Input{Text: "Make a plan"})
 		require.NoError(t, err)
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		a.HandleOutput([]byte(`{"type":"tool_execution_start","toolCallId":"plan-1","toolName":"plan_mode_complete","args":{"plan":"Step 1"}}`))
@@ -673,7 +673,7 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 		assert.Empty(t, base.NativeReplyTurns())
 		assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-			receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+			delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 		}, base.NativeReplyRetirements())
 	})
 }
@@ -688,7 +688,7 @@ func TestPiReplyAndStateRefreshHandleSessionRelocation(t *testing.T) {
 		a.sessionID = "sess-reloc"
 		a.sessionFile = "/orig/sess-reloc.jsonl"
 		setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
-		receipt, err := a.SendInput(agent.Input{Text: "Keep reply across move"})
+		delivery, err := a.SendInput(agent.Input{Text: "Keep reply across move"})
 		require.NoError(t, err)
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 
@@ -706,7 +706,7 @@ func TestPiReplyAndStateRefreshHandleSessionRelocation(t *testing.T) {
 		assert.Empty(t, sink.NativeReplyRetirements(), "relocated handle must not retire active reply as UNPROVED")
 		require.Len(t, sink.NativeReplyTurns(), 1)
 		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, sink.NativeReplyTurns()[0].Outcome)
-		assert.Equal(t, receipt.TurnID, sink.NativeReplyTurns()[0].TurnID)
+		assert.Equal(t, delivery.Receipt.TurnID, sink.NativeReplyTurns()[0].TurnID)
 	})
 
 	t.Run("refreshStateAfter publishes moved session handle to sink", func(t *testing.T) {

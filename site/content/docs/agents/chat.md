@@ -20,6 +20,12 @@ The composer is the message box below the chat. Type your message, and press `�
 - The composer formats Markdown while you type, such as `**bold**`, lists, and code blocks. `Enter` starts a new line. Commands and code, such as `cp ~/a ~/b` or `*.ts`, stay as you type them, and the agent receives exactly these characters.
 - To send with `Enter` alone, open the **+** menu of the composer and turn off **Send with ⌘⏎** (**Send with Ctrl+⏎** on Windows and Linux). [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) lists all keys of the composer.
 - A message that starts with `/` runs a command of the agent. Two commands work in every agent: `/clear` starts a new session in the same tab with an empty context, and `/compact` asks the agent to summarize the conversation to free context. The chat keeps the earlier messages.
+- Type `/`, `$` (for agents that use it, such as Codex), `@`, `:`, or `&` in the composer to open autocompletion for skills, workspace entities and files, emoji shortcodes, and Unicode characters. You can also press `⇧⌘P` / `Ctrl+Shift+P` and type `/` to find and prepare or run a skill from the command palette.
+- `@` finds a tab, a workspace, or a file by its name. After at least two characters, it also [searches](/docs/workspace/search/) the content of the artifacts, the shared memory, and the Automations on the Worker of the agent.
+- To insert an emoji, press `⇧⌘.` / `Ctrl+Shift+.` or choose **Insert Emoji** in the Command Palette. For a Unicode character, press `⌥⌘.` / `Ctrl+Alt+.` or choose **Insert Unicode Character**.
+- In a chat or agent draft, you can also select `/emoji` or `/unicode` from slash completion. If the agent supplies a skill with the same name, the skill takes precedence. Use the shortcut or the Command Palette command to open the picker.
+- Switch between **Emoji** and **Unicode** in the picker. Browse a category or search by name. For Unicode, you can also enter a code point such as `U+2192` or an entity such as `&middot;`. Click a result or press `Enter` to insert it at the cursor or replace the selection. The picker and emoji shortcode suggestions share your skin tone.
+- Typing a complete emoji shortcode such as `:laugh:` or a visible HTML character entity such as `&middot;` replaces it with the character automatically. Press `Backspace` once right after to restore the text you typed. You can turn this off in **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes**.
 
 You can also send a message while the agent works. [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/) explains when the agent reads it.
 
@@ -76,6 +82,8 @@ Point at a message or a tool call to see its buttons, or right-click it to open 
 - **Copy Markdown** copies the text of a message.
 - **Copy Raw JSON** copies the original data of the agent.
 
+Mention links (`@` files, tabs, branches, memory entries, artifacts, and skills) render as interactive chips in messages. Hover a chip to see its details, or click it to open that file, tab, memory entry, or skill details.
+
 To jump to a prompt or an error, see [Find a Place in a Long Chat](/docs/agents/transcript-navigation/).
 
 ### Images and diagrams
@@ -114,6 +122,16 @@ Some agents accept messages in the tab of a subagent. For the others, the tab is
 {{< screenshot src="composer-plus-menu" alt="The open plus menu of the composer with Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, the branch, Agent Info, Restart Agent, Smart permissions, Bypass permissions, and the switches Send with, Send and Steer, and Show Status Bar" caption="The + menu holds every setting of the agent." >}}
 
 The status bar below the composer shows the branch, the model, the effort, and the mode of the agent. Click one of them to change it. The **+** menu holds the same settings and all others, and it also works when **Show Status Bar** is off.
+
+You can also change a setting from the keyboard, in the composer of a chat or of an agent draft:
+
+- **Type the value.** `/opus`, `/xhigh`, or `/bypass` finds the option with this name. Press `Enter` to apply it.
+- **Type the setting first.** Type `/model`, `/effort`, or `/permissions`, and press `Enter` to open the list of its options. Continue to type to search the list, such as `/model opus`.
+- **Turn plan mode on or off** with `/plan`.
+
+The popup shows only the settings that the agent has. Some agents have other settings too, such as `/mode`. LeapMux removes the typed command and sends no message, and a prompt after the command stays. If the agent has its own command with the name of a setting that you can change, such as `/model`, LeapMux shows the setting instead.
+
+The [command palette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) finds the same settings.
 
 Most changes apply at once. For a few settings, LeapMux restarts the program of the agent, and the conversation continues.
 

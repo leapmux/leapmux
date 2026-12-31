@@ -1,17 +1,20 @@
 import type { Component } from 'solid-js'
 import type { SaveOutcome } from './useMemorySave'
-import { createSignal, createUniqueId, onMount, Show } from 'solid-js'
+import type { CompletionTargetContext } from '~/lib/completion/types'
+import { createSignal, createUniqueId, onMount, Show, useContext } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { Spinner } from '~/components/common/Spinner'
 import { textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { utf8ByteLength } from '~/lib/validate'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './memory.css'
-import { MemoryTextEditor } from './MemoryTextEditor'
+import { MemoryTextEditor, resolveMemoryCompletionTarget } from './MemoryTextEditor'
+import { MemoryViewContext } from './memoryView'
 import { useMemorySave } from './useMemorySave'
 
 export interface MemoryDraft {
@@ -39,17 +42,21 @@ export interface MemoryEntryFormProps {
   'onCancel': () => void
   /** Whether the form has a text that closing it would lose. */
   'onDirty': (dirty: boolean) => void
+  /** Optional target context for `@`/`:`/`&` completion. */
+  'completionTarget'?: (() => CompletionTargetContext) | undefined
   'data-testid'?: string
 }
 
 /** Edit one text of the memory. It is no `<form>`, because the memory view can stand beside one. */
 export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
+  const view = useContext(MemoryViewContext)
   const titleId = createUniqueId()
   const hasTitle = () => props.title !== undefined
   // oxlint-disable-next-line solid/reactivity -- The form keeps the text of the user when the entry changes.
   const [draft, setDraft] = createSignal<MemoryDraft>({ title: props.title ?? '', text: props.text })
   const { busy, refusal, pending, run, forget } = useMemorySave(() => props.what)
   let titleField: HTMLInputElement | undefined
+  const [titleFieldEl, setTitleFieldEl] = createSignal<HTMLInputElement | undefined>(undefined)
   let focusText: (() => void) | undefined
   let form!: HTMLDivElement
 
@@ -104,6 +111,19 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
     }
   }
 
+  const titleCompletion = useTextareaCompletion({
+    element: titleFieldEl,
+    value: () => draft().title,
+    setValue: title => edit({ title }),
+    config: () => (hasTitle() && !busy() && pending() === undefined
+      ? {
+          triggers: ['emoji', 'character'],
+          getTarget: () => resolveMemoryCompletionTarget(props.completionTarget?.(), view),
+          placement: 'below',
+        }
+      : undefined),
+  })
+
   onMount(() => {
     if (props.title === '')
       titleField?.focus()
@@ -116,7 +136,10 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
         <div>
           <label class={textLabel} for={titleId}>Title</label>
           <input
-            ref={titleField}
+            ref={(el) => {
+              titleField = el
+              setTitleFieldEl(el)
+            }}
             id={titleId}
             type="text"
             class={styles.field}
@@ -125,6 +148,7 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
             aria-invalid={titleTooLong()}
             onInput={e => edit({ title: e.currentTarget.value })}
           />
+          <titleCompletion.Popover />
           <Show when={titleTooLong()}>
             <div role="alert" class={errorText}>{`The title is longer than ${MEMORY_LIMITS.entryTitleMaxBytes} bytes.`}</div>
           </Show>
@@ -139,6 +163,7 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
         focusRef={(focus) => { focusText = focus }}
         onChange={text => edit({ text })}
         onSave={save}
+        {...(props.completionTarget !== undefined ? { completionTarget: props.completionTarget } : {})}
       />
       <Show when={refusal()}>
         {text => <NoticeBox warning>{text()}</NoticeBox>}

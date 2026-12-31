@@ -288,7 +288,8 @@ func (f *cleanupFixture) opensElsewhere(t *testing.T, caller channel.Caller, met
 	tabID := creationOfRequest(request).GetTabId()
 	require.Empty(t, callAs(t, f.d, caller, method, request))
 	awaitCreationRecovery(t, f.svc)
-	testutil.RequireEventually(t, func() bool {
+	// The start of the tab runs Git, for example to create its worktree.
+	testutil.RequireEventuallyWallClock(t, func() bool {
 		// The start of a terminal waits a moment for its size.
 		if wait, waits := f.clock.Peek(); waits && wait <= pendingResizeWaitCap {
 			_, advanced := f.clock.AdvanceNext()

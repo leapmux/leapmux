@@ -17,11 +17,11 @@ import { Icon } from '~/components/common/Icon'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
+import { selectionPathMention } from '~/components/common/selectionDestination'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatBytes } from '~/lib/formatBytes'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { isFilesystemRoot, parentDirectory, relativizePath } from '~/lib/paths'
-import { formatFileMention } from '~/lib/quoteUtils'
 
 /**
  * Shared file/dir actions context menu. Hosts the size/modified info block,
@@ -215,7 +215,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
                 ? props.path
                 : parentDirectory(props.path, props.flavor),
             }}
-            text={destination => formatFileMention(destination.formatSourcePath(props.path))}
+            text={destination => selectionPathMention(destination, props.isDir ? 'dir' : 'file', props.path, props.workerId)}
             testId={tid('mention-button')}
           />
         </Show>

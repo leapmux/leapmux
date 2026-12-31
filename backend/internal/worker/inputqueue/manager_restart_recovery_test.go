@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/stretchr/testify/assert"
@@ -570,7 +571,7 @@ func TestManagerManualRestartChild(t *testing.T) {
 	ctx := t.Context()
 	const id = "agent-1"
 	d := &childAdmissionDispatcher{steering: true}
-	d.policy.RowAtEcho = true
+	d.policy.Disposition = agent.InputPendingEcho
 	m := NewManager(store, d, &recordingObserver{})
 	defer m.StopAndWait()
 	_, _, err := store.TurnStarted(ctx, id, true)
@@ -856,7 +857,7 @@ func TestManagerManualRestartSettlesOnlyProvenEchoAttempt(t *testing.T) {
 			const id = "agent-1"
 			const input = "held"
 			d := &recordingDispatcher{steering: true}
-			d.policy.RowAtEcho = true
+			d.policy.Disposition = agent.InputPendingEcho
 			d.steerFail = &DeliveryError{Err: ErrChildRestartPending, Outcome: DispatchPending}
 			var restore func()
 			d.onSteer = func(DispatchItem) { restore = rejectRestartFinalization(t, store) }

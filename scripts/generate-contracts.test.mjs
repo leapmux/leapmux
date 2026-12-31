@@ -31,6 +31,7 @@ import {
   checkHeaders,
   checkListen,
   checkMemory,
+  checkMentions,
   checkPagination,
   checkProviderProtocol,
   checkProviderProtocolDependencies,
@@ -73,6 +74,7 @@ import {
   emitGoHeaders,
   emitGoListen,
   emitGoMemory,
+  emitGoMentions,
   emitGoPagination,
   emitGoProviderProtocol,
   emitGoProviders,
@@ -103,6 +105,7 @@ import {
   emitTsHeaders,
   emitTsListen,
   emitTsMemory,
+  emitTsMentions,
   emitTsPagination,
   emitTsProviderFrameKinds,
   emitTsProviderProtocol,
@@ -2426,6 +2429,7 @@ describe('generate', () => {
       'backend/generated/contracts/listen.go',
       'backend/generated/contracts/mcp-elicitation.go',
       'backend/generated/contracts/memory.go',
+      'backend/generated/contracts/mentions.go',
       'backend/generated/contracts/muse-protocol.go',
       'backend/generated/contracts/ohmypi-protocol.go',
       'backend/generated/contracts/opencode-native-protocol.go',
@@ -2486,6 +2490,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/listen.ts',
       'frontend/src/generated/contracts/mcp-elicitation.ts',
       'frontend/src/generated/contracts/memory.ts',
+      'frontend/src/generated/contracts/mentions.ts',
       'frontend/src/generated/contracts/muse-protocol.ts',
       'frontend/src/generated/contracts/ohmypi-protocol.ts',
       'frontend/src/generated/contracts/opencode-native-protocol.ts',
@@ -5420,5 +5425,32 @@ describe('background task role capabilities', () => {
     const malformed = fixture()
     malformed.roles.ChildTask.countsAsTask = 'true'
     expect(() => checkBackgroundTaskRoles(malformed, members)).toThrow('must be boolean')
+  })
+})
+
+describe('checkMentions / emitGoMentions / emitTsMentions', () => {
+  const MENTIONS = readContract('mentions')
+
+  it('accepts the shipped contract and emits valid Go and TypeScript', () => {
+    expect(() => checkMentions(MENTIONS)).not.toThrow()
+    const go = emitGoMentions(MENTIONS)
+    const ts = emitTsMentions(MENTIONS)
+    expect(go).toContain('MentionScheme')
+    expect(go).toContain('MentionAllowedParams')
+    expect(go).toContain('MentionNeutralizedLabelChars')
+    expect(ts).toContain('export const MENTION_SCHEME = "leapmux:" as const')
+    expect(ts).toContain('export type MentionKind = typeof MENTION_KINDS[number]')
+    expect(ts).toContain('export const MENTION_ALLOWED_PARAMS')
+  })
+
+  it('rejects a pathBearingKinds entry outside kinds or mismatched allowedParams', () => {
+    expectContractError(
+      () => checkMentions({ ...MENTIONS, pathBearingKinds: ['unknown'] }),
+      'is not in kinds',
+    )
+    expectContractError(
+      () => checkMentions({ ...MENTIONS, allowedParams: { ...MENTIONS.allowedParams, unknown: [] } }),
+      'matches no entry in kinds',
+    )
   })
 })

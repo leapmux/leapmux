@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
+source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -17,6 +17,12 @@ Der Composer ist das Nachrichtenfeld unter dem Chat. Geben Sie Ihre Nachricht ei
 - Der Composer formatiert Markdown während der Eingabe, zum Beispiel `**bold**`, Listen und Codeblöcke. `Enter` beginnt eine neue Zeile. Befehle und Code, zum Beispiel `cp ~/a ~/b` oder `*.ts`, bleiben so, wie Sie sie eingeben, und der Agent erhält genau diese Zeichen.
 - Wenn Sie mit `Enter` allein senden möchten, öffnen Sie das Menü **+** des Composers und schalten Sie **Send with ⌘⏎** aus (**Send with Ctrl+⏎** unter Windows und Linux). Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tastenkombinationen des Composers auf.
 - Eine Nachricht, die mit `/` beginnt, führt einen Befehl des Agents aus. Zwei Befehle funktionieren bei jedem Agent: `/clear` startet im selben Tab eine neue Sitzung mit leerem Kontext, und `/compact` weist den Agent an, die Unterhaltung zusammenzufassen, um Kontext freizugeben. Die früheren Nachrichten bleiben im Chat erhalten.
+- Geben Sie `/`, `$` (bei Agents, die es verwenden, zum Beispiel Codex), `@`, `:` oder `&` im Composer ein, um die Autovervollständigung für Skills, Workspace-Elemente und Dateien, Emoji-Shortcodes und Unicode-Zeichen zu öffnen. Sie können auch `⇧⌘P` / `Ctrl+Shift+P` drücken und `/` eingeben, um in der Befehlspalette einen Skill zu suchen und vorzubereiten oder auszuführen.
+- `@` findet einen Tab, einen Workspace oder eine Datei anhand des Namens. Ab zwei Zeichen [durchsucht](/docs/workspace/search/) es auch den Inhalt der Artefakte, des gemeinsamen Gedächtnisses und der Automatisierungen auf dem Worker des Agents.
+- Um ein Emoji einzufügen, drücken Sie `⇧⌘.` / `Ctrl+Shift+.` oder wählen Sie in der Befehlspalette **Insert Emoji** aus. Für ein Unicode-Zeichen drücken Sie `⌥⌘.` / `Ctrl+Alt+.` oder wählen **Insert Unicode Character** aus.
+- In einem Chat oder einem Agent-Entwurf können Sie auch `/emoji` oder `/unicode` aus den Vorschlägen für Slash-Befehle auswählen. Wenn der Agent einen gleichnamigen Skill anbietet, hat der Skill Vorrang. Öffnen Sie die Zeichenauswahl dann mit dem Tastenkürzel oder dem Befehl in der Befehlspalette.
+- Wechseln Sie in der Zeichenauswahl zwischen **Emoji** und **Unicode**. Durchsuchen Sie eine Kategorie oder suchen Sie nach einem Namen. Bei Unicode können Sie auch einen Codepunkt wie `U+2192` oder eine HTML-Zeichenentität wie `&middot;` eingeben. Klicken Sie auf einen Treffer oder drücken Sie `Enter`, um das Zeichen an der Cursorposition einzufügen oder den markierten Text zu ersetzen. Der gewählte Hautton gilt sowohl für die Zeichenauswahl als auch für die Vorschläge zu Emoji-Shortcodes.
+- Wenn Sie einen vollständigen Emoji-Shortcode wie `:laugh:` oder eine sichtbare HTML-Zeichenentität wie `&middot;` eingeben, ersetzt der Composer die Eingabe automatisch durch das entsprechende Zeichen. Drücken Sie unmittelbar danach einmal `Backspace`, um den eingegebenen Text wiederherzustellen. Sie können das unter **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes** ausschalten.
 
 Sie können auch eine Nachricht senden, während der Agent arbeitet. Die Seite [Nachrichten einreihen, planen und zum Nachsteuern nutzen](/docs/agents/input-queue/) erklärt, wann der Agent sie liest.
 
@@ -73,6 +79,8 @@ Zeigen Sie auf eine Nachricht oder einen Tool-Aufruf, um die Schaltflächen daf�
 - **Copy Markdown** kopiert den Text einer Nachricht.
 - **Copy Raw JSON** kopiert die Originaldaten des Agents.
 
+Erwähnungslinks (`@`-Dateien, Tabs, Branches, Einträge des gemeinsamen Gedächtnisses, Artefakte und Skills) erscheinen in Nachrichten als interaktive Chips. Zeigen Sie auf einen Chip, um seine Details zu sehen, oder klicken Sie darauf, um diese Datei, diesen Tab, diesen Eintrag im gemeinsamen Gedächtnis oder die Skill-Details zu öffnen.
+
 Wie Sie zu einem Prompt oder einem Fehler springen, beschreibt die Seite [Eine Stelle in einem langen Chat finden](/docs/agents/transcript-navigation/).
 
 ### Bilder und Diagramme {#images-and-diagrams}
@@ -107,6 +115,16 @@ Einige Agents nehmen im Tab eines Subagents Nachrichten an. Bei den anderen ist 
 {{< screenshot src="composer-plus-menu" alt="Das geöffnete Plus-Menü des Composers mit Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, dem Branch, Agent Info, Restart Agent, Smart permissions, Bypass permissions und den Schaltern Send with, Send and Steer und Show Status Bar" caption="Das Menü + enthält jede Einstellung des Agents." >}}
 
 Die Statusleiste unter dem Composer zeigt den Branch, das Modell, den Denkaufwand und den Modus des Agents. Klicken Sie auf eine dieser Angaben, um sie zu ändern. Das Menü **+** enthält dieselben Einstellungen und alle weiteren, und es funktioniert auch, wenn **Show Status Bar** ausgeschaltet ist.
+
+Sie können eine Einstellung auch über die Tastatur ändern, im Composer eines Chats oder eines Agent-Entwurfs:
+
+- **Geben Sie den Wert ein.** `/opus`, `/xhigh` oder `/bypass` findet die Option mit diesem Namen. Drücken Sie `Enter`, um sie anzuwenden.
+- **Geben Sie zuerst die Einstellung ein.** Geben Sie `/model`, `/effort` oder `/permissions` ein und drücken Sie `Enter`, um die Liste ihrer Optionen zu öffnen. Geben Sie weitere Zeichen ein, um die Liste zu durchsuchen, zum Beispiel `/model opus`.
+- **Schalten Sie den Plan-Modus ein oder aus**, indem Sie `/plan` eingeben.
+
+Das Popup zeigt nur die Einstellungen, die der Agent hat. Einige Agents haben auch andere Einstellungen, zum Beispiel `/mode`. LeapMux entfernt den eingegebenen Befehl und sendet keine Nachricht, und ein Prompt nach dem Befehl bleibt erhalten. Wenn der Agent einen eigenen Befehl mit dem Namen einer Einstellung hat, die Sie ändern können, zum Beispiel `/model`, zeigt LeapMux stattdessen die Einstellung.
+
+Die [Befehlspalette](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette) findet dieselben Einstellungen.
 
 Die meisten Änderungen gelten sofort. Bei einigen wenigen Einstellungen startet LeapMux das Programm des Agents neu, und die Unterhaltung geht weiter.
 

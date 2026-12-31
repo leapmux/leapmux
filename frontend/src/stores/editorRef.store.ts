@@ -1,13 +1,23 @@
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import { createStore, reconcile } from 'solid-js/store'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
 
-export type EditorInsertMode = 'block' | 'inline'
+export type EditorInsertMode = 'block' | 'inline' | 'prepend'
+
+export type EditorComposerMode = 'message' | 'control' | 'queue-edit'
 
 export interface EditorRef {
   get: () => string
   set: (value: string) => boolean | void
   focus: () => void
-  insert: (text: string) => void
+  insert: (text: string) => boolean | void
+  /** Prepend text at document start while preserving existing draft content. */
+  prepend?: (text: string) => boolean | void
+  /** Current composer mode so callers never mutate an active control prompt or queue edit. */
+  composerMode?: () => EditorComposerMode
+  openCharacterPicker?: (mode: PickerMode) => void
+  /** Open the read-only side-question popover for this agent when eligible. */
+  openSideQuestion?: (question?: string) => void
   /**
    * Whether this composer accepts input at all. A thunk, not a boolean: a
    * subagent tab starts out on its provider plugin's guess and flips once the
@@ -28,10 +38,13 @@ const registry = new Map<string, EditorRef>()
 const [registryVersions, setRegistryVersions] = createStore<Record<string, number>>({})
 /** Pending inserts to flush when an editor ref is registered. */
 const pendingInserts = new Map<string, PendingInsert[]>()
+/** Pending side-question opens to flush when an editor ref is registered. */
+const pendingSideQuestions = new Map<string, string>()
 
 // The text belongs to an editor of the account.
 onAccountDataDeleted(() => {
   pendingInserts.clear()
+  pendingSideQuestions.clear()
   setRegistryVersions(reconcile({}))
 })
 
@@ -66,10 +79,22 @@ function guarded(ref: EditorRef): EditorRef {
     focus: ref.focus,
     writable: ref.writable,
     set: value => ref.writable() && ref.set(value),
-    insert: (text) => {
-      if (ref.writable())
-        ref.insert(text)
-    },
+    insert: text => ref.writable() && ref.insert(text),
+    ...(ref.prepend
+      ? {
+          prepend: (text: string) => ref.writable() && ref.prepend?.(text),
+        }
+      : {}),
+    ...(ref.composerMode ? { composerMode: ref.composerMode } : {}),
+    ...(ref.openCharacterPicker
+      ? {
+          openCharacterPicker: (mode: PickerMode) => {
+            if (ref.writable())
+              ref.openCharacterPicker?.(mode)
+          },
+        }
+      : {}),
+    ...(ref.openSideQuestion ? { openSideQuestion: ref.openSideQuestion } : {}),
   }
 }
 
@@ -82,6 +107,18 @@ export function computeSeparator(current: string, mode: EditorInsertMode): strin
   return current.endsWith('\n')
     ? ''
     : ' '
+}
+
+export function prependEditorText(prefix: string, current: string): string {
+  return prefix + computePrependSeparator(prefix, current) + current
+}
+
+function computePrependSeparator(prefix: string, current: string): string {
+  if (!current)
+    return ''
+  if (prefix.endsWith(' ') || prefix.endsWith('\n') || /^\s/.test(current))
+    return ''
+  return ' '
 }
 
 export function registerEditorRef(agentId: string, ref: EditorRef): () => void {
@@ -98,23 +135,29 @@ export function registerEditorRef(agentId: string, ref: EditorRef): () => void {
   // Registration publishes a fully restored draft. Apply its queued text
   // before a control prompt, queue edit, or tab change can replace that draft.
   const pending = pendingInserts.get(agentId)
-  if (!pending)
-    return release
-  pendingInserts.delete(agentId)
-  if (!editor.writable()) {
-    for (const { options } of pending)
-      options.onDropped?.('read-only')
-    return release
+  if (pending) {
+    pendingInserts.delete(agentId)
+    if (!editor.writable()) {
+      for (const { options } of pending)
+        options.onDropped?.('read-only')
+    }
+    else {
+      const accepted = pending.filter(({ options }) => {
+        if (options.canInsert?.() !== false)
+          return true
+        options.onDropped?.('unavailable')
+        return false
+      })
+      if (accepted.length > 0 && !applyPendingToDraft(editor, accepted)) {
+        for (const { options } of accepted)
+          options.onDropped?.('unavailable')
+      }
+    }
   }
-  const accepted = pending.filter(({ options }) => {
-    if (options.canInsert?.() !== false)
-      return true
-    options.onDropped?.('unavailable')
-    return false
-  })
-  if (accepted.length > 0 && !appendToDraft(editor, accepted)) {
-    for (const { options } of accepted)
-      options.onDropped?.('unavailable')
+  const pendingSideQuestion = pendingSideQuestions.get(agentId)
+  if (pendingSideQuestion !== undefined && editor.openSideQuestion) {
+    pendingSideQuestions.delete(agentId)
+    editor.openSideQuestion(pendingSideQuestion)
   }
   return release
 }
@@ -158,19 +201,72 @@ export function insertIntoAgentEditor(
     pendingInserts.set(agentId, pending)
     return 'queued'
   }
-  return appendToDraft(ref, [
+  if (!ref.writable())
+    return 'refused'
+  if (mode === 'inline') {
+    if (ref.insert(text) === false)
+      return 'refused'
+    if (ref.writable())
+      ref.focus()
+    return 'inserted'
+  }
+  if (mode === 'prepend') {
+    if (ref.prepend) {
+      if (ref.prepend(text) === false)
+        return 'refused'
+      if (ref.writable())
+        ref.focus()
+      return 'inserted'
+    }
+    return applyPendingToDraft(ref, [{ text, mode }])
+      ? 'inserted'
+      : 'refused'
+  }
+  return applyPendingToDraft(ref, [
     { text, mode },
   ])
     ? 'inserted'
     : 'refused'
 }
 
-function appendToDraft(ref: EditorRef, inserts: readonly Pick<PendingInsert, 'text' | 'mode'>[]): boolean {
+/** Prepend text (such as a skill's leading token) at the start of an agent's composer draft. */
+export function prependToAgentEditor(
+  agentId: string,
+  text: string,
+  options: InsertOptions = {},
+): InsertOutcome {
+  return insertIntoAgentEditor(agentId, text, 'prepend', {
+    ...options,
+    canInsert: () => (getEditorRef(agentId)?.composerMode?.() ?? 'message') === 'message' && options.canInsert?.() !== false,
+  })
+}
+
+/**
+ * Open the read-only side-question popover for `agentId`, queueing the request
+ * until the target editor mounts when the tab is currently unmounted.
+ */
+export function openAgentSideQuestion(agentId: string, question = ''): boolean {
+  const ref = registry.get(agentId)
+  if (ref !== undefined) {
+    if (!ref.openSideQuestion)
+      return false
+    ref.openSideQuestion(question)
+    return true
+  }
+  pendingSideQuestions.set(agentId, question)
+  return true
+}
+
+function applyPendingToDraft(ref: EditorRef, inserts: readonly Pick<PendingInsert, 'text' | 'mode'>[]): boolean {
   if (!ref.writable())
     return false
   let draft = ref.get()
-  for (const { text, mode } of inserts)
-    draft += computeSeparator(draft, mode) + text
+  for (const { text, mode } of inserts) {
+    if (mode === 'prepend')
+      draft = prependEditorText(text, draft)
+    else
+      draft += computeSeparator(draft, mode) + text
+  }
   if (ref.set(draft) === false)
     return false
   if (ref.writable())

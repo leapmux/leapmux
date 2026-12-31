@@ -57,7 +57,7 @@ func TestPendingInputReadinessResumesAutomaticDispatch(t *testing.T) {
 					}
 					return DispatchResult{}, &DeliveryError{Err: agent.ErrInputPending, Outcome: DispatchPending}
 				}
-				return DispatchResult{StartsTurn: true}, nil
+				return DispatchResult{Disposition: agent.InputStartedTurn}, nil
 			}
 			manager = NewManager(store, dispatcher, &recordingObserver{})
 			t.Cleanup(manager.StopAndWait)

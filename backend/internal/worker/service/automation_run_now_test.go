@@ -8,10 +8,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/automation/stored"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -320,4 +322,69 @@ func mustMarshal(t *testing.T, message proto.Message) []byte {
 	encoded, err := proto.Marshal(message)
 	require.NoError(t, err)
 	return encoded
+}
+
+func TestRefuseOwnCommand_ProviderAwareAndFailClosed(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	seedAgent(t, svc, "agent-1")
+	own := agentTabCaller("agent-1")
+
+	assertPermissionDenied := func(t *testing.T, err error, msg string) {
+		t.Helper()
+		require.Error(t, err, msg)
+		var statusErr *rpcStatusError
+		require.ErrorAs(t, err, &statusErr, msg)
+		assert.Equal(t, codes.PermissionDenied, statusErr.code, msg)
+		assert.Contains(t, err.Error(), msgCommand, msg)
+	}
+
+	assertPermissionDenied(t, svc.refuseOwnCommand(t.Context(), own, "agent-1", "/apps/web:deploy prod"), "claude self qualified command")
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), own, "agent-1", "/etc/hosts has a typo"))
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), own, "agent-1", "/clear"))
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), own, "agent-1", "/compact"))
+	assert.NoError(t, svc.refuseOwnCommand(t.Context(), userCaller(), "agent-1", "/apps/web:deploy prod"))
+
+	for _, running := range []bool{false, true} {
+		stateLabel := "stopped"
+		if running {
+			stateLabel = "running"
+		}
+		selfID := "codex-self-" + stateLabel
+		openerID := "codex-opener-" + stateLabel
+		for _, id := range []string{selfID, openerID} {
+			require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+				ID:            id,
+				WorkingDir:    t.TempDir(),
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			}))
+			if running {
+				svc.Agents.PutAgentForTest(id, agenttest.NewRunningAgent(id))
+			}
+		}
+
+		codexSelf := tabCaller(selfID, codexAgent(selfID))
+		childOfOpener := tabCaller("child-"+stateLabel, claudeAgent("child-"+stateLabel), codexAgent(openerID))
+		for _, tc := range []struct {
+			label    string
+			caller   channel.Caller
+			targetID string
+		}{
+			{label: stateLabel + " codex self", caller: codexSelf, targetID: selfID},
+			{label: stateLabel + " codex opener", caller: childOfOpener, targetID: openerID},
+		} {
+			assertPermissionDenied(t, svc.refuseOwnCommand(t.Context(), tc.caller, tc.targetID, "$review src/"), tc.label+" $review")
+			assertPermissionDenied(t, svc.refuseOwnCommand(t.Context(), tc.caller, tc.targetID, "/apps/web:deploy prod"), tc.label+" qualified command")
+			assert.NoError(t, svc.refuseOwnCommand(t.Context(), tc.caller, tc.targetID, "Fix the failing unit test"), tc.label+" ordinary prose")
+			assert.NoError(t, svc.refuseOwnCommand(t.Context(), tc.caller, tc.targetID, "$100 budget"), tc.label+" currency text")
+			assert.NoError(t, svc.refuseOwnCommand(t.Context(), tc.caller, tc.targetID, "/etc/hosts has a typo"), tc.label+" posix path")
+			assert.NoError(t, svc.refuseOwnCommand(t.Context(), tc.caller, tc.targetID, "/clear"), tc.label+" /clear")
+			assert.NoError(t, svc.refuseOwnCommand(t.Context(), tc.caller, tc.targetID, "/compact"), tc.label+" /compact")
+		}
+		assert.NoError(t, svc.refuseOwnCommand(t.Context(), userCaller(), selfID, "$review src/"))
+		assert.NoError(t, svc.refuseOwnCommand(t.Context(), agentTabCaller("unrelated-agent"), selfID, "$review src/"))
+	}
+
+	// Unknown agent lookup fails closed for an agent caller.
+	assert.Error(t, svc.refuseOwnCommand(t.Context(), own, "missing-agent", "/review"))
 }

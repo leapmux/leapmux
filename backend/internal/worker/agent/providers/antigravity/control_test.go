@@ -549,7 +549,7 @@ func TestAntigravityRetireControlClearsPendingPublicationAndSteerBindingOwners(t
 		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning, TrajectoryID: "trajectory"})
 		steer, err := a.SteerInput(agent.SteerRequest{Content: "revised"})
 		require.NoError(t, err)
-		feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 3, []int{1}, replyInputStep(steer.InputID, "execution")))
+		feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 3, []int{1}, replyInputStep(steer.Receipt.InputID, "execution")))
 		permission := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","metadata":{"executionId":"execution"},"requestedInteraction":{"permission":{"resource":{"action":"command","target":"printf ready"}}}}`)
 		step, err := decodeStep(permission)
 		require.NoError(t, err)
@@ -590,7 +590,7 @@ func TestAntigravityRetireControlClearsPendingPublicationAndSteerBindingOwners(t
 		feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning, TrajectoryID: "trajectory"})
 		steer, err := a.SteerInput(agent.SteerRequest{Content: "revised"})
 		require.NoError(t, err)
-		feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 3, []int{1}, replyInputStep(steer.InputID, "execution")))
+		feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 3, []int{1}, replyInputStep(steer.Receipt.InputID, "execution")))
 		permission := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","metadata":{"executionId":"execution"},"requestedInteraction":{"permission":{"resource":{"action":"command","target":"printf ready"}}}}`)
 		step, err := decodeStep(permission)
 		require.NoError(t, err)
@@ -645,7 +645,7 @@ func TestAntigravitySteerBindingRecoversViaBackgroundOutputQueueTimer(t *testing
 	feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning, TrajectoryID: "trajectory"})
 	steer, err := a.SteerInput(agent.SteerRequest{Content: "revised"})
 	require.NoError(t, err)
-	feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 3, []int{1}, replyInputStep(steer.InputID, "execution")))
+	feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 3, []int{1}, replyInputStep(steer.Receipt.InputID, "execution")))
 	permission := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","metadata":{"executionId":"execution"},"requestedInteraction":{"permission":{"resource":{"action":"command","target":"printf ready"}}}}`)
 	feedUpdate(t, a, inputReplyUpdate(cascadeStatusRunning, "trajectory", 3, []int{2}, permission))
 	require.Equal(t, int32(1), spy.publishCount.Load())
@@ -660,7 +660,7 @@ func TestAntigravitySteerBindingRecoversViaBackgroundOutputQueueTimer(t *testing
 
 	assert.Equal(t, int32(1), spy.publishCount.Load(), "background retry must not republish the control")
 	assert.Equal(t, "antigravity:cascade:trajectory:2", binding.RequestID)
-	assert.Equal(t, []string{steer.InputID}, binding.InputIDs)
+	assert.Equal(t, []string{steer.Receipt.InputID}, binding.InputIDs)
 	assert.False(t, queue.HasPending())
 }
 

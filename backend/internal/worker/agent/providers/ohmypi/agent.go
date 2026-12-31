@@ -13,7 +13,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -128,12 +127,15 @@ type Agent struct {
 	// turnGeneration advances when a new turn opens. A run can continue an open turn.
 	turnGeneration uint64
 
-	replyPrompts     map[string]*ompReplyPrompt
-	replyAwaiting    *ompReplyPrompt
-	replyOutput      *ompReplyPrompt
-	steerBridge      ompSteerBridge
-	steerBridgeReady bool
-	identifiedSteers map[string]agent.SteerResolution
+	replyPrompts      map[string]*ompReplyPrompt
+	replyAwaiting     *ompReplyPrompt
+	replyOutput       *ompReplyPrompt
+	steerBridge       ompSteerBridge
+	steerBridgeReady  bool
+	identifiedSteers  map[string]agent.SteerResolution
+	liveCommands      []agent.CommandEntry
+	liveCommandsReady bool
+	liveCommandsRev   uint64
 
 	usage usageState
 
@@ -195,14 +197,14 @@ func (a *Agent) rootConversation() *conversation {
 }
 
 // SendInput starts a turn with one user message.
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, providerkit.JoinInertMemory(input, memory.AnyReference), input.Attachments, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(nil, a.formatInputContent(input), input.Attachments, nil))
 }
 
 // SendInputForSession starts a turn with one user message, when the session it
 // states is still the current one.
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, providerkit.JoinInertMemory(input, memory.AnyReference), input.Attachments, nil)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(&sessionID, a.formatInputContent(input), input.Attachments, nil))
 }
 
 // SupportsSteering always reports true. omp accepts a steering message during any
@@ -211,13 +213,13 @@ func (a *Agent) SupportsSteering() bool { return true }
 
 // SteerInput adds a message to the running turn. omp checks for steering between
 // tool calls, and it moves a long `bash` call to the background to take it.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	_, err := a.sendInput(nil, providerkit.JoinInertMemory(request.Input(), memory.AnyReference), request.Attachments, &request)
-	return agent.NativeInputReceipt{}, err
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	_, err := a.sendInput(nil, a.formatInputContent(request.Input()), request.Attachments, &request)
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
-// SteerRowAtEcho places a steer at the native user echo or a confirmed local command result.
-func (*Agent) SteerRowAtEcho() bool { return true }
+// SteerDisposition places a steer at the native user echo or a confirmed local command result.
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd keeps a late accepted steer for the next native run.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }

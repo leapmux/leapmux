@@ -104,7 +104,7 @@ describe('WorkerContextMenu', () => {
       'Deregister…',
     ])
     screen.getByTestId('worker-mention-button').click()
-    expect(insert).toHaveBeenCalledExactlyOnceWith('Worker test\\_name', 'inline')
+    expect(insert).toHaveBeenCalledExactlyOnceWith('[Worker test_name](leapmux:worker/test_name)', 'inline')
   })
 
   it('places Check Agents and Developer Tools directly below Mention in Chat and above SSH and tunnel items', async () => {

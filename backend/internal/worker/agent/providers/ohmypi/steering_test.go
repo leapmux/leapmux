@@ -17,7 +17,7 @@ func TestSteerDeclaresRowAtEchoAndSurvival(t *testing.T) {
 	a := &Agent{}
 	echo, ok := any(a).(agent.SteerEchoReporter)
 	require.True(t, ok)
-	assert.True(t, echo.SteerRowAtEcho())
+	assert.Equal(t, agent.InputPendingEcho, echo.SteerDisposition())
 	survivor, ok := any(a).(agent.SteerSurvivor)
 	require.True(t, ok)
 	assert.True(t, survivor.SteerSurvivesTurnEnd())
@@ -256,7 +256,7 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 			InputID:   "steer-align",
 			AttemptID: "att-align",
 			Outcome:   agent.SteerOutcomeEchoed,
-			Receipt:   agent.NativeInputReceipt{SessionID: "active-id", InputID: "k-align", TurnID: lead.TurnID},
+			Receipt:   agent.NativeInputReceipt{SessionID: "active-id", InputID: "k-align", TurnID: lead.Receipt.TurnID},
 		}}, r.sink.SteerResolutions())
 	})
 
@@ -285,13 +285,13 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 					if unproved {
 						assert.Empty(t, r.sink.NativeReplyTurns())
 						assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-							lead: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+							lead.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 						}, r.sink.NativeReplyRetirements())
 					} else {
 						turns := r.sink.NativeReplyTurns()
 						require.Len(t, turns, 1)
 						assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, turns[0].Outcome)
-						assert.Equal(t, lead.TurnID, turns[0].TurnID)
+						assert.Equal(t, lead.Receipt.TurnID, turns[0].TurnID)
 						assert.Empty(t, r.sink.NativeReplyRetirements())
 					}
 				})

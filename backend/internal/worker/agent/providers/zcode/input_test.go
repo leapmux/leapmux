@@ -67,10 +67,10 @@ func TestZCodeSendInput_PreservesNativeEventsBeforeTheSenderResumes(t *testing.T
 					}
 					return len(raw), nil
 				})))
-				receipt, err := a.SendInput(agent.Input{Text: "hello"})
+				delivery, err := a.SendInput(agent.Input{Text: "hello"})
 				require.NoError(t, err)
-				require.Equal(t, "sess-1", receipt.SessionID)
-				require.Equal(t, <-wireInputID, receipt.InputID)
+				require.Equal(t, "sess-1", delivery.Receipt.SessionID)
+				require.Equal(t, <-wireInputID, delivery.Receipt.InputID)
 				if !completed {
 					a.Mu.Lock()
 					owner := a.turns["native-turn"]
@@ -85,11 +85,11 @@ func TestZCodeSendInput_PreservesNativeEventsBeforeTheSenderResumes(t *testing.T
 				for _, row := range sink.Messages() {
 					if _, text, _, ok := agenttest.DecodeAssembledMessage(row.Content); ok {
 						texts = append(texts, text)
-						assert.Equal(t, receipt.InputID, row.NativeInputID)
+						assert.Equal(t, delivery.Receipt.InputID, row.NativeInputID)
 					}
 					if row.TurnEnd {
 						ends++
-						assert.Equal(t, receipt.InputID, row.NativeInputID)
+						assert.Equal(t, delivery.Receipt.InputID, row.NativeInputID)
 						assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, row.InputTurnOutcome)
 					}
 				}

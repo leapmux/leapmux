@@ -116,6 +116,12 @@ export interface BrowserPreferences {
    */
   monoFontOverride?: { enabled: boolean, fonts: string[] }
   /**
+   * Whether closing-delimiter auto-replace is enabled for emoji shortcodes
+   * (`:laugh:` -> `😆`) and visible HTML5 named entities (`&middot;` -> `·`).
+   * Default on (true).
+   */
+  autoReplaceShortcodes?: boolean
+  /**
    * Whether to reveal the saved file in the OS file manager (Finder /
    * Explorer / Files) after a successful download. Only applies in
    * desktop mode; ignored in the browser. Defaults to true — set to

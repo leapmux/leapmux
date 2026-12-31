@@ -37,6 +37,7 @@ import {
 import { createStableContext } from '~/lib/createStableContext'
 import { DEFAULT_FILE_SORT_ORDER, makeFileComparator } from '~/lib/fileSort'
 import { cancelIdle, requestIdle } from '~/lib/idleCallback'
+import { formatPathMentionMarkdown, MENTION_DRAG_MIME } from '~/lib/mentions/mentionUri'
 import { basename, detectFlavor, isFilesystemRoot } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -776,6 +777,15 @@ const TreeNode: Component<{
         tabIndex={tree.tabStopPath() === props.node.path
           ? 0
           : -1}
+        draggable={true}
+        onDragStart={(e) => {
+          const md = formatPathMentionMarkdown(props.node.isDir ? 'dir' : 'file', props.node.path, tree.rootPath, {
+            worker: tree.workerId,
+            dir: tree.rootPath.replace(/\\/g, '/'),
+          })
+          e.dataTransfer?.setData(MENTION_DRAG_MIME, md)
+          e.dataTransfer?.setData('text/plain', md)
+        }}
         onFocus={() => tree.noteRowFocus(props.node.path)}
         onClick={toggle}
       >

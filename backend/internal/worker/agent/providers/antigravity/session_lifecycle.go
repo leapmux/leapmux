@@ -29,19 +29,19 @@ const (
 	deliverSteer
 )
 
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, providerkit.JoinMemory(input), input.Attachments, deliverPrompt)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(nil, input, deliverPrompt))
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, providerkit.JoinMemory(input), input.Attachments, deliverPrompt)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(&sessionID, input, deliverPrompt))
 }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, providerkit.JoinMemory(request.Input()), request.Attachments, deliverSteer)
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputAdmitted.WithReceipt(a.sendInput(nil, request.Input(), deliverSteer))
 }
 
-func (a *Agent) sendInput(expected *string, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendInput(expected *string, input agent.Input, delivery cascadeInputDelivery) (agent.NativeInputReceipt, error) {
 	a.Mu.Lock()
 	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
 		a.Mu.Unlock()
@@ -52,16 +52,16 @@ func (a *Agent) sendInput(expected *string, content string, attachments []*leapm
 	if root == nil {
 		return agent.NativeInputReceipt{}, fmt.Errorf("agent has no Antigravity session")
 	}
-	return a.sendToState(root, content, attachments, delivery, true)
+	return a.sendToState(root, input, delivery, true)
 }
 
-func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	receipt, err := a.sendChild(childKey, input.Content, input.Attachments, deliverPrompt)
-	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
+	return agent.InputStartedTurn.WithReceipt(receipt, err)
 }
 
-func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.sendChild(childKey, request.Content, request.Attachments, deliverSteer)
+func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputAdmitted.WithReceipt(a.sendChild(childKey, request.Content, request.Attachments, deliverSteer))
 }
 
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy { return agent.SteerPolicy{} }
@@ -87,7 +87,7 @@ func (a *Agent) sendChild(childKey, content string, attachments []*leapmuxv1.Att
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	return a.sendToState(state, content, attachments, delivery, false)
+	return a.sendToState(state, agent.Input{Text: content, Attachments: attachments}, delivery, false)
 }
 
 // reopenClosedChild restarts the stream of a closed child once done, the
@@ -129,11 +129,12 @@ func (a *Agent) reopenChildLocked(state *cascadeState, completed chan struct{}) 
 	return reopen, nil
 }
 
-func (a *Agent) sendToState(state *cascadeState, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, allowSlash bool) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendToState(state *cascadeState, input agent.Input, delivery cascadeInputDelivery, allowSlash bool) (agent.NativeInputReceipt, error) {
 	var command json.RawMessage
+	content := input.Text
 	a.Mu.Lock()
-	retry := allowSlash && a.slashDiscoveryFailed && state == a.root
 	needsCommands := strings.HasPrefix(content, "/") || delivery == deliverPrompt && a.swarm && a.mode != contracts.AntigravityModePlan
+	retry := allowSlash && state == a.root && (a.slashDiscoveryFailed || (!a.slashCommandsReady && len(a.slashCommands) == 0 && strings.HasPrefix(content, "/")))
 	a.Mu.Unlock()
 	if retry {
 		if needsCommands {
@@ -146,16 +147,23 @@ func (a *Agent) sendToState(state *cascadeState, content string, attachments []*
 	if allowSlash {
 		if info, rest, matched := a.slashCommand(content); matched {
 			command, content = info, rest
+		} else if strings.HasPrefix(content, "/") {
+			if token, _, ok := agent.LeadingSlashCommand(content); ok {
+				if _, wasSeen := a.seenSlashCommands[token]; wasSeen {
+					a.Mu.Unlock()
+					return agent.NativeInputReceipt{}, fmt.Errorf("antigravity command /%s is no longer available", token)
+				}
+			}
 		}
 	}
 	a.Mu.Unlock()
-	return a.sendToStateCommand(state, content, attachments, delivery, command)
+	return a.sendToStateCommand(state, content, input.Memory, input.Attachments, delivery, command)
 }
 
 // sendToStateCommand sends a message to the cascade. command is the info
 // object of the slash command that the message runs, or nil for none. A
 // message that runs a command gets no input receipt.
-func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, command json.RawMessage) (agent.NativeInputReceipt, error) {
+func (a *Agent) sendToStateCommand(state *cascadeState, content, memory string, attachments []*leapmuxv1.Attachment, delivery cascadeInputDelivery, command json.RawMessage) (agent.NativeInputReceipt, error) {
 	auto, policyErr := a.lockCascadePolicy()
 	if a.StoppedLocked() {
 		a.Mu.Unlock()
@@ -206,7 +214,7 @@ func (a *Agent) sendToStateCommand(state *cascadeState, content string, attachme
 			return agent.NativeInputReceipt{}, err
 		}
 	}
-	items, media, err := a.buildMessageItems(content, attachments, effective)
+	items, media, err := a.buildMessageItems(content, memory, attachments, effective)
 	if err != nil {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, err
@@ -276,7 +284,7 @@ func (a *Agent) CompactContext() error {
 	}
 	command := a.systemSlashCommandInfoLocked(antigravityCompactCommand)
 	a.Mu.Unlock()
-	_, err := a.sendToStateCommand(root, "", nil, deliverPrompt, command)
+	_, err := a.sendToStateCommand(root, "", "", nil, deliverPrompt, command)
 	return err
 }
 

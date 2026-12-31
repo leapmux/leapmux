@@ -68,7 +68,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
 
 afterEach(cleanup)
 
-function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string }, multiTile = false) {
+function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string, initialPrompt?: string }, multiTile = false) {
   const [ready, setReady] = createSignal(true)
   const [visible, setVisible] = createSignal(true)
   const stores = createTestTabStores('ws-test')
@@ -2026,5 +2026,50 @@ describe('launcher lifetime', () => {
     )
     expect(welcomeHeading).toHaveClass(launcherCss.headingRow)
     expect(welcomeHeading).not.toHaveClass(srOnly)
+  }))
+
+  it('prepends a prepared skill into a mounted standard agent draft while preserving existing prompt text', () => withTestLayoutBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const { draft, launcher } = setup('agent', true, [], undefined, true, { initialPrompt: 'check billing' })
+    const editor = await waitForPromptEditor()
+    expect(editor.textContent).toContain('check billing')
+    expect(launcher.prependDraftPrompt(draft.id, '/review ')).toBe(true)
+    expect(draft.forms.agent.prompt).toBe('/review check billing')
+    await waitFor(() => expect(editor.textContent).toContain('/review check billing'))
+  }))
+
+  it('prepends a prepared skill into a mounted Fork agent draft through ForkLaunchFields writePromptRef', () => withTestLayoutBridge(async () => {
+    const source = {
+      type: TabType.AGENT,
+      id: 'fork-source-prepend',
+      title: 'Source agent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    } as const
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using _source = vi.spyOn(workerAgent, 'listAgents').mockResolvedValue(create(ListAgentsResponseSchema, {
+      agents: [
+        {
+          id: source.id,
+          workerId: source.workerId,
+          agentProvider: source.agentProvider,
+          status: source.agentStatus,
+          activityState: AgentActivityState.IDLE,
+          supportsFork: true,
+        },
+      ],
+    }))
+    const { draft, launcher } = setup('agent', true, [source], undefined, true, { forkId: source.id, initialPrompt: 'focus on retries' })
+    const editor = await waitForPromptEditor()
+    expect(editor.textContent).toContain('focus on retries')
+    expect(launcher.prependDraftPrompt(draft.id, '$deploy ')).toBe(true)
+    expect(draft.forms.agent.prompt).toBe('$deploy focus on retries')
+    await waitFor(() => expect(editor.textContent).toContain('$deploy focus on retries'))
   }))
 })

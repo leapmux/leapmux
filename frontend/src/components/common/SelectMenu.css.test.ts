@@ -39,6 +39,15 @@ describe('SelectMenu styles', () => {
     expect(chipBlock).toMatch(/['"]?maxWidth['"]?:/)
   })
 
+  it('lets a hint fill the space between a protected label and the trailing detail', () => {
+    const tag = extractStyleCallBlock(dropdownCssSource, 'itemTag')
+    expect(tag).not.toContain('maxWidth')
+    expect(tag).toMatch(/minWidth:\s*0/)
+    expect(tag).toMatch(/flexShrink:\s*1/)
+    for (const part of ['taggedLabel', 'itemRight'])
+      expect(extractStyleCallBlock(dropdownCssSource, part)).toMatch(/flexShrink:\s*0/)
+  })
+
   it('raises the search input font size to 16px on narrow screens to prevent iOS Safari auto-zoom', () => {
     const block = extractStyleCallBlock(dropdownCssSource, 'menuSearchInput')
     expect(block).toMatch(/['"]?fontSize['"]?:\s*'var\(--text-chrome\)'/)

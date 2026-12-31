@@ -530,6 +530,10 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 			case "session.eventLog.releaseInterest":
 				releasedInterests++
 				value = map[string]any{"released": true}
+			case "session.commands.list":
+				if raw := os.Getenv("LEAPMUX_TEST_COPILOT_COMMANDS_LIST"); raw != "" {
+					value = json.RawMessage(raw)
+				}
 			case "session.commands.invoke":
 				value = invokeFakeCopilotCommand(t, request.Params, &goal)
 			case "session.autopilotObjective.getState":

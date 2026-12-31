@@ -7,7 +7,10 @@ import type { PromptAccess } from './useMemoryTask'
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AvailableOptionGroup, PermissionPreset, PermissionPresetKind, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MemoryRoleView, RoleFile } from '~/generated/proto/leapmux/v1/memory_pb'
+import type { AgentSettingsSnapshot, GetAgentSettings } from '~/lib/completion/agentSettings'
+import type { CompletionConfig, CompletionTargetContext, CompletionTriggerKind } from '~/lib/completion/types'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { NormalizedLaunchDefault } from '~/stores/accountStore.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import { clone, create } from '@bufbuild/protobuf'
@@ -17,8 +20,10 @@ import { composerAttachments } from '~/components/chat/AttachmentStrip.css'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { openAgentRequestOptions, pluginFor, providerFor } from '~/components/chat/providers/registry'
 import { resolveStartupOptionValues } from '~/components/chat/providers/startupOptions'
+import { PERMISSION_PRESET_SPECS, permissionPresetsFromProto } from '~/components/chat/providerSettings'
 import { OPTION_ID_EFFORT, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
+import { showInfoToast } from '~/components/common/Toast'
 import { machineName } from '~/components/memory/memoryNames'
 import { isRepositoryRole, isRoleGone, manageRoles, offersRoles } from '~/components/memory/roleMenu'
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
@@ -37,6 +42,7 @@ import { AgentProvider, RoleAgentSchema } from '~/generated/proto/leapmux/v1/age
 import { createSessionIdState } from '~/hooks/createSessionIdState'
 import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelection'
 import { GitMode } from '~/hooks/useGitModeState'
+import { loadAgentCommands } from '~/lib/completion/sources/skillSource'
 import { formatErrorMessage } from '~/lib/errors'
 import { resolveInstalledDefaultProvider } from '~/lib/launchDefaults'
 import { touchRecentLauncherModel } from '~/lib/mruAgentProviders'
@@ -308,8 +314,11 @@ export interface AgentLaunchFieldsProps {
   editorDisabled?: boolean | undefined
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
+  /** Gets the reader of the draft's settings, and undefined when the form unmounts. */
+  settingsRef?: ((settings: GetAgentSettings | undefined) => void) | undefined
+  characterPickerRef?: ((open: ((mode: PickerMode) => void) | undefined) => void) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
-  writePromptRef?: ((write: ((markdown: string) => void) | undefined) => void) | undefined
+  writePromptRef?: ((write: ((markdown: string) => boolean | void) | undefined, read?: () => string) => void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   submitBackgroundRef?: ((submit: (() => void) | undefined) => void) | undefined
   refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
@@ -982,6 +991,8 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     readPrompt = undefined
     writePrompt = undefined
     focusPrompt = undefined
+    props.characterPickerRef?.(undefined)
+    props.settingsRef?.(undefined)
     props.focusPromptRef?.(undefined)
     props.writePromptRef?.(undefined)
   })
@@ -1037,6 +1048,76 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     ? 'Enter'
     : '$mod+Enter')
   const sendHintTooltip = () => formatLauncherSendHint(enterSends())
+
+  const isAutomationSurface = () => props.enterMode === 'new-line' || props.roleMode === 'automation'
+
+  const applyDraftSetting: AgentSettingsSnapshot['applySetting'] = ({ sets, permissionPreset }) => {
+    const kind = PERMISSION_PRESET_SPECS.find(spec => spec.kind === permissionPreset)?.protoKind
+    const preset = kind === undefined ? undefined : permissionPresets().find(candidate => candidate.kind === kind)
+    if (preset) {
+      handleApplyPermissionPreset(preset)
+      return
+    }
+    const provider = agentProvider()
+    for (const [id, value] of Object.entries(sets)) {
+      // The model menu also records the recent model, so the same handler serves both.
+      if (id === OPTION_ID_MODEL && provider !== undefined)
+        handleSelectProviderModel(provider, value)
+      else
+        handleOptionChange(id, value)
+    }
+  }
+
+  const draftSettings = (): AgentSettingsSnapshot => ({
+    targetId: `draft:${launch.draft.id}`,
+    provider: agentProvider(),
+    optionGroups: projectedOptionGroups(),
+    optionValues: effectiveOptionValues(),
+    permissionPresets: permissionPresetsFromProto(permissionPresets()),
+    disabledReason: submitting.loading() ? 'Launching agent…' : undefined,
+    applySetting: applyDraftSetting,
+    onFeedback: showInfoToast,
+  })
+  createEffect(() => {
+    props.settingsRef?.(isAutomationSurface() ? undefined : draftSettings)
+  })
+
+  const launcherCompletionTarget = createMemo<CompletionTargetContext>(() => ({
+    workerId: worker.workerId() || undefined,
+    provider: agentProvider(),
+    workingDir: launch.draft.scratch ? '' : (worker.workingDir() || undefined),
+    additionalDirs: [...form.additionalDirs],
+    workspaceId: launch.draft.workspaceId || undefined,
+    workerOnline: worker.isWorkerOnline(),
+    isDraft: true,
+    allowClientBuiltins: false,
+    supportsCharacterPicker: !isAutomationSurface() && !submitting.loading(),
+    getAgentSettings: isAutomationSurface() ? undefined : draftSettings,
+  }))
+
+  const launcherCompletion = createMemo<CompletionConfig>(() => {
+    const triggers: CompletionTriggerKind[] = isAutomationSurface()
+      ? ['mention', 'emoji', 'character']
+      : ['skill', 'mention', 'emoji', 'character']
+    return {
+      triggers,
+      getTarget: launcherCompletionTarget,
+      placement: isAutomationSurface() ? 'above' : 'below',
+    }
+  })
+
+  // Prefetch draft skills on the launcher surface whenever target Worker, provider,
+  // or directory changes so provider trigger prefixes (e.g., `$`) stay current.
+  createEffect(() => {
+    if (isAutomationSurface())
+      return
+    const target = launcherCompletionTarget()
+    if (!target.workerId || target.workerOnline === false || target.provider === undefined)
+      return
+    const abort = new AbortController()
+    onCleanup(() => abort.abort())
+    void loadAgentCommands(target, { signal: abort.signal }).catch(() => {})
+  })
 
   const optionsPanelId = createUniqueId()
   const memoryAdviceId = createUniqueId()
@@ -1188,6 +1269,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         </Show>
         <MarkdownEditor
           surface={props.enterMode === 'new-line' ? 'automation' : 'launcher'}
+          completion={launcherCompletion()}
           ariaLabel={props.editorLabel ?? 'Agent prompt'}
           disabled={props.editorDisabled ?? false}
           ariaInvalid={props.editorInvalid ?? false}
@@ -1283,6 +1365,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             ),
           }}
           imperative={{
+            characterPickerRef: open => props.characterPickerRef?.(open),
             contentRef: (get, set) => {
               readPrompt = get
               writePrompt = set
@@ -1293,7 +1376,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                   syncPrompt()
                 },
               })
-              props.writePromptRef?.(set)
+              props.writePromptRef?.(set, get)
             },
             focusRef: (focus) => {
               focusPrompt = focus

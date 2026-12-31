@@ -50,13 +50,13 @@ func newNativeRestartProbeAgent(id string) *nativeRestartProbeAgent {
 
 func (a *nativeRestartProbeAgent) AgentID() string { return a.id }
 
-func (a *nativeRestartProbeAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *nativeRestartProbeAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	content := input.Text
 	a.sent <- content
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
-func (a *nativeRestartProbeAgent) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *nativeRestartProbeAgent) SendInputForSession(_ string, input agent.Input) (agent.InputDelivery, error) {
 	return a.SendInput(agent.Input{Text: input.Text, Attachments: input.Attachments})
 }
 

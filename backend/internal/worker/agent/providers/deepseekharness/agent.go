@@ -12,7 +12,6 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -140,25 +139,24 @@ func newAgent(sink agent.ProviderServices, workingDir string) *Agent {
 	}
 }
 
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput("", providerkit.JoinMemory(input), input.Attachments, nil, true)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput("", input, nil, true))
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	content, attachments := providerkit.JoinMemory(input), input.Attachments
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
 	if sessionID == "" {
-		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		return agent.InputDelivery{}, agent.ErrInputSessionChanged
 	}
-	return a.sendInput(sessionID, content, attachments, nil, true)
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(sessionID, input, nil, true))
 }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	_, err := a.sendInput("", providerkit.JoinMemory(request.Input()), request.Attachments, &request, request.AttemptID != "")
-	return agent.NativeInputReceipt{}, err
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	_, err := a.sendInput("", request.Input(), &request, request.AttemptID != "")
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
-// SteerRowAtEcho waits for the native event that identifies the consuming turn.
-func (*Agent) SteerRowAtEcho() bool { return true }
+// SteerDisposition waits for the native event that identifies the consuming turn.
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd prevents the queue from resending an input that the native inbox retains.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
@@ -171,8 +169,8 @@ func (a *Agent) SupportsSteering() bool {
 
 // sendInput sends one prompt to the native Session. steer is the Worker's
 // request when the prompt steers the running turn, and nil when the prompt
-// starts a turn. content and attachments are the request's own for a steer.
-func (a *Agent) sendInput(expected, content string, attachments []*leapmuxv1.Attachment, steer *agent.SteerRequest, trackReply bool) (agent.NativeInputReceipt, error) {
+// starts a turn.
+func (a *Agent) sendInput(expected string, input agent.Input, steer *agent.SteerRequest, trackReply bool) (agent.NativeInputReceipt, error) {
 	var inputReceipt agent.NativeInputReceipt
 	delivery := "queue"
 	if steer != nil {
@@ -208,8 +206,8 @@ func (a *Agent) sendInput(expected, content string, attachments []*leapmuxv1.Att
 		return inputReceipt, agent.ErrNoActiveTurn
 	}
 	a.Mu.Unlock()
-	if len(attachments) == 0 {
-		handled, err := a.userCommand(sessionID, content)
+	if len(input.Attachments) == 0 {
+		handled, err := a.userCommand(sessionID, input.Text)
 		if handled || err != nil {
 			if err == nil && steer != nil && steer.AttemptID != "" {
 				// A local command can finish without submitting a native prompt.
@@ -221,7 +219,11 @@ func (a *Agent) sendInput(expected, content string, attachments []*leapmuxv1.Att
 			return inputReceipt, err
 		}
 	}
-	parts, err := a.promptParts(sessionID, content, attachments)
+	content := providerkit.JoinMemory(input)
+	if input.Memory != "" && agent.DefaultIsCommandText(input.Text, nil) {
+		content = providerkit.AppendMemory(input)
+	}
+	parts, err := a.promptParts(sessionID, content, input.Attachments)
 	if err != nil {
 		return inputReceipt, err
 	}

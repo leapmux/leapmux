@@ -61,8 +61,6 @@ var codexOptedOutNotificationMethods = []string{
 	codexMethodThreadEnvironmentConnected,
 	// A remote environment. LeapMux runs local processes.
 	codexMethodThreadEnvironmentDisconnected,
-	// Skill discovery state has no transcript row and no session state.
-	contracts.CodexMethodSkillsChanged,
 	// Remote-control transport state does not describe the LeapMux session.
 	contracts.CodexMethodRemoteControlStatusChanged,
 	// A hook start has no outcome and no content.
@@ -231,6 +229,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// none; it reports the configured level that the response stated, or the model's
 	// default when no configuration sets one, as the observed level only.
 	a.publishSettings()
+	a.refreshSkillsCatalog()
 	if opts.Session.IsResume() || opts.Session.IsFork() {
 		// A resumed or forked thread has a cost before its first turn.
 		a.refreshThreadCost()

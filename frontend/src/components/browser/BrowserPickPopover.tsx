@@ -13,7 +13,9 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { Spinner } from '~/components/common/Spinner'
 import { Tooltip } from '~/components/common/Tooltip'
 import { clamp } from '~/lib/clamp'
+import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
+import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { BrowserBindMenu } from './BrowserBindMenu'
 import * as styles from './BrowserPane.css'
 
@@ -111,6 +113,7 @@ export interface BrowserPickPopoverProps {
 export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) => {
   let popover!: HTMLElement
   let note!: HTMLTextAreaElement
+  const [noteEl, setNoteEl] = createSignal<HTMLTextAreaElement | undefined>(undefined)
   const [place, setPlace] = createSignal({ left: GAP_PX, top: GAP_PX })
   const [noteText, setNoteText] = createSignal('')
   // The agent that the user chose here. Until the user chooses, the popover
@@ -120,10 +123,11 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
   const [savingCrop, setSavingCrop] = createSignal(false)
   const sending = () => pendingMode() !== undefined
 
-  const liveAgentId = (id: string) => props.directory.agents().some(agent => agent.id === id)
-    ? id
-    : ''
-  const agentId = () => liveAgentId(chosen() ?? props.boundAgentId)
+  const selectedAgent = createMemo(() => {
+    const id = chosen() ?? props.boundAgentId
+    return id ? props.directory.agents().find(agent => agent.id === id) : undefined
+  })
+  const agentId = () => selectedAgent()?.id ?? ''
   const working = () => agentId() !== '' && props.directory.isWorking(agentId())
   const canSteer = () => agentId() !== '' && props.directory.canSteer(agentId())
   const showRunningActions = () => {
@@ -181,6 +185,26 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
     note.focus({ preventScroll: true })
   })
 
+  const noteCompletion = useTextareaCompletion({
+    element: noteEl,
+    value: noteText,
+    setValue: setNoteText,
+    config: () => ({
+      triggers: ['mention', 'emoji', 'character'],
+      getTarget: () => {
+        const target = selectedAgent()
+        return {
+          workerId: target?.workerId || undefined,
+          agentId: target?.id || undefined,
+          workingDir: target?.workingDir || undefined,
+          additionalDirs: target?.additionalDirs,
+          workspaceId: target?.workspaceId || undefined,
+        }
+      },
+      placement: 'above',
+    }),
+  })
+
   const archivedReason = () => (props.archived
     ? ARCHIVED_REASON
     : undefined)
@@ -202,7 +226,7 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
       style={{ left: `${place().left}px`, top: `${place().top}px` }}
       onKeyDown={(e) => {
         // A menu inside the popover handles its own Escape first and stops it.
-        if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing)
+        if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || hasOpenMenuPopover())
           return
         e.preventDefault()
         e.stopPropagation()
@@ -271,7 +295,10 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
         )}
       </Show>
       <textarea
-        ref={note}
+        ref={(el) => {
+          note = el
+          setNoteEl(el)
+        }}
         class={styles.pickNote}
         aria-label="Note to the agent"
         placeholder="Ask about this element or describe a change…"
@@ -279,6 +306,7 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
         value={noteText()}
         onInput={e => setNoteText(e.currentTarget.value)}
       />
+      <noteCompletion.Popover />
       <div class={styles.pickActions}>
         <BrowserBindMenu
           selectedAgentId={agentId()}

@@ -33,20 +33,20 @@ type sendInputCall struct {
 	attachments int
 }
 
-func (s *steerableStub) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (s *steerableStub) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	s.sendInputCalls = append(s.sendInputCalls, sendInputCall{
 		childKey:    childKey,
 		content:     input.Content,
 		attachments: len(input.Attachments),
 	})
-	return agent.ChildInputResult{StartsTurn: true}, s.sendInputErr
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, s.sendInputErr
 }
 
-func (s *steerableStub) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (s *steerableStub) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	s.steerInputCalls = append(s.steerInputCalls, sendInputCall{
 		childKey: childKey, content: request.Content, attachments: len(request.Attachments),
 	})
-	return agent.NativeInputReceipt{}, s.sendInputErr
+	return agent.InputDelivery{}, s.sendInputErr
 }
 
 func (*steerableStub) ChildSteerPolicy() agent.SteerPolicy { return agent.SteerPolicy{} }
@@ -118,9 +118,9 @@ func TestManager_SteerChildInputDispatch(t *testing.T) {
 	st := &steerableStub{}
 	m.PutAgentForTest("root", st)
 
-	receipt, err := m.SteerChildInput("root", "child-1", agent.SteerRequest{InputID: "input-1", Content: "guide"})
+	delivery, err := m.SteerChildInput("root", "child-1", agent.SteerRequest{InputID: "input-1", Content: "guide"})
 	require.NoError(t, err)
-	assert.Empty(t, receipt)
+	assert.Empty(t, delivery.Receipt)
 	require.Len(t, st.steerInputCalls, 1)
 	assert.Equal(t, "child-1", st.steerInputCalls[0].childKey)
 	assert.Equal(t, "guide", st.steerInputCalls[0].content)
@@ -132,9 +132,9 @@ func TestManager_SteerChildInputRejectsEmptyInputID(t *testing.T) {
 	provider := &echoChildSteerer{}
 	m.PutAgentForTest("owner", provider)
 
-	receipt, err := m.SteerChildInput("owner", "child-key", agent.SteerRequest{Content: "guide"})
+	delivery, err := m.SteerChildInput("owner", "child-key", agent.SteerRequest{Content: "guide"})
 	require.Error(t, err)
-	assert.Empty(t, receipt)
+	assert.Empty(t, delivery.Receipt)
 	assert.Empty(t, provider.childKey)
 	assert.Empty(t, provider.steerInputCalls)
 }
@@ -145,13 +145,13 @@ type echoChildSteerer struct {
 	request  agent.SteerRequest
 }
 
-func (s *echoChildSteerer) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (s *echoChildSteerer) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	s.childKey, s.request = childKey, request
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 }
 
 func (*echoChildSteerer) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 
 func TestManagerChildEchoKeepsTheDispatchIdentity(t *testing.T) {
@@ -159,12 +159,12 @@ func TestManagerChildEchoKeepsTheDispatchIdentity(t *testing.T) {
 	m := agent.NewManager(testRegistry, nil)
 	provider := &echoChildSteerer{}
 	m.PutAgentForTest("owner", provider)
-	assert.Equal(t, agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}, m.ChildSteerPolicy("owner"))
+	assert.Equal(t, agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}, m.ChildSteerPolicy("owner"))
 	assert.Empty(t, m.SteerPolicy("owner"))
 	request := agent.SteerRequest{InputID: "input", AttemptID: "dispatch", Content: "Guide the child."}
-	receipt, err := m.SteerChildInput("owner", "child-key", request)
+	delivery, err := m.SteerChildInput("owner", "child-key", request)
 	require.NoError(t, err)
-	assert.Empty(t, receipt)
+	assert.Empty(t, delivery.Receipt)
 	assert.Equal(t, "child-key", provider.childKey)
 	assert.Equal(t, request, provider.request)
 	assert.Empty(t, provider.steerInputCalls)

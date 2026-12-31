@@ -32,6 +32,10 @@ func (a *Agent) applyEvent(event gatewayEvent) {
 		a.noteSessionsChanged(event.Payload)
 		return
 	}
+	if event.SessionID == "" && isHermesSkillsChangedEvent(event.Type) {
+		a.work.Run("commands", a.refreshCommandsCatalog)
+		return
+	}
 	if !a.acceptEvent(event) {
 		return
 	}

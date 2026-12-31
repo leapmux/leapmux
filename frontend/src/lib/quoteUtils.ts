@@ -6,6 +6,7 @@ import {
   LOCAL_LINK_ATTRIBUTE,
 } from './localLinks'
 import { dropNeedlessEscapes } from './markdownEscapes'
+import { MENTION_CHIP_ATTRIBUTE, MENTION_HREF_ATTRIBUTE } from './mentions/mentionUri'
 import { diffSelectionRuns } from './selectionDiff'
 import {
   composedContains,
@@ -400,6 +401,11 @@ export function nodeToMarkdown(node: Node): string {
         const alt = el.getAttribute(LOCAL_IMAGE_ALT_ATTRIBUTE) ?? ''
         return `![${alt}](${localImage})`
       }
+      const mentionHref = el.hasAttribute(MENTION_CHIP_ATTRIBUTE)
+        ? el.getAttribute(MENTION_HREF_ATTRIBUTE)
+        : null
+      if (mentionHref)
+        return `[${childMd()}](${mentionHref})`
       const localLink = el.getAttribute(LOCAL_LINK_ATTRIBUTE)
       if (localLink)
         return `[${childMd()}](${localLink})`

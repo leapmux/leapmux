@@ -259,10 +259,10 @@ func (r *copilotPlanRuntime) ClearContext(string) (string, error) {
 	return "copilot-session-2", nil
 }
 
-func (r *copilotPlanRuntime) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (r *copilotPlanRuntime) SendInputForSession(_ string, input agent.Input) (agent.InputDelivery, error) {
 	text := input.Text
 	r.input <- text
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
 func (r *copilotPlanRuntime) recordedCalls() []string {

@@ -1,6 +1,7 @@
 import type { AgentCreationSubmission } from './useTabCreation'
 import type { AgentLaunchChoices, AgentLaunchFieldsProps, LaunchPart } from '~/components/shell/AgentLaunchFields'
 import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { ListAgentCommandsRequest } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
@@ -12,9 +13,25 @@ import { RESUME_SESSION_LABEL } from '~/components/shell/resumeSession'
 import { setupPanel } from '~/components/shell/WorkerLaunchPanel.css'
 import { usePreferences } from '~/context/PreferencesContext'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
-import { AgentProvider, AvailableAgentProviderSchema, AvailableOptionGroupSchema, AvailableOptionSchema, DefaultPermission, ListAvailableProvidersResponseSchema, PermissionPresetKind, RefreshProviderOptionCatalogResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentProvider,
+  AvailableAgentProviderSchema,
+  AvailableOptionGroupSchema,
+  AvailableOptionSchema,
+  DefaultPermission,
+  ListAgentCommandsResponseSchema,
+  ListAvailableProvidersResponseSchema,
+  PermissionPresetKind,
+  RefreshProviderOptionCatalogResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GitMode } from '~/hooks/useGitModeState'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { getRecentLauncherModels, touchMruProvider } from '~/lib/mruAgentProviders'
 import { createDraftTabStore, isDraftDirty } from '~/stores/draftTabs.store'
 import { provideMemory } from '~/stores/memory.store'
@@ -2123,5 +2140,121 @@ describe('AgentLaunchFields in another form', () => {
     expect(onCreate).not.toHaveBeenCalled()
     fireEvent.keyDown(editor, { key: 'Enter', keyCode: 13, ctrlKey: true, bubbles: true, cancelable: true })
     await waitFor(() => expect(onCreate).toHaveBeenCalledOnce())
+  })
+})
+
+describe('AgentLaunchFields completion', () => {
+  afterEach(() => {
+    resetSkillSourceCacheForTests()
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async workerId => availableProvidersResponse([
+      workerId === 'w-1'
+        ? AgentProvider.CLAUDE_CODE
+        : AgentProvider.CODEX,
+    ]))
+  })
+
+  it('refreshes predicted draft skills when switching provider or working directory and omits /btw', async () => {
+    vi.mocked(workerAgent.listAvailableProviders).mockImplementation(async () => availableProvidersResponse([
+      AgentProvider.CLAUDE_CODE,
+      AgentProvider.CODEX,
+    ]))
+    const listCommandsRpc = vi.fn(async (_workerId: string, req: ListAgentCommandsRequest) => {
+      const draft = req.target.case === 'draft' ? req.target.value : undefined
+      const providerTag = draft?.provider === AgentProvider.CODEX ? 'codex' : 'claude'
+      const dirTag = draft?.workingDir === '/repo-b' ? 'repo-b' : 'repo-a'
+      const skillName = `${providerTag}-${dirTag}`
+      return create(ListAgentCommandsResponseSchema, {
+        commands: [
+          create(AgentCommandSchema, {
+            name: skillName,
+            description: `Skill for ${skillName}`,
+            kind: AgentCommandKind.SKILL,
+            source: AgentCommandSource.PROJECT,
+            leadingText: `/${skillName} `,
+            inlineText: draft?.provider === AgentProvider.CODEX ? `$${skillName} ` : '',
+            availability: AgentCommandAvailability.AVAILABLE,
+            userInvocable: true,
+          }),
+        ],
+        origin: AgentCommandOrigin.PREDICTED,
+        triggerPrefixes: draft?.provider === AgentProvider.CODEX ? ['/', '$'] : ['/'],
+        revision: 0n,
+      })
+    })
+    resetSkillSourceCacheForTests(listCommandsRpc)
+
+    const launch = testLaunch('agent', 'w-1', '/repo-a')
+    renderDialog(undefined, launch)
+
+    // Initial prefetch targets Claude Code + /repo-a.
+    await waitFor(() => expect(listCommandsRpc).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      target: {
+        case: 'draft',
+        value: expect.objectContaining({
+          provider: AgentProvider.CLAUDE_CODE,
+          workingDir: '/repo-a',
+        }),
+      },
+    })))
+
+    const editorHost = await screen.findByTestId('launcher-editor')
+    const pm = await waitFor(() => {
+      const el = editorHost.querySelector<HTMLElement>('.ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+    const pasteText = (text: string) => {
+      pm.focus()
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          getData: (mime: string) => (mime === 'text/plain' ? text : ''),
+          items: [],
+          files: [],
+          types: ['text/plain'],
+        },
+      })
+      pm.dispatchEvent(event)
+    }
+
+    pasteText('/')
+    expect(await screen.findByRole('option', { name: /\/claude-repo-a/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /\/btw/ })).toBeNull()
+
+    // Switching provider to Codex refreshes draft skills for Codex + /repo-a (still omitting /btw).
+    fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+    fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
+    await waitFor(() => expect(listCommandsRpc).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      target: {
+        case: 'draft',
+        value: expect.objectContaining({
+          provider: AgentProvider.CODEX,
+          workingDir: '/repo-a',
+        }),
+      },
+    })))
+    // Retrigger `/` to inspect refreshed options.
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    pasteText('cod')
+    expect(await screen.findByRole('option', { name: /\/codex-repo-a/ })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: /\/btw/ })).toBeNull()
+
+    // Switching working directory to /repo-b refreshes draft skills for Codex + /repo-b.
+    fireEvent.click(screen.getByTestId('choose-primary'))
+    const dirInput = screen.getByPlaceholderText('Enter path…')
+    fireEvent.input(dirInput, { target: { value: '/repo-b' } })
+    fireEvent.keyDown(dirInput, { key: 'Enter' })
+    fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
+    await waitFor(() => expect(listCommandsRpc).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      target: {
+        case: 'draft',
+        value: expect.objectContaining({
+          provider: AgentProvider.CODEX,
+          workingDir: '/repo-b',
+        }),
+      },
+    })))
+    pasteText('ex')
+    expect(await screen.findByRole('option', { name: /\/codex-repo-b/ })).toBeInTheDocument()
   })
 })

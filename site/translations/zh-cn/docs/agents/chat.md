@@ -3,7 +3,7 @@ title: "与智能体聊天"
 description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
 type: docs
 weight: 2
-source_blob: aa46b3370789f25e6ecf7c1436cdf7640c56d102
+source_blob: 1c2da3d54896765678fe3840716166f7d6f1a2ac
 ---
 
 本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
@@ -17,6 +17,12 @@ composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter`
 - composer 会在您输入时即时应用 Markdown 格式，例如 `**bold**`、列表和代码块。按 `Enter` 可换行。`cp ~/a ~/b` 或 `*.ts` 等命令和代码会保持您输入时的原样，智能体收到的字符也完全相同。
 - 如果希望只按 `Enter` 就能发送，请打开 composer 的 **+** 菜单，关闭 **Send with ⌘⏎**（在 Windows 和 Linux 上为 **Send with Ctrl+⏎**）。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了 composer 的所有按键。
 - 以 `/` 开头的消息会运行智能体的命令。有两个命令适用于所有智能体：`/clear` 在同一标签页中启动上下文为空的新会话，`/compact` 让智能体总结对话以释放上下文。聊天中仍会保留之前的消息。
+- 在 composer 中输入 `/`、`$`（适用于使用该符号的智能体，例如 Codex）、`@`、`:` 或 `&`，可以打开自动补全，用于查找技能、工作空间中的实体和文件、表情符号短代码以及 Unicode 字符。也可以按 `⇧⌘P` / `Ctrl+Shift+P` 并输入 `/`，从命令面板中查找并准备或运行技能。
+- `@` 按名称查找标签页、工作空间或文件。输入至少两个字符后，还会[搜索](/docs/workspace/search/)智能体所在 Worker 上的 artifact、共享记忆和自动化的内容。
+- 要插入表情符号，按 `⇧⌘.` / `Ctrl+Shift+.`，或在命令面板中选择 **Insert Emoji**。要插入 Unicode 字符，按 `⌥⌘.` / `Ctrl+Alt+.`，或选择 **Insert Unicode Character**。
+- 在聊天或智能体草稿中，也可以从斜杠命令的补全列表中选择 `/emoji` 或 `/unicode`。如果智能体提供了同名技能，则该技能优先。此时可使用快捷键或命令面板中的命令打开选择器。
+- 在选择器中，可以在 **Emoji** 和 **Unicode** 之间切换，按类别浏览或按名称搜索。搜索 Unicode 字符时，还可以输入码点（例如 `U+2192`）或字符实体（例如 `&middot;`）。点击一项结果或按 `Enter`，即可在光标处插入该字符或替换选中的内容。选择器和表情符号短代码建议共用同一肤色设置。
+- 输入完整的表情符号短代码（例如 `:laugh:`）或可见的 HTML 字符实体（例如 `&middot;`）时，会自动替换为对应字符。随后立即按一次 `Backspace`，即可恢复您输入的文本。可以在 **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes** 中关闭此功能。
 
 智能体工作时，也可以发送消息。[消息排队、定时发送与引导智能体](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
 
@@ -73,6 +79,8 @@ LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中�
 - **Copy Markdown** 复制消息的文本。
 - **Copy Raw JSON** 复制智能体的原始数据。
 
+提及链接（`@` 文件、标签页、分支、记忆条目、artifact 和技能）会在消息中渲染为交互式标签。将指针悬停在标签上可查看详情，点击即可打开对应的文件、标签页、记忆条目或技能详情。
+
 如需跳转到某条提示词或某个错误，请参阅[在长聊天中定位](/docs/agents/transcript-navigation/)。
 
 ### 图片与示意图 {#images-and-diagrams}
@@ -107,6 +115,16 @@ LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/` 中�
 {{< screenshot src="composer-plus-menu" alt="composer 打开的加号菜单，其中有 Attach File、Model、Effort、Extended Thinking、Fast Mode、Output Style、Permission Mode、分支、Agent Info、Restart Agent、Smart permissions、Bypass permissions，以及 Send with、Send and Steer 和 Show Status Bar 开关" caption="+ 菜单包含智能体的所有设置。" >}}
 
 composer 下方的状态栏显示智能体的分支、模型、推理强度和模式。点击其中一项即可更改。**+** 菜单包含这些设置以及所有其他设置，即使关闭了 **Show Status Bar**，该菜单也可以使用。
+
+在聊天或智能体草稿的 composer 中，也可以用键盘更改设置：
+
+- **直接输入值。**\ `/opus`、`/xhigh` 或 `/bypass` 会找到具有该名称的选项。按 `Enter` 即可应用。
+- **先输入设置名称。**\ 输入 `/model`、`/effort` 或 `/permissions`，然后按 `Enter` 打开该设置的选项列表。继续输入即可搜索列表，例如 `/model opus`。
+- **开启或关闭 Plan 模式：**\ 使用 `/plan`。
+
+弹窗仅显示该智能体具有的设置。有些智能体还有更多设置，例如 `/mode`。LeapMux 会移除输入的命令，不会发送消息，命令后面的提示词会保留。如果智能体自身的命令与您可以更改的设置同名（例如 `/model`），LeapMux 会改为显示该设置。
+
+在[命令面板](/docs/preferences/keyboard-shortcuts/#find-anything-with-the-command-palette)中也可以找到这些设置。
 
 大多数更改会立即生效。对于少数设置，LeapMux 会重启智能体的程序，对话会继续。
 

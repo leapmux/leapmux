@@ -81,9 +81,9 @@ var (
 	_ agent.LiveQuotaRefresher   = (*Agent)(nil)
 )
 
-// SteerRowAtEcho answers true: Devin echoes each user message when the model reads
+// SteerDisposition waits for an echo. Devin echoes each user message when the model reads
 // it, so the echo, and not the write, proves the delivery.
-func (a *Agent) SteerRowAtEcho() bool { return true }
+func (a *Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // PrepareSteer stores nothing. The base stores the open text as a complete answer before the Worker writes a steer, but the
 // echo is the position of a Devin steer. The text that streams until then still belongs to the answer, and only the echo
@@ -109,14 +109,14 @@ const (
 // The reply to the prompt arrives only when the turn ends. LeapMux states the id of
 // the message, so the echo of the message identifies the steer (see
 // handleUserMessage).
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	active, sessionID := a.SteerTarget()
 	if !active {
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	if a.compactionActive() {
 		// A prompt replaces a compaction that runs, so the message waits for its end.
-		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy}
+		return agent.InputDelivery{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy}
 	}
 	messageID := uuid.NewString()
 	var dispatch *acp.SteerEchoDispatch
@@ -124,12 +124,12 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		var err error
 		dispatch, err = a.steers.Begin(sessionID, agent.SteerResolution{InputID: request.InputID, AttemptID: request.AttemptID})
 		if err != nil {
-			return agent.NativeInputReceipt{}, err
+			return agent.InputDelivery{}, err
 		}
 		// Accept binds the id before the write, because the echo can arrive as soon
 		// as Devin reads the message.
 		if err := a.steers.Accept(&a.Base, "Devin", devinSteerWriteLabel, dispatch, messageID); err != nil {
-			return agent.NativeInputReceipt{}, err
+			return agent.InputDelivery{}, err
 		}
 	}
 	err := a.SendPromptDetachedUsing(sessionID, request.Input(), func(prepared acp.PreparedPrompt) error {
@@ -149,9 +149,9 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		if dispatch != nil {
 			a.steers.DiscardPending(dispatch)
 		}
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 }
 
 // finishSteer settles a steer whose reply arrived with no echo before it. Devin

@@ -11,7 +11,7 @@ import (
 // sessionInputSender is the part of a provider that
 // AssertRejectsMissingAndReplacedSessions drives.
 type sessionInputSender interface {
-	SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error)
+	SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error)
 }
 
 // AssertRejectsMissingAndReplacedSessions pins that sender validates a

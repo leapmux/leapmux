@@ -301,26 +301,37 @@ func (svc *Service) clearContextWithMemory(provider agent.Agent, agentID string)
 // The block before an input
 // ---------------------------------------------------------------------------
 
-// takesMemory reports whether a block can go before an input. A block before a command would hide the
-// command from the program, and an answer belongs to its question alone.
-func takesMemory(kind leapmuxv1.AgentInputKind, text string) bool {
+// takesMemoryKind reports whether an input kind can ever carry a shared memory block.
+func takesMemoryKind(kind leapmuxv1.AgentInputKind) bool {
 	switch kind {
 	case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AGENT_MESSAGE,
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_CONTROL_FEEDBACK,
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR,
 		// Eight programs get the shared memory only with an input, so the run of an Automation would start without it.
 		leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTOMATION:
-		return !startsWithCommand(text)
+		return true
 	default:
 		return false
 	}
+}
+
+// takesMemory reports whether a block can go before an input. A block before a command would hide the
+// command from the program, and an answer belongs to its question alone.
+func takesMemory(provider agent.Provider, knownCommands []string, kind leapmuxv1.AgentInputKind, text string) bool {
+	if !takesMemoryKind(kind) {
+		return false
+	}
+	if provider == nil {
+		provider = agent.ProviderDefaults{}
+	}
+	return !provider.IsCommandText(text, knownCommands)
 }
 
 // memoryBlockFor returns the block before an input of a root agent, and stores with the input what
 // the block says. Call it directly before the delivery, after the process is ready: a start can
 // change the session.
 func (svc *Service) memoryBlockFor(item inputqueue.DispatchItem, text string) string {
-	if !takesMemory(item.Kind, text) {
+	if !takesMemoryKind(item.Kind) || agent.DefaultIsCommandText(text, nil) {
 		return ""
 	}
 	ctx := bgCtx()
@@ -330,6 +341,13 @@ func (svc *Service) memoryBlockFor(item inputqueue.DispatchItem, text string) st
 	}
 	if err != nil || !ok {
 		return ""
+	}
+	if agent.MayStartCommand(strings.TrimSpace(text)) {
+		p := agent.ProviderOrDefault(present.provider)
+		plugin := svc.Agents.Registry().Plugin(p)
+		if !takesMemory(plugin, svc.knownCommandNamesForAgent(ctx, item.AgentID, p), item.Kind, text) {
+			return ""
+		}
 	}
 	block := memory.Block(present.known, present.view)
 	if block.Text == "" {

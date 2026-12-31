@@ -116,7 +116,7 @@ export function createSelectionWrapPlugin() {
 // afterLineIndent keeps the scan for a bullet linear in a run of blank lines.
 const MARKDOWN_BULLET_RE = afterLineIndent(/[-+*]\s/)
 const MARKDOWN_BLOCK_SYNTAX_RE = /^(?:#{1,6}\s|\d+\.\s|```|>\s)/m
-const MARKDOWN_INLINE_SYNTAX_RE = /\*\*\S[^*]*\*\*|__\S[^_]*__|~~\S[^~]*~~|`[^`\n]+`/
+const MARKDOWN_INLINE_SYNTAX_RE = /\*\*\S[^*]*\*\*|__\S[^_]*__|~~\S[^~]*~~|`[^`\n]+`|\[[^\]]+\]\(leapmux:[^\s)]+\)/
 
 /**
  * True when pasted plain text holds Markdown syntax that an HTML paste would lose.
@@ -171,7 +171,12 @@ function copiedText(slice: Slice, state: EditorState, serialize: (document: Node
       ? text
       : exportEditorDocument(schema.topNodeType.create(null, schema.nodes.paragraph!.create(null, content)), serialize).trimEnd()
   }
-  const document = schema.topNodeType.createAndFill(undefined, slice.content)
+  let document = schema.topNodeType.createAndFill(undefined, slice.content)
+  if (!document && schema.nodes.paragraph) {
+    const paragraph = schema.nodes.paragraph.createAndFill(undefined, slice.content)
+    if (paragraph)
+      document = schema.topNodeType.createAndFill(undefined, paragraph)
+  }
   return document
     ? exportEditorDocument(document, serialize).trimEnd()
     : ''

@@ -100,12 +100,12 @@ func (a *Agent) PublishTurnActive() agent.TurnState {
 	return providerkit.PublishTurnStateTo(a.sink, agent.TurnState{Active: active, Steerable: steerable}, seq)
 }
 
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendNativeInput(nil, providerkit.JoinMemory(input), input.Attachments)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendNativeInput(nil, providerkit.JoinMemory(input), input.Attachments))
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendNativeInput(&sessionID, providerkit.JoinMemory(input), input.Attachments)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendNativeInput(&sessionID, providerkit.JoinMemory(input), input.Attachments))
 }
 
 func (a *Agent) sendNativeInput(expected *string, content string, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
@@ -193,8 +193,8 @@ func (a *Agent) startTurn(turnID string) {
 
 func (a *Agent) SupportsSteering() bool { return true }
 
-// SteerRowAtEcho waits for turn/steers_delivered before the queue writes the input row.
-func (*Agent) SteerRowAtEcho() bool { return true }
+// SteerDisposition waits for turn/steers_delivered before the queue writes the input row.
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd reports that Command Code discards its pending steers when the turn ends.
 func (*Agent) SteerSurvivesTurnEnd() bool { return false }

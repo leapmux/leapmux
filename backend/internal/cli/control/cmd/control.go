@@ -70,6 +70,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newTreeCommand(),
 		newDigestCommand(),
 		newSearchCommand(),
+		newShowCommand(),
 		newWorkspaceCommand(),
 		newSectionCommand(),
 		newTabCommand(),

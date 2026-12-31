@@ -1,6 +1,13 @@
 import type { Command, CommandInvocation } from './types'
 import { createLogger } from '~/lib/logger'
 
+/** Shared by the command registry, slash completion and the palette. */
+export const PICKER_COMMANDS = [
+  { mode: 'emoji', id: 'chat.insertEmoji', title: 'Insert Emoji', description: 'Open the visual emoji picker' },
+  { mode: 'unicode', id: 'chat.insertUnicode', title: 'Insert Unicode Character', description: 'Open the visual Unicode character picker' },
+] as const
+export type PickerMode = typeof PICKER_COMMANDS[number]['mode']
+
 const log = createLogger('shortcuts')
 
 export type CommandExecutedListener = (id: string, invocation?: CommandInvocation) => void

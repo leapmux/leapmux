@@ -132,6 +132,15 @@ func TestZCodeStartupProcess(t *testing.T) {
 				_ = json.Unmarshal(request.Params, &params)
 				reply["result"] = map[string]any{"sessionId": params.SessionID, "eventSeq": 0, "events": []any{}}
 			}
+		case zcodeMethodSkillsReferenceCatalog:
+			switch {
+			case os.Getenv("LEAPMUX_ZCODE_FIXTURE_SKILLS_METHOD_NOT_FOUND") == "1":
+				reply["error"] = map[string]any{"code": -32601, "message": "Method not found"}
+			case os.Getenv("LEAPMUX_ZCODE_FIXTURE_SKILLS_CATALOG") != "":
+				reply["result"] = json.RawMessage(os.Getenv("LEAPMUX_ZCODE_FIXTURE_SKILLS_CATALOG"))
+			default:
+				reply["result"] = map[string]any{"skills": []any{}}
+			}
 		default:
 			reply["result"] = map[string]any{}
 		}

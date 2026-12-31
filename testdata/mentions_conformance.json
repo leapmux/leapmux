@@ -1,0 +1,165 @@
+{
+  "valid": [
+    {"name": "mixed raw and encoded Unicode", "uri": "leapmux:file/😀%20notes", "kind": "file", "id": "😀 notes", "canonicalUri": "leapmux:file/%F0%9F%98%80%20notes"},
+    {"name": "final punctuation in a path", "uri": "leapmux:file/report.", "kind": "file", "id": "report.", "canonicalUri": "leapmux:file/report%2E"},
+    {
+      "name": "agent bare id",
+      "uri": "leapmux:agent/ag_01HXYZ",
+      "kind": "agent",
+      "id": "ag_01HXYZ"
+    },
+    {
+      "name": "agent with worker param",
+      "uri": "leapmux:agent/ag_01HXYZ,worker=wk_prod",
+      "kind": "agent",
+      "id": "ag_01HXYZ",
+      "params": { "worker": "wk_prod" }
+    },
+    {
+      "name": "terminal with worker",
+      "uri": "leapmux:terminal/tm_123,worker=wk_1",
+      "kind": "terminal",
+      "id": "tm_123",
+      "params": { "worker": "wk_1" }
+    },
+    {
+      "name": "browser bare id",
+      "uri": "leapmux:browser/br_01",
+      "kind": "browser",
+      "id": "br_01"
+    },
+    {
+      "name": "tab with worker and kind",
+      "uri": "leapmux:tab/tb_01,kind=agent,worker=wk_1",
+      "canonicalUri": "leapmux:tab/tb_01,worker=wk_1,kind=agent",
+      "kind": "tab",
+      "id": "tb_01",
+      "params": { "worker": "wk_1", "kind": "agent" }
+    },
+    {
+      "name": "worker without params",
+      "uri": "leapmux:worker/wk_main",
+      "kind": "worker",
+      "id": "wk_main"
+    },
+    {
+      "name": "workspace without params",
+      "uri": "leapmux:workspace/ws_default",
+      "kind": "workspace",
+      "id": "ws_default"
+    },
+    {
+      "name": "memory entry",
+      "uri": "leapmux:memory/mem_42,worker=wk_1",
+      "kind": "memory",
+      "id": "mem_42",
+      "params": { "worker": "wk_1" }
+    },
+    {
+      "name": "role entry",
+      "uri": "leapmux:role/role_reviewer",
+      "kind": "role",
+      "id": "role_reviewer"
+    },
+    {
+      "name": "artifact with revision and worker",
+      "uri": "leapmux:artifact/art_123,worker=wk_1,rev=rev_7",
+      "kind": "artifact",
+      "id": "art_123",
+      "params": { "worker": "wk_1", "rev": "rev_7" }
+    },
+    {
+      "name": "artifact-group",
+      "uri": "leapmux:artifact-group/grp_9",
+      "kind": "artifact-group",
+      "id": "grp_9"
+    },
+    {
+      "name": "automation",
+      "uri": "leapmux:automation/auto_nightly,worker=wk_1",
+      "kind": "automation",
+      "id": "auto_nightly",
+      "params": { "worker": "wk_1" }
+    },
+    {
+      "name": "branch with slash and dir param",
+      "uri": "leapmux:branch/feat/auth-v2,worker=wk_1,dir=/home/dev/repo",
+      "kind": "branch",
+      "id": "feat/auth-v2",
+      "params": { "worker": "wk_1", "dir": "/home/dev/repo" }
+    },
+    {
+      "name": "worktree with branch param",
+      "uri": "leapmux:worktree/wt/review,worker=wk_1,branch=feat/review",
+      "kind": "worktree",
+      "id": "wt/review",
+      "params": { "worker": "wk_1", "branch": "feat/review" }
+    },
+    {
+      "name": "file with spaces and punctuation percent-encoded",
+      "uri": "leapmux:file/docs/My%20Notes%20%28v2%29%2Cfinal.md,dir=/repo/sub%20dir",
+      "kind": "file",
+      "id": "docs/My Notes (v2),final.md",
+      "params": { "dir": "/repo/sub dir" }
+    },
+    {
+      "name": "file with literal equals and percent encoded in id and dir param",
+      "uri": "leapmux:file/reports/100%25_a%3Db_esc%253D.md,dir=/repo/k%3Dv/50%25",
+      "kind": "file",
+      "id": "reports/100%_a=b_esc%3D.md",
+      "params": { "dir": "/repo/k=v/50%" }
+    },
+    {
+      "name": "directory path",
+      "uri": "leapmux:dir/frontend/src/components",
+      "kind": "dir",
+      "id": "frontend/src/components"
+    },
+    {
+      "name": "skill with slash namespace and path param",
+      "uri": "leapmux:skill/apps/web:deploy,path=.claude/skills/deploy/SKILL.md",
+      "kind": "skill",
+      "id": "apps/web:deploy",
+      "params": { "path": ".claude/skills/deploy/SKILL.md" }
+    }
+  ],
+  "invalid": [
+    {"name": "encoded form too long", "uri": "leapmux:file/éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
+    { "name": "empty string", "uri": "" },
+    { "name": "wrong scheme", "uri": "https://example.com" },
+    { "name": "uppercase scheme", "uri": "LEAPMUX:agent/ag_1" },
+    { "name": "missing slash", "uri": "leapmux:agent" },
+    { "name": "unknown kind", "uri": "leapmux:webhook/wh_1" },
+    { "name": "empty id", "uri": "leapmux:agent/" },
+    { "name": "empty id before param", "uri": "leapmux:agent/,worker=wk_1" },
+    { "name": "slash in opaque id", "uri": "leapmux:agent/ag_1/sub" },
+    { "name": "encoded slash in opaque id", "uri": "leapmux:agent/ag_1%2Fsub" },
+    { "name": "disallowed param key", "uri": "leapmux:worker/wk_1,worker=wk_2" },
+    { "name": "unknown param key", "uri": "leapmux:agent/ag_1,foo=bar" },
+    { "name": "duplicate param key", "uri": "leapmux:agent/ag_1,worker=a,worker=b" },
+    { "name": "missing equals in param", "uri": "leapmux:agent/ag_1,worker" },
+    { "name": "empty param value", "uri": "leapmux:agent/ag_1,worker=" },
+    { "name": "raw space", "uri": "leapmux:file/my file.txt" },
+    { "name": "raw paren", "uri": "leapmux:file/note(1).txt" },
+    { "name": "raw question mark", "uri": "leapmux:agent/ag_1?worker=1" },
+    { "name": "raw hash", "uri": "leapmux:file/a.ts#L10" },
+    { "name": "bad percent encoding", "uri": "leapmux:file/a%ZZb.ts" },
+    { "name": "truncated percent encoding", "uri": "leapmux:file/a%2" },
+    { "name": "nul byte encoded", "uri": "leapmux:file/a%00b.ts" },
+    { "name": "control char encoded", "uri": "leapmux:file/a%0Ab.ts" },
+    { "name": "bidi override encoded", "uri": "leapmux:file/a%E2%80%AEb.ts" },
+    { "name": "dotdot traversal in file id", "uri": "leapmux:file/src/../../etc/passwd" },
+    { "name": "dotdot traversal in dir param", "uri": "leapmux:file/a.ts,dir=/repo/../secret" },
+    { "name": "backslash in file id", "uri": "leapmux:file/src%5Cmain.go" },
+    { "name": "backslash in skill path param", "uri": "leapmux:skill/foo,path=a%5Cb" }
+  ],
+  "labels": [
+    {"name": "trailing backslash", "raw": "test\\", "expected": "test\\\\"},
+    {"name": "clip before escaping", "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]abc", "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\]…"},
+    { "name": "plain label unchanged", "raw": "ChatInput.tsx", "expected": "ChatInput.tsx" },
+    { "name": "preserves interior slashes in path labels", "raw": "src/components/ChatInput.tsx", "expected": "src/components/ChatInput.tsx" },
+    { "name": "neutralizes triggers", "raw": "@admin $skill /cmd `code`", "expected": "＠admin ＄skill ／cmd ｀code｀" },
+    { "name": "strips control and bidi chars and collapses whitespace", "raw": "hello\u0007\u202E  world\n\tline", "expected": "hello world line" },
+    { "name": "escapes markdown brackets", "raw": "fix [bug] (v1)", "expected": "fix \\[bug\\] (v1)" }
+  ]
+}

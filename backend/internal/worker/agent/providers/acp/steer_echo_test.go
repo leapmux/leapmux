@@ -21,7 +21,7 @@ func TestSteerEchoTrackerEarlyEchoDefersSharingUntilAccepted(t *testing.T) {
 		require.NoError(t, err)
 
 		var tracker SteerEchoTracker
-		dispatch, err := tracker.Begin(lead.SessionID, agent.SteerResolution{InputID: "q1", AttemptID: "a1"})
+		dispatch, err := tracker.Begin(lead.Receipt.SessionID, agent.SteerResolution{InputID: "q1", AttemptID: "a1"})
 		require.NoError(t, err)
 
 		// Early echo arrives before the steer RPC finishes.
@@ -29,15 +29,15 @@ func TestSteerEchoTrackerEarlyEchoDefersSharingUntilAccepted(t *testing.T) {
 		// RPC fails, so tracker cancels the in-flight dispatch.
 		tracker.Cancel(b, "resolve", dispatch)
 
-		b.HandleOutput(acptest.Chunk(lead.SessionID, "agent_message_chunk", "still lead only"))
+		b.HandleOutput(acptest.Chunk(lead.Receipt.SessionID, "agent_message_chunk", "still lead only"))
 		require.True(t, b.HandleJSONRPCResponseForTest(promptResponse(1)))
 		testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
 
 		assert.Empty(t, sink.SteerResolutions(), "cancelled early echo must not emit a steer resolution")
 		messages := sink.Messages()
 		require.Len(t, messages, 2)
-		assert.Equal(t, lead.InputID, messages[0].NativeInputID, "cancelled early echo must not set sharingReply on the lead turn")
-		assert.Equal(t, lead.InputID, messages[1].NativeInputID)
+		assert.Equal(t, lead.Receipt.InputID, messages[0].NativeInputID, "cancelled early echo must not set sharingReply on the lead turn")
+		assert.Equal(t, lead.Receipt.InputID, messages[1].NativeInputID)
 	})
 
 	t.Run("accepted early echo commits sharing only for matching ID", func(t *testing.T) {
@@ -47,25 +47,25 @@ func TestSteerEchoTrackerEarlyEchoDefersSharingUntilAccepted(t *testing.T) {
 		require.NoError(t, err)
 
 		var tracker SteerEchoTracker
-		dispatch, err := tracker.Begin(lead.SessionID, agent.SteerResolution{InputID: "q1", AttemptID: "a1"})
+		dispatch, err := tracker.Begin(lead.Receipt.SessionID, agent.SteerResolution{InputID: "q1", AttemptID: "a1"})
 		require.NoError(t, err)
 
 		tracker.Resolve(b, "resolve", "early", "other-msg", agent.SteerOutcomeEchoed)
 		tracker.Resolve(b, "resolve", "early", "matched-msg", agent.SteerOutcomeEchoed)
 		require.NoError(t, tracker.Accept(b, "test", "resolve", dispatch, "matched-msg"))
 
-		b.HandleOutput(acptest.Chunk(lead.SessionID, "agent_message_chunk", "shared output"))
+		b.HandleOutput(acptest.Chunk(lead.Receipt.SessionID, "agent_message_chunk", "shared output"))
 		require.True(t, b.HandleJSONRPCResponseForTest(promptResponse(1)))
 		testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
 
 		resolutions := sink.SteerResolutions()
 		require.Len(t, resolutions, 1)
 		assert.Equal(t, "matched-msg", resolutions[0].Receipt.InputID)
-		assert.Equal(t, lead.TurnID, resolutions[0].Receipt.TurnID)
+		assert.Equal(t, lead.Receipt.TurnID, resolutions[0].Receipt.TurnID)
 		messages := sink.Messages()
 		require.Len(t, messages, 2)
 		assert.Empty(t, messages[0].NativeInputID, "accepted early echo marks the lead turn as shared")
-		assert.Equal(t, lead.TurnID, messages[0].NativeTurnID)
+		assert.Equal(t, lead.Receipt.TurnID, messages[0].NativeTurnID)
 	})
 }
 

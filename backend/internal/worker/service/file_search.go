@@ -35,6 +35,7 @@ var fileSearchTimeout = 30 * time.Second
 func registerFileSearchHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerFileServiceSearchFilesProcedure, dispatchPlain, svc.handleSearchFiles)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerFileServiceGlobFilesProcedure, dispatchPlain, svc.handleGlobFiles)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerFileServiceFindFilesProcedure, dispatchPlain, svc.handleFindFiles)
 }
 
 func resolveSearchLimit(requested, defaultLimit, maxLimit int32) (int, error) {

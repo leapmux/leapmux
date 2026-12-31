@@ -11,7 +11,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 
-	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -26,6 +25,8 @@ type openCodeSessionServices struct {
 	claimTurnSequence func() uint64
 	// requestRecovery schedules stream restoration without waiting for it.
 	requestRecovery func()
+	commands        *openCodeCommands
+	commandSink     agent.ProviderServices
 }
 
 // openCodeSessionRuntime owns admission and activity for one native session.
@@ -76,6 +77,10 @@ func newOpenCodeSessionRuntime(ctx context.Context, rpc openCodeRPC, info openCo
 	if err := openCodeRouteID(info.ID); err != nil {
 		return nil, err
 	}
+	if services.commands == nil {
+		services.commands = &openCodeCommands{}
+		services.commandSink = services.sink
+	}
 	services.sink = agent.NewOrderedProviderServices(agent.OutputQueueFor(services.sink), services.sink)
 	return &openCodeSessionRuntime{
 		ctx: ctx, rpc: rpc, openCodeSessionServices: services,
@@ -85,14 +90,14 @@ func newOpenCodeSessionRuntime(ctx context.Context, rpc openCodeRPC, info openCo
 }
 
 func (s *openCodeSessionRuntime) SupportsSteering() bool { return true }
-func (s *openCodeSessionRuntime) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return s.submitInput(providerkit.JoinMemory(input), input.Attachments, openCodeInputOptions{})
+func (s *openCodeSessionRuntime) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return s.submitInput(input, openCodeInputOptions{})
 }
-func (s *openCodeSessionRuntime) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return s.submitInput(providerkit.JoinMemory(input), input.Attachments, openCodeInputOptions{expected: &sessionID})
+func (s *openCodeSessionRuntime) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return s.submitInput(input, openCodeInputOptions{expected: &sessionID})
 }
-func (s *openCodeSessionRuntime) steerQueuedInput(expected *string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return s.submitInput(providerkit.JoinMemory(request.Input()), request.Attachments, openCodeInputOptions{expected: expected, queueSteer: &request})
+func (s *openCodeSessionRuntime) steerQueuedInput(expected *string, request agent.SteerRequest) (agent.InputDelivery, error) {
+	return s.submitInput(request.Input(), openCodeInputOptions{expected: expected, queueSteer: &request})
 }
 
 func (s *openCodeSessionRuntime) turnStateLocked() agent.TurnState {
@@ -138,7 +143,7 @@ func (s *openCodeSessionRuntime) checkInputActivityLocked(steer bool) error {
 	return nil
 }
 
-func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leapmuxv1.Attachment, options openCodeInputOptions) (_ agent.NativeInputReceipt, sendErr error) {
+func (s *openCodeSessionRuntime) submitInput(input agent.Input, options openCodeInputOptions) (_ agent.InputDelivery, sendErr error) {
 	var recoverAfter bool
 	defer func() {
 		if recoverAfter {
@@ -148,34 +153,40 @@ func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leap
 	s.operations.Lock()
 	defer s.operations.Unlock()
 	if err := s.ctx.Err(); err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	isSteer := options.queueSteer != nil
 	trackSteer := options.queueSteer != nil && options.queueSteer.AttemptID != ""
 	trackReply := options.queueSteer == nil || trackSteer
+	if result := s.trySubmitCommand(input, options); result != nil {
+		recoverAfter = result.recoverAfter
+		return result.delivery, result.err
+	}
+	content := providerkit.JoinMemory(input)
+	attachments := input.Attachments
 	s.mu.Lock()
 	if err := providerkit.CheckInputSession(options.expected, s.id); err != nil {
 		s.mu.Unlock()
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	if err := s.checkInputActivityLocked(isSteer); err != nil {
 		s.mu.Unlock()
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	model, err := s.catalog.effectiveModel(s.selectedModel, s.selectedAgentID)
 	if err != nil {
 		s.mu.Unlock()
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	nativeModel := s.catalog.findModel(openCodeModelKey(model))
 	sessionID := s.id
 	s.mu.Unlock()
 	request, err := buildOpenCodePrompt(content, attachments, nativeModel)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	if trackSteer && options.queueSteer.InputID == "" {
-		return agent.NativeInputReceipt{}, errors.New("an OpenCode steer requires a queue input")
+		return agent.InputDelivery{}, errors.New("an OpenCode steer requires a queue input")
 	}
 	request.ID = openCodeInputIDPrefix + id.Generate()
 	// Native queued input waits behind pending steer reminders and can miss the next model step.
@@ -185,13 +196,13 @@ func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leap
 	// Activity can change while the attachment builder validates local data.
 	if err := s.checkInputActivityLocked(isSteer); err != nil {
 		s.mu.Unlock()
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	previous := s.turnStateLocked()
 	seq := s.claimTurnSequence()
 	if seq == 0 {
 		s.mu.Unlock()
-		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		return agent.InputDelivery{}, agent.ErrInputSessionChanged
 	}
 	s.active = true
 	s.activityVersion++
@@ -234,8 +245,12 @@ func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leap
 	s.mu.Lock()
 	admitted := admission.admitted
 	s.mu.Unlock()
+	delivery := agent.InputDelivery{Disposition: agent.InputStartedTurn, Receipt: receipt}
+	if isSteer {
+		delivery = agent.InputDelivery{Disposition: agent.InputPendingEcho}
+	}
 	if err == nil || admitted {
-		return receipt, nil
+		return delivery, nil
 	}
 	if !openCodeDeliveryUncertain(err) {
 		s.mu.Lock()
@@ -246,7 +261,7 @@ func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leap
 		state, seq := s.turnStateLocked(), s.claimTurnSequence()
 		s.mu.Unlock()
 		s.publishState(state, seq)
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	confirmed, reconcileErr := s.reconcileInput(request.ID, version)
 	s.mu.Lock()
@@ -254,9 +269,9 @@ func (s *openCodeSessionRuntime) submitInput(content string, attachments []*leap
 	confirmed = admission.admitted
 	s.mu.Unlock()
 	if confirmed {
-		return receipt, nil
+		return delivery, nil
 	}
-	return agent.NativeInputReceipt{}, fmt.Errorf("%w: OpenCode did not confirm input delivery: %w", agent.ErrDeliveryUncertain, errors.Join(err, reconcileErr))
+	return agent.InputDelivery{}, fmt.Errorf("%w: OpenCode did not confirm input delivery: %w", agent.ErrDeliveryUncertain, errors.Join(err, reconcileErr))
 }
 
 // reconcileInput separates native activity from an uncertain HTTP outcome.

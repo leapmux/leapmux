@@ -119,7 +119,7 @@ func TestRestartAgentUnpublishedAcceptedTurn(t *testing.T) {
 	dispatching, _, err := store.PrepareDispatch(t.Context(), row.ID, false)
 	require.NoError(t, err)
 	require.NotNil(t, dispatching)
-	_, queued, err := store.Accept(t.Context(), *dispatching, inputqueue.DispatchResult{StartsTurn: true})
+	_, queued, err := store.Accept(t.Context(), *dispatching, inputqueue.DispatchResult{Disposition: agent.InputStartedTurn})
 	require.NoError(t, err)
 	require.True(t, queued.ActiveTurn)
 	require.Empty(t, queued.Items)

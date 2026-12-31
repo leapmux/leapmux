@@ -195,7 +195,7 @@ func TestAMessageToAChild(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.childMessages()
-	assert.Equal(t, agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}, r.agent.ChildSteerPolicy())
+	assert.Equal(t, agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}, r.agent.ChildSteerPolicy())
 	require.ErrorIs(t, agenttest.SendChildInput(r.agent, "child-1", agent.ChildInput{Content: "Hi"}), agent.ErrChildRouteNotReady)
 	r.emit("subagent.start", "a1", child("child-1", "Look around the house.", nil))
 	r.settle()

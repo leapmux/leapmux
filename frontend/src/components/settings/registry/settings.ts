@@ -499,6 +499,21 @@ export const browserSettings: BrowserSettingDecl[] = [
     resetBrowser: prefs => prefs.setEnterKeyMode(null),
   },
   {
+    id: 'chat.autoReplaceShortcodes',
+    category: 'chat',
+    label: 'Auto-replace emoji and entity shortcodes',
+    help: 'Automatically replace :emoji: and &entity; shortcodes on their closing delimiter (press Backspace to revert).',
+    keywords: ['emoji', 'shortcode', 'entity', 'unicode', 'autocomplete', 'completion'],
+    scope: 'browser',
+    control: { kind: 'toggle' },
+    sentinel: 'nullable',
+    bind: prefs => ({
+      value: prefs.autoReplaceShortcodes,
+      set: v => prefs.setAutoReplaceShortcodes(Boolean(v)),
+    }),
+    resetBrowser: prefs => prefs.setAutoReplaceShortcodes(true),
+  },
+  {
     id: 'chat.steerOnSend',
     protoKey: SETTING_KEY_STEER_ON_SEND,
     label: 'Send and steer',

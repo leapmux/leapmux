@@ -218,7 +218,7 @@ func (m *Manager) ReconcileProviderTurn(ctx context.Context, agentID string, adm
 	defer lease.Release()
 	c := m.coordinator(agentID)
 	c.mu.Lock()
-	snapshot, changed, err := m.store.setTurnState(ctx, agentID, state, c.steerPolicy.RowAtEcho && !c.steerPolicy.SurvivesTurnEnd)
+	snapshot, changed, err := m.store.setTurnState(ctx, agentID, state, c.steerPolicy.Disposition == agent.InputPendingEcho && !c.steerPolicy.SurvivesTurnEnd)
 	if err == nil && changed {
 		m.enqueueSnapshotLocked(c, snapshot)
 	}
@@ -671,7 +671,7 @@ func (m *Manager) SnapshotWithRestart(ctx context.Context, agentID string) (snap
 // lock of the queue. The members that only the memory knows are empty: who edits
 // an item, and whether the turn accepts a steer.
 func (m *Manager) SnapshotIn(ctx context.Context, tx *sql.Tx, agentID string) (Snapshot, error) {
-	return snapshotTx(ctx, tx, agentID, m.store.now(), nil, m.store.currentCreationScope())
+	return snapshotTx(ctx, tx, agentID, m.store.now(), nil, m.store.currentCreationScope(), m.store.canSteerTextFn())
 }
 
 // GetItem returns a snapshot and the full un-truncated text of inputID from
@@ -836,7 +836,7 @@ func (m *Manager) ResumeAfterArchive(ctx context.Context, agentID string) (Snaps
 func (m *Manager) TurnEnded(ctx context.Context, agentID string) (Snapshot, error) {
 	c := m.coordinator(agentID)
 	return m.mutateAndDrain(agentID, func() (Snapshot, bool, error) {
-		return m.store.TurnEnded(ctx, agentID, c.steerPolicy.RowAtEcho && !c.steerPolicy.SurvivesTurnEnd)
+		return m.store.TurnEnded(ctx, agentID, c.steerPolicy.Disposition == agent.InputPendingEcho && !c.steerPolicy.SurvivesTurnEnd)
 	})
 }
 
@@ -1093,13 +1093,13 @@ func (m *Manager) steerLocked(c *coordinator, ctx context.Context, agentID, inpu
 		return Snapshot{}, ErrPlannedRestart
 	}
 	// An exit can settle a reserved echo as uncertain before Steer runs.
-	if admission, ok := m.dispatcher.(ChildSteerAdmission); ok && policy.RowAtEcho {
+	if admission, ok := m.dispatcher.(ChildSteerAdmission); ok && policy.Disposition == agent.InputPendingEcho {
 		if err := admission.CheckChildSteer(agentID); err != nil {
 			m.unlockAndPublish(c)
 			return Snapshot{}, err
 		}
 	}
-	prepared, snapshot, err := m.store.PrepareSteer(ctx, agentID, inputID, policy.RowAtEcho)
+	prepared, snapshot, err := m.store.PrepareSteer(ctx, agentID, inputID, policy.Disposition == agent.InputPendingEcho)
 	if err != nil {
 		m.unlockAndPublish(c)
 		return Snapshot{}, err
@@ -1115,7 +1115,7 @@ func (m *Manager) steerLocked(c *coordinator, ctx context.Context, agentID, inpu
 	}
 	c.steerPolicy = policy
 	var echo *pendingEchoSteer
-	if policy.RowAtEcho {
+	if policy.Disposition == agent.InputPendingEcho {
 		echo = &pendingEchoSteer{inputID: inputID}
 		c.echoSteer = echo
 	}
@@ -1222,22 +1222,23 @@ func (m *Manager) finishSteerLocked(c *coordinator, ctx context.Context, prepare
 		}
 		return snapshot, steerFailed, steerDrainIfIdle, nil
 	}
-	rowAtEchoSteer := policy.RowAtEcho && !controlReplyKind(prepared.Item.Kind)
-	hasNativeReceipt := result.NativeReceipt.SessionID != "" || result.NativeReceipt.InputID != "" || result.NativeReceipt.TurnID != ""
-	if !turnEnded && rowAtEchoSteer && hasNativeReceipt {
-		snapshot, storeErr := m.recordDispatchFailure(c, ctx, prepared, &DeliveryError{
-			Outcome: DispatchUncertain,
-			Err:     fmt.Errorf("RowAtEcho steer returned a synchronous native input receipt"),
-		})
-		if storeErr != nil {
-			return snapshot, steerFailed, steerDrainNone, storeErr
-		}
-		return snapshot, steerFailed, steerDrainIfIdle, nil
+	// A control reply is our own record. It gets its row immediately, even
+	// when the provider echoes ordinary steers later.
+	if controlReplyKind(prepared.Item.Kind) && result.Disposition == agent.InputPendingEcho {
+		result.Disposition = agent.InputAdmitted
 	}
-	// For non-RowAtEcho providers, a native receipt confirms acceptance even if
-	// the target turn ended while dispatch waited. Sending that input again
-	// would duplicate it.
-	confirmedAdmission := !rowAtEchoSteer && result.NativeReceipt.SessionID != "" && result.NativeReceipt.InputID != ""
+	if !turnEnded && !controlReplyKind(prepared.Item.Kind) {
+		if validationErr := result.ValidateSteer(policy.Disposition); validationErr != nil {
+			snapshot, storeErr := m.recordDispatchFailure(c, ctx, prepared, &DeliveryError{
+				Outcome: DispatchUncertain,
+				Err:     validationErr,
+			})
+			return snapshot, steerFailed, steerDrainIfIdle, storeErr
+		}
+	}
+	// Confirmed admission survives a concurrent turn end. Requeueing the
+	// input would deliver it twice.
+	confirmedAdmission := result.Disposition == agent.InputCompleted || (result.Receipt.SessionID != "" && result.Receipt.InputID != "")
 	if !turnEnded && !policy.SurvivesTurnEnd && !confirmedAdmission {
 		current, storeErr := m.store.Snapshot(ctx, agentID)
 		if storeErr != nil {
@@ -1253,14 +1254,9 @@ func (m *Manager) finishSteerLocked(c *coordinator, ctx context.Context, prepare
 		m.enqueueSnapshotLocked(c, snapshot)
 		return snapshot, steerTurnEnded, steerDrainIfIdle, nil
 	}
-	result.StartsTurn = true
-	result.Steering = true
 	var snapshot Snapshot
 	var persisted bool
-	// A control reply's row is LeapMux's own record, accepted at the steer:
-	// a provider may repeat a steered answer at its own echo long after the
-	// model call that holds it, and the answer's row must not wait for that.
-	if rowAtEchoSteer {
+	if result.Disposition == agent.InputPendingEcho {
 		snapshot, persisted, err = m.holdForEcho(c, ctx, prepared)
 	} else {
 		snapshot, persisted, err = m.acceptDispatch(c, ctx, prepared, result)
@@ -2076,7 +2072,7 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 		// The steer-row policy decides the reservation: a question answer that
 		// the active turn steers holds its row for the provider's echo, exactly
 		// as a manual steer does.
-		prepared, snapshot, err := m.store.PrepareDispatch(context.Background(), agentID, policy.RowAtEcho)
+		prepared, snapshot, err := m.store.PrepareDispatch(context.Background(), agentID, policy.Disposition == agent.InputPendingEcho)
 		if err != nil {
 			m.enqueueFailureLocked(c, "agent input queue prepare failed", "agent_id", agentID, "error", err)
 			c.draining = false
@@ -2109,7 +2105,7 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 			c.mu.Lock()
 			c.steerPolicy = policy
 			var echo *pendingEchoSteer
-			if policy.RowAtEcho {
+			if policy.Disposition == agent.InputPendingEcho {
 				echo = &pendingEchoSteer{inputID: prepared.Item.ID}
 				c.echoSteer = echo
 			}
@@ -2157,7 +2153,7 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 		// The COMMITTED state decides, not the dispatch's own report. A turn
 		// that ended while the provider call ran cleared the flag, and the
 		// scheduleDrain it fired found this loop still marked draining and did
-		// nothing -- so reading result.StartsTurn here left the queue holding
+		// nothing -- so reading the delivery disposition here left the queue holding
 		// the rest of its items with no turn to wait for.
 		if !persisted || !canDrainAutomatically(snapshot) {
 			if m.stopRoundAndPublish(c) {

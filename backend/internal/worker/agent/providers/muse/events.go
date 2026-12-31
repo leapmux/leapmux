@@ -140,7 +140,9 @@ func (a *Agent) handleEvent(line *providerkit.ParsedLine, state *sessionState) {
 		// Model attempt bookkeeping changes no transcript row.
 	case methodAccountChanged:
 		a.handleAccountChanged(line.Params, state.sink)
-	case methodSkillChanged, methodAccountLoginCompleted, methodMcpOAuthLoginCompleted, methodSessionListChanged:
+	case methodSkillChanged:
+		a.refreshSkillsInBackground()
+	case methodAccountLoginCompleted, methodMcpOAuthLoginCompleted, methodSessionListChanged:
 		// LeapMux starts none of these native operations.
 	case methodTurnUnqueued:
 		turnID := providerkit.StringField(line.Params, "turnId")

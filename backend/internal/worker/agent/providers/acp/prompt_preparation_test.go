@@ -236,20 +236,21 @@ func TestPDFPromptPreparation(t *testing.T) {
 			pdf := agenttest.PDFAttachment()
 			send := func(files ...*leapmuxv1.Attachment) error {
 				t.Helper()
-				var receipt agent.NativeInputReceipt
+				var delivery agent.InputDelivery
 				var err error
 				if session {
-					receipt, err = b.SendInputForSession("session-1", agent.Input{Text: "Read.", Attachments: files})
+					delivery, err = b.SendInputForSession("session-1", agent.Input{Text: "Read.", Attachments: files})
 				} else {
-					receipt, err = b.SendInput(agent.Input{Text: "Read.", Attachments: files})
+					delivery, err = b.SendInput(agent.Input{Text: "Read.", Attachments: files})
 				}
 				if err != nil {
-					assert.Empty(t, receipt)
+					assert.Empty(t, delivery)
 					assert.False(t, b.PromptActive())
 					assert.Empty(t, out.String())
 				} else {
-					assert.Equal(t, "session-1", receipt.SessionID)
-					assert.NotEmpty(t, receipt.InputID)
+					require.Equal(t, agent.InputStartedTurn, delivery.Disposition)
+					assert.Equal(t, "session-1", delivery.Receipt.SessionID)
+					assert.NotEmpty(t, delivery.Receipt.InputID)
 				}
 				return err
 			}
@@ -261,9 +262,9 @@ func TestPDFPromptPreparation(t *testing.T) {
 			b.hooks.PDFPathPolicy = func(att agent.ClassifiedAttachment) error {
 				return providerkit.ValidateTextImageAndPDFAttachment("test", att)
 			}
-			staleReceipt, err := b.SendInputForSession("stale", agent.Input{Text: "Read.", Attachments: files})
+			staleDelivery, err := b.SendInputForSession("stale", agent.Input{Text: "Read.", Attachments: files})
 			require.ErrorIs(t, err, agent.ErrInputSessionChanged)
-			assert.Empty(t, staleReceipt)
+			assert.Empty(t, staleDelivery.Receipt)
 			require.ErrorContains(t, send(pdf, agenttest.BinaryAttachment()), "archive.bin")
 			require.ErrorContains(t, send(&leapmuxv1.Attachment{Filename: "empty.pdf"}), "empty.pdf")
 			root := filepath.Join(dir, ".leapmux")

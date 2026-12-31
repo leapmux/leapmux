@@ -626,8 +626,8 @@ func (a *Agent) ownedChild(rootSessionID, childKey string) (string, linkedSubage
 
 // SendChildInput keeps ordinary input queued while the child runs. Grok takes
 // messages only during its active task, so the queue offers Steer for this input.
-func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
-	return agent.ChildInputResult{StartsTurn: true}, a.WithSessionID(func(rootSessionID string) error {
+func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, a.WithSessionID(func(rootSessionID string) error {
 		_, child, found := a.ownedChild(rootSessionID, childKey)
 		if !found || child.agentAddress == "" {
 			return agent.ErrChildRouteNotReady
@@ -662,15 +662,15 @@ func validateGrokChildMessage(content string, attachments []*leapmuxv1.Attachmen
 
 // SteerChildInput sends one literal human message to the active native child.
 // The session lock keeps a context clear from replacing the address's owner.
-func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	content, attachments := request.Content, request.Attachments
 	if err := validateGrokChildMessage(content, attachments); err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	root := a.CurrentSessionID()
 	_, target, found := a.ownedChild(root, childKey)
 	if !found || target.agentAddress == "" {
-		return agent.NativeInputReceipt{}, agent.ErrChildRouteNotReady
+		return agent.InputDelivery{}, agent.ErrChildRouteNotReady
 	}
 	var sink agent.ProviderServices
 	childTarget := acp.ChildSessionTarget{RootSessionID: root, SessionID: target.childSession, RowKey: target.rowKey}
@@ -685,7 +685,7 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 		}
 	}
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	var receipt agent.NativeInputReceipt
 	err = a.WithSessionID(func(sessionID string) error {
@@ -724,9 +724,9 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 		return nil
 	})
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	return receipt, nil
+	return agent.InputAdmitted.WithReceipt(receipt, nil)
 }
 
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy { return agent.SteerPolicy{} }

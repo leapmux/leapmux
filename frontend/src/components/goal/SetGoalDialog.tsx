@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { CompletionTargetContext } from '~/lib/completion/types'
 import { createSignal, createUniqueId, onCleanup, Show } from 'solid-js'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { formatNumber } from '~/components/chat/rendererUtils'
@@ -13,6 +14,8 @@ import * as styles from './SetGoalDialog.css'
 export interface SetGoalDialogProps {
   /** The current objective to edit, or an empty value for the first goal. */
   initialObjective?: string
+  /** Target agent context for `@`/`:`/`&` completion. */
+  completionTarget?: CompletionTargetContext | undefined
   /**
    * Deliver the objective. THROW to keep the dialog open with the reason in its refusal
    * slot; the provider states its own words there. Resolving closes the dialog.
@@ -134,6 +137,11 @@ export const SetGoalDialog: Component<SetGoalDialogProps> = (props) => {
         <MarkdownEditor
           disabled={submitting()}
           surface="goal"
+          completion={{
+            triggers: ['mention', 'emoji', 'character'],
+            getTarget: () => props.completionTarget ?? {},
+            placement: 'below',
+          }}
           ariaLabelledBy={hintId}
           // Supply the initial document during construction.
           // A saved draft could replace the current objective with abandoned text.

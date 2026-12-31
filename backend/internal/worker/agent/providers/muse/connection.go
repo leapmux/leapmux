@@ -16,7 +16,7 @@ import (
 
 // The host filters these live events. View-page replay still needs the worker's drop rules.
 var museOptedOutMethods = []string{
-	methodSessionStatusChanged, methodSessionStarted, methodSessionClosed, methodSkillChanged,
+	methodSessionStatusChanged, methodSessionStarted, methodSessionClosed,
 	methodAccountLoginCompleted, methodMcpOAuthLoginCompleted,
 	methodSessionBranchChanged, methodSessionNameChanged, methodTurnForegroundCompleted,
 	methodTurnModelAttemptStarted,

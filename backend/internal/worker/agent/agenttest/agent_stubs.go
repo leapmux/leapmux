@@ -16,12 +16,12 @@ type IdleAgent struct{}
 
 func (IdleAgent) AgentID() string { return "idle" }
 
-func (IdleAgent) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (IdleAgent) SendInput(agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
-func (IdleAgent) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+func (IdleAgent) SendInputForSession(string, agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, agent.ErrInputSessionChanged
 }
 
 func (IdleAgent) PublishTurnActive() agent.TurnState {

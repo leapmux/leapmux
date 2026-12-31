@@ -1,13 +1,28 @@
 import type { AutomationRunStatus as RunStatus } from '~/generated/proto/leapmux/v1/automation_pb'
+import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AUTOMATION } from '~/generated/contracts/automations'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentProvider,
+  ListAgentCommandsResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { AutomationRunStatus } from '~/generated/proto/leapmux/v1/automation_pb'
 import { ChannelError } from '~/lib/channelError'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { automationsStore } from '~/stores/automations.store'
 import { deferred } from '~/test-support/async'
 import { automationSpec } from '~/test-support/automationForm'
 import { automation, forgetAutomations, known, sendAutomations } from '~/test-support/automations'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { reasonOf } from '~/test-support/tooltipReason'
 
 const rpc = vi.hoisted(() => ({ getAutomation: vi.fn(), listAutomationRuns: vi.fn(), runAutomation: vi.fn() }))
@@ -23,7 +38,7 @@ function runs(...working: { eventId: string, status?: RunStatus }[]) {
 async function open() {
   const onClose = vi.fn()
   sendAutomations(known())
-  render(() => <RunWithTextDialog automation={{ automationId: 'a-1', name: 'Watch payments-api', workerId: 'w-1', workspaceId: 'ws-1' }} onClose={onClose} />)
+  renderWithPreferences(() => <RunWithTextDialog automation={{ automationId: 'a-1', name: 'Watch payments-api', workerId: 'w-1', workspaceId: 'ws-1' }} onClose={onClose} />)
   await vi.waitFor(() => expect(rpc.listAutomationRuns).toHaveBeenCalled())
   await Promise.resolve()
   return onClose
@@ -40,6 +55,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  resetSkillSourceCacheForTests()
+  setCompletionMentionsProviderForTests(undefined)
   forgetAutomations()
   vi.clearAllMocks()
 })
@@ -137,5 +154,115 @@ describe('RunWithTextDialog', () => {
     write('')
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  it('blocks /, supports @, :, and & completion, and preserves the utf8ByteLength cap after completion inserts', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    const listCommandsRpc = vi.fn()
+    resetSkillSourceCacheForTests(listCommandsRpc)
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem_run', label: 'Incident Runbook' },
+    ])
+
+    await open()
+    const textarea = field() as HTMLTextAreaElement
+
+    // Leading `/` stays closed and does not fetch skills.
+    textarea.value = '/compact'
+    textarea.setSelectionRange(8, 8)
+    fireEvent.input(textarea)
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(listCommandsRpc).not.toHaveBeenCalled()
+
+    // `@` opens mention options and accepts into the reactive text value.
+    textarea.value = 'Follow @Inc'
+    textarea.setSelectionRange(11, 11)
+    fireEvent.input(textarea)
+    expect(await screen.findByRole('option', { name: /Incident Runbook/ })).toBeInTheDocument()
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(textarea.value).toBe('Follow [Incident Runbook](leapmux:memory/mem_run) ')
+
+    // `:` emoji and `&` character auto-replace work.
+    textarea.value = ':laugh:'
+    textarea.setSelectionRange(7, 7)
+    fireEvent.input(textarea)
+    expect(textarea.value).toBe('😆')
+    textarea.value = '&middot;'
+    textarea.setSelectionRange(8, 8)
+    fireEvent.input(textarea)
+    expect(textarea.value).toBe('·')
+
+    // Multi-byte emoji auto-replace enforces the exact UTF-8 byte cap (`AUTOMATION.runTextMaxBytes`).
+    const prefix = `${'a'.repeat(AUTOMATION.runTextMaxBytes - 3)} `
+    textarea.value = `${prefix}:laugh:`
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length)
+    fireEvent.input(textarea)
+    // '😆' is 4 UTF-8 bytes, pushing total to runTextMaxBytes + 2 bytes.
+    expect(textarea.value).toBe(`${prefix}😆`)
+    expect(send()).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent(`The text has ${(AUTOMATION.runTextMaxBytes + 2).toLocaleString('en-US')} bytes.`)
+  })
+
+  it('resolves @skill: mentions using the automation agentProvider from automationsStore', async () => {
+    const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'triage-alert',
+          description: 'Triage failing alert',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.USER,
+          leadingText: '/triage-alert ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.PREDICTED,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+
+    await open()
+    const textarea = field() as HTMLTextAreaElement
+    textarea.value = 'Use @skill:tri'
+    textarea.setSelectionRange(14, 14)
+    fireEvent.input(textarea)
+
+    expect(await screen.findByRole('option', { name: /\/triage-alert/ })).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith(
+      'w-1',
+      expect.objectContaining({
+        target: expect.objectContaining({
+          case: 'draft',
+          value: expect.objectContaining({ provider: AgentProvider.CLAUDE_CODE }),
+        }),
+      }),
+    )
+
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(textarea.value).toBe('Use [／triage-alert](leapmux:skill/triage-alert) ')
+
+    // Falls back to AgentProvider.UNSPECIFIED when the automation is absent from automationsStore.
+    cleanup()
+    forgetAutomations()
+    listCommandsRpc.mockClear()
+    resetSkillSourceCacheForTests(listCommandsRpc)
+    renderWithPreferences(() => <RunWithTextDialog automation={{ automationId: 'a-missing', name: 'Missing', workerId: 'w-2', workspaceId: 'ws-2' }} onClose={vi.fn()} />)
+    await vi.waitFor(() => expect(rpc.listAutomationRuns).toHaveBeenCalled())
+    const fallbackTextarea = field() as HTMLTextAreaElement
+    fallbackTextarea.value = '@skill:tri'
+    fallbackTextarea.setSelectionRange(10, 10)
+    fireEvent.input(fallbackTextarea)
+
+    expect(await screen.findByRole('option', { name: /\/triage-alert/ })).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith(
+      'w-2',
+      expect.objectContaining({
+        target: expect.objectContaining({
+          case: 'draft',
+          value: expect.objectContaining({ provider: AgentProvider.UNSPECIFIED }),
+        }),
+      }),
+    )
   })
 })

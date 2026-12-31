@@ -17,6 +17,7 @@ import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/short
 import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
 import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
+import { registerEditorRef } from '~/stores/editorRef.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -464,6 +465,32 @@ describe('useShortcuts', () => {
       expect(props.openAgentDraft).not.toHaveBeenCalled()
       expect(props.openTerminalDraft).not.toHaveBeenCalled()
     })
+  })
+
+  it('routes Insert Emoji to the active writable agent and respects a read-only editor', () => {
+    const props = makeProps()
+    const tab = makeTab(TabType.AGENT, { id: 'emoji-agent' })
+    props.resolveFocusedTab = () => tab
+    props.activeTabType = () => TabType.AGENT
+    const openCharacterPicker = vi.fn()
+    let writable = true
+    onTestFinished(registerEditorRef(tab.id, {
+      writable: () => writable,
+      get: () => '',
+      set: vi.fn(),
+      insert: vi.fn(),
+      focus: vi.fn(),
+      openCharacterPicker,
+    }))
+    renderShortcuts(props)
+    expect(getCommand('chat.insertEmoji')).toMatchObject({ title: 'Insert Emoji', category: 'Chat' })
+    executeCommand('chat.insertEmoji')
+    expect(openCharacterPicker).toHaveBeenCalledExactlyOnceWith('emoji')
+    executeCommand('chat.insertUnicode')
+    expect(openCharacterPicker).toHaveBeenLastCalledWith('unicode')
+    writable = false
+    executeCommand('chat.insertEmoji')
+    expect(openCharacterPicker).toHaveBeenCalledTimes(2)
   })
 
   describe('chat.sendMessage', () => {
@@ -1855,6 +1882,53 @@ describe('useShortcuts', () => {
 
       executeCommand('app.showNavigationHistory')
       expect(requestOpenHistoryPopover).toHaveBeenCalledTimes(1)
+    })
+
+    it('leaves Alt+Left and Alt+Right to the focused completion picker until it closes', () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      setContext('platform', 'linux')
+      renderShortcuts({
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: (_cause, run) => run(),
+        },
+      })
+
+      const field = document.body.appendChild(document.createElement('textarea'))
+      const list = document.body.appendChild(document.createElement('div'))
+      onTestFinished(() => {
+        field.remove()
+        list.remove()
+      })
+      field.setAttribute('role', 'combobox')
+      field.setAttribute('aria-expanded', 'true')
+      field.setAttribute('aria-controls', 'completions')
+      list.id = 'completions'
+      list.setAttribute('role', 'listbox')
+      const picker = list.appendChild(document.createElement('div'))
+      picker.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight')
+      const local = vi.fn()
+      field.addEventListener('keydown', local)
+      field.focus()
+      const press = (key: string) => fireEvent.keyDown(field, { key, code: key, altKey: true })
+      press('ArrowRight')
+      press('ArrowLeft')
+      expect(local).toHaveBeenCalledTimes(2)
+      expect(goBack).not.toHaveBeenCalled()
+      expect(goForward).not.toHaveBeenCalled()
+
+      // A scoped mention can keep the list open without a category picker.
+      picker.remove()
+      press('ArrowLeft')
+      expect(goBack).toHaveBeenCalledOnce()
+      list.appendChild(picker)
+      field.removeAttribute('aria-controls')
+      press('ArrowRight')
+      expect(goForward).toHaveBeenCalledOnce()
     })
 
     it('dispatches macOS $mod+BracketLeft and $mod+BracketRight navigation history chords with keyboard invocation', () => {

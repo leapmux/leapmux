@@ -34,7 +34,7 @@ func TestCodexSteerCarriesAClientUserMessageID(t *testing.T) {
 	require.NoError(t, agenttest.SteerInput(a, request))
 	policy, supports := any(a).(agent.SteerEchoReporter)
 	require.True(t, supports)
-	assert.True(t, policy.SteerRowAtEcho())
+	assert.Equal(t, agent.InputPendingEcho, policy.SteerDisposition())
 	require.Len(t, requests(), 1)
 	clientID, ok := requests()[0].Params["clientUserMessageId"].(string)
 	require.True(t, ok)

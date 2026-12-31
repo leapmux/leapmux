@@ -284,17 +284,15 @@ func (a *Agent) upsertGoal(update grokGoalUpdate) {
 func (a *Agent) seedAvailableCommands(response []byte) {
 	var initialize struct {
 		Meta struct {
-			AvailableCommands []struct {
-				Name string `json:"name"`
-			} `json:"availableCommands"`
+			AvailableCommands json.RawMessage `json:"availableCommands"`
 		} `json:"_meta"`
 	}
 	if json.Unmarshal(response, &initialize) != nil || len(initialize.Meta.AvailableCommands) == 0 {
 		return
 	}
-	names := make([]string, 0, len(initialize.Meta.AvailableCommands))
-	for _, command := range initialize.Meta.AvailableCommands {
-		names = append(names, command.Name)
+	entries, err := acp.ParseAvailableCommands(initialize.Meta.AvailableCommands)
+	if err != nil || len(entries) == 0 {
+		return
 	}
-	a.ReplaceAvailableCommands(names)
+	a.ReplaceAvailableCommandEntries(entries)
 }

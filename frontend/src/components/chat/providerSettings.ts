@@ -129,7 +129,7 @@ function nonEmptyPresetEntries(preset: ProviderPermissionPreset | undefined): [s
  */
 export function permissionPresetActive(
   preset: ProviderPermissionPreset | undefined,
-  groups: AvailableOptionGroup[] | undefined,
+  groups: readonly AvailableOptionGroup[] | undefined,
   values: Record<string, string> | undefined,
 ): boolean {
   const entries = nonEmptyPresetEntries(preset)
@@ -147,7 +147,7 @@ export function permissionPresetActive(
  */
 export function activePermissionPreset(
   presets: ProviderPermissionPresets,
-  groups: AvailableOptionGroup[] | undefined,
+  groups: readonly AvailableOptionGroup[] | undefined,
   values: Record<string, string> | undefined,
 ): PermissionPresetKind | undefined {
   for (let index = PERMISSION_PRESET_SPECS.length - 1; index >= 0; index--) {
@@ -161,7 +161,7 @@ export function activePermissionPreset(
 /** Reports whether the catalog offers every group and value in a preset. */
 export function permissionPresetAvailable(
   preset: ProviderPermissionPreset | undefined,
-  groups: AvailableOptionGroup[] | undefined,
+  groups: readonly AvailableOptionGroup[] | undefined,
 ): preset is ProviderPermissionPreset {
   const entries = nonEmptyPresetEntries(preset)
   if (!entries)
@@ -179,7 +179,7 @@ export function permissionPresetAvailable(
  */
 export function usablePresets(
   presets: ProviderPermissionPresets | undefined,
-  groups: AvailableOptionGroup[] | undefined,
+  groups: readonly AvailableOptionGroup[] | undefined,
 ): ProviderPermissionPresets {
   const usable: ProviderPermissionPresets = {}
   for (const { kind } of PERMISSION_PRESET_SPECS) {

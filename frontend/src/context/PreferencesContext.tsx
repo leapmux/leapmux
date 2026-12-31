@@ -250,6 +250,9 @@ export interface PreferencesState {
   /** Whether two quick taps of Shift open the command palette (browser-only, default on). */
   doubleTapShiftCommandPalette: () => boolean
   setDoubleTapShiftCommandPalette: (value: boolean) => void
+  /** Whether closing-delimiter emoji/entity shortcodes auto-replace on typing `:` / `;` (browser-only, default on). */
+  autoReplaceShortcodes: () => boolean
+  setAutoReplaceShortcodes: (value: boolean) => void
   /** Whether the ambient Usage quota strip is shown in the left sidebar footer (browser-only, default on). */
   showSidebarUsageStrip: () => boolean
   setShowSidebarUsageStrip: (value: boolean) => void
@@ -752,6 +755,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
   const [revealAfterDownload, setRevealAfterDownload] = createBrowserToggle('revealAfterDownload', true)
   const [desktopNotifications, setDesktopNotifications] = createBrowserToggle('desktopNotifications', false)
   const [doubleTapShiftCommandPalette, setDoubleTapShiftCommandPalette] = createBrowserToggle('doubleTapShiftCommandPalette', true)
+  const [autoReplaceShortcodes, setAutoReplaceShortcodes] = createBrowserToggle('autoReplaceShortcodes', true)
   const [showSidebarUsageStrip, setShowSidebarUsageStrip] = createBrowserToggle('showSidebarUsageStrip', true)
   const [usageRedactPii, setUsageRedactPii] = createBrowserToggle('usageRedactPii', false)
 
@@ -1705,6 +1709,8 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setDesktopNotifications,
       doubleTapShiftCommandPalette,
       setDoubleTapShiftCommandPalette,
+      autoReplaceShortcodes,
+      setAutoReplaceShortcodes,
       showSidebarUsageStrip,
       setShowSidebarUsageStrip,
       usagePaceMode,

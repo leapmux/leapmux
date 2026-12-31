@@ -2,19 +2,31 @@ import type { Editor } from '@milkdown/core'
 import type { Ctx } from '@milkdown/ctx'
 import type { Node as ProseMirrorNode } from '@milkdown/prose/model'
 import type { Component, JSX } from 'solid-js'
+import type { EditorInsert } from './editorRefHandlers'
 import type { EnterKeyMode } from '~/lib/browserPreferences'
+import type { CompletionConfig, CompletionItem } from '~/lib/completion/types'
 import type { DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
 import type { LinkRange } from '~/lib/editor/linkPlugin'
+import type { PopoverAnchorRect } from '~/lib/popoverPosition'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import { editorViewCtx } from '@milkdown/core'
 import { replaceAll } from '@milkdown/utils'
-import { children, createEffect, createMemo, createSignal, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
+import { children, createEffect, createMemo, createSignal, createUniqueId, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
+import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
+import { useMentionActivation } from '~/components/chat/markdownMentionChips'
+import { CompletionPopover } from '~/components/common/CompletionPopover'
+import { EmojiPickerPopover } from '~/components/common/EmojiPickerPopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { usePreferences } from '~/context/PreferencesContext'
+import { createCompletionController } from '~/lib/completion/controller'
+import { resolveCompletion } from '~/lib/completion/resolveCompletion'
 import { refreshCodeHighlight } from '~/lib/editor/codeHighlightPlugin'
+import { caretAnchorRect } from '~/lib/editor/completionPlugin'
 import { exportMarkdown, isBlankEditorDocument } from '~/lib/editor/documentMarkdown'
 import { createLogger } from '~/lib/logger'
+import { formatLeapMuxMentionHref, MENTION_DRAG_MIME, parseLeapMuxMentionHref } from '~/lib/mentions/mentionUri'
 import { dismissSoftKeyboard, isSoftKeyboardVisible } from '~/lib/softKeyboard'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { errorText } from '~/styles/shared.css'
@@ -22,7 +34,7 @@ import { CodeLanguagePopover } from './CodeLanguagePopover'
 import { clearDraft, createDraftSession, restoreCursor } from './draftManagement'
 import { applyCodeBlockLanguage, applyLinkHref, removeLinkRange } from './editorCommands'
 import { createEditorLayout } from './editorLayout'
-import { setupEditorRefHandlers } from './editorRefHandlers'
+import { insertMentionOrTextAt, setupEditorRefHandlers } from './editorRefHandlers'
 import { buildEditor, computeDocStats } from './editorSetup'
 import { LinkPopover } from './LinkPopover'
 import * as styles from './MarkdownEditor.css'
@@ -136,7 +148,8 @@ export interface MarkdownEditorImperative {
    * drops. A host can call it from `onDocChange`.
    */
   readRef?: (read: () => string) => void
-  insertRef?: (insert: (text: string) => void) => void
+  characterPickerRef?: (open: (mode: PickerMode) => void) => void
+  insertRef?: (insert: EditorInsert) => void
   /** Called once the editor is fully initialized with draft content. */
   onReady?: () => void
 }
@@ -255,6 +268,8 @@ interface MarkdownEditorProps {
    * debounce, so a host can read the live document immediately when needed.
    */
   onDocChange?: (hasText: boolean) => void
+  /** Optional completion configuration enabling `/`/`$`, `@`, `:`, and `&` triggers. */
+  completion?: CompletionConfig | undefined
   /** Content above the text input row, inside the box: a control request, and the attached files. */
   banner?: JSX.Element
   /**
@@ -302,7 +317,18 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   let footerSlotEl: HTMLDivElement | undefined
   let editorInstance: Editor | undefined
   const preferences = usePreferences()
+  const localLinks = useMarkdownLocalLinks()
+  const mentionActivation = useMentionActivation()
   const enterMode = preferences.enterKeyMode
+  const completionListboxId = `leapmux-editor-completion-${createUniqueId()}`
+  let completionAnchorRect: () => PopoverAnchorRect | null = () => null
+  let acceptCompletionItem: ((item: CompletionItem) => void) | undefined
+  const completionController = createCompletionController({
+    resolve: resolveCompletion,
+    getTarget: () => props.completion?.getTarget() ?? {},
+    prioritizeDurableMentions: untrack(() => props.completion?.prioritizeDurableMentions),
+  })
+  onCleanup(() => completionController.dispose())
   const [contentHeight, setContentHeight] = createSignal(0)
   /**
    * Set by this component's own `onCleanup`. `buildEditor` is asynchronous, so
@@ -486,7 +512,11 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       dismissSoftKeyboard()
   }
 
+  const [pickerMode, setPickerMode] = createSignal<PickerMode>()
+  let insertAtSelection: EditorInsert | undefined
+
   const closePopovers = () => {
+    setPickerMode(undefined)
     setLinkPopoverOpen(false)
     setLinkRange(null)
     setCodeLangPopoverOpen(false)
@@ -538,6 +568,18 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   })
   const emitDocument = (markdown: string) => emitIfCurrent(markdown, draftSession.matchesTargetKey())
   const editorDisabled = () => props.disabled === true || props.hideInput === true || draftSession.loading()
+
+  const canPick = () => isActive() && !editorDisabled() && props.completion?.getTarget().supportsCharacterPicker === true
+  const openCharacterPicker = (mode: PickerMode) => {
+    if (disposed || !editorInstance || !canPick())
+      return
+    completionController.close()
+    setPickerMode(mode)
+  }
+  createEffect(() => {
+    if (pickerMode() && !canPick())
+      setPickerMode(undefined)
+  })
 
   const handleSend = async (chord: SendChord = 'primary') => {
     if (editorDisabled() || !editorInstance)
@@ -793,6 +835,57 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         getLinkPopoverOpen: linkPopoverOpen,
         getLinkRange: linkRange,
       },
+      getOnActivateMention: () => {
+        const activation = mentionActivation()
+        if (!activation && !localLinks?.workerId)
+          return undefined
+        return (href: string) => {
+          const parsed = parseLeapMuxMentionHref(href)
+          if (!parsed || parsed.kind === 'skill')
+            return
+          if (activation) {
+            let mention = parsed
+            let effectiveHref = href
+            if ((parsed.kind === 'file' || parsed.kind === 'dir') && !parsed.params.worker && !localLinks?.workerId) {
+              const target = props.completion?.getTarget()
+              if (target?.workerId) {
+                const nextParams: Record<string, string> = {
+                  ...parsed.params,
+                  worker: target.workerId,
+                  ...(!parsed.params.dir && target.workingDir ? { dir: target.workingDir } : {}),
+                }
+                mention = { ...parsed, params: nextParams }
+                try {
+                  effectiveHref = formatLeapMuxMentionHref(mention.kind, mention.id, mention.params)
+                }
+                catch {
+                  // Keep original href when target workingDir cannot be encoded into URI params.
+                }
+              }
+            }
+            activation.activate({
+              mention,
+              href: effectiveHref,
+              label: mention.id,
+              anchorEl: editorRef ?? document.body,
+              localLinks,
+            })
+            return
+          }
+          if (localLinks?.workerId && (parsed.kind === 'file' || parsed.kind === 'dir')) {
+            localLinks.onActivate(parsed.id, { literalPath: true, workingDir: parsed.params.dir || undefined })
+          }
+        }
+      },
+      completion: {
+        controller: completionController,
+        listboxId: completionListboxId,
+        getConfig: () => props.completion,
+        getAutoReplaceEnabled: preferences.autoReplaceShortcodes,
+        openCharacterPicker,
+        onAnchorRef: (fn) => { completionAnchorRect = fn },
+        onAcceptRef: (fn) => { acceptCompletionItem = fn },
+      },
       onDocument: (markdown) => {
         draftSession.onDocumentEmitted()
         emitDocument(markdown)
@@ -948,10 +1041,10 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       ...(props.imperative?.contentRef === undefined
         ? {}
         : { contentRef: props.imperative.contentRef }),
-      insertRef: insert => props.imperative?.insertRef?.((text) => {
-        if (!disabledRef)
-          insert(text)
-      }),
+      insertRef: (insert) => {
+        insertAtSelection = (text, mode) => !disposed && !disabledRef && insert(text, mode)
+        props.imperative?.insertRef?.(insertAtSelection)
+      },
       handleSend,
     })
 
@@ -962,6 +1055,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     props.onDocumentDraftReady?.(draftSession.currentKey() ?? null)
 
     // Signal that the editor is fully initialized with draft content.
+    props.imperative?.characterPickerRef?.(openCharacterPicker)
     props.imperative?.onReady?.()
 
     // Intercept paste/drop file events before ProseMirror processes them.
@@ -1010,6 +1104,28 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           onDrop(e.dataTransfer, e.shiftKey)
         else
           warnFileRefused()
+        return
+      }
+      const mentionMarkdown = e.dataTransfer?.getData(MENTION_DRAG_MIME)
+      if (mentionMarkdown) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (disabledRef)
+          return
+        try {
+          editor.action((ctx: Ctx) => {
+            const view = ctx.get(editorViewCtx)
+            const coords = view.posAtCoords({ left: e.clientX, top: e.clientY })
+            view.focus()
+            insertMentionOrTextAt(view, mentionMarkdown, {
+              pos: coords?.pos ?? view.state.selection.from,
+              mode: 'inline',
+            })
+          })
+        }
+        catch {
+          // Ignore if editor is torn down mid-drop.
+        }
       }
     }
     editorRef?.addEventListener('paste', handlePaste, true)
@@ -1208,6 +1324,34 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
             removeLinkRange(editorInstance, range)
         }}
       />
+      <Show when={pickerMode()}>
+        {mode => (
+          <EmojiPickerPopover
+            mode={mode()}
+            onModeChange={setPickerMode}
+            anchorRect={() => editorInstance!.action((ctx) => {
+              const view = ctx.get(editorViewCtx)
+              return caretAnchorRect(view, view.state.selection.head)
+            })}
+            placement={props.surface === 'chat' ? 'above' : 'below'}
+            onInsert={text => canPick() && (insertAtSelection?.(text, 'replaceSelection') ?? false)}
+            onClose={(restore) => {
+              setPickerMode(undefined)
+              if (restore && !disposed && canPick())
+                editorInstance?.action(ctx => ctx.get(editorViewCtx).focus())
+            }}
+          />
+        )}
+      </Show>
+      <Show when={props.completion}>
+        <CompletionPopover
+          controller={completionController}
+          listboxId={completionListboxId}
+          anchorRect={() => completionAnchorRect()}
+          placement={props.completion?.placement ?? (props.surface === 'chat' ? 'above' : 'below')}
+          onAccept={item => acceptCompletionItem?.(item)}
+        />
+      </Show>
     </div>
   )
 }

@@ -76,6 +76,7 @@ export interface DraftSeed {
   shell?: string | undefined
   shellStartDir?: string | undefined
   initialCommand?: string | undefined
+  initialPrompt?: string | undefined
 }
 
 export interface DraftAttachmentMeta {
@@ -404,7 +405,7 @@ function agentForm(seed: DraftSeed): AgentDraftForm {
     stateByWorker: {},
     additionalDirs: [],
     provider: seed.provider,
-    prompt: '',
+    prompt: seed.initialPrompt ?? '',
     options: {},
     startupOptions: {},
     attachments: [],
@@ -621,10 +622,14 @@ export function createDraftTabStore(opts?: {
     const existing = untouched.find(d => (d.mode !== 'file' && isSameLocation(d.forms[d.mode], seed))
       || (!hasSwitchedWorker(d) && isSameLocation(d.origin, seed)))
     if (existing) {
-      update(existing.id, { implicit: false })
-      if (select)
-        selectDraft(existing.id)
-      return existing
+      batch(() => {
+        update(existing.id, { implicit: false })
+        if (seed.initialPrompt !== undefined && existing.mode === 'agent')
+          set('items', d => d.id === existing.id, 'forms', 'agent', 'prompt', seed.initialPrompt)
+        if (select)
+          selectDraft(existing.id)
+      })
+      return get(existing.id) ?? existing
     }
     if (select) {
       // A draft that took over the location of another tab holds nothing of the

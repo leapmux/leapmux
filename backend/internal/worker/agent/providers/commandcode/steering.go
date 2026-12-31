@@ -26,7 +26,7 @@ type pendingCommandCodeSteer struct {
 // SteerInput submits to the native parent-turn queue. It reserves a slot before
 // the RPC so a turn/steers_delivered notification that overtakes the reply still
 // attributes the steer without losing proof.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	a.sendMu.Lock()
 	defer a.sendMu.Unlock()
 	a.Mu.Lock()
@@ -34,16 +34,16 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	active := turnID != "" && !a.compacting && a.manualCompaction == nil
 	a.Mu.Unlock()
 	if !active {
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	if proofLost {
-		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
+		return agent.InputDelivery{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
 	}
 	var content strings.Builder
 	content.WriteString(providerkit.JoinMemory(request.Input()))
 	for _, attachment := range agent.ClassifyAttachments(request.Attachments) {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
-			return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
+			return agent.InputDelivery{}, agent.ErrSteeringUnsupported
 		}
 		content.WriteString("\n\n")
 		content.WriteString(providerkit.BuildInlineTextAttachmentBlock(attachment))
@@ -72,11 +72,11 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	a.Mu.Unlock()
 	if !stillActive {
 		a.dispatchMu.Unlock()
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	if proofLost {
 		a.dispatchMu.Unlock()
-		return agent.NativeInputReceipt{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
+		return agent.InputDelivery{}, &agent.AgentBusyError{Err: agent.ErrAgentBusy, ActiveTurnSteerable: false}
 	}
 	a.pendingSteers = append(a.pendingSteers, entry)
 	a.dispatchMu.Unlock()
@@ -94,15 +94,15 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	})
 	a.dispatchMu.Lock()
 	defer a.dispatchMu.Unlock()
-	if entry.delivered {
-		return agent.NativeInputReceipt{}, nil
+	if entry.delivered || (acknowledged && acknowledgmentErr == nil) {
+		return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 	}
-	if acknowledged {
-		return agent.NativeInputReceipt{}, acknowledgmentErr
+	if acknowledgmentErr != nil {
+		return agent.InputDelivery{}, acknowledgmentErr
 	}
 	a.removePendingCommandCodeSteer(entry)
 	if providerkit.HasJSONRPCErrorCode(err, -32001) {
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	if err == nil {
 		err = errors.New("the Command Code response did not report steer admission")
@@ -111,7 +111,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if errors.Is(err, agent.ErrDeliveryUncertain) {
 		a.loseCommandCodeSteerProof(turnID)
 	}
-	return agent.NativeInputReceipt{}, err
+	return agent.InputDelivery{}, err
 }
 
 // observeCommandCodeSteerAck runs on the reader before later notifications.
