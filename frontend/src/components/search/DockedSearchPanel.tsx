@@ -1,6 +1,7 @@
 import type { SearchWorkerOption } from './SearchExperience'
 import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
 import type { SearchStore } from '~/stores/search.store'
+import Maximize2 from 'lucide-solid/icons/maximize-2'
 import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
 import { onCleanup, Show } from 'solid-js'
@@ -66,17 +67,16 @@ export function DockedSearchPanel(props: DockedSearchPanelProps) {
             <div class={styles.dockedTitleGroup}>
               <Icon icon={Search} size="xs" />
               <span>Search</span>
-              <span class={styles.windowLocalBadge}>Window-local</span>
+              <span class="badge compact" data-variant="secondary">Window-local</span>
             </div>
             <div class={styles.dockedHeaderActions}>
-              <button
-                type="button"
-                class="outline"
+              <IconButton
+                icon={Maximize2}
+                size="sm"
+                title="Pop Out"
                 data-testid="docked-search-pop-out"
                 onClick={() => store().popOutDockedToDialog()}
-              >
-                Pop Out
-              </button>
+              />
               <IconButton
                 icon={X}
                 size="sm"

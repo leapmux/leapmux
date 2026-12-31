@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 import { codeSurface } from '~/components/chat/syntaxTokenColors.css'
 import { overlineProperties } from '~/styles/shared.css'
 
@@ -21,9 +21,13 @@ export const topControls = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-2)',
-  padding: 'var(--space-3)',
+  padding: 'var(--space-3) var(--space-3) var(--space-2)',
   backgroundColor: 'var(--card)',
   flexShrink: 0,
+})
+
+export const topControlsModal = style({
+  padding: '0 0 var(--space-2) 0',
 })
 
 export const searchRow = style({
@@ -56,16 +60,32 @@ export const searchInput = style({
   flex: '1 1 auto',
   minWidth: '80px',
   height: '100%',
+  margin: 0,
+  padding: 0,
   border: 'none',
+  borderRadius: 0,
+  boxShadow: 'none',
   backgroundColor: 'transparent',
   color: 'var(--foreground)',
   fontSize: 'var(--text-6)',
   outline: 'none',
   selectors: {
+    '&:focus, &:focus-visible': {
+      border: 'none',
+      boxShadow: 'none',
+      outline: 'none',
+    },
     '&::placeholder': {
       color: 'var(--muted-foreground)',
     },
   },
+})
+
+export const searchLeadingIcon = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
 })
 
 export const flagToggleGroup = style({
@@ -114,8 +134,20 @@ export const filterBarRow = style({
 export const domainTabsWrap = style({
   overflowX: 'auto',
   minWidth: 0,
-  padding: '0 var(--space-3) var(--space-2)',
+  padding: 0,
   flexShrink: 0,
+})
+
+export const domainTabsWrapModal = style({})
+
+export const domainTabsWrapDocked = style({})
+
+globalStyle(`${domainTabsWrapModal} [role="tablist"]`, {
+  paddingInline: 0,
+})
+
+globalStyle(`${domainTabsWrapDocked} [role="tablist"]`, {
+  paddingInline: 'var(--space-3)',
 })
 
 export const horizontalDivider = style({
@@ -155,10 +187,18 @@ export const resultsList = style({
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-1)',
-  padding: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-3)',
   overflowY: 'auto',
   minHeight: 0,
   minWidth: 0,
+})
+
+export const resultsListDialog = style({
+  padding: 'var(--space-2) var(--space-2) var(--space-2) 0',
+})
+
+export const resultsListMobile = style({
+  padding: 'var(--space-2) 0',
 })
 
 export const sectionHeader = style({
@@ -166,7 +206,8 @@ export const sectionHeader = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'space-between',
-  padding: 'var(--space-2) var(--space-2) var(--space-1)',
+  flexShrink: 0,
+  padding: 'var(--space-2) 0 var(--space-1)',
   color: 'var(--muted-foreground)',
 })
 
@@ -185,8 +226,15 @@ export const sectionShowAll = style({
 export const resultRow = style({
   display: 'flex',
   flexDirection: 'column',
+  alignItems: 'stretch',
+  justifyContent: 'flex-start',
+  flexShrink: 0,
   gap: '4px',
   width: '100%',
+  height: 'auto',
+  minWidth: 0,
+  overflow: 'hidden',
+  whiteSpace: 'normal',
   textAlign: 'left',
   padding: 'var(--space-2)',
   borderRadius: 'var(--radius-medium)',
@@ -211,7 +259,9 @@ export const resultHeader = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
+  width: '100%',
   minWidth: 0,
+  textAlign: 'left',
 })
 
 export const resultTitleGroup = style({
@@ -223,28 +273,22 @@ export const resultTitleGroup = style({
   fontSize: 'var(--text-7)',
 })
 
-export const resultBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '1px 6px',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--secondary)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  whiteSpace: 'nowrap',
-  flexShrink: 0,
-})
-
 export const resultMeta = style({
+  width: '100%',
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
   minWidth: 0,
+  textAlign: 'left',
 })
 
 export const resultSnippet = style({
+  width: '100%',
+  minWidth: 0,
   fontSize: 'var(--text-7)',
   color: 'var(--foreground)',
   lineHeight: 1.45,
+  whiteSpace: 'normal',
+  textAlign: 'left',
   overflow: 'hidden',
   display: '-webkit-box',
   WebkitLineClamp: 2,
@@ -270,7 +314,7 @@ export const previewPane = style({
   minHeight: 0,
   minWidth: 0,
   overflow: 'hidden',
-  backgroundColor: 'var(--background)',
+  backgroundColor: 'transparent',
 })
 
 export const previewHeader = style({
@@ -278,8 +322,12 @@ export const previewHeader = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
-  padding: 'var(--space-3)',
+  padding: 'var(--space-3) 0 var(--space-3) var(--space-3)',
   flexWrap: 'wrap',
+})
+
+export const previewHeaderMobile = style({
+  paddingInline: 0,
 })
 
 export const previewHeaderTitle = style({
@@ -287,7 +335,7 @@ export const previewHeaderTitle = style({
   flexDirection: 'column',
   gap: '2px',
   minWidth: 0,
-  flex: '1 1 auto',
+  flex: '1 1 180px',
 })
 
 export const previewTitleText = style({
@@ -313,27 +361,49 @@ export const previewActions = style({
   flexShrink: 0,
 })
 
+export const previewActionButton = style({
+  height: '28px',
+  padding: '0 var(--space-2)',
+  fontSize: 'var(--text-8)',
+  whiteSpace: 'nowrap',
+})
+
 export const previewBody = style({
   flex: '1 1 auto',
   overflowY: 'auto',
-  padding: 'var(--space-3)',
+  boxSizing: 'border-box',
+  minWidth: 0,
+  padding: 'var(--space-3) 0 var(--space-3) var(--space-3)',
   display: 'flex',
   flexDirection: 'column',
   gap: 'var(--space-2)',
 })
 
+export const previewBodyMobile = style({
+  paddingInline: 0,
+})
+
 export const previewCard = style({
+  boxSizing: 'border-box',
+  maxWidth: '100%',
   padding: 'var(--space-3)',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
+  backgroundColor: 'var(--background)',
   fontSize: 'var(--text-7)',
   lineHeight: 1.5,
   whiteSpace: 'pre-wrap',
   wordBreak: 'break-word',
 })
 
+export const codePreviewLineNum = style({
+  color: 'var(--muted-foreground)',
+  userSelect: 'none',
+})
+
 export const codePreviewPre = style({
+  boxSizing: 'border-box',
+  maxWidth: '100%',
   margin: 0,
   padding: 'var(--space-3)',
   borderRadius: 'var(--radius-medium)',
@@ -377,15 +447,8 @@ export const footerBar = style({
   flexWrap: 'wrap',
 })
 
-export const warningPill = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  padding: '2px 8px',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'color-mix(in oklab, var(--warning) 18%, transparent)',
-  color: 'var(--foreground)',
-  fontSize: 'var(--text-8)',
+export const footerBarModal = style({
+  padding: 'var(--space-2) 0 0 0',
 })
 
 export const errorBanner = style({
@@ -394,7 +457,11 @@ export const errorBanner = style({
   backgroundColor: 'color-mix(in oklab, var(--danger) 14%, transparent)',
   color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',
-  margin: '0 var(--space-3)',
+  margin: '0 var(--space-3) var(--space-2)',
+})
+
+export const errorBannerModal = style({
+  margin: '0 0 var(--space-2) 0',
 })
 
 export const keyHintRow = style({

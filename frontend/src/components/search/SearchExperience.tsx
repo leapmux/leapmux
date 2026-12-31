@@ -175,11 +175,17 @@ export function SearchExperience(props: SearchExperienceProps) {
     return parts.join(' · ')
   })
 
+  const isModal = () => props.mode === 'dialog' || props.mode === 'mobile'
+
   const resultsListContent = () => (
     <div
       id="search-results-panel"
       role="tabpanel"
       class={styles.resultsList}
+      classList={{
+        [styles.resultsListDialog]: props.mode === 'dialog',
+        [styles.resultsListMobile]: props.mode === 'mobile',
+      }}
       data-testid="search-results-list"
     >
       <Show
@@ -287,10 +293,12 @@ export function SearchExperience(props: SearchExperienceProps) {
       data-testid={`search-experience-${props.mode}`}
       onKeyDown={handleKeyDown}
     >
-      <div class={styles.topControls}>
+      <div class={styles.topControls} classList={{ [styles.topControlsModal]: isModal() }}>
         <div class={styles.searchRow}>
           <div class={styles.searchInputShell}>
-            <Icon icon={Search} size="sm" />
+            <span class={styles.searchLeadingIcon} aria-hidden="true">
+              <Icon icon={Search} size="sm" />
+            </span>
             <input
               ref={(el) => {
                 inputEl = el
@@ -397,10 +405,25 @@ export function SearchExperience(props: SearchExperienceProps) {
       </div>
 
       <Show when={store().errorMessage()}>
-        {err => <div class={styles.errorBanner} role="alert" data-testid="global-search-error">{err()}</div>}
+        {err => (
+          <div
+            class={styles.errorBanner}
+            classList={{ [styles.errorBannerModal]: isModal() }}
+            role="alert"
+            data-testid="global-search-error"
+          >
+            {err()}
+          </div>
+        )}
       </Show>
 
-      <div class={styles.domainTabsWrap}>
+      <div
+        class={styles.domainTabsWrap}
+        classList={{
+          [styles.domainTabsWrapModal]: isModal(),
+          [styles.domainTabsWrapDocked]: props.mode === 'docked',
+        }}
+      >
         <FilterTabBar<SearchDomainTab>
           tabs={filterTabs()}
           active={store().activeDomain()}
@@ -411,8 +434,6 @@ export function SearchExperience(props: SearchExperienceProps) {
           tabTestId={key => `global-search-tab-${key}`}
         />
       </div>
-
-      <div class={styles.horizontalDivider} />
 
       <Show
         when={props.mode === 'dialog'}
@@ -440,6 +461,7 @@ export function SearchExperience(props: SearchExperienceProps) {
                 </div>
                 <SearchPreviewPane
                   hit={store().selectedHit()}
+                  mobile
                   workerLabel={store().selectedHit()
                     ? (workerLabelMap().get(store().selectedHit()!.workerId) ?? store().selectedHit()!.workerId)
                     : undefined}
@@ -471,10 +493,10 @@ export function SearchExperience(props: SearchExperienceProps) {
 
       <div class={styles.horizontalDivider} />
 
-      <div class={styles.footerBar}>
+      <div class={styles.footerBar} classList={{ [styles.footerBarModal]: isModal() }}>
         <div>
           <Show when={coverageSummary()}>
-            {summary => <span class={styles.warningPill} data-testid="search-coverage-warning">{summary()}</span>}
+            {summary => <span class="badge compact" data-variant="warning" data-testid="search-coverage-warning">{summary()}</span>}
           </Show>
           <Show when={!coverageSummary() && store().orderedHits().length > 0}>
             <span data-testid="search-result-counter">
@@ -486,14 +508,16 @@ export function SearchExperience(props: SearchExperienceProps) {
         <Show
           when={props.mode === 'docked'}
           fallback={(
-            <div class={styles.keyHintRow}>
-              <span>↑↓ Navigate</span>
-              <span>Enter Open</span>
-              <Show when={props.mode === 'dialog'}>
-                <span>{`${formatShortcut('$mod+Enter')} Dock`}</span>
-              </Show>
-              <span>Esc Close</span>
-            </div>
+            <Show when={props.mode !== 'mobile'}>
+              <div class={styles.keyHintRow} data-testid="search-key-hints">
+                <span>↑↓ Navigate</span>
+                <span>Enter Open</span>
+                <Show when={props.mode === 'dialog'}>
+                  <span>{`${formatShortcut('$mod+Enter')} Dock`}</span>
+                </Show>
+                <span>Esc Close</span>
+              </div>
+            </Show>
           )}
         >
           <div class={styles.keyHintRow}>

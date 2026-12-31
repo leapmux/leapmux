@@ -86,6 +86,32 @@ func TestAnalyze_KoreanParticleAlternativesNonDestructive(t *testing.T) {
 	assert.Contains(t, analyze.KoreanParticleAlternatives("설정을"), "설정")
 	assert.Contains(t, analyze.KoreanParticleAlternatives("연결에서"), "연결")
 	assert.Contains(t, analyze.KoreanParticleAlternatives("오류가"), "오류")
+
+	// Batchim / rieul phonology rules (으로 vs 로, 은 vs 는, 과 vs 와).
+	assert.Contains(t, analyze.KoreanParticleAlternatives("설정으로"), "설정")
+	assert.Contains(t, analyze.KoreanParticleAlternatives("파일로"), "파일")   // ㄹ 받침 takes 로
+	assert.Contains(t, analyze.KoreanParticleAlternatives("서버로"), "서버")   // vowel takes 로
+	assert.Contains(t, analyze.KoreanParticleAlternatives("데이터와"), "데이터") // vowel takes 와
+	assert.Contains(t, analyze.KoreanParticleAlternatives("설정과"), "설정")   // 받침 takes 과
+	assert.Contains(t, analyze.KoreanParticleAlternatives("고양이가"), "고양이")
+	assert.NotContains(t, analyze.KoreanParticleAlternatives("고양이가"), "고양")
+	assert.Contains(t, analyze.KoreanParticleAlternatives("워크스페이스에서의"), "워크스페이스")
+	assert.Contains(t, analyze.KoreanParticleAlternatives("데이터베이스까지는"), "데이터베이스")
+	assert.Empty(t, analyze.KoreanParticleAlternatives("설정를")) // batchim mismatch: 정(받침)+를
+	assert.Empty(t, analyze.KoreanParticleAlternatives("서버을")) // batchim mismatch: 버(vowel)+을
+
+	// Mixed ASCII/digit + Korean particles and mixed Latin+Hangul+particle.
+	assert.Equal(t, []string{"API"}, analyze.KoreanParticleAlternatives("API를"))
+	assert.Equal(t, []string{"PR"}, analyze.KoreanParticleAlternatives("PR에서"))
+	assert.Equal(t, []string{"v2"}, analyze.KoreanParticleAlternatives("v2로"))
+	assert.Equal(t, []string{"JWT토큰"}, analyze.KoreanParticleAlternatives("JWT토큰을"))
+	assert.Equal(t, []string{"SQLite"}, analyze.KoreanParticleAlternatives("SQLite에서"))
+
+	// Boundary cases: empty, punctuation-only, invalid UTF-8, and short 2-rune Hangul.
+	assert.Empty(t, analyze.KoreanParticleAlternatives(""))
+	assert.Empty(t, analyze.KoreanParticleAlternatives("!!!"))
+	assert.Empty(t, analyze.KoreanParticleAlternatives("\xff"))
+	assert.Empty(t, analyze.KoreanParticleAlternatives("연결"))
 }
 
 func TestAnalyze_ChineseSCAndTCVariants(t *testing.T) {
@@ -94,6 +120,10 @@ func TestAnalyze_ChineseSCAndTCVariants(t *testing.T) {
 	assert.Contains(t, analyze.ChineseScriptVariants("数据库"), "數據庫")
 	assert.Contains(t, analyze.ChineseScriptVariants("數據庫"), "数据库")
 	assert.Contains(t, analyze.ChineseScriptVariants("错误"), "錯誤")
+	// Many-to-one mapping guard: 系统 -> 系統 (not 係統), while 關係 -> 关系.
+	assert.Contains(t, analyze.ChineseScriptVariants("系统"), "系統")
+	assert.NotContains(t, analyze.ChineseScriptVariants("系统"), "係統")
+	assert.Contains(t, analyze.ChineseScriptVariants("關係"), "关系")
 	assert.Empty(t, analyze.ChineseScriptVariants("ascii"))
 }
 

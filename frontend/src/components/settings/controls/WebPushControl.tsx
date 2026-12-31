@@ -217,9 +217,8 @@ export const WebPushControl: Component<WebPushControlProps> = (props) => {
                       {sub.label || 'Browser device'}
                     </span>
                     <span
-                      class={selectedWorker()?.online
-                        ? `${styles.badge} ${styles.badgeSuccess}`
-                        : styles.badge}
+                      class="badge compact"
+                      data-variant={selectedWorker()?.online ? 'success' : 'secondary'}
                     >
                       {selectedWorker()?.online ? 'Subscribed' : 'Worker offline'}
                     </span>

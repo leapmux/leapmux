@@ -201,7 +201,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                   <span class={styles.quotaCardTitle}>
                     <AgentProviderIcon provider={pool.agentProvider} size={14} />
                     <span>{pool.providerLabel}</span>
-                    <span class={styles.tag}>
+                    <span class="badge compact" data-variant="secondary">
                       {pool.segments.length}
                       {' '}
                       accounts together
@@ -298,7 +298,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                         </Show>
                       </span>
                       <Show when={acct.account?.planTier}>
-                        {tier => <span class={styles.tag}>{tier()}</span>}
+                        {tier => <span class="badge compact" data-variant="secondary">{tier()}</span>}
                       </Show>
                     </span>
                     <span class={`${styles.sectionMeta} ${styles.tabular}`}>
@@ -339,11 +339,11 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                           <strong>{pctText()}</strong>
                           <Show when={win.snapshot.isUsingOverage}>
                             {' '}
-                            <span class={`${styles.tag} ${styles.tagWarn}`}>Overage</span>
+                            <span class="badge compact" data-variant="warning">Overage</span>
                           </Show>
                           <Show when={win.snapshot.bankedResets > 0}>
                             {' '}
-                            <span class={styles.tag}>
+                            <span class="badge compact" data-variant="secondary">
                               {win.snapshot.bankedResets}
                               {' '}
                               banked
@@ -362,7 +362,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                               <strong>{win.snapshot.label || win.bucketKey}</strong>
                               <Show when={win.pace.isStale}>
                                 {' '}
-                                <span class={`${styles.tag} ${styles.tagWarn}`}>Stale</span>
+                                <span class="badge compact" data-variant="warning">Stale</span>
                               </Show>
                             </span>
                           )}
@@ -390,7 +390,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                             <strong>{stripRedundantProviderPrefix(credit.snapshot.label || credit.bucketKey, agentProviderLabel(credit.agentProvider))}</strong>
                             <Show when={credit.snapshot.isUsingOverage}>
                               {' '}
-                              <span class={`${styles.tag} ${styles.tagWarn}`}>Overage active</span>
+                              <span class="badge compact" data-variant="warning">Overage active</span>
                             </Show>
                           </span>
                           <strong class={styles.tabular}>{creditValueText(credit)}</strong>
@@ -406,7 +406,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                       <span class={styles.mono}>{acct.workerLabel}</span>
                     </span>
                     <Show when={acct.rollingWindows.every(w => !w.hasOnlineWorker)}>
-                      <span class={`${styles.tag} ${styles.tagWarn}`}>Cached offline</span>
+                      <span class="badge compact" data-variant="warning">Cached offline</span>
                     </Show>
                   </div>
                 </div>
@@ -445,7 +445,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                       <AgentProviderIcon provider={credit.agentProvider} size={14} />
                       <span>{agentProviderLabel(credit.agentProvider)}</span>
                       <Show when={credit.account?.planTier}>
-                        {tier => <span class={styles.tag}>{tier()}</span>}
+                        {tier => <span class="badge compact" data-variant="secondary">{tier()}</span>}
                       </Show>
                     </span>
                     <span class={`${styles.sectionMeta} ${styles.tabular}`}>
@@ -462,7 +462,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                             {stripRedundantProviderPrefix(credit.snapshot.label || credit.bucketKey, agentProviderLabel(credit.agentProvider))}
                             <Show when={credit.snapshot.isUsingOverage}>
                               {' '}
-                              <span class={`${styles.tag} ${styles.tagWarn}`}>Overage active</span>
+                              <span class="badge compact" data-variant="warning">Overage active</span>
                             </Show>
                           </span>
                           <strong class={styles.tabular}>{creditValueText(credit)}</strong>
@@ -481,7 +481,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                           {stripRedundantProviderPrefix(credit.snapshot.label || credit.bucketKey, agentProviderLabel(credit.agentProvider))}
                           <Show when={credit.snapshot.isUsingOverage}>
                             {' '}
-                            <span class={`${styles.tag} ${styles.tagWarn}`}>Overage active</span>
+                            <span class="badge compact" data-variant="warning">Overage active</span>
                           </Show>
                         </span>
                       )}
@@ -505,7 +505,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
         <div class={styles.quotaCard} data-testid="usage-payg-card">
           <div class={styles.quotaCardHead}>
             <span class={styles.quotaCardTitle}>3. Pay-as-you-go agents</span>
-            <span class={styles.tag}>No plan limit</span>
+            <span class="badge compact" data-variant="secondary">No plan limit</span>
           </div>
           <Show
             when={props.quotas.paygSpends.length > 0}
@@ -590,7 +590,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                           %
                         </span>
                         <Show when={item.tab.activeTurn}>
-                          <span class={`${styles.tag} ${styles.tagWarn}`}>Active turn</span>
+                          <span class="badge compact" data-variant="warning">Active turn</span>
                         </Show>
                       </span>
                     </div>
@@ -640,7 +640,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                         </span>
                       </span>
                       <span class={styles.burnMeta}>
-                        <span class={`${styles.tag} ${styles.tagWarn}`}>Auto-retry scheduled</span>
+                        <span class="badge compact" data-variant="warning">Auto-retry scheduled</span>
                         <span>
                           Resumes at
                           {' '}

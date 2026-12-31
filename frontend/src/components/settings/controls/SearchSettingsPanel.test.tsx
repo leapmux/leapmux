@@ -58,6 +58,9 @@ describe('SearchSettingsPanel', () => {
       // DESIGN-9: docStore diskBytes is reported once (10 MB), not doubled across CHAT and ARTIFACT,
       // while docCount sums CHAT (1,000) + ARTIFACT (200) = 1,200.
       expect(card.textContent).toContain('1,200 docs')
+      const badge = card.querySelector('.badge.compact')
+      expect(badge?.textContent).toBe('Up to date')
+      expect(badge?.getAttribute('data-variant')).toBe('success')
     })
 
     // Save Quotas
@@ -129,7 +132,11 @@ describe('SearchSettingsPanel', () => {
     ))
 
     await waitFor(() => {
-      expect(getByTestId('search-worker-card-w-err').textContent).toContain('worker unreachable')
+      const card = getByTestId('search-worker-card-w-err')
+      expect(card.textContent).toContain('worker unreachable')
+      const badge = card.querySelector('.badge.compact')
+      expect(badge?.textContent).toBe('Unavailable')
+      expect(badge?.getAttribute('data-variant')).toBe('danger')
     })
     expect(manageIndexFn).not.toHaveBeenCalled()
   })
@@ -174,8 +181,12 @@ describe('SearchSettingsPanel', () => {
     ))
 
     await waitFor(() => {
-      expect(getByTestId('search-worker-card-w-indexing').textContent).toContain('Indexing (45%)')
-      expect(getByTestId('search-worker-card-w-paused').textContent).toContain('Paused')
+      const indexingCard = getByTestId('search-worker-card-w-indexing')
+      expect(indexingCard.textContent).toContain('Indexing (45%)')
+      expect(indexingCard.querySelector('.badge.compact')?.getAttribute('data-variant')).toBe('secondary')
+      const pausedCard = getByTestId('search-worker-card-w-paused')
+      expect(pausedCard.textContent).toContain('Paused')
+      expect(pausedCard.querySelector('.badge.compact')?.getAttribute('data-variant')).toBe('warning')
     })
 
     const resumeBtn = getByTestId('search-toggle-pause-w-paused')

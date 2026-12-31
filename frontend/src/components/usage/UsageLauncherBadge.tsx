@@ -178,35 +178,20 @@ export function UsageLauncherBadge(props: UsageLauncherBadgeProps): JSX.Element 
     <Show when={visibleSummary()}>
       {(s) => {
         const isChip = () => props.variant === 'chip'
-        const cls = () => {
+        const badgeVariant = () => {
           const t = s().tone
-          if (isChip()) {
-            return [
-              styles.launcherContextChip,
-              t === 'danger'
-                ? styles.launcherContextChipDanger
-                : undefined,
-              t === 'warning'
-                ? styles.launcherContextChipWarn
-                : undefined,
-              t === 'stale'
-                ? styles.launcherBadgeStale
-                : undefined,
-            ].filter(Boolean).join(' ')
-          }
-          return [
-            styles.launcherBadge,
-            t === 'danger'
-              ? styles.launcherBadgeDanger
-              : undefined,
-            t === 'warning'
-              ? styles.launcherBadgeWarn
-              : undefined,
-            t === 'stale'
-              ? styles.launcherBadgeStale
-              : undefined,
-          ].filter(Boolean).join(' ')
+          if (t === 'danger')
+            return 'danger'
+          if (t === 'warning')
+            return 'warning'
+          return 'secondary'
         }
+        const cls = () => [
+          'badge',
+          'compact',
+          styles.launcherBadge,
+          s().tone === 'stale' ? styles.launcherBadgeStale : undefined,
+        ].filter(Boolean).join(' ')
 
         const label = () => {
           const item = s()
@@ -223,6 +208,7 @@ export function UsageLauncherBadge(props: UsageLauncherBadgeProps): JSX.Element 
           <Tooltip text={s().tooltip}>
             <span
               class={cls()}
+              data-variant={badgeVariant()}
               data-testid={isChip()
                 ? 'usage-launcher-context-chip'
                 : `usage-launcher-badge-${props.provider}`}

@@ -256,7 +256,7 @@ export function InlineCommentCard(props: InlineCommentCardProps): JSX.Element {
     >
       <div class={styles.cardHeader}>
         <div class={styles.headerMeta}>
-          <span class={styles.rangeBadge} data-testid="inline-comment-range">
+          <span class="badge compact" data-variant="secondary" data-testid="inline-comment-range">
             {formatCommentRangeLabel(props.comment)}
           </span>
           <Show when={collapsed()}>
@@ -371,7 +371,7 @@ export function InlineNewCommentCard(props: InlineNewCommentCardProps): JSX.Elem
     <div class={styles.commentCard} data-testid="inline-comment-composer">
       <div class={styles.cardHeader}>
         <div class={styles.headerMeta}>
-          <span class={styles.rangeBadge} data-testid="inline-comment-composer-range">
+          <span class="badge compact" data-variant="secondary" data-testid="inline-comment-composer-range">
             {formatTargetRangeLabel(props.target)}
           </span>
         </div>

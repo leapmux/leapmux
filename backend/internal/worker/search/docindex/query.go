@@ -1081,11 +1081,22 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 					}
 				}
 				if len(expanded) == 1 {
-					subExprs = append(subExprs, quoteFTSToken(expanded[0]))
+					tokExpr := quoteFTSToken(expanded[0])
+					if expandTier >= 3 && analyze.IsPureHangul(expanded[0]) && len([]rune(expanded[0])) >= 3 {
+						if bgExpr := buildHangulBigramANDExpr(expanded[0]); bgExpr != "" {
+							tokExpr = "(" + tokExpr + " OR (" + bgExpr + "))"
+						}
+					}
+					subExprs = append(subExprs, tokExpr)
 				} else if len(expanded) > 1 {
-					quoted := make([]string, len(expanded))
-					for i, e := range expanded {
-						quoted[i] = quoteFTSToken(e)
+					quoted := make([]string, 0, len(expanded)+1)
+					for _, e := range expanded {
+						quoted = append(quoted, quoteFTSToken(e))
+					}
+					if expandTier >= 3 && analyze.IsPureHangul(expanded[0]) && len([]rune(expanded[0])) >= 3 {
+						if bgExpr := buildHangulBigramANDExpr(expanded[0]); bgExpr != "" {
+							quoted = append(quoted, "("+bgExpr+")")
+						}
 					}
 					subExprs = append(subExprs, "("+strings.Join(quoted, " OR ")+")")
 				}
@@ -1102,12 +1113,12 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 			branches = append(branches, "("+primary+")")
 		}
 		seenBranches := map[string]struct{}{primary: {}}
-		addWholeAlt := func(alt string) {
+		addWholeAlt := func(alt string, altTier int) {
 			if alt == "" || alt == node.Value {
 				return
 			}
 			// Build exact bigram+token FTS expression for the whole alternative root/script variant.
-			altExpr := buildTokensExpr(alt, 1)
+			altExpr := buildTokensExpr(alt, altTier)
 			if altExpr == "" {
 				return
 			}
@@ -1118,10 +1129,12 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 			branches = append(branches, "("+altExpr+")")
 		}
 		for _, root := range analyze.KoreanParticleAlternatives(node.Value) {
-			addWholeAlt(root)
+			// Pass Tier 3 so stripped 3+ syllable roots (e.g. "인덱스가" -> "인덱스")
+			// also expand to Hangul bigrams and match differently inflected docs ("인덱스를").
+			addWholeAlt(root, 3)
 		}
 		for _, variant := range analyze.ChineseScriptVariants(node.Value) {
-			addWholeAlt(variant)
+			addWholeAlt(variant, 1)
 		}
 		if len(branches) == 1 {
 			return primary
@@ -1132,6 +1145,23 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 		return buildRegexFTSQuery(ctx, r, node.Value)
 	}
 	return ""
+}
+
+func buildHangulBigramANDExpr(hangulWord string) string {
+	bgs := analyze.CJKBigramTokens(hangulWord)
+	if len(bgs) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(bgs))
+	quoted := make([]string, 0, len(bgs))
+	for _, bg := range bgs {
+		if _, dup := seen[bg]; dup {
+			continue
+		}
+		seen[bg] = struct{}{}
+		quoted = append(quoted, quoteFTSToken(bg))
+	}
+	return strings.Join(quoted, " AND ")
 }
 
 func buildGroupsANDExpr(groups [][]string) string {
@@ -1805,6 +1835,23 @@ func matchesAnalyzedTermState(state *docEvalState, rawTerm string, vocabLookup f
 		return false
 	}
 
+	// Check exact token membership or contiguous substring inside a Hangul word
+	// for 3+ syllable Hangul queries (so "인덱스" matches "인덱스를" and "데이터베이스"
+	// matches "데이터베이스에서", while rejecting non-contiguous bigram collisions).
+	tokenMatchesDoc := func(tok string) bool {
+		if _, ok := docSet[tok]; ok {
+			return true
+		}
+		if analyze.IsPureHangul(tok) && len([]rune(tok)) >= 3 {
+			for _, dt := range docToks {
+				if len(dt) > len(tok) && analyze.IsPureHangul(dt) && strings.Contains(dt, tok) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
 	// Whole-term Korean particle roots and Chinese SC<->TC script variants.
 	allTokensPresent := func(raw string) bool {
 		toks := analyze.TokenizeQuery(raw)
@@ -1812,7 +1859,7 @@ func matchesAnalyzedTermState(state *docEvalState, rawTerm string, vocabLookup f
 			return false
 		}
 		for _, tok := range toks {
-			if _, ok := docSet[tok]; !ok {
+			if !tokenMatchesDoc(tok) {
 				return false
 			}
 		}
@@ -1833,15 +1880,13 @@ func matchesAnalyzedTermState(state *docEvalState, rawTerm string, vocabLookup f
 	for _, grp := range qGroups {
 		matched := false
 		for _, qt := range grp {
-			if _, ok := docSet[qt]; ok {
+			if tokenMatchesDoc(qt) {
 				matched = true
 				break
 			}
-			for _, alt := range analyze.KoreanParticleAlternatives(qt) {
-				if _, ok := docSet[alt]; ok {
-					matched = true
-					break
-				}
+			if slices.ContainsFunc(analyze.KoreanParticleAlternatives(qt), tokenMatchesDoc) {
+				matched = true
+				break
 			}
 			if matched {
 				break
@@ -1956,6 +2001,18 @@ func BuildVerifiedSnippet(text string, terms []string, maxChars int, caseSensiti
 	}
 
 	matchStart, matchEnd := findFirstMatchSpan(text, terms, caseSensitive)
+	if matchStart < 0 && !caseSensitive {
+		// Fall back to Korean particle roots and Chinese SC<->TC script variants so
+		// Tier 3 hits center and highlight the actual matched root or script form.
+		var expanded []string
+		for _, term := range terms {
+			expanded = append(expanded, analyze.KoreanParticleAlternatives(term)...)
+			expanded = append(expanded, analyze.ChineseScriptVariants(term)...)
+		}
+		if len(expanded) > 0 {
+			matchStart, matchEnd = findFirstMatchSpan(text, expanded, false)
+		}
+	}
 	if matchStart < 0 {
 		// No literal span (e.g. stem/normalized match); return clean prefix.
 		prefix := truncateRunes(text, maxChars)

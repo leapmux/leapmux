@@ -47,15 +47,6 @@ export const dockedTitleGroup = style({
   fontSize: 'var(--text-7)',
 })
 
-export const windowLocalBadge = style({
-  padding: '1px 6px',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--secondary)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 500,
-})
-
 export const dockedHeaderActions = style({
   display: 'flex',
   alignItems: 'center',

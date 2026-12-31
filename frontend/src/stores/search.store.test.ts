@@ -624,16 +624,108 @@ describe('search.store', () => {
           wholeWord: true,
           sort: SearchSort.NEWEST,
           queryMode: SearchQueryMode.QUERY,
+          contextLines: 3,
         }),
         roles: [MessageSource.USER],
         excludeRoles: [MessageSource.LEAPMUX],
       })
       expect(seenCodeReq).toMatchObject({
+        common: expect.objectContaining({
+          contextLines: 3,
+        }),
         roots: ['/repo/custom'],
       })
       expect(seenMemReq).toMatchObject({
         levels: ['repo:/repo/custom'],
       })
+      dispose()
+    })
+  })
+
+  it('tracks visual row 1 as slower higher-ranked domains stream in unless the user pins a selection', async () => {
+    await createRoot(async (dispose) => {
+      const endStream = () => makeMockStream([
+        create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+      ])
+      let releaseSlowChat: (() => void) | null = null
+      const store = createSearchStore({
+        debounceMs: 0,
+        getContext: () => ({
+          activeWorkspaceId: 'ws-1',
+          activeWorkingDir: '/repo',
+          onlineWorkerIds: ['w1'],
+          offlineWorkerIds: [],
+          workspaceRootsByWorker: new Map([['w1', ['/repo']]]),
+        }),
+        transport: {
+          streamMemory: async () => makeMockStream([
+            create(SearchStreamEventSchema, {
+              event: {
+                case: 'hits',
+                value: create(SearchHitsBatchSchema, {
+                  hits: [
+                    create(SearchHitSchema, {
+                      domain: SearchDomain.MEMORY,
+                      hitId: 'mem:fast-low',
+                      workerId: 'w1',
+                      title: 'Fast Memory Hit',
+                      timestampMs: 1_000n,
+                    }),
+                  ],
+                }),
+              },
+            }),
+            create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+          ]),
+          streamTranscripts: async () => {
+            await new Promise<void>((resolve) => {
+              releaseSlowChat = resolve
+            })
+            return makeMockStream([
+              create(SearchStreamEventSchema, {
+                event: {
+                  case: 'hits',
+                  value: create(SearchHitsBatchSchema, {
+                    hits: [
+                      create(SearchHitSchema, {
+                        domain: SearchDomain.CHAT,
+                        hitId: 'chat:slow-top',
+                        workerId: 'w1',
+                        title: 'Top Chat Hit',
+                        timestampMs: 9_000n,
+                      }),
+                    ],
+                  }),
+                },
+              }),
+              create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+            ])
+          },
+          streamCode: async () => endStream(),
+          streamArtifacts: async () => endStream(),
+          streamReviews: async () => endStream(),
+          streamAutomations: async () => endStream(),
+        },
+      })
+
+      store.setSort(SearchSort.NEWEST)
+      store.setRawQuery('retry', true)
+
+      // Fast Memory hit arrives first and becomes temporary auto-selection.
+      await vi.waitFor(() => expect(store.selectedHitId()).toBe('mem:fast-low'))
+
+      // Slower higher-ranked Chat hit arrives: because the user did not pin selection,
+      // selection advances to visual row 1 (chat:slow-top) instead of staying stuck on mem:fast-low.
+      releaseSlowChat!()
+      await vi.waitFor(() => expect(store.loading()).toBe(false))
+      expect(store.selectedHitId()).toBe('chat:slow-top')
+      expect(store.selectedHitIndex()).toBe(0)
+
+      // Explicitly selecting another hit pins it; opening mobile from closed resets selection to row 1.
+      store.selectHit('mem:fast-low')
+      expect(store.selectedHitId()).toBe('mem:fast-low')
+      store.openMobile()
+      expect(store.selectedHitId()).toBe('chat:slow-top')
       dispose()
     })
   })

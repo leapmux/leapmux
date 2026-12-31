@@ -430,9 +430,9 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                   </span>
                   <Show when={heroDelta()}>
                     {delta => (
-                      <span class={delta().isUp
-                        ? `${styles.deltaPill} ${styles.deltaPillUp}`
-                        : styles.deltaPill}
+                      <span
+                        class={`badge compact ${styles.tabular}`}
+                        data-variant={delta().isUp ? 'warning' : 'success'}
                       >
                         {delta().text}
                       </span>
@@ -455,7 +455,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
 
                 <Show when={ov().overageTokens > 0n}>
                   <div class={styles.honestNote} data-testid="usage-overview-overage">
-                    <span class={`${styles.tag} ${styles.tagWarn}`}>Overage</span>
+                    <span class="badge compact" data-variant="warning">Overage</span>
                     {' '}
                     <strong class={styles.tabular}>{formatCompactTokens(ov().overageTokens)}</strong>
                     {' '}
@@ -709,7 +709,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                                 <strong>{formatCompactTokens(row.totalTokens)}</strong>
                                 <Show when={row.overageTokens > 0n}>
                                   {' '}
-                                  <span class={`${styles.tag} ${styles.tagWarn}`}>
+                                  <span class="badge compact" data-variant="warning">
                                     {formatCompactTokens(row.overageTokens)}
                                     {' '}
                                     overage
@@ -720,11 +720,11 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                               <td class={styles.tableTdNum}>
                                 <Show
                                   when={row.costBadge !== 'unpriced'}
-                                  fallback={<span class={styles.tag}>Plan quota</span>}
+                                  fallback={<span class="badge compact" data-variant="secondary">Plan quota</span>}
                                 >
                                   <span>{formatUsageCost(row)}</span>
                                   {' '}
-                                  <span class={styles.tag}>{costBadgeText(row.costBadge)}</span>
+                                  <span class="badge compact" data-variant="secondary">{costBadgeText(row.costBadge)}</span>
                                 </Show>
                                 <Show when={dimension() === 'model'}>
                                   {' '}
@@ -755,7 +755,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                                   <Show
                                     when={workerStatus()?.online}
                                     fallback={(
-                                      <span class={`${styles.tag} ${styles.tagWarn}`}>
+                                      <span class="badge compact" data-variant="warning">
                                         Offline
                                         <Show when={workerStatus()?.cachedAt}>
                                           {ts => ` · cached ${formatRelativeAge(ts(), nowMs())}`}
@@ -763,7 +763,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                                       </span>
                                     )}
                                   >
-                                    <span class={`${styles.tag} ${styles.tagOk}`}>
+                                    <span class="badge compact" data-variant="success">
                                       Live
                                       <Show when={workerStatus()?.generatedAt}>
                                         {ts => ` · ${formatRelativeAge(ts(), nowMs())}`}

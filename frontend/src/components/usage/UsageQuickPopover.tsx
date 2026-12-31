@@ -355,10 +355,10 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
                             </Show>
                           </ClippedText>
                           <Show when={acct.account?.planTier}>
-                            <span class={styles.popoverTag}>{acct.account!.planTier}</span>
+                            <span class="badge compact" data-variant="secondary">{acct.account!.planTier}</span>
                           </Show>
                           <Show when={isUsingOverage()}>
-                            <span class={`${styles.popoverTag} ${styles.popoverTagWarn}`}>Overage</span>
+                            <span class="badge compact" data-variant="warning">Overage</span>
                           </Show>
                         </span>
                         <span class={valueClass()}>
@@ -454,7 +454,7 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
                             class={styles.popoverOpTitle}
                           />
                           <ClippedText text={retrySubText()} class={styles.popoverOpSub}>
-                            <span class={`${styles.popoverTag} ${styles.popoverTagWarn}`}>Auto-retry</span>
+                            <span class="badge compact" data-variant="warning">Auto-retry</span>
                             {' '}
                             {item.workerName}
                             {' · '}
@@ -483,7 +483,7 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
             {summary => (
               <div class={styles.popoverOfflineBox} data-testid="usage-popover-offline-summary">
                 <span>
-                  <span class={styles.popoverTag}>Offline</span>
+                  <span class="badge compact" data-variant="secondary">Offline</span>
                   {' '}
                   {summary().offlineCount}
                   {' '}

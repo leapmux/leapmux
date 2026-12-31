@@ -8,6 +8,7 @@ import {
   SearchDomain,
   SearchHitSchema,
   SearchSourceLocatorSchema,
+  SearchTextSegmentSchema,
 } from '~/generated/proto/leapmux/v1/search_pb'
 import { setStorageAccountForTests, storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import {
@@ -22,7 +23,31 @@ describe('searchHitTargets', () => {
   it('strips query filters when deriving in-pane highlight text', () => {
     expect(extractHighlightQuery('designSpecAlphaV1 versions:all')).toBe('designSpecAlphaV1')
     expect(extractHighlightQuery('type:code lang:go retryDelay')).toBe('retryDelay')
+    expect(extractHighlightQuery('"exact quoted phrase"')).toBe('exact quoted phrase')
+    expect(extractHighlightQuery('연결 retryDelayHorizon')).toBe('retryDelayHorizon')
     expect(extractHighlightQuery('   ')).toBe('')
+
+    // Tier 3 Korean 조사 / Chinese SC<->TC hits forward the actual matched snippet root into literal in-pane Find.
+    const koHit = create(SearchHitSchema, {
+      domain: SearchDomain.CHAT,
+      hitId: 'chat:ko-1',
+      snippet: [
+        create(SearchTextSegmentSchema, { text: '여기에 ', matched: false }),
+        create(SearchTextSegmentSchema, { text: '데이터베이스', matched: true }),
+        create(SearchTextSegmentSchema, { text: '를 연결했습니다', matched: false }),
+      ],
+    })
+    expect(extractHighlightQuery('데이터베이스에서', koHit)).toBe('데이터베이스')
+
+    const zhHit = create(SearchHitSchema, {
+      domain: SearchDomain.CHAT,
+      hitId: 'chat:zh-1',
+      snippet: [
+        create(SearchTextSegmentSchema, { text: '系統', matched: true }),
+        create(SearchTextSegmentSchema, { text: '設定已完成', matched: false }),
+      ],
+    })
+    expect(extractHighlightQuery('系统', zhHit)).toBe('系統')
   })
 
   it('places line fragment in the 4th handleFileOpen target argument and builds a >1 MiB searchWindowRequest', () => {

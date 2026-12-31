@@ -27,14 +27,6 @@ export const detail = style({
   color: 'var(--muted-foreground)',
 })
 
-export const badge = style({
-  background: 'var(--background)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-small)',
-  padding: '0 var(--space-1)',
-  color: 'var(--muted-foreground)',
-})
-
 export const question = style({
   background: 'var(--muted)',
   padding: 'var(--space-2) var(--space-3)',

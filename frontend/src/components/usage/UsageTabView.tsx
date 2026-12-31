@@ -890,7 +890,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
                 onInput={e => setCustomEnd(e.currentTarget.value)}
                 data-testid="usage-custom-end"
               />
-              <span class={`${styles.tag} ${styles.tabular}`}>
+              <span class={`badge compact ${styles.tabular}`} data-variant="secondary">
                 {dateWindow().days}
                 {' '}
                 {dateWindow().days === 1

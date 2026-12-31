@@ -265,8 +265,8 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
                 <div class={styles.workerHeader}>
                   <span class={styles.workerName}>{`Worker: ${view.name}`}</span>
                   <span
-                    class={styles.statusBadge}
-                    classList={{ [styles.statusBadgeReady]: !sum().paused && !sum().indexing && !view.error }}
+                    class="badge compact"
+                    data-variant={view.error ? 'danger' : sum().paused ? 'warning' : sum().indexing ? 'secondary' : 'success'}
                   >
                     {view.error
                       ? 'Unavailable'

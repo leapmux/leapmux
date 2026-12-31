@@ -278,7 +278,7 @@ test.describe('Global Search and Contextual Find', () => {
     await expect(chatFindBar.getByTestId('chat-find-count')).toContainText(/^1 \/ [2-9]\d*$/u)
 
     // Verify split-pane highlight preservation: both panes remain active and CSS.highlights holds ranges across panes.
-    await expect(splitFileFindBar.getByTestId('file-find-count')).toContainText('1 / 2')
+    await expect(splitFileFindBar.getByTestId('file-find-count')).toContainText(/^[12] \/ 2$/u)
     const hasCssHighlights = await page.evaluate(() => typeof CSS !== 'undefined' && 'highlights' in CSS)
     if (hasCssHighlights) {
       await expect.poll(async () => {

@@ -251,7 +251,7 @@ function LeafPreview(props: { workerId: string, address: ArtifactAddress, revisi
         <Match when={of('code')}>
           {preview => (
             <span class={`${styles.previewSheet} ${styles.previewFade}`}>
-              <span class={styles.previewBadge}>{preview().label}</span>
+              <span class={`badge compact ${styles.previewBadge}`} data-variant="secondary">{preview().label}</span>
               <For each={preview().lines}>{line => <span class={styles.previewCode}>{line}</span>}</For>
             </span>
           )}

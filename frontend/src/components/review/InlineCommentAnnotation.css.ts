@@ -84,20 +84,6 @@ export const headerMeta = style({
   flex: '1 1 auto',
 })
 
-export const rangeBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '4px',
-  padding: '1px var(--space-2)',
-  borderRadius: 'var(--radius-full)',
-  backgroundColor: 'var(--primary-subtle)',
-  color: 'var(--primary)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 500,
-  whiteSpace: 'nowrap',
-  flexShrink: 0,
-})
-
 export const collapsedPreview = style({
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',

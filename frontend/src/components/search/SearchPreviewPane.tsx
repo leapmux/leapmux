@@ -25,6 +25,7 @@ import '~/components/chat/providers'
 
 export interface SearchPreviewPaneProps {
   readonly hit: SearchHit | null
+  readonly mobile?: boolean | undefined
   readonly workerLabel?: string | undefined
   readonly canStep: boolean
   readonly onPrevious: () => void
@@ -288,7 +289,7 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
       >
         {hit => (
           <>
-            <div class={styles.previewHeader}>
+            <div class={styles.previewHeader} classList={{ [styles.previewHeaderMobile]: Boolean(props.mobile) }}>
               <div class={styles.previewHeaderTitle}>
                 <ClippedText text={hit().title || hit().hitId} class={styles.previewTitleText} />
                 <div class={styles.previewSubtitleText}>
@@ -298,14 +299,14 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                     return t.case === 'chat' && t.value.isHistoricalAttempt
                   })()}
                   >
-                    <span class={styles.resultBadge} data-testid="search-preview-earlier-attempt">Earlier attempt</span>
+                    <span class="badge compact" data-variant="secondary" data-testid="search-preview-earlier-attempt">Earlier attempt</span>
                   </Show>
                 </div>
               </div>
               <div class={styles.previewActions}>
                 <button
                   type="button"
-                  class="outline"
+                  class={`outline ${styles.previewActionButton}`}
                   data-testid="search-preview-prev"
                   disabled={!props.canStep}
                   onClick={() => props.onPrevious()}
@@ -314,7 +315,7 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                 </button>
                 <button
                   type="button"
-                  class="outline"
+                  class={`outline ${styles.previewActionButton}`}
                   data-testid="search-preview-next"
                   disabled={!props.canStep}
                   onClick={() => props.onNext()}
@@ -324,6 +325,7 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                 <Show when={!hit().isClosed}>
                   <button
                     type="button"
+                    class={styles.previewActionButton}
                     data-testid="search-preview-open"
                     onClick={() => props.onOpen(hit())}
                   >
@@ -333,7 +335,7 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
               </div>
             </div>
             <div class={styles.horizontalDivider} />
-            <div class={styles.previewBody}>
+            <div class={styles.previewBody} classList={{ [styles.previewBodyMobile]: Boolean(props.mobile) }}>
               <Show when={(() => {
                 const t = hit().target
                 return t.case === 'code' ? t.value : null
@@ -343,6 +345,8 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                   const lineNum = () => hit().locator?.line ?? 1
                   const before = () => code().contextBefore
                   const after = () => code().contextAfter
+                  const lineNumWidth = () => Math.max(2, String(lineNum() + after().length).length)
+                  const formatLineNum = (n: number) => `${String(n).padStart(lineNumWidth(), ' ')}  `
                   const matchedLinePieces = createMemo<readonly HighlightedTokenPiece[] | null>(() => {
                     const lines = tokenizedCodePreview()
                     if (!lines)
@@ -362,7 +366,7 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                           const tokens = () => tokenizedCodePreview()?.[i()]
                           return (
                             <>
-                              <span>{`${lineNum() - before().length + i()}  `}</span>
+                              <span class={styles.codePreviewLineNum}>{formatLineNum(lineNum() - before().length + i())}</span>
                               <Show when={tokens()} fallback={<span>{line}</span>}>
                                 {toks => <TokenizedLine tokens={toks()} />}
                               </Show>
@@ -371,7 +375,7 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                           )
                         }}
                       </For>
-                      <span>{`${lineNum()}  `}</span>
+                      <span class={styles.codePreviewLineNum}>{formatLineNum(lineNum())}</span>
                       <Show
                         when={matchedLinePieces()}
                         fallback={<HighlightedSegments segments={hit().snippet} active />}
@@ -397,7 +401,7 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                           const tokens = () => tokenizedCodePreview()?.[before().length + 1 + i()]
                           return (
                             <>
-                              <span>{`${lineNum() + 1 + i()}  `}</span>
+                              <span class={styles.codePreviewLineNum}>{formatLineNum(lineNum() + 1 + i())}</span>
                               <Show when={tokens()} fallback={<span>{line}</span>}>
                                 {toks => <TokenizedLine tokens={toks()} />}
                               </Show>

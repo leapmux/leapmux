@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -129,5 +132,24 @@ describe('PaneFindBar', () => {
     expect(onNext).not.toHaveBeenCalled()
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('enforces dark-surface foreground, muted leading icon, and single focus ring CSS contracts', () => {
+    const dir = dirname(fileURLToPath(import.meta.url))
+    const paneCss = readFileSync(join(dir, 'PaneFindBar.css.ts'), 'utf8')
+    const searchCss = readFileSync(join(dir, '..', 'search', 'SearchExperience.css.ts'), 'utf8')
+    const globalCss = readFileSync(join(dir, '..', '..', 'styles', 'global.css.ts'), 'utf8')
+
+    // PaneFindBar: explicit foreground color, muted leading icon, focus-within container, borderless inner input.
+    expect(paneCss).toMatch(/export const findBar = style\(\{[\s\S]*?color:\s*'var\(--foreground\)'[\s\S]*?'&:focus-within':/)
+    expect(paneCss).toMatch(/export const leadingIcon = style\(\{[\s\S]*?color:\s*'var\(--muted-foreground\)'/)
+    expect(paneCss).toMatch(/export const input = style\(\{[\s\S]*?border:\s*'none'[\s\S]*?boxShadow:\s*'none'[\s\S]*?'&:focus, &:focus-visible':[\s\S]*?boxShadow:\s*'none'/)
+
+    // SearchExperience: left-aligned unclipped non-shrinking resultRow overriding Oat button defaults + borderless inner input.
+    expect(searchCss).toMatch(/export const resultRow = style\(\{[\s\S]*?alignItems:\s*'stretch'[\s\S]*?justifyContent:\s*'flex-start'[\s\S]*?flexShrink:\s*0[\s\S]*?whiteSpace:\s*'normal'[\s\S]*?textAlign:\s*'left'/)
+    expect(searchCss).toMatch(/export const searchInput = style\(\{[\s\S]*?border:\s*'none'[\s\S]*?boxShadow:\s*'none'[\s\S]*?'&:focus, &:focus-visible':[\s\S]*?boxShadow:\s*'none'/)
+
+    // Active CSS Custom Highlight uses primary / primary-foreground contrast.
+    expect(globalCss).toMatch(/globalStyle\('::highlight\(leapmux-search-active\)'[\s\S]*?backgroundColor:\s*'var\(--primary\)'[\s\S]*?color:\s*'var\(--primary-foreground\)'/)
   })
 })

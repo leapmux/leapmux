@@ -35,22 +35,6 @@ export const workerName = style({
   color: 'var(--foreground)',
 })
 
-export const statusBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '2px 8px',
-  borderRadius: 'var(--radius-full)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 500,
-  backgroundColor: 'var(--secondary)',
-  color: 'var(--muted-foreground)',
-})
-
-export const statusBadgeReady = style({
-  backgroundColor: 'color-mix(in oklab, var(--success) 16%, transparent)',
-  color: 'var(--success-text)',
-})
-
 export const summaryGrid = style({
   display: 'grid',
   gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',

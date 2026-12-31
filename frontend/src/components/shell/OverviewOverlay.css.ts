@@ -79,20 +79,6 @@ export const rowTitle = style({
   minWidth: 0,
 })
 
-export const badge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '1px var(--space-2)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  lineHeight: 1.4,
-  borderRadius: 'var(--radius-medium)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  whiteSpace: 'nowrap',
-})
-
 export const stats = style({ display: 'grid', gap: 'var(--space-2)', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 9rem), 1fr))' })
 export const stat = style({
   display: 'grid',

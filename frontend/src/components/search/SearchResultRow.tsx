@@ -11,6 +11,99 @@ import { Icon } from '~/components/common/Icon'
 import { SearchDomain } from '~/generated/proto/leapmux/v1/search_pb'
 import * as styles from './SearchExperience.css'
 
+const LANGUAGE_BADGE_LABELS = new Map<string, string>([
+  ['astro', 'Astro'],
+  ['bash', 'Shell'],
+  ['c', 'C'],
+  ['c++', 'C++'],
+  ['cc', 'C++'],
+  ['cpp', 'C++'],
+  ['cs', 'C#'],
+  ['csharp', 'C#'],
+  ['css', 'CSS'],
+  ['cxx', 'C++'],
+  ['dockerfile', 'Dockerfile'],
+  ['go', 'Go'],
+  ['graphql', 'GraphQL'],
+  ['html', 'HTML'],
+  ['java', 'Java'],
+  ['javascript', 'JavaScript'],
+  ['js', 'JavaScript'],
+  ['json', 'JSON'],
+  ['jsonc', 'JSONC'],
+  ['jsx', 'JSX'],
+  ['kotlin', 'Kotlin'],
+  ['kt', 'Kotlin'],
+  ['makefile', 'Makefile'],
+  ['markdown', 'Markdown'],
+  ['md', 'Markdown'],
+  ['php', 'PHP'],
+  ['proto', 'Protobuf'],
+  ['protobuf', 'Protobuf'],
+  ['py', 'Python'],
+  ['python', 'Python'],
+  ['rb', 'Ruby'],
+  ['rs', 'Rust'],
+  ['ruby', 'Ruby'],
+  ['rust', 'Rust'],
+  ['scss', 'SCSS'],
+  ['sh', 'Shell'],
+  ['shell', 'Shell'],
+  ['sql', 'SQL'],
+  ['svelte', 'Svelte'],
+  ['svg', 'SVG'],
+  ['swift', 'Swift'],
+  ['toml', 'TOML'],
+  ['ts', 'TypeScript'],
+  ['tsx', 'TSX'],
+  ['typescript', 'TypeScript'],
+  ['vue', 'Vue'],
+  ['xml', 'XML'],
+  ['yaml', 'YAML'],
+  ['yml', 'YAML'],
+  ['zsh', 'Shell'],
+])
+
+function capitalizeWord(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed)
+    return ''
+  return trimmed[0]!.toUpperCase() + trimmed.slice(1)
+}
+
+export function formatLanguageBadge(lang: string): string {
+  const trimmed = lang.trim()
+  if (!trimmed)
+    return 'File'
+  const mapped = LANGUAGE_BADGE_LABELS.get(trimmed.toLowerCase())
+  if (mapped)
+    return mapped
+  return capitalizeWord(trimmed)
+}
+
+export function formatMemoryLevelBadge(level: string): string {
+  const trimmed = level.trim()
+  if (!trimmed)
+    return 'Memory'
+  const lower = trimmed.toLowerCase()
+  const prefix = lower.includes(':') ? lower.slice(0, lower.indexOf(':')) : lower
+  switch (prefix) {
+    case 'user':
+      return 'User'
+    case 'repo':
+    case 'repository':
+    case 'repo_path':
+    case 'repository_path':
+      return 'Repository'
+    case 'workspace':
+      return 'Workspace'
+    case 'role':
+      return 'Role'
+    default:
+      return capitalizeWord(trimmed)
+  }
+}
+
 export function domainBadgeLabel(hit: SearchHit): string {
   switch (hit.domain) {
     case SearchDomain.CHAT:
@@ -21,13 +114,13 @@ export function domainBadgeLabel(hit: SearchHit): string {
       return 'Chat'
     case SearchDomain.CODE:
       return hit.target.case === 'code' && hit.target.value.language
-        ? hit.target.value.language
+        ? formatLanguageBadge(hit.target.value.language)
         : 'File'
     case SearchDomain.ARTIFACT:
       return 'Artifact'
     case SearchDomain.MEMORY:
       return hit.target.case === 'memory' && hit.target.value.level
-        ? hit.target.value.level
+        ? formatMemoryLevelBadge(hit.target.value.level)
         : 'Memory'
     case SearchDomain.REVIEW: {
       if (hit.target.case === 'review') {
@@ -127,8 +220,8 @@ export function SearchResultRow(props: SearchResultRowProps) {
           <Icon icon={domainIcon(props.hit.domain)} size="xs" />
           <ClippedText text={props.hit.title || props.hit.hitId} />
         </div>
-        <Show when={props.hit.duplicateSummary} fallback={<span class={styles.resultBadge}>{domainBadgeLabel(props.hit)}</span>}>
-          {dup => <span class={styles.resultBadge}>{dup()}</span>}
+        <Show when={props.hit.duplicateSummary} fallback={<span class="badge compact" data-variant="secondary">{domainBadgeLabel(props.hit)}</span>}>
+          {dup => <span class="badge compact" data-variant="secondary">{dup()}</span>}
         </Show>
       </div>
       <Show when={subtitle()}>

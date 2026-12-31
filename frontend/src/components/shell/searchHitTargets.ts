@@ -111,14 +111,40 @@ export interface CodeHitOpenPlan {
 /**
  * Strip structured query filters (e.g. `versions:all`, `type:code`, `is:closed`)
  * before forwarding a Global Search query into an in-pane Find bar.
+ * For multi-term unquoted queries (where terms need not be adjacent in the target),
+ * prefer the longest matched snippet segment (or longest positive term) so literal
+ * in-pane Find highlights real matches instead of showing `0 / 0`.
  */
-export function extractHighlightQuery(rawQuery: string): string {
+export function extractHighlightQuery(rawQuery: string, hit?: SearchHit): string {
   const trimmed = rawQuery.trim()
   if (!trimmed)
     return ''
   const parsed = parseSearchQuery(trimmed)
-  if (parsed.positiveTerms.length > 0)
-    return parsed.positiveTerms.join(' ')
+  const matchedSegments = (hit?.snippet ?? [])
+    .filter(seg => seg.matched && seg.text.trim().length > 0)
+    .map(seg => seg.text.trim())
+  const pickLongest = (items: readonly string[]): string => {
+    let best = items[0]!
+    for (let i = 1; i < items.length; i++) {
+      if (items[i]!.length > best.length)
+        best = items[i]!
+    }
+    return best
+  }
+  if (parsed.positiveTerms.length === 1) {
+    const term = parsed.positiveTerms[0]!
+    if (matchedSegments.length > 0) {
+      const termLower = term.toLowerCase()
+      const hasLiteralMatch = matchedSegments.some(seg => seg.toLowerCase().includes(termLower))
+      if (!hasLiteralMatch)
+        return pickLongest(matchedSegments)
+    }
+    return term
+  }
+  if (parsed.positiveTerms.length > 1) {
+    const candidates = matchedSegments.length > 0 ? matchedSegments : parsed.positiveTerms
+    return pickLongest(candidates)
+  }
   return trimmed
 }
 
@@ -141,7 +167,7 @@ export function buildCodeHitOpenPlan(
   const matchEndByteOffset = rawEndByte !== undefined && rawEndByte >= aroundByteOffset
     ? rawEndByte
     : undefined
-  const highlightQuery = extractHighlightQuery(rawQuery)
+  const highlightQuery = extractHighlightQuery(rawQuery, hit)
 
   return {
     path: codeTarget.absPath,
@@ -175,7 +201,7 @@ export function buildArtifactSearchQuery(
   const artTarget = hit.target.value
   if (artTarget.isGroup || !artTarget.artifactId)
     return undefined
-  const query = extractHighlightQuery(rawQuery)
+  const query = extractHighlightQuery(rawQuery, hit)
   if (!query)
     return undefined
   return {

@@ -122,38 +122,6 @@ export const rowActions = style({
   },
 })
 
-export const badge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  padding: '1px var(--space-2)',
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  lineHeight: 1.4,
-  borderRadius: 'var(--radius-medium)',
-  border: '1px solid var(--border)',
-  backgroundColor: 'var(--muted)',
-  color: 'var(--muted-foreground)',
-  whiteSpace: 'nowrap',
-})
-
-export const badgeSuccess = style({
-  backgroundColor: 'var(--lm-success-subtle)',
-  color: 'var(--success-text)',
-  borderColor: 'var(--border)',
-})
-
-export const badgeWarning = style({
-  backgroundColor: 'var(--lm-warning-subtle)',
-  color: 'var(--warning-text)',
-  borderColor: 'var(--border)',
-})
-
-export const badgeDanger = style({
-  backgroundColor: 'var(--lm-danger-subtle)',
-  color: 'var(--danger-text)',
-  borderColor: 'var(--border)',
-})
-
 export const emptyState = style({
   padding: 'var(--space-3)',
   fontSize: 'var(--text-7)',

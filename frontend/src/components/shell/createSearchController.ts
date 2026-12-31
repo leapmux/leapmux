@@ -186,7 +186,7 @@ export function createSearchController(deps: SearchControllerDeps) {
     deps.closeOverview()
     const cause = options?.cause ?? 'visit'
     const query = deps.searchStore.rawQuery().trim()
-    const highlightQuery = extractHighlightQuery(query)
+    const highlightQuery = extractHighlightQuery(query, hit)
 
     switch (hit.target.case) {
       case 'chat': {

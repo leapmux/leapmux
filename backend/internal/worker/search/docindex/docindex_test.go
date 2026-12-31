@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1768,4 +1769,122 @@ func TestAltitude8_ArtifactMetaColumnPushdown(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, res.Candidates, 1)
 	assert.Equal(t, "rev-html-b", res.Candidates[0].SourceID)
+}
+
+func TestDocIndex_CJKAndKoreanJosaEndToEnd(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	docs := []docindex.DocInput{
+		{
+			Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+			SourceID:    "ko-inflected",
+			ParentID:    "ag-cjk",
+			CreatedAtMs: 1000,
+			UpdatedAtMs: 1000,
+			Body:        "워크스페이스에서 데이터베이스를 초기화하고 인덱스를 재구축합니다. API 호출과 JWT토큰 검증, 고양이가 잠듭니다.",
+		},
+		{
+			Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+			SourceID:    "ko-split-decoy",
+			ParentID:    "ag-cjk",
+			CreatedAtMs: 1001,
+			UpdatedAtMs: 1001,
+			Body:        "인덱 구간과 덱스 구간은 서로 떨어져 있고 고양시에서 양이 늘었습니다.",
+		},
+		{
+			Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+			SourceID:    "zh-tc",
+			ParentID:    "ag-cjk",
+			CreatedAtMs: 1002,
+			UpdatedAtMs: 1002,
+			Body:        "系統設定已完成，數據庫連接錯誤已修復。",
+		},
+		{
+			Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+			SourceID:    "ja-mixed",
+			ParentID:    "ag-cjk",
+			CreatedAtMs: 1003,
+			UpdatedAtMs: 1003,
+			Body:        "新しい設定ファイルを読み込み、データベース接続エラーを解決しました。半角カタカナ対応。",
+		},
+	}
+	for _, doc := range docs {
+		require.NoError(t, store.UpsertDocument(ctx, doc))
+	}
+
+	assertMatch := func(q, wantID string) {
+		t.Helper()
+		parsed := query.Parse(q)
+		res, err := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  parsed,
+		})
+		require.NoError(t, err, "query=%q", q)
+		var ids []string
+		for _, c := range res.Candidates {
+			ids = append(ids, c.SourceID)
+		}
+		assert.Contains(t, ids, wantID, "FTS search for %q must find %s (got %v)", q, wantID, ids)
+		for _, doc := range docs {
+			if doc.SourceID == wantID {
+				assert.True(t, docindex.MatchesExpression(doc.Body, parsed.Expr, false),
+					"MatchesExpression for %q must match %s", q, wantID)
+			}
+		}
+	}
+
+	// 1. Bare 3+ syllable Korean nouns match inflected documents with 조사.
+	assertMatch("인덱스", "ko-inflected")
+	assertMatch("데이터베이스", "ko-inflected")
+	assertMatch("워크스페이스", "ko-inflected")
+	assertMatch("고양이", "ko-inflected")
+
+	// 2. Differently-inflected Korean queries match inflected documents.
+	assertMatch("인덱스가", "ko-inflected")
+	assertMatch("데이터베이스에", "ko-inflected")
+	assertMatch("워크스페이스를", "ko-inflected")
+	assertMatch("고양이를", "ko-inflected")
+
+	// 3. Mixed English/ASCII + Korean 조사 queries match bare ASCII/mixed docs.
+	assertMatch("API를", "ko-inflected")
+	assertMatch("API에서", "ko-inflected")
+	assertMatch("JWT토큰을", "ko-inflected")
+
+	// 4. Split-word bigram decoys ("인덱 ... 덱스", "고양시 ... 양이") must NOT pass verification.
+	assert.False(t, docindex.MatchesExpression(docs[1].Body, query.Parse("인덱스").Expr, false))
+	assert.False(t, docindex.MatchesExpression(docs[1].Body, query.Parse("고양이").Expr, false))
+
+	// 5. Simplified Chinese queries match Traditional Chinese doc (including 系统 -> 系統).
+	assertMatch("系统", "zh-tc")
+	assertMatch("数据库", "zh-tc")
+	assertMatch("连接错误", "zh-tc")
+
+	// 6. Japanese mixed Kanji+Hiragana+Katakana + halfwidth Katakana NFKC parity.
+	assertMatch("設定ファイル", "ja-mixed")
+	assertMatch("データベース接続", "ja-mixed")
+	assertMatch("新しい設定", "ja-mixed")
+	assertMatch("ｶﾀｶﾅ", "ja-mixed")
+
+	// 7. Verified snippets highlight Korean 조사 roots and Chinese SC<->TC variants.
+	koText := strings.Repeat("앞부분 설명 문장입니다. ", 25) + "여기에 데이터베이스를 연결했습니다."
+	segs, startOff, endOff := docindex.BuildVerifiedSnippet(koText, []string{"데이터베이스에서"}, 80, false)
+	require.Greater(t, endOff, startOff)
+	assert.Equal(t, "데이터베이스", koText[startOff:endOff])
+	assert.True(t, slices.ContainsFunc(segs, func(s *leapmuxv1.SearchTextSegment) bool {
+		return s.GetMatched() && s.GetText() == "데이터베이스"
+	}))
+
+	zhText := strings.Repeat("前置說明文字內容。", 25) + "這是系統設定與數據庫連接。"
+	zhSegs, zhStart, zhEnd := docindex.BuildVerifiedSnippet(zhText, []string{"系统"}, 80, false)
+	require.Greater(t, zhEnd, zhStart)
+	assert.Equal(t, "系統", zhText[zhStart:zhEnd])
+	assert.True(t, slices.ContainsFunc(zhSegs, func(s *leapmuxv1.SearchTextSegment) bool {
+		return s.GetMatched() && s.GetText() == "系統"
+	}))
 }

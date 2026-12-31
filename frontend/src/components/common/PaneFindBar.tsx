@@ -84,7 +84,9 @@ export function PaneFindBar(props: PaneFindBarProps) {
       data-testid={`${props.testIdPrefix}-bar`}
     >
       <div class={styles.inputGroup}>
-        <Icon icon={Search} size="xs" />
+        <span class={styles.leadingIcon} aria-hidden="true">
+          <Icon icon={Search} size="xs" />
+        </span>
         <input
           ref={(el) => {
             inputEl = el

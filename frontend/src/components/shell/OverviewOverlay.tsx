@@ -168,7 +168,7 @@ export function OverviewOverlay(props: OverviewOverlayProps) {
                   <article class={css.row}>
                     <div class={css.rowMain}>
                       <div class={css.rowHeader}>
-                        <span class={css.badge}>Working</span>
+                        <span class="badge compact" data-variant="secondary">Working</span>
                         <strong class={css.rowTitle}>{`${row.workspaceTitle} · ${row.tab.title || 'Agent'}`}</strong>
                         <Show when={[row.tab.agentProvider === undefined ? '' : agentProviderLabel(row.tab.agentProvider), row.role, row.added || row.deleted ? `+${row.added ?? 0} −${row.deleted ?? 0}` : ''].filter(Boolean).join(' · ')}>
                           {meta => <span class={css.subtext}>{meta()}</span>}

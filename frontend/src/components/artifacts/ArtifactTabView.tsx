@@ -1014,46 +1014,46 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               </DropdownMenu>
             </Show>
           </ViewerHeader>
+          <Show when={findOpen()}>
+            <PaneFindBar
+              testIdPrefix="artifact-find"
+              ariaLabel="Find in Artifact"
+              placeholder="Find in Artifact…"
+              focusNonce={findFocusNonce()}
+              query={findQuery()}
+              onQueryChange={(next) => {
+                suppressFindScroll = false
+                setFindQuery(next)
+              }}
+              onComposingChange={setFindComposing}
+              countLabel={findQuery().trim()
+                ? (findMatchCount() === 0 ? '0 / 0' : `${findActiveIndex() + 1} / ${findMatchCount()}`)
+                : ''}
+              caseSensitive={findCase()}
+              onToggleCaseSensitive={() => {
+                suppressFindScroll = false
+                setFindCase(v => !v)
+              }}
+              wholeWord={findWholeWord()}
+              onToggleWholeWord={() => {
+                suppressFindScroll = false
+                setFindWholeWord(v => !v)
+              }}
+              regexMode={findRegex()}
+              onToggleRegexMode={() => {
+                suppressFindScroll = false
+                setFindRegex(v => !v)
+              }}
+              hasMatches={findMatchCount() > 0}
+              onPrevious={() => selectArtifactHighlight(findActiveIndex() - 1, { scroll: true })}
+              onNext={() => selectArtifactHighlight(findActiveIndex() + 1, { scroll: true })}
+              onClose={() => {
+                setFindOpen(false)
+                clearPaneHighlights(artifactFindOwnerId)
+              }}
+            />
+          </Show>
           <div class={artifactReaderStage}>
-            <Show when={findOpen()}>
-              <PaneFindBar
-                testIdPrefix="artifact-find"
-                ariaLabel="Find in Artifact"
-                placeholder="Find in Artifact…"
-                focusNonce={findFocusNonce()}
-                query={findQuery()}
-                onQueryChange={(next) => {
-                  suppressFindScroll = false
-                  setFindQuery(next)
-                }}
-                onComposingChange={setFindComposing}
-                countLabel={findQuery().trim()
-                  ? (findMatchCount() === 0 ? '0 / 0' : `${findActiveIndex() + 1} / ${findMatchCount()}`)
-                  : ''}
-                caseSensitive={findCase()}
-                onToggleCaseSensitive={() => {
-                  suppressFindScroll = false
-                  setFindCase(v => !v)
-                }}
-                wholeWord={findWholeWord()}
-                onToggleWholeWord={() => {
-                  suppressFindScroll = false
-                  setFindWholeWord(v => !v)
-                }}
-                regexMode={findRegex()}
-                onToggleRegexMode={() => {
-                  suppressFindScroll = false
-                  setFindRegex(v => !v)
-                }}
-                hasMatches={findMatchCount() > 0}
-                onPrevious={() => selectArtifactHighlight(findActiveIndex() - 1, { scroll: true })}
-                onNext={() => selectArtifactHighlight(findActiveIndex() + 1, { scroll: true })}
-                onClose={() => {
-                  setFindOpen(false)
-                  clearPaneHighlights(artifactFindOwnerId)
-                }}
-              />
-            </Show>
             <div
               ref={setBodyEl}
               class={artifactReaderBody}

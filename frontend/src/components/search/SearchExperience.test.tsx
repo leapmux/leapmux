@@ -13,6 +13,7 @@ import {
 import {
   ChatHitTargetSchema,
   CodeHitTargetSchema,
+  MemoryHitTargetSchema,
   ReviewHitTargetSchema,
   SearchDomain,
   SearchHitsBatchSchema,
@@ -28,6 +29,7 @@ import { makeMessage, rawContent } from '~/test-support/messageFactory'
 import { DockedSearchPanel } from './DockedSearchPanel'
 import { GlobalSearchDialog } from './GlobalSearchDialog'
 import { SearchExperience } from './SearchExperience'
+import { domainBadgeLabel, formatLanguageBadge, formatMemoryLevelBadge } from './SearchResultRow'
 
 const getAgentMessagesMock = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ messages: AgentChatMessage[] }>>(async () => ({ messages: [] })))
 
@@ -166,7 +168,17 @@ describe('SearchExperience and DockedSearchPanel', () => {
       expect(queryAllByTestId('search-result-row').length).toBeGreaterThanOrEqual(2)
     })
 
-    expect(getByTestId('search-coverage-warning').textContent).toContain('offline Worker')
+    const warning = getByTestId('search-coverage-warning')
+    expect(warning.textContent).toContain('offline Worker')
+    expect(warning.classList.contains('badge')).toBe(true)
+    expect(warning.classList.contains('compact')).toBe(true)
+    expect(warning.getAttribute('data-variant')).toBe('warning')
+    const rowBadge = queryAllByTestId('search-result-row')[0]!.querySelector('.badge.compact')
+    expect(rowBadge).not.toBeNull()
+    expect(rowBadge!.getAttribute('data-variant')).toBe('secondary')
+    // FilterTabBar owns the single bottom hairline; no duplicate empty divider sibling follows it.
+    const tabsWrap = getByTestId('global-search-domain-tabs').parentElement!
+    expect(tabsWrap.nextElementSibling?.contains(getByTestId('search-results-list'))).toBe(true)
     expect(getByTestId('search-preview-pane')).toBeTruthy()
 
     // Keyboard stepping + Enter opens selected hit.
@@ -185,11 +197,55 @@ describe('SearchExperience and DockedSearchPanel', () => {
       <DockedSearchPanel store={store} onOpenHit={() => {}} />
     ))
 
-    expect(getByTestId('docked-search-panel')).toBeTruthy()
-    fireEvent.click(getByTestId('docked-search-pop-out'))
+    const panel = getByTestId('docked-search-panel')
+    expect(panel).toBeTruthy()
+    const windowLocalBadge = panel.querySelector('.badge.compact[data-variant="secondary"]')
+    expect(windowLocalBadge?.textContent).toBe('Window-local')
+    const popOutButton = getByTestId('docked-search-pop-out')
+    expect(popOutButton.getAttribute('aria-label')).toBe('Pop Out')
+    fireEvent.click(popOutButton)
     expect(store.dockedOpen()).toBe(false)
     expect(store.dialogOpen()).toBe(true)
     expect(queryByTestId('docked-search-panel')).toBeNull()
+  })
+
+  it('formats language and memory-level badges with proper capitalization', () => {
+    expect(formatLanguageBadge('go')).toBe('Go')
+    expect(formatLanguageBadge('ts')).toBe('TypeScript')
+    expect(formatLanguageBadge('typescript')).toBe('TypeScript')
+    expect(formatLanguageBadge('tsx')).toBe('TSX')
+    expect(formatLanguageBadge('json')).toBe('JSON')
+    expect(formatLanguageBadge('cpp')).toBe('C++')
+    expect(formatLanguageBadge('c++')).toBe('C++')
+    expect(formatLanguageBadge('md')).toBe('Markdown')
+    expect(formatLanguageBadge('sh')).toBe('Shell')
+    expect(formatLanguageBadge('proto')).toBe('Protobuf')
+    expect(formatLanguageBadge('zig')).toBe('Zig')
+    expect(formatLanguageBadge('')).toBe('File')
+
+    expect(formatMemoryLevelBadge('user')).toBe('User')
+    expect(formatMemoryLevelBadge('repository')).toBe('Repository')
+    expect(formatMemoryLevelBadge('repository:payments-api')).toBe('Repository')
+    expect(formatMemoryLevelBadge('workspace')).toBe('Workspace')
+    expect(formatMemoryLevelBadge('workspace:ws-1')).toBe('Workspace')
+    expect(formatMemoryLevelBadge('role')).toBe('Role')
+    expect(formatMemoryLevelBadge('role:reviewer')).toBe('Role')
+    expect(formatMemoryLevelBadge('custom')).toBe('Custom')
+    expect(formatMemoryLevelBadge('')).toBe('Memory')
+
+    const codeHit = create(SearchHitSchema, {
+      domain: SearchDomain.CODE,
+      hitId: 'code:1',
+      target: { case: 'code', value: create(CodeHitTargetSchema, { language: 'go' }) },
+    })
+    expect(domainBadgeLabel(codeHit)).toBe('Go')
+
+    const memHit = create(SearchHitSchema, {
+      domain: SearchDomain.MEMORY,
+      hitId: 'mem:1',
+      target: { case: 'memory', value: create(MemoryHitTargetSchema, { level: 'user' }) },
+    })
+    expect(domainBadgeLabel(memHit)).toBe('User')
   })
 
   it('opens mobile preview on tap and restores the list on Back to Results', async () => {
@@ -371,7 +427,11 @@ describe('SearchExperience and DockedSearchPanel', () => {
     const chatRow = rows.find(r => r.getAttribute('data-hit-id') === 'chat:ag-old:3')!
     expect(chatRow.textContent).toContain('Earlier attempt')
     fireEvent.click(chatRow)
-    expect(getByTestId('search-preview-earlier-attempt').textContent).toContain('Earlier attempt')
+    const earlierBadge = getByTestId('search-preview-earlier-attempt')
+    expect(earlierBadge.textContent).toContain('Earlier attempt')
+    expect(earlierBadge.classList.contains('badge')).toBe(true)
+    expect(earlierBadge.classList.contains('compact')).toBe(true)
+    expect(earlierBadge.getAttribute('data-variant')).toBe('secondary')
     expect(getByTestId('search-preview-open').textContent).toBe('Open Earlier Attempt')
 
     const reviewRow = rows.find(r => r.getAttribute('data-hit-id') === 'review:c-art')!
@@ -859,5 +919,74 @@ describe('SearchExperience and DockedSearchPanel', () => {
     view.unmount()
     fireEvent.pointerMove(window, { clientX: 200 })
     expect(store.dockedWidth()).toBe(resizedWidth)
+  })
+
+  it('hides desktop keyboard hints in mobile mode and renders padded surrounding code context in preview', async () => {
+    const codeHit = create(SearchHitSchema, {
+      domain: SearchDomain.CODE,
+      hitId: 'code:w1:/repo/retry.go:10',
+      workerId: 'w1',
+      title: 'retry.go:10',
+      subtitle: 'retry.go',
+      timestampMs: 2_000n,
+      locator: create(SearchSourceLocatorSchema, { line: 10 }),
+      snippet: [create(SearchTextSegmentSchema, { text: 'retryDelayHorizon := 42', matched: true })],
+      target: {
+        case: 'code',
+        value: create(CodeHitTargetSchema, {
+          absPath: '/repo/retry.go',
+          relPath: 'retry.go',
+          language: 'go',
+          contextBefore: ['// line 8', '// line 9'],
+          contextAfter: ['// line 11', '// line 12'],
+        }),
+      },
+    })
+    const makeTestStore = () => createSearchStore({
+      debounceMs: 0,
+      getContext: () => ({
+        activeWorkspaceId: 'ws-1',
+        activeWorkingDir: '/repo',
+        onlineWorkerIds: ['w1'],
+        offlineWorkerIds: [],
+        workspaceRootsByWorker: new Map([['w1', ['/repo']]]),
+      }),
+      transport: {
+        streamTranscripts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamCode: async () => makeStream([
+          create(SearchStreamEventSchema, { event: { case: 'hits', value: create(SearchHitsBatchSchema, { hits: [codeHit] }) } }),
+          create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+        ]),
+        streamArtifacts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamMemory: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamReviews: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamAutomations: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+      },
+    })
+
+    // Desktop dialog shows keyboard hints and surrounding code context lines with padded line numbers.
+    const desktopStore = makeTestStore()
+    const desktop = render(() => <SearchExperience mode="dialog" store={desktopStore} onOpenHit={() => {}} />)
+    fireEvent.input(desktop.getByTestId('global-search-input'), { target: { value: 'retryDelayHorizon' } })
+    await waitFor(() => {
+      expect(desktop.getByTestId('search-preview-pane').textContent).toContain('// line 8')
+    })
+    const previewText = desktop.getByTestId('search-preview-pane').textContent ?? ''
+    expect(previewText).toContain(' 8  // line 8')
+    expect(previewText).toContain(' 9  // line 9')
+    expect(previewText).toContain('10  retryDelayHorizon := 42')
+    expect(previewText).toContain('11  // line 11')
+    expect(previewText).toContain('12  // line 12')
+    expect(desktop.getByTestId('search-key-hints')).toBeTruthy()
+    desktop.unmount()
+
+    // Mobile mode hides the desktop keyboard hint row.
+    const mobileStore = makeTestStore()
+    const mobile = render(() => <SearchExperience mode="mobile" store={mobileStore} onOpenHit={() => {}} />)
+    fireEvent.input(mobile.getByTestId('global-search-input'), { target: { value: 'retryDelayHorizon' } })
+    await waitFor(() => {
+      expect(mobile.getByTestId('search-result-row')).toBeTruthy()
+    })
+    expect(mobile.queryByTestId('search-key-hints')).toBeNull()
   })
 })

@@ -4289,4 +4289,61 @@ describe('ArtifactTabView floating table of contents', () => {
       Element.prototype.scrollIntoView = origScrollIntoView
     }
   })
+
+  it('renders PaneFindBar outside the reader stage above MarkdownToc so TOC cannot overlap it', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'toc-art', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'tab-toc' } },
+    })
+    const markdown = [
+      '# Overview',
+      '',
+      'needle first',
+      '',
+      '## Architecture',
+      '',
+      'Details about architecture.',
+      '',
+      '## Tuning Checklist',
+      '',
+      'needle second',
+    ].join('\n')
+    const bytes = new TextEncoder().encode(markdown)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: rev1.ref,
+          title: 'TOC Overlap Doc',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: rev1.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={rev1}
+        visible
+        searchQuery="needle"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await settleWorkerReplies()
+    const findBar = screen.getByTestId('artifact-find-bar')
+    const readerBody = screen.getByTestId('artifact-tab-content')
+    const readerStage = readerBody.parentElement
+    expect(readerStage).not.toBeNull()
+    // Find bar must be a preceding sibling of the reader stage, never inside it where MarkdownToc floats.
+    expect(readerStage!.contains(findBar)).toBe(false)
+    expect(findBar.nextElementSibling).toBe(readerStage)
+  })
 })

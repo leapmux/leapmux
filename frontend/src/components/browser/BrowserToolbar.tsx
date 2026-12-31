@@ -379,7 +379,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
       <Show when={props.profileName}>
         {name => (
           <Tooltip text={`Persistent profile ${name()}`}>
-            <span class={styles.profileBadge} data-testid="browser-profile-badge">
+            <span class={`badge compact ${styles.profileBadge}`} data-variant="secondary" data-testid="browser-profile-badge">
               <span class={styles.profileBadgeLabel}>{name()}</span>
             </span>
           </Tooltip>

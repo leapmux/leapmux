@@ -5,14 +5,22 @@ export const findBar = style({
   alignItems: 'center',
   gap: 'var(--space-1)',
   flexWrap: 'wrap',
+  flexShrink: 0,
   margin: 'var(--space-2) var(--space-3) 0',
   padding: 'var(--space-1) var(--space-2)',
   borderRadius: 'var(--radius-medium)',
   backgroundColor: 'var(--overlay-surface)',
+  color: 'var(--foreground)',
   WebkitBackdropFilter: 'var(--overlay-backdrop)',
   backdropFilter: 'var(--overlay-backdrop)',
   border: '1px solid var(--overlay-border)',
   boxShadow: 'var(--overlay-shadow)',
+  selectors: {
+    '&:focus-within': {
+      borderColor: 'var(--primary)',
+      boxShadow: '0 0 0 2px color-mix(in oklab, var(--primary) 18%, transparent), var(--overlay-shadow)',
+    },
+  },
 })
 
 export const findBarSticky = style({
@@ -29,17 +37,32 @@ export const inputGroup = style({
   minWidth: 0,
 })
 
+export const leadingIcon = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
+})
+
 export const input = style({
   flex: '1 1 auto',
   minWidth: '100px',
   height: '26px',
+  margin: 0,
   padding: '0 var(--space-2)',
   fontSize: 'var(--text-7)',
   color: 'var(--foreground)',
   backgroundColor: 'transparent',
   border: 'none',
+  borderRadius: 0,
+  boxShadow: 'none',
   outline: 'none',
   selectors: {
+    '&:focus, &:focus-visible': {
+      border: 'none',
+      boxShadow: 'none',
+      outline: 'none',
+    },
     '&::placeholder': {
       color: 'var(--muted-foreground)',
     },

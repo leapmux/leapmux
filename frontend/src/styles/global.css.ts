@@ -1197,8 +1197,8 @@ globalStyle('::highlight(leapmux-search)', {
 })
 
 globalStyle('::highlight(leapmux-search-active)', {
-  backgroundColor: 'color-mix(in oklab, var(--primary) 34%, transparent)',
-  color: 'inherit',
+  backgroundColor: 'var(--primary)',
+  color: 'var(--primary-foreground)',
 })
 
 globalStyle('[data-search-match-fallback="true"]', {

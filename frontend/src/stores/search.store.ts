@@ -253,6 +253,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
 
   // Internal streaming/pagination bookkeeping
   let generation = 0
+  let selectionPinnedByUser = false
   let activeAbort: AbortController | null = null
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   const domainCursors = new Map<SearchDomain, string>()
@@ -498,6 +499,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
         setLoadingMore(true)
       }
       else {
+        selectionPinnedByUser = false
         setLoading(true)
         setHits([])
         setSelectedHitId(null)
@@ -534,7 +536,10 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
         return
       publishQueued = false
       const ranked = sortHits(collectedHits, effectiveSort, liveDomainStats, Date.now(), ctx.activeWorkspaceId)
-      const nextSelected = resolveStableSelectedHitId(ranked, selectedHitId())
+      const visualOrder = activeDomain() === 'all' ? flattenGroupedHits(groupHitsByDomain(ranked, 3)) : ranked
+      const nextSelected = selectionPinnedByUser
+        ? resolveStableSelectedHitId(visualOrder, selectedHitId())
+        : (visualOrder[0]?.hitId ?? null)
       batch(() => {
         setHits(ranked)
         setSelectedHitId(nextSelected)
@@ -580,6 +585,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
       sort: effectiveSort,
       resultMode: SearchResultMode.RANKED,
       limit: SEARCH_DEFAULT_LIMIT,
+      contextLines: 3,
       activeWorkspaceId: ctx.activeWorkspaceId,
       activeWorkingDir: ctx.activeWorkingDir,
       queryGeneration: BigInt(runGen),
@@ -850,12 +856,19 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
   }
 
   const openSurface = (surface: 'dialog' | 'docked' | 'mobile', initialQuery?: string): void => {
+    const wasClosed = activeSurface() === 'none'
     setActiveSurface(surface)
     if (initialQuery !== undefined) {
       setRawQuery(initialQuery, true)
     }
     else if (surface !== 'mobile' && rawQuery().trim() && hits().length === 0) {
       scheduleSearch(true)
+    }
+    else if (surface === 'mobile' && wasClosed) {
+      selectionPinnedByUser = false
+      const first = orderedHits()[0]
+      if (first)
+        setSelectedHitId(first.hitId)
     }
   }
 
@@ -894,6 +907,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
       ? (idx < 0 || idx + 1 >= list.length ? 0 : idx + 1)
       : (idx <= 0 ? list.length - 1 : idx - 1)
     const next = list[nextIdx]!
+    selectionPinnedByUser = true
     setSelectedHitId(next.hitId)
     return next
   }
@@ -903,6 +917,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
 
   const clearInMemoryState = (): void => {
     cancelActiveSearch()
+    selectionPinnedByUser = false
     domainCursors.clear()
     domainGlobalStats.clear()
     batch(() => {
@@ -1006,7 +1021,10 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     selectedHitId,
     selectedHit,
     selectedHitIndex,
-    selectHit: (hitId: string | null) => setSelectedHitId(hitId),
+    selectHit: (hitId: string | null) => {
+      selectionPinnedByUser = hitId !== null
+      setSelectedHitId(hitId)
+    },
     stepResult,
     stepNextResult,
     stepPreviousResult,

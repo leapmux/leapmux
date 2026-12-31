@@ -346,23 +346,6 @@ export const popoverQuotaSub = style({
   fontVariantNumeric: 'tabular-nums',
 })
 
-export const popoverTag = style({
-  display: 'inline-block',
-  flexShrink: 0,
-  fontSize: '10px',
-  fontWeight: 'var(--font-semibold)',
-  padding: '1px 5px',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--secondary)',
-  color: 'var(--muted-foreground)',
-  whiteSpace: 'nowrap',
-})
-
-export const popoverTagWarn = style({
-  backgroundColor: 'var(--lm-warning-subtle)',
-  color: 'var(--warning-text)',
-})
-
 export const popoverBalances = style({
   fontSize: 'var(--text-section-header)',
   color: 'var(--muted-foreground)',
