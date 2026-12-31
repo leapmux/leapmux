@@ -17,6 +17,13 @@ export interface UnicodeNamesDataset {
   readonly ranges: readonly (readonly [number, number, string])[]
 }
 
+export interface CharacterDataset {
+  readonly entities: EntityDataset
+  readonly names: UnicodeNamesDataset
+  readonly byCodepoint: ReadonlyMap<number, string>
+  readonly primaryEntity: ReadonlyMap<string, string>
+}
+
 export interface UnicodeChunkLoaders {
   emoji: () => Promise<EmojiDataset>
   entity: () => Promise<EntityDataset>
@@ -69,11 +76,32 @@ function createDatasetLoader<T>(read: () => Promise<T>) {
 
 const emoji = createDatasetLoader(() => loaders.emoji())
 const entity = createDatasetLoader(() => loaders.entity())
-const names = createDatasetLoader(() => loaders.unicodeNames())
+const namesLoader = createDatasetLoader(() => loaders.unicodeNames())
 
+// Prefer readable long arrow names over abbreviations such as xrarr.
+// For other synonyms prefer the short form, then lowercase on a tie.
+function entityPriority(name: string) {
+  if (/^Long.*Arrow$/.test(name))
+    return 0
+  return 2 * name.length + (name === name.toLowerCase() ? 0 : 1)
+}
+
+// Only the visual picker needs reverse lookup for an arbitrary glyph.
+const characters = createDatasetLoader<CharacterDataset>(async () => {
+  const [entities, names] = await Promise.all([entity.load(), namesLoader.load()])
+  const primaryEntity = new Map<string, string>()
+  for (const { c, n } of entities.records) {
+    const current = primaryEntity.get(c)
+    if (!current || entityPriority(n) < entityPriority(current))
+      primaryEntity.set(c, n)
+  }
+  return { entities, names, byCodepoint: new Map(names.entries), primaryEntity }
+})
+
+export const loadCharacterDataset = characters.load
 export const loadEmojiDataset = emoji.load
 export const loadEntityDataset = entity.load
-export const loadUnicodeNamesDataset = names.load
+export const loadUnicodeNamesDataset = namesLoader.load
 export const peekEmojiDataset = emoji.peek
 export const peekEntityDataset = entity.peek
 
@@ -81,5 +109,6 @@ export function setUnicodeChunkLoadersForTests(next: Partial<UnicodeChunkLoaders
   loaders = { ...defaultLoaders, ...next }
   emoji.reset()
   entity.reset()
-  names.reset()
+  namesLoader.reset()
+  characters.reset()
 }

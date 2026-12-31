@@ -66,6 +66,7 @@ export function completionTargetKey(target: CompletionTargetContext): string {
     target.isDraft,
     target.allowClientBuiltins,
     target.supportsSideQuestion,
+    target.supportsCharacterPicker,
     target.workerOnline,
   ])
 }

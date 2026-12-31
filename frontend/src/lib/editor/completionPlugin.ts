@@ -3,6 +3,7 @@ import type { EditorView } from '@milkdown/prose/view'
 import type { CompletionController } from '~/lib/completion/controller'
 import type { CompletionConfig, CompletionItem, CompletionMatch } from '~/lib/completion/types'
 import type { PopoverAnchorRect } from '~/lib/popoverPosition'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { $prose } from '@milkdown/utils'
@@ -28,6 +29,7 @@ export interface CompletionProsePluginOptions {
   listboxId: string
   getConfig: () => CompletionConfig | undefined
   getAutoReplaceEnabled: () => boolean
+  openCharacterPicker?: (mode: PickerMode) => void
   onAnchorRef: (measure: () => PopoverAnchorRect | null) => void
   onAcceptRef?: (fn: (item: CompletionItem) => void) => void
 }
@@ -64,7 +66,7 @@ function extractParagraphTextBeforeCaret(view: EditorView): { text: string, bloc
   return { text, blockStart, isAtDocStart }
 }
 
-function caretAnchorRect(view: EditorView, pos: number): PopoverAnchorRect {
+export function caretAnchorRect(view: EditorView, pos: number): PopoverAnchorRect {
   try {
     const coords = view.coordsAtPos(pos)
     return {
@@ -166,6 +168,15 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
       const { state } = view
       const tr = state.tr
       const mentionType = state.schema.nodes[MENTION_NODE_NAME]
+
+      if (item.pickerMode) {
+        if (!opts.openCharacterPicker || !opts.getConfig()?.getTarget().supportsCharacterPicker)
+          return
+        opts.controller.close()
+        view.dispatch(tr.delete(from, to).scrollIntoView())
+        opts.openCharacterPicker(item.pickerMode)
+        return
+      }
 
       if (item.insertMention && mentionType) {
         const mentionNode = mentionType.create(item.insertMention)

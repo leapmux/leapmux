@@ -46,9 +46,13 @@ export const search = style({
 
 export const categories = style({
   display: 'grid',
-  gridTemplateColumns: 'repeat(10, minmax(0, 1fr))',
+  gridAutoFlow: 'column',
+  gridAutoColumns: 'minmax(0, 1fr)',
   gap: '1px',
   padding: 'var(--space-1) var(--space-2) var(--space-2)',
+  backgroundColor: 'transparent',
+  borderRadius: 0,
+  border: 'none',
   borderBottom: '1px solid var(--border)',
 })
 
@@ -59,24 +63,26 @@ const choice = style([
     'alignItems': 'center',
     'justifyContent': 'center',
     'cursor': 'pointer',
-    'borderRadius': 'var(--radius-medium)',
     ':hover': iconButtonHover,
     ':focus-visible': {
       outline: '2px solid var(--ring)',
       outlineOffset: '-2px',
-    },
-    'selectors': {
-      '&[aria-selected="true"]': {
-        backgroundColor: 'var(--primary)',
-        color: 'var(--primary-foreground)',
-      },
     },
   },
 ])
 
 export const category = style([choice, {
   height: '30px',
+  border: 'none',
+  borderRadius: 'var(--radius-pill)',
+  boxShadow: 'none',
   color: 'var(--muted-foreground)',
+  selectors: {
+    '&[aria-selected="true"]': {
+      color: 'var(--foreground)',
+      backgroundColor: 'var(--sidebar-selected)',
+    },
+  },
 }])
 
 export const grid = style([touchScrollContain, {
@@ -101,6 +107,13 @@ export const cell = style([
     'height': '36px',
     'lineHeight': 1,
     'fontSize': '22px',
+    'borderRadius': 'var(--radius-medium)',
+    'selectors': {
+      '&[aria-selected="true"]': {
+        backgroundColor: 'var(--primary)',
+        color: 'var(--primary-foreground)',
+      },
+    },
     '@media': {
       '(pointer: coarse), (max-width: 640px)': {
         width: 'min(42px, 100%)',

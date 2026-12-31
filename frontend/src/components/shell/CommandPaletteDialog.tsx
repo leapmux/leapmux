@@ -18,7 +18,7 @@ import { LEVEL_ICONS } from '~/components/memory/levelIcons'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { AgentCommandOrigin } from '~/generated/proto/leapmux/v1/agent_pb'
 import { fuzzyRank } from '~/lib/completion/fuzzyRank'
-import { loadAgentCommands } from '~/lib/completion/sources/skillSource'
+import { availablePickerCommands, loadAgentCommands } from '~/lib/completion/sources/skillSource'
 import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { formatShortcut, getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { matchesWords, searchWords } from '~/lib/wordSearch'
@@ -193,8 +193,21 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
 
   const options = createMemo(() => {
     const { mode, effectiveQuery } = parsedQuery()
-    if (mode === 'skills')
-      return skillOptions()
+    if (mode === 'skills') {
+      const target = activeTarget()
+      // A picker acts on the current composer. Never offer it for a different agent or a new draft.
+      if (!target || target.id !== props.initialSkillTarget?.id || skillsLoading()
+        || (target.kind !== 'active-agent' && target.kind !== 'draft-tab')) {
+        return skillOptions()
+      }
+      const actions = availablePickerCommands(catalog().commands).flatMap((picker) => {
+        const command = props.content.commands.find(entry => entry.id === `command:${picker.id}`)
+        return command
+          ? [option(SKILLS, { ...command, label: `/${picker.mode}`, detail: 'LeapMux' }, { leading: icon(Sparkles), searchText: picker.description })]
+          : []
+      })
+      return [...actions, ...skillOptions()]
+    }
     const current = all()
     if (mode === 'commands')
       return current.after

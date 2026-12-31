@@ -14,6 +14,7 @@ import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import type { AgentInfo, AgentInputProcessRecovery, AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { CompletionConfig, CompletionTargetContext, CompletionTriggerKind } from '~/lib/completion/types'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { PromptSuggestion } from '~/stores/chatPromptSuggestion'
 import type { TurnRetryOffer } from '~/stores/chatTurnRetryOffer'
@@ -30,7 +31,6 @@ import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { dismissPopoversInSubtree } from '~/components/common/dismissPopovers'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
-import { EmojiPickerButton } from '~/components/common/EmojiPickerPopover'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
@@ -551,6 +551,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // Editor content ref for programmatic get/set of editor markdown.
   let editorContentRef: EditorContentRef | undefined
   let editorFocusFn: (() => void) | undefined
+  let openPicker: ((mode: PickerMode) => void) | undefined
   let editorInsertFn: EditorInsert | undefined
   // Whether the MarkdownEditor has fully initialized (draft loaded, cursor restored).
   const [editorReady, setEditorReady] = createSignal(false)
@@ -980,6 +981,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         : editingInput()
           ? 'queue-edit'
           : 'message'),
+      openCharacterPicker: mode => openPicker?.(mode),
       openSideQuestion: (question = '') => {
         if (props.agent?.supportsSideQuestion && !editingInput() && !ctrl.activeControlRequest())
           setSideQuestion({ question })
@@ -1001,6 +1003,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     isDraft: false,
     allowClientBuiltins: !editingInput() && !ctrl.activeControlRequest(),
     supportsSideQuestion: props.agent?.supportsSideQuestion === true,
+    supportsCharacterPicker: !sending() && !enqueueInFlight() && scheduleHydrated(),
   }))
 
   const chatCompletion = createMemo<CompletionConfig>(() => {
@@ -1333,6 +1336,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             contentRef: (get, set) => {
               editorContentRef = { get, set }
             },
+            characterPickerRef: (fn) => { openPicker = fn },
             insertRef: (fn) => {
               editorInsertFn = fn
             },
@@ -1551,11 +1555,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                           </button>
                         </Tooltip>
                       </Show>
-                      <EmojiPickerButton
-                        disabled={!active() || !editorReady() || disabled() || sending() || enqueueInFlight() || !scheduleHydrated()}
-                        onInsert={text => editorInsertFn?.(text, 'replaceSelection') ?? false}
-                        focusEditor={() => editorFocusFn?.()}
-                      />
                       {/*
                         A paused queue does not drain, so this press parks the
                         message rather than delivering it. The button says so at

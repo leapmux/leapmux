@@ -1,8 +1,8 @@
 import type { CompletionItem, CompletionMatch, CompletionSourceResult } from '../types'
-import type { UnicodeNamesDataset } from '../unicodeLoader'
+import type { CharacterDataset, EntityDataset, UnicodeNamesDataset } from '../unicodeLoader'
 import { KEY_COMPLETION_ENTITY_FRECENCY } from '~/lib/browserStorage'
 import { showHiddenInCode } from '~/lib/hiddenCharacters'
-import { frecencyBoost, readFrecency, recordUsage } from '../frecency'
+import { frecencyBoost, readFrecency, recentByUsage, recordUsage } from '../frecency'
 import { fuzzyRank } from '../fuzzyRank'
 import { loadEntityDataset, loadUnicodeNamesDataset, peekEntityDataset } from '../unicodeLoader'
 
@@ -10,11 +10,11 @@ export function recordEntityUsage(key: string, now = Date.now()): void {
   recordUsage(KEY_COMPLETION_ENTITY_FRECENCY, key, now)
 }
 
-function formatCodepoint(cp: number): string {
+export function formatCodepoint(cp: number): string {
   return `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`
 }
 
-function characterPreview(text: string): string {
+export function characterPreview(text: string): string {
   return showHiddenInCode(text).replaceAll('\t', '\\t').replaceAll('\n', '\\n')
 }
 
@@ -42,7 +42,7 @@ function unicodeCandidates(dataset: UnicodeNamesDataset, query: string): Entries
 
 function parseDirectCodepoint(query: string): number | null {
   let cp: number | null = null
-  if (/^U\+[0-9a-fA-F]{1,6}$/.test(query))
+  if (/^U\+[0-9a-f]{1,6}$/i.test(query))
     cp = Number.parseInt(query.slice(2), 16)
   else if (/^#x[0-9a-f]{1,6}$/i.test(query))
     cp = Number.parseInt(query.slice(2), 16)
@@ -75,15 +75,10 @@ export function resolveExactVisibleEntitySync(name: string): string | null {
 const MAX_CHARACTER_RESULTS = 24
 const TIER2_FALLBACK_THRESHOLD = 8
 
-export async function resolveCharacterCompletions(
-  match: CompletionMatch,
-  signal?: AbortSignal,
-): Promise<CompletionSourceResult> {
-  const query = match.query
+function characterMatches(entityDataset: EntityDataset, query: string, directCp = parseDirectCodepoint(query)) {
   const results: Array<{ item: CompletionItem, score: number }> = []
 
   // 0. Direct codepoint syntax (`&U+2192`, `&#x2192`, `&#8594`).
-  const directCp = parseDirectCodepoint(query)
   if (directCp !== null) {
     const ch = String.fromCodePoint(directCp)
     const hex = formatCodepoint(directCp)
@@ -107,9 +102,6 @@ export async function resolveCharacterCompletions(
   }
 
   // 1. Tier-1 WHATWG HTML5 named entities + curated keyboard/symbol aliases.
-  const entityDataset = await loadEntityDataset()
-  if (signal?.aborted)
-    return { items: [] }
   const frecency = readFrecency(KEY_COMPLETION_ENTITY_FRECENCY)
   const now = Date.now()
   const seenCodepoints = new Set<number>()
@@ -150,62 +142,143 @@ export async function resolveCharacterCompletions(
     })
   }
 
-  // 2. Tier-2 lazy fallback: full Unicode 16.0.0 DerivedName search when query >= 3 chars and Tier-1 is sparse.
-  if (query.length >= 3 && results.length < TIER2_FALLBACK_THRESHOLD && directCp === null) {
-    const unicodeDataset = await loadUnicodeNamesDataset()
+  return { results, seenCodepoints, directCp, frecency, now }
+}
+
+function addUnicodeMatches(
+  matches: ReturnType<typeof characterMatches>,
+  unicodeDataset: UnicodeNamesDataset,
+  query: string,
+  limit: number,
+) {
+  const { results, seenCodepoints, frecency, now } = matches
+  const tier2Matches: Array<{ cp: number, name: string, score: number }> = []
+  const qUpper = query.toUpperCase()
+  const suffix = /-([A-F0-9]{4,6})$/.exec(qUpper)
+  if (suffix) {
+    const cp = Number.parseInt(suffix[1]!, 16)
+    for (const [first, last, prefix] of unicodeDataset.ranges) {
+      const name = prefix + cp.toString(16).toUpperCase()
+      if (cp >= first && cp <= last && name.includes(qUpper))
+        tier2Matches.push({ cp, name, score: 10000 })
+    }
+  }
+  for (const [cp, name] of unicodeCandidates(unicodeDataset, qUpper.trim())) {
+    if (seenCodepoints.has(cp))
+      continue
+    if (name === qUpper) {
+      tier2Matches.push({ cp, name, score: 10000 })
+    }
+    else if (name.includes(qUpper)) {
+      const idx = name.indexOf(qUpper)
+      tier2Matches.push({ cp, name, score: 1500 - idx * 3 - name.length })
+    }
+    else if (tier2Matches.length < limit) {
+      const rank = fuzzyRank(qUpper, name)
+      if (rank)
+        tier2Matches.push({ cp, name, score: rank.score })
+    }
+  }
+  const boosts = new Map<number, number>()
+  for (const [key, entry] of Object.entries(frecency)) {
+    const cp = parseDirectCodepoint(key)
+    if (cp !== null)
+      boosts.set(cp, frecencyBoost(entry, now))
+  }
+  for (const entry of tier2Matches)
+    entry.score += boosts.get(entry.cp) ?? 0
+  tier2Matches.sort((a, b) => b.score - a.score || a.cp - b.cp)
+  for (const entry of tier2Matches.slice(0, limit)) {
+    const ch = String.fromCodePoint(entry.cp)
+    const hex = formatCodepoint(entry.cp)
+    const visible = characterPreview(ch)
+    const isInvisible = visible !== ch
+    results.push({
+      score: entry.score,
+      item: {
+        id: `char:ucd:${hex}`,
+        trigger: 'character',
+        label: entry.name.toLowerCase(),
+        detail: hex,
+        badge: isInvisible ? 'Invisible' : hex,
+        iconKind: 'character',
+        glyph: isInvisible ? visible : ch,
+        insertText: ch,
+        invisibleOrBidi: isInvisible,
+        score: entry.score,
+      },
+    })
+  }
+}
+
+function rankedItems(matches: ReturnType<typeof characterMatches>) {
+  return matches.results.sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label))
+}
+
+export function recentCharacters(dataset: CharacterDataset): string[] {
+  return recentByUsage(KEY_COMPLETION_ENTITY_FRECENCY, (code) => {
+    const cp = parseDirectCodepoint(code)
+    return cp === null
+      ? dataset.entities.records[dataset.entities.byName[code]!]?.c
+      : String.fromCodePoint(cp)
+  })
+}
+
+export function describeCharacter(dataset: CharacterDataset, text: string) {
+  const codes = Array.from(text, c => c.codePointAt(0)!)
+  const code = codes.map(formatCodepoint).join(' ')
+  const entity = dataset.primaryEntity.get(text)
+  const label = codes.map((cp) => {
+    const name = dataset.byCodepoint.get(cp)
+    if (name)
+      return name
+    const range = dataset.names.ranges.find(([start, end]) => cp >= start && cp <= end)
+    return range ? range[2] + cp.toString(16).toUpperCase() : formatCodepoint(cp)
+  }).join(' + ')
+  const visible = characterPreview(text)
+  return {
+    text,
+    label,
+    invisible: text === ' ' || visible !== text,
+    detail: entity ? `${code}  &${entity};` : code,
+    usageKey: entity ?? code,
+  }
+}
+
+export function searchCharacters(dataset: CharacterDataset, input: string, limit: number): string[] {
+  const raw = input.trim()
+  const query = raw.replace(/^&|;$/g, '')
+  if (!query || limit <= 0)
+    return []
+  // A bare hex string such as "face" can also be part of a Unicode name.
+  const bareHex = /^[0-9a-f]{4,6}$/i.test(raw)
+  const matches = characterMatches(dataset.entities, query, parseDirectCodepoint(bareHex ? `U+${raw}` : query))
+  if (bareHex || matches.directCp === null)
+    addUnicodeMatches(matches, dataset.names, query, limit)
+  const glyphs = new Set<string>()
+  for (const { item } of rankedItems(matches)) {
+    glyphs.add(item.insertText)
+    if (glyphs.size >= limit)
+      break
+  }
+  return [...glyphs]
+}
+
+export async function resolveCharacterCompletions(
+  match: CompletionMatch,
+  signal?: AbortSignal,
+): Promise<CompletionSourceResult> {
+  const query = match.query
+  const entities = await loadEntityDataset()
+  if (signal?.aborted)
+    return { items: [] }
+  const matches = characterMatches(entities, query)
+  // Inline completion loads the full name index only for sparse results.
+  if (query.length >= 3 && matches.results.length < TIER2_FALLBACK_THRESHOLD && matches.directCp === null) {
+    const names = await loadUnicodeNamesDataset()
     if (signal?.aborted)
       return { items: [] }
-    const tier2Matches: Array<{ cp: number, name: string, score: number }> = []
-    const qUpper = query.toUpperCase()
-    const suffix = /-([A-F0-9]{4,6})$/.exec(qUpper)
-    if (suffix) {
-      const cp = Number.parseInt(suffix[1]!, 16)
-      for (const [first, last, prefix] of unicodeDataset.ranges) {
-        const name = prefix + cp.toString(16).toUpperCase()
-        if (cp >= first && cp <= last && name.includes(qUpper))
-          tier2Matches.push({ cp, name, score: 10000 })
-      }
-    }
-    for (const [cp, name] of unicodeCandidates(unicodeDataset, qUpper.trim())) {
-      if (seenCodepoints.has(cp))
-        continue
-      if (name.includes(qUpper)) {
-        const idx = name.indexOf(qUpper)
-        tier2Matches.push({ cp, name, score: 1500 - idx * 3 - name.length })
-      }
-      else if (tier2Matches.length < MAX_CHARACTER_RESULTS) {
-        const rank = fuzzyRank(qUpper, name)
-        if (rank)
-          tier2Matches.push({ cp, name, score: rank.score })
-      }
-    }
-    tier2Matches.sort((a, b) => b.score - a.score || a.cp - b.cp)
-    for (const entry of tier2Matches.slice(0, MAX_CHARACTER_RESULTS)) {
-      const ch = String.fromCodePoint(entry.cp)
-      const hex = formatCodepoint(entry.cp)
-      const visible = characterPreview(ch)
-      const isInvisible = visible !== ch
-      results.push({
-        score: entry.score,
-        item: {
-          id: `char:ucd:${hex}`,
-          trigger: 'character',
-          label: entry.name.toLowerCase(),
-          detail: hex,
-          badge: isInvisible ? 'Invisible' : hex,
-          iconKind: 'character',
-          glyph: isInvisible ? visible : ch,
-          insertText: ch,
-          invisibleOrBidi: isInvisible,
-          score: entry.score,
-        },
-      })
-    }
+    addUnicodeMatches(matches, names, query, MAX_CHARACTER_RESULTS)
   }
-
-  results.sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label))
-
-  return {
-    items: results.slice(0, MAX_CHARACTER_RESULTS).map(r => r.item),
-  }
+  return { items: rankedItems(matches).slice(0, MAX_CHARACTER_RESULTS).map(r => r.item) }
 }

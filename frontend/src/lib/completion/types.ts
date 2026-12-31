@@ -1,6 +1,8 @@
 import type { AgentCommand, AgentCommandOrigin, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MentionKind } from '~/lib/mentions/mentionUri'
 
+import type { PickerMode } from '~/lib/shortcuts/commands'
+
 export type CompletionTriggerKind = 'skill' | 'mention' | 'emoji' | 'character'
 
 export type MentionCategoryFilter = 'all' | 'files' | 'tabs' | 'memory' | 'skills' | 'branches'
@@ -12,6 +14,8 @@ export interface CompletionTargetContext {
   workingDir?: string | undefined
   additionalDirs?: readonly string[] | undefined
   workspaceId?: string | undefined
+  /** Only composers with a character picker can offer its local slash actions. */
+  supportsCharacterPicker?: boolean | undefined
   /** True when the live target agent supports read-only `/btw` side questions. */
   supportsSideQuestion?: boolean | undefined
   /**
@@ -86,6 +90,8 @@ export interface CompletionItem {
   invisibleOrBidi?: boolean | undefined
   /** Category bucket for `@` filter pills. */
   category?: Exclude<MentionCategoryFilter, 'all'> | undefined
+  /** Local actions consume the typed token without inserting command text. */
+  pickerMode?: PickerMode | undefined
   /** Underlying command metadata for `/` and `$` skill items. */
   command?: AgentCommand | undefined
   score?: number | undefined

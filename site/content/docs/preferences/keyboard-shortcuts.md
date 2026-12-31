@@ -218,6 +218,8 @@ In a long chat, press [[cmd:chat.previousPrompt]] and [[cmd:chat.nextPrompt]] to
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
+| Insert Emoji | `⇧⌘.` | `Ctrl+Shift+.` | Opens the [picker](/docs/agents/chat/#send-a-message) in a chat or agent draft. You can also choose **Insert Emoji** in the Command Palette or select `/emoji` in slash completion. |
+| Insert Unicode Character | `⌥⌘.` | `Ctrl+Alt+.` | Opens the same picker on **Unicode**. You can also choose **Insert Unicode Character** in the Command Palette or select `/unicode` in slash completion. |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Only while the composer is empty. |
 | Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
 | Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
@@ -368,7 +370,7 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 | Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | Layout and view | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | Files | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
-| Chat | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
+| Chat | `chat.insertEmoji`, `chat.insertUnicode`, `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
 | Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | Browser tabs | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |

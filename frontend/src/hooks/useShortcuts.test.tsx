@@ -17,6 +17,7 @@ import { deleteContext, evaluateWhen, getContext, setContext } from '~/lib/short
 import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
 import { isMac } from '~/lib/shortcuts/platform'
 import { createDraftTabStore, NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
+import { registerEditorRef } from '~/stores/editorRef.store'
 import { BROWSER_PANE_ATTRIBUTE, registerBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -464,6 +465,32 @@ describe('useShortcuts', () => {
       expect(props.openAgentDraft).not.toHaveBeenCalled()
       expect(props.openTerminalDraft).not.toHaveBeenCalled()
     })
+  })
+
+  it('routes Insert Emoji to the active writable agent and respects a read-only editor', () => {
+    const props = makeProps()
+    const tab = makeTab(TabType.AGENT, { id: 'emoji-agent' })
+    props.resolveFocusedTab = () => tab
+    props.activeTabType = () => TabType.AGENT
+    const openCharacterPicker = vi.fn()
+    let writable = true
+    onTestFinished(registerEditorRef(tab.id, {
+      writable: () => writable,
+      get: () => '',
+      set: vi.fn(),
+      insert: vi.fn(),
+      focus: vi.fn(),
+      openCharacterPicker,
+    }))
+    renderShortcuts(props)
+    expect(getCommand('chat.insertEmoji')).toMatchObject({ title: 'Insert Emoji', category: 'Chat' })
+    executeCommand('chat.insertEmoji')
+    expect(openCharacterPicker).toHaveBeenCalledExactlyOnceWith('emoji')
+    executeCommand('chat.insertUnicode')
+    expect(openCharacterPicker).toHaveBeenLastCalledWith('unicode')
+    writable = false
+    executeCommand('chat.insertEmoji')
+    expect(openCharacterPicker).toHaveBeenCalledTimes(2)
   })
 
   describe('chat.sendMessage', () => {

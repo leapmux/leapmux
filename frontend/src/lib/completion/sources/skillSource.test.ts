@@ -27,6 +27,42 @@ describe('skillSource', () => {
     resetSkillSourceCacheForTests()
   })
 
+  it('offers /emoji only to picker hosts and leaves provider collisions intact', async () => {
+    const match = { trigger: 'skill', prefix: '/', query: 'emoji', from: 0, to: 6 } as const
+    const target = { workerId: 'worker', agentId: 'agent', supportsCharacterPicker: true }
+    resetSkillSourceCacheForTests(async () => create(ListAgentCommandsResponseSchema))
+    for (const host of [target, { ...target, agentId: undefined, isDraft: true, provider: AgentProvider.CODEX }]) {
+      const results = await resolveSkillCompletions(match, host)
+      expect(results.items).toMatchObject([{
+        label: '/emoji',
+        badge: 'LeapMux',
+        detail: 'Open the visual emoji picker',
+        insertText: '',
+      }])
+      expect((await resolveSkillCompletions({ ...match, prefix: '$' }, host)).items).toEqual([])
+      expect((await resolveSkillCompletions(match, { ...host, supportsCharacterPicker: false })).items).toEqual([])
+      expect(peekCachedAgentCommands(host)?.commands).toEqual([])
+    }
+
+    resetSkillSourceCacheForTests(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [create(AgentCommandSchema, {
+        name: 'Emoji',
+        leadingText: '/Emoji ',
+        source: AgentCommandSource.PROJECT,
+        userInvocable: true,
+      })],
+    }))
+    expect((await resolveSkillCompletions(match, target)).items).toMatchObject([{ label: '/Emoji', insertText: '/Emoji ', badge: 'Project' }])
+    const unicode = { ...match, query: 'unicode', to: 8 }
+    expect((await resolveSkillCompletions(unicode, target)).items).toMatchObject([{
+      label: '/unicode',
+      badge: 'LeapMux',
+      pickerMode: 'unicode',
+      insertText: '',
+      detail: 'Open the visual Unicode character picker',
+    }])
+  })
+
   it('synthesizes LeapMux /btw for live agents with supportsSideQuestion and allowClientBuiltins, omitting it on drafts or non-message mode', async () => {
     const rpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
       commands: [

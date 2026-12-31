@@ -1,12 +1,11 @@
-import type { EditorInsert } from './editorRefHandlers'
 import type { EditorFocusRequest, MarkdownEditorAttachments } from './MarkdownEditor'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { batch, createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
 import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { MentionActivationProvider } from '~/components/chat/markdownMentionChips'
-import { EmojiPickerButton } from '~/components/common/EmojiPickerPopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { accountStorageKey, flushStorageWrites, localStorageLoad, localStorageStore, onAsyncKeyInvalidated, PREFIX_COMPOSER_SCHEDULE_DRAFT, PREFIX_EDITOR_DRAFT, setStorageAccountForTests } from '~/lib/browserStorage'
@@ -131,25 +130,19 @@ afterEach(() => {
  * rejection instead of a message.
  */
 describe('MarkdownEditor send', () => {
-  it.each(['chat', 'launcher'] as const)('inserts a picker emoji at the selection and caret in the %s editor', async (surface) => {
-    let insert!: EditorInsert
-    let focus!: EditorFocusRequest
+  it.each(['chat', 'launcher'] as const)('inserts an emoji and a Unicode character at the selection and caret in the %s editor', async (surface) => {
+    let open!: (mode: PickerMode) => void
+    const [disabled, setDisabled] = createSignal(false)
     const ready = deferred<void>()
-    const { container, getByTestId, findByRole, getByRole } = render(() => (
+    const { container, queryByTestId, findByRole, getByRole, queryByRole } = render(() => (
       <PreferencesProvider>
         <MarkdownEditor
           surface={surface}
           initialMarkdown="AxxB"
           onSend={() => {}}
-          imperative={{
-            insertRef: fn => insert = fn,
-            focusRef: fn => focus = fn,
-            onReady: () => ready.resolve(),
-          }}
-          actions={{
-            layout: 'corner',
-            node: () => <EmojiPickerButton onInsert={text => insert(text, 'replaceSelection')} focusEditor={() => focus()} />,
-          }}
+          completion={{ triggers: ['skill'], getTarget: () => ({ supportsCharacterPicker: true }) }}
+          disabled={disabled()}
+          imperative={{ characterPickerRef: fn => open = fn, onReady: () => ready.resolve() }}
         />
       </PreferencesProvider>
     ))
@@ -163,13 +156,25 @@ describe('MarkdownEditor send', () => {
     window.getSelection()?.removeAllRanges()
     window.getSelection()?.addRange(range)
     document.dispatchEvent(new Event('selectionchange'))
-    for (const result of ['A🚀B', 'A🚀🚀B']) {
-      fireEvent.click(getByTestId('emoji-picker-trigger'))
-      fireEvent.input(getByRole('combobox', { name: 'Search emoji' }), { target: { value: 'rocket' } })
-      fireEvent.click(await findByRole('gridcell', { name: 'rocket' }))
-      expect(editor.textContent).toBe(result)
-      expect(editor).toHaveFocus()
-    }
+    expect(queryByTestId('emoji-picker-trigger')).toBeNull()
+    open('emoji')
+    fireEvent.input(getByRole('combobox', { name: 'Search emoji' }), { target: { value: 'rocket' } })
+    fireEvent.click(await findByRole('gridcell', { name: 'rocket' }))
+    expect(editor.textContent).toBe('A🚀B')
+    expect(editor).toHaveFocus()
+    open('unicode')
+    fireEvent.click(await findByRole('gridcell', { name: 'MIDDLE DOT' }))
+    expect(editor.textContent).toBe('A🚀·B')
+    expect(editor).toHaveFocus()
+    open('emoji')
+    fireEvent.click(getByRole('tab', { name: 'Unicode' }))
+    expect(getByRole('combobox')).toHaveAccessibleName('Search Unicode characters')
+    open('emoji')
+    expect(getByRole('combobox')).toHaveAccessibleName('Search emoji')
+    setDisabled(true)
+    expect(queryByRole('dialog')).toBeNull()
+    open('unicode')
+    expect(queryByRole('dialog')).toBeNull()
   })
 
   it('retains a hidden input draft and prevents focus and submission until the input returns', async () => {

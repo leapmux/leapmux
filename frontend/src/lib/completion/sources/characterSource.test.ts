@@ -2,10 +2,14 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT } from '~/test-support/testAccount'
-import { loadEntityDataset } from '../unicodeLoader'
+import { loadCharacterDataset, loadEntityDataset } from '../unicodeLoader'
 import {
+  describeCharacter,
+  recentCharacters,
+  recordEntityUsage,
   resolveCharacterCompletions,
   resolveExactVisibleEntitySync,
+  searchCharacters,
 } from './characterSource'
 
 useTestStorage()
@@ -13,6 +17,35 @@ useTestStorage()
 describe('characterSource', () => {
   beforeEach(() => {
     setStorageAccountForTests(TEST_ACCOUNT)
+  })
+
+  it('finds unique glyphs by hex, entity and full Unicode name and ranks recent characters', async () => {
+    const data = await loadCharacterDataset()
+    for (const [query, glyph] of [
+      ['&middot;', '·'],
+      ['&LongRightArrow;', '⟶'],
+      ['2192', '→'],
+      ['u+2192', '→'],
+      ['CJK UNIFIED IDEOGRAPH-4E00', '一'],
+      ['interrobang', '‽'],
+      ['1F680', '🚀'],
+    ] as const) {
+      expect(searchCharacters(data, query, 120)[0]).toBe(glyph)
+    }
+    const face = searchCharacters(data, 'face', 120)
+    expect(face[0]).toBe(String.fromCodePoint(0xFACE))
+    expect(face.some(char => data.byCodepoint.get(char.codePointAt(0)!)?.startsWith('FACE '))).toBe(true)
+    expect(searchCharacters(data, 'arrow', 0)).toEqual([])
+    const matches = searchCharacters(data, 'arrow', 120)
+    expect(new Set(matches).size).toBe(120)
+    expect(describeCharacter(data, '⟶')).toMatchObject({ label: 'LONG RIGHTWARDS ARROW', detail: 'U+27F6  &LongRightArrow;' })
+    expect(describeCharacter(data, ' ')).toMatchObject({ label: 'SPACE', invisible: true })
+    expect(describeCharacter(data, '一').label).toBe('CJK UNIFIED IDEOGRAPH-4E00')
+    recordEntityUsage('middot')
+    recordEntityUsage('U+203D')
+    recordEntityUsage('CenterDot')
+    expect(recentCharacters(data)).toEqual(['·', '‽'])
+    expect(searchCharacters(data, 'U+D800', 120)).toEqual([])
   })
 
   it('auto-replaces visible entities (&middot; -> ·) and blocks invisible/BiDi entities (&nbsp;, &rlm;, &zwj;)', async () => {

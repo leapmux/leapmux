@@ -27,6 +27,8 @@ export const COMMAND_DEFAULT_WHEN: Readonly<Record<string, string>> = {
   'chat.sendMessage': 'chatInputFocused',
 }
 
+const pickerWhen = '(activeTabType == "agent" || draftTabActive) && !terminalFocused && !browserFocused && !dialogOpen'
+
 // Workspace-scoped shortcuts. Bound by useShortcuts inside AppShell.
 export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   // --- App-level ---
@@ -152,6 +154,8 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+Shift+e', command: 'app.openInExternalApp', when: '!dialogOpen && isDesktop' },
 
   // Chat input
+  { key: '$mod+Shift+Period', command: 'chat.insertEmoji', when: pickerWhen },
+  { key: '$mod+Alt+Period', command: 'chat.insertUnicode', when: pickerWhen },
   //
   // On an empty composer this chord steers or preempts the first queued input
   // that offers it, and resumes a paused queue in the same press (see

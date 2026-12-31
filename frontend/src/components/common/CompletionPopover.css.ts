@@ -32,6 +32,9 @@ export const categoryBar = style({
   alignItems: 'center',
   gap: 'var(--space-1)',
   padding: '6px 8px 4px',
+  backgroundColor: 'transparent',
+  borderRadius: 0,
+  border: 'none',
   borderBottom: '1px solid var(--border)',
   overflowX: 'auto',
   flexShrink: 0,
@@ -39,19 +42,19 @@ export const categoryBar = style({
 
 export const categoryPill = style({
   appearance: 'none',
-  border: '1px solid transparent',
-  borderRadius: 'var(--radius-small)',
+  border: 'none',
+  borderRadius: 'var(--radius-pill)',
+  boxShadow: 'none',
   backgroundColor: 'transparent',
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',
   fontWeight: 500,
-  padding: '2px 7px',
+  padding: '3px var(--space-2)',
   cursor: 'pointer',
   whiteSpace: 'nowrap',
   transition: 'background-color var(--transition), color var(--transition)',
   selectors: {
     '&:hover': {
-      backgroundColor: 'var(--hover-veil)',
       color: 'var(--foreground)',
     },
     '&:focus-visible': {
@@ -62,14 +65,8 @@ export const categoryPill = style({
 })
 
 export const categoryPillActive = style({
-  backgroundColor: 'var(--primary)',
-  color: 'var(--primary-foreground)',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--primary)',
-      color: 'var(--primary-foreground)',
-    },
-  },
+  color: 'var(--foreground)',
+  backgroundColor: 'var(--sidebar-selected)',
 })
 
 export const list = style([

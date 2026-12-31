@@ -1,5 +1,7 @@
 import type { EmojiRecord } from '~/generated/unicode/emojiData'
-import type { EmojiDataset } from '~/lib/completion/unicodeLoader'
+import type { CharacterDataset, EmojiDataset } from '~/lib/completion/unicodeLoader'
+import type { PopoverAnchorRect } from '~/lib/popoverPosition'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import Apple from 'lucide-solid/icons/apple'
 import Car from 'lucide-solid/icons/car'
 import Clock from 'lucide-solid/icons/clock'
@@ -11,19 +13,22 @@ import PawPrint from 'lucide-solid/icons/paw-print'
 import PersonArmsSpread from 'lucide-solid/icons/person-arms-spread'
 import Trophy from 'lucide-solid/icons/trophy'
 import X from 'lucide-solid/icons/x'
-import { batch, createEffect, createMemo, createSelector, createSignal, createUniqueId, For, Index, onCleanup, onMount, Show } from 'solid-js'
+import { batch, createEffect, createMemo, createSelector, createSignal, createUniqueId, For, Index, on, onCleanup, onMount, Show } from 'solid-js'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { skinTone } from '~/lib/completion/skinTone'
+import { describeCharacter, recentCharacters, recordEntityUsage, searchCharacters } from '~/lib/completion/sources/characterSource'
 import { applyEmojiSkinTone, recentEmoji, recordEmojiUsage, searchEmoji } from '~/lib/completion/sources/emojiSource'
-import { loadEmojiDataset } from '~/lib/completion/unicodeLoader'
+import { loadCharacterDataset, loadEmojiDataset } from '~/lib/completion/unicodeLoader'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { calcPopoverPosition, readViewportRect } from '~/lib/popoverPosition'
+import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { subscribeVisualViewport } from '~/lib/visualViewport'
 import { ClippedText } from './ClippedText'
 import * as styles from './EmojiPickerPopover.css'
 import { EmojiSkinToneSelector } from './EmojiSkinToneSelector'
+import { FilterTabBar } from './FilterTabBar'
 import { Icon } from './Icon'
-import { IconButton, IconButtonState } from './IconButton'
+import { IconButton } from './IconButton'
 import { dismissActiveTooltip, Tooltip } from './Tooltip'
 
 const COLUMNS = 8
@@ -33,7 +38,7 @@ const arrowSteps = new Map([
   ['ArrowDown', COLUMNS],
   ['ArrowUp', -COLUMNS],
 ])
-const categories = [
+const emojiCategories = [
   { group: -1, label: 'Recent', icon: Clock },
   { group: 0, label: 'Smileys & Emotion', icon: Smile },
   { group: 1, label: 'People & Body', icon: PersonArmsSpread },
@@ -46,103 +51,89 @@ const categories = [
   { group: 9, label: 'Flags', icon: Flag },
 ] as const
 
-interface EmojiPickerButtonProps {
-  disabled?: boolean | undefined
-  onInsert: (text: string) => boolean
-  focusEditor: () => void
-}
+const unicodeCategories = [
+  { group: -1, label: 'Recent', icon: Clock, chars: '' },
+  { group: 0, label: 'Common', symbol: '★', chars: '·—–…•°©®™§¶✓✕★☆⌘⌥⇧⌃↵⇥⌫±×÷≠≈≤≥∞→←↑↓€£¥¢†‡‰№' },
+  { group: 1, label: 'Arrows', symbol: '→', chars: '→←↑↓↔↕⇒⇐⇔⟶⟹↩↪↗↘↙↖↺↻⇑⇓⇕⟵⟷⟸⟺↦⇢⇠↠↞⇄⇆↤↳↴⇥⇤↯↝' },
+  { group: 2, label: 'Math', symbol: '∑', chars: '±×÷≠≈≡≤≥∞∑∏√∂∫∈∉⊂∪∩∀∃¬∧∨∅∴∵∇∝∼≅⊆⊇⊃⊕⊗⊥∥∠∓∗⋅∮≪≫−²³' },
+  { group: 3, label: 'Greek', symbol: 'Ω', chars: 'αβγδεζηθικλμνξοπρςστυφχψωΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ' },
+  { group: 4, label: 'Punctuation & Quotes', symbol: '“', chars: '“”‘’«»‹›—–…†‡※‰′″·•‣‽¡¿‧§¶‒‑‥⁂、。〈〉「」『』【】' },
+  { group: 5, label: 'Currency', symbol: '€', chars: '€£¥₩₹₿¢¤₣₽₺₫₴₦₱₪₡₲₵₭₸₼₾₮₨฿৳₥' },
+  { group: 6, label: 'Shapes & Box', symbol: '◆', chars: '─│┌┐└┘├┤┬┴┼═║╔╗╚╝╠╣╦╩╬■□▪▫●○◆◇▲△▼▽◀▶◁▷◉◎◌◐◑◼◻█▓▒░' },
+  { group: 7, label: 'Technical & Keys', symbol: '⌘', chars: '⌘⌥⇧⌃⎋⌫⌦⏎↵⇥␣⌨⌚⏳⚙⚠⚡ℹ⇪⏏⌂⌧⌬⌛⎇⎈⎵⏯⏭⏮☐☑☒✔✘⚑' },
+] as const
 
-export function EmojiPickerButton(props: EmojiPickerButtonProps) {
-  const [open, setOpen] = createSignal(false)
-  let trigger!: HTMLButtonElement
-  const close = (restore: boolean) => {
-    setOpen(false)
-    if (restore && !props.disabled)
-      props.focusEditor()
-  }
-  createEffect(() => {
-    if (props.disabled)
-      setOpen(false)
-  })
-  return (
-    <>
-      <IconButton
-        ref={trigger}
-        icon={Smile}
-        iconSize="md"
-        size="lg"
-        title="Insert Emoji"
-        aria-label="Insert Emoji"
-        aria-haspopup="dialog"
-        aria-expanded={open()}
-        state={props.disabled ? IconButtonState.Disabled : open() ? IconButtonState.Active : IconButtonState.Enabled}
-        data-testid="emoji-picker-trigger"
-        onMouseDown={event => event.preventDefault()}
-        onClick={() => {
-          if (open())
-            close(true)
-          else if (!props.disabled)
-            setOpen(true)
-        }}
-      />
-      <Show when={open()}>
-        <EmojiPickerPopover
-          trigger={trigger}
-          onInsert={text => !props.disabled && props.onInsert(text)}
-          onClose={close}
-        />
-      </Show>
-    </>
-  )
-}
+const modes = [{ key: 'emoji', label: 'Emoji' }, { key: 'unicode', label: 'Unicode' }] as const
+const maxResults = 120
+type Dataset = { mode: 'emoji', data: EmojiDataset } | { mode: 'unicode', data: CharacterDataset }
+type Cell = EmojiRecord | ReturnType<typeof describeCharacter>
 
 interface EmojiPickerPopoverProps {
-  trigger: HTMLButtonElement
+  mode: PickerMode
+  onModeChange: (mode: PickerMode) => void
+  anchorRect: () => PopoverAnchorRect
+  placement: 'above' | 'below'
   onInsert: (text: string) => boolean
   onClose: (restoreFocus: boolean) => void
 }
 
 export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
   const gridId = createUniqueId()
+  const emojiMode = () => props.mode === 'emoji'
+  const categories = () => emojiMode() ? emojiCategories : unicodeCategories
+  const noun = () => emojiMode() ? 'emoji' : 'characters'
   const [query, setQuery] = createSignal('')
   const [category, setCategory] = createSignal<number>()
   const [active, setActive] = createSignal(0)
-  const [dataset, setDataset] = createSignal<EmojiDataset>()
+  const [dataset, setDataset] = createSignal<Dataset>()
   const [failed, setFailed] = createSignal(false)
-  const load = createGuardedFetch<void, EmojiDataset>({
-    fetch: loadEmojiDataset,
+  const load = createGuardedFetch<PickerMode, Dataset>({
+    fetch: async kind => kind === 'emoji'
+      ? { mode: kind, data: await loadEmojiDataset() }
+      : { mode: kind, data: await loadCharacterDataset() },
     applySuccess: data => setDataset(data),
     onError: () => setFailed(true),
   })
   function loadData() {
     setFailed(false)
-    void load.run()
+    void load.run(props.mode)
   }
   const [refused, setRefused] = createSignal(false)
   let panel!: HTMLDivElement
   let search!: HTMLInputElement
   let grid!: HTMLDivElement
 
-  const recent = createMemo(() => {
-    const data = dataset()
-    return data ? recentEmoji(data) : []
+  const recent = createMemo<Cell[]>(() => {
+    const current = dataset()
+    if (!current)
+      return []
+    return current.mode === 'emoji'
+      ? recentEmoji(current.data)
+      : recentCharacters(current.data).map(text => describeCharacter(current.data, text))
   })
   const currentGroup = () => category() ?? (recent().length ? -1 : 0)
-  const term = () => query().trim().replace(/^:+|:+$/g, '')
-  const records = createMemo(() => {
-    const data = dataset()
-    if (!data)
+  const term = () => emojiMode() ? query().trim().replace(/^:+|:+$/g, '') : query().trim()
+  const records = createMemo<Cell[]>(() => {
+    const current = dataset()
+    if (!current)
       return []
-    if (term())
-      return searchEmoji(data, term(), 120).map(hit => hit.record)
     const group = currentGroup()
-    if (group === -1)
+    const text = term()
+    if (!text && group === -1)
       return recent()
-    return data.records.filter(record => record.g === group && !/^[\u{1F1E6}-\u{1F1FF}]$/u.test(record.e))
+    if (current.mode === 'emoji') {
+      if (text)
+        return searchEmoji(current.data, text, maxResults).map(hit => hit.record)
+      return current.data.records.filter(record => record.g === group && !/^[\u{1F1E6}-\u{1F1FF}]$/u.test(record.e))
+    }
+    const characters = text
+      ? searchCharacters(current.data, text, maxResults)
+      : Array.from(unicodeCategories.find(tab => tab.group === group)!.chars)
+    return characters.map(char => describeCharacter(current.data, char))
   })
   const rows = createMemo(() => {
     const items = records()
-    const result: EmojiRecord[][] = []
+    const result: Cell[][] = []
     for (let start = 0; start < items.length; start += COLUMNS)
       result.push(items.slice(start, start + COLUMNS))
     return result
@@ -151,7 +142,21 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
   const tone = createMemo(skinTone)
   const selected = () => records()[active()]
   const cellId = (index: number) => `${gridId}-cell-${index}`
-  const glyph = (record: EmojiRecord) => applyEmojiSkinTone(record, tone())
+  const label = (item: Cell) => 'e' in item ? item.l : item.label
+  const detail = (item: Cell) => 'e' in item ? `:${item.s[0]}:` : item.detail
+  const value = (item: Cell) => 'e' in item ? applyEmojiSkinTone(item, tone()) : item.text
+  const invisible = (item: Cell) => 'invisible' in item && item.invisible
+  const glyph = (item: Cell) => invisible(item) ? '␣' : value(item)
+
+  createEffect(on(() => props.mode, () => {
+    setDataset(undefined)
+    setCategory(undefined)
+    setQuery('')
+    resetSelection()
+    loadData()
+    // FilterTabBar focuses the newly selected tab before returning.
+    queueMicrotask(() => search.focus({ preventScroll: true }))
+  }, { defer: true }))
 
   function resetSelection() {
     setRefused(false)
@@ -168,12 +173,15 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
     search.focus({ preventScroll: true })
   }
 
-  function insert(record: EmojiRecord) {
-    if (!props.onInsert(glyph(record))) {
+  function insert(record: Cell) {
+    if (!props.onInsert(value(record))) {
       setRefused(true)
       return
     }
-    recordEmojiUsage(record.s[0]!)
+    if ('e' in record)
+      recordEmojiUsage(record.s[0]!)
+    else
+      recordEntityUsage(record.usageKey)
     props.onClose(true)
   }
 
@@ -215,16 +223,20 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
     const position = () => {
       const viewport = readViewportRect()
       panel.style.maxHeight = `${Math.max(0, Math.min(380, viewport.bottom - viewport.top - 16))}px`
-      const pos = calcPopoverPosition(props.trigger, panel, { align: 'end', offset: 6 })
+      const pos = calcPopoverPosition(props.anchorRect(), panel, { placement: props.placement === 'above' ? 'above' : 'auto', offset: 6 })
       panel.style.left = `${Math.round(Math.min(viewport.right - panel.offsetWidth - 8, Math.max(viewport.left + 8, pos.left)))}px`
       panel.style.top = `${Math.round(pos.top)}px`
     }
     position()
+    const observer = createRafResizeObserver(position)
+    if (panel.parentElement)
+      observer?.observe(panel.parentElement)
+    onCleanup(() => observer?.disconnect())
     onCleanup(subscribeVisualViewport(position))
     search.focus({ preventScroll: true })
     const outside = (event: Event) => {
       const target = event.target
-      if (target instanceof Node && !panel.contains(target) && !props.trigger.contains(target))
+      if (target instanceof Node && !panel.contains(target))
         props.onClose(false)
     }
     const onToggle = (event: ToggleEvent) => {
@@ -247,19 +259,26 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
     <div
       ref={panel}
       role="dialog"
-      aria-label="Insert Emoji"
+      aria-label={emojiMode() ? 'Insert Emoji' : 'Insert Unicode Character'}
       popover="manual"
       class={styles.panel}
       data-testid="emoji-picker"
       onKeyDown={onKeyDown}
     >
+      <FilterTabBar
+        tabs={modes}
+        active={props.mode}
+        onSelect={props.onModeChange}
+        ariaLabel="Character type"
+        panelId={gridId}
+      />
       <div class={styles.searchBar}>
         <input
           ref={search}
           type="text"
           role="combobox"
-          aria-label="Search emoji"
-          placeholder="Search emoji…"
+          aria-label={emojiMode() ? 'Search emoji' : 'Search Unicode characters'}
+          placeholder={emojiMode() ? 'Search emoji…' : 'Search names, U+2192 or &middot;…'}
           autocomplete="off"
           aria-expanded="true"
           aria-haspopup="grid"
@@ -281,8 +300,8 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
           />
         </Show>
       </div>
-      <div class={styles.categories} role="tablist" aria-label="Emoji categories">
-        <For each={categories}>
+      <div class={styles.categories} role="tablist" aria-label={emojiMode() ? 'Emoji categories' : 'Unicode categories'}>
+        <For each={categories()}>
           {tab => (
             <Tooltip text={tab.label} ariaLabel>
               <button
@@ -293,13 +312,13 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
                 class={styles.category}
                 onClick={() => chooseCategory(tab.group)}
               >
-                <Icon icon={tab.icon} size="md" />
+                {'icon' in tab ? <Icon icon={tab.icon} size="md" /> : tab.symbol}
               </button>
             </Tooltip>
           )}
         </For>
       </div>
-      <div ref={grid} id={gridId} role="grid" aria-label="Emoji" class={styles.grid}>
+      <div ref={grid} id={gridId} role="grid" aria-label={emojiMode() ? 'Emoji' : 'Unicode characters'} class={styles.grid}>
         <Index each={rows()}>
           {(row, rowIndex) => (
             <div role="row" class={styles.gridRow}>
@@ -312,7 +331,7 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
                       role="gridcell"
                       id={cellId(index)}
                       tabIndex={-1}
-                      aria-label={item().l}
+                      aria-label={label(item())}
                       aria-selected={isActive(index)}
                       class={styles.cell}
                       onPointerMove={() => setActive(index)}
@@ -330,26 +349,27 @@ export function EmojiPickerPopover(props: EmojiPickerPopoverProps) {
         </Index>
         <Show when={records().length === 0}>
           <div role="status" class={styles.empty}>
-            <Show when={failed()} fallback={load.loading() ? 'Loading emoji…' : term() ? 'No matching emoji' : 'No recent emoji'}>
-              Could not load emoji.
+            <Show when={failed()} fallback={load.loading() ? `Loading ${noun()}…` : (term() ? 'No matching ' : 'No recent ') + noun()}>
+              {`Could not load ${noun()}.`}
               <button type="button" class="outline small" onClick={loadData}>Retry</button>
             </Show>
           </div>
         </Show>
       </div>
       <div class={styles.previewBar}>
-        <Show when={!refused() && selected()} fallback={<span class={styles.prompt}>{refused() ? 'Cannot insert emoji' : 'Select an emoji'}</span>}>
+        <Show when={!refused() && selected()} fallback={<span class={styles.prompt}>{refused() ? `Cannot insert ${noun()}` : emojiMode() ? 'Select an emoji' : 'Select a character'}</span>}>
           {item => (
             <>
               <span class={styles.previewGlyph} aria-hidden="true">{glyph(item())}</span>
               <span class={styles.details}>
-                <ClippedText text={item().l} />
-                <ClippedText text={`:${item().s[0]}:`} class={styles.shortcode} />
+                <ClippedText text={label(item())} />
+                <ClippedText text={detail(item())} class={styles.shortcode} />
               </span>
+              <Show when={invisible(item())}><span class="badge compact">Invisible</span></Show>
             </>
           )}
         </Show>
-        <EmojiSkinToneSelector />
+        <Show when={emojiMode()}><EmojiSkinToneSelector /></Show>
       </div>
     </div>
   )

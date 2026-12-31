@@ -1,6 +1,7 @@
 import type { NewTabTarget } from './AppShellDialogs'
 import type { AgentCreationSubmission, TabCreationCoordinator, TabCreationOrigin, TerminalCreationSubmission } from './useTabCreation'
 import type { FileAttachment } from '~/components/chat/attachments'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { ClosedTabEntry, ClosedTabItem, ClosedTabStore } from '~/stores/closedTabs.store'
 import type { DraftForms, DraftSeed, DraftTab, DraftTabStore, FormLaunchMode, LaunchMode, ParentChoice } from '~/stores/draftTabs.store'
@@ -188,6 +189,7 @@ export function useLauncher(opts: LauncherOptions) {
   const [expandedDraftId, setExpandedDraftId] = createSignal<string | null>(null)
   const refreshHandlers = new Map<string, () => Promise<void> | void>()
   interface PromptWriter {
+    openCharacterPicker?: (mode: PickerMode) => void
     read: () => string | undefined
     write: (markdown: string) => boolean | void
     focus: () => void
@@ -1067,6 +1069,7 @@ export function useLauncher(opts: LauncherOptions) {
     collapse,
     registerRefresh,
     registerPromptWriter,
+    openCharacterPicker: (draftId: string, mode: PickerMode) => promptWriters.get(draftId)?.openCharacterPicker?.(mode),
     prependDraftPrompt,
     refresh,
     bind,

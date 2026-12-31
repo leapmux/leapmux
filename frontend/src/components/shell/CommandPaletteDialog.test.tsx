@@ -558,6 +558,40 @@ describe('skills, prefix modes, and execution policy', () => {
     }),
   ]
 
+  it.each([false, true])('routes /emoji locally unless a provider owns it (provider %s)', (provider) => {
+    registerCommand({ id: 'chat.insertEmoji', title: 'Insert Emoji', category: 'Chat', handler: vi.fn() })
+    const onPrepare = vi.fn()
+    const onRun = vi.fn()
+    const commands = provider
+      ? [create(AgentCommandSchema, { name: 'emoji', source: AgentCommandSource.PROJECT, leadingText: '/emoji ', userInvocable: true })]
+      : skillsA
+    render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        initialSkills={commands}
+        onPrepareSkill={onPrepare}
+        onRunSkill={onRun}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+    const search = screen.getByTestId('command-palette-search')
+    fireEvent.input(search, { target: { value: '/emoji' } })
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^\/\s*emoji/ }))
+    expect(onClose).toHaveBeenCalledOnce()
+    expect(onRun).not.toHaveBeenCalled()
+    if (provider) {
+      expect(actions.runCommand).not.toHaveBeenCalled()
+      expect(onPrepare).toHaveBeenCalledOnce()
+    }
+    else {
+      expect(actions.runCommand).toHaveBeenCalledExactlyOnceWith('chat.insertEmoji')
+      expect(onPrepare).not.toHaveBeenCalled()
+    }
+  })
+
   it('supports /, >, and @ prefix modes, excludes Skills from initial highlight, and enforces Enter vs Mod+Enter / Run policy', async () => {
     const onPrepare = vi.fn()
     const onRun = vi.fn()

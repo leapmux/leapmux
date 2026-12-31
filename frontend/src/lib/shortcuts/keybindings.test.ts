@@ -3,6 +3,7 @@ import type { Keybinding, UserKeybindingOverride } from './types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerCommand, resetCommands } from './commands'
 import { resetContext, setContext } from './context'
+import { WORKSPACE_KEYBINDINGS } from './defaults'
 import { activateBindings, getBindingsForCommand, groupBindings, isCommandAvailable, keyPressMatches, mergeKeybindings, resolve, slotKeybindings, suspendBindings, unbindAll, withCommandKeys } from './keybindings'
 
 afterEach(() => {
@@ -18,6 +19,21 @@ const DEFAULTS: Keybinding[] = [
 ]
 
 describe('mergeKeybindings', () => {
+  it.each(['chat.insertEmoji', 'chat.insertUnicode'])('keeps the composer condition on a custom binding for %s', (command) => {
+    const bindings = mergeKeybindings(WORKSPACE_KEYBINDINGS, [{ command, key: '$mod+Shift+y' }]).filter(b => b.command === command)
+    expect(resolve(bindings, '$mod+Shift+y')).toBeNull()
+    setContext('activeTabType', 'agent')
+    expect(resolve(bindings, '$mod+Shift+y')).toBe(command)
+    setContext('activeTabType', 'file')
+    setContext('draftTabActive', true)
+    expect(resolve(bindings, '$mod+Shift+y')).toBe(command)
+    for (const key of ['dialogOpen', 'terminalFocused', 'browserFocused']) {
+      setContext(key, true)
+      expect(resolve(bindings, '$mod+Shift+y')).toBeNull()
+      setContext(key, false)
+    }
+  })
+
   it('returns defaults unchanged when no overrides', () => {
     const result = mergeKeybindings(DEFAULTS, [])
     expect(result).toEqual(DEFAULTS)

@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test'
 import process from 'node:process'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
@@ -198,16 +199,49 @@ test.describe('Autocompletion and Command Palette skills', () => {
     expect(await review.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
-  test('inserts a toned emoji from the toolbar, shares the preference and restores focus in both editors', async ({ page, completionSession: _session }) => {
+  test('matches the Files filter tabs in both category bars and keeps the active result distinct', async ({ page, completionSession: _session }) => {
+    const pillStyle = (tab: Locator) => tab.evaluate((el) => {
+      const { backgroundColor, color, borderRadius, borderWidth, boxShadow } = getComputedStyle(el)
+      return { backgroundColor, color, borderRadius, borderWidth, boxShadow }
+    })
+    const selectedStyle = await pillStyle(page.getByTestId('files-filter-all'))
+    const checkCategories = async (panel: Locator) => {
+      const bar = panel.getByRole('tablist', { name: /categories$/ })
+      await expect(bar).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+      await expect(bar).toHaveCSS('border-radius', '0px')
+      await expect(bar).toHaveCSS('border-width', '0px 0px 1px')
+      await expect.poll(() => pillStyle(bar.getByRole('tab', { selected: true }))).toEqual(selectedStyle)
+    }
+
+    await focusComposer(page)
+    await page.keyboard.type('@retryInv')
+    const popup = page.getByTestId('completion-popover')
+    await expect(popup.getByRole('option', { name: /retryInvoice\.ts/ })).toBeVisible()
+    await checkCategories(popup)
+    const result = popup.getByRole('option', { selected: true })
+    const highlight = await result.evaluate(el => getComputedStyle(el).backgroundColor)
+    expect(highlight).not.toBe(selectedStyle.backgroundColor)
+    await page.keyboard.press('Escape')
+
+    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+Period`)
+    const picker = page.getByTestId('emoji-picker')
+    await checkCategories(picker)
+    await expect(picker.getByRole('gridcell', { selected: true })).toHaveCSS('background-color', highlight)
+  })
+
+  test('inserts a toned emoji from the shortcut, shares the preference and restores focus in both editors', async ({ page, completionSession: _session }) => {
     const editor = await focusComposer(page)
     await page.keyboard.type('Hello!')
     await page.keyboard.press('ArrowLeft')
-    const trigger = page.getByTestId('composer-actions').getByTestId('emoji-picker-trigger')
-    await trigger.click()
+    await expect(page.getByTestId('emoji-picker-trigger')).toHaveCount(0)
+    const mod = platformModifier(process.platform)
+    await page.keyboard.press(`${mod}+Shift+Period`)
     const picker = page.getByTestId('emoji-picker')
     const search = picker.getByRole('combobox', { name: 'Search emoji' })
     await expect(search).toBeFocused()
     await expect(picker.getByRole('tab', { name: 'Smileys & Emotion' })).toHaveAttribute('aria-selected', 'true')
+    const liveBox = (await picker.boundingBox())!
+    expect(liveBox.y + liveBox.height).toBeLessThanOrEqual((await editor.locator('p').first().boundingBox())!.y)
     await search.fill('wave')
     await picker.getByRole('button', { name: 'Medium skin tone', exact: true }).click()
     const wave = picker.getByRole('gridcell', { name: 'waving hand', exact: true })
@@ -221,7 +255,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
     const popup = page.getByTestId('completion-popover')
     await expect(popup.getByRole('option').first()).toContainText('👋🏽')
     await page.keyboard.press('Escape')
-    await trigger.click()
+    await page.keyboard.press(`${mod}+Shift+Period`)
     await expect(picker.getByRole('tab', { name: 'Recent' })).toHaveAttribute('aria-selected', 'true')
     await expect(wave).toBeVisible()
     await page.keyboard.press('Escape')
@@ -233,12 +267,101 @@ test.describe('Autocompletion and Command Palette skills', () => {
     await draft.click()
     await page.keyboard.type('Ship it!')
     await page.keyboard.press('Shift+ArrowLeft')
-    await launcher.getByTestId('emoji-picker-trigger').click()
+    await expect(launcher.getByTestId('emoji-picker-trigger')).toHaveCount(0)
+    await page.keyboard.press(`${mod}+Shift+Period`)
     await search.fill('rocket')
     await expect(picker.getByRole('gridcell').first()).toHaveText('🚀')
     await page.keyboard.press('Enter')
     await expect(draft).toBeFocused()
     await expect(draft).toHaveText('Ship it🚀')
+    await page.keyboard.press(`${mod}+Shift+P`)
+    const palette = page.getByTestId('command-palette')
+    await palette.getByTestId('command-palette-search').fill('/unicode')
+    await expect(palette.getByRole('menuitemradio').first()).toContainText('LeapMux')
+    await page.keyboard.press('Enter')
+    await expect(picker.getByRole('combobox', { name: 'Search Unicode characters' })).toBeFocused()
+    const lineBottom = await draft.evaluate((el) => {
+      const range = el.ownerDocument.createRange()
+      range.selectNodeContents(el.querySelector('p')!.lastChild!)
+      range.collapse(false)
+      return range.getBoundingClientRect().bottom
+    })
+    expect((await picker.boundingBox())!.y).toBe(Math.round(lineBottom + 6))
+    await page.keyboard.press('Escape')
+    await expect(draft).toBeFocused()
+  })
+
+  test('opens the Unicode grid from the shortcut and switches modes without losing the selection', async ({ page, completionSession: _session }) => {
+    const editor = await focusComposer(page)
+    await page.keyboard.type('A?B')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('Shift+ArrowLeft')
+    await page.keyboard.press(`${platformModifier(process.platform)}+Alt+Period`)
+    const picker = page.getByTestId('emoji-picker')
+    const search = picker.getByRole('combobox', { name: 'Search Unicode characters' })
+    await expect(search).toBeFocused()
+    await picker.getByRole('tab', { name: 'Emoji', exact: true }).click()
+    await expect(picker.getByRole('combobox', { name: 'Search emoji' })).toBeVisible()
+    await picker.getByRole('tab', { name: 'Unicode', exact: true }).click()
+    await search.fill('&LongRightArrow;')
+    await expect(picker.getByRole('gridcell').first()).toHaveText('⟶')
+    await expect(picker).toContainText('U+27F6')
+    await page.keyboard.press('Enter')
+    await expect(editor).toHaveText('A⟶B')
+    await expect(editor).toBeFocused()
+  })
+
+  test('opens both picker modes from Commands and slash mode in the palette', async ({ page, completionSession: _session }) => {
+    const editor = await focusComposer(page)
+    const mod = platformModifier(process.platform)
+    const picker = page.getByTestId('emoji-picker')
+    await page.keyboard.type('Draft')
+    for (const [query, tab, hint] of [
+      ['>Insert Emoji', 'Emoji', /Shift\+\.|⇧⌘\./],
+      ['>Insert Unicode Character', 'Unicode', /Alt\+\.|⌥⌘\./],
+      ['/emoji', 'Emoji', /LeapMux/],
+      ['/unicode', 'Unicode', /LeapMux/],
+    ] as const) {
+      await page.keyboard.press(`${mod}+Shift+P`)
+      const palette = page.getByTestId('command-palette')
+      await palette.getByTestId('command-palette-search').fill(query)
+      await expect(palette.getByRole('menuitemradio').first()).toContainText(hint)
+      await page.keyboard.press('Enter')
+      await expect(picker.getByRole('tab', { name: tab, exact: true })).toHaveAttribute('aria-selected', 'true')
+      await expect(picker.getByRole('combobox')).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(editor).toBeFocused()
+      await expect(editor).toHaveText('Draft')
+    }
+  })
+
+  test('consumes local picker commands in live and draft editors without sending a message', async ({ page, completionSession: _session }) => {
+    const picker = page.getByTestId('emoji-picker')
+    const editor = await focusComposer(page)
+    const mod = platformModifier(process.platform)
+    for (const surface of ['chat', 'draft']) {
+      if (surface === 'draft')
+        await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+      const input = surface === 'chat' ? editor : launcherPrompt(visibleLauncher(page))
+      await input.click()
+      for (const [token, search, glyph] of [['/emoji', 'rocket', '🚀'], ['/unicode', '2192', '→']] as const) {
+        await page.keyboard.press(`${mod}+A`)
+        await page.keyboard.type(token)
+        const option = page.getByTestId('completion-popover').getByRole('option', { selected: true })
+        await expect(option).toContainText(token)
+        await expect(option).toContainText('LeapMux')
+        await page.keyboard.press(token === '/emoji' ? 'Tab' : 'Enter')
+        await expect(picker.getByRole('combobox')).toBeFocused()
+        await expect(input).toHaveText('')
+        await picker.getByRole('combobox').fill(search)
+        const first = picker.getByRole('gridcell').first()
+        await expect(first).toHaveText(glyph)
+        await first.click()
+        await expect(input).toHaveText(glyph)
+        await expect(input).toBeFocused()
+      }
+    }
+    await expect(userBubbles(page)).toHaveCount(0)
   })
 
   test('filters mentions from the keyboard without leaving the composer', async ({ page, completionSession: _session }) => {
@@ -496,7 +619,7 @@ test.describe('Autocompletion and Command Palette skills', () => {
       return line.y - popup.y - popup.height
     }, { timeout: 3000 }).toBeGreaterThanOrEqual(0)
     await page.keyboard.press('Escape')
-    await page.getByTestId('composer-actions').getByTestId('emoji-picker-trigger').click()
+    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+Period`)
     const picker = page.getByTestId('emoji-picker')
     const cells = picker.getByRole('gridcell')
     await expect(cells.first()).toBeVisible()

@@ -5,11 +5,11 @@ import type { TabParentOptions } from './TabParentPicker'
 import type { LaunchBinding, LaunchEligibilityCheck } from './useLauncher'
 import type { PromptAccess } from './useMemoryTask'
 import type { AgentCreationSubmission } from './useTabCreation'
-import type { EditorInsert } from '~/components/chat/markdownEditor/editorRefHandlers'
 import type { AvailableOptionGroup, PermissionPreset, PermissionPresetKind, RoleAgent } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { MemoryRoleView, RoleFile } from '~/generated/proto/leapmux/v1/memory_pb'
 import type { CompletionConfig, CompletionTargetContext, CompletionTriggerKind } from '~/lib/completion/types'
 import type { SendChord } from '~/lib/editor/keyboardPlugins'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import type { NormalizedLaunchDefault } from '~/stores/accountStore.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
 import { clone, create } from '@bufbuild/protobuf'
@@ -21,7 +21,6 @@ import { openAgentRequestOptions, pluginFor, providerFor } from '~/components/ch
 import { resolveStartupOptionValues } from '~/components/chat/providers/startupOptions'
 import { OPTION_ID_EFFORT, OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
-import { EmojiPickerButton } from '~/components/common/EmojiPickerPopover'
 import { machineName } from '~/components/memory/memoryNames'
 import { isRepositoryRole, isRoleGone, manageRoles, offersRoles } from '~/components/memory/roleMenu'
 import { AgentStartupOptions } from '~/components/shell/AgentStartupOptions'
@@ -312,6 +311,7 @@ export interface AgentLaunchFieldsProps {
   editorDisabled?: boolean | undefined
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
+  characterPickerRef?: ((open: ((mode: PickerMode) => void) | undefined) => void) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
   writePromptRef?: ((write: ((markdown: string) => boolean | void) | undefined, read?: () => string) => void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
@@ -859,7 +859,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   let composing = false
   let readPrompt: (() => string) | undefined
   let writePrompt: ((markdown: string) => void) | undefined
-  const [insertPrompt, setInsertPrompt] = createSignal<EditorInsert>()
   let focusPrompt: (() => void) | undefined
   let refreshSessions: (() => Promise<void>) | undefined
   let refreshScratch: (() => Promise<void>) | undefined
@@ -987,6 +986,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     readPrompt = undefined
     writePrompt = undefined
     focusPrompt = undefined
+    props.characterPickerRef?.(undefined)
     props.focusPromptRef?.(undefined)
     props.writePromptRef?.(undefined)
   })
@@ -1054,6 +1054,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     workerOnline: worker.isWorkerOnline(),
     isDraft: true,
     allowClientBuiltins: false,
+    supportsCharacterPicker: !isAutomationSurface() && !submitting.loading(),
   }))
 
   const launcherCompletion = createMemo<CompletionConfig>(() => {
@@ -1311,15 +1312,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                   : files => void draftAttachments.addFiles(files)}
                 attachAccept={draftAttachments.acceptAttribute()}
                 attachDisabled={props.editorDisabled}
-                emojiPicker={(
-                  <Show when={!isAutomationSurface()}>
-                    <EmojiPickerButton
-                      disabled={props.editorDisabled || submitting.loading() || !insertPrompt()}
-                      onInsert={text => insertPrompt()?.(text, 'replaceSelection') ?? false}
-                      focusEditor={() => focusPrompt?.()}
-                    />
-                  </Show>
-                )}
                 showKeepDraft={canBackgroundLaunch() && !hides('submit')}
                 keepDraft={keepDraft()}
                 onKeepDraftChange={setKeepDraft}
@@ -1335,7 +1327,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             ),
           }}
           imperative={{
-            insertRef: insert => setInsertPrompt(() => insert),
+            characterPickerRef: open => props.characterPickerRef?.(open),
             contentRef: (get, set) => {
               readPrompt = get
               writePrompt = set

@@ -14,6 +14,7 @@ import {
 } from '~/generated/proto/leapmux/v1/agent_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { lruGet, lruSet } from '~/lib/mapLru'
+import { PICKER_COMMANDS } from '~/lib/shortcuts/commands'
 import { registerTestResetHook } from '~/lib/testResetHooks'
 import { fuzzyRank } from '../fuzzyRank'
 
@@ -265,6 +266,13 @@ function sourceBadgeOf(cmd: AgentCommand): string {
   }
 }
 
+// Keep these local actions out of the Worker catalog and reference-only @skill mentions.
+export function availablePickerCommands(commands: readonly AgentCommand[]) {
+  return PICKER_COMMANDS.filter(({ mode }) => !commands.some(cmd =>
+    cmd.name.toLowerCase() === mode || cmd.leadingText.trim().toLowerCase() === `/${mode}`
+    || cmd.aliases.some(alias => alias.replace(/^\//, '').toLowerCase() === mode)))
+}
+
 export async function resolveSkillCompletions(
   match: CompletionMatch,
   target: CompletionTargetContext,
@@ -291,6 +299,31 @@ export async function resolveSkillCompletions(
 
   const isDollar = match.prefix === '$'
   const ranked: Array<{ item: CompletionItem, score: number }> = []
+
+  if (target.supportsCharacterPicker && match.prefix === '/') {
+    for (const { mode, description } of availablePickerCommands(catalog.commands)) {
+      const rank = fuzzyRank(match.query, mode)
+      const detailRank = rank ? null : fuzzyRank(match.query, description)
+      if (!rank && !detailRank)
+        continue
+      const score = !match.query ? 400 : rank ? rank.score + 500 : detailRank!.score
+      ranked.push({
+        score,
+        item: {
+          id: `picker:${mode}`,
+          trigger: 'skill',
+          label: `/${mode}`,
+          badge: 'LeapMux',
+          detail: description,
+          iconKind: 'skill',
+          insertText: '',
+          pickerMode: mode,
+          score,
+          matchIndices: rank?.indices,
+        },
+      })
+    }
+  }
 
   for (const cmd of catalog.commands) {
     if (!cmd.userInvocable)

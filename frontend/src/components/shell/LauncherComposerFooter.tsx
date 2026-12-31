@@ -1,4 +1,4 @@
-import type { Accessor, Component, JSX } from 'solid-js'
+import type { Accessor, Component } from 'solid-js'
 import type { LauncherModelPickerProps } from './LauncherModelPicker'
 import type { AgentProvider, AvailableOptionGroup, PermissionPreset, PermissionPresetKind } from '~/generated/proto/leapmux/v1/agent_pb'
 import Ellipsis from 'lucide-solid/icons/ellipsis'
@@ -101,7 +101,6 @@ export interface LauncherComposerFooterProps {
   onAttachFiles?: ((files: File[]) => void) | undefined
   attachAccept?: string | undefined
   attachDisabled?: boolean | undefined
-  emojiPicker?: JSX.Element
   showKeepDraft?: boolean | undefined
   keepDraft?: boolean | undefined
   onKeepDraftChange?: ((checked: boolean) => void) | undefined
@@ -311,7 +310,6 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
           </Tooltip>
         </Show>
 
-        {props.emojiPicker}
         <LauncherModelPicker
           provider={props.provider}
           modelId={currentModelId}

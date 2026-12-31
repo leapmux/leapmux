@@ -1,6 +1,7 @@
 import type { EmojiDataset } from '~/lib/completion/unicodeLoader'
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { createCompletionController } from '~/lib/completion/controller'
@@ -11,7 +12,7 @@ import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { deferred } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT } from '~/test-support/testAccount'
-import { EmojiPickerButton } from './EmojiPickerPopover'
+import { EmojiPickerPopover } from './EmojiPickerPopover'
 
 useTestStorage()
 
@@ -27,23 +28,37 @@ const fixture: EmojiDataset = {
 }
 
 function mount(insert = vi.fn(() => true)) {
-  const [disabled, setDisabled] = createSignal(false)
+  const [mode, setMode] = createSignal<PickerMode>('emoji')
+  const [visible, setVisible] = createSignal(false)
   let editor!: HTMLTextAreaElement
   render(() => (
     <div>
       <textarea ref={editor} />
-      <EmojiPickerButton disabled={disabled()} onInsert={insert} focusEditor={() => editor.focus()} />
+      <Show when={visible()}>
+        <EmojiPickerPopover
+          mode={mode()}
+          onModeChange={setMode}
+          placement="above"
+          anchorRect={() => editor.getBoundingClientRect()}
+          onInsert={insert}
+          onClose={(restore) => {
+            setVisible(false)
+            if (restore)
+              editor.focus()
+          }}
+        />
+      </Show>
     </div>
   ))
-  const trigger = screen.getByTestId('emoji-picker-trigger')
   const open = () => {
-    fireEvent.click(trigger)
+    setMode('emoji')
+    setVisible(true)
     return screen.getByRole('combobox', { name: 'Search emoji' })
   }
-  return { trigger, editor, insert, open, setDisabled }
+  return { editor, insert, open }
 }
 
-describe('EmojiPickerButton', () => {
+describe('EmojiPickerPopover', () => {
   beforeEach(() => {
     setStorageAccountForTests(TEST_ACCOUNT)
     setUnicodeChunkLoadersForTests({ emoji: async () => fixture })
@@ -57,21 +72,20 @@ describe('EmojiPickerButton', () => {
     const pending = deferred<EmojiDataset>()
     const load = vi.fn(() => pending.promise)
     setUnicodeChunkLoadersForTests({ emoji: load })
-    const { trigger, open, editor } = mount()
+    const { open, editor } = mount()
     expect(load).not.toHaveBeenCalled()
     const search = open()
     expect(search).toHaveFocus()
     const panel = screen.getByRole('dialog', { name: 'Insert Emoji' })
     expect(editor.parentElement).toContainElement(panel)
     expect(panel).toHaveAttribute('popover', 'manual')
-    expect(trigger).toHaveAttribute('aria-expanded', 'true')
     expect(hasOpenMenuPopover()).toBe(true)
     expect(screen.getByRole('status')).toHaveTextContent('Loading')
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(editor).toHaveFocus()
     pending.resolve(fixture)
     await pending.promise
-    expect(trigger).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByRole('dialog')).toBeNull()
     expect(hasOpenMenuPopover()).toBe(false)
     open()
     await screen.findByRole('gridcell', { name: 'slightly smiling face' })
@@ -82,7 +96,7 @@ describe('EmojiPickerButton', () => {
     const { open, insert } = mount()
     const search = open()
     await screen.findByRole('gridcell', { name: 'slightly smiling face' })
-    expect(screen.getAllByRole('tab')).toHaveLength(10)
+    expect(within(screen.getByRole('tablist', { name: 'Emoji categories' })).getAllByRole('tab')).toHaveLength(10)
     expect(screen.getAllByRole('gridcell')).toHaveLength(1)
     fireEvent.click(screen.getByRole('tab', { name: 'Animals & Nature' }))
     expect(screen.getByRole('gridcell')).toHaveTextContent('🐈')
@@ -170,18 +184,52 @@ describe('EmojiPickerButton', () => {
     expect(insert).toHaveBeenCalledExactlyOnceWith('10')
   })
 
-  it('closes on an outside press or disablement and rejects clicks on a disabled trigger', async () => {
-    const { open, trigger, setDisabled, editor } = mount()
+  it('switches modes, browses arrows, shows invisible characters and remembers Unicode separately', async () => {
+    const { open, insert } = mount()
+    const search = open()
+    await screen.findByRole('gridcell')
+    fireEvent.click(screen.getByRole('tab', { name: 'Unicode' }))
+    await screen.findByRole('gridcell', { name: 'MIDDLE DOT' })
+    expect(screen.getByRole('tab', { name: 'Common' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('group', { name: 'Emoji skin tone' })).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: 'Arrows' }))
+    const arrow = screen.getByRole('gridcell', { name: 'LONG RIGHTWARDS ARROW' })
+    fireEvent.pointerMove(arrow)
+    expect(screen.getByText(/U\+27F6.*&LongRightArrow;/)).toBeVisible()
+    fireEvent.input(search, { target: { value: '&nbsp;' } })
+    expect(screen.getByText('Invisible')).toBeVisible()
+    fireEvent.input(search, { target: { value: '2192' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(insert).toHaveBeenCalledExactlyOnceWith('→')
+    open()
+    await screen.findByRole('gridcell', { name: 'slightly smiling face' })
+    fireEvent.click(screen.getByRole('tab', { name: 'Unicode' }))
+    await screen.findByRole('tab', { name: 'Recent', selected: true })
+    expect(screen.getByRole('gridcell')).toHaveTextContent('→')
+    fireEvent.click(screen.getByRole('tab', { name: 'Emoji' }))
+    expect(await screen.findByRole('gridcell')).toHaveTextContent('🙂')
+  })
+
+  it('closes on an outside press without restoring focus', async () => {
+    const { open, editor } = mount()
     open()
     await screen.findByRole('gridcell')
     fireEvent.pointerDown(editor)
     expect(screen.queryByRole('dialog')).toBeNull()
-    open()
-    setDisabled(true)
-    expect(trigger).toBeDisabled()
-    expect(screen.queryByRole('dialog')).toBeNull()
-    fireEvent.click(trigger)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(editor).not.toHaveFocus()
+  })
+
+  it('ignores the previous mode when its dataset resolves after a switch', async () => {
+    const pending = deferred<EmojiDataset>()
+    setUnicodeChunkLoadersForTests({ emoji: () => pending.promise })
+    const search = mount().open()
+    fireEvent.click(screen.getByRole('tab', { name: 'Unicode' }))
+    await screen.findByRole('gridcell', { name: 'MIDDLE DOT' })
+    pending.resolve(fixture)
+    await pending.promise
+    expect(search).toHaveFocus()
+    expect(screen.queryByRole('gridcell', { name: 'slightly smiling face' })).toBeNull()
+    expect(screen.getByRole('gridcell', { name: 'MIDDLE DOT' })).toBeVisible()
   })
 
   it('allows another load after a failed import', async () => {

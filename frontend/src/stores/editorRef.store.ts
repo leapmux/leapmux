@@ -1,3 +1,4 @@
+import type { PickerMode } from '~/lib/shortcuts/commands'
 import { createStore, reconcile } from 'solid-js/store'
 import { onAccountDataDeleted } from '~/lib/browserStorage'
 
@@ -14,6 +15,7 @@ export interface EditorRef {
   prepend?: (text: string) => boolean | void
   /** Current composer mode so callers never mutate an active control prompt or queue edit. */
   composerMode?: () => EditorComposerMode
+  openCharacterPicker?: (mode: PickerMode) => void
   /** Open the read-only side-question popover for this agent when eligible. */
   openSideQuestion?: (question?: string) => void
   /**
@@ -84,6 +86,14 @@ function guarded(ref: EditorRef): EditorRef {
         }
       : {}),
     ...(ref.composerMode ? { composerMode: ref.composerMode } : {}),
+    ...(ref.openCharacterPicker
+      ? {
+          openCharacterPicker: (mode: PickerMode) => {
+            if (ref.writable())
+              ref.openCharacterPicker?.(mode)
+          },
+        }
+      : {}),
     ...(ref.openSideQuestion ? { openSideQuestion: ref.openSideQuestion } : {}),
   }
 }

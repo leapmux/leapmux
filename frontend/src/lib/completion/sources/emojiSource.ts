@@ -2,7 +2,7 @@ import type { CompletionMatch, CompletionSourceResult } from '../types'
 import type { EmojiDataset } from '../unicodeLoader'
 import type { EmojiRecord } from '~/generated/unicode/emojiData'
 import { KEY_COMPLETION_EMOJI_FRECENCY } from '~/lib/browserStorage'
-import { frecencyBoost, readFrecency, recordUsage } from '../frecency'
+import { frecencyBoost, readFrecency, recentByUsage, recordUsage } from '../frecency'
 import { fuzzyRank } from '../fuzzyRank'
 import { loadEmojiDataset, peekEmojiDataset } from '../unicodeLoader'
 
@@ -35,20 +35,7 @@ const MAX_EMOJI_RESULTS = 24
 
 /** Recent usage can come from any alias of a shortcode. Show each glyph once. */
 export function recentEmoji(dataset: EmojiDataset): EmojiRecord[] {
-  const now = Date.now()
-  const recent = new Map<EmojiRecord, { score: number, lastUsed: number }>()
-  for (const [code, entry] of Object.entries(readFrecency(KEY_COMPLETION_EMOJI_FRECENCY))) {
-    const index = dataset.byShortcode[code]
-    const record = index === undefined ? undefined : dataset.records[index]
-    if (!record)
-      continue
-    const prev = recent.get(record)
-    recent.set(record, {
-      score: (prev?.score ?? 0) + frecencyBoost(entry, now),
-      lastUsed: Math.max(prev?.lastUsed ?? 0, entry.lastUsed),
-    })
-  }
-  return [...recent].sort(([, a], [, b]) => b.score - a.score || b.lastUsed - a.lastUsed).map(([record]) => record)
+  return recentByUsage(KEY_COMPLETION_EMOJI_FRECENCY, code => dataset.records[dataset.byShortcode[code]!])
 }
 
 interface EmojiMatch {
