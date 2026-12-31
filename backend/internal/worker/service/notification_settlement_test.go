@@ -225,6 +225,9 @@ func TestNotificationSettlement_PostRestartSettlesPersistedCard(t *testing.T) {
 	settled := testutil.Receive(t, restartedCh.settled, "post-restart completed settlement")
 	assert.Equal(t, notify.Card{DestinationID: "dest-slack-1", MessageID: "msg-req-restart"}, settled.card)
 	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, settled.state)
+	// Stop the first restarted dispatcher before seeding claim2's pre-restart card so its
+	// goroutine cannot race with answerControl(req2) and delete the seeded row before restarted2 runs.
+	restarted.Close()
 
 	// Also verify post-restart settlement when ObservePrompts never saw the claim in memory
 	// (e.g., an already-completed answer reported via recordControlResponse after restart).

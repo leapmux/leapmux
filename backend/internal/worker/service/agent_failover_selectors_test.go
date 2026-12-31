@@ -195,6 +195,18 @@ func TestHistoricalAttemptRefusesOrdinaryClosedAgent(t *testing.T) {
 	}))
 	seedSideQuestionCreation(t, svc, "closed-ordinary", svc.RegisteredBy().String(), svc.WorkerID, v1.TabType_TAB_TYPE_AGENT)
 	seedLandmark(t, svc, "closed-ordinary", "secret-message", v1.LandmarkKind_LANDMARK_KIND_TURN_END)
+
+	// Before the agent closes, an exact-attempt read (HistoricalAttempt: true)
+	// must still read the live attempt so CLI waits can pin pagination to one attempt.
+	liveWriter := newTestWriter()
+	dispatch(dispatcher, rpc.WorkerAgentServiceListAgentMessagesProcedure, &v1.ListAgentMessagesRequest{
+		AgentId: "closed-ordinary", HistoricalAttempt: true,
+	}, liveWriter)
+	require.Empty(t, liveWriter.rejections())
+	livePage := decodeQueueResponse(t, liveWriter, &v1.ListAgentMessagesResponse{})
+	require.Len(t, livePage.GetMessages(), 1)
+	assert.Equal(t, "secret-message", livePage.GetMessages()[0].GetId())
+
 	_, err := svc.Queries.CloseAgent(ctx, "closed-ordinary")
 	require.NoError(t, err)
 

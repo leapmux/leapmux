@@ -240,10 +240,10 @@ func TestDispatcherReapsExpiredActionTokensPeriodically(t *testing.T) {
 	owner := userid.MustNew("owner")
 	dispatcher := NewDispatcher(t.Context(), database, clock, "worker-1", func() userid.UserID { return owner })
 	t.Cleanup(dispatcher.Close)
-	require.Equal(t, actionReapInterval, testutil.WaitForTimer(t, t.Context(), tickerTrap))
 
 	ch := &testNotificationChannel{sent: make(chan testMessage, 4)}
 	t.Cleanup(dispatcher.Register(ch))
+	require.Equal(t, actionReapInterval, testutil.WaitForTimer(t, t.Context(), tickerTrap))
 
 	// Mint buttons for a prompt (expiring at now + actionTTL).
 	prompt := &v1.AgentControlRequest{

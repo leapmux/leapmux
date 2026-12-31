@@ -42,18 +42,19 @@ type channelSender struct {
 // Dispatcher sends each channel's notifications in order. Enqueueing only
 // takes its local queue lock. Network and storage operations run on the channel goroutines.
 type Dispatcher struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	db         *sql.DB
-	queries    *db.Queries
-	clock      quartz.Clock
-	workerTag  string
-	owner      func() userid.UserID
-	mu         sync.Mutex
-	senders    map[string]*channelSender
-	pending    map[Claim]v1.ControlResponseState
-	preRestart map[Claim]struct{}
-	wg         sync.WaitGroup
+	ctx           context.Context
+	cancel        context.CancelFunc
+	db            *sql.DB
+	queries       *db.Queries
+	clock         quartz.Clock
+	workerTag     string
+	owner         func() userid.UserID
+	mu            sync.Mutex
+	senders       map[string]*channelSender
+	pending       map[Claim]v1.ControlResponseState
+	preRestart    map[Claim]struct{}
+	reaperStarted bool
+	wg            sync.WaitGroup
 }
 
 func NewDispatcher(ctx context.Context, database *sql.DB, clock quartz.Clock, workerID string, owner func() userid.UserID) *Dispatcher {
@@ -63,20 +64,41 @@ func NewDispatcher(ctx context.Context, database *sql.DB, clock quartz.Clock, wo
 		owner: owner, senders: make(map[string]*channelSender), pending: make(map[Claim]v1.ControlResponseState),
 		preRestart: make(map[Claim]struct{}),
 	}
+	hasPersistedState := false
 	if d.db != nil {
 		if rows, err := d.queries.ListAllMessagingSentCards(ctx); err == nil {
 			for _, row := range rows {
 				claim := Claim{AgentID: row.AgentID, RequestID: row.RequestID, Token: row.ClaimToken}
 				d.preRestart[claim] = struct{}{}
 			}
+			hasPersistedState = len(rows) > 0
 		} else if ctx.Err() == nil {
 			slog.Debug("seed pre-restart messaging sent cards failed", "error", err)
 		}
+		if !hasPersistedState {
+			var one int
+			if err := d.db.QueryRowContext(ctx, `SELECT 1 FROM messaging_action_tokens LIMIT 1`).Scan(&one); err == nil {
+				hasPersistedState = true
+			}
+		}
 	}
-	if d.db != nil && d.clock != nil {
-		d.wg.Go(d.reapExpiredActionTokens)
+	if hasPersistedState {
+		d.mu.Lock()
+		d.ensureReaperLocked()
+		d.mu.Unlock()
 	}
 	return d
+}
+
+// ensureReaperLocked starts the periodic reaper on first messaging channel
+// registration or when pre-existing cards/tokens exist at startup, so Workers
+// without messaging state do not arm an idle ticker on the shared clock.
+func (d *Dispatcher) ensureReaperLocked() {
+	if d.reaperStarted || d.db == nil || d.clock == nil || d.ctx.Err() != nil {
+		return
+	}
+	d.reaperStarted = true
+	d.wg.Go(d.reapExpiredActionTokens)
 }
 
 func (d *Dispatcher) reapExpiredActionTokens() {
@@ -119,6 +141,7 @@ func (d *Dispatcher) Register(channel Channel) func() {
 	ctx, cancel := context.WithCancel(d.ctx)
 	sender := &channelSender{channel: channel, cancel: cancel, events: make(chan Event, dispatchDepth)}
 	d.senders[id] = sender
+	d.ensureReaperLocked()
 	d.wg.Go(func() { d.run(ctx, sender) })
 	return func() {
 		d.mu.Lock()

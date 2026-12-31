@@ -338,9 +338,6 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         <Show when={props.onOpenChild}>
           {open => <button type="button" role="menuitem" onClick={() => open()()}>New Child Tab…</button>}
         </Show>
-        <Show when={props.role}>
-          {role => <RoleSubMenu role={role()} disabled={props.isClosing === true} />}
-        </Show>
         <Show when={props.onFork}>
           {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork Agent…</button>}
         </Show>
@@ -348,6 +345,9 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
           <button type="button" role="menuitem" data-testid="tab-menu-failover" onClick={() => props.onFailover?.()}>
             Failover to Another Agent…
           </button>
+        </Show>
+        <Show when={props.role}>
+          {role => <RoleSubMenu role={role()} disabled={props.isClosing === true} />}
         </Show>
         <Show when={heldRestart()}>
           {action => (

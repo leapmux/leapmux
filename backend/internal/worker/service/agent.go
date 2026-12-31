@@ -425,7 +425,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
 		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			if r.GetHistoricalAttempt() {
-				if err := svc.requireHistoricalFailoverAttempt(ctx, caller.UserID, agentRow); err != nil {
+				if err := svc.allowExactAttemptRead(ctx, caller.UserID, agentRow); err != nil {
 					if errors.Is(err, sql.ErrNoRows) {
 						sendNotFoundError(sender, "the historical agent attempt is unavailable")
 					} else {
@@ -1492,6 +1492,32 @@ func (svc *Service) agentAttemptCreation(ctx context.Context, userID userid.User
 		return db.TabCreation{}, err
 	}
 	return svc.exactAgentCreation(ctx, userID, rootID)
+}
+
+// allowExactAttemptRead authorizes an exact-attempt transcript read
+// (HistoricalAttempt: true). Live attempts in an unreplaced tree are already
+// authorized by registerAgentGuarded and stay pinned to agentRow without
+// redirecting. Once the attempt or its root is closed or replaced, it must
+// satisfy requireHistoricalFailoverAttempt so ordinary closed and foreign
+// attempts cannot expose transcripts.
+func (svc *Service) allowExactAttemptRead(ctx context.Context, userID userid.UserID, agentRow db.Agent) error {
+	if !agentRow.ClosedAt.Valid && agentRow.ReplacedByAgentID == "" {
+		if !agentRow.ParentAgentID.Valid {
+			return nil
+		}
+		rootID, err := svc.Queries.GetRootAgentID(ctx, agentRow.ID)
+		if err != nil {
+			return err
+		}
+		rootRow, err := svc.getAgentByID(ctx, rootID)
+		if err != nil {
+			return err
+		}
+		if !rootRow.ClosedAt.Valid && rootRow.ReplacedByAgentID == "" {
+			return nil
+		}
+	}
+	return svc.requireHistoricalFailoverAttempt(ctx, userID, agentRow)
 }
 
 // requireHistoricalFailoverAttempt verifies that agentRow belongs to an owned

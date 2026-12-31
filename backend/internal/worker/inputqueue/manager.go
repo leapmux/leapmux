@@ -312,7 +312,9 @@ func (m *Manager) mutateAndDrain(agentID string, mutate func() (Snapshot, bool, 
 		return snapshot, err
 	}
 	if changed {
-		m.scheduleDrain(agentID)
+		if !snapshot.Paused || snapshot.SteersAnswerAutomatically || snapshot.preemptionWaits() {
+			m.scheduleDrain(agentID)
+		}
 		return snapshot, nil
 	}
 	// A mutation that moved nothing still restarts a drain loop that a store

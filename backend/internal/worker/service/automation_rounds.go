@@ -86,7 +86,29 @@ func (svc *Service) StartAutomationLoop(ctx context.Context) <-chan struct{} {
 // each open run. It has one timer, for the earliest of these moments, and none while nothing is ahead.
 func (e *AutomationEngine) runLoop(ctx context.Context) {
 	var nextEvent, nextLook time.Time
+	var timer <-chan time.Time
+	stop := func() {}
+	var armedNow, armedTarget time.Time
+	clearTimer := func() {
+		stop()
+		timer = nil
+		stop = func() {}
+		armedNow, armedTarget = time.Time{}, time.Time{}
+	}
+	defer clearTimer()
 	for readsEvents := true; ; {
+		// Consume coalesced signals already buffered before this pass reads
+		// state, so select does not wake for a notification this pass already observed.
+		select {
+		case <-e.deadlineMoved:
+		default:
+		}
+		if readsEvents {
+			select {
+			case <-e.eventsMoved:
+			default:
+			}
+		}
 		e.handleDue()
 		e.startDueWebhooks()
 		if readsEvents {
@@ -105,23 +127,31 @@ func (e *AutomationEngine) runLoop(ctx context.Context) {
 				next, ahead = at, true
 			}
 		}
-		var timer <-chan time.Time
-		stop := func() {}
-		if ahead {
-			t := e.svc.Clock.NewTimer(min(max(e.svc.Clock.Until(next), 0), clockReadInterval), automationTimerTag)
-			timer, stop = t.C, func() { t.Stop(automationTimerTag) }
+		if !ahead {
+			clearTimer()
+		} else {
+			dur := min(max(next.Sub(now), 0), clockReadInterval)
+			target := now.Add(dur)
+			// Keep an already-armed timer when neither the clock nor the next
+			// wakeup moved, so a coalesced signal cannot cancel and re-arm it
+			// across a concurrent clock advance.
+			if timer == nil || !armedNow.Equal(now) || !armedTarget.Equal(target) {
+				clearTimer()
+				t := e.svc.Clock.NewTimer(dur, automationTimerTag)
+				timer, stop = t.C, func() { t.Stop(automationTimerTag) }
+				armedNow, armedTarget = now, target
+			}
 		}
 		readsEvents = true
 		select {
 		case <-ctx.Done():
-			stop()
 			return
 		case <-timer:
+			clearTimer()
 		case <-e.eventsMoved:
 		case <-e.deadlineMoved:
 			readsEvents = false
 		}
-		stop()
 	}
 }
 

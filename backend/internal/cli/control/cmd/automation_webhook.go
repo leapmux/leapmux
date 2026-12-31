@@ -150,7 +150,7 @@ func webhookTargetOf(inv *cli.Invocation, automationID string) (webhookTarget, e
 }
 
 func newAutomationFireLeaf() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "fire <automation>", Short: "Ring a Doorbell or send a sealed webhook event", Mutates: true,
 		Args: map[string]string{"automation": "An Automation selector, or its exact ID with --seal."},
 		Flags: func(fs *pflag.FlagSet) {
@@ -166,7 +166,7 @@ func newAutomationFireLeaf() *cobra.Command {
 			{Command: "leapmux automation fire automation-id --worker worker-id --event event-id --seal --payload event.json"},
 		},
 		Run: runAutomationFire,
-	})
+	}), commandSshPolicy{ambientWorker: true})
 }
 
 func runAutomationFire(inv *cli.Invocation) (any, error) {
@@ -307,7 +307,7 @@ func readWebhookFile(stdin io.Reader, file string) ([]byte, error) {
 }
 
 func newAutomationRelayLeaf() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "relay", Short: "Accept webhook requests and deposit sealed events", Mutates: true,
 		Flags: func(fs *pflag.FlagSet) {
 			addWorkerFlag(fs)
@@ -320,7 +320,7 @@ func newAutomationRelayLeaf() *cobra.Command {
 		},
 		Examples: []cli.Example{{Command: "leapmux automation relay --worker worker-id --automation automation-id --event event-id"}},
 		Run:      runAutomationRelay,
-	})
+	}), commandSshPolicy{ambientWorker: true})
 }
 
 func runAutomationRelay(inv *cli.Invocation) (any, error) {

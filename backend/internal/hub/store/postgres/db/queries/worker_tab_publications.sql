@@ -33,12 +33,18 @@ WHERE worker_tab_publications.user_id = sqlc.arg(user_id)
   );
 
 -- name: DeleteExpiredRetiredReplacementReceipts :execrows
-DELETE FROM worker_tab_publications
-WHERE ctid IN (
-    SELECT p.ctid FROM worker_tab_publications p
+-- NOTE: Use CTE + USING on primary key columns (not ctid or LIMIT in subquery)
+-- for CockroachDB and YugabyteDB compatibility.
+WITH to_delete AS (
+    SELECT p.user_id, p.worker_id, p.tab_id FROM worker_tab_publications p
     WHERE p.receipt_kind = 1
       AND p.created_at < sqlc.arg(cutoff)
       AND NOT EXISTS (SELECT 1 FROM layout_tabs t WHERE t.user_id = p.user_id AND t.tab_id = p.tab_id)
     ORDER BY p.created_at, p.user_id, p.worker_id, p.tab_id
     LIMIT sqlc.arg(batch_limit)
-);
+)
+DELETE FROM worker_tab_publications t
+USING to_delete d
+WHERE t.user_id = d.user_id
+  AND t.worker_id = d.worker_id
+  AND t.tab_id = d.tab_id;

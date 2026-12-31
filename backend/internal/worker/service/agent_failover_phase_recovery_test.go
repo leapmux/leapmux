@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -62,7 +63,8 @@ func TestFailoverRecoversFromDurablePhases(t *testing.T) {
 			}
 			writer := newTestWriter()
 			dispatchRecoveryRequest(t.Context(), first, dispatcher, rpc.WorkerAgentServiceFailoverAgentProcedure, request, writer)
-			require.NotEmpty(t, writer.rejections())
+			require.Len(t, writer.rejections(), 1)
+			require.EqualValues(t, codes.Unavailable, writer.rejections()[0].code, "rejection: %s", writer.rejections()[0].message)
 			key := db.GetAgentFailoverByRequestIDParams{
 				OwnerUserID: hub.owner.String(), WorkerID: hub.workerID, HubAuthorityID: cfg.HubAuthorityID,
 				RequestID: request.GetRequestId(),

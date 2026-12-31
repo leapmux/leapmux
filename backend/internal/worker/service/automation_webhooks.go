@@ -95,6 +95,9 @@ func (svc *Service) NoteAutomationNudge(nudge *v1.AutomationNudge) {
 func (e *AutomationEngine) webhookDeadline() time.Time {
 	e.webhooks.mu.Lock()
 	defer e.webhooks.mu.Unlock()
+	if e.webhooks.running {
+		return time.Time{}
+	}
 	return e.webhooks.retryAt
 }
 
@@ -117,8 +120,8 @@ func (e *AutomationEngine) drainWebhooks() {
 	defer func() {
 		inbox.mu.Lock()
 		inbox.running = false
-		inbox.mu.Unlock()
 		signal(e.deadlineMoved)
+		inbox.mu.Unlock()
 	}()
 	for e.ctx.Err() == nil && e.svc.hubConnected() {
 		inbox.mu.Lock()
@@ -155,7 +158,6 @@ func (e *AutomationEngine) drainWebhooks() {
 		inbox.mu.Unlock()
 		if err != nil && e.ctx.Err() == nil {
 			slog.Warn("drain the sealed automation mailbox", "error", err)
-			signal(e.deadlineMoved)
 		}
 	}
 }
