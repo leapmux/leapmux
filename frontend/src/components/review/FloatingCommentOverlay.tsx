@@ -4,7 +4,7 @@ import type { FileAttachment } from '~/components/chat/attachments'
 import type { SelectionCommentTarget } from '~/components/common/selectionComment'
 import type { ReviewDraftComment } from '~/generated/proto/leapmux/v1/git_pb'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack, useContext } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { IconButton } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -15,6 +15,11 @@ import { formatTargetRangeLabel, InlineCommentCard } from './InlineCommentAnnota
 import { anchorFromDraftComment, anchorFromReviewCommentAnchor, createTextQuoteResolver, resolveTextQuote } from './textQuoteMatcher'
 
 const HIGHLIGHT_NAME = 'leapmux-draft-comment'
+const PIN_HEIGHT_PX = 20
+const PIN_RIGHT_INSET_PX = 6
+const PIN_VERTICAL_GAP_PX = 22
+const PIN_HORIZONTAL_STEP_PX = 26
+const POPOVER_GAP_PX = 8
 
 const activeHighlightGroups = new Map<symbol, Range[]>()
 let nextOverlayKey = 0
@@ -70,26 +75,53 @@ interface ResolvedCommentPin {
   resolved: ResolvedQuoteAnchor | null
   fallbackRects: PositionedRect[]
   pinTop: number
-  pinLeft: number
+  pinRight: number
   viewportAnchorRect: DOMRect | null
 }
 
-function clampPopoverPosition(anchor: DOMRect | null, width = 420, height = 280): { top: number, left: number } {
+function measurePopoverSize(el: HTMLElement | undefined): { width: number, height: number } {
+  if (el) {
+    const rect = el.getBoundingClientRect()
+    const width = rect.width > 0 ? rect.width : el.offsetWidth
+    const height = rect.height > 0 ? rect.height : el.offsetHeight
+    if (width > 0 && height > 0)
+      return { width, height }
+  }
+  const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+  return { width: Math.min(420, Math.max(240, vw - 24)), height: 140 }
+}
+
+function clampPopoverPosition(anchor: DOMRect | null, width = 420, height = 140): { top: number, left: number } {
   const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
   const vh = typeof window !== 'undefined' ? window.innerHeight : 768
   const pad = 12
+  const effectiveWidth = Math.min(width, Math.max(0, vw - pad * 2))
   if (!anchor)
-    return { top: Math.max(pad, Math.round((vh - height) / 3)), left: Math.max(pad, Math.round((vw - width) / 2)) }
-  let left = anchor.left
-  if (left + width > vw - pad)
-    left = vw - width - pad
+    return { top: Math.max(pad, Math.round((vh - height) / 3)), left: Math.max(pad, Math.round((vw - effectiveWidth) / 2)) }
+  // Right-align narrow pin anchors so popovers stay inside the content column beside the right-edge pin.
+  let left = anchor.width <= 64
+    ? anchor.right - effectiveWidth
+    : anchor.left
+  if (left + effectiveWidth > vw - pad)
+    left = vw - effectiveWidth - pad
   if (left < pad)
     left = pad
-  let top = anchor.bottom + 8
-  if (top + height > vh - pad && anchor.top - height - 8 >= pad)
-    top = anchor.top - height - 8
-  if (top + height > vh - pad)
-    top = Math.max(pad, vh - height - pad)
+
+  const spaceBelow = vh - pad - (anchor.bottom + POPOVER_GAP_PX)
+  const spaceAbove = anchor.top - POPOVER_GAP_PX - pad
+  let top: number
+  if (height <= spaceBelow) {
+    top = anchor.bottom + POPOVER_GAP_PX
+  }
+  else if (height <= spaceAbove) {
+    top = anchor.top - height - POPOVER_GAP_PX
+  }
+  else if (spaceAbove >= spaceBelow) {
+    top = Math.max(pad, anchor.top - height - POPOVER_GAP_PX)
+  }
+  else {
+    top = Math.max(pad, Math.min(anchor.bottom + POPOVER_GAP_PX, vh - height - pad))
+  }
   if (top < pad)
     top = pad
   return { top: Math.round(top), left: Math.round(left) }
@@ -121,9 +153,22 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
   const [openCommentId, setOpenCommentId] = createSignal<string | undefined>(undefined)
   const [highlightedCommentId, setHighlightedCommentId] = createSignal<string | undefined>(undefined)
   const [popoverCoords, setPopoverCoords] = createSignal<{ top: number, left: number }>({ top: 64, left: 64 })
+  const [popoverAnchorRect, setPopoverAnchorRect] = createSignal<DOMRect | null>(null)
+  const [activeAnchorEl, setActiveAnchorEl] = createSignal<HTMLElement | undefined>(undefined)
   const [pendingSaving, setPendingSaving] = createSignal(false)
   const [pendingError, setPendingError] = createSignal<string | undefined>(undefined)
   const [popoverEl, setPopoverEl] = createSignal<HTMLDivElement | undefined>(undefined)
+
+  const syncPopoverCoords = (explicitAnchor?: DOMRect | null) => {
+    untrack(() => {
+      const liveAnchorEl = activeAnchorEl()
+      const anchor = explicitAnchor !== undefined
+        ? explicitAnchor
+        : (liveAnchorEl?.isConnected ? liveAnchorEl.getBoundingClientRect() : popoverAnchorRect())
+      const { width, height } = measurePopoverSize(popoverEl())
+      setPopoverCoords(clampPopoverPosition(anchor, width, height))
+    })
+  }
 
   onCleanup(() => {
     activeHighlightGroups.delete(highlightKey)
@@ -182,12 +227,29 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
         : []
 
       const firstRect = rects[0] ?? null
-      const pinTop = firstRect
-        ? Math.max(2, firstRect.top - containerRect.top + scrollTop - 4)
+      let pinTop = firstRect
+        ? Math.max(
+            4,
+            Math.round(
+              firstRect.top - containerRect.top + scrollTop
+              + Math.max(0, (Math.min(firstRect.height, 24) - PIN_HEIGHT_PX) / 2),
+            ),
+          )
         : 6 + idx * 24
-      const pinLeft = firstRect
-        ? Math.max(2, Math.min(Math.max(containerRect.width - 28, 2), firstRect.right - containerRect.left + scrollLeft + 4))
-        : Math.max(2, containerRect.width - 28)
+      let pinRight = PIN_RIGHT_INSET_PX
+      const maxHorizontalRight = Math.max(PIN_RIGHT_INSET_PX, containerRect.width - 32)
+      while (pins.some(other =>
+        Math.abs(other.pinTop - pinTop) < PIN_VERTICAL_GAP_PX
+        && Math.abs(other.pinRight - pinRight) < PIN_HORIZONTAL_STEP_PX,
+      )) {
+        if (pinRight + PIN_HORIZONTAL_STEP_PX <= maxHorizontalRight) {
+          pinRight += PIN_HORIZONTAL_STEP_PX
+        }
+        else {
+          pinRight = PIN_RIGHT_INSET_PX
+          pinTop += PIN_VERTICAL_GAP_PX
+        }
+      }
 
       pins.push({
         comment,
@@ -195,7 +257,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
         resolved,
         fallbackRects,
         pinTop,
-        pinLeft,
+        pinRight,
         viewportAnchorRect: firstRect,
       })
     }
@@ -279,12 +341,21 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       return
     const targetNode = match.resolved?.element ?? match.resolved?.ranges[0]?.startContainer.parentElement
     targetNode?.scrollIntoView?.({ block: 'center', behavior: 'auto' })
-    const postScrollRect = match.resolved?.element?.getBoundingClientRect()
+    const escapedFocusId = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+      ? CSS.escape(focusId)
+      : focusId
+    const pinButton = props.container()?.querySelector<HTMLElement>(
+      `[data-testid="floating-comment-pin"][data-comment-id="${escapedFocusId}"]`,
+    ) ?? undefined
+    const postScrollRect = pinButton?.getBoundingClientRect()
+      ?? match.resolved?.element?.getBoundingClientRect()
       ?? match.resolved?.ranges[0]?.getClientRects()[0]
       ?? match.viewportAnchorRect
       ?? props.container()?.getBoundingClientRect()
       ?? null
-    setPopoverCoords(clampPopoverPosition(postScrollRect))
+    setActiveAnchorEl(pinButton)
+    setPopoverAnchorRect(postScrollRect)
+    syncPopoverCoords(postScrollRect)
     setHighlightedCommentId(focusId)
     setOpenCommentId(focusId)
     props.onFocusedCommentHandled?.()
@@ -292,12 +363,16 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
       const rafId = requestAnimationFrame(() => {
         if (openCommentId() !== focusId)
           return
-        const settledRect = match.resolved?.element?.getBoundingClientRect()
-          ?? match.resolved?.ranges[0]?.getClientRects()[0]
-          ?? props.container()?.getBoundingClientRect()
-          ?? null
-        if (settledRect)
-          setPopoverCoords(clampPopoverPosition(settledRect))
+        const settledRect = pinButton?.isConnected
+          ? pinButton.getBoundingClientRect()
+          : (match.resolved?.element?.getBoundingClientRect()
+            ?? match.resolved?.ranges[0]?.getClientRects()[0]
+            ?? props.container()?.getBoundingClientRect()
+            ?? null)
+        if (settledRect) {
+          setPopoverAnchorRect(settledRect)
+          syncPopoverCoords(settledRect)
+        }
       })
       onCleanup(() => cancelAnimationFrame(rafId))
     }
@@ -314,7 +389,9 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
     const anchor = el ? anchorFromReviewCommentAnchor(pending.anchor) : null
     const resolved = el && anchor ? resolveTextQuote(el, anchor) : null
     const anchorRect = resolved?.rects[0] ?? el?.getBoundingClientRect() ?? null
-    setPopoverCoords(clampPopoverPosition(anchorRect))
+    setActiveAnchorEl(undefined)
+    setPopoverAnchorRect(anchorRect)
+    syncPopoverCoords(anchorRect)
   })
 
   const openPin = createMemo(() => {
@@ -326,34 +403,55 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
 
   // Clear stale popover DOM ref whenever the portal unmounts.
   createEffect(() => {
-    if (!popoverVisible())
+    if (!popoverVisible()) {
       setPopoverEl(undefined)
+      setActiveAnchorEl(undefined)
+    }
   })
 
-  // Enter the browser top layer when supported so `overflow: clip` on cards never clips the popover.
+  // Enter the browser top layer when supported so `overflow: clip` on cards never clips the popover,
+  // and re-clamp against the actual rendered popover dimensions once laid out or resized.
   createEffect(() => {
     const visible = popoverVisible()
     const el = popoverEl()
-    if (!el || !supportsTopLayerPopover())
+    if (!el)
       return
-    if (visible) {
-      try {
-        if (!el.matches(':popover-open'))
-          el.showPopover()
+    if (supportsTopLayerPopover()) {
+      if (visible) {
+        try {
+          if (!el.matches(':popover-open'))
+            el.showPopover()
+        }
+        catch {
+          // Fallback to fixed positioning if showPopover is unavailable in this environment.
+        }
       }
-      catch {
-        // Fallback to fixed positioning if showPopover is unavailable in this environment.
+      else {
+        try {
+          if (el.matches(':popover-open'))
+            el.hidePopover()
+        }
+        catch {
+          // Ignore already-closed popover.
+        }
       }
     }
-    else {
-      try {
-        if (el.matches(':popover-open'))
-          el.hidePopover()
-      }
-      catch {
-        // Ignore already-closed popover.
-      }
+    if (!visible)
+      return
+    syncPopoverCoords()
+    let rafId: number | undefined
+    if (typeof requestAnimationFrame === 'function')
+      rafId = requestAnimationFrame(() => syncPopoverCoords())
+    let ro: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => syncPopoverCoords())
+      ro.observe(el)
     }
+    onCleanup(() => {
+      if (rafId !== undefined)
+        cancelAnimationFrame(rafId)
+      ro?.disconnect()
+    })
   })
 
   // Dismiss view-only popover on outside click or Escape.
@@ -435,6 +533,9 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                         {rect => (
                           <div
                             class={styles.highlightRect}
+                            classList={{
+                              [styles.highlightRectActive]: openCommentId() === commentId || highlightedCommentId() === commentId,
+                            }}
                             data-testid="floating-comment-rect"
                             aria-hidden="true"
                             style={{
@@ -459,7 +560,7 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                           aria-expanded={openCommentId() === commentId}
                           style={{
                             top: `${currentPin().pinTop}px`,
-                            left: `${currentPin().pinLeft}px`,
+                            right: `${currentPin().pinRight}px`,
                           }}
                           onClick={(event) => {
                             event.stopPropagation()
@@ -467,8 +568,11 @@ export function FloatingCommentOverlay(props: FloatingCommentOverlayProps): JSX.
                               setOpenCommentId(undefined)
                               return
                             }
-                            const rect = event.currentTarget.getBoundingClientRect()
-                            setPopoverCoords(clampPopoverPosition(rect))
+                            const pinButton = event.currentTarget
+                            const rect = pinButton.getBoundingClientRect()
+                            setActiveAnchorEl(pinButton)
+                            setPopoverAnchorRect(rect)
+                            syncPopoverCoords(rect)
                             setOpenCommentId(commentId)
                           }}
                         >

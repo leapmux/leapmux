@@ -16,9 +16,15 @@ export const overlayLayer = style({
 
 export const highlightRect = style({
   position: 'absolute',
-  backgroundColor: 'var(--primary-subtle)',
+  backgroundColor: 'color-mix(in srgb, var(--primary) 14%, transparent)',
+  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent)',
   borderRadius: '2px',
   pointerEvents: 'none',
+})
+
+export const highlightRectActive = style({
+  backgroundColor: 'color-mix(in srgb, var(--primary) 22%, transparent)',
+  boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--primary) 45%, transparent)',
 })
 
 export const pinButton = style([

@@ -44,6 +44,22 @@ const PIERRE_SHARED_UNSAFE_CSS = `
 [data-line-annotation] {
   white-space: normal;
 }
+
+/* Keep the annotation row gutter and surrounding padding on the clean page
+ * background so Pierre's context tint and hover mix never muddy or flash the
+ * inline comment card mounted inside it. */
+[data-line-annotation],
+[data-gutter-buffer='annotation'] {
+  --diffs-annotation-bg: var(--diffs-bg);
+  --diffs-computed-decoration-bg: var(--diffs-bg);
+  --diffs-hover-mix-target: var(--diffs-bg);
+  background-color: var(--diffs-bg);
+}
+
+[data-line-annotation][data-hovered],
+[data-gutter-buffer='annotation'][data-hovered] {
+  background-color: var(--diffs-bg);
+}
 `
 
 /** Shadow DOM overrides for `@pierre/diffs` `File` hosts (`ReadResultView`). */

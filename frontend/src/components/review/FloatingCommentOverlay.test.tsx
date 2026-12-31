@@ -466,4 +466,120 @@ describe('FloatingCommentOverlay', () => {
     expect(screen.getByTestId('floating-comment-close')).toBeInTheDocument()
     expect(screen.queryByTestId('inline-comment-toggle-collapse')).toBeNull()
   })
+
+  it('anchors pins inside the host right edge with horizontal collision offsets and positions the popover directly adjacent to the clicked pin using its actual height', () => {
+    const firstComment = makeQuoteComment('q-1', 'first phrase')
+    const secondComment = makeQuoteComment('q-2', 'second phrase')
+    const store = makeFakeStore()
+
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(80, 320, 110, 18)],
+    })
+    const origInnerHeight = window.innerHeight
+    const origInnerWidth = window.innerWidth
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+
+    try {
+      render(() => {
+        const [container, setContainer] = createSignal<HTMLDivElement | undefined>(undefined)
+        return (
+          <DraftCommentsContext.Provider value={store}>
+            <div
+              ref={(el) => {
+                vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(20, 260, 680, 300))
+                setContainer(el)
+              }}
+              style={{ position: 'relative' }}
+            >
+              <p>Before first phrase and second phrase after.</p>
+              <FloatingCommentOverlay
+                container={container}
+                workerId={() => 'w-1'}
+                comments={() => [firstComment, secondComment]}
+              />
+            </div>
+          </DraftCommentsContext.Provider>
+        )
+      })
+
+      const pins = screen.getAllByTestId('floating-comment-pin')
+      expect(pins).toHaveLength(2)
+      // Both pins anchor from the right edge (never mid-sentence via left) and offset cleanly when in the same vertical band.
+      expect(pins[0]!.style.left).toBe('')
+      expect(pins[0]!.style.right).toBe('6px')
+      expect(pins[1]!.style.left).toBe('')
+      expect(pins[1]!.style.right).toBe('32px')
+
+      // Mock the clicked pin near y=675 (where a 96px popover fits 8px below, whereas a hardcoded 280px height would jump ~180px above).
+      vi.spyOn(pins[0]!, 'getBoundingClientRect').mockReturnValue(new DOMRect(1080, 675, 24, 20))
+      const origGetBoundingClientRect = HTMLElement.prototype.getBoundingClientRect
+      vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.getAttribute('data-testid') === 'floating-comment-popover')
+          return new DOMRect(0, 0, 420, 96)
+        return origGetBoundingClientRect.call(this)
+      })
+
+      fireEvent.click(pins[0]!)
+      const popover = screen.getByTestId('floating-comment-popover')
+      expect(popover.style.top).toBe('703px')
+      expect(popover.style.left).toBe('684px')
+
+      // Active highlight rect receives highlightRectActive class while open.
+      const rects = screen.getAllByTestId('floating-comment-rect')
+      expect(rects[0]!.className).toContain('highlightRectActive')
+      expect(rects[1]!.className).not.toContain('highlightRectActive')
+
+      // When near the bottom edge (y=820), a 96px popover flips 8px directly above the pin (820 - 96 - 8 = 716px).
+      fireEvent.keyDown(document, { key: 'Escape' })
+      vi.spyOn(pins[0]!, 'getBoundingClientRect').mockReturnValue(new DOMRect(1080, 820, 24, 20))
+      fireEvent.click(pins[0]!)
+      const flippedPopover = screen.getByTestId('floating-comment-popover')
+      expect(flippedPopover.style.top).toBe('716px')
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origInnerWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origInnerHeight })
+    }
+  })
+
+  it('wraps colliding pins vertically when the host container is too narrow for horizontal stepping', () => {
+    const firstComment = makeQuoteComment('q-narrow-1', 'first')
+    const secondComment = makeQuoteComment('q-narrow-2', 'second')
+    const store = makeFakeStore()
+
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(10, 100, 30, 18)],
+    })
+
+    render(() => {
+      const [container, setContainer] = createSignal<HTMLDivElement | undefined>(undefined)
+      return (
+        <DraftCommentsContext.Provider value={store}>
+          <div
+            ref={(el) => {
+              vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 80, 50, 120))
+              setContainer(el)
+            }}
+            style={{ position: 'relative' }}
+          >
+            <p>first second</p>
+            <FloatingCommentOverlay
+              container={container}
+              workerId={() => 'w-1'}
+              comments={() => [firstComment, secondComment]}
+            />
+          </div>
+        </DraftCommentsContext.Provider>
+      )
+    })
+
+    const pins = screen.getAllByTestId('floating-comment-pin')
+    expect(pins).toHaveLength(2)
+    expect(pins[0]!.style.right).toBe('6px')
+    expect(pins[1]!.style.right).toBe('6px')
+    expect(Number.parseInt(pins[1]!.style.top, 10) - Number.parseInt(pins[0]!.style.top, 10)).toBe(22)
+  })
 })

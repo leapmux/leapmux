@@ -1,5 +1,7 @@
 import type { ReviewDraftAttachment } from '~/generated/proto/leapmux/v1/git_pb'
 import type { DraftCommentsStore } from '~/stores/draftComments.store'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,11 +13,13 @@ import {
   ReviewDraftAttachmentSchema,
   ReviewDraftCommentSchema,
 } from '~/generated/proto/leapmux/v1/git_pb'
+import { PIERRE_DIFF_UNSAFE_CSS, PIERRE_FILE_UNSAFE_CSS } from '~/lib/pierreUnsafeCss'
 import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { frontendRoot } from '~/test-support/sourceTree'
 import {
   formatCommentRangeLabel,
   InlineCommentCard,
@@ -308,5 +312,40 @@ describe('InlineCommentAnnotation', () => {
     })
     await settleWorkerReplies()
     expect(createObjectUrlSpy).not.toHaveBeenCalled()
+  })
+
+  it('restores every codeSurfaceTheme-overridden app UI token inside inline comment overlays and keeps Pierre annotation rows untinted', () => {
+    const codeSurfaceSource = readFileSync(
+      join(frontendRoot, 'src', 'components', 'chat', 'syntaxTokenColors.css.ts'),
+      'utf8',
+    )
+    const inlineCssSource = readFileSync(
+      join(frontendRoot, 'src', 'components', 'review', 'InlineCommentAnnotation.css.ts'),
+      'utf8',
+    )
+    const globalCssSource = readFileSync(
+      join(frontendRoot, 'src', 'styles', 'global.css.ts'),
+      'utf8',
+    )
+
+    // Every CSS variable repointed by `codeSurfaceTheme` must be restored on `InlineCommentAnnotation`
+    // so inline cards never inherit `--code-card` or mix opposite-polarity syntax tokens with app UI chrome.
+    const codeSurfaceVars = [...codeSurfaceSource.matchAll(/'(--[a-z-]+)':/g)].map(m => m[1]!)
+    expect(codeSurfaceVars).toContain('--card')
+    for (const token of codeSurfaceVars)
+      expect(inlineCssSource, `InlineCommentAnnotation.css.ts must restore ${token}`).toContain(`'${token}':`)
+
+    // Every `--ui-*` token read by `InlineCommentAnnotation.css.ts` must be published by `global.css.ts`.
+    const uiTokensRead = [...new Set([...inlineCssSource.matchAll(/var\((--ui-[a-z-]+)\)/g)].map(m => m[1]!))]
+    expect(uiTokensRead.length).toBeGreaterThanOrEqual(10)
+    for (const token of uiTokensRead)
+      expect(globalCssSource, `global.css.ts must publish ${token}`).toContain(`'${token}':`)
+
+    // Both Pierre File and FileDiff Shadow DOM stylesheets keep annotation rows on clean `--diffs-bg`.
+    for (const css of [PIERRE_FILE_UNSAFE_CSS, PIERRE_DIFF_UNSAFE_CSS]) {
+      expect(css).toContain('--diffs-annotation-bg: var(--diffs-bg);')
+      expect(css).toContain('--diffs-computed-decoration-bg: var(--diffs-bg);')
+      expect(css).toContain('--diffs-hover-mix-target: var(--diffs-bg);')
+    }
   })
 })
