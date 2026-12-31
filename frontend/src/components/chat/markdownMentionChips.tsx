@@ -54,7 +54,7 @@ const MENTION_ICON_COMPONENTS: Record<MentionKind, LucideIcon> = {
 
 const prototypeCache = new Map<MentionKind, SVGSVGElement>()
 
-function getMentionIconPrototype(kind: MentionKind): SVGSVGElement {
+export function getMentionIconPrototype(kind: MentionKind): SVGSVGElement {
   const cached = prototypeCache.get(kind)
   if (cached)
     return cached
@@ -74,7 +74,6 @@ function getMentionIconPrototype(kind: MentionKind): SVGSVGElement {
     dispose()
   }
 
-  prototype.classList.add(styles.mentionChipIconClass)
   prototype.setAttribute('aria-hidden', 'true')
   prototype.setAttribute('focusable', 'false')
   prototype.setAttribute(MENTION_CHIP_ICON_ATTRIBUTE, kind)
@@ -110,7 +109,9 @@ export function syncMentionChipIcon(el: HTMLElement, kind: MentionKind | undefin
 
   for (const icon of existing)
     icon.remove()
-  el.prepend(getMentionIconPrototype(kind).cloneNode(true))
+  const iconSvg = getMentionIconPrototype(kind).cloneNode(true) as SVGSVGElement
+  iconSvg.classList.add(styles.mentionChipIconClass)
+  el.prepend(iconSvg)
 }
 
 export interface MentionLiveMetadata {

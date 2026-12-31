@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
@@ -66,4 +68,94 @@ func TestPiCommandsCatalogRetainsSkillsPromptsExtensionsAndFiltersBridge(t *test
 	require.NoError(t, err)
 	require.Len(t, discovered, 1)
 	assert.Equal(t, "/skill:deploy ", cfg.LeadingFormat(discovered[0]))
+}
+
+func TestPiSendInputLeadingCommandWithMemory(t *testing.T) {
+	t.Parallel()
+
+	memory := "<leapmux-memory>fact</leapmux-memory>"
+
+	t.Run("compact matches before JoinMemory", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		rig := newPiTestRig(t, agent.NewProviderServices(sink))
+		defer rig.cleanup()
+		rig.responder = func(req piRecordedRequest) (json.RawMessage, bool, string) {
+			return json.RawMessage(`{"summary":"compacted"}`), true, ""
+		}
+
+		_, err := rig.agent.SendInput(agent.Input{Text: "/compact keep tests", Memory: memory})
+		require.NoError(t, err)
+
+		reqs := rig.requests()
+		require.Len(t, reqs, 1)
+		assert.Equal(t, CommandCompact, reqs[0].Type)
+		assert.Equal(t, "keep tests", reqs[0].Payload["customInstructions"])
+	})
+
+	t.Run("extension command matches before JoinMemory and appends memory after command", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		rig := newPiTestRig(t, agent.NewProviderServices(sink))
+		defer rig.cleanup()
+		require.True(t, rig.agent.applyPiCommandsPayload(json.RawMessage(`{
+			"commands": [{"name": "goal", "description": "Manage goal", "source": "extension"}]
+		}`)))
+		rig.responder = func(req piRecordedRequest) (json.RawMessage, bool, string) {
+			return json.RawMessage(`{"disposition":"handled"}`), true, ""
+		}
+
+		_, err := rig.agent.SendInput(agent.Input{Text: "/goal status", Memory: memory})
+		require.NoError(t, err)
+
+		reqs := rig.requests()
+		require.Len(t, reqs, 1)
+		assert.Equal(t, CommandPrompt, reqs[0].Type)
+		msg, _ := reqs[0].Payload["message"].(string)
+		assert.True(t, strings.HasPrefix(msg, "/goal status"), "extension command must remain leading, got %q", msg)
+		assert.Contains(t, msg, memory, "input.Memory must not be dropped")
+		assert.Greater(t, strings.Index(msg, memory), strings.Index(msg, "/goal status"))
+	})
+
+	t.Run("non-local skill command appends memory after command without dropping it", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		rig := newPiTestRig(t, agent.NewProviderServices(sink))
+		defer rig.cleanup()
+		rig.responder = func(req piRecordedRequest) (json.RawMessage, bool, string) {
+			return json.RawMessage(`{"disposition":"started"}`), true, ""
+		}
+
+		_, err := rig.agent.SendInput(agent.Input{Text: "/skill:review src/", Memory: memory})
+		require.NoError(t, err)
+
+		require.Eventually(t, func() bool { return len(rig.requests()) == 1 }, time.Second, time.Millisecond)
+		reqs := rig.requests()
+		require.Len(t, reqs, 1)
+		assert.Equal(t, CommandPrompt, reqs[0].Type)
+		msg, _ := reqs[0].Payload["message"].(string)
+		assert.True(t, strings.HasPrefix(msg, "/skill:review src/"), "skill command must remain leading, got %q", msg)
+		assert.Contains(t, msg, memory, "input.Memory must not be dropped")
+		assert.Greater(t, strings.Index(msg, memory), strings.Index(msg, "/skill:review src/"))
+	})
+
+	t.Run("plain prompt prepends memory normally", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		rig := newPiTestRig(t, agent.NewProviderServices(sink))
+		defer rig.cleanup()
+		rig.responder = func(req piRecordedRequest) (json.RawMessage, bool, string) {
+			return json.RawMessage(`{"disposition":"started"}`), true, ""
+		}
+
+		_, err := rig.agent.SendInput(agent.Input{Text: "hello world", Memory: memory})
+		require.NoError(t, err)
+
+		require.Eventually(t, func() bool { return len(rig.requests()) == 1 }, time.Second, time.Millisecond)
+		reqs := rig.requests()
+		require.Len(t, reqs, 1)
+		msg, _ := reqs[0].Payload["message"].(string)
+		assert.True(t, strings.HasPrefix(msg, memory), "plain prompt should prepend memory, got %q", msg)
+		assert.Contains(t, msg, "hello world")
+	})
 }

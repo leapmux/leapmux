@@ -11,7 +11,7 @@ import { recordCompletionAccepted, resolveCompletion } from './resolveCompletion
 import { resolveExactVisibleEntitySync } from './sources/characterSource'
 import { resolveExactEmojiShortcodeSync } from './sources/emojiSource'
 import { getCachedTriggerPrefixes } from './sources/skillSource'
-import { detectClosingAutoReplace, detectCompletionTrigger } from './triggers'
+import { detectClosingAutoReplace, detectCompletionTrigger, isInsideMarkdownLinkOrUrl } from './triggers'
 import { loadEmojiDataset, loadEntityDataset, peekEmojiDataset, peekEntityDataset } from './unicodeLoader'
 
 interface PendingTextareaRevert {
@@ -34,7 +34,7 @@ export interface TextareaCompletionHandle {
   controller: CompletionController
   listboxId: string
   /** Call from `onInput` / `onClick` / `onKeyUp` if needed; native listeners also wire automatically. */
-  syncFromElement: () => void
+  syncFromElement: (allowAutoReplace?: boolean) => void
   /** Render directly as a DOM descendant of the input/textarea wrapper (never via `<Portal>`). */
   Popover: () => JSX.Element
 }
@@ -43,26 +43,207 @@ function isMacPlatform(): boolean {
   return typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
 }
 
-function measureTextareaCaretRect(el: HTMLTextAreaElement | HTMLInputElement): PopoverAnchorRect {
+const MIRROR_CSS_PROPERTIES = [
+  'border-top-width',
+  'border-right-width',
+  'border-bottom-width',
+  'border-left-width',
+  'border-style',
+  'padding-top',
+  'padding-right',
+  'padding-bottom',
+  'padding-left',
+  'font-style',
+  'font-variant',
+  'font-weight',
+  'font-stretch',
+  'font-size',
+  'line-height',
+  'font-family',
+  'text-align',
+  'text-transform',
+  'text-indent',
+  'letter-spacing',
+  'word-spacing',
+  'tab-size',
+  'direction',
+] as const
+
+/**
+ * Measure the viewport bounding rect of the caret in a `<textarea>` or `<input>`
+ * using an off-screen mirror `<div>` with matching typography, padding, borders,
+ * width, and wrapping, adjusted for scroll offsets.
+ */
+export function measureTextareaCaretRect(el: HTMLTextAreaElement | HTMLInputElement): PopoverAnchorRect {
   const rect = el.getBoundingClientRect()
   if (rect.width === 0 && rect.height === 0)
     return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
-  return {
-    top: rect.top,
-    bottom: rect.bottom,
-    left: rect.left,
-    right: rect.right,
+
+  const doc = el.ownerDocument
+  const win = doc.defaultView
+  if (!doc.body || !win)
+    return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right }
+
+  const computed = win.getComputedStyle(el)
+  const mirror = doc.createElement('div')
+  mirror.setAttribute('aria-hidden', 'true')
+  mirror.style.position = 'fixed'
+  mirror.style.visibility = 'hidden'
+  mirror.style.pointerEvents = 'none'
+  mirror.style.top = '0px'
+  mirror.style.left = '-9999px'
+  mirror.style.overflow = 'hidden'
+  mirror.style.boxSizing = 'border-box'
+  mirror.style.width = `${rect.width}px`
+
+  for (const prop of MIRROR_CSS_PROPERTIES)
+    mirror.style.setProperty(prop, computed.getPropertyValue(prop))
+
+  const isTextarea = el.tagName === 'TEXTAREA'
+  if (isTextarea) {
+    mirror.style.whiteSpace = 'pre-wrap'
+    mirror.style.overflowWrap = 'break-word'
+    const wordBreak = computed.getPropertyValue('word-break')
+    if (wordBreak)
+      mirror.style.wordBreak = wordBreak
+  }
+  else {
+    mirror.style.whiteSpace = 'pre'
+  }
+
+  const caret = el.selectionStart ?? el.value.length
+  mirror.textContent = el.value.slice(0, caret)
+
+  const marker = doc.createElement('span')
+  marker.textContent = el.value.slice(caret, caret + 1) || '\u200B'
+  mirror.appendChild(marker)
+
+  try {
+    doc.body.appendChild(mirror)
+    const mirrorRect = mirror.getBoundingClientRect()
+    const markerRect = marker.getBoundingClientRect()
+    const parsedLineHeight = Number.parseFloat(computed.lineHeight)
+    const parsedFontSize = Number.parseFloat(computed.fontSize)
+    const fallbackHeight = Number.isFinite(parsedLineHeight) && parsedLineHeight > 0
+      ? parsedLineHeight
+      : Number.isFinite(parsedFontSize) && parsedFontSize > 0
+        ? parsedFontSize * 1.2
+        : Math.min(rect.height, 20)
+    const markerHeight = markerRect.height > 0 ? markerRect.height : fallbackHeight
+
+    const rawLeft = rect.left + (markerRect.left - mirrorRect.left) - el.scrollLeft
+    const rawTop = rect.top + (markerRect.top - mirrorRect.top) - el.scrollTop
+    const left = Math.max(rect.left, Math.min(rect.right, rawLeft))
+    const top = Math.max(rect.top, Math.min(rect.bottom, rawTop))
+    const bottom = Math.max(top, Math.min(rect.bottom, top + markerHeight))
+    const right = Math.min(rect.right, left + Math.max(1, markerRect.width))
+    return { top, bottom, left, right }
+  }
+  finally {
+    mirror.remove()
   }
 }
 
-function isInsideBackticks(textBeforeCaret: string): boolean {
-  let count = 0
-  for (let i = 0; i < textBeforeCaret.length; i++) {
-    if (textBeforeCaret[i] === '`')
-      count++
+const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})/
+
+function isInsideFencedCodeBlock(textBeforeCaret: string): { inside: boolean, scanStart: number } {
+  const lines = textBeforeCaret.split('\n')
+  let activeFence: { char: '`' | '~', length: number } | null = null
+  let offset = 0
+  let lastClosedFenceEnd = 0
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!
+    const isLastLine = i === lines.length - 1
+    if (activeFence) {
+      const closeRe = new RegExp(`^[ ]{0,3}${activeFence.char}{${activeFence.length},}[ \\t]*$`)
+      if (!isLastLine && closeRe.test(line)) {
+        activeFence = null
+        lastClosedFenceEnd = offset + line.length + 1
+      }
+    }
+    else {
+      const m = FENCE_OPEN_RE.exec(line)
+      if (m) {
+        const fence = m[1]!
+        const info = line.slice(m[0].length)
+        const fenceChar = fence[0] as '`' | '~'
+        // Per CommonMark, backtick fence info strings cannot contain backticks.
+        if (fenceChar === '~' || !info.includes('`')) {
+          if (isLastLine)
+            return { inside: true, scanStart: offset }
+          activeFence = { char: fenceChar, length: fence.length }
+        }
+      }
+    }
+    offset += line.length + 1
   }
-  return count % 2 === 1
+
+  return { inside: activeFence !== null, scanStart: lastClosedFenceEnd }
 }
+
+function isInsideInlineCodeSpan(text: string): boolean {
+  let openLen = 0
+  let i = 0
+  while (i < text.length) {
+    if (openLen === 0 && text[i] === '\\' && i + 1 < text.length) {
+      i += 2
+      continue
+    }
+    if (text[i] === '`') {
+      let run = 1
+      while (i + run < text.length && text[i + run] === '`')
+        run++
+      if (openLen === 0)
+        openLen = run
+      else if (run === openLen)
+        openLen = 0
+      i += run
+      continue
+    }
+    i++
+  }
+  return openLen > 0
+}
+
+function isInSuppressedMarkdownContext(fullText: string, caret: number, lineStart: number): boolean {
+  const beforeCaretAll = fullText.slice(0, caret)
+  const fence = isInsideFencedCodeBlock(beforeCaretAll)
+  if (fence.inside)
+    return true
+
+  // Scope inline code span scan to the current paragraph after any closed fence.
+  const afterFence = beforeCaretAll.slice(fence.scanStart)
+  const blankBreak = afterFence.lastIndexOf('\n\n')
+  const paragraphBeforeCaret = blankBreak >= 0 ? afterFence.slice(blankBreak + 2) : afterFence
+  if (isInsideInlineCodeSpan(paragraphBeforeCaret))
+    return true
+
+  return isInsideMarkdownLinkOrUrl(fullText, caret, lineStart)
+}
+
+const PASTE_OR_DROP_INPUT_TYPES = new Set([
+  'insertFromPaste',
+  'insertFromPasteAsQuotation',
+  'insertFromDrop',
+])
+
+function isInteractiveTextInsertion(event: Event): boolean {
+  const inputType = (event as Partial<InputEvent>).inputType
+  // Synthetic `new Event('input')` in DOM tests has no `inputType`.
+  if (!inputType)
+    return true
+  return inputType === 'insertText' || inputType === 'insertCompositionText'
+}
+
+const CARET_MOVE_KEYS = new Set([
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+])
 
 function safePreferencesAutoReplace(): () => boolean {
   try {
@@ -100,22 +281,37 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
 
   onCleanup(() => controller.dispose())
 
-  const syncAria = (el: HTMLTextAreaElement | HTMLInputElement) => {
-    if (controller.open()) {
+  const clearAria = (el: HTMLTextAreaElement | HTMLInputElement) => {
+    el.removeAttribute('role')
+    el.removeAttribute('aria-autocomplete')
+    el.removeAttribute('aria-expanded')
+    el.removeAttribute('aria-controls')
+    el.removeAttribute('aria-activedescendant')
+  }
+
+  // Keep combobox ARIA attributes reactively synchronized across async opens/closes
+  // and pointer-driven activeIndex updates.
+  createEffect(() => {
+    const el = opts.element()
+    if (!el)
+      return
+    const open = controller.open()
+    const idx = controller.activeIndex()
+    const hasItems = controller.items().length > 0
+    if (open) {
       el.setAttribute('role', 'combobox')
       el.setAttribute('aria-autocomplete', 'list')
       el.setAttribute('aria-expanded', 'true')
       el.setAttribute('aria-controls', listboxId)
-      el.setAttribute('aria-activedescendant', `${listboxId}-opt-${controller.activeIndex()}`)
+      if (hasItems)
+        el.setAttribute('aria-activedescendant', `${listboxId}-opt-${idx}`)
+      else
+        el.removeAttribute('aria-activedescendant')
     }
     else {
-      el.removeAttribute('role')
-      el.removeAttribute('aria-autocomplete')
-      el.removeAttribute('aria-expanded')
-      el.removeAttribute('aria-controls')
-      el.removeAttribute('aria-activedescendant')
+      clearAria(el)
     }
-  }
+  })
 
   const applyValueAndCaret = (el: HTMLTextAreaElement | HTMLInputElement, nextValue: string, caret: number) => {
     opts.setValue(nextValue)
@@ -147,17 +343,14 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     recordCompletionAccepted(item)
     controller.close()
     applyValueAndCaret(el, nextValue, nextCaret)
-    syncAria(el)
   }
 
-  const syncFromElement = () => {
+  const syncFromElement = (allowAutoReplace = false) => {
     const el = opts.element()
     const config = opts.config()
     if (!el || !config || config.active?.() === false || isComposing) {
       controller.updateMatch(null)
       setAnchorRect(null)
-      if (el)
-        syncAria(el)
       return
     }
 
@@ -168,7 +361,6 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
       pendingRevert = null
       controller.updateMatch(null)
       setAnchorRect(null)
-      syncAria(el)
       return
     }
 
@@ -176,14 +368,13 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
       pendingRevert = null
 
     const beforeCaretAll = val.slice(0, start)
-    if (isInsideBackticks(beforeCaretAll)) {
+    const lineStart = beforeCaretAll.lastIndexOf('\n') + 1
+    if (isInSuppressedMarkdownContext(val, start, lineStart)) {
       controller.updateMatch(null)
       setAnchorRect(null)
-      syncAria(el)
       return
     }
 
-    const lineStart = beforeCaretAll.lastIndexOf('\n') + 1
     const lineBeforeCaret = beforeCaretAll.slice(lineStart)
     const isAtDocStart = lineStart === 0
 
@@ -193,8 +384,8 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     if (lineBeforeCaret.endsWith('&') && config.triggers.includes('character'))
       void loadEntityDataset().catch(() => {})
 
-    // Closing-delimiter auto-replace for `:shortcode:` and `&entity;`.
-    if (isAutoReplaceEnabled() && (lineBeforeCaret.endsWith(':') || lineBeforeCaret.endsWith(';'))) {
+    // Closing-delimiter auto-replace for `:shortcode:` and `&entity;` on interactive text insertion only.
+    if (allowAutoReplace && isAutoReplaceEnabled() && (lineBeforeCaret.endsWith(':') || lineBeforeCaret.endsWith(';'))) {
       const autoMatch = detectClosingAutoReplace(lineBeforeCaret, {
         enableEmoji: config.triggers.includes('emoji'),
         enableEntity: config.triggers.includes('character'),
@@ -216,7 +407,6 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
           }
           controller.close()
           applyValueAndCaret(el, nextValue, nextCaret)
-          syncAria(el)
           return
         }
         const needsLoad = autoMatch.kind === 'emoji'
@@ -248,7 +438,6 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
             }
             controller.close()
             applyValueAndCaret(el, nextValue, nextCaret)
-            syncAria(el)
           }).catch(() => {})
         }
       }
@@ -273,7 +462,6 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     }
 
     controller.updateMatch(match)
-    syncAria(el)
   }
 
   createEffect(() => {
@@ -284,20 +472,38 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     const onCompositionStart = () => {
       isComposing = true
       controller.close()
-      syncAria(el)
     }
     const onCompositionEnd = () => {
       isComposing = false
-      syncFromElement()
+      syncFromElement(false)
     }
-    const onInput = () => {
-      syncFromElement()
+    const onInput = (rawEvent: Event) => {
+      const inputType = (rawEvent as Partial<InputEvent>).inputType
+      if (inputType && PASTE_OR_DROP_INPUT_TYPES.has(inputType)) {
+        pendingRevert = null
+        controller.close()
+        setAnchorRect(null)
+        return
+      }
+      syncFromElement(isInteractiveTextInsertion(rawEvent))
+    }
+    const onClick = () => {
+      syncFromElement(false)
+    }
+    const onKeyUp = (rawEvent: Event) => {
+      const event = rawEvent as KeyboardEvent
+      if (isComposing || isImeKeyEvent(event))
+        return
+      if (CARET_MOVE_KEYS.has(event.key)) {
+        syncFromElement(false)
+        return
+      }
+      if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !controller.open())
+        syncFromElement(false)
     }
     const onBlur = () => {
-      if (controller.open()) {
+      if (controller.open())
         controller.close()
-        syncAria(el)
-      }
     }
     const onKeyDown = (rawEvent: Event) => {
       const event = rawEvent as KeyboardEvent
@@ -335,7 +541,6 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
         event.preventDefault()
         event.stopPropagation()
         controller.dismiss()
-        syncAria(el)
         return
       }
 
@@ -344,7 +549,6 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
         event.preventDefault()
         event.stopPropagation()
         controller.moveSelection(1)
-        syncAria(el)
         return
       }
 
@@ -352,7 +556,6 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
         event.preventDefault()
         event.stopPropagation()
         controller.moveSelection(-1)
-        syncAria(el)
         return
       }
 
@@ -381,6 +584,8 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     el.addEventListener('compositionstart', onCompositionStart)
     el.addEventListener('compositionend', onCompositionEnd)
     el.addEventListener('input', onInput)
+    el.addEventListener('click', onClick)
+    el.addEventListener('keyup', onKeyUp)
     el.addEventListener('blur', onBlur)
     el.addEventListener('keydown', onKeyDown)
 
@@ -388,8 +593,11 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
       el.removeEventListener('compositionstart', onCompositionStart)
       el.removeEventListener('compositionend', onCompositionEnd)
       el.removeEventListener('input', onInput)
+      el.removeEventListener('click', onClick)
+      el.removeEventListener('keyup', onKeyUp)
       el.removeEventListener('blur', onBlur)
       el.removeEventListener('keydown', onKeyDown)
+      clearAria(el)
     })
   })
 

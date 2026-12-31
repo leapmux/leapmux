@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 247cf3cd063cef06e06986770080070e91bc1ae5
+source_blob: 587e1b655279578264727026a6496d0fb691337f
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -18,7 +18,7 @@ Der Composer ist das Nachrichtenfeld unter dem Chat. Geben Sie Ihre Nachricht ei
 - Wenn Sie mit `Enter` allein senden möchten, öffnen Sie das Menü **+** des Composers und schalten Sie **Send with ⌘⏎** aus (**Send with Ctrl+⏎** unter Windows und Linux). Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tastenkombinationen des Composers auf.
 - Eine Nachricht, die mit `/` beginnt, führt einen Befehl des Agents aus. Zwei Befehle funktionieren bei jedem Agent: `/clear` startet im selben Tab eine neue Sitzung mit leerem Kontext, und `/compact` weist den Agent an, die Unterhaltung zusammenzufassen, um Kontext freizugeben. Die früheren Nachrichten bleiben im Chat erhalten.
 - Geben Sie `/`, `$` (bei Agents, die es verwenden, zum Beispiel Codex), `@`, `:` oder `&` im Composer ein, um die Autovervollständigung für Skills, Workspace-Elemente und Dateien, Emoji-Shortcodes und Unicode-Zeichen zu öffnen. Sie können auch `⇧⌘P` / `Ctrl+Shift+P` drücken und `/` eingeben, um in der Befehlspalette einen Skill zu suchen und vorzubereiten oder auszuführen.
-- Wenn Sie einen vollständigen Emoji-Shortcode wie `:laugh:` oder eine sichtbare HTML-Zeichenentität wie `&middot;` eingeben, ersetzt der Composer die Eingabe automatisch durch das entsprechende Zeichen. Drücken Sie unmittelbar danach einmal `Backspace`, um den eingegebenen Text wiederherzustellen. Sie können das unter **Preferences → Chat → Auto-replace emoji and entity shortcodes** ausschalten.
+- Wenn Sie einen vollständigen Emoji-Shortcode wie `:laugh:` oder eine sichtbare HTML-Zeichenentität wie `&middot;` eingeben, ersetzt der Composer die Eingabe automatisch durch das entsprechende Zeichen. Drücken Sie unmittelbar danach einmal `Backspace`, um den eingegebenen Text wiederherzustellen. Sie können das unter **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes** ausschalten.
 
 Sie können auch eine Nachricht senden, während der Agent arbeitet. Die Seite [Nachrichten einreihen, planen und zum Nachsteuern nutzen](/docs/agents/input-queue/) erklärt, wann der Agent sie liest.
 

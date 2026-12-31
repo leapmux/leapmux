@@ -171,7 +171,12 @@ function copiedText(slice: Slice, state: EditorState, serialize: (document: Node
       ? text
       : exportEditorDocument(schema.topNodeType.create(null, schema.nodes.paragraph!.create(null, content)), serialize).trimEnd()
   }
-  const document = schema.topNodeType.createAndFill(undefined, slice.content)
+  let document = schema.topNodeType.createAndFill(undefined, slice.content)
+  if (!document && schema.nodes.paragraph) {
+    const paragraph = schema.nodes.paragraph.createAndFill(undefined, slice.content)
+    if (paragraph)
+      document = schema.topNodeType.createAndFill(undefined, paragraph)
+  }
   return document
     ? exportEditorDocument(document, serialize).trimEnd()
     : ''

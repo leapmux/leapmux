@@ -442,25 +442,7 @@ func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) ([]agent.Command
 	commands, commandsLoaded := loadOpenCodeLiveCommands(ctx, a.rpc)
 	a.Mu.Lock()
 	a.catalog = catalog
-	var (
-		commandsChanged bool
-		commandSnapshot []agent.CommandEntry
-	)
-	if commandsLoaded {
-		if a.seenCommands == nil {
-			a.seenCommands = make(map[string]struct{}, len(commands))
-		}
-		for _, entry := range commands {
-			a.seenCommands[entry.Name] = struct{}{}
-		}
-		if !a.liveCommandsReady || !openCodeCommandsEqual(a.liveCommands, commands) {
-			a.liveCommands = agent.CloneCommands(commands)
-			a.liveCommandsReady = true
-			a.liveCommandsRev++
-			commandsChanged = true
-			commandSnapshot = agent.CloneCommands(commands)
-		}
-	}
+	commandSnapshot, commandsChanged := a.applyLiveCommandsLocked(commands, commandsLoaded)
 	runs := make([]*openCodeRun, 0, len(a.runs))
 	for _, run := range a.runs {
 		runs = append(runs, run)

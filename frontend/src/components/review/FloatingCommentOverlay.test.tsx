@@ -3,7 +3,9 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { PreferencesProvider } from '~/context/PreferencesContext'
+import { ReviewCommentAnchorSchema, ReviewDraftCommentSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
 import { createDraftCommentsStore, DraftCommentsContext } from '~/stores/draftComments.store'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
@@ -36,6 +38,7 @@ function makeQuoteComment(id = 'q-1', exact = 'target phrase') {
 
 describe('FloatingCommentOverlay', () => {
   afterEach(() => {
+    setCompletionMentionsProviderForTests(undefined)
     vi.restoreAllMocks()
     Reflect.deleteProperty(Range.prototype, 'getClientRects')
   })
@@ -581,5 +584,131 @@ describe('FloatingCommentOverlay', () => {
     expect(pins[0]!.style.right).toBe('6px')
     expect(pins[1]!.style.right).toBe('6px')
     expect(Number.parseInt(pins[1]!.style.top, 10) - Number.parseInt(pins[0]!.style.top, 10)).toBe(22)
+  })
+
+  it('inserts a clicked CompletionPopover option inside FloatingCommentOverlay without dismissing the overlay', async () => {
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [new DOMRect(40, 60, 90, 18)],
+    })
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem_float', label: 'Overlay Guide' },
+    ])
+    const store = makeFakeStore()
+    const onCancelPending = vi.fn()
+    const onSavePending = vi.fn(async () => true)
+    const pendingTarget = {
+      anchor: create(ReviewCommentAnchorSchema, {
+        target: {
+          case: 'fileQuote',
+          value: {
+            filePath: 'README.md',
+            workingDir: '/repo',
+            quoteExact: 'target phrase',
+            quotePrefix: 'Before ',
+            quoteSuffix: ' after.',
+          },
+        },
+      }),
+      quotedHunk: 'target phrase',
+    }
+
+    render(() => {
+      const [container, setContainer] = createSignal<HTMLDivElement | undefined>(undefined)
+      return (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={store}>
+            <div ref={setContainer} style={{ position: 'relative' }}>
+              <p>Before target phrase after.</p>
+              <FloatingCommentOverlay
+                container={container}
+                workerId={() => 'w-1'}
+                comments={() => [makeQuoteComment()]}
+                pendingTarget={() => pendingTarget}
+                onSavePending={onSavePending}
+                onCancelPending={onCancelPending}
+              />
+            </div>
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      )
+    })
+
+    const overlayPopover = await screen.findByTestId('floating-comment-popover')
+    const completionPopover = screen.getByTestId('completion-popover')
+    expect(overlayPopover.contains(completionPopover)).toBe(true)
+
+    const editorHost = screen.getByTestId('draft-comment-editor')
+    const pm = await waitFor(() => {
+      const el = editorHost.querySelector<HTMLElement>('.ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+    pm.focus()
+    const paste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(paste, 'clipboardData', {
+      value: {
+        getData: (mime: string) => (mime === 'text/plain' ? 'See @Over' : ''),
+        items: [],
+        files: [],
+        types: ['text/plain'],
+      },
+    })
+    pm.dispatchEvent(paste)
+
+    const option = await screen.findByRole('option', { name: /Overlay Guide/ })
+    fireEvent.mouseDown(option)
+    fireEvent.click(option)
+
+    expect(onCancelPending).not.toHaveBeenCalled()
+    expect(screen.getByTestId('floating-comment-popover')).toBeInTheDocument()
+    await waitFor(() => expect(pm.textContent).toContain('Overlay Guide'))
+
+    // Also verify edit mode on an open pin (where capture-phase document mousedown outside-click guard is active).
+    onCancelPending.mockClear()
+    const pinView = render(() => {
+      const [container, setContainer] = createSignal<HTMLDivElement | undefined>(undefined)
+      return (
+        <PreferencesProvider>
+          <DraftCommentsContext.Provider value={store}>
+            <div ref={setContainer} style={{ position: 'relative' }}>
+              <p>Before target phrase after.</p>
+              <FloatingCommentOverlay
+                container={container}
+                workerId={() => 'w-1'}
+                comments={() => [makeQuoteComment('q-edit', 'target phrase')]}
+              />
+            </div>
+          </DraftCommentsContext.Provider>
+        </PreferencesProvider>
+      )
+    })
+    const pins = pinView.getAllByTestId('floating-comment-pin')
+    fireEvent.click(pins[pins.length - 1]!)
+    await settleWorkerReplies()
+    const editBtn = await screen.findByTestId('inline-comment-edit')
+    fireEvent.click(editBtn)
+    const editPm = await waitFor(() => {
+      const allPopovers = screen.getAllByTestId('floating-comment-popover')
+      const el = allPopovers[allPopovers.length - 1]!.querySelector<HTMLElement>('[data-testid="draft-comment-editor"] .ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+    editPm.focus()
+    const editPaste = new Event('paste', { bubbles: true, cancelable: true })
+    Object.defineProperty(editPaste, 'clipboardData', {
+      value: {
+        getData: (mime: string) => (mime === 'text/plain' ? ' @Over' : ''),
+        items: [],
+        files: [],
+        types: ['text/plain'],
+      },
+    })
+    editPm.dispatchEvent(editPaste)
+    const editOption = await screen.findByRole('option', { name: /Overlay Guide/ })
+    fireEvent.mouseDown(editOption)
+    fireEvent.click(editOption)
+    await waitFor(() => expect(editPm.textContent).toContain('Overlay Guide'))
+    expect(screen.getAllByTestId('floating-comment-popover').length).toBeGreaterThanOrEqual(2)
   })
 })

@@ -12,6 +12,7 @@ import { editorViewCtx } from '@milkdown/core'
 import { replaceAll } from '@milkdown/utils'
 import { children, createEffect, createMemo, createSignal, createUniqueId, getOwner, on, onCleanup, onMount, runWithOwner, Show, untrack } from 'solid-js'
 import { isTauriApp, readClipboardImage } from '~/api/platformBridge'
+import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { useMentionActivation } from '~/components/chat/markdownMentionChips'
 import { CompletionPopover } from '~/components/common/CompletionPopover'
 import { showWarnToast } from '~/components/common/Toast'
@@ -21,7 +22,7 @@ import { resolveCompletion } from '~/lib/completion/resolveCompletion'
 import { refreshCodeHighlight } from '~/lib/editor/codeHighlightPlugin'
 import { exportMarkdown, isBlankEditorDocument } from '~/lib/editor/documentMarkdown'
 import { createLogger } from '~/lib/logger'
-import { MENTION_DRAG_MIME, parseLeapMuxMentionHref } from '~/lib/mentions/mentionUri'
+import { formatLeapMuxMentionHref, MENTION_DRAG_MIME, parseLeapMuxMentionHref } from '~/lib/mentions/mentionUri'
 import { dismissSoftKeyboard, isSoftKeyboardVisible } from '~/lib/softKeyboard'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { errorText } from '~/styles/shared.css'
@@ -311,6 +312,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   let footerSlotEl: HTMLDivElement | undefined
   let editorInstance: Editor | undefined
   const preferences = usePreferences()
+  const localLinks = useMarkdownLocalLinks()
   const mentionActivation = useMentionActivation()
   const enterMode = preferences.enterKeyMode
   const completionListboxId = `leapmux-editor-completion-${createUniqueId()}`
@@ -814,18 +816,44 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       },
       getOnActivateMention: () => {
         const activation = mentionActivation()
-        if (!activation)
+        if (!activation && !localLinks?.workerId)
           return undefined
         return (href: string) => {
           const parsed = parseLeapMuxMentionHref(href)
           if (!parsed || parsed.kind === 'skill')
             return
-          activation.activate({
-            mention: parsed,
-            href,
-            label: parsed.id,
-            anchorEl: editorRef ?? document.body,
-          })
+          if (activation) {
+            let mention = parsed
+            let effectiveHref = href
+            if ((parsed.kind === 'file' || parsed.kind === 'dir') && !parsed.params.worker && !localLinks?.workerId) {
+              const target = props.completion?.getTarget()
+              if (target?.workerId) {
+                const nextParams: Record<string, string> = {
+                  ...parsed.params,
+                  worker: target.workerId,
+                  ...(!parsed.params.dir && target.workingDir ? { dir: target.workingDir } : {}),
+                }
+                mention = { ...parsed, params: nextParams }
+                try {
+                  effectiveHref = formatLeapMuxMentionHref(mention.kind, mention.id, mention.params)
+                }
+                catch {
+                  // Keep original href when target workingDir cannot be encoded into URI params.
+                }
+              }
+            }
+            activation.activate({
+              mention,
+              href: effectiveHref,
+              label: mention.id,
+              anchorEl: editorRef ?? document.body,
+              localLinks,
+            })
+            return
+          }
+          if (localLinks?.workerId && (parsed.kind === 'file' || parsed.kind === 'dir')) {
+            localLinks.onActivate(parsed.id, { workingDir: parsed.params.dir || undefined })
+          }
         }
       },
       completion: {

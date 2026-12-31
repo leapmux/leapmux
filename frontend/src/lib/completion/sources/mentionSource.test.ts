@@ -9,6 +9,7 @@ import {
 
 describe('mentionSource', () => {
   afterEach(() => {
+    vi.useRealTimers()
     setCompletionMentionsProviderForTests(undefined)
     setFindFilesRpcForTests(undefined)
   })
@@ -55,5 +56,56 @@ describe('mentionSource', () => {
     )
     expect(offlineRes.items.map(i => i.label)).toEqual(['Release Rules'])
     expect(offlineRes.statusNote).toBe('dev-box is offline')
+  })
+
+  it('debounces rapid FindFiles queries so aborted keystrokes coalesce into a single RPC', async () => {
+    vi.useFakeTimers()
+    const rpc = vi.fn(async (_workerId: string, req: { query: string }) => create(FindFilesResponseSchema, {
+      entries: [
+        create(FoundFileEntrySchema, { path: `src/${req.query}.ts`, isDir: false, score: 100, matchIndices: [], isChanged: false }),
+      ],
+      totalIndexed: 1,
+      truncated: false,
+      usedGitIndex: true,
+    }))
+    setFindFilesRpcForTests(rpc)
+
+    const target = { workerId: 'wk_1', workingDir: '/repo' }
+    const a1 = new AbortController()
+    const a2 = new AbortController()
+    const a3 = new AbortController()
+
+    const p1 = resolveMentionCompletions(
+      { trigger: 'mention', prefix: '@', query: 'a', from: 0, to: 2 },
+      target,
+      { category: 'all', signal: a1.signal },
+    )
+    await vi.advanceTimersByTimeAsync(30)
+    a1.abort()
+
+    const p2 = resolveMentionCompletions(
+      { trigger: 'mention', prefix: '@', query: 'au', from: 0, to: 3 },
+      target,
+      { category: 'all', signal: a2.signal },
+    )
+    await vi.advanceTimersByTimeAsync(30)
+    a2.abort()
+
+    const p3 = resolveMentionCompletions(
+      { trigger: 'mention', prefix: '@', query: 'auth', from: 0, to: 5 },
+      target,
+      { category: 'all', signal: a3.signal },
+    )
+
+    // No FindFiles RPC should have fired before the debounce window elapses.
+    expect(rpc).toHaveBeenCalledTimes(0)
+
+    await vi.advanceTimersByTimeAsync(120)
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3])
+    expect(rpc).toHaveBeenCalledTimes(1)
+    expect(rpc.mock.calls[0]![1].query).toBe('auth')
+    expect(r1.items).toEqual([])
+    expect(r2.items).toEqual([])
+    expect(r3.items.map(i => i.label)).toEqual(['src/auth.ts'])
   })
 })

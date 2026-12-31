@@ -62,3 +62,157 @@ func TestCopilotCommandsParsingAndDisappearedCommandRule(t *testing.T) {
 	assert.False(t, handled)
 	assert.NoError(t, err)
 }
+
+func TestCopilotCommandInvokeDeliveryUncertainKeepsTurnActive(t *testing.T) {
+	t.Parallel()
+
+	h := newCopilotRuntimeHarness(t, map[string]string{
+		"session.commands.list":   `{"commands":[{"name":"status","description":"Show status","allowDuringAgentExecution":true}]}`,
+		"session.skills.list":     `{"skills":[]}`,
+		"skills.discover":         `{"skills":[]}`,
+		"session.commands.invoke": copilotRuntimeResponseLost,
+	}, nil)
+
+	_, err := h.agent.SendInput(agent.Input{Text: "/status"})
+	require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
+	assert.True(t, h.agent.nativeTurnActive(), "uncertain delivery must keep active turn state until reconciled")
+	require.NotEmpty(t, h.sink.TurnActiveCalls)
+	assert.True(t, h.sink.TurnActiveCalls[len(h.sink.TurnActiveCalls)-1], "uncertain delivery must not publish idle")
+}
+
+func TestCopilotSendAndSteerCommandWireRouting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("lazy loads catalog, invokes synchronously on SendInput, clears active, and routes SteerInput preserving turn", func(t *testing.T) {
+		t.Parallel()
+		answers := map[string]string{
+			"session.commands.list": `{"commands":[
+				{"name":"status","description":"Show status","allowDuringAgentExecution":true},
+				{"name":"deploy","description":"Deploy app","allowDuringAgentExecution":false}
+			]}`,
+			"session.skills.list":     `{"skills":[]}`,
+			"skills.discover":         `{"skills":[]}`,
+			"session.commands.invoke": `{"startsTurn":false}`,
+			"session.send":            `{"messageId":"msg-plain"}`,
+		}
+		h := newCopilotRuntimeHarness(t, answers, nil)
+
+		// Initially unready: SendInput awaits one-time catalog load before routing.
+		_, readyBefore, _ := h.agent.LiveCommands(context.Background())
+		assert.False(t, readyBefore)
+
+		receipt, err := h.agent.SendInput(agent.Input{Text: "/status verbose"})
+		require.NoError(t, err)
+		assert.True(t, receipt.CompletedWithoutTurn)
+		assert.False(t, h.agent.nativeTurnActive(), "synchronous idle-to-active command must clear active state")
+		assert.Equal(t, []string{
+			"session.commands.list",
+			"session.skills.list",
+			"skills.discover",
+			"session.commands.invoke",
+		}, h.methods())
+		params := h.lastParams(t)
+		assert.Equal(t, "status", params["command"])
+		assert.Equal(t, "verbose", params["arguments"])
+		require.Len(t, h.sink.CommandUpdates(), 1)
+
+		// Unrecognized path passes through to session.send as plain text.
+		plainReceipt, err := h.agent.SendInput(agent.Input{Text: "/etc/hosts"})
+		require.NoError(t, err)
+		assert.False(t, plainReceipt.CompletedWithoutTurn)
+		assert.Equal(t, "msg-plain", plainReceipt.InputID)
+		assert.True(t, h.agent.nativeTurnActive(), "plain send starts an active turn")
+
+		// During the active turn, allowDuringAgentExecution command routes via session.commands.invoke,
+		// preserves active turn state, and returns CompletedWithoutTurn: true.
+		turnCallsBefore := len(h.sink.TurnActiveCalls)
+		steerReceipt, err := h.agent.SteerInput(agent.SteerRequest{Content: "/status now", InputID: "in-1", AttemptID: "att-1"})
+		require.NoError(t, err)
+		assert.True(t, steerReceipt.CompletedWithoutTurn)
+		assert.True(t, h.agent.nativeTurnActive(), "steered command must leave active turn untouched")
+		assert.Len(t, h.sink.TurnActiveCalls, turnCallsBefore, "steered command must not publish idle")
+		assert.Equal(t, "session.commands.invoke", h.methods()[len(h.methods())-1])
+
+		// Non-steerable command during active turn is rejected while keeping turn active.
+		_, err = h.agent.SteerInput(agent.SteerRequest{Content: "/deploy prod", InputID: "in-2", AttemptID: "att-2"})
+		assert.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+		assert.True(t, h.agent.nativeTurnActive())
+	})
+
+	t.Run("RPC error on session.commands.invoke fails SendInput and clears active state", func(t *testing.T) {
+		t.Parallel()
+		h := newCopilotRuntimeHarness(t, map[string]string{
+			"session.commands.list":   `{"commands":[{"name":"status","description":"Show status","allowDuringAgentExecution":true}]}`,
+			"session.skills.list":     `{"skills":[]}`,
+			"skills.discover":         `{"skills":[]}`,
+			"session.commands.invoke": `{"error":{"code":-32602,"message":"command failed"}}`,
+		}, nil)
+
+		_, err := h.agent.SendInput(agent.Input{Text: "/status"})
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, agent.ErrDeliveryUncertain)
+		assert.ErrorContains(t, err, "command failed")
+		assert.False(t, h.agent.nativeTurnActive(), "JSON-RPC error must clear optimistic active state")
+	})
+
+	t.Run("command starting a turn keeps active state and returns CompletedWithoutTurn false", func(t *testing.T) {
+		t.Parallel()
+		h := newCopilotRuntimeHarness(t, map[string]string{
+			"session.commands.list":   `{"commands":[{"name":"deploy","description":"Deploy","allowDuringAgentExecution":false}]}`,
+			"session.skills.list":     `{"skills":[]}`,
+			"skills.discover":         `{"skills":[]}`,
+			"session.commands.invoke": `{"startsTurn":true,"messageId":"msg-deploy"}`,
+		}, nil)
+
+		receipt, err := h.agent.SendInput(agent.Input{Text: "/deploy prod"})
+		require.NoError(t, err)
+		assert.False(t, receipt.CompletedWithoutTurn)
+		assert.Equal(t, "msg-deploy", receipt.InputID)
+		assert.True(t, h.agent.nativeTurnActive())
+	})
+}
+
+func TestCopilotRefreshNativeCommandsMethodNotFoundTolerance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("all opportunistic probes returning MethodNotFound leaves catalog unready and prevents re-probing", func(t *testing.T) {
+		t.Parallel()
+		h := newCopilotRuntimeHarness(t, map[string]string{
+			"session.commands.list": `{"error":{"code":-32601,"message":"Method not found"}}`,
+			"session.skills.list":   `{"error":{"code":-32601,"message":"Method not found"}}`,
+			"skills.discover":       `{"error":{"code":-32601,"message":"Method not found"}}`,
+		}, nil)
+
+		h.agent.refreshNativeCommands()
+		live, ready, _ := h.agent.LiveCommands(context.Background())
+		assert.False(t, ready)
+		assert.Empty(t, live)
+		assert.Empty(t, h.sink.CommandUpdates())
+		assert.Equal(t, []string{
+			"session.commands.list",
+			"session.skills.list",
+			"skills.discover",
+		}, h.methods())
+
+		// ensureCommandsLoaded must not re-probe after the failed attempt.
+		h.agent.ensureCommandsLoaded()
+		assert.Len(t, h.methods(), 3)
+	})
+
+	t.Run("partial probe support still captures skills and fires NotifyCommandsChanged", func(t *testing.T) {
+		t.Parallel()
+		h := newCopilotRuntimeHarness(t, map[string]string{
+			"session.commands.list": `{"error":{"code":-32601,"message":"Method not found"}}`,
+			"session.skills.list":   `{"skills":[{"name":"lint","description":"Lint code","path":"/repo/.github/skills/lint/SKILL.md","source":"project"}]}`,
+			"skills.discover":       `{"error":{"code":-32601,"message":"Method not found"}}`,
+		}, nil)
+
+		h.agent.refreshNativeCommands()
+		live, ready, rev := h.agent.LiveCommands(context.Background())
+		require.True(t, ready)
+		assert.Equal(t, uint64(1), rev)
+		require.Len(t, live, 1)
+		assert.Equal(t, "lint", live[0].Name)
+		require.Len(t, h.sink.CommandUpdates(), 1)
+	})
+}

@@ -3,9 +3,12 @@ import type { ControlDecisionSender } from './types'
 import type { ElicitationDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { ControlRequest } from '~/stores/control.store'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { base64ToUint8Array } from '~/lib/base64'
+import { setCompletionMentionsProviderForTests, setFindFilesRpcForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { DEFAULT_THEME_VALUE, themeStore } from '~/lib/themeStore'
 import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
@@ -665,5 +668,88 @@ describe('elicitationActions after a send that leaves the request open', () => {
     expect(screen.getByRole('button', { name: 'Reject' })).toBeEnabled()
     fireEvent.click(approve)
     await waitFor(() => expect(onDecide).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('elicitation completion boundaries', () => {
+  afterEach(() => {
+    resetSkillSourceCacheForTests()
+    setFindFilesRpcForTests(undefined)
+    setCompletionMentionsProviderForTests(undefined)
+  })
+
+  it('never attaches completion, triggers RPCs, or auto-replaces on SecretInput, number, or json fields while enabling : and & on free-text fields', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    const listCommandsRpc = vi.fn()
+    const findFilesRpc = vi.fn()
+    resetSkillSourceCacheForTests(listCommandsRpc)
+    setFindFilesRpcForTests(findFilesRpc)
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem_elicit', label: 'Secret Policy' },
+    ])
+
+    renderBanner(elicitationRequest('completion-boundaries', {
+      mode: 'form',
+      message: 'Fill fields.',
+      schema: {
+        type: 'object',
+        properties: {
+          secretToken: { type: 'string', title: 'API Token' },
+          retries: { type: 'number', title: 'Retries' },
+          payload: { type: 'object', title: 'Raw JSON' },
+          summary: { type: 'string', title: 'Summary' },
+          details: { type: 'string', title: 'Details' },
+        },
+      },
+      fieldRules: [
+        { key: 'secretToken', secret: true },
+        { key: 'details', multiline: true },
+      ],
+    }))
+
+    // Secret, number, and JSON fields never attach completion, trigger RPCs, or auto-replace.
+    const secretField = screen.getByTestId('elicitation-secret-secretToken') as HTMLInputElement
+    const numberField = screen.getByLabelText('Retries') as HTMLInputElement
+    const jsonField = screen.getByLabelText('Raw JSON') as HTMLTextAreaElement
+
+    for (const el of [secretField, numberField, jsonField]) {
+      for (const sample of ['@Sec', '@skill:dep', ':laugh:', '&middot;']) {
+        el.value = sample
+        el.setSelectionRange(sample.length, sample.length)
+        fireEvent.input(el)
+        expect(el.value).toBe(sample)
+        expect(el.getAttribute('role')).toBeNull()
+        expect(screen.queryByRole('option')).toBeNull()
+      }
+    }
+
+    // Free-text input and textarea support `:` and `&` auto-replace without `/` or `@`.
+    const summaryField = screen.getByLabelText('Summary') as HTMLInputElement
+    const detailsField = screen.getByLabelText('Details') as HTMLTextAreaElement
+
+    for (const el of [summaryField, detailsField]) {
+      el.value = '/compact'
+      el.setSelectionRange(8, 8)
+      fireEvent.input(el)
+      expect(screen.queryByRole('option')).toBeNull()
+
+      el.value = '@Sec'
+      el.setSelectionRange(4, 4)
+      fireEvent.input(el)
+      expect(screen.queryByRole('option')).toBeNull()
+
+      el.value = ':laugh:'
+      el.setSelectionRange(7, 7)
+      fireEvent.input(el)
+      expect(el.value).toBe('😆')
+
+      el.value = '&middot;'
+      el.setSelectionRange(8, 8)
+      fireEvent.input(el)
+      expect(el.value).toBe('·')
+    }
+
+    expect(listCommandsRpc).not.toHaveBeenCalled()
+    expect(findFilesRpc).not.toHaveBeenCalled()
   })
 })

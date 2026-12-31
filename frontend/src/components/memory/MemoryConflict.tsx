@@ -1,7 +1,8 @@
 import type { Component } from 'solid-js'
 import type { MemoryDraft } from './MemoryEntryForm'
 import type { SaveOutcome } from './useMemorySave'
-import { createSignal, createUniqueId, Show } from 'solid-js'
+import type { CompletionTargetContext } from '~/lib/completion/types'
+import { createSignal, createUniqueId, Show, useContext } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { readOnlyText, textLabel } from '~/components/common/textParts.css'
@@ -10,6 +11,8 @@ import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { utf8ByteLength } from '~/lib/validate'
 import * as styles from './memory.css'
+import { resolveMemoryCompletionTarget } from './MemoryTextEditor'
+import { MemoryViewContext } from './memoryView'
 import { useMemorySave } from './useMemorySave'
 
 export interface MemoryConflictProps {
@@ -34,10 +37,13 @@ export interface MemoryConflictProps {
   onSaved: () => void
   /** Somebody changed the text once more, so the own one is not saved. */
   onConflict: (draft: MemoryDraft) => void
+  /** Optional target context for `@`/`:`/`&` completion (falls back to MemoryViewContext). */
+  completionTarget?: (() => CompletionTargetContext) | undefined
 }
 
 /** Two texts for one entry. The user can take over a part of the other one before **Save Mine**. */
 export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
+  const view = useContext(MemoryViewContext)
   const id = createUniqueId()
   // oxlint-disable-next-line solid/reactivity -- The text of the user stays when the entry changes once more.
   const [mine, setMine] = createSignal(props.mine)
@@ -51,7 +57,7 @@ export const MemoryConflict: Component<MemoryConflictProps> = (props) => {
       ? undefined
       : {
           triggers: ['mention', 'emoji', 'character'],
-          getTarget: () => ({}),
+          getTarget: () => resolveMemoryCompletionTarget(props.completionTarget?.(), view),
           prioritizeDurableMentions: true,
           placement: 'below',
         }),

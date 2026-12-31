@@ -299,6 +299,8 @@ func (a *Agent) newRun(info openCodeSessionInfo, sink agent.ProviderServices) (*
 	nativeID := info.ID
 	a.Mu.Lock()
 	catalog := a.catalog
+	seededCommands := agent.CloneCommands(a.liveCommands)
+	commandsReady := a.liveCommandsReady
 	a.Mu.Unlock()
 	run := &openCodeRun{
 		cancel:  cancel,
@@ -324,11 +326,17 @@ func (a *Agent) newRun(info openCodeSessionInfo, sink agent.ProviderServices) (*
 			}
 			return a.NextTurnSeq()
 		},
-		requestRecovery: a.requestRecovery,
+		requestRecovery:  a.requestRecovery,
+		onCommandsLoaded: a.syncLiveCommandsFromSession,
 	})
 	if err != nil {
 		cancel()
 		return nil, err
+	}
+	if commandsReady {
+		runtime.mu.Lock()
+		runtime.setLiveCommandsLocked(seededCommands)
+		runtime.mu.Unlock()
 	}
 	run.openCodeSessionRuntime = runtime
 	run.text = newOpenCodeTextStreams(info.ID, runtime.sink)

@@ -30,6 +30,7 @@ import { MemoryConflict } from './MemoryConflict'
 import { MemoryEntryForm } from './MemoryEntryForm'
 import { entryBranch, writtenText } from './memoryNames'
 import { MemoryText } from './MemoryText'
+import { memoryLevelCompletionTarget } from './MemoryTextEditor'
 import { editChange, isoTime, useMemoryView } from './memoryView'
 import { MoveTargets } from './MoveMenu'
 import { readersText } from './useMemoryWriter'
@@ -87,6 +88,11 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
     return `${who} ${deleted ? 'deleted' : 'changed'} this entry while you edited it.`
   }
 
+  const completionTarget = () => memoryLevelCompletionTarget(
+    keyOfLevel(present().entry?.level ?? seen.entry?.level),
+    store.workerId(),
+  )
+
   return (
     <Show
       when={mine()}
@@ -103,6 +109,7 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
           onConflict={setMine}
           onCancel={view.cancelForm}
           onDirty={view.setDirty}
+          completionTarget={completionTarget}
         />
       )}
     >
@@ -122,6 +129,7 @@ const EntryEditor: Component<{ entry: MemoryEntryView, onDone: () => void }> = (
           onSaveMine={(next, changeId) => save(present(), next, changeId)}
           onSaved={() => void finish()}
           onConflict={setMine}
+          completionTarget={completionTarget}
         />
       )}
     </Show>

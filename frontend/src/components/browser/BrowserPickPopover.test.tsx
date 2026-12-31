@@ -6,9 +6,21 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentProvider,
+  ListAgentCommandsResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { BrowserPickSchema, BrowserSourceLocationSchema } from '~/generated/proto/leapmux/v1/browser_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { FindFilesResponseSchema, FoundFileEntrySchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { setCompletionMentionsProviderForTests, setFindFilesRpcForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { deferred, flush } from '~/test-support/async'
 import { BrowserPickPopover, pickElementLine, pickPopoverPlace, pickSourceLine } from './BrowserPickPopover'
 
@@ -81,6 +93,9 @@ beforeEach(() => {
 afterEach(() => {
   URL.createObjectURL = original.createObjectURL
   URL.revokeObjectURL = original.revokeObjectURL
+  resetSkillSourceCacheForTests()
+  setFindFilesRpcForTests(undefined)
+  setCompletionMentionsProviderForTests(undefined)
   vi.restoreAllMocks()
 })
 
@@ -658,5 +673,114 @@ describe('BrowserPickPopover', () => {
     finally {
       process.off('unhandledRejection', onUnhandled)
     }
+  })
+
+  it('passes selected agent workerId and workingDir to @skill and @file completion, blocks /, supports : and &, and closes completion on Escape before dismissing', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    const listCommandsRpc = vi.fn(async (workerId: string) => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: workerId === 'w-2' ? 'api-check' : 'deploy',
+          description: 'Run deployment',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: `/${workerId === 'w-2' ? 'api-check' : 'deploy'} `,
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    const findFilesRpc = vi.fn(async (_workerId: string, req: { rootPath: string }) => create(FindFilesResponseSchema, {
+      entries: [
+        create(FoundFileEntrySchema, {
+          path: req.rootPath === '/repo/api' ? 'src/api.ts' : 'src/settings/SaveBar.tsx',
+          isDir: false,
+          score: 100,
+        }),
+      ],
+      totalIndexed: 1,
+      truncated: false,
+      usedGitIndex: true,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+    setFindFilesRpcForTests(findFilesRpc)
+
+    const authAgent: AgentTab = {
+      ...FIX_AUTH,
+      workerId: 'w-1',
+      workingDir: '/repo/app',
+      workspaceId: 'ws-1',
+    }
+    const apiAgent: AgentTab = {
+      ...API,
+      workerId: 'w-2',
+      workingDir: '/repo/api',
+      workspaceId: 'ws-2',
+    }
+    const { props } = renderPopover({
+      boundAgentId: 'a1',
+      directory: directory({ agents: () => [authAgent, apiAgent] }),
+    })
+
+    const note = screen.getByTestId('browser-pick-note') as HTMLTextAreaElement
+
+    // Leading `/` stays closed and does not fetch skills.
+    note.value = '/dep'
+    note.setSelectionRange(4, 4)
+    fireEvent.input(note)
+    await flush()
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(listCommandsRpc).not.toHaveBeenCalled()
+
+    // `@skill:` queries the selected agent's workerId and agentId.
+    note.value = 'Run @skill:dep'
+    note.setSelectionRange(14, 14)
+    fireEvent.input(note)
+    const skillOption = await screen.findByRole('option', { name: /\/deploy/ })
+    expect(skillOption).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      target: { case: 'agentId', value: 'a1' },
+    }))
+
+    // Escape closes the open completion popover without dismissing BrowserPickPopover.
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    note.dispatchEvent(esc)
+    expect(esc.defaultPrevented).toBe(true)
+    expect(props.onDismiss).not.toHaveBeenCalled()
+
+    // `@file:` queries FindFiles using the selected agent's workerId and workingDir.
+    note.value = 'Check @file:Save'
+    note.setSelectionRange(16, 16)
+    fireEvent.input(note)
+    await screen.findByRole('option', { name: /src\/settings\/SaveBar\.tsx/ })
+    expect(findFilesRpc).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      rootPath: '/repo/app',
+    }), expect.anything())
+    note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+    expect(note.value).toBe('Check [src/settings/SaveBar.tsx](leapmux:file/src/settings/SaveBar.tsx) ')
+
+    // Switching target agent via To: updates workerId and workingDir for completion.
+    fireEvent.click(screen.getByTestId('browser-pick-to-trigger'))
+    fireEvent.click(screen.getByTestId('browser-pick-to-agent-a2'))
+    note.value = 'Inspect @file:api'
+    note.setSelectionRange(17, 17)
+    fireEvent.input(note)
+    await screen.findByRole('option', { name: /src\/api\.ts/ })
+    expect(findFilesRpc).toHaveBeenLastCalledWith('w-2', expect.objectContaining({
+      rootPath: '/repo/api',
+    }), expect.anything())
+
+    // `:` emoji and `&` character auto-replace work inside the pick note.
+    note.value = ':laugh:'
+    note.setSelectionRange(7, 7)
+    fireEvent.input(note)
+    expect(note.value).toBe('😆')
+    note.value = '&middot;'
+    note.setSelectionRange(8, 8)
+    fireEvent.input(note)
+    expect(note.value).toBe('·')
   })
 })

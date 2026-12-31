@@ -25,6 +25,8 @@ type openCodeSessionServices struct {
 	claimTurnSequence func() uint64
 	// requestRecovery schedules stream restoration without waiting for it.
 	requestRecovery func()
+	// onCommandsLoaded synchronizes lazily loaded live commands back to the owning Agent.
+	onCommandsLoaded func(entries []agent.CommandEntry, loaded bool)
 }
 
 // openCodeSessionRuntime owns admission and activity for one native session.

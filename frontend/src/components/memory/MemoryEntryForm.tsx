@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import type { SaveOutcome } from './useMemorySave'
 import type { CompletionTargetContext } from '~/lib/completion/types'
-import { createSignal, createUniqueId, onMount, Show } from 'solid-js'
+import { createSignal, createUniqueId, onMount, Show, useContext } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { Spinner } from '~/components/common/Spinner'
@@ -13,7 +13,8 @@ import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { utf8ByteLength } from '~/lib/validate'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './memory.css'
-import { MemoryTextEditor } from './MemoryTextEditor'
+import { MemoryTextEditor, resolveMemoryCompletionTarget } from './MemoryTextEditor'
+import { MemoryViewContext } from './memoryView'
 import { useMemorySave } from './useMemorySave'
 
 export interface MemoryDraft {
@@ -48,6 +49,7 @@ export interface MemoryEntryFormProps {
 
 /** Edit one text of the memory. It is no `<form>`, because the memory view can stand beside one. */
 export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
+  const view = useContext(MemoryViewContext)
   const titleId = createUniqueId()
   const hasTitle = () => props.title !== undefined
   // oxlint-disable-next-line solid/reactivity -- The form keeps the text of the user when the entry changes.
@@ -116,7 +118,7 @@ export const MemoryEntryForm: Component<MemoryEntryFormProps> = (props) => {
     config: () => (hasTitle() && !busy() && pending() === undefined
       ? {
           triggers: ['emoji', 'character'],
-          getTarget: () => props.completionTarget?.() ?? {},
+          getTarget: () => resolveMemoryCompletionTarget(props.completionTarget?.(), view),
           placement: 'below',
         }
       : undefined),

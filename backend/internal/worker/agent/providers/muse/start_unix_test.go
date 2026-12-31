@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -113,6 +114,26 @@ func TestMuseStartStatesTheWithheldMCPServersBeforeItReturns(t *testing.T) {
 	started.Stop()
 	require.NoError(t, started.Wait())
 	assert.Len(t, sink.LeapMuxNotifications(), 1, "the stop writes no second notice")
+}
+
+func TestMuseStartLoadsLiveSkillsInBackground(t *testing.T) {
+	installMuseTestHost(t)
+	t.Setenv("LEAPMUX_MUSE_NATIVE_HOST", "skills-catalog")
+	sink := &agenttest.Sink{}
+	started, err := Start(testutil.WallClockContext(t), agent.Options{AgentID: "native-skills", WorkingDir: t.TempDir(), Shell: "/bin/sh"}, agent.NewProviderServices(sink))
+	require.NoError(t, err)
+	defer func() {
+		started.Stop()
+		require.NoError(t, started.Wait())
+	}()
+
+	catalog, ok := started.(agent.LiveCommandCatalog)
+	require.True(t, ok)
+	require.Eventually(t, func() bool {
+		entries, ready, _ := catalog.LiveCommands(context.Background())
+		return ready && len(entries) == 1 && entries[0].Name == "review"
+	}, 2*time.Second, 10*time.Millisecond)
+	assert.NotEmpty(t, sink.CommandUpdates())
 }
 
 // A managed policy that withholds :auto-review breaks no start: a stored Auto-review starts
@@ -311,6 +332,14 @@ func TestMuseNativeHostHelper(t *testing.T) {
 				session[field] = "invalid-native-date"
 			}
 			reply(request.ID, map[string]any{"sessions": []any{session}, "nextCursor": nil})
+		case museMethodSkillList:
+			if mode == "skills-catalog" {
+				reply(request.ID, map[string]any{"skills": []any{
+					map[string]any{"name": "review", "description": "Review code", "path": "/repo/.muse/skills/review/SKILL.md", "scope": "project", "enabled": true},
+				}})
+				continue
+			}
+			write(map[string]any{"jsonrpc": "2.0", "id": request.ID, "error": map[string]any{"code": -32601, "message": "Method not found"}})
 		case methodTurnStart:
 			reply(request.ID, map[string]any{"commandId": request.Params["commandId"], "status": "accepted", "turnId": "native-turn", "disposition": "started"})
 			write(map[string]any{"jsonrpc": "2.0", "method": "item/started", "params": map[string]any{"sessionId": "native-session", "viewCursor": "one", "item": map[string]any{"itemId": "native-text", "kind": "agentMessage", "turnId": "native-turn", "revision": 1, "status": "inProgress"}}})

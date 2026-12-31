@@ -88,9 +88,9 @@ func (a *Agent) refreshNativeCommandsInBackground() {
 
 func (a *Agent) ensureCommandsLoaded() {
 	a.commandsMu.Lock()
-	ready := a.liveCommandsReady
+	attempted := a.liveCommandsReady || a.liveCommandsAttempted
 	a.commandsMu.Unlock()
-	if ready || a.copilotConnection == nil || a.IsStopped() {
+	if attempted || a.copilotConnection == nil || a.IsStopped() {
 		return
 	}
 	a.refreshNativeCommands()
@@ -135,7 +135,7 @@ func (a *Agent) refreshNativeCommands() {
 
 	if !loadedAny {
 		a.commandsMu.Lock()
-		a.liveCommandsReady = true
+		a.liveCommandsAttempted = true
 		a.commandsMu.Unlock()
 		return
 	}
@@ -155,6 +155,7 @@ func (a *Agent) replaceLiveCommands(entries []agent.CommandEntry, invocable map[
 	a.liveCommands = agent.CloneCommands(entries)
 	a.invokeCommands = invocable
 	a.liveCommandsReady = true
+	a.liveCommandsAttempted = true
 	if changed {
 		a.liveCommandsRev++
 	}
@@ -215,14 +216,11 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 	}
 	raw, err := a.requestNativeSession("commands.invoke", payload)
 	if err != nil {
-		if !steering {
-			if _, ok := errors.AsType[*providerkit.JSONRPCResponseError](err); ok {
-				a.rejectNativeInput(revision)
-			} else if !isCopilotDeliveryUncertain(err) {
-				a.rejectNativeInput(revision)
-			}
+		err = providerkit.ClassifyJSONRPCDeliveryError("session.commands.invoke", err)
+		if !steering && !errors.Is(err, agent.ErrDeliveryUncertain) {
+			a.rejectNativeInput(revision)
 		}
-		return true, agent.NativeInputReceipt{}, providerkit.ClassifyJSONRPCDeliveryError("session.commands.invoke", err)
+		return true, agent.NativeInputReceipt{}, err
 	}
 
 	var resp struct {
@@ -255,10 +253,6 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 		SessionID: sessionID,
 		InputID:   resp.MessageID,
 	}, nil
-}
-
-func isCopilotDeliveryUncertain(err error) bool {
-	return err != nil && strings.Contains(err.Error(), agent.ErrDeliveryUncertain.Error())
 }
 
 func parseCopilotCommandsList(raw json.RawMessage) []agent.CommandEntry {

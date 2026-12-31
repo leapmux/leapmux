@@ -11,6 +11,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
 import { AUTOMATION } from '~/generated/contracts/automations'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { generateId } from '~/lib/sync/id'
@@ -86,6 +87,7 @@ export const RunWithTextDialog: Component<{ automation: AutomationRef, onClose: 
       getTarget: () => ({
         workerId: automation.workerId || undefined,
         workspaceId: automation.workspaceId || undefined,
+        provider: automationsStore.find(automation.automationId)?.automation.agentProvider ?? AgentProvider.UNSPECIFIED,
       }),
       placement: 'below',
     }),

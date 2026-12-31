@@ -2027,4 +2027,51 @@ describe('launcher lifetime', () => {
     expect(welcomeHeading).toHaveClass(launcherCss.headingRow)
     expect(welcomeHeading).not.toHaveClass(srOnly)
   }))
+
+  it('prepends a prepared skill into a mounted standard agent draft while preserving existing prompt text', () => withTestLayoutBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const { draft, drafts, launcher } = setup('agent')
+    const editor = await waitForPromptEditor()
+
+    drafts.editForm(draft.id, 'agent', { prompt: 'check billing' })
+    expect(launcher.prependDraftPrompt(draft.id, '/review ')).toBe(true)
+    expect(draft.forms.agent.prompt).toBe('/review check billing')
+    await waitFor(() => expect(editor.textContent).toContain('/review check billing'))
+  }))
+
+  it('prepends a prepared skill into a mounted Fork agent draft through ForkLaunchFields writePromptRef', () => withTestLayoutBridge(async () => {
+    const source = {
+      type: TabType.AGENT,
+      id: 'fork-source-prepend',
+      title: 'Source agent',
+      workspaceId: 'ws-test',
+      parentTabId: '',
+      workerId: 'host',
+      workingDir: '/checkout',
+      agentProvider: AgentProvider.CODEX,
+      agentStatus: AgentStatus.ACTIVE,
+    } as const
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    using _source = vi.spyOn(workerAgent, 'listAgents').mockResolvedValue(create(ListAgentsResponseSchema, {
+      agents: [
+        {
+          id: source.id,
+          workerId: source.workerId,
+          agentProvider: source.agentProvider,
+          status: source.agentStatus,
+          activityState: AgentActivityState.IDLE,
+          supportsFork: true,
+        },
+      ],
+    }))
+    const { draft, drafts, launcher } = setup('agent', true, [source], undefined, true, { forkId: source.id })
+    const editor = await waitForPromptEditor()
+
+    drafts.editForm(draft.id, 'agent', { prompt: 'focus on retries' })
+    expect(launcher.prependDraftPrompt(draft.id, '$deploy ')).toBe(true)
+    expect(draft.forms.agent.prompt).toBe('$deploy focus on retries')
+    await waitFor(() => expect(editor.textContent).toContain('$deploy focus on retries'))
+  }))
 })

@@ -86,9 +86,10 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     const m = match()
     if (!m)
       return false
-    // `:` and `&` stay silently closed when there are zero matches (and not loading).
-    if ((m.trigger === 'emoji' || m.trigger === 'character') && items().length === 0 && !loading())
-      return false
+    // `:` and `&` stay silently closed until at least one match is available,
+    // so non-matching queries never flash a transient "Loading…" popover.
+    if (m.trigger === 'emoji' || m.trigger === 'character')
+      return items().length > 0
     return items().length > 0 || loading() || Boolean(statusNote())
   }
 
@@ -188,6 +189,8 @@ export function createCompletionController(opts: CompletionControllerOptions): C
 
     const prev = match()
     if (prev && prev.trigger !== next.trigger) {
+      setItems([])
+      setStatusNote(undefined)
       setHasArrowed(false)
       setMentionCategoryRaw('all')
       pinnedItemId = undefined

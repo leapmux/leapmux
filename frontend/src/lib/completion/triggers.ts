@@ -231,3 +231,65 @@ export function detectClosingAutoReplace(
   }
   return null
 }
+
+const MARKDOWN_LINK_RE = /!?\[(?:[^\]\\]|\\.)*\]\((?:[^)\\]|\\.)*\)/g
+const AUTOLINK_RE = /<(?:https?|ftp|mailto|leapmux):[^>\s]*>?/gi
+const BARE_URL_SCHEME_RE = /^(?:https?:\/\/|ftp:\/\/|mailto:|leapmux:)/i
+
+/**
+ * Return true when the caret sits inside a Markdown link `[label](url)`,
+ * an unclosed link destination `[label](...`, an autolink `<https://...>`,
+ * or a bare URL token (`https://`, `ftp://`, `mailto:`, `leapmux:`).
+ */
+export function isInsideMarkdownLinkOrUrl(
+  fullText: string,
+  caret: number,
+  lineStart = caret > 0 ? fullText.lastIndexOf('\n', caret - 1) + 1 : 0,
+): boolean {
+  const nextNewline = fullText.indexOf('\n', caret)
+  const lineEnd = nextNewline === -1 ? fullText.length : nextNewline
+  const fullLine = fullText.slice(lineStart, lineEnd)
+  const col = caret - lineStart
+
+  // 1. Caret inside a complete Markdown link `[label](url)` (either label or destination).
+  MARKDOWN_LINK_RE.lastIndex = 0
+  for (let m = MARKDOWN_LINK_RE.exec(fullLine); m !== null; m = MARKDOWN_LINK_RE.exec(fullLine)) {
+    const start = m.index
+    const end = start + m[0].length
+    if (col > start && col < end)
+      return true
+  }
+
+  // 2. Caret inside an unclosed Markdown link destination `[label](...`.
+  const lineBeforeCaret = fullLine.slice(0, col)
+  const destOpenIdx = lineBeforeCaret.lastIndexOf('](')
+  if (destOpenIdx > 0) {
+    const beforeDest = lineBeforeCaret.slice(0, destOpenIdx)
+    const labelOpenIdx = beforeDest.lastIndexOf('[')
+    const afterDest = lineBeforeCaret.slice(destOpenIdx + 2)
+    if (labelOpenIdx >= 0 && !afterDest.includes(')'))
+      return true
+  }
+
+  // 3. Caret inside an autolink `<https://...>` / `<mailto:...>`.
+  AUTOLINK_RE.lastIndex = 0
+  for (let m = AUTOLINK_RE.exec(fullLine); m !== null; m = AUTOLINK_RE.exec(fullLine)) {
+    const start = m.index
+    const end = start + m[0].length
+    if (col > start && col <= end)
+      return true
+  }
+
+  // 4. Caret inside a bare URL token (`https://...`, `leapmux:...`, etc.).
+  let tokenStart = col
+  while (tokenStart > 0 && !/\s/.test(fullLine[tokenStart - 1]!))
+    tokenStart--
+  let tokenEnd = col
+  while (tokenEnd < fullLine.length && !/\s/.test(fullLine[tokenEnd]!))
+    tokenEnd++
+  const token = fullLine.slice(tokenStart, tokenEnd).replace(/^[([{"'<]+/, '')
+  if (BARE_URL_SCHEME_RE.test(token))
+    return true
+
+  return false
+}

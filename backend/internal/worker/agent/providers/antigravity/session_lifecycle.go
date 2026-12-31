@@ -147,10 +147,12 @@ func (a *Agent) sendToState(state *cascadeState, input agent.Input, delivery cas
 	if allowSlash {
 		if info, rest, matched := a.slashCommand(content); matched {
 			command, content = info, rest
-		} else if token, _, ok := agent.LeadingSlashCommand(content); ok {
-			if _, wasSeen := a.seenSlashCommands[token]; wasSeen {
-				a.Mu.Unlock()
-				return agent.NativeInputReceipt{}, fmt.Errorf("antigravity command /%s is no longer available", token)
+		} else if strings.HasPrefix(content, "/") {
+			if token, _, ok := agent.LeadingSlashCommand(content); ok {
+				if _, wasSeen := a.seenSlashCommands[token]; wasSeen {
+					a.Mu.Unlock()
+					return agent.NativeInputReceipt{}, fmt.Errorf("antigravity command /%s is no longer available", token)
+				}
 			}
 		}
 	}

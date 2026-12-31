@@ -1,10 +1,16 @@
+import type { CompletionSourceResult } from '~/lib/completion/types'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createCompletionController } from '~/lib/completion/controller'
+import { deferred } from '~/test-support/async'
 import { CompletionPopover } from './CompletionPopover'
 
 describe('CompletionPopover', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
   it('mounts as a DOM descendant (no Portal), preserves focus on mousedown, enforces 2px pointermove threshold, and renders category pills + skin-tone picker', () => {
     const onAccept = vi.fn()
     const ctrl = createRoot(() => createCompletionController({
@@ -68,5 +74,82 @@ describe('CompletionPopover', () => {
     expect(screen.getByTestId('completion-skin-tone-3')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('completion-skin-tone-3'))
     expect(ctrl.skinTone()).toBe(3)
+  })
+
+  it('clears inline left style on <= 640px viewports so CSS docked-sheet rules control horizontal placement', () => {
+    const origWidth = window.innerWidth
+    const origVv = window.visualViewport
+    try {
+      Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true, writable: true })
+      Object.defineProperty(window, 'visualViewport', { value: undefined, configurable: true })
+
+      const ctrl = createRoot(() => createCompletionController({
+        getTarget: () => ({}),
+        resolve: () => ({
+          items: [{ id: 'emoji:wave', trigger: 'emoji', label: ':wave:', glyph: '👋', insertText: '👋' }],
+        }),
+      }))
+
+      render(() => (
+        <CompletionPopover
+          controller={ctrl}
+          listboxId="narrow-listbox"
+          anchorRect={() => ({ top: 400, bottom: 420, left: 120, right: 160 })}
+          onAccept={vi.fn()}
+        />
+      ))
+
+      ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'wa', from: 0, to: 3 })
+      const popover = screen.getByTestId('completion-popover')
+      expect(popover.style.left).toBe('')
+      expect(popover.style.top).not.toBe('')
+
+      // On desktop viewports (> 640px), inline left aligns with the anchor rect.
+      Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true, writable: true })
+      ctrl.close()
+      ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'wa', from: 0, to: 3 })
+      expect(popover.style.left).toBe('120px')
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true, writable: true })
+      Object.defineProperty(window, 'visualViewport', { value: origVv, configurable: true })
+    }
+  })
+
+  it('renders loading ("Indexing files…") and offline footer status variants', async () => {
+    const pendingMention = deferred<CompletionSourceResult>()
+    let call = 0
+    const ctrl = createRoot(() => createCompletionController({
+      getTarget: () => ({}),
+      resolve: () => {
+        call++
+        if (call === 1)
+          return pendingMention.promise
+        return {
+          items: [{ id: 'mem:1', trigger: 'mention', label: 'Release Rules', badge: 'memory', iconKind: 'memory', insertText: '[Release Rules](leapmux:memory/1) ' }],
+          statusNote: 'dev-box is offline',
+        }
+      },
+    }))
+
+    render(() => (
+      <CompletionPopover
+        controller={ctrl}
+        listboxId="status-listbox"
+        anchorRect={() => ({ top: 100, bottom: 120, left: 40, right: 80 })}
+        onAccept={vi.fn()}
+      />
+    ))
+
+    // Loading state for mention trigger shows "Indexing files…".
+    ctrl.updateMatch({ trigger: 'mention', prefix: '@', query: 'src', from: 0, to: 4 })
+    expect(screen.getByTestId('completion-footer').textContent).toContain('Indexing files…')
+
+    // Resolve pending request, then trigger offline status note.
+    pendingMention.resolve({ items: [] })
+    await Promise.resolve()
+
+    ctrl.updateMatch({ trigger: 'mention', prefix: '@', query: 'rel', from: 0, to: 4 })
+    expect(screen.getByTestId('completion-footer').textContent).toContain('dev-box is offline')
   })
 })

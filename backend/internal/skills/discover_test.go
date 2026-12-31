@@ -165,7 +165,23 @@ func TestDiscoverEntries_CapsAndCanceledContext(t *testing.T) {
 		MaxTotal:   6,
 	})
 	require.NoError(t, err)
-	assert.Len(t, capped, 6)
+	require.Len(t, capped, 6)
+
+	var fromRoot1, fromRoot2 []string
+	for _, entry := range capped {
+		switch {
+		case strings.HasPrefix(entry.Name, "s1-"):
+			fromRoot1 = append(fromRoot1, entry.Name)
+		case strings.HasPrefix(entry.Name, "s2-"):
+			fromRoot2 = append(fromRoot2, entry.Name)
+		default:
+			t.Fatalf("unexpected entry name %q", entry.Name)
+		}
+	}
+	assert.Len(t, fromRoot1, 4, "root1 must be capped at MaxPerRoot=4")
+	assert.Len(t, fromRoot2, 2, "root2 must fill remaining capacity up to MaxTotal=6")
+	assert.Equal(t, []string{"s1-00", "s1-01", "s1-02", "s1-03"}, fromRoot1)
+	assert.Equal(t, []string{"s2-00", "s2-01"}, fromRoot2)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

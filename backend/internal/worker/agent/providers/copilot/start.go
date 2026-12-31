@@ -218,6 +218,7 @@ func startNativeCopilotWithClock(ctx context.Context, opts agent.Options, sink a
 	a.sink.BroadcastStatusActive(id)
 	if !opts.SideQuestion {
 		a.checkFolderTrustInBackground()
+		a.refreshNativeCommandsInBackground()
 	}
 	return a, nil
 }

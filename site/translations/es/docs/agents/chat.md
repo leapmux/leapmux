@@ -3,7 +3,7 @@ title: "Chatear con un agente"
 description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
 type: docs
 weight: 2
-source_blob: 247cf3cd063cef06e06986770080070e91bc1ae5
+source_blob: 587e1b655279578264727026a6496d0fb691337f
 ---
 
 Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
@@ -18,7 +18,7 @@ El composer es el campo de mensaje situado debajo del chat. Escriba su mensaje y
 - Para enviar solo con `Enter`, abra el menú **+** del composer y desactive **Send with ⌘⏎** (**Send with Ctrl+⏎** en Windows y Linux). La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) enumera todas las teclas del composer.
 - Un mensaje que empieza por `/` ejecuta un comando del agente. Dos comandos funcionan en todos los agentes: `/clear` inicia una sesión nueva en la misma pestaña con un contexto vacío, y `/compact` pide al agente que resuma la conversación para liberar contexto. El chat conserva los mensajes anteriores.
 - Escriba `/`, `$` (en los agentes que lo usan, como Codex), `@`, `:` o `&` en el composer para abrir el autocompletado de skills, elementos y archivos del espacio de trabajo, códigos cortos de emoji y caracteres Unicode. También puede presionar `⇧⌘P` / `Ctrl+Shift+P` y escribir `/` para buscar y preparar o ejecutar una skill desde la paleta de comandos.
-- Al escribir un código corto de emoji completo, como `:laugh:`, o una entidad de carácter HTML visible, como `&middot;`, se sustituye automáticamente por el carácter correspondiente. Presione `Backspace` una vez justo después para restaurar el texto que escribió. Puede desactivar esta opción en **Preferences → Chat → Auto-replace emoji and entity shortcodes**.
+- Al escribir un código corto de emoji completo, como `:laugh:`, o una entidad de carácter HTML visible, como `&middot;`, se sustituye automáticamente por el carácter correspondiente. Presione `Backspace` una vez justo después para restaurar el texto que escribió. Puede desactivar esta opción en **Preferences → Chat & Composer → Auto-replace emoji and entity shortcodes**.
 
 También puede enviar un mensaje mientras el agente trabaja. La página [Poner en cola y programar mensajes, y reorientar al agente](/docs/agents/input-queue/) explica cuándo lo lee el agente.
 

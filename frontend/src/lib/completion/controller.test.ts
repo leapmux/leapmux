@@ -104,4 +104,59 @@ describe('createCompletionController', () => {
       dispose()
     })
   })
+
+  it('keeps emoji and character popovers closed while async resolution is pending with zero matches', async () => {
+    const emojiPending = deferred<CompletionSourceResult>()
+    const charPending = deferred<CompletionSourceResult>()
+    const emojiFound = deferred<CompletionSourceResult>()
+
+    await new Promise<void>((resolveTest, rejectTest) => {
+      createRoot((dispose) => {
+        void (async () => {
+          try {
+            const ctrl = createCompletionController({
+              getTarget: () => ({}),
+              resolve: ({ match }) => {
+                if (match.trigger === 'emoji' && match.query === 'zzzz')
+                  return emojiPending.promise
+                if (match.trigger === 'character' && match.query === 'zzzz')
+                  return charPending.promise
+                return emojiFound.promise
+              },
+            })
+
+            ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'zzzz', from: 0, to: 5 })
+            expect(ctrl.loading()).toBe(true)
+            expect(ctrl.open()).toBe(false)
+            emojiPending.resolve({ items: [] })
+            await Promise.resolve()
+            expect(ctrl.open()).toBe(false)
+
+            ctrl.updateMatch({ trigger: 'character', prefix: '&', query: 'zzzz', from: 0, to: 5 })
+            expect(ctrl.loading()).toBe(true)
+            expect(ctrl.open()).toBe(false)
+            charPending.resolve({ items: [] })
+            await Promise.resolve()
+            expect(ctrl.open()).toBe(false)
+
+            ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'la', from: 0, to: 3 })
+            expect(ctrl.loading()).toBe(true)
+            expect(ctrl.open()).toBe(false)
+            emojiFound.resolve({
+              items: [{ id: 'emoji:laugh', trigger: 'emoji', label: ':laugh:', glyph: '😆', insertText: '😆' }],
+            })
+            await Promise.resolve()
+            expect(ctrl.open()).toBe(true)
+
+            dispose()
+            resolveTest()
+          }
+          catch (err) {
+            dispose()
+            rejectTest(err)
+          }
+        })()
+      })
+    })
+  })
 })

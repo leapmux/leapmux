@@ -3,7 +3,7 @@ import type { RoleForm } from './roleForm'
 import type { RoleAgentDraft } from '~/components/shell/agentChoices'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { closestCenter, DragDropProvider, SortableProvider } from '@thisbeyond/solid-dnd'
-import { createMemo, createSignal, createUniqueId, For, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, Show, useContext } from 'solid-js'
 import { NoticeBox } from '~/components/common/NoticeBox'
 import { textLabel } from '~/components/common/textParts.css'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -13,7 +13,8 @@ import { useAvailableProviders } from '~/hooks/useAvailableProviders'
 import { useTextareaCompletion } from '~/lib/completion/useTextareaCompletion'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './memory.css'
-import { MemoryTextEditor } from './MemoryTextEditor'
+import { MemoryTextEditor, resolveMemoryCompletionTarget } from './MemoryTextEditor'
+import { MemoryViewContext } from './memoryView'
 import { RoleAgentRow } from './RoleAgentRow'
 import * as rowStyles from './RoleAgentRow.css'
 
@@ -30,6 +31,7 @@ export interface RoleFormFieldsProps {
 /** Shared Name, When to use it, Instructions, and Starts with fields for RoleDialog and inline role approval editing. */
 export const RoleFormFields: Component<RoleFormFieldsProps> = (props) => {
   const id = createUniqueId()
+  const view = useContext(MemoryViewContext)
   const machine = useAvailableProviders(() => props.workerId())
   const [whenEl, setWhenEl] = createSignal<HTMLInputElement | undefined>(undefined)
   const whenCompletion = useTextareaCompletion({
@@ -40,7 +42,7 @@ export const RoleFormFields: Component<RoleFormFieldsProps> = (props) => {
       ? undefined
       : {
           triggers: ['mention', 'emoji', 'character'],
-          getTarget: () => ({ workerId: props.workerId() || undefined }),
+          getTarget: () => resolveMemoryCompletionTarget({ workerId: props.workerId() || undefined }, view),
           prioritizeDurableMentions: true,
           placement: 'below',
         }),

@@ -1,13 +1,31 @@
-import { fireEvent, render, waitFor } from '@solidjs/testing-library'
-import { describe, expect, it, vi } from 'vitest'
+import type { CompletionTargetContext } from '~/lib/completion/types'
+import { create } from '@bufbuild/protobuf'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { GOAL_OBJECTIVE_BYTE_LIMIT } from '~/generated/contracts/validate'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  ListAgentCommandsResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { SetGoalDialog } from './SetGoalDialog'
 
 useTestStorage()
 
-function mount(props: { initialObjective?: string, onSubmit?: () => Promise<void>, onClose?: () => void } = {}) {
+afterEach(() => {
+  resetSkillSourceCacheForTests()
+  setCompletionMentionsProviderForTests(undefined)
+})
+
+function mount(props: { initialObjective?: string, completionTarget?: CompletionTargetContext, onSubmit?: () => Promise<void>, onClose?: () => void } = {}) {
   const onSubmit = vi.fn(props.onSubmit ?? (async () => {}))
   const onClose = vi.fn(props.onClose)
   const result = render(() => (
@@ -15,6 +33,9 @@ function mount(props: { initialObjective?: string, onSubmit?: () => Promise<void
       <SetGoalDialog
         {...(props.initialObjective !== undefined
           ? { initialObjective: props.initialObjective }
+          : {})}
+        {...(props.completionTarget !== undefined
+          ? { completionTarget: props.completionTarget }
           : {})}
         onSubmit={onSubmit}
         onClose={onClose}
@@ -276,5 +297,79 @@ describe('SetGoalDialog', () => {
     await editorReady()
     expect(document.querySelector('[data-chat-input]')).toBeNull()
     expect(document.querySelector('[data-testid="composer-editor"]')).toBeNull()
+  })
+
+  it('supports @, @skill:, :, and & completion without leading /, and closes completion on Escape before closing the dialog', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'verify-all',
+          description: 'Run verification suite',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/verify-all ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'memory', id: 'mem_goal', label: 'Release Criteria' },
+    ])
+
+    const { onClose } = mount({
+      completionTarget: { workerId: 'w-1', agentId: 'a-1', workingDir: '/repo' },
+    })
+    const pm = await editorReady()
+    const pasteText = (text: string) => {
+      pm.focus()
+      const event = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(event, 'clipboardData', {
+        value: {
+          getData: (mime: string) => (mime === 'text/plain' ? text : ''),
+          items: [],
+          files: [],
+          types: ['text/plain'],
+        },
+      })
+      pm.dispatchEvent(event)
+    }
+
+    // Leading `/` stays closed and never fetches skills.
+    pasteText('/ver')
+    await Promise.resolve()
+    expect(screen.queryByRole('option')).toBeNull()
+    expect(listCommandsRpc).not.toHaveBeenCalled()
+
+    // `@` opens mentions and Escape closes completion without closing SetGoalDialog.
+    pasteText('x @Rel')
+    expect(await screen.findByRole('option', { name: /Release Criteria/ })).toBeInTheDocument()
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    pm.dispatchEvent(esc)
+    expect(esc.defaultPrevented).toBe(true)
+    expect(onClose).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+    // `@skill:`, `:`, and `&` all open options.
+    pasteText('x @skill:ver')
+    expect(await screen.findByRole('option', { name: /\/verify-all/ })).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith('w-1', expect.objectContaining({
+      target: { case: 'agentId', value: 'a-1' },
+    }))
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+    pasteText('x :sm')
+    expect(await screen.findByRole('option', { name: /:smile:/ })).toBeInTheDocument()
+    pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+    pasteText('x &mid')
+    expect(await screen.findByRole('option', { name: /&middot;/ })).toBeInTheDocument()
   })
 })

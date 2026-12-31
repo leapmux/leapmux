@@ -76,9 +76,9 @@ func (a *Agent) refreshSkillsInBackground() {
 
 func (a *Agent) ensureSkillsLoaded() {
 	a.stateMu.Lock()
-	ready := a.liveCommandsReady
+	attempted := a.liveCommandsReady || a.skillsAttempted
 	a.stateMu.Unlock()
-	if ready || a.connection == nil || a.IsStopped() {
+	if attempted || a.connection == nil || a.IsStopped() {
 		return
 	}
 	a.refreshSkillsCatalog()
@@ -96,7 +96,7 @@ func (a *Agent) refreshSkillsCatalog() {
 	if err != nil {
 		slog.Debug("muse skill/list unavailable", "agent_id", a.AgentID(), "error", err)
 		a.stateMu.Lock()
-		a.liveCommandsReady = true
+		a.skillsAttempted = true
 		a.stateMu.Unlock()
 		return
 	}
@@ -115,6 +115,7 @@ func (a *Agent) replaceLiveSkills(entries []agent.CommandEntry) {
 	changed := !a.liveCommandsReady || !museCommandsEqual(a.liveCommands, entries)
 	a.liveCommands = agent.CloneCommands(entries)
 	a.liveCommandsReady = true
+	a.skillsAttempted = true
 	if changed {
 		a.liveCommandsRev++
 	}

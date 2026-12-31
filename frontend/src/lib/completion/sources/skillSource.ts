@@ -32,6 +32,38 @@ let listCommandsRpc: ListCommandsRpc = (workerId, req, opts) =>
 
 const catalogCache = new Map<string, CachedSkillCatalog>()
 const inFlightRequests = new Map<string, Promise<CachedSkillCatalog>>()
+let globalResetGeneration = 0
+const workerInvalidationGenerations = new Map<string, number>()
+const keyInvalidationGenerations = new Map<string, number>()
+
+function createAbortError(): Error {
+  return typeof DOMException !== 'undefined'
+    ? new DOMException('Aborted', 'AbortError')
+    : Object.assign(new Error('Aborted'), { name: 'AbortError' })
+}
+
+function raceWithAbortSignal<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal)
+    return promise
+  if (signal.aborted)
+    return Promise.reject(signal.reason ?? createAbortError())
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? createAbortError())
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort)
+        resolve(value)
+      },
+      (err: unknown) => {
+        signal.removeEventListener('abort', onAbort)
+        reject(err)
+      },
+    )
+  })
+}
 
 function cacheKeyForTarget(target: CompletionTargetContext): string | null {
   if (!target.workerId)
@@ -102,10 +134,12 @@ export function invalidateAgentCommandsCache(workerId: string, agentId: string):
     return
   if (agentId) {
     const key = `live:${workerId}:${agentId}`
+    keyInvalidationGenerations.set(key, (keyInvalidationGenerations.get(key) ?? 0) + 1)
     catalogCache.delete(key)
     inFlightRequests.delete(key)
     return
   }
+  workerInvalidationGenerations.set(workerId, (workerInvalidationGenerations.get(workerId) ?? 0) + 1)
   for (const key of [...catalogCache.keys()]) {
     if (key.startsWith(`live:${workerId}:`) || key.startsWith(`draft:${workerId}:`))
       catalogCache.delete(key)
@@ -117,6 +151,9 @@ export function invalidateAgentCommandsCache(workerId: string, agentId: string):
 }
 
 export function resetSkillSourceCacheForTests(rpcOverride?: ListCommandsRpc): void {
+  globalResetGeneration++
+  workerInvalidationGenerations.clear()
+  keyInvalidationGenerations.clear()
   catalogCache.clear()
   inFlightRequests.clear()
   listCommandsRpc = rpcOverride ?? ((workerId, req, opts) => workerAgent.listAgentCommands(workerId, req, opts))
@@ -158,8 +195,14 @@ export async function loadAgentCommands(
     }
   }
 
+  if (opts?.signal?.aborted)
+    throw opts.signal.reason ?? createAbortError()
+
   let pending = opts?.forceRefresh ? undefined : inFlightRequests.get(key)
   if (!pending) {
+    if (opts?.forceRefresh)
+      keyInvalidationGenerations.set(key, (keyInvalidationGenerations.get(key) ?? 0) + 1)
+
     const req = create(ListAgentCommandsRequestSchema, {
       target: target.agentId && !target.isDraft
         ? { case: 'agentId', value: target.agentId }
@@ -174,7 +217,13 @@ export async function loadAgentCommands(
       forceRefresh: Boolean(opts?.forceRefresh),
     })
     const workerId = target.workerId
-    pending = listCommandsRpc(workerId, req, opts?.signal ? { signal: opts.signal } : undefined).then((resp) => {
+    const startGlobalGen = globalResetGeneration
+    const startWorkerGen = workerInvalidationGenerations.get(workerId) ?? 0
+    const startKeyGen = keyInvalidationGenerations.get(key) ?? 0
+
+    // Do not bind the shared in-flight RPC to any single caller's AbortSignal;
+    // each caller races `pending` against its own signal below.
+    pending = listCommandsRpc(workerId, req).then((resp) => {
       const entry: CachedSkillCatalog = {
         commands: resp.commands,
         origin: resp.origin,
@@ -182,7 +231,11 @@ export async function loadAgentCommands(
         revision: resp.revision,
         fetchedAt: Date.now(),
       }
-      catalogCache.set(key, entry)
+      const isStillCurrent = globalResetGeneration === startGlobalGen
+        && (workerInvalidationGenerations.get(workerId) ?? 0) === startWorkerGen
+        && (keyInvalidationGenerations.get(key) ?? 0) === startKeyGen
+      if (isStillCurrent)
+        catalogCache.set(key, entry)
       return entry
     }).finally(() => {
       if (inFlightRequests.get(key) === pending)
@@ -191,7 +244,7 @@ export async function loadAgentCommands(
     inFlightRequests.set(key, pending)
   }
 
-  const resolved = await pending
+  const resolved = await raceWithAbortSignal(pending, opts?.signal)
   return {
     ...resolved,
     commands: mergeClientBuiltins(resolved.commands, target),
@@ -234,6 +287,8 @@ export async function resolveSkillCompletions(
     catalog = await loadAgentCommands(target, signal ? { signal } : undefined)
   }
   catch {
+    if (signal?.aborted)
+      return { items: [] }
     const stale = peekCachedAgentCommands(target)
     if (!stale) {
       return {

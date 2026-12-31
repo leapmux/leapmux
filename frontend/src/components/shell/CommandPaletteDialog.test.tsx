@@ -10,18 +10,22 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentCommandAvailability, AgentCommandKind, AgentCommandOrigin, AgentCommandSchema, AgentCommandSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentCommandAvailability, AgentCommandKind, AgentCommandOrigin, AgentCommandSchema, AgentCommandSource, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitFileStatusEntrySchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { MemoryEntryViewSchema } from '~/generated/proto/leapmux/v1/memory_pb'
 import { registerCommand, resetCommands } from '~/lib/shortcuts/commands'
 import { resetContext, setContext } from '~/lib/shortcuts/context'
+import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { prependToAgentEditor, registerEditorRef, unregisterEditorRef } from '~/stores/editorRef.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { levels } from '~/test-support/fakeMemoryWorker'
 import { fakeTitleOf, titledWorkspace } from '~/test-support/workspaceTitles'
-import { paletteContent } from './commandPalette'
+import { agentCommandsToPaletteSkills, paletteContent, skillTargetToCompletionContext } from './commandPalette'
 import { CommandPaletteDialog } from './CommandPaletteDialog'
+import { canFastPathRunPaletteSkillWith, preparePaletteSkillWith, resolvePaletteSkillTargetsWith, runPaletteSkillWith } from './paletteSkillPolicy'
+import { createShellMentionActivator } from './shellMentionActivation'
 
 function agent(id: string, title: string, workspaceId = 'ws-1', fields: Partial<AgentTab> = {}): AgentTab {
   return { type: TabType.AGENT, id, title, workspaceId, workerId: 'w1', ...fields }
@@ -666,5 +670,495 @@ describe('skills, prefix modes, and execution policy', () => {
     expect(onRun).toHaveBeenCalledOnce()
     expect(onRun.mock.calls[0]?.[0].label).toBe('/review')
     expect(onPrepare).not.toHaveBeenCalled()
+  })
+
+  it('shows inline Mod+Enter hint beside Enter Prepare, dispatches on Run button click, and disables TRUST_REQUIRED skills', () => {
+    const onPrepare = vi.fn()
+    const onRun = vi.fn()
+    render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        initialSkills={skillsA}
+        canFastPathRunSkill={() => false}
+        onPrepareSkill={onPrepare}
+        onRunSkill={onRun}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+
+    const search = screen.getByTestId('command-palette-search')
+    fireEvent.input(search, { target: { value: '/' } })
+
+    const untrustedRow = screen.getByRole('menuitemradio', { name: /\/untrusted/ })
+    expect(untrustedRow).toBeDisabled()
+    fireEvent.click(untrustedRow)
+    expect(onPrepare).not.toHaveBeenCalled()
+    expect(onRun).not.toHaveBeenCalled()
+
+    fireEvent.input(search, { target: { value: '/review' } })
+    const preview = screen.getByTestId('command-palette-skill-preview')
+    const modEnterLabel = formatShortcut('$mod+Enter')
+    expect(preview).toHaveTextContent(`EnterPrepare`)
+    expect(preview).toHaveTextContent(`${modEnterLabel}Run`)
+
+    const runButton = screen.getByTestId('command-palette-run-skill')
+    expect(runButton).toBeEnabled()
+    fireEvent.click(runButton)
+    expect(onRun).toHaveBeenCalledOnce()
+    expect(onRun.mock.calls[0]?.[0].label).toBe('/review')
+    expect(onPrepare).not.toHaveBeenCalled()
+  })
+
+  it('omits /btw on drafts and prepares on Enter vs runs on Mod+Enter/Run for live agents', () => {
+    const btwCommand = create(AgentCommandSchema, {
+      name: 'btw',
+      description: 'Ask a read-only side question without interrupting the current turn',
+      argumentHint: '[question]',
+      kind: AgentCommandKind.COMMAND,
+      source: AgentCommandSource.LEAPMUX,
+      sourceLabel: 'LeapMux',
+      leadingText: '/btw ',
+      availability: AgentCommandAvailability.AVAILABLE,
+      userInvocable: true,
+      fastPathBuiltin: false,
+    })
+    const draftTarget: PaletteSkillTarget = {
+      id: 'draft:d1',
+      kind: 'draft-tab',
+      draftId: 'd1',
+      workerId: 'w1',
+      title: 'New Agent (Draft)',
+    }
+    expect(skillTargetToCompletionContext(draftTarget).allowClientBuiltins).toBe(false)
+    expect(skillTargetToCompletionContext(targetA).allowClientBuiltins).toBe(true)
+    expect(skillTargetToCompletionContext(targetA).supportsSideQuestion).toBe(true)
+
+    const onPrepare = vi.fn()
+    const onRun = vi.fn()
+    const { unmount } = render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        initialSkills={[btwCommand]}
+        canFastPathRunSkill={() => true}
+        onPrepareSkill={onPrepare}
+        onRunSkill={onRun}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+    const search = screen.getByTestId('command-palette-search')
+    fireEvent.input(search, { target: { value: '/btw' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(onPrepare).toHaveBeenCalledOnce()
+    expect(onRun).not.toHaveBeenCalled()
+    unmount()
+
+    onPrepare.mockClear()
+    render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        initialSkills={[btwCommand]}
+        canFastPathRunSkill={() => false}
+        onPrepareSkill={onPrepare}
+        onRunSkill={onRun}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+    const search2 = screen.getByTestId('command-palette-search')
+    fireEvent.input(search2, { target: { value: '/btw' } })
+    fireEvent.click(screen.getByTestId('command-palette-run-skill'))
+    expect(onRun).toHaveBeenCalledOnce()
+    expect(onPrepare).not.toHaveBeenCalled()
+  })
+
+  it('invokes loadSkills at most once and renders empty state when entering / mode on a target with zero skills', async () => {
+    // 1. Uncached target resolving 0 skills on mount must not re-fetch or loop when typing `/`.
+    let callsA = 0
+    const loadSkillsA = vi.fn(async () => {
+      callsA++
+      if (callsA > 10)
+        throw new Error('infinite reactive loop in CommandPaletteDialog')
+      return { commands: [], origin: AgentCommandOrigin.LIVE }
+    })
+    const { unmount } = render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        loadSkills={loadSkillsA}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+
+    await vi.waitFor(() => expect(loadSkillsA).toHaveBeenCalledTimes(1))
+    const searchA = screen.getByTestId('command-palette-search')
+    fireEvent.input(searchA, { target: { value: '/' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    expect(loadSkillsA).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('No skills available for this target')).toBeVisible()
+
+    // Typing further in `/` mode or leaving and re-entering `/` does not re-fetch.
+    fireEvent.input(searchA, { target: { value: '/foo' } })
+    fireEvent.input(searchA, { target: { value: '' } })
+    fireEvent.input(searchA, { target: { value: '/' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(loadSkillsA).toHaveBeenCalledTimes(1)
+    unmount()
+
+    // 2. Target with empty `initialSkills` performs at most one fetch on entering `/` and never loops.
+    let callsB = 0
+    const loadSkillsB = vi.fn(async () => {
+      callsB++
+      if (callsB > 10)
+        throw new Error('infinite reactive loop in CommandPaletteDialog')
+      return { commands: [], origin: AgentCommandOrigin.LIVE }
+    })
+    render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetB}
+        initialSkills={[]}
+        loadSkills={loadSkillsB}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+
+    expect(loadSkillsB).not.toHaveBeenCalled()
+    const searchB = screen.getByTestId('command-palette-search')
+    fireEvent.input(searchB, { target: { value: '/' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    expect(loadSkillsB).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('No skills available for this target')).toBeVisible()
+
+    fireEvent.input(searchB, { target: { value: '' } })
+    fireEvent.input(searchB, { target: { value: '/' } })
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(loadSkillsB).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('palette skill execution policy and target resolution', () => {
+  const [compactSkill, reviewSkill] = agentCommandsToPaletteSkills([
+    create(AgentCommandSchema, {
+      name: 'compact',
+      description: 'Compact conversation history',
+      kind: AgentCommandKind.COMMAND,
+      source: AgentCommandSource.BUILTIN,
+      sourceLabel: 'Built-in',
+      leadingText: '/compact ',
+      availability: AgentCommandAvailability.AVAILABLE,
+      userInvocable: true,
+      fastPathBuiltin: true,
+    }),
+    create(AgentCommandSchema, {
+      name: 'review',
+      description: 'Review current changes',
+      kind: AgentCommandKind.SKILL,
+      source: AgentCommandSource.PROJECT,
+      sourceLabel: 'Project',
+      leadingText: '/review ',
+      availability: AgentCommandAvailability.AVAILABLE,
+      userInvocable: true,
+      fastPathBuiltin: false,
+    }),
+  ])
+  const [btwSkill] = agentCommandsToPaletteSkills([
+    create(AgentCommandSchema, {
+      name: 'btw',
+      description: 'Ask a read-only side question',
+      argumentHint: '[question]',
+      kind: AgentCommandKind.COMMAND,
+      source: AgentCommandSource.LEAPMUX,
+      sourceLabel: 'LeapMux',
+      leadingText: '/btw ',
+      availability: AgentCommandAvailability.AVAILABLE,
+      userInvocable: true,
+      fastPathBuiltin: false,
+    }),
+  ])
+
+  const activeTarget: PaletteSkillTarget = {
+    id: 'agent:a1',
+    kind: 'active-agent',
+    agentId: 'a1',
+    workerId: 'w1',
+    title: 'Primary',
+    idle: true,
+    supportsSideQuestion: true,
+  }
+
+  it('enforces all fast-path Enter preconditions for built-ins', () => {
+    const baseEditor = {
+      get: () => '',
+      set: vi.fn(),
+      focus: vi.fn(),
+      insert: vi.fn(),
+      composerMode: () => 'message' as const,
+      writable: () => true,
+    }
+    const baseDeps = {
+      getEditorRef: () => baseEditor,
+      getAttachmentCount: () => 0,
+      hasPendingAttachmentReads: () => false,
+      hasPendingControlRequests: () => false,
+    }
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, baseDeps)).toBe(true)
+    expect(canFastPathRunPaletteSkillWith(reviewSkill!, activeTarget, baseDeps)).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, { ...activeTarget, idle: false }, baseDeps)).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, { ...activeTarget, kind: 'mru-agent' }, baseDeps)).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, getEditorRef: () => ({ ...baseEditor, get: () => 'draft' }) })).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, getEditorRef: () => ({ ...baseEditor, composerMode: () => 'control' }) })).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, getEditorRef: () => ({ ...baseEditor, composerMode: () => 'queue-edit' }) })).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, getAttachmentCount: () => 1 })).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, hasPendingAttachmentReads: () => true })).toBe(false)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, hasPendingControlRequests: () => true })).toBe(false)
+  })
+
+  it('excludes non-writable subagents and read-only editors from Change… targets', () => {
+    const writableRoot = agent('root-1', 'Root Agent', 'ws-1', { agentProvider: AgentProvider.CLAUDE_CODE })
+    const steerableSubagent = agent('sub-rw', 'Steerable Subagent', 'ws-1', {
+      parentAgentId: 'root-1',
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      acceptsMessages: true,
+    })
+    const readOnlySubagent = agent('sub-ro', 'Read-only Subagent', 'ws-1', {
+      parentAgentId: 'root-1',
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      acceptsMessages: false,
+    })
+    const readOnlyMounted = agent('root-ro', 'Read-only Mounted', 'ws-1', { agentProvider: AgentProvider.CLAUDE_CODE })
+
+    const resolved = resolvePaletteSkillTargetsWith({
+      activeWorkspaceId: () => 'ws-1',
+      isWorkspaceArchived: () => false,
+      activeDraft: () => undefined,
+      activeTab: () => writableRoot,
+      resolveSelectionDestination: () => ({ agentId: writableRoot.id }),
+      getAgentTab: id => [writableRoot, steerableSubagent, readOnlySubagent, readOnlyMounted].find(t => t.id === id),
+      workspaceTabs: () => [writableRoot, steerableSubagent, readOnlySubagent, readOnlyMounted],
+      agentActivity: () => AgentActivityState.IDLE,
+      isWorkerOnline: () => true,
+      workerName: () => 'local',
+      firstOnlineWorkerId: () => 'w1',
+      defaultProvider: () => AgentProvider.CLAUDE_CODE,
+      focusedCheckoutDir: () => '/repo',
+      getEditorRef: id => id === readOnlyMounted.id
+        ? { get: () => '', set: vi.fn(), focus: vi.fn(), insert: vi.fn(), writable: () => false }
+        : undefined,
+    })
+
+    expect(resolved.available.map(t => t.id)).toEqual(['agent:root-1', 'agent:sub-rw'])
+  })
+
+  it('never mutates a pending control-prompt composer on an unmounted mru-agent tab and guards delayed mounts', () => {
+    const mruTab = agent('mru-ctrl', 'MRU Agent', 'ws-1')
+    const mruTarget: PaletteSkillTarget = {
+      id: 'agent:mru-ctrl',
+      kind: 'mru-agent',
+      agentId: 'mru-ctrl',
+      workerId: 'w1',
+      title: 'MRU Agent',
+      idle: false,
+    }
+    const showInfoToast = vi.fn()
+    const revealTab = vi.fn()
+    const prependSpy = vi.fn(prependToAgentEditor)
+
+    // Case 1: Unmounted with an already-known pending control request -> refused immediately with notice, never queued.
+    preparePaletteSkillWith(reviewSkill!, mruTarget, {
+      getEditorRef: () => undefined,
+      hasPendingControlRequests: () => true,
+      getAgentTab: () => mruTab,
+      revealTab,
+      prependToAgentEditor: prependSpy,
+      prependDraftPrompt: vi.fn(),
+      openNewDraft: vi.fn(),
+      showInfoToast,
+    })
+    expect(prependSpy).not.toHaveBeenCalled()
+    expect(revealTab).not.toHaveBeenCalled()
+    expect(showInfoToast).toHaveBeenCalledOnce()
+
+    // Case 2: Unmounted with no control request yet, but mounts in 'control' mode -> queued insert is dropped on mount without mutating.
+    showInfoToast.mockClear()
+    const mruTab2 = agent('mru-delayed', 'MRU Delayed', 'ws-1')
+    const mruTarget2: PaletteSkillTarget = { ...mruTarget, id: 'agent:mru-delayed', agentId: 'mru-delayed' }
+    const setMock = vi.fn()
+    const prependMock = vi.fn()
+    let registeredRef: { composerMode: () => 'control' } | undefined
+    preparePaletteSkillWith(reviewSkill!, mruTarget2, {
+      getEditorRef: () => registeredRef as never,
+      hasPendingControlRequests: () => false,
+      getAgentTab: () => mruTab2,
+      revealTab: () => {
+        registeredRef = { composerMode: () => 'control' }
+        const release = registerEditorRef('mru-delayed', {
+          get: () => 'answer text',
+          set: setMock,
+          focus: vi.fn(),
+          insert: vi.fn(),
+          prepend: prependMock,
+          composerMode: () => 'control',
+          writable: () => true,
+        })
+        release()
+      },
+      prependToAgentEditor,
+      prependDraftPrompt: vi.fn(),
+      openNewDraft: vi.fn(),
+      showInfoToast,
+    })
+    unregisterEditorRef('mru-delayed')
+    expect(setMock).not.toHaveBeenCalled()
+    expect(prependMock).not.toHaveBeenCalled()
+    expect(showInfoToast).toHaveBeenCalledOnce()
+  })
+
+  it('opens side question for /btw without calling sendAgentInput and catches sendAgentInput rejections with a warning toast', async () => {
+    const openSideQuestion = vi.fn(() => true)
+    const sendAgentInput = vi.fn(async () => {})
+    const showWarnToast = vi.fn()
+    const showInfoToast = vi.fn()
+
+    runPaletteSkillWith(btwSkill!, activeTarget, {
+      getEditorRef: () => ({ get: () => '', set: vi.fn(), focus: vi.fn(), insert: vi.fn(), composerMode: () => 'message', writable: () => true }),
+      hasPendingControlRequests: () => false,
+      getAgentTab: () => agent('a1', 'Primary'),
+      revealTab: vi.fn(),
+      openAgentSideQuestion: openSideQuestion,
+      sendAgentInput,
+      showInfoToast,
+      showWarnToast,
+    })
+    expect(openSideQuestion).toHaveBeenCalledExactlyOnceWith('a1', '')
+    expect(sendAgentInput).not.toHaveBeenCalled()
+
+    const boom = new Error('worker offline')
+    sendAgentInput.mockRejectedValueOnce(boom)
+    runPaletteSkillWith(reviewSkill!, activeTarget, {
+      getEditorRef: () => undefined,
+      hasPendingControlRequests: () => false,
+      getAgentTab: () => agent('a1', 'Primary'),
+      revealTab: vi.fn(),
+      openAgentSideQuestion: openSideQuestion,
+      sendAgentInput,
+      showInfoToast,
+      showWarnToast,
+    })
+    await Promise.resolve()
+    expect(sendAgentInput).toHaveBeenCalledWith({
+      agentId: 'a1',
+      workerId: 'w1',
+      message: '/review',
+      mode: 'queue',
+    })
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Could not run /review', boom)
+  })
+})
+
+describe('activateMentionInShell', () => {
+  it('reveals Workers section for worker mentions, opens role mentions by level, and routes worker-qualified file/dir mentions through localLinkActivator', () => {
+    const revealWorkersSection = vi.fn()
+    const openMemory = vi.fn()
+    const activateLocalLink = vi.fn()
+    const activate = createShellMentionActivator({
+      findLiveTab: () => undefined,
+      revealTab: vi.fn(),
+      selectWorkspace: vi.fn(),
+      revealWorkersSection,
+      openMemory,
+      openAutomation: vi.fn(),
+      activeTabWorkerId: () => 'w1',
+      activeWorkspaceId: () => 'ws-1',
+      openArtifact: vi.fn(),
+      openArtifactGroup: vi.fn(),
+      activateLocalLink,
+      workerHomeDir: () => '/home/dev',
+      workerFlavor: () => 'posix',
+    })
+    const anchorEl = document.createElement('span')
+
+    activate({
+      mention: { kind: 'worker', id: 'w1', params: {} },
+      href: 'leapmux:worker/w1',
+      label: 'local',
+      anchorEl,
+    })
+    expect(revealWorkersSection).toHaveBeenCalledOnce()
+
+    activate({
+      mention: { kind: 'role', id: 'reviewer', params: {} },
+      href: 'leapmux:role/reviewer',
+      label: 'Reviewer',
+      anchorEl,
+    })
+    expect(openMemory).toHaveBeenCalledExactlyOnceWith({ level: 'role:reviewer' })
+
+    activate({
+      mention: { kind: 'memory', id: 'mem-1', params: {} },
+      href: 'leapmux:memory/mem-1',
+      label: 'Retry Policy',
+      anchorEl,
+    })
+    expect(openMemory).toHaveBeenLastCalledWith({ entryId: 'mem-1' })
+
+    activate({
+      mention: { kind: 'dir', id: 'src/components', params: { worker: 'w1', dir: '/repo' } },
+      href: 'leapmux:dir/src/components,worker=w1,dir=/repo',
+      label: 'src/components',
+      anchorEl,
+    })
+    expect(activateLocalLink).toHaveBeenCalledExactlyOnceWith('src/components', {
+      workerId: 'w1',
+      baseDir: '/repo',
+      workingDir: '/repo',
+      homeDir: '/home/dev',
+      flavor: 'posix',
+    })
+
+    activate({
+      mention: { kind: 'file', id: 'src/retry.ts', params: { worker: 'w1', dir: '/repo' } },
+      href: 'leapmux:file/src/retry.ts,worker=w1,dir=/repo',
+      label: 'src/retry.ts',
+      anchorEl,
+    })
+    expect(activateLocalLink).toHaveBeenLastCalledWith('src/retry.ts', {
+      workerId: 'w1',
+      baseDir: '/repo',
+      workingDir: '/repo',
+      homeDir: '/home/dev',
+      flavor: 'posix',
+    })
+
+    // Relative same-checkout file mention without `worker=` falls back to localLinks.onActivate.
+    const onActivate = vi.fn()
+    activate({
+      mention: { kind: 'file', id: 'src/local.ts', params: {} },
+      href: 'leapmux:file/src/local.ts',
+      label: 'src/local.ts',
+      anchorEl,
+      localLinks: {
+        workerId: 'w1',
+        baseDir: '/repo',
+        workingDir: '/repo',
+        homeDir: '/home/dev',
+        flavor: 'posix',
+        onActivate,
+      },
+    })
+    expect(onActivate).toHaveBeenCalledExactlyOnceWith('src/local.ts', { workingDir: undefined })
   })
 })

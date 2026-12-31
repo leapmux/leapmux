@@ -47,6 +47,7 @@ import {
 import { levelKey, USER_LEVEL } from './levelKeys'
 import * as memoryStyles from './memory.css'
 import { createMemoryNames, LEVEL_GROUPS, machineName } from './memoryNames'
+import { resolveMemoryCompletionTarget } from './MemoryTextEditor'
 
 const FILE = 'file'
 const { BOTH_CHANGED, SAVED, TOO_LONG, UNREADABLE } = MemoryImportState
@@ -80,7 +81,7 @@ const ImportItemTextField: Component<{
       ? undefined
       : {
           triggers: ['mention', 'emoji', 'character'],
-          getTarget: () => ({ workerId: fieldProps.workerId() }),
+          getTarget: () => resolveMemoryCompletionTarget({ workerId: fieldProps.workerId() }, undefined),
           prioritizeDurableMentions: true,
           placement: 'below',
         }),

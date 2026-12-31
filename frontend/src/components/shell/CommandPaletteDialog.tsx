@@ -85,21 +85,26 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
   const [highlightedOption, setHighlightedOption] = createSignal<SelectMenuOption | undefined>(undefined)
   let search: HTMLInputElement | undefined
   let loadedTargetId: string | undefined = untrack(() => (props.initialSkills !== undefined ? props.initialSkillTarget?.id : undefined))
+  let fetchedTargetId: string | undefined
 
   const parsedQuery = createMemo(() => parsePaletteQuery(query()))
+  const inSkillMode = createMemo(() => parsedQuery().mode === 'skills')
 
   // Load skills for the active target on mount (when uncached), on target switch via Change…,
-  // or when the user enters `/` skill mode.
+  // or once when entering `/` skill mode if only an empty prefetched list was provided.
   createEffect(() => {
     const target = activeTarget()
-    const inSkillMode = parsedQuery().mode === 'skills'
     if (!target) {
       setSkillCommands([])
       setSkillsLoading(false)
       return
     }
-    if (loadedTargetId === target.id && (!inSkillMode || skillCommands().length > 0))
+    if (fetchedTargetId === target.id)
       return
+    if (loadedTargetId === target.id) {
+      if (untrack(skillCommands).length > 0 || !inSkillMode())
+        return
+    }
 
     const abort = new AbortController()
     onCleanup(() => abort.abort())
@@ -111,13 +116,16 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
         if (abort.signal.aborted)
           return
         loadedTargetId = target.id
+        fetchedTargetId = target.id
         setSkillCommands(res.commands)
         setSkillOrigin(res.origin)
         setSkillsLoading(false)
       },
       () => {
-        if (!abort.signal.aborted)
+        if (!abort.signal.aborted) {
+          fetchedTargetId = target.id
           setSkillsLoading(false)
+        }
       },
     )
   })
@@ -395,6 +403,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
                             onClick={() => {
                               if (candidate.id !== target().id) {
                                 loadedTargetId = undefined
+                                fetchedTargetId = undefined
                                 setSkillCommands([])
                                 setActiveTarget(candidate)
                               }
@@ -443,6 +452,12 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
                         <kbd>Enter</kbd>
                         <span>{isFastPath() ? 'Run' : 'Prepare'}</span>
                       </span>
+                      <Show when={runState().allowed}>
+                        <span class={styles.previewKeyHint} data-testid="command-palette-run-key-hint">
+                          <kbd>{modEnterLabel}</kbd>
+                          <span>Run</span>
+                        </span>
+                      </Show>
                       <Tooltip text={runState().allowed ? `Run immediately (${modEnterLabel})` : runState().reason}>
                         <button
                           type="button"

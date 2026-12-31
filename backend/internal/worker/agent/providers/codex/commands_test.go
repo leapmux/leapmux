@@ -59,3 +59,55 @@ func TestCodexSkillTriggersFormattingAndSteeringGate(t *testing.T) {
 	assert.Equal(t, "$review-pr ", parsed[0].LeadingText)
 	assert.Equal(t, "$review-pr", parsed[0].InlineText)
 }
+
+func TestCodexReadSkillsCatalogNotifyAndMethodNotFoundTolerance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("captures skills/list into LiveCommands and notifies sink only on change", func(t *testing.T) {
+		t.Parallel()
+		a, sink, requests := newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
+			if method == codexMethodSkillsList {
+				return agenttest.RPCReply{Result: json.RawMessage(`{
+					"data": [{
+						"cwd": "/repo",
+						"skills": [
+							{"name": "review-pr", "description": "Review PR", "path": "/repo/.codex/skills/review-pr/SKILL.md", "scope": "repo", "enabled": true}
+						]
+					}]
+				}`)}
+			}
+			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)}
+		})
+		a.workingDir = "/repo"
+
+		a.readSkillsCatalog()
+		live, ready, rev := a.LiveCommands(context.Background())
+		require.True(t, ready)
+		assert.Equal(t, uint64(1), rev)
+		require.Len(t, live, 1)
+		assert.Equal(t, "review-pr", live[0].Name)
+		assert.Equal(t, "$review-pr ", live[0].LeadingText)
+		require.Len(t, sink.CommandUpdates(), 1)
+		require.Len(t, methodRequests(requests(), codexMethodSkillsList), 1)
+
+		// Second read with identical payload does not fire duplicate NotifyCommandsChanged.
+		a.readSkillsCatalog()
+		_, _, rev2 := a.LiveCommands(context.Background())
+		assert.Equal(t, uint64(1), rev2)
+		assert.Len(t, sink.CommandUpdates(), 1)
+	})
+
+	t.Run("MethodNotFound on skills/list is tolerated cleanly", func(t *testing.T) {
+		t.Parallel()
+		a, sink, _ := newCodexAgentForRPC(t, func(method string) agenttest.RPCReply {
+			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32601,"message":"Method not found"}`)}
+		})
+		a.workingDir = "/repo"
+
+		a.readSkillsCatalog()
+		live, ready, _ := a.LiveCommands(context.Background())
+		assert.False(t, ready)
+		assert.Empty(t, live)
+		assert.Empty(t, sink.CommandUpdates())
+	})
+}

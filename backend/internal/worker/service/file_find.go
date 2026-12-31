@@ -61,11 +61,12 @@ type cachedRootIndex struct {
 }
 
 type filePathIndexCache struct {
-	clock  quartz.Clock
-	mu     sync.Mutex
-	clockN uint64
-	roots  map[string]*cachedRootIndex
-	group  singleflight.Group
+	clock   quartz.Clock
+	mu      sync.Mutex
+	clockN  uint64
+	roots   map[string]*cachedRootIndex
+	group   singleflight.Group
+	buildFn func(ctx context.Context, root string) (*cachedRootIndex, error)
 }
 
 func newFilePathIndexCache(clock quartz.Clock) *filePathIndexCache {
@@ -171,9 +172,14 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 		return
 	}
 
-	roots := []string{primaryRoot}
+	type rootSpec struct {
+		rootIndex uint32
+		path      string
+	}
+	roots := []rootSpec{{rootIndex: 0, path: primaryRoot}}
+	rootPaths := []string{primaryRoot}
 	seenRoots := map[string]struct{}{primaryRoot: {}}
-	for _, extra := range r.GetAdditionalRoots() {
+	for idx, extra := range r.GetAdditionalRoots() {
 		if len(roots)-1 >= findFilesMaxExtraRoots {
 			break
 		}
@@ -194,7 +200,8 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 			continue
 		}
 		seenRoots[resolved] = struct{}{}
-		roots = append(roots, resolved)
+		roots = append(roots, rootSpec{rootIndex: uint32(idx + 1), path: resolved})
+		rootPaths = append(rootPaths, resolved)
 	}
 
 	limit := int(r.GetLimit())
@@ -205,8 +212,8 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 		limit = maxFindFilesLimit
 	}
 
-	openSet := normalizeBoostPathSet(r.GetOpenPaths(), roots)
-	changedSet := normalizeBoostPathSet(r.GetChangedPaths(), roots)
+	openSet := normalizeBoostPathSet(r.GetOpenPaths(), rootPaths)
+	changedSet := normalizeBoostPathSet(r.GetChangedPaths(), rootPaths)
 
 	query := strings.TrimSpace(r.GetQuery())
 	includeDirs := r.GetIncludeDirs()
@@ -223,15 +230,15 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 		anyTruncated bool
 		usedGitAny   bool
 	)
-	for i, root := range roots {
-		idx, idxErr := svc.loadRootFileIndex(ctx, cache, root)
+	for _, spec := range roots {
+		idx, idxErr := svc.loadRootFileIndex(ctx, cache, spec.path)
 		if idxErr != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			continue
 		}
-		indexedRoots = append(indexedRoots, rootResult{rootIndex: uint32(i), index: idx})
+		indexedRoots = append(indexedRoots, rootResult{rootIndex: spec.rootIndex, index: idx})
 		totalIndexed += uint32(len(idx.entries))
 		if idx.truncated {
 			anyTruncated = true
@@ -363,7 +370,15 @@ func (svc *Service) loadRootFileIndex(ctx context.Context, cache *filePathIndexC
 			return cached, nil
 		}
 		detached := context.WithoutCancel(ctx)
-		built, err := svc.buildRootFileIndex(detached, cache, root)
+		var (
+			built *cachedRootIndex
+			err   error
+		)
+		if cache.buildFn != nil {
+			built, err = cache.buildFn(detached, root)
+		} else {
+			built, err = svc.buildRootFileIndex(detached, cache, root)
+		}
 		if err != nil {
 			return nil, err
 		}

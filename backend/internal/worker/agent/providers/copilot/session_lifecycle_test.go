@@ -884,3 +884,28 @@ func TestCopilotAdditionalDirectoriesUseProtocolFourFilesystem(t *testing.T) {
 		require.Nil(t, newCopilotSessionConfig(agent.Options{}, "target", resume).Filesystem)
 	}
 }
+
+func TestCopilotStartLoadsLiveCommandsInBackground(t *testing.T) {
+	agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+		Binary: "copilot", HelperRun: "TestHelperCopilotNativeConnection",
+		WantEnv: "LEAPMUX_TEST_COPILOT_NATIVE",
+		Env: []string{
+			`LEAPMUX_TEST_COPILOT_COMMANDS_LIST={"commands":[{"name":"status","description":"Show status","allowDuringAgentExecution":true}]}`,
+		},
+	})
+	sink := &agenttest.Sink{}
+	provider, err := Start(t.Context(), agent.Options{
+		AgentID: "native-live-commands", WorkingDir: t.TempDir(), Shell: testutil.TestShell(),
+		APITimeout: 3 * time.Second,
+	}, agent.NewProviderServices(sink))
+	require.NoError(t, err)
+	t.Cleanup(func() { provider.Stop(); _ = provider.Wait() })
+
+	catalog, ok := provider.(agent.LiveCommandCatalog)
+	require.True(t, ok)
+	require.Eventually(t, func() bool {
+		entries, ready, _ := catalog.LiveCommands(t.Context())
+		return ready && len(entries) == 1 && entries[0].Name == "status" && entries[0].Steerable
+	}, 2*time.Second, 10*time.Millisecond)
+	require.NotEmpty(t, sink.CommandUpdates())
+}

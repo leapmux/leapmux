@@ -251,6 +251,14 @@ func TestListAgentCommands_CacheTTLModTimeForceRefreshAndWorkerSkillsInvalidatio
 	require.Empty(t, errs)
 	assert.Contains(t, commandNames(resp), "fourth-skill")
 
+	// Write a fifth skill while preserving the directory mtime so the TTL cache
+	// still serves the prior snapshot until UpdateWorkerSkills invalidates it.
+	writeTestSkill(t, skillsDir, "fifth-skill", "Fifth")
+	require.NoError(t, os.Chtimes(skillsDir, futureMod, futureMod))
+	resp, errs = callListAgentCommands(t, d, draftReq(false))
+	require.Empty(t, errs)
+	assert.NotContains(t, commandNames(resp), "fifth-skill", "cached before UpdateWorkerSkills when mtime unchanged")
+
 	// UpdateWorkerSkills invalidates cache and publishes worker-wide AgentCommandsRevisionLevel.
 	rec := startPrivateEventRecorder(t, svc, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_AGENTS)
 	_, code, updateErr := svc.updateWorkerSkills(t.Context(), &leapmuxv1.UpdateWorkerSkillsRequest{
@@ -266,6 +274,10 @@ func TestListAgentCommands_CacheTTLModTimeForceRefreshAndWorkerSkillsInvalidatio
 		}
 		return false
 	}, inputQueueWait, 10*time.Millisecond)
+
+	resp, errs = callListAgentCommands(t, d, draftReq(false))
+	require.Empty(t, errs)
+	assert.Contains(t, commandNames(resp), "fifth-skill", "UpdateWorkerSkills must invalidate the disk scan cache")
 }
 
 func TestNotifyCommandsChanged_PublishesRevisionRefreshesCanSteerAndGuardsRetiredSink(t *testing.T) {

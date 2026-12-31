@@ -44,6 +44,14 @@ export const editorMentionIcon = style({
   justifyContent: 'center',
 })
 
+export const editorMentionIconSvg = style({
+  width: '12px',
+  height: '12px',
+  flexShrink: 0,
+  display: 'block',
+  pointerEvents: 'none',
+})
+
 export const editorMentionLabel = style({
   maxWidth: '240px',
   overflow: 'hidden',

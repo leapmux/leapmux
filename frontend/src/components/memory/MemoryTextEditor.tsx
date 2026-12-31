@@ -1,12 +1,44 @@
 import type { Component } from 'solid-js'
+import type { LevelKey } from './levelKeys'
+import type { MemoryView } from './memoryView'
 import type { CompletionTargetContext } from '~/lib/completion/types'
-import { createSignal, createUniqueId } from 'solid-js'
+import { createSignal, createUniqueId, useContext } from 'solid-js'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { formatNumber } from '~/components/chat/rendererUtils'
 import { textLabel } from '~/components/common/textParts.css'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { utf8ByteLength } from '~/lib/validate'
 import { errorText } from '~/styles/shared.css'
+import { levelParts } from './levelKeys'
 import * as styles from './memory.css'
+import { MemoryViewContext } from './memoryView'
+
+/** Resolve completion target for memory editors, falling back to `MemoryViewContext` workerId. */
+export function resolveMemoryCompletionTarget(
+  explicit: CompletionTargetContext | undefined,
+  view: MemoryView | undefined,
+): CompletionTargetContext {
+  const workerId = explicit?.workerId ?? (view?.store?.workerId?.() || undefined)
+  return {
+    ...explicit,
+    workerId,
+    ...(workerId && !explicit?.agentId && explicit?.provider === undefined
+      ? { provider: AgentProvider.UNSPECIFIED }
+      : {}),
+  }
+}
+
+/** Build a completion target carrying Worker and level-derived workspace context for memory forms. */
+export function memoryLevelCompletionTarget(
+  level: LevelKey | undefined,
+  workerId: string | undefined,
+): CompletionTargetContext {
+  const parts = level ? levelParts(level) : undefined
+  return {
+    workerId: workerId || undefined,
+    workspaceId: parts?.kind === 'workspace' ? (parts.id || undefined) : undefined,
+  }
+}
 
 /** The editor starts with some lines, grows with its text, and then scrolls. */
 const MIN_HEIGHT_PX = 88
@@ -35,6 +67,7 @@ export interface MemoryTextEditorProps {
 
 /** The Markdown editor for an entry and for instructions. The label is above it, and the count of its bytes is below. */
 export const MemoryTextEditor: Component<MemoryTextEditorProps> = (props) => {
+  const view = useContext(MemoryViewContext)
   const ids = { label: createUniqueId(), size: createUniqueId() }
   const initialText = props.initialText
   const [size, setSize] = createSignal(utf8ByteLength(initialText))
@@ -50,7 +83,7 @@ export const MemoryTextEditor: Component<MemoryTextEditorProps> = (props) => {
         surface="memory"
         completion={{
           triggers: ['mention', 'emoji', 'character'],
-          getTarget: () => props.completionTarget?.() ?? {},
+          getTarget: () => resolveMemoryCompletionTarget(props.completionTarget?.(), view),
           prioritizeDurableMentions: true,
           placement: 'below',
         }}

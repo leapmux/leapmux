@@ -1,10 +1,13 @@
 import type { DialogPrompt } from '../model/controlPrompt'
 import type { ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
-import { fireEvent, render } from '@solidjs/testing-library'
-import { describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { showWarnToast } from '~/components/common/Toast'
 import { DialogAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
+import { setCompletionMentionsProviderForTests, setFindFilesRpcForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { ControlRequestActions } from '../ControlRequestBanner'
 import { DialogRequestActions, DialogRequestContent, dialogTimeoutHint } from './DialogRequestControl'
@@ -397,5 +400,84 @@ describe('a secret dialog', () => {
     first.unmount()
     const second = renderActions(secretDialog, answerState)
     expect((second.getByTestId('dialog-secret') as HTMLInputElement).value).toBe('hunter2')
+  })
+
+  describe('completion security boundaries', () => {
+    afterEach(() => {
+      resetSkillSourceCacheForTests()
+      setFindFilesRpcForTests(undefined)
+      setCompletionMentionsProviderForTests(undefined)
+    })
+
+    it('never attaches completion, triggers RPCs, or auto-replaces on SecretInput while enabling @, :, and & on non-secret dialog inputs and editors', async () => {
+      await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+      const listCommandsRpc = vi.fn()
+      const findFilesRpc = vi.fn()
+      resetSkillSourceCacheForTests(listCommandsRpc)
+      setFindFilesRpcForTests(findFilesRpc)
+      setCompletionMentionsProviderForTests(() => [
+        { kind: 'memory', id: 'mem_dlg', label: 'Deploy Policy' },
+      ])
+
+      // 1. SecretInput never attaches completion, triggers RPCs, or auto-replaces (masked or revealed).
+      const secretView = renderActions(secretDialog)
+      expect(secretView.queryByTestId('completion-popover')).toBeNull()
+      const secretInput = secretView.getByTestId('dialog-secret') as HTMLInputElement
+      for (const sample of ['@Dep', '@skill:dep', '@file:app', ':laugh:', '&middot;']) {
+        secretInput.value = sample
+        secretInput.setSelectionRange(sample.length, sample.length)
+        fireEvent.input(secretInput)
+        expect(secretInput.value).toBe(sample)
+        expect(screen.queryByRole('option')).toBeNull()
+      }
+      fireEvent.click(secretView.getByTestId('dialog-secret-reveal'))
+      secretInput.value = ':laugh:'
+      secretInput.setSelectionRange(7, 7)
+      fireEvent.input(secretInput)
+      expect(secretInput.value).toBe(':laugh:')
+      expect(listCommandsRpc).not.toHaveBeenCalled()
+      expect(findFilesRpc).not.toHaveBeenCalled()
+      secretView.unmount()
+
+      // 2. Non-secret `input` variant supports `@`, `:`, `&` and blocks `/`.
+      const inputView = renderActions({ title: 'Branch note', variant: 'input' })
+      const input = inputView.getByTestId('dialog-input') as HTMLInputElement
+      input.value = '/compact'
+      input.setSelectionRange(8, 8)
+      fireEvent.input(input)
+      expect(screen.queryByRole('option')).toBeNull()
+
+      input.value = 'See @Dep'
+      input.setSelectionRange(8, 8)
+      fireEvent.input(input)
+      expect(await screen.findByRole('option', { name: /Deploy Policy/ })).toBeInTheDocument()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      expect(input.value).toBe('See [Deploy Policy](leapmux:memory/mem_dlg) ')
+
+      input.value = ':laugh:'
+      input.setSelectionRange(7, 7)
+      fireEvent.input(input)
+      expect(input.value).toBe('😆')
+      input.value = '&middot;'
+      input.setSelectionRange(8, 8)
+      fireEvent.input(input)
+      expect(input.value).toBe('·')
+      inputView.unmount()
+
+      // 3. Non-secret `editor` variant supports `@`, `:`, `&` and blocks `/`.
+      const editorView = renderContent({ title: 'Commit message', variant: 'editor' })
+      const textarea = editorView.getByTestId('dialog-editor') as HTMLTextAreaElement
+      textarea.value = '/compact'
+      textarea.setSelectionRange(8, 8)
+      fireEvent.input(textarea)
+      expect(screen.queryByRole('option')).toBeNull()
+
+      textarea.value = 'Check @Dep'
+      textarea.setSelectionRange(10, 10)
+      fireEvent.input(textarea)
+      expect(await screen.findByRole('option', { name: /Deploy Policy/ })).toBeInTheDocument()
+      textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+      expect(textarea.value).toBe('Check [Deploy Policy](leapmux:memory/mem_dlg) ')
+    })
   })
 })

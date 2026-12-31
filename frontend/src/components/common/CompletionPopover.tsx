@@ -20,7 +20,7 @@ import Terminal from 'lucide-solid/icons/terminal'
 import Zap from 'lucide-solid/icons/zap'
 import { createEffect, For, onCleanup, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
-import { calcPopoverPosition } from '~/lib/popoverPosition'
+import { calcPopoverPosition, readViewportRect } from '~/lib/popoverPosition'
 import * as styles from './CompletionPopover.css'
 
 const MENTION_CATEGORIES: readonly { key: MentionCategoryFilter, label: string }[] = [
@@ -36,6 +36,7 @@ const SKIN_TONE_SAMPLES = ['🖐', '🖐🏻', '🖐🏼', '🖐🏽', '🖐🏾
 const SKIN_TONE_LABELS = ['Default skin tone', 'Light skin tone', 'Medium-light skin tone', 'Medium skin tone', 'Medium-dark skin tone', 'Dark skin tone'] as const
 
 const POINTER_MOVE_THRESHOLD_PX = 2
+const NARROW_VIEWPORT_MAX_PX = 640
 
 function renderItemIcon(item: CompletionItem): JSX.Element {
   if (item.glyph !== undefined)
@@ -126,7 +127,11 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
         placement: props.placement === 'above' ? 'above' : 'auto',
         offset: 6,
       })
-      el.style.left = `${Math.round(pos.left)}px`
+      const viewport = readViewportRect()
+      const viewportWidth = viewport.right - viewport.left
+      el.style.left = viewportWidth > 0 && viewportWidth <= NARROW_VIEWPORT_MAX_PX
+        ? ''
+        : `${Math.round(pos.left)}px`
       el.style.top = `${Math.round(pos.top)}px`
     }
   })

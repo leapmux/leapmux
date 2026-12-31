@@ -2,6 +2,7 @@ import type { Editor } from '@milkdown/core'
 import type { Ctx } from '@milkdown/ctx'
 import type { EditorView } from '@milkdown/prose/view'
 import { editorViewCtx } from '@milkdown/core'
+import { closeHistory } from '@milkdown/prose/history'
 import { TextSelection } from '@milkdown/prose/state'
 import { replaceAll } from '@milkdown/utils'
 import { exportMarkdown } from '~/lib/editor/documentMarkdown'
@@ -76,7 +77,7 @@ export function insertMentionOrTextAt(
       tr.insertText(insertText, insertPos)
       tr.setSelection(TextSelection.create(tr.doc, insertPos + insertText.length))
     }
-    view.dispatch(tr.scrollIntoView())
+    view.dispatch(closeHistory(tr).scrollIntoView())
     return
   }
 
@@ -97,13 +98,13 @@ export function insertMentionOrTextAt(
     }
     tr.insert(cursor, [mentionNode, state.schema.text(' ')])
     tr.setSelection(TextSelection.create(tr.doc, cursor + mentionNode.nodeSize + 1))
-    view.dispatch(tr.scrollIntoView())
+    view.dispatch(closeHistory(tr).scrollIntoView())
     return
   }
 
   const insertText = needsLeadingSpace && !/^\s/.test(text) ? ` ${text}` : text
   const tr = state.tr.insertText(insertText, from, to)
-  view.dispatch(tr.scrollIntoView())
+  view.dispatch(closeHistory(tr).scrollIntoView())
 }
 
 /** Options for setting up the ref callbacks exposed to the parent component. */

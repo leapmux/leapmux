@@ -132,6 +132,27 @@ function buildMentionItem(
 }
 
 const MAX_MENTION_RESULTS = 40
+export const FIND_FILES_DEBOUNCE_MS = 80
+
+function waitForDebounce(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (ms <= 0)
+    return Promise.resolve(!signal?.aborted)
+  if (signal?.aborted)
+    return Promise.resolve(false)
+  return new Promise<boolean>((resolve) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onAbort = () => {
+      if (timer !== undefined)
+        clearTimeout(timer)
+      resolve(false)
+    }
+    timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
 
 export async function resolveMentionCompletions(
   match: CompletionMatch,
@@ -239,44 +260,49 @@ export async function resolveMentionCompletions(
       statusNote = `${target.workerName || 'Worker'} is offline`
     }
     else {
-      try {
-        const req = create(FindFilesRequestSchema, {
-          rootPath: target.workingDir,
-          additionalRoots: [...(target.additionalDirs ?? [])],
-          query,
-          limit: 30,
-          includeDirs: scope !== 'file',
-          openPaths: [...(target.openPaths ?? [])],
-          changedPaths: [...(target.changedPaths ?? [])],
-        })
-        const resp = await findFilesRpc(target.workerId, req, opts.signal ? { signal: opts.signal } : undefined)
-        for (const entry of resp.entries) {
-          const kind: MentionKind = entry.isDir ? 'dir' : 'file'
-          if (scope === 'file' && entry.isDir)
-            continue
-          if (scope === 'dir' && !entry.isDir)
-            continue
-          const score = entry.score + 450 + (entry.isChanged ? 80 : 0) + (opts.prioritizeDurableMentions ? 200 : 0)
-          candidates.push({
-            score,
-            item: buildMentionItem(
-              {
-                kind,
-                id: entry.path,
-                label: entry.path,
-                detail: entry.isChanged ? 'Modified' : undefined,
-                badge: entry.isDir ? 'dir' : 'file',
-              },
-              score,
-              entry.matchIndices,
-              inCommandArgs,
-            ),
+      const ready = query.length > 0
+        ? await waitForDebounce(FIND_FILES_DEBOUNCE_MS, opts.signal)
+        : !opts.signal?.aborted
+      if (ready) {
+        try {
+          const req = create(FindFilesRequestSchema, {
+            rootPath: target.workingDir,
+            additionalRoots: [...(target.additionalDirs ?? [])],
+            query,
+            limit: 30,
+            includeDirs: scope !== 'file',
+            openPaths: [...(target.openPaths ?? [])],
+            changedPaths: [...(target.changedPaths ?? [])],
           })
+          const resp = await findFilesRpc(target.workerId, req, opts.signal ? { signal: opts.signal } : undefined)
+          for (const entry of resp.entries) {
+            const kind: MentionKind = entry.isDir ? 'dir' : 'file'
+            if (scope === 'file' && entry.isDir)
+              continue
+            if (scope === 'dir' && !entry.isDir)
+              continue
+            const score = entry.score + 450 + (entry.isChanged ? 80 : 0) + (opts.prioritizeDurableMentions ? 200 : 0)
+            candidates.push({
+              score,
+              item: buildMentionItem(
+                {
+                  kind,
+                  id: entry.path,
+                  label: entry.path,
+                  detail: entry.isChanged ? 'Modified' : undefined,
+                  badge: entry.isDir ? 'dir' : 'file',
+                },
+                score,
+                entry.matchIndices,
+                inCommandArgs,
+              ),
+            })
+          }
         }
-      }
-      catch {
-        if (!opts.signal?.aborted)
-          statusNote = `${target.workerName || 'Worker'} is offline`
+        catch {
+          if (!opts.signal?.aborted)
+            statusNote = `${target.workerName || 'Worker'} is offline`
+        }
       }
     }
   }

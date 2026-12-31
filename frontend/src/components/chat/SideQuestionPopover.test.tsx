@@ -1,10 +1,45 @@
 import type { AskSideQuestion } from './SideQuestionPopover'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { PreferencesProvider } from '~/context/PreferencesContext'
-import { AgentProvider, AskSideQuestionChunkSchema, AskSideQuestionDoneSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  AgentProvider,
+  AskSideQuestionChunkSchema,
+  AskSideQuestionDoneSchema,
+  ListAgentCommandsResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
+import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { SideQuestionPopover } from './SideQuestionPopover'
+
+afterEach(() => {
+  resetSkillSourceCacheForTests()
+  setCompletionMentionsProviderForTests(undefined)
+})
+
+function pasteIntoEditor(editor: HTMLElement, text: string): HTMLElement {
+  const pm = editor.querySelector<HTMLElement>('.ProseMirror')!
+  expect(pm).toBeTruthy()
+  pm.focus()
+  const event = new Event('paste', { bubbles: true, cancelable: true })
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      getData: (mime: string) => (mime === 'text/plain' ? text : ''),
+      items: [],
+      files: [],
+      types: ['text/plain'],
+    },
+  })
+  pm.dispatchEvent(event)
+  return pm
+}
 
 it('shows a streamed answer and lets the reader insert it into the draft', async () => {
   const insert = vi.fn()
@@ -99,7 +134,29 @@ it('mounts an active editor without the chat input marker', async () => {
   expect(editor.querySelector('[contenteditable="true"]')?.closest('[data-chat-input]')).toBeNull()
 })
 
-it('mounts completion popover as a DOM descendant and ignores defaultPrevented Escape', async () => {
+it('supports @, :, and & completion without leading /, and closes an open CompletionPopover on Escape before dismissing SideQuestionPopover', async () => {
+  await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+  const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+    commands: [
+      create(AgentCommandSchema, {
+        name: 'explain',
+        description: 'Explain this module',
+        kind: AgentCommandKind.SKILL,
+        source: AgentCommandSource.PROJECT,
+        leadingText: '/explain ',
+        availability: AgentCommandAvailability.AVAILABLE,
+        userInvocable: true,
+      }),
+    ],
+    origin: AgentCommandOrigin.LIVE,
+    triggerPrefixes: ['/'],
+    revision: 1n,
+  }))
+  resetSkillSourceCacheForTests(listCommandsRpc)
+  setCompletionMentionsProviderForTests(() => [
+    { kind: 'memory', id: 'mem_side', label: 'Architecture Notes' },
+  ])
+
   const dismiss = vi.fn()
   render(() => (
     <PreferencesProvider>
@@ -117,8 +174,44 @@ it('mounts completion popover as a DOM descendant and ignores defaultPrevented E
   const popover = screen.getByTestId('side-question-popover')
   expect(popover.contains(screen.getByTestId('completion-popover'))).toBe(true)
 
-  const preventedEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
-  preventedEsc.preventDefault()
-  popover.dispatchEvent(preventedEsc)
+  const editor = await screen.findByTestId('side-question-editor')
+  await waitFor(() => expect(editor.querySelector('.ProseMirror')).not.toBeNull())
+
+  // Leading `/` stays closed and does not fetch skills.
+  const pm = pasteIntoEditor(editor, '/exp')
+  await Promise.resolve()
+  expect(screen.queryByRole('option')).toBeNull()
+  expect(listCommandsRpc).not.toHaveBeenCalled()
+
+  // `@` opens mention and `@skill:` completion.
+  pasteIntoEditor(editor, 'x @Arch')
+  expect(await screen.findByRole('option', { name: /Architecture Notes/ })).toBeInTheDocument()
+
+  // Real Escape while CompletionPopover is open closes CompletionPopover without dismissing SideQuestionPopover.
+  const firstEsc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  pm.dispatchEvent(firstEsc)
+  expect(firstEsc.defaultPrevented).toBe(true)
   expect(dismiss).not.toHaveBeenCalled()
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+  // `@skill:`, `:`, and `&` all open options inside surface="side-question".
+  pasteIntoEditor(editor, 'x @skill:exp')
+  expect(await screen.findByRole('option', { name: /\/explain/ })).toBeInTheDocument()
+  pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+  pasteIntoEditor(editor, 'x :sm')
+  expect(await screen.findByRole('option', { name: /:smile:/ })).toBeInTheDocument()
+  pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+
+  pasteIntoEditor(editor, 'x &mid')
+  expect(await screen.findByRole('option', { name: /&middot;/ })).toBeInTheDocument()
+  pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  await waitFor(() => expect(screen.queryByRole('option')).toBeNull())
+  expect(dismiss).not.toHaveBeenCalled()
+
+  // Once CompletionPopover is closed, Escape dismisses SideQuestionPopover.
+  pm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+  expect(dismiss).toHaveBeenCalledOnce()
 })

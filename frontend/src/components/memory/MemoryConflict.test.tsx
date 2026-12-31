@@ -1,7 +1,17 @@
 import type { MemoryView } from './memoryView'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  ListAgentCommandsResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset } from '~/lib/completion/unicodeLoader'
 import { MemoryConflict } from './MemoryConflict'
 import { MemoryViewContext } from './memoryView'
@@ -15,6 +25,7 @@ const fakeMemoryView = {
 
 describe('MemoryConflict', () => {
   afterEach(() => {
+    resetSkillSourceCacheForTests()
     setCompletionMentionsProviderForTests(undefined)
     document.body.innerHTML = ''
   })
@@ -80,5 +91,61 @@ describe('MemoryConflict', () => {
     expect(textarea.value).toBe('😆')
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }))
     expect(textarea.value).toBe(':laugh:')
+  })
+
+  it('inherits workerId from MemoryViewContext so @skill mentions load inside MemoryConflict', async () => {
+    const listCommandsRpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'release-check',
+          description: 'Verify release checklist',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.USER,
+          leadingText: '/release-check ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.PREDICTED,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    resetSkillSourceCacheForTests(listCommandsRpc)
+
+    const viewWithWorker = {
+      store: { workerId: () => 'w-mem' },
+      writer: {
+        start: () => true,
+        finish: () => {},
+      },
+    } as unknown as MemoryView
+
+    render(() => (
+      <MemoryViewContext.Provider value={viewWithWorker}>
+        <MemoryConflict
+          text="Another device changed this entry."
+          now={{ title: 'Policy', text: 'Their text' }}
+          mine={{ title: 'Policy', text: '' }}
+          hasTitle
+          maxBytes={4096}
+          block={undefined}
+          what="the entry"
+          onKeepTheirs={vi.fn()}
+          onCancel={vi.fn()}
+          onSaveMine={vi.fn(async () => 'saved' as const)}
+          onSaved={vi.fn()}
+          onConflict={vi.fn()}
+        />
+      </MemoryViewContext.Provider>
+    ))
+
+    const textarea = screen.getByLabelText('Yours') as HTMLTextAreaElement
+    textarea.value = 'Use @skill:rel'
+    textarea.setSelectionRange(14, 14)
+    fireEvent.input(textarea)
+
+    const option = await screen.findByRole('option', { name: /\/release-check/ })
+    expect(option).toBeInTheDocument()
+    expect(listCommandsRpc).toHaveBeenCalledWith('w-mem', expect.anything())
   })
 })

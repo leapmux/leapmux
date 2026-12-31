@@ -1,3 +1,4 @@
+import type { EditorState } from '@milkdown/prose/state'
 import type { EditorView } from '@milkdown/prose/view'
 import type { CompletionController } from '~/lib/completion/controller'
 import type { CompletionConfig, CompletionItem, CompletionMatch } from '~/lib/completion/types'
@@ -5,11 +6,12 @@ import type { PopoverAnchorRect } from '~/lib/popoverPosition'
 import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { $prose } from '@milkdown/utils'
+import { createRenderEffect, createRoot } from 'solid-js'
 import { recordCompletionAccepted } from '~/lib/completion/resolveCompletion'
 import { resolveExactVisibleEntitySync } from '~/lib/completion/sources/characterSource'
 import { resolveExactEmojiShortcodeSync } from '~/lib/completion/sources/emojiSource'
-import { getCachedTriggerPrefixes } from '~/lib/completion/sources/skillSource'
-import { detectClosingAutoReplace, detectCompletionTrigger } from '~/lib/completion/triggers'
+import { buildLeapMuxBtwCommand, getCachedTriggerPrefixes, peekCachedAgentCommands } from '~/lib/completion/sources/skillSource'
+import { detectClosingAutoReplace, detectCompletionTrigger, isInsideMarkdownLinkOrUrl } from '~/lib/completion/triggers'
 import { loadEmojiDataset, loadEntityDataset, peekEmojiDataset, peekEntityDataset } from '~/lib/completion/unicodeLoader'
 import { MENTION_NODE_NAME } from '~/lib/editor/mentionNode'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
@@ -53,7 +55,10 @@ function isCaretInSuppressedContext(view: EditorView): boolean {
   const linkMark = schema.marks.link
   if (marks.some(m => m.type === inlineCodeMark || m.type === linkMark))
     return true
-  return false
+  const beforeCaret = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC')
+  const fullParagraph = $from.parent.textBetween(0, $from.parent.content.size, '\uFFFC', '\uFFFC')
+  const lineStart = beforeCaret.lastIndexOf('\n') + 1
+  return isInsideMarkdownLinkOrUrl(fullParagraph, beforeCaret.length, lineStart)
 }
 
 function extractParagraphTextBeforeCaret(view: EditorView): { text: string, blockStart: number, isAtDocStart: boolean } {
@@ -89,7 +94,10 @@ function syncComboboxAria(view: EditorView, controller: CompletionController, li
     dom.setAttribute('aria-autocomplete', 'list')
     dom.setAttribute('aria-expanded', 'true')
     dom.setAttribute('aria-controls', listboxId)
-    dom.setAttribute('aria-activedescendant', `${listboxId}-opt-${controller.activeIndex()}`)
+    if (controller.activeItem())
+      dom.setAttribute('aria-activedescendant', `${listboxId}-opt-${controller.activeIndex()}`)
+    else
+      dom.removeAttribute('aria-activedescendant')
   }
   else {
     dom.setAttribute('role', 'textbox')
@@ -98,6 +106,48 @@ function syncComboboxAria(view: EditorView, controller: CompletionController, li
     dom.removeAttribute('aria-controls')
     dom.removeAttribute('aria-activedescendant')
   }
+}
+
+function lookupLeadingSkillArgumentHint(state: EditorState, config: CompletionConfig | undefined): string | undefined {
+  if (!config || config.active?.() === false || !config.triggers.includes('skill'))
+    return undefined
+  const { selection, doc } = state
+  if (!selection.empty || doc.childCount !== 1)
+    return undefined
+  const { $from } = selection
+  if ($from.depth < 1 || $from.index(0) !== 0)
+    return undefined
+  const firstBlock = doc.firstChild
+  if (!firstBlock || firstBlock.type.spec.code || firstBlock.type.name === 'code_block')
+    return undefined
+  if ($from.parent !== firstBlock || $from.parentOffset !== firstBlock.content.size)
+    return undefined
+
+  // Map inline atoms to '\uFFFC' so trailing mentions count as argument content.
+  const text = firstBlock.textBetween(0, firstBlock.content.size, '\uFFFC', '\uFFFC')
+  if (!text.endsWith(' ') || text.length < 2)
+    return undefined
+  const token = text.slice(0, -1)
+  if (!token || /\s/.test(token))
+    return undefined
+
+  const target = config.getTarget()
+  const cached = peekCachedAgentCommands(target)
+  const commands = cached?.commands ?? (
+    target.agentId && !target.isDraft && target.supportsSideQuestion === true && target.allowClientBuiltins === true
+      ? [buildLeapMuxBtwCommand()]
+      : []
+  )
+  for (const cmd of commands) {
+    if (!cmd.userInvocable || !cmd.argumentHint)
+      continue
+    const leading = cmd.leadingText.trim() || `/${cmd.name}`
+    if (leading === token)
+      return cmd.argumentHint
+    if (cmd.inlineText && cmd.inlineText.trim() === token)
+      return cmd.argumentHint
+  }
+  return undefined
 }
 
 export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) {
@@ -109,6 +159,33 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
 
     const clearGhostHint = () => {
       ghostHint = null
+    }
+
+    const applyAutoReplace = (
+      view: EditorView,
+      replaceFrom: number,
+      replaceEnd: number,
+      replacement: string,
+      raw: string,
+    ) => {
+      const tr = view.state.tr.insertText(replacement, replaceFrom, replaceEnd)
+      const nextEnd = replaceFrom + replacement.length
+      tr.setSelection(TextSelection.create(tr.doc, nextEnd))
+      // Dispatch before closing the popover and recording `pendingRevert`.
+      // Closing the top-layer popover can flush a synchronous ProseMirror view
+      // update; doing that while the old pre-replacement selection is still
+      // active makes `view().update` clear `pendingRevert`.
+      view.dispatch(tr.scrollIntoView())
+      opts.controller.close()
+      syncComboboxAria(view, opts.controller, opts.listboxId)
+      if (view.state.selection.empty && view.state.selection.from === nextEnd) {
+        pendingRevert = {
+          from: replaceFrom,
+          to: nextEnd,
+          raw,
+          replaced: replacement,
+        }
+      }
     }
 
     const acceptItem = (view: EditorView, item: CompletionItem) => {
@@ -191,15 +268,26 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
       key: COMPLETION_PLUGIN_KEY,
       props: {
         decorations(state) {
-          if (!ghostHint)
-            return DecorationSet.empty
-          if (state.selection.from !== ghostHint.pos || state.selection.to !== ghostHint.pos) {
-            ghostHint = null
-            return DecorationSet.empty
+          let hintText: string | undefined
+          let hintPos = state.selection.from
+          if (ghostHint) {
+            if (state.selection.from === ghostHint.pos && state.selection.to === ghostHint.pos) {
+              hintText = ghostHint.hint
+              hintPos = ghostHint.pos
+            }
+            else {
+              ghostHint = null
+            }
           }
-          const hintText = ghostHint.hint
+          if (!hintText && !opts.controller.open()) {
+            hintText = lookupLeadingSkillArgumentHint(state, opts.getConfig())
+            hintPos = state.selection.from
+          }
+          if (!hintText)
+            return DecorationSet.empty
+          const resolvedHint = hintText
           const widget = Decoration.widget(
-            ghostHint.pos,
+            hintPos,
             () => {
               const span = document.createElement('span')
               span.className = 'leapmux-argument-hint-ghost'
@@ -208,7 +296,7 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
               span.style.opacity = '0.45'
               span.style.pointerEvents = 'none'
               span.style.userSelect = 'none'
-              span.textContent = hintText
+              span.textContent = resolvedHint
               return span
             },
             { side: 1 },
@@ -271,36 +359,14 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
                   : resolveExactVisibleEntitySync(autoMatch.token)
                 if (!resolved)
                   return
-                const tr = view.state.tr.insertText(resolved, replaceFrom, expectedEnd)
-                const nextEnd = replaceFrom + resolved.length
-                tr.setSelection(TextSelection.create(tr.doc, nextEnd))
-                pendingRevert = {
-                  from: replaceFrom,
-                  to: nextEnd,
-                  raw: autoMatch.raw,
-                  replaced: resolved,
-                }
-                opts.controller.close()
-                view.dispatch(tr.scrollIntoView())
-                syncComboboxAria(view, opts.controller, opts.listboxId)
+                applyAutoReplace(view, replaceFrom, expectedEnd, resolved, autoMatch.raw)
               }).catch(() => {})
             }
             return false
           }
 
           const replaceFrom = blockStart + autoMatch.from
-          const tr = view.state.tr.insertText(replacement, replaceFrom, to)
-          const replaceTo = replaceFrom + replacement.length
-          tr.setSelection(TextSelection.create(tr.doc, replaceTo))
-          pendingRevert = {
-            from: replaceFrom,
-            to: replaceTo,
-            raw: autoMatch.raw,
-            replaced: replacement,
-          }
-          opts.controller.close()
-          view.dispatch(tr.scrollIntoView())
-          syncComboboxAria(view, opts.controller, opts.listboxId)
+          applyAutoReplace(view, replaceFrom, to, replacement, autoMatch.raw)
           return true
         },
 
@@ -405,6 +471,25 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
 
       view(editorView) {
         activeView = editorView
+        let disposeAriaSync: (() => void) | undefined
+        createRoot((dispose) => {
+          disposeAriaSync = dispose
+          let wasOpen = false
+          createRenderEffect(() => {
+            const isOpen = opts.controller.open()
+            // Subscribe to activeItem/activeIndex so async resolutions and pointer hover re-sync aria-activedescendant.
+            opts.controller.activeItem()
+            opts.controller.activeIndex()
+            if (isOpen) {
+              wasOpen = true
+              syncComboboxAria(editorView, opts.controller, opts.listboxId)
+            }
+            else if (wasOpen) {
+              wasOpen = false
+              syncComboboxAria(editorView, opts.controller, opts.listboxId)
+            }
+          })
+        })
         return {
           update(view, prevState) {
             activeView = view
@@ -420,6 +505,8 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
               refreshFromView(view)
           },
           destroy() {
+            disposeAriaSync?.()
+            disposeAriaSync = undefined
             if (activeView === editorView)
               activeView = undefined
             opts.controller.close()

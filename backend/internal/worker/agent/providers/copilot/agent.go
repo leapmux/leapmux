@@ -121,12 +121,13 @@ type Agent struct {
 	goalMu sync.Mutex
 	goal   copilotGoalSnapshot
 
-	commandsMu        sync.Mutex
-	liveCommands      []agent.CommandEntry
-	liveCommandsReady bool
-	liveCommandsRev   uint64
-	seenCommands      map[string]struct{}
-	invokeCommands    map[string]agent.CommandEntry
+	commandsMu            sync.Mutex
+	liveCommands          []agent.CommandEntry
+	liveCommandsReady     bool
+	liveCommandsAttempted bool
+	liveCommandsRev       uint64
+	seenCommands          map[string]struct{}
+	invokeCommands        map[string]agent.CommandEntry
 
 	// backgroundWork coalesces the work offReader starts. It carries its OWN
 	// mutex: its bookkeeping has nothing to do with the session snapshot, the

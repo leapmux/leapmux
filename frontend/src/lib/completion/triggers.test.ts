@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { detectClosingAutoReplace, detectCompletionTrigger } from './triggers'
+import { detectClosingAutoReplace, detectCompletionTrigger, isInsideMarkdownLinkOrUrl } from './triggers'
 
 const ALL_TRIGGERS = ['skill', 'mention', 'emoji', 'character'] as const
 
@@ -128,5 +128,26 @@ describe('detectClosingAutoReplace', () => {
     expect(detectClosingAutoReplace('https://foo:bar:', { enableEmoji: true, enableEntity: true })).toBeNull()
     expect(detectClosingAutoReplace('10:30:', { enableEmoji: true, enableEntity: true })).toBeNull()
     expect(detectClosingAutoReplace('a&&b;', { enableEmoji: true, enableEntity: true })).toBeNull()
+  })
+})
+
+describe('isInsideMarkdownLinkOrUrl', () => {
+  it.each([
+    ['https://example.com/(:laugh:', 'https://example.com/(:laugh:'.length, true],
+    ['ftp://files.example.com/(@Rel', 'ftp://files.example.com/(@Rel'.length, true],
+    ['mailto:user@example.com/(:la', 'mailto:user@example.com/(:la'.length, true],
+    ['leapmux:file/(:laugh:', 'leapmux:file/(:laugh:'.length, true],
+    ['<https://example.com/(:laugh:', '<https://example.com/(:laugh:'.length, true],
+    ['<mailto:user@example.com/(@Rel>', '<mailto:user@example.com/(@Rel'.length, true],
+    ['See [docs](https://example.com/(:la', 'See [docs](https://example.com/(:la'.length, true],
+    ['See [docs](:la', 'See [docs](:la'.length, true],
+    ['See [:la](https://example.com)', 'See [:la'.length, true],
+    ['line 1\nhttps://example.com/(:la', 'line 1\nhttps://example.com/(:la'.length, true],
+    ['See [docs](https://example.com) :la', 'See [docs](https://example.com) :la'.length, false],
+    ['https://example.com :laugh:', 'https://example.com :laugh:'.length, false],
+    ['<https://example.com> :la', '<https://example.com> :la'.length, false],
+    ['\n:la', 0, false],
+  ])('returns %s for %j at caret %i', (text, caret, expected) => {
+    expect(isInsideMarkdownLinkOrUrl(text, caret)).toBe(expected)
   })
 })

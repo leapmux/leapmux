@@ -21,7 +21,7 @@ describe('characterSource', () => {
     expect(await resolveExactVisibleEntity('zwj')).toBeNull()
   })
 
-  it('resolves direct &U+XXXX / &#xXXXX codepoints and falls back to Tier-2 DerivedName for descriptive queries', async () => {
+  it('resolves direct &U+XXXX / &#xXXXX codepoints, flags invisibleOrBidi items, and falls back to Tier-2 DerivedName for descriptive queries', async () => {
     const cpRes = await resolveCharacterCompletions({
       trigger: 'character',
       prefix: '&',
@@ -30,6 +30,47 @@ describe('characterSource', () => {
       to: 7,
     })
     expect(cpRes.items[0]?.insertText).toBe('→')
+    expect(cpRes.items[0]?.invisibleOrBidi).toBe(false)
+
+    const hexRes = await resolveCharacterCompletions({
+      trigger: 'character',
+      prefix: '&',
+      query: '#x2192',
+      from: 0,
+      to: 7,
+    })
+    expect(hexRes.items[0]?.insertText).toBe('→')
+    expect(hexRes.items[0]?.invisibleOrBidi).toBe(false)
+
+    const nbspRes = await resolveCharacterCompletions({
+      trigger: 'character',
+      prefix: '&',
+      query: 'nbsp',
+      from: 0,
+      to: 5,
+    })
+    const nbspItem = nbspRes.items.find(item => item.label === '&nbsp;')
+    expect(nbspItem?.invisibleOrBidi).toBe(true)
+    expect(nbspItem?.badge).toBe('Invisible')
+
+    const zwspRes = await resolveCharacterCompletions({
+      trigger: 'character',
+      prefix: '&',
+      query: '#x200B',
+      from: 0,
+      to: 7,
+    })
+    expect(zwspRes.items[0]?.invisibleOrBidi).toBe(true)
+
+    const middotRes = await resolveCharacterCompletions({
+      trigger: 'character',
+      prefix: '&',
+      query: 'middot',
+      from: 0,
+      to: 7,
+    })
+    const middotItem = middotRes.items.find(item => item.label === '&middot;')
+    expect(middotItem?.invisibleOrBidi).toBe(false)
 
     const tier2Res = await resolveCharacterCompletions({
       trigger: 'character',

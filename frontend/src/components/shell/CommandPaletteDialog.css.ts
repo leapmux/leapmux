@@ -145,6 +145,7 @@ export const footerStack = style({
 
 export const previewCard = style({
   display: 'flex',
+  flexWrap: 'wrap',
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',

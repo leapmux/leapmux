@@ -48,6 +48,7 @@ import { MemoryLevels } from './MemoryLevels'
 import { noticeOf, onlyMachine } from './memoryNotice'
 import { memoryShell } from './memoryShell'
 import { MemorySwitchCard } from './MemorySwitchCard'
+import { memoryLevelCompletionTarget } from './MemoryTextEditor'
 import { createMemoryView, MemoryViewContext, useMemoryView } from './memoryView'
 import { RoleDialog } from './RoleDialog'
 import { isRepositoryRole, repositoryRoleName, repositoryRolesGroupLabel } from './roleMenu'
@@ -123,6 +124,7 @@ const NewEntry: Component<{ level: LevelKey, onSaved: (entryId: string) => void 
         }}
         onCancel={view.cancelForm}
         onDirty={view.setDirty}
+        completionTarget={() => memoryLevelCompletionTarget(props.level, view.store.workerId())}
         data-testid="memory-new-entry"
       />
     </div>

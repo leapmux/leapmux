@@ -123,10 +123,11 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
   const [savingCrop, setSavingCrop] = createSignal(false)
   const sending = () => pendingMode() !== undefined
 
-  const liveAgentId = (id: string) => props.directory.agents().some(agent => agent.id === id)
-    ? id
-    : ''
-  const agentId = () => liveAgentId(chosen() ?? props.boundAgentId)
+  const selectedAgent = createMemo(() => {
+    const id = chosen() ?? props.boundAgentId
+    return id ? props.directory.agents().find(agent => agent.id === id) : undefined
+  })
+  const agentId = () => selectedAgent()?.id ?? ''
   const working = () => agentId() !== '' && props.directory.isWorking(agentId())
   const canSteer = () => agentId() !== '' && props.directory.canSteer(agentId())
   const showRunningActions = () => {
@@ -190,9 +191,16 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
     setValue: setNoteText,
     config: () => ({
       triggers: ['mention', 'emoji', 'character'],
-      getTarget: () => ({
-        agentId: agentId() || undefined,
-      }),
+      getTarget: () => {
+        const target = selectedAgent()
+        return {
+          workerId: target?.workerId || undefined,
+          agentId: target?.id || undefined,
+          workingDir: target?.workingDir || undefined,
+          additionalDirs: target?.additionalDirs,
+          workspaceId: target?.workspaceId || undefined,
+        }
+      },
       placement: 'above',
     }),
   })

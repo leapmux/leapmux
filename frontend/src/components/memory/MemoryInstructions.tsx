@@ -10,6 +10,7 @@ import * as styles from './memory.css'
 import { MemoryConflict } from './MemoryConflict'
 import { MemoryEntryForm } from './MemoryEntryForm'
 import { MemoryText } from './MemoryText'
+import { memoryLevelCompletionTarget } from './MemoryTextEditor'
 import { useMemoryView } from './memoryView'
 import { savedOrConflict } from './useMemorySave'
 
@@ -36,6 +37,7 @@ export const MemoryInstructions: Component<{ level: LevelKey }> = (props) => {
     const [mine, setMine] = createSignal<MemoryDraft>()
     const save = (expectedChangeId: string, draft: MemoryDraft, changeId: string) =>
       savedOrConflict(store.setInstructions(levelOfKey(props.level), draft.text, expectedChangeId, changeId))
+    const completionTarget = () => memoryLevelCompletionTarget(props.level, store.workerId())
     return (
       <Show
         when={mine()}
@@ -52,6 +54,7 @@ export const MemoryInstructions: Component<{ level: LevelKey }> = (props) => {
             onConflict={setMine}
             onCancel={view.cancelForm}
             onDirty={view.setDirty}
+            completionTarget={completionTarget}
           />
         )}
       >
@@ -69,6 +72,7 @@ export const MemoryInstructions: Component<{ level: LevelKey }> = (props) => {
             onSaveMine={(next, changeId) => save(present()?.changeId ?? '', next, changeId)}
             onSaved={view.closeForm}
             onConflict={setMine}
+            completionTarget={completionTarget}
           />
         )}
       </Show>

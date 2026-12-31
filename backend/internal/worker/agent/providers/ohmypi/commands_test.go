@@ -58,3 +58,53 @@ func TestOhMyPiAvailableCommandsUpdateAndMemoryOrdering(t *testing.T) {
 	})
 	assert.True(t, strings.HasSuffix(prose, "\n\nfix the bug"), "got %q", prose)
 }
+
+func TestOhMyPiSendInputMemoryOrdering(t *testing.T) {
+	t.Parallel()
+
+	t.Run("leading skill command stays at byte 0 with inert memory appended", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		_, err := r.agent.SendInput(agent.Input{
+			Text:   "/skill:review src/",
+			Memory: agenttest.MemoryBlockForTest,
+		})
+		require.NoError(t, err)
+		cmds := r.commandsOfType(CommandPrompt)
+		require.Len(t, cmds, 1)
+		msg, _ := cmds[0].Payload["message"].(string)
+		assert.True(t, strings.HasPrefix(msg, "/skill:review src/\n\n"), "got %q", msg)
+		assert.Contains(t, msg, "leapmux-memory")
+	})
+
+	t.Run("leading skill command renders appended memory references inert", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		_, err := r.agent.SendInput(agent.Input{
+			Text:   "/skill:review @src/a.go",
+			Memory: "<leapmux-memory>See @~/b.txt.</leapmux-memory>",
+		})
+		require.NoError(t, err)
+		cmds := r.commandsOfType(CommandPrompt)
+		require.Len(t, cmds, 1)
+		msg, _ := cmds[0].Payload["message"].(string)
+		assert.True(t, strings.HasPrefix(msg, "/skill:review @src/a.go\n\n"), "got %q", msg)
+		assert.Contains(t, msg, "See ＠~/b.txt.")
+		assert.NotContains(t, msg, "See @~/b.txt.")
+	})
+
+	t.Run("plain prose keeps inert memory prepended", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		_, err := r.agent.SendInput(agent.Input{
+			Text:   "fix the bug",
+			Memory: agenttest.MemoryBlockForTest,
+		})
+		require.NoError(t, err)
+		cmds := r.commandsOfType(CommandPrompt)
+		require.Len(t, cmds, 1)
+		msg, _ := cmds[0].Payload["message"].(string)
+		assert.True(t, strings.HasPrefix(msg, "<leapmux-memory>"), "got %q", msg)
+		assert.True(t, strings.HasSuffix(msg, "\n\nfix the bug"), "got %q", msg)
+	})
+}

@@ -99,6 +99,38 @@ func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uin
 	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
 }
 
+func (a *Agent) applyLiveCommands(entries []agent.CommandEntry, loaded bool) ([]agent.CommandEntry, bool) {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	return a.applyLiveCommandsLocked(entries, loaded)
+}
+
+func (a *Agent) applyLiveCommandsLocked(entries []agent.CommandEntry, loaded bool) ([]agent.CommandEntry, bool) {
+	if !loaded {
+		return nil, false
+	}
+	if a.seenCommands == nil {
+		a.seenCommands = make(map[string]struct{}, len(entries))
+	}
+	for _, entry := range entries {
+		a.seenCommands[entry.Name] = struct{}{}
+	}
+	if a.liveCommandsReady && openCodeCommandsEqual(a.liveCommands, entries) {
+		return nil, false
+	}
+	a.liveCommands = agent.CloneCommands(entries)
+	a.liveCommandsReady = true
+	a.liveCommandsRev++
+	return agent.CloneCommands(entries), true
+}
+
+func (a *Agent) syncLiveCommandsFromSession(entries []agent.CommandEntry, loaded bool) {
+	snapshot, changed := a.applyLiveCommands(entries, loaded)
+	if changed && a.sink != nil {
+		a.sink.NotifyCommandsChanged(snapshot)
+	}
+}
+
 func loadOpenCodeLiveCommands(ctx context.Context, rpc openCodeRPC) ([]agent.CommandEntry, bool) {
 	if rpc.endpoint == nil {
 		return nil, false
@@ -198,14 +230,16 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 	loaded := s.commandsLoaded
 	s.mu.Unlock()
 	if !loaded {
-		if entries, ok := loadOpenCodeLiveCommands(s.ctx, s.rpc); ok {
-			s.mu.Lock()
+		entries, ok := loadOpenCodeLiveCommands(s.ctx, s.rpc)
+		s.mu.Lock()
+		if ok {
 			s.setLiveCommandsLocked(entries)
-			s.mu.Unlock()
 		} else {
-			s.mu.Lock()
 			s.commandsLoaded = true
-			s.mu.Unlock()
+		}
+		s.mu.Unlock()
+		if s.onCommandsLoaded != nil {
+			s.onCommandsLoaded(entries, ok)
 		}
 	}
 
@@ -296,23 +330,27 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 	active, activityErr := s.rpc.activeSessions(s.ctx)
 	if activityErr == nil && !active[sessionID] {
 		s.mu.Lock()
-		cleared := false
+		var (
+			cleared   bool
+			idleState agent.TurnState
+			idleSeq   uint64
+		)
 		if s.activityVersion == version {
 			s.active = false
 			s.compacting = false
 			s.activityVersion++
 			cleared = true
+			idleState, idleSeq = s.turnStateLocked(), s.claimTurnSequence()
 		}
-		idleState, idleSeq := s.turnStateLocked(), s.claimTurnSequence()
 		s.mu.Unlock()
 		if cleared {
 			s.publishState(idleState, idleSeq)
+			return true, agent.NativeInputReceipt{
+				SessionID:            sessionID,
+				InputID:              id.Generate(),
+				CompletedWithoutTurn: true,
+			}, nil, false
 		}
-		return true, agent.NativeInputReceipt{
-			SessionID:            sessionID,
-			InputID:              id.Generate(),
-			CompletedWithoutTurn: true,
-		}, nil, false
 	}
 
 	return true, agent.NativeInputReceipt{

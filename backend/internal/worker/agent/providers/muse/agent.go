@@ -38,6 +38,7 @@ type Agent struct {
 	skillsWork               providerkit.CoalescingWork
 	liveCommands             []agent.CommandEntry
 	liveCommandsReady        bool
+	skillsAttempted          bool
 	liveCommandsRev          uint64
 	seenSkills               map[string]struct{}
 	sessionID                string

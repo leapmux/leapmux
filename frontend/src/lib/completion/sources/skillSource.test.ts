@@ -1,3 +1,4 @@
+import type { ListAgentCommandsResponse } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -9,9 +10,11 @@ import {
   AgentProvider,
   ListAgentCommandsResponseSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { deferred } from '~/test-support/async'
 import {
   invalidateAgentCommandsCache,
   isLeapMuxBtwCommand,
+  peekCachedAgentCommands,
   resetSkillSourceCacheForTests,
   resolveSkillCompletions,
 } from './skillSource'
@@ -129,5 +132,137 @@ describe('skillSource', () => {
     invalidateAgentCommandsCache('wk_1', '')
     await resolveSkillCompletions({ trigger: 'skill', prefix: '/', query: '', from: 0, to: 1 }, { workerId: 'wk_1', agentId: 'ag_1' })
     expect(rpc).toHaveBeenCalledTimes(3)
+  })
+
+  it('isolates caller AbortSignals on shared in-flight requests so aborting keystroke 1 never fails keystroke 2', async () => {
+    const reqDeferred = deferred<ListAgentCommandsResponse>()
+    const rpc = vi.fn((_workerId: string, _req: unknown, opts?: { signal?: AbortSignal }) => {
+      if (opts?.signal) {
+        return new Promise<ListAgentCommandsResponse>((resolve, reject) => {
+          opts.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
+          void reqDeferred.promise.then(resolve, reject)
+        })
+      }
+      return reqDeferred.promise
+    })
+    resetSkillSourceCacheForTests(rpc)
+
+    const target = { workerId: 'wk_1', agentId: 'ag_1' }
+    const abort1 = new AbortController()
+    const abort2 = new AbortController()
+
+    const first = resolveSkillCompletions(
+      { trigger: 'skill', prefix: '/', query: 'r', from: 0, to: 2 },
+      target,
+      abort1.signal,
+    )
+    // Simulate rapid typing: controller aborts keystroke 1 synchronously right before starting keystroke 2.
+    abort1.abort()
+    const second = resolveSkillCompletions(
+      { trigger: 'skill', prefix: '/', query: 're', from: 0, to: 3 },
+      target,
+      abort2.signal,
+    )
+
+    reqDeferred.resolve(create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'review',
+          description: 'Review diff',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/review ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+
+    const [firstRes, secondRes] = await Promise.all([first, second])
+    expect(firstRes.items).toEqual([])
+    expect(secondRes.items.map(i => i.label)).toEqual(['/review'])
+    expect(rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('prevents an invalidated in-flight RPC from writing stale data into catalogCache', async () => {
+    const staleRpc = deferred<ListAgentCommandsResponse>()
+    const freshRpc = deferred<ListAgentCommandsResponse>()
+    let call = 0
+    const rpc = vi.fn(() => {
+      call++
+      return call === 1 ? staleRpc.promise : freshRpc.promise
+    })
+    resetSkillSourceCacheForTests(rpc)
+
+    const target = { workerId: 'wk_1', agentId: 'ag_1' }
+    const first = resolveSkillCompletions({ trigger: 'skill', prefix: '/', query: '', from: 0, to: 1 }, target)
+
+    // Invalidation pulse arrives while first RPC is still in flight.
+    invalidateAgentCommandsCache('wk_1', 'ag_1')
+
+    const second = resolveSkillCompletions({ trigger: 'skill', prefix: '/', query: '', from: 0, to: 1 }, target)
+    freshRpc.resolve(create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'fresh',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/fresh ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 2n,
+    }))
+    await second
+
+    // Stale first RPC settles later and must NOT overwrite the cached fresh catalog.
+    staleRpc.resolve(create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'stale',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/stale ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+    }))
+    await first
+
+    expect(peekCachedAgentCommands(target)?.commands.map(c => c.name)).toEqual(['fresh'])
+
+    // Worker-wide invalidation while a request is in flight also blocks stale cache population.
+    const workerStale = deferred<ListAgentCommandsResponse>()
+    rpc.mockReturnValueOnce(workerStale.promise)
+    invalidateAgentCommandsCache('wk_1', '')
+    const third = resolveSkillCompletions({ trigger: 'skill', prefix: '/', query: '', from: 0, to: 1 }, target)
+    invalidateAgentCommandsCache('wk_1', '')
+    workerStale.resolve(create(ListAgentCommandsResponseSchema, {
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'worker-stale',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/worker-stale ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 3n,
+    }))
+    await third
+    expect(peekCachedAgentCommands(target)).toBeUndefined()
   })
 })

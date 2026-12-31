@@ -101,6 +101,13 @@
       "params": { "dir": "/repo/sub dir" }
     },
     {
+      "name": "file with literal equals and percent encoded in id and dir param",
+      "uri": "leapmux:file/reports/100%25_a%3Db_esc%253D.md,dir=/repo/k%3Dv/50%25",
+      "kind": "file",
+      "id": "reports/100%_a=b_esc%3D.md",
+      "params": { "dir": "/repo/k=v/50%" }
+    },
+    {
       "name": "directory path",
       "uri": "leapmux:dir/frontend/src/components",
       "kind": "dir",

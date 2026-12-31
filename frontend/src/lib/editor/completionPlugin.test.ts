@@ -1,22 +1,41 @@
+import type { CompletionSourceResolver } from '~/lib/completion/controller'
+import type { CompletionTargetContext } from '~/lib/completion/types'
+import { create } from '@bufbuild/protobuf'
 import { editorViewCtx } from '@milkdown/core'
-import { createRoot } from 'solid-js'
+import { TextSelection } from '@milkdown/prose/state'
+import { createEffect, createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { insertMentionOrTextAt } from '~/components/chat/markdownEditor/editorRefHandlers'
 import { buildEditor } from '~/components/chat/markdownEditor/editorSetup'
+import {
+  AgentCommandAvailability,
+  AgentCommandKind,
+  AgentCommandOrigin,
+  AgentCommandSchema,
+  AgentCommandSource,
+  ListAgentCommandsResponseSchema,
+} from '~/generated/proto/leapmux/v1/agent_pb'
 import { createCompletionController } from '~/lib/completion/controller'
+import { loadAgentCommands, resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset, setUnicodeChunkLoadersForTests } from '~/lib/completion/unicodeLoader'
 import { exportMarkdown } from '~/lib/editor/documentMarkdown'
+import { deferred } from '~/test-support/async'
 
 async function mountCompletionEditor(opts?: {
   leavesEscape?: boolean
   autoReplace?: boolean
   onSend?: () => void
+  resolve?: CompletionSourceResolver
+  target?: CompletionTargetContext
+  initialContent?: string
 }) {
   const root = document.createElement('div')
   document.body.appendChild(root)
+  const target = opts?.target ?? {}
 
   const controller = createRoot(() => createCompletionController({
-    getTarget: () => ({}),
-    resolve: ({ match }) => {
+    getTarget: () => target,
+    resolve: opts?.resolve ?? (({ match }) => {
       if (match.trigger === 'skill') {
         return {
           items: [{
@@ -48,13 +67,13 @@ async function mountCompletionEditor(opts?: {
           insertMention: { kind: 'file', href: 'leapmux:file/src/app.ts', label: 'src/app.ts' },
         }],
       }
-    },
+    }),
   }))
 
   let acceptRef: ((item: any) => void) | undefined
   const editor = await buildEditor({
     editorRoot: root,
-    initialContent: '',
+    initialContent: opts?.initialContent ?? '',
     leavesEscape: opts?.leavesEscape ?? true,
     pluginRefs: {
       getEnterMode: () => 'enter-sends',
@@ -82,7 +101,7 @@ async function mountCompletionEditor(opts?: {
       listboxId: 'test-editor-listbox',
       getConfig: () => ({
         triggers: ['skill', 'mention', 'emoji', 'character'],
-        getTarget: () => ({}),
+        getTarget: () => target,
       }),
       getAutoReplaceEnabled: () => opts?.autoReplace ?? true,
       onAnchorRect: () => {},
@@ -219,6 +238,45 @@ describe('completionPlugin (ProseMirror)', () => {
     }
   })
 
+  it('preserves 1-Backspace atomic revert when closing the popover triggers a synchronous view update during auto-replace', async () => {
+    await loadEmojiDataset()
+    const { editor, view, controller } = await mountCompletionEditor({ autoReplace: true })
+    let disposeEffect: (() => void) | undefined
+    try {
+      let wasOpen = false
+      createRoot((dispose) => {
+        disposeEffect = dispose
+        createEffect(() => {
+          const open = controller.open()
+          if (open) {
+            wasOpen = true
+          }
+          else if (wasOpen) {
+            wasOpen = false
+            // Mirror Chromium flushing view.updateState(view.state) synchronously while
+            // CompletionPopover hides the top-layer popover during controller.close().
+            view.updateState(view.state)
+          }
+        })
+      })
+
+      view.dispatch(view.state.tr.insertText(':laugh'))
+      expect(controller.open()).toBe(true)
+      const pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBe(true)
+      expect(editor.action(ctx => exportMarkdown(ctx))).toBe('😆')
+
+      const bs = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
+      view.dom.dispatchEvent(bs)
+      expect(bs.defaultPrevented).toBe(true)
+      expect(editor.action(ctx => exportMarkdown(ctx))).toBe(':laugh:')
+    }
+    finally {
+      disposeEffect?.()
+      await editor.destroy()
+    }
+  })
+
   it('completes deferred cold-chunk auto-replace when caret stays untouched and aborts if caret moves before chunk resolves', async () => {
     const actualEntities = await loadEntityDataset()
     let resolveChunk!: (data: typeof actualEntities) => void
@@ -272,6 +330,260 @@ describe('completionPlugin (ProseMirror)', () => {
     finally {
       setUnicodeChunkLoadersForTests()
       await mounted2.editor.destroy()
+    }
+  })
+
+  it('reactively syncs combobox ARIA attributes after async resolution and pointer activeIndex changes', async () => {
+    const pendingEmpty = deferred<{ items: [] }>()
+    const pendingTwo = deferred<{
+      items: Array<{ id: string, trigger: 'skill', label: string, insertText: string }>
+    }>()
+    let call = 0
+
+    const { editor, view, controller } = await mountCompletionEditor({
+      resolve: () => {
+        call++
+        return call === 1 ? pendingEmpty.promise : pendingTwo.promise
+      },
+    })
+    try {
+      // Async skill query opens while loading, then closes when resolving to 0 items.
+      view.dispatch(view.state.tr.insertText('/zzzz'))
+      expect(controller.open()).toBe(true)
+      expect(view.dom.getAttribute('role')).toBe('combobox')
+      expect(view.dom.getAttribute('aria-expanded')).toBe('true')
+      expect(view.dom.getAttribute('aria-controls')).toBe('test-editor-listbox')
+
+      pendingEmpty.resolve({ items: [] })
+      await pendingEmpty.promise
+      await Promise.resolve()
+
+      expect(controller.open()).toBe(false)
+      expect(view.dom.getAttribute('role')).toBe('textbox')
+      expect(view.dom.hasAttribute('aria-expanded')).toBe(false)
+      expect(view.dom.hasAttribute('aria-controls')).toBe(false)
+      expect(view.dom.hasAttribute('aria-activedescendant')).toBe(false)
+
+      // Async skill query resolves to 2 items; pointer hover updating activeIndex syncs aria-activedescendant.
+      view.dispatch(view.state.tr.delete(1, view.state.doc.content.size - 1))
+      view.dispatch(view.state.tr.insertText('/re'))
+      pendingTwo.resolve({
+        items: [
+          { id: 'skill:/:review', trigger: 'skill', label: '/review', insertText: '/review ' },
+          { id: 'skill:/:rebase', trigger: 'skill', label: '/rebase', insertText: '/rebase ' },
+        ],
+      })
+      await pendingTwo.promise
+      await Promise.resolve()
+
+      expect(view.dom.getAttribute('role')).toBe('combobox')
+      expect(view.dom.getAttribute('aria-activedescendant')).toBe('test-editor-listbox-opt-0')
+
+      controller.setActiveIndex(1)
+      expect(view.dom.getAttribute('aria-activedescendant')).toBe('test-editor-listbox-opt-1')
+    }
+    finally {
+      await editor.destroy()
+    }
+  })
+
+  it('suppresses triggers and closing-delimiter auto-replace inside inlineCode, code_block, and link', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+
+    // 1. inlineCode mark
+    const inlineMounted = await mountCompletionEditor({ autoReplace: true, initialContent: '`code`' })
+    try {
+      const { view, controller } = inlineMounted
+      // Place caret inside the inlineCode span (`co|de`).
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 3)))
+      view.dispatch(view.state.tr.insertText(' @app'))
+      expect(controller.open()).toBe(false)
+
+      view.dispatch(view.state.tr.insertText(' :laugh'))
+      const pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBeFalsy()
+
+      view.dispatch(view.state.tr.insertText(' &middot'))
+      const pos2 = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos2, pos2, ';', () => view.state.tr))).toBeFalsy()
+    }
+    finally {
+      await inlineMounted.editor.destroy()
+    }
+
+    // 2. code_block node
+    const blockMounted = await mountCompletionEditor({ autoReplace: true, initialContent: '```ts\nconst x = 1\n```' })
+    try {
+      const { view, controller } = blockMounted
+      const endOfCodeBlock = view.state.doc.firstChild!.content.size + 1
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, endOfCodeBlock)))
+      view.dispatch(view.state.tr.insertText(' @app'))
+      expect(controller.open()).toBe(false)
+
+      view.dispatch(view.state.tr.insertText(' :laugh'))
+      const pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBeFalsy()
+
+      view.dispatch(view.state.tr.insertText(' &middot'))
+      const pos2 = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos2, pos2, ';', () => view.state.tr))).toBeFalsy()
+    }
+    finally {
+      await blockMounted.editor.destroy()
+    }
+
+    // 3. link mark
+    const linkMounted = await mountCompletionEditor({ autoReplace: true, initialContent: '[example text](https://leapmux.dev)' })
+    try {
+      const { view, controller } = linkMounted
+      // Place caret strictly inside the linked text ("exam|ple text") so both sides carry the link mark.
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 5)))
+      view.dispatch(view.state.tr.insertText(' @app'))
+      expect(controller.open()).toBe(false)
+
+      view.dispatch(view.state.tr.insertText(' :laugh'))
+      const pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBeFalsy()
+
+      view.dispatch(view.state.tr.insertText(' &middot'))
+      const pos2 = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos2, pos2, ';', () => view.state.tr))).toBeFalsy()
+    }
+    finally {
+      await linkMounted.editor.destroy()
+    }
+  })
+
+  it('suppresses triggers and closing-delimiter auto-replace inside bare URLs, autolinks, and unclosed Markdown link destinations', async () => {
+    await Promise.all([loadEmojiDataset(), loadEntityDataset()])
+    const { editor, view, controller } = await mountCompletionEditor({ autoReplace: true })
+    const resetDoc = (text: string) => {
+      view.dispatch(view.state.tr.delete(1, view.state.doc.content.size - 1))
+      view.dispatch(view.state.tr.insertText(text))
+    }
+
+    try {
+      // 1. Bare URLs (`https://`, `ftp://`, `mailto:`, `leapmux:`) suppress triggers and auto-replace.
+      resetDoc('https://example.com/(:la')
+      expect(controller.open()).toBe(false)
+
+      resetDoc('https://example.com/(@app')
+      expect(controller.open()).toBe(false)
+
+      resetDoc('https://example.com/(:laugh')
+      let pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBeFalsy()
+
+      resetDoc('https://example.com/(&middot')
+      pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ';', () => view.state.tr))).toBeFalsy()
+
+      resetDoc('ftp://files.example.com/(:la')
+      expect(controller.open()).toBe(false)
+
+      resetDoc('mailto:user@example.com/(:la')
+      expect(controller.open()).toBe(false)
+
+      resetDoc('leapmux:file/(:laugh')
+      pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBeFalsy()
+
+      // 2. Autolinks (`<https://...>`, `<mailto:...>`) suppress triggers and auto-replace.
+      resetDoc('<https://example.com/(:la')
+      expect(controller.open()).toBe(false)
+
+      resetDoc('<https://example.com/(:laugh')
+      pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBeFalsy()
+
+      resetDoc('<mailto:user@example.com/(@app')
+      expect(controller.open()).toBe(false)
+
+      // 3. Unclosed Markdown link destinations (`[label](...`) suppress triggers and auto-replace.
+      resetDoc('See [docs](https://example.com/(:la')
+      expect(controller.open()).toBe(false)
+
+      resetDoc('See [docs](@app')
+      expect(controller.open()).toBe(false)
+
+      resetDoc('See [docs](https://example.com/(:laugh')
+      pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBeFalsy()
+
+      resetDoc('See [docs](&middot')
+      pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ';', () => view.state.tr))).toBeFalsy()
+
+      // 4. Positive control: normal prose after a URL or closed link still triggers and auto-replaces.
+      resetDoc('https://example.com :laugh')
+      pos = view.state.selection.from
+      expect(view.someProp('handleTextInput', f => f(view, pos, pos, ':', () => view.state.tr))).toBe(true)
+      expect(view.state.doc.textContent).toBe('https://example.com 😆')
+
+      resetDoc('See [docs](https://example.com) :sm')
+      expect(controller.open()).toBe(true)
+    }
+    finally {
+      await editor.destroy()
+    }
+  })
+
+  it('displays ghost argument_hint when /review or /btw is prepended into an empty composer and hides it once arguments exist', async () => {
+    const target: CompletionTargetContext = {
+      workerId: 'wk_1',
+      agentId: 'ag_1',
+      supportsSideQuestion: true,
+      allowClientBuiltins: true,
+    }
+    resetSkillSourceCacheForTests(async () => create(ListAgentCommandsResponseSchema, {
+      origin: AgentCommandOrigin.LIVE,
+      triggerPrefixes: ['/'],
+      revision: 1n,
+      commands: [
+        create(AgentCommandSchema, {
+          name: 'review',
+          description: 'Review branch diff',
+          argumentHint: '[branch]',
+          kind: AgentCommandKind.SKILL,
+          source: AgentCommandSource.PROJECT,
+          leadingText: '/review ',
+          availability: AgentCommandAvailability.AVAILABLE,
+          userInvocable: true,
+        }),
+      ],
+    }))
+    await loadAgentCommands(target)
+
+    const { editor, view } = await mountCompletionEditor({ target })
+    try {
+      // Prepending /review into an empty composer renders ghost argument_hint from cached catalog.
+      insertMentionOrTextAt(view, '/review ', { mode: 'prepend' })
+      expect(view.dom.querySelector('[data-testid="completion-argument-hint"]')?.textContent).toBe('[branch]')
+
+      // Typing argument text hides the ghost hint.
+      view.dispatch(view.state.tr.insertText('main'))
+      expect(view.dom.querySelector('[data-testid="completion-argument-hint"]')).toBeNull()
+
+      // Clear and prepend /btw into an empty composer even with a cold skill cache -> renders LeapMux built-in ghost hint.
+      resetSkillSourceCacheForTests()
+      view.dispatch(view.state.tr.delete(1, view.state.doc.content.size - 1))
+      insertMentionOrTextAt(view, '/btw ', { mode: 'prepend' })
+      expect(view.dom.querySelector('[data-testid="completion-argument-hint"]')?.textContent).toBe('[question]')
+
+      // Typing argument text hides the /btw ghost hint.
+      view.dispatch(view.state.tr.insertText('why?'))
+      expect(view.dom.querySelector('[data-testid="completion-argument-hint"]')).toBeNull()
+
+      // Prepending /review ahead of existing draft text does NOT display ghost argument_hint.
+      view.dispatch(view.state.tr.delete(1, view.state.doc.content.size - 1))
+      view.dispatch(view.state.tr.insertText('existing draft'))
+      insertMentionOrTextAt(view, '/review ', { mode: 'prepend' })
+      expect(view.state.doc.textContent).toBe('/review existing draft')
+      expect(view.dom.querySelector('[data-testid="completion-argument-hint"]')).toBeNull()
+    }
+    finally {
+      resetSkillSourceCacheForTests()
+      await editor.destroy()
     }
   })
 })

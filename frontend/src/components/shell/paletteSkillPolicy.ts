@@ -1,0 +1,298 @@
+import type { PaletteNewDraftSkillTarget, PaletteSkill, PaletteSkillTarget } from './commandPalette'
+import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { DraftTab } from '~/stores/draftTabs.store'
+import type { EditorRef, InsertOutcome } from '~/stores/editorRef.store'
+import type { AgentTab, Tab } from '~/stores/tab.types'
+import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { isLeapMuxBtwCommand } from '~/lib/completion/sources/skillSource'
+import { draftTabLabel } from '~/stores/draftTabs.store'
+import { isSteerableAgentTab, tabDisplayLabel } from '~/stores/tab.helpers'
+
+const ACTIVE_PROMPT_OR_QUEUE_EDIT_NOTICE = 'Finish the active prompt or queue edit first, or use Run to queue this skill.'
+
+export interface ResolvePaletteSkillTargetsDeps {
+  activeWorkspaceId: () => string | null | undefined
+  isWorkspaceArchived: (workspaceId: string) => boolean
+  activeDraft: () => DraftTab | undefined
+  activeTab: () => Tab | null | undefined
+  resolveSelectionDestination?: ((source?: {
+    agentId?: string | undefined
+    workerId?: string | undefined
+    workingDir?: string | undefined
+    gitToplevel?: string | undefined
+  }) => { agentId: string } | undefined) | undefined
+  getAgentTab: (agentId: string) => AgentTab | undefined
+  workspaceTabs: (workspaceId: string) => readonly Tab[]
+  agentActivity: (agentId: string) => AgentActivityState | undefined
+  isWorkerOnline: (workerId: string) => boolean
+  workerName: (workerId: string) => string | undefined
+  firstOnlineWorkerId: () => string | undefined
+  defaultProvider: () => AgentProvider | undefined
+  focusedCheckoutDir: () => string | undefined
+  getEditorRef: (agentId: string) => EditorRef | undefined
+}
+
+/** Resolve the 4-state Command Palette skill target and available switcher targets. */
+export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsDeps): {
+  initial: PaletteSkillTarget | undefined
+  available: PaletteSkillTarget[]
+} {
+  const wsId = deps.activeWorkspaceId()
+  const wsArchived = wsId ? deps.isWorkspaceArchived(wsId) : false
+  const activeDraft = deps.activeDraft()
+  const active = deps.activeTab()
+  const available: PaletteSkillTarget[] = []
+  const seenIds = new Set<string>()
+  const pushTarget = (t: PaletteSkillTarget) => {
+    if (seenIds.has(t.id))
+      return
+    seenIds.add(t.id)
+    available.push(t)
+  }
+
+  const toAgentTarget = (tab: Tab, kind: 'active-agent' | 'mru-agent'): PaletteSkillTarget | undefined => {
+    if (tab.type !== TabType.AGENT || !tab.workerId)
+      return undefined
+    const activity = deps.agentActivity(tab.id)
+    const workerOnline = deps.isWorkerOnline(tab.workerId)
+    return {
+      id: `agent:${tab.id}`,
+      kind,
+      agentId: tab.id,
+      workerId: tab.workerId,
+      title: tabDisplayLabel(tab),
+      workingDir: tab.workingDir,
+      workspaceId: tab.workspaceId,
+      provider: tab.agentProvider,
+      idle: activity === AgentActivityState.IDLE,
+      supportsSideQuestion: tab.supportsSideQuestion,
+      workerOnline,
+      workerName: deps.workerName(tab.workerId),
+    }
+  }
+
+  let initial: PaletteSkillTarget | undefined
+
+  // State 2: Active draft tab in agent mode.
+  if (activeDraft && activeDraft.mode === 'agent' && activeDraft.phase === 'editing' && activeDraft.forms.agent.workerId) {
+    const form = activeDraft.forms.agent
+    const draftTarget: PaletteSkillTarget = {
+      id: `draft:${activeDraft.id}`,
+      kind: 'draft-tab',
+      draftId: activeDraft.id,
+      workerId: form.workerId,
+      title: `${draftTabLabel(activeDraft)} (Draft)`,
+      provider: form.provider ?? deps.defaultProvider(),
+      workingDir: activeDraft.scratch ? '' : form.workingDir,
+      additionalDirs: [...form.additionalDirs],
+      workspaceId: activeDraft.workspaceId || undefined,
+      workerOnline: deps.isWorkerOnline(form.workerId),
+      workerName: deps.workerName(form.workerId),
+    }
+    initial = draftTarget
+    pushTarget(draftTarget)
+  }
+
+  // State 1: Active writable Agent tab.
+  if (!initial && active && active.type === TabType.AGENT && !wsArchived) {
+    const activeDest = deps.resolveSelectionDestination?.({ agentId: active.id })
+    if (activeDest && activeDest.agentId === active.id) {
+      const target = toAgentTarget(active, 'active-agent')
+      if (target) {
+        initial = target
+        pushTarget(target)
+      }
+    }
+  }
+
+  // State 3: Non-agent tab in a workspace with a writable agent -> MRU writable agent.
+  if (!initial && !wsArchived) {
+    const mruDest = deps.resolveSelectionDestination?.(active
+      ? {
+          workerId: active.workerId,
+          workingDir: active.workingDir,
+          gitToplevel: active.gitToplevel,
+        }
+      : undefined)
+    const mruTab = mruDest?.agentId
+      ? deps.getAgentTab(mruDest.agentId)
+      : undefined
+    if (mruTab) {
+      const target = toAgentTarget(mruTab, 'mru-agent')
+      if (target) {
+        initial = target
+        pushTarget(target)
+      }
+    }
+  }
+
+  // Add all writable agents in the active workspace to the Change… target picker.
+  if (wsId && !wsArchived) {
+    for (const tab of deps.workspaceTabs(wsId)) {
+      if (
+        tab.type === TabType.AGENT
+        && tab.workerId
+        && isSteerableAgentTab(tab)
+        && deps.getEditorRef(tab.id)?.writable() !== false
+      ) {
+        const t = toAgentTarget(tab, active?.id === tab.id ? 'active-agent' : 'mru-agent')
+        if (t)
+          pushTarget(t)
+      }
+    }
+  }
+
+  // State 4: Workspace with no writable agent (non-archived, online Worker) -> new draft target.
+  if (!initial && wsId && !wsArchived) {
+    const onlineWorkerId = deps.firstOnlineWorkerId()
+    if (onlineWorkerId) {
+      const workingDir = deps.focusedCheckoutDir()
+      const wName = deps.workerName(onlineWorkerId) || onlineWorkerId
+      const newDraftTarget: PaletteNewDraftSkillTarget = {
+        id: `new-draft:${onlineWorkerId}:${workingDir ?? ''}`,
+        kind: 'new-draft',
+        workerId: onlineWorkerId,
+        title: `New Agent (${wName})`,
+        provider: deps.defaultProvider(),
+        workingDir,
+        workspaceId: wsId,
+        workerOnline: true,
+        workerName: wName,
+      }
+      initial = newDraftTarget
+      pushTarget(newDraftTarget)
+    }
+  }
+
+  return { initial, available }
+}
+
+export interface FastPathSkillDeps {
+  getEditorRef: (agentId: string) => EditorRef | undefined
+  getAttachmentCount: (agentId: string) => number
+  hasPendingAttachmentReads: (agentId: string) => boolean
+  hasPendingControlRequests: (agentId: string) => boolean
+}
+
+export function canFastPathRunPaletteSkillWith(
+  skill: PaletteSkill,
+  target: PaletteSkillTarget,
+  deps: FastPathSkillDeps,
+): boolean {
+  if (!skill.command.fastPathBuiltin || target.kind !== 'active-agent' || !target.idle)
+    return false
+  const editorRef = deps.getEditorRef(target.agentId)
+  if (!editorRef || editorRef.composerMode?.() !== 'message')
+    return false
+  if (editorRef.get().trim() !== '')
+    return false
+  if (deps.getAttachmentCount(target.agentId) > 0 || deps.hasPendingAttachmentReads(target.agentId))
+    return false
+  if (deps.hasPendingControlRequests(target.agentId))
+    return false
+  return true
+}
+
+export interface PreparePaletteSkillDeps {
+  getEditorRef: (agentId: string) => EditorRef | undefined
+  hasPendingControlRequests: (agentId: string) => boolean
+  getAgentTab: (agentId: string) => AgentTab | undefined
+  revealTab: (tab: Tab) => void
+  prependToAgentEditor: (
+    agentId: string,
+    text: string,
+    options?: { canInsert?: () => boolean, onDropped?: (reason: 'unavailable' | 'read-only') => void },
+  ) => InsertOutcome
+  prependDraftPrompt: (draftId: string, prefix: string) => boolean
+  openNewDraft: (target: PaletteNewDraftSkillTarget, initialPrompt: string) => void
+  showInfoToast: (message: string) => void
+}
+
+export function preparePaletteSkillWith(
+  skill: PaletteSkill,
+  target: PaletteSkillTarget,
+  deps: PreparePaletteSkillDeps,
+): void {
+  const leadingText = skill.command.leadingText || `/${skill.command.name} `
+  if (target.kind === 'active-agent' || target.kind === 'mru-agent') {
+    const isMessageComposer = (): boolean => {
+      if (deps.hasPendingControlRequests(target.agentId))
+        return false
+      const ref = deps.getEditorRef(target.agentId)
+      if (!ref)
+        return true
+      return ref.composerMode ? ref.composerMode() === 'message' : true
+    }
+    if (!isMessageComposer()) {
+      deps.showInfoToast(ACTIVE_PROMPT_OR_QUEUE_EDIT_NOTICE)
+      return
+    }
+    const outcome = deps.prependToAgentEditor(target.agentId, leadingText, {
+      canInsert: isMessageComposer,
+      onDropped: () => deps.showInfoToast(ACTIVE_PROMPT_OR_QUEUE_EDIT_NOTICE),
+    })
+    if (outcome === 'refused') {
+      deps.showInfoToast(ACTIVE_PROMPT_OR_QUEUE_EDIT_NOTICE)
+      return
+    }
+    if (target.kind === 'mru-agent') {
+      const live = deps.getAgentTab(target.agentId)
+      if (live)
+        deps.revealTab(live)
+    }
+    return
+  }
+  if (target.kind === 'draft-tab') {
+    deps.prependDraftPrompt(target.draftId, leadingText)
+    return
+  }
+  if (target.kind === 'new-draft')
+    deps.openNewDraft(target, leadingText)
+}
+
+export interface RunPaletteSkillDeps {
+  getEditorRef: (agentId: string) => EditorRef | undefined
+  hasPendingControlRequests: (agentId: string) => boolean
+  getAgentTab: (agentId: string) => AgentTab | undefined
+  revealTab: (tab: Tab) => void
+  openAgentSideQuestion: (agentId: string, question?: string) => boolean
+  sendAgentInput: (req: { agentId: string, workerId: string, message: string, mode: 'queue' }) => Promise<unknown>
+  showInfoToast: (message: string) => void
+  showWarnToast: (message: string, err?: unknown) => void
+}
+
+export function runPaletteSkillWith(
+  skill: PaletteSkill,
+  target: PaletteSkillTarget,
+  deps: RunPaletteSkillDeps,
+): void {
+  if (target.kind !== 'active-agent' && target.kind !== 'mru-agent')
+    return
+  if (isLeapMuxBtwCommand(skill.command)) {
+    const editorRef = deps.getEditorRef(target.agentId)
+    if (
+      deps.hasPendingControlRequests(target.agentId)
+      || (editorRef?.composerMode && editorRef.composerMode() !== 'message')
+    ) {
+      deps.showInfoToast('Side questions are available while composing a normal message.')
+      return
+    }
+    deps.openAgentSideQuestion(target.agentId, '')
+    if (target.kind === 'mru-agent') {
+      const live = deps.getAgentTab(target.agentId)
+      if (live)
+        deps.revealTab(live)
+    }
+    return
+  }
+  const text = (skill.command.leadingText || `/${skill.command.name}`).trim()
+  void deps.sendAgentInput({
+    agentId: target.agentId,
+    workerId: target.workerId,
+    message: text,
+    mode: 'queue',
+  }).catch((err: unknown) => {
+    deps.showWarnToast(`Could not run ${skill.label}`, err)
+  })
+}

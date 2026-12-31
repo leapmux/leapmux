@@ -4,12 +4,15 @@ import type { MarkdownNode } from '@milkdown/transformer'
 import type { MentionKind } from '~/lib/mentions/mentionUri'
 import { Plugin, PluginKey } from '@milkdown/prose/state'
 import { $node, $prose } from '@milkdown/utils'
-import { formatLeapMuxMentionHref, parseLeapMuxMentionHref, sanitizeMentionLabel } from '~/lib/mentions/mentionUri'
+import { getMentionIconPrototype } from '~/components/chat/markdownMentionChips'
+import { isImeKeyEvent } from '~/lib/imeKeyEvent'
+import { formatLeapMuxMentionHref, isMentionKind, parseLeapMuxMentionHref, sanitizeMentionLabel } from '~/lib/mentions/mentionUri'
 import {
   editorMentionActionButton,
   editorMentionActionsPopover,
   editorMentionChip,
   editorMentionIcon,
+  editorMentionIconSvg,
   editorMentionLabel,
 } from './mentionNode.css'
 
@@ -17,6 +20,7 @@ export const MENTION_NODE_NAME = 'mention'
 export const MENTION_CHIP_ATTR = 'data-leapmux-mention'
 export const MENTION_HREF_ATTR = 'data-mention-href'
 export const MENTION_ID_ATTR = 'data-mention-id'
+export const MENTION_LABEL_ATTR = 'data-mention-label'
 
 function extractMdastText(node: MarkdownNode): string {
   if (typeof node.value === 'string')
@@ -26,39 +30,16 @@ function extractMdastText(node: MarkdownNode): string {
   return ''
 }
 
-function kindGlyph(kind: string): string {
-  switch (kind) {
-    case 'file':
-      return 'F'
-    case 'dir':
-      return 'D'
-    case 'agent':
-      return 'A'
-    case 'terminal':
-      return 'T'
-    case 'browser':
-      return 'B'
-    case 'worker':
-      return 'W'
-    case 'workspace':
-      return 'S'
-    case 'memory':
-      return 'M'
-    case 'role':
-      return 'R'
-    case 'artifact':
-    case 'artifact-group':
-      return 'G'
-    case 'automation':
-      return 'Z'
-    case 'branch':
-    case 'worktree':
-      return 'Y'
-    case 'skill':
-      return '/'
-    default:
-      return '@'
-  }
+function extractLabelFromDom(el: HTMLElement): string {
+  const labelEl = el.querySelector<HTMLElement>(`[${MENTION_LABEL_ATTR}]`)
+  if (labelEl)
+    return labelEl.textContent?.trim() ?? ''
+  if (!el.querySelector('[aria-hidden="true"]'))
+    return el.textContent?.trim() ?? ''
+  const clone = el.cloneNode(true) as HTMLElement
+  for (const hidden of clone.querySelectorAll('[aria-hidden="true"]'))
+    hidden.remove()
+  return clone.textContent?.trim() ?? ''
 }
 
 function parseMentionAttrsFromDom(el: HTMLElement): { href: string, kind: MentionKind, id: string, label: string } | false {
@@ -67,7 +48,7 @@ function parseMentionAttrsFromDom(el: HTMLElement): { href: string, kind: Mentio
   if (!parsed)
     return false
   const canonicalHref = formatLeapMuxMentionHref(parsed.kind, parsed.id, parsed.params)
-  const rawLabel = el.textContent?.trim() || parsed.id
+  const rawLabel = extractLabelFromDom(el) || parsed.id
   const label = sanitizeMentionLabel(rawLabel).replace(/\\([[\]])/g, '$1') || parsed.id
   return {
     href: canonicalHref,
@@ -126,7 +107,7 @@ export const mentionNode = $node(MENTION_NODE_NAME, () => ({
       [MENTION_ID_ATTR]: String(node.attrs.id ?? ''),
       contenteditable: 'false',
     },
-    ['span', { class: editorMentionLabel }, String(node.attrs.label ?? '')],
+    ['span', { class: editorMentionLabel, [MENTION_LABEL_ATTR]: '' }, String(node.attrs.label ?? '')],
   ],
   parseMarkdown: {
     match: (node) => {
@@ -215,8 +196,9 @@ export function createMentionChipPlugin(options?: MentionChipPluginOptions) {
       popover.dataset.mentionAnchorHref = String(node.attrs.href ?? '')
 
       const href = String(node.attrs.href ?? '')
+      const kind = String(node.attrs.kind ?? '')
       const onActivate = options?.getOnActivate?.()
-      if (onActivate) {
+      if (onActivate && kind !== 'skill') {
         const openBtn = document.createElement('button')
         openBtn.type = 'button'
         openBtn.className = editorMentionActionButton
@@ -287,6 +269,30 @@ export function createMentionChipPlugin(options?: MentionChipPluginOptions) {
     return new Plugin({
       key: mentionChipPluginKey,
       props: {
+        handleKeyDown(view, event) {
+          if (
+            event.key !== 'Backspace'
+            || event.metaKey
+            || event.ctrlKey
+            || event.altKey
+            || event.shiftKey
+            || view.composing
+            || isImeKeyEvent(event)
+          ) {
+            return false
+          }
+          const { selection } = view.state
+          if (!selection.empty)
+            return false
+          const nodeBefore = selection.$from.nodeBefore
+          if (!nodeBefore || nodeBefore.type.name !== MENTION_NODE_NAME)
+            return false
+          event.preventDefault()
+          closeActivePopover()
+          const from = selection.from - nodeBefore.nodeSize
+          view.dispatch(view.state.tr.delete(from, selection.from).scrollIntoView())
+          return true
+        },
         nodeViews: {
           [MENTION_NODE_NAME]: (node, view, getPos): NodeView => {
             const dom = document.createElement('span')
@@ -296,13 +302,19 @@ export function createMentionChipPlugin(options?: MentionChipPluginOptions) {
             dom.setAttribute(MENTION_ID_ATTR, String(node.attrs.id ?? ''))
             dom.setAttribute('contenteditable', 'false')
 
+            const rawKind = String(node.attrs.kind ?? 'file')
+            const mentionKind: MentionKind = isMentionKind(rawKind) ? rawKind : 'file'
+
             const iconSpan = document.createElement('span')
             iconSpan.className = editorMentionIcon
             iconSpan.setAttribute('aria-hidden', 'true')
-            iconSpan.textContent = kindGlyph(String(node.attrs.kind ?? 'file'))
+            const iconSvg = getMentionIconPrototype(mentionKind).cloneNode(true) as SVGSVGElement
+            iconSvg.classList.add(editorMentionIconSvg)
+            iconSpan.appendChild(iconSvg)
 
             const labelSpan = document.createElement('span')
             labelSpan.className = editorMentionLabel
+            labelSpan.setAttribute(MENTION_LABEL_ATTR, '')
             labelSpan.textContent = String(node.attrs.label ?? '')
 
             dom.appendChild(iconSpan)
