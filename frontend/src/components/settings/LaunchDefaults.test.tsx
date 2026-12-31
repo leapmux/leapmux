@@ -5,6 +5,7 @@ import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-lib
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent, workerPrivate } from '~/api/workerRpc'
+import * as pillStyles from '~/components/common/PillGroup.css'
 import { showWarnToast } from '~/components/common/Toast'
 import { AccountStoreLevelSchema, AccountStoreStatus, SetLaunchDefaultsResponseSchema } from '~/generated/proto/leapmux/v1/account_store_pb'
 import {
@@ -417,5 +418,177 @@ describe('LaunchDefaults', () => {
     const newTabsRow = screen.getByTestId('launch-defaults-newTabs')
     fireEvent.click(within(newTabsRow).getByTestId('launcher-model-picker-trigger'))
     expect(await screen.findByText('Codex')).toBeInTheDocument()
+  })
+
+  it('keeps all pill groups enabled, focused, and undimmed while a pill save is in flight', async () => {
+    setWorkerLevel('w-1', AccountStoreStatus.READY, {
+      newTabs: { provider: AgentProvider.CODEX, model: 'gpt-5.5', permission: DefaultPermission.SMART },
+      openedByAgents: { permission: DefaultPermission.SMART },
+      newAutomations: { permission: DefaultPermission.SMART },
+    }, 'chg-40')
+
+    let resolveSave!: (resp: ReturnType<typeof create<typeof SetLaunchDefaultsResponseSchema>>) => void
+    vi.mocked(workerPrivate.setLaunchDefaults).mockImplementationOnce(() => new Promise((resolve) => {
+      resolveSave = resolve
+    }))
+
+    render(() => <LaunchDefaults />)
+    await waitFor(() => expect(workerAgent.listAvailableProviders).toHaveBeenCalled())
+
+    const newTabsRow = screen.getByTestId('launch-defaults-newTabs')
+    const openedRow = screen.getByTestId('launch-defaults-openedByAgents')
+    const autoRow = screen.getByTestId('launch-defaults-newAutomations')
+
+    const bypassRadio = within(newTabsRow).getByRole('radio', { name: 'Bypass' })
+    fireEvent.click(bypassRadio)
+
+    // Selection updates immediately while the RPC is still pending, without dimming or disabling any row.
+    expect(bypassRadio).toHaveAttribute('aria-checked', 'true')
+    expect(document.activeElement).toBe(bypassRadio)
+    for (const row of [newTabsRow, openedRow, autoRow]) {
+      const group = within(row).getByRole('radiogroup')
+      expect(group).not.toHaveClass(pillStyles.pillGroupDisabled)
+      for (const radio of within(group).getAllByRole('radio'))
+        expect(radio).toBeEnabled()
+      expect(within(row).getByTestId('launcher-model-picker-trigger')).toBeEnabled()
+    }
+
+    resolveSave(create(SetLaunchDefaultsResponseSchema, {
+      changeId: 'chg-41',
+      defaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, { provider: AgentProvider.CODEX, model: 'gpt-5.5', permission: DefaultPermission.BYPASS }),
+        openedByAgents: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+        newAutomations: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+      }),
+    }))
+
+    await waitFor(() => expect(accountStore.launchDefaultsChangeId()).toBe('chg-41'))
+    expect(bypassRadio).toHaveAttribute('aria-checked', 'true')
+    expect(document.activeElement).toBe(bypassRadio)
+  })
+
+  it('serializes and coalesces rapid clicks across pill groups without reverting in-flight selections', async () => {
+    setWorkerLevel('w-1', AccountStoreStatus.READY, {
+      newTabs: { permission: DefaultPermission.SMART },
+      openedByAgents: { permission: DefaultPermission.SMART },
+      newAutomations: { permission: DefaultPermission.SMART },
+    }, 'chg-50')
+
+    const resolvers: Array<(resp: ReturnType<typeof create<typeof SetLaunchDefaultsResponseSchema>>) => void> = []
+    vi.mocked(workerPrivate.setLaunchDefaults).mockImplementation(() => new Promise((resolve) => {
+      resolvers.push(resolve)
+    }))
+
+    render(() => <LaunchDefaults />)
+    await waitFor(() => expect(workerAgent.listAvailableProviders).toHaveBeenCalled())
+
+    const newTabsRow = screen.getByTestId('launch-defaults-newTabs')
+    const openedRow = screen.getByTestId('launch-defaults-openedByAgents')
+    const autoRow = screen.getByTestId('launch-defaults-newAutomations')
+
+    // Click 1 starts RPC #1 for newTabs = BYPASS.
+    fireEvent.click(within(newTabsRow).getByRole('radio', { name: 'Bypass' }))
+    expect(workerPrivate.setLaunchDefaults).toHaveBeenCalledTimes(1)
+
+    // Rapid follow-up clicks while RPC #1 is still in flight: same row + both other rows.
+    fireEvent.click(within(openedRow).getByRole('radio', { name: 'Bypass' }))
+    fireEvent.click(within(autoRow).getByRole('radio', { name: 'Agent’s Default' }))
+    fireEvent.click(within(newTabsRow).getByRole('radio', { name: 'Agent’s Default' }))
+
+    // Second RPC must wait until RPC #1 settles so expectedChangeId stays serialized.
+    expect(workerPrivate.setLaunchDefaults).toHaveBeenCalledTimes(1)
+    expect(within(newTabsRow).getByRole('radio', { name: 'Agent’s Default' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(openedRow).getByRole('radio', { name: 'Bypass' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(autoRow).getByRole('radio', { name: 'Agent’s Default' })).toHaveAttribute('aria-checked', 'true')
+
+    // Resolve RPC #1 with stale Bypass for newTabs — UI must NOT snap newTabs back to Bypass.
+    resolvers[0]!(create(SetLaunchDefaultsResponseSchema, {
+      changeId: 'chg-51',
+      defaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, { permission: DefaultPermission.BYPASS }),
+        openedByAgents: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+        newAutomations: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+      }),
+    }))
+
+    await waitFor(() => expect(workerPrivate.setLaunchDefaults).toHaveBeenCalledTimes(2))
+    expect(within(newTabsRow).getByRole('radio', { name: 'Agent’s Default' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(openedRow).getByRole('radio', { name: 'Bypass' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(autoRow).getByRole('radio', { name: 'Agent’s Default' })).toHaveAttribute('aria-checked', 'true')
+
+    expect(workerPrivate.setLaunchDefaults).toHaveBeenNthCalledWith(2, 'w-1', expect.objectContaining({
+      expectedChangeId: 'chg-51',
+      defaults: {
+        newTabs: expect.objectContaining({ permission: DefaultPermission.AGENT_DEFAULT }),
+        openedByAgents: expect.objectContaining({ permission: DefaultPermission.BYPASS }),
+        newAutomations: expect.objectContaining({ permission: DefaultPermission.AGENT_DEFAULT }),
+      },
+    }))
+
+    resolvers[1]!(create(SetLaunchDefaultsResponseSchema, {
+      changeId: 'chg-52',
+      defaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, { permission: DefaultPermission.AGENT_DEFAULT }),
+        openedByAgents: create(LaunchDefaultSchema, { permission: DefaultPermission.BYPASS }),
+        newAutomations: create(LaunchDefaultSchema, { permission: DefaultPermission.AGENT_DEFAULT }),
+      }),
+    }))
+
+    await waitFor(() => expect(accountStore.launchDefaultsChangeId()).toBe('chg-52'))
+    expect(within(newTabsRow).getByRole('radio', { name: 'Agent’s Default' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(openedRow).getByRole('radio', { name: 'Bypass' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(autoRow).getByRole('radio', { name: 'Agent’s Default' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('rolls back only the failed edit while still flushing a queued edit on another row', async () => {
+    setWorkerLevel('w-1', AccountStoreStatus.READY, {
+      newTabs: { permission: DefaultPermission.SMART },
+      openedByAgents: { permission: DefaultPermission.SMART },
+      newAutomations: { permission: DefaultPermission.SMART },
+    }, 'chg-60')
+
+    let rejectFirst!: (err: Error) => void
+    let resolveSecond!: (resp: ReturnType<typeof create<typeof SetLaunchDefaultsResponseSchema>>) => void
+    vi.mocked(workerPrivate.setLaunchDefaults)
+      .mockImplementationOnce(() => new Promise((_, reject) => {
+        rejectFirst = reject
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        resolveSecond = resolve
+      }))
+
+    render(() => <LaunchDefaults />)
+    await waitFor(() => expect(workerAgent.listAvailableProviders).toHaveBeenCalled())
+
+    const newTabsRow = screen.getByTestId('launch-defaults-newTabs')
+    const openedRow = screen.getByTestId('launch-defaults-openedByAgents')
+
+    fireEvent.click(within(newTabsRow).getByRole('radio', { name: 'Bypass' }))
+    fireEvent.click(within(openedRow).getByRole('radio', { name: 'Bypass' }))
+
+    rejectFirst(new Error('temporary conflict'))
+
+    await waitFor(() => expect(showWarnToast).toHaveBeenCalledWith('temporary conflict'))
+    await waitFor(() => expect(workerPrivate.setLaunchDefaults).toHaveBeenCalledTimes(2))
+    expect(within(newTabsRow).getByRole('radio', { name: 'Smart' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(openedRow).getByRole('radio', { name: 'Bypass' })).toHaveAttribute('aria-checked', 'true')
+    expect(workerPrivate.setLaunchDefaults).toHaveBeenNthCalledWith(2, 'w-1', expect.objectContaining({
+      expectedChangeId: 'chg-60',
+      defaults: {
+        openedByAgents: expect.objectContaining({ permission: DefaultPermission.BYPASS }),
+      },
+    }))
+
+    resolveSecond(create(SetLaunchDefaultsResponseSchema, {
+      changeId: 'chg-61',
+      defaults: create(LaunchDefaultsSchema, {
+        newTabs: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+        openedByAgents: create(LaunchDefaultSchema, { permission: DefaultPermission.BYPASS }),
+        newAutomations: create(LaunchDefaultSchema, { permission: DefaultPermission.SMART }),
+      }),
+    }))
+
+    await waitFor(() => expect(accountStore.launchDefaultsChangeId()).toBe('chg-61'))
+    expect(within(openedRow).getByRole('radio', { name: 'Bypass' })).toHaveAttribute('aria-checked', 'true')
   })
 })

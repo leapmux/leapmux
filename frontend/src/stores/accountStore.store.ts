@@ -59,6 +59,19 @@ export function normalizeLaunchDefaults(value: LaunchDefaults | undefined): Norm
   }
 }
 
+function sameNormalizedLaunchDefault(a: NormalizedLaunchDefault, b: NormalizedLaunchDefault): boolean {
+  return a.provider === b.provider
+    && a.model === b.model
+    && a.effort === b.effort
+    && a.permission === b.permission
+}
+
+function sameNormalizedLaunchDefaults(a: NormalizedLaunchDefaults, b: NormalizedLaunchDefaults): boolean {
+  return sameNormalizedLaunchDefault(a.newTabs, b.newTabs)
+    && sameNormalizedLaunchDefault(a.openedByAgents, b.openedByAgents)
+    && sameNormalizedLaunchDefault(a.newAutomations, b.newAutomations)
+}
+
 export function defaultPermissionToPreset(value: DefaultPermission | undefined): PermissionPresetKind | undefined {
   switch (normalizeDefaultPermission(value)) {
     case DefaultPermission.SMART:
@@ -103,7 +116,11 @@ function highest(levels: ReadonlyMap<string, AccountStoreLevel>, usable: (level:
 export function createAccountStoreStore() {
   const [levels, setLevels] = createSignal<ReadonlyMap<string, AccountStoreLevel>>(new Map())
   const [lastKnownLaunchDefaults, setLastKnownLaunchDefaults] = createSignal<NormalizedLaunchDefaults | undefined>(undefined)
+  // Guards against a queued pre-commit AccountStoreLevel stream frame overwriting
+  // confirmed defaults that applyLaunchDefaults already applied at the previous position.
+  const appliedLaunchDefaults = new Map<string, { atPosition: bigint, previousChangeId: string, appliedChangeId: string }>()
   const clear = (): void => {
+    appliedLaunchDefaults.clear()
     setLevels(prev => prev.size === 0 ? prev : new Map())
     setLastKnownLaunchDefaults(undefined)
   }
@@ -129,15 +146,15 @@ export function createAccountStoreStore() {
     if (current && current.level.status !== AccountStoreStatus.WAITS_FOR_FIRST_COPY)
       return normalizeLaunchDefaults(current.level.launchDefaults)
     return lastKnownLaunchDefaults() ?? normalizeLaunchDefaults(undefined)
-  })
+  }, undefined, { equals: sameNormalizedLaunchDefaults })
   const launchDefaultsChangeId = createMemo((): string => {
     const current = source()
     if (current && current.level.status !== AccountStoreStatus.WAITS_FOR_FIRST_COPY)
       return current.level.launchDefaultsChangeId
     return ''
   })
-  const launchDefaultForNewTab = createMemo(() => launchDefaults().newTabs)
-  const launchDefaultForNewAutomation = createMemo(() => launchDefaults().newAutomations)
+  const launchDefaultForNewTab = createMemo(() => launchDefaults().newTabs, undefined, { equals: sameNormalizedLaunchDefault })
+  const launchDefaultForNewAutomation = createMemo(() => launchDefaults().newAutomations, undefined, { equals: sameNormalizedLaunchDefault })
 
   const applyLaunchDefaults = (workerId: string, defaults: LaunchDefaults, changeId?: string): void => {
     const normalized = normalizeLaunchDefaults(defaults)
@@ -157,6 +174,16 @@ export function createAccountStoreStore() {
       })
       if (equals(AccountStoreLevelSchema, known, next))
         return prev
+      if (changeId !== undefined && changeId !== known.launchDefaultsChangeId) {
+        const existing = appliedLaunchDefaults.get(workerId)
+        appliedLaunchDefaults.set(workerId, {
+          atPosition: known.position,
+          previousChangeId: existing && existing.atPosition === known.position
+            ? existing.previousChangeId
+            : known.launchDefaultsChangeId,
+          appliedChangeId: changeId,
+        })
+      }
       return new Map(prev).set(workerId, next)
     })
   }
@@ -173,13 +200,33 @@ export function createAccountStoreStore() {
     applyLevel: (workerId: string, level: AccountStoreLevel): void => {
       setLevels((prev) => {
         const known = prev.get(workerId)
-        if (known && equals(AccountStoreLevelSchema, known, level))
+        let incoming = level
+        const guard = appliedLaunchDefaults.get(workerId)
+        if (guard) {
+          if (
+            known
+            && incoming.status === AccountStoreStatus.READY
+            && incoming.position <= guard.atPosition
+            && incoming.launchDefaultsChangeId === guard.previousChangeId
+          ) {
+            incoming = create(AccountStoreLevelSchema, {
+              ...incoming,
+              launchDefaults: known.launchDefaults,
+              launchDefaultsChangeId: known.launchDefaultsChangeId,
+            })
+          }
+          else {
+            appliedLaunchDefaults.delete(workerId)
+          }
+        }
+        if (known && equals(AccountStoreLevelSchema, known, incoming))
           return prev
-        return new Map(prev).set(workerId, level)
+        return new Map(prev).set(workerId, incoming)
       })
     },
     /** The Worker went offline, so nobody can ask it. */
     forgetWorker: (workerId: string): void => {
+      appliedLaunchDefaults.delete(workerId)
       setLevels((prev) => {
         if (!prev.has(workerId))
           return prev

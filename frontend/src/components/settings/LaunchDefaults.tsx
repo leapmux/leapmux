@@ -4,7 +4,7 @@ import type { DefaultPermission } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { LaunchDefaultContext } from '~/lib/launchDefaults'
 import type { NormalizedLaunchDefault } from '~/stores/accountStore.store'
 import { create } from '@bufbuild/protobuf'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { batch, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerPrivate } from '~/api/workerRpc'
 import { AxisChipTrigger } from '~/components/chat/composer/AxisChipTrigger'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -140,8 +140,21 @@ function toAgentChoices(value: NormalizedLaunchDefault): AgentChoices {
 }
 
 export const LaunchDefaults: Component = () => {
-  const [pending, setPending] = createSignal<Partial<Record<LaunchDefaultContext, NormalizedLaunchDefault>>>({})
+  const [drafts, setDrafts] = createSignal<Partial<Record<LaunchDefaultContext, NormalizedLaunchDefault>>>({})
   const [selectedCatalogWorkerId, setSelectedCatalogWorkerId] = createSignal<string | undefined>(undefined)
+
+  const editSeq: Record<LaunchDefaultContext, number> = {
+    newTabs: 0,
+    openedByAgents: 0,
+    newAutomations: 0,
+  }
+  const queued = new Map<LaunchDefaultContext, { value: NormalizedLaunchDefault, seq: number }>()
+  let flushing = false
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+    queued.clear()
+  })
 
   const source = () => accountStore.source()
   const onlineWorkers = createMemo(() => [...accountStore.levels().keys()])
@@ -171,47 +184,98 @@ export const LaunchDefaults: Component = () => {
     const current = availability()
     return current.kind === 'blocked' ? current.reason : undefined
   }
-  const isBusy = () => Object.keys(pending()).length > 0
-  const isDisabled = () => availability().kind !== 'ready' || isBusy()
+  const isDisabled = () => availability().kind !== 'ready'
 
   const valueOf = (context: LaunchDefaultContext): NormalizedLaunchDefault =>
-    pending()[context] ?? accountStore.launchDefaults()[context]
+    drafts()[context] ?? accountStore.launchDefaults()[context]
 
-  const commitRow = async (context: LaunchDefaultContext, nextRow: NormalizedLaunchDefault) => {
-    if (isDisabled() || sameLaunchDefault(nextRow, valueOf(context)))
+  const clearSettledDrafts = (sent: ReadonlyMap<LaunchDefaultContext, { value: NormalizedLaunchDefault, seq: number }>) => {
+    setDrafts((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const [context, entry] of sent) {
+        if (editSeq[context] === entry.seq && context in next) {
+          delete next[context]
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }
+
+  const flushQueue = async () => {
+    if (flushing)
       return
-    setPending(prev => ({ ...prev, [context]: nextRow }))
+    flushing = true
     try {
-      const changeId = generateId()
-      const expectedChangeId = accountStore.launchDefaultsChangeId()
-      await accountStore.call(async (workerId) => {
-        const resp = await workerPrivate.setLaunchDefaults(workerId, {
-          changeId,
-          expectedChangeId,
-          defaults: {
-            [context]: create(LaunchDefaultSchema, nextRow),
-          },
-        })
-        if (resp.defaults)
-          accountStore.applyLaunchDefaults(workerId, resp.defaults, resp.changeId)
-      })
-    }
-    catch (err) {
-      showWarnToast(formatErrorMessage(err, 'Failed to save launch defaults.'))
+      while (queued.size > 0) {
+        if (disposed)
+          break
+        const pendingBatch = new Map<LaunchDefaultContext, { value: NormalizedLaunchDefault, seq: number }>()
+        const noops = new Map<LaunchDefaultContext, { value: NormalizedLaunchDefault, seq: number }>()
+        const stored = accountStore.launchDefaults()
+        for (const [context, entry] of queued) {
+          if (sameLaunchDefault(entry.value, stored[context]))
+            noops.set(context, entry)
+          else
+            pendingBatch.set(context, entry)
+        }
+        queued.clear()
+        if (noops.size > 0)
+          clearSettledDrafts(noops)
+        if (pendingBatch.size === 0)
+          continue
+
+        const defaultsPatch: Partial<Record<LaunchDefaultContext, ReturnType<typeof create<typeof LaunchDefaultSchema>>>> = {}
+        for (const [context, entry] of pendingBatch)
+          defaultsPatch[context] = create(LaunchDefaultSchema, entry.value)
+
+        let applied = false
+        try {
+          const changeId = generateId()
+          const expectedChangeId = accountStore.launchDefaultsChangeId()
+          await accountStore.call(async (workerId) => {
+            const resp = await workerPrivate.setLaunchDefaults(workerId, {
+              changeId,
+              expectedChangeId,
+              defaults: defaultsPatch,
+            })
+            batch(() => {
+              if (resp.defaults)
+                accountStore.applyLaunchDefaults(workerId, resp.defaults, resp.changeId)
+              clearSettledDrafts(pendingBatch)
+            })
+            applied = true
+          })
+        }
+        catch (err) {
+          if (!disposed)
+            showWarnToast(formatErrorMessage(err, 'Failed to save launch defaults.'))
+        }
+        finally {
+          if (!applied)
+            clearSettledDrafts(pendingBatch)
+        }
+      }
     }
     finally {
-      setPending((prev) => {
-        const next = { ...prev }
-        delete next[context]
-        return next
-      })
+      flushing = false
     }
+  }
+
+  const commitRow = (context: LaunchDefaultContext, nextRow: NormalizedLaunchDefault) => {
+    if (isDisabled() || sameLaunchDefault(nextRow, valueOf(context)))
+      return
+    const seq = ++editSeq[context]
+    queued.set(context, { value: nextRow, seq })
+    setDrafts(prev => ({ ...prev, [context]: nextRow }))
+    void flushQueue()
   }
 
   const handleSelectAgentModel = (context: LaunchDefaultContext, provider: AgentProvider, model: string) => {
     const current = valueOf(context)
     const updated = withAgentAndModel(toAgentChoices(current), catalogOf(provider), provider, model)
-    void commitRow(context, {
+    commitRow(context, {
       provider: updated.provider,
       model: updated.model,
       effort: updated.effort,
@@ -223,12 +287,12 @@ export const LaunchDefaults: Component = () => {
     const current = valueOf(context)
     if (current.provider === AgentProvider.UNSPECIFIED)
       return
-    void commitRow(context, { ...current, effort })
+    commitRow(context, { ...current, effort })
   }
 
   const handleSelectPermission = (context: LaunchDefaultContext, permission: DefaultPermission) => {
     const current = valueOf(context)
-    void commitRow(context, { ...current, permission })
+    commitRow(context, { ...current, permission })
   }
 
   return (
