@@ -17,3 +17,7 @@ func ProcessRuns(pid int) bool {
 	err := syscall.Kill(pid, 0)
 	return err == nil || errors.Is(err, syscall.EPERM)
 }
+
+// killFoundEndingProcess reports false, because Unix delivers a signal to a
+// process that ends without an error.
+func killFoundEndingProcess(error) bool { return false }

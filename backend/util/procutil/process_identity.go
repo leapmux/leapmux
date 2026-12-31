@@ -94,7 +94,8 @@ func (p ProcessIdentity) couldBeChildOf(parent ProcessIdentity) bool {
 
 // Kill kills the process when it still runs. It reports true when it sent the
 // kill. It kills nothing and reports false when the pid now belongs to another
-// process or to none, and it never kills the worker's own process.
+// process or to none, or when the process already ends by itself. It never
+// kills the worker's own process.
 //
 // On Linux and Windows the check and the kill reach one process:
 // os.FindProcess holds a pidfd or a process handle, and the system gives the
@@ -130,7 +131,7 @@ func (p ProcessIdentity) signal(signal os.Signal) (bool, error) {
 		signalErr = proc.Signal(signal)
 	}
 	if signalErr != nil {
-		if errors.Is(signalErr, os.ErrProcessDone) {
+		if errors.Is(signalErr, os.ErrProcessDone) || killFoundEndingProcess(signalErr) {
 			return false, nil
 		}
 		return false, signalErr
