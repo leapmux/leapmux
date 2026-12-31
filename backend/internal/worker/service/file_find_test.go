@@ -449,6 +449,50 @@ func TestFindFiles_AdditionalRootsPreserveOriginalRootIndex(t *testing.T) {
 	assert.Equal(t, uint32(6), byPath["from_b.ts"].GetRootIndex())
 }
 
+// A client gives the spelling of a path that the user opened, which can pass
+// through a symlink, while the index holds the resolved root.
+func TestFindFiles_BoostPathsThroughSymlinks(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	realRoot := filepath.Join(home, "real")
+	require.NoError(t, os.MkdirAll(filepath.Join(realRoot, "src"), 0o755))
+	for _, name := range []string{"open.ts", "changed.ts", "plain.ts"} {
+		require.NoError(t, os.WriteFile(filepath.Join(realRoot, "src", name), nil, 0o644))
+	}
+	alias := filepath.Join(home, "alias")
+	if err := os.Symlink(realRoot, alias); err != nil {
+		t.Skipf("symlink creation unavailable: %v", err)
+	}
+	// The index lists a symlinked file under the name of the link.
+	require.NoError(t, os.Symlink("plain.ts", filepath.Join(realRoot, "src", "link.ts")))
+
+	svc, d, _ := setupTestService(t)
+	svc.HomeDir = home
+	for _, root := range []string{alias, realRoot} {
+		resp, errs := callFindFiles(t, d, &leapmuxv1.FindFilesRequest{
+			RootPath:  root,
+			OpenPaths: []string{filepath.Join(alias, "src", "open.ts"), "src/link.ts"},
+			ChangedPaths: []string{
+				filepath.Join(alias, "src", "changed.ts"),
+				// A deleted file in a deleted directory stays harmless.
+				filepath.Join(alias, "gone", "deleted.ts"),
+			},
+		})
+		require.Empty(t, errs)
+		var open, changed []string
+		for _, entry := range resp.GetEntries() {
+			if entry.GetIsOpen() {
+				open = append(open, entry.GetPath())
+			}
+			if entry.GetIsChanged() {
+				changed = append(changed, entry.GetPath())
+			}
+		}
+		assert.ElementsMatch(t, []string{"src/open.ts", "src/link.ts"}, open, "root %s", root)
+		assert.Equal(t, []string{"src/changed.ts"}, changed, "root %s", root)
+	}
+}
+
 func TestFindFilesRootIdentity(t *testing.T) {
 	t.Parallel()
 	home := t.TempDir()

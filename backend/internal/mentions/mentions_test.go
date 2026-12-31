@@ -3,11 +3,11 @@ package mentions
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -34,8 +34,7 @@ type conformanceFixture struct {
 
 func loadConformanceFixture(t *testing.T) conformanceFixture {
 	t.Helper()
-	path := filepath.Join("..", "..", "..", "testdata", "mentions_conformance.json")
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "mentions_conformance.json"))
 	require.NoError(t, err)
 	var fixture conformanceFixture
 	require.NoError(t, json.Unmarshal(raw, &fixture))

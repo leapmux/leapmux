@@ -126,7 +126,9 @@ func TestListAgentCommands_ValidationAndScratch(t *testing.T) {
 func TestListAgentCommands_LiveMergeAndLastSessionFallback(t *testing.T) {
 	t.Parallel()
 	homeDir := t.TempDir()
-	workDir := t.TempDir()
+	// Discovery returns the resolved path of a skill.
+	workDir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
 	skillPath := writeTestSkill(t, filepath.Join(workDir, ".agents", "skills"), "deploy", "Deploy from disk metadata")
 
 	svc, d, _ := setupTestService(t)

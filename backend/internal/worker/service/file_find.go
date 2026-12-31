@@ -668,6 +668,10 @@ func makeIndexedFilePath(rel string, isDir, isUntracked bool) indexedFilePath {
 	}
 }
 
+// normalizeBoostPathSet returns the absolute paths in the spelling that the
+// index gives its entries: a resolved root, then the names below it. It
+// resolves only the parent directory. The index lists a symlinked file under the
+// name of the link, so the target of the link would match no entry.
 func normalizeBoostPathSet(paths []string, primary string) map[string]bool {
 	out := make(map[string]bool)
 	for _, raw := range paths[:min(len(paths), findFilesMaxBoostPaths)] {
@@ -677,7 +681,8 @@ func normalizeBoostPathSet(paths []string, primary string) map[string]bool {
 		if !filepath.IsAbs(raw) {
 			raw = filepath.Join(primary, raw)
 		}
-		out[filepath.Clean(raw)] = true
+		dir, name := filepath.Split(filepath.Clean(raw))
+		out[filepath.Join(pathutil.CanonicalizeAbsent(dir), name)] = true
 	}
 	return out
 }
