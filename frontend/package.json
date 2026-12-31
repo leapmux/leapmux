@@ -105,7 +105,7 @@
     "fake-indexeddb": "^6.2.5",
     "happy-dom": "^21.0.4",
     "jsdom": "^31.0.0",
-    "nitro": "3.0.260903-beta",
+    "nitro": "3.0.26122300",
     "node-gyp": "^13.0.2",
     "oxlint": "^1.98.0",
     "oxlint-tsgolint": "^7.0.2009",
