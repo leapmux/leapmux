@@ -555,6 +555,15 @@ export function useShortcuts(props: UseShortcutsProps): void {
 
   const isFocusInside = (selector: string) => () => !!document.activeElement?.closest(selector)
 
+  // Global bindings run during capture. Let the focused editor handle
+  // Alt+Left and Alt+Right when its picker offers both shortcuts.
+  registerLazyContext('completionPickerOpen', () => {
+    const field = document.activeElement
+    if (!field?.matches('[role="combobox"][aria-expanded="true"]'))
+      return false
+    const listId = field.getAttribute('aria-controls')
+    return !!listId && !!document.getElementById(listId)?.querySelector('[aria-keyshortcuts~="Alt+ArrowLeft"][aria-keyshortcuts~="Alt+ArrowRight"]')
+  })
   registerLazyContext('inputFocused', isTypingContext)
   registerLazyContext('editorFocused', isFocusInside('.ProseMirror'))
   registerLazyContext('chatInputFocused', isFocusInside('[data-chat-input]'))
@@ -612,6 +621,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
     unregisterLazyContext('dialogOpen')
     unregisterLazyContext('draftTabActive')
     unregisterLazyContext('launcherExpandable')
+    unregisterLazyContext('completionPickerOpen')
     unregisterLazyContext('inputFocused')
     unregisterLazyContext('editorFocused')
     unregisterLazyContext('chatInputFocused')

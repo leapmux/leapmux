@@ -96,12 +96,12 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: '$mod+BracketLeft', command: 'app.goBack', when: 'platform == "mac" && !dialogOpen' },
   { key: '$mod+ArrowLeft', command: 'app.goBack', when: 'platform == "mac" && !inputFocused && !editorFocused && !terminalFocused && !dialogOpen' },
   { key: 'Control+Minus', command: 'app.goBack', when: 'platform == "mac" && !terminalFocused && !dialogOpen' },
-  { key: 'Alt+ArrowLeft', command: 'app.goBack', when: 'platform != "mac" && !terminalFocused && !dialogOpen' },
+  { key: 'Alt+ArrowLeft', command: 'app.goBack', when: 'platform != "mac" && !terminalFocused && !dialogOpen && !completionPickerOpen' },
   { key: 'BrowserBack', command: 'app.goBack', when: '!dialogOpen && !isFirefoxWeb' },
   { key: '$mod+BracketRight', command: 'app.goForward', when: 'platform == "mac" && !dialogOpen' },
   { key: '$mod+ArrowRight', command: 'app.goForward', when: 'platform == "mac" && !inputFocused && !editorFocused && !terminalFocused && !dialogOpen' },
   { key: 'Control+Shift+Minus', command: 'app.goForward', when: 'platform == "mac" && !terminalFocused && !dialogOpen' },
-  { key: 'Alt+ArrowRight', command: 'app.goForward', when: 'platform != "mac" && !terminalFocused && !dialogOpen' },
+  { key: 'Alt+ArrowRight', command: 'app.goForward', when: 'platform != "mac" && !terminalFocused && !dialogOpen && !completionPickerOpen' },
   { key: 'BrowserForward', command: 'app.goForward', when: '!dialogOpen && !isFirefoxWeb' },
 
   // Page scrolling

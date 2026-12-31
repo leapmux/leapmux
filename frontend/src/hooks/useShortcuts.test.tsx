@@ -1857,6 +1857,53 @@ describe('useShortcuts', () => {
       expect(requestOpenHistoryPopover).toHaveBeenCalledTimes(1)
     })
 
+    it('leaves Alt+Left and Alt+Right to the focused completion picker until it closes', () => {
+      const goBack = vi.fn(() => true)
+      const goForward = vi.fn(() => true)
+      setContext('platform', 'linux')
+      renderShortcuts({
+        ...makeProps(),
+        navigationHistory: {
+          goBack,
+          goForward,
+          requestOpenHistoryPopover: vi.fn(),
+          withCause: (_cause, run) => run(),
+        },
+      })
+
+      const field = document.body.appendChild(document.createElement('textarea'))
+      const list = document.body.appendChild(document.createElement('div'))
+      onTestFinished(() => {
+        field.remove()
+        list.remove()
+      })
+      field.setAttribute('role', 'combobox')
+      field.setAttribute('aria-expanded', 'true')
+      field.setAttribute('aria-controls', 'completions')
+      list.id = 'completions'
+      list.setAttribute('role', 'listbox')
+      const picker = list.appendChild(document.createElement('div'))
+      picker.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight')
+      const local = vi.fn()
+      field.addEventListener('keydown', local)
+      field.focus()
+      const press = (key: string) => fireEvent.keyDown(field, { key, code: key, altKey: true })
+      press('ArrowRight')
+      press('ArrowLeft')
+      expect(local).toHaveBeenCalledTimes(2)
+      expect(goBack).not.toHaveBeenCalled()
+      expect(goForward).not.toHaveBeenCalled()
+
+      // A scoped mention can keep the list open without a category picker.
+      picker.remove()
+      press('ArrowLeft')
+      expect(goBack).toHaveBeenCalledOnce()
+      list.appendChild(picker)
+      field.removeAttribute('aria-controls')
+      press('ArrowRight')
+      expect(goForward).toHaveBeenCalledOnce()
+    })
+
     it('dispatches macOS $mod+BracketLeft and $mod+BracketRight navigation history chords with keyboard invocation', () => {
       const goBack = vi.fn(() => true)
       const goForward = vi.fn(() => true)

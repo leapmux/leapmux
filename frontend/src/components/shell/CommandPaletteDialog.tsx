@@ -227,17 +227,9 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     ]
   })
 
-  // Collect entry arrays explicitly so `runs` never relies on `Object.values`.
-  const runs = createMemo(() => {
-    const { approvals, workspaces, tabs, memory, files, commands } = props.content
-    const lists: readonly (readonly PaletteEntry[])[] = [approvals, workspaces, tabs, memory, files, commands]
-    const map = new Map<string, () => void>()
-    for (const list of lists) {
-      for (const entry of list)
-        map.set(entry.id, entry.run)
-    }
-    return map
-  })
+  const runs = createMemo(() => new Map(
+    Object.values(props.content).flatMap((entries: PaletteEntry[]) => entries.map(entry => [entry.id, entry.run] as const)),
+  ))
 
   const rankOption = (opt: SelectMenuOption, rawQuery: string): number | null => {
     const { effectiveQuery } = parsePaletteQuery(rawQuery)
