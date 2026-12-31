@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { codeSurface } from '~/components/chat/syntaxTokenColors.css'
 
 export const experienceRoot = style({
   display: 'flex',
@@ -338,14 +339,18 @@ export const codePreviewPre = style({
   padding: 'var(--space-3)',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
-  backgroundColor: 'var(--code-background)',
-  color: 'var(--code-foreground)',
   fontFamily: 'var(--font-mono)',
   fontSize: 'var(--text-8)',
   lineHeight: 1.55,
   overflowX: 'auto',
   whiteSpace: 'pre',
 })
+
+// Paint the code preview surface and dual-theme syntax token spans through the
+// shared codeSurface helper so light/dark syntax variants stay paired.
+codeSurface(codePreviewPre, 'page', [
+  { suffix: ' span[data-syntax-token]', bg: true },
+])
 
 export const emptyState = style({
   display: 'flex',

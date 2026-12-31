@@ -105,7 +105,7 @@ describe('SearchSettingsPanel', () => {
     })
   })
 
-  it('surfaces Worker status errors without crashing and ignores non-positive quota drafts', async () => {
+  it('surfaces Worker status errors without crashing', async () => {
     const getStatusFn = vi.fn(async () => {
       throw new Error('worker unreachable')
     })
@@ -123,5 +123,151 @@ describe('SearchSettingsPanel', () => {
       expect(getByTestId('search-worker-card-w-err').textContent).toContain('worker unreachable')
     })
     expect(manageIndexFn).not.toHaveBeenCalled()
+  })
+
+  it('shows INDEXING progress percentage and PAUSED state with Resume Indexing action', async () => {
+    const indexingDomains = [
+      create(SearchIndexDomainStatusSchema, {
+        domain: SearchDomain.CHAT,
+        state: SearchIndexState.INDEXING,
+        docCount: 300n,
+        diskBytes: 4n * 1024n * 1024n,
+        progressPercent: 45,
+      }),
+    ]
+    const pausedDomains = [
+      create(SearchIndexDomainStatusSchema, {
+        domain: SearchDomain.CHAT,
+        state: SearchIndexState.PAUSED,
+        paused: true,
+        docCount: 300n,
+        diskBytes: 4n * 1024n * 1024n,
+        progressPercent: 100,
+      }),
+    ]
+
+    const getStatusFn = vi.fn(async (workerId: string) => create(GetSearchIndexStatusResponseSchema, {
+      domains: workerId === 'w-indexing' ? indexingDomains : pausedDomains,
+    }))
+    const manageIndexFn = vi.fn(async () => create(ManageSearchIndexResponseSchema, {
+      domains: [
+        create(SearchIndexDomainStatusSchema, {
+          domain: SearchDomain.CHAT,
+          state: SearchIndexState.READY,
+          paused: false,
+          docCount: 300n,
+          diskBytes: 4n * 1024n * 1024n,
+          progressPercent: 100,
+        }),
+      ],
+    }))
+
+    const { getByTestId } = render(() => (
+      <SearchSettingsPanel
+        workers={[
+          { id: 'w-indexing', name: 'builder' },
+          { id: 'w-paused', name: 'laptop' },
+        ]}
+        getStatusFn={getStatusFn}
+        manageIndexFn={manageIndexFn}
+      />
+    ))
+
+    await waitFor(() => {
+      expect(getByTestId('search-worker-card-w-indexing').textContent).toContain('Indexing (45%)')
+      expect(getByTestId('search-worker-card-w-paused').textContent).toContain('Paused')
+    })
+
+    const resumeBtn = getByTestId('search-toggle-pause-w-paused')
+    expect(resumeBtn.textContent).toBe('Resume Indexing')
+    fireEvent.click(resumeBtn)
+    await waitFor(() => {
+      expect(manageIndexFn).toHaveBeenCalledWith('w-paused', expect.objectContaining({
+        action: SearchIndexAction.RESUME,
+      }))
+    })
+    await waitFor(() => {
+      expect(getByTestId('search-toggle-pause-w-paused').textContent).toBe('Pause Indexing')
+    })
+  })
+
+  it('rejects invalid quota inputs without calling SET_QUOTAS and surfaces inline validation feedback', async () => {
+    const domains = [
+      create(SearchIndexDomainStatusSchema, {
+        domain: SearchDomain.CHAT,
+        state: SearchIndexState.READY,
+        docQuotaBytes: 512n * 1024n * 1024n,
+        codeQuotaBytes: 1024n * 1024n * 1024n,
+        progressPercent: 100,
+      }),
+    ]
+    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { domains }))
+    const manageIndexFn = vi.fn(async () => create(ManageSearchIndexResponseSchema, { domains }))
+
+    const { getByTestId } = render(() => (
+      <SearchSettingsPanel
+        workers={[{ id: 'w1', name: 'imac' }]}
+        getStatusFn={getStatusFn}
+        manageIndexFn={manageIndexFn}
+      />
+    ))
+
+    await waitFor(() => {
+      expect(getByTestId('search-doc-quota-w1')).toBeTruthy()
+    })
+
+    const docInput = getByTestId('search-doc-quota-w1')
+    const codeInput = getByTestId('search-code-quota-w1')
+    const saveBtn = getByTestId('search-save-quotas-w1')
+
+    for (const badDoc of ['0', '-10', '20.5', 'abc', '15']) {
+      fireEvent.input(docInput, { target: { value: badDoc } })
+      fireEvent.input(codeInput, { target: { value: '1024' } })
+      fireEvent.click(saveBtn)
+      expect(manageIndexFn).not.toHaveBeenCalled()
+      expect(getByTestId('search-action-error-w1').textContent).toContain('16')
+    }
+
+    fireEvent.input(docInput, { target: { value: '256' } })
+    fireEvent.input(codeInput, { target: { value: '24.5' } })
+    fireEvent.click(saveBtn)
+    expect(manageIndexFn).not.toHaveBeenCalled()
+    expect(getByTestId('search-action-error-w1').textContent).toContain('32')
+  })
+
+  it('catches ManageSearchIndex RPC errors and shows an inline error banner without hiding the card', async () => {
+    const domains = [
+      create(SearchIndexDomainStatusSchema, {
+        domain: SearchDomain.CHAT,
+        state: SearchIndexState.READY,
+        docCount: 100n,
+        diskBytes: 2n * 1024n * 1024n,
+        progressPercent: 100,
+      }),
+    ]
+    const getStatusFn = vi.fn(async () => create(GetSearchIndexStatusResponseSchema, { domains }))
+    const manageIndexFn = vi.fn(async () => {
+      throw new Error('permission denied on Worker')
+    })
+
+    const { getByTestId } = render(() => (
+      <SearchSettingsPanel
+        workers={[{ id: 'w1', name: 'imac' }]}
+        getStatusFn={getStatusFn}
+        manageIndexFn={manageIndexFn}
+      />
+    ))
+
+    await waitFor(() => {
+      expect(getByTestId('search-rebuild-w1')).toBeTruthy()
+    })
+
+    fireEvent.click(getByTestId('search-rebuild-w1'))
+    await waitFor(() => {
+      expect(getByTestId('search-action-error-w1').textContent).toContain('permission denied on Worker')
+    })
+    // Card controls remain visible and usable after an action failure.
+    expect(getByTestId('search-rebuild-w1')).toBeTruthy()
+    expect(getByTestId('search-worker-card-w1').textContent).toContain('Up to date')
   })
 })

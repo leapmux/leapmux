@@ -4,7 +4,7 @@ import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import Search from 'lucide-solid/icons/search'
 import X from 'lucide-solid/icons/x'
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js'
 import { collectSearchStream, streamSearchCode } from '~/api/workerSearch'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -33,6 +33,7 @@ export interface FileFindBarProps {
   readonly isTruncated: boolean
   readonly containerEl: () => HTMLElement | undefined
   readonly initialQuery?: string | undefined
+  readonly initialTargetLine?: number | undefined
   readonly onNavigateMatch: (match: FileFindMatch, query: string, opts: FindMatcherOptions) => void
   readonly onRegisterReapply?: ((reapply: () => void) => void) | undefined
   readonly onClose: () => void
@@ -52,6 +53,28 @@ export function FileFindBar(props: FileFindBarProps) {
   let inputEl: HTMLInputElement | undefined
   let activeAbort: AbortController | null = null
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
+  let pendingInitialTargetLine: number | undefined = props.initialTargetLine
+  let disposed = false
+
+  createEffect(on(() => [props.initialQuery, props.initialTargetLine] as const, ([nextQuery, nextTargetLine]) => {
+    if (nextTargetLine !== undefined)
+      pendingInitialTargetLine = nextTargetLine
+    if (nextQuery !== undefined && nextQuery !== query())
+      setQuery(nextQuery)
+  }, { defer: true }))
+
+  const pickInitialIndex = (found: readonly FileFindMatch[]): number => {
+    if (found.length === 0)
+      return -1
+    if (pendingInitialTargetLine !== undefined) {
+      const targetLine = pendingInitialTargetLine
+      pendingInitialTargetLine = undefined
+      const matchedIdx = found.findIndex(m => m.line === targetLine)
+      if (matchedIdx >= 0)
+        return matchedIdx
+    }
+    return 0
+  }
 
   const matcherOptions = createMemo<FindMatcherOptions>(() => ({
     caseSensitive: caseSensitive(),
@@ -60,6 +83,8 @@ export function FileFindBar(props: FileFindBarProps) {
   }))
 
   const applyHighlights = (): void => {
+    if (disposed)
+      return
     const root = props.containerEl()
     const q = query().trim()
     if (!root || !q) {
@@ -107,6 +132,7 @@ export function FileFindBar(props: FileFindBarProps) {
   }
 
   onCleanup(() => {
+    disposed = true
     cancelRun()
     clearPaneHighlights(props.ownerId)
   })
@@ -136,7 +162,7 @@ export function FileFindBar(props: FileFindBarProps) {
         }
       }
       setMatches(localMatches)
-      const nextIdx = localMatches.length > 0 ? 0 : -1
+      const nextIdx = pickInitialIndex(localMatches)
       setActiveIndex(nextIdx)
       if (nextIdx >= 0) {
         props.onNavigateMatch(localMatches[nextIdx]!, trimmed, opts)
@@ -194,7 +220,7 @@ export function FileFindBar(props: FileFindBarProps) {
         })
       }
       setMatches(remoteMatches)
-      const nextIdx = remoteMatches.length > 0 ? 0 : -1
+      const nextIdx = pickInitialIndex(remoteMatches)
       setActiveIndex(nextIdx)
       if (nextIdx >= 0) {
         props.onNavigateMatch(remoteMatches[nextIdx]!, trimmed, opts)
@@ -215,8 +241,11 @@ export function FileFindBar(props: FileFindBarProps) {
   createEffect(() => {
     const q = query()
     const opts = matcherOptions()
-    const _lines = props.lines
     const _trunc = props.isTruncated
+    if (!_trunc) {
+      // Track props.lines only for non-truncated files where matches are scanned locally.
+      void props.lines
+    }
     if (composing())
       return
     cancelRun()
@@ -232,6 +261,13 @@ export function FileFindBar(props: FileFindBarProps) {
       debounceTimer = null
       void runSearch(q, opts)
     }, SEARCH_DEBOUNCE_MS)
+  })
+
+  // Re-apply DOM highlights when a newly loaded >1 MiB window updates lines,
+  // without re-running SearchCode or resetting activeIndex.
+  createEffect(() => {
+    void props.lines
+    queueMicrotask(applyHighlights)
   })
 
   const step = (delta: -1 | 1): void => {
@@ -264,7 +300,7 @@ export function FileFindBar(props: FileFindBarProps) {
 
   const countLabel = createMemo(() => {
     const total = matches().length
-    if (!query().trim())
+    if (!query().trim() || (composing() && total === 0))
       return ''
     if (loading() && total === 0)
       return '…'
@@ -290,10 +326,14 @@ export function FileFindBar(props: FileFindBarProps) {
           placeholder="Find in File…"
           aria-label="Find in File"
           value={query()}
-          onInput={e => setQuery(e.currentTarget.value)}
+          onInput={(e) => {
+            pendingInitialTargetLine = undefined
+            setQuery(e.currentTarget.value)
+          }}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={(e) => {
             setComposing(false)
+            pendingInitialTargetLine = undefined
             setQuery(e.currentTarget.value)
           }}
           onKeyDown={handleKeyDown}

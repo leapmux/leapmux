@@ -40,15 +40,17 @@ func TestReadCommands_HelpStatesTheDefaultReadLimit(t *testing.T) {
 }
 
 type fileTestDispatcher struct {
-	mu          sync.Mutex
-	methods     []string
-	listedPaths []string
-	searchPaths []string
-	globPaths   []string
-	rootsResp   *leapmuxv1.ListFilesystemRootsResponse
-	searchResp  *leapmuxv1.SearchFilesResponse
-	globResp    *leapmuxv1.GlobFilesResponse
-	listDirResp *leapmuxv1.ListDirectoryResponse
+	mu            sync.Mutex
+	methods       []string
+	listedPaths   []string
+	searchPaths   []string
+	globPaths     []string
+	lastSearchReq *leapmuxv1.SearchCodeRequest
+	searchHits    []*leapmuxv1.SearchHit
+	rootsResp     *leapmuxv1.ListFilesystemRootsResponse
+	searchResp    *leapmuxv1.SearchFilesResponse
+	globResp      *leapmuxv1.GlobFilesResponse
+	listDirResp   *leapmuxv1.ListDirectoryResponse
 }
 
 func (d *fileTestDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
@@ -84,13 +86,17 @@ func (d *fileTestDispatcher) DispatchWith(_ context.Context, _ channel.Caller, r
 			return
 		}
 		d.mu.Lock()
+		d.lastSearchReq = proto.CloneOf(&in)
 		if len(in.GetRoots()) > 0 {
 			d.searchPaths = append(d.searchPaths, in.GetRoots()[0])
 		}
+		customHits := d.searchHits
 		d.mu.Unlock()
 		var protoHits []*leapmuxv1.SearchHit
 		hasMore := false
-		if d.searchResp != nil {
+		if len(customHits) > 0 {
+			protoHits = customHits
+		} else if d.searchResp != nil {
 			hasMore = d.searchResp.GetTruncated()
 			for _, m := range d.searchResp.GetMatches() {
 				protoHits = append(protoHits, &leapmuxv1.SearchHit{
@@ -331,4 +337,67 @@ func TestFileSearchAndGlob_OmittedPathUsesSameWorkerTabDirAndRejectsCrossWorker(
 			assert.Empty(t, tc.readPaths(disp))
 		})
 	}
+}
+
+func TestFileSearch_ForwardsNewFlagsAndRendersContextAndFilesWithMatches(t *testing.T) {
+	disp := &fileTestDispatcher{
+		searchHits: []*leapmuxv1.SearchHit{
+			{
+				Domain:  leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+				Title:   "pkg/a.go",
+				Snippet: []*leapmuxv1.SearchTextSegment{{Text: "needle match 1"}},
+				Locator: &leapmuxv1.SearchSourceLocator{Line: 10},
+				Target: &leapmuxv1.SearchHit_Code{
+					Code: &leapmuxv1.CodeHitTarget{
+						RelPath:       "pkg/a.go",
+						ContextBefore: []string{"before line 9"},
+						ContextAfter:  []string{"after line 11"},
+					},
+				},
+			},
+			{
+				Domain:  leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+				Title:   "pkg/a.go",
+				Snippet: []*leapmuxv1.SearchTextSegment{{Text: "needle match 2"}},
+				Locator: &leapmuxv1.SearchSourceLocator{Line: 20},
+				Target: &leapmuxv1.SearchHit_Code{
+					Code: &leapmuxv1.CodeHitTarget{RelPath: "pkg/a.go"},
+				},
+			},
+			{
+				Domain:  leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE,
+				Title:   "pkg/b.go",
+				Snippet: []*leapmuxv1.SearchTextSegment{{Text: "needle match 3"}},
+				Locator: &leapmuxv1.SearchSourceLocator{Line: 5},
+				Target: &leapmuxv1.SearchHit_Code{
+					Code: &leapmuxv1.CodeHitTarget{RelPath: "pkg/b.go"},
+				},
+			},
+		},
+	}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+
+	// Verify --no-ignore, --hidden, -C 2, and --exhaustive forward onto SearchCodeRequest and render context lines.
+	txt := runControlText(t, "file", "search", "needle", "/repo", "--no-ignore", "--hidden", "-C", "2", "--exhaustive")
+	require.Equal(t, cli.ExitOK, txt.Code, txt.Stderr)
+	disp.mu.Lock()
+	req := disp.lastSearchReq
+	disp.mu.Unlock()
+	require.NotNil(t, req)
+	assert.True(t, req.GetNoIgnore())
+	assert.True(t, req.GetIncludeHidden())
+	assert.Equal(t, uint32(2), req.GetCommon().GetContextLines())
+	assert.True(t, req.GetCommon().GetExhaustive())
+	assert.Contains(t, txt.Stdout, "pkg/a.go- before line 9")
+	assert.Contains(t, txt.Stdout, "pkg/a.go:10:needle match 1")
+	assert.Contains(t, txt.Stdout, "pkg/a.go- after line 11")
+
+	// Verify -l (--files-with-matches) prints deduplicated file paths only.
+	filesOnlyText := runControlText(t, "file", "search", "needle", "/repo", "-l")
+	require.Equal(t, cli.ExitOK, filesOnlyText.Code, filesOnlyText.Stderr)
+	assert.Equal(t, "pkg/a.go\npkg/b.go\n", filesOnlyText.Stdout)
+
+	filesOnlyJSON := runControl(t, "file", "search", "needle", "/repo", "-l").Data(t)
+	assert.Equal(t, []any{"pkg/a.go", "pkg/b.go"}, filesOnlyJSON["files"])
 }

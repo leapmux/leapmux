@@ -17,9 +17,9 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
-	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/util/validate"
 )
 
 func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channel.Caller, r *leapmuxv1.SearchReviewsRequest, sender channel.ResponseWriter) {
@@ -35,11 +35,12 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 		stream.SendError(codes.PermissionDenied, workerOwnerDenial)
 		return
 	}
-	parsed := query.Parse(common.GetRawQuery())
-	if parsed.Error != "" {
-		stream.SendError(codes.InvalidArgument, parsed.Error)
+	plan, planErr := buildSearchQueryPlan(common)
+	if planErr != nil {
+		stream.SendError(codes.InvalidArgument, planErr.Error())
 		return
 	}
+	parsed := plan.parsed
 	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
 	if err != nil {
 		stream.SendError(codes.InvalidArgument, err.Error())
@@ -69,9 +70,15 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 	}
 	repoRoots := make([]string, 0, len(r.GetRepoRoots()))
 	for _, rr := range r.GetRepoRoots() {
-		if strings.TrimSpace(rr) != "" {
-			repoRoots = append(repoRoots, pathutil.Canonicalize(rr))
+		if strings.TrimSpace(rr) == "" {
+			continue
 		}
+		resolved, resErr := validate.ResolveLiteralPath(rr, svc.HomeDir)
+		if resErr != nil {
+			stream.SendError(codes.PermissionDenied, "access denied")
+			return
+		}
+		repoRoots = append(repoRoots, pathutil.Canonicalize(resolved))
 	}
 
 	stats := &leapmuxv1.SearchCorpusStats{}
@@ -120,7 +127,6 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 		}
 		defer func() { _ = rows.Close() }()
 
-		caseSensitive := resolveCaseSensitive(common.GetCaseMode(), common.GetRawQuery())
 		filterWS := strings.TrimSpace(r.GetWorkspaceId())
 
 		for rows.Next() {
@@ -202,14 +208,14 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 			if beforeMs > 0 && tsMs > beforeMs {
 				continue
 			}
-			if parsed.Expr != nil && !docindex.MatchesExpression(combined, parsed.Expr, caseSensitive) {
+			if parsed.Expr != nil && !plan.matches(combined) {
 				continue
 			}
 
 			anchor := reviewAnchorProto(row)
 			hitTitle, hitSubtitle, primaryLine := formatReviewHitDisplay(row)
-			snippetText := selectReviewSnippetSource(row, attNames, parsed, caseSensitive)
-			segs, startByte, endByte := docindex.BuildVerifiedSnippet(snippetText, parsed.PositiveTerms, snippetChars, caseSensitive)
+			snippetText := selectReviewSnippetSource(row, attNames, plan)
+			segs, startByte, endByte := plan.buildSnippet(snippetText, snippetChars)
 			tfMap := docindex.CountTermFreqs(combined, parsed.PositiveTerms)
 			termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
 			for term, cnt := range tfMap {
@@ -223,7 +229,7 @@ func (svc *Service) handleSearchReviews(parentCtx context.Context, caller channe
 				Subtitle:           hitSubtitle,
 				Snippet:            segs,
 				TimestampMs:        tsMs,
-				TotalMatchesInItem: countLiteralOccurrences(combined, parsed.PositiveTerms, caseSensitive),
+				TotalMatchesInItem: plan.countMatches(combined),
 				Locator: &leapmuxv1.SearchSourceLocator{
 					StartByte: startByte,
 					EndByte:   endByte,
@@ -361,8 +367,8 @@ func formatReviewHitDisplay(row db.ReviewDraftComment) (title, subtitle string, 
 	return title, subtitle, line
 }
 
-func selectReviewSnippetSource(row db.ReviewDraftComment, attNames []string, parsed query.ParsedQuery, caseSensitive bool) string {
-	if parsed.Expr == nil || docindex.MatchesExpression(row.Body, parsed.Expr, caseSensitive) {
+func selectReviewSnippetSource(row db.ReviewDraftComment, attNames []string, plan searchQueryPlan) string {
+	if plan.parsed.Expr == nil || plan.matches(row.Body) {
 		return row.Body
 	}
 	candidates := []string{
@@ -375,7 +381,7 @@ func selectReviewSnippetSource(row db.ReviewDraftComment, attNames []string, par
 		row.FilePath,
 	}
 	for _, cand := range candidates {
-		if cand != "" && docindex.MatchesExpression(cand, parsed.Expr, caseSensitive) {
+		if cand != "" && plan.matches(cand) {
 			return cand
 		}
 	}
@@ -395,11 +401,12 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 		stream.SendError(codes.PermissionDenied, workerOwnerDenial)
 		return
 	}
-	parsed := query.Parse(common.GetRawQuery())
-	if parsed.Error != "" {
-		stream.SendError(codes.InvalidArgument, parsed.Error)
+	plan, planErr := buildSearchQueryPlan(common)
+	if planErr != nil {
+		stream.SendError(codes.InvalidArgument, planErr.Error())
 		return
 	}
+	parsed := plan.parsed
 	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
 	if err != nil {
 		stream.SendError(codes.InvalidArgument, err.Error())
@@ -431,8 +438,6 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 			return
 		}
 		defer func() { _ = rows.Close() }()
-
-		caseSensitive := resolveCaseSensitive(common.GetCaseMode(), common.GetRawQuery())
 
 		type autoMeta struct {
 			id, wsID, name string
@@ -475,14 +480,14 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 			if beforeMs > 0 && tsMs > beforeMs {
 				continue
 			}
-			if parsed.Expr != nil && !docindex.MatchesExpression(combined, parsed.Expr, caseSensitive) {
+			if parsed.Expr != nil && !plan.matches(combined) {
 				continue
 			}
 			snippetTarget := body
 			if snippetTarget == "" {
 				snippetTarget = spec.GetName()
 			}
-			segs, startByte, endByte := docindex.BuildVerifiedSnippet(snippetTarget, parsed.PositiveTerms, snippetChars, caseSensitive)
+			segs, startByte, endByte := plan.buildSnippet(snippetTarget, snippetChars)
 			tfMap := docindex.CountTermFreqs(combined, parsed.PositiveTerms)
 			termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
 			for term, cnt := range tfMap {
@@ -496,7 +501,7 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 				Subtitle:           "Automation",
 				Snippet:            segs,
 				TimestampMs:        tsMs,
-				TotalMatchesInItem: countLiteralOccurrences(combined, parsed.PositiveTerms, caseSensitive),
+				TotalMatchesInItem: plan.countMatches(combined),
 				Locator:            &leapmuxv1.SearchSourceLocator{StartByte: startByte, EndByte: endByte},
 				Stats: &leapmuxv1.SearchHitStats{
 					MatchTier:      1,
@@ -541,10 +546,10 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 					if common.GetStatsOnly() {
 						continue
 					}
-					if parsed.Expr != nil && !docindex.MatchesExpression(combined, parsed.Expr, caseSensitive) {
+					if parsed.Expr != nil && !plan.matches(combined) {
 						continue
 					}
-					segs, startByte, endByte := docindex.BuildVerifiedSnippet(combined, parsed.PositiveTerms, snippetChars, caseSensitive)
+					segs, startByte, endByte := plan.buildSnippet(combined, snippetChars)
 					hits = append(hits, &leapmuxv1.SearchHit{
 						Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_AUTOMATION,
 						HitId:              "automation_run:" + runID,
@@ -553,7 +558,7 @@ func (svc *Service) handleSearchAutomations(parentCtx context.Context, caller ch
 						Subtitle:           a.name + " · Run",
 						Snippet:            segs,
 						TimestampMs:        parseWorkerTimeMs(startedAtStr),
-						TotalMatchesInItem: countLiteralOccurrences(combined, parsed.PositiveTerms, caseSensitive),
+						TotalMatchesInItem: plan.countMatches(combined),
 						Locator:            &leapmuxv1.SearchSourceLocator{StartByte: startByte, EndByte: endByte},
 						Stats: &leapmuxv1.SearchHitStats{
 							MatchTier:   1,
@@ -661,7 +666,17 @@ func (svc *Service) collectSearchIndexStatus(ctx context.Context, caller channel
 }
 
 func (svc *Service) handleGetSearchIndexStatus(ctx context.Context, caller channel.Caller, _ *leapmuxv1.GetSearchIndexStatusRequest, sender channel.ResponseWriter) {
+	if svc.Search == nil {
+		sendProtoResponse(sender, &leapmuxv1.GetSearchIndexStatusResponse{})
+		return
+	}
 	_ = svc.ensureSearchOwnerReady(ctx, caller)
+	svc.Search.ownerMu.RLock()
+	defer svc.Search.ownerMu.RUnlock()
+	if !svc.Search.owner.MatchesUser(caller.UserID) {
+		sendPermissionDenied(sender, workerOwnerDenial)
+		return
+	}
 	sendProtoResponse(sender, &leapmuxv1.GetSearchIndexStatusResponse{
 		Domains: svc.collectSearchIndexStatus(ctx, caller),
 	})
@@ -677,6 +692,12 @@ func (svc *Service) handleManageSearchIndex(ctx context.Context, caller channel.
 		return
 	}
 	_ = svc.ensureSearchOwnerReady(ctx, caller)
+	svc.Search.ownerMu.RLock()
+	defer svc.Search.ownerMu.RUnlock()
+	if !svc.Search.owner.MatchesUser(caller.UserID) {
+		sendPermissionDenied(sender, workerOwnerDenial)
+		return
+	}
 
 	dom := r.GetDomain()
 	applyDoc := dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_UNSPECIFIED ||

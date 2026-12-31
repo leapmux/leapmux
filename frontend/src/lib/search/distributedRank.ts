@@ -182,7 +182,7 @@ function compareBigintsAsc(a: bigint, b: bigint): number {
 export function sortHits(
   hits: readonly SearchHit[],
   sortMode: SearchSort,
-  globalStats: SearchCorpusStats | undefined,
+  globalStats: SearchCorpusStats | ReadonlyMap<SearchDomain, SearchCorpusStats> | undefined,
   nowMs: number,
   activeWorkspaceId: string,
 ): SearchHit[] {
@@ -193,7 +193,8 @@ export function sortHits(
   const scores = new Map<SearchHit, number>()
   if (effectiveSort === SearchSort.BEST) {
     for (const h of out) {
-      scores.set(h, scoreHit(h, globalStats, nowMs, activeWorkspaceId))
+      const statsForDomain = globalStats instanceof Map ? globalStats.get(h.domain) : globalStats
+      scores.set(h, scoreHit(h, statsForDomain, nowMs, activeWorkspaceId))
     }
   }
   out.sort((a, b) => {

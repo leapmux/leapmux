@@ -3,7 +3,7 @@ title: "Búsqueda"
 description: "Busque en chats, código, artefactos, memoria compartida, borradores de comentarios de revisión y automatizaciones en sus máquinas, o texto en una pestaña."
 type: docs
 weight: 15
-source_blob: 595e25e86f92ba7434de8b0e065964c7b2cdfa2b
+source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
 ---
 
 LeapMux indexa sus chats, el código de sus espacios de trabajo, los artefactos, la memoria compartida, los borradores de comentarios de revisión y las automatizaciones en cada Worker. Esta página explica cómo abrir la búsqueda global, acoplar el panel de búsqueda junto a sus tiles, buscar texto dentro de una pestaña, escribir filtros de consulta y gestionar los índices locales.
@@ -19,7 +19,7 @@ También puede abrir **Global Search** de otras dos formas:
 
 **Global Search** empieza en el ámbito **This workspace**. Cambie el selector de ámbito a **Everywhere** para buscar en todos los espacios de trabajo y Workers en línea.
 
-- Use las pestañas de categoría (**All**, **Chats**, **Code**, **Artifacts**, **Memory**, **Reviews**, **Automations**) para centrarse en un solo tipo de resultado. **Chats** incluye los intentos anteriores de conmutación por error de pestañas abiertas, etiquetados como **Earlier attempt**, y **Reviews** busca coincidencias en borradores de comentarios de archivos, diffs, citas, artefactos, chats y nombres de archivos adjuntos.
+- Use las pestañas de categoría (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) para centrarse en un solo tipo de resultado. **Chats** incluye los intentos anteriores de conmutación por error de pestañas abiertas, etiquetados como **Earlier attempt**, y **Reviews** busca coincidencias en borradores de comentarios de archivos, diffs, citas, artefactos, chats y nombres de archivos adjuntos.
 - Filtre por Worker o alterne entre **Best Match** y **Newest** con los menús situados junto al selector de ámbito.
 - Use `↑` y `↓` para recorrer los resultados e inspeccionar el panel de vista previa.
 - Presione `Enter` para abrir el resultado seleccionado. Presione `⌘Enter` / `Ctrl+Enter` o haga clic en **Dock Search** para mover los resultados a un panel acoplado junto a sus tiles.
@@ -30,7 +30,7 @@ El panel acoplado **Search** permanece local en la ventana actual y no cambia la
 
 - Arrastre el separador situado junto al panel acoplado para cambiar el tamaño del panel.
 - Haga clic en **Previous** y **Next** (o presione `Shift+F4` y `F4`) para recorrer los resultados manteniendo abierto el archivo, el chat o el artefacto activo junto a la lista.
-- Presione `Esc` o haga clic en **Close** para ocultar el panel acoplado.
+- Haga clic en **Close** para ocultar el panel acoplado.
 
 ## Buscar dentro de una pestaña {#find-inside-one-tab}
 
@@ -51,16 +51,15 @@ Las palabras simples coinciden en todas las categorías indexadas. Añada operad
 | --- | --- | --- |
 | `"..."` | `"connection refused"` | Frase exacta |
 | `-term` | `oauth -mock` | Excluye los documentos que contienen `term` |
-| `in:` | `in:chat`, `in:code`, `in:artifact` | Una categoría (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `type:` | `type:chat`, `type:code`, `type:artifact` | Una categoría (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `in:` / `part:` | `in:tool_output`, `part:prompt` | Partes concretas del historial de un chat (`prompt`, `reply`, `thinking`, `plan`, `tool_call`, `tool_output`, `error`, `notification`) |
 | `is:closed` | `retryDelay is:closed` | Incluye los historiales de agentes cerrados que se conservan durante el periodo de retención de 7 días |
 | `is:archived` | `migration is:archived` | Incluye los espacios de trabajo y las pestañas archivados |
 | `versions:all` | `design versions:all` | Busca en todas las revisiones históricas de los artefactos, no solo en la última revisión |
-| `provider:` | `provider:claude` | Chats de un único agente de programación |
-| `path:` | `path:backend/internal/` | Archivos o comentarios de revisión bajo ese prefijo de ruta |
-| `ext:` | `ext:go` | Archivos con esa extensión |
-| `worker:` | `worker:mac-studio` | Resultados de un único Worker |
+| `path:` | `path:backend/internal/` | Archivos que coinciden con esa ruta o patrón glob |
+| `lang:` | `lang:go` | Archivos escritos en ese lenguaje |
 
-Las palabras con dos puntos aislados, como `http://localhost:4327` o `std::vector`, permanecen como términos de búsqueda literales.
+Para limitar los resultados a un solo Worker, use el menú **All Workers** situado junto al selector de ámbito. Las palabras con dos puntos aislados, como `http://localhost:4327` o `std::vector`, permanecen como términos de búsqueda literales.
 
 ### Búsqueda multilingüe y de código {#multilingual-and-code-search}
 

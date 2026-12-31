@@ -54,6 +54,8 @@ across every online Worker in parallel.`,
 			for _, name := range []string{"regex", "case-sensitive", "sort", "cursor", "limit"} {
 				cli.SetFlagGroup(fs, name, "Match")
 			}
+			fs.Bool("require-complete", false, "fail with non-zero exit if any Worker fails or is offline")
+			cli.SetFlagGroup(fs, "require-complete", "Output")
 		},
 		FlagComplete: map[string]cobra.CompletionFunc{
 			"provider": completeProviderFlag,
@@ -145,6 +147,7 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 
 	// Build map of workerID -> optional agentIDs filter.
 	targets := map[string][]string{}
+	var offlineWorkers []string
 	switch {
 	case inv.Changed("agent"):
 		got, err := s.resolveTab(resolve.KindAgent, stringFlag(inv, "agent"), resolve.Need{WorkerID: true})
@@ -202,13 +205,37 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 			for _, w := range workers {
 				if w.GetOnline() {
 					targets[w.GetId()] = nil
+				} else if w.GetId() != "" {
+					offlineWorkers = append(offlineWorkers, w.GetId())
 				}
 			}
+			sort.Strings(offlineWorkers)
 		}
 	}
 
+	var offlineWarnings []string
+	for _, wid := range offlineWorkers {
+		offlineWarnings = append(offlineWarnings, fmt.Sprintf("worker %s: offline", wid))
+	}
+
 	if len(targets) == 0 {
-		return agentSearchResult{Query: queryText, Hits: []agentSearchHit{}}, nil
+		var cov *searchCoverageJSON
+		if len(offlineWorkers) > 0 {
+			cov = &searchCoverageJSON{
+				Complete:       false,
+				OfflineWorkers: offlineWorkers,
+				Warnings:       offlineWarnings,
+			}
+			if boolFlag(inv, "require-complete") {
+				return nil, cli.Newf(cli.CodeUnavailable, "agent search coverage incomplete (0/0 online Workers, %d offline)", len(offlineWorkers))
+			}
+		}
+		return agentSearchResult{
+			Query:    queryText,
+			Hits:     []agentSearchHit{},
+			Warnings: offlineWarnings,
+			Coverage: cov,
+		}, nil
 	}
 
 	workerIDs := make([]string, 0, len(targets))
@@ -300,21 +327,31 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		sortAgentSearchHits(hits)
 	}
 
-	var cov *searchCoverageJSON
-	if len(fanRes.failures) > 0 || len(fanRes.warnings) > 0 {
-		cov = &searchCoverageJSON{
-			WorkersQueried:   fanRes.queried,
-			WorkersSucceeded: fanRes.succeeded,
-			WorkersFailed:    len(fanRes.failures),
-			Warnings:         fanRes.warnings,
-		}
+	allWarnings := append(append([]string(nil), offlineWarnings...), fanRes.warnings...)
+	failedWorkers := make([]string, 0, len(fanRes.failures))
+	for _, f := range fanRes.failures {
+		failedWorkers = append(failedWorkers, f.workerID)
+	}
+	sort.Strings(failedWorkers)
+	covComplete := fanRes.complete && len(fanRes.failures) == 0 && len(offlineWorkers) == 0
+	cov := &searchCoverageJSON{
+		Complete:         covComplete,
+		WorkersQueried:   fanRes.queried,
+		WorkersSucceeded: fanRes.succeeded,
+		WorkersFailed:    len(fanRes.failures),
+		OfflineWorkers:   offlineWorkers,
+		FailedWorkers:    failedWorkers,
+		Warnings:         allWarnings,
+	}
+	if boolFlag(inv, "require-complete") && !cov.Complete {
+		return nil, cli.Newf(cli.CodeUnavailable, "agent search coverage incomplete (%d/%d Workers succeeded, %d offline)", cov.WorkersSucceeded, cov.WorkersQueried, len(cov.OfflineWorkers))
 	}
 	return agentSearchResult{
 		Query:      queryText,
 		Hits:       hits,
 		Truncated:  fanRes.hasMore,
 		NextCursor: fanRes.nextCursor,
-		Warnings:   fanRes.warnings,
+		Warnings:   allWarnings,
 		Coverage:   cov,
 	}, nil
 }

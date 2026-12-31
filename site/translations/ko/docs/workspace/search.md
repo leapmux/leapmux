@@ -3,7 +3,7 @@ title: "검색"
 description: "모든 컴퓨터의 채팅, 코드, 아티팩트, 공유 메모리, 검토 의견 초안, 자동화를 검색하거나, 열려 있는 탭 안에서 텍스트를 찾는 방법을 설명합니다."
 type: docs
 weight: 15
-source_blob: 595e25e86f92ba7434de8b0e065964c7b2cdfa2b
+source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
 ---
 
 LeapMux는 각 Worker에서 채팅, 워크스페이스 코드, 아티팩트, 공유 메모리, 검토 의견 초안, 자동화를 인덱싱합니다. 이 페이지에서는 전체 검색을 여는 방법, 타일 옆에 검색 패널을 도킹하는 방법, 탭 하나 안에서 텍스트를 찾는 방법, 검색어 필터를 쓰는 방법, 로컬 인덱스를 관리하는 방법을 설명합니다.
@@ -19,7 +19,7 @@ macOS에서는 `⇧⌘F`, Windows와 Linux에서는 `Ctrl+Shift+F`를 눌러 **G
 
 **Global Search**는 **This workspace** 범위로 시작합니다. 모든 워크스페이스와 온라인 Worker에서 검색하려면 범위 선택 버튼을 **Everywhere**로 전환하세요.
 
-- 도메인 탭(**All**, **Chats**, **Code**, **Artifacts**, **Memory**, **Reviews**, **Automations**)을 사용하면 한 종류의 결과에 집중할 수 있습니다. **Chats**에는 열려 있는 탭의 이전 장애 조치 시도(**Earlier attempt** 레이블 표시)도 포함되며, **Reviews**는 파일, diff, 인용, 아티팩트, 채팅, 첨부 파일 이름 전반의 검토 의견 초안을 찾습니다.
+- 도메인 탭(**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**)을 사용하면 한 종류의 결과에 집중할 수 있습니다. **Chats**에는 열려 있는 탭의 이전 장애 조치 시도(**Earlier attempt** 레이블 표시)도 포함되며, **Reviews**는 파일, diff, 인용, 아티팩트, 채팅, 첨부 파일 이름 전반의 검토 의견 초안을 찾습니다.
 - 범위 선택 버튼 옆의 메뉴에서 Worker별로 필터링하거나 **Best Match**와 **Newest** 정렬을 전환하세요.
 - `↑`와 `↓`로 결과를 이동하며 미리 보기 영역을 확인하세요.
 - `Enter`를 누르면 선택한 결과가 열립니다. `⌘Enter` / `Ctrl+Enter`를 누르거나 **Dock Search**를 클릭하면 결과가 타일 옆에 도킹된 패널로 옮겨집니다.
@@ -30,7 +30,7 @@ macOS에서는 `⇧⌘F`, Windows와 Linux에서는 `Ctrl+Shift+F`를 눌러 **G
 
 - 도킹된 패널 옆의 구분선을 끌어 너비를 조절하세요.
 - **Previous**와 **Next**를 클릭하거나 `Shift+F4`와 `F4`를 누르면, 목록 옆에 활성 파일이나 채팅, 아티팩트를 열어 둔 채 결과를 차례대로 살펴볼 수 있습니다.
-- `Esc`를 누르거나 **Close**를 클릭하면 도킹된 패널이 숨겨집니다.
+- **Close**를 클릭하면 도킹된 패널이 숨겨집니다.
 
 ## 탭 하나 안에서 찾기 {#find-inside-one-tab}
 
@@ -51,16 +51,15 @@ macOS에서는 `⌘F`, Windows와 Linux에서는 `Ctrl+F`를 눌러 활성 탭 �
 | --- | --- | --- |
 | `"..."` | `"connection refused"` | 정확한 문구 |
 | `-term` | `oauth -mock` | `term`이 들어 있는 문서 제외 |
-| `in:` | `in:chat`, `in:code`, `in:artifact` | 하나의 도메인(`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `type:` | `type:chat`, `type:code`, `type:artifact` | 하나의 도메인(`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `in:` / `part:` | `in:tool_output`, `part:prompt` | 채팅 대화 기록의 특정 부분(`prompt`, `reply`, `thinking`, `plan`, `tool_call`, `tool_output`, `error`, `notification`) |
 | `is:closed` | `retryDelay is:closed` | 7일 보관 기간 동안 남아 있는 닫힌 에이전트 대화 기록 포함 |
 | `is:archived` | `migration is:archived` | 보관된 워크스페이스와 탭 포함 |
 | `versions:all` | `design versions:all` | 최신 버전뿐만 아니라 아티팩트의 모든 이전 버전 검색 |
-| `provider:` | `provider:claude` | 특정 코딩 에이전트의 채팅 |
-| `path:` | `path:backend/internal/` | 해당 경로 접두사 아래의 파일이나 검토 의견 |
-| `ext:` | `ext:go` | 해당 확장자를 가진 파일 |
-| `worker:` | `worker:mac-studio` | 특정 Worker의 결과 |
+| `path:` | `path:backend/internal/` | 해당 경로나 glob 패턴과 일치하는 파일 |
+| `lang:` | `lang:go` | 해당 언어로 작성된 파일 |
 
-`http://localhost:4327`이나 `std::vector`처럼 콜론이 들어 있는 단어는 일반 검색어로 처리됩니다.
+결과를 특정 Worker로 좁히려면 범위 선택 버튼 옆의 **All Workers** 메뉴를 사용하세요. `http://localhost:4327`이나 `std::vector`처럼 콜론이 들어 있는 단어는 일반 검색어로 처리됩니다.
 
 ### 다국어와 코드 검색 {#multilingual-and-code-search}
 

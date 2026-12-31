@@ -8,7 +8,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -206,9 +208,12 @@ type searchHitJSON struct {
 }
 
 type searchCoverageJSON struct {
+	Complete         bool     `json:"complete"`
 	WorkersQueried   int      `json:"workers_queried"`
 	WorkersSucceeded int      `json:"workers_succeeded"`
 	WorkersFailed    int      `json:"workers_failed"`
+	OfflineWorkers   []string `json:"offline_workers,omitempty"`
+	FailedWorkers    []string `json:"failed_workers,omitempty"`
 	Warnings         []string `json:"warnings,omitempty"`
 }
 
@@ -222,6 +227,8 @@ type unifiedSearchResult struct {
 	IndexWarming bool               `json:"index_warming,omitempty"`
 	Truncated    bool               `json:"truncated,omitempty"`
 	NextCursor   string             `json:"next_cursor,omitempty"`
+
+	colorMode cli.ColorMode
 }
 
 func (r unifiedSearchResult) QuietLines() []string {
@@ -233,10 +240,18 @@ func (r unifiedSearchResult) QuietLines() []string {
 }
 
 func (r unifiedSearchResult) RenderText(w io.Writer) error {
+	highlight := cli.ColorEnabled(w, r.colorMode)
 	for _, h := range r.Hits {
 		var snip strings.Builder
 		for _, seg := range h.Segments {
-			snip.WriteString(termsanitize.SingleLine(seg.Text))
+			clean := termsanitize.SingleLine(seg.Text)
+			if highlight && seg.Matched && clean != "" {
+				snip.WriteString("\x1b[1;33m")
+				snip.WriteString(clean)
+				snip.WriteString("\x1b[0m")
+			} else {
+				snip.WriteString(clean)
+			}
 		}
 		meta := h.Subtitle
 		if h.IsHistoricalAttempt {
@@ -319,23 +334,59 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("--context must not be negative")
 	}
 
-	sinceStr, err := parseSinceFlag(stringFlag(inv, "since"), time.Now())
-	if err != nil {
-		return nil, err
+	var parsed query.ParsedQuery
+	if !boolFlag(inv, "literal") && !boolFlag(inv, "regex") {
+		parsed = query.Parse(rawQuery)
+		if parsed.Error != "" {
+			return nil, cli.Usagef("%s", parsed.Error)
+		}
 	}
-	beforeStr, err := parseSinceFlag(stringFlag(inv, "before"), time.Now())
-	if err != nil {
-		return nil, err
-	}
-	provider, err := parseProviderFlag(stringFlag(inv, "provider"))
-	if err != nil {
-		return nil, err
-	}
-	sortMode := parseSearchSortFlag(stringFlag(inv, "sort"))
 
-	parsed := query.Parse(rawQuery)
-	if parsed.Error != "" && !boolFlag(inv, "literal") {
-		return nil, cli.Usagef("%s", parsed.Error)
+	now := time.Now()
+	sinceRaw := stringFlag(inv, "since")
+	if !inv.Changed("since") {
+		if vals := filterValues(parsed.Filters, "since"); len(vals) > 0 {
+			sinceRaw = vals[len(vals)-1]
+		}
+	}
+	sinceStr, err := parseSinceFlag(sinceRaw, now)
+	if err != nil {
+		return nil, err
+	}
+	beforeRaw := stringFlag(inv, "before")
+	if !inv.Changed("before") {
+		if vals := filterValues(parsed.Filters, "before"); len(vals) > 0 {
+			beforeRaw = vals[len(vals)-1]
+		}
+	}
+	beforeStr, err := parseSinceFlag(beforeRaw, now)
+	if err != nil {
+		return nil, err
+	}
+	var providers []leapmuxv1.AgentProvider
+	if p, pErr := parseProviderFlag(stringFlag(inv, "provider")); pErr != nil {
+		return nil, pErr
+	} else if p != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+		providers = append(providers, p)
+	}
+	for _, rawProv := range filterValues(parsed.Filters, "provider") {
+		p, pErr := parseProviderFlag(rawProv)
+		if pErr != nil {
+			return nil, pErr
+		}
+		if p != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED && !slices.Contains(providers, p) {
+			providers = append(providers, p)
+		}
+	}
+	sortRaw := stringFlag(inv, "sort")
+	if !inv.Changed("sort") {
+		if vals := filterValues(parsed.Filters, "sort"); len(vals) > 0 {
+			sortRaw = vals[len(vals)-1]
+		}
+	}
+	sortMode, err := parseSearchSortStrict(sortRaw)
+	if err != nil {
+		return nil, err
 	}
 
 	// Merge inline query filters with CLI flags.
@@ -359,9 +410,24 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 	everywhere := boolFlag(inv, "everywhere")
 	explicitRoots, _ := inv.Command.Flags().GetStringArray("root")
 	workspaceID := ""
+	ambientWorkspace := false
 	var targetWorkers []string
+	var offlineWorkers []string
 	workerCodeRoots := map[string][]string{}
 	var agentIDs []string
+
+	if inv.Changed("workspace") {
+		ws, wsErr := s.resolveWorkspaceOrDefault(stringFlag(inv, "workspace"))
+		if wsErr != nil {
+			return nil, wsErr
+		}
+		workspaceID = ws.ID
+	} else if !everywhere && len(explicitRoots) == 0 && !inv.Changed("agent") && !s.hasActiveWorkerFilter() && s.selfTabID() != "" {
+		if ws, wsErr := s.resolveWorkspaceOrDefault(""); wsErr == nil && ws.ID != "" {
+			workspaceID = ws.ID
+			ambientWorkspace = true
+		}
+	}
 
 	switch {
 	case inv.Changed("agent"):
@@ -378,19 +444,6 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		}
 		targetWorkers = []string{wid}
 	default:
-		// Check workspace scoping (explicit --workspace or ambient tab workspace when !everywhere).
-		if inv.Changed("workspace") {
-			ws, wsErr := s.resolveWorkspaceOrDefault(stringFlag(inv, "workspace"))
-			if wsErr != nil {
-				return nil, wsErr
-			}
-			workspaceID = ws.ID
-		} else if !everywhere && len(explicitRoots) == 0 && s.selfTabID() != "" {
-			if ws, wsErr := s.resolveWorkspaceOrDefault(""); wsErr == nil && ws.ID != "" {
-				workspaceID = ws.ID
-			}
-		}
-
 		workers, listErr := listAllWorkers(s.ctx, s.c)
 		if listErr != nil {
 			if _, isIPC := s.c.(*control.WorkerIPCClient); isIPC {
@@ -405,8 +458,11 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 			for _, w := range workers {
 				if w.GetOnline() {
 					targetWorkers = append(targetWorkers, w.GetId())
+				} else if w.GetId() != "" {
+					offlineWorkers = append(offlineWorkers, w.GetId())
 				}
 			}
+			slices.Sort(offlineWorkers)
 		}
 	}
 
@@ -422,15 +478,18 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 				workerCodeRoots[wid] = append(workerCodeRoots[wid], wd)
 			}
 		}
-		if s.selfTabID() != "" {
+		if ambientWorkspace && s.selfTabID() != "" {
 			addRoot(os.Getenv(controlenv.WorkerIDVariable), os.Getenv(controlenv.WorkingDirVariable))
 		}
-		if tabs, tErr := s.listWorkspaceTabs(leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED); tErr == nil {
+		if tabs, tErr := listTabsInWorkspaces(s.ctx, s.c, []string{workspaceID}); tErr == nil {
 			agentTabsByWorker := map[string]map[string]struct{}{}
 			termTabsByWorker := map[string][]string{}
 			for _, t := range tabs {
+				if t.GetWorkspaceId() != "" && t.GetWorkspaceId() != workspaceID {
+					continue
+				}
 				wid := t.GetWorkerId()
-				if wid == "" {
+				if wid == "" || !slices.Contains(targetWorkers, wid) {
 					continue
 				}
 				switch t.GetTab().GetTabType() {
@@ -487,41 +546,96 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 	}
 
 	streamNDJSON := boolFlag(inv, "stream") && inv.Printer != nil && inv.Printer.Format == cli.FormatNDJSON
-	var onHit func(*leapmuxv1.SearchHit) error
+	var (
+		onHit        func(*leapmuxv1.SearchHit) error
+		streamMu     sync.Mutex
+		emittedCount int
+		emittedBytes int
+		streamCapped bool
+	)
 	if streamNDJSON {
 		onHit = func(h *leapmuxv1.SearchHit) error {
-			return inv.Printer.Event(toSearchHitJSON(h))
+			hitJSON := toSearchHitJSON(h)
+			var lineBytes int
+			if maxBytes > 0 {
+				b, err := json.Marshal(hitJSON)
+				if err != nil {
+					return err
+				}
+				// Printer.Event in NDJSON mode writes compact JSON + '\n'.
+				lineBytes = len(b) + 1
+			}
+			streamMu.Lock()
+			defer streamMu.Unlock()
+			if streamCapped {
+				return errStreamCapReached
+			}
+			if limit > 0 && emittedCount >= limit {
+				streamCapped = true
+				return errStreamCapReached
+			}
+			if maxBytes > 0 && emittedBytes+lineBytes > maxBytes {
+				streamCapped = true
+				return errStreamCapReached
+			}
+			if err := inv.Printer.Event(hitJSON); err != nil {
+				return err
+			}
+			emittedCount++
+			emittedBytes += lineBytes
+			if limit > 0 && emittedCount >= limit {
+				streamCapped = true
+			}
+			return nil
 		}
 	}
 
 	partsFlag, _ := inv.Command.Flags().GetStringArray("in")
+	parts := appendUniqueStrings(partsFlag, filterValues(parsed.Filters, "in", "part"))
 	globsFlag, _ := inv.Command.Flags().GetStringArray("glob")
+	globs := appendUniqueStrings(globsFlag, filterValues(parsed.Filters, "path"))
 	excludeGlobsFlag, _ := inv.Command.Flags().GetStringArray("exclude-glob")
+	excludeGlobs := appendUniqueStrings(excludeGlobsFlag, negatedFilterValues(parsed.Filters, "path"))
 	langsFlag, _ := inv.Command.Flags().GetStringArray("lang")
+	langs := appendUniqueStrings(langsFlag, filterValues(parsed.Filters, "lang"))
 	kindsFlag, _ := inv.Command.Flags().GetStringArray("kind")
+	kinds := appendUniqueStrings(kindsFlag, filterValues(parsed.Filters, "kind"))
 	levelsFlag, _ := inv.Command.Flags().GetStringArray("level")
+	levels := appendUniqueStrings(levelsFlag, filterValues(parsed.Filters, "level"))
 
 	var (
 		allProtoHits []*leapmuxv1.SearchHit
-		allStats     []*leapmuxv1.SearchCorpusStats
+		domainStats  = make(map[leapmuxv1.SearchDomain]*leapmuxv1.SearchCorpusStats, len(domains))
 		warnings     []string
 		anyMore      bool
 		anyApprox    bool
 		anyWarming   bool
-		complete     = true
+		complete     = len(offlineWorkers) == 0
 		nextCursor   string
 		queriedSet   = map[string]struct{}{}
 		succeededSet = map[string]struct{}{}
 		failedSet    = map[string]struct{}{}
 	)
+	for _, wid := range offlineWorkers {
+		warnings = append(warnings, fmt.Sprintf("worker %s: offline", wid))
+	}
 
 	for _, dom := range domains {
+		if streamNDJSON {
+			streamMu.Lock()
+			capped := streamCapped
+			streamMu.Unlock()
+			if capped {
+				anyMore = true
+				break
+			}
+		}
 		domWorkers := targetWorkers
 		if dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY && len(domWorkers) > 1 {
 			// Route shared memory to a single leader Worker so entries are never duplicated.
 			domWorkers = domWorkers[:1]
 		}
-		if dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE && workspaceID != "" && len(explicitRoots) == 0 && len(workerCodeRoots) > 0 {
+		if dom == leapmuxv1.SearchDomain_SEARCH_DOMAIN_CODE && workspaceID != "" && len(explicitRoots) == 0 {
 			// Skip Workers without roots in this workspace.
 			var filtered []string
 			for _, w := range domWorkers {
@@ -548,16 +662,12 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 			buildRequest: func(wid string, common *leapmuxv1.SearchCommonQuery) proto.Message {
 				switch dom {
 				case leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT:
-					var provs []leapmuxv1.AgentProvider
-					if provider != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
-						provs = []leapmuxv1.AgentProvider{provider}
-					}
 					return &leapmuxv1.SearchTranscriptsRequest{
 						Common:          common,
 						AgentIds:        agentIDs,
 						WorkspaceId:     workspaceID,
-						Providers:       provs,
-						Parts:           partsFlag,
+						Providers:       providers,
+						Parts:           parts,
 						IncludeArchived: includeArchived,
 						IncludeClosed:   includeClosed,
 					}
@@ -569,9 +679,9 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 					return &leapmuxv1.SearchCodeRequest{
 						Common:              common,
 						Roots:               roots,
-						Glob:                globsFlag,
-						ExcludeGlob:         excludeGlobsFlag,
-						Languages:           langsFlag,
+						Glob:                globs,
+						ExcludeGlob:         excludeGlobs,
+						Languages:           langs,
 						IncludeHidden:       boolFlag(inv, "hidden"),
 						NoIgnore:            boolFlag(inv, "no-ignore"),
 						IncludeAllWorktrees: boolFlag(inv, "all-worktrees"),
@@ -579,7 +689,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 				case leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT:
 					return &leapmuxv1.SearchArtifactsRequest{
 						Common:          common,
-						Kinds:           parseArtifactKindsFlag(kindsFlag),
+						Kinds:           parseArtifactKindsFlag(kinds),
 						AgentIds:        agentIDs,
 						AllVersions:     allVersions,
 						IncludeHidden:   includeHidden,
@@ -588,7 +698,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 				case leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY:
 					return &leapmuxv1.SearchMemoryRequest{
 						Common:              common,
-						Levels:              levelsFlag,
+						Levels:              levels,
 						IncludeRoles:        true,
 						IncludeInstructions: true,
 					}
@@ -616,7 +726,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 
 		allProtoHits = append(allProtoHits, res.hits...)
 		if res.corpusStats != nil {
-			allStats = append(allStats, res.corpusStats)
+			domainStats[dom] = res.corpusStats
 		}
 		if !res.complete {
 			complete = false
@@ -644,8 +754,7 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		}
 	}
 
-	mergedStats := rank.MergeCorpusStats(allStats)
-	rank.SortHits(allProtoHits, sortMode, mergedStats, time.Now().UnixMilli(), baseCommon.GetActiveWorkspaceId())
+	rank.SortHitsByDomain(allProtoHits, sortMode, domainStats, time.Now().UnixMilli(), baseCommon.GetActiveWorkspaceId())
 	if len(allProtoHits) > limit {
 		allProtoHits = allProtoHits[:limit]
 		anyMore = true
@@ -656,31 +765,49 @@ func runUnifiedSearch(inv *cli.Invocation) (any, error) {
 		jsonHits = append(jsonHits, toSearchHitJSON(h))
 	}
 
+	failedWorkers := make([]string, 0, len(failedSet))
+	for wid := range failedSet {
+		failedWorkers = append(failedWorkers, wid)
+	}
+	slices.Sort(failedWorkers)
+	coverageComplete := complete && len(failedWorkers) == 0 && len(offlineWorkers) == 0
+
+	var colorMode cli.ColorMode
+	if inv.Printer != nil {
+		colorMode = inv.Printer.Color
+	}
+
 	out := unifiedSearchResult{
 		Query: rawQuery,
 		Hits:  jsonHits,
 		Coverage: searchCoverageJSON{
+			Complete:         coverageComplete,
 			WorkersQueried:   len(queriedSet),
 			WorkersSucceeded: len(succeededSet),
-			WorkersFailed:    len(failedSet),
+			WorkersFailed:    len(failedWorkers),
+			OfflineWorkers:   offlineWorkers,
+			FailedWorkers:    failedWorkers,
 			Warnings:         warnings,
 		},
-		Complete:     complete,
+		Complete:     coverageComplete,
 		More:         anyMore,
 		Approximate:  anyApprox,
 		IndexWarming: anyWarming,
 		NextCursor:   nextCursor,
+		colorMode:    colorMode,
 	}
 
-	if maxBytes > 0 {
+	if maxBytes > 0 && !streamNDJSON {
 		out = applyMaxBytesCap(out, maxBytes)
 	}
 
-	if boolFlag(inv, "require-complete") && (!out.Complete || out.Coverage.WorkersFailed > 0) {
-		return nil, cli.Newf(cli.CodeUnavailable, "search coverage incomplete (%d/%d Workers succeeded)", out.Coverage.WorkersSucceeded, out.Coverage.WorkersQueried)
+	if boolFlag(inv, "require-complete") && (!out.Complete || out.Coverage.WorkersFailed > 0 || len(out.Coverage.OfflineWorkers) > 0) {
+		return nil, cli.Newf(cli.CodeUnavailable, "search coverage incomplete (%d/%d Workers succeeded, %d offline)", out.Coverage.WorkersSucceeded, out.Coverage.WorkersQueried, len(out.Coverage.OfflineWorkers))
 	}
-	if boolFlag(inv, "exit-code") && len(out.Hits) == 0 {
-		return nil, &cli.Error{Code: cli.CodeInternal, Message: "no matches"}
+	if boolFlag(inv, "exit-code") {
+		if (streamNDJSON && emittedCount == 0) || (!streamNDJSON && len(out.Hits) == 0) {
+			return nil, &cli.Error{Code: cli.CodeInternal, Message: "no matches"}
+		}
 	}
 	if streamNDJSON {
 		return nil, nil
@@ -831,6 +958,21 @@ func parseSearchSortFlag(raw string) leapmuxv1.SearchSort {
 	}
 }
 
+func parseSearchSortStrict(raw string) (leapmuxv1.SearchSort, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "best":
+		return leapmuxv1.SearchSort_SEARCH_SORT_BEST, nil
+	case "newest":
+		return leapmuxv1.SearchSort_SEARCH_SORT_NEWEST, nil
+	case "oldest":
+		return leapmuxv1.SearchSort_SEARCH_SORT_OLDEST, nil
+	case "source":
+		return leapmuxv1.SearchSort_SEARCH_SORT_SOURCE, nil
+	default:
+		return leapmuxv1.SearchSort_SEARCH_SORT_UNSPECIFIED, cli.Usagef("unknown sort %q (want best, newest, oldest, source)", raw)
+	}
+}
+
 func resolveSearchDomains(typesFlag []string, filters []query.Filter) ([]leapmuxv1.SearchDomain, error) {
 	var rawTokens []string
 	rawTokens = append(rawTokens, typesFlag...)
@@ -877,32 +1019,87 @@ func resolveSearchDomains(typesFlag []string, filters []query.Filter) ([]leapmux
 
 func parseArtifactKindsFlag(raw []string) []leapmuxv1.ArtifactKind {
 	var out []leapmuxv1.ArtifactKind
+	add := func(kind leapmuxv1.ArtifactKind) {
+		if !slices.Contains(out, kind) {
+			out = append(out, kind)
+		}
+	}
 	for _, k := range raw {
 		switch strings.ToLower(strings.TrimSpace(k)) {
 		case "markdown", "md":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN)
 		case "html":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_HTML)
 		case "svg":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_SVG)
 		case "mermaid":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID)
 		case "table":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TABLE)
 		case "chart":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART)
 		case "csv":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CSV)
 		case "tsv":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_TSV)
 		case "image":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_IMAGE)
 		case "pdf":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF)
 		case "carousel":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CAROUSEL)
 		case "binary":
-			out = append(out, leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY)
+			add(leapmuxv1.ArtifactKind_ARTIFACT_KIND_BINARY)
+		}
+	}
+	return out
+}
+
+func filterValues(filters []query.Filter, keys ...string) []string {
+	var out []string
+	for _, f := range filters {
+		if f.Negated {
+			continue
+		}
+		for _, k := range keys {
+			if strings.EqualFold(f.Key, k) {
+				out = append(out, f.Value)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func negatedFilterValues(filters []query.Filter, keys ...string) []string {
+	var out []string
+	for _, f := range filters {
+		if !f.Negated {
+			continue
+		}
+		for _, k := range keys {
+			if strings.EqualFold(f.Key, k) {
+				out = append(out, f.Value)
+				break
+			}
+		}
+	}
+	return out
+}
+
+func appendUniqueStrings(base, extra []string) []string {
+	if len(base) == 0 && len(extra) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(base)+len(extra))
+	for _, s := range base {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	for _, s := range extra {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
 		}
 	}
 	return out
@@ -1015,20 +1212,495 @@ func runSearchShow(inv *cli.Invocation) (any, error) {
 		}
 		wid := rest[:firstColon]
 		filePath := rest[firstColon+1 : lastColon]
+		lineNum, parseErr := strconv.Atoi(rest[lastColon+1:])
+		if parseErr != nil || lineNum < 1 {
+			return nil, cli.Usagef("invalid line number in code locator %q", loc)
+		}
 		var resp leapmuxv1.ReadFileResponse
 		if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileRequest{
 			Path: filePath,
 		}, &resp); err != nil {
 			return nil, err
 		}
-		return map[string]any{
-			"locator": loc,
-			"path":    filePath,
-			"content": string(resp.GetContent()),
+		startLine, endLine, excerpt := sliceCodeContextLines(string(resp.GetContent()), lineNum, ctxCount)
+		return searchShowCodeResult{
+			Locator:   loc,
+			WorkerID:  wid,
+			Path:      filePath,
+			Line:      lineNum,
+			StartLine: startLine,
+			EndLine:   endLine,
+			Content:   excerpt,
 		}, nil
+
+	case "artifact":
+		rest := strings.TrimPrefix(loc, "artifact:")
+		artifactID, revisionID, _ := strings.Cut(rest, ":")
+		artifactID = strings.TrimSpace(artifactID)
+		revisionID = strings.TrimSpace(revisionID)
+		if artifactID == "" {
+			return nil, cli.Usagef("artifact locator must be artifact:<artifact_id>[:<revision_id>]")
+		}
+		workers, wErr := resolveSearchTargetWorkers(s)
+		if wErr != nil {
+			return nil, wErr
+		}
+		for _, wid := range workers {
+			addr := &leapmuxv1.ArtifactAddress{
+				Ref:    &leapmuxv1.ArtifactRef{ArtifactId: artifactID, RevisionId: revisionID},
+				Source: &leapmuxv1.ArtifactSource{Reference: &leapmuxv1.ArtifactSource_Library{Library: true}},
+			}
+			if addr.Ref.RevisionId == "" {
+				var revResp leapmuxv1.ListArtifactRevisionsResponse
+				if callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerArtifactServiceListArtifactRevisionsProcedure, &leapmuxv1.ListArtifactRevisionsRequest{
+					Address: addr,
+					Limit:   1,
+				}, &revResp) == nil && len(revResp.GetRevisions()) > 0 {
+					addr.Ref.RevisionId = revResp.GetRevisions()[0].GetRevision().GetRef().GetRevisionId()
+				}
+			}
+			data, view, ok := fetchArtifactForShow(s, wid, addr)
+			if !ok {
+				continue
+			}
+			rev := view.GetRevision()
+			revID := addr.GetRef().GetRevisionId()
+			if rev.GetRef().GetRevisionId() != "" {
+				revID = rev.GetRef().GetRevisionId()
+			}
+			content := string(data)
+			if !utf8.Valid(data) {
+				content = fmt.Sprintf("<binary artifact: %d bytes>", len(data))
+			}
+			return searchShowArtifactResult{
+				Locator:    loc,
+				WorkerID:   wid,
+				ArtifactID: artifactID,
+				RevisionID: revID,
+				Title:      rev.GetTitle(),
+				Content:    content,
+			}, nil
+		}
+		return nil, cli.Newf(cli.CodeNotFound, "artifact %s not found", artifactID)
+
+	case "artifact-group":
+		groupID := strings.TrimSpace(strings.TrimPrefix(loc, "artifact-group:"))
+		if groupID == "" {
+			return nil, cli.Usagef("artifact-group locator must be artifact-group:<group_id>")
+		}
+		workers, wErr := resolveSearchTargetWorkers(s)
+		if wErr != nil {
+			return nil, wErr
+		}
+		req := groupLookup(groupID)
+		for _, wid := range workers {
+			var resp leapmuxv1.GetArtifactGroupTreeResponse
+			if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerArtifactServiceGetArtifactGroupTreeProcedure, req, &resp); err != nil {
+				continue
+			}
+			items := make([]artifactCLIListEntry, 0, len(resp.GetNodes()))
+			for _, node := range resp.GetNodes() {
+				items = append(items, artifactListEntry(wid, node))
+			}
+			return searchShowArtifactGroupResult{
+				Locator:  loc,
+				WorkerID: wid,
+				GroupID:  groupID,
+				Title:    resp.GetGroup().GetTitle(),
+				Summary:  resp.GetGroup().GetSummary(),
+				Items:    items,
+			}, nil
+		}
+		return nil, cli.Newf(cli.CodeNotFound, "artifact group %s not found", groupID)
+
+	case "memory":
+		entryID := strings.TrimSpace(strings.TrimPrefix(loc, "memory:"))
+		if entryID == "" {
+			return nil, cli.Usagef("memory locator must be memory:<entry_id>")
+		}
+		workers, wErr := resolveSearchTargetWorkers(s)
+		if wErr != nil {
+			return nil, wErr
+		}
+		for _, wid := range workers {
+			var resp leapmuxv1.GetMemoryEntryResponse
+			if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerMemoryServiceGetMemoryEntryProcedure, &leapmuxv1.GetMemoryEntryRequest{
+				EntryId: entryID,
+			}, &resp); err != nil || resp.GetEntry() == nil {
+				continue
+			}
+			view := resp.GetEntry()
+			entry := view.GetEntry()
+			return searchShowMemoryResult{
+				Locator:  loc,
+				WorkerID: wid,
+				EntryID:  view.GetEntryId(),
+				Title:    entry.GetTitle(),
+				Text:     entry.GetText(),
+				Revision: view.GetRevision(),
+			}, nil
+		}
+		return nil, cli.Newf(cli.CodeNotFound, "memory entry %s not found", entryID)
+
+	case "review":
+		rest := strings.TrimSpace(strings.TrimPrefix(loc, "review:"))
+		if rest == "" {
+			return nil, cli.Usagef("review locator must be review:<comment_id> or review:<repo_root>:<file_path>[:<line>]")
+		}
+		workers, wErr := resolveSearchTargetWorkers(s)
+		if wErr != nil {
+			return nil, wErr
+		}
+		return showReviewLocator(s, loc, rest, workers)
+
+	case "automation":
+		autoID := strings.TrimSpace(strings.TrimPrefix(loc, "automation:"))
+		if autoID == "" {
+			return nil, cli.Usagef("automation locator must be automation:<automation_id>")
+		}
+		workers, wErr := resolveSearchTargetWorkers(s)
+		if wErr != nil {
+			return nil, wErr
+		}
+		for _, wid := range workers {
+			var resp leapmuxv1.GetAutomationResponse
+			if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerAutomationServiceGetAutomationProcedure, &leapmuxv1.GetAutomationRequest{
+				AutomationId: autoID,
+			}, &resp); err != nil || resp.GetAutomation() == nil {
+				continue
+			}
+			auto := resp.GetAutomation()
+			return searchShowAutomationResult{
+				Locator:      loc,
+				WorkerID:     wid,
+				AutomationID: auto.GetAutomationId(),
+				Name:         auto.GetName(),
+				Instruction:  resp.GetSpec().GetInstruction(),
+				State:        automationState(auto),
+			}, nil
+		}
+		return nil, cli.Newf(cli.CodeNotFound, "automation %s not found", autoID)
 
 	default:
 		return nil, cli.Usagef("unsupported locator prefix %q", parts[0])
+	}
+}
+
+type searchShowCodeResult struct {
+	Locator   string `json:"locator"`
+	WorkerID  string `json:"worker_id"`
+	Path      string `json:"path"`
+	Line      int    `json:"line"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line"`
+	Content   string `json:"content"`
+}
+
+func (r searchShowCodeResult) RenderText(w io.Writer) error {
+	if r.Content == "" {
+		return nil
+	}
+	lines := strings.Split(r.Content, "\n")
+	for i, line := range lines {
+		num := r.StartLine + i
+		marker := " "
+		if num == r.Line {
+			marker = ">"
+		}
+		if _, err := fmt.Fprintf(w, "%s %d: %s\n", marker, num, termsanitize.SingleLine(line)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type searchShowArtifactResult struct {
+	Locator    string `json:"locator"`
+	WorkerID   string `json:"worker_id"`
+	ArtifactID string `json:"artifact_id"`
+	RevisionID string `json:"revision_id,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Content    string `json:"content"`
+}
+
+func (r searchShowArtifactResult) RenderText(w io.Writer) error {
+	if r.Title != "" {
+		if _, err := fmt.Fprintf(w, "%s (%s)\n", termsanitize.SingleLine(r.Title), r.ArtifactID); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(w, termsanitize.Text(r.Content))
+	return err
+}
+
+type searchShowArtifactGroupResult struct {
+	Locator  string                 `json:"locator"`
+	WorkerID string                 `json:"worker_id"`
+	GroupID  string                 `json:"group_id"`
+	Title    string                 `json:"title,omitempty"`
+	Summary  string                 `json:"summary,omitempty"`
+	Items    []artifactCLIListEntry `json:"items"`
+}
+
+func (r searchShowArtifactGroupResult) RenderText(w io.Writer) error {
+	if r.Title != "" {
+		if _, err := fmt.Fprintf(w, "%s (%s)\n", termsanitize.SingleLine(r.Title), r.GroupID); err != nil {
+			return err
+		}
+	}
+	if r.Summary != "" {
+		if _, err := fmt.Fprintln(w, termsanitize.SingleLine(r.Summary)); err != nil {
+			return err
+		}
+	}
+	for _, it := range r.Items {
+		if _, err := fmt.Fprintf(w, "  - %s (%s)\n", termsanitize.SingleLine(it.Title), it.id()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type searchShowMemoryResult struct {
+	Locator  string `json:"locator"`
+	WorkerID string `json:"worker_id"`
+	EntryID  string `json:"entry_id"`
+	Title    string `json:"title,omitempty"`
+	Text     string `json:"text"`
+	Revision uint64 `json:"revision,omitempty"`
+}
+
+func (r searchShowMemoryResult) RenderText(w io.Writer) error {
+	if r.Title != "" {
+		if _, err := fmt.Fprintf(w, "%s (%s)\n", termsanitize.SingleLine(r.Title), r.EntryID); err != nil {
+			return err
+		}
+	}
+	_, err := fmt.Fprintln(w, termsanitize.Text(r.Text))
+	return err
+}
+
+type searchShowReviewComment struct {
+	ID          string `json:"id"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
+	RepoRoot    string `json:"repo_root,omitempty"`
+	FilePath    string `json:"file_path,omitempty"`
+	AnchorKind  string `json:"anchor_kind,omitempty"`
+	Body        string `json:"body"`
+}
+
+type searchShowReviewResult struct {
+	Locator  string                    `json:"locator"`
+	WorkerID string                    `json:"worker_id"`
+	Comments []searchShowReviewComment `json:"comments"`
+}
+
+func (r searchShowReviewResult) RenderText(w io.Writer) error {
+	for _, c := range r.Comments {
+		loc := c.FilePath
+		if loc == "" {
+			loc = c.AnchorKind
+		}
+		if _, err := fmt.Fprintf(w, "[%s] %s: %s\n", c.ID, termsanitize.SingleLine(loc), termsanitize.SingleLine(c.Body)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type searchShowAutomationResult struct {
+	Locator      string `json:"locator"`
+	WorkerID     string `json:"worker_id"`
+	AutomationID string `json:"automation_id"`
+	Name         string `json:"name,omitempty"`
+	State        string `json:"state,omitempty"`
+	Instruction  string `json:"instruction,omitempty"`
+}
+
+func (r searchShowAutomationResult) RenderText(w io.Writer) error {
+	if _, err := fmt.Fprintf(w, "%s (%s) [%s]\n", termsanitize.SingleLine(r.Name), r.AutomationID, r.State); err != nil {
+		return err
+	}
+	if r.Instruction != "" {
+		_, err := fmt.Fprintln(w, termsanitize.Text(r.Instruction))
+		return err
+	}
+	return nil
+}
+
+func sliceCodeContextLines(content string, targetLine, ctxCount int) (startLine, endLine int, excerpt string) {
+	if content == "" {
+		return 0, 0, ""
+	}
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	normalized = strings.TrimSuffix(normalized, "\n")
+	allLines := strings.Split(normalized, "\n")
+	if len(allLines) == 0 {
+		return 0, 0, ""
+	}
+	startLine = max(1, targetLine-ctxCount)
+	endLine = min(len(allLines), targetLine+ctxCount)
+	if startLine > len(allLines) || startLine > endLine {
+		return startLine, endLine, ""
+	}
+	return startLine, endLine, strings.Join(allLines[startLine-1:endLine], "\n")
+}
+
+func fetchArtifactForShow(s *session, wid string, addr *leapmuxv1.ArtifactAddress) ([]byte, *leapmuxv1.ArtifactRevisionView, bool) {
+	var data []byte
+	var view *leapmuxv1.ArtifactRevisionView
+	for {
+		var resp leapmuxv1.GetArtifactResponse
+		if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure, &leapmuxv1.GetArtifactRequest{
+			Address:        addr,
+			Representation: leapmuxv1.ArtifactRepresentation_ARTIFACT_REPRESENTATION_SOURCE,
+			Offset:         uint64(len(data)),
+			Limit:          contracts.MaxArtifactSourceBytes,
+		}, &resp); err != nil {
+			return nil, nil, false
+		}
+		if view == nil {
+			view = resp.GetView()
+		}
+		chunk := resp.GetChunk()
+		data = append(data, chunk...)
+		total := resp.GetTotalSize()
+		if total == 0 || uint64(len(data)) >= total || len(chunk) == 0 {
+			return data, view, true
+		}
+	}
+}
+
+func showReviewLocator(s *session, loc, rest string, workers []string) (any, error) {
+	var (
+		commentID string
+		repoRoot  string
+		filePath  string
+		wantLine  int32
+	)
+	switch {
+	case strings.HasPrefix(rest, "artifact:"):
+		// review:artifact:<artifact_id>:<comment_id>
+		after := strings.TrimPrefix(rest, "artifact:")
+		if idx := strings.LastIndexByte(after, ':'); idx > 0 {
+			commentID = after[idx+1:]
+		}
+	case strings.HasPrefix(rest, "chat:"):
+		// review:chat:<agent_id>:<seq>:<comment_id>
+		after := strings.TrimPrefix(rest, "chat:")
+		if idx := strings.LastIndexByte(after, ':'); idx > 0 {
+			commentID = after[idx+1:]
+		}
+	case strings.Contains(rest, ":"):
+		// review:<repo_root>:<file_path>[:<line>]
+		rem := rest
+		if last := strings.LastIndexByte(rem, ':'); last > 0 {
+			if n, err := strconv.ParseInt(rem[last+1:], 10, 32); err == nil && n > 0 {
+				wantLine = int32(n)
+				rem = rem[:last]
+			}
+		}
+		if split := strings.LastIndexByte(rem, ':'); split > 0 {
+			repoRoot = rem[:split]
+			filePath = rem[split+1:]
+		} else {
+			commentID = rest
+		}
+	default:
+		commentID = rest
+	}
+
+	matchComment := func(c *leapmuxv1.ReviewDraftComment) bool {
+		if commentID != "" {
+			return c.GetId() == commentID
+		}
+		if filePath != "" {
+			fp := reviewCommentFilePath(c.GetAnchor())
+			if fp != filePath {
+				return false
+			}
+			if wantLine > 0 {
+				if line := reviewCommentStartLine(c.GetAnchor()); line > 0 && line != wantLine {
+					return false
+				}
+			}
+			return true
+		}
+		return false
+	}
+	toView := func(c *leapmuxv1.ReviewDraftComment) searchShowReviewComment {
+		return searchShowReviewComment{
+			ID:          c.GetId(),
+			WorkspaceID: c.GetWorkspaceId(),
+			RepoRoot:    c.GetRepoRoot(),
+			FilePath:    reviewCommentFilePath(c.GetAnchor()),
+			AnchorKind:  reviewAnchorKindWireName(c.GetAnchor()),
+			Body:        c.GetBody(),
+		}
+	}
+
+	var reqs []*leapmuxv1.ListReviewDraftCommentsRequest
+	if repoRoot != "" {
+		reqs = append(reqs, &leapmuxv1.ListReviewDraftCommentsRequest{Path: repoRoot})
+	} else {
+		if workspaces, err := listActiveWorkspaces(s.ctx, s.c, ""); err == nil && len(workspaces) > 0 {
+			for _, ws := range workspaces {
+				reqs = append(reqs, &leapmuxv1.ListReviewDraftCommentsRequest{WorkspaceId: ws.GetId()})
+			}
+		}
+		reqs = append(reqs, &leapmuxv1.ListReviewDraftCommentsRequest{})
+	}
+
+	for _, wid := range workers {
+		for _, req := range reqs {
+			var resp leapmuxv1.ListReviewDraftCommentsResponse
+			if err := callInnerRPC(s.ctx, s.c, wid, leapmuxv1connect.WorkerGitServiceListReviewDraftCommentsProcedure, req, &resp); err != nil {
+				continue
+			}
+			var matched []searchShowReviewComment
+			for _, c := range resp.GetComments() {
+				if matchComment(c) {
+					matched = append(matched, toView(c))
+				}
+			}
+			if len(matched) > 0 {
+				return searchShowReviewResult{
+					Locator:  loc,
+					WorkerID: wid,
+					Comments: matched,
+				}, nil
+			}
+		}
+	}
+	return nil, cli.Newf(cli.CodeNotFound, "review comment not found for locator %q", loc)
+}
+
+func reviewCommentFilePath(anchor *leapmuxv1.ReviewCommentAnchor) string {
+	switch t := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		return t.FileDiff.GetFilePath()
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		return t.FileLines.GetFilePath()
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		return t.FileQuote.GetFilePath()
+	default:
+		return ""
+	}
+}
+
+func reviewCommentStartLine(anchor *leapmuxv1.ReviewCommentAnchor) int32 {
+	switch t := anchor.GetTarget().(type) {
+	case *leapmuxv1.ReviewCommentAnchor_FileDiff:
+		if t.FileDiff.GetNewStartLine() > 0 {
+			return t.FileDiff.GetNewStartLine()
+		}
+		return t.FileDiff.GetOldStartLine()
+	case *leapmuxv1.ReviewCommentAnchor_FileLines:
+		return t.FileLines.GetStartLine()
+	case *leapmuxv1.ReviewCommentAnchor_FileQuote:
+		return t.FileQuote.GetStartLine()
+	default:
+		return 0
 	}
 }
 

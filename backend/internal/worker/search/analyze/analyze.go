@@ -74,9 +74,49 @@ func Tokenize(text string) []string {
 }
 
 // TokenizeQuery produces ordered normalized query terms (without adding German
-// dual forms inline as extra required AND tokens; dual forms and expansions are
-// handled per-term via QueryTermAlternatives).
+// dual forms inline as extra required AND tokens; per-term alternatives are
+// provided by QueryTermAlternatives and TokenizeQueryWithAlternatives).
 func TokenizeQuery(text string) []string {
+	groups := TokenizeQueryWithAlternatives(text)
+	if len(groups) == 0 {
+		return nil
+	}
+	out := make([]string, len(groups))
+	for i, g := range groups {
+		out[i] = g[0]
+	}
+	return out
+}
+
+// QueryTermAlternatives returns query-time normalized alternative forms for a
+// single raw token (currently German umlaut dual expansions such as prüfen ->
+// pruefen after NFKC, French elision stripping, and Portuguese clitic
+// stripping). The primary folded token is not repeated.
+func QueryTermAlternatives(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	if !utf8.ValidString(raw) {
+		raw = strings.ToValidUTF8(raw, " ")
+	}
+	nfkc := norm.NFKC.String(raw)
+	base := stripFrenchElision(nfkc)
+	base = stripPortugueseClitic(base)
+	primary := foldLatinPrimary(base)
+	if primary == "" {
+		return nil
+	}
+	if expanded := expandGermanUmlauts(base); expanded != "" && expanded != primary {
+		return []string{expanded}
+	}
+	return nil
+}
+
+// TokenizeQueryWithAlternatives produces ordered normalized query token groups.
+// For each query token position, group[0] is the primary token (identical to
+// TokenizeQuery) and group[1:] holds any query-time alternatives (such as
+// German umlaut dual forms).
+func TokenizeQueryWithAlternatives(text string) [][]string {
 	if text == "" {
 		return nil
 	}
@@ -85,26 +125,34 @@ func TokenizeQuery(text string) []string {
 	}
 	nfkc := norm.NFKC.String(text)
 	runs := splitScriptAndIdentifierRuns(nfkc)
-	out := make([]string, 0, len(runs)*2)
+	out := make([][]string, 0, len(runs)*2)
 	for _, run := range runs {
 		switch run.kind {
 		case scriptLatin:
-			primary := foldLatinPrimary(run.text)
+			base := stripFrenchElision(run.text)
+			base = stripPortugueseClitic(base)
+			primary := foldLatinPrimary(base)
 			if primary != "" {
-				out = append(out, primary)
+				group := []string{primary}
+				if expanded := expandGermanUmlauts(base); expanded != "" && expanded != primary {
+					group = append(group, expanded)
+				}
+				out = append(out, group)
 			}
 		case scriptDigit:
 			if tok := cleanASCIIToken(run.text); tok != "" {
-				out = append(out, tok)
+				out = append(out, []string{tok})
 			}
 		case scriptHan, scriptHiragana, scriptKatakana:
-			out = append(out, emitCJKQueryTokens(run.text)...)
+			for _, tok := range emitCJKQueryTokens(run.text) {
+				out = append(out, []string{tok})
+			}
 		case scriptHangul:
 			// Preserve the full Hangul word at Tier 1/2; KoreanParticleAlternatives
 			// provides stripped roots at Tier 3 without ever dropping real nouns.
 			cleaned := cleanNonASCIIToken(run.text)
 			if cleaned != "" {
-				out = append(out, cleaned)
+				out = append(out, []string{cleaned})
 			}
 		case scriptOther:
 		}

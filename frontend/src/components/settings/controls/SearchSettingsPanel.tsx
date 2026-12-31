@@ -17,6 +17,25 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import * as styles from './SearchSettingsPanel.css'
 
 const MIB = 1024 * 1024
+const MIN_DOC_QUOTA_MIB = 16
+const MIN_CODE_QUOTA_MIB = 32
+const MAX_QUOTA_MIB = 1_048_576
+
+function parseQuotaMiB(
+  raw: string,
+  minMiB: number,
+  label: string,
+): { ok: true, value: number } | { ok: false, error: string } {
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) {
+    return { ok: false, error: `${label} quota must be a whole number of at least ${minMiB} MiB.` }
+  }
+  const value = Number(trimmed)
+  if (!Number.isSafeInteger(value) || value < minMiB || value > MAX_QUOTA_MIB) {
+    return { ok: false, error: `${label} quota must be a whole number between ${minMiB} and ${MAX_QUOTA_MIB} MiB.` }
+  }
+  return { ok: true, value }
+}
 
 export interface SearchSettingsWorkerRef {
   readonly id: string
@@ -88,6 +107,21 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
   const [busyWorker, setBusyWorker] = createSignal<string | null>(null)
   const [confirmClearWorker, setConfirmClearWorker] = createSignal<SearchSettingsWorkerRef | null>(null)
   const [quotaDrafts, setQuotaDrafts] = createSignal<Record<string, { docMiB: string, codeMiB: string }>>({})
+  const [actionErrors, setActionErrors] = createSignal<Record<string, string>>({})
+
+  const clearActionError = (workerId: string): void => {
+    setActionErrors((prev) => {
+      if (!(workerId in prev))
+        return prev
+      const next = { ...prev }
+      delete next[workerId]
+      return next
+    })
+  }
+
+  const setActionError = (workerId: string, message: string): void => {
+    setActionErrors(prev => ({ ...prev, [workerId]: message }))
+  }
 
   const getStatus = () => props.getStatusFn ?? workerSearch.getSearchIndexStatus
   const manageIndex = () => props.manageIndexFn ?? workerSearch.manageSearchIndex
@@ -161,11 +195,15 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
     req: Parameters<typeof workerSearch.manageSearchIndex>[1],
   ): Promise<void> => {
     setBusyWorker(workerId)
+    clearActionError(workerId)
     try {
       const resp = await manageIndex()(workerId, req)
       setViews(prev => prev.map(v => (v.workerId === workerId
         ? { ...v, domains: resp.domains, error: undefined }
         : v)))
+    }
+    catch (err) {
+      setActionError(workerId, err instanceof Error ? err.message : String(err))
     }
     finally {
       setBusyWorker(null)
@@ -190,6 +228,7 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
               codeMiB: String(sum().codeQuotaMiB),
             }
             const setDraftField = (field: 'docMiB' | 'codeMiB', value: string): void => {
+              clearActionError(view.workerId)
               setQuotaDrafts(prev => ({
                 ...prev,
                 [view.workerId]: {
@@ -199,6 +238,7 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
               }))
             }
             const busy = () => busyWorker() === view.workerId
+            const actionError = () => actionErrors()[view.workerId]
 
             return (
               <div class={styles.workerCard} data-testid={`search-worker-card-${view.workerId}`}>
@@ -264,8 +304,18 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
                       data-testid={`search-save-quotas-${view.workerId}`}
                       disabled={busy()}
                       onClick={() => {
-                        const docBytes = BigInt(Math.max(16, Number(draft().docMiB) || 512)) * BigInt(MIB)
-                        const codeBytes = BigInt(Math.max(32, Number(draft().codeMiB) || 1024)) * BigInt(MIB)
+                        const docParsed = parseQuotaMiB(draft().docMiB, MIN_DOC_QUOTA_MIB, 'Docs')
+                        if (!docParsed.ok) {
+                          setActionError(view.workerId, docParsed.error)
+                          return
+                        }
+                        const codeParsed = parseQuotaMiB(draft().codeMiB, MIN_CODE_QUOTA_MIB, 'Code')
+                        if (!codeParsed.ok) {
+                          setActionError(view.workerId, codeParsed.error)
+                          return
+                        }
+                        const docBytes = BigInt(docParsed.value) * BigInt(MIB)
+                        const codeBytes = BigInt(codeParsed.value) * BigInt(MIB)
                         void runManage(view.workerId, {
                           action: SearchIndexAction.SET_QUOTAS,
                           docQuotaBytes: docBytes,
@@ -276,6 +326,18 @@ export const SearchSettingsPanel: Component<SearchSettingsPanelProps> = (props) 
                       Save Quotas
                     </button>
                   </div>
+
+                  <Show when={actionError()}>
+                    {err => (
+                      <div
+                        class={styles.actionError}
+                        role="alert"
+                        data-testid={`search-action-error-${view.workerId}`}
+                      >
+                        {err()}
+                      </div>
+                    )}
+                  </Show>
 
                   <Show when={sum().roots.length > 0}>
                     <div class={styles.divider} />

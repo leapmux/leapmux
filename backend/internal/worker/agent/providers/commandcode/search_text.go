@@ -1,6 +1,7 @@
 package commandcode
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -9,7 +10,8 @@ import (
 )
 
 // SearchText extracts searchable parts from Command Code event envelopes
-// (message_end, tool_use, tool_result, error).
+// (message_end, thinking_end, tool_queued, tool_completed/errored/denied/
+// hook_blocked, notice, run_error, mod_error).
 func (commandcodeProvider) SearchText(message agent.MessageContent) []agent.SearchPart {
 	if text, ok := (commandcodeProvider{}).ReplyText(message); ok && agent.TrimJavaScriptSpace(text) != "" {
 		return []agent.SearchPart{{Field: agent.SearchFieldReply, Text: text}}
@@ -22,25 +24,19 @@ func (commandcodeProvider) SearchText(message agent.MessageContent) []agent.Sear
 	if !ok {
 		return nil
 	}
-	switch providerkit.ObjectString(event, "type") {
+	eventType := providerkit.ObjectString(event, "type")
+	switch eventType {
 	case contracts.CommandCodeEventThinkingEnd:
-		if text := nativeText(event["content"]); text != "" {
+		if text := providerkit.ObjectString(event, "text"); text != "" {
 			return []agent.SearchPart{{Field: agent.SearchFieldThinking, Text: text}}
 		}
 	case contracts.CommandCodeEventToolQueued:
-		toolName := providerkit.ObjectString(event, "toolName")
-		if toolName == "" {
-			toolName = providerkit.ObjectString(event, "name")
-		}
 		spanID := providerkit.ObjectString(event, "toolCallId")
 		if spanID == "" {
-			spanID = providerkit.ObjectString(event, "id")
+			return nil
 		}
-		inputRaw := event["input"]
-		if len(inputRaw) == 0 {
-			inputRaw = event["args"]
-		}
-		if summary := providerkit.ToolCallSummary(toolName, inputRaw); summary != "" {
+		toolName := providerkit.ObjectString(event, "toolName")
+		if summary := providerkit.ToolCallSummary(toolName, event["input"]); summary != "" {
 			return []agent.SearchPart{{
 				Field:    agent.SearchFieldToolCall,
 				Text:     summary,
@@ -48,23 +44,31 @@ func (commandcodeProvider) SearchText(message agent.MessageContent) []agent.Sear
 				SpanID:   spanID,
 			}}
 		}
-	case contracts.CommandCodeEventToolCompleted, contracts.CommandCodeEventToolErrored:
-		toolName := providerkit.ObjectString(event, "toolName")
-		if toolName == "" {
-			toolName = providerkit.ObjectString(event, "name")
-		}
+	case contracts.CommandCodeEventToolCompleted,
+		contracts.CommandCodeEventToolErrored,
+		contracts.CommandCodeEventToolDenied,
+		contracts.CommandCodeEventToolHookBlocked:
 		spanID := providerkit.ObjectString(event, "toolCallId")
 		if spanID == "" {
-			spanID = providerkit.ObjectString(event, "id")
+			return nil
 		}
-		text := providerkit.JoinSearchLines(
-			providerkit.ExtractContentText(event["result"]),
-			providerkit.ExtractContentText(event["output"]),
-			providerkit.ObjectString(event, "error"),
-		)
+		toolName := providerkit.ObjectString(event, "toolName")
+		text := nativeText(event["result"])
+		if text == "" {
+			text = commandCodeErrorText(event["error"])
+		}
+		if text == "" {
+			text = providerkit.ObjectString(event, "hookOutput")
+		}
+		if text == "" {
+			text = providerkit.ObjectString(event, "message")
+		}
 		if text != "" {
 			field := agent.SearchFieldToolOutput
-			if providerkit.ObjectString(event, "type") == contracts.CommandCodeEventToolErrored || providerkit.RawBool(event["isError"]) || providerkit.ObjectString(event, "error") != "" {
+			if eventType == contracts.CommandCodeEventToolErrored ||
+				eventType == contracts.CommandCodeEventToolDenied ||
+				eventType == contracts.CommandCodeEventToolHookBlocked ||
+				providerkit.RawBool(event["isError"]) {
 				field = agent.SearchFieldError
 			}
 			return []agent.SearchPart{{
@@ -74,10 +78,19 @@ func (commandcodeProvider) SearchText(message agent.MessageContent) []agent.Sear
 				SpanID:   spanID,
 			}}
 		}
+	case contracts.CommandCodeEventNotice:
+		msg := providerkit.ObjectString(event, "message")
+		if msg == "" {
+			return nil
+		}
+		if providerkit.ObjectString(event, "level") == "warning" {
+			msg = "Warning: " + msg
+		}
+		return []agent.SearchPart{{Field: agent.SearchFieldNotification, Text: msg}}
 	case contracts.CommandCodeEventRunError, contracts.CommandCodeEventModError:
 		if msg := providerkit.JoinSearchLines(
+			commandCodeErrorText(event["error"]),
 			providerkit.ObjectString(event, "message"),
-			providerkit.ObjectString(event, "error"),
 		); msg != "" {
 			return []agent.SearchPart{{Field: agent.SearchFieldError, Text: msg}}
 		}
@@ -85,21 +98,61 @@ func (commandcodeProvider) SearchText(message agent.MessageContent) []agent.Sear
 	return nil
 }
 
+func commandCodeErrorText(raw json.RawMessage) string {
+	if s, ok := providerkit.RawString(raw); ok {
+		return s
+	}
+	if obj, ok := providerkit.RawObject(raw); ok {
+		return providerkit.ObjectString(obj, "message")
+	}
+	return ""
+}
+
 func commandCodeToolKind(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "bash", "shell", "command":
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	switch trimmed {
+	case contracts.CommandCodeToolShellCommand, "powershell", contracts.CommandCodeToolMonitorCommand:
 		return "execute"
-	case "read", "read_file":
+	case "read_file":
 		return "read"
-	case "edit", "edit_file":
+	case "edit_file":
 		return "edit"
-	case "write", "write_file":
+	case "write_file":
 		return "write"
-	case "grep", "search":
-		return "search"
+	case "read_directory":
+		return "list"
+	case "grep":
+		return "grep"
 	case "glob":
 		return "glob"
+	case "activate_skill":
+		return "skill"
+	case "sleep":
+		return "wait"
+	case "web_search":
+		return "web_search"
+	case "web_fetch":
+		return "fetch"
+	case contracts.CommandCodeToolAgent:
+		return "agent"
+	case contracts.CommandCodeToolTodoWrite,
+		contracts.CommandCodeToolTaskCreate,
+		contracts.CommandCodeToolTaskUpdate,
+		"task_list",
+		"task_get":
+		return "todo"
+	case contracts.CommandCodeToolShellOutput,
+		contracts.CommandCodeToolKillShell,
+		contracts.CommandCodeToolAgentOutput,
+		"shell_tasks":
+		return "task"
 	default:
+		if strings.HasPrefix(trimmed, "mcp__") {
+			return "mcp"
+		}
 		return "other"
 	}
 }

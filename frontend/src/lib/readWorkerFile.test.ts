@@ -486,4 +486,269 @@ describe('readWorkerFileWindow', () => {
     expect(win.startLine).toBe(49_999)
     expect(win.endLine).toBe(50_000)
   })
+
+  it('reads a 2 MiB file match at byte 1,500,000 with targetLine 45,400', async () => {
+    const enc = new TextEncoder()
+    const totalBytes = 2 * 1024 * 1024
+    const windowBytes = 512
+    const matchByte = 1_500_000
+    const initialStart = matchByte - windowBytes / 2
+    const chunkText = `${'x'.repeat(200)}\nline before\nneedle match line\nline after\n${'y'.repeat(200)}`
+    const chunk = enc.encode(chunkText)
+    // Position needle inside 'needle match line' right at matchByte (offset 256 inside chunk).
+    const needleRel = chunkText.indexOf('needle')
+    const baseOffset = matchByte - needleRel
+
+    read.mockImplementation(async (_wid, req) => {
+      const off = Number(req.offset ?? 0n)
+      const lim = Number(req.limit ?? 0n)
+      const slice = new Uint8Array(Math.min(lim, totalBytes - off)).fill(0x7A) // 'z'
+      const copyStart = Math.max(off, baseOffset)
+      const copyEnd = Math.min(off + slice.length, baseOffset + chunk.length)
+      if (copyEnd > copyStart) {
+        slice.set(chunk.subarray(copyStart - baseOffset, copyEnd - baseOffset), copyStart - off)
+      }
+      return response(slice, BigInt(totalBytes))
+    })
+
+    const win = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/two-mib.log',
+      aroundByteOffset: matchByte,
+      matchEndByteOffset: matchByte + 6,
+      targetLine: 45_400,
+      windowBytes,
+    })
+
+    expect(win.startByteOffset).toBeGreaterThan(initialStart)
+    expect(win.lines).toEqual([
+      { num: 45_399, text: 'line before' },
+      { num: 45_400, text: 'needle match line' },
+      { num: 45_401, text: 'line after' },
+    ])
+    expect(win.startLine).toBe(45_399)
+    expect(win.endLine).toBe(45_401)
+  })
+
+  it('preserves a single long line exceeding windowBytes at num = targetLine', async () => {
+    const enc = new TextEncoder()
+    const total = enc.encode(`${'a'.repeat(500)}NEEDLE${'b'.repeat(500)}`)
+    read.mockImplementation(async (_wid, req) => {
+      const off = Number(req.offset ?? 0n)
+      const lim = Number(req.limit ?? 0n)
+      return response(total.subarray(off, off + lim), BigInt(total.length))
+    })
+
+    const win = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/minified.js',
+      aroundByteOffset: 500,
+      matchEndByteOffset: 506,
+      targetLine: 17,
+      windowBytes: 128,
+    })
+
+    expect(win.lines).toHaveLength(1)
+    expect(win.lines[0]!.num).toBe(17)
+    expect(win.lines[0]!.text).toContain('NEEDLE')
+  })
+
+  it('preserves complete Line 1 when the window starts at byte 0 with targetLine > 1', async () => {
+    const enc = new TextEncoder()
+    const file = enc.encode(`first line\nsecond line\nthird target line\nfourth line\n${'z'.repeat(1000)}`)
+    const matchOff = new TextDecoder().decode(file).indexOf('target')
+    read.mockImplementation(async (_wid, req) => {
+      const off = Number(req.offset ?? 0n)
+      const lim = Number(req.limit ?? 0n)
+      return response(file.subarray(off, off + lim), BigInt(file.length))
+    })
+
+    const win = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/bof.txt',
+      aroundByteOffset: matchOff,
+      matchEndByteOffset: matchOff + 6,
+      targetLine: 3,
+      windowBytes: 128,
+    })
+
+    expect(win.startByteOffset).toBe(0)
+    expect(win.startLine).toBe(1)
+    expect(win.lines[0]).toEqual({ num: 1, text: 'first line' })
+    expect(win.lines[2]).toEqual({ num: 3, text: 'third target line' })
+  })
+
+  it('preserves the final line when the window reaches totalSize with no trailing newline', async () => {
+    const enc = new TextEncoder()
+    const prefix = `${'p'.repeat(200)}\n`
+    const body = 'penultimate line\nfinal line without newline'
+    const file = enc.encode(prefix + body)
+    const matchOff = prefix.length + 'penultimate line\n'.length + 6
+    read.mockImplementation(async (_wid, req) => {
+      const off = Number(req.offset ?? 0n)
+      const lim = Number(req.limit ?? 0n)
+      return response(file.subarray(off, off + lim), BigInt(file.length))
+    })
+
+    const win = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/eof.txt',
+      aroundByteOffset: matchOff,
+      matchEndByteOffset: matchOff + 4,
+      targetLine: 3,
+      windowBytes: 128,
+    })
+
+    expect(win.endByteOffset).toBe(file.length)
+    expect(win.lines.at(-1)).toEqual({ num: 3, text: 'final line without newline' })
+  })
+
+  it('handles aroundByteOffset = 0 and aroundByteOffset >= totalSize cleanly', async () => {
+    const enc = new TextEncoder()
+    const file = enc.encode('alpha\nbeta\ngamma')
+    read.mockImplementation(async (_wid, req) => {
+      const off = Number(req.offset ?? 0n)
+      const lim = Number(req.limit ?? 0n)
+      return response(file.subarray(off, off + lim), BigInt(file.length))
+    })
+
+    const atZero = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/small.txt',
+      aroundByteOffset: 0,
+      targetLine: 1,
+      windowBytes: 64,
+    })
+    expect(atZero.startByteOffset).toBe(0)
+    expect(atZero.lines).toEqual([
+      { num: 1, text: 'alpha' },
+      { num: 2, text: 'beta' },
+      { num: 3, text: 'gamma' },
+    ])
+
+    const pastEof = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/small.txt',
+      aroundByteOffset: file.length + 50,
+      targetLine: 99,
+      windowBytes: 64,
+    })
+    expect(pastEof.lines).toEqual([])
+    expect(pastEof.startByteOffset).toBe(file.length)
+    expect(pastEof.endByteOffset).toBe(file.length)
+  })
+
+  it('rejects non-positive or non-integer windowBytes without issuing any RPC', async () => {
+    for (const windowBytes of [0, -1, -4096, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      await expect(readWorkerFileWindow({
+        workerId: 'worker',
+        path: '/repo/file.txt',
+        aroundByteOffset: 100,
+        targetLine: 5,
+        windowBytes,
+      })).rejects.toThrow('file window limit is invalid')
+    }
+    expect(read).not.toHaveBeenCalled()
+  })
+
+  it('aborts cleanly before and during paged window reads', async () => {
+    const preAborted = new AbortController()
+    preAborted.abort()
+    await expect(readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/file.txt',
+      aroundByteOffset: 100,
+      targetLine: 5,
+      windowBytes: 128,
+      signal: preAborted.signal,
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(read).not.toHaveBeenCalled()
+
+    const midAbort = new AbortController()
+    const file = new TextEncoder().encode('x'.repeat(1000))
+    read.mockImplementationOnce(async () => {
+      midAbort.abort()
+      return response(file.subarray(0, 32), BigInt(file.length))
+    })
+    await expect(readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/file.txt',
+      aroundByteOffset: 200,
+      targetLine: 10,
+      windowBytes: 256,
+      signal: midAbort.signal,
+    })).rejects.toMatchObject({ name: 'AbortError' })
+    expect(read).toHaveBeenCalledOnce()
+  })
+
+  it('aligns multi-byte UTF-8 boundaries on both leading and trailing edges without replacement characters', async () => {
+    const enc = new TextEncoder()
+    // Each Korean char is 3 UTF-8 bytes; craft a file where initialStart and rawEndOffset
+    // both land mid-codepoint on a single long line (no '\n') so UTF-8 trimming is exercised directly.
+    const file = enc.encode('가나다라마바사아자차카타파하'.repeat(40))
+    // Offset 100 -> initialStart = 100 - 31 = 69 (multiple of 3), so use aroundByteOffset = 101 -> initialStart = 70 (continuation byte 1 of a 3-byte char)
+    // and rawEndOffset = 70 + 62 = 132 (Wait: 62 bytes => 70 + 62 = 132, use windowBytes = 61 => rawEndOffset = 70 + 61 = 131, mid-codepoint!).
+    read.mockImplementation(async (_wid, req) => {
+      const off = Number(req.offset ?? 0n)
+      const lim = Number(req.limit ?? 0n)
+      return response(file.subarray(off, off + lim), BigInt(file.length))
+    })
+
+    const win = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/korean.txt',
+      aroundByteOffset: 100,
+      matchEndByteOffset: 103,
+      targetLine: 4,
+      windowBytes: 61,
+    })
+
+    expect(win.lines).toHaveLength(1)
+    expect(win.lines[0]!.text).not.toContain('\uFFFD')
+    expect(win.startByteOffset % 3).toBe(0)
+    expect(win.endByteOffset % 3).toBe(0)
+  })
+
+  it('loops paged ReadFile calls under a small payload budget and rejects modTime drift', async () => {
+    const enc = new TextEncoder()
+    const file = enc.encode(`${'a'.repeat(100)}\nline-10\ntarget-line-11\nline-12\n${'b'.repeat(200)}`)
+    const matchOff = new TextDecoder().decode(file).indexOf('target-line-11')
+    const budget = 32
+
+    read.mockImplementation(async (_wid, req) => {
+      const off = Number(req.offset ?? 0n)
+      const lim = Math.min(Number(req.limit ?? 0n), budget)
+      return response(file.subarray(off, off + lim), BigInt(file.length))
+    })
+
+    const win = await readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/paged.log',
+      aroundByteOffset: matchOff,
+      matchEndByteOffset: matchOff + 14,
+      targetLine: 11,
+      windowBytes: 128,
+    })
+
+    expect(read.mock.calls.length).toBeGreaterThanOrEqual(4)
+    expect(win.lines).toEqual([
+      { num: 10, text: 'line-10' },
+      { num: 11, text: 'target-line-11' },
+      { num: 12, text: 'line-12' },
+    ])
+
+    // Drift in modTime on page 2 rejects.
+    read.mockReset()
+    read
+      .mockResolvedValueOnce(response(file.subarray(0, 32), BigInt(file.length), '2026-09-11T00:00:00Z'))
+      .mockResolvedValueOnce(response(file.subarray(32, 64), BigInt(file.length), '2026-09-11T00:00:01Z'))
+
+    await expect(readWorkerFileWindow({
+      workerId: 'worker',
+      path: '/repo/paged.log',
+      aroundByteOffset: matchOff,
+      targetLine: 11,
+      windowBytes: 128,
+    })).rejects.toThrow('file changed while it was read')
+  })
 })

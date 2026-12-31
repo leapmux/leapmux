@@ -1423,6 +1423,12 @@ leapmux agent search <query> [flags]
 | `--cursor string` | pagination cursor from a previous search response |
 | `-n, --limit int` | maximum number of hits to return (max 200) (default: 50) |
 
+**Output**
+
+| Flag | Description |
+|---|---|
+| `--require-complete` | fail with non-zero exit if any Worker fails or is offline |
+
 ```sh
 leapmux agent search "race condition"
 leapmux agent search "v[0-9]+\.[0-9]+" --regex --provider claude --since 24h

@@ -70,6 +70,104 @@
       "parts": []
     },
     {
+      "name": "claude: native tool_use call",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "toolu_1",
+              "name": "Bash",
+              "input": { "command": "go test ./..." }
+            }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "Bash\ngo test ./...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "claude: ExitPlanMode tool_use with plan extracts plan field",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "toolu_plan_1",
+              "name": "ExitPlanMode",
+              "input": { "plan": "1. Add index.\n2. Run tests." }
+            }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "plan", "text": "1. Add index.\n2. Run tests." }
+      ]
+    },
+    {
+      "name": "claude: native tool_result error",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "toolu_1",
+              "content": "exit status 1",
+              "is_error": true
+            }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "exit status 1" }
+      ]
+    },
+    {
+      "name": "claude: notification_thread agent_status",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          { "type": "agent_status", "text": "Indexing workspace files" }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "Indexing workspace files" }
+      ]
+    },
+    {
+      "name": "claude: artifact publication notification",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "source": "leapmux",
+      "content": {
+        "artifactPublication": {
+          "artifactId": "art-1",
+          "revisionId": "rev-1",
+          "ordinal": 1,
+          "kind": "markdown",
+          "title": "Search Plan",
+          "summary": "Multilingual index design",
+          "inline": true,
+          "mediaType": "text/markdown",
+          "fileName": "search-plan.md",
+          "sourceSize": 128
+        }
+      },
+      "parts": [
+        { "field": "notification", "text": "Search Plan\nMultilingual index design\nsearch-plan.md" }
+      ]
+    },
+    {
       "name": "codex: native agentMessage reply",
       "provider": "AGENT_PROVIDER_CODEX",
       "content": { "type": "agentMessage", "text": "Updated the SQLite query." },
@@ -114,6 +212,74 @@
       "parts": []
     },
     {
+      "name": "copilot: tool.execution_start bash call",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_start",
+            "data": {
+              "toolCallId": "cp-1",
+              "toolName": "bash",
+              "arguments": { "command": "go test ./..." }
+            }
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\ngo test ./...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "copilot: tool.execution_complete success prefers detailedContent without toolName",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_complete",
+            "data": {
+              "toolCallId": "cp-1",
+              "success": true,
+              "result": {
+                "content": "summary output",
+                "detailedContent": "full detailed output"
+              }
+            }
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "full detailed output" }
+      ]
+    },
+    {
+      "name": "copilot: tool.execution_complete error prefers error.message over result",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_complete",
+            "data": {
+              "toolCallId": "cp-2",
+              "success": false,
+              "result": {
+                "content": "partial stdout"
+              },
+              "error": {
+                "message": "command exited with status 1"
+              }
+            }
+          }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "command exited with status 1" }
+      ]
+    },
+    {
       "name": "opencode: assembled reply",
       "provider": "AGENT_PROVIDER_OPENCODE",
       "content": { "type": "assembled_message", "kind": "text", "text": "OpenCode answer.", "completion": "complete" },
@@ -132,6 +298,140 @@
       "provider": "AGENT_PROVIDER_OPENCODE",
       "content": { "type": "permission.asked", "secret": "hidden" },
       "parts": []
+    },
+    {
+      "name": "opencode: native user prompt with file attachment",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "source": "user",
+      "content": {
+        "type": "user",
+        "text": "Review the failing build",
+        "files": [{ "name": "build.log" }]
+      },
+      "parts": [
+        { "field": "prompt", "text": "Review the failing build\nbuild.log" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.called",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-1",
+      "content": {
+        "type": "session.tool.called",
+        "data": {
+          "id": "oc-call-1",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "go test ./internal/worker/agent/..." }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\ngo test ./internal/worker/agent/...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.success with text content",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-1",
+      "content": {
+        "type": "session.tool.success",
+        "data": {
+          "id": "oc-call-1",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "go test ./internal/worker/agent/..." },
+          "content": [{ "type": "text", "text": "PASS\nok package" }],
+          "metadata": {}
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\ngo test ./internal/worker/agent/...", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "PASS\nok package", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.success with metadata output fallback",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-2",
+      "content": {
+        "type": "session.tool.success",
+        "data": {
+          "id": "oc-call-2",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "echo hi" },
+          "content": [],
+          "metadata": { "output": "hi from metadata" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\necho hi", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "hi from metadata", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.failed with error message",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-3",
+      "content": {
+        "type": "session.tool.failed",
+        "data": {
+          "id": "oc-call-3",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "false" },
+          "content": [],
+          "error": { "message": "command exited with status 1" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\nfalse", "tool_kind": "execute" },
+        { "field": "error", "text": "command exited with status 1", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: recovered tool projection request",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-4",
+      "content": {
+        "type": "tool",
+        "id": "oc-call-4",
+        "name": "read",
+        "state": {
+          "status": "completed",
+          "input": { "filePath": "/repo/go.mod" },
+          "content": [{ "type": "text", "text": "module leapmux" }],
+          "metadata": {}
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read\n/repo/go.mod", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "opencode: recovered tool projection completed result",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-4",
+      "completion": "complete",
+      "content": {
+        "type": "tool",
+        "id": "oc-call-4",
+        "name": "read",
+        "state": {
+          "status": "completed",
+          "input": { "filePath": "/repo/go.mod" },
+          "content": [{ "type": "text", "text": "module leapmux" }],
+          "metadata": {}
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read\n/repo/go.mod", "tool_kind": "read" },
+        { "field": "tool_output", "text": "module leapmux", "tool_kind": "read" }
+      ]
     },
     {
       "name": "pi: assistant message_end reply",
@@ -174,6 +474,67 @@
       "parts": []
     },
     {
+      "name": "zcode: tool.updated scheduled call",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "scheduled",
+          "toolCallId": "zc-1",
+          "toolName": "Bash",
+          "input": { "command": "git status" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "Bash\ngit status", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "zcode: tool.updated result output",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "result",
+          "toolCallId": "zc-1",
+          "result": { "success": true, "content": "On branch main" }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "On branch main" }
+      ]
+    },
+    {
+      "name": "zcode: tool.updated truncated result",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "result",
+          "toolCallId": "zc-2",
+          "result": { "success": true, "content": "truncated log head", "truncated": true }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "truncated log head", "truncated": true }
+      ]
+    },
+    {
+      "name": "zcode: tool.updated error object",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "error",
+          "toolCallId": "zc-3",
+          "error": { "message": "permission denied" }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "permission denied" }
+      ]
+    },
+    {
       "name": "devin: assembled reply",
       "provider": "AGENT_PROVIDER_DEVIN",
       "content": { "type": "assembled_message", "kind": "text", "text": "Devin completed the refactor.", "completion": "complete" },
@@ -187,6 +548,40 @@
       "parts": []
     },
     {
+      "name": "devin: agentNotification joins title and body",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "jsonrpc": "2.0",
+        "method": "_cognition.ai/agentNotification",
+        "params": {
+          "sessionId": "devin-s1",
+          "severity": "warning",
+          "title": "Low balance",
+          "body": "Add credits."
+        }
+      },
+      "parts": [{ "field": "notification", "text": "Low balance: Add credits." }]
+    },
+    {
+      "name": "devin: notification_thread wraps agentNotification",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          {
+            "jsonrpc": "2.0",
+            "method": "_cognition.ai/agentNotification",
+            "params": {
+              "sessionId": "devin-s1",
+              "title": " ",
+              "body": "Add credits."
+            }
+          }
+        ]
+      },
+      "parts": [{ "field": "notification", "text": "Add credits." }]
+    },
+    {
       "name": "hermes: assembled reply",
       "provider": "AGENT_PROVIDER_HERMES",
       "content": { "type": "assembled_message", "kind": "text", "text": "Hermes gateway is ready.", "completion": "complete" },
@@ -198,6 +593,130 @@
       "provider": "AGENT_PROVIDER_HERMES",
       "content": { "type": "message.complete" },
       "parts": []
+    },
+    {
+      "name": "hermes: gateway tool.start",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.start",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-1",
+          "name": "terminal",
+          "args": { "command": "pytest -q" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "terminal\npytest -q", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "hermes: gateway tool.complete output",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.complete",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-1",
+          "name": "terminal",
+          "args": { "command": "pytest -q" },
+          "result": "{\"output\":\"4 passed\",\"exit_code\":0}",
+          "is_error": false
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "terminal\npytest -q", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "4 passed", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "hermes: gateway tool.complete truncated output",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.complete",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-2",
+          "name": "terminal",
+          "args": { "command": "cat huge.log" },
+          "result": "{\"output\":\"partial output\",\"truncated\":true}",
+          "is_error": false
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "terminal\ncat huge.log", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "partial output", "tool_kind": "execute", "truncated": true }
+      ]
+    },
+    {
+      "name": "hermes: gateway tool.complete error",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.complete",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-3",
+          "name": "read_file",
+          "args": { "path": "/repo/missing.go" },
+          "result": "{\"error\":\"file not found\"}",
+          "is_error": true
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read_file\n/repo/missing.go", "tool_kind": "read" },
+        { "field": "error", "text": "file not found", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "hermes: gateway notification.show",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "notification.show",
+        "session_id": "hermes-1",
+        "payload": {
+          "text": "Rate limit warning",
+          "detail": "Slowing down requests"
+        }
+      },
+      "parts": [
+        { "field": "notification", "text": "Rate limit warning\nSlowing down requests" }
+      ]
+    },
+    {
+      "name": "hermes: stored subagent assistant tool call",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "row_id": 3,
+        "role": "assistant",
+        "content": "",
+        "toolCallIndex": 0,
+        "tool_calls": [
+          {
+            "id": "hm-sub-1",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"/repo/README.md\"}"
+            }
+          }
+        ]
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read_file\n/repo/README.md", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "hermes: stored subagent tool result",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "row_id": 4,
+        "role": "tool",
+        "tool_call_id": "hm-sub-1",
+        "tool_name": "read_file",
+        "content": "{\"content\":\"Hello Hermes\"}"
+      },
+      "parts": [
+        { "field": "tool_output", "text": "Hello Hermes", "tool_kind": "read" }
+      ]
     },
     {
       "name": "ohmypi: assistant message_end reply",
@@ -229,6 +748,80 @@
       "provider": "AGENT_PROVIDER_GROK_BUILD",
       "content": { "sessionUpdate": "available_commands_update", "availableCommands": [] },
       "parts": []
+    },
+    {
+      "name": "grok: session_notification retry_state retrying",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "jsonrpc": "2.0",
+        "method": "_x.ai/session_notification",
+        "params": {
+          "sessionId": "grok-s1",
+          "update": {
+            "sessionUpdate": "retry_state",
+            "type": "retrying",
+            "attempt": 2,
+            "max_retries": 15,
+            "reason": "reqwest error stream"
+          }
+        }
+      },
+      "parts": [{ "field": "notification", "text": "API retry 2/15 (reqwest error stream)" }]
+    },
+    {
+      "name": "grok: session_notification retry_state exhausted yields no parts",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "jsonrpc": "2.0",
+        "method": "_x.ai/session_notification",
+        "params": {
+          "sessionId": "grok-s1",
+          "update": {
+            "sessionUpdate": "retry_state",
+            "type": "exhausted",
+            "reason": "reqwest error stream"
+          }
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "grok: notification_thread wraps retry_state and auto_compact_failed",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "sessionId": "grok-s1",
+              "update": {
+                "sessionUpdate": "retry_state",
+                "type": "retrying",
+                "attempt": 1,
+                "max_retries": 3,
+                "reason": "upstream reset"
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "sessionId": "grok-s1",
+              "update": {
+                "sessionUpdate": "auto_compact_failed",
+                "error": "the provider refused the summary"
+              }
+            }
+          }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "API retry 1/3 (upstream reset)" },
+        { "field": "notification", "text": "Compaction failed (the provider refused the summary)" }
+      ]
     },
     {
       "name": "qoder: assistant text reply",
@@ -267,6 +860,83 @@
       "parts": []
     },
     {
+      "name": "commandcode: thinking_end reads event.text",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "thinking_end",
+          "text": "Evaluating lock ordering."
+        }
+      },
+      "parts": [
+        { "field": "thinking", "text": "Evaluating lock ordering." }
+      ]
+    },
+    {
+      "name": "commandcode: tool_queued shell_command",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "tool_queued",
+          "toolCallId": "cc-1",
+          "toolName": "shell_command",
+          "input": { "command": "ls -la" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell_command\nls -la", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "commandcode: tool_completed read_file",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "tool_completed",
+          "toolCallId": "cc-2",
+          "toolName": "read_file",
+          "result": [{ "type": "text", "text": "package main" }]
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "package main", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "commandcode: tool_errored with error object",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "tool_errored",
+          "toolCallId": "cc-3",
+          "toolName": "shell_command",
+          "error": { "message": "command timed out" }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "command timed out", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "commandcode: notice notification",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "notice",
+          "level": "info",
+          "message": "Loaded project profile"
+        }
+      },
+      "parts": [
+        { "field": "notification", "text": "Loaded project profile" }
+      ]
+    },
+    {
       "name": "deepseekharness: assistant text block",
       "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
       "content": {
@@ -293,6 +963,55 @@
         }
       },
       "parts": []
+    },
+    {
+      "name": "deepseekharness: tool/call with JSON arguments",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "tool/call",
+        "data": {
+          "callId": "ds-1",
+          "name": "bash",
+          "arguments": "{\"command\":\"go test ./internal/worker/search/...\"}"
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\ngo test ./internal/worker/search/...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "deepseekharness: tool/result output",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "tool/result",
+        "data": {
+          "message": {
+            "toolCallId": "ds-1",
+            "content": [{ "type": "text", "text": "ok search" }],
+            "isError": false
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "ok search" }
+      ]
+    },
+    {
+      "name": "deepseekharness: tool/result error",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "tool/result",
+        "data": {
+          "message": {
+            "toolCallId": "ds-2",
+            "content": [{ "type": "text", "text": "build failed" }],
+            "isError": true
+          }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "build failed" }
+      ]
     },
     {
       "name": "muse: agentMessage item reply",
@@ -327,6 +1046,70 @@
       "parts": []
     },
     {
+      "name": "muse: item/started toolCall inProgress",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/started",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": {
+            "itemId": "item-3",
+            "kind": "toolCall",
+            "tool": "bash",
+            "args": "{\"command\":\"make check\"}",
+            "status": "inProgress"
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\nmake check", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "muse: item/completed toolCall visibleOutput",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": {
+            "itemId": "item-3",
+            "kind": "toolCall",
+            "tool": "bash",
+            "args": "{\"command\":\"make check\"}",
+            "status": "completed",
+            "visibleOutput": "all checks passed"
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\nmake check", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "all checks passed", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "muse: item/completed toolCall failureReason",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": {
+            "itemId": "item-4",
+            "kind": "toolCall",
+            "tool": "read_file",
+            "args": "{\"path\":\"/repo/secret.txt\"}",
+            "status": "failed",
+            "failureReason": "access denied"
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read_file\n/repo/secret.txt", "tool_kind": "read" },
+        { "field": "error", "text": "access denied", "tool_kind": "read" }
+      ]
+    },
+    {
       "name": "antigravity: planner response reply",
       "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
       "content": {
@@ -344,6 +1127,67 @@
         "plannerResponse": { "response": "Ignored on turn_end." }
       },
       "parts": []
+    },
+    {
+      "name": "antigravity: planner thinking preprocesses custom markdown",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "plannerResponse": {
+          "thinking": "Need <plugin-card catalog-id=\"gdrive\"></plugin-card> <!-- GOAL_COMPLETE -->"
+        }
+      },
+      "parts": [
+        { "field": "thinking", "text": "Need **Plugin:** `gdrive` — sign in via Antigravity `/plugin`." }
+      ]
+    },
+    {
+      "name": "antigravity: run_command step done with combinedOutput.full",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_RUN_COMMAND",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "metadata": {
+          "toolCall": {
+            "id": "ag-cmd-1",
+            "name": "run_command",
+            "argumentsJson": "{\"CommandLine\":\"echo probe\"}"
+          }
+        },
+        "runCommand": {
+          "commandLine": "echo probe",
+          "exitCode": 0,
+          "combinedOutput": { "full": "Command output:\nprobe ok\n" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "run_command\necho probe", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "probe ok", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "antigravity: run_command step error with nonzero exitCode",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_RUN_COMMAND",
+        "status": "CORTEX_STEP_STATUS_ERROR",
+        "metadata": {
+          "toolCall": {
+            "id": "ag-cmd-2",
+            "name": "run_command",
+            "argumentsJson": "{\"CommandLine\":\"false\"}"
+          }
+        },
+        "runCommand": {
+          "commandLine": "false",
+          "exitCode": 1,
+          "combinedOutput": { "full": "boom\n" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "run_command\nfalse", "tool_kind": "execute" },
+        { "field": "error", "text": "boom", "tool_kind": "execute" }
+      ]
     }
   ]
 }

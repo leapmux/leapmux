@@ -151,3 +151,11 @@ export const actionsRow = style({
   gap: 'var(--space-2)',
   flexWrap: 'wrap',
 })
+
+export const actionError = style({
+  padding: 'var(--space-2) var(--space-3)',
+  borderRadius: 'var(--radius-small)',
+  backgroundColor: 'color-mix(in oklab, var(--danger) 14%, transparent)',
+  color: 'var(--danger)',
+  fontSize: 'var(--text-8)',
+})

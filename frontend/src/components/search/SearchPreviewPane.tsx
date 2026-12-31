@@ -1,9 +1,26 @@
-import type { SearchHit } from '~/generated/proto/leapmux/v1/search_pb'
-import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import type { Theme } from '@pierre/highlights/core'
+import type { ChatRow } from '~/components/chat/model/row'
+import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { SearchHit, SearchTextSegment } from '~/generated/proto/leapmux/v1/search_pb'
+import type { CachedToken } from '~/lib/tokenLines'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
 import { workerAgent } from '~/api/workerRpc'
+import { prepareChatRow } from '~/components/chat/rowPreparation'
 import { SearchDomain } from '~/generated/proto/leapmux/v1/search_pb'
+import {
+  ensureHighlightsWasmSync,
+  highlightsStatus,
+  resolveHighlightsLang,
+  tokenizeLines,
+  useHighlightsWasm,
+} from '~/lib/highlightsEngine'
+import { guessLanguage } from '~/lib/languageMap'
+import { getLoadedSyntaxTheme, loadSyntaxPair } from '~/lib/syntaxThemes'
+import { syntaxThemePair } from '~/lib/syntaxThemeState'
+import { mergeLineTokens, toCachedTokens } from '~/lib/tokenLines'
 import * as styles from './SearchExperience.css'
 import { HighlightedSegments } from './SearchResultRow'
+import '~/components/chat/providers'
 
 export interface SearchPreviewPaneProps {
   readonly hit: SearchHit | null
@@ -12,6 +29,207 @@ export interface SearchPreviewPaneProps {
   readonly onPrevious: () => void
   readonly onNext: () => void
   readonly onOpen: (hit: SearchHit) => void
+}
+
+interface HighlightedTokenPiece {
+  readonly text: string
+  readonly className?: string | undefined
+  readonly matched: boolean
+}
+
+function overlaySnippetHighlights(
+  tokens: readonly CachedToken[],
+  segments: readonly SearchTextSegment[],
+): HighlightedTokenPiece[] {
+  const out: HighlightedTokenPiece[] = []
+  let tokIdx = 0
+  let tokOffset = 0
+  let segIdx = 0
+  let segOffset = 0
+
+  while (tokIdx < tokens.length && segIdx < segments.length) {
+    const tok = tokens[tokIdx]!
+    const seg = segments[segIdx]!
+    const tokRem = tok.content.length - tokOffset
+    const segRem = seg.text.length - segOffset
+    if (tokRem <= 0) {
+      tokIdx++
+      tokOffset = 0
+      continue
+    }
+    if (segRem <= 0) {
+      segIdx++
+      segOffset = 0
+      continue
+    }
+    const take = Math.min(tokRem, segRem)
+    const slice = tok.content.slice(tokOffset, tokOffset + take)
+    if (slice.length > 0) {
+      out.push({
+        text: slice,
+        className: tok.className,
+        matched: seg.matched,
+      })
+    }
+    tokOffset += take
+    segOffset += take
+    if (tokOffset >= tok.content.length) {
+      tokIdx++
+      tokOffset = 0
+    }
+    if (segOffset >= seg.text.length) {
+      segIdx++
+      segOffset = 0
+    }
+  }
+  return out
+}
+
+function extractToolPreviewText(row: Extract<ChatRow, { kind: 'tool' }>): string | null {
+  const parts: string[] = []
+  const heading = (row.call.title || row.call.label || row.call.name).trim()
+  if (heading)
+    parts.push(heading)
+  if ('result' in row.call && row.call.result) {
+    const res = row.call.result as unknown as Record<string, unknown>
+    for (const key of ['text', 'output', 'stdout', 'stderr']) {
+      const value = res[key]
+      if (typeof value === 'string' && value.trim()) {
+        parts.push(value.trim())
+        break
+      }
+    }
+  }
+  return parts.length > 0 ? parts.join('\n') : null
+}
+
+function extractNotificationPreviewText(row: Extract<ChatRow, { kind: 'notification' }>): string | null {
+  const parts: string[] = []
+  for (const entry of row.thread.entries) {
+    switch (entry.kind) {
+      case 'text':
+      case 'status':
+      case 'divider':
+        if (entry.text.trim())
+          parts.push(entry.text.trim())
+        break
+      case 'subagent-report':
+        if (entry.text.trim())
+          parts.push(entry.text.trim())
+        break
+      case 'group':
+        if (entry.entry.trim())
+          parts.push(`${entry.prefix}: ${entry.entry}`.trim())
+        break
+      case 'command-output':
+        if (entry.command?.trim())
+          parts.push(entry.command.trim())
+        if (entry.result.output.trim())
+          parts.push(entry.result.output.trim())
+        break
+      case 'auto-review':
+        if (entry.action.trim())
+          parts.push(entry.action.trim())
+        break
+      case 'hook':
+        if (entry.detail?.trim())
+          parts.push(entry.detail.trim())
+        break
+      case 'retry':
+        if (entry.error?.trim())
+          parts.push(entry.error.trim())
+        break
+      default:
+        break
+    }
+  }
+  return parts.length > 0 ? parts.join('\n') : null
+}
+
+function extractPreviewMessageText(message: AgentChatMessage): string | null {
+  try {
+    const { extraction } = prepareChatRow(message)
+    if (extraction.kind === 'row') {
+      const { row } = extraction
+      switch (row.kind) {
+        case 'assistant-text':
+        case 'assistant-thinking':
+        case 'assistant-plan':
+        case 'plan-execution': {
+          const text = row.text.trim()
+          if (text)
+            return text
+          break
+        }
+        case 'user': {
+          const fragments: string[] = []
+          const trimmed = row.text.trim()
+          if (trimmed)
+            fragments.push(trimmed)
+          for (const att of row.attachments) {
+            const name = att.filename?.trim()
+            if (name)
+              fragments.push(name)
+          }
+          if (fragments.length > 0)
+            return fragments.join('\n')
+          break
+        }
+        case 'artifactPublication': {
+          const joined = [row.title, row.summary, row.fileName].map(v => v.trim()).filter(Boolean).join('\n')
+          if (joined)
+            return joined
+          break
+        }
+        case 'artifactGroupPublication': {
+          const joined = [row.title, row.summary].map(v => v.trim()).filter(Boolean).join('\n')
+          if (joined)
+            return joined
+          break
+        }
+        case 'tool': {
+          const text = extractToolPreviewText(row)
+          if (text)
+            return text
+          break
+        }
+        case 'notification': {
+          const text = extractNotificationPreviewText(row)
+          if (text)
+            return text
+          break
+        }
+        case 'control-response': {
+          const text = row.display.kind === 'label'
+            ? row.display.text.trim()
+            : row.display.message.trim()
+          if (text)
+            return text
+          break
+        }
+        case 'hidden':
+        case 'divider':
+          break
+      }
+    }
+  }
+  catch {
+    // Fall back to pre-extracted replyText below; never dump raw JSON bytes.
+  }
+  const reply = message.replyText?.trim()
+  return reply && reply.length > 0 ? reply : null
+}
+
+function TokenizedLine(props: { readonly tokens: readonly CachedToken[] }) {
+  return (
+    <For each={props.tokens}>
+      {tok => (
+        <Show when={tok.className} fallback={tok.content}>
+          {cls => <span data-syntax-token="" class={cls()}>{tok.content}</span>}
+        </Show>
+      )}
+    </For>
+  )
 }
 
 function openActionLabel(hit: SearchHit): string {
@@ -74,19 +292,76 @@ function reviewAnchorSummary(hit: SearchHit): string | null {
 }
 
 export function SearchPreviewPane(props: SearchPreviewPaneProps) {
-  const [closedPreviewMessages, setClosedPreviewMessages] = createSignal<readonly { seq: bigint, text: string }[]>([])
-  const [loadingClosed, setLoadingClosed] = createSignal(false)
+  const [contextMessages, setContextMessages] = createSignal<readonly { seq: bigint, text: string }[]>([])
+  const [loadingContext, setLoadingContext] = createSignal(false)
+  const [syntaxThemes, setSyntaxThemes] = createSignal<{ light: Theme, dark: Theme } | null>(null)
+
+  useHighlightsWasm(() => props.hit?.target.case === 'code')
+
+  createEffect(() => {
+    if (props.hit?.target.case !== 'code')
+      return
+    const pair = syntaxThemePair()
+    const syncLight = getLoadedSyntaxTheme(pair.light)
+    const syncDark = getLoadedSyntaxTheme(pair.dark)
+    if (syncLight && syncDark) {
+      setSyntaxThemes({ light: syncLight, dark: syncDark })
+      return
+    }
+    let cancelled = false
+    onCleanup(() => {
+      cancelled = true
+    })
+    void loadSyntaxPair(pair).then((loaded) => {
+      if (!cancelled)
+        setSyntaxThemes(loaded)
+    }).catch(() => {
+      // Degrade cleanly to plain text when syntax themes cannot load.
+    })
+  })
+
+  const tokenizedCodePreview = createMemo<readonly (readonly CachedToken[])[] | null>(() => {
+    const current = props.hit
+    if (!current || current.target.case !== 'code')
+      return null
+    const ready = highlightsStatus() === 'ready' || ensureHighlightsWasmSync()
+    if (!ready)
+      return null
+    const themes = syntaxThemes()
+    if (!themes)
+      return null
+    const codeTarget = current.target.value
+    const rawLang = codeTarget.language || guessLanguage(codeTarget.relPath || codeTarget.absPath) || ''
+    const resolvedLang = resolveHighlightsLang(rawLang)
+    if (resolvedLang === 'text')
+      return null
+    const matchedLineText = current.snippet.map(s => s.text).join('')
+    const combined = [...codeTarget.contextBefore, matchedLineText, ...codeTarget.contextAfter].join('\n')
+    try {
+      const rawLines = tokenizeLines(combined, resolvedLang, themes)
+      if (!rawLines)
+        return null
+      const cached = toCachedTokens(mergeLineTokens(rawLines))
+      const expectedLineCount = codeTarget.contextBefore.length + 1 + codeTarget.contextAfter.length
+      if (cached.length !== expectedLineCount)
+        return null
+      return cached
+    }
+    catch {
+      return null
+    }
+  })
 
   createEffect(() => {
     const current = props.hit
-    setClosedPreviewMessages([])
-    setLoadingClosed(false)
-    if (!current || current.domain !== SearchDomain.CHAT || !current.isClosed || current.target.case !== 'chat')
+    setContextMessages([])
+    setLoadingContext(false)
+    if (!current || current.domain !== SearchDomain.CHAT || current.target.case !== 'chat')
       return
 
     const ctrl = new AbortController()
     onCleanup(() => ctrl.abort())
-    setLoadingClosed(true)
+    setLoadingContext(true)
     const chatTarget = current.target.value
     void workerAgent.getAgentMessages(
       current.workerId,
@@ -94,22 +369,24 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
         agentId: chatTarget.agentId,
         lookups: [{ seq: chatTarget.seq, precedingRows: 2 }],
         includeReplyText: true,
-        includeClosed: true,
+        includeClosed: Boolean(current.isClosed || chatTarget.isHistoricalAttempt),
       },
       { signal: ctrl.signal },
     ).then((resp) => {
       if (ctrl.signal.aborted)
         return
-      const decoder = new TextDecoder()
-      setClosedPreviewMessages(resp.messages.map(m => ({
-        seq: m.seq,
-        text: m.replyText && m.replyText.length > 0 ? m.replyText : decoder.decode(m.content),
-      })))
+      const extracted: { seq: bigint, text: string }[] = []
+      for (const m of resp.messages) {
+        const text = extractPreviewMessageText(m)
+        if (text)
+          extracted.push({ seq: m.seq, text })
+      }
+      setContextMessages(extracted)
     }).catch(() => {
       // Fall back to the snippet already included in SearchHit.
     }).finally(() => {
       if (!ctrl.signal.aborted)
-        setLoadingClosed(false)
+        setLoadingContext(false)
     })
   })
 
@@ -181,20 +458,74 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                   const lineNum = () => hit().locator?.line ?? 1
                   const before = () => code().contextBefore
                   const after = () => code().contextAfter
+                  const matchedLinePieces = createMemo<readonly HighlightedTokenPiece[] | null>(() => {
+                    const lines = tokenizedCodePreview()
+                    if (!lines)
+                      return null
+                    const matchedTokens = lines[before().length]
+                    if (!matchedTokens)
+                      return null
+                    const segs = hit().snippet
+                    if (matchedTokens.map(t => t.content).join('') !== segs.map(s => s.text).join(''))
+                      return null
+                    return overlaySnippetHighlights(matchedTokens, segs)
+                  })
                   return (
                     <pre class={styles.codePreviewPre} data-testid="search-preview-code">
                       <For each={before()}>
-                        {(line, i) => (
-                          <span>{`${lineNum() - before().length + i()}  ${line}\n`}</span>
-                        )}
+                        {(line, i) => {
+                          const tokens = () => tokenizedCodePreview()?.[i()]
+                          return (
+                            <>
+                              <span>{`${lineNum() - before().length + i()}  `}</span>
+                              <Show when={tokens()} fallback={<span>{line}</span>}>
+                                {toks => <TokenizedLine tokens={toks()} />}
+                              </Show>
+                              {'\n'}
+                            </>
+                          )
+                        }}
                       </For>
                       <span>{`${lineNum()}  `}</span>
-                      <HighlightedSegments segments={hit().snippet} active />
+                      <Show
+                        when={matchedLinePieces()}
+                        fallback={<HighlightedSegments segments={hit().snippet} active />}
+                      >
+                        {pieces => (
+                          <For each={pieces()}>
+                            {piece => (
+                              <Show
+                                when={piece.matched}
+                                fallback={(
+                                  <Show when={piece.className} fallback={<span>{piece.text}</span>}>
+                                    {cls => <span data-syntax-token="" class={cls()}>{piece.text}</span>}
+                                  </Show>
+                                )}
+                              >
+                                <mark class={styles.matchMark} classList={{ [styles.matchMarkActive]: true }}>
+                                  <Show when={piece.className} fallback={piece.text}>
+                                    {cls => <span data-syntax-token="" class={cls()}>{piece.text}</span>}
+                                  </Show>
+                                </mark>
+                              </Show>
+                            )}
+                          </For>
+                        )}
+                      </Show>
                       {'\n'}
                       <For each={after()}>
-                        {(line, i) => (
-                          <span>{`${lineNum() + 1 + i()}  ${line}\n`}</span>
-                        )}
+                        {(line, i) => {
+                          const tokens = () => tokenizedCodePreview()?.[before().length + 1 + i()]
+                          return (
+                            <>
+                              <span>{`${lineNum() + 1 + i()}  `}</span>
+                              <Show when={tokens()} fallback={<span>{line}</span>}>
+                                {toks => <TokenizedLine tokens={toks()} />}
+                              </Show>
+                              {'\n'}
+                            </>
+                          )
+                        }}
                       </For>
                     </pre>
                   )
@@ -221,10 +552,12 @@ export function SearchPreviewPane(props: SearchPreviewPaneProps) {
                 </div>
               </Show>
 
-              <Show when={hit().isClosed && loadingClosed()}>
-                <div class={styles.resultMeta}>Loading retained closed-chat context…</div>
+              <Show when={loadingContext()}>
+                <div class={styles.resultMeta}>
+                  {hit().isClosed ? 'Loading retained closed-chat context…' : 'Loading surrounding chat context…'}
+                </div>
               </Show>
-              <For each={closedPreviewMessages()}>
+              <For each={contextMessages()}>
                 {msg => (
                   <div class={styles.previewCard}>
                     <div class={styles.resultMeta}>{`Message #${msg.seq.toString()}`}</div>

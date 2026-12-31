@@ -1,9 +1,11 @@
 import type { SearchStreamHandle } from '~/api/workerSearch'
+import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SearchStreamEvent } from '~/generated/proto/leapmux/v1/search_pb'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bufferStreamHandle } from '~/api/streamBuffer'
+import { AgentProvider, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import {
   ArtifactAnchorSchema,
   ReviewCommentAnchorSchema,
@@ -20,9 +22,31 @@ import {
   SearchStreamEventSchema,
   SearchTextSegmentSchema,
 } from '~/generated/proto/leapmux/v1/search_pb'
+import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest } from '~/lib/highlightsEngine'
 import { createSearchStore } from '~/stores/search.store'
+import { makeMessage, rawContent } from '~/test-support/messageFactory'
 import { DockedSearchPanel } from './DockedSearchPanel'
 import { SearchExperience } from './SearchExperience'
+
+const getAgentMessagesMock = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ messages: AgentChatMessage[] }>>(async () => ({ messages: [] })))
+
+vi.mock('~/api/workerRpc', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/workerRpc')>()
+  return {
+    ...actual,
+    workerAgent: {
+      ...actual.workerAgent,
+      getAgentMessages: (...args: unknown[]) => getAgentMessagesMock(...args),
+    },
+  }
+})
+
+afterEach(() => {
+  getAgentMessagesMock.mockReset()
+  getAgentMessagesMock.mockResolvedValue({ messages: [] })
+  _setHighlightsWasmAvailableForTest(null)
+  _resetHighlightsWasmForTest()
+})
 
 function makeStream(events: SearchStreamEvent[]): SearchStreamHandle {
   let msgCb: ((e: SearchStreamEvent) => void) | null = null
@@ -355,5 +379,404 @@ describe('SearchExperience and DockedSearchPanel', () => {
     fireEvent.click(reviewRow)
     expect(getByTestId('search-preview-review-anchor').textContent).toContain('Architecture Plan')
     expect(getByTestId('search-preview-review-attachments').textContent).toContain('diagram.png')
+  })
+
+  it('supports ArrowUp/ArrowDown, $mod+Enter docking, Aa/ab/.* toggles, all 7 domain tabs, 2-option scope PillGroup, and Previous/Next stepping', async () => {
+    const onOpenHit = vi.fn()
+    const onDock = vi.fn()
+
+    const chatHit = create(SearchHitSchema, {
+      domain: SearchDomain.CHAT,
+      hitId: 'chat:ag-1:10',
+      workerId: 'w1',
+      title: 'Backoff discussion',
+      subtitle: '#10 · reply',
+      timestampMs: 2_000_000n,
+      snippet: [create(SearchTextSegmentSchema, { text: 'retryDelay', matched: true })],
+      target: {
+        case: 'chat',
+        value: create(ChatHitTargetSchema, { agentId: 'ag-1', seq: 10n, messageId: 'm-10' }),
+      },
+    })
+    const codeHit = create(SearchHitSchema, {
+      domain: SearchDomain.CODE,
+      hitId: 'code:w1:/repo/retry.go:42',
+      workerId: 'w1',
+      title: 'retry.go:42',
+      subtitle: 'retry.go',
+      timestampMs: 1_900_000n,
+      locator: create(SearchSourceLocatorSchema, { line: 42 }),
+      snippet: [
+        create(SearchTextSegmentSchema, { text: 'if ', matched: false }),
+        create(SearchTextSegmentSchema, { text: 'retryDelay', matched: true }),
+        create(SearchTextSegmentSchema, { text: ' > 0 {', matched: false }),
+      ],
+      target: {
+        case: 'code',
+        value: create(CodeHitTargetSchema, {
+          absPath: '/repo/retry.go',
+          relPath: 'retry.go',
+          language: 'go',
+          contextBefore: ['func wait() {'],
+          contextAfter: ['}'],
+        }),
+      },
+    })
+
+    const store = createSearchStore({
+      debounceMs: 0,
+      getContext: () => ({
+        activeWorkspaceId: 'ws-1',
+        activeWorkingDir: '/repo',
+        onlineWorkerIds: ['w1'],
+        offlineWorkerIds: [],
+        workspaceRootsByWorker: new Map([['w1', ['/repo']]]),
+      }),
+      transport: {
+        streamTranscripts: async () => makeStream([
+          create(SearchStreamEventSchema, { event: { case: 'hits', value: create(SearchHitsBatchSchema, { hits: [chatHit] }) } }),
+          create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+        ]),
+        streamCode: async () => makeStream([
+          create(SearchStreamEventSchema, { event: { case: 'hits', value: create(SearchHitsBatchSchema, { hits: [codeHit] }) } }),
+          create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+        ]),
+        streamArtifacts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamMemory: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamReviews: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamAutomations: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+      },
+    })
+
+    const { getByTestId, getByRole, getAllByRole, queryAllByTestId } = render(() => (
+      <SearchExperience
+        mode="dialog"
+        store={store}
+        workers={[{ id: 'w1', label: 'imac' }]}
+        onOpenHit={onOpenHit}
+        onDock={onDock}
+      />
+    ))
+
+    // All 7 domain tabs exist with Warm Precision labels.
+    const expectedTabs: Array<[string, string]> = [
+      ['all', 'All'],
+      ['chat', 'Chats'],
+      ['code', 'Files'],
+      ['artifact', 'Artifacts'],
+      ['memory', 'Memory'],
+      ['review', 'Reviews'],
+      ['automation', 'Automations'],
+    ]
+    for (const [key, label] of expectedTabs) {
+      expect(getByTestId(`global-search-tab-${key}`).textContent).toContain(label)
+    }
+
+    // 2-option scope PillGroup ("This workspace" / "Everywhere").
+    const scopeGroup = getByRole('radiogroup', { name: 'Search scope' })
+    const scopeRadios = Array.from(scopeGroup.querySelectorAll('[role="radio"]'))
+    expect(scopeRadios.map(el => el.textContent?.trim())).toEqual(['This workspace', 'Everywhere'])
+    fireEvent.click(scopeRadios[1]!)
+    expect(store.scope()).toBe('everywhere')
+    fireEvent.click(scopeRadios[0]!)
+    expect(store.scope()).toBe('workspace')
+
+    // Match toggles Aa / ab / .* via clicks and Alt+C / Alt+W / Alt+R.
+    const caseBtn = getByTestId('global-search-case')
+    const wordBtn = getByTestId('global-search-word')
+    const regexBtn = getByTestId('global-search-regex')
+    expect(caseBtn.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(caseBtn)
+    expect(store.caseSensitive()).toBe(true)
+    expect(caseBtn.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(wordBtn)
+    expect(store.wholeWord()).toBe(true)
+    fireEvent.click(regexBtn)
+    expect(store.regexMode()).toBe(true)
+    const dialogRoot = getByTestId('search-experience-dialog')
+    fireEvent.keyDown(dialogRoot, { key: 'c', altKey: true })
+    fireEvent.keyDown(dialogRoot, { key: 'w', altKey: true })
+    fireEvent.keyDown(dialogRoot, { key: 'r', altKey: true })
+    expect(store.caseSensitive()).toBe(false)
+    expect(store.wholeWord()).toBe(false)
+    expect(store.regexMode()).toBe(false)
+
+    // Run search and verify ArrowDown / ArrowUp and preview Previous / Next stepping.
+    fireEvent.input(getByTestId('global-search-input'), { target: { value: 'retryDelay' } })
+    await waitFor(() => {
+      expect(queryAllByTestId('search-result-row').length).toBeGreaterThanOrEqual(2)
+    })
+
+    const firstId = store.selectedHitId()
+    fireEvent.keyDown(dialogRoot, { key: 'ArrowDown' })
+    const secondId = store.selectedHitId()
+    expect(secondId).not.toBe(firstId)
+
+    fireEvent.keyDown(dialogRoot, { key: 'ArrowUp' })
+    expect(store.selectedHitId()).toBe(firstId)
+
+    fireEvent.click(getByTestId('search-preview-next'))
+    expect(store.selectedHitId()).toBe(secondId)
+    fireEvent.click(getByTestId('search-preview-prev'))
+    expect(store.selectedHitId()).toBe(firstId)
+
+    // $mod+Enter docks from dialog mode without opening the hit.
+    fireEvent.keyDown(dialogRoot, { key: 'Enter', metaKey: true })
+    fireEvent.keyDown(dialogRoot, { key: 'Enter', ctrlKey: true })
+    expect(onDock).toHaveBeenCalledTimes(2)
+    expect(onOpenHit).not.toHaveBeenCalled()
+
+    // Clicking a domain tab filters the active domain.
+    fireEvent.click(getByTestId('global-search-tab-code'))
+    expect(store.activeDomain()).toBe('code')
+    expect(getAllByRole('tab')).toHaveLength(7)
+
+    // Docked mode Previous / Next buttons step and open each hit.
+    store.setActiveDomain('all')
+    store.openDocked()
+    const dockedOpenHit = vi.fn()
+    const docked = render(() => <DockedSearchPanel store={store} onOpenHit={dockedOpenHit} />)
+    await waitFor(() => {
+      expect(store.hits().length).toBeGreaterThanOrEqual(2)
+    })
+    fireEvent.click(docked.getByTestId('docked-search-next'))
+    expect(dockedOpenHit).toHaveBeenCalledTimes(1)
+    fireEvent.click(docked.getByTestId('docked-search-prev'))
+    expect(dockedOpenHit).toHaveBeenCalledTimes(2)
+  })
+
+  it('syntax-highlights code previews with @pierre/highlights and falls back cleanly when WASM is unavailable', async () => {
+    const codeHit = create(SearchHitSchema, {
+      domain: SearchDomain.CODE,
+      hitId: 'code:w1:/repo/retry.go:12',
+      workerId: 'w1',
+      title: 'retry.go:12',
+      subtitle: 'retry.go',
+      locator: create(SearchSourceLocatorSchema, { line: 12 }),
+      snippet: [
+        create(SearchTextSegmentSchema, { text: 'func ', matched: false }),
+        create(SearchTextSegmentSchema, { text: 'retryDelay', matched: true }),
+        create(SearchTextSegmentSchema, { text: '() int {', matched: false }),
+      ],
+      target: {
+        case: 'code',
+        value: create(CodeHitTargetSchema, {
+          absPath: '/repo/retry.go',
+          relPath: 'retry.go',
+          language: 'go',
+          contextBefore: ['package transport'],
+          contextAfter: ['\treturn 42', '}'],
+        }),
+      },
+    })
+
+    const makeStore = () => createSearchStore({
+      debounceMs: 0,
+      getContext: () => ({
+        activeWorkspaceId: 'ws-1',
+        activeWorkingDir: '/repo',
+        onlineWorkerIds: ['w1'],
+        offlineWorkerIds: [],
+        workspaceRootsByWorker: new Map([['w1', ['/repo']]]),
+      }),
+      transport: {
+        streamTranscripts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamCode: async () => makeStream([
+          create(SearchStreamEventSchema, { event: { case: 'hits', value: create(SearchHitsBatchSchema, { hits: [codeHit] }) } }),
+          create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+        ]),
+        streamArtifacts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamMemory: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamReviews: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamAutomations: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+      },
+    })
+
+    const store = makeStore()
+    const view = render(() => <SearchExperience mode="dialog" store={store} onOpenHit={() => {}} />)
+    fireEvent.input(view.getByTestId('global-search-input'), { target: { value: 'retryDelay' } })
+
+    await waitFor(() => {
+      const pre = view.getByTestId('search-preview-code')
+      expect(pre.querySelectorAll('[data-syntax-token]').length).toBeGreaterThan(0)
+      expect(pre.querySelector('mark')?.textContent).toBe('retryDelay')
+    })
+
+    // Fallback when WASM is unavailable renders plain text + mark without syntax token spans.
+    view.unmount()
+    _setHighlightsWasmAvailableForTest(false)
+    const fallbackStore = makeStore()
+    const fallbackView = render(() => <SearchExperience mode="dialog" store={fallbackStore} onOpenHit={() => {}} />)
+    fireEvent.input(fallbackView.getByTestId('global-search-input'), { target: { value: 'retryDelay' } })
+
+    await waitFor(() => {
+      const pre = fallbackView.getByTestId('search-preview-code')
+      expect(pre.textContent).toContain('package transport')
+      expect(pre.querySelector('mark')?.textContent).toBe('retryDelay')
+      expect(pre.querySelectorAll('[data-syntax-token]')).toHaveLength(0)
+    })
+  })
+
+  it('fetches surrounding chat context for live and closed hits using Layer 1 extraction instead of raw JSON bytes', async () => {
+    const rawClaudeAssistant = makeMessage({
+      seq: 41n,
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      source: MessageSource.AGENT,
+      replyText: '',
+      content: rawContent({
+        type: 'assistant',
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Extracted Layer 1 reply text' }],
+        },
+      }),
+    })
+    getAgentMessagesMock.mockResolvedValue({ messages: [rawClaudeAssistant] })
+
+    const makeChatStore = (isClosed: boolean) => createSearchStore({
+      debounceMs: 0,
+      getContext: () => ({
+        activeWorkspaceId: 'ws-1',
+        activeWorkingDir: '/repo',
+        onlineWorkerIds: ['w1'],
+        offlineWorkerIds: [],
+        workspaceRootsByWorker: new Map(),
+      }),
+      transport: {
+        streamTranscripts: async () => makeStream([
+          create(SearchStreamEventSchema, {
+            event: {
+              case: 'hits',
+              value: create(SearchHitsBatchSchema, {
+                hits: [
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.CHAT,
+                    hitId: `chat:ag-1:${isClosed ? 'closed' : 'live'}`,
+                    workerId: 'w1',
+                    title: 'Backoff thread',
+                    subtitle: '#42 · reply',
+                    isClosed,
+                    snippet: [create(SearchTextSegmentSchema, { text: 'retryDelay', matched: true })],
+                    target: {
+                      case: 'chat',
+                      value: create(ChatHitTargetSchema, { agentId: 'ag-1', seq: 42n, messageId: 'm-42' }),
+                    },
+                  }),
+                ],
+              }),
+            },
+          }),
+          create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+        ]),
+        streamCode: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamArtifacts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamMemory: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamReviews: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamAutomations: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+      },
+    })
+
+    // Live hit calls getAgentMessages with includeClosed: false and renders extracted text (not JSON).
+    const liveStore = makeChatStore(false)
+    const liveView = render(() => <SearchExperience mode="dialog" store={liveStore} onOpenHit={() => {}} />)
+    fireEvent.input(liveView.getByTestId('global-search-input'), { target: { value: 'retryDelay' } })
+
+    await waitFor(() => {
+      expect(getAgentMessagesMock).toHaveBeenCalledWith(
+        'w1',
+        expect.objectContaining({ agentId: 'ag-1', includeClosed: false }),
+        expect.anything(),
+      )
+      expect(liveView.getByTestId('search-preview-pane').textContent).toContain('Extracted Layer 1 reply text')
+    })
+    expect(liveView.getByTestId('search-preview-pane').textContent).not.toContain('"type":"assistant"')
+    liveView.unmount()
+
+    // Closed hit calls getAgentMessages with includeClosed: true and also renders extracted text.
+    getAgentMessagesMock.mockClear()
+    const closedStore = makeChatStore(true)
+    const closedView = render(() => <SearchExperience mode="dialog" store={closedStore} onOpenHit={() => {}} />)
+    fireEvent.input(closedView.getByTestId('global-search-input'), { target: { value: 'retryDelay' } })
+
+    await waitFor(() => {
+      expect(getAgentMessagesMock).toHaveBeenCalledWith(
+        'w1',
+        expect.objectContaining({ agentId: 'ag-1', includeClosed: true }),
+        expect.anything(),
+      )
+      expect(closedView.getByTestId('search-preview-pane').textContent).toContain('Extracted Layer 1 reply text')
+    })
+    expect(closedView.getByTestId('search-preview-pane').textContent).not.toContain('"type":"assistant"')
+  })
+
+  it('passes includeClosed true when previewing an open failover predecessor hit', async () => {
+    const predecessorMsg = makeMessage({
+      seq: 3n,
+      agentProvider: AgentProvider.CLAUDE_CODE,
+      source: MessageSource.AGENT,
+      replyText: 'Predecessor attempt transcript context',
+    })
+    getAgentMessagesMock.mockResolvedValue({ messages: [predecessorMsg] })
+
+    const store = createSearchStore({
+      debounceMs: 0,
+      getContext: () => ({
+        activeWorkspaceId: 'ws-1',
+        activeWorkingDir: '/repo',
+        onlineWorkerIds: ['w1'],
+        offlineWorkerIds: [],
+        workspaceRootsByWorker: new Map(),
+      }),
+      transport: {
+        streamTranscripts: async () => makeStream([
+          create(SearchStreamEventSchema, {
+            event: {
+              case: 'hits',
+              value: create(SearchHitsBatchSchema, {
+                hits: [
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.CHAT,
+                    hitId: 'chat:ag-old:3',
+                    workerId: 'w1',
+                    title: 'Failover Attempt 1',
+                    subtitle: '#3 · reply',
+                    isClosed: false,
+                    snippet: [create(SearchTextSegmentSchema, { text: 'predecessor needle', matched: true })],
+                    target: {
+                      case: 'chat',
+                      value: create(ChatHitTargetSchema, {
+                        agentId: 'ag-old',
+                        seq: 3n,
+                        messageId: 'm-3',
+                        isHistoricalAttempt: true,
+                        liveAgentId: 'ag-live',
+                      }),
+                    },
+                  }),
+                ],
+              }),
+            },
+          }),
+          create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+        ]),
+        streamCode: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamArtifacts: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamMemory: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamReviews: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        streamAutomations: async () => makeStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+      },
+    })
+
+    const view = render(() => <SearchExperience mode="dialog" store={store} onOpenHit={() => {}} />)
+    fireEvent.input(view.getByTestId('global-search-input'), { target: { value: 'predecessor needle' } })
+
+    await waitFor(() => {
+      expect(getAgentMessagesMock).toHaveBeenCalledWith(
+        'w1',
+        expect.objectContaining({ agentId: 'ag-old', includeClosed: true }),
+        expect.anything(),
+      )
+      expect(view.getByTestId('search-preview-pane').textContent).toContain('Predecessor attempt transcript context')
+    })
   })
 })

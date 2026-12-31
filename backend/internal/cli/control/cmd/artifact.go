@@ -1249,17 +1249,24 @@ func runArtifactSearch(inv *cli.Invocation) (any, error) {
 	for _, h := range fanRes.hits {
 		hits = append(hits, toSearchHitJSON(h))
 	}
+	var colorMode cli.ColorMode
+	if inv.Printer != nil {
+		colorMode = inv.Printer.Color
+	}
+	covComplete := fanRes.complete && len(fanRes.failures) == 0
 	return unifiedSearchResult{
 		Query: q,
 		Hits:  hits,
 		Coverage: searchCoverageJSON{
+			Complete:         covComplete,
 			WorkersQueried:   fanRes.queried,
 			WorkersSucceeded: fanRes.succeeded,
 			WorkersFailed:    len(fanRes.failures),
 			Warnings:         fanRes.warnings,
 		},
-		Complete:   fanRes.complete,
+		Complete:   covComplete,
 		More:       fanRes.hasMore,
 		NextCursor: fanRes.nextCursor,
+		colorMode:  colorMode,
 	}, nil
 }

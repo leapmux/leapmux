@@ -185,9 +185,9 @@ function lex(raw: string): { tokens: Token[], error?: string } {
             i = next
             if (value.length > 0) {
               tokens.push({ kind: TokenKind.Filter, key, value, negated })
-              start = -1
-              break
             }
+            start = -1
+            break
           }
         }
       }

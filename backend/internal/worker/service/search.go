@@ -4,12 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
@@ -23,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
+	"github.com/leapmux/leapmux/internal/worker/search/query"
 )
 
 // SearchEngine coordinates the Worker's disposable document index (search.db)
@@ -465,6 +470,34 @@ func resolveCaseSensitive(mode leapmuxv1.SearchCaseMode, rawQuery string) bool {
 	}
 }
 
+func resolveCaseSensitiveExpr(mode leapmuxv1.SearchCaseMode, expr *query.Node) bool {
+	switch mode {
+	case leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SENSITIVE:
+		return true
+	case leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SMART:
+		return exprHasUpper(expr)
+	default:
+		return false
+	}
+}
+
+func exprHasUpper(node *query.Node) bool {
+	if node == nil {
+		return false
+	}
+	switch node.Kind {
+	case query.NodeTerm, query.NodePhrase, query.NodeRegex:
+		for _, r := range node.Value {
+			if unicode.IsUpper(r) {
+				return true
+			}
+		}
+		return false
+	default:
+		return slices.ContainsFunc(node.Children, exprHasUpper)
+	}
+}
+
 func resolveSearchOffset(common *leapmuxv1.SearchCommonQuery, decodeCursor func(string) (int, error)) (int, error) {
 	if common == nil {
 		return 0, nil
@@ -486,4 +519,364 @@ func normalizeLowerSet(values []string) map[string]struct{} {
 		}
 	}
 	return out
+}
+
+// searchQueryPlan encapsulates parsed query semantics and common match modifiers
+// (regex, literal, case_mode, whole_word) for all non-code search handlers.
+type searchQueryPlan struct {
+	parsed        query.ParsedQuery
+	caseSensitive bool
+	wholeWord     bool
+	literal       bool
+	regex         bool
+	regexRe       *regexp.Regexp
+	literalRe     *regexp.Regexp
+}
+
+func buildSearchQueryPlan(common *leapmuxv1.SearchCommonQuery) (searchQueryPlan, error) {
+	raw := common.GetRawQuery()
+	plan := searchQueryPlan{
+		wholeWord: common.GetWholeWord(),
+		literal:   common.GetLiteral(),
+		regex:     common.GetRegex(),
+	}
+	if plan.regex && plan.literal {
+		return searchQueryPlan{}, errors.New("cannot combine regex and literal modes")
+	}
+	if strings.TrimSpace(raw) == "" {
+		plan.caseSensitive = resolveCaseSensitive(common.GetCaseMode(), raw)
+		plan.parsed = query.ParsedQuery{Raw: raw, Filters: []query.Filter{}}
+		return plan, nil
+	}
+	if plan.regex {
+		plan.caseSensitive = resolveCaseSensitive(common.GetCaseMode(), raw)
+		if _, err := regexp.Compile(raw); err != nil {
+			return searchQueryPlan{}, fmt.Errorf("invalid regular expression: %w", err)
+		}
+		pat := raw
+		if !plan.caseSensitive {
+			pat = "(?i)" + pat
+		}
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			return searchQueryPlan{}, fmt.Errorf("invalid regular expression: %w", err)
+		}
+		plan.regexRe = re
+		plan.parsed = query.ParsedQuery{
+			Raw:           raw,
+			Filters:       []query.Filter{},
+			Expr:          &query.Node{Kind: query.NodeRegex, Value: raw},
+			PositiveTerms: []string{raw},
+			HasPositive:   true,
+		}
+		return plan, nil
+	}
+	if plan.literal {
+		plan.caseSensitive = resolveCaseSensitive(common.GetCaseMode(), raw)
+		if !plan.caseSensitive {
+			plan.literalRe = regexp.MustCompile("(?i)" + regexp.QuoteMeta(raw))
+		}
+		plan.parsed = query.ParsedQuery{
+			Raw:           raw,
+			Filters:       []query.Filter{},
+			Expr:          &query.Node{Kind: query.NodeTerm, Value: raw},
+			PositiveTerms: []string{raw},
+			HasPositive:   true,
+		}
+		return plan, nil
+	}
+	parsed := query.Parse(raw)
+	if parsed.Error != "" {
+		return searchQueryPlan{}, errors.New(parsed.Error)
+	}
+	plan.parsed = parsed
+	plan.caseSensitive = resolveCaseSensitiveExpr(common.GetCaseMode(), parsed.Expr)
+	return plan, nil
+}
+
+func (p searchQueryPlan) docindexOptions(opts docindex.SearchOptions) docindex.SearchOptions {
+	if p.literal && p.parsed.Expr != nil {
+		litParsed := p.parsed
+		litParsed.Expr = &query.Node{
+			Kind:  query.NodeRegex,
+			Value: regexp.QuoteMeta(p.parsed.Raw),
+		}
+		opts.Parsed = litParsed
+		return opts
+	}
+	opts.Parsed = p.parsed
+	return opts
+}
+
+func (p searchQueryPlan) matches(text string) bool {
+	if p.parsed.Expr == nil {
+		return true
+	}
+	if p.regex {
+		return matchesRegexWithBoundary(text, p.regexRe, p.wholeWord)
+	}
+	if p.literal {
+		return matchesLiteralWithBoundary(text, p.parsed.Raw, p.literalRe, p.caseSensitive, p.wholeWord)
+	}
+	if !p.wholeWord {
+		return docindex.MatchesExpression(text, p.parsed.Expr, p.caseSensitive)
+	}
+	return matchesExpressionWholeWord(text, p.parsed.Expr, p.caseSensitive)
+}
+
+func (p searchQueryPlan) buildSnippet(text string, maxChars int) ([]*leapmuxv1.SearchTextSegment, uint64, uint64) {
+	if p.regex && p.regexRe != nil {
+		if start, end, ok := findFirstRegexSpan(text, p.regexRe, p.wholeWord); ok && end > start {
+			return buildSnippetForByteSpan(text, start, end, maxChars)
+		}
+	}
+	if p.literal && p.parsed.Raw != "" {
+		if start, end, ok := findFirstLiteralSpan(text, p.parsed.Raw, p.literalRe, p.caseSensitive, p.wholeWord); ok && end > start {
+			return buildSnippetForByteSpan(text, start, end, maxChars)
+		}
+	}
+	if p.wholeWord && len(p.parsed.PositiveTerms) > 0 {
+		bestStart, bestEnd := -1, -1
+		for _, term := range p.parsed.PositiveTerms {
+			if start, end, ok := findFirstLiteralSpan(text, term, nil, p.caseSensitive, true); ok && end > start {
+				if bestStart < 0 || start < bestStart {
+					bestStart, bestEnd = start, end
+				}
+			}
+		}
+		if bestStart >= 0 {
+			return buildSnippetForByteSpan(text, bestStart, bestEnd, maxChars)
+		}
+	}
+	return docindex.BuildVerifiedSnippet(text, p.parsed.PositiveTerms, maxChars, p.caseSensitive)
+}
+
+func (p searchQueryPlan) countMatches(text string) uint32 {
+	if text == "" || p.parsed.Expr == nil {
+		return 1
+	}
+	if p.regex && p.regexRe != nil {
+		var total uint32
+		for _, loc := range p.regexRe.FindAllStringIndex(text, -1) {
+			if !p.wholeWord || isSearchWordBoundary(text, loc[0], loc[1]) {
+				total++
+			}
+		}
+		if total == 0 {
+			return 1
+		}
+		return total
+	}
+	if p.wholeWord {
+		var total uint32
+		for _, term := range p.parsed.PositiveTerms {
+			total += countLiteralOccurrencesWithBoundary(text, term, p.caseSensitive, true)
+		}
+		if total == 0 {
+			return 1
+		}
+		return total
+	}
+	return countLiteralOccurrences(text, p.parsed.PositiveTerms, p.caseSensitive)
+}
+
+func isSearchWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}
+
+func isSearchWordBoundary(s string, start, end int) bool {
+	if start > 0 {
+		r, _ := utf8.DecodeLastRuneInString(s[:start])
+		if isSearchWordRune(r) {
+			return false
+		}
+	}
+	if end < len(s) {
+		r, _ := utf8.DecodeRuneInString(s[end:])
+		if isSearchWordRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesRegexWithBoundary(text string, re *regexp.Regexp, wholeWord bool) bool {
+	if re == nil {
+		return false
+	}
+	if !wholeWord {
+		return re.MatchString(text)
+	}
+	_, _, ok := findFirstRegexSpan(text, re, true)
+	return ok
+}
+
+func findFirstRegexSpan(text string, re *regexp.Regexp, wholeWord bool) (int, int, bool) {
+	if re == nil {
+		return 0, 0, false
+	}
+	if !wholeWord {
+		loc := re.FindStringIndex(text)
+		if loc == nil {
+			return 0, 0, false
+		}
+		return loc[0], loc[1], true
+	}
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		if isSearchWordBoundary(text, loc[0], loc[1]) {
+			return loc[0], loc[1], true
+		}
+	}
+	return 0, 0, false
+}
+
+func matchesLiteralWithBoundary(text, needle string, ciRe *regexp.Regexp, caseSensitive, wholeWord bool) bool {
+	if needle == "" {
+		return true
+	}
+	_, _, ok := findFirstLiteralSpan(text, needle, ciRe, caseSensitive, wholeWord)
+	return ok
+}
+
+func findFirstLiteralSpan(text, needle string, ciRe *regexp.Regexp, caseSensitive, wholeWord bool) (int, int, bool) {
+	if needle == "" {
+		return 0, 0, false
+	}
+	if caseSensitive {
+		offset := 0
+		for offset <= len(text)-len(needle) {
+			idx := strings.Index(text[offset:], needle)
+			if idx < 0 {
+				return 0, 0, false
+			}
+			start := offset + idx
+			end := start + len(needle)
+			if !wholeWord || isSearchWordBoundary(text, start, end) {
+				return start, end, true
+			}
+			_, w := utf8.DecodeRuneInString(text[start:])
+			if w <= 0 {
+				w = 1
+			}
+			offset = start + w
+		}
+		return 0, 0, false
+	}
+	re := ciRe
+	if re == nil {
+		re = regexp.MustCompile("(?i)" + regexp.QuoteMeta(needle))
+	}
+	return findFirstRegexSpan(text, re, wholeWord)
+}
+
+func countLiteralOccurrencesWithBoundary(text, needle string, caseSensitive, wholeWord bool) uint32 {
+	if needle == "" || text == "" {
+		return 0
+	}
+	if caseSensitive {
+		var total uint32
+		offset := 0
+		for offset <= len(text)-len(needle) {
+			idx := strings.Index(text[offset:], needle)
+			if idx < 0 {
+				break
+			}
+			start := offset + idx
+			end := start + len(needle)
+			if !wholeWord || isSearchWordBoundary(text, start, end) {
+				total++
+			}
+			_, w := utf8.DecodeRuneInString(text[start:])
+			if w <= 0 {
+				w = 1
+			}
+			offset = start + w
+		}
+		return total
+	}
+	re := regexp.MustCompile("(?i)" + regexp.QuoteMeta(needle))
+	var total uint32
+	for _, loc := range re.FindAllStringIndex(text, -1) {
+		if !wholeWord || isSearchWordBoundary(text, loc[0], loc[1]) {
+			total++
+		}
+	}
+	return total
+}
+
+func matchesExpressionWholeWord(text string, node *query.Node, caseSensitive bool) bool {
+	if node == nil {
+		return true
+	}
+	switch node.Kind {
+	case query.NodeAnd:
+		for _, ch := range node.Children {
+			if !matchesExpressionWholeWord(text, ch, caseSensitive) {
+				return false
+			}
+		}
+		return true
+	case query.NodeOr:
+		for _, ch := range node.Children {
+			if matchesExpressionWholeWord(text, ch, caseSensitive) {
+				return true
+			}
+		}
+		return false
+	case query.NodeNot:
+		if len(node.Children) == 0 {
+			return true
+		}
+		return !matchesExpressionWholeWord(text, node.Children[0], caseSensitive)
+	case query.NodeTerm, query.NodePhrase:
+		if !docindex.MatchesExpression(text, node, caseSensitive) {
+			return false
+		}
+		return matchesLiteralWithBoundary(text, node.Value, nil, caseSensitive, true)
+	case query.NodeRegex:
+		pat := node.Value
+		if !caseSensitive {
+			pat = "(?i)" + pat
+		}
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			return false
+		}
+		return matchesRegexWithBoundary(text, re, true)
+	default:
+		return true
+	}
+}
+
+func buildSnippetForByteSpan(text string, matchStart, matchEnd, maxChars int) ([]*leapmuxv1.SearchTextSegment, uint64, uint64) {
+	if maxChars <= 0 {
+		maxChars = contracts.SearchDefaultSnippetChars
+	}
+	halfBytes := maxChars
+	winStart := max(matchStart-halfBytes/2, 0)
+	for winStart > 0 && !utf8.RuneStart(text[winStart]) {
+		winStart--
+	}
+	winEnd := min(matchEnd+halfBytes/2, len(text))
+	for winEnd < len(text) && !utf8.RuneStart(text[winEnd]) {
+		winEnd++
+	}
+	window := text[winStart:winEnd]
+	var segments []*leapmuxv1.SearchTextSegment
+	if winStart > 0 {
+		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: "…", Matched: false})
+	}
+	relStart := matchStart - winStart
+	relEnd := matchEnd - winStart
+	if relStart > 0 {
+		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: window[:relStart], Matched: false})
+	}
+	segments = append(segments, &leapmuxv1.SearchTextSegment{Text: window[relStart:relEnd], Matched: true})
+	if relEnd < len(window) {
+		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: window[relEnd:], Matched: false})
+	}
+	if winEnd < len(text) {
+		segments = append(segments, &leapmuxv1.SearchTextSegment{Text: "…", Matched: false})
+	}
+	return segments, uint64(matchStart), uint64(matchEnd)
 }

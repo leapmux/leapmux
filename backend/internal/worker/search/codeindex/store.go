@@ -130,12 +130,13 @@ type Store struct {
 	closed      bool
 
 	// 3-fd Git metadata watcher (HEAD, index, refs/heads per watched worktree).
-	watchMu       sync.Mutex
-	watcher       *fsnotify.Watcher
-	watchedPaths  map[string]string // watched git meta path -> canonical worktree
-	dirtyWorktree map[string]bool
-	watchStop     chan struct{}
-	watchDone     chan struct{}
+	watchMu         sync.Mutex
+	watcher         *fsnotify.Watcher
+	watchedPaths    map[string]map[string]struct{} // watched git meta path -> set of canonical worktrees
+	worktreeWatched map[string]bool
+	dirtyWorktree   map[string]bool
+	watchStop       chan struct{}
+	watchDone       chan struct{}
 
 	// Serializes background adaptive promotions.
 	promoteSem chan struct{}
@@ -146,12 +147,13 @@ type Store struct {
 // It remains idle until ApplyOwner receives a non-empty ownerUserID.
 func NewStore(dataDir string) *Store {
 	return &Store{
-		dataDir:       dataDir,
-		dbPath:        filepath.Join(dataDir, "search", "search-code.db"),
-		codeQuota:     contracts.SearchDefaultCodeQuotaBytes,
-		watchedPaths:  make(map[string]string),
-		dirtyWorktree: make(map[string]bool),
-		promoteSem:    make(chan struct{}, 1),
+		dataDir:         dataDir,
+		dbPath:          filepath.Join(dataDir, "search", "search-code.db"),
+		codeQuota:       contracts.SearchDefaultCodeQuotaBytes,
+		watchedPaths:    make(map[string]map[string]struct{}),
+		worktreeWatched: make(map[string]bool),
+		dirtyWorktree:   make(map[string]bool),
+		promoteSem:      make(chan struct{}, 1),
 	}
 }
 
@@ -208,6 +210,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 				s.ownerUserID = ownerUserID
 				s.lastError = ""
 				s.mu.Unlock()
+				s.reattachIndexedWatches(ctx, w)
 				return nil
 			}
 		}
@@ -272,6 +275,13 @@ func (s *Store) verifyAndAdoptMeta(ctx context.Context, w *sql.DB, ownerUserID s
 }
 
 func initFreshCodeDB(ctx context.Context, w *sql.DB, ownerUserID string, quota uint64) error {
+	if _, err := w.ExecContext(ctx, `PRAGMA auto_vacuum = INCREMENTAL`); err != nil {
+		return fmt.Errorf("enable incremental auto_vacuum on search-code.db: %w", err)
+	}
+	var autoVac int
+	if err := w.QueryRowContext(ctx, `PRAGMA auto_vacuum`).Scan(&autoVac); err == nil && autoVac != 2 {
+		_, _ = w.ExecContext(ctx, `VACUUM`)
+	}
 	if _, err := w.ExecContext(ctx, codeDBSchema); err != nil {
 		return fmt.Errorf("init search-code.db schema: %w", err)
 	}
@@ -506,10 +516,9 @@ func (s *Store) ForgetRoot(ctx context.Context, rootPath string) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	// Optimize FTS5 tables and checkpoint so removed postings reclaim disk bytes.
-	_, _ = w.ExecContext(ctx, `INSERT INTO file_trigrams(file_trigrams) VALUES('optimize')`)
-	_, _ = w.ExecContext(ctx, `INSERT INTO file_cjk_bigrams(file_cjk_bigrams) VALUES('optimize')`)
-	_, _ = w.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	s.unwatchWorktree(canonRoot)
+	// Optimize FTS5 tables, reclaim freed pages, and checkpoint WAL.
+	s.reclaimCodeDBSpace(ctx, w, 0)
 	return nil
 }
 
@@ -704,11 +713,31 @@ func (s *Store) evictToQuotaLocked(ctx context.Context, w *sql.DB, quotaBytes ui
 		if err := tx.Commit(); err != nil {
 			return err
 		}
-		_, _ = w.ExecContext(ctx, `INSERT INTO file_trigrams(file_trigrams) VALUES('optimize')`)
-		_, _ = w.ExecContext(ctx, `INSERT INTO file_cjk_bigrams(file_cjk_bigrams) VALUES('optimize')`)
-		_, _ = w.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+		s.reclaimCodeDBSpace(ctx, w, quotaBytes)
 	}
 	return nil
+}
+
+// reclaimCodeDBSpace optimizes FTS5 posting tables, reclaims freed SQLite pages
+// via incremental_vacuum (falling back to VACUUM if freelist pages remain or
+// disk size still exceeds quotaBytes), and truncates the WAL file.
+func (s *Store) reclaimCodeDBSpace(ctx context.Context, w *sql.DB, quotaBytes uint64) {
+	_, _ = w.ExecContext(ctx, `INSERT INTO file_trigrams(file_trigrams) VALUES('optimize')`)
+	_, _ = w.ExecContext(ctx, `INSERT INTO file_cjk_bigrams(file_cjk_bigrams) VALUES('optimize')`)
+	_, _ = w.ExecContext(ctx, `PRAGMA incremental_vacuum`)
+	_, _ = w.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+
+	needFullVacuum := quotaBytes > 0 && s.diskBytes() > quotaBytes
+	if !needFullVacuum {
+		var freePages int
+		if err := w.QueryRowContext(ctx, `PRAGMA freelist_count`).Scan(&freePages); err == nil && freePages > 0 {
+			needFullVacuum = true
+		}
+	}
+	if needFullVacuum {
+		_, _ = w.ExecContext(ctx, `VACUUM`)
+		_, _ = w.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	}
 }
 
 func (s *Store) diskBytes() uint64 {

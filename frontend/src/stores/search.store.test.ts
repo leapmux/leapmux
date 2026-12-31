@@ -296,4 +296,283 @@ describe('search.store', () => {
       dispose()
     })
   })
+
+  it('keeps frozen per-domain corpusStats without double-counting across stats_only, page 1, and loadMore page 2', async () => {
+    const w1Stats = create(SearchCorpusStatsSchema, {
+      docCount: 100n,
+      totalTokenLen: 5000n,
+      docFreqs: [
+        create(SearchTermCountSchema, { term: 'alpha', count: 1 }),
+        create(SearchTermCountSchema, { term: 'beta', count: 90 }),
+      ],
+    })
+    const w2Stats = create(SearchCorpusStatsSchema, {
+      docCount: 120n,
+      totalTokenLen: 6000n,
+      docFreqs: [
+        create(SearchTermCountSchema, { term: 'alpha', count: 100 }),
+        create(SearchTermCountSchema, { term: 'beta', count: 5 }),
+      ],
+    })
+    // True merged CHAT global stats: N=220, alpha=101, beta=95 => beta is rarer than alpha.
+    // Re-accumulating W1's local stats on page 2 (when only W1 has hasMore) would skew beta's df
+    // above alpha's and flip the ranking to [alpha, beta].
+    const makeHit = (id: string, workerId: string, term: string) => create(SearchHitSchema, {
+      domain: SearchDomain.CHAT,
+      hitId: id,
+      workerId,
+      title: id,
+      timestampMs: 1_700_000_000_000n,
+      stats: create(SearchHitStatsSchema, {
+        matchTier: 1,
+        docTokenLen: 50,
+        termFreqs: [create(SearchTermCountSchema, { term, count: 2 })],
+      }),
+    })
+
+    await createRoot(async (dispose) => {
+      const store = createSearchStore({
+        debounceMs: 0,
+        getContext: () => ({
+          activeWorkspaceId: '',
+          activeWorkingDir: '',
+          onlineWorkerIds: ['w1', 'w2'],
+          offlineWorkerIds: [],
+          workspaceRootsByWorker: new Map(),
+        }),
+        transport: {
+          streamTranscripts: async (workerId, req) => {
+            const localStats = workerId === 'w1' ? w1Stats : w2Stats
+            if (req.common?.statsOnly) {
+              return makeMockStream([
+                create(SearchStreamEventSchema, {
+                  event: {
+                    case: 'end',
+                    value: create(SearchStreamEndSchema, { complete: true, corpusStats: localStats }),
+                  },
+                }),
+              ])
+            }
+            const isPage2 = Boolean(req.common?.cursor)
+            const batchHits = !isPage2
+              ? (workerId === 'w1'
+                  ? [makeHit('chat:alpha', 'w1', 'alpha')]
+                  : [makeHit('chat:beta', 'w2', 'beta')])
+              : [makeHit('chat:w1:p2', 'w1', 'alpha')]
+            return makeMockStream([
+              create(SearchStreamEventSchema, {
+                event: {
+                  case: 'hits',
+                  value: create(SearchHitsBatchSchema, { hits: batchHits }),
+                },
+              }),
+              create(SearchStreamEventSchema, {
+                event: {
+                  case: 'end',
+                  value: create(SearchStreamEndSchema, {
+                    complete: true,
+                    hasMore: !isPage2 && workerId === 'w1',
+                    nextCursor: !isPage2 && workerId === 'w1' ? 'cur-w1-p2' : '',
+                    corpusStats: localStats,
+                  }),
+                },
+              }),
+            ])
+          },
+          streamArtifacts: async () => makeMockStream([
+            create(SearchStreamEventSchema, {
+              event: {
+                case: 'end',
+                value: create(SearchStreamEndSchema, {
+                  complete: true,
+                  // Unrelated domain where beta is extremely common; must NOT contaminate CHAT IDF.
+                  corpusStats: create(SearchCorpusStatsSchema, {
+                    docCount: 10_000n,
+                    totalTokenLen: 500_000n,
+                    docFreqs: [
+                      create(SearchTermCountSchema, { term: 'alpha', count: 1 }),
+                      create(SearchTermCountSchema, { term: 'beta', count: 9_500 }),
+                    ],
+                  }),
+                }),
+              },
+            }),
+          ]),
+          streamCode: async () => makeMockStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+          streamMemory: async () => makeMockStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+          streamReviews: async () => makeMockStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+          streamAutomations: async () => makeMockStream([create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } })]),
+        },
+      })
+
+      store.setActiveDomain('all')
+      store.setSort(SearchSort.BEST)
+      store.setRawQuery('alpha beta', true)
+      await vi.waitFor(() => expect(store.loading()).toBe(false))
+
+      expect(store.hits().map(h => h.hitId)).toEqual(['chat:beta', 'chat:alpha'])
+
+      await store.loadMore()
+      expect(store.hits().map(h => h.hitId)[0]).toBe('chat:beta')
+      dispose()
+    })
+  })
+
+  it('debounces rapid typing and cancels the prior in-flight stream via cancel()', async () => {
+    vi.useFakeTimers()
+    const cancelSpy = vi.fn()
+    const queriesSent: string[] = []
+    let releaseFirstStream: (() => void) | null = null
+
+    await createRoot(async (dispose) => {
+      const store = createSearchStore({
+        debounceMs: 50,
+        getContext: () => ({
+          activeWorkspaceId: '',
+          activeWorkingDir: '',
+          onlineWorkerIds: ['w1'],
+          offlineWorkerIds: [],
+          workspaceRootsByWorker: new Map(),
+        }),
+        transport: {
+          streamTranscripts: async (_wid, req) => {
+            const q = req.common?.rawQuery ?? ''
+            queriesSent.push(q)
+            if (q === 'first') {
+              let msgCb: ((e: SearchStreamEvent) => void) | null = null
+              let endCb: (() => void) | null = null
+              const buffered = bufferStreamHandle<SearchStreamEvent>({
+                onMessage: (cb) => { msgCb = cb },
+                onEnd: (cb) => { endCb = cb },
+                onError: () => {},
+              })
+              releaseFirstStream = () => {
+                msgCb?.(create(SearchStreamEventSchema, {
+                  event: {
+                    case: 'hits',
+                    value: create(SearchHitsBatchSchema, {
+                      hits: [create(SearchHitSchema, { domain: SearchDomain.CHAT, hitId: 'stale-first', workerId: 'w1', title: 'Stale' })],
+                    }),
+                  },
+                }))
+                endCb?.()
+              }
+              return {
+                onEvent: buffered.onEvent,
+                onEnd: buffered.onEnd,
+                onError: buffered.onError,
+                cancel: cancelSpy,
+              }
+            }
+            return makeMockStream([
+              create(SearchStreamEventSchema, {
+                event: {
+                  case: 'hits',
+                  value: create(SearchHitsBatchSchema, {
+                    hits: [create(SearchHitSchema, { domain: SearchDomain.CHAT, hitId: `hit:${q}`, workerId: 'w1', title: q })],
+                  }),
+                },
+              }),
+              create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+            ])
+          },
+        },
+      })
+
+      store.setActiveDomain('chat')
+      // Rapid typing within debounce window sends only the final debounced value.
+      store.setRawQuery('fi')
+      vi.advanceTimersByTime(20)
+      store.setRawQuery('fir')
+      vi.advanceTimersByTime(20)
+      store.setRawQuery('first')
+      expect(queriesSent).toEqual([])
+
+      await vi.advanceTimersByTimeAsync(50)
+      expect(queriesSent).toEqual(['first'])
+      expect(cancelSpy).not.toHaveBeenCalled()
+
+      // Typing a new query while 'first' is still in-flight cancels the prior stream.
+      store.setRawQuery('second')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+      expect(queriesSent).toEqual(['first', 'second'])
+
+      // Late delivery from the cancelled stream is ignored.
+      releaseFirstStream?.()
+      await Promise.resolve()
+      expect(store.hits().map(h => h.hitId)).toEqual(['hit:second'])
+      dispose()
+    })
+  })
+
+  it('wipes in-memory query, recentQueries, and hits on account switch', async () => {
+    const OTHER_ACCOUNT = storageAccountFor('https://hub.example.test', 'u-search-other')
+    await createRoot(async (dispose) => {
+      const store = createSearchStore({
+        debounceMs: 0,
+        getContext: () => ({
+          activeWorkspaceId: '',
+          activeWorkingDir: '',
+          onlineWorkerIds: ['w1'],
+          offlineWorkerIds: [],
+          workspaceRootsByWorker: new Map(),
+        }),
+        transport: {
+          streamTranscripts: async () => makeMockStream([
+            create(SearchStreamEventSchema, {
+              event: {
+                case: 'hits',
+                value: create(SearchHitsBatchSchema, {
+                  hits: [create(SearchHitSchema, { domain: SearchDomain.CHAT, hitId: 'acct-hit', workerId: 'w1', title: 'Private' })],
+                }),
+              },
+            }),
+            create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+          ]),
+        },
+      })
+
+      store.setActiveDomain('chat')
+      store.setRawQuery('secret', true)
+      await vi.waitFor(() => expect(store.hits()).toHaveLength(1))
+      expect(store.recentQueries()).toEqual(['secret'])
+
+      await hydrateStorageAccount(OTHER_ACCOUNT)
+      setStorageAccount(OTHER_ACCOUNT)
+
+      expect(store.rawQuery()).toBe('')
+      expect(store.recentQueries()).toEqual([])
+      expect(store.hits()).toEqual([])
+      dispose()
+    })
+  })
+
+  it('marks coverage incomplete and surfaces a warning when offline Workers exist', async () => {
+    await createRoot(async (dispose) => {
+      const store = createSearchStore({
+        debounceMs: 0,
+        getContext: () => ({
+          activeWorkspaceId: '',
+          activeWorkingDir: '',
+          onlineWorkerIds: ['w1'],
+          offlineWorkerIds: ['w2', 'w3'],
+          workspaceRootsByWorker: new Map(),
+        }),
+        transport: {
+          streamTranscripts: async () => makeMockStream([
+            create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }),
+          ]),
+        },
+      })
+
+      store.setActiveDomain('chat')
+      store.setRawQuery('retry', true)
+      await vi.waitFor(() => expect(store.loading()).toBe(false))
+
+      expect(store.coverage().complete).toBe(false)
+      expect(store.coverage().warnings).toContain('2 offline Worker(s) not searched')
+      dispose()
+    })
+  })
 })

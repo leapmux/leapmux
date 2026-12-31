@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -8,9 +9,9 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
-// SearchText extracts searchable parts from OpenCode native tool and user
-// frames. Assistant text/reasoning rows arrive as assembled_message envelopes
-// handled by agent.SearchText.
+// SearchText extracts searchable parts from OpenCode native user, live tool
+// event, and recovered tool projection frames. Assistant text/reasoning rows
+// arrive as assembled_message envelopes handled by agent.SearchText.
 func (opencodeProvider) SearchText(message agent.MessageContent) []agent.SearchPart {
 	frame, ok := providerkit.RawObject(message.Original)
 	if !ok {
@@ -19,86 +20,194 @@ func (opencodeProvider) SearchText(message agent.MessageContent) []agent.SearchP
 	frameType := providerkit.ObjectString(frame, "type")
 	switch frameType {
 	case contracts.OpenCodeNativeMessageTypeUser:
-		if text := providerkit.ObjectString(frame, "content"); text != "" {
-			return []agent.SearchPart{{Field: agent.SearchFieldPrompt, Text: text}}
+		var fragments []string
+		if text := providerkit.ObjectString(frame, "text"); text != "" {
+			fragments = append(fragments, text)
 		}
-	case contracts.OpenCodeNativeEventToolCalled, contracts.OpenCodeNativeEventToolSuccess, contracts.OpenCodeNativeEventToolFailed:
-		toolObj := frame
-		if nested, ok := providerkit.RawObject(frame["part"]); ok {
-			toolObj = nested
+		if files, ok := providerkit.RawArray(frame["files"]); ok {
+			for _, rawFile := range files {
+				if fileObj, ok := providerkit.RawObject(rawFile); ok {
+					if name := providerkit.ObjectString(fileObj, "name"); name != "" {
+						fragments = append(fragments, name)
+					}
+				}
+			}
 		}
-		toolName := providerkit.ObjectString(toolObj, "tool")
-		if toolName == "" {
-			toolName = providerkit.ObjectString(toolObj, "name")
+		if joined := providerkit.JoinSearchLines(fragments...); joined != "" {
+			return []agent.SearchPart{{Field: agent.SearchFieldPrompt, Text: joined}}
 		}
-		spanID := providerkit.ObjectString(toolObj, "callID")
-		if spanID == "" {
-			spanID = providerkit.ObjectString(toolObj, "id")
-		}
-		state, _ := providerkit.RawObject(toolObj["state"])
-		status := strings.ToLower(providerkit.ObjectString(state, "status"))
-		toolKind := opencodeToolKind(toolName)
-
-		var parts []agent.SearchPart
-		inputRaw := state["input"]
-		if len(inputRaw) == 0 {
-			inputRaw = toolObj["input"]
-		}
-		if callText := providerkit.ToolCallSummary(toolName, inputRaw); callText != "" && status != "completed" && status != "error" {
-			parts = append(parts, agent.SearchPart{
-				Field:    agent.SearchFieldToolCall,
-				Text:     callText,
-				ToolKind: toolKind,
-				SpanID:   spanID,
-			})
-		}
-		outputText := providerkit.JoinSearchLines(
-			providerkit.ObjectString(state, "output"),
-			providerkit.ObjectString(toolObj, "output"),
-		)
-		errText := providerkit.JoinSearchLines(
-			providerkit.ObjectString(state, "error"),
-			providerkit.ObjectString(toolObj, "error"),
-		)
-		if errText != "" {
-			parts = append(parts, agent.SearchPart{
-				Field:    agent.SearchFieldError,
-				Text:     errText,
-				ToolKind: toolKind,
-				SpanID:   spanID,
-			})
-		} else if outputText != "" {
-			parts = append(parts, agent.SearchPart{
-				Field:    agent.SearchFieldToolOutput,
-				Text:     outputText,
-				ToolKind: toolKind,
-				SpanID:   spanID,
-			})
-		}
-		return parts
+	case contracts.OpenCodeNativePartTypeTool:
+		return extractOpenCodeProjectedTool(frame, message.Completion)
+	case contracts.OpenCodeNativeEventToolCalled,
+		contracts.OpenCodeNativeEventToolProgress,
+		contracts.OpenCodeNativeEventToolSuccess,
+		contracts.OpenCodeNativeEventToolFailed:
+		return extractOpenCodeLiveTool(frameType, frame, message.Completion)
 	}
 	return nil
 }
 
+func extractOpenCodeProjectedTool(frame map[string]json.RawMessage, completion agent.MessageCompletion) []agent.SearchPart {
+	id := providerkit.ObjectString(frame, "id")
+	name := providerkit.ObjectString(frame, "name")
+	state, ok := providerkit.RawObject(frame["state"])
+	if id == "" || name == "" || !ok {
+		return nil
+	}
+	if _, ok := providerkit.RawObject(state["input"]); !ok {
+		return nil
+	}
+	status := providerkit.ObjectString(state, "status")
+	switch status {
+	case contracts.OpenCodeNativeToolStatusRunning,
+		contracts.OpenCodeNativeToolStatusCompleted,
+		contracts.OpenCodeNativeToolStatusError:
+	default:
+		return nil
+	}
+	isFinal := completion != ""
+	metadata, _ := providerkit.RawObject(state["metadata"])
+	errorObj, _ := providerkit.RawObject(state["error"])
+	return buildOpenCodeToolParts(id, name, status, state["input"], metadata, state["content"], errorObj, isFinal)
+}
+
+func extractOpenCodeLiveTool(frameType string, frame map[string]json.RawMessage, completion agent.MessageCompletion) []agent.SearchPart {
+	var status string
+	switch frameType {
+	case contracts.OpenCodeNativeEventToolCalled, contracts.OpenCodeNativeEventToolProgress:
+		status = contracts.OpenCodeNativeToolStatusRunning
+	case contracts.OpenCodeNativeEventToolSuccess:
+		status = contracts.OpenCodeNativeToolStatusCompleted
+	case contracts.OpenCodeNativeEventToolFailed:
+		status = contracts.OpenCodeNativeToolStatusError
+	default:
+		return nil
+	}
+	data, ok := providerkit.RawObject(frame["data"])
+	if !ok {
+		return nil
+	}
+	id := providerkit.ObjectString(data, "id")
+	name := providerkit.ObjectString(data, "name")
+	assistantMessageID := providerkit.ObjectString(data, "assistantMessageID")
+	sessionID := providerkit.ObjectString(data, "sessionID")
+	if id == "" || name == "" || assistantMessageID == "" || sessionID == "" {
+		return nil
+	}
+	if _, ok := providerkit.RawObject(data["input"]); !ok {
+		return nil
+	}
+	isFinal := completion != "" || status != contracts.OpenCodeNativeToolStatusRunning
+	metadata, _ := providerkit.RawObject(data["metadata"])
+	errorObj, _ := providerkit.RawObject(data["error"])
+	return buildOpenCodeToolParts(id, name, status, data["input"], metadata, data["content"], errorObj, isFinal)
+}
+
+func buildOpenCodeToolParts(
+	id, name, status string,
+	inputRaw json.RawMessage,
+	metadata map[string]json.RawMessage,
+	contentRaw json.RawMessage,
+	errorObj map[string]json.RawMessage,
+	isFinal bool,
+) []agent.SearchPart {
+	toolKind := opencodeToolKind(name)
+	var parts []agent.SearchPart
+	if callText := providerkit.ToolCallSummary(name, inputRaw); callText != "" {
+		parts = append(parts, agent.SearchPart{
+			Field:    agent.SearchFieldToolCall,
+			Text:     callText,
+			ToolKind: toolKind,
+			SpanID:   id,
+		})
+	}
+	if !isFinal {
+		return parts
+	}
+	output := extractOpenCodeContentText(contentRaw)
+	if output == "" {
+		output = providerkit.ObjectString(metadata, "output")
+	}
+	errMsg := providerkit.ObjectString(errorObj, "message")
+	text := joinOpenCodeParagraphs(output, errMsg)
+	failed := status == contracts.OpenCodeNativeToolStatusError ||
+		(name == "execute" && providerkit.RawBool(metadata["error"]))
+	if text != "" {
+		field := agent.SearchFieldToolOutput
+		if failed {
+			field = agent.SearchFieldError
+		}
+		parts = append(parts, agent.SearchPart{
+			Field:     field,
+			Text:      text,
+			ToolKind:  toolKind,
+			SpanID:    id,
+			Truncated: providerkit.RawBool(metadata["truncated"]),
+		})
+	}
+	return parts
+}
+
+func extractOpenCodeContentText(raw json.RawMessage) string {
+	items, ok := providerkit.RawArray(raw)
+	if !ok {
+		return ""
+	}
+	var lines []string
+	for _, item := range items {
+		obj, ok := providerkit.RawObject(item)
+		if !ok || providerkit.ObjectString(obj, "type") != "text" {
+			continue
+		}
+		if text, ok := providerkit.RawString(obj["text"]); ok {
+			lines = append(lines, text)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func joinOpenCodeParagraphs(a, b string) string {
+	switch {
+	case a != "" && b != "":
+		return a + "\n\n" + b
+	case a != "":
+		return a
+	default:
+		return b
+	}
+}
+
 func opencodeToolKind(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "bash", "shell":
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	switch trimmed {
+	case contracts.OpenCodeNativeToolShell, "execute":
 		return "execute"
 	case "read":
 		return "read"
-	case "edit", "patch":
+	case "edit":
 		return "edit"
 	case "write":
 		return "write"
 	case "grep":
-		return "search"
-	case "glob", "list":
+		return "grep"
+	case "glob":
 		return "glob"
 	case "webfetch":
-		return "web_fetch"
+		return "fetch"
 	case "websearch":
 		return "web_search"
+	case contracts.OpenCodeNativeToolSubagent:
+		return "agent"
+	case contracts.OpenCodeNativeToolTodoWrite:
+		return "todo"
+	case "question":
+		return "question"
+	case "skill":
+		return "skill"
 	default:
-		return "other"
+		return "mcp"
 	}
 }

@@ -179,7 +179,7 @@ func TestLivePendingMergeAndVirtualChildInheritance(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, res.Candidates)
 
-	// Including archived + closed finds it under new workspace ws-beta.
+	// Including archived + closed finds it under new workspace ws-beta and updated search_fts.title "RenamedRoot".
 	res, err = store.Search(ctx, docindex.SearchOptions{
 		Domains:         []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
 		Parsed:          query.Parse("pending_zero_lag_token"),
@@ -191,6 +191,17 @@ func TestLivePendingMergeAndVirtualChildInheritance(t *testing.T) {
 	require.Len(t, res.Candidates, 1)
 	assert.NotZero(t, res.Candidates[0].Flags&docindex.FlagArchived)
 	assert.NotZero(t, res.Candidates[0].Flags&docindex.FlagClosed)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains:         []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:          query.Parse("RenamedRoot"),
+		WorkspaceID:     "ws-beta",
+		IncludeArchived: true,
+		IncludeClosed:   true,
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1, "renaming root agent must update search_fts.title for virtual children")
+	assert.Equal(t, "m-child", res.Candidates[0].SourceID)
 }
 
 func TestArtifactGroupAndAuthorFlagPropagation(t *testing.T) {
@@ -312,6 +323,13 @@ func TestExtractArtifactTextAllKinds(t *testing.T) {
 		[]byte(`<svg><title>Flow</title><desc>Pipeline</desc><text>NodeA</text><path d="M0 0"/></svg>`), nil)
 	assert.Contains(t, svgRes.Body, "Flow")
 	assert.Contains(t, svgRes.Body, "NodeA")
+
+	// Mermaid extracts diagram source and optional markdown preview
+	mermaidRes := docindex.ExtractArtifactText(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MERMAID,
+		[]byte("flowchart TD\nA[Ingress] --> B[Indexer]"), []byte("Search ingestion graph"))
+	assert.Contains(t, mermaidRes.Body, "Ingress")
+	assert.Contains(t, mermaidRes.Body, "Search ingestion graph")
+	assert.Contains(t, mermaidRes.SourceText, "Indexer")
 
 	// Chart JSON
 	chartRes := docindex.ExtractArtifactText(leapmuxv1.ArtifactKind_ARTIFACT_KIND_CHART,
@@ -572,4 +590,646 @@ func TestPauseDrainsDeletesAndBoundsPendingOverflow(t *testing.T) {
 	assert.NotEmpty(t, segs)
 	assert.Equal(t, uint64(strings.Index("Hello world from LeapMux full-text search engine", "LeapMux")), start)
 	assert.Equal(t, start+uint64(len("LeapMux")), end)
+}
+
+func TestMultilingualQueryAndPhraseSearchRegressions(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	docs := []docindex.DocInput{
+		{
+			Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+			SourceID:    "d-fr-pt-de",
+			CreatedAtMs: 1000, UpdatedAtMs: 1000,
+			Body: "Voici l'erreur reseau, conectar-se servidor, und pruefen error im Modul",
+		},
+		{
+			Domain:      leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
+			SourceID:    "d-phrases",
+			CreatedAtMs: 2000, UpdatedAtMs: 2000,
+			Body: "An error HTTPServer happened; 中文数据库 检索完成; 데이터 오류 발생; prüfen error detected",
+		},
+	}
+	for _, d := range docs {
+		require.NoError(t, store.UpsertDocument(ctx, d))
+	}
+
+	// VB-1: French elision, Portuguese clitic, and German umlaut query against ASCII dual form.
+	for _, tc := range []struct {
+		query  string
+		wantID string
+	}{
+		{query: "l'erreur", wantID: "d-fr-pt-de"},
+		{query: "conectar-se", wantID: "d-fr-pt-de"},
+		{query: "prüfen", wantID: "d-fr-pt-de"},
+	} {
+		res, err := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  query.Parse(tc.query),
+		})
+		require.NoError(t, err)
+		var ids []string
+		for _, c := range res.Candidates {
+			ids = append(ids, c.SourceID)
+		}
+		assert.Contains(t, ids, tc.wantID, "query %q should match %s", tc.query, tc.wantID)
+	}
+
+	// VB-2: Quoted phrase queries containing camelCase, German umlaut, CJK 3-char, and 3-syllable Hangul.
+	for _, phrase := range []string{
+		`"error HTTPServer"`,
+		`"prüfen error"`,
+		`"数据库 检索"`,
+		`"데이터 오류"`,
+	} {
+		res, err := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  query.Parse(phrase),
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, res.Candidates, "phrase query %s must match indexed doc", phrase)
+	}
+}
+
+func TestMatchesExpression_StemsDualFormsAndOrderedPhrases(t *testing.T) {
+	t.Parallel()
+
+	// VB-4: Snowball stems across all 5 stemmed languages + German umlaut dual form.
+	assert.True(t, docindex.MatchesExpression("The worker is running smoothly", query.Parse("runs").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Client is connecting to hub", query.Parse("connected").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Tomar uma ação imediata", query.Parse("ações").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Error de conexión remota", query.Parse("conexiones").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Une erreur critique", query.Parse("erreurs").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Sichere Verbindung aktiv", query.Parse("verbindungen").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Bitte pruefen Sie das Modul", query.Parse("prüfen").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Voici l'erreur reseau", query.Parse("l'erreur").Expr, false))
+	assert.True(t, docindex.MatchesExpression("Precisa conectar-se agora", query.Parse("conectar-se").Expr, false))
+
+	// VB-4: Strict ordered/contiguous phrase matching.
+	assert.True(t, docindex.MatchesExpression("Le cafe  reseau est ouvert", query.Parse(`"café réseau"`).Expr, false))
+	assert.False(t, docindex.MatchesExpression("Le reseau cafe est ouvert", query.Parse(`"café réseau"`).Expr, false))
+	assert.False(t, docindex.MatchesExpression("Le cafe est sur le reseau", query.Parse(`"café réseau"`).Expr, false))
+	assert.True(t, docindex.MatchesExpression("Bitte pruefen error sofort", query.Parse(`"prüfen error"`).Expr, false))
+	assert.False(t, docindex.MatchesExpression("Bitte error pruefen sofort", query.Parse(`"prüfen error"`).Expr, false))
+	assert.False(t, docindex.MatchesExpression("데이터 중간 오류", query.Parse(`"데이터 오류"`).Expr, false))
+	assert.True(t, docindex.MatchesExpression("데이터 오류 발생", query.Parse(`"데이터 오류"`).Expr, false))
+}
+
+func TestBackfillAdvancesPastEmptySearchTextMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	insertAgent(t, wdb, "ag-bf", "", "ws-1", "Backfill Empty Test", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	// Insert 1 older searchable message first (earlier created_at).
+	_, err := wdb.ExecContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES ('m-old-searchable', 'ag-bf', 1, 'sess-1', 1, ?, 1, '2026-01-01T10:00:00.000Z')`,
+		[]byte(`{"content":"ancient_needle_must_be_indexed"}`))
+	require.NoError(t, err)
+	// Insert 140 newer messages with empty SearchText (exceeds backfillBatchSize=128).
+	tx, err := wdb.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES (?, 'ag-bf', ?, 'sess-1', 2, ?, 1, '2026-01-01T12:00:00.000Z')`)
+	require.NoError(t, err)
+	for i := 2; i <= 141; i++ {
+		_, err = stmt.ExecContext(ctx, fmt.Sprintf("m-empty-%d", i), i, []byte(`{"type":"system","subtype":"status"}`))
+		require.NoError(t, err)
+	}
+	require.NoError(t, stmt.Close())
+	require.NoError(t, tx.Commit())
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	// Must converge within a few steps rather than looping forever on the first 128 empty rows.
+	converged := false
+	for range 10 {
+		done, bfErr := store.BackfillStep(ctx)
+		require.NoError(t, bfErr)
+		if done {
+			converged = true
+			break
+		}
+	}
+	require.True(t, converged, "BackfillStep must advance past >=128 empty-SearchText messages")
+	res, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("ancient_needle_must_be_indexed"),
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1)
+	assert.Equal(t, "m-old-searchable", res.Candidates[0].SourceID)
+}
+
+func TestPauseDrainsDeletesPastDirtyBatchLimit(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	insertAgent(t, wdb, "ag-pb", "", "ws-1", "Pause Backlog", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	insertMessage(t, wdb, "m-victim", "ag-pb", 1, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, `{"content":"secret_behind_300_paused_items"}`)
+	drainAll(t, ctx, store)
+
+	require.NoError(t, store.Pause(ctx))
+
+	// Insert 280 non-delete messages (> dirtyBatchSize=256) so their tickets precede the delete.
+	tx, err := wdb.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES (?, 'ag-pb', ?, 'sess-1', 1, ?, 1, '2026-01-01T12:00:00.000Z')`)
+	require.NoError(t, err)
+	for i := 2; i <= 281; i++ {
+		_, err = stmt.ExecContext(ctx, fmt.Sprintf("m-paused-%d", i), i, []byte(`{"content":"paused filler message"}`))
+		require.NoError(t, err)
+	}
+	require.NoError(t, stmt.Close())
+	require.NoError(t, tx.Commit())
+
+	// Now delete m-victim (its search_dirty ticket is > 280).
+	_, err = wdb.ExecContext(ctx, `DELETE FROM messages WHERE id = 'm-victim'`)
+	require.NoError(t, err)
+
+	processed, err := store.DrainDirtyOnce(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, processed, "paused DrainDirtyOnce must paginate past >256 non-delete tickets to drain deletion")
+
+	res, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("secret_behind_300_paused_items"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, res.Candidates)
+}
+
+func TestDeleteRevisionSubgroupAndFailoverSuccessorRefreshFlags(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	now := "2026-01-01T00:00:00.000Z"
+	insertAgent(t, wdb, "ag-arch", "", "ws-1", "Archived Author", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	_, err := wdb.ExecContext(ctx, `UPDATE agents SET workspace_archived = 1 WHERE id = 'ag-arch'`)
+	require.NoError(t, err)
+
+	// 1. Deleted artifact_revision: grp-rev-root authored by archived agent, rev-active authored by direct owner (unarchived).
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size)
+		VALUES ('snap-del', 1, 1, 'text/markdown', 'rev_body_token', 1, 14)`)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, author_agent_id, created_at, updated_at)
+		VALUES ('grp-rev-root', 'user-1', 'grp-rev-root', 0, '', 'Rev Root', 'rev_root_needle', 'ag-arch', ?, ?)`, now, now)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_families (id, owner_user_id, latest_revision_created_at, parent_group_id, root_group_id, group_relative_path, created_at)
+		VALUES ('fam-del', 'user-1', ?, 'grp-rev-root', 'grp-rev-root', 'doc.md', ?)`, now, now)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, created_at)
+		VALUES ('rev-active', 'fam-del', 1, 'snap-del', 'Active Rev', ?)`, now)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	// Initially grp-rev-root is unarchived because rev-active is direct-owner (active).
+	res, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("rev_root_needle"),
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1)
+
+	// Deleting rev-active leaves only archived grp-rev-root -> must become archived!
+	_, err = wdb.ExecContext(ctx, `DELETE FROM artifact_revisions WHERE id = 'rev-active'`)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("rev_root_needle"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, res.Candidates, "deleting last active revision must recompute ancestor root group to archived")
+
+	// 2. Deleted subgroup artifact_group: grp-sub-root authored by archived agent, grp-sub-child authored by direct owner.
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, author_agent_id, created_at, updated_at)
+		VALUES ('grp-sub-root', 'user-1', 'grp-sub-root', 0, '', 'Sub Root', 'sub_root_needle', 'ag-arch', ?, ?)`, now, now)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, parent_group_id, depth, relative_path, title, summary, created_at, updated_at)
+		VALUES ('grp-sub-child', 'user-1', 'grp-sub-root', 'grp-sub-root', 1, 'sub', 'Active Child', 'child', ?, ?)`, now, now)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("sub_root_needle"),
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1)
+
+	_, err = wdb.ExecContext(ctx, `DELETE FROM artifact_groups WHERE id = 'grp-sub-child'`)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("sub_root_needle"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, res.Candidates, "deleting last active subgroup must recompute root group to archived")
+
+	// 3. Deleted live failover successor agent must mark predecessor as FlagClosed.
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO agents (id, workspace_id, title, agent_provider, closed_at, replaced_by_agent_id)
+		VALUES ('ag-prev', 'ws-1', 'Prev Attempt', 1, ?, 'ag-succ')`, now)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO agents (id, workspace_id, title, agent_provider, replaces_agent_id)
+		VALUES ('ag-succ', 'ws-1', 'Live Successor', 1, 'ag-prev')`)
+	require.NoError(t, err)
+	insertMessage(t, wdb, "m-prev", "ag-prev", 1, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, `{"content":"failover_predecessor_needle"}`)
+	drainAll(t, ctx, store)
+
+	// While ag-succ is open, m-prev is searchable by default (not closed).
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("failover_predecessor_needle"),
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1)
+	assert.Zero(t, res.Candidates[0].Flags&docindex.FlagClosed)
+
+	// Delete ag-succ -> predecessor must now be refreshed to FlagClosed.
+	_, err = wdb.ExecContext(ctx, `DELETE FROM agents WHERE id = 'ag-succ'`)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:  query.Parse("failover_predecessor_needle"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, res.Candidates, "deleting live failover successor must hide predecessor from default search")
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains:       []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:        query.Parse("failover_predecessor_needle"),
+		IncludeClosed: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1)
+	assert.NotZero(t, res.Candidates[0].Flags&docindex.FlagClosed)
+}
+
+func TestRegexSearchSyntaxLiteralsAndFallback(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	docs := []docindex.DocInput{
+		{Domain: leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT, SourceID: "r-1", CreatedAtMs: 1000, UpdatedAtMs: 1000, Body: "The color is blue and foo appears here"},
+		{Domain: leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT, SourceID: "r-2", CreatedAtMs: 2000, UpdatedAtMs: 2000, Body: "British colour spelling and foobar token"},
+		{Domain: leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT, SourceID: "r-3", CreatedAtMs: 3000, UpdatedAtMs: 3000, Body: "Short go keyword and abba pattern"},
+		{Domain: leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT, SourceID: "r-4", CreatedAtMs: 4000, UpdatedAtMs: 4000, Body: "Alternative delta signal"},
+	}
+	for _, d := range docs {
+		require.NoError(t, store.UpsertDocument(ctx, d))
+	}
+
+	for _, tc := range []struct {
+		raw     string
+		wantIDs []string
+	}{
+		{raw: `/\bfoo\b/`, wantIDs: []string{"r-1"}},
+		{raw: `/colou?r/`, wantIDs: []string{"r-1", "r-2"}},
+		{raw: `/foo(bar)?/`, wantIDs: []string{"r-1", "r-2"}},
+		{raw: `/blue|delta/`, wantIDs: []string{"r-1", "r-4"}},
+		{raw: `/[ab]{4}/`, wantIDs: []string{"r-3"}},
+		{raw: `/\bgo\b/`, wantIDs: []string{"r-3"}},
+	} {
+		parsed := query.Parse(tc.raw)
+		require.Empty(t, parsed.Error, tc.raw)
+		res, err := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  parsed,
+		})
+		require.NoError(t, err, tc.raw)
+		var gotIDs []string
+		for _, c := range res.Candidates {
+			gotIDs = append(gotIDs, c.SourceID)
+		}
+		for _, want := range tc.wantIDs {
+			assert.Contains(t, gotIDs, want, "regex %s must return candidate %s (got %v)", tc.raw, want, gotIDs)
+		}
+	}
+}
+
+func TestConcurrentStopIsRaceFree(t *testing.T) {
+	t.Parallel()
+	wdb, dir := openTestWorkerDB(t)
+
+	for range 40 {
+		ctx, cancel := context.WithCancel(t.Context())
+		store := docindex.NewStore(dir, wdb, providers.Registry())
+		store.Start(ctx)
+
+		const callers = 8
+		start := make(chan struct{})
+		done := make(chan struct{}, callers)
+		for range callers {
+			go func() {
+				<-start
+				store.Stop()
+				done <- struct{}{}
+			}()
+		}
+		close(start)
+		for range callers {
+			<-done
+		}
+		cancel()
+		require.NoError(t, store.Close())
+	}
+}
+
+func TestDeletingAgentAuthorAndDirectOwnerAdditionsClearArchived(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	now := "2026-01-01T00:00:00.000Z"
+	insertAgent(t, wdb, "ag-arch-1", "", "ws-1", "Archived One", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	insertAgent(t, wdb, "ag-arch-2", "", "ws-1", "Archived Two", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	_, err := wdb.ExecContext(ctx, `UPDATE agents SET workspace_archived = 1 WHERE id IN ('ag-arch-1', 'ag-arch-2')`)
+	require.NoError(t, err)
+
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, source, content_compression, uncompressed_size)
+		VALUES ('snap-a1', 1, 1, 'text/markdown', 'agent_authored_rev_body', 1, 23)`)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, author_agent_id, created_at, updated_at)
+		VALUES ('grp-ag-del', 'user-1', 'grp-ag-del', 0, '', 'Agent Group', 'agent_del_group_needle', 'ag-arch-1', ?, ?)`, now, now)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_families (id, owner_user_id, latest_revision_created_at, parent_group_id, root_group_id, group_relative_path, created_at)
+		VALUES ('fam-ag-del', 'user-1', ?, 'grp-ag-del', 'grp-ag-del', 'note.md', ?)`, now, now)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, author_agent_id, created_at)
+		VALUES ('rev-ag-del', 'fam-ag-del', 1, 'snap-a1', 'Agent Rev', 'ag-arch-1', ?)`, now)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	// Both group and revision are archived while ag-arch-1 is archived.
+	res, err := store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
+		},
+		Parsed: query.Parse("agent_authored_rev_body OR agent_del_group_needle"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, res.Candidates)
+
+	// Deleting ag-arch-1 treats missing author as unarchived for both its revision and group.
+	_, err = wdb.ExecContext(ctx, `DELETE FROM agents WHERE id = 'ag-arch-1'`)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
+			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
+		},
+		Parsed: query.Parse("agent_authored_rev_body OR agent_del_group_needle"),
+	})
+	require.NoError(t, err)
+	assert.Len(t, res.Candidates, 2, "deleting authoring agent must unarchive its revision and group")
+
+	// Direct-owner adding a subgroup beneath an archived root group clears root archived flag.
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, author_agent_id, created_at, updated_at)
+		VALUES ('grp-do-sub', 'user-1', 'grp-do-sub', 0, '', 'Archived Root Sub', 'direct_owner_sub_root', 'ag-arch-2', ?, ?)`, now, now)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("direct_owner_sub_root"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, res.Candidates)
+
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, parent_group_id, depth, relative_path, title, summary, created_at, updated_at)
+		VALUES ('grp-do-child', 'user-1', 'grp-do-sub', 'grp-do-sub', 1, 'manual', 'Direct Owner Sub', 'manual', ?, ?)`, now, now)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("direct_owner_sub_root"),
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1, "direct-owner subgroup addition must clear archived on root group")
+
+	// Direct-owner adding a revision beneath an archived root group clears root archived flag.
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, author_agent_id, created_at, updated_at)
+		VALUES ('grp-do-rev', 'user-1', 'grp-do-rev', 0, '', 'Archived Root Rev', 'direct_owner_rev_root', 'ag-arch-2', ?, ?)`, now, now)
+	require.NoError(t, err)
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_families (id, owner_user_id, latest_revision_created_at, parent_group_id, root_group_id, group_relative_path, created_at)
+		VALUES ('fam-do-rev', 'user-1', ?, 'grp-do-rev', 'grp-do-rev', 'manual.md', ?)`, now, now)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("direct_owner_rev_root"),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, res.Candidates)
+
+	_, err = wdb.ExecContext(ctx, `
+		INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, created_at)
+		VALUES ('rev-do-new', 'fam-do-rev', 1, 'snap-a1', 'Manual Rev', ?)`, now)
+	require.NoError(t, err)
+	drainAll(t, ctx, store)
+
+	res, err = store.Search(ctx, docindex.SearchOptions{
+		Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP},
+		Parsed:  query.Parse("direct_owner_rev_root"),
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Candidates, 1, "direct-owner revision addition must clear archived on root group")
+}
+
+func TestBackfillTenThousandMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	const total = 10050
+	insertAgent(t, wdb, "ag-10k", "", "ws-10k", "Bulk", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+
+	tx, err := wdb.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES (?, 'ag-10k', ?, 'sess-1', 1, ?, 1, ?)`)
+	require.NoError(t, err)
+	baseTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i := 1; i <= total; i++ {
+		ts := baseTime.Add(time.Duration(i) * time.Second).Format("2006-01-02T15:04:05.000Z")
+		var payload string
+		switch i {
+		case 1:
+			payload = `{"content":"oldest_tenk_anchor"}`
+		case total:
+			payload = `{"content":"newest_tenk_anchor"}`
+		default:
+			payload = `{"content":"bulk msg"}`
+		}
+		_, err = stmt.ExecContext(ctx, fmt.Sprintf("m10k-%05d", i), i, []byte(payload), ts)
+		require.NoError(t, err)
+	}
+	require.NoError(t, stmt.Close())
+	// Clear trigger-generated dirty rows so BackfillStep performs the full 10k backfill.
+	_, err = tx.ExecContext(ctx, `DELETE FROM search_dirty`)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	steps := 0
+	for {
+		done, bfErr := store.BackfillStep(ctx)
+		require.NoError(t, bfErr)
+		steps++
+		if done {
+			break
+		}
+		require.Less(t, steps, 200, "10k backfill must converge within bounded steps")
+	}
+
+	snap := store.Status(ctx)
+	assert.True(t, snap.BackfillComplete)
+	assert.Equal(t, uint64(total), snap.ChatDocCount)
+
+	for _, needle := range []struct {
+		term   string
+		wantID string
+	}{
+		{term: "newest_tenk_anchor", wantID: fmt.Sprintf("m10k-%05d", total)},
+		{term: "oldest_tenk_anchor", wantID: "m10k-00001"},
+	} {
+		res, sErr := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  query.Parse(needle.term),
+		})
+		require.NoError(t, sErr)
+		require.Len(t, res.Candidates, 1)
+		assert.Equal(t, needle.wantID, res.Candidates[0].SourceID)
+	}
+}
+
+func TestConcurrentLiveWritesDuringBackfill(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	wdb, dir := openTestWorkerDB(t)
+
+	insertAgent(t, wdb, "ag-conc", "", "ws-conc", "Concurrent", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	tx, err := wdb.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+		VALUES (?, 'ag-conc', ?, 'sess-1', 1, ?, 1, '2026-01-01T10:00:00.000Z')`)
+	require.NoError(t, err)
+	for i := 1; i <= 320; i++ {
+		_, err = stmt.ExecContext(ctx, fmt.Sprintf("m-pre-%03d", i), i, []byte(fmt.Sprintf(`{"content":"prefill_token_%03d"}`, i)))
+		require.NoError(t, err)
+	}
+	require.NoError(t, stmt.Close())
+	_, err = tx.ExecContext(ctx, `DELETE FROM search_dirty`)
+	require.NoError(t, err)
+	require.NoError(t, tx.Commit())
+
+	store := docindex.NewStore(dir, wdb, providers.Registry())
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	writeErrCh := make(chan error, 1)
+	go func() {
+		for i := 1; i <= 30; i++ {
+			_, execErr := wdb.ExecContext(ctx, `
+				INSERT INTO messages (id, agent_id, seq, agent_session_id, source, content, content_compression, created_at)
+				VALUES (?, 'ag-conc', ?, 'sess-1', 1, ?, 1, '2026-01-01T12:00:00.000Z')`,
+				fmt.Sprintf("m-live-%02d", i), 1000+i, []byte(fmt.Sprintf(`{"content":"live_concurrent_token_%02d"}`, i)))
+			if execErr != nil {
+				writeErrCh <- execErr
+				return
+			}
+		}
+		writeErrCh <- nil
+	}()
+
+	for range 20 {
+		_, dErr := store.DrainDirtyOnce(ctx)
+		require.NoError(t, dErr)
+		done, bfErr := store.BackfillStep(ctx)
+		require.NoError(t, bfErr)
+		if done {
+			break
+		}
+	}
+	require.NoError(t, <-writeErrCh)
+	drainAll(t, ctx, store)
+	for range 10 {
+		done, bfErr := store.BackfillStep(ctx)
+		require.NoError(t, bfErr)
+		if done {
+			break
+		}
+	}
+
+	assert.Equal(t, uint64(350), store.Status(ctx).ChatDocCount)
+	for _, needle := range []string{"prefill_token_001", "prefill_token_320", "live_concurrent_token_01", "live_concurrent_token_30"} {
+		res, sErr := store.Search(ctx, docindex.SearchOptions{
+			Domains: []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+			Parsed:  query.Parse(needle),
+		})
+		require.NoError(t, sErr)
+		require.Len(t, res.Candidates, 1, "expected hit for %s", needle)
+	}
 }

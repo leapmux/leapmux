@@ -18,7 +18,7 @@ You can also open **Global Search** in two other ways:
 
 **Global Search** starts in the **This workspace** scope. Switch the scope pill to **Everywhere** to search across all workspaces and online Workers.
 
-- Use the domain tabs (**All**, **Chats**, **Code**, **Artifacts**, **Memory**, **Reviews**, **Automations**) to focus on one kind of result. **Chats** includes earlier failover attempts of open tabs labeled **Earlier attempt**, and **Reviews** matches draft comments across files, diffs, quotes, artifacts, chats, and attachment filenames.
+- Use the domain tabs (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) to focus on one kind of result. **Chats** includes earlier failover attempts of open tabs labeled **Earlier attempt**, and **Reviews** matches draft comments across files, diffs, quotes, artifacts, chats, and attachment filenames.
 - Filter by Worker or switch between **Best Match** and **Newest** with the menus beside the scope pill.
 - Use `↑` and `↓` to move through results and inspect the preview pane.
 - Press `Enter` to open the selected hit. Press `⌘Enter` / `Ctrl+Enter` or click **Dock Search** to move the results into a docked panel beside your tiles.
@@ -29,7 +29,7 @@ The docked **Search** panel stays local to the current window and does not chang
 
 - Drag the divider beside the docked panel to resize it.
 - Click **Previous** and **Next** (or press `Shift+F4` and `F4`) to step through results while keeping the active file, chat, or artifact open beside the list.
-- Press `Esc` or click **Close** to hide the docked panel.
+- Click **Close** to hide the docked panel.
 
 ## Find inside one tab
 
@@ -50,16 +50,15 @@ Plain words match across all indexed domains. Add operators to narrow the query:
 | --- | --- | --- |
 | `"..."` | `"connection refused"` | Exact phrase |
 | `-term` | `oauth -mock` | Excludes documents that contain `term` |
-| `in:` | `in:chat`, `in:code`, `in:artifact` | One domain (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `type:` | `type:chat`, `type:code`, `type:artifact` | One domain (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `in:` / `part:` | `in:tool_output`, `part:prompt` | Specific parts of a chat transcript (`prompt`, `reply`, `thinking`, `plan`, `tool_call`, `tool_output`, `error`, `notification`) |
 | `is:closed` | `retryDelay is:closed` | Includes closed agent transcripts kept during the 7-day retention window |
 | `is:archived` | `migration is:archived` | Includes archived workspaces and tabs |
 | `versions:all` | `design versions:all` | Searches all historical revisions of artifacts, not only the latest revision |
-| `provider:` | `provider:claude` | Chats from one coding agent |
-| `path:` | `path:backend/internal/` | Files or review comments under that path prefix |
-| `ext:` | `ext:go` | Files with that extension |
-| `worker:` | `worker:mac-studio` | Results from one Worker |
+| `path:` | `path:backend/internal/` | Files matching that path or glob pattern |
+| `lang:` | `lang:go` | Files written in that language |
 
-Words with stray colons such as `http://localhost:4327` or `std::vector` stay literal search terms.
+To narrow results to one Worker, use the **All Workers** menu beside the scope pill. Words with stray colons such as `http://localhost:4327` or `std::vector` stay literal search terms.
 
 ### Multilingual and code search
 

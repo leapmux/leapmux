@@ -30,6 +30,9 @@
           },
           "agent_session_id": { "type": "string", "minLength": 1 },
           "assembled_kind": { "type": "string", "enum": ["text", "reasoning", "plan"] },
+          "completion": { "type": "string", "enum": ["complete", "interrupted", "error", "finished"] },
+          "span_id": { "type": "string", "minLength": 1 },
+          "span_type": { "type": "string", "minLength": 1 },
           "parts": {
             "type": "array",
             "items": {

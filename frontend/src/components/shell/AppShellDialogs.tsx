@@ -272,6 +272,7 @@ interface AppShellDialogsProps {
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
   draftCommentJump?: ArchivedPreviewDialogProps['draftCommentJump']
   onDraftCommentJumpConsumed?: ((nonce: number) => void) | undefined
+  onSearchEverything?: ((query: string) => void) | undefined
 }
 
 /** Identifies one mounted dialog even when a caller reuses its payload. */
@@ -653,6 +654,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           <CommandPaletteDialog
             {...palette}
             onOpenPreferences={() => openPreferences('shortcuts')}
+            onSearchEverything={props.onSearchEverything}
             onClose={() => props.dialogs.commandPalette?.close()}
           />
         )}

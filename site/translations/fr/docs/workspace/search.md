@@ -3,7 +3,7 @@ title: "Recherche"
 description: "Recherchez dans vos discussions, code, artefacts, mémoire partagée, brouillons et automatisations sur vos machines, ou du texte dans tout onglet."
 type: docs
 weight: 15
-source_blob: 595e25e86f92ba7434de8b0e065964c7b2cdfa2b
+source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
 ---
 
 LeapMux indexe vos discussions, le code de vos espaces de travail, vos artefacts, votre mémoire partagée, vos brouillons de commentaires de relecture et vos automatisations sur chaque Worker. Cette page explique comment ouvrir la recherche globale, ancrer le panneau de recherche à côté de vos tuiles, rechercher du texte dans un onglet, écrire des filtres de requête et gérer les index locaux.
@@ -19,7 +19,7 @@ Vous pouvez aussi ouvrir **Global Search** de deux autres façons :
 
 **Global Search** démarre dans la portée **This workspace**. Basculez le sélecteur de portée sur **Everywhere** pour rechercher dans tous les espaces de travail et sur tous les Workers en ligne.
 
-- Utilisez les onglets de domaine (**All**, **Chats**, **Code**, **Artifacts**, **Memory**, **Reviews**, **Automations**) pour vous concentrer sur un seul type de résultat. **Chats** inclut les tentatives antérieures des onglets ouverts après basculement, portant l’étiquette **Earlier attempt**, et **Reviews** recherche dans les brouillons de commentaires sur les fichiers, les diffs, les citations, les artefacts, les discussions et les noms de fichiers des pièces jointes.
+- Utilisez les onglets de domaine (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**) pour vous concentrer sur un seul type de résultat. **Chats** inclut les tentatives antérieures des onglets ouverts après basculement, portant l’étiquette **Earlier attempt**, et **Reviews** recherche dans les brouillons de commentaires sur les fichiers, les diffs, les citations, les artefacts, les discussions et les noms de fichiers des pièces jointes.
 - Filtrez par Worker ou basculez entre **Best Match** et **Newest** à l’aide des menus situés à côté du sélecteur de portée.
 - Utilisez `↑` et `↓` pour parcourir les résultats et examiner le panneau d’aperçu.
 - Appuyez sur `Enter` pour ouvrir le résultat sélectionné. Appuyez sur `⌘Enter` / `Ctrl+Enter` ou cliquez sur **Dock Search** pour déplacer les résultats dans un panneau ancré à côté de vos tuiles.
@@ -30,7 +30,7 @@ Le panneau **Search** ancré reste local à la fenêtre actuelle et ne modifie p
 
 - Faites glisser la bordure de séparation à côté du panneau ancré pour le redimensionner.
 - Cliquez sur **Previous** et **Next** (ou appuyez sur `Shift+F4` et `F4`) pour passer d’un résultat à l’autre tout en gardant le fichier, la discussion ou l’artefact actif ouvert à côté de la liste.
-- Appuyez sur `Esc` ou cliquez sur **Close** pour masquer le panneau ancré.
+- Cliquez sur **Close** pour masquer le panneau ancré.
 
 ## Rechercher dans un onglet {#find-inside-one-tab}
 
@@ -51,16 +51,15 @@ Les mots simples recherchent dans tous les domaines indexés. Ajoutez des opéra
 | --- | --- | --- |
 | `"..."` | `"connection refused"` | Expression exacte |
 | `-term` | `oauth -mock` | Exclut les documents qui contiennent `term` |
-| `in:` | `in:chat`, `in:code`, `in:artifact` | Un seul domaine (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `type:` | `type:chat`, `type:code`, `type:artifact` | Un seul domaine (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `in:` / `part:` | `in:tool_output`, `part:prompt` | Parties précises de l’historique d’une discussion (`prompt`, `reply`, `thinking`, `plan`, `tool_call`, `tool_output`, `error`, `notification`) |
 | `is:closed` | `retryDelay is:closed` | Inclut les historiques d’agents fermés conservés pendant la période de rétention de 7 jours |
 | `is:archived` | `migration is:archived` | Inclut les espaces de travail et les onglets archivés |
 | `versions:all` | `design versions:all` | Recherche dans toutes les versions antérieures des artefacts, et pas seulement dans la dernière version |
-| `provider:` | `provider:claude` | Discussions d’un seul agent de programmation |
-| `path:` | `path:backend/internal/` | Fichiers ou commentaires de relecture sous ce préfixe de chemin |
-| `ext:` | `ext:go` | Fichiers portant cette extension |
-| `worker:` | `worker:mac-studio` | Résultats d’un seul Worker |
+| `path:` | `path:backend/internal/` | Fichiers correspondant à ce chemin ou à ce motif glob |
+| `lang:` | `lang:go` | Fichiers écrits dans ce langage |
 
-Les mots qui contiennent des deux-points isolés, comme `http://localhost:4327` ou `std::vector`, restent des termes de recherche littéraux.
+Pour limiter les résultats à un seul Worker, utilisez le menu **All Workers** situé à côté du sélecteur de portée. Les mots qui contiennent des deux-points isolés, comme `http://localhost:4327` ou `std::vector`, restent des termes de recherche littéraux.
 
 ### Recherche multilingue et recherche de code {#multilingual-and-code-search}
 

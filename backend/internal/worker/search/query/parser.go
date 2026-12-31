@@ -199,9 +199,9 @@ func lex(raw string) ([]token, string) {
 						i = next
 						if val != "" {
 							tokens = append(tokens, token{kind: tokFilter, key: key, value: val, negated: negated})
-							start = -1
-							break
 						}
+						start = -1
+						break
 					}
 				}
 			}

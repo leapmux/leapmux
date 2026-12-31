@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 
 	"github.com/stretchr/testify/assert"
@@ -295,16 +296,20 @@ func TestCodeIndexGitWorktreeSharingSmudgeGuardCJKAndForgetRoot(t *testing.T) {
 	require.Len(t, resDirty.Matches, 1)
 	assert.Equal(t, canonWT2, resDirty.Matches[0].RootPath)
 
-	// Forget both worktrees and verify zero entries/blobs/repos + code_paths integrity-check.
+	// Forget both worktrees and verify zero entries/blobs/repos + zero orphans in FTS5 tables + code_paths integrity-check.
 	require.NoError(t, store.ForgetRoot(ctx, wt1))
 	require.NoError(t, store.ForgetRoot(ctx, wt2))
-	var entries, blobs, repos int
+	var entries, blobs, repos, triOrphans, cjkOrphans int
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_entries`).Scan(&entries))
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_blobs`).Scan(&blobs))
 	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM code_repos`).Scan(&repos))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM file_trigrams WHERE file_trigrams MATCH '"uni" AND "que"'`).Scan(&triOrphans))
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM file_cjk_bigrams WHERE file_cjk_bigrams MATCH '"토큰"'`).Scan(&cjkOrphans))
 	assert.Zero(t, entries)
 	assert.Zero(t, blobs)
 	assert.Zero(t, repos)
+	assert.Zero(t, triOrphans, "ForgetRoot must leave zero orphaned rows in file_trigrams")
+	assert.Zero(t, cjkOrphans, "ForgetRoot must leave zero orphaned rows in file_cjk_bigrams")
 	_, err = db.ExecContext(ctx, `INSERT INTO code_paths(code_paths) VALUES('integrity-check')`)
 	require.NoError(t, err)
 }
@@ -327,4 +332,496 @@ func TestDecodeTextOrBinary_LegacyTextVsBinary(t *testing.T) {
 	decoded, isBin := codeindex.DecodeTextOrBinary(mixed)
 	assert.False(t, isBin)
 	assert.Contains(t, string(decoded), "NEEDLE_LATIN")
+}
+
+func TestCodeIndex_VC1_ReopenWatchesRenameLinkedWorktreesAndNonGitReconcile(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("non-git indexed root reconciles edits additions and deletions during search", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		root := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n// initial_nongit_token\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "c.go"), []byte("package p\n// deleted_nongit_token\n"), 0o600))
+
+		store := codeindex.NewStore(dataDir)
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		require.NoError(t, store.PromoteRoot(ctx, root))
+
+		// Modify a.go, add b.go, remove c.go without calling PromoteRoot again.
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.WriteFile(filepath.Join(root, "a.go"), []byte("package p\n// edited_nongit_token\n"), 0o600))
+		require.NoError(t, os.Chtimes(filepath.Join(root, "a.go"), future, future))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "b.go"), []byte("package p\n// added_nongit_token\n"), 0o600))
+		require.NoError(t, os.Remove(filepath.Join(root, "c.go")))
+
+		resEdited, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:     []string{root},
+			QueryText: "edited_nongit_token",
+		})
+		require.NoError(t, err)
+		require.Len(t, resEdited.Matches, 1)
+		assert.Equal(t, "a.go", resEdited.Matches[0].RelPath)
+
+		resAdded, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:     []string{root},
+			QueryText: "added_nongit_token",
+		})
+		require.NoError(t, err)
+		require.Len(t, resAdded.Matches, 1)
+		assert.Equal(t, "b.go", resAdded.Matches[0].RelPath)
+
+		resDeleted, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:     []string{root},
+			QueryText: "deleted_nongit_token",
+		})
+		require.NoError(t, err)
+		assert.Empty(t, resDeleted.Matches)
+	})
+
+	t.Run("reopen reattaches git metadata watches detects offline commits and survives atomic renames across linked worktrees", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		base := t.TempDir()
+		wt1 := filepath.Join(base, "wt1")
+		wt2 := filepath.Join(base, "wt2")
+		require.NoError(t, os.MkdirAll(wt1, 0o700))
+
+		runGit(t, ctx, wt1, "init", "-b", "main")
+		runGit(t, ctx, wt1, "config", "user.email", "test@leapmux.dev")
+		runGit(t, ctx, wt1, "config", "user.name", "LeapMux Test")
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "seed.go"), []byte("package p\n// seed_token\n"), 0o600))
+		runGit(t, ctx, wt1, "add", ".")
+		runGit(t, ctx, wt1, "commit", "-m", "seed")
+		runGit(t, ctx, wt1, "worktree", "add", "-b", "feat", wt2)
+
+		store := codeindex.NewStore(dataDir)
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		require.NoError(t, store.PromoteRoot(ctx, wt1))
+		require.NoError(t, store.PromoteRoot(ctx, wt2))
+		require.NoError(t, store.Close())
+
+		// Commit a new file while the store is closed (index/HEAD mtime advances past last_reconciled_ms).
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "offline.go"), []byte("package p\n// offline_commit_token\n"), 0o600))
+		runGit(t, ctx, wt1, "add", "offline.go")
+		runGit(t, ctx, wt1, "commit", "-m", "offline commit")
+		future := time.Now().Add(2 * time.Second)
+		require.NoError(t, os.Chtimes(filepath.Join(wt1, ".git", "index"), future, future))
+
+		store2 := codeindex.NewStore(dataDir)
+		defer func() { _ = store2.Close() }()
+		require.NoError(t, store2.ApplyOwner(ctx, "user-1"))
+
+		// 1. Offline commit must be detected on first search after reopen.
+		resOffline, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{
+			Roots:     []string{wt1},
+			QueryText: "offline_commit_token",
+		})
+		require.NoError(t, err)
+		require.Len(t, resOffline.Matches, 1)
+		assert.Equal(t, "offline.go", resOffline.Matches[0].RelPath)
+
+		// 2. Two sequential commits on wt1 (each atomically renames .git/index) must both be observed via watches.
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "c1.go"), []byte("package p\n// commit_one_watch_token\n"), 0o600))
+		runGit(t, ctx, wt1, "add", "c1.go")
+		runGit(t, ctx, wt1, "commit", "-m", "c1")
+		require.Eventually(t, func() bool {
+			r, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{Roots: []string{wt1}, QueryText: "commit_one_watch_token"})
+			return err == nil && len(r.Matches) == 1
+		}, 5*time.Second, 50*time.Millisecond, "first commit after reopen must be observed")
+
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "c2.go"), []byte("package p\n// commit_two_watch_token\n"), 0o600))
+		runGit(t, ctx, wt1, "add", "c2.go")
+		runGit(t, ctx, wt1, "commit", "-m", "c2")
+		require.Eventually(t, func() bool {
+			r, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{Roots: []string{wt1}, QueryText: "commit_two_watch_token"})
+			return err == nil && len(r.Matches) == 1
+		}, 5*time.Second, 50*time.Millisecond, "second commit after atomic index rename must still be observed")
+
+		// 3. Commit in linked worktree wt2 (updating shared commonDir/refs/heads) must also be observed.
+		require.NoError(t, os.WriteFile(filepath.Join(wt2, "wt2_commit.go"), []byte("package p\n// linked_wt2_commit_token\n"), 0o600))
+		runGit(t, ctx, wt2, "add", "wt2_commit.go")
+		runGit(t, ctx, wt2, "commit", "-m", "wt2 commit")
+		require.Eventually(t, func() bool {
+			r, err := store2.SearchRoots(ctx, codeindex.SearchRootOptions{Roots: []string{wt2}, QueryText: "linked_wt2_commit_token"})
+			return err == nil && len(r.Matches) == 1
+		}, 5*time.Second, 50*time.Millisecond, "commit in linked worktree wt2 must be observed")
+	})
+}
+
+func TestCodeIndex_VC2_UntrackedHiddenFileExcludedWhenIncludeHiddenFalse(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	repo := t.TempDir()
+
+	runGit(t, ctx, repo, "init", "-b", "main")
+	runGit(t, ctx, repo, "config", "user.email", "test@leapmux.dev")
+	runGit(t, ctx, repo, "config", "user.name", "LeapMux Test")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "visible.go"), []byte("package p\n// hidden_check_token\n"), 0o600))
+	runGit(t, ctx, repo, "add", ".")
+	runGit(t, ctx, repo, "commit", "-m", "init")
+
+	store := codeindex.NewStore(dataDir)
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+	require.NoError(t, store.PromoteRoot(ctx, repo))
+
+	// Add untracked hidden files after PromoteRoot.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".env"), []byte("SECRET=hidden_check_token\n"), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".secret"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".secret", "key.txt"), []byte("hidden_check_token\n"), 0o600))
+
+	res, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+		Roots:         []string{repo},
+		QueryText:     "hidden_check_token",
+		IncludeHidden: false,
+	})
+	require.NoError(t, err)
+	require.Len(t, res.Matches, 1)
+	assert.Equal(t, "visible.go", res.Matches[0].RelPath)
+}
+
+func TestCodeIndex_VC3_LRUEvictionShrinksDiskAndPreservesNewerRepo(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	repoOld := t.TempDir()
+	repoNew := t.TempDir()
+
+	// Build two repos with multiple files of distinct trigrams so each repo's FTS5 trigram
+	// postings take ~700 KiB in the main DB file and both together exceed 1 MiB even after WAL checkpoint.
+	writeBulkRepo := func(dir, prefix, marker, cjkMarker string) {
+		for f := range 45 {
+			var sb strings.Builder
+			sb.WriteString("package bulk\n")
+			if f == 0 {
+				sb.WriteString("// " + marker + " " + cjkMarker + "\n")
+			}
+			for i := range 900 {
+				v := f*900 + i
+				a := byte('a' + (v % 26))
+				b := byte('a' + ((v / 26) % 26))
+				c := byte('a' + ((v / 676) % 26))
+				d := byte('a' + ((v / 17576) % 26))
+				sb.WriteString("var ")
+				sb.WriteString(prefix)
+				sb.WriteByte(d)
+				sb.WriteByte(c)
+				sb.WriteByte(b)
+				sb.WriteByte(a)
+				sb.WriteByte('_')
+				sb.WriteByte(byte('0' + (v % 10)))
+				sb.WriteByte(byte('0' + ((v / 10) % 10)))
+				sb.WriteByte(byte('0' + ((v / 100) % 10)))
+				sb.WriteByte(byte('0' + ((v / 1000) % 10)))
+				sb.WriteString(" = \"")
+				sb.WriteByte(a)
+				sb.WriteByte(c)
+				sb.WriteByte(b)
+				sb.WriteByte(d)
+				sb.WriteString("\"\n")
+			}
+			name := filepath.Join(dir, "f_"+string(rune('a'+(f/26)))+string(rune('a'+(f%26)))+".go")
+			require.NoError(t, os.WriteFile(name, []byte(sb.String()), 0o600))
+		}
+	}
+
+	writeBulkRepo(repoOld, "oldrep", "old_repo_evict_marker", "古い検索")
+	writeBulkRepo(repoNew, "newrep", "new_repo_keep_marker", "新規検索")
+
+	store := codeindex.NewStore(dataDir)
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+
+	require.NoError(t, store.PromoteRoot(ctx, repoOld))
+	time.Sleep(15 * time.Millisecond)
+	require.NoError(t, store.PromoteRoot(ctx, repoNew))
+
+	// Checkpoint WAL first so the main search-code.db file itself exceeds 1 MiB.
+	chkDB, err := sql.Open("sqlite", store.DBPath())
+	require.NoError(t, err)
+	_, _ = chkDB.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	_ = chkDB.Close()
+
+	mainInfo, err := os.Stat(store.DBPath())
+	require.NoError(t, err)
+	require.Greater(t, mainInfo.Size(), int64(1048576), "main search-code.db file must exceed 1 MiB before eviction (got %d bytes)", mainInfo.Size())
+
+	// Enforce 1 MiB quota: must evict repoOld, shrink disk bytes <= 1 MiB, and preserve repoNew.
+	require.NoError(t, store.SetQuotaBytes(ctx, 1048576))
+
+	afterSnap := store.Status(ctx)
+	assert.LessOrEqual(t, afterSnap.DiskBytes, uint64(1048576), "search-code.db must shrink to <= quota on disk")
+	canonOld := pathutil.Canonicalize(repoOld)
+	canonNew := pathutil.Canonicalize(repoNew)
+	assert.NotContains(t, afterSnap.IndexedRoots, canonOld, "LRU older repo must be evicted")
+	assert.Contains(t, afterSnap.IndexedRoots, canonNew, "newer repo must be preserved once disk drops under quota")
+
+	// Direct SQL verification: zero orphaned postings in file_trigrams and file_cjk_bigrams for evicted repoOld.
+	db, err := sql.Open("sqlite", store.DBPath())
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	var oldTriHits, oldCJKHits int
+	// Check exact distinct trigrams from old_repo_evict_marker.
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM file_trigrams WHERE file_trigrams MATCH '"old" AND "evi" AND "ict"'`).Scan(&oldTriHits))
+	assert.Zero(t, oldTriHits, "evicted repo must leave zero matching rows in file_trigrams")
+	require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM file_cjk_bigrams WHERE file_cjk_bigrams MATCH '"古い"'`).Scan(&oldCJKHits))
+	assert.Zero(t, oldCJKHits, "evicted repo must leave zero matching rows in file_cjk_bigrams")
+	_, err = db.ExecContext(ctx, `INSERT INTO code_paths(code_paths) VALUES('integrity-check')`)
+	require.NoError(t, err)
+}
+
+func TestCodeIndex_VC4_DifferentialParityNestedGitIgnoreTrackedBuildCJKFilterSmudgeAndRegexNoLiteral(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("nested gitignore in non-git root", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.tmp\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "sub", ".gitignore"), []byte("*.gen.go\n!keep.gen.go\ndeep/\n"), 0o600))
+
+		require.NoError(t, os.WriteFile(filepath.Join(root, "root.tmp"), []byte("nested_gi_needle\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "sub", "skip.gen.go"), []byte("nested_gi_needle\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "sub", "keep.gen.go"), []byte("nested_gi_needle\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "sub", "deep", "skip.go"), []byte("nested_gi_needle\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(root, "sub", "ok.go"), []byte("nested_gi_needle\n"), 0o600))
+
+		res, err := codeindex.ScanRoot(ctx, codeindex.ScanOptions{
+			RootPath:  root,
+			MatchMode: codeindex.LiteralMatcher{Needle: "nested_gi_needle"},
+		})
+		require.NoError(t, err)
+		var paths []string
+		for _, m := range res.Matches {
+			paths = append(paths, m.RelPath)
+		}
+		assert.ElementsMatch(t, []string{"sub/keep.gen.go", "sub/ok.go"}, paths)
+	})
+
+	t.Run("differential parity with tracked build/config.go, 2-char Han/Hangul, filter smudge attr, and regex without literal", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		base := t.TempDir()
+		wt1 := filepath.Join(base, "wt1")
+		wt2 := filepath.Join(base, "wt2")
+		require.NoError(t, os.MkdirAll(wt1, 0o700))
+
+		runGit(t, ctx, wt1, "init", "-b", "main")
+		runGit(t, ctx, wt1, "config", "user.email", "test@leapmux.dev")
+		runGit(t, ctx, wt1, "config", "user.name", "LeapMux Test")
+
+		require.NoError(t, os.MkdirAll(filepath.Join(wt1, "build"), 0o700))
+		require.NoError(t, os.MkdirAll(filepath.Join(wt1, "pkg", "nested"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, ".gitignore"), []byte("build/\n*.ignored\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "pkg", ".gitignore"), []byte("nested/drop.txt\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, ".gitattributes"), []byte("pkg/filtered.txt filter=customsmudge\n"), 0o600))
+
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "build", "config.go"), []byte("package build\nconst Mode = \"tracked_build_config\"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "pkg", "shared.go"), []byte("package pkg\n// 検索エンジン 오류코드 abc_123 fooBar alphaToken\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "pkg", "filtered.txt"), []byte("filtered_smudge_content xyz_987\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "pkg", "nested", "keep.ts"), []byte("export const label = '検索と오류';\n"), 0o600))
+
+		// Force-add build/config.go even though .gitignore ignores build/.
+		runGit(t, ctx, wt1, "add", ".gitignore", ".gitattributes", "pkg")
+		runGit(t, ctx, wt1, "add", "-f", "build/config.go")
+		runGit(t, ctx, wt1, "commit", "-m", "init corpus")
+		runGit(t, ctx, wt1, "worktree", "add", "-b", "branch2", wt2)
+
+		// Ignored untracked files must be skipped by both live scan and indexed search.
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "build", "untracked.go"), []byte("tracked_build_config\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(wt1, "pkg", "nested", "drop.txt"), []byte("alphaToken\n"), 0o600))
+
+		store := codeindex.NewStore(dataDir)
+		defer func() { _ = store.Close() }()
+		require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+		require.NoError(t, store.PromoteRoot(ctx, wt1))
+		require.NoError(t, store.PromoteRoot(ctx, wt2))
+
+		// Verify filter smudge attribute prevents git:<oid> sharing while shared.go shares git:<oid>.
+		db, err := sql.Open("sqlite", store.DBPath())
+		require.NoError(t, err)
+		defer func() { _ = db.Close() }()
+
+		var filteredKey, sharedKey string
+		var sharedRefs int
+		require.NoError(t, db.QueryRowContext(ctx, `
+			SELECT b.content_key FROM code_entries e JOIN code_blobs b ON b.blob_id = e.blob_id
+			WHERE e.rel_path = 'pkg/filtered.txt' LIMIT 1`).Scan(&filteredKey))
+		assert.True(t, strings.HasPrefix(filteredKey, "disk:"), "file with filter smudge attr must use disk: key, got %s", filteredKey)
+
+		require.NoError(t, db.QueryRowContext(ctx, `
+			SELECT b.content_key, b.ref_count FROM code_entries e JOIN code_blobs b ON b.blob_id = e.blob_id
+			WHERE e.rel_path = 'pkg/shared.go' LIMIT 1`).Scan(&sharedKey, &sharedRefs))
+		assert.True(t, strings.HasPrefix(sharedKey, "git:"), "clean tracked file must share git: key, got %s", sharedKey)
+		assert.Equal(t, 2, sharedRefs)
+
+		// Differential parity: compare indexed SearchRoots vs unindexed reference ScanRoot across diverse queries.
+		type queryCase struct {
+			name      string
+			queryText string
+			regex     bool
+			caseSens  bool
+			wholeWord bool
+			langs     []string
+			wantFiles []string
+		}
+		cases := []queryCase{
+			{
+				name:      "git-tracked build/config.go",
+				queryText: "tracked_build_config",
+				wantFiles: []string{"build/config.go"},
+			},
+			{
+				name:      "2-char Han query via file_cjk_bigrams",
+				queryText: "検索",
+				wantFiles: []string{"pkg/nested/keep.ts", "pkg/shared.go"},
+			},
+			{
+				name:      "2-char Hangul query via file_cjk_bigrams",
+				queryText: "오류",
+				wantFiles: []string{"pkg/nested/keep.ts", "pkg/shared.go"},
+			},
+			{
+				name:      "regex without required literal falls back to live scan",
+				queryText: `[a-z]{3}_[0-9]{3}`,
+				regex:     true,
+				wantFiles: []string{"pkg/filtered.txt", "pkg/shared.go"},
+			},
+			{
+				name:      "regex alternation without common literal",
+				queryText: `tracked_build_config|filtered_smudge_content`,
+				regex:     true,
+				wantFiles: []string{"build/config.go", "pkg/filtered.txt"},
+			},
+			{
+				name:      "case-sensitive whole-word with language filter",
+				queryText: "alphaToken",
+				caseSens:  true,
+				wholeWord: true,
+				langs:     []string{"go"},
+				wantFiles: []string{"pkg/shared.go"},
+			},
+		}
+
+		// Use an idle store (unindexed) to run reference live scan via SearchRoots for exact parity.
+		refStore := codeindex.NewStore(t.TempDir())
+		defer func() { _ = refStore.Close() }()
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				opts := codeindex.SearchRootOptions{
+					Roots:         []string{wt1},
+					QueryText:     tc.queryText,
+					Regex:         tc.regex,
+					CaseSensitive: tc.caseSens,
+					WholeWord:     tc.wholeWord,
+					Languages:     tc.langs,
+				}
+				indexedRes, err := store.SearchRoots(ctx, opts)
+				require.NoError(t, err)
+				refRes, err := refStore.SearchRoots(ctx, opts)
+				require.NoError(t, err)
+
+				// Indexed and reference scans must produce 100% identical (RelPath, Line, Column, LineText) hits.
+				type sig struct {
+					rel  string
+					line uint32
+					col  uint32
+					text string
+				}
+				toSigs := func(ms []codeindex.CodeMatchResult) []sig {
+					out := make([]sig, len(ms))
+					for i, m := range ms {
+						out[i] = sig{m.RelPath, m.Line, m.Column, m.LineText}
+					}
+					return out
+				}
+				assert.Equal(t, toSigs(refRes.Matches), toSigs(indexedRes.Matches), "indexed results must match live reference scan 100%%")
+
+				var gotFiles []string
+				for _, m := range indexedRes.Matches {
+					gotFiles = append(gotFiles, m.RelPath)
+				}
+				assert.Equal(t, tc.wantFiles, gotFiles)
+			})
+		}
+	})
+}
+
+func TestCodeIndex_SC1_GitSubdirectoryDirtyAndUntrackedReconciliation(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	dataDir := t.TempDir()
+	repo := t.TempDir()
+	subDir := filepath.Join(repo, "sub")
+	otherDir := filepath.Join(repo, "other")
+	require.NoError(t, os.MkdirAll(subDir, 0o700))
+	require.NoError(t, os.MkdirAll(otherDir, 0o700))
+
+	runGit(t, ctx, repo, "init", "-b", "main")
+	runGit(t, ctx, repo, "config", "user.email", "test@leapmux.dev")
+	runGit(t, ctx, repo, "config", "user.name", "LeapMux Test")
+
+	require.NoError(t, os.WriteFile(filepath.Join(subDir, "tracked.go"), []byte("package sub\n// committed_sub_token\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(otherDir, "outside.go"), []byte("package other\n// committed_outside_token\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(otherDir, "rename_src.go"), []byte("package other\n// rename_src_token\n"), 0o600))
+	runGit(t, ctx, repo, "add", ".")
+	runGit(t, ctx, repo, "commit", "-m", "init")
+
+	// Dirty tracked file inside subDir, dirty file outside subDir, and staged rename outside subDir.
+	require.NoError(t, os.WriteFile(filepath.Join(subDir, "tracked.go"), []byte("package sub\n// dirty_before_promote_token\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(otherDir, "outside.go"), []byte("package other\n// dirty_outside_token\n"), 0o600))
+	runGit(t, ctx, repo, "mv", "other/rename_src.go", "other/rename_dst.go")
+
+	store := codeindex.NewStore(dataDir)
+	defer func() { _ = store.Close() }()
+	require.NoError(t, store.ApplyOwner(ctx, "user-1"))
+	require.NoError(t, store.PromoteRoot(ctx, subDir))
+
+	// Dirty tracked file in promoted subdirectory must NOT reuse git:<oid> and must record is_dirty=1.
+	db, err := sql.Open("sqlite", store.DBPath())
+	require.NoError(t, err)
+	defer func() { _ = db.Close() }()
+
+	var contentKey string
+	var isDirty int
+	require.NoError(t, db.QueryRowContext(ctx, `
+		SELECT b.content_key, e.is_dirty
+		FROM code_entries e JOIN code_blobs b ON b.blob_id = e.blob_id
+		WHERE e.rel_path = 'tracked.go' LIMIT 1`).Scan(&contentKey, &isDirty))
+	assert.True(t, strings.HasPrefix(contentKey, "disk:"), "dirty tracked file in Git subdir must use disk: key, got %s", contentKey)
+	assert.Equal(t, 1, isDirty, "dirty tracked file in Git subdir must set is_dirty=1")
+
+	// Live edit to tracked file and brand-new untracked file after PromoteRoot must be found immediately.
+	require.NoError(t, os.WriteFile(filepath.Join(subDir, "tracked.go"), []byte("package sub\n// live_edited_sub_token\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(subDir, "untracked.go"), []byte("package sub\n// live_untracked_sub_token\n"), 0o600))
+
+	resEdited, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+		Roots:     []string{subDir},
+		QueryText: "live_edited_sub_token",
+	})
+	require.NoError(t, err)
+	require.Len(t, resEdited.Matches, 1)
+	assert.Equal(t, "tracked.go", resEdited.Matches[0].RelPath)
+
+	resUntracked, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+		Roots:     []string{subDir},
+		QueryText: "live_untracked_sub_token",
+	})
+	require.NoError(t, err)
+	require.Len(t, resUntracked.Matches, 1)
+	assert.Equal(t, "untracked.go", resUntracked.Matches[0].RelPath)
+
+	resOutside, err := store.SearchRoots(ctx, codeindex.SearchRootOptions{
+		Roots:     []string{subDir},
+		QueryText: "dirty_outside_token",
+	})
+	require.NoError(t, err)
+	assert.Empty(t, resOutside.Matches)
 }

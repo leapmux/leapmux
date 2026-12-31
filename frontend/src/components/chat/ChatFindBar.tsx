@@ -244,7 +244,7 @@ export function ChatFindBar(props: ChatFindBarProps) {
 
   const countLabel = createMemo(() => {
     const total = matches().length
-    if (!query().trim())
+    if (!query().trim() || (composing() && total === 0))
       return ''
     if (loading() && total === 0)
       return '…'

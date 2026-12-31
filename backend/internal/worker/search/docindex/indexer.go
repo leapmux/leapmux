@@ -3,6 +3,7 @@ package docindex
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -95,6 +96,7 @@ func (s *Store) runBackgroundCycle(ctx context.Context) {
 	active := s.writer != nil && s.ownerUserID != ""
 	paused := s.paused
 	backfillDone := s.backfillDone
+	nextBackfill := s.nextBackfillAt
 	s.mu.RUnlock()
 	if !active {
 		return
@@ -102,12 +104,22 @@ func (s *Store) runBackgroundCycle(ctx context.Context) {
 	if _, err := s.DrainDirtyOnce(ctx); err != nil {
 		s.setLastError(err)
 	}
-	if !paused && !backfillDone {
-		if done, err := s.BackfillStep(ctx); err != nil {
+	if !paused && !backfillDone && !s.now().Before(nextBackfill) {
+		start := s.now()
+		done, err := s.BackfillStep(ctx)
+		elapsed := s.now().Sub(start)
+		if err != nil {
 			s.setLastError(err)
 		} else if done {
 			s.mu.Lock()
 			s.backfillDone = true
+			s.mu.Unlock()
+		}
+		if elapsed > 0 {
+			// Gate the next backfill step by 3x elapsed time (~25% duty cycle)
+			// while keeping DrainDirtyOnce responsive on every tick and nudge.
+			s.mu.Lock()
+			s.nextBackfillAt = s.now().Add(3 * elapsed)
 			s.mu.Unlock()
 		}
 	}
@@ -150,6 +162,196 @@ func (s *Store) UpsertDocument(ctx context.Context, doc DocInput) error {
 }
 
 func (s *Store) upsertDocumentLocked(ctx context.Context, w *sql.DB, doc DocInput) error {
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := upsertDocTx(ctx, tx, doc); err != nil {
+		return err
+	}
+	if err := writeMeta(ctx, tx, "last_reconciled_ms", strconv.FormatInt(time.Now().UnixMilli(), 10)); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.vocabCache.Clear()
+	return nil
+}
+
+func (s *Store) upsertBackfillBatch(ctx context.Context, docs []DocInput, metaUpdates map[string]string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	s.mu.RLock()
+	w := s.writer
+	s.mu.RUnlock()
+	if w == nil {
+		return nil
+	}
+	tx, err := w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if len(docs) > 0 {
+		if err := upsertDocsBatchTx(ctx, tx, docs); err != nil {
+			return err
+		}
+	}
+	for k, v := range metaUpdates {
+		if err := writeMeta(ctx, tx, k, v); err != nil {
+			return err
+		}
+	}
+	if len(docs) > 0 {
+		if err := writeMeta(ctx, tx, "last_reconciled_ms", strconv.FormatInt(time.Now().UnixMilli(), 10)); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if len(docs) > 0 {
+		s.vocabCache.Clear()
+	}
+	return nil
+}
+
+func upsertDocsBatchTx(ctx context.Context, tx *sql.Tx, docs []DocInput) error {
+	selExisting, err := tx.PrepareContext(ctx, `SELECT doc_id FROM search_docs WHERE source_id = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = selExisting.Close() }()
+	insDoc, err := tx.PrepareContext(ctx, `
+		INSERT INTO search_docs (domain, source_id, parent_id, workspace_id, provider, flags, source_version, created_at_ms, updated_at_ms, token_len)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insDoc.Close() }()
+	insFTS, err := tx.PrepareContext(ctx, `
+		INSERT INTO search_fts (rowid, title, path, identifier, body, auxiliary)
+		VALUES (?, ?, ?, ?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insFTS.Close() }()
+	selVocab, err := tx.PrepareContext(ctx, `SELECT term_id FROM search_vocab WHERE term = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = selVocab.Close() }()
+	insVocab, err := tx.PrepareContext(ctx, `INSERT INTO search_vocab (term, doc_freq) VALUES (?, 0)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insVocab.Close() }()
+	insStem, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO search_vocab_stems (lang, stem, term_id) VALUES (?, ?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insStem.Close() }()
+	updVocabFreq, err := tx.PrepareContext(ctx, `UPDATE search_vocab SET doc_freq = doc_freq + ? WHERE term_id = ?`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = updVocabFreq.Close() }()
+	insDocTerm, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO search_doc_terms (doc_id, term_id) VALUES (?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = insDocTerm.Close() }()
+
+	vocabIDs := make(map[string]int64, 256)
+	freqDeltas := make(map[int64]int, 256)
+	flushFreqDeltas := func() error {
+		for termID, delta := range freqDeltas {
+			if delta == 0 {
+				continue
+			}
+			if _, err := updVocabFreq.ExecContext(ctx, delta, termID); err != nil {
+				return err
+			}
+		}
+		clear(freqDeltas)
+		return nil
+	}
+
+	for _, doc := range docs {
+		titleTok := analyze.AnalyzeText(doc.Title)
+		pathTok := analyze.AnalyzeText(doc.Path)
+		identTok := analyze.AnalyzeText(doc.Identifier)
+		bodyTok := analyze.AnalyzeText(doc.Body)
+		auxTok := analyze.AnalyzeText(doc.Auxiliary)
+
+		allToks := analyze.DistinctVocabTerms(strings.Join([]string{doc.Title, doc.Path, doc.Identifier, doc.Body, doc.Auxiliary}, " "))
+		tokenLen := len(strings.Fields(titleTok)) + len(strings.Fields(pathTok)) + len(strings.Fields(identTok)) + len(strings.Fields(bodyTok)) + len(strings.Fields(auxTok))
+
+		var existingDocID int64
+		err := selExisting.QueryRowContext(ctx, doc.SourceID).Scan(&existingDocID)
+		if err == nil {
+			if err := flushFreqDeltas(); err != nil {
+				return err
+			}
+			clear(vocabIDs)
+			if err := deleteDocByIDTx(ctx, tx, existingDocID); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+
+		res, err := insDoc.ExecContext(ctx,
+			int(doc.Domain), doc.SourceID, doc.ParentID, doc.WorkspaceID, int(doc.Provider),
+			doc.Flags, doc.SourceVersion, doc.CreatedAtMs, doc.UpdatedAtMs, tokenLen)
+		if err != nil {
+			return err
+		}
+		docID, err := res.LastInsertId()
+		if err != nil {
+			return err
+		}
+		if _, err := insFTS.ExecContext(ctx, docID, titleTok, pathTok, identTok, bodyTok, auxTok); err != nil {
+			return err
+		}
+
+		for _, term := range allToks {
+			termID, cached := vocabIDs[term]
+			if !cached {
+				err := selVocab.QueryRowContext(ctx, term).Scan(&termID)
+				if errors.Is(err, sql.ErrNoRows) {
+					ins, err := insVocab.ExecContext(ctx, term)
+					if err != nil {
+						return err
+					}
+					termID, err = ins.LastInsertId()
+					if err != nil {
+						return err
+					}
+					for _, st := range analyze.StemAll(term) {
+						if _, err := insStem.ExecContext(ctx, st.Lang, st.Stem, termID); err != nil {
+							return err
+						}
+					}
+				} else if err != nil {
+					return err
+				}
+				vocabIDs[term] = termID
+			}
+			freqDeltas[termID]++
+			if _, err := insDocTerm.ExecContext(ctx, docID, termID); err != nil {
+				return err
+			}
+		}
+	}
+	return flushFreqDeltas()
+}
+
+func upsertDocTx(ctx context.Context, tx *sql.Tx, doc DocInput) error {
 	titleTok := analyze.AnalyzeText(doc.Title)
 	pathTok := analyze.AnalyzeText(doc.Path)
 	identTok := analyze.AnalyzeText(doc.Identifier)
@@ -159,15 +361,9 @@ func (s *Store) upsertDocumentLocked(ctx context.Context, w *sql.DB, doc DocInpu
 	allToks := analyze.DistinctVocabTerms(strings.Join([]string{doc.Title, doc.Path, doc.Identifier, doc.Body, doc.Auxiliary}, " "))
 	tokenLen := len(strings.Fields(titleTok)) + len(strings.Fields(pathTok)) + len(strings.Fields(identTok)) + len(strings.Fields(bodyTok)) + len(strings.Fields(auxTok))
 
-	tx, err := w.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = tx.Rollback() }()
-
 	// If an existing doc with the same source_id exists, remove its old FTS & vocab counts first.
 	var existingDocID int64
-	err = tx.QueryRowContext(ctx, `SELECT doc_id FROM search_docs WHERE source_id = ?`, doc.SourceID).Scan(&existingDocID)
+	err := tx.QueryRowContext(ctx, `SELECT doc_id FROM search_docs WHERE source_id = ?`, doc.SourceID).Scan(&existingDocID)
 	if err == nil {
 		if err := deleteDocByIDTx(ctx, tx, existingDocID); err != nil {
 			return err
@@ -225,14 +421,6 @@ func (s *Store) upsertDocumentLocked(ctx context.Context, w *sql.DB, doc DocInpu
 			return err
 		}
 	}
-
-	if err := writeMeta(ctx, tx, "last_reconciled_ms", strconv.FormatInt(time.Now().UnixMilli(), 10)); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.vocabCache.Clear()
 	return nil
 }
 
@@ -353,7 +541,8 @@ func (s *Store) PhysicalScrub(ctx context.Context) (bool, error) {
 
 // DrainDirtyOnce drains up to dirtyBatchSize tickets from worker.db's
 // search_dirty queue. When paused, non-delete items are left queued while
-// deletions are still drained and physically scrubbed.
+// pagination walks all remaining tickets so deletions are always drained and
+// physically scrubbed regardless of the paused non-delete backlog.
 func (s *Store) DrainDirtyOnce(ctx context.Context) (int, error) {
 	s.mu.RLock()
 	w := s.writer
@@ -365,14 +554,67 @@ func (s *Store) DrainDirtyOnce(ctx context.Context) (int, error) {
 	}
 
 	q := gendb.New(s.workerDB)
-	batch, err := q.ListSearchDirtyBatch(ctx, dirtyBatchSize)
-	if err != nil {
-		return 0, err
+	if !paused {
+		batch, err := q.ListSearchDirtyBatch(ctx, dirtyBatchSize)
+		if err != nil {
+			return 0, err
+		}
+		return s.drainDirtyBatch(ctx, q, owner, false, batch)
 	}
+
+	processed := 0
+	var lastTicket int64
+	for {
+		if ctx.Err() != nil {
+			return processed, ctx.Err()
+		}
+		batch, err := s.listSearchDirtyAfter(ctx, lastTicket, dirtyBatchSize)
+		if err != nil {
+			return processed, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		lastTicket = batch[len(batch)-1].Ticket
+		n, err := s.drainDirtyBatch(ctx, q, owner, true, batch)
+		processed += n
+		if err != nil {
+			return processed, err
+		}
+		if len(batch) < dirtyBatchSize {
+			break
+		}
+	}
+	return processed, nil
+}
+
+func (s *Store) listSearchDirtyAfter(ctx context.Context, afterTicket int64, limit int) ([]gendb.SearchDirty, error) {
+	rows, err := s.workerDB.QueryContext(ctx,
+		`SELECT ticket, kind, source_id FROM search_dirty WHERE ticket > ? ORDER BY ticket ASC LIMIT ?`,
+		afterTicket, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var batch []gendb.SearchDirty
+	for rows.Next() {
+		var (
+			item gendb.SearchDirty
+			kind int32
+		)
+		if err := rows.Scan(&item.Ticket, &kind, &item.SourceID); err != nil {
+			return nil, err
+		}
+		item.Kind = leapmuxv1.SearchDirtyKind(kind)
+		batch = append(batch, item)
+	}
+	return batch, rows.Err()
+}
+
+func (s *Store) drainDirtyBatch(ctx context.Context, q *gendb.Queries, owner string, paused bool, batch []gendb.SearchDirty) (int, error) {
 	if len(batch) == 0 {
 		return 0, nil
 	}
-
 	processed := 0
 	for _, item := range batch {
 		if ctx.Err() != nil {
@@ -417,11 +659,20 @@ func (s *Store) processDirtyItem(ctx context.Context, q *gendb.Queries, owner st
 			return false, err
 		}
 		if !exists {
+			if rootGroupID == "" {
+				if familyID := s.lookupSearchDocParentID(ctx, leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT, item.SourceID); familyID != "" {
+					_ = s.workerDB.QueryRowContext(ctx,
+						`SELECT root_group_id FROM artifact_families WHERE owner_user_id = ? AND id = ?`,
+						owner, familyID).Scan(&rootGroupID)
+				}
+			}
 			if err := s.DeleteDocumentBySourceID(ctx, item.SourceID); err != nil {
 				return false, err
 			}
 			if rootGroupID != "" {
-				_ = s.recomputeArtifactGroupTreeFlags(ctx, q, owner, rootGroupID)
+				if err := s.recomputeArtifactGroupTreeFlags(ctx, q, owner, rootGroupID); err != nil {
+					return false, err
+				}
 			}
 			return true, nil
 		}
@@ -460,7 +711,6 @@ func (s *Store) processDirtyItem(ctx context.Context, q *gendb.Queries, owner st
 			if count > 0 {
 				return false, nil
 			}
-			return true, s.DeleteDocumentBySourceID(ctx, item.SourceID)
 		}
 		return true, s.syncArtifactGroup(ctx, q, owner, item.SourceID)
 
@@ -494,9 +744,51 @@ func (s *Store) processDirtyItem(ctx context.Context, q *gendb.Queries, owner st
 	return true, nil
 }
 
+type msgBackfillCursor struct {
+	CreatedAt string `json:"created_at"`
+	Seq       int64  `json:"seq"`
+	ID        string `json:"id"`
+}
+
+type timeIDBackfillCursor struct {
+	Timestamp string `json:"timestamp"`
+	ID        string `json:"id"`
+}
+
+func (s *Store) existingSourceIDs(ctx context.Context, r *sql.DB, ids []string) (map[string]struct{}, error) {
+	out := make(map[string]struct{}, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	ph := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	rows, err := r.QueryContext(ctx, `SELECT source_id FROM search_docs WHERE source_id IN (`+ph+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = struct{}{}
+	}
+	return out, rows.Err()
+}
+
+type cachedAgentMeta struct {
+	meta   rootAgentMeta
+	exists bool
+}
+
 // BackfillStep indexes up to backfillBatchSize unindexed messages, artifact
-// revisions, and artifact groups newest-first. Returns done=true once every
-// existing row is present in search_docs.
+// revisions, and artifact groups newest-first using persisted per-domain keyset
+// cursors so skipped/empty-text rows are advanced past without starvation.
+// Returns done=true once every domain cursor reaches its end.
 func (s *Store) BackfillStep(ctx context.Context) (bool, error) {
 	s.mu.RLock()
 	w := s.writer
@@ -508,159 +800,280 @@ func (s *Store) BackfillStep(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	indexed := make(map[string]struct{})
-	rows, err := r.QueryContext(ctx, `SELECT source_id FROM search_docs`)
-	if err != nil {
-		return false, err
-	}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
+	// 1. Messages newest-first using keyset cursor (created_at, seq, id).
+	if readMeta(ctx, r, "backfill_msg_done") != "1" {
+		var cur msgBackfillCursor
+		hasCursor := false
+		if raw := readMeta(ctx, r, "backfill_msg_cursor"); raw != "" {
+			if json.Unmarshal([]byte(raw), &cur) == nil && cur.ID != "" {
+				hasCursor = true
+			}
+		}
+		var (
+			msgRows *sql.Rows
+			err     error
+		)
+		if !hasCursor {
+			msgRows, err = s.workerDB.QueryContext(ctx, `
+				SELECT id, CAST(created_at AS TEXT), seq,
+				       agent_id, agent_session_id, source, content, content_compression,
+				       supplemental_content, supplemental_content_compression, supplemental_revision,
+				       completion
+				FROM messages
+				ORDER BY CAST(created_at AS TEXT) DESC, seq DESC, id DESC
+				LIMIT ?`, backfillBatchSize)
+		} else {
+			msgRows, err = s.workerDB.QueryContext(ctx, `
+				SELECT id, CAST(created_at AS TEXT), seq,
+				       agent_id, agent_session_id, source, content, content_compression,
+				       supplemental_content, supplemental_content_compression, supplemental_revision,
+				       completion
+				FROM messages
+				WHERE (CAST(created_at AS TEXT) < ?)
+				   OR (CAST(created_at AS TEXT) = ? AND seq < ?)
+				   OR (CAST(created_at AS TEXT) = ? AND seq = ? AND id < ?)
+				ORDER BY CAST(created_at AS TEXT) DESC, seq DESC, id DESC
+				LIMIT ?`, cur.CreatedAt, cur.CreatedAt, cur.Seq, cur.CreatedAt, cur.Seq, cur.ID, backfillBatchSize)
+		}
+		if err != nil {
 			return false, err
 		}
-		indexed[id] = struct{}{}
-	}
-	if err := rows.Err(); err != nil {
-		_ = rows.Close()
-		return false, err
-	}
-	_ = rows.Close()
-
-	workDone := 0
-	// 1. Messages newest-first
-	msgRows, err := s.workerDB.QueryContext(ctx, `SELECT id FROM messages ORDER BY created_at DESC, seq DESC`)
-	if err != nil {
-		return false, err
-	}
-	var missingMsgs []string
-	for msgRows.Next() {
-		var id string
-		if err := msgRows.Scan(&id); err != nil {
+		var scanned []rawMessageRow
+		for msgRows.Next() {
+			var row rawMessageRow
+			if err := msgRows.Scan(
+				&row.id, &row.createdAt, &row.seq,
+				&row.agentID, &row.sessionID, &row.source, &row.rawContent, &row.contentComp,
+				&row.rawSupp, &row.suppComp, &row.suppRev, &row.completionNull,
+			); err != nil {
+				_ = msgRows.Close()
+				return false, err
+			}
+			scanned = append(scanned, row)
+		}
+		if err := msgRows.Err(); err != nil {
 			_ = msgRows.Close()
 			return false, err
 		}
-		if _, ok := indexed[id]; !ok {
-			missingMsgs = append(missingMsgs, id)
-			if len(missingMsgs) >= backfillBatchSize {
-				break
-			}
-		}
-	}
-	if err := msgRows.Err(); err != nil {
 		_ = msgRows.Close()
-		return false, err
-	}
-	_ = msgRows.Close()
-	for _, id := range missingMsgs {
-		doc, exists, err := s.loadMessageDoc(ctx, id)
+
+		scannedIDs := make([]string, len(scanned))
+		for i, row := range scanned {
+			scannedIDs[i] = row.id
+		}
+		existing, err := s.existingSourceIDs(ctx, r, scannedIDs)
 		if err != nil {
 			return false, err
 		}
-		if exists {
-			if err := s.UpsertDocument(ctx, doc); err != nil {
+		agentCache := make(map[string]cachedAgentMeta)
+		var batchDocs []DocInput
+		for _, row := range scanned {
+			if _, ok := existing[row.id]; ok {
+				continue
+			}
+			doc, exists, err := s.buildMessageDoc(ctx, row, agentCache)
+			if err != nil {
 				return false, err
 			}
-			workDone++
+			if exists {
+				batchDocs = append(batchDocs, doc)
+			}
+		}
+		metaUpdates := map[string]string{}
+		if len(scanned) > 0 {
+			last := scanned[len(scanned)-1]
+			if encoded, err := json.Marshal(msgBackfillCursor{CreatedAt: last.createdAt, Seq: last.seq, ID: last.id}); err == nil {
+				metaUpdates["backfill_msg_cursor"] = string(encoded)
+			}
+		}
+		if len(scanned) < backfillBatchSize {
+			metaUpdates["backfill_msg_done"] = "1"
+		}
+		if err := s.upsertBackfillBatch(ctx, batchDocs, metaUpdates); err != nil {
+			return false, err
+		}
+		if len(scanned) >= backfillBatchSize {
+			return false, nil
 		}
 	}
-	if len(missingMsgs) >= backfillBatchSize {
-		return false, nil
-	}
 
-	// 2. Artifact revisions newest-first
-	revRows, err := s.workerDB.QueryContext(ctx, `
-		SELECT r.id FROM artifact_revisions r
-		JOIN artifact_families f ON f.id = r.artifact_id
-		WHERE f.owner_user_id = ?
-		ORDER BY r.created_at DESC`, owner)
-	if err != nil {
-		return false, err
-	}
-	var missingRevs []string
-	for revRows.Next() {
-		var id string
-		if err := revRows.Scan(&id); err != nil {
+	// 2. Artifact revisions newest-first using keyset cursor (created_at, id).
+	if readMeta(ctx, r, "backfill_rev_done") != "1" {
+		var cur timeIDBackfillCursor
+		hasCursor := false
+		if raw := readMeta(ctx, r, "backfill_rev_cursor"); raw != "" {
+			if json.Unmarshal([]byte(raw), &cur) == nil && cur.ID != "" {
+				hasCursor = true
+			}
+		}
+		var (
+			revRows *sql.Rows
+			err     error
+		)
+		if !hasCursor {
+			revRows, err = s.workerDB.QueryContext(ctx, `
+				SELECT r.id, CAST(r.created_at AS TEXT) FROM artifact_revisions r
+				JOIN artifact_families f ON f.id = r.artifact_id
+				WHERE f.owner_user_id = ?
+				ORDER BY CAST(r.created_at AS TEXT) DESC, r.id DESC
+				LIMIT ?`, owner, backfillBatchSize)
+		} else {
+			revRows, err = s.workerDB.QueryContext(ctx, `
+				SELECT r.id, CAST(r.created_at AS TEXT) FROM artifact_revisions r
+				JOIN artifact_families f ON f.id = r.artifact_id
+				WHERE f.owner_user_id = ?
+				  AND ((CAST(r.created_at AS TEXT) < ?) OR (CAST(r.created_at AS TEXT) = ? AND r.id < ?))
+				ORDER BY CAST(r.created_at AS TEXT) DESC, r.id DESC
+				LIMIT ?`, owner, cur.Timestamp, cur.Timestamp, cur.ID, backfillBatchSize)
+		}
+		if err != nil {
+			return false, err
+		}
+		var scanned []timeIDBackfillCursor
+		for revRows.Next() {
+			var row timeIDBackfillCursor
+			if err := revRows.Scan(&row.ID, &row.Timestamp); err != nil {
+				_ = revRows.Close()
+				return false, err
+			}
+			scanned = append(scanned, row)
+		}
+		if err := revRows.Err(); err != nil {
 			_ = revRows.Close()
 			return false, err
 		}
-		if _, ok := indexed[id]; !ok {
-			missingRevs = append(missingRevs, id)
-			if len(missingRevs) >= backfillBatchSize {
-				break
-			}
-		}
-	}
-	if err := revRows.Err(); err != nil {
 		_ = revRows.Close()
-		return false, err
-	}
-	_ = revRows.Close()
-	for _, id := range missingRevs {
-		doc, _, exists, err := s.loadArtifactRevisionDoc(ctx, owner, id)
+
+		scannedIDs := make([]string, len(scanned))
+		for i, row := range scanned {
+			scannedIDs[i] = row.ID
+		}
+		existing, err := s.existingSourceIDs(ctx, r, scannedIDs)
 		if err != nil {
 			return false, err
 		}
-		if exists {
-			if err := s.UpsertDocument(ctx, doc); err != nil {
+		var batchDocs []DocInput
+		for _, row := range scanned {
+			if _, ok := existing[row.ID]; ok {
+				continue
+			}
+			doc, _, exists, err := s.loadArtifactRevisionDoc(ctx, owner, row.ID)
+			if err != nil {
 				return false, err
 			}
-			workDone++
+			if exists {
+				batchDocs = append(batchDocs, doc)
+			}
+		}
+		metaUpdates := map[string]string{}
+		if len(scanned) > 0 {
+			if encoded, err := json.Marshal(scanned[len(scanned)-1]); err == nil {
+				metaUpdates["backfill_rev_cursor"] = string(encoded)
+			}
+		}
+		if len(scanned) < backfillBatchSize {
+			metaUpdates["backfill_rev_done"] = "1"
+		}
+		if err := s.upsertBackfillBatch(ctx, batchDocs, metaUpdates); err != nil {
+			return false, err
+		}
+		if len(scanned) >= backfillBatchSize {
+			return false, nil
 		}
 	}
-	if len(missingRevs) >= backfillBatchSize {
-		return false, nil
-	}
 
-	// 3. Artifact groups newest-first
-	grpRows, err := s.workerDB.QueryContext(ctx, `
-		SELECT id FROM artifact_groups WHERE owner_user_id = ? ORDER BY updated_at DESC`, owner)
-	if err != nil {
-		return false, err
-	}
-	var missingGrps []string
-	for grpRows.Next() {
-		var id string
-		if err := grpRows.Scan(&id); err != nil {
+	// 3. Artifact groups newest-first using keyset cursor (updated_at, id).
+	if readMeta(ctx, r, "backfill_grp_done") != "1" {
+		var cur timeIDBackfillCursor
+		hasCursor := false
+		if raw := readMeta(ctx, r, "backfill_grp_cursor"); raw != "" {
+			if json.Unmarshal([]byte(raw), &cur) == nil && cur.ID != "" {
+				hasCursor = true
+			}
+		}
+		var (
+			grpRows *sql.Rows
+			err     error
+		)
+		if !hasCursor {
+			grpRows, err = s.workerDB.QueryContext(ctx, `
+				SELECT id, CAST(updated_at AS TEXT) FROM artifact_groups
+				WHERE owner_user_id = ?
+				ORDER BY CAST(updated_at AS TEXT) DESC, id DESC
+				LIMIT ?`, owner, backfillBatchSize)
+		} else {
+			grpRows, err = s.workerDB.QueryContext(ctx, `
+				SELECT id, CAST(updated_at AS TEXT) FROM artifact_groups
+				WHERE owner_user_id = ?
+				  AND ((CAST(updated_at AS TEXT) < ?) OR (CAST(updated_at AS TEXT) = ? AND id < ?))
+				ORDER BY CAST(updated_at AS TEXT) DESC, id DESC
+				LIMIT ?`, owner, cur.Timestamp, cur.Timestamp, cur.ID, backfillBatchSize)
+		}
+		if err != nil {
+			return false, err
+		}
+		var scanned []timeIDBackfillCursor
+		for grpRows.Next() {
+			var row timeIDBackfillCursor
+			if err := grpRows.Scan(&row.ID, &row.Timestamp); err != nil {
+				_ = grpRows.Close()
+				return false, err
+			}
+			scanned = append(scanned, row)
+		}
+		if err := grpRows.Err(); err != nil {
 			_ = grpRows.Close()
 			return false, err
 		}
-		if _, ok := indexed[id]; !ok {
-			missingGrps = append(missingGrps, id)
-			if len(missingGrps) >= backfillBatchSize {
-				break
-			}
-		}
-	}
-	if err := grpRows.Err(); err != nil {
 		_ = grpRows.Close()
-		return false, err
-	}
-	_ = grpRows.Close()
-	q := gendb.New(s.workerDB)
-	for _, id := range missingGrps {
-		doc, exists, err := s.loadArtifactGroupDoc(ctx, q, owner, id)
+
+		scannedIDs := make([]string, len(scanned))
+		for i, row := range scanned {
+			scannedIDs[i] = row.ID
+		}
+		existing, err := s.existingSourceIDs(ctx, r, scannedIDs)
 		if err != nil {
 			return false, err
 		}
-		if exists {
-			if err := s.UpsertDocument(ctx, doc); err != nil {
+		q := gendb.New(s.workerDB)
+		var batchDocs []DocInput
+		for _, row := range scanned {
+			if _, ok := existing[row.ID]; ok {
+				continue
+			}
+			doc, exists, err := s.loadArtifactGroupDoc(ctx, q, owner, row.ID)
+			if err != nil {
 				return false, err
 			}
-			workDone++
+			if exists {
+				batchDocs = append(batchDocs, doc)
+			}
+		}
+		metaUpdates := map[string]string{}
+		if len(scanned) > 0 {
+			if encoded, err := json.Marshal(scanned[len(scanned)-1]); err == nil {
+				metaUpdates["backfill_grp_cursor"] = string(encoded)
+			}
+		}
+		if len(scanned) < backfillBatchSize {
+			metaUpdates["backfill_grp_done"] = "1"
+			metaUpdates["backfill_complete"] = "1"
+		}
+		if err := s.upsertBackfillBatch(ctx, batchDocs, metaUpdates); err != nil {
+			return false, err
+		}
+		if len(scanned) >= backfillBatchSize {
+			return false, nil
+		}
+	} else {
+		if err := s.upsertBackfillBatch(ctx, nil, map[string]string{"backfill_complete": "1"}); err != nil {
+			return false, err
 		}
 	}
-	if len(missingGrps) >= backfillBatchSize {
-		return false, nil
-	}
 
-	s.writeMu.Lock()
-	_ = writeMeta(ctx, w, "backfill_complete", "1")
-	s.writeMu.Unlock()
 	s.mu.Lock()
 	s.backfillDone = true
 	s.mu.Unlock()
-	_ = workDone
 	return true, nil
 }
 
@@ -707,8 +1120,11 @@ func (s *Store) resolveRootAgentMeta(ctx context.Context, agentID string) (rootA
 		}
 		if !parentID.Valid || parentID.String == "" {
 			effectiveTitle := firstTitle
+			trimmedRootTitle := strings.TrimSpace(title)
 			if effectiveTitle == "" {
-				effectiveTitle = title
+				effectiveTitle = trimmedRootTitle
+			} else if depth > 0 && trimmedRootTitle != "" && !strings.Contains(effectiveTitle, trimmedRootTitle) {
+				effectiveTitle = strings.TrimSpace(trimmedRootTitle + " " + effectiveTitle)
 			}
 			if planTitle != "" && !strings.Contains(effectiveTitle, planTitle) {
 				effectiveTitle = strings.TrimSpace(effectiveTitle + " " + planTitle)
@@ -784,54 +1200,81 @@ func (s *Store) resolveRootAgentMeta(ctx context.Context, agentID string) (rootA
 	return rootAgentMeta{}, false, nil
 }
 
+type rawMessageRow struct {
+	id             string
+	agentID        string
+	seq            int64
+	sessionID      string
+	source         int32
+	rawContent     []byte
+	contentComp    int32
+	rawSupp        []byte
+	suppComp       int32
+	suppRev        int64
+	completionNull sql.NullInt32
+	createdAt      string
+}
+
 func (s *Store) loadMessageDoc(ctx context.Context, messageID string) (DocInput, bool, error) {
-	var (
-		agentID        string
-		seq            int64
-		sessionID      string
-		source         int32
-		rawContent     []byte
-		contentComp    int32
-		rawSupp        []byte
-		suppComp       int32
-		suppRev        int64
-		completionNull sql.NullInt32
-		createdAtStr   string
-	)
+	row := rawMessageRow{id: messageID}
 	err := s.workerDB.QueryRowContext(ctx, `
 		SELECT agent_id, seq, agent_session_id, source, content, content_compression,
 		       supplemental_content, supplemental_content_compression, supplemental_revision,
-		       completion, created_at
+		       completion, CAST(created_at AS TEXT)
 		FROM messages WHERE id = ?`, messageID).Scan(
-		&agentID, &seq, &sessionID, &source, &rawContent, &contentComp,
-		&rawSupp, &suppComp, &suppRev, &completionNull, &createdAtStr)
+		&row.agentID, &row.seq, &row.sessionID, &row.source, &row.rawContent, &row.contentComp,
+		&row.rawSupp, &row.suppComp, &row.suppRev, &row.completionNull, &row.createdAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return DocInput{}, false, nil
 	}
 	if err != nil {
 		return DocInput{}, false, err
 	}
-	meta, ok, err := s.resolveRootAgentMeta(ctx, agentID)
-	if err != nil || !ok {
-		return DocInput{}, false, err
+	return s.buildMessageDoc(ctx, row, nil)
+}
+
+func (s *Store) buildMessageDoc(ctx context.Context, row rawMessageRow, agentCache map[string]cachedAgentMeta) (DocInput, bool, error) {
+	var (
+		meta rootAgentMeta
+		ok   bool
+		err  error
+	)
+	if agentCache != nil {
+		if cached, hit := agentCache[row.agentID]; hit {
+			meta, ok = cached.meta, cached.exists
+		} else {
+			meta, ok, err = s.resolveRootAgentMeta(ctx, row.agentID)
+			if err != nil {
+				return DocInput{}, false, err
+			}
+			agentCache[row.agentID] = cachedAgentMeta{meta: meta, exists: ok}
+		}
+	} else {
+		meta, ok, err = s.resolveRootAgentMeta(ctx, row.agentID)
+		if err != nil {
+			return DocInput{}, false, err
+		}
 	}
-	decompressed, err := msgcodec.Decompress(rawContent, leapmuxv1.ContentCompression(contentComp))
+	if !ok {
+		return DocInput{}, false, nil
+	}
+	decompressed, err := msgcodec.Decompress(row.rawContent, leapmuxv1.ContentCompression(row.contentComp))
 	if err != nil {
 		return DocInput{}, false, nil
 	}
 	var decompSupp []byte
-	if len(rawSupp) > 0 {
-		decompSupp, err = msgcodec.Decompress(rawSupp, leapmuxv1.ContentCompression(suppComp))
+	if len(row.rawSupp) > 0 {
+		decompSupp, err = msgcodec.Decompress(row.rawSupp, leapmuxv1.ContentCompression(row.suppComp))
 		if err != nil {
 			return DocInput{}, false, nil
 		}
 	}
 	var completionPtr *leapmuxv1.MessageCompletion
-	if completionNull.Valid {
-		c := leapmuxv1.MessageCompletion(completionNull.Int32)
+	if row.completionNull.Valid {
+		c := leapmuxv1.MessageCompletion(row.completionNull.Int32)
 		completionPtr = &c
 	}
-	msgContent, err := agent.DecodeMessageForSearch(decompressed, decompSupp, sessionID, completionPtr)
+	msgContent, err := agent.DecodeMessageForSearch(decompressed, decompSupp, row.sessionID, completionPtr)
 	if err != nil {
 		return DocInput{}, false, nil
 	}
@@ -841,7 +1284,7 @@ func (s *Store) loadMessageDoc(ctx context.Context, messageID string) (DocInput,
 			plugin = p
 		}
 	}
-	parts := agent.SearchText(plugin, msgContent, leapmuxv1.MessageSource(source))
+	parts := agent.SearchText(plugin, msgContent, leapmuxv1.MessageSource(row.source))
 	if len(parts) == 0 {
 		return DocInput{}, false, nil
 	}
@@ -873,15 +1316,15 @@ func (s *Store) loadMessageDoc(ctx context.Context, messageID string) (DocInput,
 	if meta.isHistoricalAttempt {
 		flags |= FlagHistoricalAttempt
 	}
-	tsMs := parseSQLiteTimeMs(createdAtStr)
+	tsMs := parseSQLiteTimeMs(row.createdAt)
 	return DocInput{
 		Domain:        leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT,
-		SourceID:      messageID,
-		ParentID:      agentID,
+		SourceID:      row.id,
+		ParentID:      row.agentID,
 		WorkspaceID:   meta.workspaceID,
 		Provider:      meta.provider,
 		Flags:         flags,
-		SourceVersion: strconv.FormatInt(suppRev, 10),
+		SourceVersion: strconv.FormatInt(row.suppRev, 10),
 		CreatedAtMs:   tsMs,
 		UpdatedAtMs:   tsMs,
 		Title:         meta.title,
@@ -1109,11 +1552,30 @@ func (s *Store) syncArtifactFamily(ctx context.Context, q *gendb.Queries, owner,
 	return nil
 }
 
+func (s *Store) lookupSearchDocParentID(ctx context.Context, domain leapmuxv1.SearchDocDomain, sourceID string) string {
+	s.mu.RLock()
+	r := s.reader
+	s.mu.RUnlock()
+	if r == nil {
+		return ""
+	}
+	var parentID string
+	_ = r.QueryRowContext(ctx, `SELECT parent_id FROM search_docs WHERE source_id = ? AND domain = ?`, sourceID, int(domain)).Scan(&parentID)
+	return parentID
+}
+
 func (s *Store) syncArtifactGroup(ctx context.Context, q *gendb.Queries, owner, groupID string) error {
 	var rootGroupID string
 	err := s.workerDB.QueryRowContext(ctx, `SELECT root_group_id FROM artifact_groups WHERE owner_user_id = ? AND id = ?`, owner, groupID).Scan(&rootGroupID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return s.DeleteDocumentBySourceID(ctx, groupID)
+		prevRootGroupID := s.lookupSearchDocParentID(ctx, leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP, groupID)
+		if err := s.DeleteDocumentBySourceID(ctx, groupID); err != nil {
+			return err
+		}
+		if prevRootGroupID != "" && prevRootGroupID != groupID {
+			return s.recomputeArtifactGroupTreeFlags(ctx, q, owner, prevRootGroupID)
+		}
+		return nil
 	}
 	if err != nil {
 		return err
@@ -1191,25 +1653,45 @@ func (s *Store) recomputeArtifactGroupTreeFlags(ctx context.Context, q *gendb.Qu
 
 func (s *Store) syncAgentMetadata(ctx context.Context, q *gendb.Queries, owner, agentID string) error {
 	// Collect this agent, its failover predecessor chain (walking replaces_agent_id
-	// backward up to 16 hops), and all virtual descendant agents under each root.
+	// backward and replaced_by_agent_id reverse-links when a successor was deleted,
+	// up to 16 hops), and all virtual descendant agents under each root.
 	seenAgents := map[string]struct{}{agentID: {}}
 	rootChain := []string{agentID}
-	curr := agentID
-	for range 16 {
-		var replacesID sql.NullString
-		if err := s.workerDB.QueryRowContext(ctx, `SELECT replaces_agent_id FROM agents WHERE id = ?`, curr).Scan(&replacesID); err != nil {
-			break
+	queue := []string{agentID}
+	for hops := 0; hops < 16 && len(queue) > 0; hops++ {
+		var nextQueue []string
+		for _, curr := range queue {
+			var replacesID sql.NullString
+			err := s.workerDB.QueryRowContext(ctx, `SELECT replaces_agent_id FROM agents WHERE id = ?`, curr).Scan(&replacesID)
+			if err == nil && replacesID.Valid && replacesID.String != "" {
+				prevID := replacesID.String
+				if _, dup := seenAgents[prevID]; !dup {
+					seenAgents[prevID] = struct{}{}
+					rootChain = append(rootChain, prevID)
+					nextQueue = append(nextQueue, prevID)
+				}
+			}
+			// When curr was deleted (sql.ErrNoRows) or when predecessors link to curr via
+			// replaced_by_agent_id, discover those predecessors so their FlagClosed updates.
+			if errors.Is(err, sql.ErrNoRows) || (err == nil && (!replacesID.Valid || replacesID.String == "")) {
+				prevRows, prevErr := s.workerDB.QueryContext(ctx, `SELECT id FROM agents WHERE replaced_by_agent_id = ?`, curr)
+				if prevErr == nil {
+					for prevRows.Next() {
+						var prevID string
+						if prevRows.Scan(&prevID) == nil && prevID != "" {
+							if _, dup := seenAgents[prevID]; !dup {
+								seenAgents[prevID] = struct{}{}
+								rootChain = append(rootChain, prevID)
+								nextQueue = append(nextQueue, prevID)
+							}
+						}
+					}
+					_ = prevRows.Err()
+					_ = prevRows.Close()
+				}
+			}
 		}
-		if !replacesID.Valid || replacesID.String == "" {
-			break
-		}
-		prevID := replacesID.String
-		if _, dup := seenAgents[prevID]; dup {
-			break
-		}
-		seenAgents[prevID] = struct{}{}
-		rootChain = append(rootChain, prevID)
-		curr = prevID
+		queue = nextQueue
 	}
 
 	agentIDs := make([]string, 0, len(rootChain))

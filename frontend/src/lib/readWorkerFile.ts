@@ -282,7 +282,10 @@ export async function readWorkerFileWindow(options: {
     targetLine,
     signal,
   } = options
-  const windowBytes = Math.max(4096, options.windowBytes ?? 256 * 1024)
+  const rawWindowBytes = options.windowBytes ?? 256 * 1024
+  if (!Number.isSafeInteger(rawWindowBytes) || rawWindowBytes <= 0)
+    throw new Error('The file window limit is invalid')
+  const windowBytes = rawWindowBytes
   const safeAround = Math.max(0, Math.floor(aroundByteOffset))
   const safeMatchEnd = Math.max(safeAround, Math.floor(options.matchEndByteOffset ?? safeAround))
   const half = Math.floor(windowBytes / 2)

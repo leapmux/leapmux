@@ -112,7 +112,7 @@ func SearchText(provider Provider, content MessageContent, source leapmuxv1.Mess
 	envType := envelope.envelopeType()
 	switch envType {
 	case contracts.NotificationThreadWrapperType:
-		return normalizeSearchParts(extractNotificationThreadSearchParts(frame))
+		return normalizeSearchParts(extractNotificationThreadSearchParts(provider, frame, content))
 	case contracts.AssembledMessageType:
 		if part, valid := assembledSearchPart(envelope); valid {
 			return normalizeSearchParts([]SearchPart{part})
@@ -244,7 +244,7 @@ func extractArtifactPublicationSearchParts(raw []byte) []SearchPart {
 	return nil
 }
 
-func extractNotificationThreadSearchParts(frame []byte) []SearchPart {
+func extractNotificationThreadSearchParts(provider Provider, frame []byte, content MessageContent) []SearchPart {
 	var wrapper struct {
 		Messages []json.RawMessage `json:"messages"`
 	}
@@ -255,6 +255,14 @@ func extractNotificationThreadSearchParts(frame []byte) []SearchPart {
 	for _, msg := range wrapper.Messages {
 		if part, ok := extractNotificationEntryPart(msg); ok {
 			parts = append(parts, part)
+			continue
+		}
+		if provider != nil {
+			parts = append(parts, provider.SearchText(MessageContent{
+				Original:       msg,
+				AgentSessionID: content.AgentSessionID,
+				Completion:     content.Completion,
+			})...)
 		}
 	}
 	return parts

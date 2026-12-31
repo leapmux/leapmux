@@ -236,6 +236,25 @@ func recencyBonus(tsMs, nowMs int64) float64 {
 // SortHits sorts hits deterministically according to sortMode using
 // globalStats for SEARCH_SORT_BEST.
 func SortHits(hits []*leapmuxv1.SearchHit, sortMode leapmuxv1.SearchSort, globalStats *leapmuxv1.SearchCorpusStats, nowMs int64, activeWorkspaceID string) {
+	sortHitsWithStats(hits, sortMode, func(*leapmuxv1.SearchHit) *leapmuxv1.SearchCorpusStats {
+		return globalStats
+	}, nowMs, activeWorkspaceID)
+}
+
+// SortHitsByDomain sorts hits deterministically according to sortMode, scoring
+// each hit against its own domain's SearchCorpusStats in domainStats so shared
+// vocabularies or differing corpus sizes across domains do not contaminate
+// Distributed BM25 IDF.
+func SortHitsByDomain(hits []*leapmuxv1.SearchHit, sortMode leapmuxv1.SearchSort, domainStats map[leapmuxv1.SearchDomain]*leapmuxv1.SearchCorpusStats, nowMs int64, activeWorkspaceID string) {
+	sortHitsWithStats(hits, sortMode, func(h *leapmuxv1.SearchHit) *leapmuxv1.SearchCorpusStats {
+		if domainStats == nil || h == nil {
+			return nil
+		}
+		return domainStats[h.GetDomain()]
+	}, nowMs, activeWorkspaceID)
+}
+
+func sortHitsWithStats(hits []*leapmuxv1.SearchHit, sortMode leapmuxv1.SearchSort, statsForHit func(*leapmuxv1.SearchHit) *leapmuxv1.SearchCorpusStats, nowMs int64, activeWorkspaceID string) {
 	if len(hits) <= 1 {
 		return
 	}
@@ -245,7 +264,7 @@ func SortHits(hits []*leapmuxv1.SearchHit, sortMode leapmuxv1.SearchSort, global
 	scores := make(map[*leapmuxv1.SearchHit]float64, len(hits))
 	if sortMode == leapmuxv1.SearchSort_SEARCH_SORT_BEST {
 		for _, h := range hits {
-			scores[h] = ScoreHit(h, globalStats, nowMs, activeWorkspaceID)
+			scores[h] = ScoreHit(h, statsForHit(h), nowMs, activeWorkspaceID)
 		}
 	}
 	slices.SortStableFunc(hits, func(a, b *leapmuxv1.SearchHit) int {

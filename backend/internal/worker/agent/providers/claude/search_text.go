@@ -21,6 +21,12 @@ func (claudeProvider) SearchText(message agent.MessageContent) []agent.SearchPar
 		blocks := providerkit.ReadAnthropicSearchBlocks(frame.Message.Content)
 		var parts []agent.SearchPart
 		if len(blocks.ToolUses) > 0 {
+			if plan := claudeExitPlanText(blocks.ToolUses[0]); plan != "" {
+				return []agent.SearchPart{{
+					Field: agent.SearchFieldPlan,
+					Text:  plan,
+				}}
+			}
 			if len(blocks.Texts) > 0 {
 				parts = append(parts, agent.SearchPart{
 					Field: agent.SearchFieldReply,
@@ -74,6 +80,17 @@ func (claudeProvider) SearchText(message agent.MessageContent) []agent.SearchPar
 	default:
 		return nil
 	}
+}
+
+func claudeExitPlanText(tu providerkit.AnthropicToolUse) string {
+	if tu.Name != ToolNameExitPlanMode {
+		return ""
+	}
+	input, ok := providerkit.RawObject(tu.Input)
+	if !ok {
+		return ""
+	}
+	return agent.TrimJavaScriptSpace(providerkit.ObjectString(input, "plan"))
 }
 
 func claudeToolKind(name string) string {

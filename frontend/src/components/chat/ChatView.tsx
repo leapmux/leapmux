@@ -1,5 +1,6 @@
 import type { Component, ParentComponent } from 'solid-js'
 import type { ClassifiedEntry } from './chatEntryCache'
+import type { ChatFindLiveMessage } from './ChatFindBar'
 import type { ChatRowItem } from './chatRowItem'
 import type { SeekOutcome } from './chatSeek'
 import type { MessageBubbleHost } from './MessageBubble'
@@ -81,6 +82,7 @@ import { messageRowChrome } from './messageRowLayout'
 import { expandedUiKeyFor, MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
 import { rowDrawsResult, rowHasRequestRow } from './model/derivations'
 import { createRowReadinessRegistry, useReplacingReadiness } from './renderReadiness'
+import { searchableTextForRow } from './results/rowText'
 import { REQUEST_ROW_EXPAND_KEYS, rowExpandKey } from './results/toolRowState'
 import { agentRegistryTitle } from './results/tools/agent'
 import { dispatchParts } from './results/tools/index'
@@ -554,6 +556,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const [activeSearchMatchSeq, setActiveSearchMatchSeq] = createSignal<bigint | undefined>(undefined)
   const [activeFindQuery, setActiveFindQuery] = createSignal('')
   const [activeFindOpts, setActiveFindOpts] = createSignal<FindMatcherOptions>({})
+  const [findHighlightTick, setFindHighlightTick] = createSignal(0)
   const autoExpandedByFind = new Map<string, Set<MessageUiKey>>()
 
   const restoreAutoExpandedByFind = (): void => {
@@ -574,10 +577,13 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     if (partId && partId.includes('prompt')) {
       keysToExpand.push(MESSAGE_UI_KEY.AGENT_PROMPT)
     }
+    const defaultCtx = { expandAgentThoughts: prefs.expandAgentThoughts() }
+    let expandedAny = false
     for (const key of keysToExpand) {
-      const current = getMessageUiBool(messageId, key)
-      if (current === false || current === undefined) {
+      const effective = getMessageUiBool(messageId, key) ?? messageUiDefault(key, defaultCtx)
+      if (!effective) {
         setMessageUiBool(messageId, key, true)
+        expandedAny = true
         let set = autoExpandedByFind.get(messageId)
         if (!set) {
           set = new Set<MessageUiKey>()
@@ -585,6 +591,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         }
         set.add(key)
       }
+    }
+    if (expandedAny) {
+      setFindHighlightTick(t => t + 1)
     }
   }
 
@@ -605,26 +614,6 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     restoreAutoExpandedByFind()
     clearChatSearchHighlights(chatInstanceID, listEl)
   }
-
-  createEffect(() => {
-    const q = activeFindQuery()
-    const seq = activeSearchMatchSeq()
-    const opts = activeFindOpts()
-    const _msgs = props.messages
-    const container = scrollEl()
-    if (!q || !container) {
-      clearChatSearchHighlights(chatInstanceID, container)
-      return
-    }
-    const rafId = requestAnimationFrame(() => {
-      applyChatSearchHighlights(chatInstanceID, container, {
-        query: q,
-        options: opts,
-        activeSeq: seq,
-      })
-    })
-    onCleanup(() => cancelAnimationFrame(rafId))
-  })
 
   onCleanup(() => {
     clearChatSearchHighlights(chatInstanceID, listEl)
@@ -1198,6 +1187,30 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     const all = admittedEntries()
     const r = virt.range()
     return all.slice(r.start, r.end)
+  })
+
+  // Re-apply CSS highlights whenever query/options/active match change, when
+  // virtualized rows mount via virt.range(), or after jumps/auto-expansions settle.
+  createEffect(() => {
+    const q = activeFindQuery()
+    const seq = activeSearchMatchSeq()
+    const opts = activeFindOpts()
+    const _msgs = props.messages
+    const _range = virt.range()
+    const _tick = findHighlightTick()
+    const container = scrollEl()
+    if (!q || !container) {
+      clearChatSearchHighlights(chatInstanceID, container)
+      return
+    }
+    const rafId = requestAnimationFrame(() => {
+      applyChatSearchHighlights(chatInstanceID, container, {
+        query: q,
+        options: opts,
+        activeSeq: seq,
+      })
+    })
+    onCleanup(() => cancelAnimationFrame(rafId))
   })
 
   // The rows at the two ends of the live text selection, as ids, or null when an end lies outside
@@ -1798,6 +1811,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         if (query !== undefined) {
           setActiveFindQuery(query)
         }
+        setFindHighlightTick(t => t + 1)
         if (outcome !== 'failed')
           return 'found'
         return loadedRows.exactId?.(seq) === messageId
@@ -1905,13 +1919,36 @@ export const ChatView: Component<ChatViewProps> = (props) => {
             workerId={props.artifactWorkerId!}
             agentId={props.agentId!}
             initialQuery={findInitialQuery()}
-            liveMessages={() => props.messages.map(m => ({
-              seq: m.seq,
-              id: m.id,
-              text: typeof m.replyText === 'string' && m.replyText.length > 0
-                ? m.replyText
-                : new TextDecoder().decode(m.content),
-            }))}
+            liveMessages={() => {
+              const resolver = props.messageContext
+              const out: ChatFindLiveMessage[] = []
+              for (const entry of visibleEntries()) {
+                const identity = messageSpanIdentity(entry.message)
+                const request = resolver?.request(identity)
+                const row = extractedRow(cachedChatRow({
+                  renderCache: renderCacheStore.forRow(renderKeyForEntry(entry)),
+                  spanId: entry.message.spanId,
+                  spanType: entry.message.spanType,
+                  sources: {
+                    request: () => request?.resolved,
+                    role: () => entry.freshness.role,
+                    visibleRows: () => ({
+                      request: requestRowDrawn(identity),
+                    }),
+                  },
+                }, entry.message.agentProvider, entry.resolved, entry.category, entry.message.completion))
+                const text = searchableTextForRow(row)
+                  || (typeof entry.message.replyText === 'string' ? entry.message.replyText : '')
+                if (text) {
+                  out.push({
+                    seq: entry.message.seq,
+                    id: entry.message.id,
+                    text,
+                  })
+                }
+              }
+              return out
+            }}
             onMatchesChange={(seqs, activeSeq, q, opts) => {
               setSearchMatchSeqs(seqs)
               setActiveSearchMatchSeq(activeSeq)
@@ -1923,7 +1960,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               setActiveFindQuery(q)
               setActiveFindOpts(opts)
               autoExpandMessageForFind(match.messageId, match.partId)
-              void timeline.navigator.jumpTo(match.seq)
+              void Promise.resolve(timeline.navigator.jumpTo(match.seq)).finally(() => {
+                setFindHighlightTick(t => t + 1)
+              })
             }}
             onClose={closeFind}
           />

@@ -28,6 +28,9 @@ type searchTextCase struct {
 	Supplemental   json.RawMessage          `json:"supplemental,omitempty"`
 	AgentSessionID string                   `json:"agent_session_id,omitempty"`
 	AssembledKind  string                   `json:"assembled_kind,omitempty"`
+	Completion     string                   `json:"completion,omitempty"`
+	SpanID         string                   `json:"span_id,omitempty"`
+	SpanType       string                   `json:"span_type,omitempty"`
 	Parts          []searchTextExpectedPart `json:"parts"`
 }
 
@@ -69,6 +72,7 @@ func RunSearchTextConformance(t *testing.T, registration agent.Registration) {
 			content, err := agent.DecodeMessageSupplement(tc.Content, tc.Supplemental)
 			require.NoError(t, err)
 			content.AgentSessionID = tc.AgentSessionID
+			content.Completion = completionToken(tc.Completion)
 			source := messageSourceToken(tc.Source)
 			got := agent.SearchText(registration.Plugin, content, source)
 			actual := make([]searchTextExpectedPart, 0, len(got))
@@ -101,5 +105,22 @@ func messageSourceToken(token string) leapmuxv1.MessageSource {
 		return leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX
 	default:
 		panic("unknown message source " + token)
+	}
+}
+
+func completionToken(token string) agent.MessageCompletion {
+	switch token {
+	case "":
+		return ""
+	case string(agent.MessageCompletionComplete):
+		return agent.MessageCompletionComplete
+	case string(agent.MessageCompletionInterrupted):
+		return agent.MessageCompletionInterrupted
+	case string(agent.MessageCompletionError):
+		return agent.MessageCompletionError
+	case string(agent.MessageCompletionFinished):
+		return agent.MessageCompletionFinished
+	default:
+		panic("unknown message completion " + token)
 	}
 }

@@ -56,3 +56,20 @@ func TestParse_Conformance(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_EmptyQuotedFilterEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	negated := query.Parse(`-workspace:"" token`)
+	assert.Empty(t, negated.Error)
+	assert.Empty(t, negated.Filters)
+	assert.Equal(t, &query.Node{Kind: query.NodeTerm, Value: "token"}, negated.Expr)
+	assert.Equal(t, []string{"token"}, negated.PositiveTerms)
+	assert.True(t, negated.HasPositive)
+
+	adjacent := query.Parse(`workspace:""path:foo.go`)
+	assert.Empty(t, adjacent.Error)
+	assert.Equal(t, []query.Filter{{Key: "path", Value: "foo.go"}}, adjacent.Filters)
+	assert.Nil(t, adjacent.Expr)
+	assert.False(t, adjacent.HasPositive)
+}

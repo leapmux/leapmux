@@ -104,83 +104,14 @@ func (svc *Service) handleSearchAgentMessages(parentCtx context.Context, caller 
 	}
 
 	// Fast path: when docindex is indexed and ready for this owner, narrow
-	// candidates via FTS5 + pending-row merge and verify each hit against
-	// reply-only searchableMessageText so legacy reply-only semantics stay exact.
-	if !r.GetRegex() && svc.Search != nil && svc.Search.Docs != nil && svc.Search.OwnerMatches(caller.UserID) {
-		snap := svc.Search.Docs.Status(ctx)
-		if snap.BackfillComplete && !snap.Paused {
-			var provs []leapmuxv1.AgentProvider
-			if r.GetProvider() != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
-				provs = []leapmuxv1.AgentProvider{r.GetProvider()}
-			}
-			var sinceMs int64
-			if hasSince {
-				sinceMs = since.UnixMilli()
-			}
-			if idxRes, idxErr := svc.Search.Docs.Search(ctx, docindex.SearchOptions{
-				Domains:       []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
-				Parsed:        searchquery.Parse(query),
-				ParentIDs:     r.GetAgentIds(),
-				Providers:     provs,
-				IncludeHidden: true,
-				SinceMs:       sinceMs,
-				Limit:         max(limit*4, 128),
-			}); idxErr == nil && !idxRes.Approximate {
-				agents, listErr := svc.listSearchableAgents(ctx, r.GetAgentIds(), r.GetProvider())
-				if listErr == nil {
-					agentByID := make(map[string]db.ListOpenAgentsForSearchRow, len(agents))
-					for _, a := range agents {
-						agentByID[a.ID] = a
-					}
-					var idxHits []*leapmuxv1.AgentMessageSearchHit
-					for _, cand := range idxRes.Candidates {
-						ag, ok := agentByID[cand.ParentID]
-						if !ok {
-							continue
-						}
-						vm, loaded := svc.loadAuthoritativeMessage(ctx, cand.SourceID)
-						if !loaded {
-							continue
-						}
-						if hasSince && !vm.msg.CreatedAt.IsZero() && vm.msg.CreatedAt.Before(since) {
-							continue
-						}
-						searchable := svc.searchableMessageText(&vm.msg, ag.AgentProvider)
-						if searchable == "" {
-							continue
-						}
-						start, matched := findMatch(searchable)
-						if !matched {
-							continue
-						}
-						createdAt := ""
-						if !vm.msg.CreatedAt.IsZero() {
-							createdAt = timefmt.Format(vm.msg.CreatedAt.Time)
-						}
-						idxHits = append(idxHits, &leapmuxv1.AgentMessageSearchHit{
-							AgentId:    ag.ID,
-							AgentTitle: ag.Title,
-							Provider:   ag.AgentProvider,
-							Seq:        vm.msg.Seq,
-							Source:     vm.msg.Source,
-							Snippet:    buildSearchSnippet(searchable, start),
-							CreatedAt:  createdAt,
-						})
-					}
-					sortAgentSearchHits(idxHits)
-					trunc := false
-					if len(idxHits) > limit {
-						idxHits = idxHits[:limit]
-						trunc = true
-					}
-					sendProtoResponse(sender, &leapmuxv1.SearchAgentMessagesResponse{
-						Hits:      idxHits,
-						Truncated: trunc,
-					})
-					return
-				}
-			}
-		}
+	// candidates via FTS5 + pending-row merge under ownerMu.RLock and verify each
+	// hit against reply-only searchableMessageText so legacy reply-only semantics stay exact.
+	if idxHits, trunc, ok := svc.trySearchAgentMessagesFastPath(ctx, caller, r, query, hasSince, since, limit, findMatch); ok {
+		sendProtoResponse(sender, &leapmuxv1.SearchAgentMessagesResponse{
+			Hits:      idxHits,
+			Truncated: trunc,
+		})
+		return
 	}
 
 	agents, err := svc.listSearchableAgents(ctx, r.GetAgentIds(), r.GetProvider())
@@ -324,6 +255,114 @@ func sortAgentSearchHits(hits []*leapmuxv1.AgentMessageSearchHit) {
 		}
 		return hits[i].GetSeq() > hits[j].GetSeq()
 	})
+}
+
+func (svc *Service) trySearchAgentMessagesFastPath(
+	ctx context.Context,
+	caller channel.Caller,
+	r *leapmuxv1.SearchAgentMessagesRequest,
+	rawQuery string,
+	hasSince bool,
+	since time.Time,
+	limit int,
+	findMatch func(string) (int, bool),
+) ([]*leapmuxv1.AgentMessageSearchHit, bool, bool) {
+	if r.GetRegex() || svc.Search == nil || svc.Search.Docs == nil {
+		return nil, false, false
+	}
+	parsed := searchquery.ParsedQuery{
+		Raw: rawQuery,
+		Expr: &searchquery.Node{
+			Kind:  searchquery.NodeRegex,
+			Value: regexp.QuoteMeta(rawQuery),
+		},
+		PositiveTerms: []string{rawQuery},
+		HasPositive:   true,
+	}
+
+	svc.Search.ownerMu.RLock()
+	defer svc.Search.ownerMu.RUnlock()
+	if svc.Search.owner.IsZero() || !svc.Search.owner.MatchesUser(caller.UserID) {
+		return nil, false, false
+	}
+	snap := svc.Search.Docs.Status(ctx)
+	if !snap.BackfillComplete || snap.Paused || snap.State != leapmuxv1.SearchIndexState_SEARCH_INDEX_STATE_READY {
+		return nil, false, false
+	}
+
+	var provs []leapmuxv1.AgentProvider
+	if r.GetProvider() != leapmuxv1.AgentProvider_AGENT_PROVIDER_UNSPECIFIED {
+		provs = []leapmuxv1.AgentProvider{r.GetProvider()}
+	}
+	var sinceMs int64
+	if hasSince {
+		sinceMs = since.UnixMilli()
+	}
+	optsLimit := max(limit*4, 128)
+	candidateCap := max(optsLimit*4, 128)
+	idxRes, idxErr := svc.Search.Docs.Search(ctx, docindex.SearchOptions{
+		Domains:         []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
+		Parsed:          parsed,
+		ParentIDs:       r.GetAgentIds(),
+		Providers:       provs,
+		IncludeArchived: true,
+		IncludeHidden:   true,
+		SinceMs:         sinceMs,
+		Limit:           optsLimit,
+	})
+	if idxErr != nil || idxRes.Approximate || idxRes.IndexWarming || len(idxRes.Candidates) >= candidateCap {
+		return nil, false, false
+	}
+	agents, listErr := svc.listSearchableAgents(ctx, r.GetAgentIds(), r.GetProvider())
+	if listErr != nil {
+		return nil, false, false
+	}
+	agentByID := make(map[string]db.ListOpenAgentsForSearchRow, len(agents))
+	for _, a := range agents {
+		agentByID[a.ID] = a
+	}
+	var idxHits []*leapmuxv1.AgentMessageSearchHit
+	for _, cand := range idxRes.Candidates {
+		ag, ok := agentByID[cand.ParentID]
+		if !ok {
+			continue
+		}
+		vm, loaded := svc.loadAuthoritativeMessage(ctx, cand.SourceID)
+		if !loaded {
+			continue
+		}
+		if hasSince && !vm.msg.CreatedAt.IsZero() && vm.msg.CreatedAt.Before(since) {
+			continue
+		}
+		searchable := svc.searchableMessageText(&vm.msg, ag.AgentProvider)
+		if searchable == "" {
+			continue
+		}
+		start, matched := findMatch(searchable)
+		if !matched {
+			continue
+		}
+		createdAt := ""
+		if !vm.msg.CreatedAt.IsZero() {
+			createdAt = timefmt.Format(vm.msg.CreatedAt.Time)
+		}
+		idxHits = append(idxHits, &leapmuxv1.AgentMessageSearchHit{
+			AgentId:    ag.ID,
+			AgentTitle: ag.Title,
+			Provider:   ag.AgentProvider,
+			Seq:        vm.msg.Seq,
+			Source:     vm.msg.Source,
+			Snippet:    buildSearchSnippet(searchable, start),
+			CreatedAt:  createdAt,
+		})
+	}
+	sortAgentSearchHits(idxHits)
+	trunc := false
+	if len(idxHits) > limit {
+		idxHits = idxHits[:limit]
+		trunc = true
+	}
+	return idxHits, trunc, true
 }
 
 func (svc *Service) listSearchableAgents(ctx context.Context, agentIDs []string, provider leapmuxv1.AgentProvider) ([]db.ListOpenAgentsForSearchRow, error) {

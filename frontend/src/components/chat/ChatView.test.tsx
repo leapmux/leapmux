@@ -8030,4 +8030,191 @@ describe('chat view virtualized with stubbed deps', () => {
       rows.forEach(row => expect(row.getAttribute('data-span-columns')).toBe('2'))
     })
   })
+
+  describe('ChatView in-chat Find', () => {
+    beforeEach(() => {
+      mockState.mockDeps = true
+    })
+
+    it('preserves thinking blocks expanded by default when Chat Find closes', async () => {
+      let api!: ChatScrollApi
+      const thinkingMsg = create(AgentChatMessageSchema, {
+        id: 'm-think',
+        seq: 1n,
+        source: MessageSource.AGENT,
+        agentProvider: AgentProvider.CLAUDE_CODE,
+        contentCompression: ContentCompression.NONE,
+        content: new TextEncoder().encode(JSON.stringify({
+          type: 'assistant',
+          message: {
+            role: 'assistant',
+            content: [{ type: 'thinking', thinking: 'default expanded thought' }],
+          },
+        })),
+      })
+
+      render(() => (
+        <PreferencesProvider>
+          <ChatView
+            messages={[thinkingMsg]}
+            artifactWorkerId="w1"
+            agentId="ag-1"
+            onScrollApiReady={(a) => { api = a }}
+          />
+        </PreferencesProvider>
+      ))
+      admitRows()
+      ;(mockState.scrollStub as Record<string, unknown>).jumpToLoadedMessage = vi.fn(async () => 'moved')
+
+      const host = bubbleHostState.byId.get('m-think')!
+      expect(host).toBeDefined()
+      // No per-message override yet; effective state follows expandAgentThoughts (true by default).
+      expect(host.getMessageUiState?.(MESSAGE_UI_KEY.THINKING)).toBeUndefined()
+
+      api.openFind?.('thought')
+      await api.revealSearchMatch?.(1n, 'm-think', '', 'thought')
+
+      // Closing Find must NOT forcibly write false to THINKING when it was already expanded by default.
+      fireEvent.click(screen.getByTestId('chat-find-close'))
+      expect(host.getMessageUiState?.(MESSAGE_UI_KEY.THINKING)).not.toBe(false)
+    })
+
+    it('does not match raw provider JSON keys in ChatFindBar liveMessages', async () => {
+      const workerSearchMod = await import('~/api/workerSearch')
+      const { bufferStreamHandle } = await import('~/api/streamBuffer')
+      const { SearchStreamEndSchema, SearchStreamEventSchema } = await import('~/generated/proto/leapmux/v1/search_pb')
+      const streamSpy = vi.spyOn(workerSearchMod, 'streamSearchTranscripts').mockImplementation(async () => {
+        let msgCb: ((e: unknown) => void) | null = null
+        let endCb: (() => void) | null = null
+        const buffered = bufferStreamHandle({
+          onMessage: (cb) => { msgCb = cb },
+          onEnd: (cb) => { endCb = cb },
+          onError: () => {},
+        })
+        queueMicrotask(() => {
+          msgCb?.(create(SearchStreamEventSchema, {
+            event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) },
+          }))
+          endCb?.()
+        })
+        return {
+          onEvent: buffered.onEvent as never,
+          onEnd: buffered.onEnd,
+          onError: buffered.onError,
+          cancel: () => {},
+        }
+      })
+
+      try {
+        let api!: ChatScrollApi
+        const rawJsonMsg = create(AgentChatMessageSchema, {
+          id: 'm-json',
+          seq: 1n,
+          source: MessageSource.USER,
+          agentProvider: AgentProvider.CLAUDE_CODE,
+          contentCompression: ContentCompression.NONE,
+          content: new TextEncoder().encode(JSON.stringify({
+            content: 'hello human text',
+            internal_provider_secret_key: 'should_not_match_raw_json',
+          })),
+        })
+
+        render(() => (
+          <PreferencesProvider>
+            <ChatView
+              messages={[rawJsonMsg]}
+              artifactWorkerId="w1"
+              agentId="ag-1"
+              onScrollApiReady={(a) => { api = a }}
+            />
+          </PreferencesProvider>
+        ))
+        admitRows()
+
+        api.openFind?.('internal_provider_secret_key')
+        await waitFor(() => {
+          expect(streamSpy).toHaveBeenCalledTimes(1)
+        })
+        await Promise.resolve()
+        expect(screen.getByTestId('chat-find-count').textContent).toBe('0 / 0')
+
+        // Visible user text still matches in liveMessages.
+        fireEvent.input(screen.getByTestId('chat-find-input'), { target: { value: 'hello human text' } })
+        await waitFor(() => {
+          expect(streamSpy).toHaveBeenCalledTimes(2)
+          expect(screen.getByTestId('chat-find-count').textContent).toBe('1 / 1')
+        })
+      }
+      finally {
+        streamSpy.mockRestore()
+      }
+    })
+
+    it('re-applies chat search highlights when virt.range() mounts new virtualized rows', async () => {
+      const workerSearchMod = await import('~/api/workerSearch')
+      const { bufferStreamHandle } = await import('~/api/streamBuffer')
+      const { SearchStreamEndSchema, SearchStreamEventSchema } = await import('~/generated/proto/leapmux/v1/search_pb')
+      const streamSpy = vi.spyOn(workerSearchMod, 'streamSearchTranscripts').mockImplementation(async () => {
+        let msgCb: ((e: unknown) => void) | null = null
+        let endCb: (() => void) | null = null
+        const buffered = bufferStreamHandle({
+          onMessage: (cb) => { msgCb = cb },
+          onEnd: (cb) => { endCb = cb },
+          onError: () => {},
+        })
+        queueMicrotask(() => {
+          msgCb?.(create(SearchStreamEventSchema, {
+            event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) },
+          }))
+          endCb?.()
+        })
+        return {
+          onEvent: buffered.onEvent as never,
+          onEnd: buffered.onEnd,
+          onError: buffered.onError,
+          cancel: () => {},
+        }
+      })
+      const highlightMod = await import('./chatSearchHighlight')
+      const applySpy = vi.spyOn(highlightMod, 'applyChatSearchHighlights')
+      let api!: ChatScrollApi
+      const msgs = [
+        { ...makeMessage('assistant', 'first needle row', 'm1'), seq: 1n },
+        { ...makeMessage('assistant', 'second needle row', 'm2'), seq: 2n },
+      ]
+
+      try {
+        render(() => (
+          <PreferencesProvider>
+            <ChatView
+              messages={msgs}
+              artifactWorkerId="w1"
+              agentId="ag-1"
+              onScrollApiReady={(a) => { api = a }}
+            />
+          </PreferencesProvider>
+        ))
+        admitRows()
+
+        api.openFind?.('needle')
+        await waitFor(() => {
+          expect(streamSpy).toHaveBeenCalledTimes(1)
+          expect(applySpy).toHaveBeenCalled()
+        })
+        // Let any pending rAF settle before measuring scroll-triggered re-highlight.
+        await new Promise(resolve => setTimeout(resolve, 40))
+        const callsBeforeScroll = applySpy.mock.calls.length
+
+        // Simulate virtualizer scrolling to mount a new slice within already-loaded messages.
+        virtualizerState.setRange?.({ start: 1, end: 2 })
+        await waitFor(() => {
+          expect(applySpy.mock.calls.length).toBeGreaterThan(callsBeforeScroll)
+        }, { timeout: 300 })
+      }
+      finally {
+        applySpy.mockRestore()
+        streamSpy.mockRestore()
+      }
+    })
+  })
 })

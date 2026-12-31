@@ -339,7 +339,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
   let activeAbort: AbortController | null = null
   let debounceTimer: ReturnType<typeof setTimeout> | null = null
   const domainCursors = new Map<SearchDomain, string>()
-  let lastGlobalStats: SearchCorpusStats | undefined
+  const domainGlobalStats = new Map<SearchDomain, SearchCorpusStats>()
 
   const parsedQuery = createMemo(() => parseSearchQuery(rawQuery()))
   const groupedResults = createMemo(() => groupHitsByDomain(hits(), 3))
@@ -501,7 +501,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
         setCoverage(EMPTY_COVERAGE)
       })
       domainCursors.clear()
-      lastGlobalStats = undefined
+      domainGlobalStats.clear()
       return
     }
     if (parsed.error && !literalMode()) {
@@ -513,7 +513,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     if (!appendPage) {
       cancelActiveSearch()
       domainCursors.clear()
-      lastGlobalStats = undefined
+      domainGlobalStats.clear()
       recordRecentQuery(q)
     }
     else {
@@ -549,7 +549,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     const existingHits: SearchHit[] = appendPage ? [...hits()] : []
     const seenHitIds = new Set(existingHits.map(h => h.hitId))
     const collectedHits: SearchHit[] = [...existingHits]
-    const corpusStatsList: SearchCorpusStats[] = lastGlobalStats ? [lastGlobalStats] : []
+    const liveDomainStats = new Map<SearchDomain, SearchCorpusStats>(domainGlobalStats)
 
     const queriedSet = new Set<string>()
     const completedSet = new Set<string>()
@@ -565,8 +565,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
     const publishState = (finalPass: boolean): void => {
       if (runGen !== generation)
         return
-      const mergedStats = corpusStatsList.length > 0 ? mergeCorpusStats(corpusStatsList) : lastGlobalStats
-      const ranked = sortHits(collectedHits, effectiveSort, mergedStats, Date.now(), ctx.activeWorkspaceId)
+      const ranked = sortHits(collectedHits, effectiveSort, liveDomainStats, Date.now(), ctx.activeWorkspaceId)
       const nextSelected = resolveStableSelectedHitId(ranked, selectedHitId())
       batch(() => {
         setHits(ranked)
@@ -612,7 +611,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
       for (const wid of workers) queriedSet.add(wid)
 
       let workerCursors: Record<string, string> = {}
-      let domainGlobalStats: SearchCorpusStats | undefined
+      let frozenDomainStats: SearchCorpusStats | undefined
 
       if (appendPage) {
         const rawCur = domainCursors.get(domain)
@@ -621,7 +620,11 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
         try {
           const decoded = decodeCompositeCursor(rawCur)
           workerCursors = decoded.workerCursors
-          domainGlobalStats = decoded.globalStats
+          frozenDomainStats = decoded.globalStats ?? domainGlobalStats.get(domain)
+          if (frozenDomainStats) {
+            domainGlobalStats.set(domain, frozenDomainStats)
+            liveDomainStats.set(domain, frozenDomainStats)
+          }
         }
         catch {
           return
@@ -651,9 +654,9 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
           return
         const merged = mergeCorpusStats(statsResults)
         if (merged.docCount > 0n) {
-          domainGlobalStats = merged
-          corpusStatsList.push(merged)
-          lastGlobalStats = mergeCorpusStats(corpusStatsList)
+          frozenDomainStats = merged
+          domainGlobalStats.set(domain, merged)
+          liveDomainStats.set(domain, merged)
         }
       }
 
@@ -667,7 +670,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
         try {
           const common = buildBaseCommon({
             cursor,
-            ...(domainGlobalStats ? { globalCorpusStats: domainGlobalStats } : {}),
+            ...(frozenDomainStats ? { globalCorpusStats: frozenDomainStats } : {}),
           })
           const result = await collectSearchStream(
             openDomainStream(domain, wid, common, ctx, parsed, abortCtrl.signal),
@@ -695,9 +698,9 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
           if (runGen !== generation)
             return
           completedSet.add(wid)
-          if (result.end?.corpusStats) {
+          if (!frozenDomainStats && result.end?.corpusStats) {
             domainStatsPerWorker.push(result.end.corpusStats)
-            corpusStatsList.push(result.end.corpusStats)
+            liveDomainStats.set(domain, mergeCorpusStats(domainStatsPerWorker))
           }
           if (result.end?.approximate)
             anyApproximate = true
@@ -723,9 +726,13 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
 
       if (runGen !== generation)
         return
-      const frozenStats = domainGlobalStats ?? (domainStatsPerWorker.length > 0 ? mergeCorpusStats(domainStatsPerWorker) : undefined)
+      const finalDomainStats = frozenDomainStats ?? (domainStatsPerWorker.length > 0 ? mergeCorpusStats(domainStatsPerWorker) : undefined)
+      if (finalDomainStats) {
+        domainGlobalStats.set(domain, finalDomainStats)
+        liveDomainStats.set(domain, finalDomainStats)
+      }
       if (Object.keys(nextWorkerCursors).length > 0) {
-        domainCursors.set(domain, encodeCompositeCursor(nextWorkerCursors, frozenStats))
+        domainCursors.set(domain, encodeCompositeCursor(nextWorkerCursors, finalDomainStats))
       }
       else {
         domainCursors.delete(domain)
@@ -736,9 +743,6 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
       await Promise.all(domains.map(runDomain))
       if (runGen !== generation)
         return
-      if (corpusStatsList.length > 0) {
-        lastGlobalStats = mergeCorpusStats(corpusStatsList)
-      }
       publishState(true)
     }
     finally {
@@ -918,7 +922,7 @@ export function createSearchStore(options: CreateSearchStoreOptions = {}) {
   const clearInMemoryState = (): void => {
     cancelActiveSearch()
     domainCursors.clear()
-    lastGlobalStats = undefined
+    domainGlobalStats.clear()
     batch(() => {
       setDialogOpen(false)
       setDockedOpen(false)

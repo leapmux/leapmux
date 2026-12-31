@@ -3,7 +3,7 @@ title: "搜尋"
 description: "在所有機器上搜尋聊天、程式碼、artifact、共享記憶、審查評論草稿與自動化，或在任何已開啟的分頁中尋找文字。"
 type: docs
 weight: 15
-source_blob: 595e25e86f92ba7434de8b0e065964c7b2cdfa2b
+source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
 ---
 
 LeapMux 會在每個 Worker 上為您的聊天、工作空間程式碼、artifact、共享記憶、審查評論草稿與自動化建立索引。本頁說明如何開啟全域搜尋、將搜尋面板停靠在 tile 旁、在單一分頁中尋找文字、撰寫查詢篩選條件，以及管理本機索引。
@@ -19,7 +19,7 @@ LeapMux 會在每個 Worker 上為您的聊天、工作空間程式碼、artifac
 
 **Global Search** 預設的搜尋範圍為 **This workspace**。將範圍切換器改為 **Everywhere**，即可跨所有工作空間與在線上的 Worker 進行搜尋。
 
-- 使用分類分頁（**All**、**Chats**、**Code**、**Artifacts**、**Memory**、**Reviews**、**Automations**），只顯示單一類型的結果。**Chats** 包含已開啟分頁先前容錯移轉的嘗試記錄（標示為 **Earlier attempt**），**Reviews** 則會比對檔案、差異、引用內容、artifact、聊天與附件檔案名稱中的評論草稿。
+- 使用分類分頁（**All**、**Chats**、**Files**、**Artifacts**、**Memory**、**Reviews**、**Automations**），只顯示單一類型的結果。**Chats** 包含已開啟分頁先前容錯移轉的嘗試記錄（標示為 **Earlier attempt**），**Reviews** 則會比對檔案、差異、引用內容、artifact、聊天與附件檔案名稱中的評論草稿。
 - 透過範圍切換器旁的選單，依 Worker 篩選結果，或在 **Best Match** 與 **Newest** 排序之間切換。
 - 使用 `↑` 與 `↓` 在結果之間移動，並在預覽窗格中查看內容。
 - 按 `Enter` 開啟選取的結果。按 `⌘Enter` / `Ctrl+Enter`，或按一下 **Dock Search**，即可將結果移至 tile 旁的停靠面板中。
@@ -30,7 +30,7 @@ LeapMux 會在每個 Worker 上為您的聊天、工作空間程式碼、artifac
 
 - 拖曳停靠面板旁的分隔線，即可調整其大小。
 - 按一下 **Previous** 與 **Next**（或按 `Shift+F4` 與 `F4`），即可依序瀏覽結果，同時在清單旁保持目前的檔案、聊天或 artifact 開啟。
-- 按 `Esc` 或按一下 **Close**，即可隱藏停靠面板。
+- 按一下 **Close**，即可隱藏停靠面板。
 
 ## 在單一分頁中尋找 {#find-inside-one-tab}
 
@@ -51,16 +51,15 @@ LeapMux 會在每個 Worker 上為您的聊天、工作空間程式碼、artifac
 | --- | --- | --- |
 | `"..."` | `"connection refused"` | 完全相符的片語 |
 | `-term` | `oauth -mock` | 排除包含 `term` 的項目 |
-| `in:` | `in:chat`、`in:code`、`in:artifact` | 單一類別（`chat`、`code`、`artifact`、`memory`、`review`、`automation`） |
+| `type:` | `type:chat`、`type:code`、`type:artifact` | 單一類別（`chat`、`code`、`artifact`、`memory`、`review`、`automation`） |
+| `in:` / `part:` | `in:tool_output`、`part:prompt` | 聊天對話記錄中的特定部分（`prompt`、`reply`、`thinking`、`plan`、`tool_call`、`tool_output`、`error`、`notification`） |
 | `is:closed` | `retryDelay is:closed` | 包含在 7 天保留期間內仍留存的已關閉代理程式對話記錄 |
 | `is:archived` | `migration is:archived` | 包含已封存的工作空間與分頁 |
 | `versions:all` | `design versions:all` | 搜尋 artifact 的所有歷史版本，而非僅限最新版本 |
-| `provider:` | `provider:claude` | 來自單一程式開發代理程式的聊天 |
-| `path:` | `path:backend/internal/` | 位於該路徑前綴下的檔案或審查評論 |
-| `ext:` | `ext:go` | 具有該副檔名的檔案 |
-| `worker:` | `worker:mac-studio` | 來自單一 Worker 的結果 |
+| `path:` | `path:backend/internal/` | 符合該路徑或 glob 模式的檔案 |
+| `lang:` | `lang:go` | 以該程式語言撰寫的檔案 |
 
-含有一般冒號的字詞（例如 `http://localhost:4327` 或 `std::vector`）會維持為字面搜尋詞。
+若要將結果限定在單一 Worker，請使用範圍切換器旁的 **All Workers** 選單。含有一般冒號的字詞（例如 `http://localhost:4327` 或 `std::vector`）會維持為字面搜尋詞。
 
 ### 多語言與程式碼搜尋 {#multilingual-and-code-search}
 

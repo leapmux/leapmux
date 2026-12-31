@@ -145,6 +145,43 @@
       },
       "positive_terms": ["연결", "오류", "数据库"],
       "has_positive": true
+    },
+    {
+      "name": "contradictory positive and negated filters",
+      "input": "is:closed -is:closed type:chat -type:chat token",
+      "filters": [
+        { "key": "is", "value": "closed" },
+        { "key": "is", "value": "closed", "negated": true },
+        { "key": "type", "value": "chat" },
+        { "key": "type", "value": "chat", "negated": true }
+      ],
+      "expr": { "kind": "term", "value": "token" },
+      "positive_terms": ["token"],
+      "has_positive": true
+    },
+    {
+      "name": "unclosed empty quoted filter at end of query",
+      "input": "workspace:\"",
+      "filters": [],
+      "expr": null,
+      "positive_terms": [],
+      "has_positive": false
+    },
+    {
+      "name": "empty quoted filter at end of query",
+      "input": "path:\"\"",
+      "filters": [],
+      "expr": null,
+      "positive_terms": [],
+      "has_positive": false
+    },
+    {
+      "name": "empty quoted filter followed by term",
+      "input": "workspace:\"\" token",
+      "filters": [],
+      "expr": { "kind": "term", "value": "token" },
+      "positive_terms": ["token"],
+      "has_positive": true
     }
   ]
 }

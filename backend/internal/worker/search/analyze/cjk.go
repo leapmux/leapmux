@@ -14,6 +14,9 @@ func emitCJKTokens(run string, isHangul bool) []string {
 	if n == 1 {
 		return []string{cleaned}
 	}
+	if isHangul && n == 2 {
+		return []string{cleaned}
+	}
 	out := make([]string, 0, n+1)
 	if isHangul {
 		// Always emit the full Hangul word intact so exact words like "고양이"

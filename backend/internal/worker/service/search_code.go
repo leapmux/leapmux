@@ -59,7 +59,7 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 			roots = append(roots, pathutil.Canonicalize(resolved))
 		}
 	} else {
-		roots = svc.discoverWorkerCodeRoots(stream.ctx, caller.UserID.String())
+		roots = svc.discoverWorkerCodeRoots(stream.ctx, caller.UserID.String(), useIndex)
 	}
 
 	if common.GetStatsOnly() {
@@ -182,7 +182,7 @@ func (svc *Service) handleSearchCode(parentCtx context.Context, caller channel.C
 //  2. checkout_pin_payloads for owner
 //  3. Indexed worktrees in search-code.db MINUS any worktree appearing ONLY in
 //     archived tab_locations (workspace_archived = 1) and NOT in active tabs/pins.
-func (svc *Service) discoverWorkerCodeRoots(ctx context.Context, owner string) []string {
+func (svc *Service) discoverWorkerCodeRoots(ctx context.Context, owner string, useIndex bool) []string {
 	activeRoots := make(map[string]struct{})
 	archivedRoots := make(map[string]struct{})
 	var ordered []string
@@ -244,8 +244,9 @@ func (svc *Service) discoverWorkerCodeRoots(ctx context.Context, owner string) [
 		}
 	}
 
-	// 3. Previously indexed worktrees not exclusively archived.
-	if svc.Search != nil && svc.Search.Code != nil {
+	// 3. Previously indexed worktrees not exclusively archived (only when the
+	// caller holds ownerMu.RLock and owns svc.Search).
+	if useIndex && svc.Search != nil && svc.Search.Code != nil {
 		for _, wt := range svc.Search.Code.ListIndexedWorktrees(ctx) {
 			canon := pathutil.Canonicalize(wt)
 			if _, ok := activeRoots[canon]; ok {

@@ -230,6 +230,8 @@ func TestRunAgentSearch_EmptyHitsAcrossWorkers(t *testing.T) {
 		assert.Equal(t, "nothing-here", data["query"])
 		assert.Equal(t, []any{}, data["hits"])
 		assert.Nil(t, data["truncated"])
+		cov := data["coverage"].(map[string]any)
+		assert.Equal(t, true, cov["complete"])
 		assert.Equal(t, int32(1), dispA.calls.Load())
 		assert.Equal(t, int32(1), dispB.calls.Load())
 
@@ -312,8 +314,14 @@ func TestRunAgentSearch_MultiWorkerFailurePriorityAndPartialWarning(t *testing.T
 		jsonOut := runControl(t, "agent", "search", "recovered", "--hub", h.url).Data(t)
 		assert.NotEmpty(t, jsonOut["warnings"], "--json mode must preserve unreachable Worker warnings")
 		cov := jsonOut["coverage"].(map[string]any)
+		assert.Equal(t, false, cov["complete"])
 		assert.Equal(t, float64(1), cov["workers_failed"])
 		assert.Equal(t, float64(1), cov["workers_succeeded"])
+
+		// --require-complete must exit 7 when a Worker fails.
+		reqFail := runControl(t, "agent", "search", "recovered", "--require-complete", "--hub", h.url)
+		reqFail.requireFailure(t, cli.CodeUnavailable)
+		assert.Equal(t, cli.ExitUnavailable, reqFail.Code)
 	})
 }
 
@@ -350,4 +358,41 @@ func TestRunAgentSearch_EmitsCLIAliasProvider(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, hits, 1)
 	assert.Equal(t, "claude-code", hits[0].(map[string]any)["provider"])
+}
+
+func TestRunAgentSearch_VC7_OfflineWorkerCoverageAndRequireComplete(t *testing.T) {
+	agID := fullTestID("ag-online-hit")
+	dispOnline := &searchTestDispatcher{
+		hits: []*leapmuxv1.AgentMessageSearchHit{{
+			AgentId:    agID,
+			AgentTitle: "Online Agent",
+			Provider:   leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			Seq:        5,
+			Source:     leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+			Snippet:    "online hit",
+			CreatedAt:  "2026-11-23T12:00:00Z",
+		}},
+	}
+	hub := &recordingHub{
+		workers: []*leapmuxv1.Worker{
+			{Id: "worker-online", Online: true},
+			{Id: "worker-offline", Online: false},
+		},
+	}
+	h := startHubChannelHarness(t, hub, dispOnline)
+	mountWorkerSearchDispatcher(h, "worker-online", dispOnline)
+
+	// Without --require-complete: returns hits from online Worker plus coverage.complete=false and offline_workers.
+	data := runControl(t, "agent", "search", "online", "--hub", h.url).Data(t)
+	require.Len(t, data["hits"].([]any), 1)
+	cov, ok := data["coverage"].(map[string]any)
+	require.True(t, ok, "coverage must be populated")
+	assert.Equal(t, false, cov["complete"])
+	assert.Equal(t, []any{"worker-offline"}, cov["offline_workers"])
+	assert.NotEmpty(t, data["warnings"])
+
+	// With --require-complete: fails with CodeUnavailable (exit code 7).
+	req := runControl(t, "agent", "search", "online", "--require-complete", "--hub", h.url)
+	req.requireFailure(t, cli.CodeUnavailable)
+	assert.Equal(t, cli.ExitUnavailable, req.Code)
 }

@@ -110,3 +110,35 @@ func TestAnalyze_StemAllFiltersHashesAndLongTokens(t *testing.T) {
 	require.NotEmpty(t, stems)
 	assert.Equal(t, stem.English("connecting"), stem.English("connected"))
 }
+
+func TestAnalyze_EmptyAndEdgeCases(t *testing.T) {
+	t.Parallel()
+
+	assert.Empty(t, analyze.AnalyzeText(""))
+	assert.Empty(t, analyze.Tokenize(""))
+	assert.Empty(t, analyze.TokenizeQuery(""))
+	assert.Empty(t, analyze.AnalyzeText("   \t\n  "))
+	assert.Empty(t, analyze.Tokenize("!!!---///"))
+	assert.Empty(t, analyze.TokenizeQuery("!!!---///"))
+	assert.Equal(t, "hello world", analyze.AnalyzeText("Hello\xffWorld"))
+}
+
+func TestAnalyze_TokenizeQueryParityAndNoHangulDuplicates(t *testing.T) {
+	t.Parallel()
+
+	// VB-1: French elision, Portuguese clitic stripping, and German umlaut alternatives.
+	assert.Equal(t, []string{"erreur"}, analyze.TokenizeQuery("l'erreur"))
+	assert.Equal(t, []string{"conectar"}, analyze.TokenizeQuery("conectar-se"))
+	assert.Equal(t, []string{"prufen"}, analyze.TokenizeQuery("prüfen"))
+	assert.Equal(t, []string{"strasse"}, analyze.TokenizeQuery("Straße"))
+	assert.Equal(t, []string{"pruefen"}, analyze.QueryTermAlternatives("prüfen"))
+	assert.Empty(t, analyze.QueryTermAlternatives("plain"))
+	assert.Empty(t, analyze.QueryTermAlternatives(""))
+	assert.Equal(t, [][]string{{"prufen", "pruefen"}, {"error"}}, analyze.TokenizeQueryWithAlternatives("prüfen error"))
+	assert.Equal(t, [][]string{{"erreur"}, {"reseau"}}, analyze.TokenizeQueryWithAlternatives("l'erreur réseau"))
+	assert.Equal(t, [][]string{{"conectar"}, {"servidor"}}, analyze.TokenizeQueryWithAlternatives("conectar-se servidor"))
+
+	// VB-2: 2-rune Hangul words must not be emitted twice.
+	assert.Equal(t, []string{"연결"}, analyze.Tokenize("연결"))
+	assert.Equal(t, []string{"데이터", "데이", "이터", "오류"}, analyze.Tokenize("데이터 오류"))
+}

@@ -1549,5 +1549,75 @@ describe('ReadResultView', () => {
         scroller.remove()
       }
     })
+
+    it('stamps and clears data-gutter-line-num on non-1-based windows 45380..45440 and elision rows and anchors resolveGutterElement', async () => {
+      await ensureHighlightsWasm()
+      await ensurePierreSurfaceLoaded()
+      const windowLines: NumberedFileLine[] = Array.from({ length: 61 }, (_, i) => ({
+        num: 45_380 + i,
+        text: `const line_${45_380 + i} = ${i}`,
+      }))
+      const [lines, setLines] = createSignal<NumberedFileLine[]>(windowLines)
+      const [selected, setSelected] = createSignal<LineRange | null>(null)
+      let latestAnchorRect: (() => DOMRect | null) | undefined
+      const onUserSelectLines = vi.fn((range: LineRange | null, anchorRect: () => DOMRect | null) => {
+        setSelected(range)
+        latestAnchorRect = anchorRect
+      })
+
+      const paints = holdPierrePostRender()
+      const view = render(() => (
+        <ReadResultView
+          lines={lines()}
+          filePath="retry_large.ts"
+          selectableLines={true}
+          selectedLines={selected()}
+          onUserSelectLines={onUserSelectLines}
+        />
+      ))
+      await settleWorkerReplies()
+
+      // Plain gutter cells stamp data-gutter-line-num on non-1-based lines 45380..45440.
+      const plainGutter45400 = view.container.querySelector<HTMLElement>('[data-gutter][data-gutter-line-num="45400"]')!
+      expect(plainGutter45400).not.toBeNull()
+      plainGutter45400.getBoundingClientRect = () => new DOMRect(10, 420, 48, 20)
+      fireEvent.click(plainGutter45400)
+      expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 45_400, endLine: 45_400 }, expect.any(Function))
+      expect(latestAnchorRect?.()).toMatchObject({ left: 10, top: 420, width: 48, height: 20 })
+
+      // Release Pierre: Shadow DOM [data-column-number] stamps data-gutter-line-num for 45380..45440
+      // and resolveGutterElement resolves the exact Shadow DOM gutter cell for line 45400.
+      paints.release()
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(view.container.querySelector('[data-plain-read-grid]')).toBeNull()
+        expect(queryComposed(view.container, '[data-column-number][data-gutter-line-num="45400"]')).not.toBeNull()
+      })
+      const shadowGutters = queryAllComposed(view.container, '[data-column-number]')
+      expect(shadowGutters).toHaveLength(61)
+      expect(shadowGutters[0]!.getAttribute('data-gutter-line-num')).toBe('45380')
+      expect(shadowGutters.at(-1)!.getAttribute('data-gutter-line-num')).toBe('45440')
+
+      const shadowGutter45400 = queryComposed(view.container, '[data-column-number][data-gutter-line-num="45400"]') as HTMLElement
+      shadowGutter45400.getBoundingClientRect = () => new DOMRect(16, 512, 52, 20)
+      expect(latestAnchorRect?.()).toMatchObject({ left: 16, top: 512, width: 52, height: 20 })
+
+      // Transition to a shorter slice containing an elision row (line.num === null) so recycled
+      // Pierre DOM rows exercise both the line.num === null and line === undefined cleanup branches.
+      setLines([
+        { num: 45_399, text: 'const before = 1' },
+        { num: null, text: '…' },
+        { num: 45_410, text: 'const after = 2' },
+      ])
+      await settleWorkerReplies()
+      await waitFor(() => {
+        const updated = queryAllComposed(view.container, '[data-column-number]')
+        expect(updated.map(el => el.getAttribute('data-gutter-line-num'))).toEqual(['45399', null, '45410'])
+      })
+      const updatedGutters = queryAllComposed(view.container, '[data-column-number]')
+      expect(updatedGutters[1]!.hasAttribute('data-gutter-line-num')).toBe(false)
+      expect(updatedGutters[1]!.hasAttribute('data-elision-row')).toBe(true)
+      view.unmount()
+    })
   })
 })

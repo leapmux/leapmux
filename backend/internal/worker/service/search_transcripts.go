@@ -16,7 +16,6 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
-	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 )
 
@@ -28,11 +27,12 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 	}
 	defer stream.Close()
 
-	parsed := query.Parse(common.GetRawQuery())
-	if parsed.Error != "" {
-		stream.SendError(codes.InvalidArgument, parsed.Error)
+	plan, planErr := buildSearchQueryPlan(common)
+	if planErr != nil {
+		stream.SendError(codes.InvalidArgument, planErr.Error())
 		return
 	}
+	parsed := plan.parsed
 	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
 	if err != nil {
 		stream.SendError(codes.InvalidArgument, err.Error())
@@ -68,9 +68,8 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 		}
 	}
 
-	opts := docindex.SearchOptions{
+	opts := plan.docindexOptions(docindex.SearchOptions{
 		Domains:         []leapmuxv1.SearchDocDomain{leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_CHAT},
-		Parsed:          parsed,
 		WorkspaceID:     r.GetWorkspaceId(),
 		ParentIDs:       r.GetAgentIds(),
 		Providers:       r.GetProviders(),
@@ -81,7 +80,7 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 		BeforeMs:        beforeMs,
 		Limit:           max(offset+limit*4, 256),
 		StatsOnly:       common.GetStatsOnly(),
-	}
+	})
 
 	var (
 		cands        []docindex.Candidate
@@ -103,7 +102,7 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 	} else {
 		// Fallback direct worker.db scan when search engine is not attached (e.g. minimal unit tests).
 		var fbErr error
-		cands, corpusStats, fbErr = svc.fallbackTranscriptCandidates(stream.ctx, opts)
+		cands, corpusStats, fbErr = svc.fallbackTranscriptCandidates(stream.ctx, opts, plan)
 		if fbErr != nil {
 			stream.SendError(codes.Internal, "transcript search failed")
 			return
@@ -121,13 +120,11 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 	}
 
 	// Verify EVERY candidate against current authoritative worker.db rows & visibility.
-	queryTerms := parsed.PositiveTerms
-	caseSensitive := resolveCaseSensitive(common.GetCaseMode(), common.GetRawQuery())
 	nowMs := svc.Clock.Now().UnixMilli()
 
 	// MATCH_LOCATIONS mode: return all matching (seq, part_id, part_field) locations for in-chat Find.
 	if common.GetResultMode() == leapmuxv1.SearchResultMode_SEARCH_RESULT_MODE_MATCH_LOCATIONS {
-		locs := svc.verifyTranscriptMatchLocations(stream.ctx, cands, r, parsed, partFilter, roleFilter, queryTerms, caseSensitive, snippetChars)
+		locs := svc.verifyTranscriptMatchLocations(stream.ctx, cands, r, plan, partFilter, roleFilter, snippetChars)
 		if !stream.SendMatchLocations(locs) {
 			return
 		}
@@ -141,7 +138,7 @@ func (svc *Service) handleSearchTranscripts(parentCtx context.Context, caller ch
 		return
 	}
 
-	hits := svc.verifyTranscriptHits(stream.ctx, cands, r, parsed, partFilter, roleFilter, queryTerms, caseSensitive, snippetChars, common.GetActiveWorkspaceId())
+	hits := svc.verifyTranscriptHits(stream.ctx, cands, r, plan, partFilter, roleFilter, snippetChars, common.GetActiveWorkspaceId())
 	rankStats := common.GetGlobalCorpusStats()
 	if rankStats == nil {
 		rankStats = corpusStats
@@ -185,6 +182,7 @@ type verifiedMessageContext struct {
 	closed              bool
 	isHistoricalAttempt bool
 	liveAgentID         string
+	agentCreatedAt      string
 	parts               []agent.SearchPart
 }
 
@@ -193,16 +191,17 @@ func (svc *Service) loadAuthoritativeMessage(ctx context.Context, messageID stri
 		return nil, false
 	}
 	var m db.Message
-	var createdAtStr string
 	var completionNull sql.NullInt32
 	err := svc.DB.QueryRowContext(ctx, `
-		SELECT id, agent_id, seq, agent_session_id, source, content, content_compression,
+		SELECT id, agent_id, artifact_original_message_id, artifact_original_agent_id,
+		       seq, agent_session_id, source, content, content_compression,
 		       supplemental_content, supplemental_content_compression, supplemental_revision,
 		       completion, created_at
 		FROM messages WHERE id = ?`, messageID).Scan(
-		&m.ID, &m.AgentID, &m.Seq, &m.AgentSessionID, &m.Source, &m.Content, &m.ContentCompression,
+		&m.ID, &m.AgentID, &m.ArtifactOriginalMessageID, &m.ArtifactOriginalAgentID,
+		&m.Seq, &m.AgentSessionID, &m.Source, &m.Content, &m.ContentCompression,
 		&m.SupplementalContent, &m.SupplementalContentCompression, &m.SupplementalRevision,
-		&completionNull, &createdAtStr)
+		&completionNull, &m.CreatedAt)
 	if err != nil {
 		return nil, false
 	}
@@ -211,7 +210,7 @@ func (svc *Service) loadAuthoritativeMessage(ctx context.Context, messageID stri
 		m.Completion = &c
 	}
 
-	rootID, wsID, title, prov, archived, closed, isHistorical, liveAgentID, ok := svc.resolveAuthoritativeAgent(ctx, m.AgentID)
+	rootID, wsID, title, prov, archived, closed, isHistorical, liveAgentID, agentCreatedAt, ok := svc.resolveAuthoritativeAgent(ctx, m.AgentID)
 	if !ok {
 		return nil, false
 	}
@@ -251,14 +250,16 @@ func (svc *Service) loadAuthoritativeMessage(ctx context.Context, messageID stri
 		closed:              closed,
 		isHistoricalAttempt: isHistorical,
 		liveAgentID:         liveAgentID,
+		agentCreatedAt:      agentCreatedAt,
 		parts:               parts,
 	}, true
 }
 
-func (svc *Service) resolveAuthoritativeAgent(ctx context.Context, agentID string) (rootID, wsID, title string, prov leapmuxv1.AgentProvider, archived, closed, isHistoricalAttempt bool, liveAgentID string, ok bool) {
+func (svc *Service) resolveAuthoritativeAgent(ctx context.Context, agentID string) (rootID, wsID, title string, prov leapmuxv1.AgentProvider, archived, closed, isHistoricalAttempt bool, liveAgentID, agentCreatedAt string, ok bool) {
 	curr := agentID
 	var firstTitle string
 	var firstProv leapmuxv1.AgentProvider
+	var firstCreatedAt string
 	for depth := range 16 {
 		var (
 			parentID     sql.NullString
@@ -269,12 +270,13 @@ func (svc *Service) resolveAuthoritativeAgent(ctx context.Context, agentID strin
 			rowArch      int
 			closedAt     sql.NullString
 			replacedByID sql.NullString
+			rowCreatedAt string
 		)
 		err := svc.DB.QueryRowContext(ctx, `
-			SELECT parent_agent_id, workspace_id, title, plan_title, agent_provider, workspace_archived, closed_at, replaced_by_agent_id
-			FROM agents WHERE id = ?`, curr).Scan(&parentID, &rowWS, &rowTitle, &planTitle, &rowProv, &rowArch, &closedAt, &replacedByID)
+			SELECT parent_agent_id, workspace_id, title, plan_title, agent_provider, workspace_archived, closed_at, replaced_by_agent_id, created_at
+			FROM agents WHERE id = ?`, curr).Scan(&parentID, &rowWS, &rowTitle, &planTitle, &rowProv, &rowArch, &closedAt, &replacedByID, &rowCreatedAt)
 		if err != nil {
-			return "", "", "", 0, false, false, false, "", false
+			return "", "", "", 0, false, false, false, "", "", false
 		}
 		if depth == 0 {
 			firstTitle = strings.TrimSpace(rowTitle)
@@ -282,6 +284,7 @@ func (svc *Service) resolveAuthoritativeAgent(ctx context.Context, agentID strin
 				firstTitle = strings.TrimSpace(planTitle)
 			}
 			firstProv = leapmuxv1.AgentProvider(rowProv)
+			firstCreatedAt = rowCreatedAt
 		}
 		if !parentID.Valid || parentID.String == "" {
 			effTitle := firstTitle
@@ -338,26 +341,33 @@ func (svc *Service) resolveAuthoritativeAgent(ctx context.Context, agentID strin
 					nextID = succReplacedBy.String
 				}
 			}
-			return curr, effWS, effTitle, firstProv, effArchived, effClosed, hist, liveID, true
+			return curr, effWS, effTitle, firstProv, effArchived, effClosed, hist, liveID, firstCreatedAt, true
 		}
 		curr = parentID.String
 	}
-	return "", "", "", 0, false, false, false, "", false
+	return "", "", "", 0, false, false, false, "", "", false
+}
+
+type transcriptHitEntry struct {
+	hit            *leapmuxv1.SearchHit
+	origKey        string
+	isClone        bool
+	agentCreatedAt string
 }
 
 func (svc *Service) verifyTranscriptHits(
 	ctx context.Context,
 	cands []docindex.Candidate,
 	r *leapmuxv1.SearchTranscriptsRequest,
-	parsed query.ParsedQuery,
+	plan searchQueryPlan,
 	partFilter map[string]struct{},
 	roleFilter string,
-	queryTerms []string,
-	caseSensitive bool,
 	snippetChars int,
 	activeWorkspaceID string,
 ) []*leapmuxv1.SearchHit {
-	hits := make([]*leapmuxv1.SearchHit, 0, len(cands))
+	parsed := plan.parsed
+	queryTerms := parsed.PositiveTerms
+	entries := make([]transcriptHitEntry, 0, len(cands))
 	for _, c := range cands {
 		if ctx.Err() != nil {
 			break
@@ -369,13 +379,13 @@ func (svc *Service) verifyTranscriptHits(
 		if !transcriptVisibilityMatches(vm, r, roleFilter) {
 			continue
 		}
-		matchedPart, matchedCount, ok := selectBestMatchingPart(vm.parts, vm.title, partFilter, parsed, caseSensitive)
+		matchedPart, matchedCount, ok := selectBestMatchingPart(vm.parts, vm.title, partFilter, plan)
 		if !ok {
 			continue
 		}
 
 		// Compute authoritative snippet & UTF-8 byte offsets.
-		segs, startByte, endByte := docindex.BuildVerifiedSnippet(matchedPart.Text, queryTerms, snippetChars, caseSensitive)
+		segs, startByte, endByte := plan.buildSnippet(matchedPart.Text, snippetChars)
 		fullText := vm.title + "\n" + matchedPart.Text
 		tfMap := docindex.CountTermFreqs(fullText, queryTerms)
 		termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
@@ -386,7 +396,7 @@ func (svc *Service) verifyTranscriptHits(
 		if matchedPart.Field == agent.SearchFieldThinking || matchedPart.Field == agent.SearchFieldToolOutput || matchedPart.Field == agent.SearchFieldToolCall {
 			fieldMask = rank.FieldMaskAuxiliary
 		}
-		if parsed.Expr != nil && docindex.MatchesExpression(vm.title, parsed.Expr, caseSensitive) {
+		if parsed.Expr != nil && plan.matches(vm.title) {
 			fieldMask |= rank.FieldMaskTitle
 		}
 		exactPhrase := false
@@ -394,18 +404,23 @@ func (svc *Service) verifyTranscriptHits(
 			exactPhrase = true
 		}
 
+		tsMs := c.UpdatedAtMs
+		if tsMs == 0 && !vm.msg.CreatedAt.IsZero() {
+			tsMs = vm.msg.CreatedAt.UnixMilli()
+		}
+
 		title := vm.title
 		if title == "" {
 			title = vm.agentID
 		}
-		hits = append(hits, &leapmuxv1.SearchHit{
+		hit := &leapmuxv1.SearchHit{
 			Domain:             leapmuxv1.SearchDomain_SEARCH_DOMAIN_CHAT,
 			HitId:              fmt.Sprintf("chat:%s:%d:%s", vm.agentID, vm.msg.Seq, matchedPart.PartID),
 			WorkerId:           svc.WorkerID,
 			Title:              title,
 			Subtitle:           fmt.Sprintf("#%d · %s", vm.msg.Seq, matchedPart.Field),
 			Snippet:            segs,
-			TimestampMs:        c.UpdatedAtMs,
+			TimestampMs:        tsMs,
 			TotalMatchesInItem: matchedCount,
 			IsArchived:         vm.archived,
 			IsClosed:           vm.closed,
@@ -438,20 +453,93 @@ func (svc *Service) verifyTranscriptHits(
 					LiveAgentId:         vm.liveAgentID,
 				},
 			},
+		}
+
+		origMsgID := vm.msg.ArtifactOriginalMessageID
+		origAgentID := vm.msg.ArtifactOriginalAgentID
+		isClone := origMsgID != ""
+		if !isClone {
+			origMsgID = vm.msg.ID
+			origAgentID = vm.msg.AgentID
+		}
+		entries = append(entries, transcriptHitEntry{
+			hit:            hit,
+			origKey:        origAgentID + "\x00" + origMsgID,
+			isClone:        isClone,
+			agentCreatedAt: vm.agentCreatedAt,
 		})
 	}
+	if r.GetIncludeSuperseded() {
+		hits := make([]*leapmuxv1.SearchHit, len(entries))
+		for i, e := range entries {
+			hits[i] = e.hit
+		}
+		return hits
+	}
+	return collapseSupersededTranscriptHits(entries)
+}
+
+func collapseSupersededTranscriptHits(entries []transcriptHitEntry) []*leapmuxv1.SearchHit {
+	type group struct {
+		best  transcriptHitEntry
+		count int
+	}
+	groups := make(map[string]*group, len(entries))
+	order := make([]string, 0, len(entries))
+	for _, e := range entries {
+		g, ok := groups[e.origKey]
+		if !ok {
+			groups[e.origKey] = &group{best: e, count: 1}
+			order = append(order, e.origKey)
+			continue
+		}
+		g.count++
+		if isBetterCanonicalTranscriptCopy(e, g.best) {
+			g.best = e
+		}
+	}
+	hits := make([]*leapmuxv1.SearchHit, 0, len(order))
+	for _, key := range order {
+		g := groups[key]
+		if g.count == 2 {
+			g.best.hit.DuplicateSummary = "Also in 1 earlier copy"
+		} else if g.count > 2 {
+			g.best.hit.DuplicateSummary = fmt.Sprintf("Also in %d copies", g.count-1)
+		}
+		hits = append(hits, g.best.hit)
+	}
 	return hits
+}
+
+func isBetterCanonicalTranscriptCopy(a, b transcriptHitEntry) bool {
+	if a.hit.GetIsClosed() != b.hit.GetIsClosed() {
+		return !a.hit.GetIsClosed()
+	}
+	if a.hit.GetChat().GetIsHistoricalAttempt() != b.hit.GetChat().GetIsHistoricalAttempt() {
+		return !a.hit.GetChat().GetIsHistoricalAttempt()
+	}
+	if a.hit.GetIsArchived() != b.hit.GetIsArchived() {
+		return !a.hit.GetIsArchived()
+	}
+	if a.hit.GetTimestampMs() != b.hit.GetTimestampMs() {
+		return a.hit.GetTimestampMs() > b.hit.GetTimestampMs()
+	}
+	if a.agentCreatedAt != b.agentCreatedAt {
+		return a.agentCreatedAt > b.agentCreatedAt
+	}
+	if a.isClone != b.isClone {
+		return a.isClone
+	}
+	return a.hit.GetHitId() > b.hit.GetHitId()
 }
 
 func (svc *Service) verifyTranscriptMatchLocations(
 	ctx context.Context,
 	cands []docindex.Candidate,
 	r *leapmuxv1.SearchTranscriptsRequest,
-	parsed query.ParsedQuery,
+	plan searchQueryPlan,
 	partFilter map[string]struct{},
 	roleFilter string,
-	queryTerms []string,
-	caseSensitive bool,
 	snippetChars int,
 ) []*leapmuxv1.SearchMatchLocation {
 	var locs []*leapmuxv1.SearchMatchLocation
@@ -469,17 +557,17 @@ func (svc *Service) verifyTranscriptMatchLocations(
 					continue
 				}
 			}
-			if parsed.Expr != nil && !docindex.MatchesExpression(p.Text, parsed.Expr, caseSensitive) {
+			if plan.parsed.Expr != nil && !plan.matches(p.Text) {
 				continue
 			}
-			segs, _, _ := docindex.BuildVerifiedSnippet(p.Text, queryTerms, min(snippetChars, 140), caseSensitive)
+			segs, _, _ := plan.buildSnippet(p.Text, min(snippetChars, 140))
 			locs = append(locs, &leapmuxv1.SearchMatchLocation{
 				AgentId:    vm.agentID,
 				Seq:        vm.msg.Seq,
 				MessageId:  vm.msg.ID,
 				PartId:     p.PartID,
 				PartField:  p.Field,
-				MatchCount: countLiteralOccurrences(p.Text, queryTerms, caseSensitive),
+				MatchCount: plan.countMatches(p.Text),
 				Preview:    segs,
 			})
 		}
@@ -523,7 +611,7 @@ func transcriptVisibilityMatches(vm *verifiedMessageContext, r *leapmuxv1.Search
 	return true
 }
 
-func selectBestMatchingPart(parts []agent.SearchPart, title string, partFilter map[string]struct{}, parsed query.ParsedQuery, caseSensitive bool) (agent.SearchPart, uint32, bool) {
+func selectBestMatchingPart(parts []agent.SearchPart, title string, partFilter map[string]struct{}, plan searchQueryPlan) (agent.SearchPart, uint32, bool) {
 	var best agent.SearchPart
 	var total uint32
 	found := false
@@ -533,7 +621,7 @@ func selectBestMatchingPart(parts []agent.SearchPart, title string, partFilter m
 				continue
 			}
 		}
-		if parsed.Expr == nil || docindex.MatchesExpression(p.Text, parsed.Expr, caseSensitive) {
+		if plan.parsed.Expr == nil || plan.matches(p.Text) {
 			total++
 			if !found {
 				best = p
@@ -545,7 +633,7 @@ func selectBestMatchingPart(parts []agent.SearchPart, title string, partFilter m
 		return best, total, true
 	}
 	// If the title matched and no part filter excluded it, return the first eligible part.
-	if parsed.Expr != nil && len(partFilter) == 0 && docindex.MatchesExpression(title, parsed.Expr, caseSensitive) && len(parts) > 0 {
+	if plan.parsed.Expr != nil && len(partFilter) == 0 && plan.matches(title) && len(parts) > 0 {
 		return parts[0], 1, true
 	}
 	return agent.SearchPart{}, 0, false
@@ -576,7 +664,7 @@ func countLiteralOccurrences(text string, terms []string, caseSensitive bool) ui
 	return total
 }
 
-func (svc *Service) fallbackTranscriptCandidates(ctx context.Context, opts docindex.SearchOptions) ([]docindex.Candidate, *leapmuxv1.SearchCorpusStats, error) {
+func (svc *Service) fallbackTranscriptCandidates(ctx context.Context, opts docindex.SearchOptions, plan searchQueryPlan) ([]docindex.Candidate, *leapmuxv1.SearchCorpusStats, error) {
 	stats := &leapmuxv1.SearchCorpusStats{}
 	if svc.DB == nil {
 		return nil, stats, nil
@@ -605,7 +693,7 @@ func (svc *Service) fallbackTranscriptCandidates(ctx context.Context, opts docin
 		}
 		tokLen := uint32(len(analyze.Tokenize(combined.String())))
 		stats.TotalTokenLen += uint64(tokLen)
-		if opts.Parsed.Expr != nil && !docindex.MatchesExpression(combined.String(), opts.Parsed.Expr, false) {
+		if plan.parsed.Expr != nil && !plan.matches(combined.String()) {
 			continue
 		}
 		out = append(out, docindex.Candidate{

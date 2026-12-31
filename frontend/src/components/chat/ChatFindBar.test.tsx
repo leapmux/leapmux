@@ -115,6 +115,7 @@ describe('ChatFindBar', () => {
     fireEvent.input(input, { target: { value: '연' } })
     await Promise.resolve()
     expect(streamFn).not.toHaveBeenCalled()
+    expect(getByTestId('chat-find-count').textContent).toBe('')
 
     fireEvent.compositionEnd(input, { target: { value: '연결' } })
     await waitFor(() => {

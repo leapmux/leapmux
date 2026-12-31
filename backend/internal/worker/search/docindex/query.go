@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"slices"
 	"strings"
 	"sync"
@@ -110,7 +111,7 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 	}
 
 	seen := make(map[string]Candidate)
-	if len(queryTerms) == 0 && opts.Parsed.Expr == nil {
+	if opts.Parsed.Expr == nil {
 		// Filter-only search: return newest matching rows directly from search_docs.
 		cands, err := s.queryFilterOnly(ctx, r, opts, fetchLimit)
 		if err != nil {
@@ -120,9 +121,21 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 			seen[c.SourceID] = c
 		}
 	} else {
-		// Tier 1 / Tier 2: exact normalized FTS5 match
-		if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 1); ftsExpr != "" {
-			cands, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 1, fetchLimit, useCommonWindowCap)
+		// Tier 1 / Tier 2: exact normalized FTS5 match.
+		tier1Expr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 1)
+		if tier1Expr == "" {
+			// Expression cannot be narrowed safely via FTS5 (e.g., alternation/short-literal
+			// regex or purely negative query); fall back to bounded metadata-filtered scan
+			// for authoritative verification.
+			cands, err := s.queryFilterOnly(ctx, r, opts, fetchLimit)
+			if err != nil {
+				return res, err
+			}
+			for _, c := range cands {
+				seen[c.SourceID] = c
+			}
+		} else {
+			cands, err := s.runFTSQuery(ctx, r, opts, tier1Expr, 1, fetchLimit, useCommonWindowCap)
 			if err != nil {
 				return res, err
 			}
@@ -131,31 +144,31 @@ func (s *Store) Search(ctx context.Context, opts SearchOptions) (SearchResult, e
 					seen[c.SourceID] = c
 				}
 			}
-		}
-		// Tier 3: stems + Korean particle alternatives + Chinese SC<->TC folding
-		if len(seen) < limit {
-			if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 3); ftsExpr != "" {
-				cands, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 3, fetchLimit, useCommonWindowCap)
-				if err != nil {
-					return res, fmt.Errorf("tier 3 query %q: %w", ftsExpr, err)
-				}
-				for _, c := range cands {
-					if _, ok := seen[c.SourceID]; !ok {
-						seen[c.SourceID] = c
+			// Tier 3: stems + Korean particle alternatives + Chinese SC<->TC folding
+			if len(seen) < limit {
+				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 3); ftsExpr != "" && ftsExpr != tier1Expr {
+					cands, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 3, fetchLimit, useCommonWindowCap)
+					if err != nil {
+						return res, fmt.Errorf("tier 3 query %q: %w", ftsExpr, err)
+					}
+					for _, c := range cands {
+						if _, ok := seen[c.SourceID]; !ok {
+							seen[c.SourceID] = c
+						}
 					}
 				}
 			}
-		}
-		// Tier 4: checked-compound trigrams from search_vocab_tri (for terms len >= 5)
-		if len(seen) < limit {
-			if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 4); ftsExpr != "" {
-				cands, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 4, fetchLimit, useCommonWindowCap)
-				if err != nil {
-					return res, fmt.Errorf("tier 4 query %q: %w", ftsExpr, err)
-				}
-				for _, c := range cands {
-					if _, ok := seen[c.SourceID]; !ok {
-						seen[c.SourceID] = c
+			// Tier 4: checked-compound trigrams from search_vocab_tri (for terms len >= 5)
+			if len(seen) < limit {
+				if ftsExpr := buildFTSQuery(ctx, r, s.vocabCache, opts.Parsed.Expr, 4); ftsExpr != "" && ftsExpr != tier1Expr {
+					cands, err := s.runFTSQuery(ctx, r, opts, ftsExpr, 4, fetchLimit, useCommonWindowCap)
+					if err != nil {
+						return res, fmt.Errorf("tier 4 query %q: %w", ftsExpr, err)
+					}
+					for _, c := range cands {
+						if _, ok := seen[c.SourceID]; !ok {
+							seen[c.SourceID] = c
+						}
 					}
 				}
 			}
@@ -501,8 +514,20 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 		var pos, neg []string
 		for _, ch := range node.Children {
 			if ch.Kind == query.NodeNot && len(ch.Children) == 1 {
-				if sub := buildFTSQuery(ctx, r, cache, ch.Children[0], 1); sub != "" {
-					neg = append(neg, sub)
+				inner := ch.Children[0]
+				switch inner.Kind {
+				case query.NodePhrase:
+					// Use adjacent phrase match in FTS5 NOT so non-adjacent occurrences are
+					// never falsely excluded; authoritative MatchesExpression enforces exactness.
+					if toks := analyze.TokenizeQuery(inner.Value); len(toks) > 0 {
+						neg = append(neg, quoteFTSPhrase(toks))
+					}
+				case query.NodeRegex:
+					// Regex FTS narrowing is a superset; leave negated regex to MatchesExpression.
+				default:
+					if sub := buildFTSQuery(ctx, r, cache, inner, 1); sub != "" {
+						neg = append(neg, sub)
+					}
 				}
 				continue
 			}
@@ -522,9 +547,13 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 	case query.NodeOr:
 		var parts []string
 		for _, ch := range node.Children {
-			if sub := buildFTSQuery(ctx, r, cache, ch, tier); sub != "" {
-				parts = append(parts, "("+sub+")")
+			sub := buildFTSQuery(ctx, r, cache, ch, tier)
+			if sub == "" {
+				// Any branch that cannot be narrowed in FTS5 forces the whole OR
+				// expression to fall back to bounded metadata scan rather than drop hits.
+				return ""
 			}
+			parts = append(parts, "("+sub+")")
 		}
 		return strings.Join(parts, " OR ")
 
@@ -532,21 +561,54 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 		return ""
 
 	case query.NodePhrase:
-		toks := analyze.TokenizeQuery(node.Value)
-		if len(toks) == 0 {
-			return ""
+		// Index-time expansions (camelCase parts, German umlaut dual forms, CJK/Hangul
+		// bigrams) sit inline in search_fts, so FTS5 adjacent phrase queries miss valid
+		// phrases. Match tokens with AND (including query alternatives) in FTS5 and enforce
+		// strict ordered/contiguous phrase adjacency in MatchesExpression.
+		primary := buildGroupsANDExpr(analyze.TokenizeQueryWithAlternatives(node.Value))
+		if tier < 3 {
+			return primary
 		}
-		return quoteFTSPhrase(toks)
+		var branches []string
+		seenBranches := map[string]struct{}{}
+		addBranch := func(expr string) {
+			if expr == "" {
+				return
+			}
+			if _, ok := seenBranches[expr]; ok {
+				return
+			}
+			seenBranches[expr] = struct{}{}
+			branches = append(branches, "("+expr+")")
+		}
+		addBranch(primary)
+		for _, variant := range analyze.ChineseScriptVariants(node.Value) {
+			addBranch(buildGroupsANDExpr(analyze.TokenizeQueryWithAlternatives(variant)))
+		}
+		if len(branches) <= 1 {
+			return primary
+		}
+		return strings.Join(branches, " OR ")
 
 	case query.NodeTerm:
 		buildTokensExpr := func(raw string, expandTier int) string {
-			toks := analyze.TokenizeQuery(raw)
-			if len(toks) == 0 {
+			groups := analyze.TokenizeQueryWithAlternatives(raw)
+			if len(groups) == 0 {
 				return ""
 			}
 			var subExprs []string
-			for _, tok := range toks {
-				expanded := expandTermForTier(ctx, r, cache, tok, expandTier)
+			for _, grp := range groups {
+				seenTok := make(map[string]struct{}, len(grp))
+				var expanded []string
+				for _, tok := range grp {
+					for _, e := range expandTermForTier(ctx, r, cache, tok, expandTier) {
+						if _, dup := seenTok[e]; dup {
+							continue
+						}
+						seenTok[e] = struct{}{}
+						expanded = append(expanded, e)
+					}
+				}
 				if len(expanded) == 1 {
 					subExprs = append(subExprs, quoteFTSToken(expanded[0]))
 				} else if len(expanded) > 1 {
@@ -596,21 +658,28 @@ func buildFTSQuery(ctx context.Context, r *sql.DB, cache *termLRU, node *query.N
 		return strings.Join(branches, " OR ")
 
 	case query.NodeRegex:
-		// Extract literal alphanumeric runs >= 3 chars from regex to narrow FTS candidates;
-		// exact regex verification always runs on authoritative text afterwards.
-		literals := extractSimpleLiterals(node.Value)
-		if len(literals) == 0 {
-			return ""
-		}
-		quoted := make([]string, 0, len(literals))
-		for _, lit := range literals {
-			for _, tok := range analyze.TokenizeQuery(lit) {
-				quoted = append(quoted, quoteFTSToken(tok))
-			}
-		}
-		return strings.Join(quoted, " AND ")
+		return buildRegexFTSQuery(ctx, r, node.Value)
 	}
 	return ""
+}
+
+func buildGroupsANDExpr(groups [][]string) string {
+	if len(groups) == 0 {
+		return ""
+	}
+	subExprs := make([]string, 0, len(groups))
+	for _, grp := range groups {
+		if len(grp) == 1 {
+			subExprs = append(subExprs, quoteFTSToken(grp[0]))
+		} else if len(grp) > 1 {
+			quoted := make([]string, len(grp))
+			for i, tok := range grp {
+				quoted[i] = quoteFTSToken(tok)
+			}
+			subExprs = append(subExprs, "("+strings.Join(quoted, " OR ")+")")
+		}
+	}
+	return strings.Join(subExprs, " AND ")
 }
 
 func expandTermForTier(ctx context.Context, r *sql.DB, cache *termLRU, tok string, tier int) []string {
@@ -730,14 +799,151 @@ func quoteFTSPhrase(toks []string) string {
 	return `"` + strings.Join(cleaned, " ") + `"`
 }
 
-var simpleLiteralRe = regexp.MustCompile(`[A-Za-z0-9_]{3,}`)
+const (
+	maxRegexVocabTerms  = 32
+	maxRegexAltBranches = 16
+)
 
-func extractSimpleLiterals(pattern string) []string {
-	// Only extract literals if the regex has no top-level alternation '|'.
-	if strings.Contains(pattern, "|") {
-		return nil
+// buildRegexFTSQuery parses pattern with regexp/syntax to build a sound FTS5
+// candidate-narrowing expression (via search_vocab_tri for substring safety on
+// Latin literals and 2-rune bigrams for CJK/Hangul). Returns "" whenever the
+// regex has no safe FTS narrowing, causing Store.Search to fall back to bounded
+// metadata-filtered scanning.
+func buildRegexFTSQuery(ctx context.Context, r *sql.DB, pattern string) string {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return ""
 	}
-	return simpleLiteralRe.FindAllString(pattern, 4)
+	re = re.Simplify()
+	return regexNodeToFTS(ctx, r, re)
+}
+
+func regexNodeToFTS(ctx context.Context, r *sql.DB, re *syntax.Regexp) string {
+	if re == nil {
+		return ""
+	}
+	switch re.Op {
+	case syntax.OpLiteral:
+		if len(re.Rune) == 0 {
+			return ""
+		}
+		return regexLiteralToFTS(ctx, r, string(re.Rune))
+	case syntax.OpCapture, syntax.OpPlus:
+		if len(re.Sub) == 1 {
+			return regexNodeToFTS(ctx, r, re.Sub[0])
+		}
+	case syntax.OpRepeat:
+		if re.Min >= 1 && len(re.Sub) == 1 {
+			return regexNodeToFTS(ctx, r, re.Sub[0])
+		}
+	case syntax.OpConcat:
+		var parts []string
+		var cur strings.Builder
+		flush := func() {
+			if cur.Len() > 0 {
+				if sub := regexLiteralToFTS(ctx, r, cur.String()); sub != "" {
+					parts = append(parts, "("+sub+")")
+				}
+				cur.Reset()
+			}
+		}
+		for _, sub := range re.Sub {
+			if sub.Op == syntax.OpLiteral && len(sub.Rune) > 0 {
+				cur.WriteString(string(sub.Rune))
+				continue
+			}
+			flush()
+			if expr := regexNodeToFTS(ctx, r, sub); expr != "" {
+				parts = append(parts, "("+expr+")")
+			}
+		}
+		flush()
+		return strings.Join(parts, " AND ")
+	case syntax.OpAlternate:
+		if len(re.Sub) == 0 || len(re.Sub) > maxRegexAltBranches {
+			return ""
+		}
+		parts := make([]string, 0, len(re.Sub))
+		for _, sub := range re.Sub {
+			expr := regexNodeToFTS(ctx, r, sub)
+			if expr == "" {
+				return ""
+			}
+			parts = append(parts, "("+expr+")")
+		}
+		return strings.Join(parts, " OR ")
+	default:
+	}
+	return ""
+}
+
+func regexLiteralToFTS(ctx context.Context, r *sql.DB, lit string) string {
+	groups := analyze.TokenizeQueryWithAlternatives(lit)
+	if len(groups) == 0 {
+		return ""
+	}
+	var clauses []string
+	for _, grp := range groups {
+		tok := grp[0]
+		if analyze.IsCJKOrHangul(tok) {
+			runes := []rune(tok)
+			if len(runes) < 2 {
+				continue
+			}
+			if len(runes) == 2 {
+				clauses = append(clauses, quoteFTSToken(tok))
+				continue
+			}
+			// Split 3+ rune Hangul literals into 2-rune bigrams so they match inside
+			// particle-inflected words too.
+			bgs := analyze.CJKBigramTokens(tok)
+			for _, bg := range bgs {
+				clauses = append(clauses, quoteFTSToken(bg))
+			}
+			continue
+		}
+		if len([]rune(tok)) < 3 {
+			continue
+		}
+		// Match any vocabulary token containing tok as a substring via search_vocab_tri
+		// so partial-word literals like /colou?r/ ("colo") or /foo(bar)?/ ("foo") match
+		// both "color"/"colour" and "foo"/"foobar".
+		rows, err := r.QueryContext(ctx, `
+			SELECT v.term FROM search_vocab_tri t
+			JOIN search_vocab v ON v.term_id = t.rowid
+			WHERE search_vocab_tri MATCH ?
+			ORDER BY v.doc_freq DESC LIMIT ?`, quoteFTSToken(tok), maxRegexVocabTerms+1)
+		if err != nil {
+			continue
+		}
+		var matched []string
+		for rows.Next() {
+			var term string
+			if rows.Scan(&term) == nil {
+				matched = append(matched, term)
+			}
+		}
+		_ = rows.Err()
+		_ = rows.Close()
+		if len(matched) > maxRegexVocabTerms {
+			// Too many matching vocab terms to enumerate safely; fall back to metadata scan.
+			return ""
+		}
+		if len(matched) == 0 {
+			clauses = append(clauses, quoteFTSToken(tok))
+			continue
+		}
+		if len(matched) == 1 {
+			clauses = append(clauses, quoteFTSToken(matched[0]))
+		} else {
+			quoted := make([]string, len(matched))
+			for i, m := range matched {
+				quoted[i] = quoteFTSToken(m)
+			}
+			clauses = append(clauses, "("+strings.Join(quoted, " OR ")+")")
+		}
+	}
+	return strings.Join(clauses, " AND ")
 }
 
 // MatchesExpression verifies a parsed query AST against authoritative text.
@@ -765,44 +971,22 @@ func MatchesExpression(text string, node *query.Node, caseSensitive bool) bool {
 			return true
 		}
 		return !MatchesExpression(text, node.Children[0], caseSensitive)
-	case query.NodeTerm, query.NodePhrase:
+	case query.NodeTerm:
 		if caseSensitive {
 			return strings.Contains(text, node.Value)
 		}
 		if strings.Contains(strings.ToLower(text), strings.ToLower(node.Value)) {
 			return true
 		}
-		// Fallback to analyzed token containment (handles accents, German ß/ü, SC/TC, stems).
-		docAnalyzed := " " + analyze.AnalyzeText(text) + " "
-		qToks := analyze.TokenizeQuery(node.Value)
-		if len(qToks) == 0 {
-			return false
+		return matchesAnalyzedTerm(text, node.Value)
+	case query.NodePhrase:
+		if caseSensitive {
+			return strings.Contains(text, node.Value)
 		}
-		for _, qt := range qToks {
-			if strings.Contains(docAnalyzed, " "+qt+" ") {
-				continue
-			}
-			// Check Korean particle roots / Chinese SC-TC / compound match.
-			matchedAlt := false
-			for _, alt := range analyze.KoreanParticleAlternatives(qt) {
-				if strings.Contains(docAnalyzed, " "+alt+" ") {
-					matchedAlt = true
-					break
-				}
-			}
-			if !matchedAlt {
-				for _, alt := range analyze.ChineseScriptVariants(qt) {
-					if strings.Contains(docAnalyzed, " "+alt+" ") {
-						matchedAlt = true
-						break
-					}
-				}
-			}
-			if !matchedAlt {
-				return false
-			}
+		if strings.Contains(strings.ToLower(text), strings.ToLower(node.Value)) {
+			return true
 		}
-		return true
+		return matchesAnalyzedPhrase(text, node.Value)
 	case query.NodeRegex:
 		pat := node.Value
 		if !caseSensitive {
@@ -815,6 +999,145 @@ func MatchesExpression(text string, node *query.Node, caseSensitive bool) bool {
 		return re.MatchString(text)
 	}
 	return true
+}
+
+func matchesAnalyzedTerm(text, rawTerm string) bool {
+	docToks := analyze.Tokenize(text)
+	if len(docToks) == 0 {
+		return false
+	}
+	docSet := make(map[string]struct{}, len(docToks))
+	for _, dt := range docToks {
+		docSet[dt] = struct{}{}
+	}
+
+	// Whole-term Korean particle roots and Chinese SC<->TC script variants.
+	allTokensPresent := func(raw string) bool {
+		toks := analyze.TokenizeQuery(raw)
+		if len(toks) == 0 {
+			return false
+		}
+		for _, tok := range toks {
+			if _, ok := docSet[tok]; !ok {
+				return false
+			}
+		}
+		return true
+	}
+	if slices.ContainsFunc(analyze.KoreanParticleAlternatives(rawTerm), allTokensPresent) {
+		return true
+	}
+	if slices.ContainsFunc(analyze.ChineseScriptVariants(rawTerm), allTokensPresent) {
+		return true
+	}
+
+	qGroups := analyze.TokenizeQueryWithAlternatives(rawTerm)
+	if len(qGroups) == 0 {
+		return false
+	}
+
+	var docStems map[analyze.LangStem]struct{}
+	ensureDocStems := func() map[analyze.LangStem]struct{} {
+		if docStems != nil {
+			return docStems
+		}
+		docStems = make(map[analyze.LangStem]struct{}, len(docToks)*2)
+		for _, dt := range docToks {
+			for _, st := range analyze.StemAll(dt) {
+				docStems[st] = struct{}{}
+			}
+		}
+		return docStems
+	}
+
+	for _, grp := range qGroups {
+		matched := false
+		for _, qt := range grp {
+			if _, ok := docSet[qt]; ok {
+				matched = true
+				break
+			}
+			for _, alt := range analyze.KoreanParticleAlternatives(qt) {
+				if _, ok := docSet[alt]; ok {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+			for _, alt := range analyze.ChineseScriptVariants(qt) {
+				if _, ok := docSet[alt]; ok {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				break
+			}
+			if qStems := analyze.StemAll(qt); len(qStems) > 0 {
+				dStems := ensureDocStems()
+				for _, st := range qStems {
+					if _, ok := dStems[st]; ok {
+						matched = true
+						break
+					}
+				}
+			}
+			if matched {
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func matchesAnalyzedPhrase(text, rawPhrase string) bool {
+	docSeq := analyze.TokenizeQueryWithAlternatives(text)
+	if len(docSeq) == 0 {
+		return false
+	}
+	if qSeq := analyze.TokenizeQueryWithAlternatives(rawPhrase); len(qSeq) > 0 && matchesOrderedPhraseSeq(docSeq, qSeq) {
+		return true
+	}
+	for _, variant := range analyze.ChineseScriptVariants(rawPhrase) {
+		if vSeq := analyze.TokenizeQueryWithAlternatives(variant); len(vSeq) > 0 && matchesOrderedPhraseSeq(docSeq, vSeq) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesOrderedPhraseSeq(docSeq, qSeq [][]string) bool {
+	if len(qSeq) == 0 || len(qSeq) > len(docSeq) {
+		return false
+	}
+	limit := len(docSeq) - len(qSeq)
+	for i := 0; i <= limit; i++ {
+		matched := true
+		for j := range qSeq {
+			if !tokenGroupsIntersect(docSeq[i+j], qSeq[j]) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
+}
+
+func tokenGroupsIntersect(a, b []string) bool {
+	for _, x := range a {
+		if slices.Contains(b, x) {
+			return true
+		}
+	}
+	return false
 }
 
 // BuildVerifiedSnippet locates the best match window in authoritative text and

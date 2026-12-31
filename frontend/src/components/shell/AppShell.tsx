@@ -245,6 +245,7 @@ import { renameTab } from './renameTab'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
 import { createTabSelectionRestorer } from './restoreTabSelection'
 import { forgetRetiredAgents } from './retiredTabCleanup'
+import { buildArtifactSearchQuery, buildCodeHitOpenPlan, createPendingSearchJumps, extractHighlightQuery, memoryTargetFromSearchHit } from './searchHitTargets'
 import { SectionDragProvider } from './SectionDragContext'
 import { bootstrapWatchdogKey, isShellReady } from './shellReady'
 import { createLeftSidebarElement, createRightSidebarElement } from './SidebarElements'
@@ -3888,6 +3889,8 @@ export const AppShell: Component = () => {
     nonce: number
   } | undefined>(undefined)
 
+  const pendingSearchJumps = createPendingSearchJumps({ onAccountEnd: auth.onAccountEnd })
+
   const tileRenderer = createTileRenderer({
     visibleAgentIds,
     storageAccount: auth.storageAccount,
@@ -3958,6 +3961,8 @@ export const AppShell: Component = () => {
           setActiveDraftCommentJump(undefined)
       },
     },
+    fileSearchWindow: pendingSearchJumps.fileSearchWindow,
+    artifactSearchQuery: pendingSearchJumps.artifactSearchQuery,
     refs: { focusEditorRef, getScrollStateRef, forceScrollToBottomRef },
     floatingWindow: {
       store: floatingWindowStore,
@@ -4359,6 +4364,7 @@ export const AppShell: Component = () => {
   const handleOpenSearchHit = (hit: SearchHit): void => {
     setOverviewOpen(false)
     const query = searchStore.rawQuery().trim()
+    const highlightQuery = extractHighlightQuery(query)
     switch (hit.target.case) {
       case 'chat': {
         const chatTarget = hit.target.value
@@ -4401,19 +4407,17 @@ export const AppShell: Component = () => {
             seq: chatTarget.seq,
             messageId: chatTarget.messageId,
             partId: hit.locator?.partId || undefined,
-            query,
+            query: highlightQuery,
           })
         })()
         return
       }
       case 'code': {
-        const codeTarget = hit.target.value
-        const line = hit.locator?.line ?? 1
-        void tabOps.handleFileOpen(codeTarget.absPath, undefined, {
-          workerId: hit.workerId,
-          workingDir: codeTarget.rootPath,
-          ...(line > 0 ? { fragment: `L${line}` } : {}),
-        })
+        const plan = buildCodeHitOpenPlan(hit, query, pendingSearchJumps.fileSearchWindow.nextNonce())
+        if (!plan)
+          return
+        pendingSearchJumps.fileSearchWindow.set(plan.windowRequest)
+        void tabOps.handleFileOpen(plan.path, undefined, plan.at, plan.target)
         return
       }
       case 'artifact': {
@@ -4435,6 +4439,9 @@ export const AppShell: Component = () => {
           )
         }
         else if (artTarget.artifactId && artTarget.revisionId) {
+          pendingSearchJumps.artifactSearchQuery.set(
+            buildArtifactSearchQuery(hit, query, pendingSearchJumps.artifactSearchQuery.nextNonce()),
+          )
           void tabOps.handleArtifactOpen(
             artifactLinkAddress({
               workspaceId: wsId,
@@ -4450,7 +4457,7 @@ export const AppShell: Component = () => {
         return
       }
       case 'memory': {
-        openMemory()
+        openMemory(memoryTargetFromSearchHit(hit.target.value))
         return
       }
       case 'review': {
@@ -5338,6 +5345,12 @@ export const AppShell: Component = () => {
                           onActivateLocalLink={handleActivateLocalLink}
                           draftCommentJump={activeDraftCommentJump()}
                           onDraftCommentJumpConsumed={consumeDraftCommentJump}
+                          onSearchEverything={(q) => {
+                            if (isMobileLayout())
+                              searchStore.openMobile(q)
+                            else
+                              searchStore.openDialog(q)
+                          }}
                         />
 
                         <workerSection.Dialogs />

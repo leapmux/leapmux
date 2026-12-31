@@ -18,6 +18,7 @@ import type { WorkerFileWindowResult } from '~/lib/readWorkerFile'
 import type { FileHistoryHandle, FileSubLocation } from '~/stores/navigationHistory.types'
 import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
 import BookmarkPlus from 'lucide-solid/icons/bookmark-plus'
+import Search from 'lucide-solid/icons/search'
 import { createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, onMount, Show, Switch, useContext } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerArtifact } from '~/api/workerRpc'
@@ -231,6 +232,8 @@ interface FileViewerProps {
     query?: string | undefined
     nonce: number
   } | undefined
+  /** Called immediately after `searchWindowRequest` is consumed so reopening does not replay it. */
+  onSearchWindowConsumed?: ((nonce: number) => void) | undefined
 }
 
 export const FileViewer: Component<FileViewerProps> = (props) => {
@@ -260,6 +263,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   let lastExternalChildTarget: FileNavigationTarget | undefined
   const [findOpen, setFindOpen] = createSignal(false)
   const [findInitialQuery, setFindInitialQuery] = createSignal<string | undefined>(undefined)
+  const [findInitialTargetLine, setFindInitialTargetLine] = createSignal<number | undefined>(undefined)
   const [findScrollToLine, setFindScrollToLine] = createSignal<{ line: number, nonce: number } | undefined>(undefined)
   const [fileWindow, setFileWindow] = createSignal<WorkerFileWindowResult | null>(null)
   const [windowAnchor, setWindowAnchor] = createSignal<{ aroundByteOffset: number, matchEndByteOffset?: number | undefined, targetLine: number } | null>(null)
@@ -268,6 +272,15 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   let reapplyFileHighlights: (() => void) | undefined
   let findScrollNonce = 0
   let lastWindowRequestNonce = 0
+  let activeWindowAbort: AbortController | null = null
+
+  const abortFileWindowLoad = (): void => {
+    if (activeWindowAbort) {
+      activeWindowAbort.abort()
+      activeWindowAbort = null
+    }
+  }
+  onCleanup(abortFileWindowLoad)
 
   onMount(() => {
     const unregister = props.onRegisterFind?.((initialQuery) => {
@@ -289,6 +302,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     // after a reload, when history restore runs before Worker metadata resolves.
     if (!prevWorkerId || !prevFilePath)
       return
+    abortFileWindowLoad()
     setLastConsumedExternalNonce(0)
     lastExternalNonce = 0
     lastExternalChildTarget = undefined
@@ -296,6 +310,8 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     setFileWindow(null)
     setWindowAnchor(null)
     setFindOpen(false)
+    setFindInitialQuery(undefined)
+    setFindInitialTargetLine(undefined)
   }, { defer: true }))
 
   createComputed(() => {
@@ -460,8 +476,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     aroundByteOffset: number,
     matchEndByteOffset: number | undefined,
     targetLine: number,
-    signal?: AbortSignal,
   ): void => {
+    abortFileWindowLoad()
+    const ctrl = new AbortController()
+    activeWindowAbort = ctrl
     setWindowAnchor({ aroundByteOffset, matchEndByteOffset, targetLine })
     void readWorkerFileWindow({
       workerId: workerIdValue(),
@@ -469,14 +487,18 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       aroundByteOffset,
       matchEndByteOffset,
       targetLine,
-      signal,
+      signal: ctrl.signal,
     }).then((win) => {
-      if (signal?.aborted)
+      if (ctrl.signal.aborted)
         return
+      if (activeWindowAbort === ctrl)
+        activeWindowAbort = null
       setFileWindow(win)
       findScrollNonce++
       setFindScrollToLine({ line: targetLine, nonce: findScrollNonce })
     }).catch(() => {
+      if (activeWindowAbort === ctrl)
+        activeWindowAbort = null
       // Ignore cancelled or failed window reads; fallback prefix remains visible.
     })
   }
@@ -489,19 +511,20 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     lastWindowRequestNonce = req.nonce
     if (req.query) {
       setFindInitialQuery(req.query)
+      setFindInitialTargetLine(req.targetLine)
       setFindOpen(true)
     }
     if (req.aroundByteOffset >= FILE_READ_LIMIT_BYTES) {
-      const ctrl = new AbortController()
-      onCleanup(() => ctrl.abort())
-      loadFileWindow(req.aroundByteOffset, req.matchEndByteOffset, req.targetLine, ctrl.signal)
+      loadFileWindow(req.aroundByteOffset, req.matchEndByteOffset, req.targetLine)
     }
     else {
+      abortFileWindowLoad()
       setFileWindow(null)
       setWindowAnchor(null)
       findScrollNonce++
       setFindScrollToLine({ line: req.targetLine, nonce: findScrollNonce })
     }
+    props.onSearchWindowConsumed?.(req.nonce)
   })
 
   // Re-fetch the active >1 MiB window whenever working()'s modTime advances.
@@ -509,9 +532,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     const anchor = windowAnchor()
     if (!anchor || !modTime || !prevModTime || modTime === prevModTime)
       return
-    const ctrl = new AbortController()
-    onCleanup(() => ctrl.abort())
-    loadFileWindow(anchor.aroundByteOffset, anchor.matchEndByteOffset, anchor.targetLine, ctrl.signal)
+    loadFileWindow(anchor.aroundByteOffset, anchor.matchEndByteOffset, anchor.targetLine)
   }, { defer: true }))
 
   const activeTextLines = createMemo(() => {
@@ -1512,6 +1533,17 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
               <ViewToggle mode={displayMode()} onToggle={m => props.onDisplayModeChange?.(m)} showSplit />
             </Show>
             {imageActions.actions()}
+            <Show when={isWorkingMode() && !shouldShowUnsupported() && viewMode() !== 'image'}>
+              <IconButton
+                icon={Search}
+                size="lg"
+                title="Find"
+                aria-pressed={findOpen()}
+                data-testid="file-find-trigger"
+                state={findOpen() ? IconButtonState.Active : IconButtonState.Enabled}
+                onClick={() => setFindOpen(v => !v)}
+              />
+            </Show>
             <Show
               when={!artifactDisabledReason()}
               fallback={(
@@ -1600,6 +1632,31 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       <SelectionCommentContext.Provider value={selectionComment}>
         <FileViewerCommentsContext.Provider value={viewerComments}>
           <div class={styles.body}>
+            <Show when={isWorkingMode() ? fileWindow() : null}>
+              {win => (
+                <div
+                  class={styles.largeFileWindowBanner}
+                  role="status"
+                  data-testid="file-large-window-banner"
+                >
+                  <span>
+                    {`Showing lines ${win().startLine.toLocaleString()}–${win().endLine.toLocaleString()} around match at byte ${(windowAnchor()?.aroundByteOffset ?? win().startByteOffset).toLocaleString()} (large file window)`}
+                  </span>
+                  <button
+                    type="button"
+                    class={styles.largeFileWindowBackButton}
+                    data-testid="file-large-window-back-to-top"
+                    onClick={() => {
+                      abortFileWindowLoad()
+                      setFileWindow(null)
+                      setWindowAnchor(null)
+                    }}
+                  >
+                    Back to Top
+                  </button>
+                </div>
+              )}
+            </Show>
             <div
               class={styles.content}
               data-testid="file-viewer-content"
@@ -1624,16 +1681,28 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                   workerId={workerIdValue()}
                   filePath={filePathValue()}
                   lines={activeTextLines()}
-                  isTruncated={isTruncated()}
+                  isTruncated={isTruncated() || (windowAnchor()?.aroundByteOffset ?? 0) >= FILE_READ_LIMIT_BYTES}
                   containerEl={() => findContainerEl}
                   initialQuery={findInitialQuery()}
+                  initialTargetLine={findInitialTargetLine()}
                   onRegisterReapply={(fn) => { reapplyFileHighlights = fn }}
                   onNavigateMatch={(match) => {
                     if (match.byteOffset !== undefined && match.byteOffset >= FILE_READ_LIMIT_BYTES) {
+                      const anchor = windowAnchor()
+                      if (
+                        anchor?.aroundByteOffset === match.byteOffset
+                        && anchor.targetLine === match.line
+                        && (fileWindow() !== null || activeWindowAbort !== null)
+                      ) {
+                        findScrollNonce++
+                        setFindScrollToLine({ line: match.line, nonce: findScrollNonce })
+                        return
+                      }
                       loadFileWindow(match.byteOffset, match.matchEndByteOffset, match.line)
                     }
                     else {
                       if (fileWindow() !== null && match.byteOffset !== undefined && match.byteOffset < FILE_READ_LIMIT_BYTES) {
+                        abortFileWindowLoad()
                         setFileWindow(null)
                         setWindowAnchor(null)
                       }
@@ -1644,6 +1713,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                   onClose={() => {
                     setFindOpen(false)
                     setFindInitialQuery(undefined)
+                    setFindInitialTargetLine(undefined)
                   }}
                 />
               </Show>

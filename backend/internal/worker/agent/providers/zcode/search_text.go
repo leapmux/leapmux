@@ -18,66 +18,153 @@ func (zcodeProvider) SearchText(message agent.MessageContent) []agent.SearchPart
 	if !ok {
 		return nil
 	}
-	switch event.Type {
-	case contracts.ZCodeEventToolUpdated:
-		payload, ok := providerkit.RawObject(event.Payload)
-		if !ok {
-			return nil
-		}
-		toolName := providerkit.ObjectString(payload, "tool")
-		if toolName == "" {
-			toolName = providerkit.ObjectString(payload, "name")
-		}
-		spanID := providerkit.ObjectString(payload, "toolCallId")
-		if spanID == "" {
-			spanID = providerkit.ObjectString(payload, "callId")
-		}
-		status := strings.ToLower(providerkit.ObjectString(payload, "status"))
-		toolKind := zcodeToolKind(toolName)
-		var parts []agent.SearchPart
-		if callText := providerkit.ToolCallSummary(toolName, payload["input"]); callText != "" && status != "completed" && status != "error" && status != "failed" {
-			parts = append(parts, agent.SearchPart{
+	if event.Type != contracts.ZCodeEventToolUpdated {
+		return nil
+	}
+	payload, ok := providerkit.RawObject(event.Payload)
+	if !ok {
+		return nil
+	}
+	spanID := providerkit.ObjectString(payload, "toolCallId")
+	if spanID == "" {
+		return nil
+	}
+	kind := providerkit.ObjectString(payload, "kind")
+	toolName := providerkit.ObjectString(payload, "toolName")
+	toolKind := zcodeToolKind(toolName)
+
+	switch kind {
+	case contracts.ZCodeToolKindScheduled:
+		if callText := providerkit.ToolCallSummary(toolName, payload["input"]); callText != "" {
+			return []agent.SearchPart{{
 				Field:    agent.SearchFieldToolCall,
 				Text:     callText,
 				ToolKind: toolKind,
 				SpanID:   spanID,
-			})
+			}}
 		}
-		if errText := providerkit.ObjectString(payload, "error"); errText != "" {
-			parts = append(parts, agent.SearchPart{
-				Field:    agent.SearchFieldError,
-				Text:     errText,
-				ToolKind: toolKind,
-				SpanID:   spanID,
-			})
-		} else if outText := providerkit.ExtractContentText(payload["output"]); outText != "" {
-			parts = append(parts, agent.SearchPart{
+	case contracts.ZCodeToolKindResult, contracts.ZCodeToolKindError:
+		resObj, _ := providerkit.RawObject(payload["result"])
+		errObj, hasErrObj := providerkit.RawObject(payload["error"])
+		isError := kind == contracts.ZCodeToolKindError ||
+			hasErrObj ||
+			(resObj != nil && providerkit.RawPresent(resObj["success"]) && !providerkit.RawBool(resObj["success"]))
+
+		var text string
+		if isError {
+			if hasErrObj {
+				text = providerkit.ObjectString(errObj, "message")
+			}
+			if text == "" {
+				text = providerkit.ObjectString(payload, "error")
+			}
+			if text == "" && resObj != nil {
+				text = providerkit.ObjectString(resObj, "content")
+			}
+		} else if resObj != nil {
+			text = providerkit.ObjectString(resObj, "content")
+		}
+		if text == "" {
+			return nil
+		}
+		truncated := false
+		if resObj != nil {
+			truncated = providerkit.RawBool(resObj["truncated"])
+			if display, ok := providerkit.RawObject(resObj["display"]); ok && providerkit.RawBool(display["truncated"]) {
+				truncated = true
+			}
+		}
+		field := agent.SearchFieldToolOutput
+		if isError {
+			field = agent.SearchFieldError
+		}
+		return []agent.SearchPart{{
+			Field:     field,
+			Text:      text,
+			ToolKind:  toolKind,
+			SpanID:    spanID,
+			Truncated: truncated,
+		}}
+	case contracts.ZCodeToolKindProgress:
+		if message.Completion == "" {
+			return nil
+		}
+		if text := providerkit.JoinSearchLines(
+			providerkit.ObjectString(payload, "stdoutTail"),
+			providerkit.ObjectString(payload, "stderrTail"),
+		); text != "" {
+			return []agent.SearchPart{{
 				Field:    agent.SearchFieldToolOutput,
-				Text:     outText,
+				Text:     text,
 				ToolKind: toolKind,
 				SpanID:   spanID,
-			})
+			}}
 		}
-		return parts
 	}
 	return nil
 }
 
 func zcodeToolKind(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "bash", "shell":
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	switch trimmed {
+	case contracts.ZCodeToolNameBash,
+		contracts.ZCodeToolNameJs,
+		contracts.ZCodeToolNameJsAddNodeModuleDir,
+		contracts.ZCodeToolNameJsReset,
+		contracts.ZCodeToolNameEvalWorkflowSnippet:
 		return "execute"
-	case "read":
+	case contracts.ZCodeToolNameRead,
+		contracts.ZCodeToolNameGoalRead,
+		contracts.ZCodeToolNameReadSessionContext:
 		return "read"
-	case "edit":
+	case contracts.ZCodeToolNameEdit, contracts.ZCodeToolNameApplyPatch:
 		return "edit"
-	case "write":
+	case contracts.ZCodeToolNameWrite:
 		return "write"
-	case "grep":
-		return "search"
-	case "glob":
+	case contracts.ZCodeToolNameGrep:
+		return "grep"
+	case contracts.ZCodeToolNameGlob:
 		return "glob"
+	case contracts.ZCodeToolNameWebFetch:
+		return "fetch"
+	case contracts.ZCodeToolNameWebSearch, contracts.ZCodeToolNameServerWebSearch:
+		return "web_search"
+	case contracts.ZCodeToolNameAgent, contracts.ZCodeToolNameTask:
+		return "agent"
+	case contracts.ZCodeToolNameTodoWrite, contracts.ZCodeToolNameTodoRead:
+		return "todo"
+	case contracts.ZCodeToolNameAskUserQuestion:
+		return "question"
+	case contracts.ZCodeToolNameEnterPlanMode, contracts.ZCodeToolNameExitPlanMode:
+		return "switch_mode"
+	case contracts.ZCodeToolNameTaskOutput,
+		contracts.ZCodeToolNameTaskStop,
+		contracts.ZCodeToolNameCreateWorkflow,
+		contracts.ZCodeToolNameAmendWorkflow,
+		contracts.ZCodeToolNameSaveWorkflow,
+		contracts.ZCodeToolNameListSavedWorkflows,
+		contracts.ZCodeToolNameListModels,
+		contracts.ZCodeToolNameListWorkflowRuns,
+		contracts.ZCodeToolNameGetWorkflowRun,
+		contracts.ZCodeToolNameResumeWorkflowRun,
+		contracts.ZCodeToolNameResolveWorkflowQuestion:
+		return "task"
+	case contracts.ZCodeToolNameSendMessage, contracts.ZCodeToolNameRespondToCoordinator:
+		return "message"
+	case contracts.ZCodeToolNameCronCreate,
+		contracts.ZCodeToolNameCronList,
+		contracts.ZCodeToolNameCronUpdate,
+		contracts.ZCodeToolNameCronDelete:
+		return "trigger"
+	case contracts.ZCodeToolNameSkill:
+		return "skill"
 	default:
+		if strings.HasPrefix(trimmed, "mcp__") {
+			return "mcp"
+		}
 		return "other"
 	}
 }

@@ -51,6 +51,7 @@ import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { saveBytesFile } from '~/lib/fileDownload'
+import { randomUUID } from '~/lib/idGenerator'
 import { bindElementSignal } from '~/lib/keyedElementRefs'
 import { activateMarkdownAnchorTarget, findMarkdownAnchorElement } from '~/lib/linkFragments'
 import {
@@ -148,6 +149,10 @@ interface ArtifactTabViewProps extends ArtifactViewerHandlers {
   onRegisterScrollHandle?: ((handle: ArtifactScrollHandle | undefined) => void) | undefined
   /** Optional search query forwarded from Global Search to open and highlight matches. */
   searchQuery?: string | undefined
+  /** Monotonic nonce identifying the active Global Search query handoff. */
+  searchQueryNonce?: number | undefined
+  /** Called immediately after `searchQuery` (with `searchQueryNonce`) is consumed. */
+  onSearchQueryConsumed?: ((nonce: number) => void) | undefined
   /** Register contextual Find trigger for this artifact viewer pane. */
   onRegisterFind?: ((openFind: (initialQuery?: string) => void) => () => void) | undefined
 }
@@ -179,11 +184,14 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const [findOpen, setFindOpen] = createSignal(false)
   const [findQuery, setFindQuery] = createSignal('')
   const [findCase, setFindCase] = createSignal(false)
+  const [findWholeWord, setFindWholeWord] = createSignal(false)
+  const [findRegex, setFindRegex] = createSignal(false)
   const [findMatchCount, setFindMatchCount] = createSignal(0)
   const [findActiveIndex, setFindActiveIndex] = createSignal(-1)
-  const artifactFindOwnerId = createMemo(() => `artifact-find:${props.workerId}:${props.address.ref?.artifactId ?? ''}:${props.address.ref?.revisionId ?? ''}`)
+  const artifactFindOwnerId = `artifact-find-${randomUUID()}`
   let findInputEl: HTMLInputElement | undefined
   let cachedFindRanges: Range[] = []
+  let lastSearchQueryNonce = 0
   let readBodyEl: () => HTMLDivElement | undefined = () => undefined
 
   onMount(() => {
@@ -201,29 +209,41 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   })
 
   createEffect(() => {
-    if (props.searchQuery) {
-      setFindQuery(props.searchQuery)
-      setFindOpen(true)
+    const q = props.searchQuery
+    if (!q)
+      return
+    const nonce = props.searchQueryNonce
+    if (nonce !== undefined) {
+      if (nonce === lastSearchQueryNonce)
+        return
+      lastSearchQueryNonce = nonce
     }
+    setFindQuery(q)
+    setFindOpen(true)
+    if (nonce !== undefined)
+      props.onSearchQueryConsumed?.(nonce)
   })
 
   const refreshArtifactHighlights = (selectIndex?: number): void => {
     const q = findQuery().trim()
     const root = readBodyEl()
-    const ownerId = artifactFindOwnerId()
     if (!findOpen() || !q || !root) {
       cachedFindRanges = []
       setFindMatchCount(0)
       setFindActiveIndex(-1)
-      clearPaneHighlights(ownerId)
+      clearPaneHighlights(artifactFindOwnerId)
       return
     }
-    const matcher = buildFindMatcher(q, { caseSensitive: findCase() })
+    const matcher = buildFindMatcher(q, {
+      caseSensitive: findCase(),
+      wholeWord: findWholeWord(),
+      regex: findRegex(),
+    })
     if (!matcher) {
       cachedFindRanges = []
       setFindMatchCount(0)
       setFindActiveIndex(-1)
-      clearPaneHighlights(ownerId)
+      clearPaneHighlights(artifactFindOwnerId)
       return
     }
     const ranges = collectTextRangesInRoot(root, matcher)
@@ -231,7 +251,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     setFindMatchCount(ranges.length)
     if (ranges.length === 0) {
       setFindActiveIndex(-1)
-      clearPaneHighlights(ownerId)
+      clearPaneHighlights(artifactFindOwnerId)
       return
     }
     const idx = selectIndex !== undefined
@@ -239,7 +259,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       : Math.max(0, Math.min(findActiveIndex() < 0 ? 0 : findActiveIndex(), ranges.length - 1))
     setFindActiveIndex(idx)
     const active = ranges[idx]!
-    setPaneHighlights(ownerId, ranges, [active])
+    setPaneHighlights(artifactFindOwnerId, ranges, [active])
     const targetEl = active.startContainer.nodeType === Node.ELEMENT_NODE
       ? (active.startContainer as Element)
       : active.startContainer.parentElement
@@ -247,7 +267,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   }
 
   onCleanup(() => {
-    clearPaneHighlights(artifactFindOwnerId())
+    clearPaneHighlights(artifactFindOwnerId)
   })
   const mobile = useIsMobileLayout()
   const embedded = () => props.embeddedBreadcrumb !== undefined
@@ -869,6 +889,13 @@ function ArtifactReader(props: ArtifactTabViewProps) {
             ? 'browser'
             : undefined}
           data-artifact-origin-url={browserProvenance()?.sanitizedUrl || undefined}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && !e.defaultPrevented && findOpen()) {
+              e.preventDefault()
+              setFindOpen(false)
+              clearPaneHighlights(artifactFindOwnerId)
+            }
+          }}
         >
           <ViewerHeader
             testId="artifact-tab-header"
@@ -891,6 +918,27 @@ function ArtifactReader(props: ArtifactTabViewProps) {
             <Show when={!compact() && hasViewToggle()}>
               <span class={artifactHeaderDivider} aria-hidden="true" />
             </Show>
+            <IconButton
+              icon={Search}
+              size="lg"
+              title="Find"
+              aria-pressed={findOpen()}
+              data-testid="artifact-find-trigger"
+              state={findOpen() ? IconButtonState.Active : IconButtonState.Enabled}
+              onClick={() => {
+                if (findOpen()) {
+                  setFindOpen(false)
+                  clearPaneHighlights(artifactFindOwnerId)
+                }
+                else {
+                  setFindOpen(true)
+                  queueMicrotask(() => {
+                    findInputEl?.focus()
+                    findInputEl?.select()
+                  })
+                }
+              }}
+            />
             <Show when={view() === 'source' && displayedBody()?.representation === ArtifactRepresentation.SOURCE}>
               <IconButton
                 icon={Copy}
@@ -948,6 +996,112 @@ function ArtifactReader(props: ArtifactTabViewProps) {
             </Show>
           </ViewerHeader>
           <div class={artifactReaderStage}>
+            <Show when={findOpen()}>
+              <div class={findStyles.findBar} role="search" aria-label="Find in Artifact" data-testid="artifact-find-bar">
+                <div class={findStyles.inputGroup}>
+                  <Icon icon={Search} size="xs" />
+                  <input
+                    ref={findInputEl}
+                    type="text"
+                    class={findStyles.input}
+                    data-testid="artifact-find-input"
+                    placeholder="Find in Artifact…"
+                    aria-label="Find in Artifact"
+                    value={findQuery()}
+                    onInput={e => setFindQuery(e.currentTarget.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault()
+                        setFindOpen(false)
+                        clearPaneHighlights(artifactFindOwnerId)
+                      }
+                      else if (e.key === 'Enter' && cachedFindRanges.length > 0) {
+                        e.preventDefault()
+                        refreshArtifactHighlights(findActiveIndex() + (e.shiftKey ? -1 : 1))
+                      }
+                    }}
+                  />
+                  <span class={findStyles.countBadge} data-testid="artifact-find-count">
+                    {findQuery().trim()
+                      ? (findMatchCount() === 0 ? '0 / 0' : `${findActiveIndex() + 1} / ${findMatchCount()}`)
+                      : ''}
+                  </span>
+                </div>
+                <div class={findStyles.toggleGroup}>
+                  <Tooltip text="Match Case" ariaLabel>
+                    <button
+                      type="button"
+                      class={findStyles.toggleButton}
+                      classList={{ [findStyles.toggleButtonActive]: findCase() }}
+                      data-testid="artifact-find-case"
+                      aria-pressed={findCase()}
+                      onClick={() => setFindCase(v => !v)}
+                    >
+                      Aa
+                    </button>
+                  </Tooltip>
+                  <Tooltip text="Match Whole Word" ariaLabel>
+                    <button
+                      type="button"
+                      class={findStyles.toggleButton}
+                      classList={{ [findStyles.toggleButtonActive]: findWholeWord() }}
+                      data-testid="artifact-find-word"
+                      aria-pressed={findWholeWord()}
+                      onClick={() => setFindWholeWord(v => !v)}
+                    >
+                      ab
+                    </button>
+                  </Tooltip>
+                  <Tooltip text="Use Regular Expression" ariaLabel>
+                    <button
+                      type="button"
+                      class={findStyles.toggleButton}
+                      classList={{ [findStyles.toggleButtonActive]: findRegex() }}
+                      data-testid="artifact-find-regex"
+                      aria-pressed={findRegex()}
+                      onClick={() => setFindRegex(v => !v)}
+                    >
+                      .*
+                    </button>
+                  </Tooltip>
+                </div>
+                <Tooltip text="Previous Match" ariaLabel>
+                  <button
+                    type="button"
+                    class={findStyles.toggleButton}
+                    data-testid="artifact-find-prev"
+                    disabled={findMatchCount() === 0}
+                    onClick={() => refreshArtifactHighlights(findActiveIndex() - 1)}
+                  >
+                    <Icon icon={ArrowUp} size="xs" />
+                  </button>
+                </Tooltip>
+                <Tooltip text="Next Match" ariaLabel>
+                  <button
+                    type="button"
+                    class={findStyles.toggleButton}
+                    data-testid="artifact-find-next"
+                    disabled={findMatchCount() === 0}
+                    onClick={() => refreshArtifactHighlights(findActiveIndex() + 1)}
+                  >
+                    <Icon icon={ArrowDown} size="xs" />
+                  </button>
+                </Tooltip>
+                <Tooltip text="Close Find" ariaLabel>
+                  <button
+                    type="button"
+                    class={findStyles.toggleButton}
+                    data-testid="artifact-find-close"
+                    onClick={() => {
+                      setFindOpen(false)
+                      clearPaneHighlights(artifactFindOwnerId)
+                    }}
+                  >
+                    <Icon icon={X} size="xs" />
+                  </button>
+                </Tooltip>
+              </div>
+            </Show>
             <div
               ref={setBodyEl}
               class={artifactReaderBody}
@@ -997,11 +1151,14 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                     createEffect(() => {
                       const _q = findQuery()
                       const _c = findCase()
+                      const _w = findWholeWord()
+                      const _r = findRegex()
                       const _open = findOpen()
                       const _view = view()
                       const _rev = loaded().revision.ref?.revisionId
+                      const _overlay = overlayReadiness.overlayVersion()
                       if (!_open) {
-                        clearPaneHighlights(artifactFindOwnerId())
+                        clearPaneHighlights(artifactFindOwnerId)
                         return
                       }
                       const id = requestAnimationFrame(() => refreshArtifactHighlights())
@@ -1092,82 +1249,6 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                 props.onAnchorJump?.(anchor)
               }}
             />
-            <Show when={findOpen()}>
-              <div class={findStyles.findBar} role="search" aria-label="Find in Artifact" data-testid="artifact-find-bar">
-                <div class={findStyles.inputGroup}>
-                  <Icon icon={Search} size="xs" />
-                  <input
-                    ref={findInputEl}
-                    type="text"
-                    class={findStyles.input}
-                    data-testid="artifact-find-input"
-                    placeholder="Find in Artifact…"
-                    aria-label="Find in Artifact"
-                    value={findQuery()}
-                    onInput={e => setFindQuery(e.currentTarget.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Escape') {
-                        e.preventDefault()
-                        setFindOpen(false)
-                        clearPaneHighlights(artifactFindOwnerId())
-                      }
-                      else if (e.key === 'Enter' && cachedFindRanges.length > 0) {
-                        e.preventDefault()
-                        refreshArtifactHighlights(findActiveIndex() + (e.shiftKey ? -1 : 1))
-                      }
-                    }}
-                  />
-                  <span class={findStyles.countBadge} data-testid="artifact-find-count">
-                    {findQuery().trim()
-                      ? (findMatchCount() === 0 ? '0 / 0' : `${findActiveIndex() + 1} / ${findMatchCount()}`)
-                      : ''}
-                  </span>
-                </div>
-                <Tooltip text="Match Case" ariaLabel>
-                  <button
-                    type="button"
-                    class={findStyles.toggleButton}
-                    classList={{ [findStyles.toggleButtonActive]: findCase() }}
-                    aria-pressed={findCase()}
-                    onClick={() => setFindCase(v => !v)}
-                  >
-                    Aa
-                  </button>
-                </Tooltip>
-                <Tooltip text="Previous Match" ariaLabel>
-                  <button
-                    type="button"
-                    class={findStyles.toggleButton}
-                    disabled={findMatchCount() === 0}
-                    onClick={() => refreshArtifactHighlights(findActiveIndex() - 1)}
-                  >
-                    <Icon icon={ArrowUp} size="xs" />
-                  </button>
-                </Tooltip>
-                <Tooltip text="Next Match" ariaLabel>
-                  <button
-                    type="button"
-                    class={findStyles.toggleButton}
-                    disabled={findMatchCount() === 0}
-                    onClick={() => refreshArtifactHighlights(findActiveIndex() + 1)}
-                  >
-                    <Icon icon={ArrowDown} size="xs" />
-                  </button>
-                </Tooltip>
-                <Tooltip text="Close Find" ariaLabel>
-                  <button
-                    type="button"
-                    class={findStyles.toggleButton}
-                    onClick={() => {
-                      setFindOpen(false)
-                      clearPaneHighlights(artifactFindOwnerId())
-                    }}
-                  >
-                    <Icon icon={X} size="xs" />
-                  </button>
-                </Tooltip>
-              </div>
-            </Show>
           </div>
         </section>
       </SelectionQuotePopover>

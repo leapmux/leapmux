@@ -15,7 +15,6 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
-	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 )
 
@@ -200,11 +199,12 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 	}
 	defer stream.Close()
 
-	parsed := query.Parse(common.GetRawQuery())
-	if parsed.Error != "" {
-		stream.SendError(codes.InvalidArgument, parsed.Error)
+	plan, planErr := buildSearchQueryPlan(common)
+	if planErr != nil {
+		stream.SendError(codes.InvalidArgument, planErr.Error())
 		return
 	}
+	parsed := plan.parsed
 	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
 	if err != nil {
 		stream.SendError(codes.InvalidArgument, err.Error())
@@ -278,8 +278,6 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		return
 	}
 
-	caseSensitive := resolveCaseSensitive(common.GetCaseMode(), common.GetRawQuery())
-
 	var hits []*leapmuxv1.SearchHit
 	for _, d := range corpus.docs {
 		if d.isDeleted && !r.GetIncludeDeleted() {
@@ -301,7 +299,7 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 			continue
 		}
 		combined := d.title + "\n" + d.body
-		if parsed.Expr != nil && !docindex.MatchesExpression(combined, parsed.Expr, caseSensitive) {
+		if parsed.Expr != nil && !plan.matches(combined) {
 			continue
 		}
 
@@ -309,14 +307,14 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 		if snippetTarget == "" {
 			snippetTarget = d.title
 		}
-		segs, startByte, endByte := docindex.BuildVerifiedSnippet(snippetTarget, parsed.PositiveTerms, snippetChars, caseSensitive)
+		segs, startByte, endByte := plan.buildSnippet(snippetTarget, snippetChars)
 		tfMap := docindex.CountTermFreqs(combined, parsed.PositiveTerms)
 		termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
 		for term, cnt := range tfMap {
 			termFreqs = append(termFreqs, &leapmuxv1.SearchTermCount{Term: term, Count: cnt})
 		}
 		fieldMask := rank.FieldMaskBody
-		if parsed.Expr != nil && docindex.MatchesExpression(d.title, parsed.Expr, caseSensitive) {
+		if parsed.Expr != nil && plan.matches(d.title) {
 			fieldMask |= rank.FieldMaskTitle
 		}
 		hits = append(hits, &leapmuxv1.SearchHit{
@@ -327,7 +325,7 @@ func (svc *Service) handleSearchMemory(parentCtx context.Context, caller channel
 			Subtitle:           d.levelLabel,
 			Snippet:            segs,
 			TimestampMs:        d.timestampMs,
-			TotalMatchesInItem: countLiteralOccurrences(combined, parsed.PositiveTerms, caseSensitive),
+			TotalMatchesInItem: plan.countMatches(combined),
 			Locator: &leapmuxv1.SearchSourceLocator{
 				StartByte:     startByte,
 				EndByte:       endByte,
@@ -396,6 +394,9 @@ func parseMemoryLevelString(raw string) (*leapmuxv1.MemoryLevel, error) {
 		return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_RoleId{RoleId: trimmed[5:]}}, nil
 	case strings.HasPrefix(lower, "workspace:"):
 		return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_WorkspaceId{WorkspaceId: trimmed[10:]}}, nil
+	case strings.HasPrefix(lower, "repository_path:") || strings.HasPrefix(lower, "repo_path:"):
+		p := trimmed[strings.IndexByte(trimmed, ':')+1:]
+		return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_RepositoryPath{RepositoryPath: p}}, nil
 	case strings.HasPrefix(lower, "repo:") || strings.HasPrefix(lower, "repository:"):
 		id := trimmed[strings.IndexByte(trimmed, ':')+1:]
 		return &leapmuxv1.MemoryLevel{Level: &leapmuxv1.MemoryLevel_RepositoryKey{RepositoryKey: id}}, nil

@@ -76,6 +76,7 @@ import { createAgentRestart } from './agentRestart'
 import { DraftLauncherLayer } from './DraftLauncherLayer'
 import { createMobileOverlayState } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
+import { createPendingSearchJumps } from './searchHitTargets'
 import { createSurfaceHandleRegistry, createTileRenderer } from './TileRenderer'
 import { TilingLayout } from './TilingLayout'
 import { useLauncher } from './useLauncher'
@@ -494,6 +495,9 @@ interface RenderRendererOptions {
   storageAccount?: () => StorageAccount | null
   draftCommentJump?: Parameters<typeof createTileRenderer>[0]['draftCommentJump']
   navigationHistory?: Parameters<typeof createTileRenderer>[0]['navigationHistory']
+  fileSearchWindow?: Parameters<typeof createTileRenderer>[0]['fileSearchWindow']
+  artifactSearchQuery?: Parameters<typeof createTileRenderer>[0]['artifactSearchQuery']
+  onOpenMobileSearch?: Parameters<typeof createTileRenderer>[0]['onOpenMobileSearch']
 }
 
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
@@ -653,6 +657,15 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       },
       ...(options.draftCommentJump
         ? { draftCommentJump: options.draftCommentJump }
+        : {}),
+      ...(options.fileSearchWindow
+        ? { fileSearchWindow: options.fileSearchWindow }
+        : {}),
+      ...(options.artifactSearchQuery
+        ? { artifactSearchQuery: options.artifactSearchQuery }
+        : {}),
+      ...(options.onOpenMobileSearch
+        ? { onOpenMobileSearch: options.onOpenMobileSearch }
         : {}),
       refs: {
         focusEditorRef: createImperativeRef(),
@@ -6881,5 +6894,176 @@ describe('TileRenderer draft comment jump routing', () => {
     await expect(renderer.jumpToAgentMessage('agent-a', 7n, 'm-7')).resolves.toBe('found')
     expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(7n, 'm-7')
     await expect(renderer.jumpToAgentMessage('missing-agent', 7n, 'm-7')).resolves.toBe('missing')
+  })
+
+  it('reveals Global Search chat targets with partId/query, preserves artifact back-links, and wires mobile Search trigger + file/artifact search props', async () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const chatStore = createChatStore()
+    s.addAgent('agent-search', tileId, 'Search Agent', 'worker-1')
+    s.addFile('file-search', tileId)
+    addTestTab({
+      type: TabType.ARTIFACT,
+      id: 'art-search',
+      tileId,
+      position: 'z-art',
+      workerId: 'worker-1',
+    })
+    s.metadata.patch('art-search', {
+      title: 'Design Spec',
+      artifactAddress: create(ArtifactAddressSchema, {
+        ref: { artifactId: 'art-99', revisionId: 'rev-1' },
+        source: { reference: { case: 'tabId', value: 'art-search' } },
+      }),
+    })
+    s.selection.setActiveById(TabType.ARTIFACT, 'art-search')
+
+    const revealSearchMatch = vi.fn().mockResolvedValue('found')
+    const jumpToMessage = vi.fn().mockResolvedValue('found')
+    const scrollApiReady = deferred<void>()
+    chatViewState.onScrollApiReady = (api, props) => {
+      props.onScrollApiReady?.({ ...api, revealSearchMatch, jumpToMessage })
+      scrollApiReady.resolve()
+    }
+    onTestFinished(() => {
+      chatViewState.onScrollApiReady = undefined
+    })
+
+    vi.spyOn(chatStore, 'jumpToMessagesAroundSeq').mockImplementation(async (_workerId, agentId, seq, _signal, messageId) => {
+      chatStore.setMessages(agentId, [
+        makeMessage({
+          id: messageId ?? 'm-hit',
+          seq,
+          source: MessageSource.AGENT,
+          content: rawContent({ content: 'Found needle' }),
+        }),
+      ])
+      return true
+    })
+
+    const accountEndListeners = new Set<() => void>()
+    const onAccountEnd = (listener: () => void) => {
+      accountEndListeners.add(listener)
+      return () => {
+        accountEndListeners.delete(listener)
+      }
+    }
+    let pendingJumps!: ReturnType<typeof createPendingSearchJumps>
+    const disposeJumps = createRoot((dispose) => {
+      pendingJumps = createPendingSearchJumps({ onAccountEnd })
+      return dispose
+    })
+    onTestFinished(disposeJumps)
+
+    let renderer!: ReturnType<typeof createTileRenderer>
+    const reveal = vi.fn(s.selection.setActive)
+    renderRenderer(s, tileId, {
+      chatStore,
+      onRevealArtifactOrigin: reveal,
+      fileSearchWindow: pendingJumps.fileSearchWindow,
+      artifactSearchQuery: pendingJumps.artifactSearchQuery,
+      onRenderer: (r) => { renderer = r },
+    })
+
+    // 1. Artifact searchQuery + searchQueryNonce route only for matching worker + artifactId + revisionId and clear on consume.
+    await screen.findByTestId('artifact-reader')
+    expect(artifactViewState.props?.searchQuery).toBeUndefined()
+    expect(artifactViewState.props?.searchQueryNonce).toBeUndefined()
+    pendingJumps.artifactSearchQuery.set({ workerId: 'worker-1', artifactId: 'art-99', revisionId: 'rev-2', query: 'alpha', nonce: 1 })
+    expect(artifactViewState.props?.searchQuery).toBeUndefined()
+    expect(artifactViewState.props?.searchQueryNonce).toBeUndefined()
+    pendingJumps.artifactSearchQuery.set({ workerId: 'worker-1', artifactId: 'art-99', revisionId: 'rev-1', query: 'alpha', nonce: 2 })
+    expect(artifactViewState.props?.searchQuery).toBe('alpha')
+    expect(artifactViewState.props?.searchQueryNonce).toBe(2)
+    // Stale nonce must not clear the active query; matching nonce clears it immediately.
+    artifactViewState.props!.onSearchQueryConsumed!(1)
+    expect(artifactViewState.props?.searchQuery).toBe('alpha')
+    artifactViewState.props!.onSearchQueryConsumed!(2)
+    expect(artifactViewState.props?.searchQuery).toBeUndefined()
+    expect(artifactViewState.props?.searchQueryNonce).toBeUndefined()
+
+    // 2. Artifact back-link uses generalized revealChatTarget -> jumpToMessage.
+    const backPromise = artifactViewState.props!.backToMessage!('worker-1', 'agent-search', 12n, 'm-origin', new AbortController().signal)
+    await scrollApiReady.promise
+    await expect(backPromise).resolves.toBe(true)
+    expect(jumpToMessage).toHaveBeenCalledExactlyOnceWith(12n, 'm-origin')
+
+    // 3. Global Search revealChatTarget with partId & query invokes revealSearchMatch.
+    await expect(renderer.revealChatTarget({
+      workerId: 'worker-1',
+      agentId: 'agent-search',
+      seq: 18n,
+      messageId: 'm-18',
+      partId: 'tool-out-1',
+      query: 'retryDelay',
+    })).resolves.toBe(true)
+    expect(revealSearchMatch).toHaveBeenCalledExactlyOnceWith(18n, 'm-18', 'tool-out-1', 'retryDelay')
+
+    // 4. FileViewer receives searchWindowRequest only for matching worker + path and clears on consume.
+    s.selection.setActiveById(TabType.FILE, 'file-search')
+    await screen.findByTestId('file-viewer')
+    expect(fileViewerState.props?.searchWindowRequest).toBeUndefined()
+    pendingJumps.fileSearchWindow.set({
+      workerId: 'worker-1',
+      filePath: '/repo/other.ts',
+      aroundByteOffset: 1_500_000,
+      targetLine: 45400,
+      query: 'retryDelay',
+      nonce: 1,
+    })
+    expect(fileViewerState.props?.searchWindowRequest).toBeUndefined()
+    pendingJumps.fileSearchWindow.set({
+      workerId: 'worker-1',
+      filePath: '/repo/file-search.ts',
+      aroundByteOffset: 1_500_000,
+      matchEndByteOffset: 1_500_010,
+      targetLine: 45400,
+      query: 'retryDelay',
+      nonce: 2,
+    })
+    expect(fileViewerState.props?.searchWindowRequest).toEqual({
+      aroundByteOffset: 1_500_000,
+      matchEndByteOffset: 1_500_010,
+      targetLine: 45400,
+      query: 'retryDelay',
+      nonce: 2,
+    })
+    fileViewerState.props!.onSearchWindowConsumed!(1)
+    expect(fileViewerState.props?.searchWindowRequest?.nonce).toBe(2)
+    fileViewerState.props!.onSearchWindowConsumed!(2)
+    expect(fileViewerState.props?.searchWindowRequest).toBeUndefined()
+
+    // 5. Account end wipes both pending fileSearchWindow and artifactSearchQuery so plaintext queries never leak across accounts.
+    pendingJumps.fileSearchWindow.set({
+      workerId: 'worker-1',
+      filePath: '/repo/file-search.ts',
+      aroundByteOffset: 1_500_000,
+      targetLine: 45400,
+      query: 'secret-file-query',
+      nonce: 3,
+    })
+    pendingJumps.artifactSearchQuery.set({
+      workerId: 'worker-1',
+      artifactId: 'art-99',
+      revisionId: 'rev-1',
+      query: 'secret-artifact-query',
+      nonce: 3,
+    })
+    expect(fileViewerState.props?.searchWindowRequest?.query).toBe('secret-file-query')
+    expect(artifactViewState.props?.searchQuery).toBe('secret-artifact-query')
+    for (const fn of accountEndListeners)
+      fn()
+    expect(fileViewerState.props?.searchWindowRequest).toBeUndefined()
+    expect(artifactViewState.props?.searchQuery).toBeUndefined()
+
+    // 6. Mobile tabBarElement wires mobile-search-trigger click to onOpenMobileSearch.
+    const onOpenMobileSearch = vi.fn()
+    const mobileView = renderRenderer(s, tileId, {
+      isMobileLayout: () => true,
+      renderMobileTabBar: true,
+      onOpenMobileSearch,
+    })
+    fireEvent.click(mobileView.getByTestId('mobile-search-trigger'))
+    expect(onOpenMobileSearch).toHaveBeenCalledOnce()
   })
 })

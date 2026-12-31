@@ -134,25 +134,28 @@ type Store struct {
 	workerDB *sql.DB
 	registry *agent.Registry
 
-	mu           sync.RWMutex
-	writeMu      sync.Mutex
-	writer       *sql.DB
-	reader       *sql.DB
-	ownerUserID  string
-	paused       bool
-	rebuilding   bool
-	docQuota     uint64
-	lastError    string
-	backfillDone bool
-	closed       bool
+	mu             sync.RWMutex
+	writeMu        sync.Mutex
+	writer         *sql.DB
+	reader         *sql.DB
+	ownerUserID    string
+	paused         bool
+	rebuilding     bool
+	docQuota       uint64
+	lastError      string
+	backfillDone   bool
+	nextBackfillAt time.Time
+	closed         bool
 
 	vocabCache *termLRU
+	nowFunc    func() time.Time
 
-	nudgeCh chan struct{}
-	scrubCh chan struct{}
-	stopCh  chan struct{}
-	doneCh  chan struct{}
-	started atomic.Bool
+	nudgeCh  chan struct{}
+	scrubCh  chan struct{}
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	doneCh   chan struct{}
+	started  atomic.Bool
 }
 
 // NewStore creates a Store rooted at <dataDir>/search/search.db. It remains
@@ -165,11 +168,19 @@ func NewStore(dataDir string, workerDB *sql.DB, registry *agent.Registry) *Store
 		registry:   registry,
 		docQuota:   contracts.SearchDefaultDocQuotaBytes,
 		vocabCache: newTermLRU(1024),
+		nowFunc:    time.Now,
 		nudgeCh:    make(chan struct{}, 1),
 		scrubCh:    make(chan struct{}, 1),
 		stopCh:     make(chan struct{}),
 		doneCh:     make(chan struct{}),
 	}
+}
+
+func (s *Store) now() time.Time {
+	if s.nowFunc != nil {
+		return s.nowFunc()
+	}
+	return time.Now()
 }
 
 // DBPath returns the path to search.db on disk.
@@ -258,6 +269,7 @@ func (s *Store) ApplyOwner(ctx context.Context, ownerUserID string) error {
 	s.ownerUserID = ownerUserID
 	s.paused = false
 	s.backfillDone = false
+	s.nextBackfillAt = time.Time{}
 	s.lastError = ""
 	s.mu.Unlock()
 	s.vocabCache.Clear()
@@ -398,12 +410,10 @@ func (s *Store) closeHandlesLocked() {
 
 // Stop cancels the background indexer loop and waits for it to finish.
 func (s *Store) Stop() {
+	s.stopOnce.Do(func() {
+		close(s.stopCh)
+	})
 	if s.started.Load() {
-		select {
-		case <-s.stopCh:
-		default:
-			close(s.stopCh)
-		}
 		<-s.doneCh
 	}
 }
@@ -502,6 +512,7 @@ func (s *Store) resetDB(ctx context.Context, pauseAfter bool) error {
 		s.rebuilding = false
 		s.paused = pauseAfter
 		s.backfillDone = false
+		s.nextBackfillAt = time.Time{}
 		s.mu.Unlock()
 		return nil
 	}
@@ -527,6 +538,7 @@ func (s *Store) resetDB(ctx context.Context, pauseAfter bool) error {
 	s.paused = pauseAfter
 	s.rebuilding = false
 	s.backfillDone = false
+	s.nextBackfillAt = time.Time{}
 	s.lastError = ""
 	s.mu.Unlock()
 	if !pauseAfter {

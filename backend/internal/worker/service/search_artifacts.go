@@ -18,7 +18,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/search/analyze"
 	"github.com/leapmux/leapmux/internal/worker/search/docindex"
-	"github.com/leapmux/leapmux/internal/worker/search/query"
 	"github.com/leapmux/leapmux/internal/worker/search/rank"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
@@ -51,9 +50,9 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		return
 	}
 
-	parsed := query.Parse(common.GetRawQuery())
-	if parsed.Error != "" {
-		stream.SendError(codes.InvalidArgument, parsed.Error)
+	plan, planErr := buildSearchQueryPlan(common)
+	if planErr != nil {
+		stream.SendError(codes.InvalidArgument, planErr.Error())
 		return
 	}
 	offset, err := resolveSearchOffset(common, rank.DecodeWorkerCursor)
@@ -85,12 +84,11 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		}
 	}
 
-	opts := docindex.SearchOptions{
+	opts := plan.docindexOptions(docindex.SearchOptions{
 		Domains: []leapmuxv1.SearchDocDomain{
 			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT,
 			leapmuxv1.SearchDocDomain_SEARCH_DOC_DOMAIN_ARTIFACT_GROUP,
 		},
-		Parsed:          parsed,
 		ParentIDs:       r.GetArtifactIds(),
 		IncludeArchived: r.GetIncludeArchived() && directAccount,
 		IncludeHidden:   r.GetIncludeHidden(),
@@ -100,7 +98,7 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		BeforeMs:        beforeMs,
 		Limit:           max(offset+limit*4, 256),
 		StatsOnly:       common.GetStatsOnly(),
-	}
+	})
 
 	var (
 		cands        []docindex.Candidate
@@ -137,7 +135,7 @@ func (svc *Service) handleSearchArtifacts(parentCtx context.Context, caller chan
 		return
 	}
 
-	hits := svc.verifyArtifactHits(stream.ctx, ownerStr, directAccount, cands, r, parsed, snippetChars, resolveCaseSensitive(common.GetCaseMode(), common.GetRawQuery()))
+	hits := svc.verifyArtifactHits(stream.ctx, ownerStr, directAccount, cands, r, plan, snippetChars)
 	rankStats := common.GetGlobalCorpusStats()
 	if rankStats == nil {
 		rankStats = corpusStats
@@ -177,9 +175,8 @@ func (svc *Service) verifyArtifactHits(
 	directAccount bool,
 	cands []docindex.Candidate,
 	r *leapmuxv1.SearchArtifactsRequest,
-	parsed query.ParsedQuery,
+	plan searchQueryPlan,
 	snippetChars int,
-	caseSensitive bool,
 ) []*leapmuxv1.SearchHit {
 	hits := make([]*leapmuxv1.SearchHit, 0, len(cands))
 	normWorkingDirs := make([]string, 0, len(r.GetWorkingDirs()))
@@ -197,12 +194,12 @@ func (svc *Service) verifyArtifactHits(
 			if len(r.GetKinds()) > 0 || len(r.GetArtifactIds()) > 0 || r.GetSourcePath() != "" {
 				continue
 			}
-			if hit, ok := svc.verifyArtifactGroupCandidate(ctx, owner, directAccount, c, r, parsed, snippetChars, caseSensitive); ok {
+			if hit, ok := svc.verifyArtifactGroupCandidate(ctx, owner, directAccount, c, r, plan, snippetChars); ok {
 				hits = append(hits, hit)
 			}
 			continue
 		}
-		if hit, ok := svc.verifyArtifactRevisionCandidate(ctx, owner, directAccount, c, r, normWorkingDirs, parsed, snippetChars, caseSensitive); ok {
+		if hit, ok := svc.verifyArtifactRevisionCandidate(ctx, owner, directAccount, c, r, normWorkingDirs, plan, snippetChars); ok {
 			hits = append(hits, hit)
 		}
 	}
@@ -216,42 +213,43 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 	c docindex.Candidate,
 	r *leapmuxv1.SearchArtifactsRequest,
 	normWorkingDirs []string,
-	parsed query.ParsedQuery,
+	plan searchQueryPlan,
 	snippetChars int,
-	caseSensitive bool,
 ) (*leapmuxv1.SearchHit, bool) {
 	if svc.DB == nil {
 		return nil, false
 	}
+	parsed := plan.parsed
 	var (
-		artifactID       string
-		ordinal          uint32
-		snapshotID       string
-		title            string
-		summary          string
-		authorAgentID    string
-		authorTerminalID string
-		sourcePath       string
-		workingDir       string
-		createdAtStr     string
-		familyOwner      string
-		familyLatestID   string
-		familyHiddenAt   sql.NullString
-		familyRootGrpID  string
-		familyGrpPath    string
-		snapKind         int32
-		snapFileName     string
-		snapSource       []byte
-		snapComp         int32
-		snapSize         int
-		snapPreview      []byte
-		snapPreviewComp  int32
-		snapPreviewSize  int
+		artifactID        string
+		ordinal           uint32
+		snapshotID        string
+		title             string
+		summary           string
+		authorAgentID     string
+		authorTerminalID  string
+		sourcePath        string
+		workingDir        string
+		createdAtStr      string
+		familyOwner       string
+		familyLatestID    string
+		familyHiddenAt    sql.NullString
+		familyParentGrpID sql.NullString
+		familyRootGrpID   string
+		familyGrpPath     string
+		snapKind          int32
+		snapFileName      string
+		snapSource        []byte
+		snapComp          int32
+		snapSize          int
+		snapPreview       []byte
+		snapPreviewComp   int32
+		snapPreviewSize   int
 	)
 	err := svc.DB.QueryRowContext(ctx, `
 		SELECT r.artifact_id, r.ordinal, r.snapshot_id, r.title, r.summary,
 		       r.author_agent_id, r.author_terminal_id, r.source_path, r.working_dir, r.created_at,
-		       f.owner_user_id, f.latest_revision_id, f.hidden_from_library_at, f.root_group_id, f.group_relative_path,
+		       f.owner_user_id, f.latest_revision_id, f.hidden_from_library_at, f.parent_group_id, f.root_group_id, f.group_relative_path,
 		       s.kind, s.file_name, s.source, s.content_compression, s.uncompressed_size,
 		       s.markdown_preview, s.markdown_preview_compression, s.markdown_preview_size
 		FROM artifact_revisions r
@@ -260,7 +258,7 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 		WHERE r.id = ?`, c.SourceID).Scan(
 		&artifactID, &ordinal, &snapshotID, &title, &summary,
 		&authorAgentID, &authorTerminalID, &sourcePath, &workingDir, &createdAtStr,
-		&familyOwner, &familyLatestID, &familyHiddenAt, &familyRootGrpID, &familyGrpPath,
+		&familyOwner, &familyLatestID, &familyHiddenAt, &familyParentGrpID, &familyRootGrpID, &familyGrpPath,
 		&snapKind, &snapFileName, &snapSource, &snapComp, &snapSize,
 		&snapPreview, &snapPreviewComp, &snapPreviewSize)
 	if err != nil || familyOwner != owner {
@@ -274,7 +272,7 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 	if len(r.GetArtifactIds()) > 0 && !slices.Contains(r.GetArtifactIds(), artifactID) {
 		return nil, false
 	}
-	if len(r.GetGroupIds()) > 0 && !slices.Contains(r.GetGroupIds(), familyRootGrpID) {
+	if len(r.GetGroupIds()) > 0 && !svc.matchesArtifactGroupFilter(ctx, owner, familyRootGrpID, familyParentGrpID.String, "", familyGrpPath, r.GetGroupIds()) {
 		return nil, false
 	}
 	if len(r.GetAgentIds()) > 0 && !slices.Contains(r.GetAgentIds(), authorAgentID) {
@@ -337,9 +335,9 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 		snippetTarget = metaText
 	}
 	if parsed.Expr != nil {
-		inMeta := docindex.MatchesExpression(metaText, parsed.Expr, caseSensitive)
-		inBody := !r.GetMetadataOnly() && bodyText != "" && docindex.MatchesExpression(bodyText, parsed.Expr, caseSensitive)
-		inSrc := !r.GetMetadataOnly() && r.GetSearchSource() && sourceText != "" && docindex.MatchesExpression(sourceText, parsed.Expr, caseSensitive)
+		inMeta := plan.matches(metaText)
+		inBody := !r.GetMetadataOnly() && bodyText != "" && plan.matches(bodyText)
+		inSrc := !r.GetMetadataOnly() && r.GetSearchSource() && sourceText != "" && plan.matches(sourceText)
 		if !inMeta && !inBody && !inSrc {
 			return nil, false
 		}
@@ -353,17 +351,17 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 		}
 	}
 
-	segs, startByte, endByte := docindex.BuildVerifiedSnippet(snippetTarget, parsed.PositiveTerms, snippetChars, caseSensitive)
+	segs, startByte, endByte := plan.buildSnippet(snippetTarget, snippetChars)
 	tfMap := docindex.CountTermFreqs(metaText+"\n"+bodyText+"\n"+sourceText, parsed.PositiveTerms)
 	termFreqs := make([]*leapmuxv1.SearchTermCount, 0, len(tfMap))
 	for term, cnt := range tfMap {
 		termFreqs = append(termFreqs, &leapmuxv1.SearchTermCount{Term: term, Count: cnt})
 	}
 	fieldMask := rank.FieldMaskBody
-	if parsed.Expr != nil && docindex.MatchesExpression(title, parsed.Expr, caseSensitive) {
+	if parsed.Expr != nil && plan.matches(title) {
 		fieldMask |= rank.FieldMaskTitle
 	}
-	if parsed.Expr != nil && docindex.MatchesExpression(snapFileName+" "+sourcePath, parsed.Expr, caseSensitive) {
+	if parsed.Expr != nil && plan.matches(snapFileName+" "+sourcePath) {
 		fieldMask |= rank.FieldMaskPath
 	}
 
@@ -383,7 +381,7 @@ func (svc *Service) verifyArtifactRevisionCandidate(
 		Subtitle:           sub,
 		Snippet:            segs,
 		TimestampMs:        tsMs,
-		TotalMatchesInItem: countLiteralOccurrences(snippetTarget, parsed.PositiveTerms, caseSensitive),
+		TotalMatchesInItem: plan.countMatches(snippetTarget),
 		IsArchived:         archived,
 		IsHidden:           hidden,
 		Locator: &leapmuxv1.SearchSourceLocator{
@@ -417,29 +415,29 @@ func (svc *Service) verifyArtifactGroupCandidate(
 	directAccount bool,
 	c docindex.Candidate,
 	r *leapmuxv1.SearchArtifactsRequest,
-	parsed query.ParsedQuery,
+	plan searchQueryPlan,
 	snippetChars int,
-	caseSensitive bool,
 ) (*leapmuxv1.SearchHit, bool) {
 	if svc.DB == nil || svc.Queries == nil {
 		return nil, false
 	}
 	var (
-		rootGroupID  string
-		relPath      string
-		title        string
-		summary      string
-		hiddenAt     sql.NullString
-		updatedAtStr string
+		parentGroupID sql.NullString
+		rootGroupID   string
+		relPath       string
+		title         string
+		summary       string
+		hiddenAt      sql.NullString
+		updatedAtStr  string
 	)
 	err := svc.DB.QueryRowContext(ctx, `
-		SELECT root_group_id, relative_path, title, summary, hidden_from_library_at, updated_at
+		SELECT parent_group_id, root_group_id, relative_path, title, summary, hidden_from_library_at, updated_at
 		FROM artifact_groups WHERE owner_user_id = ? AND id = ?`, owner, c.SourceID).Scan(
-		&rootGroupID, &relPath, &title, &summary, &hiddenAt, &updatedAtStr)
+		&parentGroupID, &rootGroupID, &relPath, &title, &summary, &hiddenAt, &updatedAtStr)
 	if err != nil {
 		return nil, false
 	}
-	if len(r.GetGroupIds()) > 0 && !slices.Contains(r.GetGroupIds(), c.SourceID) && !slices.Contains(r.GetGroupIds(), rootGroupID) {
+	if len(r.GetGroupIds()) > 0 && !svc.matchesArtifactGroupFilter(ctx, owner, rootGroupID, parentGroupID.String, c.SourceID, relPath, r.GetGroupIds()) {
 		return nil, false
 	}
 	active, err := svc.Queries.CountActiveArtifactGroupContributors(ctx, dbCountGroupParams(owner, c.SourceID))
@@ -455,10 +453,10 @@ func (svc *Service) verifyArtifactGroupCandidate(
 		return nil, false
 	}
 	combined := strings.TrimSpace(strings.Join([]string{title, summary, relPath}, "\n"))
-	if parsed.Expr != nil && !docindex.MatchesExpression(combined, parsed.Expr, caseSensitive) {
+	if plan.parsed.Expr != nil && !plan.matches(combined) {
 		return nil, false
 	}
-	segs, startByte, endByte := docindex.BuildVerifiedSnippet(combined, parsed.PositiveTerms, snippetChars, caseSensitive)
+	segs, startByte, endByte := plan.buildSnippet(combined, snippetChars)
 	tsMs := c.UpdatedAtMs
 	if tsMs == 0 {
 		tsMs = parseWorkerTimeMs(updatedAtStr)
@@ -490,6 +488,47 @@ func (svc *Service) verifyArtifactGroupCandidate(
 			},
 		},
 	}, true
+}
+
+func (svc *Service) matchesArtifactGroupFilter(ctx context.Context, owner, rootGroupID, parentGroupID, selfGroupID, relPath string, groupIDs []string) bool {
+	if len(groupIDs) == 0 {
+		return true
+	}
+	if selfGroupID != "" && slices.Contains(groupIDs, selfGroupID) {
+		return true
+	}
+	if rootGroupID != "" && slices.Contains(groupIDs, rootGroupID) {
+		return true
+	}
+	if parentGroupID != "" && slices.Contains(groupIDs, parentGroupID) {
+		return true
+	}
+	if svc.DB == nil || rootGroupID == "" {
+		return false
+	}
+	validIDs := make([]string, 0, len(groupIDs))
+	for _, id := range groupIDs {
+		if id != "" {
+			validIDs = append(validIDs, id)
+		}
+	}
+	if len(validIDs) == 0 {
+		return false
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(validIDs)), ",")
+	args := make([]any, 0, 4+len(validIDs))
+	args = append(args, owner, rootGroupID, relPath, relPath)
+	for _, id := range validIDs {
+		args = append(args, id)
+	}
+	var cnt int
+	err := svc.DB.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM artifact_groups
+		WHERE owner_user_id = ? AND root_group_id = ?
+		  AND (relative_path = '' OR relative_path = ? OR substr(?, 1, length(relative_path) + 1) = relative_path || '/')
+		  AND id IN (`+placeholders+`)`,
+		args...).Scan(&cnt)
+	return err == nil && cnt > 0
 }
 
 func (svc *Service) isArtifactAuthorArchived(ctx context.Context, agentID, terminalID string) bool {

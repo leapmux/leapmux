@@ -11,9 +11,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"regexp/syntax"
-	"slices"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -468,7 +469,9 @@ func (s *Store) isRootIndexed(ctx context.Context, canonRoot string) bool {
 // queryIndexedCandidates narrows candidate relative paths in canonRoot using
 // file_trigrams (AND-joined distinct 3-rune trigrams, never phrases on detail=none)
 // or file_cjk_bigrams (for 2-rune CJK/Hangul queries), after reconciling if the
-// 3-fd Git metadata watcher flagged the worktree dirty.
+// 3-fd Git metadata watcher flagged the worktree dirty and running concurrent
+// session reconciliation (git status for Git repos, parallel Lstat/dir-walk for
+// non-Git roots).
 func (s *Store) queryIndexedCandidates(
 	ctx context.Context,
 	canonRoot string,
@@ -476,14 +479,33 @@ func (s *Store) queryIndexedCandidates(
 	incGlobs, excGlobs []compiledGlob,
 	langSet map[string]struct{},
 ) ([]string, bool, error) {
-	if s.isWorktreeDirty(canonRoot) {
-		_ = s.PromoteRoot(ctx, canonRoot)
-	}
 	s.mu.RLock()
 	r := s.reader
+	paused := s.paused
 	s.mu.RUnlock()
 	if r == nil {
 		return nil, false, nil
+	}
+
+	var isGit int
+	if err := r.QueryRowContext(ctx, `
+		SELECT r.is_git
+		FROM code_entries e
+		JOIN code_repos r ON r.repo_id = e.repo_id
+		WHERE e.worktree = ? LIMIT 1`, canonRoot).Scan(&isGit); err != nil {
+		return nil, false, nil
+	}
+
+	if isGit == 1 {
+		s.ensureGitWatch(ctx, r, canonRoot)
+		if s.isWorktreeDirty(canonRoot) {
+			if paused {
+				return nil, false, nil
+			}
+			if err := s.PromoteRoot(ctx, canonRoot); err != nil {
+				return nil, false, nil
+			}
+		}
 	}
 
 	// Build trigram or CJK-bigram SQL filter from required literals.
@@ -494,6 +516,33 @@ func (s *Store) queryIndexedCandidates(
 		// fall back to full live parallel scan so recall stays 100%.
 		return nil, false, nil
 	}
+
+	// Run search-session reconciliation concurrently with the FTS5 candidate lookup.
+	type sessionDiff struct {
+		addedOrModified []string
+		deleted         map[string]struct{}
+		needPromote     bool
+	}
+	diffCh := make(chan sessionDiff, 1)
+	go func() {
+		if isGit == 1 {
+			var dirty []string
+			for dirtyRel := range queryGitDirtyPaths(ctx, canonRoot) {
+				if hasHiddenSegment(dirtyRel) {
+					continue
+				}
+				dirty = append(dirty, dirtyRel)
+			}
+			diffCh <- sessionDiff{addedOrModified: dirty}
+			return
+		}
+		addedOrMod, deleted, needPromote := reconcileNonGitRoot(ctx, r, canonRoot)
+		diffCh <- sessionDiff{
+			addedOrModified: addedOrMod,
+			deleted:         deleted,
+			needPromote:     needPromote,
+		}
+	}()
 
 	var rows *sql.Rows
 	var err error
@@ -521,31 +570,138 @@ func (s *Store) queryIndexedCandidates(
 			canonRoot, cjkExpr)
 	}
 	if err != nil {
+		<-diffCh
 		return nil, false, err
 	}
 	defer func() { _ = rows.Close() }()
 
 	var cands []string
+	seen := make(map[string]struct{})
 	for rows.Next() {
 		var rel string
 		if err := rows.Scan(&rel); err != nil {
+			<-diffCh
 			return nil, false, err
 		}
 		if passesPathFilters(rel, incGlobs, excGlobs, langSet) {
 			cands = append(cands, rel)
+			seen[rel] = struct{}{}
 		}
 	}
 	if err := rows.Err(); err != nil {
+		<-diffCh
 		return nil, false, err
 	}
-	// Also include any freshly added/modified files detected via quick git status
-	// so working-tree edits between PromoteRoot calls are never missed.
-	for dirtyRel := range queryGitDirtyPaths(ctx, canonRoot) {
-		if passesPathFilters(dirtyRel, incGlobs, excGlobs, langSet) && !slices.Contains(cands, dirtyRel) {
-			cands = append(cands, dirtyRel)
+
+	diff := <-diffCh
+	if len(diff.deleted) > 0 && len(cands) > 0 {
+		filtered := cands[:0]
+		for _, rel := range cands {
+			if _, gone := diff.deleted[rel]; !gone {
+				filtered = append(filtered, rel)
+			}
+		}
+		cands = filtered
+	}
+	for _, rel := range diff.addedOrModified {
+		if _, exists := seen[rel]; exists {
+			continue
+		}
+		if passesPathFilters(rel, incGlobs, excGlobs, langSet) {
+			seen[rel] = struct{}{}
+			cands = append(cands, rel)
 		}
 	}
+	if diff.needPromote && !paused {
+		s.schedulePromotion(canonRoot)
+	}
 	return cands, true, nil
+}
+
+// reconcileNonGitRoot walks an indexed non-Git root and runs bounded parallel
+// Lstat checks against stored (mtime_ns, size_bytes) metadata to detect added,
+// modified, or deleted files without recursive fsnotify watches.
+func reconcileNonGitRoot(ctx context.Context, r *sql.DB, canonRoot string) (addedOrModified []string, deleted map[string]struct{}, anyDiff bool) {
+	type indexedStat struct {
+		mtimeNs   int64
+		sizeBytes int64
+	}
+	indexed := make(map[string]indexedStat)
+	rows, err := r.QueryContext(ctx, `SELECT rel_path, mtime_ns, size_bytes FROM code_entries WHERE worktree = ?`, canonRoot)
+	if err != nil {
+		return nil, nil, false
+	}
+	for rows.Next() {
+		var rel string
+		var st indexedStat
+		if rows.Scan(&rel, &st.mtimeNs, &st.sizeBytes) == nil {
+			indexed[rel] = st
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, nil, false
+	}
+	_ = rows.Close()
+
+	diskPaths, _, walkErr := enumerateViaWalk(ctx, canonRoot, false, false)
+	if walkErr != nil {
+		return nil, nil, false
+	}
+
+	seen := make(map[string]struct{}, len(diskPaths))
+	for _, rel := range diskPaths {
+		seen[rel] = struct{}{}
+	}
+
+	workers := min(len(diskPaths), min(8, max(1, runtime.GOMAXPROCS(0))))
+	if workers > 0 {
+		var (
+			mu    sync.Mutex
+			idxCh = make(chan int, min(len(diskPaths), workers*4))
+			wg    sync.WaitGroup
+		)
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for i := range idxCh {
+					if ctx.Err() != nil {
+						continue
+					}
+					rel := diskPaths[i]
+					absPath := filepath.Join(canonRoot, filepath.FromSlash(rel))
+					linfo, lerr := os.Lstat(absPath)
+					if lerr != nil || !linfo.Mode().IsRegular() || uint64(linfo.Size()) > contracts.SearchMaxIndexedCodeFileBytes {
+						continue
+					}
+					prev, existed := indexed[rel]
+					if !existed || prev.mtimeNs != linfo.ModTime().UnixNano() || prev.sizeBytes != linfo.Size() {
+						mu.Lock()
+						addedOrModified = append(addedOrModified, rel)
+						mu.Unlock()
+					}
+				}
+			}()
+		}
+		for i := range diskPaths {
+			if ctx.Err() != nil {
+				break
+			}
+			idxCh <- i
+		}
+		close(idxCh)
+		wg.Wait()
+	}
+
+	deleted = make(map[string]struct{})
+	for rel := range indexed {
+		if _, ok := seen[rel]; !ok {
+			deleted[rel] = struct{}{}
+		}
+	}
+	anyDiff = len(addedOrModified) > 0 || len(deleted) > 0
+	return addedOrModified, deleted, anyDiff
 }
 
 // buildTrigramANDQuery splits each required literal (>= 3 runes) into distinct
@@ -696,6 +852,94 @@ func (s *Store) schedulePromotion(canonRoot string) {
 	}()
 }
 
+// reattachIndexedWatches restores 3-fd Git metadata watches for every indexed
+// Git worktree when adopting an existing search-code.db across restarts, and
+// marks any worktree dirty whose HEAD, index, or refs/heads changed since
+// last_reconciled_ms.
+func (s *Store) reattachIndexedWatches(ctx context.Context, db *sql.DB) {
+	var lastRecMs int64
+	if msStr := readCodeMeta(ctx, db, "last_reconciled_ms"); msStr != "" {
+		if parsed, err := strconv.ParseInt(msStr, 10, 64); err == nil {
+			lastRecMs = parsed
+		}
+	}
+	rows, err := db.QueryContext(ctx, `
+		SELECT DISTINCT e.worktree
+		FROM code_entries e
+		JOIN code_repos r ON r.repo_id = e.repo_id
+		WHERE r.is_git = 1`)
+	if err != nil {
+		return
+	}
+	var worktrees []string
+	for rows.Next() {
+		var wt string
+		if rows.Scan(&wt) == nil && wt != "" {
+			worktrees = append(worktrees, wt)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return
+	}
+	_ = rows.Close()
+	for _, wt := range worktrees {
+		s.attachGitWatchAndCheckStale(ctx, wt, lastRecMs)
+	}
+}
+
+func (s *Store) ensureGitWatch(ctx context.Context, r *sql.DB, canonRoot string) {
+	s.watchMu.Lock()
+	watched := s.worktreeWatched[canonRoot]
+	s.watchMu.Unlock()
+	if watched {
+		return
+	}
+	var lastRecMs int64
+	if msStr := readCodeMeta(ctx, r, "last_reconciled_ms"); msStr != "" {
+		if parsed, err := strconv.ParseInt(msStr, 10, 64); err == nil {
+			lastRecMs = parsed
+		}
+	}
+	s.attachGitWatchAndCheckStale(ctx, canonRoot, lastRecMs)
+}
+
+func (s *Store) attachGitWatchAndCheckStale(ctx context.Context, canonRoot string, lastRecMs int64) {
+	wt, err := gitutil.QueryWorktreePaths(ctx, canonRoot)
+	if err != nil || wt.CommonDir == "" || wt.GitDir == "" {
+		return
+	}
+	gitDir := pathutil.Canonicalize(wt.GitDir)
+	commonDir := pathutil.Canonicalize(wt.CommonDir)
+	s.watchGitMetadata(canonRoot, gitDir, commonDir)
+	if gitMetadataModifiedSince(gitDir, commonDir, lastRecMs) {
+		s.markWorktreeDirty(canonRoot)
+	}
+}
+
+func gitMetadataModifiedSince(gitDir, commonDir string, lastRecMs int64) bool {
+	if lastRecMs <= 0 {
+		return true
+	}
+	for _, p := range []string{
+		filepath.Join(gitDir, "HEAD"),
+		filepath.Join(gitDir, "index"),
+		filepath.Join(commonDir, "refs", "heads"),
+	} {
+		if info, err := os.Stat(p); err == nil && info.ModTime().UnixMilli() >= lastRecMs {
+			return true
+		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(commonDir, "refs", "heads")); err == nil {
+		for _, entry := range entries {
+			if info, err := entry.Info(); err == nil && info.ModTime().UnixMilli() >= lastRecMs {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // watchGitMetadata watches ONLY the 3 Git metadata paths (HEAD, index, refs/heads)
 // for a promoted worktree — never recursive directory trees.
 func (s *Store) watchGitMetadata(canonRoot, gitDir, commonDir string) {
@@ -717,16 +961,28 @@ func (s *Store) watchGitMetadata(canonRoot, gitDir, commonDir string) {
 		filepath.Join(commonDir, "refs", "heads"),
 	}
 	for _, target := range targets {
-		if _, err := os.Stat(target); err != nil {
+		info, err := os.Stat(target)
+		if err != nil {
 			continue
 		}
-		if _, exists := s.watchedPaths[target]; exists {
-			continue
+		wts, exists := s.watchedPaths[target]
+		if !exists {
+			if err := s.watcher.Add(target); err != nil {
+				continue
+			}
+			wts = make(map[string]struct{})
+			s.watchedPaths[target] = wts
+		} else if !info.IsDir() {
+			// Re-bind file targets (HEAD, index) to the current inode after atomic renames.
+			_ = s.watcher.Remove(target)
+			if err := s.watcher.Add(target); err != nil {
+				delete(s.watchedPaths, target)
+				continue
+			}
 		}
-		if err := s.watcher.Add(target); err == nil {
-			s.watchedPaths[target] = canonRoot
-		}
+		wts[canonRoot] = struct{}{}
 	}
+	s.worktreeWatched[canonRoot] = true
 }
 
 func (s *Store) runWatchLoop(w *fsnotify.Watcher, stopCh, doneCh chan struct{}) {
@@ -740,16 +996,49 @@ func (s *Store) runWatchLoop(w *fsnotify.Watcher, stopCh, doneCh chan struct{}) 
 				return
 			}
 			s.watchMu.Lock()
-			if wt, found := s.watchedPaths[ev.Name]; found {
-				s.dirtyWorktree[wt] = true
-			} else if wt, found := s.watchedPaths[filepath.Dir(ev.Name)]; found {
-				s.dirtyWorktree[wt] = true
+			if wts, found := s.watchedPaths[ev.Name]; found {
+				for wt := range wts {
+					s.dirtyWorktree[wt] = true
+				}
+				// kqueue/inotify drop watches on atomic rename/remove (e.g. git index.lock -> index).
+				// Re-attach immediately if the replacement file exists, or clear watchedPaths so
+				// the next watchGitMetadata call re-registers it.
+				if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
+					_ = w.Remove(ev.Name)
+					if err := w.Add(ev.Name); err != nil {
+						for wt := range wts {
+							delete(s.worktreeWatched, wt)
+						}
+						delete(s.watchedPaths, ev.Name)
+					}
+				}
+			}
+			if wts, found := s.watchedPaths[filepath.Dir(ev.Name)]; found {
+				for wt := range wts {
+					s.dirtyWorktree[wt] = true
+				}
 			}
 			s.watchMu.Unlock()
 		case _, ok := <-w.Errors:
 			if !ok {
 				return
 			}
+		}
+	}
+}
+
+func (s *Store) unwatchWorktree(canonRoot string) {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	delete(s.dirtyWorktree, canonRoot)
+	delete(s.worktreeWatched, canonRoot)
+	for target, wts := range s.watchedPaths {
+		delete(wts, canonRoot)
+		if len(wts) == 0 {
+			if s.watcher != nil {
+				_ = s.watcher.Remove(target)
+			}
+			delete(s.watchedPaths, target)
 		}
 	}
 }
@@ -763,6 +1052,7 @@ func (s *Store) stopWatcher() {
 	s.watchStop = nil
 	s.watchDone = nil
 	clear(s.watchedPaths)
+	clear(s.worktreeWatched)
 	clear(s.dirtyWorktree)
 	s.watchMu.Unlock()
 	if stopCh != nil {
@@ -774,6 +1064,12 @@ func (s *Store) stopWatcher() {
 	if doneCh != nil {
 		<-doneCh
 	}
+}
+
+func (s *Store) markWorktreeDirty(canonRoot string) {
+	s.watchMu.Lock()
+	defer s.watchMu.Unlock()
+	s.dirtyWorktree[canonRoot] = true
 }
 
 func (s *Store) isWorktreeDirty(canonRoot string) bool {
@@ -850,6 +1146,17 @@ func queryGitSmudgeAttrPaths(ctx context.Context, canonRoot string, blobOIDs map
 }
 
 func queryGitDirtyPaths(ctx context.Context, canonRoot string) map[string]struct{} {
+	var prefix string
+	if wt, err := gitutil.QueryWorktreePaths(ctx, canonRoot); err == nil && wt.TopLevel != "" {
+		canonTop := pathutil.Canonicalize(wt.TopLevel)
+		if relPrefix, relErr := filepath.Rel(canonTop, pathutil.Canonicalize(canonRoot)); relErr == nil {
+			relPrefix = filepath.ToSlash(relPrefix)
+			if relPrefix != "" && relPrefix != "." && !strings.HasPrefix(relPrefix, "..") {
+				prefix = relPrefix + "/"
+			}
+		}
+	}
+
 	cmd := gitutil.NewGitCmd(ctx, "-C", canonRoot, "status", "--porcelain", "-z", "--untracked-files=all")
 	out, err := cmd.Output()
 	if err != nil {
@@ -864,12 +1171,19 @@ func queryGitDirtyPaths(ctx context.Context, canonRoot string) map[string]struct
 		}
 		status := string(e[:2])
 		rel := filepath.ToSlash(string(e[3:]))
-		if rel != "" {
-			dirty[rel] = struct{}{}
-		}
 		// Rename/copy entries have an extra NUL-terminated original path right after.
 		if strings.ContainsAny(status, "RC") {
 			i++
+		}
+		if prefix != "" {
+			trimmed, ok := strings.CutPrefix(rel, prefix)
+			if !ok {
+				continue
+			}
+			rel = trimmed
+		}
+		if rel != "" {
+			dirty[rel] = struct{}{}
 		}
 	}
 	return dirty

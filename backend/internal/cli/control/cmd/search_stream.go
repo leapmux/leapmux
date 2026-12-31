@@ -23,6 +23,11 @@ import (
 
 const searchStreamCancelTimeout = 2 * time.Second
 
+// errStreamCapReached is returned by an onStreamHit callback when --limit or
+// --max-bytes has been satisfied; it stops the stream cleanly without marking
+// the Worker as failed or incomplete.
+var errStreamCapReached = errors.New("search stream cap reached")
+
 // workerStreamOutcome captures the collected stream frames from one Worker RPC.
 type workerStreamOutcome struct {
 	workerID string
@@ -87,8 +92,11 @@ func streamWorkerSearchEvents(
 				if onEvent != nil {
 					if err := onEvent(&ev); err != nil {
 						finish(err)
-						if rawRef != nil {
-							rawRef.Cancel()
+						mu.Lock()
+						ref := rawRef
+						mu.Unlock()
+						if ref != nil {
+							ref.Cancel()
 						}
 						return true
 					}
@@ -126,7 +134,13 @@ func streamWorkerSearchEvents(
 		if openErr != nil {
 			return rpcErrorToCLI(workerID, openErr)
 		}
+		mu.Lock()
 		rawRef = raw
+		alreadyDone := finalErr != nil
+		mu.Unlock()
+		if alreadyDone {
+			raw.Cancel()
+		}
 		defer raw.Cancel()
 
 	case *control.HubClient:
@@ -141,7 +155,13 @@ func streamWorkerSearchEvents(
 		if streamErr != nil {
 			return rpcErrorToCLI(workerID, streamErr)
 		}
+		mu.Lock()
 		rawRef = raw
+		alreadyDone := finalErr != nil
+		mu.Unlock()
+		if alreadyDone {
+			raw.Cancel()
+		}
 		defer raw.Cancel()
 
 	default:
@@ -151,7 +171,12 @@ func streamWorkerSearchEvents(
 	select {
 	case <-doneCh:
 	case <-ctx.Done():
-		rawRef.Cancel()
+		mu.Lock()
+		ref := rawRef
+		mu.Unlock()
+		if ref != nil {
+			ref.Cancel()
+		}
 		<-doneCh
 	}
 	mu.Lock()
@@ -341,6 +366,12 @@ func executeDomainFanout(ctx context.Context, peer control.Peer, spec searchFano
 	nextWorkerCursors := make(map[string]string)
 	for _, out := range outcomes {
 		if out.err != nil {
+			if errors.Is(out.err, errStreamCapReached) {
+				res.succeeded++
+				res.hits = append(res.hits, out.hits...)
+				res.hasMore = true
+				continue
+			}
 			res.complete = false
 			res.failures = append(res.failures, workerSearchFailure{workerID: out.workerID, err: out.err})
 			res.warnings = append(res.warnings, fmt.Sprintf("worker %s: %v", out.workerID, out.err))

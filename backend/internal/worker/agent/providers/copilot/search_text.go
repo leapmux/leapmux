@@ -1,6 +1,7 @@
 package copilot
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -50,23 +51,35 @@ func (copilotProvider) SearchText(message agent.MessageContent) []agent.SearchPa
 	case contracts.CopilotEventToolCompleted:
 		toolName := providerkit.ObjectString(data, "toolName")
 		spanID := providerkit.ObjectString(data, "toolCallId")
-		success := !providerkit.RawPresent(data["success"]) || providerkit.RawBool(data["success"])
-		var outText string
-		if resObj, ok := providerkit.RawObject(data["result"]); ok {
-			outText = providerkit.JoinSearchLines(
-				providerkit.ObjectString(resObj, "content"),
-				providerkit.ObjectString(resObj, "detailedContent"),
-			)
+		errObj, hasErrObj := providerkit.RawObject(data["error"])
+		resObj, hasResObj := providerkit.RawObject(data["result"])
+		interrupted := hasErrObj && providerkit.ObjectString(errObj, "code") == contracts.CopilotToolErrorCodeInterrupted
+		failed := !interrupted && !providerkit.RawBool(data["success"])
+
+		var primary map[string]json.RawMessage
+		if failed {
+			if hasErrObj {
+				primary = errObj
+			} else if hasResObj {
+				primary = resObj
+			}
 		} else {
-			outText = providerkit.ExtractContentText(data["result"])
+			if hasResObj {
+				primary = resObj
+			} else if hasErrObj {
+				primary = errObj
+			}
 		}
-		if errObj, ok := providerkit.RawObject(data["error"]); ok {
-			outText = providerkit.JoinSearchLines(outText, providerkit.ObjectString(errObj, "message"))
-			success = false
+
+		var outText string
+		if primary != nil {
+			outText = copilotOutputText(primary)
+		} else if !failed {
+			outText = providerkit.ExtractContentText(data["result"])
 		}
 		if outText != "" {
 			field := agent.SearchFieldToolOutput
-			if !success {
+			if failed {
 				field = agent.SearchFieldError
 			}
 			return []agent.SearchPart{{
@@ -88,8 +101,21 @@ func (copilotProvider) SearchText(message agent.MessageContent) []agent.SearchPa
 	return nil
 }
 
+func copilotOutputText(obj map[string]json.RawMessage) string {
+	for _, key := range []string{"detailedContent", "content", "message"} {
+		if s, ok := providerkit.RawString(obj[key]); ok {
+			return s
+		}
+	}
+	return ""
+}
+
 func copilotToolKind(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
+	trimmed := strings.ToLower(strings.TrimSpace(name))
+	if trimmed == "" {
+		return ""
+	}
+	switch trimmed {
 	case "bash", "shell", "powershell", "run_in_terminal":
 		return "execute"
 	case "view", "read_file":

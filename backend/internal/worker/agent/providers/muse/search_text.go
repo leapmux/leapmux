@@ -1,6 +1,7 @@
 package muse
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -42,17 +43,23 @@ func (museProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 			return []agent.SearchPart{{Field: agent.SearchFieldReply, Text: text}}
 		}
 	case contracts.MuseItemKindReasoning:
-		if text := providerkit.ObjectString(item, "text"); text != "" {
+		text := providerkit.JoinParagraphs(providerkit.RawStrings(item["summary"]))
+		if text == "" {
+			text = providerkit.ObjectString(item, "text")
+		}
+		if text != "" {
 			return []agent.SearchPart{{Field: agent.SearchFieldThinking, Text: text}}
 		}
-	case contracts.MuseItemKindToolCall:
-		toolName := providerkit.ObjectString(item, "toolName")
-		if toolName == "" {
-			toolName = providerkit.ObjectString(item, "name")
+	case contracts.MuseItemKindUserMessage:
+		if text := providerkit.ObjectString(item, "text"); text != "" {
+			return []agent.SearchPart{{Field: agent.SearchFieldPrompt, Text: text}}
 		}
+	case contracts.MuseItemKindToolCall, contracts.MuseItemKindUserShell:
+		toolName := providerkit.ObjectString(item, "tool")
 		toolKind := museToolKind(toolName)
+		argsRaw := decodeMuseArgsObject(item["args"])
 		var parts []agent.SearchPart
-		if callText := providerkit.ToolCallSummary(toolName, item["input"]); callText != "" {
+		if callText := providerkit.ToolCallSummary(toolName, argsRaw); callText != "" {
 			parts = append(parts, agent.SearchPart{
 				Field:    agent.SearchFieldToolCall,
 				Text:     callText,
@@ -60,20 +67,24 @@ func (museProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 				SpanID:   itemID,
 			})
 		}
-		if errText := providerkit.ObjectString(item, "error"); errText != "" {
+		status := providerkit.ObjectString(item, "status")
+		isFinal := status != contracts.MuseItemStatusInProgress || message.Completion != ""
+		if !isFinal {
+			return parts
+		}
+		preview := providerkit.ObjectString(item, "visibleOutput")
+		if preview == "" {
+			preview = providerkit.ObjectString(item, "failureReason")
+		}
+		if preview != "" {
+			field := agent.SearchFieldToolOutput
+			switch status {
+			case contracts.MuseItemStatusFailed, contracts.MuseItemStatusTimedOut, contracts.MuseItemStatusRejected:
+				field = agent.SearchFieldError
+			}
 			parts = append(parts, agent.SearchPart{
-				Field:    agent.SearchFieldError,
-				Text:     errText,
-				ToolKind: toolKind,
-				SpanID:   itemID,
-			})
-		} else if outText := providerkit.JoinSearchLines(
-			providerkit.ExtractContentText(item["output"]),
-			providerkit.ExtractContentText(item["result"]),
-		); outText != "" {
-			parts = append(parts, agent.SearchPart{
-				Field:    agent.SearchFieldToolOutput,
-				Text:     outText,
+				Field:    field,
+				Text:     preview,
 				ToolKind: toolKind,
 				SpanID:   itemID,
 			})
@@ -83,21 +94,52 @@ func (museProvider) SearchText(message agent.MessageContent) []agent.SearchPart 
 	return nil
 }
 
+func decodeMuseArgsObject(raw json.RawMessage) json.RawMessage {
+	if s, ok := providerkit.RawString(raw); ok {
+		trimmed := strings.TrimSpace(s)
+		if strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
+			return json.RawMessage(trimmed)
+		}
+		return nil
+	}
+	if _, ok := providerkit.RawObject(raw); ok {
+		return raw
+	}
+	return nil
+}
+
 func museToolKind(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "bash", "shell", "command":
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return ""
+	}
+	switch trimmed {
+	case "bash", "bash_input":
 		return "execute"
-	case "read":
+	case "read_file":
 		return "read"
-	case "edit":
+	case "edit_file":
 		return "edit"
-	case "write":
+	case "write_file":
 		return "write"
-	case "grep":
-		return "search"
-	case "glob":
-		return "glob"
+	case "search":
+		return "grep"
+	case "write_todos":
+		return "todo"
+	case "subagent_spawn":
+		return "agent"
+	case "subagent_read_result", "subagent_wait":
+		return "task"
+	case "web_fetch":
+		return "fetch"
+	case "web_search":
+		return "web_search"
+	case "read_skill":
+		return "skill"
 	default:
+		if strings.HasPrefix(trimmed, "mcp__") {
+			return "mcp"
+		}
 		return "other"
 	}
 }

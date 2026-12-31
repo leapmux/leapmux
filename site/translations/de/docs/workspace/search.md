@@ -3,7 +3,7 @@ title: "Suche"
 description: "Durchsuchen Sie Chats, Code, Artefakte, Gedächtnis, Kommentarentwürfe und Automatisierungen auf Ihren Rechnern oder suchen Sie Text in geöffneten Tabs."
 type: docs
 weight: 15
-source_blob: 595e25e86f92ba7434de8b0e065964c7b2cdfa2b
+source_blob: a8912d6bfa77fca01b41a88425f846eb7580d87c
 ---
 
 LeapMux indiziert Ihre Chats, Ihren Workspace-Code, Ihre Artefakte, Ihr gemeinsames Gedächtnis, Ihre Kommentarentwürfe und Ihre Automatisierungen auf jedem Worker. Diese Seite erklärt, wie Sie die globale Suche öffnen, das Such-Panel neben Ihren Kacheln andocken, Text in einem einzelnen Tab suchen, Suchfilter schreiben und die lokalen Indizes verwalten.
@@ -19,7 +19,7 @@ Sie können **Global Search** auch auf zwei anderen Wegen öffnen:
 
 **Global Search** startet im Bereich **This workspace**. Wechseln Sie die Bereichsauswahl auf **Everywhere**, um alle Workspaces und alle Worker, die online sind, zu durchsuchen.
 
-- Verwenden Sie die Bereichs-Tabs (**All**, **Chats**, **Code**, **Artifacts**, **Memory**, **Reviews**, **Automations**), um sich auf eine Ergebnisart zu konzentrieren. **Chats** umfasst auch frühere Failover-Versuche geöffneter Tabs mit der Kennzeichnung **Earlier attempt**, und **Reviews** findet Kommentarentwürfe in Dateien, Diffs, Zitaten, Artefakten, Chats sowie Dateinamen von Anhängen.
+- Verwenden Sie die Bereichs-Tabs (**All**, **Chats**, **Files**, **Artifacts**, **Memory**, **Reviews**, **Automations**), um sich auf eine Ergebnisart zu konzentrieren. **Chats** umfasst auch frühere Failover-Versuche geöffneter Tabs mit der Kennzeichnung **Earlier attempt**, und **Reviews** findet Kommentarentwürfe in Dateien, Diffs, Zitaten, Artefakten, Chats sowie Dateinamen von Anhängen.
 - Filtern Sie über die Menüs neben der Bereichsauswahl nach Worker oder wechseln Sie zwischen **Best Match** und **Newest**.
 - Bewegen Sie sich mit `↑` und `↓` durch die Ergebnisse und prüfen Sie den Vorschaubereich.
 - Drücken Sie `Enter`, um den ausgewählten Treffer zu öffnen. Drücken Sie `⌘Enter` / `Ctrl+Enter` oder klicken Sie auf **Dock Search**, um die Ergebnisse in ein angedocktes Panel neben Ihren Kacheln zu verschieben.
@@ -30,7 +30,7 @@ Das angedockte Panel **Search** bleibt auf das aktuelle Fenster beschränkt und 
 
 - Ziehen Sie die Trennlinie neben dem angedockten Panel, um seine Größe zu ändern.
 - Klicken Sie auf **Previous** und **Next** (oder drücken Sie `Shift+F4` und `F4`), um die Ergebnisse nacheinander durchzugehen, während die aktive Datei, der aktive Chat oder das aktive Artefakt neben der Liste geöffnet bleibt.
-- Drücken Sie `Esc` oder klicken Sie auf **Close**, um das angedockte Panel auszublenden.
+- Klicken Sie auf **Close**, um das angedockte Panel auszublenden.
 
 ## In einem einzelnen Tab suchen {#find-inside-one-tab}
 
@@ -51,16 +51,15 @@ Einfache Wörter werden in allen indizierten Bereichen gesucht. Mit Operatoren g
 | --- | --- | --- |
 | `"..."` | `"connection refused"` | Exakte Wortfolge |
 | `-term` | `oauth -mock` | Schließt Dokumente aus, die `term` enthalten |
-| `in:` | `in:chat`, `in:code`, `in:artifact` | Ein einzelner Bereich (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `type:` | `type:chat`, `type:code`, `type:artifact` | Ein einzelner Bereich (`chat`, `code`, `artifact`, `memory`, `review`, `automation`) |
+| `in:` / `part:` | `in:tool_output`, `part:prompt` | Bestimmte Teile eines Chatverlaufs (`prompt`, `reply`, `thinking`, `plan`, `tool_call`, `tool_output`, `error`, `notification`) |
 | `is:closed` | `retryDelay is:closed` | Schließt geschlossene Agent-Chatverläufe ein, die während der 7-tägigen Aufbewahrungsfrist erhalten bleiben |
 | `is:archived` | `migration is:archived` | Schließt archivierte Workspaces und Tabs ein |
 | `versions:all` | `design versions:all` | Durchsucht alle früheren Versionen von Artefakten, nicht nur die neueste Version |
-| `provider:` | `provider:claude` | Chats eines bestimmten Coding-Agents |
-| `path:` | `path:backend/internal/` | Dateien oder Review-Kommentare unterhalb dieses Pfadpräfixes |
-| `ext:` | `ext:go` | Dateien mit dieser Dateiendung |
-| `worker:` | `worker:mac-studio` | Ergebnisse eines bestimmten Workers |
+| `path:` | `path:backend/internal/` | Dateien, die zu diesem Pfad oder Glob-Muster passen |
+| `lang:` | `lang:go` | Dateien in dieser Sprache |
 
-Wörter mit einzelnen Doppelpunkten wie `http://localhost:4327` oder `std::vector` bleiben wörtliche Suchbegriffe.
+Um Ergebnisse auf einen Worker einzugrenzen, verwenden Sie das Menü **All Workers** neben der Bereichsauswahl. Wörter mit einzelnen Doppelpunkten wie `http://localhost:4327` oder `std::vector` bleiben wörtliche Suchbegriffe.
 
 ### Mehrsprachige Suche und Code-Suche {#multilingual-and-code-search}
 

@@ -6,6 +6,7 @@ import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { NavigationControlsProps } from './NavigationControls'
+import type { ArtifactSearchQueryRequest, FileSearchWindowRequest } from './searchHitTargets'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { Launcher } from './useLauncher'
@@ -259,6 +260,16 @@ interface TileRendererOpts {
   /** Active jump-to-comment intent routed from the workspace Review Drawer. */
   draftCommentJump?: {
     active: () => { workerId: string, resolvedFilePath?: string | undefined, comment: ReviewDraftComment, nonce: number } | undefined
+    onConsumed: (nonce: number) => void
+  } | undefined
+  /** Pending file byte-window / line jump routed from Global Search. */
+  fileSearchWindow?: {
+    active: () => FileSearchWindowRequest | undefined
+    onConsumed: (nonce: number) => void
+  } | undefined
+  /** Pending artifact search query routed from Global Search. */
+  artifactSearchQuery?: {
+    active: () => ArtifactSearchQueryRequest | undefined
     onConsumed: (nonce: number) => void
   } | undefined
   /** Cross-component refs the renderer threads to its tab content. */
@@ -2224,6 +2235,21 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           return undefined
                         return { comment: jump.comment, nonce: jump.nonce }
                       })()}
+                      searchWindowRequest={(() => {
+                        const req = opts.fileSearchWindow?.active()
+                        if (!req || req.workerId !== (ft()?.workerId ?? ''))
+                          return undefined
+                        if (!sameResolvedFilePath(req.filePath, filePath()))
+                          return undefined
+                        return {
+                          aroundByteOffset: req.aroundByteOffset,
+                          ...(req.matchEndByteOffset !== undefined ? { matchEndByteOffset: req.matchEndByteOffset } : {}),
+                          targetLine: req.targetLine,
+                          ...(req.query !== undefined ? { query: req.query } : {}),
+                          nonce: req.nonce,
+                        }
+                      })()}
+                      onSearchWindowConsumed={nonce => opts.fileSearchWindow?.onConsumed(nonce)}
                       onDraftCommentJumpConsumed={nonce => opts.draftCommentJump?.onConsumed(nonce)}
                       onOpenDraftsDrawer={opts.chrome.onOpenDraftsDrawer}
                       draftsDrawerOpen={opts.chrome.draftsDrawerOpen?.()}
@@ -2300,62 +2326,77 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       </div>
                     )}
                   >
-                    {address => (
-                      <MarkdownLocalLinkProvider value={host.localLinkContext}>
-                        <ArtifactTabView
-                          onRegisterFind={fn => registerPaneFindHandler(artifactTabId, fn)}
-                          workerId={artifact()?.workerId ?? ''}
-                          workspaceId={artifact()?.workspaceId ?? ''}
-                          workspaceArchived={workspaceArchived()}
-                          address={address()}
-                          visible={visible()}
-                          focused={layoutStore.focusedTileId() === tileId}
-                          viewMode={artifact()?.artifactViewMode}
-                          onViewModeChange={(artifactViewMode) => {
-                            if (workspaceArchived())
-                              metadata.patch(artifactTabId, { artifactViewMode })
-                            else
-                              emitSetTabPresentation(TabType.ARTIFACT, artifactTabId, { artifactViewMode })
-                          }}
-                          onRevisionMeta={(meta) => {
-                            host.onRevisionMeta(meta)
-                            metadata.patchPayload(artifactTabId, {
-                              title: meta.title,
-                              artifactOriginAgentId: meta.originAgentId,
-                              ...(meta.ordinal > 0n
-                                ? { artifactRevisionOrdinal: meta.ordinal }
-                                : {}),
-                            })
-                          }}
-                          onRevision={(next) => {
-                            const origin = artifact()
-                            if (!origin?.workerId)
-                              return
-                            openTileArtifact(origin.workerId, origin.workspaceId, next, {
-                              parentTabId: origin.parentTabId || undefined,
-                              targetTabId: origin.id,
-                            })
-                          }}
-                          {...host.viewer}
-                          closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
-                          focusedDraftCommentId={(() => {
-                            const jump = opts.draftCommentJump?.active()
-                            const target = jump?.comment.anchor?.target
-                            return target?.case === 'artifact'
-                              && jump?.workerId === (artifact()?.workerId ?? '')
-                              && target.value.artifactId === address().ref?.artifactId
-                              && target.value.artifactRevisionId === address().ref?.revisionId
-                              ? jump.comment.id
-                              : undefined
-                          })()}
-                          onFocusedDraftCommentHandled={() => {
-                            const jump = opts.draftCommentJump?.active()
-                            if (jump)
-                              opts.draftCommentJump?.onConsumed(jump.nonce)
-                          }}
-                        />
-                      </MarkdownLocalLinkProvider>
-                    )}
+                    {(address) => {
+                      const matchedArtifactSearch = () => {
+                        const req = opts.artifactSearchQuery?.active()
+                        if (!req || req.workerId !== (artifact()?.workerId ?? ''))
+                          return undefined
+                        if (req.artifactId !== address().ref?.artifactId)
+                          return undefined
+                        if (req.revisionId && address().ref?.revisionId && req.revisionId !== address().ref?.revisionId)
+                          return undefined
+                        return req
+                      }
+                      return (
+                        <MarkdownLocalLinkProvider value={host.localLinkContext}>
+                          <ArtifactTabView
+                            onRegisterFind={fn => registerPaneFindHandler(artifactTabId, fn)}
+                            workerId={artifact()?.workerId ?? ''}
+                            workspaceId={artifact()?.workspaceId ?? ''}
+                            workspaceArchived={workspaceArchived()}
+                            address={address()}
+                            visible={visible()}
+                            focused={layoutStore.focusedTileId() === tileId}
+                            viewMode={artifact()?.artifactViewMode}
+                            onViewModeChange={(artifactViewMode) => {
+                              if (workspaceArchived())
+                                metadata.patch(artifactTabId, { artifactViewMode })
+                              else
+                                emitSetTabPresentation(TabType.ARTIFACT, artifactTabId, { artifactViewMode })
+                            }}
+                            onRevisionMeta={(meta) => {
+                              host.onRevisionMeta(meta)
+                              metadata.patchPayload(artifactTabId, {
+                                title: meta.title,
+                                artifactOriginAgentId: meta.originAgentId,
+                                ...(meta.ordinal > 0n
+                                  ? { artifactRevisionOrdinal: meta.ordinal }
+                                  : {}),
+                              })
+                            }}
+                            onRevision={(next) => {
+                              const origin = artifact()
+                              if (!origin?.workerId)
+                                return
+                              openTileArtifact(origin.workerId, origin.workspaceId, next, {
+                                parentTabId: origin.parentTabId || undefined,
+                                targetTabId: origin.id,
+                              })
+                            }}
+                            {...host.viewer}
+                            closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
+                            focusedDraftCommentId={(() => {
+                              const jump = opts.draftCommentJump?.active()
+                              const target = jump?.comment.anchor?.target
+                              return target?.case === 'artifact'
+                                && jump?.workerId === (artifact()?.workerId ?? '')
+                                && target.value.artifactId === address().ref?.artifactId
+                                && target.value.artifactRevisionId === address().ref?.revisionId
+                                ? jump.comment.id
+                                : undefined
+                            })()}
+                            onFocusedDraftCommentHandled={() => {
+                              const jump = opts.draftCommentJump?.active()
+                              if (jump)
+                                opts.draftCommentJump?.onConsumed(jump.nonce)
+                            }}
+                            searchQuery={matchedArtifactSearch()?.query}
+                            searchQueryNonce={matchedArtifactSearch()?.nonce}
+                            onSearchQueryConsumed={nonce => opts.artifactSearchQuery?.onConsumed(nonce)}
+                          />
+                        </MarkdownLocalLinkProvider>
+                      )
+                    }}
                   </Show>
                 </div>
               )

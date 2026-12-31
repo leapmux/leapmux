@@ -3,16 +3,20 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { MESSAGE_PAGE_LIMIT } from '../../src/generated/contracts/chat-history'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
+import { expectRowHeld, readRowSeqWithText, requireTopRow, waitForScrollRest } from './helpers/chatScrollStability'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { addMemoryEntryViaAPI, setMemoryViaAPI } from './helpers/memory'
 import { openPreferencesAs } from './helpers/preferences'
-import { bashToolCall } from './helpers/providerToolCalls'
+import { bashToolCall, readToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
 import { focusActiveTerminal, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import {
+  assistantBubbles,
+  chatScrollContainer,
   loginViaToken,
   openWorkspace,
   PLATFORM_MOD,
@@ -21,9 +25,12 @@ import {
   visibleOnly,
   waitForAgentIdle,
   waitForAgentStarted,
+  waitForWorkspaceReady,
 } from './helpers/ui'
 import { showWorkspaceWithAgents, withTestWorkspace } from './helpers/workspace'
 import { initGitRepo } from './helpers/worktree'
+
+const MAX_HISTORY_SEED_TURNS = 40
 
 async function terminalFindChordForPage(page: Page): Promise<string> {
   const browserIsMac = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.userAgent))
@@ -59,6 +66,11 @@ async function openGlobalSearchDialog(page: Page): Promise<Locator> {
   return dialog
 }
 
+function newestMountedSeq(page: Page): Promise<number> {
+  return chatScrollContainer(page).evaluate(container =>
+    Math.max(0, ...Array.from(container.querySelectorAll<HTMLElement>('[data-seq]')).map(row => Number(row.dataset.seq))))
+}
+
 test.describe('Global Search and Contextual Find', () => {
   test('searches across chat transcripts, workspace code, artifacts, memory, and CLI parity', async ({
     page,
@@ -89,6 +101,7 @@ test.describe('Global Search and Contextual Find', () => {
       workingDir: repoDir,
       agentCount: 1,
     })
+    const workspaceId = created.workspaceId
     const agentId = created.agentIds[0]!
 
     // Seed shared memory entry containing the cross-domain token.
@@ -99,7 +112,7 @@ test.describe('Global Search and Contextual Find', () => {
       'Always keep retryDelayHorizon at 42 seconds during backoff.',
     )
 
-    // Seed a scripted agent turn with a collapsed tool output and publish Markdown v1 -> v2 + UTF-8 BINARY artifact.
+    // Seed scripted agent turns with a collapsed tool output and publish Markdown v1 -> v2 + UTF-8 BINARY artifact.
     await waitForAgentStarted(page)
     writeFileSync(join(repoDir, 'spec-v1.md'), '# Design Spec\n\nInitial version with designSpecAlphaV1 token.\n')
     writeFileSync(join(repoDir, 'spec-v2.md'), '# Design Spec\n\nRevised version with designSpecBetaV2 token.\n')
@@ -126,6 +139,13 @@ test.describe('Global Search and Contextual Find', () => {
     await modelScript.waitForSteps(step0 + 2)
     await waitForAgentIdle(page)
 
+    // Add a second turn mentioning retryDelayHorizon so in-chat Find has multiple matches to step across.
+    await sendScriptedTurn(page, modelScript, {
+      prompt: `Confirm retryDelayHorizon follow-up. ${'overflow padding words '.repeat(24).trim()}`,
+      answer: 'Confirmed second retryDelayHorizon match in transcript.',
+      entry: 'insert',
+    })
+
     // 1. Command Palette handoff -> "Search Everything for “retryDelayHorizon”".
     await page.keyboard.press(`${PLATFORM_MOD}+Shift+P`)
     const palette = page.getByTestId('command-palette')
@@ -147,7 +167,7 @@ test.describe('Global Search and Contextual Find', () => {
       return await dialog.getByTestId('search-result-row').count()
     }).toBeGreaterThanOrEqual(2)
 
-    // Switch to Code tab and verify tracked build/config.go is returned.
+    // Switch to Files tab and verify tracked build/config.go is returned.
     await dialog.getByTestId('global-search-tab-code').click()
     await expect(dialog.getByTestId('search-result-row').filter({ hasText: 'config.go' }).first()).toBeVisible()
 
@@ -155,7 +175,7 @@ test.describe('Global Search and Contextual Find', () => {
     await dialog.getByTestId('global-search-tab-memory').click()
     await expect(dialog.getByTestId('search-result-row').filter({ hasText: 'Retry delay horizon note' }).first()).toBeVisible()
 
-    // Search historical artifact v1 using versions:all and open it to verify exact revision pinning.
+    // Search historical artifact v1 using versions:all and open it to verify exact revision pinning + in-artifact Find (preview & source).
     await dialog.getByTestId('global-search-tab-all').click()
     await searchInput.fill('designSpecAlphaV1 versions:all')
     const v1Row = dialog.getByTestId('search-result-row').filter({ hasText: 'Design Spec' }).first()
@@ -164,6 +184,20 @@ test.describe('Global Search and Contextual Find', () => {
     await page.keyboard.press('Enter')
     await expect(dialog).toBeHidden()
     await expect(page.getByText('designSpecAlphaV1')).toBeVisible()
+
+    // In-artifact Find in Preview view, then switch to Source view and confirm matches remain highlighted.
+    await page.keyboard.press(`${PLATFORM_MOD}+f`)
+    const artifactFindBar = visibleOnly(page.getByTestId('artifact-find-bar'))
+    await expect(artifactFindBar).toBeVisible()
+    await artifactFindBar.getByTestId('artifact-find-input').fill('designSpecAlphaV1')
+    await expect(artifactFindBar.getByTestId('artifact-find-count')).toContainText('1 / 1')
+
+    const sourceModeBtn = visibleOnly(page.getByRole('radio', { name: 'Source' }))
+    await expect(sourceModeBtn).toBeVisible()
+    await sourceModeBtn.click()
+    await expect(artifactFindBar.getByTestId('artifact-find-count')).toContainText('1 / 1')
+    await page.keyboard.press('Escape')
+    await expect(artifactFindBar).toBeHidden()
 
     // Search UTF-8 BINARY artifact and verify read-only text view renders.
     const binDialog = await openGlobalSearchDialog(page)
@@ -175,11 +209,48 @@ test.describe('Global Search and Contextual Find', () => {
     await expect(binDialog).toBeHidden()
     await expect(page.getByText('utf8BinaryPayloadToken')).toBeVisible()
 
-    // Promote Global Search to window-local Docked Search panel and step with Next/Previous.
+    // Split workspace into two panes (chat in tile 1, tracked build/config.go in tile 2) to verify
+    // $mod+Enter docking and split-pane CSS.highlights preservation across open panes.
+    const layoutBeforeSplit = await runCLI(cli, ['layout', 'get', workspaceId]) as { root_node_id: string }
+    const splitResult = await runCLI(cli, [
+      'tile',
+      'split',
+      layoutBeforeSplit.root_node_id,
+      '--direction',
+      'horizontal',
+    ]) as { leaf_tile_with_empty_tabs_id: string }
+    const openedCode = await runCLI(cli, [
+      'file',
+      'open',
+      join(repoDir, 'build', 'config.go'),
+      '--worker',
+      workerId,
+      '--workspace',
+      workspaceId,
+      '--dir',
+      repoDir,
+      '--tile',
+      splitResult.leaf_tile_with_empty_tabs_id,
+      '--view-mode',
+      'working',
+    ]) as OpenedTab
+    await tabById(page, openedCode.id).click()
+    await expect(visibleOnly(page.getByTestId('file-viewer-content'))).toBeVisible()
+
+    // Open in-file Find on pane 2 so pane 2 registers its own CSS.highlights owner ranges.
+    await page.keyboard.press(`${PLATFORM_MOD}+f`)
+    const splitFileFindBar = visibleOnly(page.getByTestId('file-find-bar'))
+    await expect(splitFileFindBar).toBeVisible()
+    await splitFileFindBar.getByTestId('file-find-input').fill('retryDelayHorizon')
+    await expect(splitFileFindBar.getByTestId('file-find-count')).toContainText('1 / 2')
+
+    // Promote Global Search to window-local Docked Search panel via $mod+Enter (not only clicking Dock).
     const dockDialog = await openGlobalSearchDialog(page)
     await dockDialog.getByTestId('global-search-input').fill('연결 retryDelayHorizon')
-    await expect.poll(async () => await dockDialog.getByTestId('search-result-row').count()).toBeGreaterThanOrEqual(1)
-    await dockDialog.getByTestId('global-search-dock').click()
+    await expect(
+      dockDialog.getByTestId('search-result-row').filter({ hasText: 'retryDelayHorizon' }).first(),
+    ).toBeVisible()
+    await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
     await expect(dockDialog).toBeHidden()
 
     const docked = page.getByTestId('docked-search-panel')
@@ -189,6 +260,51 @@ test.describe('Global Search and Contextual Find', () => {
     await expect(docked).toBeVisible()
     await docked.getByTestId('docked-search-close').click()
     await expect(docked).toBeHidden()
+
+    // Verify in-chat Find bar + IME composition guard + Chat scroll-rail match ticks + Next/Previous stepping
+    // while keeping pane 2's file highlights intact in the shared CSS.highlights registry.
+    const agentTab = tabById(page, agentId)
+    await agentTab.click()
+    await page.keyboard.press(`${PLATFORM_MOD}+f`)
+    const chatFindBar = visibleOnly(page.getByTestId('chat-find-bar'))
+    await expect(chatFindBar).toBeVisible()
+    const chatFindInput = chatFindBar.getByTestId('chat-find-input')
+
+    // Simulate IME composition: must NOT report matches before compositionend.
+    await chatFindInput.dispatchEvent('compositionstart')
+    await chatFindInput.fill('retryDelayHorizon')
+    await expect(chatFindBar.getByTestId('chat-find-count')).toHaveText('')
+    await chatFindInput.dispatchEvent('compositionend')
+    await expect(chatFindBar.getByTestId('chat-find-count')).toContainText(/^1 \/ [2-9]\d*$/u)
+
+    // Verify split-pane highlight preservation: both panes remain active and CSS.highlights holds ranges across panes.
+    await expect(splitFileFindBar.getByTestId('file-find-count')).toContainText('1 / 2')
+    const hasCssHighlights = await page.evaluate(() => typeof CSS !== 'undefined' && 'highlights' in CSS)
+    if (hasCssHighlights) {
+      await expect.poll(async () => {
+        return await page.evaluate(() => CSS.highlights.get('leapmux-search')?.size ?? 0)
+      }, {
+        message: 'shared CSS.highlights retains ranges from both split panes after rAF settles',
+      }).toBeGreaterThanOrEqual(3)
+    }
+
+    // Step Next / Previous in Chat Find bar and assert counter updates cleanly.
+    await chatFindBar.getByTestId('chat-find-next').click()
+    await expect(chatFindBar.getByTestId('chat-find-count')).toContainText(/^2 \/ [2-9]\d*$/u)
+    await chatFindBar.getByTestId('chat-find-prev').click()
+    await expect(chatFindBar.getByTestId('chat-find-count')).toContainText(/^1 \/ [2-9]\d*$/u)
+
+    // Shrink viewport vertically so the chat overflows and renders scroll-rail search match ticks.
+    await page.setViewportSize({ width: 1280, height: 420 })
+    await expect.poll(async () => {
+      return await visibleOnly(page.getByTestId('chat-scroll-rail-search-tick')).count()
+    }).toBeGreaterThanOrEqual(1)
+
+    await chatFindBar.getByTestId('chat-find-search-everywhere').click()
+    await expect(page.getByTestId('global-search-dialog')).toBeVisible()
+    await expect(page.getByTestId('global-search-dialog').getByTestId('global-search-input')).toHaveValue('retryDelayHorizon')
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('global-search-dialog')).toBeHidden()
 
     // Verify CLI parity with structured hits, segments, coverage/complete, and follow_up.
     const cliSearch = await runCLI(cli, ['search', '연결 retryDelayHorizon']) as SearchCLIOutput
@@ -210,26 +326,6 @@ test.describe('Global Search and Contextual Find', () => {
     ]) as { messages?: unknown[] }
     expect(Array.isArray(around.messages)).toBe(true)
     expect(around.messages!.length).toBeGreaterThanOrEqual(1)
-
-    // Verify in-chat Find bar + IME composition guard + Search Everywhere handoff.
-    const agentTab = tabById(page, agentId)
-    await agentTab.click()
-    await page.keyboard.press(`${PLATFORM_MOD}+f`)
-    const chatFindBar = visibleOnly(page.getByTestId('chat-find-bar'))
-    await expect(chatFindBar).toBeVisible()
-    const chatFindInput = chatFindBar.getByTestId('chat-find-input')
-
-    // Simulate IME composition: should not claim matches while composing, then find after compositionend.
-    await chatFindInput.dispatchEvent('compositionstart')
-    await chatFindInput.fill('retryDelayHorizon')
-    await chatFindInput.dispatchEvent('compositionend')
-    await expect(chatFindBar.getByTestId('chat-find-count')).toContainText(/\d+ \/ \d+/u)
-
-    await chatFindBar.getByTestId('chat-find-search-everywhere').click()
-    await expect(page.getByTestId('global-search-dialog')).toBeVisible()
-    await expect(page.getByTestId('global-search-dialog').getByTestId('global-search-input')).toHaveValue('retryDelayHorizon')
-    await page.keyboard.press('Escape')
-    await expect(page.getByTestId('global-search-dialog')).toBeHidden()
   })
 
   test('supports contextual Find in File Viewer and Terminal', async ({ page, leapmuxServer }) => {
@@ -301,7 +397,7 @@ test.describe('Global Search and Contextual Find', () => {
       await expect(termFindBar).toBeVisible()
       const termFindInput = termFindBar.getByTestId('terminal-find-input')
       await termFindInput.fill('TERM_FIND_MARKER_7331')
-      await expect(termFindBar.getByTestId('terminal-find-count')).toContainText(/\d+ \/ \d+/u)
+      await expect(termFindBar.getByTestId('terminal-find-count')).toContainText(/^[1-9]\d* \/ [1-9]\d*$/u)
       await expect(termFindInput).toBeFocused()
       await page.keyboard.press('Escape')
       await expect(termFindBar).toBeHidden()
@@ -375,35 +471,110 @@ test.describe('Global Search and Contextual Find', () => {
     })
   })
 
-  test('navigates long virtualized chat jump and returns with Go Back', async ({
+  test('navigates long virtualized chat jump to unloaded collapsed tool output, holds scroll on live messages, and returns with Go Back', async ({
     page,
-    authenticatedWorkspace,
+    leapmuxServer,
     modelScript,
   }) => {
-    void authenticatedWorkspace
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const dir = createTestDirectory('e2e-long-chat-search-')
+    const historyFiles = Array.from({ length: Math.floor(MESSAGE_PAGE_LIMIT / 3) }, (_, index) => {
+      const name = `history-entry-${index}.txt`
+      writeFileSync(join(dir, name), `History file ${index}\n`)
+      return name
+    })
+
+    const created = await showWorkspaceWithAgents(page, leapmuxServer, 'Long Chat Jump', {
+      workingDir: dir,
+      agentCount: 1,
+    })
+    const agentId = created.agentIds[0]!
     await page.setViewportSize({ width: 960, height: 480 })
     await waitForAgentStarted(page)
 
-    await sendScriptedTurn(page, modelScript, {
-      prompt: 'Early turn needle',
-      answer: 'Early answer containing uniqueLongChatNeedle9911 for Global Search jump.',
-    })
-    for (let i = 0; i < 4; i++) {
+    // 1. Seed an early turn whose collapsed Bash tool output contains Korean + English text.
+    const toolStep = await modelScript.queue(
+      {
+        toolCalls: [
+          bashToolCall(
+            AgentProvider.CLAUDE_CODE,
+            'early-collapsed-tool',
+            'for i in $(seq 1 14); do echo "tool padding line $i"; done && echo "연결 오류: retryDelay"',
+          ),
+        ],
+      },
+      { text: 'Finished inspecting the early transport logs.' },
+    )
+    await sendMessage(page, modelScript.prompt('Inspect early transport logs.'), 'insert')
+    await modelScript.waitForSteps(toolStep + 2)
+    await expect(assistantBubbles(page).filter({ hasText: 'Finished inspecting the early transport logs.' })).toHaveCount(1)
+    await waitForAgentIdle(page)
+
+    const earlyEndSeq = await newestMountedSeq(page)
+
+    // 2. Push transcript strictly beyond MESSAGE_PAGE_LIMIT so the early tool row leaves the newest page.
+    const readStep = await modelScript.queue(
+      {
+        toolCalls: historyFiles.map((file, index) => readToolCall(AgentProvider.CLAUDE_CODE, `pad-read-${index}`, join(dir, file))),
+      },
+      { text: 'Read all history padding files.' },
+    )
+    await sendMessage(page, modelScript.prompt('Read all history padding files.'), 'insert')
+    await modelScript.waitForSteps(readStep + 2)
+    await expect(assistantBubbles(page).filter({ hasText: 'Read all history padding files.' })).toHaveCount(1)
+    await waitForAgentIdle(page)
+
+    let turn = 0
+    while (await newestMountedSeq(page) <= earlyEndSeq + MESSAGE_PAGE_LIMIT + 1) {
+      turn++
+      expect(turn, 'history grows past MESSAGE_PAGE_LIMIT within expected turns').toBeLessThanOrEqual(MAX_HISTORY_SEED_TURNS)
       await sendScriptedTurn(page, modelScript, {
-        prompt: `Filler turn ${i}: ${'padding words '.repeat(20).trim()}`,
-        answer: `Filler reply ${i}: ${'more transcript text '.repeat(20).trim()}`,
+        prompt: `Filler turn ${turn}: reply with its number.`,
+        answer: `Filler answer ${turn}.`,
+        reasoning: `Checking filler turn ${turn}.`,
+        entry: 'insert',
       })
     }
 
+    // 3. Reload so the browser loads ONLY the newest page (MESSAGE_PAGE_LIMIT rows) and the early tool row is unloaded.
+    await page.reload()
+    await waitForWorkspaceReady(page)
+    await waitForAgentStarted(page)
+    await expect.poll(() => newestMountedSeq(page), {
+      message: 'reloaded chat mounts the newest page past MESSAGE_PAGE_LIMIT',
+    }).toBeGreaterThan(earlyEndSeq + MESSAGE_PAGE_LIMIT)
+    await waitForScrollRest(page)
+
+    const originalBottomSeq = await newestMountedSeq(page)
+    expect(originalBottomSeq).toBeGreaterThan(earlyEndSeq + MESSAGE_PAGE_LIMIT)
+    expect(await readRowSeqWithText(page, '연결 오류: retryDelay')).toBeNull()
+
+    // 4. Open Global Search ($mod+Shift+F), jump to the unloaded early collapsed tool output, and verify auto-expansion.
     const dialog = await openGlobalSearchDialog(page)
-    await dialog.getByTestId('global-search-input').fill('uniqueLongChatNeedle9911')
+    await dialog.getByTestId('global-search-input').fill('연결 retryDelay')
     const hitRow = dialog.getByTestId('search-result-row').first()
     await expect(hitRow).toBeVisible()
     await hitRow.click()
     await page.keyboard.press('Enter')
     await expect(dialog).toBeHidden()
 
-    await expect(page.getByText('uniqueLongChatNeedle9911')).toBeVisible()
+    const scroller = chatScrollContainer(page)
+    await expect(scroller.getByText('연결 오류: retryDelay')).toBeVisible()
+    await waitForScrollRest(page)
+
+    // 5. Deliver a new live message via CLI while reading the jumped historical window and verify scroll stays anchored.
+    const anchoredTop = await requireTopRow(page)
+    const liveStep = await modelScript.queue({ text: 'Live background reply while reading history.' })
+    await runCLI(cli, ['agent', 'send', agentId, modelScript.prompt('Send live tail update.'), '--wait'])
+    await modelScript.waitForSteps(liveStep + 1)
+    await waitForScrollRest(page)
+    await expectRowHeld(page, anchoredTop, 'new live message arrives while reading jumped history')
+
+    // 6. Press Go Back ($mod+Alt+B) and assert the chat returns to the original reading position near the tail.
     await page.keyboard.press(`${PLATFORM_MOD}+Alt+b`)
+    await waitForScrollRest(page)
+    await expect.poll(() => newestMountedSeq(page), {
+      message: 'Go Back restores the original tail window',
+    }).toBeGreaterThanOrEqual(originalBottomSeq)
   })
 })

@@ -756,7 +756,10 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 	svc, _, _ := setupTestService(t)
 	now := time.Now().UTC()
 	expired := now.Add(-10 * 24 * time.Hour)
+	expiredStr := timefmt.Format(expired)
+	owner := svc.RegisteredBy().String()
 
+	// 1. Expired closed agent triggers search physical scrub.
 	require.NoError(t, svc.Queries.CreateAgent(ctx, gendb.CreateAgentParams{
 		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		ID:            "agent-cleanup-scrub",
@@ -764,7 +767,7 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 		Title:         "Expired Agent",
 		Options:       "{}",
 	}))
-	_, err := svc.DB.ExecContext(ctx, `UPDATE agents SET closed_at = ? WHERE id = 'agent-cleanup-scrub'`, timefmt.Format(expired))
+	_, err := svc.DB.ExecContext(ctx, `UPDATE agents SET closed_at = ? WHERE id = 'agent-cleanup-scrub'`, expiredStr)
 	require.NoError(t, err)
 
 	var scrubCalls int
@@ -773,6 +776,49 @@ func TestCleanupWithSearchTriggersScrubAndAllowsNilCallback(t *testing.T) {
 	})
 	assert.Equal(t, 1, scrubCalls, "deleting an expired closed agent must trigger search physical scrub")
 
-	// Nil callback safety when nothing or something is deleted.
+	// 2. Expired standalone artifact family triggers search physical scrub.
+	_, err = svc.DB.ExecContext(ctx, `
+		INSERT INTO artifact_snapshots (id, kind, schema_version, media_type, file_name, source, content_compression, uncompressed_size)
+		VALUES ('snap-cleanup-exp', ?, 1, 'text/plain', 'exp.txt', ?, 1, 3)`,
+		int(leapmuxv1.ArtifactKind_ARTIFACT_KIND_MARKDOWN), []byte("old"))
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx, `
+		INSERT INTO artifact_families (id, owner_user_id, retained_in_library, latest_revision_created_at, created_at)
+		VALUES ('fam-cleanup-exp', ?, 0, ?, ?)`, owner, expiredStr, expiredStr)
+	require.NoError(t, err)
+	_, err = svc.DB.ExecContext(ctx, `
+		INSERT INTO artifact_revisions (id, artifact_id, ordinal, snapshot_id, title, created_at)
+		VALUES ('rev-cleanup-exp', 'fam-cleanup-exp', 1, 'snap-cleanup-exp', 'Expired Artifact', ?)`, expiredStr)
+	require.NoError(t, err)
+
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
+		scrubCalls++
+	})
+	assert.Equal(t, 2, scrubCalls, "deleting an expired artifact family must trigger search physical scrub")
+	_, err = svc.Queries.GetArtifactFamilyOwner(ctx, gendb.GetArtifactFamilyOwnerParams{OwnerUserID: owner, ID: "fam-cleanup-exp"})
+	assert.ErrorIs(t, err, sql.ErrNoRows)
+
+	// 3. Expired artifact group triggers search physical scrub.
+	_, err = svc.DB.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, retained_in_library, created_at, updated_at)
+		VALUES ('grp-cleanup-exp', ?, 'grp-cleanup-exp', 0, '', 'Expired Group', 'summary', 0, ?, ?)`,
+		owner, expiredStr, expiredStr)
+	require.NoError(t, err)
+
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, func() {
+		scrubCalls++
+	})
+	assert.Equal(t, 3, scrubCalls, "deleting an expired artifact group must trigger search physical scrub")
+	var grpCount int
+	require.NoError(t, svc.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM artifact_groups WHERE id = 'grp-cleanup-exp'`).Scan(&grpCount))
+	assert.Equal(t, 0, grpCount)
+
+	// 4. Nil callback safety when deleting an expired row and when nothing is deleted.
+	_, err = svc.DB.ExecContext(ctx, `
+		INSERT INTO artifact_groups (id, owner_user_id, root_group_id, depth, relative_path, title, summary, retained_in_library, created_at, updated_at)
+		VALUES ('grp-cleanup-nil', ?, 'grp-cleanup-nil', 0, '', 'Expired Nil Callback Group', 'summary', 0, ?, ?)`,
+		owner, expiredStr, expiredStr)
+	require.NoError(t, err)
+	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil)
 	runCleanupWithSearch(ctx, svc.DB, svc.InputQueue, now, nil, nil)
 }

@@ -130,4 +130,61 @@ describe('distributedRank', () => {
     expect(resolveStableSelectedHitId(hits, 'missing')).toBe('chat-1')
     expect(resolveStableSelectedHitId([], 'chat-2')).toBeNull()
   })
+
+  it('reverses local Worker rank under heterogeneous global IDF and paginates page 1 to page 2 without drops or duplicates', () => {
+    const nowMs = 1_700_000_000_000
+    // On W1 locally: 'alpha' is rare (df=1) and 'beta' is common (df=90) => W1 ranks [d1, d2].
+    const w1Stats = create(SearchCorpusStatsSchema, {
+      docCount: 100n,
+      totalTokenLen: 5000n,
+      docFreqs: [
+        create(SearchTermCountSchema, { term: 'alpha', count: 1 }),
+        create(SearchTermCountSchema, { term: 'beta', count: 90 }),
+      ],
+    })
+    // On W2: 'alpha' is ubiquitous (df=900) and 'beta' is rare (df=2) => globally 'beta' (df=92) is much rarer than 'alpha' (df=901).
+    const w2Stats = create(SearchCorpusStatsSchema, {
+      docCount: 1000n,
+      totalTokenLen: 50000n,
+      docFreqs: [
+        create(SearchTermCountSchema, { term: 'alpha', count: 900 }),
+        create(SearchTermCountSchema, { term: 'beta', count: 2 }),
+      ],
+    })
+
+    const d1 = makeChatHit('w1:d1', 'w1', 'alpha', 2, 50)
+    const d2 = makeChatHit('w1:d2', 'w1', 'beta', 2, 50)
+    const d3 = makeChatHit('w2:d3', 'w2', 'beta', 3, 50)
+    const d4 = makeChatHit('w2:d4', 'w2', 'alpha', 1, 50)
+
+    // Verify local W1 order is [d1, d2].
+    expect(sortHits([d1, d2], SearchSort.BEST, w1Stats, nowMs, '').map(h => h.hitId)).toEqual(['w1:d1', 'w1:d2'])
+
+    // Merged global IDF reverses W1 to [d2, d1].
+    const globalStats = mergeCorpusStats([w1Stats, w2Stats])
+    expect(sortHits([d1, d2], SearchSort.BEST, globalStats, nowMs, '').map(h => h.hitId)).toEqual(['w1:d2', 'w1:d1'])
+
+    // Exact single-pass global order across all 4 hits.
+    const exactGlobalOrder = sortHits([d1, d2, d3, d4], SearchSort.BEST, globalStats, nowMs, '').map(h => h.hitId)
+    expect(exactGlobalOrder).toEqual(['w2:d3', 'w1:d2', 'w1:d1', 'w2:d4'])
+
+    // Page 1: each Worker sorts its own hits using globalStats from stats_only and returns top-1.
+    const w1GlobalSorted = sortHits([d1, d2], SearchSort.BEST, globalStats, nowMs, '')
+    const w2GlobalSorted = sortHits([d3, d4], SearchSort.BEST, globalStats, nowMs, '')
+    const page1 = sortHits([w1GlobalSorted[0]!, w2GlobalSorted[0]!], SearchSort.BEST, globalStats, nowMs, '')
+    expect(page1.map(h => h.hitId)).toEqual(['w2:d3', 'w1:d2'])
+
+    // Composite cursor freezes globalStats into page 2.
+    const cursor = encodeCompositeCursor({ w1: 'offset:1', w2: 'offset:1' }, globalStats)
+    const decoded = decodeCompositeCursor(cursor)
+    expect(decoded.workerCursors).toEqual({ w1: 'offset:1', w2: 'offset:1' })
+    expect(decoded.globalStats).toBeDefined()
+
+    // Page 2 uses decoded.globalStats; combining page 1 + page 2 reproduces exact global BM25 order with zero drops/dups.
+    const w1Page2 = sortHits([d1, d2], SearchSort.BEST, decoded.globalStats, nowMs, '').slice(1)
+    const w2Page2 = sortHits([d3, d4], SearchSort.BEST, decoded.globalStats, nowMs, '').slice(1)
+    const combined = sortHits([...page1, ...w1Page2, ...w2Page2], SearchSort.BEST, decoded.globalStats, nowMs, '')
+    expect(combined.map(h => h.hitId)).toEqual(exactGlobalOrder)
+    expect(new Set(combined.map(h => h.hitId)).size).toBe(exactGlobalOrder.length)
+  })
 })
