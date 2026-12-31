@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import BellOff from 'lucide-solid/icons/bell-off'
-import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
+import CornerLeftUp from 'lucide-solid/icons/corner-left-up'
 import { Show } from 'solid-js'
 import { Tooltip } from '~/components/common/Tooltip'
 import { TabAttentionMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -23,7 +23,7 @@ export interface TabAttentionModeIndicatorProps {
 }
 
 /**
- * Compact icon-only indicator shown beside a tab's label when notifications are
+ * Compact icon-only indicator shown before a tab's label when notifications are
  * muted or delegated to its parent tab. Renders nothing for normal tabs and
  * carries zero text content so tab-label text extraction stays unchanged.
  */
@@ -56,7 +56,7 @@ export const TabAttentionModeIndicator: Component<TabAttentionModeIndicatorProps
             data-attention-mode={info().attr}
             aria-label={info().label}
           >
-            <Show when={info().attr === 'muted'} fallback={<CornerUpLeft size={12} aria-hidden="true" />}>
+            <Show when={info().attr === 'muted'} fallback={<CornerLeftUp size={12} aria-hidden="true" />}>
               <BellOff size={12} aria-hidden="true" />
             </Show>
           </span>

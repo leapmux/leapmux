@@ -159,6 +159,7 @@ export const KEY_LAYOUT_CHECKPOINT = 'layout-checkpoint'
 /** Queued checkout-pin commands awaiting Hub confirmation or retry (`PendingPinCommand[]`). See useLayoutRuntime. */
 export const KEY_PENDING_PIN_COMMANDS = 'pending-pin-commands'
 export const PREFIX_LAUNCH_DIRECTORY = 'launch-directory:'
+export const PREFIX_RECENT_LAUNCH_DIRECTORIES = 'recent-launch-directories:'
 /** Per-tab MRU stamp map (`Record<tabId, number>`), single blob. See tabMetadata.store. */
 export const KEY_TAB_MRU = 'tab-mru'
 /** Per-tab display title cache (`Record<tabId, string>`), single blob. See tabMetadata.store. */
@@ -474,6 +475,15 @@ export const LOCAL_KEY_SPECS = {
   // so `createWorkerDialogContext` and the launcher read it synchronously on
   // open and on Worker switch without flashing an empty folder picker.
   [PREFIX_LAUNCH_DIRECTORY]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'sync',
+  },
+  // Recently chosen launch directories per Worker, keyed by `<workerId>`
+  // (`string[]`, most recent first). `sync` so the launcher's Recent folders
+  // list reads it synchronously on open and on Worker switch.
+  [PREFIX_RECENT_LAUNCH_DIRECTORIES]: {
     match: 'prefix',
     scope: 'account',
     ttlMs: 30 * DAY_MS,

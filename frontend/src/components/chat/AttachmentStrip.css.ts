@@ -7,12 +7,24 @@ export const strip = style({
   gap: 'var(--space-2)',
   overflowX: 'auto',
   scrollbarWidth: 'none',
-  // The host owns the gap to the neighbours: `composerAttachments` in the composer,
-  // and `composerField` in the tab launcher. The pills'
-  // focus ring survives the loss: the project draws it INSIDE the element
-  // (`outline-offset: -2px` in `~/styles/global.css.ts`), so this scroll
-  // container never clips it.
+  // The host owns the gap to the neighbours (`composerAttachments` inside the
+  // composer box). The pills' focus ring survives the loss: the project draws
+  // it INSIDE the element (`outline-offset: -2px` in `~/styles/global.css.ts`),
+  // so this scroll container never clips it.
   padding: 0,
+  flexShrink: 0,
+})
+
+/**
+ * Spaces the attachment strip inside a `MarkdownEditor` composer box.
+ *
+ * The distance matches the offset that the editor's bottom controls keep from
+ * the box border (`plusSlot` and `footerSlot` in
+ * `./markdownEditor/MarkdownEditor.css.ts`). The bottom stays at zero because
+ * the editor row below keeps the same distance itself.
+ */
+export const composerAttachments = style({
+  padding: 'var(--space-1) var(--space-1) 0',
   flexShrink: 0,
 })
 

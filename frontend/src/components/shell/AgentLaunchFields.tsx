@@ -13,6 +13,7 @@ import type { createRepoGitStore } from '~/stores/repoGit.store'
 import { clone, create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createSignal, createUniqueId, on, onCleanup, Show, untrack } from 'solid-js'
 import { AttachmentStrip } from '~/components/chat/AttachmentStrip'
+import { composerAttachments } from '~/components/chat/AttachmentStrip.css'
 import { MarkdownEditor } from '~/components/chat/markdownEditor/MarkdownEditor'
 import { openAgentRequestOptions, pluginFor, providerFor } from '~/components/chat/providers/registry'
 import { resolveStartupOptionValues } from '~/components/chat/providers/startupOptions'
@@ -1164,10 +1165,6 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
         onCompositionStart={() => { composing = true }}
         onCompositionEnd={() => { composing = false }}
       >
-        <AttachmentStrip
-          attachments={draftAttachments.attachments}
-          onRemove={draftAttachments.removeAttachment}
-        />
         <Show when={draftAttachments.incompatibleAttachments().length > 0}>
           <div class={css.alertBanner} role="alert" data-testid="launcher-incompatible-attachments">
             <span>
@@ -1208,6 +1205,18 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
           maxHeight={PROMPT_MAX_HEIGHT_PX}
           placeholder={props.editorPlaceholder ?? 'What would you like to do?'}
           allowEmptySend={!submitDisabled()}
+          banner={hides('attachments')
+            ? undefined
+            : (
+                <Show when={draftAttachments.attachments().length > 0}>
+                  <div class={composerAttachments}>
+                    <AttachmentStrip
+                      attachments={draftAttachments.attachments}
+                      onRemove={draftAttachments.removeAttachment}
+                    />
+                  </div>
+                </Show>
+              )}
           {...(hides('attachments')
             ? {}
             : {

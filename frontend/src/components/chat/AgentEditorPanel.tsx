@@ -57,6 +57,7 @@ import { isDeliveryFailedState, queueHeadIndex, requiresLoginRecovery } from './
 import { ATTACHMENT_READ_PENDING_WARNING } from './attachmentIngestion'
 import { ANY_FILE_ATTACHMENT_CAPABILITIES, clearAttachments, getAttachments, hasPendingAttachmentReads } from './attachments'
 import { AttachmentStrip } from './AttachmentStrip'
+import { composerAttachments } from './AttachmentStrip.css'
 import * as styles from './ChatView.css'
 import { ComposerPlusMenu } from './composer/ComposerPlusMenu'
 import { ComposerScheduleControl } from './composer/ComposerScheduleControl'
@@ -1263,7 +1264,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               </Show>
               {/* Outside the keyed owner, because the normal chat shows it also. */}
               <Show when={attachments().length > 0 && (!ctrl.activeControlRequest() || ctrl.editorPurpose() !== 'none')}>
-                <div class={styles.composerAttachments}>
+                <div class={composerAttachments}>
                   <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />
                 </div>
               </Show>

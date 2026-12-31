@@ -296,7 +296,7 @@ export const tabIcon = style({
  */
 export const tabText = style([clippedText, {}])
 
-/** Attention mode icon beside the tab label on desktop strips and mobile sheet rows. */
+/** Attention mode icon before the tab label on desktop strips and mobile sheet rows. */
 export const attentionModeIndicator = style({
   marginTop: '2px',
 })
@@ -697,6 +697,9 @@ export const sheetTitle = style({
 export const sheetContent = style({
   minHeight: 0,
   overflowY: 'auto',
+  // Disable browser scroll anchoring so `createRowWindow` spacer updates never
+  // fight the user's scroll position.
+  overflowAnchor: 'none',
   overscrollBehavior: 'contain',
   WebkitOverflowScrolling: 'touch',
   touchAction: 'pan-y',

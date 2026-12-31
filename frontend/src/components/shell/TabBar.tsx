@@ -473,6 +473,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
               })}
             >
               {renderTabIcon(tab, isClosing)}
+              <TabAttentionModeIndicator mode={tab().attentionMode} class={styles.attentionModeIndicator} />
               <TabTooltip details={details()} disabled={!!bindHover}>
                 <span
                   class={surface.layout === 'strip' ? styles.tabText : styles.sheetRowLabel}
@@ -489,7 +490,6 @@ export const TabBar: Component<TabBarProps> = (props) => {
         >
           <InlineRenameInput session={renameSession} item={tab()} class={styles.tabEditInput} testId="tab-rename-input" />
         </Show>
-        <TabAttentionModeIndicator mode={tab().attentionMode} class={styles.attentionModeIndicator} />
         <TabStatusBadge details={details()} layout={surface.layout} disableTooltip={!!bindHover} />
         <Show when={tab().hasNotification || tab().pinned || canCloseTab(props.archived, tab())}>
           <span class={styles.tabTrailingSlot}>

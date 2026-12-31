@@ -298,22 +298,10 @@ export const loadingFirstViewIndicator = style([
   },
 ])
 
-/**
- * Spaces the attachment strip from the composer box and from what stands above it there.
- *
- * The distance is the one that the `[+]` button and the action row keep from the box
- * (`plusSlot` and `footerSlot` in `./markdownEditor/MarkdownEditor.css.ts`). The bottom
- * stays at zero, because the editor row below keeps the same distance itself.
- */
-export const composerAttachments = style({
-  padding: 'var(--space-1) var(--space-1) 0',
-  flexShrink: 0,
-})
-
 export const inputArea = style({
   // ONE declaration owns every vertical gap in this column: the pause banner,
   // the input queue and the composer box. The attachment strip is a part of the
-  // composer box, where `composerAttachments` spaces it.
+  // composer box, where `composerAttachments` in `./AttachmentStrip.css.ts` spaces it.
   //
   // Each of those children keeps its own vertical padding at zero. Padding
   // ADDS where two children meet. It never collapses the way margin does.

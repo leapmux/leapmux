@@ -15,7 +15,7 @@ import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { terminalXterm } from './helpers/terminal'
 import { assistantBubbles, attentionToggle, branchGroupRow, directoryGroupRow, expandWorkspaceRow, expectSidebarBadgeOverlay, loginViaToken, needsAttentionRows, openWorkspace, selectedTabRow, setInitialBrowserPref, sidebarSectionHeader, viewersGroupRow, waitForWorkspaceReady, workspaceChildren, workspaceRow } from './helpers/ui'
-import { createGitRepo } from './helpers/worktree'
+import { createGitRepo, git } from './helpers/worktree'
 
 test.describe('unified flat places and needs attention section', () => {
   test('renders flat checkout, folder, and viewers places, a cross-repo child button, and rejects viewer parents', async ({
@@ -1076,5 +1076,98 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(middle).toContainText('Build 3')
     await expect(panel.getByTestId('needs-attention-footer')).toHaveCount(0)
     await expect(panel.getByTestId('needs-attention-exit')).toHaveCount(0)
+  })
+
+  test('scrolls a windowed multi-place Workspaces list smoothly to the bottom without bouncing upward', async ({ page, leapmuxServer }) => {
+    const { adminToken, dataDir, hubUrl, workerId } = leapmuxServer
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+
+    const repo = createGitRepo(dataDir, 'windowed-scroll-repo')
+    const wt = join(dataDir, 'windowed-scroll-wt')
+    git(repo, ['worktree', 'add', '-b', 'feat-scroll', wt])
+
+    // Exceed ROW_WINDOW_THRESHOLD (48) across multiple multi-place workspaces so
+    // each WorkspaceTabTree runs windowed with multiple Place groups.
+    const wsIds: string[] = []
+    for (let w = 0; w < 5; w++) {
+      const wsId = await createWorkspaceViaAPI(hubUrl, adminToken, `Scroll WS ${w + 1}`)
+      wsIds.push(wsId)
+      for (let t = 0; t < 14; t++) {
+        await runCLI(cli, [
+          'terminal',
+          'open',
+          '--workspace',
+          wsId,
+          '--worker',
+          workerId,
+          '--dir',
+          t % 3 === 0 ? wt : repo,
+          '--title',
+          `Tab ${w + 1}-${t + 1}`,
+        ])
+      }
+    }
+
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, wsIds[0]!)
+    for (const wsId of wsIds)
+      await expandWorkspaceRow(page, wsId)
+
+    const scroller = sidebarSectionHeader(page, 'workspaces_in_progress')
+      .locator('[data-testid="sidebar-section-scroll"]:visible')
+      .first()
+    await expect(scroller).toBeVisible()
+
+    // Reset to top and record every scroll event so any mid-frame bounce is caught.
+    await scroller.evaluate((el) => {
+      el.scrollTop = 0
+    })
+    await settleFrames(page)
+
+    await scroller.evaluate((el) => {
+      const tops: number[] = [el.scrollTop]
+      ;(window as unknown as { __scrollTops?: number[] }).__scrollTops = tops
+      el.addEventListener('scroll', () => {
+        tops.push(el.scrollTop)
+      }, { passive: true })
+    })
+
+    const box = (await scroller.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+
+    // Wheel downward until reaching the bottom (cap iterations to guard against infinite bounce).
+    let reachedBottom = false
+    for (let i = 0; i < 40; i++) {
+      await page.mouse.wheel(0, 120)
+      await settleFrames(page)
+      const atBottom = await scroller.evaluate(el => el.scrollTop >= el.scrollHeight - el.clientHeight - 1)
+      if (atBottom) {
+        reachedBottom = true
+        break
+      }
+    }
+    const downwardTops = await scroller.evaluate(() => (window as unknown as { __scrollTops?: number[] }).__scrollTops ?? [])
+    expect(reachedBottom, 'wheel-down reaches the bottom of the Workspaces scroller').toBe(true)
+    const downwardReversals = downwardTops.slice(1).filter((top, i) => top < downwardTops[i]! - 1)
+    expect(downwardReversals, `scrollTop must never bounce upward while scrolling down (trace: ${JSON.stringify(downwardTops)})`).toEqual([])
+
+    // Wheel back up to the top and verify upward scrolling stays monotonic as well.
+    await scroller.evaluate((el) => {
+      ;(window as unknown as { __scrollTops?: number[] }).__scrollTops = [el.scrollTop]
+    })
+    let reachedTop = false
+    for (let i = 0; i < 40; i++) {
+      await page.mouse.wheel(0, -120)
+      await settleFrames(page)
+      const atTop = await scroller.evaluate(el => el.scrollTop <= 1)
+      if (atTop) {
+        reachedTop = true
+        break
+      }
+    }
+    const upwardTops = await scroller.evaluate(() => (window as unknown as { __scrollTops?: number[] }).__scrollTops ?? [])
+    expect(reachedTop, 'wheel-up returns to the top of the Workspaces scroller').toBe(true)
+    const upwardReversals = upwardTops.slice(1).filter((top, i) => top > upwardTops[i]! + 1)
+    expect(upwardReversals, `scrollTop must never bounce downward while scrolling up (trace: ${JSON.stringify(upwardTops)})`).toEqual([])
   })
 })

@@ -535,7 +535,9 @@ test('delivers a pre-launch image attachment atomically with the initial message
     mimeType: 'image/png',
     buffer: pngBytes,
   })
-  await expect(launcher.getByTestId('attachment-pill').getByText('prelaunch-shot.png')).toBeVisible()
+  const launcherBox = launcher.getByTestId('launcher-box')
+  await expect(launcherBox.getByTestId('attachment-strip')).toBeVisible()
+  await expect(launcherBox.getByTestId('attachment-pill').getByText('prelaunch-shot.png')).toBeVisible()
 
   await modelScript.queue({ text: 'Image received in first turn.' })
   await launcher.locator('[data-testid="launcher-editor"] .ProseMirror').fill(modelScript.prompt('Inspect this screenshot'))

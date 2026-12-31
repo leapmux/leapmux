@@ -4399,7 +4399,7 @@ it('updates WorkerDisplayScope across cross-Worker grandchildren, suppresses dup
   }
 })
 
-it('renders data-attention-mode and muted/delegated indicators reactively on tab tree leaves', () => {
+it('renders data-attention-mode and muted/delegated indicators before tab titles on active and archived leaves', () => {
   const normalAgent: Tab = {
     type: TabType.AGENT,
     id: 'a-normal',
@@ -4418,7 +4418,7 @@ it('renders data-attention-mode and muted/delegated indicators reactively on tab
     workspaceId: 'ws-attn',
     workerId: 'w1',
     title: 'Delegated Child',
-    workingDir: '/tmp/work',
+    workingDir: '/tmp/other',
     parentTabId: 'a-normal',
     attentionMode: TabAttentionMode.DELEGATED,
     agentProvider: AgentProvider.CLAUDE_CODE,
@@ -4438,6 +4438,7 @@ it('renders data-attention-mode and muted/delegated indicators reactively on tab
   }
 
   const [tabs, setTabs] = createSignal<Tab[]>([normalAgent, delegatedChild, mutedAgent])
+  const [archived, setArchived] = createSignal(false)
   renderTree(() => (
     <TestWorkspaceTabTree
       repoGitStore={repoGitStore}
@@ -4446,25 +4447,43 @@ it('renders data-attention-mode and muted/delegated indicators reactively on tab
       onTabClick={() => {}}
       isLocalWorkerFn={() => false}
       isWorkerStreamOnline={() => true}
+      archived={archived()}
       workspaceId="ws-attn"
     />
   ))
 
   const rowFor = (id: string) => screen.getAllByTestId('tab-tree-leaf').find(el => el.getAttribute('data-tab-id') === id)!
 
-  expect(rowFor('a-normal')).toHaveAttribute('data-attention-mode', 'normal')
-  expect(within(rowFor('a-normal')).queryByTestId('tab-attention-mode')).toBeNull()
+  const assertIndicatorOrder = () => {
+    expect(rowFor('a-normal')).toHaveAttribute('data-attention-mode', 'normal')
+    expect(within(rowFor('a-normal')).queryByTestId('tab-attention-mode')).toBeNull()
 
-  expect(rowFor('a-delegated')).toHaveAttribute('data-attention-mode', 'delegated')
-  const delegatedIndicator = within(rowFor('a-delegated')).getByTestId('tab-attention-mode')
-  expect(delegatedIndicator).toHaveAttribute('data-attention-mode', 'delegated')
-  expect(delegatedIndicator).toHaveAttribute('aria-label', 'Notifications delegated to parent')
-  expect(delegatedIndicator.textContent).toBe('')
+    const delegatedRow = rowFor('a-delegated')
+    expect(delegatedRow).toHaveAttribute('data-attention-mode', 'delegated')
+    const delegatedContext = within(delegatedRow).getByTestId('tab-tree-child-context')
+    const delegatedIndicator = within(delegatedRow).getByTestId('tab-attention-mode')
+    const delegatedLabel = within(delegatedRow).getByTestId('sidebar-tab-label')
+    expect(delegatedIndicator).toHaveAttribute('data-attention-mode', 'delegated')
+    expect(delegatedIndicator).toHaveAttribute('aria-label', 'Notifications delegated to parent')
+    expect(delegatedIndicator.textContent).toBe('')
+    expect(delegatedContext.compareDocumentPosition(delegatedIndicator) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(delegatedIndicator.compareDocumentPosition(delegatedLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
 
-  expect(rowFor('a-muted')).toHaveAttribute('data-attention-mode', 'muted')
-  const mutedIndicator = within(rowFor('a-muted')).getByTestId('tab-attention-mode')
-  expect(mutedIndicator).toHaveAttribute('data-attention-mode', 'muted')
-  expect(mutedIndicator).toHaveAttribute('aria-label', 'Notifications muted')
+    const mutedRow = rowFor('a-muted')
+    expect(mutedRow).toHaveAttribute('data-attention-mode', 'muted')
+    const mutedIndicator = within(mutedRow).getByTestId('tab-attention-mode')
+    const mutedLabel = within(mutedRow).getByTestId('sidebar-tab-label')
+    expect(mutedIndicator).toHaveAttribute('data-attention-mode', 'muted')
+    expect(mutedIndicator).toHaveAttribute('aria-label', 'Notifications muted')
+    expect(mutedIndicator.compareDocumentPosition(mutedLabel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+
+  assertIndicatorOrder()
+
+  // Archived workspace tab rows keep the same indicator placement before the title.
+  setArchived(true)
+  assertIndicatorOrder()
+  setArchived(false)
 
   // Switching delegated child back to NORMAL removes the indicator in place.
   setTabs([normalAgent, { ...delegatedChild, attentionMode: TabAttentionMode.NORMAL }, mutedAgent])

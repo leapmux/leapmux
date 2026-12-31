@@ -20,7 +20,12 @@ import { formatErrorMessage } from '~/lib/errors'
 import { getLayoutBridge } from '~/lib/layout'
 import { primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { generateId } from '~/lib/sync/id'
-import { rememberLastWorkerDirectory, resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
+import {
+  readRecentWorkerDirectories,
+  rememberLastWorkerDirectory,
+  rememberRecentWorkerDirectory,
+  resolveDefaultWorkerDirectory,
+} from '~/lib/workerLaunchDirectory'
 import {
   draftCheckoutPinId,
   draftTabLabel,
@@ -172,6 +177,8 @@ export function useLauncher(opts: LauncherOptions) {
     terminalId: string
     draftId: string
     generation: number
+    /** Whether to update the Worker's remembered default launch directory (not only Recent). */
+    rememberLast: boolean
     /** Selected directory to remember on confirmation when creating a worktree. */
     selectedDir?: string
   }[]>([])
@@ -512,13 +519,18 @@ export function useLauncher(opts: LauncherOptions) {
           : []
       },
       get recent() {
-        return d.workspaceId
-          ? [
-              ...new Set(view.mruOrder(d.workspaceId).flatMap(t => t.workerId === form.workerId && t.workingDir
-                ? [t.workingDir]
-                : [])),
-            ].slice(0, 5)
+        const recentLaunched = readRecentWorkerDirectories(form.workerId)
+        const workspaceDirs = d.workspaceId
+          ? view.mruOrder(d.workspaceId).flatMap(t => t.workerId === form.workerId && t.workingDir
+              ? [t.workingDir]
+              : [])
           : []
+        return [
+          ...new Set([
+            ...recentLaunched,
+            ...workspaceDirs,
+          ]),
+        ].slice(0, 8)
       },
     }
   }
@@ -526,7 +538,7 @@ export function useLauncher(opts: LauncherOptions) {
   // hydrated checkout and the live status, in either arrival order.
   createEffect(() => {
     const pending = pendingDirectories()
-    const waiting = pending.filter(({ workerId, terminalId, draftId, generation, selectedDir }) => {
+    const waiting = pending.filter(({ workerId, terminalId, draftId, generation, rememberLast, selectedDir }) => {
       if (generation !== drafts.generation())
         return false
       const tab = view.getTerminalTab(terminalId)
@@ -538,8 +550,12 @@ export function useLauncher(opts: LauncherOptions) {
       if (!meta?.hydrated || tab.status !== TerminalStatus.READY)
         return true
       const rememberedDir = selectedDir || meta.workingDir
-      if (rememberedDir)
-        rememberLastWorkerDirectory(workerId, rememberedDir)
+      if (rememberedDir) {
+        if (rememberLast)
+          rememberLastWorkerDirectory(workerId, rememberedDir)
+        else
+          rememberRecentWorkerDirectory(workerId, rememberedDir)
+      }
       return false
     })
     if (waiting.length !== pending.length)
@@ -700,14 +716,17 @@ export function useLauncher(opts: LauncherOptions) {
           const { origin: seed } = targetDraft
           const atSeedLocation = checkoutForm?.workingDir === seed.workingDir && checkoutForm?.workerId === seed.workerId
           // A scratch folder is new each time, so it is no folder to return to.
-          const choseFolder = !targetDraft.scratch
-            && checkoutForm?.directoryChoice !== 'retained'
-            && (!seed.workingDir || !atSeedLocation)
+          const isOrdinaryFolder = !targetDraft.scratch && checkoutForm?.directoryChoice !== 'retained'
+          const choseFolder = isOrdinaryFolder && (!seed.workingDir || !atSeedLocation)
+          const rememberWorktreeBaseOnly = !choseFolder && isOrdinaryFolder && Boolean(worktreeBaseDir)
           if (primaryDirectory && choseFolder) {
             setPendingDirectories(rows => rows.filter(row => row.workerId !== workerId))
             rememberLastWorkerDirectory(workerId, worktreeBaseDir ?? primaryDirectory)
           }
-          else if (mode === 'terminal' && receipt.tab && choseFolder) {
+          else if (primaryDirectory && rememberWorktreeBaseOnly && worktreeBaseDir) {
+            rememberRecentWorkerDirectory(workerId, worktreeBaseDir)
+          }
+          else if (mode === 'terminal' && receipt.tab && (choseFolder || rememberWorktreeBaseOnly)) {
             const terminalId = receipt.tab.tabId
             setPendingDirectories(rows => [
               ...rows.filter(row => row.workerId !== workerId),
@@ -716,6 +735,7 @@ export function useLauncher(opts: LauncherOptions) {
                 terminalId,
                 draftId: targetDraft.id,
                 generation,
+                rememberLast: choseFolder,
                 ...(worktreeBaseDir !== undefined
                   ? { selectedDir: worktreeBaseDir }
                   : {}),
