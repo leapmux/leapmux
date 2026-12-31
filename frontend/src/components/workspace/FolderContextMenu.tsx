@@ -7,8 +7,8 @@ import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
+import { selectionPathMention } from '~/components/common/selectionDestination'
 import { copyTextToClipboard } from '~/lib/clipboard'
-import { formatPathMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { LocalPathMenuItems } from './LocalPathMenuItems'
 import { WorkerNewTabMenuItems } from './WorkerNewTabMenuItems'
 import { menuItem } from './workspaceMenuItem'
@@ -65,16 +65,7 @@ export const FolderContextMenu: Component<FolderContextMenuProps> = (props) => {
             workerId: props.workerId,
             gitToplevel: props.dir,
           }}
-          text={(destination) => {
-            const displayPath = destination.formatSourcePath(props.dir)
-            const destWorkerId = 'workerId' in destination
-              ? (destination as { workerId?: string }).workerId
-              : undefined
-            const params = props.workerId && destWorkerId && props.workerId !== destWorkerId
-              ? { worker: props.workerId }
-              : undefined
-            return formatPathMentionMarkdown('dir', displayPath, props.dir, params)
-          }}
+          text={destination => selectionPathMention(destination, 'dir', props.dir, props.workerId)}
           testId="folder-mention-button"
         />
       </Show>

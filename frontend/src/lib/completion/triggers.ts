@@ -1,34 +1,9 @@
 import type { CompletionMatch, CompletionTriggerKind } from './types'
 import { isMentionKind } from '~/lib/mentions/mentionUri'
 
-const BOUNDARY_BEFORE_RE = /[\s([{"'—–-]$/
-
-function hasBoundaryBefore(text: string, index: number): boolean {
-  if (index <= 0)
-    return true
-  return BOUNDARY_BEFORE_RE.test(text.slice(0, index))
-}
-
-const VALID_MENTION_SCOPES = new Set([
-  'file',
-  'dir',
-  'tab',
-  'agent',
-  'terminal',
-  'browser',
-  'worker',
-  'workspace',
-  'memory',
-  'role',
-  'artifact',
-  'artifact-group',
-  'automation',
-  'branch',
-  'worktree',
-  'skill',
-])
-
 export interface DetectTriggerOptions {
+  afterCaret?: string | undefined
+  knownInvocations?: readonly string[] | undefined
   enabledTriggers: readonly CompletionTriggerKind[]
   /** Supported skill trigger prefixes from the target provider (defaults to `['/']`). */
   triggerPrefixes?: readonly string[] | undefined
@@ -36,12 +11,25 @@ export interface DetectTriggerOptions {
   isAtDocStart?: boolean | undefined
 }
 
+function atBoundary(pattern: RegExp): RegExp {
+  return new RegExp(/(?:^|[\s([{"'])/.source + pattern.source)
+}
+
 const LEADING_SLASH_RE = /^([ \t]*)\/([^\s]*)$/
-const INLINE_DOLLAR_RE = /(?:^|[\s([{"'])\$([a-zA-Z0-9_.:-]*)$/
-const MENTION_AT_RE = /(?:^|[\s([{"'])@([^\s]*)$/
-const EMOJI_COLON_RE = /(?:^|[\s([{"']):([a-zA-Z0-9_+-]{2,32})$/
-const ENTITY_AMP_RE = /(?:^|[\s([{"'])&(?:(U\+[0-9a-fA-F]{1,6})|(#x[0-9a-fA-F]{1,6})|(#[0-9]{1,7})|([a-zA-Z][a-zA-Z0-9_-]{1,31}))$/
-const IN_COMMAND_ARGS_RE = /^[ \t]*\/[^\s]+\s+/
+const INLINE_DOLLAR_RE = atBoundary(/\$([a-zA-Z0-9_.:-]*)$/)
+const MENTION_AT_RE = atBoundary(/@([^\s]*)$/)
+const EMOJI_COLON_RE = atBoundary(/:([a-zA-Z0-9_+-]{2,32})$/)
+const ENTITY_AMP_RE = atBoundary(/&(?:(U\+[0-9a-fA-F]{1,6})|(#[xX][0-9a-fA-F]{1,6})|(#[0-9]{1,7})|([a-zA-Z][a-zA-Z0-9_-]{1,31}))$/)
+function inCommandArguments(text: string, opts: DetectTriggerOptions): boolean {
+  const token = /^[ \t]*(\S+)\s+/.exec(text)?.[1]
+  if (!token)
+    return false
+  if (opts.knownInvocations?.includes(token))
+    return true
+  if (token.startsWith('$'))
+    return Boolean(opts.triggerPrefixes?.includes('$') && /^\$[\p{L}_]/u.test(token))
+  return /^\/[^/\s]+$/.test(token) || /^\/\S(?:[^\s:]*:\/)*[^\s:]*:[^\s/]+(?:\/(?:[^\s:]*:\/)*[^\s:]*:[^\s/]+)*$/.test(token)
+}
 
 /**
  * Detect whether the text immediately before the caret activates one of the
@@ -59,6 +47,7 @@ export function detectCompletionTrigger(
   const triggerPrefixes = opts.triggerPrefixes ?? ['/']
   const isAtDocStart = opts.isAtDocStart ?? true
   const to = textBeforeCaret.length
+  const endOfToken = (suffix: RegExp) => to + (suffix.exec(opts.afterCaret ?? '')?.[0].length ?? 0)
 
   // 1. Leading `/` skill command at start of message.
   if (enabled.has('skill') && isAtDocStart && triggerPrefixes.includes('/')) {
@@ -66,14 +55,14 @@ export function detectCompletionTrigger(
     if (slashMatch) {
       const leadingWs = slashMatch[1]!
       const query = slashMatch[2]!
-      // Reject URLs or filesystem-like multi-slash paths with dots/leading double-slash.
+      // A double slash does not start a command.
       if (!query.startsWith('/')) {
         return {
           trigger: 'skill',
           prefix: '/',
           query,
           from: leadingWs.length,
-          to,
+          to: endOfToken(/^[\p{L}\p{N}_./:-]*/u),
         }
       }
     }
@@ -85,14 +74,12 @@ export function detectCompletionTrigger(
     if (dollarMatch) {
       const query = dollarMatch[1]!
       const from = to - 1 - query.length
-      if (hasBoundaryBefore(textBeforeCaret, from)) {
-        return {
-          trigger: 'skill',
-          prefix: '$',
-          query,
-          from,
-          to,
-        }
+      return {
+        trigger: 'skill',
+        prefix: '$',
+        query,
+        from,
+        to: endOfToken(/^[a-zA-Z0-9_.:-]*/),
       }
     }
   }
@@ -103,29 +90,27 @@ export function detectCompletionTrigger(
     if (atMatch) {
       const rawQuery = atMatch[1]!
       const from = to - 1 - rawQuery.length
-      if (hasBoundaryBefore(textBeforeCaret, from)) {
-        // Reject `@scope/pkg` npm package patterns unless an explicit `@file:`/`@dir:` scope is active.
-        const colonIdx = rawQuery.indexOf(':')
-        let scope: string | undefined
-        let query = rawQuery
-        if (colonIdx > 0) {
-          const maybeScope = rawQuery.slice(0, colonIdx).toLowerCase()
-          if (VALID_MENTION_SCOPES.has(maybeScope) && isMentionKind(maybeScope)) {
-            scope = maybeScope
-            query = rawQuery.slice(colonIdx + 1)
-          }
+      // Reject `@scope/pkg` npm package patterns unless an explicit `@file:`/`@dir:` scope is active.
+      const colonIdx = rawQuery.indexOf(':')
+      let scope: string | undefined
+      let query = rawQuery
+      if (colonIdx > 0) {
+        const maybeScope = rawQuery.slice(0, colonIdx).toLowerCase()
+        if (isMentionKind(maybeScope)) {
+          scope = maybeScope
+          query = rawQuery.slice(colonIdx + 1)
         }
-        const isScopedPkg = !scope && /^[a-z0-9._-]+\/[a-z0-9._/-]*$/i.test(rawQuery)
-        if (!isScopedPkg) {
-          return {
-            trigger: 'mention',
-            prefix: '@',
-            query,
-            from,
-            to,
-            ...(scope ? { scope } : {}),
-            inCommandArgs: isAtDocStart && IN_COMMAND_ARGS_RE.test(textBeforeCaret),
-          }
+      }
+      const isScopedPkg = !scope && /^[a-z0-9._-]+\/[a-z0-9._/-]*$/i.test(rawQuery)
+      if (!isScopedPkg) {
+        return {
+          trigger: 'mention',
+          prefix: '@',
+          query,
+          from,
+          to: endOfToken(/^[\p{L}\p{N}_./:-]*/u),
+          ...(scope ? { scope } : {}),
+          inCommandArgs: isAtDocStart && inCommandArguments(textBeforeCaret, opts),
         }
       }
     }
@@ -138,18 +123,13 @@ export function detectCompletionTrigger(
       const query = colonMatch[1]!
       const from = to - 1 - query.length
       // Reject purely numeric tokens (10:30, :12) and double-colon (::foo).
-      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
-      if (
-        hasBoundaryBefore(textBeforeCaret, from)
-        && charBefore !== ':'
-        && !/^\d+$/.test(query)
-      ) {
+      if (!/^\d+$/.test(query)) {
         return {
           trigger: 'emoji',
           prefix: ':',
           query,
           from,
-          to,
+          to: endOfToken(/^[a-zA-Z0-9_+-]*:?/),
         }
       }
     }
@@ -161,19 +141,14 @@ export function detectCompletionTrigger(
     if (ampMatch) {
       const query = ampMatch[1] ?? ampMatch[2] ?? ampMatch[3] ?? ampMatch[4] ?? ''
       const from = to - 1 - query.length
-      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
       // Reject Rust `&mut`, C/JS `&&`, and URL query params (`?a=1&b=2`).
-      if (
-        hasBoundaryBefore(textBeforeCaret, from)
-        && charBefore !== '&'
-        && query !== 'mut'
-      ) {
+      if (query !== 'mut') {
         return {
           trigger: 'character',
           prefix: '&',
           query,
           from,
-          to,
+          to: endOfToken(/^[a-zA-Z0-9_-]*;?/),
         }
       }
     }
@@ -192,8 +167,8 @@ export interface ClosingAutoReplaceMatch {
   to: number
 }
 
-const CLOSING_EMOJI_RE = /(?:^|[\s([{"'])(:([a-zA-Z0-9_+-]{2,32}):)$/
-const CLOSING_ENTITY_RE = /(?:^|[\s([{"'])(&([a-zA-Z][a-zA-Z0-9]{1,31});)$/
+const CLOSING_EMOJI_RE = atBoundary(/(:([a-zA-Z0-9_+-]{2,32}):)$/)
+const CLOSING_ENTITY_RE = atBoundary(/(&([a-zA-Z][a-zA-Z0-9]{1,31});)$/)
 
 /**
  * Detect a completed closing-delimiter shortcode right before the caret
@@ -211,8 +186,7 @@ export function detectClosingAutoReplace(
       const raw = m[1]!
       const token = m[2]!
       const from = to - raw.length
-      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
-      if (hasBoundaryBefore(textBeforeCaret, from) && charBefore !== ':' && !/^\d+$/.test(token)) {
+      if (!/^\d+$/.test(token)) {
         return { kind: 'emoji', token: token.toLowerCase(), raw, from, to }
       }
     }
@@ -223,10 +197,7 @@ export function detectClosingAutoReplace(
       const raw = m[1]!
       const token = m[2]!
       const from = to - raw.length
-      const charBefore = from > 0 ? textBeforeCaret[from - 1] : ''
-      if (hasBoundaryBefore(textBeforeCaret, from) && charBefore !== '&') {
-        return { kind: 'entity', token, raw, from, to }
-      }
+      return { kind: 'entity', token, raw, from, to }
     }
   }
   return null

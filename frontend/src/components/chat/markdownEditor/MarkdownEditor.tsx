@@ -144,7 +144,7 @@ export interface MarkdownEditorImperative {
    * drops. A host can call it from `onDocChange`.
    */
   readRef?: (read: () => string) => void
-  insertRef?: (insert: (text: string, mode?: 'inline' | 'prepend') => void) => void
+  insertRef?: (insert: (text: string, mode?: 'inline' | 'prepend') => boolean) => void
   /** Called once the editor is fully initialized with draft content. */
   onReady?: () => void
 }
@@ -852,7 +852,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
             return
           }
           if (localLinks?.workerId && (parsed.kind === 'file' || parsed.kind === 'dir')) {
-            localLinks.onActivate(parsed.id, { workingDir: parsed.params.dir || undefined })
+            localLinks.onActivate(parsed.id, { literalPath: true, workingDir: parsed.params.dir || undefined })
           }
         }
       },
@@ -860,7 +860,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         controller: completionController,
         listboxId: completionListboxId,
         getConfig: () => props.completion,
-        getAutoReplaceEnabled: () => (typeof preferences?.autoReplaceShortcodes === 'function' ? preferences.autoReplaceShortcodes() : true),
+        getAutoReplaceEnabled: preferences.autoReplaceShortcodes,
         onAnchorRect: setCompletionAnchorRect,
         onAcceptRef: (fn) => { acceptCompletionItem = fn },
       },
@@ -1020,8 +1020,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
         ? {}
         : { contentRef: props.imperative.contentRef }),
       insertRef: insert => props.imperative?.insertRef?.((text, mode) => {
-        if (!disabledRef)
-          insert(text, mode)
+        return !disabledRef && insert(text, mode)
       }),
       handleSend,
     })

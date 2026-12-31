@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -16,11 +16,9 @@ import (
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 func (hermesProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	hermesHome := ""
@@ -40,41 +38,25 @@ func (hermesProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandD
 	var projectRootDir string
 	if q.WorkingDir != "" {
 		projectRootDir = projectRoot(q.WorkingDir)
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots, skills.ScanRoot{
-			Dir:         filepath.Join(q.WorkingDir, ".hermes", "skills"),
-			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-			SourceLabel: "Project",
-			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-			RepoRoot:    repoRoot,
-		})
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots, skills.ScanRoot{
-				Dir:         filepath.Join(repoRoot, ".hermes", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			})
-		}
 	}
-	cfg.Roots = append(roots, cfg.Roots...)
-	cfg.AvailabilityFor = func(entry skills.DiscoveredEntry) leapmuxv1.AgentCommandAvailability {
-		if entry.Source != leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT || projectRootDir == "" {
-			return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE
-		}
+	cfg := agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".hermes", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+	}, false)
+	projectAvailability := sync.OnceValue(func() leapmuxv1.AgentCommandAvailability {
 		if hermesHome != "" {
-			if profileCfg, err := readProfileConfig(hermesHome); err == nil {
-				if profileCfg.Skills.ProjectDiscovery != nil && !*profileCfg.Skills.ProjectDiscovery {
-					return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_TRUST_REQUIRED
-				}
-				if !profileCfg.Skills.trusts(projectRootDir) {
+			trustCommandMu.RLock()
+			defer trustCommandMu.RUnlock()
+			if profile, err := readProfileConfig(hermesHome); err == nil {
+				if (profile.Skills.ProjectDiscovery != nil && !*profile.Skills.ProjectDiscovery) || !profile.Skills.trusts(projectRootDir) {
 					return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_TRUST_REQUIRED
 				}
 			}
+		}
+		return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE
+	})
+	cfg.AvailabilityFor = func(entry skills.DiscoveredEntry) leapmuxv1.AgentCommandAvailability {
+		if entry.Source == leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT && projectRootDir != "" {
+			return projectAvailability()
 		}
 		return leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE
 	}
@@ -103,7 +85,7 @@ func (a *Agent) refreshCommandsCatalog() {
 	}
 	entries := parseHermesCommandPairs(catalog.Pairs)
 	a.mu.Lock()
-	changed := !a.liveCommandsReady || !hermesCommandsEqual(a.liveCommands, entries)
+	changed := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, entries)
 	a.liveCommands = agent.CloneCommands(entries)
 	a.liveCommandsReady = true
 	if changed {
@@ -153,18 +135,6 @@ func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uin
 		return nil, false, a.liveCommandsRev
 	}
 	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
-}
-
-func hermesCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name || a[i].Description != b[i].Description || !slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
 }
 
 // compressCommand is Hermes's own command for a compaction. The gateway leaves it

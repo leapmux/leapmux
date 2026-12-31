@@ -8,17 +8,16 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 func (opencodeProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	configDir := ""
@@ -44,132 +43,100 @@ func (opencodeProvider) CommandDiscoveryConfig(_ context.Context, q agent.Comman
 			},
 		)
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots,
-			skills.ScanRoot{
-				Dir:         filepath.Join(q.WorkingDir, ".opencode", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			},
-			skills.ScanRoot{
-				Dir:          filepath.Join(q.WorkingDir, ".opencode", "commands"),
-				Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel:  "Project",
-				Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-				FlatMarkdown: true,
-				RepoRoot:     repoRoot,
-			},
-		)
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots,
-				skills.ScanRoot{
-					Dir:         filepath.Join(repoRoot, ".opencode", "skills"),
-					Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel: "Project",
-					Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-					RepoRoot:    repoRoot,
-				},
-				skills.ScanRoot{
-					Dir:          filepath.Join(repoRoot, ".opencode", "commands"),
-					Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel:  "Project",
-					Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-					FlatMarkdown: true,
-					RepoRoot:     repoRoot,
-				},
-			)
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
-	return cfg
+	return agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".opencode", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+		{Dir: filepath.Join(".opencode", "commands"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND, FlatMarkdown: true},
+	}, false)
+}
+
+// All sessions of the same server use the same command and skill lists.
+// Serialize refreshes, but leave readers free to use the last complete data.
+type openCodeCommands struct {
+	refreshMu        sync.Mutex
+	mu               sync.RWMutex
+	commands, skills []agent.CommandEntry
+	entries          []agent.CommandEntry
+	seen             map[string]bool
+	ready, complete  bool
+	revision         uint64
 }
 
 func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uint64) {
-	a.Mu.Lock()
-	defer a.Mu.Unlock()
-	if !a.liveCommandsReady {
-		return nil, false, a.liveCommandsRev
-	}
-	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
+	c := &a.commands
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return agent.CloneCommands(c.entries), c.ready, c.revision
 }
 
-func (a *Agent) applyLiveCommands(entries []agent.CommandEntry, loaded bool) ([]agent.CommandEntry, bool) {
-	a.Mu.Lock()
-	defer a.Mu.Unlock()
-	return a.applyLiveCommandsLocked(entries, loaded)
+func (a *Agent) scheduleCommandRefresh(ctx context.Context) {
+	a.commandWork.Run("catalog", func() { a.commands.load(ctx, a.rpc, a.sink, true) })
 }
 
-func (a *Agent) applyLiveCommandsLocked(entries []agent.CommandEntry, loaded bool) ([]agent.CommandEntry, bool) {
-	if !loaded {
-		return nil, false
-	}
-	if a.seenCommands == nil {
-		a.seenCommands = make(map[string]struct{}, len(entries))
-	}
-	for _, entry := range entries {
-		a.seenCommands[entry.Name] = struct{}{}
-	}
-	if a.liveCommandsReady && openCodeCommandsEqual(a.liveCommands, entries) {
-		return nil, false
-	}
-	a.liveCommands = agent.CloneCommands(entries)
-	a.liveCommandsReady = true
-	a.liveCommandsRev++
-	return agent.CloneCommands(entries), true
-}
-
-func (a *Agent) syncLiveCommandsFromSession(entries []agent.CommandEntry, loaded bool) {
-	snapshot, changed := a.applyLiveCommands(entries, loaded)
-	if changed && a.sink != nil {
-		a.sink.NotifyCommandsChanged(snapshot)
-	}
-}
-
-func loadOpenCodeLiveCommands(ctx context.Context, rpc openCodeRPC) ([]agent.CommandEntry, bool) {
+func (c *openCodeCommands) load(ctx context.Context, rpc openCodeRPC, sink agent.ProviderServices, refresh bool) {
 	if rpc.endpoint == nil {
-		return nil, false
+		return
 	}
-	var (
-		entries   []agent.CommandEntry
-		seen      = make(map[string]struct{})
-		loadedAny bool
-	)
-	if cmds, ok, err := rpc.listCommands(ctx); err == nil && ok {
-		loadedAny = true
-		for _, c := range cmds {
-			entry, valid := openCodeDescriptorToEntry(c, leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND)
-			if !valid {
-				continue
+	c.refreshMu.Lock()
+	defer c.refreshMu.Unlock()
+	if !refresh && c.complete {
+		return
+	}
+	var commands, skills []openCodeCommandDescriptor
+	var haveCommands, haveSkills bool
+	var commandErr, skillErr error
+	var wg sync.WaitGroup
+	wg.Go(func() { commands, haveCommands, commandErr = rpc.listCommands(ctx) })
+	wg.Go(func() { skills, haveSkills, skillErr = rpc.listSkills(ctx) })
+	wg.Wait()
+	c.complete = commandErr == nil && skillErr == nil
+	if !c.complete {
+		slog.Debug("OpenCode catalog read failed", "error", errors.Join(commandErr, skillErr))
+	}
+	if !haveCommands && !haveSkills {
+		return
+	}
+	parse := func(rows []openCodeCommandDescriptor, kind leapmuxv1.AgentCommandKind) []agent.CommandEntry {
+		var entries []agent.CommandEntry
+		for _, row := range rows {
+			if entry, ok := openCodeDescriptorToEntry(row, kind); ok {
+				entries = append(entries, entry)
 			}
-			seen[entry.Name] = struct{}{}
-			entries = append(entries, entry)
 		}
-	} else if err != nil {
-		slog.Debug("opencode /api/command unavailable", "error", err)
+		return entries
 	}
-	if sks, ok, err := rpc.listSkills(ctx); err == nil && ok {
-		loadedAny = true
-		for _, s := range sks {
-			entry, valid := openCodeDescriptorToEntry(s, leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL)
-			if !valid {
-				continue
+	if commandErr == nil {
+		c.commands = parse(commands, leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND)
+	}
+	if skillErr == nil {
+		c.skills = parse(skills, leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL)
+	}
+	var merged []agent.CommandEntry
+	current := make(map[string]bool)
+	for _, list := range [][]agent.CommandEntry{c.commands, c.skills} {
+		for _, entry := range list {
+			if !current[entry.Name] {
+				current[entry.Name] = true
+				merged = append(merged, entry)
 			}
-			if _, dup := seen[entry.Name]; dup {
-				continue
-			}
-			seen[entry.Name] = struct{}{}
-			entries = append(entries, entry)
 		}
-	} else if err != nil {
-		slog.Debug("opencode /api/skill unavailable", "error", err)
 	}
-	return entries, loadedAny
+	c.mu.Lock()
+	changed := !c.ready || !agent.CommandsEqual(c.entries, merged)
+	if changed {
+		if c.seen == nil {
+			c.seen = make(map[string]bool)
+		}
+		for name := range current {
+			c.seen[name] = true
+		}
+		c.entries = merged
+		c.ready = true
+		c.revision++
+	}
+	c.mu.Unlock()
+	if changed && sink != nil {
+		sink.NotifyCommandsChanged(merged)
+	}
 }
 
 func openCodeDescriptorToEntry(desc openCodeCommandDescriptor, kind leapmuxv1.AgentCommandKind) (agent.CommandEntry, bool) {
@@ -205,79 +172,59 @@ func openCodeDescriptorToEntry(desc openCodeCommandDescriptor, kind leapmuxv1.Ag
 	}, true
 }
 
-func (s *openCodeSessionRuntime) setLiveCommandsLocked(entries []agent.CommandEntry) {
-	if s.seenCommands == nil {
-		s.seenCommands = make(map[string]struct{}, len(entries))
-	}
-	live := make(map[string]agent.CommandEntry, len(entries))
-	for _, entry := range entries {
-		live[entry.Name] = entry.Clone()
-		s.seenCommands[entry.Name] = struct{}{}
-	}
-	s.liveCommands = live
-	s.commandsLoaded = true
+// A nil result leaves the input for ordinary prompt delivery. A refusal
+// or an uncertain delivery must never fall through to the prompt route.
+type commandResult struct {
+	receipt      agent.NativeInputReceipt
+	err          error
+	recoverAfter bool
 }
 
 // trySubmitCommand checks whether input.Text leads with a recognized OpenCode
 // slash command (before JoinMemory) and routes it through POST /api/session/<id>/command.
-func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options openCodeInputOptions) (handled bool, receipt agent.NativeInputReceipt, err error, recoverAfter bool) {
+func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options openCodeInputOptions) *commandResult {
 	token, args, ok := agent.LeadingSlashCommand(input.Text)
 	if !ok {
-		return false, agent.NativeInputReceipt{}, nil, false
+		return nil
 	}
 
+	s.commands.load(s.ctx, s.rpc, s.commandSink, false)
 	s.mu.Lock()
-	loaded := s.commandsLoaded
+	err := providerkit.CheckInputSession(options.expected, s.id)
 	s.mu.Unlock()
-	if !loaded {
-		entries, ok := loadOpenCodeLiveCommands(s.ctx, s.rpc)
-		s.mu.Lock()
-		if ok {
-			s.setLiveCommandsLocked(entries)
-		} else {
-			s.commandsLoaded = true
-		}
-		s.mu.Unlock()
-		if s.onCommandsLoaded != nil {
-			s.onCommandsLoaded(entries, ok)
-		}
+	if err != nil {
+		return &commandResult{err: err}
 	}
-
-	s.mu.Lock()
-	if err := providerkit.CheckInputSession(options.expected, s.id); err != nil {
-		s.mu.Unlock()
-		return true, agent.NativeInputReceipt{}, err, false
-	}
-	entry, isLive := s.liveCommands[token]
-	_, wasSeen := s.seenCommands[token]
-	s.mu.Unlock()
-
-	if !isLive {
+	s.commands.mu.RLock()
+	i := slices.IndexFunc(s.commands.entries, func(entry agent.CommandEntry) bool { return entry.Name == token })
+	wasSeen := s.commands.seen[token]
+	s.commands.mu.RUnlock()
+	if i < 0 {
 		if wasSeen {
-			return true, agent.NativeInputReceipt{}, fmt.Errorf("opencode command /%s is no longer available", token), false
+			return &commandResult{err: fmt.Errorf("opencode command /%s is no longer available", token)}
 		}
-		return false, agent.NativeInputReceipt{}, nil, false
+		return nil
 	}
 
-	// Rule 1: reject steering on /command.
+	// reject steering on /command.
 	if options.queueSteer != nil {
-		return true, agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported, false
+		return &commandResult{err: agent.ErrSteeringUnsupported}
 	}
-	// Rule 2: explicitly reject non-empty attachments.
+	// explicitly reject non-empty attachments.
 	if len(input.Attachments) > 0 {
-		return true, agent.NativeInputReceipt{}, fmt.Errorf("opencode command /%s does not accept attachments", entry.Name), false
+		return &commandResult{err: fmt.Errorf("opencode command /%s does not accept attachments", token)}
 	}
 
 	s.mu.Lock()
 	if err := s.checkInputActivityLocked(false); err != nil {
 		s.mu.Unlock()
-		return true, agent.NativeInputReceipt{}, err, false
+		return &commandResult{err: err}
 	}
 	previous := s.turnStateLocked()
 	seq := s.claimTurnSequence()
 	if seq == 0 {
 		s.mu.Unlock()
-		return true, agent.NativeInputReceipt{}, agent.ErrInputSessionChanged, false
+		return &commandResult{err: agent.ErrInputSessionChanged}
 	}
 	sessionID := s.id
 	s.active = true
@@ -286,7 +233,7 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 	state := s.turnStateLocked()
 	s.mu.Unlock()
 
-	// Rule 3: do not register s.admissions, s.replyInputs, or s.steers for /command.
+	// do not register s.admissions, s.replyInputs, or s.steers for /command.
 	s.publishState(state, seq)
 
 	cmdText := args
@@ -294,7 +241,7 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 		cmdText = providerkit.AppendMemory(agent.Input{Text: args, Memory: input.Memory})
 	}
 	err = s.rpc.command(s.ctx, sessionID, openCodeCommandRequest{
-		Name: entry.Name,
+		Name: token,
 		Text: cmdText,
 	})
 	if err != nil {
@@ -307,9 +254,9 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 			rollbackState, rollbackSeq := s.turnStateLocked(), s.claimTurnSequence()
 			s.mu.Unlock()
 			s.publishState(rollbackState, rollbackSeq)
-			return true, agent.NativeInputReceipt{}, err, false
+			return &commandResult{err: err}
 		}
-		// Rule 4: on HTTP delivery uncertainty, reconcile optimistic s.active via activeSessions
+		// on HTTP delivery uncertainty, reconcile optimistic s.active via activeSessions
 		// (without inputAdmitted) before returning ErrDeliveryUncertain.
 		active, activityErr := s.rpc.activeSessions(s.ctx)
 		if activityErr == nil {
@@ -322,10 +269,10 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 			s.mu.Unlock()
 			s.publishState(reconciledState, reconciledSeq)
 		}
-		return true, agent.NativeInputReceipt{}, fmt.Errorf("%w: OpenCode did not confirm command delivery: %w", agent.ErrDeliveryUncertain, errors.Join(err, activityErr)), true
+		return &commandResult{err: fmt.Errorf("%w: OpenCode did not confirm command delivery: %w", agent.ErrDeliveryUncertain, errors.Join(err, activityErr)), recoverAfter: true}
 	}
 
-	// Rule 5: check activeSessions; if idle, re-check s.activityVersion == version
+	// check activeSessions; if idle, re-check s.activityVersion == version
 	// under s.mu.Lock() before clearing s.active, publishing idle, and returning CompletedWithoutTurn.
 	active, activityErr := s.rpc.activeSessions(s.ctx)
 	if activityErr == nil && !active[sessionID] {
@@ -345,34 +292,15 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 		s.mu.Unlock()
 		if cleared {
 			s.publishState(idleState, idleSeq)
-			return true, agent.NativeInputReceipt{
+			return &commandResult{receipt: agent.NativeInputReceipt{
 				SessionID:            sessionID,
 				InputID:              id.Generate(),
 				CompletedWithoutTurn: true,
-			}, nil, false
+			}}
 		}
 	}
 
-	return true, agent.NativeInputReceipt{
-		SessionID: sessionID,
-		InputID:   id.Generate(),
-	}, nil, false
-}
-
-func openCodeCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].ArgumentHint != b[i].ArgumentHint ||
-			a[i].Kind != b[i].Kind ||
-			a[i].Source != b[i].Source ||
-			a[i].SourcePath != b[i].SourcePath ||
-			!slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
+	// The command route returns HTTP 204 without an inbox ID. Let
+	// send --wait observe the transcript and the end of the turn.
+	return &commandResult{receipt: agent.NativeInputReceipt{SessionID: sessionID}, recoverAfter: activityErr != nil}
 }

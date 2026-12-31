@@ -125,7 +125,7 @@ describe('RepositoryMenuItems', () => {
     expect(items()).toEqual(['Mention in Chat', 'Copy Repository URL', 'Copy Repository Path'])
     screen.getByTestId('repository-mention-button').click()
     expect(resolve).toHaveBeenCalledWith(checkout)
-    expect(insert).toHaveBeenCalledExactlyOnceWith('[./](leapmux:dir/.)', 'inline')
+    expect(insert).toHaveBeenCalledExactlyOnceWith('[./](leapmux:dir/%2E)', 'inline')
   })
 
   it('offers every row for a local checkout with an origin', async () => {

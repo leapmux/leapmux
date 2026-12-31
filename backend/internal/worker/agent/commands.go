@@ -96,6 +96,9 @@ func CommandNames(entries []CommandEntry) []string {
 		if e.Name != "" {
 			out = append(out, e.Name)
 		}
+		if token, _, ok := LeadingSlashCommand(e.LeadingText); ok && token != e.Name {
+			out = append(out, token)
+		}
 		for _, alias := range e.Aliases {
 			if alias != "" {
 				out = append(out, alias)
@@ -139,14 +142,6 @@ type CommandDiscoveryConfig struct {
 	InlineFormat func(entry skills.DiscoveredEntry) string
 	// AvailabilityFor overrides default Availability for a discovered entry.
 	AvailabilityFor func(entry skills.DiscoveredEntry) leapmuxv1.AgentCommandAvailability
-}
-
-// CommandQueryResult is the merged command catalog returned by the Worker service.
-type CommandQueryResult struct {
-	Commands        []CommandEntry
-	Origin          leapmuxv1.AgentCommandOrigin
-	Revision        uint64
-	TriggerPrefixes []string
 }
 
 // LiveCommandCatalog is an optional interface implemented by a running Agent
@@ -196,49 +191,53 @@ func DefaultFastPathBuiltins() []CommandEntry {
 // DefaultCommandDiscoveryConfig scans the shared .agents/skills roots for user,
 // project, and additional directories with standard `/` trigger semantics.
 func DefaultCommandDiscoveryConfig(q CommandDiscoveryQuery) CommandDiscoveryConfig {
-	var roots []skills.ScanRoot
-	if q.HomeDir != "" {
-		roots = append(roots, skills.ScanRoot{
-			Dir:         filepath.Join(q.HomeDir, ".agents", "skills"),
-			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER,
-			SourceLabel: "User",
-			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-		})
-	}
+	return DiscoverCommands(q, nil, nil, false)
+}
+
+// DiscoverCommands puts provider-specific locations before the shared
+// .agents/skills directories. Only providers that search their own layout
+// in additional folders opt into that expansion.
+func DiscoverCommands(q CommandDiscoveryQuery, roots, project []skills.ScanRoot, includeAdditional bool) CommandDiscoveryConfig {
+	var repo string
 	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots, skills.ScanRoot{
-			Dir:         filepath.Join(q.WorkingDir, ".agents", "skills"),
-			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-			SourceLabel: "Project",
-			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-			RepoRoot:    repoRoot,
-		})
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots, skills.ScanRoot{
-				Dir:         filepath.Join(repoRoot, ".agents", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			})
+		repo, _ = repopaths.GitToplevel(q.WorkingDir)
+		if repo == "" {
+			repo = q.WorkingDir
 		}
 	}
-	for _, dir := range q.AdditionalDirs {
-		if dir == "" {
-			continue
+	appendProject := func(specs []skills.ScanRoot, additional bool) {
+		add := func(base, repoRoot, label string) {
+			if base == "" {
+				return
+			}
+			for _, spec := range specs {
+				spec.Dir = filepath.Join(base, spec.Dir)
+				spec.Source = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT
+				spec.SourceLabel = label
+				spec.RepoRoot = repoRoot
+				roots = append(roots, spec)
+			}
 		}
-		roots = append(roots, skills.ScanRoot{
-			Dir:         filepath.Join(dir, ".agents", "skills"),
-			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-			SourceLabel: "Additional",
-			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-			RepoRoot:    dir,
-		})
+		add(q.WorkingDir, repo, "Project")
+		if repo != q.WorkingDir {
+			add(repo, repo, "Project")
+		}
+		if additional {
+			for _, dir := range q.AdditionalDirs {
+				add(dir, dir, "Additional")
+			}
+		}
 	}
+	appendProject(project, includeAdditional)
+	shared := skills.ScanRoot{Dir: filepath.Join(".agents", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL}
+	if q.HomeDir != "" {
+		user := shared
+		user.Dir = filepath.Join(q.HomeDir, shared.Dir)
+		user.Source = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER
+		user.SourceLabel = "User"
+		roots = append(roots, user)
+	}
+	appendProject([]skills.ScanRoot{shared}, true)
 	return CommandDiscoveryConfig{
 		Roots:           roots,
 		Builtins:        DefaultFastPathBuiltins(),
@@ -329,9 +328,39 @@ func commandMatchesToken(entry CommandEntry, token string) bool {
 // blocks leading commands unless an active live catalog entry explicitly marks
 // the matched command Steerable.
 func DefaultCanSteerCommand(text string, live []CommandEntry) bool {
-	if !DefaultIsCommandText(text, CommandNames(live)) {
-		return true
+	if entry, _, matched := MatchLeadingCommand(text, live); matched {
+		return entry.Steerable
 	}
-	entry, _, matched := MatchLeadingCommand(text, live)
-	return matched && entry.Steerable
+	return !DefaultIsCommandText(text, nil)
+}
+
+// MayStartCommand identifies the trigger characters of the command catalog.
+func MayStartCommand(trimmed string) bool {
+	return strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "$")
+}
+
+// CommandsEqual compares every field that affects the displayed catalog or invocation.
+func CommandsEqual(a, b []CommandEntry) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].Name != b[i].Name ||
+			a[i].Description != b[i].Description ||
+			a[i].ArgumentHint != b[i].ArgumentHint ||
+			a[i].Kind != b[i].Kind ||
+			a[i].Source != b[i].Source ||
+			a[i].SourceLabel != b[i].SourceLabel ||
+			a[i].SourcePath != b[i].SourcePath ||
+			a[i].LeadingText != b[i].LeadingText ||
+			a[i].InlineText != b[i].InlineText ||
+			a[i].Availability != b[i].Availability ||
+			a[i].UserInvocable != b[i].UserInvocable ||
+			a[i].Steerable != b[i].Steerable ||
+			a[i].FastPathBuiltin != b[i].FastPathBuiltin ||
+			!slices.Equal(a[i].Aliases, b[i].Aliases) {
+			return false
+		}
+	}
+	return true
 }

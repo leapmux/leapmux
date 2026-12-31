@@ -482,7 +482,9 @@ func TestRefuseAgentCall_QualifiedAndKnownMultiSegmentCommands(t *testing.T) {
 	t.Parallel()
 	svc, d, _ := answerControlFixture(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, "req-1", claudeEditRequest)
 	pauseQueue(t, svc)
-	svc.commands.updateLive("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, svc.Agents.Registry().Plugin(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE), []agent.CommandEntry{
+	sink, err := svc.Output.NewRootSink("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, err)
+	sink.NotifyCommandsChanged([]agent.CommandEntry{
 		{Name: "team/review", LeadingText: "/team/review "},
 	})
 	own := agentTabCaller("agent-1")

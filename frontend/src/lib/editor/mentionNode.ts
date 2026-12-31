@@ -2,11 +2,11 @@ import type { Node as ProseMirrorNode } from '@milkdown/prose/model'
 import type { EditorView, NodeView } from '@milkdown/prose/view'
 import type { MarkdownNode } from '@milkdown/transformer'
 import type { MentionKind } from '~/lib/mentions/mentionUri'
-import { Plugin, PluginKey } from '@milkdown/prose/state'
+import { NodeSelection, Plugin, PluginKey } from '@milkdown/prose/state'
 import { $node, $prose } from '@milkdown/utils'
 import { getMentionIconPrototype } from '~/components/chat/markdownMentionChips'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
-import { formatLeapMuxMentionHref, isMentionKind, parseLeapMuxMentionHref, sanitizeMentionLabel } from '~/lib/mentions/mentionUri'
+import { formatLeapMuxMentionHref, isMentionKind, mentionDisplayLabel, parseLeapMuxMentionHref } from '~/lib/mentions/mentionUri'
 import {
   editorMentionActionButton,
   editorMentionActionsPopover,
@@ -49,7 +49,7 @@ function parseMentionAttrsFromDom(el: HTMLElement): { href: string, kind: Mentio
     return false
   const canonicalHref = formatLeapMuxMentionHref(parsed.kind, parsed.id, parsed.params)
   const rawLabel = extractLabelFromDom(el) || parsed.id
-  const label = sanitizeMentionLabel(rawLabel).replace(/\\([[\]])/g, '$1') || parsed.id
+  const label = mentionDisplayLabel(rawLabel) || parsed.id
   return {
     href: canonicalHref,
     kind: parsed.kind,
@@ -122,7 +122,7 @@ export const mentionNode = $node(MENTION_NODE_NAME, () => ({
         return
       const canonicalHref = formatLeapMuxMentionHref(parsed.kind, parsed.id, parsed.params)
       const rawLabel = extractMdastText(node).trim() || parsed.id
-      const label = sanitizeMentionLabel(rawLabel).replace(/\\([[\]])/g, '$1') || parsed.id
+      const label = mentionDisplayLabel(rawLabel) || parsed.id
       state.addNode(type, {
         href: canonicalHref,
         kind: parsed.kind,
@@ -202,6 +202,7 @@ export function createMentionChipPlugin(options?: MentionChipPluginOptions) {
         const openBtn = document.createElement('button')
         openBtn.type = 'button'
         openBtn.className = editorMentionActionButton
+        openBtn.dataset.action = 'open'
         openBtn.textContent = 'Open'
         openBtn.addEventListener('click', (e) => {
           e.preventDefault()
@@ -215,6 +216,7 @@ export function createMentionChipPlugin(options?: MentionChipPluginOptions) {
       const removeBtn = document.createElement('button')
       removeBtn.type = 'button'
       removeBtn.className = editorMentionActionButton
+      removeBtn.dataset.action = 'remove'
       removeBtn.textContent = 'Remove'
       removeBtn.addEventListener('click', (e) => {
         e.preventDefault()
@@ -270,6 +272,18 @@ export function createMentionChipPlugin(options?: MentionChipPluginOptions) {
       key: mentionChipPluginKey,
       props: {
         handleKeyDown(view, event) {
+          const selected = view.state.selection
+          if (!view.composing && !isImeKeyEvent(event) && selected instanceof NodeSelection
+            && selected.node.type.name === MENTION_NODE_NAME
+            && (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey))) {
+            const chip = view.nodeDOM(selected.from)
+            if (!(chip instanceof HTMLElement))
+              return false
+            event.preventDefault()
+            chip.click()
+            activePopover?.querySelector('button')?.focus()
+            return true
+          }
           if (
             event.key !== 'Backspace'
             || event.metaKey

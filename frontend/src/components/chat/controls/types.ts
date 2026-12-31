@@ -4,6 +4,7 @@ import type { ControlPrompt } from '../model/controlPrompt'
 import type { QuestionOption } from '../model/question'
 import type { PermissionPresetController } from '../providerSettings'
 import type { ControlDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
+import type { CompletionTargetContext } from '~/lib/completion/types'
 import type { AutoCompactInfo, ContextUsageInfo } from '~/models/agentSession'
 import type { ControlRequest } from '~/stores/control.store'
 import { createSignal } from 'solid-js'
@@ -223,12 +224,14 @@ export interface EditorContentRef {
 }
 
 export interface ContentProps {
+  completionTarget?: CompletionTargetContext | undefined
   request: ControlRequest
   answerState: ControlAnswerState
   optionsDisabled?: boolean
 }
 
 export interface ActionsProps {
+  completionTarget?: CompletionTargetContext | undefined
   request: ControlRequest
   answerState: ControlAnswerState
   /**

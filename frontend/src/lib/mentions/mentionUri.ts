@@ -1,5 +1,6 @@
 import type { MentionKind } from '~/generated/contracts/mentions'
 import { MENTION_ALLOWED_PARAMS, MENTION_KINDS, MENTION_MAX_LABEL_LENGTH, MENTION_MAX_URI_LENGTH, MENTION_NEUTRALIZED_LABEL_CHARS, MENTION_PARAM_SEPARATOR, MENTION_PATH_BEARING_KINDS, MENTION_SCHEME } from '~/generated/contracts/mentions'
+import { detectFlavor, toPosixSeparators } from '~/lib/paths'
 
 export type { MentionKind }
 
@@ -89,7 +90,6 @@ const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/
 // oxlint-disable-next-line no-control-regex -- explicitly rejects ASCII control characters in mention labels/params
 const ASCII_CONTROL_RE = /[\x00-\x1F\x7F]/
 const utf8Encoder = new TextEncoder()
-const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
 
 export function isMentionKind(kind: string): kind is MentionKind {
   return VALID_KINDS.has(kind)
@@ -165,39 +165,9 @@ function percentEncode(value: string, preserveSlash: boolean): string {
   return out
 }
 
-function fromHexChar(code: number): number {
-  if (code >= 0x30 && code <= 0x39)
-    return code - 0x30
-  if (code >= 0x41 && code <= 0x46)
-    return code - 0x41 + 10
-  if (code >= 0x61 && code <= 0x66)
-    return code - 0x61 + 10
-  return -1
-}
-
 function percentDecodeStrict(encoded: string): string | null {
-  if (!encoded.includes('%'))
-    return encoded
-  const bytes: number[] = []
-  for (let i = 0; i < encoded.length; i++) {
-    const ch = encoded.charCodeAt(i)
-    if (ch !== 0x25) {
-      const sub = utf8Encoder.encode(encoded[i]!)
-      for (const b of sub)
-        bytes.push(b)
-      continue
-    }
-    if (i + 2 >= encoded.length)
-      return null
-    const hi = fromHexChar(encoded.charCodeAt(i + 1))
-    const lo = fromHexChar(encoded.charCodeAt(i + 2))
-    if (hi < 0 || lo < 0)
-      return null
-    bytes.push((hi << 4) | lo)
-    i += 2
-  }
   try {
-    return utf8Decoder.decode(new Uint8Array(bytes))
+    return decodeURIComponent(encoded)
   }
   catch {
     return null
@@ -249,6 +219,13 @@ export function parseLeapMuxMentionHref(raw: string): ParsedMentionHref | null {
     params[key] = decodedVal
   }
 
+  // A short raw Unicode address can exceed the byte limit after encoding.
+  try {
+    formatLeapMuxMentionHref(kind, id, params)
+  }
+  catch {
+    return null
+  }
   return { kind, id, params }
 }
 
@@ -288,7 +265,9 @@ export function formatLeapMuxMentionHref(
     }
   }
 
-  if (utf8Encoder.encode(out).length > MENTION_MAX_URI_LENGTH)
+  // Keep punctuation that belongs to a bare address distinct from prose.
+  out = out.replace(/[.:]$/, ch => ch === '.' ? '%2E' : '%3A')
+  if (out.length > MENTION_MAX_URI_LENGTH)
     throw new Error(`Mention URI exceeds ${MENTION_MAX_URI_LENGTH} bytes`)
   return out
 }
@@ -296,10 +275,9 @@ export function formatLeapMuxMentionHref(
 /**
  * Sanitizes an untrusted mention label: strips ASCII control and Unicode bidi
  * control characters, collapses whitespace to single spaces, neutralizes trigger
- * characters (`@`, `$`, `` ` ``, and word-leading `/`), escapes Markdown link
- * brackets, and caps length at `MENTION_MAX_LABEL_LENGTH` code points.
+ * characters (`@`, `$`, `` ` ``, and word-leading `/`), and caps length at `MENTION_MAX_LABEL_LENGTH` code points.
  */
-export function sanitizeMentionLabel(raw: string): string {
+export function mentionDisplayLabel(raw: string): string {
   let out = ''
   let prevSpace = true
   for (const ch of raw) {
@@ -329,10 +307,6 @@ export function sanitizeMentionLabel(raw: string): string {
       out += neutralized
       continue
     }
-    if (ch === '[' || ch === ']') {
-      out += `\\${ch}`
-      continue
-    }
     out += ch
   }
 
@@ -343,6 +317,10 @@ export function sanitizeMentionLabel(raw: string): string {
   if (MENTION_MAX_LABEL_LENGTH <= 1)
     return codePoints.slice(0, MENTION_MAX_LABEL_LENGTH).join('')
   return `${codePoints.slice(0, MENTION_MAX_LABEL_LENGTH - 1).join('')}…`
+}
+
+export function sanitizeMentionLabel(raw: string): string {
+  return mentionDisplayLabel(raw).replace(/[\\[\]]/g, '\\$&')
 }
 
 /**
@@ -382,9 +360,15 @@ export function formatPathMentionMarkdown(
   absolutePath: string,
   params?: Record<string, string | undefined>,
 ): string {
-  const normalizedDisplay = displayPath.replace(/\\/g, '/')
-  const normalizedAbs = absolutePath.replace(/\\/g, '/')
-  const hasTraversal = normalizedDisplay.split('/').includes('..')
-  const uriPath = hasTraversal ? normalizedAbs : normalizedDisplay
-  return formatMentionMarkdown(kind, uriPath, displayPath, params)
+  const windows = detectFlavor(absolutePath) === 'win32'
+  const normalizedDisplay = windows ? toPosixSeparators(displayPath) : displayPath
+  const normalizedAbs = windows ? toPosixSeparators(absolutePath) : absolutePath
+  const uriPath = normalizedDisplay.split('/').includes('..') ? normalizedAbs : normalizedDisplay
+  try {
+    return formatMentionMarkdown(kind, uriPath, displayPath, params)
+  }
+  catch {
+    // Some valid filenames cannot fit the URI grammar. Keep the literal path.
+    return `@${displayPath}`
+  }
 }

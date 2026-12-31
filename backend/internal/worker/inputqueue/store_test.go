@@ -4879,3 +4879,35 @@ func TestValidateAttachmentsBoundaries(t *testing.T) {
 		}
 	})
 }
+
+func TestStoreRecordsSynchronousCommandOutcome(t *testing.T) {
+	t.Parallel()
+	database, store := newStoreFixture(t)
+	ctx := t.Context()
+	_, err := store.Enqueue(ctx, NewItem{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "/status"})
+	require.NoError(t, err)
+	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
+	require.NoError(t, err)
+	require.NotNil(t, prepared)
+	_, snap, err := store.Accept(ctx, *prepared, DispatchResult{NativeReceipt: agent.NativeInputReceipt{SessionID: "s", InputID: "i", CompletedWithoutTurn: true}})
+	require.NoError(t, err)
+	assert.False(t, snap.ActiveTurn)
+	state, err := gendb.New(database).GetInputReplyState(ctx, gendb.GetInputReplyStateParams{AgentID: "agent-1", InputID: "one", UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER})
+	require.NoError(t, err)
+	assert.EqualValues(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, state.Outcome)
+}
+
+func TestCanSteerLongCommandTokens(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]bool{"/" + strings.Repeat("a", 255) + "/b": true, strings.Repeat(" ", 1200) + "/deploy": false} {
+		_, store := newStoreFixture(t)
+		store.SetCanSteerText(func(_ string, text string) bool { return agent.DefaultCanSteerCommand(text, nil) })
+		_, _, err := store.TurnStarted(t.Context(), "agent-1", true)
+		require.NoError(t, err)
+		snap, err := store.Enqueue(t.Context(), NewItem{ID: "input", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: text})
+		require.NoError(t, err)
+		assert.Equal(t, want, snap.Items[0].CanSteer)
+		_, _, err = store.PrepareSteer(t.Context(), "agent-1", "input", false)
+		assert.Equal(t, want, err == nil)
+	}
+}

@@ -1,16 +1,18 @@
 package service
 
 import (
-	"bytes"
+	"bufio"
+	"cmp"
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
-	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +20,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/coder/quartz"
+	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -30,7 +33,7 @@ import (
 const (
 	defaultFindFilesLimit   = 40
 	maxFindFilesLimit       = 100
-	findFilesCacheMaxRoots  = 16
+	findFilesCacheMaxRoots  = 1 + findFilesMaxExtraRoots
 	findFilesCacheTTL       = 15 * time.Second
 	findFilesGitTimeout     = 5 * time.Second
 	findFilesWalkTimeout    = 3 * time.Second
@@ -61,12 +64,14 @@ type cachedRootIndex struct {
 }
 
 type filePathIndexCache struct {
-	clock   quartz.Clock
-	mu      sync.Mutex
-	clockN  uint64
-	roots   map[string]*cachedRootIndex
-	group   singleflight.Group
-	buildFn func(ctx context.Context, root string) (*cachedRootIndex, error)
+	clock      quartz.Clock
+	mu         sync.Mutex
+	clockN     uint64
+	generation uint64
+	slots      chan struct{}
+	roots      map[string]*cachedRootIndex
+	group      singleflight.Group
+	buildFn    func(ctx context.Context, root string) (*cachedRootIndex, error)
 }
 
 func newFilePathIndexCache(clock quartz.Clock) *filePathIndexCache {
@@ -75,6 +80,7 @@ func newFilePathIndexCache(clock quartz.Clock) *filePathIndexCache {
 	}
 	return &filePathIndexCache{
 		clock: clock,
+		slots: make(chan struct{}, 4),
 		roots: make(map[string]*cachedRootIndex),
 	}
 }
@@ -98,6 +104,7 @@ func (c *filePathIndexCache) InvalidateToplevel(toplevel string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.generation++
 	for key, entry := range c.roots {
 		if entry.toplevel != "" && entry.toplevel == top {
 			delete(c.roots, key)
@@ -121,9 +128,12 @@ func (c *filePathIndexCache) get(root string) (*cachedRootIndex, bool) {
 	return entry, true
 }
 
-func (c *filePathIndexCache) put(entry *cachedRootIndex) {
+func (c *filePathIndexCache) put(entry *cachedRootIndex, generation uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.generation != generation {
+		return
+	}
 	c.clockN++
 	entry.lastUsed = c.clockN
 	c.roots[entry.root] = entry
@@ -143,16 +153,6 @@ func (c *filePathIndexCache) put(entry *cachedRootIndex) {
 		}
 		delete(c.roots, oldestKey)
 	}
-}
-
-func (svc *Service) fileFinderCache() *filePathIndexCache {
-	if svc.fileFinder != nil {
-		return svc.fileFinder
-	}
-	svc.fileFinderOnce.Do(func() {
-		svc.fileFinder = newFilePathIndexCache(svc.Clock)
-	})
-	return svc.fileFinder
 }
 
 func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *leapmuxv1.FindFilesRequest, sender channel.ResponseWriter) {
@@ -177,7 +177,6 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 		path      string
 	}
 	roots := []rootSpec{{rootIndex: 0, path: primaryRoot}}
-	rootPaths := []string{primaryRoot}
 	seenRoots := map[string]struct{}{primaryRoot: {}}
 	for idx, extra := range r.GetAdditionalRoots() {
 		if len(roots)-1 >= findFilesMaxExtraRoots {
@@ -201,7 +200,6 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 		}
 		seenRoots[resolved] = struct{}{}
 		roots = append(roots, rootSpec{rootIndex: uint32(idx + 1), path: resolved})
-		rootPaths = append(rootPaths, resolved)
 	}
 
 	limit := int(r.GetLimit())
@@ -212,47 +210,41 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 		limit = maxFindFilesLimit
 	}
 
-	openSet := normalizeBoostPathSet(r.GetOpenPaths(), rootPaths)
-	changedSet := normalizeBoostPathSet(r.GetChangedPaths(), rootPaths)
+	openSet := normalizeBoostPathSet(r.GetOpenPaths(), primaryRoot)
+	changedSet := normalizeBoostPathSet(r.GetChangedPaths(), primaryRoot)
 
 	query := strings.TrimSpace(r.GetQuery())
-	includeDirs := r.GetIncludeDirs()
+	includeDirs := r.GetIncludeDirs() || r.GetDirectoriesOnly()
 	includeHidden := r.GetIncludeHidden() || queryTargetsHidden(query)
 
-	cache := svc.fileFinderCache()
+	cache := svc.fileFinder
 	type rootResult struct {
 		rootIndex uint32
 		index     *cachedRootIndex
 	}
-	indexedRoots := make([]rootResult, 0, len(roots))
-	var (
-		totalIndexed uint32
-		anyTruncated bool
-		usedGitAny   bool
-	)
-	for _, spec := range roots {
-		idx, idxErr := svc.loadRootFileIndex(ctx, cache, spec.path)
-		if idxErr != nil {
-			if ctx.Err() != nil {
-				return
+	indexedRoots := make([]rootResult, len(roots))
+	var group errgroup.Group
+	for i, spec := range roots {
+		group.Go(func() error {
+			idx, err := svc.loadRootFileIndex(ctx, cache, spec.path)
+			if err == nil {
+				indexedRoots[i] = rootResult{rootIndex: spec.rootIndex, index: idx}
 			}
-			continue
-		}
-		indexedRoots = append(indexedRoots, rootResult{rootIndex: spec.rootIndex, index: idx})
-		totalIndexed += uint32(len(idx.entries))
-		if idx.truncated {
-			anyTruncated = true
-		}
-		if idx.usedGit {
-			usedGitAny = true
-		}
+			return err
+		})
 	}
+	anyTruncated := group.Wait() != nil
+	if ctx.Err() != nil {
+		return
+	}
+	var totalIndexed uint32
+	var usedGitAny bool
 
 	type scoredEntry struct {
 		entry     indexedFilePath
+		absolute  string
 		rootIndex uint32
 		score     int32
-		indices   []uint32
 		isOpen    bool
 		isChanged bool
 	}
@@ -263,86 +255,107 @@ func (svc *Service) handleFindFiles(ctx context.Context, _ channel.Caller, r *le
 		queryRunes = []rune(strings.ToLower(query))
 	}
 
-	var matches []scoredEntry
+	compare := func(a, b scoredEntry) int {
+		if n := cmp.Compare(b.score, a.score); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(a.entry.depth, b.entry.depth); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(a.rootIndex, b.rootIndex); n != 0 {
+			return n
+		}
+		return strings.Compare(a.entry.relPath, b.entry.relPath)
+	}
+	// Keep a sorted list of at most 100 hits. Most candidates cost one comparison.
+	matches := make([]scoredEntry, 0, limit)
+	// A parent index can omit a nested root's files, for example when the
+	// parent hides dot directories. Only suppress hits we actually kept.
+	retained := make(map[string]bool)
 	for _, rr := range indexedRoots {
+		if rr.index == nil {
+			continue
+		}
+		totalIndexed += uint32(len(rr.index.entries))
+		anyTruncated = anyTruncated || rr.index.truncated
+		usedGitAny = usedGitAny || rr.index.usedGit
+		root := rr.index.root
 		for _, item := range rr.index.entries {
-			if item.isDir && !includeDirs {
+			if item.isDir && !includeDirs || !item.isDir && r.GetDirectoriesOnly() || item.isHidden && !includeHidden {
 				continue
 			}
-			if item.isHidden && !includeHidden {
-				continue
-			}
-			isOpen := openSet[item.relPath]
-			isChanged := changedSet[item.relPath]
+			var score int32
 			if len(queryRunes) == 0 {
-				score := int32(100 - item.depth*4)
-				if isOpen {
-					score += 400
-				}
-				if isChanged {
-					score += 250
-				}
+				score = int32(100 - item.depth*4)
 				if !item.isDir {
 					score += 20
 				}
-				matches = append(matches, scoredEntry{
-					entry:     item,
-					rootIndex: rr.rootIndex,
-					score:     score,
-					isOpen:    isOpen,
-					isChanged: isChanged,
-				})
-				continue
+			} else {
+				var ok bool
+				score, _, ok = scoreFilePathMatch(item, queryRunes, smartCaseSensitive, false)
+				if !ok {
+					continue
+				}
+				score -= int32(item.depth * 3)
+				if rr.rootIndex == 0 {
+					score += 10
+				}
 			}
-			score, indices, ok := scoreFilePathMatch(item, queryRunes, smartCaseSensitive)
-			if !ok {
-				continue
+			var isOpen, isChanged bool
+			var absolute string
+			if len(openSet)+len(changedSet) > 0 {
+				absolute = filepath.Join(root, filepath.FromSlash(item.relPath))
+				isOpen, isChanged = openSet[absolute], changedSet[absolute]
 			}
 			if isOpen {
-				score += 180
+				if len(queryRunes) == 0 {
+					score += 400
+				} else {
+					score += 180
+				}
 			}
 			if isChanged {
-				score += 120
+				if len(queryRunes) == 0 {
+					score += 250
+				} else {
+					score += 120
+				}
 			}
-			score -= int32(item.depth * 3)
-			if rr.rootIndex == 0 {
-				score += 10
+			hit := scoredEntry{entry: item, rootIndex: rr.rootIndex, score: score, isOpen: isOpen, isChanged: isChanged}
+			if len(matches) == limit && compare(hit, matches[limit-1]) >= 0 {
+				continue
 			}
-			matches = append(matches, scoredEntry{
-				entry:     item,
-				rootIndex: rr.rootIndex,
-				score:     score,
-				indices:   indices,
-				isOpen:    isOpen,
-				isChanged: isChanged,
-			})
+			if len(roots) > 1 {
+				if absolute == "" {
+					absolute = filepath.Join(root, filepath.FromSlash(item.relPath))
+				}
+				if retained[absolute] {
+					continue
+				}
+				hit.absolute = absolute
+				retained[absolute] = true
+				if len(matches) == limit {
+					delete(retained, matches[limit-1].absolute)
+				}
+			}
+			pos, _ := slices.BinarySearchFunc(matches, hit, compare)
+			if len(matches) == limit {
+				matches = matches[:limit-1]
+			}
+			matches = slices.Insert(matches, pos, hit)
 		}
 	}
-
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].score != matches[j].score {
-			return matches[i].score > matches[j].score
-		}
-		if matches[i].entry.depth != matches[j].entry.depth {
-			return matches[i].entry.depth < matches[j].entry.depth
-		}
-		if matches[i].rootIndex != matches[j].rootIndex {
-			return matches[i].rootIndex < matches[j].rootIndex
-		}
-		return matches[i].entry.relPath < matches[j].entry.relPath
-	})
-
-	if len(matches) > limit {
-		matches = matches[:limit]
-	}
-
 	out := make([]*leapmuxv1.FoundFileEntry, len(matches))
 	for i, m := range matches {
+		var indices []uint32
+		if len(queryRunes) > 0 {
+			_, indices, _ = scoreFilePathMatch(m.entry, queryRunes, smartCaseSensitive, true)
+		}
 		out[i] = &leapmuxv1.FoundFileEntry{
 			Path:         m.entry.relPath,
 			IsDir:        m.entry.isDir,
 			Score:        m.score,
-			MatchIndices: m.indices,
+			MatchIndices: indices,
 			IsChanged:    m.isChanged,
 			IsOpen:       m.isOpen,
 			IsUntracked:  m.entry.isUntracked,
@@ -365,10 +378,15 @@ func (svc *Service) loadRootFileIndex(ctx context.Context, cache *filePathIndexC
 
 	// Build with a detached context inside singleflight.DoChan so cancelling one
 	// caller's keystroke never aborts the shared index build for concurrent callers.
-	ch := cache.group.DoChan(root, func() (any, error) {
+	cache.mu.Lock()
+	generation := cache.generation
+	cache.mu.Unlock()
+	ch := cache.group.DoChan(strconv.FormatUint(generation, 10)+":"+root, func() (any, error) {
 		if cached, ok := cache.get(root); ok {
 			return cached, nil
 		}
+		cache.slots <- struct{}{}
+		defer func() { <-cache.slots }()
 		detached := context.WithoutCancel(ctx)
 		var (
 			built *cachedRootIndex
@@ -382,7 +400,7 @@ func (svc *Service) loadRootFileIndex(ctx context.Context, cache *filePathIndexC
 		if err != nil {
 			return nil, err
 		}
-		cache.put(built)
+		cache.put(built, generation)
 		return built, nil
 	})
 
@@ -441,26 +459,6 @@ func (svc *Service) buildRootFileIndex(ctx context.Context, cache *filePathIndex
 }
 
 func buildGitFileIndex(ctx context.Context, root string) ([]indexedFilePath, bool, error) {
-	cachedOut, err := runGitLsFiles(ctx, root, "--cached", "--recurse-submodules", "-z")
-	if err != nil {
-		// Uninitialized submodules or older git versions can fail with --recurse-submodules;
-		// retry without submodule recursion before falling back to WalkDir.
-		cachedOut, err = runGitLsFiles(ctx, root, "--cached", "-z")
-		if err != nil {
-			return nil, false, err
-		}
-	}
-	deletedOut, _ := runGitLsFiles(ctx, root, "--deleted", "-z")
-	othersOut, _ := runGitLsFiles(ctx, root, "--others", "--exclude-standard", "-z")
-
-	deleted := make(map[string]struct{})
-	for _, raw := range splitNullTerminated(deletedOut) {
-		norm := normalizeSlashRel(raw)
-		if norm != "" {
-			deleted[norm] = struct{}{}
-		}
-	}
-
 	seenFiles := make(map[string]struct{})
 	seenDirs := make(map[string]struct{})
 	entries := make([]indexedFilePath, 0, 256)
@@ -494,50 +492,96 @@ func buildGitFileIndex(ctx context.Context, root string) ([]indexedFilePath, boo
 		return true
 	}
 
-	for _, raw := range splitNullTerminated(cachedOut) {
-		norm := normalizeSlashRel(raw)
-		if norm == "" {
-			continue
+	// Git only supports --recurse-submodules for tracked files. Visit
+	// initialized gitlinks explicitly so all three lists cover the same tree.
+	var visit func(string, string) error
+	visit = func(dir, prefix string) error {
+		var tracked, others, deleted []string
+		var cutTracked, cutOthers, cutDeleted bool
+		g, readCtx := errgroup.WithContext(ctx)
+		remaining := findFilesGitMaxEntries - len(entries)
+		g.Go(func() error {
+			var err error
+			tracked, cutTracked, err = readGitPaths(readCtx, dir, remaining, "--stage")
+			return err
+		})
+		g.Go(func() error {
+			var err error
+			others, cutOthers, err = readGitPaths(readCtx, dir, remaining, "--others", "--exclude-standard")
+			return err
+		})
+		g.Go(func() error {
+			var err error
+			deleted, cutDeleted, err = readGitPaths(readCtx, dir, remaining, "--deleted")
+			return err
+		})
+		if err := g.Wait(); err != nil {
+			return err
 		}
-		if _, gone := deleted[norm]; gone {
-			continue
+		truncated = truncated || cutTracked || cutDeleted || cutOthers
+		gone := make(map[string]bool, len(deleted))
+		for _, rel := range deleted {
+			gone[rel] = true
 		}
-		if !addPath(norm, false) {
-			break
-		}
-	}
-	if !truncated {
-		for _, raw := range splitNullTerminated(othersOut) {
-			norm := normalizeSlashRel(raw)
-			if norm == "" {
+		for _, row := range tracked {
+			header, rel, ok := strings.Cut(row, "\t")
+			if !ok {
+				return errors.New("missing path in the Git index")
+			}
+			if gone[rel] {
 				continue
 			}
-			if !addPath(norm, true) {
-				break
+			if strings.HasPrefix(header, "160000 ") {
+				child := filepath.Join(dir, filepath.FromSlash(rel))
+				if _, err := os.Lstat(filepath.Join(child, ".git")); err == nil {
+					if err := visit(child, prefix+rel+"/"); err != nil {
+						return err
+					}
+				}
+			} else if !addPath(prefix+rel, false) {
+				return nil
 			}
 		}
-	}
-	return entries, truncated, nil
-}
-
-func runGitLsFiles(ctx context.Context, root string, args ...string) ([]byte, error) {
-	fullArgs := append([]string{"-C", root, "ls-files"}, args...)
-	cmd := exec.CommandContext(ctx, "git", fullArgs...)
-	return cmd.Output()
-}
-
-func splitNullTerminated(raw []byte) []string {
-	if len(raw) == 0 {
+		for _, rel := range others {
+			if !addPath(prefix+rel, true) {
+				return nil
+			}
+		}
 		return nil
 	}
-	parts := bytes.Split(raw, []byte{0})
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		if len(p) > 0 {
-			out = append(out, string(p))
-		}
+	err := visit(root, "")
+	return entries, truncated, err
+}
+
+func readGitPaths(ctx context.Context, root string, limit int, args ...string) ([]string, bool, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root, "ls-files", "-z"}, args...)...)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, false, err
 	}
-	return out
+	if err = cmd.Start(); err != nil {
+		return nil, false, err
+	}
+	reader := bufio.NewReader(stdout)
+	var paths []string
+	for {
+		raw, readErr := reader.ReadString(0)
+		if errors.Is(readErr, io.EOF) && raw == "" {
+			return paths, false, cmd.Wait()
+		}
+		if readErr != nil {
+			cancel()
+			return nil, false, errors.Join(readErr, cmd.Wait())
+		}
+		if len(paths) >= limit {
+			cancel()
+			_ = cmd.Wait()
+			return paths, true, nil
+		}
+		paths = append(paths, raw[:len(raw)-1])
+	}
 }
 
 func shouldSkipFindDir(name string) bool {
@@ -591,7 +635,7 @@ func buildWalkFileIndex(ctx context.Context, root string) ([]indexedFilePath, bo
 }
 
 func normalizeSlashRel(raw string) string {
-	s := filepath.ToSlash(strings.TrimSpace(raw))
+	s := filepath.ToSlash(raw)
 	s = strings.TrimPrefix(s, "./")
 	s = strings.Trim(s, "/")
 	if s == "" || s == "." {
@@ -624,32 +668,16 @@ func makeIndexedFilePath(rel string, isDir, isUntracked bool) indexedFilePath {
 	}
 }
 
-func normalizeBoostPathSet(paths []string, roots []string) map[string]bool {
-	if len(paths) == 0 {
-		return nil
-	}
-	limit := min(len(paths), findFilesMaxBoostPaths)
-	out := make(map[string]bool, limit)
-	for _, raw := range paths[:limit] {
-		trimmed := strings.TrimSpace(raw)
-		if trimmed == "" {
+func normalizeBoostPathSet(paths []string, primary string) map[string]bool {
+	out := make(map[string]bool)
+	for _, raw := range paths[:min(len(paths), findFilesMaxBoostPaths)] {
+		if raw == "" {
 			continue
 		}
-		if filepath.IsAbs(trimmed) {
-			canon := pathutil.Canonicalize(trimmed)
-			for _, root := range roots {
-				if rel, err := filepath.Rel(root, canon); err == nil && !strings.HasPrefix(rel, "..") {
-					if norm := normalizeSlashRel(rel); norm != "" {
-						out[norm] = true
-					}
-					break
-				}
-			}
-			continue
+		if !filepath.IsAbs(raw) {
+			raw = filepath.Join(primary, raw)
 		}
-		if norm := normalizeSlashRel(trimmed); norm != "" {
-			out[norm] = true
-		}
+		out[filepath.Clean(raw)] = true
 	}
 	return out
 }
@@ -673,7 +701,7 @@ func queryTargetsHidden(query string) bool {
 // scoreFilePathMatch applies smart-case FZF-style ranking:
 // exact basename > basename prefix > segment/camelCase boundary > subsequence,
 // returning UTF-16 code-unit match indices for frontend highlight rendering.
-func scoreFilePathMatch(item indexedFilePath, queryRunes []rune, caseSensitive bool) (int32, []uint32, bool) {
+func scoreFilePathMatch(item indexedFilePath, queryRunes []rune, caseSensitive, highlight bool) (int32, []uint32, bool) {
 	targetStr := item.lowerPath
 	if caseSensitive {
 		targetStr = item.relPath
@@ -685,20 +713,26 @@ func scoreFilePathMatch(item indexedFilePath, queryRunes []rune, caseSensitive b
 	}
 
 	// Map each rune index to its UTF-16 code-unit offset in item.relPath.
-	utf16Offsets := make([]uint32, len(origRunes))
-	var u16 uint32
-	for i, r := range origRunes {
-		utf16Offsets[i] = u16
-		u16 += uint32(utf16.RuneLen(r))
-	}
+	var utf16Offsets []uint32
+	if highlight {
+		utf16Offsets = make([]uint32, len(origRunes))
+		var u16 uint32
+		for i, r := range origRunes {
+			utf16Offsets[i] = u16
+			u16 += uint32(utf16.RuneLen(r))
+		}
 
+	}
 	baseRuneStart := len([]rune(item.relPath[:item.baseStart]))
 	baseTarget := targetRunes[baseRuneStart:]
 
 	// Exact basename match.
 	if slices.Equal(baseTarget, queryRunes) {
-		indices := make([]uint32, len(queryRunes))
-		for i := range queryRunes {
+		var indices []uint32
+		if highlight {
+			indices = make([]uint32, len(queryRunes))
+		}
+		for i := range indices {
 			indices[i] = utf16Offsets[baseRuneStart+i]
 		}
 		return 10_000, indices, true
@@ -706,8 +740,11 @@ func scoreFilePathMatch(item indexedFilePath, queryRunes []rune, caseSensitive b
 
 	// Basename prefix match.
 	if len(queryRunes) < len(baseTarget) && slices.Equal(baseTarget[:len(queryRunes)], queryRunes) {
-		indices := make([]uint32, len(queryRunes))
-		for i := range queryRunes {
+		var indices []uint32
+		if highlight {
+			indices = make([]uint32, len(queryRunes))
+		}
+		for i := range indices {
 			indices[i] = utf16Offsets[baseRuneStart+i]
 		}
 		return 8_000 - int32(len(baseTarget)-len(queryRunes)), indices, true
@@ -721,39 +758,29 @@ func scoreFilePathMatch(item indexedFilePath, queryRunes []rune, caseSensitive b
 }
 
 func matchSubsequence(origRunes, targetRunes []rune, utf16Offsets []uint32, queryRunes []rune, startIdx, baseRuneStart int) (int32, []uint32, bool) {
-	// Greedy forward pass preferring boundary matches.
-	matchedPos := make([]int, 0, len(queryRunes))
-	ti := startIdx
-	for _, qr := range queryRunes {
-		found := -1
-		firstAny := -1
-		for j := ti; j < len(targetRunes); j++ {
-			if targetRunes[j] != qr {
-				continue
-			}
-			if firstAny == -1 {
-				firstAny = j
-			}
-			if isWordBoundary(origRunes, j) || (len(matchedPos) > 0 && j == matchedPos[len(matchedPos)-1]+1) {
-				found = j
-				break
-			}
+	// The earliest match always leaves the longest suffix for later
+	// characters. Reward boundaries in the score without skipping matches.
+	var indices []uint32
+	if utf16Offsets != nil {
+		indices = make([]uint32, len(queryRunes))
+	}
+	score := int32(2000)
+	ti, prev := startIdx, -2
+	for k, qr := range queryRunes {
+		for ti < len(targetRunes) && targetRunes[ti] != qr {
+			ti++
 		}
-		if found == -1 {
-			found = firstAny
-		}
-		if found == -1 {
+		if ti == len(targetRunes) {
 			return 0, nil, false
 		}
-		matchedPos = append(matchedPos, found)
-		ti = found + 1
-	}
-
-	var score int32 = 2_000
-	indices := make([]uint32, len(matchedPos))
-	prev := -2
-	for k, pos := range matchedPos {
-		indices[k] = utf16Offsets[pos]
+		pos := ti
+		ti++
+		if indices != nil {
+			indices[k] = utf16Offsets[pos]
+		}
+		if k == 0 && pos == baseRuneStart {
+			score += 120
+		}
 		if pos == prev+1 {
 			score += 45 // consecutive match bonus
 		} else if prev >= 0 {
@@ -766,9 +793,6 @@ func matchSubsequence(origRunes, targetRunes []rune, utf16Offsets []uint32, quer
 			score += 35
 		}
 		prev = pos
-	}
-	if matchedPos[0] == baseRuneStart {
-		score += 120
 	}
 	score -= int32(len(targetRunes) / 4)
 	return score, indices, true

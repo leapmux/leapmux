@@ -1510,3 +1510,12 @@ func TestCanonical_UnknownWorkspaceTitles(t *testing.T) {
 		assert.Contains(t, e.Message, "metadata is unavailable for 1 of the listed objects")
 	})
 }
+
+func TestCanonical_LeapMuxTitle(t *testing.T) {
+	t.Parallel()
+	f := sampleListing()
+	f.titles["87a1ffff-bbbb"] = "leapmux:docs"
+	got, err := resolve.Canonical(t.Context(), f.listing(), resolve.KindTab, "leapmux:docs")
+	require.NoError(t, err)
+	assert.Equal(t, "87a1ffff-bbbb", got.ID)
+}

@@ -1585,6 +1585,7 @@ tasks:
 
   test-scripts:
     desc: Test repository scripts
+    deps: [install-frontend-deps]
     # Bun tests repository and desktop build scripts outside the frontend Vitest project, and the
     # tests of the site's scripts and stylesheets, which sit beside their modules under site/assets/.
     # Always run these tests. They read inputs beyond their own scripts, including tool versions and license metadata.

@@ -1,7 +1,7 @@
 package cmd
 
 import (
-	"fmt"
+	"path"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -11,6 +11,8 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/mentions"
+	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 )
 
 func newShowCommand() *cobra.Command {
@@ -56,12 +58,11 @@ func runShowAddress(inv *cli.Invocation) (any, error) {
 	}
 
 	res := showResult{
-		URI:               canonical,
-		Kind:              parsed.Kind,
-		ID:                parsed.ID,
-		WorkerID:          parsed.Params["worker"],
-		Params:            parsed.Params,
-		SuggestedCommands: suggestedCommandsForMention(parsed),
+		URI:      canonical,
+		Kind:     parsed.Kind,
+		ID:       parsed.ID,
+		WorkerID: parsed.Params["worker"],
+		Params:   parsed.Params,
 	}
 
 	if isHubLookupMentionKind(parsed.Kind) {
@@ -70,6 +71,8 @@ func runShowAddress(inv *cli.Invocation) (any, error) {
 			enrichShowResultFromSession(s, parsed, &res)
 		}
 	}
+	parsed.ID = res.ID
+	res.SuggestedCommands = suggestedCommandsForMention(parsed)
 	return res, nil
 }
 
@@ -92,7 +95,7 @@ func enrichShowResultFromSession(s *session, parsed mentions.Mention, res *showR
 		case "terminal":
 			targetKind = resolve.KindTerminal
 		}
-		got, err := s.resolveTab(targetKind, parsed.ID, resolve.Need{Want: resolve.Wants{WorkspaceID: true, TabType: true}})
+		got, err := s.resolveTab(targetKind, res.URI, resolve.Need{Want: resolve.Wants{WorkspaceID: true, TabType: true}})
 		if err != nil || got.Row == nil {
 			return
 		}
@@ -105,7 +108,7 @@ func enrichShowResultFromSession(s *session, parsed mentions.Mention, res *showR
 			res.WorkerID = row.WorkerID
 		}
 	case "worker":
-		resolved, err := s.resolveWorkerForGet(parsed.ID)
+		resolved, err := s.resolveWorkerForGet(res.URI)
 		if err != nil {
 			return
 		}
@@ -134,7 +137,7 @@ func enrichShowResultFromSession(s *session, parsed mentions.Mention, res *showR
 			res.Worker = name
 		}
 	case "workspace":
-		got, err := resolve.Canonical(s.ctx, s.listing(), resolve.KindWorkspace, parsed.ID)
+		got, err := resolve.Canonical(s.ctx, s.listing(), resolve.KindWorkspace, res.URI)
 		if err != nil {
 			return
 		}
@@ -146,89 +149,63 @@ func enrichShowResultFromSession(s *session, parsed mentions.Mention, res *showR
 }
 
 func suggestedCommandsForMention(m mentions.Mention) []string {
-	workerFlag := ""
-	if w := m.Params["worker"]; w != "" {
-		workerFlag = " --worker " + w
+	var lines []string
+	suggest := func(args ...string) {
+		lines = append(lines, shellquote.POSIX.Command("leapmux", args...))
 	}
-	dirFlag := ""
-	if d := m.Params["dir"]; d != "" {
-		dirFlag = fmt.Sprintf(" --dir %q", d)
+	onWorker := func(args ...string) {
+		if worker := m.Params["worker"]; worker != "" {
+			args = append(args, "--worker", worker)
+		}
+		suggest(args...)
 	}
 	switch m.Kind {
 	case "agent":
-		return []string{
-			fmt.Sprintf("leapmux agent get %s", m.ID),
-			fmt.Sprintf("leapmux agent messages %s --tail 20", m.ID),
-		}
+		suggest("agent", "get", m.ID)
+		suggest("agent", "messages", m.ID, "--limit", "20")
 	case "terminal":
-		return []string{
-			fmt.Sprintf("leapmux terminal read %s", m.ID),
-			fmt.Sprintf("leapmux tab get %s", m.ID),
-		}
+		suggest("terminal", "read", m.ID)
+		suggest("tab", "get", m.ID)
 	case "browser":
-		return []string{
-			fmt.Sprintf("leapmux browser snapshot -i %s", m.ID),
-			fmt.Sprintf("leapmux tab get %s", m.ID),
-		}
-	case "tab":
-		return []string{
-			fmt.Sprintf("leapmux tab get %s", m.ID),
-		}
-	case "worker":
-		return []string{
-			fmt.Sprintf("leapmux worker get %s", m.ID),
-		}
+		suggest("browser", "snapshot", "-i", "--tab", m.ID)
+		suggest("tab", "get", m.ID)
+	case "tab", "worker", "memory", "role", "automation":
+		suggest(m.Kind, "get", m.ID)
 	case "workspace":
-		return []string{
-			fmt.Sprintf("leapmux tree --workspace %s", m.ID),
-		}
-	case "memory":
-		return []string{
-			fmt.Sprintf("leapmux memory get %s", m.ID),
-		}
-	case "role":
-		return []string{
-			fmt.Sprintf("leapmux role get %s", m.ID),
-		}
+		suggest("tree", "--workspace", m.ID)
 	case "artifact":
+		args := []string{"artifact", "get", m.ID}
 		if rev := m.Params["rev"]; rev != "" {
-			return []string{
-				fmt.Sprintf("leapmux artifact get %s --revision %s%s", m.ID, rev, workerFlag),
-			}
+			args = append(args, "--revision", rev)
 		}
-		return []string{
-			fmt.Sprintf("leapmux artifact get %s%s", m.ID, workerFlag),
-		}
+		onWorker(args...)
 	case "artifact-group":
-		return []string{
-			fmt.Sprintf("leapmux artifact group get %s%s", m.ID, workerFlag),
-		}
-	case "automation":
-		return []string{
-			fmt.Sprintf("leapmux automation get %s%s", m.ID, workerFlag),
-		}
+		onWorker("artifact", "group", "get", m.ID)
 	case "branch":
-		return []string{
-			fmt.Sprintf("leapmux git status%s%s", workerFlag, dirFlag),
-			fmt.Sprintf("leapmux git log%s%s", workerFlag, dirFlag),
+		if dir := m.Params["dir"]; dir != "" {
+			onWorker("git", "status", "--dir", dir)
+			onWorker("git", "log", "--dir", dir, "--ref", m.ID)
 		}
 	case "worktree":
-		return []string{
-			fmt.Sprintf("leapmux worktree list%s", workerFlag),
+		onWorker("worktree", "get", "path:"+m.ID)
+	case "file", "dir":
+		target := m.ID
+		// Mention paths always use slashes, including on remote Windows Workers.
+		absolute := path.IsAbs(target) || strings.HasPrefix(target, "~/") || (len(target) >= 3 && target[1:3] == ":/")
+		if dir := m.Params["dir"]; dir != "" && !absolute {
+			target = path.Join(dir, target)
 		}
-	case "file":
-		return []string{
-			fmt.Sprintf("leapmux file read %q%s", m.ID, workerFlag),
+		verb := "read"
+		if m.Kind == "dir" {
+			verb = "list"
 		}
-	case "dir":
-		return []string{
-			fmt.Sprintf("leapmux file ls %q%s", m.ID, workerFlag),
-		}
+		onWorker("file", verb, target)
 	case "skill":
-		return []string{
-			fmt.Sprintf("leapmux skill show %s", m.ID),
+		if _, ok := skills.Lookup(m.ID); ok {
+			suggest("skill", "show", m.ID)
+		} else if source := m.Params["path"]; source != "" {
+			onWorker("file", "read", source)
 		}
-	default:
-		return nil
 	}
+	return lines
 }

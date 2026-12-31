@@ -3,17 +3,16 @@ package muse
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 var _ agent.LiveCommandCatalog = (*Agent)(nil)
@@ -24,7 +23,6 @@ const (
 )
 
 func (museProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	museHome := ""
@@ -41,30 +39,9 @@ func (museProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDis
 			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
 		})
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots, skills.ScanRoot{
-			Dir:         filepath.Join(q.WorkingDir, ".muse", "skills"),
-			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-			SourceLabel: "Project",
-			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-			RepoRoot:    repoRoot,
-		})
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots, skills.ScanRoot{
-				Dir:         filepath.Join(repoRoot, ".muse", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			})
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
-	return cfg
+	return agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".muse", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+	}, false)
 }
 
 func (a *Agent) refreshSkillsInBackground() {
@@ -95,13 +72,16 @@ func (a *Agent) refreshSkillsCatalog() {
 	raw, err := a.request(museMethodSkillList, params, a.APITimeout(), nil)
 	if err != nil {
 		slog.Debug("muse skill/list unavailable", "agent_id", a.AgentID(), "error", err)
-		a.stateMu.Lock()
-		a.skillsAttempted = true
-		a.stateMu.Unlock()
+		if reply, ok := errors.AsType[*providerkit.JSONRPCResponseError](err); ok && reply.Code == providerkit.JSONRPCErrMethodNotFound {
+			a.stateMu.Lock()
+			a.skillsAttempted = true
+			a.stateMu.Unlock()
+		}
 		return
 	}
-	entries := parseMuseSkillList(raw)
-	a.replaceLiveSkills(entries)
+	if entries := parseMuseSkillList(raw); entries != nil {
+		a.replaceLiveSkills(entries)
+	}
 }
 
 func (a *Agent) replaceLiveSkills(entries []agent.CommandEntry) {
@@ -112,7 +92,7 @@ func (a *Agent) replaceLiveSkills(entries []agent.CommandEntry) {
 	for _, entry := range entries {
 		a.seenSkills[entry.Name] = struct{}{}
 	}
-	changed := !a.liveCommandsReady || !museCommandsEqual(a.liveCommands, entries)
+	changed := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, entries)
 	a.liveCommands = agent.CloneCommands(entries)
 	a.liveCommandsReady = true
 	a.skillsAttempted = true
@@ -192,7 +172,7 @@ func parseMuseSkillList(raw json.RawMessage) []agent.CommandEntry {
 			Enabled     *bool  `json:"enabled"`
 		} `json:"skills"`
 	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
+	if err := json.Unmarshal(raw, &resp); err != nil || resp.Skills == nil {
 		return nil
 	}
 	entries := make([]agent.CommandEntry, 0, len(resp.Skills))
@@ -223,20 +203,4 @@ func parseMuseSkillList(raw json.RawMessage) []agent.CommandEntry {
 		})
 	}
 	return entries
-}
-
-func museCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].Source != b[i].Source ||
-			a[i].SourcePath != b[i].SourcePath ||
-			!slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
 }

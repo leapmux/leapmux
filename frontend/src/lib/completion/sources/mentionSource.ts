@@ -11,7 +11,8 @@ import { create } from '@bufbuild/protobuf'
 import { onCleanup } from 'solid-js'
 import { workerFile } from '~/api/workerRpc'
 import { FindFilesRequestSchema } from '~/generated/proto/leapmux/v1/file_pb'
-import { formatLeapMuxMentionHref, formatMentionMarkdown } from '~/lib/mentions/mentionUri'
+import { formatLeapMuxMentionHref, formatMentionMarkdown, mentionDisplayLabel } from '~/lib/mentions/mentionUri'
+import { detectFlavor, resolvePath, toPosixSeparators } from '~/lib/paths'
 import { fuzzyRank } from '../fuzzyRank'
 import { loadAgentCommands } from './skillSource'
 
@@ -29,15 +30,13 @@ export interface CompletionMentionEntity {
 
 export type CompletionMentionSnapshotProvider = () => readonly CompletionMentionEntity[]
 
+const providers = new Set<CompletionMentionSnapshotProvider>()
 let mentionSnapshotProvider: CompletionMentionSnapshotProvider | undefined
 
 /** Register the live shell's mention entities snapshot (tabs, memory, roles, workspaces, branches, artifacts, automations). */
 export function provideCompletionMentions(provider: CompletionMentionSnapshotProvider): void {
-  mentionSnapshotProvider = provider
-  onCleanup(() => {
-    if (mentionSnapshotProvider === provider)
-      mentionSnapshotProvider = undefined
-  })
+  providers.add(provider)
+  onCleanup(() => providers.delete(provider))
 }
 
 export function setCompletionMentionsProviderForTests(provider?: CompletionMentionSnapshotProvider): void {
@@ -102,16 +101,30 @@ function buildMentionItem(
   score: number,
   matchIndices: readonly number[] | undefined,
   inCommandArgs: boolean,
-): CompletionItem {
+): CompletionItem | undefined {
   const params: Record<string, string | undefined> = {
     ...(entity.workerId ? { worker: entity.workerId } : {}),
     ...entity.params,
   }
-  const href = formatLeapMuxMentionHref(entity.kind, entity.id, params)
-  const insertText = formatMentionMarkdown(entity.kind, entity.id, entity.label, params, { inCommandArgs })
+  if (params.dir && detectFlavor(params.dir) === 'win32')
+    params.dir = toPosixSeparators(params.dir)
+  const id = entity.kind === 'worktree' && detectFlavor(entity.id) === 'win32' ? toPosixSeparators(entity.id) : entity.id
+  let href: string
+  let insertText: string
+  try {
+    href = formatLeapMuxMentionHref(entity.kind, id, params)
+    const argument = inCommandArgs && params.dir && (entity.kind === 'file' || entity.kind === 'dir')
+      ? resolvePath(params.dir, id)
+      : id
+    insertText = formatMentionMarkdown(entity.kind, argument, entity.label, params, { inCommandArgs })
+  }
+  catch {
+    // An invalid candidate must not discard other matches or report an offline Worker.
+    return undefined
+  }
   const displayLabel = entity.kind === 'dir' && !entity.label.endsWith('/') ? `${entity.label}/` : entity.label
   return {
-    id: `mention:${entity.kind}:${entity.id}:${entity.workerId ?? ''}`,
+    id: href,
     trigger: 'mention',
     label: displayLabel,
     detail: entity.detail,
@@ -122,8 +135,9 @@ function buildMentionItem(
       ? undefined
       : {
           kind: entity.kind,
+          id,
           href,
-          label: displayLabel,
+          label: mentionDisplayLabel(displayLabel) || id,
         },
     category: categoryForKind(entity.kind),
     score,
@@ -159,6 +173,7 @@ export async function resolveMentionCompletions(
   target: CompletionTargetContext,
   opts: {
     category: MentionCategoryFilter
+    publishPartial?: ((result: CompletionSourceResult) => void) | undefined
     signal?: AbortSignal
     prioritizeDurableMentions?: boolean
   },
@@ -168,10 +183,17 @@ export async function resolveMentionCompletions(
   const inCommandArgs = Boolean(match.inCommandArgs)
   const query = match.query
   const candidates: Array<{ item: CompletionItem, score: number }> = []
+  const seen = new Set<string>()
+  const add = ({ item, score }: { item: CompletionItem | undefined, score: number }) => {
+    if (item && !seen.has(item.id)) {
+      seen.add(item.id)
+      candidates.push({ item, score })
+    }
+  }
   let statusNote: string | undefined
 
   // 1. Local shell entities (tabs, workspaces, workers, memory, roles, branches, artifacts, automations).
-  const localEntities = mentionSnapshotProvider?.() ?? []
+  const localEntities = mentionSnapshotProvider?.() ?? [...providers].flatMap(read => read())
   for (const entity of localEntities) {
     if (!scopeMatchesKind(scope, entity.kind))
       continue
@@ -203,114 +225,131 @@ export async function resolveMentionCompletions(
       score += isDurableMentionKind(entity.kind) ? 350 : -100
     }
 
-    candidates.push({
+    add({
       score,
       item: buildMentionItem(entity, score, indices, inCommandArgs),
     })
   }
 
-  // 2. `@skill:` or `Skills` category -> reference-only skill mentions.
-  const wantSkills = scope === 'skill' || (!scope && (category === 'all' || category === 'skills'))
-  if (wantSkills && target.workerId) {
-    try {
-      const catalog = await loadAgentCommands(target, opts.signal ? { signal: opts.signal } : undefined)
-      for (const cmd of catalog.commands) {
-        let score = 150
-        let indices: number[] | undefined
-        if (query.length > 0) {
-          const rank = fuzzyRank(query, cmd.name)
-          const descRank = cmd.description ? fuzzyRank(query, cmd.description) : null
-          if (rank) {
-            score += rank.score + 300
-            indices = rank.indices
-          }
-          else if (descRank) {
-            score += descRank.score
-          }
-          else {
-            continue
-          }
-        }
-        candidates.push({
-          score,
-          item: buildMentionItem(
-            {
-              kind: 'skill',
-              id: cmd.name,
-              label: `/${cmd.name}`,
-              detail: cmd.description || undefined,
-              badge: cmd.sourceLabel || 'skill',
-            },
-            score,
-            indices,
-            inCommandArgs,
-          ),
-        })
-      }
-    }
-    catch {
-      // Ignore skill lookup failure inside @ mentions; local mentions stay usable.
-    }
-  }
-
-  // 3. Files & directories via WorkerFileService.FindFiles.
-  const wantFiles = scope === 'file' || scope === 'dir' || (!scope && (category === 'all' || category === 'files'))
-  if (wantFiles && target.workerId && target.workingDir) {
-    if (target.workerOnline === false) {
-      statusNote = `${target.workerName || 'Worker'} is offline`
-    }
-    else {
-      const ready = query.length > 0
-        ? await waitForDebounce(FIND_FILES_DEBOUNCE_MS, opts.signal)
-        : !opts.signal?.aborted
-      if (ready) {
-        try {
-          const req = create(FindFilesRequestSchema, {
-            rootPath: target.workingDir,
-            additionalRoots: [...(target.additionalDirs ?? [])],
-            query,
-            limit: 30,
-            includeDirs: scope !== 'file',
-            openPaths: [...(target.openPaths ?? [])],
-            changedPaths: [...(target.changedPaths ?? [])],
-          })
-          const resp = await findFilesRpc(target.workerId, req, opts.signal ? { signal: opts.signal } : undefined)
-          for (const entry of resp.entries) {
-            const kind: MentionKind = entry.isDir ? 'dir' : 'file'
-            if (scope === 'file' && entry.isDir)
-              continue
-            if (scope === 'dir' && !entry.isDir)
-              continue
-            const score = entry.score + 450 + (entry.isChanged ? 80 : 0) + (opts.prioritizeDurableMentions ? 200 : 0)
-            candidates.push({
-              score,
-              item: buildMentionItem(
-                {
-                  kind,
-                  id: entry.path,
-                  label: entry.path,
-                  detail: entry.isChanged ? 'Modified' : undefined,
-                  badge: entry.isDir ? 'dir' : 'file',
-                },
-                score,
-                entry.matchIndices,
-                inCommandArgs,
-              ),
-            })
-          }
-        }
-        catch {
-          if (!opts.signal?.aborted)
-            statusNote = `${target.workerName || 'Worker'} is offline`
-        }
-      }
-    }
-  }
-
-  candidates.sort((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label))
-
-  return {
-    items: candidates.slice(0, MAX_MENTION_RESULTS).map(c => c.item),
+  const result = (): CompletionSourceResult => ({
+    items: candidates.toSorted((a, b) => b.score - a.score || a.item.label.localeCompare(b.item.label))
+      .slice(0, MAX_MENTION_RESULTS)
+      .map(c => c.item),
     statusNote,
+  })
+  const publish = () => {
+    if (!opts.signal?.aborted && candidates.length)
+      opts.publishPartial?.(result())
   }
+  publish()
+
+  const loadSkills = async () => {
+    // 2. `@skill:` or `Skills` category -> reference-only skill mentions.
+    const wantSkills = scope === 'skill' || (!scope && (category === 'all' || category === 'skills'))
+    if (wantSkills && target.workerId) {
+      try {
+        const catalog = await loadAgentCommands(target, opts.signal ? { signal: opts.signal } : undefined)
+        for (const cmd of catalog.commands) {
+          let score = 150
+          let indices: number[] | undefined
+          if (query.length > 0) {
+            const rank = fuzzyRank(query, cmd.name)
+            const descRank = cmd.description ? fuzzyRank(query, cmd.description) : null
+            if (rank) {
+              score += rank.score + 300
+              indices = rank.indices
+            }
+            else if (descRank) {
+              score += descRank.score
+            }
+            else {
+              continue
+            }
+          }
+          add({
+            score,
+            item: buildMentionItem(
+              {
+                kind: 'skill',
+                id: cmd.name,
+                label: `/${cmd.name}`,
+                detail: cmd.description || undefined,
+                badge: cmd.sourceLabel || 'skill',
+              },
+              score,
+              indices,
+              inCommandArgs,
+            ),
+          })
+        }
+      }
+      catch {
+        // Ignore skill lookup failure inside @ mentions; local mentions stay usable.
+      }
+    }
+  }
+
+  const loadFiles = async () => {
+    // 3. Files & directories via WorkerFileService.FindFiles.
+    const wantFiles = scope === 'file' || scope === 'dir' || (!scope && (category === 'all' || category === 'files'))
+    if (wantFiles && target.workerId && target.workingDir) {
+      if (target.workerOnline === false) {
+        statusNote = `${target.workerName || 'Worker'} is offline`
+      }
+      else {
+        const ready = query.length > 0
+          ? await waitForDebounce(FIND_FILES_DEBOUNCE_MS, opts.signal)
+          : !opts.signal?.aborted
+        if (ready) {
+          try {
+            const req = create(FindFilesRequestSchema, {
+              rootPath: target.workingDir,
+              additionalRoots: [...(target.additionalDirs ?? [])],
+              query,
+              limit: 30,
+              includeDirs: scope !== 'file',
+              directoriesOnly: scope === 'dir',
+              openPaths: [...(target.openPaths ?? [])],
+              changedPaths: [...(target.changedPaths ?? [])],
+            })
+            const resp = await findFilesRpc(target.workerId, req, opts.signal ? { signal: opts.signal } : undefined)
+            for (const entry of resp.entries) {
+              const kind: MentionKind = entry.isDir ? 'dir' : 'file'
+              if (scope === 'file' && entry.isDir)
+                continue
+              if (scope === 'dir' && !entry.isDir)
+                continue
+              const root = entry.rootIndex ? target.additionalDirs?.[entry.rootIndex - 1] : undefined
+              if (entry.rootIndex && !root)
+                continue
+              const score = entry.score + 450 + (entry.isChanged ? 80 : 0) + (opts.prioritizeDurableMentions ? 200 : 0)
+              add({
+                score,
+                item: buildMentionItem(
+                  {
+                    kind,
+                    id: entry.path,
+                    label: entry.path,
+                    params: root ? { dir: toPosixSeparators(root), worker: target.workerId } : undefined,
+                    detail: root ?? (entry.isChanged ? 'Modified' : undefined),
+                    badge: entry.isDir ? 'dir' : 'file',
+                  },
+                  score,
+                  entry.matchIndices,
+                  inCommandArgs,
+                ),
+              })
+            }
+          }
+          catch {
+            if (!opts.signal?.aborted)
+              statusNote = `${target.workerName || 'Worker'} is offline`
+          }
+        }
+      }
+    }
+  }
+
+  await Promise.all([loadSkills().then(publish), loadFiles().then(publish)])
+  return result()
 }

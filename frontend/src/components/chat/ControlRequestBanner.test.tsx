@@ -4,7 +4,7 @@ import type { ControlQuestion } from './model/question'
 import type { QuestionDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { ControlRequest } from '~/stores/control.store'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerAgent } from '~/api/workerRpc'
@@ -19,6 +19,7 @@ import { ControlRequestActions, ControlRequestContent } from '~/test-support/con
 import { ALLOW_DENY_OPTIONS, CONTROL_PAYLOAD_FAULTS, testControlRequest, testFaultedControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { useTestStorage } from '~/test-support/persistentStorage'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import * as banner from './ControlRequestBanner'
 import { useControlResponseHandling } from './controlResponseHandling'
@@ -102,7 +103,7 @@ describe('the question selection limits', () => {
       selections: { 0: selections },
     })
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
-    render(() => (
+    renderWithPreferences(() => (
       <>
         <ControlRequestContent request={request} answerState={state} />
         <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />
@@ -137,7 +138,7 @@ describe('the question selection limits', () => {
     })
     const resetEditor = vi.fn()
     const respond = vi.fn().mockRejectedValue(new ControlResponseDeliveryError(ControlResponseState.READY, 'The question refuses these selections'))
-    render(() => {
+    renderWithPreferences(() => {
       const handling = useControlResponseHandling({
         agentId: request.agentId,
         agent: { agentProvider: AgentProvider.MUSE_CODE },
@@ -199,7 +200,7 @@ describe('the question actions', () => {
     })
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
     const triggerSend = vi.fn()
-    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={triggerSend} />)
+    renderWithPreferences(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={triggerSend} />)
     const submit = screen.getByTestId('control-submit-btn')
     if (!canSubmit) {
       expect(submit).toBeDisabled()
@@ -239,7 +240,7 @@ describe('the question actions', () => {
       selections: { 0: selections },
     })
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
-    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
+    renderWithPreferences(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(answersOf(questionDecided(respond))).toEqual([
@@ -256,7 +257,7 @@ describe('the question actions', () => {
       customTexts: { 0: 'Three' },
     })
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
-    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
+    renderWithPreferences(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-submit-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(answersOf(questionDecided(respond))).toEqual([
@@ -271,7 +272,7 @@ describe('the question actions', () => {
     const request = askRequest(questionsFor())
     const state = createControlAnswerState()
     const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
-    render(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
+    renderWithPreferences(() => <ControlRequestActions request={request} answerState={state} onDecide={respond} hasEditorContent={false} onTriggerSend={vi.fn()} />)
     fireEvent.click(screen.getByTestId('control-stop-btn'))
     await vi.waitFor(() => expect(respond).toHaveBeenCalledOnce())
     expect(questionDecided(respond)).toMatchObject({ cancelled: true, feedback: 'User stopped', answers: [] })
@@ -284,7 +285,7 @@ describe('the question actions', () => {
     const resetEditor = vi.fn()
     const respond = vi.fn().mockRejectedValue(new ControlResponseDeliveryError(ControlResponseState.READY, 'The question rejects this answer'))
     let sendAnswer: (() => Promise<unknown>) | undefined
-    render(() => {
+    renderWithPreferences(() => {
       const handling = useControlResponseHandling({
         agentId: request.agentId,
         agent: { agentProvider: AgentProvider.MUSE_CODE },
@@ -325,7 +326,7 @@ describe('the question actions', () => {
     const state = createControlAnswerState()
     const resetEditor = vi.fn()
     const respond = vi.fn().mockRejectedValue(new ControlResponseDeliveryError(ControlResponseState.READY, 'The question rejects this answer'))
-    render(() => {
+    renderWithPreferences(() => {
       const handling = useControlResponseHandling({
         agentId: request.agentId,
         agent: { agentProvider: AgentProvider.MUSE_CODE },
@@ -386,7 +387,7 @@ describe('a pending request whose answer the Worker refuses', () => {
     const respond = vi.fn().mockRejectedValue(new ControlResponseDeliveryError(ControlResponseState.READY, 'LeapMux cannot read this answer'))
     const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
     try {
-      render(() => {
+      renderWithPreferences(() => {
         const handling = useControlResponseHandling({
           agentId: request.agentId,
           agent: { agentProvider: AgentProvider.MUSE_CODE },
@@ -437,7 +438,7 @@ it.each([
   const answerState = createControlAnswerState()
   const respond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
   const record = vi.fn().mockResolvedValue(undefined)
-  render(() => (
+  renderWithPreferences(() => (
     <>
       <ControlRequestContent request={request} answerState={answerState} />
       <ControlRequestActions request={request} answerState={answerState} onDecide={respond} onRecordResponse={record} hasEditorContent={false} onTriggerSend={() => {}} />
@@ -467,7 +468,7 @@ it('copies native control JSON without rounding numeric literals or losing repea
   })
   const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
   try {
-    const { getByTestId } = render(() => <ControlRequestContent request={request} answerState={createControlAnswerState()} />)
+    const { getByTestId } = renderWithPreferences(() => <ControlRequestContent request={request} answerState={createControlAnswerState()} />)
     fireEvent.click(getByTestId('control-copy-json'))
     await vi.waitFor(() => expect(copy).toHaveBeenCalledOnce())
     // The wait above guarantees the call; `?.` is the type-level guard alone.
@@ -500,7 +501,7 @@ it.each([
   })
   const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
   try {
-    const { getByTestId } = render(() => <ControlRequestContent request={request} answerState={createControlAnswerState()} />)
+    const { getByTestId } = renderWithPreferences(() => <ControlRequestContent request={request} answerState={createControlAnswerState()} />)
     fireEvent.click(getByTestId('control-copy-json'))
     await vi.waitFor(() => expect(copy).toHaveBeenCalledOnce())
     // The wait above guarantees the call; `?.` is the type-level guard alone.
@@ -536,7 +537,7 @@ function questionRequest(): ControlRequest {
 // what prove the component reads the prop rather than the request.
 describe('ControlRequestBanner takes the surface from its caller', () => {
   it('offers no invented decision for an empty independent option list', () => {
-    render(() => (
+    renderWithPreferences(() => (
       <banner.ControlRequestActions
         request={testControlRequest({ agentId: 'agent', requestId: 'choice' })}
         controlSurface={{
@@ -554,7 +555,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
 
   it('draws the question form when the surface says question', () => {
     const request = questionRequest()
-    render(() => (
+    renderWithPreferences(() => (
       <banner.ControlRequestContent
         request={request}
         controlSurface={request.prompt}
@@ -568,7 +569,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
   // surface says question and a permission where it says permission, which is what
   // keeps one prompt in charge of both halves of the banner.
   it('draws the permission content for the same request when the surface says permission', () => {
-    render(() => (
+    renderWithPreferences(() => (
       <banner.ControlRequestContent
         request={questionRequest()}
         controlSurface={{
@@ -583,7 +584,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
   })
 
   it('draws the permission actions for the same request when the surface says permission', () => {
-    render(() => (
+    renderWithPreferences(() => (
       <banner.ControlRequestActions
         request={questionRequest()}
         controlSurface={{
@@ -602,7 +603,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
   // The agent's turn blocks until an answer reaches it, so a confirm dialog draws its
   // own pair of answers whatever the provider.
   it('draws the pair of a confirm dialog', () => {
-    render(() => (
+    renderWithPreferences(() => (
       <banner.ControlRequestActions
         request={questionRequest()}
         controlSurface={{
@@ -623,7 +624,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
   // the runtime's own answer.
   it('sends the decision of an input dialog', async () => {
     const onRespond = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')
-    render(() => (
+    renderWithPreferences(() => (
       <banner.ControlRequestActions
         request={testControlRequest({
           requestId: 'dialog-1',
@@ -658,7 +659,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
   // The plan surface states the extra answers, and the banner hands them to the plan
   // actions whatever the provider.
   it('offers the choices of a plan surface in the overflow menu', () => {
-    render(() => (
+    renderWithPreferences(() => (
       <banner.ControlRequestActions
         request={planRequest()}
         controlSurface={{
@@ -697,7 +698,7 @@ describe('ControlRequestBanner takes the surface from its caller', () => {
 describe('ControlRequestBanner reactive request removal', () => {
   it('removes the content after its reactive request becomes null', () => {
     const [request, setRequest] = createSignal<ControlRequest | null>(planRequest())
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestContent
         request={request()}
         answerState={createControlAnswerState()}
@@ -711,7 +712,7 @@ describe('ControlRequestBanner reactive request removal', () => {
 
   it('removes the actions after their reactive request becomes null', () => {
     const [request, setRequest] = createSignal<ControlRequest | null>(planRequest())
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions
         request={request()}
         answerState={createControlAnswerState()}
@@ -731,7 +732,7 @@ describe('ControlRequestBanner reactive request removal', () => {
   // the two writes also makes the match run once with no request at all.
   it('switches the content between a question and a plan across a removal', () => {
     const [request, setRequest] = createSignal<ControlRequest | null>(questionRequest())
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestContent
         request={request()}
         answerState={createControlAnswerState()}
@@ -751,7 +752,7 @@ describe('ControlRequestBanner reactive request removal', () => {
 
   it('switches the actions between a question and a plan across a removal', () => {
     const [request, setRequest] = createSignal<ControlRequest | null>(planRequest())
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions
         request={request()}
         answerState={createControlAnswerState()}
@@ -776,7 +777,7 @@ describe('ControlRequestBanner reactive request removal', () => {
   // removal test above, it failed under a name that sent the reader to the
   // request lifecycle instead.
   it('uses Oat small metrics for question actions', () => {
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions
         request={questionRequest()}
         answerState={createControlAnswerState()}
@@ -810,7 +811,7 @@ describe('a request whose payload LeapMux cannot read', () => {
     ['not-an-object', 'LeapMux cannot read this request. The agent sent JSON that is not an object.'],
     ['unrecognized', 'LeapMux cannot read this request. The agent sent a kind of request that LeapMux does not recognize.'],
   ] as const)('states the %s fault rather than a question it cannot read', (fault, notice) => {
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestContent
         request={faulted(fault)}
         answerState={createControlAnswerState()}
@@ -829,7 +830,7 @@ describe('a request whose payload LeapMux cannot read', () => {
   it.each(ALL_PROVIDERS.flatMap(provider => CONTROL_PAYLOAD_FAULTS.map(fault => [provider, fault] as const)))(
     'offers no decision for provider %s and the %s fault',
     (provider, fault) => {
-      render(() => (
+      renderWithPreferences(() => (
         <ControlRequestActions
           request={faulted(fault)}
           answerState={createControlAnswerState()}
@@ -846,7 +847,7 @@ describe('a request whose payload LeapMux cannot read', () => {
 
   it('keeps the stop, which is the only way left to release the agent', () => {
     const interrupt = vi.fn()
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestContent
         request={faulted('malformed')}
         answerState={createControlAnswerState()}
@@ -859,7 +860,7 @@ describe('a request whose payload LeapMux cannot read', () => {
 
   it('still copies the bytes that arrived, so the fault can be diagnosed', async () => {
     const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestContent
         request={faulted('malformed')}
         answerState={createControlAnswerState()}
@@ -876,7 +877,7 @@ describe('a request whose payload LeapMux cannot read', () => {
 describe('interrupting a turn that is waiting on an answer', () => {
   it('offers the stop beside the request rather than among its decisions', () => {
     const interrupt = vi.fn()
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestContent
         request={questionRequest()}
         answerState={createControlAnswerState()}
@@ -892,7 +893,7 @@ describe('interrupting a turn that is waiting on an answer', () => {
   // A subagent whose provider cannot interrupt one conversation passes none, and the
   // banner then offers no control that would fail.
   it('offers no stop when this agent cannot be interrupted', () => {
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestContent
         request={questionRequest()}
         answerState={createControlAnswerState()}
@@ -908,7 +909,7 @@ describe('the focus on a prompt that the palette opened', () => {
     vi.restoreAllMocks()
   })
   const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
-  const show = () => render(() => <ControlRequestContent request={questionRequest()} answerState={createControlAnswerState()} />)
+  const show = () => renderWithPreferences(() => <ControlRequestContent request={questionRequest()} answerState={createControlAnswerState()} />)
 
   it('goes to the prompt itself and not to an answer', async () => {
     requestPromptFocus('a1')
@@ -940,7 +941,7 @@ describe('the focus on a prompt that the palette opened', () => {
 it('describes what the disabled submit waits for, and drops the description once answered', () => {
   const request = questionRequest()
   const answerState = createControlAnswerState()
-  render(() => (
+  renderWithPreferences(() => (
     <ControlRequestActions request={request} answerState={answerState} onDecide={vi.fn()} hasEditorContent={false} onTriggerSend={() => {}} />
   ))
   const submit = screen.getByTestId('control-submit-btn')
@@ -960,7 +961,7 @@ it('describes what the disabled submit waits for, and drops the description once
 // a submit the reader can press states nothing about being blocked.
 it('states no reason while unsaved composer text answers the question', () => {
   const request = questionRequest()
-  render(() => (
+  renderWithPreferences(() => (
     <ControlRequestActions request={request} answerState={createControlAnswerState()} onDecide={vi.fn()} hasEditorContent={true} onTriggerSend={() => {}} />
   ))
   const submit = screen.getByTestId('control-submit-btn')
@@ -971,7 +972,7 @@ it('states no reason while unsaved composer text answers the question', () => {
 describe('ControlRequestActions', () => {
   /** Render the decision footer of `request` with `state`, as the composer does. */
   function renderActions(request: ControlRequest, state = createControlAnswerState()) {
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions request={request} answerState={state} onDecide={vi.fn()} hasEditorContent={false} onTriggerSend={vi.fn()} />
     ))
     return state
@@ -1007,7 +1008,7 @@ describe('ControlRequestActions', () => {
     ['separate decisions', { kind: 'permission', permission: { options: [...ALLOW_DENY_OPTIONS], independentOptions: true } }, `control-decision-${ALLOW_DENY_OPTIONS[0]!.optionId}`],
   ])('shows the circle in the pressed button of %s also', (_label, prompt, testId) => {
     const state = createControlAnswerState()
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions request={testControlRequest({ agentId: 'a1', requestId: 'r1', prompt })} answerState={state} onDecide={vi.fn<ControlDecisionSender>(() => new Promise(() => {}))} hasEditorContent={false} onTriggerSend={vi.fn()} />
     ))
     const button = screen.getByTestId(testId)
@@ -1023,7 +1024,7 @@ describe('ControlRequestActions', () => {
   it('keeps its row until the answer arrived, and offers to check the status only after it', () => {
     const [request, setRequest] = createSignal(testControlRequest({ agentId: 'a1', requestId: 'perm-1' }))
     const state = createControlAnswerState()
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions request={request()} answerState={state} onDecide={vi.fn()} onRecordResponse={vi.fn()} hasEditorContent={false} onTriggerSend={vi.fn()} />
     ))
     const allow = screen.getByTestId('control-allow-btn')
@@ -1079,7 +1080,7 @@ describe('ControlRequestActions', () => {
     [true, 'control-skip-btn', 'Skip', 'Skipping…'],
   ])('shows the circle of a refused question in its own button (non-blocking: %s)', async (nonBlocking, testId, label, busyLabel) => {
     const state = createControlAnswerState()
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions
         request={askRequest(questionsFor(), { nonBlocking })}
         answerState={state}
@@ -1113,7 +1114,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
     const state = createControlAnswerState()
     const onControlAnswer = vi.fn().mockReturnValue(inFlight)
 
-    render(() => {
+    renderWithPreferences(() => {
       const handling = useControlResponseHandling({
         agentId: 'a1',
         agent: { agentProvider: AgentProvider.CLAUDE_CODE },
@@ -1172,7 +1173,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
     const state = createControlAnswerState()
     const record = vi.fn().mockResolvedValue(undefined)
 
-    render(() => (
+    renderWithPreferences(() => (
       <>
         <ControlRequestContent
           request={request}
@@ -1223,7 +1224,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
     })
     const state = createControlAnswerState()
 
-    render(() => (
+    renderWithPreferences(() => (
       <>
         <ControlRequestContent request={request} answerState={state} ownClientId="tab-local" />
         <ControlRequestActions
@@ -1271,7 +1272,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
         payload: {},
         payloadTruncated: true,
       })
-      render(() => (
+      renderWithPreferences(() => (
         <ControlRequestContent
           request={request}
           workerId="worker-1"
@@ -1302,7 +1303,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
         payload: { fallback: 'inline-copy' },
         payloadTruncated: true,
       })
-      render(() => (
+      renderWithPreferences(() => (
         <ControlRequestContent
           request={request}
           workerId="worker-1"
@@ -1336,7 +1337,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
       },
     })
     try {
-      const view = render(() => (
+      const view = renderWithPreferences(() => (
         <ControlRequestContent
           request={request}
           workerId="worker-1"

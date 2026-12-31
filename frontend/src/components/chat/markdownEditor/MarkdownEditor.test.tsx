@@ -2420,7 +2420,7 @@ describe('MarkdownEditor paste and drop', () => {
 
     insertFn!('[app.ts](leapmux:file/src/app.ts)', 'inline')
     expect(readContent!()).toContain('[app.ts](leapmux:file/src/app.ts)')
-    expect(container.querySelector('[data-leapmux-mention="file"]')).not.toBeNull()
+    expect(container.querySelector('[data-leapmux-mention="file"]')).toHaveAttribute('data-mention-id', 'src/app.ts')
 
     // Single-step Mod+Z undoes the inline mention insertion atomically.
     const proseMirror = container.querySelector('.ProseMirror') as HTMLElement

@@ -3,8 +3,8 @@ import Copy from 'lucide-solid/icons/copy'
 import { Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
+import { selectionPathMention } from '~/components/common/selectionDestination'
 import { copyTextToClipboard } from '~/lib/clipboard'
-import { formatPathMentionMarkdown } from '~/lib/mentions/mentionUri'
 import { menuSectionHeader } from '~/styles/shared.css'
 import { LocalPathMenuItems } from './LocalPathMenuItems'
 import { menuItem } from './workspaceMenuItem'
@@ -67,18 +67,7 @@ export const RepositoryMenuItems: Component<RepositoryMenuItemsProps> = (props) 
       <Show when={props.allowMention !== false && toplevel()}>
         <MentionInChatMenuItem
           source={props.checkout()}
-          text={(destination) => {
-            const absPath = toplevel()
-            const displayPath = destination.formatSourcePath(absPath)
-            const workerId = props.checkout().workerId
-            const destWorkerId = 'workerId' in destination
-              ? (destination as { workerId?: string }).workerId
-              : undefined
-            const params = workerId && destWorkerId && workerId !== destWorkerId
-              ? { worker: workerId }
-              : undefined
-            return formatPathMentionMarkdown('dir', displayPath, absPath, params)
-          }}
+          text={destination => selectionPathMention(destination, 'dir', toplevel(), props.checkout().workerId)}
           testId="repository-mention-button"
         />
       </Show>

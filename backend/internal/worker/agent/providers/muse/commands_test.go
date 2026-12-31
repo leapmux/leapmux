@@ -210,3 +210,32 @@ func TestMuseSendInputSkillWireRoutingLazyLoadErrorAndPassThrough(t *testing.T) 
 		assert.Equal(t, 1, calls)
 	})
 }
+
+func TestMuseCatalogRecoversAndRejectsSkillSteer(t *testing.T) {
+	t.Parallel()
+	a, _ := testAgent(t)
+	replies := []agenttest.RPCReply{
+		{Error: json.RawMessage(`{"code":-32000,"message":"busy"}`)},
+		{Result: json.RawMessage(`{"skills":[{"name":"team/review"}]}`)},
+		{Result: json.RawMessage(`{"skills":{}}`)},
+	}
+	a.SetStdinForTest(&museTestPeer{agent: a, reply: func(method string, _ json.RawMessage) agenttest.RPCReply {
+		if method != museMethodSkillList {
+			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32000,"message":"unexpected steer"}`)}
+		}
+		next := replies[0]
+		replies = replies[1:]
+		return next
+	}})
+	a.refreshSkillsCatalog()
+	a.startTurn("session", "active")
+	_, err := a.SteerInput(agent.SteerRequest{Content: "/team/review"})
+	assert.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+	a.ensureSkillsLoaded()
+	entries, ready, _ := a.LiveCommands(t.Context())
+	assert.True(t, ready)
+	assert.Len(t, entries, 1)
+	a.refreshSkillsCatalog()
+	entries, _, _ = a.LiveCommands(t.Context())
+	assert.Len(t, entries, 1)
+}

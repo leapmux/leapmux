@@ -42,14 +42,12 @@ type Agent struct {
 	// permissionMode is the value of the permissions option, or "" for the default.
 	// directoryGrants allows the additional directories (permissions.go). Both
 	// apply to the root session and to each subagent. Guarded by a.Mu.
-	permissionMode    string
-	directoryGrants   []openCodePermissionRule
-	sideQuestion      bool
-	sideQuestionText  func(string)
-	liveCommands      []agent.CommandEntry
-	liveCommandsReady bool
-	liveCommandsRev   uint64
-	seenCommands      map[string]struct{}
+	permissionMode   string
+	directoryGrants  []openCodePermissionRule
+	sideQuestion     bool
+	sideQuestionText func(string)
+	commands         openCodeCommands
+	commandWork      providerkit.CoalescingWork
 }
 
 type openCodeRun struct {
@@ -299,8 +297,6 @@ func (a *Agent) newRun(info openCodeSessionInfo, sink agent.ProviderServices) (*
 	nativeID := info.ID
 	a.Mu.Lock()
 	catalog := a.catalog
-	seededCommands := agent.CloneCommands(a.liveCommands)
-	commandsReady := a.liveCommandsReady
 	a.Mu.Unlock()
 	run := &openCodeRun{
 		cancel:  cancel,
@@ -326,17 +322,13 @@ func (a *Agent) newRun(info openCodeSessionInfo, sink agent.ProviderServices) (*
 			}
 			return a.NextTurnSeq()
 		},
-		requestRecovery:  a.requestRecovery,
-		onCommandsLoaded: a.syncLiveCommandsFromSession,
+		requestRecovery: a.requestRecovery,
+		commands:        &a.commands,
+		commandSink:     a.sink,
 	})
 	if err != nil {
 		cancel()
 		return nil, err
-	}
-	if commandsReady {
-		runtime.mu.Lock()
-		runtime.setLiveCommandsLocked(seededCommands)
-		runtime.mu.Unlock()
 	}
 	run.openCodeSessionRuntime = runtime
 	run.text = newOpenCodeTextStreams(info.ID, runtime.sink)
@@ -377,6 +369,7 @@ func (a *Agent) finishNative() error {
 		if a.streamWatchDone != nil {
 			<-a.streamWatchDone
 		}
+		a.commandWork.CloseAndWait()
 		a.closeNativeShellReaders()
 		if a.controls != nil {
 			a.controls.close()

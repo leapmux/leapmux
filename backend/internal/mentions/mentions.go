@@ -122,11 +122,11 @@ func Parse(raw string) (Mention, error) {
 		}
 	}
 
-	return Mention{
-		Kind:   kind,
-		ID:     decodedID,
-		Params: params,
-	}, nil
+	mention := Mention{Kind: kind, ID: decodedID, Params: params}
+	if _, err := Format(mention); err != nil {
+		return Mention{}, err
+	}
+	return mention, nil
 }
 
 // Format encodes m into its canonical `leapmux:` URI using the canonical
@@ -167,6 +167,12 @@ func Format(m Mention) (string, error) {
 	}
 
 	out := b.String()
+	switch out[len(out)-1] {
+	case '.':
+		out = out[:len(out)-1] + "%2E"
+	case ':':
+		out = out[:len(out)-1] + "%3A"
+	}
 	if len(out) > contracts.MentionMaxURILength {
 		return "", fmt.Errorf("mention URI exceeds %d bytes", contracts.MentionMaxURILength)
 	}
@@ -214,23 +220,16 @@ func SanitizeLabel(raw string) string {
 			b.WriteString(repl)
 			continue
 		}
-		if r == '[' || r == ']' {
-			b.WriteByte('\\')
-			b.WriteRune(r)
-			continue
-		}
 		b.WriteRune(r)
 	}
 	cleaned := strings.TrimSpace(b.String())
-	if utf8.RuneCountInString(cleaned) <= contracts.MentionMaxLabelLength {
-		return cleaned
+	if utf8.RuneCountInString(cleaned) > contracts.MentionMaxLabelLength {
+		cleaned = string([]rune(cleaned)[:contracts.MentionMaxLabelLength-1]) + "…"
 	}
-	runes := []rune(cleaned)
-	if contracts.MentionMaxLabelLength <= 1 {
-		return string(runes[:contracts.MentionMaxLabelLength])
-	}
-	return string(runes[:contracts.MentionMaxLabelLength-1]) + "…"
+	return labelEscapes.Replace(cleaned)
 }
+
+var labelEscapes = strings.NewReplacer("\\", "\\\\", "[", "\\[", "]", "\\]")
 
 func validateMentionID(kind, id string) error {
 	if id == "" {

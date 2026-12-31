@@ -20,6 +20,11 @@ describe('fuzzyRank', () => {
     expect(fuzzyRank('CI', 'chatinput.tsx')).toBeNull()
   })
 
+  it('keeps viable subsequences and maps case expansions to the original text', () => {
+    expect.soft(fuzzyRank('ab', 'xaxb-a.txt')?.indices).toEqual([1, 3])
+    expect(fuzzyRank('x', 'İx')?.indices).toEqual([1])
+  })
+
   it('returns null when query cannot match target', () => {
     expect(fuzzyRank('xyz', 'review')).toBeNull()
     expect(fuzzyRank('toolong', 'short')).toBeNull()

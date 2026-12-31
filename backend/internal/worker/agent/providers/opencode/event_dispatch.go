@@ -21,23 +21,23 @@ func (a *Agent) acceptNativeEvent(ctx context.Context, raw json.RawMessage) erro
 		return err
 	}
 	a.dispatch.Lock()
-	var (
-		refreshedCommands []agent.CommandEntry
-		commandsChanged   bool
-	)
 	if event.sessionID == "global" {
 		err = a.dispatchGlobalControlLocked(event)
 		a.dispatch.Unlock()
 		return err
 	}
 	if event.sessionID == "" {
+		refresh := false
 		switch event.Type {
 		case "agent.updated", "model.updated", "provider.updated", "config.updated":
-			refreshedCommands, commandsChanged, err = a.refreshNativeCatalogLocked(ctx)
+			err = a.refreshNativeCatalogLocked(ctx)
+			refresh = true
+		case "command.updated", "skill.updated", "plugin.updated":
+			refresh = true
 		}
 		a.dispatch.Unlock()
-		if err == nil && commandsChanged && a.sink != nil {
-			a.sink.NotifyCommandsChanged(refreshedCommands)
+		if refresh {
+			a.scheduleCommandRefresh(ctx)
 		}
 		return err
 	}
@@ -434,15 +434,13 @@ func (a *Agent) retireRunLocked(run *openCodeRun, completion agent.MessageComple
 	}
 	return retained.first
 }
-func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) ([]agent.CommandEntry, bool, error) {
+func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) error {
 	catalog, err := loadOpenCodeCatalog(ctx, a.rpc)
 	if err != nil {
-		return nil, false, err
+		return err
 	}
-	commands, commandsLoaded := loadOpenCodeLiveCommands(ctx, a.rpc)
 	a.Mu.Lock()
 	a.catalog = catalog
-	commandSnapshot, commandsChanged := a.applyLiveCommandsLocked(commands, commandsLoaded)
 	runs := make([]*openCodeRun, 0, len(a.runs))
 	for _, run := range a.runs {
 		runs = append(runs, run)
@@ -451,18 +449,15 @@ func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) ([]agent.Command
 	for _, run := range runs {
 		run.mu.Lock()
 		run.catalog = catalog
-		if commandsLoaded {
-			run.setLiveCommandsLocked(commands)
-		}
 		run.settingsVersion++
 		run.mu.Unlock()
 	}
 	// A changed rule of the configuration must reach the rules that repeat it.
 	if err := a.reconcileAllPermissionsLocked(ctx); err != nil {
-		return nil, false, err
+		return err
 	}
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
-	return commandSnapshot, commandsChanged, nil
+	return nil
 }
 func (a *Agent) finishNativeOutputs(completion agent.MessageCompletion) error {
 	a.Mu.Lock()

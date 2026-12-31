@@ -47,6 +47,9 @@ func TestDeepSeekHarnessDiscoversDshHomeAndBuiltins(t *testing.T) {
 	assert.Contains(t, builtinNames, "plan")
 	assert.Contains(t, builtinNames, "permission")
 	assert.Contains(t, builtinNames, "goal")
+	for _, token := range []string{"/plan", "/permission", "/goal"} {
+		assert.True(t, (deepseekHarnessProvider{}).CanSteerCommand(token, nil))
+	}
 }
 
 func TestDeepSeekHarnessSendInputLeadingCommandWithMemory(t *testing.T) {

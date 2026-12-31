@@ -38,6 +38,15 @@ function makeDeps(overrides: Partial<LocalLinkActivationDeps> = {}) {
 }
 
 describe('createLocalLinkActivator', () => {
+  it('resolves literal mention paths and preserves the Worker on directory reveals', async () => {
+    const { deps, statFile, revealDirectory } = makeDeps()
+    const path = '/repo/docs/file%20#1'
+    statFile.mockResolvedValue({ info: { path, isDir: true } })
+    await createLocalLinkActivator(deps).activate('file%20#1', makeSource({ literalPath: true }))
+    expect.soft(statFile).toHaveBeenCalledExactlyOnceWith('w-1', { path })
+    expect(revealDirectory).toHaveBeenCalledWith({ workerId: 'w-1', path })
+  })
+
   it('calls activateSource synchronously before statFile resolves', async () => {
     const gate = deferred<{ info?: { path: string, isDir: boolean }, canonicalPath?: string }>()
     const statFile = vi.fn(() => gate.promise)
@@ -201,6 +210,7 @@ describe('createLocalLinkActivator', () => {
     })
     await activator.activate('./nested', makeSource())
     expect(revealDirectory).toHaveBeenLastCalledWith({
+      workerId: 'w-1',
       path: '/repo/docs/nested',
       canonicalPath: '/repo/docs/nested',
     })
@@ -212,6 +222,7 @@ describe('createLocalLinkActivator', () => {
     })
     await activator.activate('../link', makeSource())
     expect(revealDirectory).toHaveBeenLastCalledWith({
+      workerId: 'w-1',
       path: '/repo/link',
       canonicalPath: '/outside/dir',
     })
@@ -243,6 +254,7 @@ describe('createLocalLinkActivator', () => {
 
     await activator.activate('/private/tmp/repo/sub', source)
     expect(revealDirectory).toHaveBeenLastCalledWith({
+      workerId: 'w-1',
       path: '/tmp/repo/sub',
       canonicalPath: '/private/tmp/repo/sub',
     })
@@ -436,6 +448,7 @@ describe('createLocalLinkActivator', () => {
     })
     await p1
     expect(revealDirectory).toHaveBeenCalledWith({
+      workerId: 'w-1',
       path: '/tmp/repo/sub',
       canonicalPath: '/private/tmp/repo-old/sub',
     })
@@ -444,6 +457,7 @@ describe('createLocalLinkActivator', () => {
     await activator.activate('/private/tmp/repo-new/sub', source)
     expect(rootCalls).toBe(2)
     expect(revealDirectory).toHaveBeenLastCalledWith({
+      workerId: 'w-1',
       path: '/tmp/repo/sub',
       canonicalPath: '/private/tmp/repo-new/sub',
     })
@@ -502,6 +516,7 @@ describe('createLocalLinkActivator', () => {
       workingDir: '/tmp/repo',
     }))
     expect(revealDirectory).toHaveBeenCalledWith({
+      workerId: 'w-1',
       path: '/tmp/repo/\\weird',
       canonicalPath: '/private/tmp/repo/\\weird',
     })

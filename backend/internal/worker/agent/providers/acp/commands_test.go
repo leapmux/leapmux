@@ -65,3 +65,18 @@ func TestACPBaseLiveCommandsAndMemoryOrdering(t *testing.T) {
 	proseText, _ := proseBlocks[0]["text"].(string)
 	assert.True(t, strings.HasSuffix(proseText, "\n\nexplain the server"), "prose keeps memory prepended: %q", proseText)
 }
+
+func TestACPCommandMetadataAndEmptyCatalog(t *testing.T) {
+	t.Parallel()
+	var b Base
+	assert.True(t, b.isRecognizedSlashCommand("/goal"))
+	b.observeAvailableCommands(json.RawMessage(`{"availableCommands":[{"name":"goal","input":"prompt"}]}`))
+	assert.True(t, b.HasAvailableCommand("goal"))
+	b.ReplaceAvailableCommands(nil)
+	assert.False(t, b.isRecognizedSlashCommand("/goal"))
+}
+
+func TestCommandLeadingInvocation(t *testing.T) {
+	t.Parallel()
+	assert.False(t, agent.DefaultCanSteerCommand("/team/review file", []agent.CommandEntry{{Name: "review", LeadingText: "/team/review "}}))
+}

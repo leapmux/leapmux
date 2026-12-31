@@ -41,6 +41,8 @@ func TestOhMyPiAvailableCommandsUpdateAndMemoryOrdering(t *testing.T) {
 	assert.Equal(t, "review", live[0].Name)
 	assert.Equal(t, "/skill:review ", live[0].LeadingText)
 	assert.Equal(t, "plan", live[1].Name)
+	assert.True(t, (ompProvider{}).CanSteerCommand("/plan", live))
+	assert.False(t, (ompProvider{}).CanSteerCommand("/compact", live))
 	assert.Len(t, sink.CommandUpdates(), 1)
 
 	// Leading slash command keeps command at byte 0 and appends inert memory.

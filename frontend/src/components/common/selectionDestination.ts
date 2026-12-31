@@ -1,4 +1,5 @@
 import type { EditorInsertMode } from '~/stores/editorRef.store'
+import { formatPathMentionMarkdown } from '~/lib/mentions/mentionUri'
 
 /** The source context for selection actions. */
 export interface SelectionSource {
@@ -10,6 +11,7 @@ export interface SelectionSource {
 
 /** A resolved composer. Use this same object to describe and deliver an insertion. */
 export interface SelectionDestination {
+  workerId?: string | undefined
   title: string
   /** Returns whether this composer accepted or queued the insertion. */
   insert: (markdown: string, mode?: EditorInsertMode) => boolean
@@ -27,4 +29,9 @@ export function selectionActionTitle(label: string, destination?: string): strin
   return destination
     ? `${label} → ${destination}`
     : label
+}
+
+export function selectionPathMention(destination: SelectionDestination, kind: 'file' | 'dir', path: string, workerId?: string): string {
+  const worker = destination.workerId && destination.workerId !== workerId ? workerId : undefined
+  return formatPathMentionMarkdown(kind, destination.formatSourcePath(path), path, { worker })
 }

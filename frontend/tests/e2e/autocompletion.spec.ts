@@ -1,11 +1,12 @@
 import process from 'node:process'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
-import { test } from './fixtures'
+import { test as base } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { compactionNoticeRows } from './helpers/compaction'
 import { CLAUDE_SUMMARIZER_PATTERN } from './helpers/manualCompaction'
 import { addMemoryEntryViaAPI, resetMemoryViaAPI, setMemoryViaAPI } from './helpers/memory'
+import { sendScriptedTurn } from './helpers/scriptedTurn'
 import {
   composerEditor,
   firstAssistantMessageRow,
@@ -21,11 +22,11 @@ import {
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo } from './helpers/worktree'
 
-test.describe('Autocompletion and Command Palette skills', () => {
-  test('completes skills, mentions as chips, emoji/entity auto-replace, Command Palette / skills, and Draft tab Codex $ skills', async ({ page, authenticatedEmptyWorkspace, leapmuxServer, modelScript }) => {
+const test = base.extend<{ completionSession: { secondAgentId: string } }>({
+  completionSession: async ({ page, authenticatedEmptyWorkspace, leapmuxServer }, use) => {
     const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const { workspaceId } = authenticatedEmptyWorkspace
-    const repo = createGitRepo(dataDir, 'autocompletion-e2e')
+    const repo = createGitRepo(dataDir, `completion-${workspaceId}`)
     commitFile(repo, 'src/retryInvoice.ts', 'export function retryInvoice() { return true }\n', 'Add retryInvoice')
     commitFile(repo, 'src/billing.ts', 'export const billing = 1\n', 'Add billing')
     const deployCheckSkill = [
@@ -55,263 +56,278 @@ test.describe('Autocompletion and Command Palette skills', () => {
       await tabById(page, agentId).click()
       await waitForAgentIdle(page)
 
-      const editor = await focusComposer(page)
-
-      // 1. Slash skill completion opens, inserts on Tab, and displays ghost argument_hint for parameterized skills.
-      await page.keyboard.type('/comp')
-      const popover = page.getByTestId('completion-popover')
-      await expect(popover).toBeVisible()
-      await expect(popover.getByRole('option', { name: /\/compact/ })).toBeVisible()
-      await page.keyboard.press('Tab')
-      await expect(popover).toBeHidden()
-      await expect(editor).toContainText('/compact')
-
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-
-      await page.keyboard.type('/bt')
-      await expect(popover).toBeVisible()
-      await expect(popover.getByRole('option', { name: /\/btw/ })).toBeVisible()
-      await page.keyboard.press('Tab')
-      await expect(popover).toBeHidden()
-      await expect(editor).toContainText('/btw')
-      await expect(editor.getByTestId('completion-argument-hint')).toBeVisible()
-      await expect(editor.getByTestId('completion-argument-hint')).toHaveText('[question]')
-
-      // Clear composer for emoji Tab & auto-replace checks.
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-
-      // 2. Emoji Tab completion, closing-delimiter auto-replace + 1-Backspace atomic revert, and invisible entity guard.
-      await page.keyboard.type(':laugh')
-      await expect(popover).toBeVisible()
-      await page.keyboard.press('Tab')
-      await expect(popover).toBeHidden()
-      await expect(editor).toContainText('😆')
-
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-
-      await page.keyboard.type(':laugh:')
-      await expect(editor).toContainText('😆')
-      await page.keyboard.press('Backspace')
-      await expect(editor).toContainText(':laugh:')
-
-      await page.keyboard.type(' &middot;')
-      await expect(editor).toContainText('·')
-      await page.keyboard.press('Backspace')
-      await expect(editor).toContainText('&middot;')
-
-      // Invisible entity `&nbsp;` never auto-replaces.
-      await page.keyboard.type(' &nbsp;')
-      await expect(editor).toContainText('&nbsp;')
-
-      // Clear composer for passive Enter check on `:` popup.
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-
-      // 3. Passive Enter on `:` sends in enter-sends mode when un-arrowed instead of accepting a popup item.
-      await page.getByTestId('composer-plus-trigger').click()
-      await page.getByTestId('composer-plus-popover').getByRole('menuitemcheckbox', { name: /^Send with / }).click()
-      await focusComposer(page)
-      await modelScript.queue({ text: 'Passive enter acknowledged.' })
-      await page.keyboard.type(`${modelScript.prompt('Note').replace(/\n+/g, ' ')} :sm`)
-      await expect(popover).toBeVisible()
-      await page.keyboard.press('Enter')
-      await modelScript.waitForSteps()
-      await waitForAgentIdle(page)
-      await expect(messageBubbles(page).filter({ hasText: ':sm' }).first()).toBeVisible()
-      await expect(messageBubbles(page).filter({ hasText: 'Passive enter acknowledged.' }).first()).toBeVisible()
-      // Restore default cmd-enter-sends mode.
-      await page.getByTestId('composer-plus-trigger').click()
-      await page.getByTestId('composer-plus-popover').getByRole('menuitemcheckbox', { name: /^Send with / }).click()
-
-      // 4. `@` file, tab, and memory mentions insert atomic inline mention chips with Open/Remove actions,
-      //    render clickable chips with hover tooltips + read-only skill chip popover, and round-trip via Quote.
-      await focusComposer(page)
-      await page.keyboard.type('@retryInv')
-      await expect(popover).toBeVisible()
-      await expect(popover.getByRole('option', { name: /retryInvoice\.ts/ }).first()).toBeVisible()
-      await page.keyboard.press('Enter')
-      await expect(popover).toBeHidden()
-
-      const editorFileChip = editor.locator('[data-leapmux-mention="file"]')
-      await expect(editorFileChip).toHaveCount(1)
-      await expect(editorFileChip).toContainText('retryInvoice.ts')
-
-      // Click the inline chip to open the Open/Remove action strip, then click Remove.
-      await editorFileChip.click()
-      const chipToolbar = page.getByRole('toolbar', { name: 'Mention actions' })
-      await expect(chipToolbar).toBeVisible()
-      await expect(chipToolbar.getByRole('button', { name: 'Open' })).toBeVisible()
-      await chipToolbar.getByRole('button', { name: 'Remove' }).click()
-      await expect(editorFileChip).toHaveCount(0)
-
-      // Insert file, tab, and memory mentions into one message and send.
-      await modelScript.queue({
-        text: 'Checked [src/retryInvoice.ts](leapmux:file/src/retryInvoice.ts) and [compact](leapmux:skill/compact).',
-      })
-      await focusComposer(page)
-      await page.keyboard.type(`${modelScript.prompt('Check')} @retryInv`)
-      await expect(popover).toBeVisible()
-      await expect(popover.getByRole('option', { name: /retryInvoice\.ts/ }).first()).toBeVisible()
-      await page.keyboard.press('Enter')
-      await expect(popover).toBeHidden()
-
-      await page.keyboard.type('@tab:Billing')
-      await expect(popover).toBeVisible()
-      await expect(popover.getByRole('option', { name: /Billing Reviewer/ }).first()).toBeVisible()
-      await page.keyboard.press('Enter')
-      await expect(popover).toBeHidden()
-      await expect(editor.locator('[data-leapmux-mention="agent"]')).toHaveCount(1)
-
-      await page.keyboard.type('@memory:Retry')
-      await expect(popover).toBeVisible()
-      await expect(popover.getByRole('option', { name: /Retry Invoice Runbook/ }).first()).toBeVisible()
-      await page.keyboard.press('Enter')
-      await expect(popover).toBeHidden()
-      await expect(editor.locator('[data-leapmux-mention="memory"]')).toHaveCount(1)
-
-      await page.keyboard.press(`${platformModifier(process.platform)}+Enter`)
-      await modelScript.waitForSteps()
-      await waitForAgentIdle(page)
-
-      const sentUserBubble = userBubbles(page).filter({ hasText: 'Retry Invoice Runbook' }).first()
-      await expect(sentUserBubble.locator('[data-leapmux-mention="file"]').first()).toContainText('retryInvoice.ts')
-      await expect(sentUserBubble.locator(`[data-leapmux-mention="agent"][data-mention-href*="leapmux:agent/${secondAgentId}"]`)).toBeVisible()
-      await expect(sentUserBubble.locator('[data-leapmux-mention="memory"]').first()).toContainText('Retry Invoice Runbook')
-
-      const transcriptFileChip = messageBubbles(page).locator('[data-leapmux-mention="file"]').first()
-      await expect(transcriptFileChip).toBeVisible()
-      await transcriptFileChip.hover()
-      const chipTooltip = page.locator('[role="tooltip"]:visible').first()
-      await expect(chipTooltip).toBeVisible()
-      await expect(chipTooltip).toContainText('retryInvoice.ts')
-
-      // Quote the assistant message containing rendered mention chips and verify chip round-trip into composer blockquote.
-      const assistantWithChips = messageBubbles(page)
-        .filter({ hasText: 'Checked' })
-        .filter({ has: page.locator('[data-leapmux-mention="skill"]') })
-        .first()
-      const assistantRow = assistantWithChips.locator('..')
-      await assistantRow.hover()
-      const quoteButton = assistantRow.getByTestId('message-quote')
-      await expect(quoteButton).toBeVisible()
-      await quoteButton.click()
-      await expect(composerEditor(page).locator('blockquote')).toBeVisible()
-      await expect(composerEditor(page).locator('blockquote [data-leapmux-mention="file"]')).toContainText('retryInvoice.ts')
-      await expect(composerEditor(page).locator('blockquote [data-leapmux-mention="skill"]')).toContainText('compact')
-
-      // Clear quoted draft and exercise the read-only skill chip popover.
-      await focusComposer(page)
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-
-      const skillChip = messageBubbles(page).locator('[data-leapmux-mention="skill"]').first()
-      await expect(skillChip).toBeVisible()
-      await skillChip.click()
-      const skillPopover = page.getByTestId('skill-mention-info-popover')
-      await expect(skillPopover).toBeVisible()
-      await skillPopover.getByRole('button', { name: 'Insert into Composer' }).click()
-      await expect(skillPopover).toBeHidden()
-      await expect(composerEditor(page)).toContainText('/compact')
-
-      // 5. Command Palette `/` skill mode:
-      //    (a) Enter on non-fast-path skill prepares `/btw ` at composer start preserving existing draft text.
-      await focusComposer(page)
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-      await page.keyboard.type('check billing')
-
-      await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
-      const palette = page.getByTestId('command-palette')
-      await expect(palette).toBeVisible()
-      const search = page.getByTestId('command-palette-search')
-      await search.fill('/btw')
-      await expect(page.getByTestId('command-palette-skill-target')).toBeVisible()
-      await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/btw')
-      await expect(page.getByTestId('command-palette-run-key-hint')).toBeVisible()
-      await page.keyboard.press('Enter')
-      await expect(palette).toBeHidden()
-      await expect(composerEditor(page)).toContainText('/btw')
-      await expect(composerEditor(page)).toContainText('check billing')
-
-      //    (b) Explicit Run button / Mod+Enter dispatches a project skill immediately without preparing in composer.
-      await focusComposer(page)
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-      await modelScript.queue({ text: 'Deploy check acknowledged.' })
-      await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
-      await expect(palette).toBeVisible()
-      await search.fill('/deploy-check')
-      await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/deploy-check')
-      await page.getByTestId('command-palette-run-skill').click()
-      await expect(palette).toBeHidden()
-      await expect(composerEditor(page)).toHaveText('')
-      await modelScript.waitForSteps()
-      await waitForAgentIdle(page)
-      await expect(messageBubbles(page).filter({ hasText: 'Deploy check acknowledged.' }).first()).toBeVisible()
-
-      //    (c) Fast-path Enter on `/compact` (empty idle composer) dispatches immediately instead of preparing.
-      //        Preserve the scenario marker in the compacted summary so any subsequent unmarked turn stays routed to `modelScript`.
-      const compactRuleName = 'autocompletion-compact-summary'
-      await modelScript.rule({
-        name: compactRuleName,
-        when: { user: CLAUDE_SUMMARIZER_PATTERN },
-        respond: { text: modelScript.prompt('Compacted summary for autocompletion E2E.') },
-      })
-
-      await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
-      await expect(palette).toBeVisible()
-      await search.fill('/compact')
-      await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/compact')
-      await page.keyboard.press('Enter')
-      await expect(palette).toBeHidden()
-      await expect(composerEditor(page)).toHaveText('')
-      await expect.poll(
-        async () => (await modelScript.status()).ruleMatches[compactRuleName] ?? 0,
-        'the /compact summarizer request reached the mock model',
-      ).toBeGreaterThan(0)
-      await expect(
-        userBubbles(page).filter({ hasText: '/compact' }).or(compactionNoticeRows(page)).first(),
-      ).toBeVisible()
-      await waitForAgentIdle(page)
-
-      // Verify assistant row helper stays clean when quoting or reading transcript.
-      await expect(firstAssistantMessageRow(page)).toBeVisible()
-
-      // 6. Draft tab view: opening a new draft tab offers predicted skills on `/` and switches to Codex `$` insertion.
-      await page.locator('[data-testid="new-tab-button"]:visible').first().click()
-      const launcher = visibleLauncher(page)
-      await expect(launcher).toBeVisible()
-      const draftEditor = launcherPrompt(launcher)
-      await expect(draftEditor).toBeVisible()
-      await draftEditor.click()
-      await page.keyboard.type('/comp')
-      const launcherPopover = launcher.getByTestId('launcher-box').getByTestId('completion-popover')
-      await expect(launcherPopover).toBeVisible()
-      await expect(launcherPopover.getByRole('option', { name: /\/compact/ })).toBeVisible()
-      await page.keyboard.press('Escape')
-
-      // Switch draft provider to Codex and verify `/` skill completion inserts Codex's `$deploy-check`.
-      await launcher.getByTestId('launcher-model-picker-trigger').click()
-      const pickerMenu = page.locator('[data-testid="launcher-model-picker-menu"]:visible')
-      await expect(pickerMenu).toBeVisible()
-      await pickerMenu.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`).click()
-      await expect(launcher.getByTestId('launcher-model-picker-trigger')).toContainText('Codex')
-      await draftEditor.click()
-      await page.keyboard.press(`${platformModifier(process.platform)}+A`)
-      await page.keyboard.press('Backspace')
-      await page.keyboard.type('/deploy')
-      await expect(launcherPopover).toBeVisible()
-      await expect(launcherPopover.getByRole('option', { name: /\$deploy-check/ })).toBeVisible()
-      await page.keyboard.press('Tab')
-      await expect(launcherPopover).toBeHidden()
-      await expect(draftEditor).toContainText('$deploy-check')
+      await use({ secondAgentId })
     }
     finally {
       await resetMemoryViaAPI(leapmuxServer)
     }
+  },
+})
+
+test.describe('Autocompletion and Command Palette skills', () => {
+  test('completes slash commands and shows argument hints', async ({ page, completionSession: _session }) => {
+    const editor = await focusComposer(page)
+    // 1. Slash skill completion opens, inserts on Tab, and displays ghost argument_hint for parameterized skills.
+    await page.keyboard.type('/comp')
+    const popover = page.getByTestId('completion-popover')
+    await expect(popover).toBeVisible()
+    await expect(popover.getByRole('option', { name: /\/compact/ })).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(popover).toBeHidden()
+    await expect(editor).toContainText('/compact')
+
+    await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+    await page.keyboard.press('Backspace')
+
+    await page.keyboard.type('/bt')
+    await expect(popover).toBeVisible()
+    await expect(popover.getByRole('option', { name: /\/btw/ })).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(popover).toBeHidden()
+    await expect(editor).toContainText('/btw')
+    await expect(editor.getByTestId('completion-argument-hint')).toBeVisible()
+    await expect(editor.getByTestId('completion-argument-hint')).toHaveText('[question]')
+  })
+
+  test('replaces and reverts shortcodes and keeps Enter passive', async ({ page, completionSession: _session, modelScript }) => {
+    const editor = await focusComposer(page)
+    const popover = page.getByTestId('completion-popover')
+    // 2. Emoji Tab completion, closing-delimiter auto-replace + 1-Backspace atomic revert, and invisible entity guard.
+    await page.keyboard.type(':laugh')
+    await expect(popover).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(popover).toBeHidden()
+    await expect(editor).toContainText('😆')
+
+    await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+    await page.keyboard.press('Backspace')
+
+    await page.keyboard.type(':laugh:')
+    await expect(editor).toContainText('😆')
+    await page.keyboard.press('Backspace')
+    await expect(editor).toContainText(':laugh:')
+
+    await page.keyboard.type(' &middot;')
+    await expect(editor).toContainText('·')
+    await page.keyboard.press('Backspace')
+    await expect(editor).toContainText('&middot;')
+
+    // Invisible entity `&nbsp;` never auto-replaces.
+    await page.keyboard.type(' &nbsp;')
+    await expect(editor).toContainText('&nbsp;')
+
+    // Clear composer for passive Enter check on `:` popup.
+    await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+    await page.keyboard.press('Backspace')
+
+    // 3. Passive Enter on `:` sends in enter-sends mode when un-arrowed instead of accepting a popup item.
+    await page.getByTestId('composer-plus-trigger').click()
+    await page.getByTestId('composer-plus-popover').getByRole('menuitemcheckbox', { name: /^Send with / }).click()
+    await focusComposer(page)
+    await modelScript.queue({ text: 'Passive enter acknowledged.' })
+    await page.keyboard.type(`${modelScript.prompt('Note').replace(/\n+/g, ' ')} :sm`)
+    await expect(popover).toBeVisible()
+    await page.keyboard.press('Enter')
+    await modelScript.waitForSteps()
+    await waitForAgentIdle(page)
+    await expect(messageBubbles(page).filter({ hasText: ':sm' }).first()).toBeVisible()
+    await expect(messageBubbles(page).filter({ hasText: 'Passive enter acknowledged.' }).first()).toBeVisible()
+    // Restore default cmd-enter-sends mode.
+    await page.getByTestId('composer-plus-trigger').click()
+    await page.getByTestId('composer-plus-popover').getByRole('menuitemcheckbox', { name: /^Send with / }).click()
+  })
+
+  test('opens, removes, sends, and quotes mention chips', async ({ page, completionSession, modelScript }) => {
+    const { secondAgentId } = completionSession
+    const editor = composerEditor(page)
+    const popover = page.getByTestId('completion-popover')
+    // 4. `@` file, tab, and memory mentions insert atomic inline mention chips with Open/Remove actions,
+    //    render clickable chips with hover tooltips + read-only skill chip popover, and round-trip via Quote.
+    await focusComposer(page)
+    await page.keyboard.type('@retryInv')
+    await expect(popover).toBeVisible()
+    await expect(popover.getByRole('option', { name: /retryInvoice\.ts/ }).first()).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(popover).toBeHidden()
+
+    const editorFileChip = editor.locator('[data-leapmux-mention="file"]')
+    await expect(editorFileChip).toHaveAttribute('data-mention-id', 'src/retryInvoice.ts')
+    await expect(editorFileChip).toContainText('retryInvoice.ts')
+
+    // Click the inline chip to open the Open/Remove action strip, then click Remove.
+    await editorFileChip.click()
+    const chipToolbar = page.getByRole('toolbar', { name: 'Mention actions' })
+    await expect(chipToolbar).toBeVisible()
+    await expect(chipToolbar.getByRole('button', { name: 'Open' })).toBeVisible()
+    await chipToolbar.getByRole('button', { name: 'Remove' }).click()
+    await expect(editorFileChip).toHaveCount(0)
+
+    // Insert file, tab, and memory mentions into one message and send.
+    await modelScript.queue({
+      text: 'Checked [src/retryInvoice.ts](leapmux:file/src/retryInvoice.ts) and [compact](leapmux:skill/compact).',
+    })
+    await focusComposer(page)
+    await page.keyboard.type(`${modelScript.prompt('Check')} @retryInv`)
+    await expect(popover).toBeVisible()
+    await expect(popover.getByRole('option', { name: /retryInvoice\.ts/ }).first()).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(popover).toBeHidden()
+
+    await page.keyboard.type('@tab:Billing')
+    await expect(popover).toBeVisible()
+    await expect(popover.getByRole('option', { name: /Billing Reviewer/ }).first()).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(popover).toBeHidden()
+    await expect(editor.locator('[data-leapmux-mention="agent"]')).toHaveCount(1)
+
+    await page.keyboard.type('@memory:Retry')
+    await expect(popover).toBeVisible()
+    await expect(popover.getByRole('option', { name: /Retry Invoice Runbook/ }).first()).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(popover).toBeHidden()
+    await expect(editor.locator('[data-leapmux-mention="memory"]')).toHaveCount(1)
+
+    await page.keyboard.press(`${platformModifier(process.platform)}+Enter`)
+    await modelScript.waitForSteps()
+    await waitForAgentIdle(page)
+
+    const sentUserBubble = userBubbles(page).filter({ hasText: 'Retry Invoice Runbook' }).first()
+    await expect(sentUserBubble.locator('[data-leapmux-mention="file"]').first()).toContainText('retryInvoice.ts')
+    await expect(sentUserBubble.locator(`[data-leapmux-mention="agent"][data-mention-href*="leapmux:agent/${secondAgentId}"]`)).toBeVisible()
+    await expect(sentUserBubble.locator('[data-leapmux-mention="memory"]').first()).toContainText('Retry Invoice Runbook')
+
+    const transcriptFileChip = messageBubbles(page).locator('[data-leapmux-mention="file"]').first()
+    await expect(transcriptFileChip).toBeVisible()
+    await transcriptFileChip.hover()
+    const chipTooltip = page.locator('[role="tooltip"]:visible').first()
+    await expect(chipTooltip).toBeVisible()
+    await expect(chipTooltip).toContainText('retryInvoice.ts')
+
+    // Quote the assistant message containing rendered mention chips and verify chip round-trip into composer blockquote.
+    const assistantWithChips = messageBubbles(page)
+      .filter({ hasText: 'Checked' })
+      .filter({ has: page.locator('[data-leapmux-mention="skill"]') })
+      .first()
+    const assistantRow = assistantWithChips.locator('..')
+    await assistantRow.hover()
+    const quoteButton = assistantRow.getByTestId('message-quote')
+    await expect(quoteButton).toBeVisible()
+    await quoteButton.click()
+    await expect(composerEditor(page).locator('blockquote')).toBeVisible()
+    await expect(composerEditor(page).locator('blockquote [data-leapmux-mention="file"]')).toContainText('retryInvoice.ts')
+    await expect(composerEditor(page).locator('blockquote [data-leapmux-mention="skill"]')).toContainText('compact')
+
+    // Clear quoted draft and exercise the read-only skill chip popover.
+    await focusComposer(page)
+    await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+    await page.keyboard.press('Backspace')
+
+    const skillChip = messageBubbles(page).locator('[data-leapmux-mention="skill"]').first()
+    await expect(skillChip).toBeVisible()
+    await skillChip.click()
+    const skillPopover = page.getByTestId('skill-mention-info-popover')
+    await expect(skillPopover).toBeVisible()
+    await skillPopover.getByRole('button', { name: 'Insert into Composer' }).click()
+    await expect(skillPopover).toBeHidden()
+    await expect(composerEditor(page)).toContainText('/compact')
+  })
+
+  test('prepares and runs skills from the Command Palette', async ({ page, completionSession: _session, modelScript }) => {
+    await sendScriptedTurn(page, modelScript)
+    // 5. Command Palette `/` skill mode:
+    //    (a) Enter on non-fast-path skill prepares `/btw ` at composer start preserving existing draft text.
+    await focusComposer(page)
+    await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.type('check billing')
+
+    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    const palette = page.getByTestId('command-palette')
+    await expect(palette).toBeVisible()
+    const search = page.getByTestId('command-palette-search')
+    await search.fill('/btw')
+    await expect(page.getByTestId('command-palette-skill-target')).toBeVisible()
+    await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/btw')
+    await expect(page.getByTestId('command-palette-run-key-hint')).toBeVisible()
+    await page.keyboard.press('Enter')
+    await expect(palette).toBeHidden()
+    await expect(composerEditor(page)).toContainText('/btw')
+    await expect(composerEditor(page)).toContainText('check billing')
+
+    //    (b) Explicit Run button / Mod+Enter dispatches a project skill immediately without preparing in composer.
+    await focusComposer(page)
+    await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+    await page.keyboard.press('Backspace')
+    await modelScript.queue({ text: 'Deploy check acknowledged.' })
+    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    await expect(palette).toBeVisible()
+    await search.fill('/deploy-check')
+    await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/deploy-check')
+    await page.getByTestId('command-palette-run-skill').click()
+    await expect(palette).toBeHidden()
+    await expect(composerEditor(page)).toHaveText('')
+    await modelScript.waitForSteps()
+    await waitForAgentIdle(page)
+    await expect(messageBubbles(page).filter({ hasText: 'Deploy check acknowledged.' }).first()).toBeVisible()
+
+    //    (c) Fast-path Enter on `/compact` (empty idle composer) dispatches immediately instead of preparing.
+    //        Preserve the scenario marker in the compacted summary so any subsequent unmarked turn stays routed to `modelScript`.
+    const compactRuleName = 'autocompletion-compact-summary'
+    await modelScript.rule({
+      name: compactRuleName,
+      when: { user: CLAUDE_SUMMARIZER_PATTERN },
+      respond: { text: modelScript.prompt('Compacted summary for autocompletion E2E.') },
+    })
+
+    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    await expect(palette).toBeVisible()
+    await search.fill('/compact')
+    await expect(page.getByTestId('command-palette-skill-preview')).toContainText('/compact')
+    await page.keyboard.press('Enter')
+    await expect(palette).toBeHidden()
+    await expect(composerEditor(page)).toHaveText('')
+    await expect.poll(
+      async () => (await modelScript.status()).ruleMatches[compactRuleName] ?? 0,
+      'the /compact summarizer request reached the mock model',
+    ).toBeGreaterThan(0)
+    await expect(
+      userBubbles(page).filter({ hasText: '/compact' }).or(compactionNoticeRows(page)).first(),
+    ).toBeVisible()
+    await waitForAgentIdle(page)
+
+    // Verify assistant row helper stays clean when quoting or reading transcript.
+    await expect(firstAssistantMessageRow(page)).toBeVisible()
+  })
+
+  test('inserts a Codex skill into an agent draft', async ({ page, completionSession: _session }) => {
+    // 6. Draft tab view: opening a new draft tab offers predicted skills on `/` and switches to Codex `$` insertion.
+    await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+    const launcher = visibleLauncher(page)
+    await expect(launcher).toBeVisible()
+    const draftEditor = launcherPrompt(launcher)
+    await expect(draftEditor).toBeVisible()
+    await draftEditor.click()
+    await page.keyboard.type('/comp')
+    const launcherPopover = launcher.getByTestId('launcher-box').getByTestId('completion-popover')
+    await expect(launcherPopover).toBeVisible()
+    await expect(launcherPopover.getByRole('option', { name: /\/compact/ })).toBeVisible()
+    await page.keyboard.press('Escape')
+
+    // Switch draft provider to Codex and verify `/` skill completion inserts Codex's `$deploy-check`.
+    await launcher.getByTestId('launcher-model-picker-trigger').click()
+    const pickerMenu = page.locator('[data-testid="launcher-model-picker-menu"]:visible')
+    await expect(pickerMenu).toBeVisible()
+    await pickerMenu.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`).click()
+    await expect(launcher.getByTestId('launcher-model-picker-trigger')).toContainText('Codex')
+    await draftEditor.click()
+    await page.keyboard.press(`${platformModifier(process.platform)}+A`)
+    await page.keyboard.press('Backspace')
+    await page.keyboard.type('/deploy')
+    await expect(launcherPopover).toBeVisible()
+    await expect(launcherPopover.getByRole('option', { name: /\$deploy-check/ })).toBeVisible()
+    await page.keyboard.press('Tab')
+    await expect(launcherPopover).toBeHidden()
+    await expect(draftEditor).toContainText('$deploy-check')
   })
 
   test('renders touch-friendly docked completion sheet on a narrow mobile viewport (390x844)', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {

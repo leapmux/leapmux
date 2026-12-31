@@ -109,14 +109,20 @@ func TestAntigravityLoadSlashCommandsNotifyAndDisappearedCommandRefusal(t *testi
 	assert.Equal(t, "review", live[0].Name)
 	require.Len(t, sink.CommandUpdates(), 1)
 
+	slashResp.Store(`{"commands":[{"info":{"name":"review","type":"SLASH_COMMAND_TYPE_SKILL","description":"Review changes","argumentHint":"[branch]","definitionPath":"/repo/.agent/skills/review/SKILL.md"}}]}`)
+	a.loadSlashCommands(t.Context())
+	live, _, rev = a.LiveCommands(t.Context())
+	assert.Equal(t, "[branch]", live[0].ArgumentHint)
+	assert.Equal(t, uint64(2), rev)
+
 	// Command disappears from subsequent GetSlashCommands load.
 	slashResp.Store(`{"commands":[]}`)
 	a.loadSlashCommands(context.Background())
 	live, ready, rev = a.LiveCommands(context.Background())
 	require.True(t, ready)
-	assert.Equal(t, uint64(2), rev)
+	assert.Equal(t, uint64(3), rev)
 	assert.Empty(t, live)
-	require.Len(t, sink.CommandUpdates(), 2)
+	require.Len(t, sink.CommandUpdates(), 3)
 
 	// Sending the disappeared /review command fails cleanly under Option A instead of sending plain text.
 	_, err = a.SendInput(agent.Input{Text: "/review src/"})

@@ -366,15 +366,9 @@ type OutputHandler struct {
 	// inputProcessState refreshes root metadata after process health changes.
 	// It reads current health rather than retaining provider-supplied state.
 	inputProcessState func(agentID string)
-	// onCommandsChanged updates the lock-free steerable-command snapshot and
-	// publishes AgentCommandsRevisionLevel when a live provider updates its catalog.
-	onCommandsChanged func(agentID string, provider leapmuxv1.AgentProvider, commands []agent.CommandEntry)
-	// onRootSinkCreated records the provider for a newly registered root sink so
-	// lock-free steering gates know the provider before the first command push.
-	onRootSinkCreated func(agentID string, provider leapmuxv1.AgentProvider)
-	// commandQueueRefreshes coalesces asynchronous InputQueue.RefreshSnapshot calls
-	// triggered by NotifyCommandsChanged per root agent.
-	commandQueueRefreshes sync.Map // rootAgentID -> *commandQueueRefreshState
+	// Store each catalog under the source lease and publish after release.
+	onCommandsChanged      func(*agentOutputSink, []agent.CommandEntry) uint64
+	publishCommandsChanged func(string, uint64)
 	// untrustedFolder receives each report of a folder that the program of an agent does not
 	// trust. Set via SetUntrustedFolderFunc; nil drops the report.
 	untrustedFolder func(agentID string, provider leapmuxv1.AgentProvider, path string, configuration []string)
@@ -611,16 +605,6 @@ func (h *OutputHandler) SetUntrustedFolderFunc(fn func(agentID string, provider 
 // SetInputProcessStateFunc wires process-readiness publication before output starts.
 func (h *OutputHandler) SetInputProcessStateFunc(fn func(agentID string)) {
 	h.inputProcessState = fn
-}
-
-// SetCommandsChangedFunc wires live provider command-catalog updates before output starts.
-func (h *OutputHandler) SetCommandsChangedFunc(fn func(agentID string, provider leapmuxv1.AgentProvider, commands []agent.CommandEntry)) {
-	h.onCommandsChanged = fn
-}
-
-// SetRootSinkCreatedFunc wires root-sink provider registration before output starts.
-func (h *OutputHandler) SetRootSinkCreatedFunc(fn func(agentID string, provider leapmuxv1.AgentProvider)) {
-	h.onRootSinkCreated = fn
 }
 
 // SetBackgroundWorkFunc wires background-task registry mutations to the input
@@ -1308,9 +1292,6 @@ func (h *OutputHandler) newRootSink(agentID string, agentProvider leapmuxv1.Agen
 	h.enqueueProgressClears(retiredIDs)
 	mutation.Unlock()
 	h.drainProgressClears(retiredIDs)
-	if h.onRootSinkCreated != nil {
-		h.onRootSinkCreated(agentID, agentProvider)
-	}
 	return s, nil
 }
 
@@ -1407,6 +1388,8 @@ func (s *agentOutputSink) detachChildSink(agentID string) *agentOutputSink {
 
 // agentOutputSink supplies every provider-service facet for one agent.
 type agentOutputSink struct {
+	commands          atomic.Pointer[liveAgentCommandsSnapshot]
+	commandRefresh    commandQueueRefreshState
 	restartStatusMu   sync.Mutex
 	restartStatusHeld bool
 	resumeOutput      *agent.ResumeOutput
@@ -2911,22 +2894,28 @@ type commandQueueRefreshState struct {
 // publishes AgentCommandsRevisionLevel, and schedules a coalesced async
 // InputQueue.RefreshSnapshot without blocking the provider's reader goroutine.
 func (s *agentOutputSink) NotifyCommandsChanged(commands []agent.CommandEntry) {
-	if s.root != nil || s.retired.Load() || !s.registeredCurrent() {
+	if s.root != nil || s.h.onCommandsChanged == nil {
 		return
 	}
 	cloned := agent.CloneCommands(commands)
-	if s.h.onCommandsChanged != nil {
-		s.h.onCommandsChanged(s.rootAgentID, s.agentProvider, cloned)
+	source := nativeSessionSource{sink: s, publisher: s}
+	unlock := source.lock()
+	if !s.registeredCurrent() || s.processOutputRetired.Load() {
+		unlock()
+		return
 	}
-	s.h.scheduleCommandQueueRefresh(s.rootAgentID)
+	rev := s.h.onCommandsChanged(s, cloned)
+	unlock()
+	s.h.publishCommandsChanged(s.agentID, rev)
+	s.scheduleCommandQueueRefresh()
 }
 
-func (h *OutputHandler) scheduleCommandQueueRefresh(rootAgentID string) {
+func (s *agentOutputSink) scheduleCommandQueueRefresh() {
+	h, rootAgentID := s.h, s.rootAgentID
 	if h.inputProcessState == nil {
 		return
 	}
-	raw, _ := h.commandQueueRefreshes.LoadOrStore(rootAgentID, &commandQueueRefreshState{})
-	state := raw.(*commandQueueRefreshState)
+	state := &s.commandRefresh
 	state.mu.Lock()
 	if state.running {
 		state.pending = true

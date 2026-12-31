@@ -3,7 +3,7 @@ import type { BrowserAgentDirectory } from './BrowserBindMenu'
 import type { BrowserPickPopoverProps, PickSend } from './BrowserPickPopover'
 import type { AgentTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -22,6 +22,7 @@ import { setCompletionMentionsProviderForTests, setFindFilesRpcForTests } from '
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { deferred, flush } from '~/test-support/async'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { BrowserPickPopover, pickElementLine, pickPopoverPlace, pickSourceLine } from './BrowserPickPopover'
 
 function agent(id: string, title: string): AgentTab {
@@ -111,7 +112,7 @@ function renderPopover(overrides: Partial<BrowserPickPopoverProps> = {}) {
     onDismiss: vi.fn(),
     ...overrides,
   }
-  const result = render(() => <BrowserPickPopover {...props} />)
+  const result = renderWithPreferences(() => <BrowserPickPopover {...props} />)
   return { props, result }
 }
 
@@ -263,7 +264,7 @@ describe('BrowserPickPopover', () => {
   // goes at once, not when the popover closes.
   it('replaces the crop of a new pick, and releases the old one', () => {
     const [current, setCurrent] = createSignal(pick())
-    render(() => (
+    renderWithPreferences(() => (
       <BrowserPickPopover
         pick={current()}
         anchor={() => null}
@@ -457,7 +458,7 @@ describe('BrowserPickPopover', () => {
 
   it('follows the binding until the user chooses an agent', () => {
     const [bound, setBound] = createSignal('a1')
-    render(() => (
+    renderWithPreferences(() => (
       <BrowserPickPopover
         pick={pick()}
         anchor={() => null}
@@ -630,7 +631,7 @@ describe('BrowserPickPopover', () => {
 
   it('disables Send when an explicitly chosen agent leaves the directory', () => {
     const [agents, setAgents] = createSignal([FIX_AUTH, API])
-    render(() => (
+    renderWithPreferences(() => (
       <BrowserPickPopover
         pick={pick()}
         anchor={() => null}

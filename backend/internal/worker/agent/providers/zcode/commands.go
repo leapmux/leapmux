@@ -17,7 +17,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 const (
@@ -28,7 +27,6 @@ const (
 var _ agent.SessionlessCommandProber = zcodeProvider{}
 
 func (zcodeProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	zcodeHome := ""
@@ -54,50 +52,10 @@ func (zcodeProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDi
 			},
 		)
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots,
-			skills.ScanRoot{
-				Dir:         filepath.Join(q.WorkingDir, ".zcode", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			},
-			skills.ScanRoot{
-				Dir:          filepath.Join(q.WorkingDir, ".zcode", "commands"),
-				Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel:  "Project",
-				Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-				FlatMarkdown: true,
-				RepoRoot:     repoRoot,
-			},
-		)
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots,
-				skills.ScanRoot{
-					Dir:         filepath.Join(repoRoot, ".zcode", "skills"),
-					Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel: "Project",
-					Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-					RepoRoot:    repoRoot,
-				},
-				skills.ScanRoot{
-					Dir:          filepath.Join(repoRoot, ".zcode", "commands"),
-					Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel:  "Project",
-					Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-					FlatMarkdown: true,
-					RepoRoot:     repoRoot,
-				},
-			)
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
-	return cfg
+	return agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".zcode", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+		{Dir: filepath.Join(".zcode", "commands"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND, FlatMarkdown: true},
+	}, false)
 }
 
 // ProbeSessionlessCommands queries ZCode's `skills/referenceCatalog` when a ZCode

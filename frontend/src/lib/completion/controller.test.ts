@@ -40,6 +40,8 @@ describe('createCompletionController', () => {
             ctrl.updateMatch({ trigger: 'mention', prefix: '@', query: 'a', from: 0, to: 2 })
             ctrl.updateMatch({ trigger: 'mention', prefix: '@', query: 'ag', from: 0, to: 3 })
 
+            expect(ctrl.activeItem()).toBeUndefined()
+            expect(ctrl.shouldEnterAccept()).toBe(false)
             req2.resolve({
               items: [
                 { id: 'file:new', trigger: 'mention', label: 'agent.ts', insertText: '[agent.ts](leapmux:file/agent.ts) ' },
@@ -72,6 +74,54 @@ describe('createCompletionController', () => {
     })
   })
 
+  it('drops partial and late results when the target changes without a keystroke', async () => {
+    const request = deferred<CompletionSourceResult>()
+    const target = { workerId: 'a', additionalDirs: ['/one'] }
+    const result: CompletionSourceResult = { items: [{ id: 'file', trigger: 'mention', label: 'src', insertText: 'src' }] }
+    const ctrl = createCompletionController({
+      getTarget: () => target,
+      resolve: ({ publishPartial }) => {
+        publishPartial?.(result)
+        return request.promise
+      },
+    })
+    ctrl.updateMatch({ trigger: 'mention', prefix: '@', query: 'src', from: 0, to: 4 })
+    expect(ctrl.shouldEnterAccept()).toBe(true)
+    target.additionalDirs[0] = '/two'
+    expect.soft(ctrl.shouldEnterAccept()).toBe(false)
+    target.workerId = 'b'
+    request.resolve(result)
+    await request.promise
+    expect(ctrl.items()).toEqual([])
+    expect(ctrl.open()).toBe(false)
+    ctrl.dispose()
+  })
+
+  it('allows the best final match to replace an automatic partial selection', async () => {
+    const early = { id: 'run', trigger: 'mention' as const, label: '/run', insertText: '/run' }
+    const file = { ...early, id: 'file', label: 'src/retryInvoice.ts' }
+    const ctrl = createCompletionController({
+      getTarget: () => ({}),
+      resolve: async ({ publishPartial }) => {
+        publishPartial?.({ items: [early] })
+        return { items: [file, early] }
+      },
+    })
+    ctrl.updateMatch({ trigger: 'mention', prefix: '@', query: 'retryInv', from: 0, to: 9 })
+    expect(ctrl.activeItem()).toBe(early)
+    await Promise.resolve()
+    expect(ctrl.activeItem()).toBe(file)
+    ctrl.dispose()
+  })
+
+  it('shares the selected skin tone between mounted inputs', () => {
+    const opts = { resolve: () => ({ items: [] }), getTarget: () => ({}) }
+    const composer = createCompletionController(opts)
+    const side = createCompletionController(opts)
+    side.setSkinTone(3)
+    expect(composer.skinTone()).toBe(3)
+  })
+
   it('keeps Enter passive on emoji/character triggers until arrowed and stays silently closed on zero matches', () => {
     createRoot((dispose) => {
       const ctrl = createCompletionController({
@@ -100,6 +150,8 @@ describe('createCompletionController', () => {
       // Same token stays dismissed until edited/moved.
       ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'la', from: 0, to: 3 })
       expect(ctrl.open()).toBe(false)
+      ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'lau', from: 0, to: 4 })
+      expect(ctrl.open()).toBe(true)
 
       dispose()
     })

@@ -28,7 +28,7 @@ export interface ForkLaunchFieldsProps {
   editorDisabledPlaceholder?: string | undefined
   suppressAutoFocus?: (() => boolean) | undefined
   focusPromptRef?: ((focus: (() => void) | undefined) => void) | undefined
-  writePromptRef?: ((write: ((markdown: string) => void) | undefined) => void) | undefined
+  writePromptRef?: ((write: ((markdown: string) => boolean | void) | undefined, read?: () => string) => void) | undefined
   submitRef?: ((submit: (() => void) | undefined) => void) | undefined
   refreshRef?: ((refresh: (() => Promise<void>) | undefined) => void) | undefined
   onPickerClose?: (() => void) | undefined

@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,6 +11,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/mentions"
 )
 
 func TestShowCommandStructuredOutputAllMentionKinds(t *testing.T) {
@@ -31,7 +33,7 @@ func TestShowCommandStructuredOutputAllMentionKinds(t *testing.T) {
 			wantID:             "ag_01HXYZ",
 			wantWorkerID:       "wk_1",
 			wantCommandSnippet: "leapmux agent get ag_01HXYZ",
-			wantTextSnippets:   []string{"kind:", "agent", "ag_01HXYZ", "wk_1", "leapmux agent messages ag_01HXYZ --tail 20"},
+			wantTextSnippets:   []string{"kind:", "agent", "ag_01HXYZ", "wk_1", "leapmux agent messages ag_01HXYZ --limit 20"},
 		},
 		{
 			name:               "tab",
@@ -217,5 +219,33 @@ func TestShowCommandTextOutput(t *testing.T) {
 	assert.Contains(t, text, "file")
 	assert.Contains(t, text, "src/app.ts")
 	assert.Contains(t, text, "dir: /repo")
-	assert.Contains(t, text, `leapmux file read "src/app.ts"`)
+	assert.Contains(t, text, `leapmux file read /repo/src/app.ts`)
+}
+
+func TestShowSuggestionsUseDeclaredCommands(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ uri, want string }{
+		{"leapmux:browser/page", "leapmux browser snapshot -i --tab page"},
+		{"leapmux:automation/test,worker=w", "leapmux automation get test"},
+		{"leapmux:worktree//repo,worker=w", "leapmux worktree get path:/repo --worker w"},
+		{"leapmux:file/app.ts,dir=/repo", "leapmux file read /repo/app.ts"},
+		{"leapmux:dir/docs,dir=/repo", "leapmux file list /repo/docs"},
+		{"leapmux:agent/ag", "leapmux agent messages ag --limit 20"},
+	} {
+		m, err := mentions.Parse(tc.uri)
+		require.NoError(t, err)
+		lines := suggestedCommandsForMention(m)
+		assert.Contains(t, lines, tc.want)
+		for _, line := range lines {
+			cmd, args, err := NewCommand().Find(strings.Fields(line)[1:])
+			require.NoError(t, err)
+			require.True(t, cmd.Runnable())
+			assert.NoError(t, cmd.ParseFlags(args), line)
+			if cmd.Args != nil {
+				assert.NoError(t, cmd.Args(cmd, cmd.Flags().Args()), line)
+			}
+		}
+	}
+	assert.Empty(t, suggestedCommandsForMention(mentions.Mention{Kind: "skill", ID: "local-project-skill"}))
+	assert.Equal(t, []string{"leapmux file read '/repo/$HOME.md'"}, suggestedCommandsForMention(mentions.Mention{Kind: "file", ID: "$HOME.md", Params: map[string]string{"dir": "/repo"}}))
 }

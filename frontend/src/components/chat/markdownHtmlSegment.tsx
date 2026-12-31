@@ -907,7 +907,8 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         chip.setAttribute(MENTION_UNAVAILABLE_ATTRIBUTE, '')
       else
         chip.removeAttribute(MENTION_UNAVAILABLE_ATTRIBUTE)
-      const canActivate = active && (
+      const canActivate = active && meta?.available !== false
+        && (parsed.mention.kind !== 'branch' || Boolean(parsed.mention.params.dir)) && (
         parsed.mention.kind === 'skill'
         || Boolean(activation)
         || (Boolean(localLinks?.workerId) && (parsed.mention.kind === 'file' || parsed.mention.kind === 'dir'))
@@ -967,7 +968,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       }
       if (target.hasAttribute(MENTION_CHIP_ATTRIBUTE)) {
         const parsed = parseMentionChipElement(target)
-        if (!parsed)
+        if (!parsed || target.getAttribute('role') !== 'button')
           return
         linkTooltip.dismiss()
         const activation = mentionActivation()
@@ -993,6 +994,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         }
         if (localLinks?.workerId && (parsed.mention.kind === 'file' || parsed.mention.kind === 'dir')) {
           localLinks.onActivate(parsed.mention.id, {
+            literalPath: true,
             workingDir: parsed.mention.params.dir || undefined,
           })
         }

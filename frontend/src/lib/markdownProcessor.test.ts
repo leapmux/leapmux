@@ -1642,6 +1642,12 @@ describe('formats beside a letter of a script without spaces in both processors'
 })
 
 describe('leapmux: mention chips', () => {
+  it('preserves linked images and keeps local and fragment links free of nested mention buttons', () => {
+    const html = expectHtmlDoc(renderPlainOrSource('[leapmux:skill/review](./README.md) [leapmux:skill/test](#intro) [![Screenshot](./shot.png)](leapmux:agent/ag_1)'))
+    expect.soft(html).not.toContain('data-leapmux-mention')
+    expect(html).toContain('data-local-image')
+  })
+
   it('converts validated leapmux: Markdown links into mention chip spans with escaped text children', () => {
     const html = expectHtmlDoc(renderPlainOrSource('Inspect [ChatInput.tsx](leapmux:file/src/ChatInput.tsx,worker=wk_1) and [Agent <script>](leapmux:agent/ag_1).'))
     expect(html).toContain('class="leapmux-mention-chip"')

@@ -68,6 +68,7 @@ export function renderInlineAnnotationSlot<T extends SelectionCommentTarget>(opt
         <Show when={opts.composerSlot() === opts.slotName ? opts.activeComposer() : undefined}>
           {active => (
             <InlineNewCommentCard
+              workerId={opts.workerId()}
               target={active().target}
               value={active().value()}
               onChange={active().onChange}

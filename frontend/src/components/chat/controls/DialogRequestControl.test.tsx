@@ -1,7 +1,7 @@
 import type { DialogPrompt } from '../model/controlPrompt'
 import type { ControlDecisionSender } from './types'
 import type { ControlRequest } from '~/stores/control.store'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { showWarnToast } from '~/components/common/Toast'
 import { DialogAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
@@ -9,6 +9,7 @@ import { setCompletionMentionsProviderForTests, setFindFilesRpcForTests } from '
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { testControlRequest } from '~/test-support/controlRequests'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { ControlRequestActions } from '../ControlRequestBanner'
 import { DialogRequestActions, DialogRequestContent, dialogTimeoutHint } from './DialogRequestControl'
 import { createControlAnswerState } from './types'
@@ -68,9 +69,10 @@ function sent(onDecide: ReturnType<typeof vi.fn<ControlDecisionSender>>): Array<
 /** The actions of one dialog, with a sender that records each decision. */
 function renderActions(dialog: DialogPrompt, answerState = createControlAnswerState()) {
   const onDecide = vi.fn<ControlDecisionSender>(async () => 'answered')
-  const view = render(() => (
+  const view = renderWithPreferences(() => (
     <DialogRequestActions
       request={request}
+      completionTarget={{ workerId: 'w1', workingDir: '/repo' }}
       dialog={dialog}
       answerState={answerState}
       onDecide={onDecide}
@@ -83,7 +85,7 @@ function renderActions(dialog: DialogPrompt, answerState = createControlAnswerSt
 
 /** The content half of one dialog. */
 function renderContent(dialog: DialogPrompt) {
-  return render(() => <DialogRequestContent request={request} answerState={createControlAnswerState()} dialog={dialog} />)
+  return renderWithPreferences(() => <DialogRequestContent completionTarget={{ workerId: 'w1', workingDir: '/repo' }} request={request} answerState={createControlAnswerState()} dialog={dialog} />)
 }
 
 describe('DialogRequestContent', () => {
@@ -212,7 +214,7 @@ describe('DialogRequestActions', () => {
   it('sends the text that the reader typed into the editor of the content half', async () => {
     const dialog: DialogPrompt = { title: 'Commit message', prefill: 'fix: ', variant: 'editor' }
     const answerState = createControlAnswerState()
-    const content = render(() => <DialogRequestContent request={request} answerState={answerState} dialog={dialog} />)
+    const content = renderWithPreferences(() => <DialogRequestContent request={request} answerState={answerState} dialog={dialog} />)
     const editor = content.getByTestId('dialog-editor') as HTMLTextAreaElement
     expect(editor.value).toBe('fix: ')
     fireEvent.input(editor, {
@@ -277,7 +279,7 @@ describe('DialogRequestActions', () => {
       throw failure
     })
     vi.mocked(showWarnToast).mockClear()
-    const { getByTestId } = render(() => (
+    const { getByTestId } = renderWithPreferences(() => (
       <DialogRequestActions
         request={request}
         dialog={{ title: 'Branch name', variant: 'input' }}
@@ -297,7 +299,7 @@ describe('ControlRequestActions', () => {
   // own field and buttons whatever the provider is.
   it('draws the dialog\'s own field and sends its decision for any provider', async () => {
     const onDecide = vi.fn<ControlDecisionSender>(async () => 'answered')
-    const { getByTestId } = render(() => (
+    const { getByTestId } = renderWithPreferences(() => (
       <ControlRequestActions
         request={request}
         controlSurface={{
@@ -462,6 +464,11 @@ describe('a secret dialog', () => {
       input.setSelectionRange(8, 8)
       fireEvent.input(input)
       expect(input.value).toBe('·')
+      input.value = '@file:'
+      input.setSelectionRange(6, 6)
+      fireEvent.input(input)
+      await vi.waitFor(() => expect(findFilesRpc).toHaveBeenCalledWith('w1', expect.objectContaining({ rootPath: '/repo' }), expect.anything()))
+      expect(listCommandsRpc).toHaveBeenCalledWith('w1', expect.objectContaining({ target: { case: 'agentId', value: 'agent-1' } }))
       inputView.unmount()
 
       // 3. Non-secret `editor` variant supports `@`, `:`, `&` and blocks `/`.

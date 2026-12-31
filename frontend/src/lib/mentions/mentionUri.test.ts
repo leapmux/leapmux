@@ -5,8 +5,10 @@ import { MENTION_MAX_LABEL_LENGTH, MENTION_MAX_URI_LENGTH } from '~/generated/co
 import {
   formatLeapMuxMentionHref,
   formatMentionMarkdown,
+  formatPathMentionMarkdown,
   parseLeapMuxMentionHref,
   sanitizeMentionLabel,
+  scanBareMentionUris,
 } from './mentionUri'
 
 interface ConformanceFixture {
@@ -73,6 +75,14 @@ describe('mentionUri helpers and bounds', () => {
     expect(formatMentionMarkdown('agent', 'ag_1', 'Worker 1', { worker: 'wk_1' }, { inCommandArgs: true })).toBe(
       'leapmux:agent/ag_1,worker=wk_1',
     )
+  })
+
+  it('keeps dots that belong to bare addresses and preserves unusual POSIX names as text', () => {
+    const raw = formatLeapMuxMentionHref('file', 'notes.')
+    expect.soft(scanBareMentionUris(raw)[0]?.parsed.id).toBe('notes.')
+    expect.soft(formatPathMentionMarkdown('file', 'a\\b', '/home/a\\b')).toBe('@a\\b')
+    const longName = '界'.repeat(70)
+    expect(formatPathMentionMarkdown('file', longName, `/${longName}`)).toBe(`@${longName}`)
   })
 
   it('enforces max URI and label lengths', () => {

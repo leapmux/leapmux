@@ -40,6 +40,10 @@ func TestCodexSkillTriggersFormattingAndSteeringGate(t *testing.T) {
 
 	assert.True(t, p.IsCommandText("$deploy-app prod", nil))
 	assert.False(t, p.IsCommandText("$100 budget", nil))
+	assert.False(t, p.IsCommandText("$€", nil))
+	assert.False(t, p.IsCommandText("$HOME is wrong", nil))
+	assert.True(t, p.IsCommandText("$HOME", []string{"HOME"}))
+	assert.True(t, p.IsCommandText("$日本語", nil))
 	assert.False(t, p.CanSteerCommand("$deploy-app prod", nil))
 	assert.False(t, p.CanSteerCommand("/compact", nil))
 	assert.True(t, p.CanSteerCommand("use $deploy-app after tests", nil))
@@ -54,7 +58,9 @@ func TestCodexSkillTriggersFormattingAndSteeringGate(t *testing.T) {
 		}]
 	}`))
 	require.NoError(t, err)
-	require.Len(t, parsed, 1)
+	require.Len(t, parsed, 2)
+	assert.False(t, parsed[1].UserInvocable)
+	assert.Equal(t, "$disabled-skill ", parsed[1].LeadingText)
 	assert.Equal(t, "review-pr", parsed[0].Name)
 	assert.Equal(t, "$review-pr ", parsed[0].LeadingText)
 	assert.Equal(t, "$review-pr", parsed[0].InlineText)

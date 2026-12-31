@@ -29,7 +29,7 @@ import {
   MARKDOWN_LINE_END_ATTRIBUTE,
   MARKDOWN_LINE_START_ATTRIBUTE,
 } from './linkFragments'
-import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
+import { isLocalLinkHref, LOCAL_IMAGE_ATTRIBUTE, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
 import {
   CAROUSEL_MAX_DEPTH,
@@ -726,7 +726,8 @@ function rehypeMarkdownLinks() {
       if (node.tagName !== 'a')
         return undefined
       const href = node.properties?.href
-      if (typeof href === 'string' && href.startsWith(MENTION_SCHEME)) {
+      if (typeof href === 'string' && href.startsWith(MENTION_SCHEME)
+        && !node.children.some(child => child.type === 'element' && (child.tagName === 'img' || child.properties[LOCAL_IMAGE_ATTRIBUTE] !== undefined))) {
         const parsed = parseLeapMuxMentionHref(href)
         let canonical: string | null = null
         if (parsed) {
@@ -803,6 +804,8 @@ function rehypeMarkdownLinks() {
           if (
             isHighlightedPre(child)
             || BARE_MENTION_SKIP_TAGS.has(child.tagName)
+            || child.properties[LOCAL_LINK_ATTRIBUTE] !== undefined
+            || child.properties[FRAGMENT_LINK_ATTRIBUTE] !== undefined
             || child.properties?.[MENTION_CHIP_ATTRIBUTE] !== undefined
           ) {
             continue

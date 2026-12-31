@@ -101,6 +101,14 @@ describe('detectCompletionTrigger', () => {
     })
   })
 
+  it('replaces the whole token and recognizes arguments by invocation syntax', () => {
+    const opts = { enabledTriggers: ALL_TRIGGERS, triggerPrefixes: ['/', '$'] }
+    expect.soft(detectCompletionTrigger('@file:con', { ...opts, afterCaret: 'fig and more' })?.to).toBe(12)
+    expect.soft(detectCompletionTrigger('/etc/hosts @file:a', opts)?.inCommandArgs).toBe(false)
+    expect.soft(detectCompletionTrigger('$review @file:a', opts)?.inCommandArgs).toBe(true)
+    expect(detectCompletionTrigger('&#X2192', opts)?.query).toBe('#X2192')
+  })
+
   it('does not trigger leading / when not at document start', () => {
     expect(detectCompletionTrigger('/review', {
       enabledTriggers: ALL_TRIGGERS,

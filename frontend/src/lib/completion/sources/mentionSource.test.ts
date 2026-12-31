@@ -58,6 +58,39 @@ describe('mentionSource', () => {
     expect(offlineRes.statusNote).toBe('dev-box is offline')
   })
 
+  it('preserves the selected directory in links, menu identities and command arguments', async () => {
+    setFindFilesRpcForTests(async () => create(FindFilesResponseSchema, {
+      entries: [0, 1].map(rootIndex => create(FoundFileEntrySchema, { path: 'README.md', rootIndex })),
+    }))
+    const target = { workerId: 'wk', workingDir: '/app', additionalDirs: ['/lib'] }
+    const token = { trigger: 'mention', scope: 'file', prefix: '@', query: '', from: 0, to: 6 } as const
+    const { items } = await resolveMentionCompletions(token, target, { category: 'all' })
+    expect.soft(new Set(items.map(item => item.id)).size).toBe(2)
+    expect.soft(items[1]?.insertMention?.href).toContain('dir=/lib')
+    expect.soft(items[1]?.insertMention?.id).toBe('README.md')
+    const args = await resolveMentionCompletions({ ...token, inCommandArgs: true }, target, { category: 'all' })
+    expect(args.items.map(item => item.insertText)).toEqual(['README.md ', '/lib/README.md '])
+  })
+
+  it('omits an unrepresentable candidate without losing adjacent mentions', async () => {
+    setCompletionMentionsProviderForTests(() => [
+      { kind: 'branch', id: 'main', label: 'main', params: { dir: 'C:\\repo' } },
+      { kind: 'file', id: '界'.repeat(100), label: 'long' },
+      { kind: 'role', id: 'dev', label: 'developer' },
+    ])
+    const res = await resolveMentionCompletions({ trigger: 'mention', prefix: '@', from: 0, to: 1, query: '' }, {}, { category: 'all' })
+    expect(res.items.map(i => i.label)).toEqual(['developer', 'main'])
+    expect(res.items[1]?.insertMention?.href).toContain('dir=C:/repo')
+  })
+
+  it('publishes local mentions before the remote request resolves', async () => {
+    setCompletionMentionsProviderForTests(() => [{ kind: 'role', id: 'dev', label: 'Developer' }])
+    const publishPartial = vi.fn()
+    const result = resolveMentionCompletions({ trigger: 'mention', prefix: '@', from: 0, to: 1, query: '' }, { workerId: 'w', workingDir: '/src', workerOnline: false }, { category: 'all', publishPartial })
+    expect(publishPartial).toHaveBeenCalledWith(expect.objectContaining({ items: [expect.objectContaining({ label: 'Developer' })] }))
+    await result
+  })
+
   it('debounces rapid FindFiles queries so aborted keystrokes coalesce into a single RPC', async () => {
     vi.useFakeTimers()
     const rpc = vi.fn(async (_workerId: string, req: { query: string }) => create(FindFilesResponseSchema, {

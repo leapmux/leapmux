@@ -93,3 +93,13 @@ func TestClaudeDiscoveryIncludesConfigDirSkillsAndFlatCommands(t *testing.T) {
 	assert.Contains(t, names, "audit")
 	assert.Contains(t, names, "release")
 }
+
+func TestClaudeOptionalCommandMetadata(t *testing.T) {
+	t.Parallel()
+	a := &Agent{}
+	a.observeInitializeCommands(json.RawMessage(`[{"name":"goal"}]`), nil)
+	a.observeChangedCommands([]byte(`{"subtype":"commands_changed","commands":[{"name":"deploy","plugin":{"name":"ops"}}]}`))
+	live, _, _ := a.LiveCommands(t.Context())
+	require.Len(t, live, 1)
+	assert.Equal(t, "deploy", live[0].Name)
+}

@@ -20,7 +20,9 @@ import Terminal from 'lucide-solid/icons/terminal'
 import Zap from 'lucide-solid/icons/zap'
 import { createEffect, For, onCleanup, Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
+import { Tooltip } from '~/components/common/Tooltip'
 import { calcPopoverPosition, readViewportRect } from '~/lib/popoverPosition'
+import { subscribeVisualViewport } from '~/lib/visualViewport'
 import * as styles from './CompletionPopover.css'
 
 const MENTION_CATEGORIES: readonly { key: MentionCategoryFilter, label: string }[] = [
@@ -121,19 +123,23 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
       // Fallback for happy-dom/jsdom environments without Popover API.
     }
 
-    const rect = props.anchorRect()
-    if (rect) {
-      const pos = calcPopoverPosition(rect, el, {
-        placement: props.placement === 'above' ? 'above' : 'auto',
-        offset: 6,
-      })
-      const viewport = readViewportRect()
-      const viewportWidth = viewport.right - viewport.left
-      el.style.left = viewportWidth > 0 && viewportWidth <= NARROW_VIEWPORT_MAX_PX
-        ? ''
-        : `${Math.round(pos.left)}px`
-      el.style.top = `${Math.round(pos.top)}px`
+    const position = () => {
+      const rect = props.anchorRect()
+      if (rect) {
+        const pos = calcPopoverPosition(rect, el, {
+          placement: props.placement === 'above' ? 'above' : 'auto',
+          offset: 6,
+        })
+        const viewport = readViewportRect()
+        const viewportWidth = viewport.right - viewport.left
+        el.style.left = viewportWidth > 0 && viewportWidth <= NARROW_VIEWPORT_MAX_PX
+          ? ''
+          : `${Math.round(pos.left)}px`
+        el.style.top = `${Math.round(pos.top)}px`
+      }
     }
+    position()
+    onCleanup(subscribeVisualViewport(position))
   })
 
   // Keep the highlighted option scrolled into view when navigating via keyboard.
@@ -191,7 +197,7 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
     >
       <Show when={isOpen()}>
         <Show when={showCategoryBar()}>
-          <div class={styles.categoryBar} role="tablist" aria-label="Mention categories">
+          <div class={styles.categoryBar} role="tablist" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" aria-label="Mention categories">
             <For each={MENTION_CATEGORIES}>
               {cat => (
                 <button
@@ -224,54 +230,56 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
               {(item, idx) => {
                 const isActive = () => idx() === props.controller.activeIndex()
                 return (
-                  <button
-                    type="button"
-                    id={`${props.listboxId}-opt-${idx()}`}
-                    role="option"
-                    aria-selected={isActive()}
-                    aria-disabled={item.disabled ? 'true' : undefined}
-                    disabled={item.disabled}
-                    data-testid="completion-option"
-                    data-completion-id={item.id}
-                    class={styles.row}
-                    classList={{ [styles.rowActive]: isActive() }}
-                    onMouseDown={e => e.preventDefault()}
-                    onPointerMove={(e) => {
-                      if (lastPointerX === undefined || lastPointerY === undefined) {
+                  <Tooltip text={item.command?.sourcePath || undefined}>
+                    <button
+                      type="button"
+                      id={`${props.listboxId}-opt-${idx()}`}
+                      role="option"
+                      aria-selected={isActive()}
+                      aria-disabled={item.disabled ? 'true' : undefined}
+                      disabled={item.disabled}
+                      data-testid="completion-option"
+                      data-completion-id={item.id}
+                      class={styles.row}
+                      classList={{ [styles.rowActive]: isActive() }}
+                      onMouseDown={e => e.preventDefault()}
+                      onPointerMove={(e) => {
+                        if (lastPointerX === undefined || lastPointerY === undefined) {
+                          lastPointerX = e.clientX
+                          lastPointerY = e.clientY
+                          return
+                        }
+                        const dx = Math.abs(e.clientX - lastPointerX)
+                        const dy = Math.abs(e.clientY - lastPointerY)
+                        if (dx < POINTER_MOVE_THRESHOLD_PX && dy < POINTER_MOVE_THRESHOLD_PX)
+                          return
                         lastPointerX = e.clientX
                         lastPointerY = e.clientY
-                        return
-                      }
-                      const dx = Math.abs(e.clientX - lastPointerX)
-                      const dy = Math.abs(e.clientY - lastPointerY)
-                      if (dx < POINTER_MOVE_THRESHOLD_PX && dy < POINTER_MOVE_THRESHOLD_PX)
-                        return
-                      lastPointerX = e.clientX
-                      lastPointerY = e.clientY
-                      if (!item.disabled && !isActive())
-                        props.controller.setActiveIndex(idx(), false)
-                    }}
-                    onClick={() => {
-                      if (!item.disabled)
-                        props.onAccept(item)
-                    }}
-                  >
-                    {renderItemIcon(item)}
-                    <span class={styles.rowBody}>
-                      <span class={styles.rowLabel}>{item.label}</span>
-                      <Show when={item.disabledReason || item.detail}>
-                        <span class={styles.rowDetail}>{item.disabledReason || item.detail}</span>
-                      </Show>
-                    </span>
-                    <Show when={item.badge}>
-                      <span
-                        class={styles.rowBadge}
-                        classList={{ [styles.rowBadgeActive]: isActive() }}
-                      >
-                        {item.badge}
+                        if (!item.disabled && !isActive())
+                          props.controller.setActiveIndex(idx(), false)
+                      }}
+                      onClick={() => {
+                        if (!item.disabled)
+                          props.onAccept(item)
+                      }}
+                    >
+                      {renderItemIcon(item)}
+                      <span class={styles.rowBody}>
+                        <span class={styles.rowLabel}>{item.label}</span>
+                        <Show when={item.disabledReason || item.detail}>
+                          <span class={styles.rowDetail}>{item.disabledReason || item.detail}</span>
+                        </Show>
                       </span>
-                    </Show>
-                  </button>
+                      <Show when={item.badge}>
+                        <span
+                          class={styles.rowBadge}
+                          classList={{ [styles.rowBadgeActive]: isActive() }}
+                        >
+                          {item.badge}
+                        </span>
+                      </Show>
+                    </button>
+                  </Tooltip>
                 )
               }}
             </For>
@@ -284,7 +292,7 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
               <span class={styles.statusText}>{footerStatusText()}</span>
             </Show>
             <Show when={showSkinTonePicker()}>
-              <div class={styles.skinToneGroup} role="group" aria-label="Emoji skin tone">
+              <div class={styles.skinToneGroup} role="group" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" aria-label="Emoji skin tone">
                 <For each={SKIN_TONE_SAMPLES}>
                   {(sample, toneIdx) => (
                     <button

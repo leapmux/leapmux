@@ -24,6 +24,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
+import { resolveMentionCompletions } from '~/lib/completion/sources/mentionSource'
 import * as systemInfo from '~/lib/systemInfo'
 import { artifactListPage } from '~/test-support/artifactListPage'
 import { deferred, settle } from '~/test-support/async'
@@ -1458,6 +1459,8 @@ describe('ArtifactsSection', () => {
     expect(await screen.findByText('Design Docs')).toBeInTheDocument()
     const trigger = screen.getByRole('button', { name: 'Actions for Design Docs' })
     fireEvent.click(trigger)
+    const matches = await resolveMentionCompletions({ trigger: 'mention', prefix: '@', query: 'design', scope: 'artifact', from: 0, to: 16 }, {}, { category: 'all' })
+    expect(matches.items[0]?.insertMention?.href).toBe('leapmux:artifact-group/grp_1,worker=wk_1')
     const mentionBtn = screen.getByTestId('artifact-mention-button')
     fireEvent.click(mentionBtn)
     expect(insert).toHaveBeenCalledExactlyOnceWith('[Design Docs](leapmux:artifact-group/grp_1,worker=wk_1)', 'inline')

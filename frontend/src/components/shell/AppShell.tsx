@@ -155,7 +155,7 @@ import { canNotifyOnTabCompletion, canParentTab, getLayoutBridge, ordinaryTabRec
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setPendingWorkspaceTitle, setWorkspaceTitle } from '~/lib/pageTitle'
-import { flavorFromOs } from '~/lib/paths'
+import { flavorFromOs, relativeUnder } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
@@ -175,7 +175,6 @@ import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib
 import { isLocalWorker } from '~/lib/workerLocality'
 import { filterWorkspaces } from '~/lib/workspaceSort'
 import { workspaceTitleText } from '~/lib/workspaceTitle'
-import { accountStore } from '~/stores/accountStore.store'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -199,7 +198,7 @@ import { endFocusRequest, endFocusRequestOfOtherTab, keepsFocusElsewhere, reques
 import { createLayoutStore, getAllTileIds, useLayoutFocusSweep } from '~/stores/layout.store'
 import { createMemoryStore, provideMemory } from '~/stores/memory.store'
 import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/quakeTerminal.store'
-import { focusedRepoKeyFromTab, gitStatusProbePath, repoGitView, repoKey, repoKeyFromTab } from '~/stores/repoGit'
+import { focusedRepoKeyFromTab, gitStatusProbePath, repoGitView, repoKey, repoKeyFromTab, repoKeyParts } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { reviewBaseOf } from '~/stores/reviewBases'
 import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/stores/reviewMarks.store'
@@ -229,7 +228,7 @@ import { AgentTabHoverProvider } from './AgentTabHoverProvider'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
-import { paletteContent, skillTargetToCompletionContext } from './commandPalette'
+import { agentCommandsToPaletteSkills, paletteContent, skillTargetToCompletionContext } from './commandPalette'
 import { createSearchController } from './createSearchController'
 import { createWorkerReconnect } from './createWorkerReconnect'
 import { CustomTitlebar } from './CustomTitlebar'
@@ -1697,11 +1696,20 @@ export const AppShell: Component = () => {
         available: true,
       }
     },
-    insertSkillIntoComposer: (_skillName, leadingText) => {
-      const tab = activeTab()
-      if (tab && isAgentTab(tab)) {
-        prependToAgentEditor(tab.id, leadingText)
+    insertSkillIntoComposer: (name) => {
+      const { initial } = resolvePaletteSkillTargets()
+      if (initial?.kind !== 'active-agent') {
+        showInfoToast('Select an agent tab to insert the skill.')
+        return
       }
+      void loadAgentCommands(skillTargetToCompletionContext(initial)).then(({ commands }) => {
+        const skill = agentCommandsToPaletteSkills(commands).find(item => item.command.name === name)
+        if (!skill || skill.disabled || activeTab()?.id !== initial.agentId) {
+          showInfoToast('This skill is unavailable in the active composer.')
+          return
+        }
+        handlePreparePaletteSkill(skill, initial)
+      }).catch((err: unknown) => showWarnToast('Could not load the skills for this agent.', err))
     },
   })
   // oxlint-disable-next-line solid/reactivity -- module-level provider callback read inside completion resolution
@@ -1709,6 +1717,12 @@ export const AppShell: Component = () => {
     const out: CompletionMentionEntity[] = []
     const activeWsId = workspace.activeWorkspaceId()
     for (const tab of allLiveTabs()) {
+      if (tab.type === TabType.ARTIFACT && tab.artifactAddress?.ref) {
+        const { artifactId, revisionId } = tab.artifactAddress.ref
+        out.push({ kind: 'artifact', id: artifactId, label: tabDisplayLabel(tab), workerId: tab.workerId, params: { rev: revisionId } })
+      }
+      if (tab.type === TabType.ARTIFACT_GROUP && tab.artifactGroupAddress?.ref)
+        out.push({ kind: 'artifact-group', id: tab.artifactGroupAddress.ref.groupId, label: tabDisplayLabel(tab), workerId: tab.workerId })
       const kind = tab.type === TabType.AGENT
         ? 'agent'
         : tab.type === TabType.TERMINAL
@@ -2983,12 +2997,14 @@ export const AppShell: Component = () => {
       isWorkerOnline: workerId => isWorkerKnownOnline(workerSection.workers(), workerId),
       workerName: workerNameOf,
       firstOnlineWorkerId: () => workerSection.workers().find(w => w.online)?.id,
-      defaultProvider: () => accountStore.launchDefaultForNewTab()?.provider,
-      focusedCheckoutDir: () => {
-        const checkout = repoGitStore.focusedKey()
-        return checkout
-          ? (repoGitStore.branches.get(checkout)?.repoRoot || repoGitStore.get(checkout)?.toplevel)
-          : undefined
+      defaultProvider: id => agentOps.resolvePreferredProvider(id) ?? undefined,
+      hasPendingControlRequests: id => controlStore.getRequests(id).length > 0,
+      focusedCheckout: () => {
+        const key = repoGitStore.focusedKey()
+        if (!key)
+          return undefined
+        const { workerId, path } = repoKeyParts(key)
+        return { workerId, workingDir: repoGitStore.get(key)?.toplevel || path }
       },
       getEditorRef,
     })
@@ -3056,13 +3072,14 @@ export const AppShell: Component = () => {
       return
     const skillTargets = resolvePaletteSkillTargets()
     const cachedSkills = skillTargets.initial
-      ? peekCachedAgentCommands(skillTargetToCompletionContext(skillTargets.initial))?.commands
+      ? peekCachedAgentCommands(skillTargetToCompletionContext(skillTargets.initial))
       : undefined
     commandPaletteDialog.open({
       doubleTapShift: preferences.doubleTapShiftCommandPalette(),
       initialSkillTarget: skillTargets.initial,
       availableSkillTargets: skillTargets.available,
-      initialSkills: cachedSkills,
+      initialSkills: cachedSkills?.commands,
+      initialSkillOrigin: cachedSkills?.origin,
       canFastPathRunSkill: canFastPathRunPaletteSkill,
       onPrepareSkill: handlePreparePaletteSkill,
       onRunSkill: handleRunPaletteSkill,
@@ -3682,7 +3699,22 @@ export const AppShell: Component = () => {
       else
         void tabOps.handleFileOpen(path, undefined, at, target)
     },
-    revealDirectory: ({ path, canonicalPath }) => {
+    revealDirectory: ({ workerId, path, canonicalPath }) => {
+      const flavor = flavorFromOs(workerInfoStore.getOs(workerId))
+      const contains = (root: string) => relativeUnder(path, root, flavor) !== null
+      if (filesContext().workerId !== workerId || !contains(filesContext().workingDir)) {
+        const tab = allLiveTabs().find(t => t.workerId === workerId && (
+          (t.workingDir && contains(t.workingDir)) || (t.type === TabType.AGENT && t.additionalDirs?.some(contains))
+        ))
+        if (!tab) {
+          showWarnToast('Open a tab in this folder on the selected Worker first.')
+          return
+        }
+        pins.stopInspecting()
+        revealTab(tab, { focusElsewhere: true })
+        if (tab.type === TabType.AGENT)
+          tabMetadata.patch(tab.id, { inspectedRoot: tab.additionalDirs?.find(contains) ?? tab.workingDir ?? '' })
+      }
       archivedPreviewDialog.close()
       showFilesSection(() => {
         setFileTreePath(path)

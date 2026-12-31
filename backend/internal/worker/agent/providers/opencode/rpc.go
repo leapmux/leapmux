@@ -230,8 +230,8 @@ type openCodeCommandDescriptor struct {
 }
 
 func (r openCodeRPC) listCommands(ctx context.Context) ([]openCodeCommandDescriptor, bool, error) {
-	var list []openCodeCommandDescriptor
-	if err := r.call(ctx, http.MethodGet, "/api/command", nil, &list); err != nil {
+	list, err := openCodeData[[]openCodeCommandDescriptor](ctx, r, http.MethodGet, "/api/command", nil)
+	if err != nil {
 		var statusErr *providerkit.HTTPStatusError
 		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
 			return nil, false, nil
@@ -242,8 +242,8 @@ func (r openCodeRPC) listCommands(ctx context.Context) ([]openCodeCommandDescrip
 }
 
 func (r openCodeRPC) listSkills(ctx context.Context) ([]openCodeCommandDescriptor, bool, error) {
-	var list []openCodeCommandDescriptor
-	if err := r.call(ctx, http.MethodGet, "/api/skill", nil, &list); err != nil {
+	list, err := openCodeData[[]openCodeCommandDescriptor](ctx, r, http.MethodGet, "/api/skill", nil)
+	if err != nil {
 		var statusErr *providerkit.HTTPStatusError
 		if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusNotFound {
 			return nil, false, nil

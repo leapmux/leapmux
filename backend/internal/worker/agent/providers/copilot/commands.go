@@ -15,13 +15,11 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 var _ agent.LiveCommandCatalog = (*Agent)(nil)
 
 func (copilotProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	copilotHome := ""
@@ -38,48 +36,10 @@ func (copilotProvider) CommandDiscoveryConfig(_ context.Context, q agent.Command
 			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
 		})
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots,
-			skills.ScanRoot{
-				Dir:         filepath.Join(q.WorkingDir, ".github", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			},
-			skills.ScanRoot{
-				Dir:         filepath.Join(q.WorkingDir, ".copilot", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			},
-		)
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots,
-				skills.ScanRoot{
-					Dir:         filepath.Join(repoRoot, ".github", "skills"),
-					Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel: "Project",
-					Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-					RepoRoot:    repoRoot,
-				},
-				skills.ScanRoot{
-					Dir:         filepath.Join(repoRoot, ".copilot", "skills"),
-					Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel: "Project",
-					Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-					RepoRoot:    repoRoot,
-				},
-			)
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
-	return cfg
+	return agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".github", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+		{Dir: filepath.Join(".copilot", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+	}, false)
 }
 
 func (a *Agent) refreshNativeCommandsInBackground() {
@@ -108,12 +68,20 @@ func (a *Agent) refreshNativeCommands() {
 
 	if raw, err := a.requestNativeSession("commands.list", nil); err == nil {
 		loadedAny = true
-		for _, entry := range parseCopilotCommandsList(raw) {
-			entries = append(entries, entry)
+		entries = mergeUniqueCopilotEntries(nil, parseCopilotCommandsList(raw))
+		for _, entry := range entries {
 			invocable[entry.Name] = entry
-			for _, alias := range entry.Aliases {
-				invocable[alias] = entry
+		}
+		for i, entry := range entries {
+			var aliases []string
+			for _, rawAlias := range entry.Aliases {
+				alias := strings.TrimPrefix(strings.TrimSpace(rawAlias), "/")
+				if _, taken := invocable[alias]; alias != "" && !taken {
+					aliases = append(aliases, alias)
+					invocable[alias] = entry
+				}
 			}
+			entries[i].Aliases = aliases
 		}
 	} else {
 		slog.Debug("copilot session.commands.list unavailable", "agent_id", a.AgentID(), "error", err)
@@ -121,7 +89,7 @@ func (a *Agent) refreshNativeCommands() {
 
 	if raw, err := a.requestNativeSession("skills.list", nil); err == nil {
 		loadedAny = true
-		entries = append(entries, parseCopilotSkillsList(raw)...)
+		entries = mergeUniqueCopilotEntries(entries, parseCopilotSkillsList(raw))
 	} else {
 		slog.Debug("copilot session.skills.list unavailable", "agent_id", a.AgentID(), "error", err)
 	}
@@ -151,7 +119,7 @@ func (a *Agent) replaceLiveCommands(entries []agent.CommandEntry, invocable map[
 	for name := range invocable {
 		a.seenCommands[name] = struct{}{}
 	}
-	changed := !a.liveCommandsReady || !copilotCommandsEqual(a.liveCommands, entries)
+	changed := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, entries)
 	a.liveCommands = agent.CloneCommands(entries)
 	a.invokeCommands = invocable
 	a.liveCommandsReady = true
@@ -214,6 +182,15 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 	if args != "" {
 		payload["arguments"] = args
 	}
+	var capture *copilotReplyCapture
+	if !steering {
+		capture = a.beginNativeReplyCapture(sessionID)
+		defer func() {
+			if capture != nil {
+				a.discardNativeReplyCapture(capture)
+			}
+		}()
+	}
 	raw, err := a.requestNativeSession("commands.invoke", payload)
 	if err != nil {
 		err = providerkit.ClassifyJSONRPCDeliveryError("session.commands.invoke", err)
@@ -227,9 +204,9 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 		StartsTurn *bool  `json:"startsTurn"`
 		MessageID  string `json:"messageId"`
 	}
-	_ = json.Unmarshal(raw, &resp)
-
-	startsTurn := resp.StartsTurn != nil && *resp.StartsTurn
+	if json.Unmarshal(raw, &resp) != nil || resp.StartsTurn == nil || (*resp.StartsTurn && (resp.MessageID == "" || steering)) {
+		return true, agent.NativeInputReceipt{}, fmt.Errorf("%w: Copilot did not confirm the command outcome", agent.ErrDeliveryUncertain)
+	}
 	if steering {
 		// During an active turn, leave a.active and turn state untouched and signal
 		// synchronous completion so inputqueue accepts without stranding in AWAITING_ECHO.
@@ -240,7 +217,7 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 		}, nil
 	}
 
-	if !startsTurn {
+	if !*resp.StartsTurn {
 		a.rejectNativeInput(revision)
 		return true, agent.NativeInputReceipt{
 			SessionID:            sessionID,
@@ -249,10 +226,9 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 		}, nil
 	}
 
-	return true, agent.NativeInputReceipt{
-		SessionID: sessionID,
-		InputID:   resp.MessageID,
-	}, nil
+	receipt := a.acceptNativeReplyCapture(capture, resp.MessageID)
+	capture = nil
+	return true, receipt, nil
 }
 
 func parseCopilotCommandsList(raw json.RawMessage) []agent.CommandEntry {
@@ -367,23 +343,4 @@ func mergeUniqueCopilotEntries(base, extra []agent.CommandEntry) []agent.Command
 		out = append(out, e)
 	}
 	return out
-}
-
-func copilotCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].ArgumentHint != b[i].ArgumentHint ||
-			a[i].Kind != b[i].Kind ||
-			a[i].Source != b[i].Source ||
-			a[i].Steerable != b[i].Steerable ||
-			a[i].UserInvocable != b[i].UserInvocable ||
-			!slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
 }

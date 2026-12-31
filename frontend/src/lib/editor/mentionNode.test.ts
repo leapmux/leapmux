@@ -4,6 +4,7 @@ import { DOMParser } from '@milkdown/prose/model'
 import { NodeSelection, TextSelection } from '@milkdown/prose/state'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readDraftFromEditor } from '~/components/chat/markdownEditor/draftManagement'
+import { insertMentionOrTextAt } from '~/components/chat/markdownEditor/editorRefHandlers'
 import { buildEditor, computeDocStats } from '~/components/chat/markdownEditor/editorSetup'
 import { MENTION_CHIP_ICON_ATTRIBUTE } from '~/components/chat/markdownMentionChips'
 import { flushStorageWrites } from '~/lib/browserStorage'
@@ -59,6 +60,19 @@ async function createTestEditor(
 describe('mentionNode (Milkdown atomic inline node)', () => {
   afterEach(() => {
     document.body.innerHTML = ''
+  })
+
+  it('keeps selected draft text when inserting a mention from a menu', async () => {
+    const { editor } = await createTestEditor('keep this')
+    try {
+      const view = editor.action(ctx => ctx.get(editorViewCtx))
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 10)))
+      insertMentionOrTextAt(view, '[app](leapmux:file/app)')
+      expect(editor.action(exportMarkdown)).toContain('keep this [app](leapmux:file/app)')
+    }
+    finally {
+      await editor.destroy()
+    }
   })
 
   it('parses validated leapmux: links into atomic mention nodes while keeping https links as link marks', async () => {
@@ -118,6 +132,19 @@ describe('mentionNode (Milkdown atomic inline node)', () => {
       undo(view.state, view.dispatch)
       expect(isBlankEditorDocument(view.state.doc)).toBe(false)
       expect(editor.action(ctx => exportMarkdown(ctx))).toBe(md)
+    }
+    finally {
+      await editor.destroy()
+    }
+  })
+
+  it('opens the selected chip actions from the keyboard', async () => {
+    const { editor } = await createTestEditor('[app](leapmux:file/app)', { onActivateMention: vi.fn() })
+    try {
+      const view = editor.action(ctx => ctx.get(editorViewCtx))
+      view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, 1)))
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, cancelable: true }))
+      expect(document.activeElement?.textContent).toBe('Open')
     }
     finally {
       await editor.destroy()

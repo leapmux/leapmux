@@ -231,6 +231,7 @@ message FindFilesRequest {
   bool include_hidden = 6;
   repeated string open_paths = 7;
   repeated string changed_paths = 8;
+  bool directories_only = 9;
 }
 
 message FoundFileEntry {

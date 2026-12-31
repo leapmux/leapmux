@@ -199,6 +199,7 @@ func TestHermesProjectSkillTrustGateAndSteeringBlocked(t *testing.T) {
 		[]byte("skills:\n  trusted_project_dirs:\n    - "+trustedRoot+"\n"),
 		0o644,
 	))
+	assert.Equal(t, leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_TRUST_REQUIRED, cfg.AvailabilityFor(entries[0]), "all entries in a scan use one profile")
 	trustedCfg := p.CommandDiscoveryConfig(context.Background(), query)
 	assert.Equal(t, leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE, trustedCfg.AvailabilityFor(entries[0]))
 

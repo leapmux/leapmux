@@ -204,7 +204,8 @@ export const DraftCommentEditor: Component<DraftCommentEditorProps> = (props) =>
     triggers: ['mention', 'emoji', 'character'],
     getTarget: () => {
       const explicit = props.completionTarget?.()
-      const resolved = draftComments?.resolvedTargetAgent()
+      const selected = draftComments?.resolvedTargetAgent()
+      const resolved = explicit?.workerId && selected?.workerId !== explicit.workerId ? undefined : selected
       return {
         workerId: explicit?.workerId ?? resolved?.workerId,
         agentId: explicit?.agentId ?? resolved?.agentId,

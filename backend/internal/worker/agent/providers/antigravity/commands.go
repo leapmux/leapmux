@@ -9,13 +9,11 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 var _ agent.LiveCommandCatalog = (*Agent)(nil)
 
 func (antigravityProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	if q.HomeDir != "" {
@@ -26,30 +24,9 @@ func (antigravityProvider) CommandDiscoveryConfig(_ context.Context, q agent.Com
 			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
 		})
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots, skills.ScanRoot{
-			Dir:         filepath.Join(q.WorkingDir, ".agent", "skills"),
-			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-			SourceLabel: "Project",
-			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-			RepoRoot:    repoRoot,
-		})
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots, skills.ScanRoot{
-				Dir:         filepath.Join(repoRoot, ".agent", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			})
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
-	return cfg
+	return agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".agent", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+	}, false)
 }
 
 func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uint64) {
@@ -96,20 +73,4 @@ func (a *Agent) slashCommandEntriesLocked() []agent.CommandEntry {
 		})
 	}
 	return entries
-}
-
-func antigravityCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].Kind != b[i].Kind ||
-			a[i].Source != b[i].Source ||
-			a[i].SourcePath != b[i].SourcePath {
-			return false
-		}
-	}
-	return true
 }

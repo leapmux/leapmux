@@ -7,7 +7,7 @@ import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
 import { Icon } from '~/components/common/Icon'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
-import { formatMentionMarkdown, MENTION_DRAG_MIME } from '~/lib/mentions/mentionUri'
+import { formatPathMentionMarkdown, MENTION_DRAG_MIME } from '~/lib/mentions/mentionUri'
 import { join } from '~/lib/paths'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { fileEntryToDiffStats } from '~/stores/repoGit.store'
@@ -122,16 +122,10 @@ export const FlatFileList: Component<FlatFileListProps> = (props) => {
                 : -1}
               draggable={true}
               onDragStart={(e) => {
-                const uriPath = key.replace(/\\/g, '/')
-                const md = formatMentionMarkdown(
-                  path() === undefined ? 'dir' : 'file',
-                  uriPath,
-                  key,
-                  {
-                    ...(props.workerId ? { worker: props.workerId } : {}),
-                    ...(props.root ? { dir: props.root.replace(/\\/g, '/') } : {}),
-                  },
-                )
+                const md = formatPathMentionMarkdown(path() === undefined ? 'dir' : 'file', key, props.root, {
+                  worker: props.workerId,
+                  dir: props.root.replace(/\\/g, '/'),
+                })
                 e.dataTransfer?.setData(MENTION_DRAG_MIME, md)
                 e.dataTransfer?.setData('text/plain', md)
               }}

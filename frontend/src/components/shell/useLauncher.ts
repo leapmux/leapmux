@@ -38,6 +38,7 @@ import {
   parentChoiceTabId,
   scratchFormPatch,
 } from '~/stores/draftTabs.store'
+import { prependEditorText } from '~/stores/editorRef.store'
 import { withoutTaskText } from '~/stores/memoryTask'
 import { agentTabToInfo, isTabReadyForGitStatus } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
@@ -186,7 +187,12 @@ export function useLauncher(opts: LauncherOptions) {
   }[]>([])
   const [expandedDraftId, setExpandedDraftId] = createSignal<string | null>(null)
   const refreshHandlers = new Map<string, () => Promise<void> | void>()
-  const promptWriters = new Map<string, { write: (markdown: string) => void, focus: () => void }>()
+  interface PromptWriter {
+    read: () => string | undefined
+    write: (markdown: string) => boolean | void
+    focus: () => void
+  }
+  const promptWriters = new Map<string, PromptWriter>()
   function registerRefresh(draftId: string, handler: () => Promise<void> | void): () => void {
     refreshHandlers.set(draftId, handler)
     return () => {
@@ -194,7 +200,7 @@ export function useLauncher(opts: LauncherOptions) {
         refreshHandlers.delete(draftId)
     }
   }
-  function registerPromptWriter(draftId: string, writer: { write: (markdown: string) => void, focus: () => void }): () => void {
+  function registerPromptWriter(draftId: string, writer: PromptWriter): () => void {
     promptWriters.set(draftId, writer)
     return () => {
       if (promptWriters.get(draftId) === writer)
@@ -203,13 +209,13 @@ export function useLauncher(opts: LauncherOptions) {
   }
   function prependDraftPrompt(draftId: string, prefix: string): boolean {
     const d = drafts.get(draftId)
-    if (!d || d.mode !== 'agent')
+    if (!d || d.mode !== 'agent' || d.phase !== 'editing')
       return false
-    const current = d.forms.agent.prompt
-    const next = current ? `${prefix}${current}` : prefix
-    drafts.editForm(draftId, 'agent', { prompt: next })
     const writer = promptWriters.get(draftId)
-    writer?.write(next)
+    const next = prependEditorText(prefix, writer?.read() ?? d.forms.agent.prompt)
+    if (writer?.write(next) === false)
+      return false
+    drafts.editForm(draftId, 'agent', { prompt: next })
     writer?.focus()
     return true
   }

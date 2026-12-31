@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "unicode-aliases.schema.json",
   "title": "Curated Unicode and Emoji Aliases",
-  "description": "Curated shortcode aliases and invisible/BiDi codepoints consumed by scripts/generate-unicode-data.mjs.",
+  "description": "Curated shortcode aliases consumed by scripts/generate-unicode-data.mjs.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["emojiAliases", "characterAliases", "invisibleOrBidiRanges"],
+  "required": ["emojiAliases", "characterAliases"],
   "properties": {
     "emojiAliases": {
       "type": "object",
@@ -27,14 +27,6 @@
       "additionalProperties": {
         "type": "string",
         "pattern": "^[0-9A-F]{4,6}$"
-      }
-    },
-    "invisibleOrBidiRanges": {
-      "type": "array",
-      "minItems": 1,
-      "items": {
-        "type": "string",
-        "pattern": "^[0-9A-F]{4,6}(?:\\.\\.[0-9A-F]{4,6})?$"
       }
     }
   }

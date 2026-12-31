@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -12,13 +11,11 @@ import (
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 var _ agent.LiveCommandCatalog = (*Agent)(nil)
 
 func (ompProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	ompDir := ""
@@ -44,49 +41,10 @@ func (ompProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDisc
 			},
 		)
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots,
-			skills.ScanRoot{
-				Dir:         filepath.Join(q.WorkingDir, ".omp", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			},
-			skills.ScanRoot{
-				Dir:          filepath.Join(q.WorkingDir, ".omp", "commands"),
-				Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel:  "Project",
-				Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-				FlatMarkdown: true,
-				RepoRoot:     repoRoot,
-			},
-		)
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots,
-				skills.ScanRoot{
-					Dir:         filepath.Join(repoRoot, ".omp", "skills"),
-					Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel: "Project",
-					Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-					RepoRoot:    repoRoot,
-				},
-				skills.ScanRoot{
-					Dir:          filepath.Join(repoRoot, ".omp", "commands"),
-					Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel:  "Project",
-					Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-					FlatMarkdown: true,
-					RepoRoot:     repoRoot,
-				},
-			)
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
+	cfg := agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".omp", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+		{Dir: filepath.Join(".omp", "commands"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND, FlatMarkdown: true},
+	}, false)
 	cfg.LeadingFormat = func(e skills.DiscoveredEntry) string {
 		if e.Kind == leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL {
 			return "/skill:" + e.Name + " "
@@ -149,24 +107,24 @@ func (a *Agent) observeAvailableCommands(raw []byte) {
 			sourceLabel = "User"
 		}
 		entries = append(entries, agent.CommandEntry{
-			Name:            name,
-			Description:     strings.TrimSpace(cmd.Description),
-			ArgumentHint:    strings.TrimSpace(cmd.ArgumentHint),
-			Kind:            kind,
-			Source:          source,
-			SourceLabel:     sourceLabel,
-			SourcePath:      cmd.Path,
-			Aliases:         aliases,
-			LeadingText:     leading,
-			Availability:    leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
-			UserInvocable:   true,
-			FastPathBuiltin: name == "clear" || name == "compact",
+			Name:          name,
+			Description:   strings.TrimSpace(cmd.Description),
+			ArgumentHint:  strings.TrimSpace(cmd.ArgumentHint),
+			Kind:          kind,
+			Source:        source,
+			SourceLabel:   sourceLabel,
+			SourcePath:    cmd.Path,
+			Aliases:       aliases,
+			LeadingText:   leading,
+			Availability:  leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
+			UserInvocable: true,
+			Steerable:     kind == leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND && name != "clear" && name != "compact",
 		})
 	}
 
 	a.Mu.Lock()
 	a.steerBridgeReady = ready
-	changed := !a.liveCommandsReady || !ompCommandsEqual(a.liveCommands, entries)
+	changed := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, entries)
 	a.liveCommands = agent.CloneCommands(entries)
 	a.liveCommandsReady = true
 	if changed {
@@ -200,21 +158,4 @@ func (a *Agent) formatInputContent(input agent.Input) string {
 		}
 	}
 	return providerkit.JoinInertMemory(input, memory.AnyReference)
-}
-
-func ompCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].Kind != b[i].Kind ||
-			a[i].Source != b[i].Source ||
-			a[i].LeadingText != b[i].LeadingText ||
-			!slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
 }

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -26,16 +27,18 @@ func TestOpenCodeCommandRouteSyncCompletionSteerAndAttachmentGuards(t *testing.T
 	t.Parallel()
 
 	var (
-		commandCalled atomic.Int32
-		lastCmd       openCodeCommandRequest
-		activeResp    atomic.Bool
+		commandCalled  atomic.Int32
+		lastCmd        openCodeCommandRequest
+		activeResp     atomic.Bool
+		activityFailed atomic.Bool
+		recovery       atomic.Bool
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/command":
-			_ = json.NewEncoder(w).Encode([]map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
 				{"name": "review", "description": "Review code", "source": "project"},
-			})
+			}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/skill":
 			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/ses_1/command":
@@ -43,6 +46,10 @@ func TestOpenCodeCommandRouteSyncCompletionSteerAndAttachmentGuards(t *testing.T
 			_ = json.NewDecoder(r.Body).Decode(&lastCmd)
 			w.WriteHeader(http.StatusNoContent)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/session/active":
+			if activityFailed.Load() {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
 			activeMap := map[string]bool{}
 			if activeResp.Load() {
 				activeMap["ses_1"] = true
@@ -66,7 +73,7 @@ func TestOpenCodeCommandRouteSyncCompletionSteerAndAttachmentGuards(t *testing.T
 		openCodeSessionServices{
 			sink:              agent.NewProviderServices(sink),
 			claimTurnSequence: func() uint64 { return seq.Add(1) },
-			requestRecovery:   func() {},
+			requestRecovery:   func() { recovery.Store(true) },
 		},
 	)
 	require.NoError(t, err)
@@ -94,6 +101,11 @@ func TestOpenCodeCommandRouteSyncCompletionSteerAndAttachmentGuards(t *testing.T
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "attachments")
 
+	activityFailed.Store(true)
+	_, err = runtime.SendInput(agent.Input{Text: "/review"})
+	require.NoError(t, err)
+	assert.True(t, recovery.Load(), "a failed activity lookup must request recovery")
+
 	// Rejects steering on /command with ErrSteeringUnsupported.
 	runtime.setNativeActivity(true, false)
 	_, err = runtime.steerQueuedInput(nil, agent.SteerRequest{Content: "/review main", InputID: "in-1", AttemptID: "att-1"})
@@ -107,9 +119,9 @@ func TestOpenCodeCommandActivityVersionAdvanceSkipsCompletedWithoutTurn(t *testi
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/command":
-			_ = json.NewEncoder(w).Encode([]map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
 				{"name": "review", "description": "Review code", "source": "project"},
-			})
+			}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/skill":
 			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/ses_1/command":
@@ -144,6 +156,7 @@ func TestOpenCodeCommandActivityVersionAdvanceSkipsCompletedWithoutTurn(t *testi
 	receipt, err := runtime.SendInput(agent.Input{Text: "/review main"})
 	require.NoError(t, err)
 	assert.False(t, receipt.CompletedWithoutTurn, "must not report CompletedWithoutTurn after activityVersion advanced")
+	assert.Empty(t, receipt.InputID, "a command with no native receipt must use transcript tracking")
 	assert.Equal(t, []bool{true}, sink.TurnActiveCalls, "must not publish an extra idle transition when cleared is false")
 }
 
@@ -163,9 +176,9 @@ func TestOpenCodeCommandErrorsDisappearedPassThroughAndUncertainReconcile(t *tes
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/command":
-			_ = json.NewEncoder(w).Encode([]map[string]any{
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]any{
 				{"name": "review", "description": "Review code", "source": "project"},
-			})
+			}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/skill":
 			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/session/ses_1/command":
@@ -225,9 +238,9 @@ func TestOpenCodeCommandErrorsDisappearedPassThroughAndUncertainReconcile(t *tes
 	assert.False(t, runtime.PublishTurnActive().Active, "reconciled idle state must clear optimistic active")
 
 	// Disappeared command fails cleanly under Option A instead of falling through.
-	runtime.mu.Lock()
-	runtime.setLiveCommandsLocked(nil)
-	runtime.mu.Unlock()
+	runtime.commands.mu.Lock()
+	runtime.commands.entries = nil
+	runtime.commands.mu.Unlock()
 	_, err = runtime.SendInput(agent.Input{Text: "/review main"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no longer available")
@@ -267,7 +280,8 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 	t.Run("refreshNativeCatalogLocked publishes NotifyCommandsChanged after dispatch.Unlock", func(t *testing.T) {
 		t.Parallel()
 		var commandsJSON atomic.Value
-		commandsJSON.Store(`[{"name":"review","description":"Review code","source":"project"}]`)
+		var failSkills atomic.Bool
+		commandsJSON.Store(`{"data":[{"name":"review","description":"Review code","source":"project"}]}`)
 
 		rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
@@ -280,7 +294,11 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 			case "/api/command":
 				_, _ = w.Write([]byte(commandsJSON.Load().(string)))
 			case "/api/skill":
-				w.WriteHeader(http.StatusNotFound)
+				if failSkills.Load() {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				_, _ = w.Write([]byte(`{"data":[{"name":"skill-a"}]}`))
 			default:
 				w.WriteHeader(http.StatusNoContent)
 			}
@@ -301,6 +319,7 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 		err := a.acceptNativeEvent(context.Background(), json.RawMessage(`{"id":"evt-1","type":"config.updated","created":1000,"data":{}}`))
 		require.NoError(t, err)
 
+		require.Eventually(t, a.commandWork.Idle, time.Second, time.Millisecond)
 		checkSink.mu.Lock()
 		locked := checkSink.dispatchLocked
 		checkSink.mu.Unlock()
@@ -309,9 +328,16 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 		live, ready, rev := a.LiveCommands(context.Background())
 		require.True(t, ready)
 		assert.Equal(t, uint64(1), rev)
-		require.Len(t, live, 1)
+		require.Len(t, live, 2)
 		assert.Equal(t, "review", live[0].Name)
 		require.Len(t, baseSink.CommandUpdates(), 1)
+		failSkills.Store(true)
+		commandsJSON.Store(`{"data":[]}`)
+		require.NoError(t, a.acceptNativeEvent(t.Context(), json.RawMessage(`{"id":"evt-2","type":"command.updated","created":1001,"data":{}}`)))
+		a.commandWork.CloseAndWait()
+		live, _, _ = a.LiveCommands(t.Context())
+		require.Len(t, live, 1)
+		assert.Equal(t, "skill-a", live[0].Name)
 	})
 
 	t.Run("404 on both /api/command and /api/skill is tolerated cleanly", func(t *testing.T) {
@@ -339,6 +365,7 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 		}
 		err := a.acceptNativeEvent(context.Background(), json.RawMessage(`{"id":"evt-2","type":"config.updated","created":1000,"data":{}}`))
 		require.NoError(t, err)
+		a.commandWork.CloseAndWait()
 		live, ready, _ := a.LiveCommands(context.Background())
 		assert.False(t, ready)
 		assert.Empty(t, live)
@@ -350,7 +377,7 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 		rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.Method == http.MethodGet && r.URL.Path == "/api/command":
-				_, _ = w.Write([]byte(`[{"name":"lint","description":"Run linter","source":"project"}]`))
+				_, _ = w.Write([]byte(`{"data":[{"name":"lint","description":"Run linter","source":"project"}]}`))
 			case r.Method == http.MethodGet && r.URL.Path == "/api/skill":
 				w.WriteHeader(http.StatusNotFound)
 			case r.Method == http.MethodPost && r.URL.Path == "/api/session/ses_1/command":
@@ -387,4 +414,19 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 		assert.Equal(t, "lint", live[0].Name)
 		require.Len(t, baseSink.CommandUpdates(), 1)
 	})
+}
+
+func TestOpenCodeCommandCatalogEnvelope(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[{"name":"lint","description":"Check code"}]}`))
+	})
+	for _, list := range []func(context.Context) ([]openCodeCommandDescriptor, bool, error){rpc.listCommands, rpc.listSkills} {
+		items, ok, err := list(t.Context())
+		assert.NoError(t, err)
+		assert.True(t, ok)
+		if assert.Len(t, items, 1) {
+			assert.Equal(t, "lint", items[0].Name)
+		}
+	}
 }

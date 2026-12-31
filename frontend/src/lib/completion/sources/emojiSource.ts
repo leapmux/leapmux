@@ -1,45 +1,12 @@
 import type { CompletionItem, CompletionMatch, CompletionSourceResult } from '../types'
 import type { EmojiRecord } from '~/generated/unicode/emojiData'
-import { KEY_COMPLETION_EMOJI_FRECENCY, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import { KEY_COMPLETION_EMOJI_FRECENCY } from '~/lib/browserStorage'
+import { frecencyBoost, readFrecency, recordUsage } from '../frecency'
 import { fuzzyRank } from '../fuzzyRank'
 import { loadEmojiDataset, peekEmojiDataset } from '../unicodeLoader'
 
-interface FrecencyEntry {
-  count: number
-  lastUsed: number
-}
-
-type FrecencyMap = Record<string, FrecencyEntry>
-
-const HALF_LIFE_MS = 14 * 24 * 60 * 60 * 1000
-const MAX_FRECENCY_ENTRIES = 128
-
-function readFrecency(): FrecencyMap {
-  return localStorageGet<FrecencyMap>(KEY_COMPLETION_EMOJI_FRECENCY) ?? {}
-}
-
-export function recordEmojiUsage(shortcode: string, now = Date.now()): void {
-  const key = shortcode.toLowerCase()
-  const map = { ...readFrecency() }
-  const prev = map[key]
-  const decayed = prev ? prev.count * 0.5 ** (Math.max(0, now - prev.lastUsed) / HALF_LIFE_MS) : 0
-  map[key] = { count: decayed + 1, lastUsed: now }
-
-  const entries = Object.entries(map)
-  if (entries.length > MAX_FRECENCY_ENTRIES) {
-    entries.sort((a, b) => b[1].lastUsed - a[1].lastUsed)
-    localStorageSet(KEY_COMPLETION_EMOJI_FRECENCY, Object.fromEntries(entries.slice(0, MAX_FRECENCY_ENTRIES)))
-  }
-  else {
-    localStorageSet(KEY_COMPLETION_EMOJI_FRECENCY, map)
-  }
-}
-
-function frecencyBoost(entry: FrecencyEntry | undefined, now: number): number {
-  if (!entry)
-    return 0
-  const decayed = entry.count * 0.5 ** (Math.max(0, now - entry.lastUsed) / HALF_LIFE_MS)
-  return Math.min(2500, Math.round(decayed * 300))
+export function recordEmojiUsage(key: string, now = Date.now()): void {
+  recordUsage(KEY_COMPLETION_EMOJI_FRECENCY, key.toLowerCase(), now)
 }
 
 export function applyEmojiSkinTone(record: EmojiRecord, skinTone: number): string {
@@ -63,16 +30,6 @@ export function resolveExactEmojiShortcodeSync(shortcode: string, skinTone = 0):
   return rec ? applyEmojiSkinTone(rec, skinTone) : null
 }
 
-/** Async fallback for exact `:shortcode:` auto-replace when the chunk loads on first use. */
-export async function resolveExactEmojiShortcode(shortcode: string, skinTone = 0): Promise<string | null> {
-  const dataset = await loadEmojiDataset()
-  const idx = dataset.byShortcode[shortcode.toLowerCase()]
-  if (idx === undefined)
-    return null
-  const rec = dataset.records[idx]
-  return rec ? applyEmojiSkinTone(rec, skinTone) : null
-}
-
 const MAX_EMOJI_RESULTS = 24
 
 export async function resolveEmojiCompletions(
@@ -81,12 +38,14 @@ export async function resolveEmojiCompletions(
 ): Promise<CompletionSourceResult> {
   const dataset = await loadEmojiDataset()
   const query = match.query.toLowerCase()
-  const frecency = readFrecency()
+  const frecency = readFrecency(KEY_COMPLETION_EMOJI_FRECENCY)
   const now = Date.now()
   const matches: Array<{ item: CompletionItem, score: number }> = []
 
   for (let i = 0; i < dataset.records.length; i++) {
     const rec = dataset.records[i]!
+    if (!rec.s.length)
+      continue
     let bestScore = -Infinity
     let matchedShortcode = rec.s[0]!
     let bestIndices: number[] | undefined

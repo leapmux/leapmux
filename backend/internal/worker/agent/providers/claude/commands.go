@@ -5,31 +5,28 @@ import (
 	"encoding/json"
 	"log/slog"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 var _ agent.LiveCommandCatalog = (*Agent)(nil)
 
 type claudeCommandDescriptor struct {
-	Name         string   `json:"name"`
-	Description  string   `json:"description"`
-	ArgumentHint string   `json:"argumentHint"`
-	Aliases      []string `json:"aliases"`
-	Builtin      bool     `json:"builtin"`
-	Plugin       string   `json:"plugin"`
-	Source       string   `json:"source"`
-	Kind         string   `json:"kind"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	ArgumentHint string          `json:"argumentHint"`
+	Aliases      []string        `json:"aliases"`
+	Builtin      bool            `json:"builtin"`
+	Plugin       json.RawMessage `json:"plugin"`
+	Source       string          `json:"source"`
+	Kind         string          `json:"kind"`
 }
 
 func (claudeProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	configDir := ""
@@ -55,72 +52,10 @@ func (claudeProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandD
 			},
 		)
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots,
-			skills.ScanRoot{
-				Dir:         filepath.Join(q.WorkingDir, ".claude", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			},
-			skills.ScanRoot{
-				Dir:          filepath.Join(q.WorkingDir, ".claude", "commands"),
-				Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel:  "Project",
-				Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-				FlatMarkdown: true,
-				RepoRoot:     repoRoot,
-			},
-		)
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots,
-				skills.ScanRoot{
-					Dir:         filepath.Join(repoRoot, ".claude", "skills"),
-					Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel: "Project",
-					Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-					RepoRoot:    repoRoot,
-				},
-				skills.ScanRoot{
-					Dir:          filepath.Join(repoRoot, ".claude", "commands"),
-					Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel:  "Project",
-					Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-					FlatMarkdown: true,
-					RepoRoot:     repoRoot,
-				},
-			)
-		}
-	}
-	for _, dir := range q.AdditionalDirs {
-		if dir == "" {
-			continue
-		}
-		roots = append(roots,
-			skills.ScanRoot{
-				Dir:         filepath.Join(dir, ".claude", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Additional",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    dir,
-			},
-			skills.ScanRoot{
-				Dir:          filepath.Join(dir, ".claude", "commands"),
-				Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel:  "Additional",
-				Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
-				FlatMarkdown: true,
-				RepoRoot:     dir,
-			},
-		)
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
-	return cfg
+	return agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".claude", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+		{Dir: filepath.Join(".claude", "commands"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND, FlatMarkdown: true},
+	}, true)
 }
 
 func parseClaudeCommandDescriptors(raw json.RawMessage) ([]agent.CommandEntry, error) {
@@ -137,14 +72,15 @@ func parseClaudeCommandDescriptors(raw json.RawMessage) ([]agent.CommandEntry, e
 		source := leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_USER
 		sourceLabel := "Session"
 		kind := leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND
+		plugin, _ := providerkit.RawString(desc.Plugin)
 		switch {
 		case desc.Builtin || strings.EqualFold(desc.Source, "builtin"):
 			source = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_BUILTIN
 			sourceLabel = "Built-in"
-		case desc.Plugin != "" || strings.EqualFold(desc.Source, "plugin"):
+		case plugin != "" || strings.EqualFold(desc.Source, "plugin"):
 			source = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PLUGIN
-			if desc.Plugin != "" {
-				sourceLabel = desc.Plugin
+			if plugin != "" {
+				sourceLabel = plugin
 			} else {
 				sourceLabel = "Plugin"
 			}
@@ -260,7 +196,7 @@ func (a *Agent) replaceLiveCommands(entries []agent.CommandEntry) {
 	a.hasGoalCommand = hasGoal
 	a.goalCommandKnown = true
 
-	commandsChanged := !a.liveCommandsReady || !claudeCommandsEqual(a.liveCommands, filtered)
+	commandsChanged := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, filtered)
 	a.liveCommands = filtered
 	a.liveCommandsReady = true
 	if commandsChanged {
@@ -288,23 +224,4 @@ func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uin
 		return nil, false, a.liveCommandsRev
 	}
 	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
-}
-
-func claudeCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].ArgumentHint != b[i].ArgumentHint ||
-			a[i].Kind != b[i].Kind ||
-			a[i].Source != b[i].Source ||
-			a[i].SourceLabel != b[i].SourceLabel ||
-			a[i].LeadingText != b[i].LeadingText ||
-			!slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
 }

@@ -3,7 +3,6 @@ package acp
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -13,11 +12,9 @@ import (
 var _ agentapi.LiveCommandCatalog = (*Base)(nil)
 
 type acpCommandWire struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Input       *struct {
-		Hint string `json:"hint"`
-	} `json:"input"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Input       json.RawMessage `json:"input"`
 }
 
 // ParseAvailableCommands decodes ACP `availableCommands` wire objects into
@@ -33,14 +30,16 @@ func ParseAvailableCommands(raw json.RawMessage) ([]agentapi.CommandEntry, error
 		if name == "" {
 			continue
 		}
-		hint := ""
-		if value.Input != nil {
-			hint = strings.TrimSpace(value.Input.Hint)
+		var input struct {
+			Hint string `json:"hint"`
+		}
+		if json.Unmarshal(value.Input, &input) != nil {
+			input.Hint = ""
 		}
 		entries = append(entries, agentapi.CommandEntry{
 			Name:          name,
 			Description:   strings.TrimSpace(value.Description),
-			ArgumentHint:  hint,
+			ArgumentHint:  strings.TrimSpace(input.Hint),
 			Kind:          leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
 			Source:        leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_BUILTIN,
 			SourceLabel:   "Session",
@@ -86,10 +85,9 @@ func (b *Base) ReplaceAvailableCommandEntries(entries []agentapi.CommandEntry) {
 			}
 		}
 	}
-	entriesChanged := !b.liveCommandsReady || !commandsEqual(b.liveCommands, normalized)
+	entriesChanged := b.availableCommands == nil || !agentapi.CommandsEqual(b.liveCommands, normalized)
 	b.availableCommands = names
 	b.liveCommands = normalized
-	b.liveCommandsReady = true
 	if entriesChanged {
 		b.liveCommandsRev++
 	}
@@ -125,7 +123,7 @@ func (b *Base) NotifyCommandsRefreshed() {
 func (b *Base) LiveCommands(_ context.Context) ([]agentapi.CommandEntry, bool, uint64) {
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
-	if !b.liveCommandsReady {
+	if b.availableCommands == nil {
 		return nil, false, b.liveCommandsRev
 	}
 	return agentapi.CloneCommands(b.liveCommands), true, b.liveCommandsRev
@@ -138,7 +136,7 @@ func (b *Base) isRecognizedSlashCommand(text string) bool {
 	}
 	b.Mu.Lock()
 	_, inLive := b.availableCommands[token]
-	hasCatalog := len(b.availableCommands) > 0
+	hasCatalog := b.availableCommands != nil
 	b.Mu.Unlock()
 	if inLive {
 		return true
@@ -147,29 +145,4 @@ func (b *Base) isRecognizedSlashCommand(text string) bool {
 		return agentapi.DefaultIsCommandText(text, nil)
 	}
 	return false
-}
-
-func commandsEqual(a, b []agentapi.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].ArgumentHint != b[i].ArgumentHint ||
-			a[i].Kind != b[i].Kind ||
-			a[i].Source != b[i].Source ||
-			a[i].SourceLabel != b[i].SourceLabel ||
-			a[i].SourcePath != b[i].SourcePath ||
-			a[i].LeadingText != b[i].LeadingText ||
-			a[i].InlineText != b[i].InlineText ||
-			a[i].Availability != b[i].Availability ||
-			a[i].UserInvocable != b[i].UserInvocable ||
-			a[i].Steerable != b[i].Steerable ||
-			a[i].FastPathBuiltin != b[i].FastPathBuiltin ||
-			!slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
 }

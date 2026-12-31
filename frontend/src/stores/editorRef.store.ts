@@ -9,9 +9,9 @@ export interface EditorRef {
   get: () => string
   set: (value: string) => boolean | void
   focus: () => void
-  insert: (text: string) => void
+  insert: (text: string) => boolean | void
   /** Prepend text at document start while preserving existing draft content. */
-  prepend?: (text: string) => void
+  prepend?: (text: string) => boolean | void
   /** Current composer mode so callers never mutate an active control prompt or queue edit. */
   composerMode?: () => EditorComposerMode
   /** Open the read-only side-question popover for this agent when eligible. */
@@ -77,16 +77,10 @@ function guarded(ref: EditorRef): EditorRef {
     focus: ref.focus,
     writable: ref.writable,
     set: value => ref.writable() && ref.set(value),
-    insert: (text) => {
-      if (ref.writable())
-        ref.insert(text)
-    },
+    insert: text => ref.writable() && ref.insert(text),
     ...(ref.prepend
       ? {
-          prepend: (text: string) => {
-            if (ref.writable())
-              ref.prepend?.(text)
-          },
+          prepend: (text: string) => ref.writable() && ref.prepend?.(text),
         }
       : {}),
     ...(ref.composerMode ? { composerMode: ref.composerMode } : {}),
@@ -103,6 +97,10 @@ export function computeSeparator(current: string, mode: EditorInsertMode): strin
   return current.endsWith('\n')
     ? ''
     : ' '
+}
+
+export function prependEditorText(prefix: string, current: string): string {
+  return prefix + computePrependSeparator(prefix, current) + current
 }
 
 function computePrependSeparator(prefix: string, current: string): string {
@@ -196,14 +194,16 @@ export function insertIntoAgentEditor(
   if (!ref.writable())
     return 'refused'
   if (mode === 'inline') {
-    ref.insert(text)
+    if (ref.insert(text) === false)
+      return 'refused'
     if (ref.writable())
       ref.focus()
     return 'inserted'
   }
   if (mode === 'prepend') {
     if (ref.prepend) {
-      ref.prepend(text)
+      if (ref.prepend(text) === false)
+        return 'refused'
       if (ref.writable())
         ref.focus()
       return 'inserted'
@@ -225,7 +225,10 @@ export function prependToAgentEditor(
   text: string,
   options: InsertOptions = {},
 ): InsertOutcome {
-  return insertIntoAgentEditor(agentId, text, 'prepend', options)
+  return insertIntoAgentEditor(agentId, text, 'prepend', {
+    ...options,
+    canInsert: () => (getEditorRef(agentId)?.composerMode?.() ?? 'message') === 'message' && options.canInsert?.() !== false,
+  })
 }
 
 /**
@@ -250,7 +253,7 @@ function applyPendingToDraft(ref: EditorRef, inserts: readonly Pick<PendingInser
   let draft = ref.get()
   for (const { text, mode } of inserts) {
     if (mode === 'prepend')
-      draft = text + computePrependSeparator(text, draft) + draft
+      draft = prependEditorText(text, draft)
     else
       draft += computeSeparator(draft, mode) + text
   }

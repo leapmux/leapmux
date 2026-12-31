@@ -50,15 +50,16 @@ export interface CompletionMatch {
   query: string
   /** Start offset of the replaceable token (including trigger char) in the host text/paragraph. */
   from: number
-  /** End offset (caret position) of the replaceable token. */
+  /** End of the token, including any suffix after the caret. */
   to: number
   /** Optional typed `@scope:` filter (e.g., `'file'`, `'tab'`, `'memory'`, `'skill'`). */
   scope?: string | undefined
-  /** True when `@` appears after a leading `/command ` so insertion emits bare path / bare URI. */
+  /** In command arguments, insert a plain path or URI. */
   inCommandArgs?: boolean | undefined
 }
 
 export interface CompletionMentionPayload {
+  id: string
   kind: MentionKind
   href: string
   label: string

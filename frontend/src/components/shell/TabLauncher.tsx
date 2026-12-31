@@ -165,7 +165,12 @@ export const TabLauncher: Component<{
   let container: HTMLDivElement | undefined
   let checkedAutoFull = false
   let focusPrompt: (() => void) | undefined
-  let writePrompt: ((markdown: string) => void) | undefined
+  let readPrompt: (() => string) | undefined
+  let writePrompt: ((markdown: string) => boolean | void) | undefined
+  const bindPrompt = (write: typeof writePrompt, read?: () => string) => {
+    writePrompt = write
+    readPrompt = read
+  }
   let submitForeground: (() => void) | undefined
   let submitBackground: (() => void) | undefined
   let refreshFields: (() => Promise<void>) | undefined
@@ -220,7 +225,8 @@ export const TabLauncher: Component<{
     if (expandedInOverlay() || props.closing || draft.mode !== 'agent')
       return
     const unregister = launcher.registerPromptWriter?.(draft.id, {
-      write: (markdown) => { writePrompt?.(markdown) },
+      read: () => readPrompt?.(),
+      write: markdown => writePrompt?.(markdown),
       focus: () => { focusPrompt?.() },
     })
     if (unregister)
@@ -575,7 +581,7 @@ export const TabLauncher: Component<{
                           editorDisabledPlaceholder={statusText()}
                           suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                           focusPromptRef={(fn) => { focusPrompt = fn }}
-                          writePromptRef={(fn) => { writePrompt = fn }}
+                          writePromptRef={bindPrompt}
                           submitRef={(fn) => { submitForeground = fn }}
                           submitBackgroundRef={(fn) => { submitBackground = fn }}
                           refreshRef={(fn) => { refreshFields = fn }}
@@ -619,7 +625,7 @@ export const TabLauncher: Component<{
                             editorDisabledPlaceholder={statusText()}
                             suppressAutoFocus={() => (draft.implicit && !isOverlay()) || draft.phase !== 'editing' || props.closing === true}
                             focusPromptRef={(fn) => { focusPrompt = fn }}
-                            writePromptRef={(fn) => { writePrompt = fn }}
+                            writePromptRef={bindPrompt}
                             submitRef={(fn) => { submitForeground = fn }}
                             refreshRef={(fn) => { refreshFields = fn }}
                             onPickerClose={restoreFocus}

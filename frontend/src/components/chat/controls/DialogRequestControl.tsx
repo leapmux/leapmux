@@ -64,6 +64,7 @@ export const DialogRequestContent: Component<ContentProps & { dialog: DialogProm
     config: () => ({
       triggers: ['mention', 'emoji', 'character'],
       getTarget: () => ({
+        ...props.completionTarget,
         agentId: props.request.agentId || undefined,
       }),
       placement: 'above',
@@ -139,6 +140,7 @@ export const DialogRequestActions: Component<ActionsProps & { dialog: DialogProm
       ? {
           triggers: ['mention', 'emoji', 'character'],
           getTarget: () => ({
+            ...props.completionTarget,
             agentId: props.request.agentId || undefined,
           }),
           placement: 'above',

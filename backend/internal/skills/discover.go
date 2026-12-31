@@ -2,7 +2,6 @@ package skills
 
 import (
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,8 +20,8 @@ import (
 const (
 	defaultDiscoverMaxDepth            = 3
 	defaultDiscoverMaxPerRoot          = 512
-	defaultDiscoverMaxTotal            = 1024
-	defaultDiscoverTimeout             = 2 * time.Second
+	DefaultDiscoverMaxTotal            = 1024
+	DefaultDiscoverTimeout             = 2 * time.Second
 	defaultDiscoverMaxFrontmatterBytes = 64 << 10 // 64 KiB
 )
 
@@ -40,7 +39,7 @@ type ScanRoot struct {
 	RepoRoot string
 }
 
-// ScanConfig configures safe bounded on-disk discovery across multiple roots.
+// ScanConfig sets limits for on-disk discovery across multiple roots.
 type ScanConfig struct {
 	Roots               []ScanRoot
 	MaxPerRoot          int
@@ -58,7 +57,6 @@ type DiscoveredEntry struct {
 	Source          leapmuxv1.AgentCommandSource
 	SourceLabel     string
 	SourcePath      string
-	LogicalPath     string
 	EscapesRepoRoot bool
 	UserInvocable   bool
 	Aliases         []string
@@ -76,7 +74,7 @@ type thirdPartyFrontmatter struct {
 // optional Markdown command/prompt files. It never executes anything, caps
 // frontmatter reads at 64 KiB, breaks symlink cycles via (dev, ino) or
 // os.SameFile, deduplicates by resolved path, and enforces per-root, total,
-// depth, and timeout bounds.
+// depth, and time limits.
 func DiscoverEntries(ctx context.Context, cfg ScanConfig) ([]DiscoveredEntry, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -87,11 +85,11 @@ func DiscoverEntries(ctx context.Context, cfg ScanConfig) ([]DiscoveredEntry, er
 	}
 	maxTotal := cfg.MaxTotal
 	if maxTotal <= 0 {
-		maxTotal = defaultDiscoverMaxTotal
+		maxTotal = DefaultDiscoverMaxTotal
 	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {
-		timeout = defaultDiscoverTimeout
+		timeout = DefaultDiscoverTimeout
 	}
 	maxFrontmatter := cfg.MaxFrontmatterBytes
 	if maxFrontmatter <= 0 {
@@ -140,7 +138,6 @@ func DiscoverEntries(ctx context.Context, cfg ScanConfig) ([]DiscoveredEntry, er
 
 		visited := newVisitedDirs()
 		visited.mark(info)
-		perRoot := 0
 
 		s := &rootScanner{
 			ctx:            scanCtx,
@@ -154,16 +151,12 @@ func DiscoverEntries(ctx context.Context, cfg ScanConfig) ([]DiscoveredEntry, er
 			maxFrontmatter: maxFrontmatter,
 			visited:        visited,
 			seenPaths:      seenPaths,
-			perRoot:        &perRoot,
 			out:            &out,
 		}
 		s.walk(dir, nil, 0)
 	}
 
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return out, ctx.Err()
-	}
-	return out, nil
+	return out, scanCtx.Err()
 }
 
 type rootScanner struct {
@@ -178,12 +171,12 @@ type rootScanner struct {
 	maxFrontmatter int64
 	visited        *visitedDirs
 	seenPaths      map[string]struct{}
-	perRoot        *int
+	perRoot        int
 	out            *[]DiscoveredEntry
 }
 
 func (s *rootScanner) limitReached() bool {
-	return s.ctx.Err() != nil || *s.perRoot >= s.maxPerRoot || len(*s.out) >= s.maxTotal
+	return s.ctx.Err() != nil || s.perRoot >= s.maxPerRoot || len(*s.out) >= s.maxTotal
 }
 
 func (s *rootScanner) walk(dir string, relParts []string, depth int) {
@@ -194,14 +187,10 @@ func (s *rootScanner) walk(dir string, relParts []string, depth int) {
 	if err != nil {
 		return
 	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int {
-		return strings.Compare(a.Name(), b.Name())
-	})
-
 	if !s.root.FlatMarkdown && depth >= 1 {
 		for _, entry := range entries {
 			if entry.Name() == "SKILL.md" {
-				s.inspectSkillFile(dir, filepath.Join(dir, "SKILL.md"), relParts)
+				s.inspectFile(filepath.Join(dir, "SKILL.md"), relParts[len(relParts)-1])
 				return
 			}
 		}
@@ -232,29 +221,38 @@ func (s *rootScanner) walk(dir string, relParts []string, depth int) {
 			continue
 		}
 		if s.root.FlatMarkdown && info.Mode().IsRegular() && strings.HasSuffix(strings.ToLower(name), ".md") {
-			s.inspectMarkdownCommand(fullPath, name, relParts)
+			stem := strings.TrimSuffix(name, filepath.Ext(name))
+			if stem != "" {
+				s.inspectFile(fullPath, strings.Join(append(slices.Clone(relParts), stem), s.sep))
+			}
 		}
 	}
 }
 
-func (s *rootScanner) inspectSkillFile(skillDir, filePath string, relParts []string) {
+func (s *rootScanner) inspectFile(filePath, defaultName string) {
 	resolved := canonicalDiscoverPath(filePath)
-	dedupKey := dedupPathKey(resolved)
+	dedupKey := DiscoveryPathKey(resolved)
 	if _, dup := s.seenPaths[dedupKey]; dup {
 		return
 	}
 
-	raw, truncated, err := readBoundedPrefix(filePath, s.maxFrontmatter)
+	raw, err := readDiscoveryPrefix(filePath, s.maxFrontmatter)
 	if err != nil {
 		return
 	}
-	fm, ok := parseThirdPartyFrontmatter(raw, truncated)
-	if !ok {
-		return
+	text := strings.TrimPrefix(string(raw), "\xef\xbb\xbf")
+	var fm thirdPartyFrontmatter
+	if s.root.FlatMarkdown && !hasFrontmatterDelimiter(strings.ReplaceAll(text, "\r\n", "\n")) {
+		fm.Description = firstMarkdownSummaryLine(text)
+	} else {
+		header, _, err := splitFrontmatter(text)
+		if err != nil || yaml.Unmarshal([]byte(header), &fm) != nil {
+			return
+		}
 	}
 	name := strings.TrimSpace(fm.Name)
-	if name == "" && len(relParts) > 0 {
-		name = relParts[len(relParts)-1]
+	if name == "" {
+		name = defaultName
 	}
 	if name == "" {
 		return
@@ -264,8 +262,10 @@ func (s *rootScanner) inspectSkillFile(skillDir, filePath string, relParts []str
 	}
 
 	source := s.root.Source
-	if hasRegularFile(filepath.Join(skillDir, MarkerFileName)) {
-		source = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_LEAPMUX
+	if !s.root.FlatMarkdown {
+		if marker, err := os.Stat(filepath.Join(filepath.Dir(filePath), MarkerFileName)); err == nil && marker.Mode().IsRegular() {
+			source = leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_LEAPMUX
+		}
 	}
 
 	userInvocable := true
@@ -274,7 +274,7 @@ func (s *rootScanner) inspectSkillFile(skillDir, filePath string, relParts []str
 	}
 
 	s.seenPaths[dedupKey] = struct{}{}
-	*s.perRoot++
+	s.perRoot++
 	*s.out = append(*s.out, DiscoveredEntry{
 		Name:            name,
 		Description:     strings.TrimSpace(fm.Description),
@@ -283,94 +283,19 @@ func (s *rootScanner) inspectSkillFile(skillDir, filePath string, relParts []str
 		Source:          source,
 		SourceLabel:     s.root.SourceLabel,
 		SourcePath:      resolved,
-		LogicalPath:     filepath.Clean(filePath),
 		EscapesRepoRoot: s.repoRootCanon != "" && !pathutil.HasPathPrefix(resolved, s.repoRootCanon),
 		UserInvocable:   userInvocable,
 		Aliases:         normalizeAliases(fm.Aliases),
 	})
 }
 
-func (s *rootScanner) inspectMarkdownCommand(filePath, fileName string, relParts []string) {
-	resolved := canonicalDiscoverPath(filePath)
-	dedupKey := dedupPathKey(resolved)
-	if _, dup := s.seenPaths[dedupKey]; dup {
-		return
-	}
-
-	raw, truncated, err := readBoundedPrefix(filePath, s.maxFrontmatter)
-	if err != nil {
-		return
-	}
-
-	stem := strings.TrimSuffix(fileName, filepath.Ext(fileName))
-	if stem == "" {
-		return
-	}
-	defaultName := stem
-	if len(relParts) > 0 {
-		defaultName = strings.Join(append(slices.Clone(relParts), stem), s.sep)
-	}
-
-	var name, desc, argHint string
-	var aliases []string
-	userInvocable := true
-
-	text := strings.TrimPrefix(string(raw), "\xef\xbb\xbf")
-	text = strings.ReplaceAll(text, "\r\n", "\n")
-	if hasFrontmatterDelimiter(text) {
-		fm, ok := parseThirdPartyFrontmatter(raw, truncated)
-		if !ok {
-			return
-		}
-		name = strings.TrimSpace(fm.Name)
-		desc = strings.TrimSpace(fm.Description)
-		argHint = strings.TrimSpace(fm.ArgumentHint)
-		aliases = normalizeAliases(fm.Aliases)
-		if fm.UserInvocable != nil {
-			userInvocable = *fm.UserInvocable
-		}
-	} else {
-		desc = firstMarkdownSummaryLine(text)
-	}
-
-	if name == "" {
-		name = defaultName
-	}
-	if s.root.NamespacePrefix != "" && !strings.HasPrefix(name, s.root.NamespacePrefix) {
-		name = s.root.NamespacePrefix + name
-	}
-
-	s.seenPaths[dedupKey] = struct{}{}
-	*s.perRoot++
-	*s.out = append(*s.out, DiscoveredEntry{
-		Name:            name,
-		Description:     desc,
-		ArgumentHint:    argHint,
-		Kind:            s.kind,
-		Source:          s.root.Source,
-		SourceLabel:     s.root.SourceLabel,
-		SourcePath:      resolved,
-		LogicalPath:     filepath.Clean(filePath),
-		EscapesRepoRoot: s.repoRootCanon != "" && !pathutil.HasPathPrefix(resolved, s.repoRootCanon),
-		UserInvocable:   userInvocable,
-		Aliases:         aliases,
-	})
-}
-
-func readBoundedPrefix(path string, limit int64) ([]byte, bool, error) {
+func readDiscoveryPrefix(path string, limit int64) ([]byte, error) {
 	f, _, err := regularfile.Open(path)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, false, err
-	}
-	if int64(len(data)) > limit {
-		return data[:limit], true, nil
-	}
-	return data, false, nil
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 func hasFrontmatterDelimiter(text string) bool {
@@ -379,21 +304,6 @@ func hasFrontmatterDelimiter(text string) bool {
 		return false
 	}
 	return strings.TrimRight(line, " \t") == "---"
-}
-
-func parseThirdPartyFrontmatter(raw []byte, truncated bool) (thirdPartyFrontmatter, bool) {
-	header, _, err := splitFrontmatter(string(raw))
-	if err != nil {
-		// If the file was truncated at MaxFrontmatterBytes before closing "---",
-		// splitFrontmatter returns unterminated YAML frontmatter and we skip it.
-		_ = truncated
-		return thirdPartyFrontmatter{}, false
-	}
-	var fm thirdPartyFrontmatter
-	if err := yaml.Unmarshal([]byte(header), &fm); err != nil {
-		return thirdPartyFrontmatter{}, false
-	}
-	return fm, true
 }
 
 func firstMarkdownSummaryLine(text string) string {
@@ -416,11 +326,6 @@ func firstMarkdownSummaryLine(text string) string {
 	return ""
 }
 
-func hasRegularFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
 func canonicalDiscoverPath(p string) string {
 	cleaned := filepath.Clean(p)
 	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
@@ -429,7 +334,7 @@ func canonicalDiscoverPath(p string) string {
 	return pathutil.Canonicalize(cleaned)
 }
 
-func dedupPathKey(resolved string) string {
+func DiscoveryPathKey(resolved string) string {
 	cleaned := filepath.Clean(resolved)
 	if runtime.GOOS == "windows" {
 		return strings.ToLower(cleaned)

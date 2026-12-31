@@ -6,20 +6,17 @@ import (
 	"log/slog"
 	"maps"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 var _ agent.LiveCommandCatalog = (*Agent)(nil)
 
 func (piProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	piDir := ""
@@ -45,49 +42,10 @@ func (piProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDisco
 			},
 		)
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots,
-			skills.ScanRoot{
-				Dir:         filepath.Join(q.WorkingDir, ".pi", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			},
-			skills.ScanRoot{
-				Dir:          filepath.Join(q.WorkingDir, ".pi", "prompts"),
-				Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel:  "Project",
-				Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_PROMPT,
-				FlatMarkdown: true,
-				RepoRoot:     repoRoot,
-			},
-		)
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots,
-				skills.ScanRoot{
-					Dir:         filepath.Join(repoRoot, ".pi", "skills"),
-					Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel: "Project",
-					Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-					RepoRoot:    repoRoot,
-				},
-				skills.ScanRoot{
-					Dir:          filepath.Join(repoRoot, ".pi", "prompts"),
-					Source:       leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-					SourceLabel:  "Project",
-					Kind:         leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_PROMPT,
-					FlatMarkdown: true,
-					RepoRoot:     repoRoot,
-				},
-			)
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
+	cfg := agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".pi", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+		{Dir: filepath.Join(".pi", "prompts"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_PROMPT, FlatMarkdown: true},
+	}, false)
 	cfg.LeadingFormat = func(e skills.DiscoveredEntry) string {
 		if e.Kind == leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL {
 			return "/skill:" + e.Name + " "
@@ -151,6 +109,7 @@ func (a *Agent) applyPiCommandsPayload(raw json.RawMessage) bool {
 				Kind:          leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_COMMAND,
 				Source:        leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_EXTENSION,
 				SourceLabel:   "Extension",
+				Steerable:     true,
 				SourcePath:    command.Path,
 				LeadingText:   "/" + name + " ",
 				Availability:  leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
@@ -198,7 +157,7 @@ func (a *Agent) applyPiCommandsPayload(raw json.RawMessage) bool {
 	}
 	a.Mu.Lock()
 	extChanged := !maps.Equal(a.extensionCommands, commands)
-	liveChanged := !a.liveCommandsReady || !piCommandsEqual(a.liveCommands, live)
+	liveChanged := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, live)
 	a.extensionCommands = commands
 	a.steerBridgeReady = bridgeReady
 	a.liveCommands = agent.CloneCommands(live)
@@ -225,24 +184,6 @@ func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uin
 		return nil, false, a.liveCommandsRev
 	}
 	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
-}
-
-func piCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].Kind != b[i].Kind ||
-			a[i].Source != b[i].Source ||
-			a[i].SourcePath != b[i].SourcePath ||
-			a[i].LeadingText != b[i].LeadingText ||
-			!slices.Equal(a[i].Aliases, b[i].Aliases) {
-			return false
-		}
-	}
-	return true
 }
 
 // refreshPiGoalControl re-reads the extension catalog, then asks for a goal

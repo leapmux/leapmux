@@ -21,7 +21,7 @@ export function fuzzyRank(query: string, target: string): FuzzyMatchResult | nul
   const q = query.trim()
   if (q.length === 0)
     return { score: 0, indices: [] }
-  if (target.length === 0 || q.length > target.length)
+  if (target.length === 0)
     return null
 
   let smartCase = false
@@ -35,58 +35,40 @@ export function fuzzyRank(query: string, target: string): FuzzyMatchResult | nul
   const qNorm = smartCase ? q : q.toLowerCase()
   const tNorm = smartCase ? target : target.toLowerCase()
 
-  // Fast exact & prefix checks.
-  if (tNorm === qNorm) {
-    return {
-      score: 10000 - target.length,
-      indices: Array.from({ length: q.length }, (_, i) => i),
+  if (qNorm.length > tNorm.length)
+    return null
+  // Some lowercase mappings expand to several UTF-16 units.
+  const offsets: number[] = []
+  if (target.length !== tNorm.length) {
+    let start = 0
+    for (const ch of target) {
+      const width = ch.toLowerCase().length
+      for (let i = 0; i < width; i++)
+        offsets.push(start + Math.min(ch.length - 1, i))
+      start += ch.length
     }
   }
-  if (tNorm.startsWith(qNorm)) {
+  const original = (i: number) => offsets[i] ?? i
+  const boundary = (i: number) => i === 0 || WORD_BOUNDARY_RE.test(target[i - 1]!) || (isUpper(target[i]!) && !isUpper(target[i - 1]!))
+  const sub = tNorm.indexOf(qNorm)
+  if (sub >= 0) {
+    const start = original(sub)
+    const base = tNorm === qNorm ? 10000 : sub === 0 ? 5000 : boundary(start) ? 3200 : 2000
     return {
-      score: 5000 - target.length,
-      indices: Array.from({ length: q.length }, (_, i) => i),
+      score: base - start * 4 - target.length,
+      indices: Array.from({ length: qNorm.length }, (_, i) => original(sub + i)),
     }
   }
 
-  // Contiguous substring match check (boosts boundary-aligned substrings).
-  const subIdx = tNorm.indexOf(qNorm)
-  if (subIdx >= 0) {
-    const atBoundary = subIdx === 0 || WORD_BOUNDARY_RE.test(target[subIdx - 1]!) || (isUpper(target[subIdx]!) && !isUpper(target[subIdx - 1]!))
-    const base = atBoundary ? 3200 : 2000
-    return {
-      score: base - subIdx * 4 - target.length,
-      indices: Array.from({ length: q.length }, (_, i) => subIdx + i),
-    }
-  }
-
-  // Greedy boundary-preferring subsequence match.
+  // Score the earliest viable subsequence so a later boundary never hides a match.
   const indices: number[] = []
   let qi = 0
   let score = 0
   let prevIdx = -1
-
   for (let ti = 0; ti < tNorm.length && qi < qNorm.length; ti++) {
     if (tNorm[ti] !== qNorm[qi])
       continue
-
-    // Prefer an upcoming word-boundary match of the same character if one exists
-    // and still leaves enough remaining characters for the rest of the query.
-    let chosen = ti
-    const isCurrentBoundary = ti === 0 || WORD_BOUNDARY_RE.test(target[ti - 1]!) || (isUpper(target[ti]!) && !isUpper(target[ti - 1]!))
-    if (!isCurrentBoundary && prevIdx !== ti - 1) {
-      const maxLookahead = tNorm.length - (qNorm.length - qi)
-      for (let look = ti + 1; look <= maxLookahead; look++) {
-        if (tNorm[look] === qNorm[qi]) {
-          const boundary = WORD_BOUNDARY_RE.test(target[look - 1]!) || (isUpper(target[look]!) && !isUpper(target[look - 1]!))
-          if (boundary) {
-            chosen = look
-            break
-          }
-        }
-      }
-    }
-
+    const chosen = original(ti)
     indices.push(chosen)
     if (chosen === 0) {
       score += 40
@@ -94,7 +76,7 @@ export function fuzzyRank(query: string, target: string): FuzzyMatchResult | nul
     else if (prevIdx === chosen - 1) {
       score += 35
     }
-    else if (WORD_BOUNDARY_RE.test(target[chosen - 1]!) || (isUpper(target[chosen]!) && !isUpper(target[chosen - 1]!))) {
+    else if (boundary(chosen)) {
       score += 30
     }
     else {
@@ -104,7 +86,6 @@ export function fuzzyRank(query: string, target: string): FuzzyMatchResult | nul
       score -= Math.min(20, (chosen - prevIdx - 1) * 2)
     }
     prevIdx = chosen
-    ti = chosen
     qi++
   }
 

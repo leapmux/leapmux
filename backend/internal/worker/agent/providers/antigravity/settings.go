@@ -411,7 +411,7 @@ func (a *Agent) loadSlashCommands(ctx context.Context) {
 				}
 			}
 			nextEntries := a.slashCommandEntriesLocked()
-			if !antigravityCommandsEqual(prevEntries, nextEntries) || a.slashCommandsRev == 0 {
+			if !agent.CommandsEqual(prevEntries, nextEntries) || a.slashCommandsRev == 0 {
 				a.slashCommandsRev++
 				commandsChanged = true
 				commandSnapshot = nextEntries

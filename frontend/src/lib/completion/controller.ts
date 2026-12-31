@@ -6,9 +6,12 @@ import type {
   MentionCategoryFilter,
 } from './types'
 import { createSignal } from 'solid-js'
-import { KEY_COMPLETION_SKIN_TONE, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import { KEY_COMPLETION_SKIN_TONE, localStorageGet, localStorageSet, onStorageAccountChange } from '~/lib/browserStorage'
+import { isMac } from '~/lib/shortcuts/platform'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 
 export interface CompletionQueryArgs {
+  publishPartial?: ((result: CompletionSourceResult) => void) | undefined
   match: CompletionMatch
   target: CompletionTargetContext
   category: MentionCategoryFilter
@@ -53,24 +56,49 @@ export interface CompletionController {
   dispose: () => void
 }
 
-function tokenKey(match: CompletionMatch): string {
-  return `${match.trigger}:${match.from}:${match.prefix}${match.scope ? `${match.scope}:` : ''}`
+export function completionTargetKey(target: CompletionTargetContext): string {
+  return JSON.stringify([
+    target.workspaceId,
+    target.workerId,
+    target.agentId,
+    target.provider,
+    target.workingDir,
+    target.additionalDirs,
+    target.isDraft,
+    target.allowClientBuiltins,
+    target.supportsSideQuestion,
+    target.workerOnline,
+  ])
 }
 
-function readStoredSkinTone(): number {
+function tokenKey(match: CompletionMatch): string {
+  return `${match.trigger}:${match.from}:${match.prefix}${match.scope ? `${match.scope}:` : ''}${match.query}`
+}
+
+const [toneVersion, refreshTone] = createSignal(0, { equals: false })
+function observeToneAccount(): void {
+  onStorageAccountChange(() => refreshTone(0))
+}
+observeToneAccount()
+registerTestResetHook(observeToneAccount, 'afterStorageAccount')
+
+function skinTone(): number {
+  toneVersion()
   const raw = localStorageGet<number>(KEY_COMPLETION_SKIN_TONE)
   return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 && raw <= 5 ? raw : 0
 }
 
 export function createCompletionController(opts: CompletionControllerOptions): CompletionController {
   const [match, setMatch] = createSignal<CompletionMatch | null>(null)
-  const [items, setItems] = createSignal<readonly CompletionItem[]>([])
+  const [resolvedItems, setItems] = createSignal<readonly CompletionItem[]>([])
+  const [targetKey, setTargetKey] = createSignal<string>()
+  const isCurrentTarget = () => targetKey() === completionTargetKey(opts.getTarget())
+  const items = () => resolvedItems().length && isCurrentTarget() ? resolvedItems() : []
   const [activeIndex, setActiveIndexRaw] = createSignal(0)
   const [loading, setLoading] = createSignal(false)
   const [statusNote, setStatusNote] = createSignal<string | undefined>(undefined)
   const [hasArrowed, setHasArrowed] = createSignal(false)
   const [mentionCategory, setMentionCategoryRaw] = createSignal<MentionCategoryFilter>('all')
-  const [skinTone, setSkinToneRaw] = createSignal(readStoredSkinTone())
 
   let requestSeq = 0
   let activeAbort: AbortController | undefined
@@ -82,9 +110,22 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     activeAbort = undefined
   }
 
+  const close = () => {
+    cancelInFlight()
+    requestSeq++
+    setMatch(null)
+    setItems([])
+    setActiveIndexRaw(0)
+    setLoading(false)
+    setStatusNote(undefined)
+    setHasArrowed(false)
+    setMentionCategoryRaw('all')
+    pinnedItemId = undefined
+  }
+
   const open = () => {
     const m = match()
-    if (!m)
+    if (!m || !isCurrentTarget())
       return false
     // `:` and `&` stay silently closed until at least one match is available,
     // so non-matching queries never flash a transient "Loading…" popover.
@@ -102,6 +143,10 @@ export function createCompletionController(opts: CompletionControllerOptions): C
   const applyResult = (seq: number, result: CompletionSourceResult) => {
     if (seq !== requestSeq)
       return
+    if (!isCurrentTarget()) {
+      close()
+      return
+    }
     const nextItems = result.items
     setItems(nextItems)
     setLoading(Boolean(result.loading))
@@ -120,7 +165,8 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     const firstEnabled = nextItems.findIndex(item => !item.disabled)
     const nextIdx = firstEnabled >= 0 ? firstEnabled : 0
     setActiveIndexRaw(nextIdx)
-    pinnedItemId = nextItems[nextIdx]?.id
+    if (!result.loading)
+      pinnedItemId = undefined
   }
 
   const runResolve = (currentMatch: CompletionMatch) => {
@@ -128,9 +174,19 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     const seq = ++requestSeq
     const controller = new AbortController()
     activeAbort = controller
+    const target = opts.getTarget()
+    const key = completionTargetKey(target)
+    if (key !== targetKey()) {
+      pinnedItemId = undefined
+      setHasArrowed(false)
+    }
+    setItems([])
+    setTargetKey(key)
+    setStatusNote(undefined)
     const maybePromise = opts.resolve({
+      publishPartial: result => applyResult(seq, { ...result, loading: true }),
       match: currentMatch,
-      target: opts.getTarget(),
+      target,
       category: mentionCategory(),
       skinTone: skinTone(),
       signal: controller.signal,
@@ -153,19 +209,6 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     else {
       applyResult(seq, maybePromise)
     }
-  }
-
-  const close = () => {
-    cancelInFlight()
-    requestSeq++
-    setMatch(null)
-    setItems([])
-    setActiveIndexRaw(0)
-    setLoading(false)
-    setStatusNote(undefined)
-    setHasArrowed(false)
-    setMentionCategoryRaw('all')
-    pinnedItemId = undefined
   }
 
   const dismiss = () => {
@@ -232,8 +275,8 @@ export function createCompletionController(opts: CompletionControllerOptions): C
 
   const setSkinTone = (tone: number) => {
     const clamped = Math.max(0, Math.min(5, Math.trunc(tone)))
-    setSkinToneRaw(clamped)
     localStorageSet(KEY_COMPLETION_SKIN_TONE, clamped)
+    refreshTone(0)
     const current = match()
     if (current && current.trigger === 'emoji')
       runResolve(current)
@@ -273,4 +316,46 @@ export function createCompletionController(opts: CompletionControllerOptions): C
     shouldEnterAccept,
     dispose: close,
   }
+}
+
+const categories: readonly MentionCategoryFilter[] = ['all', 'files', 'tabs', 'memory', 'skills', 'branches']
+
+/** Both adapters deliver key events before the surrounding form handles them. */
+export function handleCompletionKey(controller: CompletionController, event: KeyboardEvent, accept: (item: CompletionItem) => void): boolean {
+  if (!controller.open())
+    return false
+  const key = event.key
+  const controlKey = isMac() && event.ctrlKey && !event.metaKey && !event.altKey
+  if (key === 'Escape') {
+    controller.dismiss()
+  }
+  else if (event.altKey && !event.ctrlKey && !event.metaKey && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+    const delta = key === 'ArrowRight' ? 1 : -1
+    const match = controller.match()
+    if (match?.trigger === 'emoji')
+      controller.setSkinTone((controller.skinTone() + 6 + delta) % 6)
+    else if (match?.trigger === 'mention' && !match.scope)
+      controller.setMentionCategory(categories[(categories.indexOf(controller.mentionCategory()) + categories.length + delta) % categories.length]!)
+    else
+      return false
+  }
+  else if (key === 'ArrowDown' || (controlKey && key.toLowerCase() === 'n')) {
+    controller.moveSelection(1)
+  }
+  else if (key === 'ArrowUp' || (controlKey && key.toLowerCase() === 'p')) {
+    controller.moveSelection(-1)
+  }
+  else {
+    if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)
+      return false
+    if (key !== 'Tab' && !(key === 'Enter' && controller.shouldEnterAccept()))
+      return false
+    const item = controller.activeItem()
+    if (!item || item.disabled)
+      return false
+    accept(item)
+  }
+  event.preventDefault()
+  event.stopPropagation()
+  return true
 }

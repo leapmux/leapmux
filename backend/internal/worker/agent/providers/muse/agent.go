@@ -380,10 +380,8 @@ func (a *Agent) sendInput(expected *string, message agent.Input, steerRequest *a
 	if steer {
 		method = methodTurnSteer
 	}
-	if !steer {
-		if _, _, isSlash := agent.LeadingSlashCommand(text); isSlash {
-			a.ensureSkillsLoaded()
-		}
+	if _, _, isSlash := agent.LeadingSlashCommand(text); isSlash {
+		a.ensureSkillsLoaded()
 	}
 	target := []string{method, id, turn}
 	var parts []inputPart

@@ -1129,6 +1129,27 @@ describe('SelectMenuPanel', () => {
     expect(menuTriggerText(MENU)).toContain('Beta')
   })
 
+  it('shows the option reason when a disabled row has no menu-wide reason', () => {
+    vi.useFakeTimers()
+    try {
+      render(() => (
+        <SelectMenu
+          ariaLabel="Thing"
+          value="a"
+          onChange={vi.fn()}
+          emptyLabel="Empty"
+          options={[{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true, tooltip: 'Needs trust' }]}
+          data-testid={MENU}
+        />
+      ))
+      openMenu(MENU)
+      expect(hoverForTooltip(screen.getByTestId('loading-menu-option-b').parentElement!)?.textContent).toBe('Needs trust')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows option tooltips when enabled and gives disabledReason precedence when disabled', () => {
     vi.useFakeTimers()
     try {

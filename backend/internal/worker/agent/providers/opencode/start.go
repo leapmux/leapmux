@@ -112,10 +112,6 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		return nil, err
 	}
-	var (
-		startupCommands        []agent.CommandEntry
-		startupCommandsChanged bool
-	)
 	a.dispatch.Lock()
 	run, err := a.newRun(info, a.sink)
 	if err == nil {
@@ -151,25 +147,14 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			// The read runs under the dispatch lock, so no changed event of the
 			// goal plugin can land between the read and its publication.
 			a.restoreGoalOrLog(ctx)
-			commands, loaded := loadOpenCodeLiveCommands(ctx, a.rpc)
-			startupCommands, startupCommandsChanged = a.applyLiveCommands(commands, loaded)
-			run.mu.Lock()
-			if loaded {
-				run.setLiveCommandsLocked(commands)
-			} else {
-				run.commandsLoaded = true
-			}
-			run.mu.Unlock()
 		}
 	}
 	a.dispatch.Unlock()
 	if err != nil {
 		return nil, a.FormatStartupError("session restore", err)
 	}
-	if startupCommandsChanged && a.sink != nil {
-		a.sink.NotifyCommandsChanged(startupCommands)
-	}
 	if !opts.SideQuestion {
+		a.scheduleCommandRefresh(a.Context())
 		a.startUsageRefresh()
 		a.requestUsageRefresh()
 	}

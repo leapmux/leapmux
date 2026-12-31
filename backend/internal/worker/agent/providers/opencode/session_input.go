@@ -25,8 +25,8 @@ type openCodeSessionServices struct {
 	claimTurnSequence func() uint64
 	// requestRecovery schedules stream restoration without waiting for it.
 	requestRecovery func()
-	// onCommandsLoaded synchronizes lazily loaded live commands back to the owning Agent.
-	onCommandsLoaded func(entries []agent.CommandEntry, loaded bool)
+	commands        *openCodeCommands
+	commandSink     agent.ProviderServices
 }
 
 // openCodeSessionRuntime owns admission and activity for one native session.
@@ -60,9 +60,6 @@ type openCodeSessionRuntime struct {
 	admissions      map[string]*openCodeInputAdmission
 	replyInputs     map[string]agent.NativeInputReceipt
 	steers          map[string]agent.SteerResolution
-	commandsLoaded  bool
-	liveCommands    map[string]agent.CommandEntry
-	seenCommands    map[string]struct{}
 }
 
 type openCodeInputOptions struct {
@@ -79,6 +76,10 @@ func newOpenCodeSessionRuntime(ctx context.Context, rpc openCodeRPC, info openCo
 	}
 	if err := openCodeRouteID(info.ID); err != nil {
 		return nil, err
+	}
+	if services.commands == nil {
+		services.commands = &openCodeCommands{}
+		services.commandSink = services.sink
 	}
 	services.sink = agent.NewOrderedProviderServices(agent.OutputQueueFor(services.sink), services.sink)
 	return &openCodeSessionRuntime{
@@ -157,9 +158,9 @@ func (s *openCodeSessionRuntime) submitInput(input agent.Input, options openCode
 	isSteer := options.queueSteer != nil
 	trackSteer := options.queueSteer != nil && options.queueSteer.AttemptID != ""
 	trackReply := options.queueSteer == nil || trackSteer
-	if handled, cmdReceipt, cmdErr, recoverCmd := s.trySubmitCommand(input, options); handled {
-		recoverAfter = recoverCmd
-		return cmdReceipt, cmdErr
+	if result := s.trySubmitCommand(input, options); result != nil {
+		recoverAfter = result.recoverAfter
+		return result.receipt, result.err
 	}
 	content := providerkit.JoinMemory(input)
 	attachments := input.Attachments

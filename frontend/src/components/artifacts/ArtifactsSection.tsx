@@ -16,6 +16,7 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
 import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import { onStorageAccountChange } from '~/lib/browserStorage'
+import { provideCompletionMentions } from '~/lib/completion/sources/mentionSource'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { formatMentionMarkdown, MENTION_DRAG_MIME } from '~/lib/mentions/mentionUri'
 import { createOwnedTimers } from '~/lib/ownedTimers'
@@ -27,6 +28,7 @@ import {
   canOpenCatalogEntryAsChild,
   catalogEntryInfo,
   catalogEntryOpenVerb,
+  catalogItemDetails,
   catalogItemId,
   copyCatalogEntryLink,
   createArtifactCatalogController,
@@ -118,6 +120,17 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   })
   onCleanup(onStorageAccountChange(cancelLocate))
   onCleanup(cancelLocate)
+
+  provideCompletionMentions(() => catalog.entries().map((entry) => {
+    const info = catalogItemDetails(entry)
+    return {
+      kind: entry.kind === 'group' ? 'artifact-group' : 'artifact',
+      id: catalogItemId(entry),
+      label: info.title,
+      workerId: entry.workerId,
+      params: { rev: info.revision?.ref?.revisionId },
+    }
+  }))
 
   const displayedEntries = createMemo(() => {
     const list = catalog.entries()

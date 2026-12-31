@@ -7,23 +7,16 @@ import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { $prose } from '@milkdown/utils'
 import { createRenderEffect, createRoot } from 'solid-js'
+import { createAutoReplace } from '~/lib/completion/autoReplace'
+import { handleCompletionKey } from '~/lib/completion/controller'
 import { recordCompletionAccepted } from '~/lib/completion/resolveCompletion'
-import { resolveExactVisibleEntitySync } from '~/lib/completion/sources/characterSource'
-import { resolveExactEmojiShortcodeSync } from '~/lib/completion/sources/emojiSource'
 import { buildLeapMuxBtwCommand, getCachedTriggerPrefixes, peekCachedAgentCommands } from '~/lib/completion/sources/skillSource'
-import { detectClosingAutoReplace, detectCompletionTrigger, isInsideMarkdownLinkOrUrl } from '~/lib/completion/triggers'
-import { loadEmojiDataset, loadEntityDataset, peekEmojiDataset, peekEntityDataset } from '~/lib/completion/unicodeLoader'
+import { detectCompletionTrigger, isInsideMarkdownLinkOrUrl } from '~/lib/completion/triggers'
+import { loadEmojiDataset, loadEntityDataset } from '~/lib/completion/unicodeLoader'
 import { MENTION_NODE_NAME } from '~/lib/editor/mentionNode'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 
 const COMPLETION_PLUGIN_KEY = new PluginKey('leapmux-completion')
-
-interface PendingAutoReplaceRevert {
-  from: number
-  to: number
-  raw: string
-  replaced: string
-}
 
 interface GhostArgumentHint {
   pos: number
@@ -39,8 +32,8 @@ export interface CompletionProsePluginOptions {
   onAcceptRef?: (fn: (item: CompletionItem) => void) => void
 }
 
-function isMacPlatform(): boolean {
-  return typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
+function completionLeaf(node: { type: { name: string } }): string {
+  return node.type.name === 'hardbreak' ? '\n' : '\uFFFC'
 }
 
 function isCaretInSuppressedContext(view: EditorView): boolean {
@@ -55,8 +48,8 @@ function isCaretInSuppressedContext(view: EditorView): boolean {
   const linkMark = schema.marks.link
   if (marks.some(m => m.type === inlineCodeMark || m.type === linkMark))
     return true
-  const beforeCaret = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC')
-  const fullParagraph = $from.parent.textBetween(0, $from.parent.content.size, '\uFFFC', '\uFFFC')
+  const beforeCaret = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', completionLeaf)
+  const fullParagraph = $from.parent.textBetween(0, $from.parent.content.size, '\uFFFC', completionLeaf)
   const lineStart = beforeCaret.lastIndexOf('\n') + 1
   return isInsideMarkdownLinkOrUrl(fullParagraph, beforeCaret.length, lineStart)
 }
@@ -65,9 +58,9 @@ function extractParagraphTextBeforeCaret(view: EditorView): { text: string, bloc
   const { $from } = view.state.selection
   // Use single-char placeholder '\uFFFC' for inline leaf atoms (e.g., mention)
   // so string offsets map 1:1 to ProseMirror positions within the paragraph.
-  const text = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', '\uFFFC')
+  const text = $from.parent.textBetween(0, $from.parentOffset, '\uFFFC', completionLeaf)
   const blockStart = $from.start()
-  const isAtDocStart = $from.depth >= 1 && $from.index(0) === 0
+  const isAtDocStart = $from.depth === 1 && $from.index(0) === 0 && $from.parent.type.name === 'paragraph'
   return { text, blockStart, isAtDocStart }
 }
 
@@ -124,7 +117,7 @@ function lookupLeadingSkillArgumentHint(state: EditorState, config: CompletionCo
     return undefined
 
   // Map inline atoms to '\uFFFC' so trailing mentions count as argument content.
-  const text = firstBlock.textBetween(0, firstBlock.content.size, '\uFFFC', '\uFFFC')
+  const text = firstBlock.textBetween(0, firstBlock.content.size, '\uFFFC', completionLeaf)
   if (!text.endsWith(' ') || text.length < 2)
     return undefined
   const token = text.slice(0, -1)
@@ -154,45 +147,18 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
   return $prose(() => {
     let activeView: EditorView | undefined
     let activeBlockStart = 1
-    let pendingRevert: PendingAutoReplaceRevert | null = null
+    const auto = createAutoReplace(opts.getConfig, opts.getAutoReplaceEnabled, opts.controller.skinTone)
     let ghostHint: GhostArgumentHint | null = null
 
     const clearGhostHint = () => {
       ghostHint = null
     }
 
-    const applyAutoReplace = (
-      view: EditorView,
-      replaceFrom: number,
-      replaceEnd: number,
-      replacement: string,
-      raw: string,
-    ) => {
-      const tr = view.state.tr.insertText(replacement, replaceFrom, replaceEnd)
-      const nextEnd = replaceFrom + replacement.length
-      tr.setSelection(TextSelection.create(tr.doc, nextEnd))
-      // Dispatch before closing the popover and recording `pendingRevert`.
-      // Closing the top-layer popover can flush a synchronous ProseMirror view
-      // update; doing that while the old pre-replacement selection is still
-      // active makes `view().update` clear `pendingRevert`.
-      view.dispatch(tr.scrollIntoView())
-      opts.controller.close()
-      syncComboboxAria(view, opts.controller, opts.listboxId)
-      if (view.state.selection.empty && view.state.selection.from === nextEnd) {
-        pendingRevert = {
-          from: replaceFrom,
-          to: nextEnd,
-          raw,
-          replaced: replacement,
-        }
-      }
-    }
-
     const acceptItem = (view: EditorView, item: CompletionItem) => {
       const m = opts.controller.match()
-      if (!m || item.disabled)
+      if (!m || item.disabled || !opts.controller.items().includes(item))
         return
-      pendingRevert = null
+      auto.cancel()
       clearGhostHint()
 
       const from = activeBlockStart + m.from
@@ -242,7 +208,10 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
       activeBlockStart = blockStart
 
       const triggerPrefixes = getCachedTriggerPrefixes(target)
+      const { $from } = view.state.selection
       const match: CompletionMatch | null = detectCompletionTrigger(text, {
+        afterCaret: $from.parent.textBetween($from.parentOffset, $from.parent.content.size, '', completionLeaf),
+        knownInvocations: text.includes('@') ? peekCachedAgentCommands(target)?.commands.map(cmd => cmd.leadingText.trim()) : undefined,
         enabledTriggers: config.triggers,
         triggerPrefixes,
         isAtDocStart,
@@ -308,7 +277,7 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
           if (view.composing)
             return false
           clearGhostHint()
-          pendingRevert = null
+          auto.cancel()
 
           const config = opts.getConfig()
           if (!config || config.active?.() === false || !opts.getAutoReplaceEnabled() || isCaretInSuppressedContext(view))
@@ -323,51 +292,23 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
             return false
 
           const { text: beforeText, blockStart } = extractParagraphTextBeforeCaret(view)
-          const autoMatch = detectClosingAutoReplace(beforeText + text, {
-            enableEmoji: config.triggers.includes('emoji'),
-            enableEntity: config.triggers.includes('character'),
-          })
-          if (!autoMatch)
-            return false
-
-          const replacement = autoMatch.kind === 'emoji'
-            ? resolveExactEmojiShortcodeSync(autoMatch.token, opts.controller.skinTone())
-            : resolveExactVisibleEntitySync(autoMatch.token)
-          if (!replacement) {
-            // If the lazy Unicode chunk is still loading on the very first `:` or `&`,
-            // allow the delimiter to insert normally and complete the replacement once
-            // loaded if the caret and token are still untouched.
-            const needsLoad = autoMatch.kind === 'emoji'
-              ? !peekEmojiDataset()
-              : !peekEntityDataset()
-            if (needsLoad) {
-              const replaceFrom = blockStart + autoMatch.from
-              const expectedEnd = replaceFrom + autoMatch.raw.length
-              const loadPromise = autoMatch.kind === 'emoji' ? loadEmojiDataset() : loadEntityDataset()
-              void loadPromise.then(() => {
-                if (activeView !== view || view.isDestroyed || view.composing || !opts.getAutoReplaceEnabled())
-                  return
-                const sel = view.state.selection
-                if (!sel.empty || sel.from !== expectedEnd)
-                  return
-                if (expectedEnd > view.state.doc.content.size)
-                  return
-                if (view.state.doc.textBetween(replaceFrom, expectedEnd, '') !== autoMatch.raw)
-                  return
-                const resolved = autoMatch.kind === 'emoji'
-                  ? resolveExactEmojiShortcodeSync(autoMatch.token, opts.controller.skinTone())
-                  : resolveExactVisibleEntitySync(autoMatch.token)
-                if (!resolved)
-                  return
-                applyAutoReplace(view, replaceFrom, expectedEnd, resolved, autoMatch.raw)
-              }).catch(() => {})
+          return auto.replace(beforeText + text, blockStart, (start, raw, replacement, deferred) => {
+            const end = deferred ? start + raw.length : to
+            if (deferred) {
+              if (activeView !== view || view.isDestroyed || view.composing || isCaretInSuppressedContext(view))
+                return false
+              const sel = view.state.selection
+              if (!sel.empty || sel.from !== end || view.state.doc.textBetween(start, end, '') !== raw)
+                return false
             }
-            return false
-          }
-
-          const replaceFrom = blockStart + autoMatch.from
-          applyAutoReplace(view, replaceFrom, to, replacement, autoMatch.raw)
-          return true
+            const tr = view.state.tr.insertText(replacement, start, end)
+            const nextEnd = start + replacement.length
+            tr.setSelection(TextSelection.create(tr.doc, nextEnd))
+            view.dispatch(tr.scrollIntoView())
+            opts.controller.close()
+            syncComboboxAria(view, opts.controller, opts.listboxId)
+            return view.state.selection.empty && view.state.selection.from === nextEnd
+          })
         },
 
         handleDOMEvents: {
@@ -384,12 +325,9 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
             return false
           },
           blur(view) {
-            // Delay close slightly only if needed? Mouse clicks on popover call
-            // preventDefault() on mousedown so blur never fires during click acceptance.
-            if (opts.controller.open()) {
-              opts.controller.close()
-              syncComboboxAria(view, opts.controller, opts.listboxId)
-            }
+            auto.cancel()
+            opts.controller.close()
+            syncComboboxAria(view, opts.controller, opts.listboxId)
             return false
           },
         },
@@ -398,74 +336,16 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
           if (view.composing || isImeKeyEvent(event))
             return false
 
-          // Single-Backspace atomic revert right after closing-delimiter auto-replace.
-          if (
-            event.key === 'Backspace'
-            && !event.metaKey
-            && !event.ctrlKey
-            && !event.altKey
-            && !event.shiftKey
-            && pendingRevert
-            && view.state.selection.empty
-            && view.state.selection.from === pendingRevert.to
-          ) {
-            const currentText = view.state.doc.textBetween(pendingRevert.from, pendingRevert.to, '')
-            if (currentText === pendingRevert.replaced) {
-              event.preventDefault()
-              event.stopPropagation()
-              const rev = pendingRevert
-              pendingRevert = null
-              const tr = view.state.tr.insertText(rev.raw, rev.from, rev.to)
-              tr.setSelection(TextSelection.create(tr.doc, rev.from + rev.raw.length))
-              view.dispatch(tr.scrollIntoView())
-              return true
-            }
-            pendingRevert = null
-          }
-
-          if (!opts.controller.open())
-            return false
-
-          const mac = isMacPlatform()
-          if (event.key === 'ArrowDown' || (mac && event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'n')) {
-            event.preventDefault()
-            event.stopPropagation()
-            opts.controller.moveSelection(1)
-            syncComboboxAria(view, opts.controller, opts.listboxId)
+          const { selection, doc } = view.state
+          const rev = auto.backspace(event, selection.empty ? selection.from : null, (from, to) => doc.textBetween(from, to, ''))
+          if (rev) {
+            const tr = view.state.tr.insertText(rev.raw, rev.from, rev.to)
+            tr.setSelection(TextSelection.create(tr.doc, rev.from + rev.raw.length))
+            view.dispatch(tr.scrollIntoView())
             return true
           }
 
-          if (event.key === 'ArrowUp' || (mac && event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'p')) {
-            event.preventDefault()
-            event.stopPropagation()
-            opts.controller.moveSelection(-1)
-            syncComboboxAria(view, opts.controller, opts.listboxId)
-            return true
-          }
-
-          if (event.key === 'Tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-            const item = opts.controller.activeItem()
-            if (item && !item.disabled) {
-              event.preventDefault()
-              event.stopPropagation()
-              acceptItem(view, item)
-              return true
-            }
-          }
-
-          if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-            if (opts.controller.shouldEnterAccept()) {
-              const item = opts.controller.activeItem()
-              if (item && !item.disabled) {
-                event.preventDefault()
-                event.stopPropagation()
-                acceptItem(view, item)
-                return true
-              }
-            }
-          }
-
-          return false
+          return handleCompletionKey(opts.controller, event, item => acceptItem(view, item))
         },
       },
 
@@ -493,18 +373,14 @@ export function createCompletionProsePlugin(opts: CompletionProsePluginOptions) 
         return {
           update(view, prevState) {
             activeView = view
-            if (
-              pendingRevert
-              && (!view.state.selection.empty || view.state.selection.from !== pendingRevert.to)
-            ) {
-              pendingRevert = null
-            }
+            auto.updateCaret(view.state.selection.empty ? view.state.selection.from : null)
             if (ghostHint && (!view.state.selection.empty || view.state.selection.from !== ghostHint.pos))
               clearGhostHint()
             if (view.state.doc !== prevState.doc || !view.state.selection.eq(prevState.selection))
               refreshFromView(view)
           },
           destroy() {
+            auto.cancel()
             disposeAriaSync?.()
             disposeAriaSync = undefined
             if (activeView === editorView)

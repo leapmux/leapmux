@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { TEST_ACCOUNT } from '~/test-support/testAccount'
+import { loadEmojiDataset } from '../unicodeLoader'
 import {
   recordEmojiUsage,
   resolveEmojiCompletions,
-  resolveExactEmojiShortcode,
+  resolveExactEmojiShortcodeSync,
 } from './emojiSource'
 
 useTestStorage()
@@ -16,13 +17,19 @@ describe('emojiSource', () => {
   })
 
   it('resolves exact curated aliases (:laugh: -> 😆, :joy: -> 😂) and applies skin tone variants', async () => {
-    expect(await resolveExactEmojiShortcode('laugh')).toBe('😆')
-    expect(await resolveExactEmojiShortcode('joy')).toBe('😂')
+    await loadEmojiDataset()
+    expect(resolveExactEmojiShortcodeSync('laugh')).toBe('😆')
+    expect(resolveExactEmojiShortcodeSync('joy')).toBe('😂')
 
-    const defaultWave = await resolveExactEmojiShortcode('wave', 0)
-    const tonedWave = await resolveExactEmojiShortcode('wave', 3)
+    const defaultWave = resolveExactEmojiShortcodeSync('wave', 0)
+    const tonedWave = resolveExactEmojiShortcodeSync('wave', 3)
     expect(defaultWave).toBe('👋')
     expect(tonedWave).toBe('👋🏽')
+  })
+
+  it('uses the same glyph for a suggested shortcode and automatic replacement', async () => {
+    const result = await resolveEmojiCompletions({ trigger: 'emoji', prefix: ':', query: 'dog', from: 0, to: 4 }, 0)
+    expect(result.items.filter(i => i.label === ':dog:').map(i => i.insertText)).toEqual(['🐶'])
   })
 
   it('ranks frequently used emojis higher via persisted frecency', async () => {

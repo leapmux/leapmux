@@ -1,6 +1,6 @@
 import type { MemoryView } from './memoryView'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentCommandAvailability,
@@ -13,6 +13,7 @@ import {
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
 import { resetSkillSourceCacheForTests } from '~/lib/completion/sources/skillSource'
 import { loadEmojiDataset } from '~/lib/completion/unicodeLoader'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { MemoryConflict } from './MemoryConflict'
 import { MemoryViewContext } from './memoryView'
 
@@ -37,7 +38,7 @@ describe('MemoryConflict', () => {
     ])
 
     const onCancel = vi.fn()
-    render(() => (
+    renderWithPreferences(() => (
       <MemoryViewContext.Provider value={fakeMemoryView}>
         <MemoryConflict
           text="Another device changed this entry."
@@ -120,7 +121,7 @@ describe('MemoryConflict', () => {
       },
     } as unknown as MemoryView
 
-    render(() => (
+    renderWithPreferences(() => (
       <MemoryViewContext.Provider value={viewWithWorker}>
         <MemoryConflict
           text="Another device changed this entry."

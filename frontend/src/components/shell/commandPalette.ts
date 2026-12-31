@@ -75,6 +75,7 @@ export interface PaletteAgentSkillTarget {
   workspaceId?: string | undefined
   provider?: AgentProvider | undefined
   idle: boolean
+  allowClientBuiltins?: boolean | undefined
   supportsSideQuestion?: boolean | undefined
   workerOnline?: boolean | undefined
   workerName?: string | undefined
@@ -133,7 +134,7 @@ export function skillTargetToCompletionContext(target: PaletteSkillTarget): Comp
       workingDir: target.workingDir,
       workspaceId: target.workspaceId,
       isDraft: false,
-      allowClientBuiltins: true,
+      allowClientBuiltins: target.allowClientBuiltins ?? true,
       supportsSideQuestion: target.supportsSideQuestion,
       workerOnline: target.workerOnline,
       workerName: target.workerName,

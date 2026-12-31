@@ -1,9 +1,10 @@
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { fireEvent, screen, waitFor, within } from '@solidjs/testing-library'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentInputKind, AgentProvider, AvailableAgentProviderSchema, FailoverAgentResponseSchema, QueuedAgentInputSchema, RoleAgentSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setCompletionMentionsProviderForTests } from '~/lib/completion/sources/mentionSource'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { countFailoverPendingInputs, FailoverAgentDialog } from './FailoverAgentDialog'
 
 vi.mock('~/hooks/useAvailableProviders', () => ({
@@ -23,7 +24,7 @@ vi.mock('~/hooks/useAvailableProviders', () => ({
 it('preselects another provider and sends the handoff once', async () => {
   const failover = vi.fn().mockResolvedValue(create(FailoverAgentResponseSchema, { replacedAgentId: 'source' }))
   const replaced = vi.fn()
-  render(() => (
+  renderWithPreferences(() => (
     <FailoverAgentDialog
       tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE, failedTurnSummary: 'The turn failed.' }}
       childCount={2}
@@ -48,7 +49,7 @@ it('preselects another provider and sends the handoff once', async () => {
 
 it('preselects and submits a saved extra option from the replacement role', async () => {
   const failover = vi.fn().mockResolvedValue(create(FailoverAgentResponseSchema, { replacedAgentId: 'source' }))
-  render(() => (
+  renderWithPreferences(() => (
     <FailoverAgentDialog
       tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE }}
       roleChoices={[
@@ -80,7 +81,7 @@ it('excludes queued auto-retry items from pendingInputCount', () => {
   expect(countFailoverPendingInputs([])).toBe(0)
   expect(countFailoverPendingInputs(items)).toBe(2)
 
-  render(() => (
+  renderWithPreferences(() => (
     <FailoverAgentDialog
       tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE }}
       childCount={0}
@@ -107,7 +108,7 @@ it('wires @ completion into the handoff note, updates requestId via edit, blocks
     .mockRejectedValueOnce(new Error('temporary error'))
     .mockResolvedValueOnce(create(FailoverAgentResponseSchema, { replacedAgentId: 'source' }))
 
-  render(() => (
+  renderWithPreferences(() => (
     <FailoverAgentDialog
       tab={{ type: TabType.AGENT, id: 'source', workspaceId: 'workspace', tileId: 'tile', workerId: 'worker', agentProvider: AgentProvider.CLAUDE_CODE }}
       childCount={0}

@@ -12,13 +12,14 @@ export async function resolveCompletion(args: CompletionQueryArgs): Promise<Comp
     case 'mention':
       return resolveMentionCompletions(args.match, args.target, {
         category: args.category,
+        publishPartial: args.publishPartial,
         signal: args.signal,
         ...(args.prioritizeDurableMentions !== undefined ? { prioritizeDurableMentions: args.prioritizeDurableMentions } : {}),
       })
     case 'emoji':
       return resolveEmojiCompletions(args.match, args.skinTone)
     case 'character':
-      return resolveCharacterCompletions(args.match)
+      return resolveCharacterCompletions(args.match, args.signal)
   }
 }
 

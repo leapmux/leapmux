@@ -28,8 +28,9 @@ export interface ResolvePaletteSkillTargetsDeps {
   isWorkerOnline: (workerId: string) => boolean
   workerName: (workerId: string) => string | undefined
   firstOnlineWorkerId: () => string | undefined
-  defaultProvider: () => AgentProvider | undefined
-  focusedCheckoutDir: () => string | undefined
+  defaultProvider: (workerId: string) => AgentProvider | undefined
+  focusedCheckout: () => { workerId: string, workingDir: string } | undefined
+  hasPendingControlRequests?: (agentId: string) => boolean
   getEditorRef: (agentId: string) => EditorRef | undefined
 }
 
@@ -52,7 +53,11 @@ export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsD
   }
 
   const toAgentTarget = (tab: Tab, kind: 'active-agent' | 'mru-agent'): PaletteSkillTarget | undefined => {
-    if (tab.type !== TabType.AGENT || !tab.workerId)
+    if (tab.type !== TabType.AGENT || !tab.workerId || !isSteerableAgentTab(tab))
+      return undefined
+    const editor = deps.getEditorRef(tab.id)
+    const control = editor?.composerMode?.() === 'control' || deps.hasPendingControlRequests?.(tab.id)
+    if (editor?.writable() === false && !control)
       return undefined
     const activity = deps.agentActivity(tab.id)
     const workerOnline = deps.isWorkerOnline(tab.workerId)
@@ -67,6 +72,7 @@ export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsD
       provider: tab.agentProvider,
       idle: activity === AgentActivityState.IDLE,
       supportsSideQuestion: tab.supportsSideQuestion,
+      allowClientBuiltins: !control && (editor?.composerMode?.() ?? 'message') === 'message',
       workerOnline,
       workerName: deps.workerName(tab.workerId),
     }
@@ -83,7 +89,7 @@ export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsD
       draftId: activeDraft.id,
       workerId: form.workerId,
       title: `${draftTabLabel(activeDraft)} (Draft)`,
-      provider: form.provider ?? deps.defaultProvider(),
+      provider: form.provider ?? deps.defaultProvider(form.workerId),
       workingDir: activeDraft.scratch ? '' : form.workingDir,
       additionalDirs: [...form.additionalDirs],
       workspaceId: activeDraft.workspaceId || undefined,
@@ -94,16 +100,11 @@ export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsD
     pushTarget(draftTarget)
   }
 
-  // State 1: Active writable Agent tab.
-  if (!initial && active && active.type === TabType.AGENT && !wsArchived) {
-    const activeDest = deps.resolveSelectionDestination?.({ agentId: active.id })
-    if (activeDest && activeDest.agentId === active.id) {
-      const target = toAgentTarget(active, 'active-agent')
-      if (target) {
-        initial = target
-        pushTarget(target)
-      }
-    }
+  // A blocking prompt can own the composer while the queue still accepts skills.
+  if (!initial && active && !wsArchived) {
+    initial = toAgentTarget(active, 'active-agent')
+    if (initial)
+      pushTarget(initial)
   }
 
   // State 3: Non-agent tab in a workspace with a writable agent -> MRU writable agent.
@@ -130,31 +131,26 @@ export function resolvePaletteSkillTargetsWith(deps: ResolvePaletteSkillTargetsD
   // Add all writable agents in the active workspace to the Change… target picker.
   if (wsId && !wsArchived) {
     for (const tab of deps.workspaceTabs(wsId)) {
-      if (
-        tab.type === TabType.AGENT
-        && tab.workerId
-        && isSteerableAgentTab(tab)
-        && deps.getEditorRef(tab.id)?.writable() !== false
-      ) {
-        const t = toAgentTarget(tab, active?.id === tab.id ? 'active-agent' : 'mru-agent')
-        if (t)
-          pushTarget(t)
-      }
+      const target = toAgentTarget(tab, active?.id === tab.id ? 'active-agent' : 'mru-agent')
+      if (target)
+        pushTarget(target)
     }
+    initial ??= available[0]
   }
 
   // State 4: Workspace with no writable agent (non-archived, online Worker) -> new draft target.
   if (!initial && wsId && !wsArchived) {
-    const onlineWorkerId = deps.firstOnlineWorkerId()
+    const checkout = deps.focusedCheckout()
+    const onlineWorkerId = checkout && deps.isWorkerOnline(checkout.workerId) ? checkout.workerId : deps.firstOnlineWorkerId()
     if (onlineWorkerId) {
-      const workingDir = deps.focusedCheckoutDir()
+      const workingDir = checkout?.workerId === onlineWorkerId ? checkout.workingDir : undefined
       const wName = deps.workerName(onlineWorkerId) || onlineWorkerId
       const newDraftTarget: PaletteNewDraftSkillTarget = {
         id: `new-draft:${onlineWorkerId}:${workingDir ?? ''}`,
         kind: 'new-draft',
         workerId: onlineWorkerId,
         title: `New Agent (${wName})`,
-        provider: deps.defaultProvider(),
+        provider: deps.defaultProvider(onlineWorkerId),
         workingDir,
         workspaceId: wsId,
         workerOnline: true,
@@ -183,7 +179,7 @@ export function canFastPathRunPaletteSkillWith(
   if (!skill.command.fastPathBuiltin || target.kind !== 'active-agent' || !target.idle)
     return false
   const editorRef = deps.getEditorRef(target.agentId)
-  if (!editorRef || editorRef.composerMode?.() !== 'message')
+  if (!editorRef?.writable() || editorRef.composerMode?.() !== 'message')
     return false
   if (editorRef.get().trim() !== '')
     return false
@@ -244,7 +240,8 @@ export function preparePaletteSkillWith(
     return
   }
   if (target.kind === 'draft-tab') {
-    deps.prependDraftPrompt(target.draftId, leadingText)
+    if (!deps.prependDraftPrompt(target.draftId, leadingText))
+      deps.showInfoToast('The draft no longer accepts changes.')
     return
   }
   if (target.kind === 'new-draft')

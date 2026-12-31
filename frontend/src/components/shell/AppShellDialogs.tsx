@@ -15,7 +15,7 @@ import type { WorkspaceMemory } from '~/components/memory/workspaceMemory'
 import type { AutomationDeletionResult, WorkspaceDeletion } from '~/components/workspace/DeleteWorkspaceDialog'
 import type { PromptReview } from '~/components/workspace/PromptReviewDialog'
 import type { ScratchFolderRef } from '~/components/workspace/scratchFolders'
-import type { AgentCommand } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentCommand, AgentCommandOrigin } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { DialogState, UpdatableDialogState } from '~/hooks/createDialogState'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
@@ -225,6 +225,7 @@ export interface CommandPaletteState {
   initialSkillTarget?: PaletteSkillTarget | undefined
   availableSkillTargets?: readonly PaletteSkillTarget[] | undefined
   initialSkills?: readonly AgentCommand[] | undefined
+  initialSkillOrigin?: AgentCommandOrigin | undefined
   onPrepareSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => void) | undefined
   onRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => void) | undefined
   canFastPathRunSkill?: ((skill: PaletteSkill, target: PaletteSkillTarget) => boolean) | undefined

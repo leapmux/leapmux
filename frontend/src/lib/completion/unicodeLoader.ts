@@ -14,6 +14,7 @@ export interface EntityDataset {
 
 export interface UnicodeNamesDataset {
   readonly entries: readonly UnicodeNameRecord[]
+  readonly ranges: readonly (readonly [number, number, string])[]
 }
 
 export interface UnicodeChunkLoaders {
@@ -33,85 +34,52 @@ const defaultLoaders: UnicodeChunkLoaders = {
   },
   unicodeNames: async () => {
     const mod = await import('~/generated/unicode/unicodeNamesData')
-    return { entries: mod.UNICODE_NAMES_DATA }
+    return { entries: mod.UNICODE_NAMES_DATA, ranges: mod.UNICODE_NAME_RANGES }
   },
 }
 
 let loaders: UnicodeChunkLoaders = defaultLoaders
-let emojiPromise: Promise<EmojiDataset> | undefined
-let entityPromise: Promise<EntityDataset> | undefined
-let unicodeNamesPromise: Promise<UnicodeNamesDataset> | undefined
 
-let loadedEmoji: EmojiDataset | undefined
-let loadedEntity: EntityDataset | undefined
-let loadedUnicodeNames: UnicodeNamesDataset | undefined
-
-export function peekEmojiDataset(): EmojiDataset | undefined {
-  return loadedEmoji
-}
-
-export function peekEntityDataset(): EntityDataset | undefined {
-  return loadedEntity
-}
-
-export function peekUnicodeNamesDataset(): UnicodeNamesDataset | undefined {
-  return loadedUnicodeNames
-}
-
-export function loadEmojiDataset(): Promise<EmojiDataset> {
-  if (!emojiPromise) {
-    const pending = loaders.emoji().then((data) => {
-      if (emojiPromise === pending)
-        loadedEmoji = data
-      return data
-    }).catch((err: unknown) => {
-      if (emojiPromise === pending)
-        emojiPromise = undefined
-      throw err
-    })
-    emojiPromise = pending
+function createDatasetLoader<T>(read: () => Promise<T>) {
+  let pending: Promise<T> | undefined
+  let loaded: T | undefined
+  return {
+    peek: () => loaded,
+    load: () => {
+      if (pending)
+        return pending
+      const request = read().then((data) => {
+        if (pending === request)
+          loaded = data
+        return data
+      }, (err: unknown) => {
+        if (pending === request)
+          pending = undefined
+        throw err
+      })
+      pending = request
+      return request
+    },
+    reset: () => {
+      pending = undefined
+      loaded = undefined
+    },
   }
-  return emojiPromise
 }
 
-export function loadEntityDataset(): Promise<EntityDataset> {
-  if (!entityPromise) {
-    const pending = loaders.entity().then((data) => {
-      if (entityPromise === pending)
-        loadedEntity = data
-      return data
-    }).catch((err: unknown) => {
-      if (entityPromise === pending)
-        entityPromise = undefined
-      throw err
-    })
-    entityPromise = pending
-  }
-  return entityPromise
-}
+const emoji = createDatasetLoader(() => loaders.emoji())
+const entity = createDatasetLoader(() => loaders.entity())
+const names = createDatasetLoader(() => loaders.unicodeNames())
 
-export function loadUnicodeNamesDataset(): Promise<UnicodeNamesDataset> {
-  if (!unicodeNamesPromise) {
-    const pending = loaders.unicodeNames().then((data) => {
-      if (unicodeNamesPromise === pending)
-        loadedUnicodeNames = data
-      return data
-    }).catch((err: unknown) => {
-      if (unicodeNamesPromise === pending)
-        unicodeNamesPromise = undefined
-      throw err
-    })
-    unicodeNamesPromise = pending
-  }
-  return unicodeNamesPromise
-}
+export const loadEmojiDataset = emoji.load
+export const loadEntityDataset = entity.load
+export const loadUnicodeNamesDataset = names.load
+export const peekEmojiDataset = emoji.peek
+export const peekEntityDataset = entity.peek
 
 export function setUnicodeChunkLoadersForTests(next: Partial<UnicodeChunkLoaders> = {}): void {
   loaders = { ...defaultLoaders, ...next }
-  emojiPromise = undefined
-  entityPromise = undefined
-  unicodeNamesPromise = undefined
-  loadedEmoji = undefined
-  loadedEntity = undefined
-  loadedUnicodeNames = undefined
+  emoji.reset()
+  entity.reset()
+  names.reset()
 }

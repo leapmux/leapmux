@@ -13,12 +13,14 @@ import {
   ReviewDraftAttachmentSchema,
   ReviewDraftCommentSchema,
 } from '~/generated/proto/leapmux/v1/git_pb'
+import { setFindFilesRpcForTests } from '~/lib/completion/sources/mentionSource'
 import { PIERRE_DIFF_UNSAFE_CSS, PIERRE_FILE_UNSAFE_CSS } from '~/lib/pierreUnsafeCss'
 import { extractSelectionExcerpt, formatSelectionExcerpt } from '~/lib/quoteUtils'
 import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fakeDraftCommentsStore } from '~/test-support/fileReview'
+import { pasteEvent } from '~/test-support/pasteEvent'
 import { frontendRoot } from '~/test-support/sourceTree'
 import {
   formatCommentRangeLabel,
@@ -65,6 +67,7 @@ function makeDiffComment() {
 
 describe('InlineCommentAnnotation', () => {
   afterEach(() => {
+    setFindFilesRpcForTests(undefined)
     vi.restoreAllMocks()
   })
 
@@ -161,11 +164,14 @@ describe('InlineCommentAnnotation', () => {
     expect(screen.getByTestId('inline-comment-body')).toBeInTheDocument()
   })
 
-  it('renders InlineNewCommentCard with target range label and controlled state', () => {
+  it('renders InlineNewCommentCard with target range label and controlled state', async () => {
+    const find = vi.fn()
+    setFindFilesRpcForTests(find)
     const onCancel = vi.fn()
     render(() => (
       <PreferencesProvider>
         <InlineNewCommentCard
+          workerId="w1"
           target={{
             anchor: create(ReviewCommentAnchorSchema, {
               target: {
@@ -190,6 +196,14 @@ describe('InlineCommentAnnotation', () => {
       </PreferencesProvider>
     ))
 
+    const pm = await waitFor(() => {
+      const el = screen.getByTestId('draft-comment-editor').querySelector<HTMLElement>('.ProseMirror')
+      expect(el).toBeTruthy()
+      return el!
+    })
+    pm.focus()
+    pm.dispatchEvent(pasteEvent({ data: { 'text/plain': ' @file:' } }))
+    await waitFor(() => expect(find).toHaveBeenCalledWith('w1', expect.objectContaining({ rootPath: '/repo' }), expect.anything()))
     expect(screen.getByTestId('inline-comment-composer-range')).toHaveTextContent('Lines 12–14')
     expect(screen.getByTestId('draft-comment-editor')).toBeInTheDocument()
   })

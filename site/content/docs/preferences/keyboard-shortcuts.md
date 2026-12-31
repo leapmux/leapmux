@@ -276,7 +276,9 @@ You cannot change these keys.
 | The edge of inline code | `←`, `→` | Moves the cursor into or out of the code. The position of the cursor shows on which side you type. |
 | Any text | `Shift+Tab` | Turns plan mode on or off, when the agent supports it. |
 | The end of a format that you just typed, such as bold text or a link | `Backspace`, or `⌘Z` / `Ctrl+Z` | Brings back the characters that you typed. |
-| An open autocompletion popup (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Moves through matches, accepts the highlighted item, or closes the popup. On `:` and `&`, `Enter` does not accept a match until you move with `↑` or `↓`. |
+| An open autocompletion popup (`/`, `$`, `@`, `:`, `&`) | `↑`, `↓`, `Tab`, `Enter`, `Esc` | Moves through matches, accepts the highlighted item, or closes the popup. |
+| A mention or emoji popup | `⌥←`, `⌥→` / `Alt+←`, `Alt+→` | Changes the mention category or emoji skin tone. |
+| A selected mention in the composer | `Shift+F10` | Opens the actions for the mention. |
 | Right after an auto-replaced emoji (`:laugh:`) or HTML entity (`&middot;`) | `Backspace` | Restores the literal shortcode or entity text in one step. |
 | A list item, a quote, or a code block | `Tab` | Adds one level of indentation. |
 | The start of a list item or a quote | `Backspace` | Removes one level of indentation. |
@@ -286,6 +288,8 @@ You cannot change these keys.
 | An empty list item | `Enter` | Moves the item out of the list by one level. In the middle of a list, this splits the list. |
 | The first or last line of a code block, or the first or last row of a table | `↑`, `↓` | Moves the cursor to the text above or below. When no line for text is there, it adds one, which goes away if you leave it empty. |
 | An empty code block | `Backspace` | Turns the block into a normal paragraph. |
+
+For emoji and character suggestions (`:` and `&`), press `↑` or `↓` before `Enter` to accept a match. Otherwise, `Enter` keeps its usual function.
 
 ## Change a shortcut
 

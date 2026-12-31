@@ -9,8 +9,12 @@ import {
   AgentCommandOrigin,
   AgentCommandSchema,
   AgentCommandSource,
+  AgentProvider,
   ListAgentCommandsRequestSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { onStorageAccountChange } from '~/lib/browserStorage'
+import { lruGet, lruSet } from '~/lib/mapLru'
+import { registerTestResetHook } from '~/lib/testResetHooks'
 import { fuzzyRank } from '../fuzzyRank'
 
 export interface CachedSkillCatalog {
@@ -32,9 +36,17 @@ let listCommandsRpc: ListCommandsRpc = (workerId, req, opts) =>
 
 const catalogCache = new Map<string, CachedSkillCatalog>()
 const inFlightRequests = new Map<string, Promise<CachedSkillCatalog>>()
-let globalResetGeneration = 0
-const workerInvalidationGenerations = new Map<string, number>()
-const keyInvalidationGenerations = new Map<string, number>()
+const CATALOG_TTL_MS = 10_000
+
+function clearCatalogs(): void {
+  catalogCache.clear()
+  inFlightRequests.clear()
+}
+onStorageAccountChange(clearCatalogs)
+registerTestResetHook(() => {
+  clearCatalogs()
+  onStorageAccountChange(clearCatalogs)
+}, 'afterStorageAccount')
 
 function createAbortError(): Error {
   return typeof DOMException !== 'undefined'
@@ -70,11 +82,8 @@ function cacheKeyForTarget(target: CompletionTargetContext): string | null {
     return null
   if (target.agentId && !target.isDraft)
     return `live:${target.workerId}:${target.agentId}`
-  if (target.provider !== undefined) {
-    const extra = [...(target.additionalDirs ?? [])].sort().join('\0')
-    return `draft:${target.workerId}:${target.provider}:${target.workingDir ?? ''}:${extra}`
-  }
-  return null
+  const request = [target.provider ?? AgentProvider.UNSPECIFIED, target.workingDir ?? '', target.additionalDirs ?? []]
+  return `draft:${target.workerId}:${JSON.stringify(request)}`
 }
 
 /** Synthesize LeapMux's built-in `/btw` command for eligible live agents. */
@@ -115,8 +124,8 @@ export function peekCachedAgentCommands(target: CompletionTargetContext): Cached
   const key = cacheKeyForTarget(target)
   if (!key)
     return undefined
-  const cached = catalogCache.get(key)
-  if (!cached)
+  const cached = lruGet(catalogCache, key)
+  if (!cached || (target.workerOnline !== false && Date.now() - cached.fetchedAt >= CATALOG_TTL_MS))
     return undefined
   return {
     ...cached,
@@ -134,12 +143,10 @@ export function invalidateAgentCommandsCache(workerId: string, agentId: string):
     return
   if (agentId) {
     const key = `live:${workerId}:${agentId}`
-    keyInvalidationGenerations.set(key, (keyInvalidationGenerations.get(key) ?? 0) + 1)
     catalogCache.delete(key)
     inFlightRequests.delete(key)
     return
   }
-  workerInvalidationGenerations.set(workerId, (workerInvalidationGenerations.get(workerId) ?? 0) + 1)
   for (const key of [...catalogCache.keys()]) {
     if (key.startsWith(`live:${workerId}:`) || key.startsWith(`draft:${workerId}:`))
       catalogCache.delete(key)
@@ -151,11 +158,7 @@ export function invalidateAgentCommandsCache(workerId: string, agentId: string):
 }
 
 export function resetSkillSourceCacheForTests(rpcOverride?: ListCommandsRpc): void {
-  globalResetGeneration++
-  workerInvalidationGenerations.clear()
-  keyInvalidationGenerations.clear()
-  catalogCache.clear()
-  inFlightRequests.clear()
+  clearCatalogs()
   listCommandsRpc = rpcOverride ?? ((workerId, req, opts) => workerAgent.listAgentCommands(workerId, req, opts))
 }
 
@@ -175,13 +178,9 @@ export async function loadAgentCommands(
   }
 
   if (!opts?.forceRefresh) {
-    const cached = catalogCache.get(key)
-    if (cached) {
-      return {
-        ...cached,
-        commands: mergeClientBuiltins(cached.commands, target),
-      }
-    }
+    const cached = peekCachedAgentCommands(target)
+    if (cached)
+      return cached
   }
 
   if (target.workerOnline === false) {
@@ -200,9 +199,6 @@ export async function loadAgentCommands(
 
   let pending = opts?.forceRefresh ? undefined : inFlightRequests.get(key)
   if (!pending) {
-    if (opts?.forceRefresh)
-      keyInvalidationGenerations.set(key, (keyInvalidationGenerations.get(key) ?? 0) + 1)
-
     const req = create(ListAgentCommandsRequestSchema, {
       target: target.agentId && !target.isDraft
         ? { case: 'agentId', value: target.agentId }
@@ -217,12 +213,6 @@ export async function loadAgentCommands(
       forceRefresh: Boolean(opts?.forceRefresh),
     })
     const workerId = target.workerId
-    const startGlobalGen = globalResetGeneration
-    const startWorkerGen = workerInvalidationGenerations.get(workerId) ?? 0
-    const startKeyGen = keyInvalidationGenerations.get(key) ?? 0
-
-    // Do not bind the shared in-flight RPC to any single caller's AbortSignal;
-    // each caller races `pending` against its own signal below.
     pending = listCommandsRpc(workerId, req).then((resp) => {
       const entry: CachedSkillCatalog = {
         commands: resp.commands,
@@ -231,11 +221,9 @@ export async function loadAgentCommands(
         revision: resp.revision,
         fetchedAt: Date.now(),
       }
-      const isStillCurrent = globalResetGeneration === startGlobalGen
-        && (workerInvalidationGenerations.get(workerId) ?? 0) === startWorkerGen
-        && (keyInvalidationGenerations.get(key) ?? 0) === startKeyGen
-      if (isStillCurrent)
-        catalogCache.set(key, entry)
+      if (inFlightRequests.get(key) !== pending)
+        throw createAbortError()
+      lruSet(catalogCache, key, entry, 256)
       return entry
     }).finally(() => {
       if (inFlightRequests.get(key) === pending)
@@ -253,7 +241,7 @@ export async function loadAgentCommands(
 
 export function getCachedTriggerPrefixes(target: CompletionTargetContext): readonly string[] {
   const cached = peekCachedAgentCommands(target)
-  return cached?.triggerPrefixes ?? ['/']
+  return cached?.triggerPrefixes ?? (target.provider === AgentProvider.CODEX ? ['/', '$'] : ['/'])
 }
 
 function sourceBadgeOf(cmd: AgentCommand): string {
@@ -286,8 +274,8 @@ export async function resolveSkillCompletions(
   try {
     catalog = await loadAgentCommands(target, signal ? { signal } : undefined)
   }
-  catch {
-    if (signal?.aborted)
+  catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError'))
       return { items: [] }
     const stale = peekCachedAgentCommands(target)
     if (!stale) {
@@ -357,7 +345,7 @@ export async function resolveSkillCompletions(
     ranked.push({
       score: bestScore,
       item: {
-        id: `skill:${match.prefix}:${cmd.name}`,
+        id: `skill:${match.prefix}:${displayName}`,
         trigger: 'skill',
         label: displayName,
         detail: cmd.description || undefined,

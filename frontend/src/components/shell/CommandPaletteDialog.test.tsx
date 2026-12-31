@@ -250,6 +250,7 @@ describe('the entries of the palette', () => {
 
 describe('Enter in the palette', () => {
   it.each([
+    ['a tab by words across fields', 'NOTES Writer', () => expect(actions.openTab.mock.calls[0]?.[0].id).toBe('n1')],
     ['a workspace', 'token', () => expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Token store')],
     ['a workspace by its folder', 'meeting', () => expect(actions.openWorkspace).toHaveBeenCalledExactlyOnceWith('Notes')],
     ['a tab beyond the ninth', 'agent 12', () => expect(actions.openTab.mock.calls[0]?.[0].id).toBe('t12')],
@@ -779,6 +780,21 @@ describe('skills, prefix modes, and execution policy', () => {
     expect(onPrepare).not.toHaveBeenCalled()
   })
 
+  it('shows the prediction hint when opening a cached catalog', () => {
+    render(() => (
+      <CommandPaletteDialog
+        content={content()}
+        doubleTapShift={false}
+        initialSkillTarget={targetA}
+        initialSkills={skillsA}
+        initialSkillOrigin={AgentCommandOrigin.PREDICTED}
+        onOpenPreferences={onOpenPreferences}
+        onClose={onClose}
+      />
+    ))
+    expect(screen.getByText(/More skills may appear after launch/)).toBeVisible()
+  })
+
   it('invokes loadSkills at most once and renders empty state when entering / mode on a target with zero skills', async () => {
     // 1. Uncached target resolving 0 skills on mount must not re-fetch or loop when typing `/`.
     let callsA = 0
@@ -916,6 +932,7 @@ describe('palette skill execution policy and target resolution', () => {
       hasPendingControlRequests: () => false,
     }
     expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, baseDeps)).toBe(true)
+    expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, getEditorRef: () => ({ ...baseEditor, writable: () => false }) })).toBe(false)
     expect(canFastPathRunPaletteSkillWith(reviewSkill!, activeTarget, baseDeps)).toBe(false)
     expect(canFastPathRunPaletteSkillWith(compactSkill!, { ...activeTarget, idle: false }, baseDeps)).toBe(false)
     expect(canFastPathRunPaletteSkillWith(compactSkill!, { ...activeTarget, kind: 'mru-agent' }, baseDeps)).toBe(false)
@@ -925,6 +942,47 @@ describe('palette skill execution policy and target resolution', () => {
     expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, getAttachmentCount: () => 1 })).toBe(false)
     expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, hasPendingAttachmentReads: () => true })).toBe(false)
     expect(canFastPathRunPaletteSkillWith(compactSkill!, activeTarget, { ...baseDeps, hasPendingControlRequests: () => true })).toBe(false)
+  })
+
+  it('keeps a queueable agent selected during a choices-only prompt', () => {
+    const active = agent('a1', 'Primary')
+    const resolved = resolvePaletteSkillTargetsWith({
+      activeWorkspaceId: () => 'ws-1',
+      isWorkspaceArchived: () => false,
+      activeDraft: () => undefined,
+      activeTab: () => active,
+      getAgentTab: () => active,
+      workspaceTabs: () => [active],
+      agentActivity: () => AgentActivityState.WAITING_FOR_USER,
+      isWorkerOnline: () => true,
+      workerName: () => 'local',
+      firstOnlineWorkerId: () => 'w1',
+      defaultProvider: () => AgentProvider.CODEX,
+      focusedCheckout: () => undefined,
+      getEditorRef: () => ({ get: () => '', set: vi.fn(), focus: vi.fn(), insert: vi.fn(), writable: () => false, composerMode: () => 'control' }),
+    })
+    expect(resolved.initial?.id).toBe('agent:a1')
+    expect(resolved.available.map(t => t.id)).toEqual(['agent:a1'])
+    expect(skillTargetToCompletionContext(resolved.initial!).allowClientBuiltins).toBe(false)
+  })
+
+  it('takes the new draft provider and path from the focused Worker', () => {
+    const resolved = resolvePaletteSkillTargetsWith({
+      activeWorkspaceId: () => 'ws-1',
+      isWorkspaceArchived: () => false,
+      activeDraft: () => undefined,
+      activeTab: () => undefined,
+      getAgentTab: () => undefined,
+      workspaceTabs: () => [],
+      agentActivity: () => undefined,
+      isWorkerOnline: () => true,
+      workerName: () => 'remote',
+      firstOnlineWorkerId: () => 'w1',
+      defaultProvider: workerId => workerId === 'w2' ? AgentProvider.CODEX : AgentProvider.CLAUDE_CODE,
+      focusedCheckout: () => ({ workerId: 'w2', workingDir: '/shared' }),
+      getEditorRef: () => undefined,
+    })
+    expect(resolved.initial).toMatchObject({ workerId: 'w2', workingDir: '/shared', provider: AgentProvider.CODEX })
   })
 
   it('excludes non-writable subagents and read-only editors from Change… targets', () => {
@@ -954,7 +1012,7 @@ describe('palette skill execution policy and target resolution', () => {
       workerName: () => 'local',
       firstOnlineWorkerId: () => 'w1',
       defaultProvider: () => AgentProvider.CLAUDE_CODE,
-      focusedCheckoutDir: () => '/repo',
+      focusedCheckout: () => ({ workerId: 'w1', workingDir: '/repo' }),
       getEditorRef: id => id === readOnlyMounted.id
         ? { get: () => '', set: vi.fn(), focus: vi.fn(), insert: vi.fn(), writable: () => false }
         : undefined,
@@ -1123,6 +1181,7 @@ describe('activateMentionInShell', () => {
     })
     expect(activateLocalLink).toHaveBeenCalledExactlyOnceWith('src/components', {
       workerId: 'w1',
+      literalPath: true,
       baseDir: '/repo',
       workingDir: '/repo',
       homeDir: '/home/dev',
@@ -1137,11 +1196,20 @@ describe('activateMentionInShell', () => {
     })
     expect(activateLocalLink).toHaveBeenLastCalledWith('src/retry.ts', {
       workerId: 'w1',
+      literalPath: true,
       baseDir: '/repo',
       workingDir: '/repo',
       homeDir: '/home/dev',
       flavor: 'posix',
     })
+
+    activate({
+      mention: { kind: 'branch', id: 'main', params: { worker: 'w1', dir: '/checkout' } },
+      href: 'leapmux:branch/main,worker=w1,dir=/checkout',
+      label: 'main',
+      anchorEl,
+    })
+    expect(activateLocalLink).toHaveBeenLastCalledWith('/checkout', expect.objectContaining({ workerId: 'w1' }))
 
     // Relative same-checkout file mention without `worker=` falls back to localLinks.onActivate.
     const onActivate = vi.fn()
@@ -1159,6 +1227,6 @@ describe('activateMentionInShell', () => {
         onActivate,
       },
     })
-    expect(onActivate).toHaveBeenCalledExactlyOnceWith('src/local.ts', { workingDir: undefined })
+    expect(onActivate).toHaveBeenCalledExactlyOnceWith('src/local.ts', { literalPath: true, workingDir: undefined })
   })
 })

@@ -1,9 +1,12 @@
 import type { CompletionSourceResult } from '~/lib/completion/types'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AgentCommandSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createCompletionController } from '~/lib/completion/controller'
 import { deferred } from '~/test-support/async'
+import { hoverForTooltip } from '~/test-support/clipStub'
 import { CompletionPopover } from './CompletionPopover'
 
 describe('CompletionPopover', () => {
@@ -76,7 +79,7 @@ describe('CompletionPopover', () => {
     expect(ctrl.skinTone()).toBe(3)
   })
 
-  it('clears inline left style on <= 640px viewports so CSS docked-sheet rules control horizontal placement', () => {
+  it('clears inline left style on <= 640px viewports so CSS docked-sheet rules control horizontal placement', async () => {
     const origWidth = window.innerWidth
     const origVv = window.visualViewport
     try {
@@ -106,13 +109,28 @@ describe('CompletionPopover', () => {
 
       // On desktop viewports (> 640px), inline left aligns with the anchor rect.
       Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true, writable: true })
-      ctrl.close()
-      ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'wa', from: 0, to: 3 })
-      expect(popover.style.left).toBe('120px')
+      window.dispatchEvent(new Event('resize'))
+      await vi.waitFor(() => expect(popover.style.left).toBe('120px'))
     }
     finally {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true, writable: true })
       Object.defineProperty(window, 'visualViewport', { value: origVv, configurable: true })
+    }
+  })
+
+  it('shows the resolved skill path on hover', () => {
+    vi.useFakeTimers()
+    try {
+      const ctrl = createRoot(() => createCompletionController({
+        getTarget: () => ({}),
+        resolve: () => ({ items: [{ id: 'skill', label: '/run', trigger: 'skill', insertText: '/run ', command: create(AgentCommandSchema, { sourcePath: '/other/SKILL.md' }) }] }),
+      }))
+      render(() => <CompletionPopover controller={ctrl} listboxId="skills" anchorRect={() => null} onAccept={vi.fn()} />)
+      ctrl.updateMatch({ trigger: 'skill', prefix: '/', query: '', from: 0, to: 1 })
+      expect(hoverForTooltip(screen.getByRole('option'))?.textContent).toContain('/other/SKILL.md')
+    }
+    finally {
+      vi.useRealTimers()
     }
   })
 

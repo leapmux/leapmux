@@ -241,10 +241,9 @@ type Service struct {
 	// GitRepos maintains a deduped per-git_toplevel async git-status cache so
 	// WatchWorkerPrivateEvents snapshots serve git metadata in O(1) without
 	// spawning git subprocesses on the subscribe path. Always non-nil after New.
-	GitRepos       *gitRepoCache
-	checkoutRoots  *checkoutRootPool
-	fileFinderOnce sync.Once
-	fileFinder     *filePathIndexCache
+	GitRepos      *gitRepoCache
+	checkoutRoots *checkoutRootPool
+	fileFinder    *filePathIndexCache
 	// closeOutcomes keeps the outcome of each close that a client requested
 	// with a close_id, and publishes it on PrivateEvents. Always non-nil after
 	// New.
@@ -1061,8 +1060,8 @@ func New(cfg Config) *Service {
 	})
 	queueStore.SetCanSteerText(svc.canSteerText)
 	svc.InputQueue = inputqueue.NewManager(queueStore, queueAdapter, queueAdapter)
-	svc.Output.SetCommandsChangedFunc(svc.handleCommandsChanged)
-	svc.Output.SetRootSinkCreatedFunc(svc.noteAgentCommandProvider)
+	svc.Output.onCommandsChanged = svc.handleCommandsChanged
+	svc.Output.publishCommandsChanged = svc.publishCommandsChanged
 	svc.Output.SetQueuedInputDispatchFunc(svc.queuedInputDispatch)
 	svc.Output.SetInputProcessStateFunc(func(agentID string) {
 		if _, err := svc.InputQueue.RefreshSnapshot(bgCtx(), agentID); err != nil && !errors.Is(err, inputqueue.ErrManagerStopped) {

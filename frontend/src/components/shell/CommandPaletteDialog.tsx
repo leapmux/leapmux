@@ -21,6 +21,7 @@ import { fuzzyRank } from '~/lib/completion/fuzzyRank'
 import { loadAgentCommands } from '~/lib/completion/sources/skillSource'
 import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { formatShortcut, getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
+import { matchesWords, searchWords } from '~/lib/wordSearch'
 import { searchStore } from '~/stores/search.store'
 import {
   agentCommandsToPaletteSkills,
@@ -57,6 +58,7 @@ export interface CommandPaletteDialogProps {
   availableSkillTargets?: readonly PaletteSkillTarget[] | undefined
   /** Optional prefetched commands for `initialSkillTarget`. */
   initialSkills?: readonly AgentCommand[] | undefined
+  initialSkillOrigin?: AgentCommandOrigin | undefined
   /** Optional loader override (defaults to `loadAgentCommands`). */
   loadSkills?: ((target: PaletteSkillTarget, signal?: AbortSignal) => Promise<{ commands: readonly AgentCommand[], origin: AgentCommandOrigin }>) | undefined
   /** Called on `Enter` (or click) for a skill that does not take the fast-path immediate run. */
@@ -77,10 +79,10 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     untrack(() => props.initialSkillTarget),
   )
   const [pickerOpen, setPickerOpen] = createSignal(false)
-  const [skillCommands, setSkillCommands] = createSignal<readonly AgentCommand[]>(
-    untrack(() => props.initialSkills ?? []),
-  )
-  const [skillOrigin, setSkillOrigin] = createSignal<AgentCommandOrigin>(AgentCommandOrigin.UNSPECIFIED)
+  const [catalog, setCatalog] = createSignal(untrack(() => ({
+    commands: props.initialSkills ?? [],
+    origin: props.initialSkillOrigin ?? AgentCommandOrigin.UNSPECIFIED,
+  })))
   const [skillsLoading, setSkillsLoading] = createSignal(false)
   const [highlightedOption, setHighlightedOption] = createSignal<SelectMenuOption | undefined>(undefined)
   let search: HTMLInputElement | undefined
@@ -95,14 +97,14 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
   createEffect(() => {
     const target = activeTarget()
     if (!target) {
-      setSkillCommands([])
+      setCatalog({ commands: [], origin: AgentCommandOrigin.UNSPECIFIED })
       setSkillsLoading(false)
       return
     }
     if (fetchedTargetId === target.id)
       return
     if (loadedTargetId === target.id) {
-      if (untrack(skillCommands).length > 0 || !inSkillMode())
+      if (untrack(catalog).commands.length > 0 || !inSkillMode())
         return
     }
 
@@ -117,8 +119,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
           return
         loadedTargetId = target.id
         fetchedTargetId = target.id
-        setSkillCommands(res.commands)
-        setSkillOrigin(res.origin)
+        setCatalog(res)
         setSkillsLoading(false)
       },
       () => {
@@ -130,7 +131,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     )
   })
 
-  const paletteSkills = createMemo(() => agentCommandsToPaletteSkills(skillCommands()))
+  const paletteSkills = createMemo(() => agentCommandsToPaletteSkills(catalog().commands))
   const skillById = createMemo(() => new Map(paletteSkills().map(s => [s.id, s] as const)))
 
   const option = (group: string, entry: PaletteEntry, extra: Partial<SelectMenuOption> = {}): SelectMenuOption => ({
@@ -246,10 +247,10 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
     if (labelMatch)
       return labelMatch.score + 1000
     const secondary = [opt.detail?.text(), opt.searchText].filter(Boolean).join(' ')
-    if (!secondary)
-      return null
     const secondaryMatch = fuzzyRank(effectiveQuery, secondary)
-    return secondaryMatch ? secondaryMatch.score : null
+    if (secondaryMatch)
+      return secondaryMatch.score
+    return matchesWords(searchWords(effectiveQuery), opt.label, secondary) ? 0 : null
   }
 
   const canRunDirectly = (skill: PaletteSkill, target: PaletteSkillTarget | undefined): { allowed: boolean, reason?: string | undefined } => {
@@ -373,7 +374,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
                     <span>Skills →</span>
                     {' '}
                     <span class={styles.targetName}>{target().title}</span>
-                    <Show when={skillOrigin() === AgentCommandOrigin.PREDICTED}>
+                    <Show when={catalog().origin === AgentCommandOrigin.PREDICTED}>
                       {' '}
                       <span>· More skills may appear after launch</span>
                     </Show>
@@ -404,7 +405,7 @@ export const CommandPaletteDialog: Component<CommandPaletteDialogProps> = (props
                               if (candidate.id !== target().id) {
                                 loadedTargetId = undefined
                                 fetchedTargetId = undefined
-                                setSkillCommands([])
+                                setCatalog({ commands: [], origin: AgentCommandOrigin.UNSPECIFIED })
                                 setActiveTarget(candidate)
                               }
                               setPickerOpen(false)

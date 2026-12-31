@@ -3,11 +3,12 @@ import type { LocalLinkCandidate, LocalLinkResolveOptions } from '~/lib/localLin
 import { parseLocalLinkHref, resolveLocalLinkCandidatesWithMeta } from '~/lib/localLinks'
 import { isLocalPathFallbackRpcError, localPathRpcErrorMessage } from '~/lib/localPathRpc'
 import { lruGet, lruSet } from '~/lib/mapLru'
-import { join, parentDirectory, relativeUnder } from '~/lib/paths'
+import { filesystemRoot, join, parentDirectory, relativeUnder, resolvePath, untildify } from '~/lib/paths'
 
 const MAX_CANONICAL_ROOT_CACHE_ENTRIES = 64
 
 export interface LocalLinkActivationSource extends LocalLinkResolveOptions {
+  literalPath?: boolean
   workerId: string
   placement?: 'child'
   /** Bring the originating tile/tab into focus before opening or revealing. */
@@ -20,8 +21,14 @@ export interface LocalLinkActivationDeps {
     canonicalPath?: string | undefined
   }>
   openFile: (path: string, at: { workerId: string, workingDir: string }, target?: FileNavigationRequest, placement?: 'child') => void
-  revealDirectory: (target: { path: string, canonicalPath?: string }) => void
+  revealDirectory: (target: { workerId: string, path: string, canonicalPath?: string }) => void
   showWarning: (message: string, cause?: unknown) => void
+}
+
+function literalCandidates(value: string, source: LocalLinkActivationSource): LocalLinkCandidate[] {
+  const { flavor, homeDir, baseDir, workingDir } = source
+  const path = resolvePath(baseDir || workingDir, untildify(value, homeDir, flavor), flavor)
+  return filesystemRoot(path, flavor) ? [{ path, usedLineStripped: false }] : []
 }
 
 interface StatMatch {
@@ -162,8 +169,10 @@ export function createLocalLinkActivator(deps: LocalLinkActivationDeps): {
     // newly focused tile supersedes any earlier in-flight activation.
     const seq = ++activationSeq
 
-    const parsed = parseLocalLinkHref(rawHref)
-    const candidates = resolveLocalLinkCandidatesWithMeta(rawHref, source)
+    const parsed: Pick<NonNullable<ReturnType<typeof parseLocalLinkHref>>, 'fragment' | 'colonLineRange'> | null = source.literalPath ? {} : parseLocalLinkHref(rawHref)
+    const candidates = source.literalPath
+      ? literalCandidates(rawHref, source)
+      : resolveLocalLinkCandidatesWithMeta(rawHref, source)
     if (!source.workerId || !parsed || candidates.length === 0) {
       deps.showWarning(`Cannot resolve local path: ${rawHref}`)
       return
@@ -223,6 +232,7 @@ export function createLocalLinkActivator(deps: LocalLinkActivationDeps): {
 
     if (resolved.treePath !== undefined) {
       deps.revealDirectory({
+        workerId: source.workerId,
         path: resolved.treePath,
         ...(canonicalPath
           ? { canonicalPath }

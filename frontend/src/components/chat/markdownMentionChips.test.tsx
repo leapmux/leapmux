@@ -53,6 +53,10 @@ describe('markdownMentionChips', () => {
     expect(agentChip.hasAttribute(MENTION_UNAVAILABLE_ATTRIBUTE)).toBe(false)
     expect(closedChip.hasAttribute(MENTION_UNAVAILABLE_ATTRIBUTE)).toBe(true)
 
+    fireEvent.click(closedChip)
+    expect(activate).not.toHaveBeenCalled()
+    expect(closedChip).not.toHaveAttribute('role', 'button')
+
     // Tooltip reflects live renamed title + "Was ... when sent".
     const tooltip = formatMentionTooltip(
       { kind: 'agent', id: 'ag_1', params: { worker: 'wk_1' } },

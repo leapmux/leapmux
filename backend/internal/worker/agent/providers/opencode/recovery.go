@@ -21,10 +21,6 @@ func (a *Agent) restoreRun(ctx context.Context, run *openCodeRun) error {
 	return a.restoreRunLocked(ctx, run)
 }
 func (a *Agent) restoreStream(ctx context.Context) error {
-	var (
-		refreshedCommands []agent.CommandEntry
-		commandsChanged   bool
-	)
 	err := func() error {
 		a.dispatch.Lock()
 		defer a.dispatch.Unlock()
@@ -34,9 +30,7 @@ func (a *Agent) restoreStream(ctx context.Context) error {
 		if root == nil {
 			return nil
 		}
-		var err error
-		refreshedCommands, commandsChanged, err = a.refreshNativeCatalogLocked(ctx)
-		if err != nil {
+		if err := a.refreshNativeCatalogLocked(ctx); err != nil {
 			return err
 		}
 		if err := a.restoreRunLocked(ctx, root); err != nil {
@@ -60,9 +54,7 @@ func (a *Agent) restoreStream(ctx context.Context) error {
 		a.restoreGoalOrLog(ctx)
 		return a.restoreGlobalFormsLocked(ctx)
 	}()
-	if err == nil && commandsChanged && a.sink != nil {
-		a.sink.NotifyCommandsChanged(refreshedCommands)
-	}
+	a.scheduleCommandRefresh(ctx)
 	return err
 }
 

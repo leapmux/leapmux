@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -31,54 +30,36 @@ const (
 )
 
 type liveAgentCommandsSnapshot struct {
-	provider leapmuxv1.AgentProvider
-	plugin   agent.Provider
 	commands []agent.CommandEntry
 	names    []string
 	revision uint64
 }
 
-type lastSessionCommandKey struct {
-	provider   leapmuxv1.AgentProvider
-	workingDir string
-}
-
-type diskRootCacheKey struct {
-	dir                string
-	source             leapmuxv1.AgentCommandSource
-	sourceLabel        string
-	kind               leapmuxv1.AgentCommandKind
-	flatMarkdown       bool
-	maxDepth           int
-	namespacePrefix    string
-	namespaceSeparator string
-	repoRoot           string
+type diskScan struct {
+	done    chan struct{}
+	entries []skills.DiscoveredEntry
+	err     error
 }
 
 type diskRootCacheEntry struct {
-	key        diskRootCacheKey
 	entries    []skills.DiscoveredEntry
 	scannedAt  time.Time
 	dirModTime time.Time
-	exists     bool
 	lastUsedAt time.Time
 }
 
 type agentCommandsStore struct {
 	clock quartz.Clock
 
-	// liveSnapshots stores immutable per-agent live command snapshots for
-	// lock-free steering gates and fast command-name lookups.
-	liveSnapshots sync.Map // agentID -> *liveAgentCommandsSnapshot
-
 	revision atomic.Uint64
 
 	diskMu    sync.Mutex
-	diskCache map[diskRootCacheKey]*diskRootCacheEntry
+	diskCache map[skills.ScanRoot]*diskRootCacheEntry
+	scans     map[skills.ScanRoot]*diskScan
 
 	lastSessionMu    sync.RWMutex
-	lastSession      map[lastSessionCommandKey][]agent.CommandEntry
-	lastSessionOrder []lastSessionCommandKey
+	lastSession      map[string][]agent.CommandEntry
+	lastSessionOrder []string
 }
 
 func newAgentCommandsStore(clock quartz.Clock) *agentCommandsStore {
@@ -87,8 +68,9 @@ func newAgentCommandsStore(clock quartz.Clock) *agentCommandsStore {
 	}
 	return &agentCommandsStore{
 		clock:       clock,
-		diskCache:   make(map[diskRootCacheKey]*diskRootCacheEntry),
-		lastSession: make(map[lastSessionCommandKey][]agent.CommandEntry),
+		scans:       make(map[skills.ScanRoot]*diskScan),
+		diskCache:   make(map[skills.ScanRoot]*diskRootCacheEntry),
+		lastSession: make(map[string][]agent.CommandEntry),
 	}
 }
 
@@ -96,52 +78,18 @@ func (c *agentCommandsStore) nextRevision() uint64 {
 	return c.revision.Add(1)
 }
 
-func (c *agentCommandsStore) noteProvider(agentID string, provider leapmuxv1.AgentProvider, plugin agent.Provider) {
-	if agentID == "" || plugin == nil {
-		return
-	}
-	if existing, ok := c.liveSnapshots.Load(agentID); ok {
-		snap := existing.(*liveAgentCommandsSnapshot)
-		if snap.provider == provider && snap.plugin != nil {
-			return
+func (svc *Service) liveSnapshot(agentID string) *liveAgentCommandsSnapshot {
+	if svc.Output != nil {
+		if sink := svc.Output.sinkForAgent(agentID); sink != nil {
+			return sink.commands.Load()
 		}
 	}
-	c.liveSnapshots.Store(agentID, &liveAgentCommandsSnapshot{
-		provider: provider,
-		plugin:   plugin,
-	})
+	return nil
 }
 
-func (c *agentCommandsStore) updateLive(agentID string, provider leapmuxv1.AgentProvider, plugin agent.Provider, commands []agent.CommandEntry) uint64 {
-	rev := c.nextRevision()
-	cloned := agent.CloneCommands(commands)
-	c.liveSnapshots.Store(agentID, &liveAgentCommandsSnapshot{
-		provider: provider,
-		plugin:   plugin,
-		commands: cloned,
-		names:    agent.CommandNames(cloned),
-		revision: rev,
-	})
-	return rev
-}
-
-func (c *agentCommandsStore) liveSnapshot(agentID string) *liveAgentCommandsSnapshot {
-	if agentID == "" {
-		return nil
-	}
-	v, ok := c.liveSnapshots.Load(agentID)
-	if !ok {
-		return nil
-	}
-	return v.(*liveAgentCommandsSnapshot)
-}
-
-func (c *agentCommandsStore) recordLastSession(provider leapmuxv1.AgentProvider, workingDir string, commands []agent.CommandEntry) {
-	if len(commands) == 0 {
-		return
-	}
-	key := lastSessionCommandKey{provider: provider, workingDir: workingDir}
-	cloned := agent.CloneCommands(commands)
+// Every update replaces the last catalog for this agent, including a
+// successful empty list. Disk metadata belongs to the current lookup.
+func (c *agentCommandsStore) recordLastSession(key string, commands []agent.CommandEntry) {
 	c.lastSessionMu.Lock()
 	defer c.lastSessionMu.Unlock()
 	if _, exists := c.lastSession[key]; !exists {
@@ -152,11 +100,10 @@ func (c *agentCommandsStore) recordLastSession(provider leapmuxv1.AgentProvider,
 		}
 		c.lastSessionOrder = append(c.lastSessionOrder, key)
 	}
-	c.lastSession[key] = cloned
+	c.lastSession[key] = commands
 }
 
-func (c *agentCommandsStore) getLastSession(provider leapmuxv1.AgentProvider, workingDir string) ([]agent.CommandEntry, bool) {
-	key := lastSessionCommandKey{provider: provider, workingDir: workingDir}
+func (c *agentCommandsStore) getLastSession(key string) ([]agent.CommandEntry, bool) {
 	c.lastSessionMu.RLock()
 	entries, ok := c.lastSession[key]
 	c.lastSessionMu.RUnlock()
@@ -169,6 +116,7 @@ func (c *agentCommandsStore) getLastSession(provider leapmuxv1.AgentProvider, wo
 func (c *agentCommandsStore) invalidateDiskCache() {
 	c.diskMu.Lock()
 	clear(c.diskCache)
+	clear(c.scans)
 	c.diskMu.Unlock()
 }
 
@@ -176,89 +124,81 @@ func (c *agentCommandsStore) scanRoots(ctx context.Context, roots []skills.ScanR
 	if len(roots) == 0 {
 		return nil
 	}
-	now := c.clock.Now()
+	ctx, cancel := context.WithTimeout(ctx, skills.DefaultDiscoverTimeout)
+	defer cancel()
 	var out []skills.DiscoveredEntry
-	seenPaths := make(map[string]struct{})
-
+	seen := make(map[string]bool)
 	for _, root := range roots {
-		dir := strings.TrimSpace(root.Dir)
-		if dir == "" {
+		if ctx.Err() != nil {
+			break
+		}
+		root.Dir = strings.TrimSpace(root.Dir)
+		if root.Dir == "" {
 			continue
 		}
-		key := diskRootCacheKey{
-			dir:                dir,
-			source:             root.Source,
-			sourceLabel:        root.SourceLabel,
-			kind:               root.Kind,
-			flatMarkdown:       root.FlatMarkdown,
-			maxDepth:           root.MaxDepth,
-			namespacePrefix:    root.NamespacePrefix,
-			namespaceSeparator: root.NamespaceSeparator,
-			repoRoot:           root.RepoRoot,
-		}
-		info, statErr := os.Stat(dir)
-		exists := statErr == nil && info.IsDir()
-		var modTime time.Time
-		if exists {
-			modTime = info.ModTime()
-		}
-
-		var entries []skills.DiscoveredEntry
-		var hit bool
-		if !forceRefresh {
-			c.diskMu.Lock()
-			if cached, ok := c.diskCache[key]; ok {
-				if now.Sub(cached.scannedAt) < agentCommandsDiskCacheTTL &&
-					cached.exists == exists &&
-					(!exists || cached.dirModTime.Equal(modTime)) {
-					cached.lastUsedAt = now
-					entries = cached.entries
-					hit = true
-				}
+		for _, entry := range c.scanRoot(ctx, root, forceRefresh) {
+			key := skills.DiscoveryPathKey(entry.SourcePath)
+			if seen[key] {
+				continue
 			}
-			c.diskMu.Unlock()
-		}
-
-		if !hit {
-			if exists {
-				discovered, err := skills.DiscoverEntries(ctx, skills.ScanConfig{
-					Roots: []skills.ScanRoot{root},
-				})
-				if err != nil {
-					slog.Warn("discover agent commands on disk failed", "dir", dir, "error", err)
-				}
-				entries = discovered
-			}
-			c.diskMu.Lock()
-			if len(c.diskCache) >= agentCommandsDiskCacheMaxEntries {
-				c.evictOldestDiskEntryLocked()
-			}
-			c.diskCache[key] = &diskRootCacheEntry{
-				key:        key,
-				entries:    entries,
-				scannedAt:  now,
-				dirModTime: modTime,
-				exists:     exists,
-				lastUsedAt: now,
-			}
-			c.diskMu.Unlock()
-		}
-
-		for _, entry := range entries {
-			if entry.SourcePath != "" {
-				if _, dup := seenPaths[entry.SourcePath]; dup {
-					continue
-				}
-				seenPaths[entry.SourcePath] = struct{}{}
-			}
+			seen[key] = true
 			out = append(out, entry)
+			if len(out) == skills.DefaultDiscoverMaxTotal {
+				return out
+			}
 		}
 	}
 	return out
 }
 
+func (c *agentCommandsStore) scanRoot(ctx context.Context, root skills.ScanRoot, force bool) []skills.DiscoveredEntry {
+	info, err := os.Stat(root.Dir)
+	if err != nil || !info.IsDir() {
+		return nil
+	}
+	now := c.clock.Now()
+	c.diskMu.Lock()
+	if !force {
+		if cached := c.diskCache[root]; cached != nil && now.Sub(cached.scannedAt) < agentCommandsDiskCacheTTL && cached.dirModTime.Equal(info.ModTime()) {
+			cached.lastUsedAt = now
+			c.diskMu.Unlock()
+			return cached.entries
+		}
+		if scan := c.scans[root]; scan != nil {
+			c.diskMu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-scan.done:
+				if scan.err == nil {
+					return scan.entries
+				}
+				// The original caller stopped before finishing this directory.
+				return c.scanRoot(ctx, root, false)
+			}
+		}
+	}
+	scan := &diskScan{done: make(chan struct{})}
+	c.scans[root] = scan
+	c.diskMu.Unlock()
+	scan.entries, scan.err = skills.DiscoverEntries(ctx, skills.ScanConfig{Roots: []skills.ScanRoot{root}})
+	c.diskMu.Lock()
+	defer c.diskMu.Unlock()
+	defer close(scan.done)
+	if c.scans[root] == scan {
+		delete(c.scans, root)
+		if scan.err == nil {
+			if c.diskCache[root] == nil && len(c.diskCache) >= agentCommandsDiskCacheMaxEntries {
+				c.evictOldestDiskEntryLocked()
+			}
+			c.diskCache[root] = &diskRootCacheEntry{entries: scan.entries, scannedAt: now, dirModTime: info.ModTime(), lastUsedAt: now}
+		}
+	}
+	return scan.entries
+}
+
 func (c *agentCommandsStore) evictOldestDiskEntryLocked() {
-	var oldestKey diskRootCacheKey
+	var oldestKey skills.ScanRoot
 	var oldestTime time.Time
 	first := true
 	for k, v := range c.diskCache {
@@ -282,26 +222,14 @@ func registerAgentCommandsHandler(d ownerOnlyRegistrar, svc *Service) {
 	)
 }
 
-func (svc *Service) noteAgentCommandProvider(agentID string, provider leapmuxv1.AgentProvider) {
-	if svc.commands == nil {
-		return
-	}
-	p := agent.ProviderOrDefault(provider)
-	svc.commands.noteProvider(agentID, p, svc.Agents.Registry().Plugin(p))
+func (svc *Service) handleCommandsChanged(sink *agentOutputSink, commands []agent.CommandEntry) uint64 {
+	rev := svc.commands.nextRevision()
+	sink.commands.Store(&liveAgentCommandsSnapshot{commands: commands, names: agent.CommandNames(commands), revision: rev})
+	svc.commands.recordLastSession(sink.agentID, commands)
+	return rev
 }
 
-func (svc *Service) handleCommandsChanged(agentID string, provider leapmuxv1.AgentProvider, commands []agent.CommandEntry) {
-	if svc.commands == nil {
-		return
-	}
-	p := agent.ProviderOrDefault(provider)
-	plugin := svc.Agents.Registry().Plugin(p)
-	rev := svc.commands.updateLive(agentID, p, plugin, commands)
-	if len(commands) > 0 && svc.Queries != nil {
-		if row, err := svc.Queries.GetAgentByID(bgCtx(), agentID); err == nil {
-			svc.commands.recordLastSession(p, row.WorkingDir, commands)
-		}
-	}
+func (svc *Service) publishCommandsChanged(agentID string, rev uint64) {
 	if owner := svc.RegisteredBy(); svc.PrivateEvents != nil && !owner.IsZero() {
 		svc.PrivateEvents.PublishAgentCommandsRevision(owner, agentID, rev)
 	}
@@ -324,9 +252,13 @@ func (svc *Service) nextAgentCommandsRevision() uint64 {
 // canSteerText is the lock-free steering gate wired into inputqueue.Store.
 // It must never acquire locks held by callers of InputQueue or query SQLite.
 func (svc *Service) canSteerText(agentID, text string) bool {
-	if svc.commands != nil {
-		if snap := svc.commands.liveSnapshot(agentID); snap != nil && snap.plugin != nil {
-			return snap.plugin.CanSteerCommand(text, snap.commands)
+	if svc.Output != nil {
+		if sink := svc.Output.sinkForAgent(agentID); sink != nil && sink.plugin != nil {
+			var commands []agent.CommandEntry
+			if snap := sink.commands.Load(); snap != nil {
+				commands = snap.commands
+			}
+			return sink.plugin.CanSteerCommand(text, commands)
 		}
 	}
 	return agent.DefaultCanSteerCommand(text, nil)
@@ -339,7 +271,7 @@ func (svc *Service) canSteerTextForProvider(agentID string, provider leapmuxv1.A
 	plugin := svc.Agents.Registry().Plugin(p)
 	var live []agent.CommandEntry
 	if svc.commands != nil {
-		if snap := svc.commands.liveSnapshot(agentID); snap != nil {
+		if snap := svc.liveSnapshot(agentID); snap != nil {
 			live = snap.commands
 		}
 	}
@@ -352,7 +284,7 @@ func (svc *Service) knownCommandNamesForAgent(ctx context.Context, agentID strin
 	if svc.commands == nil {
 		return nil
 	}
-	if snap := svc.commands.liveSnapshot(agentID); snap != nil && len(snap.names) > 0 {
+	if snap := svc.liveSnapshot(agentID); snap != nil {
 		return snap.names
 	}
 	if svc.Queries == nil {
@@ -363,7 +295,7 @@ func (svc *Service) knownCommandNamesForAgent(ctx context.Context, agentID strin
 		return nil
 	}
 	p := agent.ProviderOrDefault(provider)
-	if last, ok := svc.commands.getLastSession(p, row.WorkingDir); ok && len(last) > 0 {
+	if last, ok := svc.commands.getLastSession(agentID); ok {
 		return agent.CommandNames(last)
 	}
 	roots, _ := storedAgentDirectories(row)
@@ -493,15 +425,12 @@ func (svc *Service) handleListAgentCommands(ctx context.Context, _ channel.Calle
 	diskEntries := discoveredToCommandEntries(discovered, cfg)
 
 	if !isDraft {
-		svc.commands.noteProvider(agentID, provider, plugin)
 		if running := svc.Agents.RunningAgent(agentID); running != nil {
 			if catalog, ok := running.(agent.LiveCommandCatalog); ok {
 				if liveCmds, ready, liveRev := catalog.LiveCommands(ctx); ready {
 					merged := mergeLiveCommandsWithDisk(liveCmds, diskEntries, cfg.Builtins)
-					svc.commands.updateLive(agentID, provider, plugin, merged)
-					svc.commands.recordLastSession(provider, workingDir, merged)
 					rev := liveRev
-					if snap := svc.commands.liveSnapshot(agentID); snap != nil && snap.revision > rev {
+					if snap := svc.liveSnapshot(agentID); snap != nil && snap.revision > rev {
 						rev = snap.revision
 					}
 					sendProtoResponse(sender, buildListAgentCommandsResponse(merged, leapmuxv1.AgentCommandOrigin_AGENT_COMMAND_ORIGIN_LIVE, rev, triggers))
@@ -511,7 +440,7 @@ func (svc *Service) handleListAgentCommands(ctx context.Context, _ channel.Calle
 		}
 
 		// Stopped agent (or live agent whose catalog is not ready yet): prefer last-session cache.
-		if lastCmds, ok := svc.commands.getLastSession(provider, workingDir); ok && len(lastCmds) > 0 {
+		if lastCmds, ok := svc.commands.getLastSession(agentID); ok {
 			merged := mergeLiveCommandsWithDisk(lastCmds, diskEntries, cfg.Builtins)
 			rev := svc.commands.revision.Load()
 			sendProtoResponse(sender, buildListAgentCommandsResponse(merged, leapmuxv1.AgentCommandOrigin_AGENT_COMMAND_ORIGIN_LAST_SESSION, rev, triggers))
@@ -572,111 +501,63 @@ func discoveredToCommandEntries(discovered []skills.DiscoveredEntry, cfg agent.C
 }
 
 func mergeLiveCommandsWithDisk(live, disk, builtins []agent.CommandEntry) []agent.CommandEntry {
-	diskByName := make(map[string]agent.CommandEntry, len(disk))
-	for _, d := range disk {
-		if d.Name != "" {
-			if _, exists := diskByName[d.Name]; !exists {
-				diskByName[d.Name] = d
-			}
-		}
-	}
-	builtinByName := make(map[string]agent.CommandEntry, len(builtins))
-	for _, b := range builtins {
-		if b.Name != "" {
-			builtinByName[b.Name] = b
-		}
-	}
-
-	seen := make(map[string]struct{}, len(live)+len(builtins))
-	out := make([]agent.CommandEntry, 0, len(live)+len(builtins))
-
-	for _, raw := range live {
-		entry := raw.Clone()
-		if entry.Name == "" {
-			continue
-		}
-		if _, dup := seen[entry.Name]; dup {
-			continue
-		}
-		seen[entry.Name] = struct{}{}
-		if d, ok := diskByName[entry.Name]; ok {
-			enrichCommandEntry(&entry, d)
-		}
-		if b, ok := builtinByName[entry.Name]; ok {
-			if b.FastPathBuiltin {
-				entry.FastPathBuiltin = true
-			}
-			enrichCommandEntry(&entry, b)
-		}
-		out = append(out, entry)
-	}
-
-	// Ensure fast-path LeapMux built-ins (/clear, /compact) are always available
-	// unless the live catalog already included them.
-	for _, b := range builtins {
-		if b.Name == "" || !b.FastPathBuiltin {
-			continue
-		}
-		if _, exists := seen[b.Name]; exists {
-			continue
-		}
-		seen[b.Name] = struct{}{}
-		out = append(out, b.Clone())
-	}
-
-	return out
+	return mergeCommandCatalog(live, disk, builtins, false)
 }
 
 func mergePredictedCommands(probed, disk, builtins []agent.CommandEntry) []agent.CommandEntry {
-	seen := make(map[string]struct{}, len(probed)+len(disk)+len(builtins))
-	out := make([]agent.CommandEntry, 0, len(probed)+len(disk)+len(builtins))
+	return mergeCommandCatalog(probed, disk, builtins, true)
+}
 
-	diskByName := make(map[string]agent.CommandEntry, len(disk))
-	for _, d := range disk {
-		if d.Name != "" {
-			if _, exists := diskByName[d.Name]; !exists {
-				diskByName[d.Name] = d
-			}
+// The queue recognizes exact built-in invocations. A skill can share a
+// name with a built-in while using a different invocation, such as $clear.
+func mergeCommandCatalog(native, disk, builtins []agent.CommandEntry, predicted bool) []agent.CommandEntry {
+	invocation := func(entry agent.CommandEntry) string {
+		if text := strings.TrimSpace(entry.LeadingText); text != "" {
+			return text
+		}
+		return "/" + entry.Name
+	}
+	metadata := make(map[string]agent.CommandEntry, len(disk))
+	for _, entry := range disk {
+		key := invocation(entry)
+		if _, ok := metadata[key]; !ok {
+			metadata[key] = entry
 		}
 	}
-
-	for _, p := range probed {
-		entry := p.Clone()
-		if entry.Name == "" {
-			continue
+	seen := make(map[string]bool)
+	var out []agent.CommandEntry
+	add := func(entry agent.CommandEntry) {
+		key := invocation(entry)
+		if entry.Name == "" || seen[key] {
+			return
 		}
-		if _, dup := seen[entry.Name]; dup {
-			continue
-		}
-		seen[entry.Name] = struct{}{}
-		if d, ok := diskByName[entry.Name]; ok {
-			enrichCommandEntry(&entry, d)
-		}
-		out = append(out, entry)
+		seen[key] = true
+		out = append(out, entry.Clone())
 	}
-
-	for _, d := range disk {
-		if d.Name == "" {
-			continue
+	for _, entry := range builtins {
+		if entry.FastPathBuiltin {
+			add(entry)
 		}
-		if _, dup := seen[d.Name]; dup {
-			continue
-		}
-		seen[d.Name] = struct{}{}
-		out = append(out, d.Clone())
 	}
-
-	for _, b := range builtins {
-		if b.Name == "" {
+	for _, entry := range native {
+		if predicted && entry.Availability == leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_REFERENCE_ONLY {
+			seen[invocation(entry)] = true
 			continue
 		}
-		if _, dup := seen[b.Name]; dup {
-			continue
+		entry.FastPathBuiltin = false
+		if meta, ok := metadata[invocation(entry)]; ok {
+			enrichCommandEntry(&entry, meta)
 		}
-		seen[b.Name] = struct{}{}
-		out = append(out, b.Clone())
+		add(entry)
 	}
-
+	if predicted {
+		for _, entry := range disk {
+			add(entry)
+		}
+		for _, entry := range builtins {
+			add(entry)
+		}
+	}
 	return out
 }
 

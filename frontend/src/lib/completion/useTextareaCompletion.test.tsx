@@ -11,6 +11,18 @@ describe('useTextareaCompletion', () => {
     document.body.innerHTML = ''
   })
 
+  it('requires the preference provider when no explicit setting is supplied', () => {
+    expect(() => render(() => {
+      useTextareaCompletion({
+        element: () => undefined,
+        value: () => '',
+        setValue: vi.fn(),
+        config: () => undefined,
+      })
+      return <input />
+    })).toThrow(/PreferencesProvider/)
+  })
+
   it('registers native keydown preventing enclosing dialog submit on Enter and dialog close on Escape, and supports auto-replace + 1-Backspace revert', async () => {
     await Promise.all([loadEmojiDataset(), loadEntityDataset()])
     setCompletionMentionsProviderForTests(() => [
@@ -66,6 +78,13 @@ describe('useTextareaCompletion', () => {
     fireEvent.input(input)
     await screen.findByRole('option')
 
+    input.setSelectionRange(0, 0)
+    fireEvent.keyDown(input, { key: 'Tab' })
+    expect(input.value).toBe('see @Rel')
+    input.setSelectionRange(8, 8)
+    fireEvent.input(input)
+    await screen.findByRole('option')
+
     // Pressing Enter accepts mention and stops propagation so enclosing dialog never submits.
     const enterEvent = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
     input.dispatchEvent(enterEvent)
@@ -116,7 +135,8 @@ describe('useTextareaCompletion', () => {
     expect(inputEl!.value).toBe('Note :sm')
   })
 
-  it('completes deferred cold-chunk entity auto-replace only when caret and text remain unchanged', async () => {
+  it.each(['unchanged', 'blur', 'retarget'])('checks the field before a deferred entity replacement (%s)', async (change) => {
+    let workerId = 'first'
     const actualEntities = await loadEntityDataset()
     let resolveChunk!: (data: typeof actualEntities) => void
     setUnicodeChunkLoadersForTests({
@@ -135,7 +155,7 @@ describe('useTextareaCompletion', () => {
           setValue: setVal,
           config: () => ({
             triggers: ['character'],
-            getTarget: () => ({}),
+            getTarget: () => ({ workerId }),
           }),
           autoReplace: () => true,
         })
@@ -158,9 +178,17 @@ describe('useTextareaCompletion', () => {
       fireEvent.input(textarea)
       expect(textarea.value).toBe('&middot;')
 
+      if (change === 'blur')
+        fireEvent.blur(textarea)
+      if (change === 'retarget')
+        workerId = 'second'
       resolveChunk(actualEntities)
       await loadEntityDataset()
       await Promise.resolve()
+      if (change !== 'unchanged') {
+        expect(textarea.value).toBe('&middot;')
+        return
+      }
       expect(textarea.value).toBe('·')
 
       const bs = new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true })
@@ -272,6 +300,9 @@ describe('useTextareaCompletion', () => {
       textarea.setSelectionRange(caret, caret)
       textarea.dispatchEvent(new InputEvent('input', { bubbles: true, inputType }))
     }
+
+    dispatchTypedInput('> ~~~text\n> :laugh:')
+    expect(textarea.value).toBe('> ~~~text\n> :laugh:')
 
     // 1. Inline code backticks suppress both triggers and auto-replace.
     dispatchTypedInput('run `:laugh:')

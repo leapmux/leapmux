@@ -148,6 +148,17 @@ func TestFindFiles_GitRepoWithUninitializedSubmodule(t *testing.T) {
 	runTestGit(t, mainOrigin, "commit", "-m", "init main")
 	runTestGit(t, mainOrigin, "-c", "protocol.file.allow=always", "submodule", "add", subOrigin, "libs/sub")
 	runTestGit(t, mainOrigin, "commit", "-m", "add submodule")
+	sub := filepath.Join(mainOrigin, "libs", "sub")
+	require.NoError(t, os.Remove(filepath.Join(sub, "sub.go")))
+	require.NoError(t, os.WriteFile(filepath.Join(sub, "new.go"), nil, 0o644))
+	entries, _, err := buildGitFileIndex(t.Context(), mainOrigin)
+	require.NoError(t, err)
+	var paths []string
+	for _, entry := range entries {
+		paths = append(paths, entry.relPath)
+	}
+	assert.Contains(t, paths, "libs/sub/new.go")
+	assert.NotContains(t, paths, "libs/sub/sub.go")
 
 	// Clone without --recurse-submodules so libs/sub is an uninitialized submodule.
 	runTestGit(t, home, "clone", mainOrigin, clonedRepo)
@@ -196,7 +207,6 @@ func TestFindFiles_NonGitRankingMultiRootLimitAndHomeBoundary(t *testing.T) {
 
 	svc, d, _ := setupTestService(t)
 	svc.HomeDir = home
-	svc.fileFinder = newFilePathIndexCache(quartz.NewMock(t))
 
 	// Non-git walk skips .venv, __pycache__, node_modules, and .git, and tags multi-root indices.
 	resp, errs := callFindFiles(t, d, &leapmuxv1.FindFilesRequest{
@@ -204,7 +214,7 @@ func TestFindFiles_NonGitRankingMultiRootLimitAndHomeBoundary(t *testing.T) {
 		AdditionalRoots: []string{rootB},
 		Query:           "app",
 		OpenPaths:       []string{"deep/nested/appShell.ts"},
-		ChangedPaths:    []string{"appConfig.ts"},
+		ChangedPaths:    []string{filepath.Join(rootB, "appConfig.ts")},
 		IncludeHidden:   true,
 	})
 	require.Empty(t, errs)
@@ -437,4 +447,71 @@ func TestFindFiles_AdditionalRootsPreserveOriginalRootIndex(t *testing.T) {
 	assert.Equal(t, uint32(0), byPath["primary.ts"].GetRootIndex())
 	assert.Equal(t, uint32(4), byPath["from_a.ts"].GetRootIndex())
 	assert.Equal(t, uint32(6), byPath["from_b.ts"].GetRootIndex())
+}
+
+func TestFindFilesRootIdentity(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	primary, extra := filepath.Join(home, "a"), filepath.Join(home, "b")
+	for _, root := range []string{primary, extra} {
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "src"), 0o755))
+		for _, name := range []string{"xaxb-a.txt", " leading.txt", "app.ts"} {
+			require.NoError(t, os.WriteFile(filepath.Join(root, "src", name), nil, 0o644))
+		}
+	}
+	svc, d, _ := setupTestService(t)
+	svc.HomeDir = home
+	req := &leapmuxv1.FindFilesRequest{RootPath: primary, AdditionalRoots: []string{extra, filepath.Join(primary, "src")}, Query: "app", OpenPaths: []string{filepath.Join(extra, "src", "app.ts")}}
+	resp, errs := callFindFiles(t, d, req)
+	require.Empty(t, errs)
+	assert.Len(t, resp.Entries, 2)
+	assert.EqualValues(t, 1, resp.Entries[0].RootIndex)
+	assert.False(t, resp.Entries[1].IsOpen)
+	req.Query = "ab"
+	resp, errs = callFindFiles(t, d, req)
+	require.Empty(t, errs)
+	assert.Len(t, resp.Entries, 2)
+	req.Query = "leading"
+	resp, errs = callFindFiles(t, d, req)
+	require.Empty(t, errs)
+	assert.Equal(t, "src/ leading.txt", resp.Entries[0].Path)
+	req.Query = ""
+	req.DirectoriesOnly = true
+	req.IncludeDirs = true
+	req.Limit = 1
+	resp, errs = callFindFiles(t, d, req)
+	require.Empty(t, errs)
+	assert.True(t, resp.Entries[0].IsDir)
+}
+
+func TestFindFilesNestedRootSuppliesHiddenParentEntries(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	nested := filepath.Join(root, ".config")
+	require.NoError(t, os.Mkdir(nested, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(nested, "settings.json"), nil, 0o644))
+	svc, d, _ := setupTestService(t)
+	svc.HomeDir = root
+	resp, errs := callFindFiles(t, d, &leapmuxv1.FindFilesRequest{
+		RootPath: root, AdditionalRoots: []string{nested}, Query: "settings",
+	})
+	require.Empty(t, errs)
+	require.Len(t, resp.Entries, 1)
+	assert.Equal(t, "settings.json", resp.Entries[0].Path)
+	assert.EqualValues(t, 1, resp.Entries[0].RootIndex)
+}
+
+func TestFindFilesInvalidationDuringBuild(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	root := t.TempDir()
+	cache := svc.fileFinder
+	cache.buildFn = func(_ context.Context, dir string) (*cachedRootIndex, error) {
+		cache.InvalidateToplevel(root)
+		return &cachedRootIndex{root: dir, toplevel: root, builtAt: cache.now()}, nil
+	}
+	_, err := svc.loadRootFileIndex(t.Context(), cache, root)
+	require.NoError(t, err)
+	_, hit := cache.get(root)
+	assert.False(t, hit)
 }

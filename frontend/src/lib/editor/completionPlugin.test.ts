@@ -1,5 +1,5 @@
 import type { CompletionSourceResolver } from '~/lib/completion/controller'
-import type { CompletionTargetContext } from '~/lib/completion/types'
+import type { CompletionSourceResult, CompletionTargetContext } from '~/lib/completion/types'
 import { create } from '@bufbuild/protobuf'
 import { editorViewCtx } from '@milkdown/core'
 import { TextSelection } from '@milkdown/prose/state'
@@ -64,7 +64,7 @@ async function mountCompletionEditor(opts?: {
           trigger: 'mention',
           label: 'src/app.ts',
           insertText: '[src/app.ts](leapmux:file/src/app.ts) ',
-          insertMention: { kind: 'file', href: 'leapmux:file/src/app.ts', label: 'src/app.ts' },
+          insertMention: { id: 'src/app.ts', kind: 'file', href: 'leapmux:file/src/app.ts', label: 'src/app.ts' },
         }],
       }
     }),
@@ -120,6 +120,59 @@ async function mountCompletionEditor(opts?: {
 describe('completionPlugin (ProseMirror)', () => {
   afterEach(() => {
     document.body.innerHTML = ''
+  })
+
+  it('discards a pending emoji result when the editor loses focus', async () => {
+    const pending = deferred<CompletionSourceResult>()
+    const { editor, view, controller } = await mountCompletionEditor({ resolve: () => pending.promise })
+    try {
+      view.dispatch(view.state.tr.insertText(':la'))
+      expect(controller.loading()).toBe(true)
+      view.dom.dispatchEvent(new FocusEvent('blur'))
+      pending.resolve({ items: [{ id: 'laugh', trigger: 'emoji', label: 'laugh', insertText: '😆' }] })
+      await pending.promise
+      expect(controller.open()).toBe(false)
+    }
+    finally {
+      await editor.destroy()
+    }
+  })
+
+  it('recognizes mentions after hard breaks but keeps commands out of quotes', async () => {
+    const { editor, view, controller } = await mountCompletionEditor()
+    try {
+      view.dispatch(view.state.tr.insertText('hello'))
+      view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.hardbreak!.create()))
+      view.dispatch(view.state.tr.insertText('@app'))
+      expect.soft(controller.match()?.trigger).toBe('mention')
+    }
+    finally {
+      await editor.destroy()
+    }
+    const quote = await mountCompletionEditor({ initialContent: '> intro' })
+    try {
+      quote.view.dispatch(quote.view.state.tr.insertText('/re', 2, 7))
+      expect(quote.controller.open()).toBe(false)
+    }
+    finally {
+      await quote.editor.destroy()
+    }
+  })
+
+  it('changes mention category and skin tone without leaving the keyboard', async () => {
+    const { editor, view, controller } = await mountCompletionEditor()
+    try {
+      view.dispatch(view.state.tr.insertText('@'))
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, cancelable: true }))
+      expect.soft(controller.mentionCategory()).toBe('files')
+      view.dispatch(view.state.tr.insertText(':sm', 1, 2))
+      const tone = controller.skinTone()
+      view.dom.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', altKey: true, cancelable: true }))
+      expect(controller.skinTone()).toBe((tone + 1) % 6)
+    }
+    finally {
+      await editor.destroy()
+    }
   })
 
   it('intercepts Escape in handleDOMEvents.keydown with preventDefault + stopPropagation without bubbling to enclosing dialog', async () => {

@@ -1,5 +1,7 @@
 {
   "valid": [
+    {"name": "mixed raw and encoded Unicode", "uri": "leapmux:file/😀%20notes", "kind": "file", "id": "😀 notes", "canonicalUri": "leapmux:file/%F0%9F%98%80%20notes"},
+    {"name": "final punctuation in a path", "uri": "leapmux:file/report.", "kind": "file", "id": "report.", "canonicalUri": "leapmux:file/report%2E"},
     {
       "name": "agent bare id",
       "uri": "leapmux:agent/ag_01HXYZ",
@@ -122,6 +124,7 @@
     }
   ],
   "invalid": [
+    {"name": "encoded form too long", "uri": "leapmux:file/éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"},
     { "name": "empty string", "uri": "" },
     { "name": "wrong scheme", "uri": "https://example.com" },
     { "name": "uppercase scheme", "uri": "LEAPMUX:agent/ag_1" },
@@ -151,6 +154,8 @@
     { "name": "backslash in skill path param", "uri": "leapmux:skill/foo,path=a%5Cb" }
   ],
   "labels": [
+    {"name": "trailing backslash", "raw": "test\\", "expected": "test\\\\"},
+    {"name": "clip before escaping", "raw": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]abc", "expected": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\]…"},
     { "name": "plain label unchanged", "raw": "ChatInput.tsx", "expected": "ChatInput.tsx" },
     { "name": "preserves interior slashes in path labels", "raw": "src/components/ChatInput.tsx", "expected": "src/components/ChatInput.tsx" },
     { "name": "neutralizes triggers", "raw": "@admin $skill /cmd `code`", "expected": "＠admin ＄skill ／cmd ｀code｀" },

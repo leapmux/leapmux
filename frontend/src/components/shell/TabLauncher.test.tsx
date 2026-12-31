@@ -68,7 +68,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
 
 afterEach(cleanup)
 
-function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string }, multiTile = false) {
+function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], parentTabId?: string, online = true, targetSeed?: Pick<NewTabTarget, 'workerId' | 'workingDir' | 'shellStartDir'> & { forkId?: string, initialPrompt?: string }, multiTile = false) {
   const [ready, setReady] = createSignal(true)
   const [visible, setVisible] = createSignal(true)
   const stores = createTestTabStores('ws-test')
@@ -2031,10 +2031,9 @@ describe('launcher lifetime', () => {
   it('prepends a prepared skill into a mounted standard agent draft while preserving existing prompt text', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
-    const { draft, drafts, launcher } = setup('agent')
+    const { draft, launcher } = setup('agent', true, [], undefined, true, { initialPrompt: 'check billing' })
     const editor = await waitForPromptEditor()
-
-    drafts.editForm(draft.id, 'agent', { prompt: 'check billing' })
+    expect(editor.textContent).toContain('check billing')
     expect(launcher.prependDraftPrompt(draft.id, '/review ')).toBe(true)
     expect(draft.forms.agent.prompt).toBe('/review check billing')
     await waitFor(() => expect(editor.textContent).toContain('/review check billing'))
@@ -2066,10 +2065,9 @@ describe('launcher lifetime', () => {
         },
       ],
     }))
-    const { draft, drafts, launcher } = setup('agent', true, [source], undefined, true, { forkId: source.id })
+    const { draft, launcher } = setup('agent', true, [source], undefined, true, { forkId: source.id, initialPrompt: 'focus on retries' })
     const editor = await waitForPromptEditor()
-
-    drafts.editForm(draft.id, 'agent', { prompt: 'focus on retries' })
+    expect(editor.textContent).toContain('focus on retries')
     expect(launcher.prependDraftPrompt(draft.id, '$deploy ')).toBe(true)
     expect(draft.forms.agent.prompt).toBe('$deploy focus on retries')
     await waitFor(() => expect(editor.textContent).toContain('$deploy focus on retries'))

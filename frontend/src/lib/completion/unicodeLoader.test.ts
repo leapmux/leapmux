@@ -5,7 +5,6 @@ import {
   loadUnicodeNamesDataset,
   peekEmojiDataset,
   peekEntityDataset,
-  peekUnicodeNamesDataset,
   setUnicodeChunkLoadersForTests,
 } from './unicodeLoader'
 
@@ -46,11 +45,11 @@ describe('unicodeLoader', () => {
     ])
     expect(peekEmojiDataset()).toBe(emoji)
     expect(peekEntityDataset()).toBe(entity)
-    expect(peekUnicodeNamesDataset()).toBe(names)
+    expect(await loadUnicodeNamesDataset()).toBe(names)
     expect(emoji.records[emoji.byShortcode.laugh!]?.e).toBe('😆')
     expect(emoji.records[emoji.byShortcode.joy!]?.e).toBe('😂')
     expect(entity.records[entity.byName.middot!]?.c).toBe('·')
-    expect(entity.records[entity.byName.nbsp!]?.inv).toBe(true)
+    expect(entity.records[entity.byName.nbsp!]?.c).toBe('\u00A0')
     expect(names.entries.length).toBeGreaterThan(45000)
   })
 })

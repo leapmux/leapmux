@@ -363,6 +363,32 @@ describe('inline caret insert, prepend, composerMode, and side-question helpers'
     }
   })
 
+  it('refuses a rejected inline edit and leaves the destination unfocused', () => {
+    const focus = vi.fn()
+    const release = registerEditorRef('refusal', writableRef({ insert: () => false, focus }))
+    try {
+      expect(insertIntoAgentEditor('refusal', 'mention', 'inline')).toBe('refused')
+      expect(focus).not.toHaveBeenCalled()
+    }
+    finally {
+      release()
+    }
+  })
+
+  it('rejects direct skill prepends to control replies and queue edits', () => {
+    for (const mode of ['control', 'queue-edit'] as const) {
+      const prepend = vi.fn()
+      const release = registerEditorRef('guard', writableRef({ composerMode: () => mode, prepend }))
+      try {
+        expect(prependToAgentEditor('guard', '/run ')).toBe('refused')
+        expect(prepend).not.toHaveBeenCalled()
+      }
+      finally {
+        release()
+      }
+    }
+  })
+
   it('queues prepend for an unmounted editor and prepends ahead of restored draft text on mount', () => {
     expect(prependToAgentEditor('ag-unmounted', '/review ')).toBe('queued')
     let draft = 'check auth.ts'

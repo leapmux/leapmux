@@ -163,7 +163,6 @@ type Base struct {
 	// Claude's hasGoalCommand describes the binary for the same reason.
 	availableCommands map[string]struct{}
 	liveCommands      []agentapi.CommandEntry
-	liveCommandsReady bool
 	liveCommandsRev   uint64
 	// subagentPrompts holds each spawn prompt until its child transcript exists. See SubagentObservation.Prompt.
 	// The registry RowKey identifies each entry, and PendingPrompts protects the map.

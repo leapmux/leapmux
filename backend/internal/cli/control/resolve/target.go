@@ -366,7 +366,7 @@ func Canonical(ctx context.Context, l Listing, kind Kind, input string) (Target,
 		return l.self(ctx, kind)
 	case strings.EqualFold(input, ParentTarget) && (kind == KindAgent || kind == KindTab):
 		return l.parent(ctx)
-	case strings.HasPrefix(input, contracts.MentionScheme):
+	case strings.HasPrefix(input, contracts.MentionScheme) && strings.Contains(input, "/"):
 		return l.byMentionURI(ctx, kind, input)
 	case strings.HasPrefix(input, literalIDPrefix):
 		literal := strings.TrimSpace(strings.TrimPrefix(input, literalIDPrefix))

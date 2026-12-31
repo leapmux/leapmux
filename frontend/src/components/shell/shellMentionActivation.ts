@@ -77,14 +77,18 @@ export function createShellMentionActivator(deps: ShellMentionActivationDeps): (
       }
       return
     }
-    if (mention.kind === 'file' || mention.kind === 'dir') {
+    if (mention.kind === 'file' || mention.kind === 'dir' || mention.kind === 'branch' || mention.kind === 'worktree') {
       const workerId = mention.params.worker
-      const workingDir = mention.params.dir || ''
+      const path = mention.kind === 'branch' ? mention.params.dir : mention.id
+      if (!path)
+        return
+      const workingDir = mention.kind === 'worktree' ? path : mention.params.dir || ''
       if (workerId) {
         const sameWorkerDir = localLinks?.workerId === workerId ? localLinks.workingDir : ''
         const resolvedWorkingDir = workingDir || sameWorkerDir
         const baseDir = resolvedWorkingDir || (localLinks?.workerId === workerId ? localLinks.baseDir : '')
-        deps.activateLocalLink(mention.id, {
+        deps.activateLocalLink(path, {
+          literalPath: true,
           workerId,
           baseDir,
           workingDir: resolvedWorkingDir,
@@ -93,7 +97,7 @@ export function createShellMentionActivator(deps: ShellMentionActivationDeps): (
         })
       }
       else if (localLinks?.workerId) {
-        localLinks.onActivate(mention.id, { workingDir: workingDir || undefined })
+        localLinks.onActivate(path, { literalPath: true, workingDir: workingDir || undefined })
       }
     }
   }

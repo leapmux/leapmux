@@ -9,7 +9,7 @@ import {
 } from './generate-unicode-data.mjs'
 
 describe('generate-unicode-data', () => {
-  it('generates deterministic emoji, entity, and Unicode name chunks with expected aliases and invisible flags', async () => {
+  it('generates deterministic emoji, entity, and Unicode name chunks with expected aliases and code points', async () => {
     const dirA = mkdtempSync(join(tmpdir(), 'unicode-gen-a-'))
     const dirB = mkdtempSync(join(tmpdir(), 'unicode-gen-b-'))
     try {
@@ -34,17 +34,15 @@ describe('generate-unicode-data', () => {
       const middot = entityMod.ENTITY_DATA[entityMod.ENTITY_BY_NAME.middot]
       expect(middot.c).toBe('·')
       expect(middot.u).toBe('MIDDLE DOT')
-      expect(middot.inv).toBeUndefined()
 
       const nbsp = entityMod.ENTITY_DATA[entityMod.ENTITY_BY_NAME.nbsp]
       expect(nbsp.c).toBe('\u00A0')
-      expect(nbsp.inv).toBe(true)
 
       const rlm = entityMod.ENTITY_DATA[entityMod.ENTITY_BY_NAME.rlm]
-      expect(rlm.inv).toBe(true)
+      expect(rlm.cp).toBe(0x200F)
 
       const zwj = entityMod.ENTITY_DATA[entityMod.ENTITY_BY_NAME.zwj]
-      expect(zwj.inv).toBe(true)
+      expect(zwj.cp).toBe(0x200D)
 
       const cmd = entityMod.ENTITY_DATA[entityMod.ENTITY_BY_NAME.cmd]
       expect(cmd.c).toBe('⌘')
@@ -55,12 +53,13 @@ describe('generate-unicode-data', () => {
     }
   })
 
-  it('rejects a tampered DerivedName-16.0.0.txt.gz via SHA-256 verification', () => {
+  it('rejects invalid gzip data and loads algorithmic name ranges', () => {
     const dir = mkdtempSync(join(tmpdir(), 'unicode-gen-tamper-'))
     try {
       const badFile = join(dir, 'DerivedName-16.0.0.txt.gz')
       writeFileSync(badFile, 'tampered')
-      expect(() => loadDerivedNames(badFile)).toThrow(/SHA-256 mismatch/)
+      expect(() => loadDerivedNames(badFile)).toThrow()
+      expect(loadDerivedNames().ranges).toContainEqual([0x4E00, 0x9FFF, 'CJK UNIFIED IDEOGRAPH-'])
       // Real file succeeds.
       expect(loadDerivedNames(DEFAULT_DERIVED_NAME_PATH).entries.length).toBeGreaterThan(45000)
     }

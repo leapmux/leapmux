@@ -575,7 +575,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
             const detailMono = option.detail?.mono
             const rowDisabled = () => Boolean(props.disabled || option.disabled)
             const tip = () => (rowDisabled()
-              ? (props.disabledReason || undefined)
+              ? (props.disabledReason || option.tooltip)
               : option.tooltip)
             const shouldRevealClipped = () => props.revealClippedLabel !== false && !tip()
             const rowButton = () => (

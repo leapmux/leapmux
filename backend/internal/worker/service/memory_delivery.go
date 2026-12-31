@@ -331,7 +331,7 @@ func takesMemory(provider agent.Provider, knownCommands []string, kind leapmuxv1
 // the block says. Call it directly before the delivery, after the process is ready: a start can
 // change the session.
 func (svc *Service) memoryBlockFor(item inputqueue.DispatchItem, text string) string {
-	if !takesMemoryKind(item.Kind) {
+	if !takesMemoryKind(item.Kind) || agent.DefaultIsCommandText(text, nil) {
 		return ""
 	}
 	ctx := bgCtx()
@@ -342,11 +342,12 @@ func (svc *Service) memoryBlockFor(item inputqueue.DispatchItem, text string) st
 	if err != nil || !ok {
 		return ""
 	}
-	p := agent.ProviderOrDefault(present.provider)
-	plugin := svc.Agents.Registry().Plugin(p)
-	known := svc.knownCommandNamesForAgent(ctx, item.AgentID, p)
-	if !takesMemory(plugin, known, item.Kind, text) {
-		return ""
+	if agent.MayStartCommand(strings.TrimSpace(text)) {
+		p := agent.ProviderOrDefault(present.provider)
+		plugin := svc.Agents.Registry().Plugin(p)
+		if !takesMemory(plugin, svc.knownCommandNamesForAgent(ctx, item.AgentID, p), item.Kind, text) {
+			return ""
+		}
 	}
 	block := memory.Block(present.known, present.view)
 	if block.Text == "" {

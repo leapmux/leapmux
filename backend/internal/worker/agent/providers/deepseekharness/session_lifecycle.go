@@ -108,10 +108,10 @@ func (a *Agent) userCommand(sessionID, content string) (bool, error) {
 	if len(words) == 0 || !strings.HasPrefix(words[0], "/") {
 		return false, nil
 	}
-	switch words[0] {
-	case "/compact":
+	switch {
+	case words[0] == "/compact":
 		return true, a.compact(sessionID, content)
-	case "/plan", "/permission", "/goal":
+	case localHarnessCommand(words[0][1:]):
 		err := a.executeCommand(sessionID, content)
 		// These commands start no turn of their own, so no native event ends the turn that the
 		// input queue opened for the input. Publish the real state to release it. A turn that

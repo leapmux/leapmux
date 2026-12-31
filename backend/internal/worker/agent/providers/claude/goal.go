@@ -153,7 +153,7 @@ func (a *Agent) observeSlashCommands(content []byte) {
 //
 // Each element is a command descriptor from the command line interface.
 // Its shape is {name, description, argumentHint, aliases?, builtin?, plugin?}.
-// Only `name` matters here.
+// Goal detection needs only the name. The completion list also uses the metadata.
 // It carries the bare command name without the leading slash, exactly like `slash_commands` in the init frame.
 //
 // A frame without a list leaves the current answer unchanged.

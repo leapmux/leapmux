@@ -46,6 +46,8 @@ func TestPiCommandsCatalogRetainsSkillsPromptsExtensionsAndFiltersBridge(t *test
 	assert.Equal(t, uint64(1), rev)
 	require.Len(t, live, 3)
 	assert.Equal(t, "goal", live[0].Name)
+	assert.True(t, (piProvider{}).CanSteerCommand("/goal", live))
+	assert.False(t, (piProvider{}).CanSteerCommand("/skill:review", live))
 	assert.Equal(t, "/goal ", live[0].LeadingText)
 	assert.Equal(t, "review", live[1].Name)
 	assert.Equal(t, "/skill:review ", live[1].LeadingText)

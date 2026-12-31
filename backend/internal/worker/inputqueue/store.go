@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/coder/quartz"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -1668,7 +1670,7 @@ func (g dispatchGate) admits(allowPaused, requireActive bool) dispatchRefusal {
 		if !steerableInputKind(g.Head.Kind) || !g.TurnSteerable {
 			return dispatchRefusedSteeringState
 		}
-		if g.CanSteerText != nil && !controlReplyKind(g.Head.Kind) && !g.CanSteerText(g.AgentID, g.Head.LeadingTextPrefix) {
+		if g.CanSteerText != nil && !controlReplyKind(g.Head.Kind) && !g.CanSteerText(g.AgentID, g.Head.LeadingToken) {
 			return dispatchRefusedSteeringState
 		}
 	}
@@ -2474,6 +2476,16 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 		spanLines = "[]"
 	}
 	receipt := result.NativeReceipt
+	if receipt.CompletedWithoutTurn && receipt.InputID != "" {
+		// No turn will publish a reply. Record the acknowledgement in
+		// the same transaction as the accepted input for send --wait.
+		if err := db.New(tx).RetireNativeInputTurn(ctx, db.RetireNativeInputTurnParams{
+			AgentID: item.AgentID, AgentSessionID: receipt.SessionID, NativeInputID: receipt.InputID,
+			RetiredOutcome: workerdb.OptionalStorageEnum(leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED),
+		}); err != nil {
+			return AcceptedTranscript{}, fmt.Errorf("record synchronous command completion: %w", err)
+		}
+	}
 	if receipt.TurnID != "" {
 		if receipt.SessionID == "" || receipt.InputID == "" {
 			return AcceptedTranscript{}, errors.New("a dispatched turn requires a native session and input")
@@ -3758,7 +3770,7 @@ func getItemWithEphemeral(ctx context.Context, tx db.DBTX, agentID, inputID stri
 	item.ScheduledAt = scheduled.Ptr()
 	item.EditOwner = ephem.editOwnerOf(item.ID)
 	item.ReservedSeq = ephem.reservedSeqOf(item.ID)
-	item.LeadingTextPrefix = leadingTextPrefix(item.Text)
+	item.LeadingToken = leadingToken(item.Text)
 	if len(item.SourcePayload) == 0 {
 		// nil states "no source"; the driver scans an empty BLOB as an empty
 		// slice, which would make two equal rows compare unequal.
@@ -3776,7 +3788,7 @@ func getItemWithEphemeral(ctx context.Context, tx db.DBTX, agentID, inputID stri
 // through idx_agent_input_queue_order or idx_agent_input_queue_pending without
 // sorting; TestQueueStatementsUseIndexes pins that plan.
 const orderingRowsQuery = `
-	SELECT id, agent_id, kind, order_index, scheduled_at, state, prepare_context, substr(text, 1, 256)
+	SELECT id, agent_id, kind, order_index, scheduled_at, state, prepare_context
 	FROM agent_input_queue_items WHERE agent_id = ? ORDER BY order_index`
 
 // readOrderingRows reads every item's ordering metadata -- no full text, no source
@@ -3793,7 +3805,7 @@ func readOrderingRows(ctx context.Context, tx db.DBTX, agentID string, ephem *ag
 		var item OrderingMetadata
 		var kind, state int32
 		var scheduled sqltime.SQLiteNullTime
-		if err := rows.Scan(&item.ID, &item.AgentID, &kind, &item.Order, &scheduled, &state, &item.PrepareContext, &item.LeadingTextPrefix); err != nil {
+		if err := rows.Scan(&item.ID, &item.AgentID, &kind, &item.Order, &scheduled, &state, &item.PrepareContext); err != nil {
 			return nil, err
 		}
 		item.Kind = leapmuxv1.AgentInputKind(kind)
@@ -3881,6 +3893,14 @@ func readQueueStateRow(ctx context.Context, tx db.DBTX, agentID string) (queueSt
 	return row, true, nil
 }
 
+func leadingToken(text string) string {
+	text = strings.TrimLeftFunc(text, unicode.IsSpace)
+	if end := strings.IndexFunc(text, unicode.IsSpace); end >= 0 {
+		return text[:end]
+	}
+	return text
+}
+
 // snapshotTx reads one agent's queue in effective order at the instant now.
 // The items carry a text preview and no source payload: no client reads the
 // payload, and a row can hold megabytes of it. The dispatch path reads the
@@ -3937,11 +3957,29 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		item.ScheduledAt = scheduled.Ptr()
 		item.EditOwner = ephem.editOwnerOf(item.ID)
 		item.ReservedSeq = ephem.reservedSeqOf(item.ID)
-		item.LeadingTextPrefix = leadingTextPrefix(item.TextPreview)
 		items = append(items, item)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return Snapshot{}, err
+	}
+	if canSteerText != nil && snapshot.ActiveTurnSteerable {
+		for i := range items {
+			item := &items[i]
+			text := item.TextPreview
+			// Only an unfinished first token needs a second read. Ordinary
+			// snapshots keep their preview limit even for large messages.
+			if strings.HasSuffix(text, "…") && utf8.RuneCountInString(text) > snapshotTextPreviewCharacters {
+				prefix := strings.TrimLeftFunc(strings.TrimSuffix(text, "…"), unicode.IsSpace)
+				if strings.IndexFunc(prefix, unicode.IsSpace) < 0 {
+					if err := tx.QueryRowContext(ctx, "SELECT text FROM agent_input_queue_items WHERE agent_id = ? AND id = ?", agentID, item.ID).Scan(&text); err != nil {
+						return Snapshot{}, err
+					}
+					item.LeadingToken = strings.Clone(leadingToken(text))
+					continue
+				}
+			}
+			item.LeadingToken = leadingToken(text)
+		}
 	}
 	// ONE priority rule: the snapshot sorts with the same comparator every
 	// read uses, so what the client sees is what the dispatch guard admits.

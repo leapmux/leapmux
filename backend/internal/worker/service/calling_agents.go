@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
@@ -416,12 +417,18 @@ func isProviderCommandForPlugin(plugin agent.Provider, knownCommands []string, t
 // isProviderCommandForAgent resolves the target agent's provider first (failing
 // closed on lookup error) and classifies text against that provider's command syntax.
 func (svc *Service) isProviderCommandForAgent(ctx context.Context, targetID, text string) (bool, error) {
+	if !agent.MayStartCommand(strings.TrimSpace(text)) {
+		return false, nil
+	}
 	provider, err := svc.Queries.GetAgentProvider(ctx, targetID)
 	if err != nil {
 		return false, err
 	}
 	p := agent.ProviderOrDefault(provider)
 	plugin := svc.Agents.Registry().Plugin(p)
+	if agent.DefaultIsCommandText(text, nil) {
+		return isProviderCommandForPlugin(plugin, nil, text), nil
+	}
 	known := svc.knownCommandNamesForAgent(ctx, targetID, p)
 	return isProviderCommandForPlugin(plugin, known, text), nil
 }

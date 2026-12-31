@@ -6,27 +6,19 @@ import { createComponent, createEffect, createSignal, createUniqueId, onCleanup 
 import { CompletionPopover } from '~/components/common/CompletionPopover'
 import { usePreferences } from '~/context/PreferencesContext'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
-import { createCompletionController } from './controller'
+import { createAutoReplace } from './autoReplace'
+import { createCompletionController, handleCompletionKey } from './controller'
 import { recordCompletionAccepted, resolveCompletion } from './resolveCompletion'
-import { resolveExactVisibleEntitySync } from './sources/characterSource'
-import { resolveExactEmojiShortcodeSync } from './sources/emojiSource'
-import { getCachedTriggerPrefixes } from './sources/skillSource'
-import { detectClosingAutoReplace, detectCompletionTrigger, isInsideMarkdownLinkOrUrl } from './triggers'
-import { loadEmojiDataset, loadEntityDataset, peekEmojiDataset, peekEntityDataset } from './unicodeLoader'
-
-interface PendingTextareaRevert {
-  from: number
-  to: number
-  raw: string
-  replaced: string
-}
+import { getCachedTriggerPrefixes, peekCachedAgentCommands } from './sources/skillSource'
+import { detectCompletionTrigger, isInsideMarkdownLinkOrUrl } from './triggers'
+import { loadEmojiDataset, loadEntityDataset } from './unicodeLoader'
 
 export interface UseTextareaCompletionOptions {
   element: () => HTMLTextAreaElement | HTMLInputElement | undefined
   value: () => string
   setValue: (next: string) => void
   config: () => CompletionConfig | undefined
-  /** Optional override for auto-replace preference (defaults to PreferencesContext or `true`). */
+  /** Optional override for auto-replace preference (defaults to PreferencesContext). */
   autoReplace?: (() => boolean) | undefined
 }
 
@@ -37,10 +29,6 @@ export interface TextareaCompletionHandle {
   syncFromElement: (allowAutoReplace?: boolean) => void
   /** Render directly as a DOM descendant of the input/textarea wrapper (never via `<Portal>`). */
   Popover: () => JSX.Element
-}
-
-function isMacPlatform(): boolean {
-  return typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent)
 }
 
 const MIRROR_CSS_PROPERTIES = [
@@ -153,13 +141,14 @@ function isInsideFencedCodeBlock(textBeforeCaret: string): { inside: boolean, sc
   let lastClosedFenceEnd = 0
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!
+    const raw = lines[i]!
+    const line = raw.replace(/^(?: {0,3}>[ \t]?)+/, '')
     const isLastLine = i === lines.length - 1
     if (activeFence) {
       const closeRe = new RegExp(`^[ ]{0,3}${activeFence.char}{${activeFence.length},}[ \\t]*$`)
       if (!isLastLine && closeRe.test(line)) {
         activeFence = null
-        lastClosedFenceEnd = offset + line.length + 1
+        lastClosedFenceEnd = offset + raw.length + 1
       }
     }
     else {
@@ -176,7 +165,7 @@ function isInsideFencedCodeBlock(textBeforeCaret: string): { inside: boolean, sc
         }
       }
     }
-    offset += line.length + 1
+    offset += raw.length + 1
   }
 
   return { inside: activeFence !== null, scanStart: lastClosedFenceEnd }
@@ -245,16 +234,6 @@ const CARET_MOVE_KEYS = new Set([
   'PageDown',
 ])
 
-function safePreferencesAutoReplace(): () => boolean {
-  try {
-    const prefs = usePreferences()
-    return () => (typeof prefs?.autoReplaceShortcodes === 'function' ? prefs.autoReplaceShortcodes() : true)
-  }
-  catch {
-    return () => true
-  }
-}
-
 /**
  * Native `<textarea>` and `<input type="text">` completion adapter.
  *
@@ -267,11 +246,11 @@ function safePreferencesAutoReplace(): () => boolean {
 export function useTextareaCompletion(opts: UseTextareaCompletionOptions): TextareaCompletionHandle {
   const listboxId = `leapmux-textarea-completion-${createUniqueId()}`
   const [anchorRect, setAnchorRect] = createSignal<PopoverAnchorRect | null>(null)
-  const defaultAutoReplace = safePreferencesAutoReplace()
-  const isAutoReplaceEnabled = () => opts.autoReplace ? opts.autoReplace() : defaultAutoReplace()
+  const isAutoReplaceEnabled = opts.autoReplace ?? usePreferences().autoReplaceShortcodes
 
-  let pendingRevert: PendingTextareaRevert | null = null
   let isComposing = false
+  let matchedValue = ''
+  let matchedCaret = 0
 
   const controller = createCompletionController({
     resolve: resolveCompletion,
@@ -279,6 +258,7 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     prioritizeDurableMentions: opts.config()?.prioritizeDurableMentions,
   })
 
+  const auto = createAutoReplace(opts.config, isAutoReplaceEnabled, controller.skinTone)
   onCleanup(() => controller.dispose())
 
   const clearAria = (el: HTMLTextAreaElement | HTMLInputElement) => {
@@ -330,11 +310,15 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     const m = controller.match()
     if (!el || !m || item.disabled)
       return
-    pendingRevert = null
+    auto.cancel()
 
     const current = el.value
     const caret = el.selectionStart ?? current.length
-    const lineStart = current.lastIndexOf('\n', Math.max(0, caret - 1)) + 1
+    if (caret !== matchedCaret || el.selectionEnd !== matchedCaret || current !== matchedValue || el.disabled || el.readOnly || !controller.items().includes(item)) {
+      controller.close()
+      return
+    }
+    const lineStart = current.slice(0, caret).lastIndexOf('\n') + 1
     const from = lineStart + m.from
     const to = lineStart + m.to
     const nextValue = current.slice(0, from) + item.insertText + current.slice(to)
@@ -358,14 +342,13 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     const start = el.selectionStart ?? val.length
     const end = el.selectionEnd ?? start
     if (start !== end) {
-      pendingRevert = null
+      auto.cancel()
       controller.updateMatch(null)
       setAnchorRect(null)
       return
     }
 
-    if (pendingRevert && start !== pendingRevert.to)
-      pendingRevert = null
+    auto.updateCaret(start)
 
     const beforeCaretAll = val.slice(0, start)
     const lineStart = beforeCaretAll.lastIndexOf('\n') + 1
@@ -385,72 +368,33 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
       void loadEntityDataset().catch(() => {})
 
     // Closing-delimiter auto-replace for `:shortcode:` and `&entity;` on interactive text insertion only.
-    if (allowAutoReplace && isAutoReplaceEnabled() && (lineBeforeCaret.endsWith(':') || lineBeforeCaret.endsWith(';'))) {
-      const autoMatch = detectClosingAutoReplace(lineBeforeCaret, {
-        enableEmoji: config.triggers.includes('emoji'),
-        enableEntity: config.triggers.includes('character'),
+    if (allowAutoReplace && (lineBeforeCaret.endsWith(':') || lineBeforeCaret.endsWith(';'))) {
+      const applied = auto.replace(lineBeforeCaret, lineStart, (from, raw, replacement) => {
+        const end = from + raw.length
+        if (opts.element() !== el || isComposing || el.disabled || el.readOnly
+          || el.selectionStart !== end || el.selectionEnd !== end || el.value !== val) {
+          return false
+        }
+        controller.close()
+        applyValueAndCaret(el, val.slice(0, from) + replacement + val.slice(end), from + replacement.length)
+        return true
       })
-      if (autoMatch) {
-        const replacement = autoMatch.kind === 'emoji'
-          ? resolveExactEmojiShortcodeSync(autoMatch.token, controller.skinTone())
-          : resolveExactVisibleEntitySync(autoMatch.token)
-        if (replacement) {
-          const replaceFrom = lineStart + autoMatch.from
-          const replaceTo = lineStart + autoMatch.to
-          const nextValue = val.slice(0, replaceFrom) + replacement + val.slice(replaceTo)
-          const nextCaret = replaceFrom + replacement.length
-          pendingRevert = {
-            from: replaceFrom,
-            to: nextCaret,
-            raw: autoMatch.raw,
-            replaced: replacement,
-          }
-          controller.close()
-          applyValueAndCaret(el, nextValue, nextCaret)
-          return
-        }
-        const needsLoad = autoMatch.kind === 'emoji'
-          ? !peekEmojiDataset()
-          : !peekEntityDataset()
-        if (needsLoad) {
-          const replaceFrom = lineStart + autoMatch.from
-          const expectedEnd = lineStart + autoMatch.to
-          const loadPromise = autoMatch.kind === 'emoji' ? loadEmojiDataset() : loadEntityDataset()
-          void loadPromise.then(() => {
-            if (opts.element() !== el || isComposing || !isAutoReplaceEnabled())
-              return
-            if (el.selectionStart !== expectedEnd || el.selectionEnd !== expectedEnd)
-              return
-            if (el.value.slice(replaceFrom, expectedEnd) !== autoMatch.raw)
-              return
-            const resolved = autoMatch.kind === 'emoji'
-              ? resolveExactEmojiShortcodeSync(autoMatch.token, controller.skinTone())
-              : resolveExactVisibleEntitySync(autoMatch.token)
-            if (!resolved)
-              return
-            const nextValue = el.value.slice(0, replaceFrom) + resolved + el.value.slice(expectedEnd)
-            const nextCaret = replaceFrom + resolved.length
-            pendingRevert = {
-              from: replaceFrom,
-              to: nextCaret,
-              raw: autoMatch.raw,
-              replaced: resolved,
-            }
-            controller.close()
-            applyValueAndCaret(el, nextValue, nextCaret)
-          }).catch(() => {})
-        }
-      }
+      if (applied)
+        return
     }
 
     const triggerPrefixes = getCachedTriggerPrefixes(config.getTarget())
     const match = detectCompletionTrigger(lineBeforeCaret, {
+      afterCaret: val.slice(start),
+      knownInvocations: lineBeforeCaret.includes('@') ? peekCachedAgentCommands(config.getTarget())?.commands.map(cmd => cmd.leadingText.trim()) : undefined,
       enabledTriggers: config.triggers,
       triggerPrefixes,
       isAtDocStart,
     })
 
     if (match) {
+      matchedValue = val
+      matchedCaret = start
       if (match.trigger === 'emoji')
         void loadEmojiDataset().catch(() => {})
       else if (match.trigger === 'character')
@@ -470,6 +414,7 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
       return
 
     const onCompositionStart = () => {
+      auto.cancel()
       isComposing = true
       controller.close()
     }
@@ -478,9 +423,9 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
       syncFromElement(false)
     }
     const onInput = (rawEvent: Event) => {
+      auto.cancel()
       const inputType = (rawEvent as Partial<InputEvent>).inputType
       if (inputType && PASTE_OR_DROP_INPUT_TYPES.has(inputType)) {
-        pendingRevert = null
         controller.close()
         setAnchorRect(null)
         return
@@ -502,83 +447,22 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
         syncFromElement(false)
     }
     const onBlur = () => {
-      if (controller.open())
-        controller.close()
+      auto.cancel()
+      controller.close()
     }
     const onKeyDown = (rawEvent: Event) => {
       const event = rawEvent as KeyboardEvent
       if (isComposing || isImeKeyEvent(event))
         return
 
-      // 1-Backspace atomic revert after auto-replace.
-      if (
-        event.key === 'Backspace'
-        && !event.metaKey
-        && !event.ctrlKey
-        && !event.altKey
-        && !event.shiftKey
-        && pendingRevert
-        && el.selectionStart === pendingRevert.to
-        && el.selectionEnd === pendingRevert.to
-      ) {
-        const cur = el.value
-        if (cur.slice(pendingRevert.from, pendingRevert.to) === pendingRevert.replaced) {
-          event.preventDefault()
-          event.stopPropagation()
-          const rev = pendingRevert
-          pendingRevert = null
-          const nextValue = cur.slice(0, rev.from) + rev.raw + cur.slice(rev.to)
-          applyValueAndCaret(el, nextValue, rev.from + rev.raw.length)
-          return
-        }
-        pendingRevert = null
-      }
-
-      if (!controller.open())
-        return
-
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        controller.dismiss()
+      const caret = el.selectionStart === el.selectionEnd ? el.selectionStart : null
+      const rev = auto.backspace(event, caret, (from, to) => el.value.slice(from, to))
+      if (rev) {
+        applyValueAndCaret(el, el.value.slice(0, rev.from) + rev.raw + el.value.slice(rev.to), rev.from + rev.raw.length)
         return
       }
 
-      const mac = isMacPlatform()
-      if (event.key === 'ArrowDown' || (mac && event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'n')) {
-        event.preventDefault()
-        event.stopPropagation()
-        controller.moveSelection(1)
-        return
-      }
-
-      if (event.key === 'ArrowUp' || (mac && event.ctrlKey && !event.metaKey && !event.altKey && event.key.toLowerCase() === 'p')) {
-        event.preventDefault()
-        event.stopPropagation()
-        controller.moveSelection(-1)
-        return
-      }
-
-      if (event.key === 'Tab' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        const item = controller.activeItem()
-        if (item && !item.disabled) {
-          event.preventDefault()
-          event.stopPropagation()
-          acceptItem(item)
-        }
-        return
-      }
-
-      if (event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
-        if (controller.shouldEnterAccept()) {
-          const item = controller.activeItem()
-          if (item && !item.disabled) {
-            event.preventDefault()
-            event.stopPropagation()
-            acceptItem(item)
-          }
-        }
-      }
+      handleCompletionKey(controller, event, acceptItem)
     }
 
     el.addEventListener('compositionstart', onCompositionStart)
@@ -590,6 +474,7 @@ export function useTextareaCompletion(opts: UseTextareaCompletionOptions): Texta
     el.addEventListener('keydown', onKeyDown)
 
     onCleanup(() => {
+      onBlur()
       el.removeEventListener('compositionstart', onCompositionStart)
       el.removeEventListener('compositionend', onCompositionEnd)
       el.removeEventListener('input', onInput)

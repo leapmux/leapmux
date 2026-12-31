@@ -216,3 +216,43 @@ func TestCopilotRefreshNativeCommandsMethodNotFoundTolerance(t *testing.T) {
 		require.Len(t, h.sink.CommandUpdates(), 1)
 	})
 }
+
+func TestCopilotCommandAcknowledgement(t *testing.T) {
+	t.Parallel()
+	for _, reply := range []string{`{}`, `{"startsTurn":"true"}`, `{"startsTurn":true}`, `{"startsTurn":true,"messageId":"msg"}`} {
+		t.Run(reply, func(t *testing.T) {
+			t.Parallel()
+			h := newCopilotRuntimeHarness(t, map[string]string{
+				"session.commands.list":   `{"commands":[{"name":"deploy"}]}`,
+				"session.skills.list":     `{"skills":[]}`,
+				"skills.discover":         `{"skills":[]}`,
+				"session.commands.invoke": reply,
+			}, nil)
+			receipt, err := h.agent.SendInput(agent.Input{Text: "/deploy"})
+			if reply == `{"startsTurn":true,"messageId":"msg"}` {
+				require.NoError(t, err)
+				assert.Equal(t, "msg", receipt.TurnID)
+				assert.Len(t, h.agent.replyCaptures, 1)
+			} else {
+				assert.ErrorIs(t, err, agent.ErrDeliveryUncertain)
+				assert.Empty(t, h.agent.replyCaptures)
+			}
+			assert.True(t, h.agent.nativeTurnActive())
+		})
+	}
+}
+
+func TestCopilotCommandOwners(t *testing.T) {
+	t.Parallel()
+	h := newCopilotRuntimeHarness(t, map[string]string{
+		"session.commands.list": `{"commands":[{"name":"one","aliases":["/two","shared"],"allowDuringAgentExecution":true},{"name":"two","aliases":["shared"]}]}`,
+		"session.skills.list":   `{"skills":[{"name":"one"}]}`,
+		"skills.discover":       `{"skills":[]}`,
+	}, nil)
+	h.agent.refreshNativeCommands()
+	entries, _, _ := h.agent.LiveCommands(t.Context())
+	assert.Len(t, entries, 2)
+	assert.Equal(t, []string{"shared"}, entries[0].Aliases)
+	assert.Equal(t, "one", h.agent.invokeCommands["shared"].Name)
+	assert.Equal(t, "two", h.agent.invokeCommands["two"].Name)
+}

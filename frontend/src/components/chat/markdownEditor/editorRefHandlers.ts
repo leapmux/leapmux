@@ -15,7 +15,7 @@ const SINGLE_MENTION_LINK_RE = /^\[((?:\\.|[^\]\\])*)\]\((leapmux:[^\s)]+)\)$/
  * Parse a single canonical `[label](leapmux:...)` string into its mention node
  * attributes, unescaping Markdown link label escapes (`\]`, `\\`, etc.).
  */
-function parseMentionMarkdownToken(text: string): { kind: string, href: string, label: string } | null {
+function parseMentionMarkdownToken(text: string): { kind: string, id: string, href: string, label: string } | null {
   const trimmed = text.trim()
   const match = SINGLE_MENTION_LINK_RE.exec(trimmed)
   if (!match)
@@ -28,6 +28,7 @@ function parseMentionMarkdownToken(text: string): { kind: string, href: string, 
     const canonical = formatLeapMuxMentionHref(parsed.kind, parsed.id, parsed.params)
     return {
       kind: parsed.kind,
+      id: parsed.id,
       href: canonical,
       label: rawLabel || parsed.id,
     }
@@ -62,16 +63,13 @@ export function insertMentionOrTextAt(
       tr.insert(0, p)
     }
     const insertPos = 1
-    const firstChar = tr.doc.textBetween(insertPos, Math.min(insertPos + 1, tr.doc.content.size), '')
     if (mentionAttrs && mentionType) {
       const mentionNode = mentionType.create(mentionAttrs)
-      const nodes = firstChar && !/^\s/.test(firstChar)
-        ? [mentionNode, state.schema.text(' ')]
-        : [mentionNode, state.schema.text(' ')]
-      tr.insert(insertPos, nodes)
+      tr.insert(insertPos, [mentionNode, state.schema.text(' ')])
       tr.setSelection(TextSelection.create(tr.doc, insertPos + mentionNode.nodeSize + 1))
     }
     else {
+      const firstChar = tr.doc.textBetween(insertPos, Math.min(insertPos + 1, tr.doc.content.size), '', '\uFFFC')
       const needsSpace = firstChar.length > 0 && !/[\s]$/.test(text) && !/^\s/.test(firstChar)
       const insertText = needsSpace ? `${text} ` : text
       tr.insertText(insertText, insertPos)
@@ -81,8 +79,7 @@ export function insertMentionOrTextAt(
     return
   }
 
-  const from = opts?.pos ?? state.selection.from
-  const to = opts?.pos ?? state.selection.to
+  const from = opts?.pos ?? state.selection.to
   const prevChar = from > 1 ? state.doc.textBetween(Math.max(1, from - 1), from, '') : ''
   const needsLeadingSpace = prevChar.length > 0 && !/\s/.test(prevChar)
 
@@ -90,8 +87,6 @@ export function insertMentionOrTextAt(
     const mentionNode = mentionType.create(mentionAttrs)
     const tr = state.tr
     let cursor = from
-    if (from !== to)
-      tr.delete(from, to)
     if (needsLeadingSpace) {
       tr.insertText(' ', cursor)
       cursor += 1
@@ -103,7 +98,7 @@ export function insertMentionOrTextAt(
   }
 
   const insertText = needsLeadingSpace && !/^\s/.test(text) ? ` ${text}` : text
-  const tr = state.tr.insertText(insertText, from, to)
+  const tr = state.tr.insertText(insertText, from, from)
   view.dispatch(closeHistory(tr).scrollIntoView())
 }
 
@@ -117,7 +112,7 @@ export interface EditorRefHandlersOptions {
   sendRef?: (send: () => void | Promise<void>) => void
   focusRef?: (focus: () => void) => void
   contentRef?: (get: () => string, set: (text: string) => boolean) => void
-  insertRef?: (insert: (text: string, mode?: 'inline' | 'prepend') => void) => void
+  insertRef?: (insert: (text: string, mode?: 'inline' | 'prepend') => boolean) => void
   handleSend: () => void | Promise<void>
 }
 
@@ -203,7 +198,10 @@ export function setupEditorRefHandlers(opts: EditorRefHandlersOptions): void {
         view.focus()
         insertMentionOrTextAt(view, text, { mode })
       })
+      return true
     }
-    catch { /* editor may not be ready */ }
+    catch {
+      return false
+    }
   })
 }

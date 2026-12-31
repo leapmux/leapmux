@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/devtools/devtoolstest"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -149,6 +150,9 @@ func TestListAgentCommands_LiveMergeAndLastSessionFallback(t *testing.T) {
 		},
 	}
 	svc.Agents.PutAgentForTest("agent-live", liveAgent)
+	sink, err := svc.Output.NewRootSink("agent-live", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, err)
+	sink.NotifyCommandsChanged(liveAgent.commands)
 
 	resp, errs := callListAgentCommands(t, d, &leapmuxv1.ListAgentCommandsRequest{
 		Target: &leapmuxv1.ListAgentCommandsRequest_AgentId{AgentId: "agent-live"},
@@ -305,6 +309,8 @@ func TestNotifyCommandsChanged_PublishesRevisionRefreshesCanSteerAndGuardsRetire
 	require.Len(t, snap.Items, 1)
 	assert.False(t, snap.Items[0].CanSteer)
 
+	watch := newTestWriter()
+	registerAgentWatch(svc, "browser", "agent-1", watch)
 	// NotifyCommandsChanged marks /status steerable and asynchronously refreshes queued CanSteer.
 	sink1.NotifyCommandsChanged([]agent.CommandEntry{
 		{Name: "status", Steerable: true, UserInvocable: true},
@@ -320,10 +326,15 @@ func TestNotifyCommandsChanged_PublishesRevisionRefreshesCanSteerAndGuardsRetire
 		return false
 	}, inputQueueWait, 10*time.Millisecond)
 
-	snap, err = svc.InputQueue.Snapshot(ctx, "agent-1")
-	require.NoError(t, err)
-	require.Len(t, snap.Items, 1)
-	assert.True(t, snap.Items[0].CanSteer, "NotifyCommandsChanged refreshes CanSteer on queued items")
+	require.Eventually(t, func() bool {
+		for _, stream := range watch.streamsSnapshot() {
+			items := decodeWatchAgentEvent(t, stream).GetInputQueueChanged().GetSnapshot().GetItems()
+			if len(items) == 1 && items[0].GetId() == "cmd-1" && items[0].GetCanSteer() {
+				return true
+			}
+		}
+		return false
+	}, inputQueueWait, 10*time.Millisecond)
 
 	// Replacing the root sink retires sink1; calls on sink1 must be ignored.
 	_, err = svc.Output.NewRootSink("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
@@ -331,4 +342,91 @@ func TestNotifyCommandsChanged_PublishesRevisionRefreshesCanSteerAndGuardsRetire
 	beforeRev := svc.commands.revision.Load()
 	sink1.NotifyCommandsChanged([]agent.CommandEntry{{Name: "stale", Steerable: false}})
 	assert.Equal(t, beforeRev, svc.commands.revision.Load(), "retired sink must not publish command updates")
+}
+
+func TestCatalogInvocationIdentity(t *testing.T) {
+	t.Parallel()
+	commands := []agent.CommandEntry{
+		{Name: "clear", LeadingText: "$clear ", UserInvocable: true},
+		{Name: "review", LeadingText: "/review "},
+		{Name: "review", LeadingText: "/skill:review "},
+		{Name: "compact", LeadingText: "/compact ", Description: "shadow"},
+	}
+	builtins := agent.DefaultFastPathBuiltins()
+	for _, source := range []struct {
+		name    string
+		entries []agent.CommandEntry
+	}{
+		{"live", mergeLiveCommandsWithDisk(commands, nil, builtins)},
+		{"draft", mergePredictedCommands(nil, commands, builtins)},
+	} {
+		t.Run(source.name, func(t *testing.T) {
+			byText := map[string]agent.CommandEntry{}
+			for _, entry := range source.entries {
+				byText[entry.LeadingText] = entry
+			}
+			assert.Len(t, source.entries, 5)
+			assert.Equal(t, builtins[0], byText["/clear"])
+			assert.Equal(t, builtins[1], byText["/compact "])
+			assert.Equal(t, commands[0], byText["$clear "])
+			assert.Contains(t, byText, "/review ")
+			assert.Contains(t, byText, "/skill:review ")
+		})
+	}
+}
+
+func TestCommandCatalogFollowsRootLifetime(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	root := t.TempDir()
+	svc.HomeDir = t.TempDir()
+	for _, id := range []string{"a", "b"} {
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: id, AgentProvider: provider, WorkingDir: root}))
+	}
+	sink, err := svc.Output.NewRootSink("a", provider)
+	require.NoError(t, err)
+	list := func(id string) []string {
+		resp, errs := callListAgentCommands(t, d, &leapmuxv1.ListAgentCommandsRequest{Target: &leapmuxv1.ListAgentCommandsRequest_AgentId{AgentId: id}})
+		require.Empty(t, errs)
+		var names []string
+		for _, c := range resp.GetCommands() {
+			names = append(names, c.Name)
+		}
+		return names
+	}
+	sink.NotifyCommandsChanged([]agent.CommandEntry{{Name: "status", Steerable: true}})
+	assert.True(t, svc.canSteerText("a", "/status"))
+	assert.NotContains(t, list("b"), "status")
+	other, err := svc.Output.NewRootSink("a", provider)
+	require.NoError(t, err)
+	assert.False(t, svc.canSteerText("a", "/status"))
+	assert.Contains(t, list("a"), "status")
+	other.NotifyCommandsChanged(nil)
+	assert.NotContains(t, list("a"), "status")
+	svc.Agents.PutAgentForTest("a", &liveCatalogTestAgent{RunningAgent: agenttest.NewRunningAgent("a"), ready: true, commands: []agent.CommandEntry{{Name: "outdated", Steerable: true}}})
+	list("a")
+	assert.False(t, svc.canSteerText("a", "/outdated"))
+}
+
+func TestPredictedCatalogDoesNotRestoreDisabledSkills(t *testing.T) {
+	t.Parallel()
+	disk := agent.CommandEntry{Name: "hidden", LeadingText: "$hidden ", UserInvocable: true}
+	disabled := disk
+	disabled.UserInvocable = false
+	disabled.Availability = leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_REFERENCE_ONLY
+	entries := mergePredictedCommands([]agent.CommandEntry{disabled}, []agent.CommandEntry{disk}, nil)
+	assert.Empty(t, entries)
+}
+
+func TestCanceledCommandDiscoveryDoesNotPopulateCache(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	writeTestSkill(t, root, "review", "Review")
+	c := newAgentCommandsStore(nil)
+	roots := []skills.ScanRoot{{Dir: root}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	assert.Empty(t, c.scanRoots(ctx, roots, false))
+	require.Len(t, c.scanRoots(t.Context(), roots, false), 1)
 }

@@ -1,47 +1,43 @@
 import type { CompletionItem, CompletionMatch, CompletionSourceResult } from '../types'
-import { KEY_COMPLETION_ENTITY_FRECENCY, localStorageGet, localStorageSet } from '~/lib/browserStorage'
+import type { UnicodeNamesDataset } from '../unicodeLoader'
+import { KEY_COMPLETION_ENTITY_FRECENCY } from '~/lib/browserStorage'
 import { showHiddenInCode } from '~/lib/hiddenCharacters'
+import { frecencyBoost, readFrecency, recordUsage } from '../frecency'
 import { fuzzyRank } from '../fuzzyRank'
 import { loadEntityDataset, loadUnicodeNamesDataset, peekEntityDataset } from '../unicodeLoader'
 
-interface FrecencyEntry {
-  count: number
-  lastUsed: number
-}
-
-type FrecencyMap = Record<string, FrecencyEntry>
-
-const HALF_LIFE_MS = 14 * 24 * 60 * 60 * 1000
-const MAX_FRECENCY_ENTRIES = 128
-
-function readFrecency(): FrecencyMap {
-  return localStorageGet<FrecencyMap>(KEY_COMPLETION_ENTITY_FRECENCY) ?? {}
-}
-
-export function recordEntityUsage(name: string, now = Date.now()): void {
-  const map = { ...readFrecency() }
-  const prev = map[name]
-  const decayed = prev ? prev.count * 0.5 ** (Math.max(0, now - prev.lastUsed) / HALF_LIFE_MS) : 0
-  map[name] = { count: decayed + 1, lastUsed: now }
-  const entries = Object.entries(map)
-  if (entries.length > MAX_FRECENCY_ENTRIES) {
-    entries.sort((a, b) => b[1].lastUsed - a[1].lastUsed)
-    localStorageSet(KEY_COMPLETION_ENTITY_FRECENCY, Object.fromEntries(entries.slice(0, MAX_FRECENCY_ENTRIES)))
-  }
-  else {
-    localStorageSet(KEY_COMPLETION_ENTITY_FRECENCY, map)
-  }
-}
-
-function frecencyBoost(entry: FrecencyEntry | undefined, now: number): number {
-  if (!entry)
-    return 0
-  const decayed = entry.count * 0.5 ** (Math.max(0, now - entry.lastUsed) / HALF_LIFE_MS)
-  return Math.min(2500, Math.round(decayed * 300))
+export function recordEntityUsage(key: string, now = Date.now()): void {
+  recordUsage(KEY_COMPLETION_ENTITY_FRECENCY, key, now)
 }
 
 function formatCodepoint(cp: number): string {
   return `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`
+}
+
+function characterPreview(text: string): string {
+  return showHiddenInCode(text).replaceAll('\t', '\\t').replaceAll('\n', '\\n')
+}
+
+// Extending a query can only remove subsequences. Retain all candidates
+// for the last query, including those outside the displayed results.
+type Entries = UnicodeNamesDataset['entries']
+const previousSearch = new WeakMap<UnicodeNamesDataset, { query: string, entries: Entries }>()
+
+function unicodeCandidates(dataset: UnicodeNamesDataset, query: string): Entries {
+  const last = previousSearch.get(dataset)
+  const source = last && query.startsWith(last.query) ? last.entries : dataset.entries
+  const entries = source.filter(([, name]) => {
+    let start = 0
+    for (let i = 0; i < query.length; i++) {
+      const position = name.indexOf(query[i]!, start)
+      if (position < 0)
+        return false
+      start = position + 1
+    }
+    return true
+  })
+  previousSearch.set(dataset, { query, entries })
+  return entries
 }
 
 function parseDirectCodepoint(query: string): number | null {
@@ -71,18 +67,7 @@ export function resolveExactVisibleEntitySync(name: string): string | null {
   if (idx === undefined)
     return null
   const rec = dataset.records[idx]
-  if (!rec || rec.inv)
-    return null
-  return rec.c
-}
-
-export async function resolveExactVisibleEntity(name: string): Promise<string | null> {
-  const dataset = await loadEntityDataset()
-  const idx = dataset.byName[name]
-  if (idx === undefined)
-    return null
-  const rec = dataset.records[idx]
-  if (!rec || rec.inv)
+  if (!rec || characterPreview(rec.c) !== rec.c)
     return null
   return rec.c
 }
@@ -92,6 +77,7 @@ const TIER2_FALLBACK_THRESHOLD = 8
 
 export async function resolveCharacterCompletions(
   match: CompletionMatch,
+  signal?: AbortSignal,
 ): Promise<CompletionSourceResult> {
   const query = match.query
   const results: Array<{ item: CompletionItem, score: number }> = []
@@ -101,7 +87,7 @@ export async function resolveCharacterCompletions(
   if (directCp !== null) {
     const ch = String.fromCodePoint(directCp)
     const hex = formatCodepoint(directCp)
-    const visible = showHiddenInCode(ch)
+    const visible = characterPreview(ch)
     const isInvisible = visible !== ch
     results.push({
       score: 20000,
@@ -110,7 +96,7 @@ export async function resolveCharacterCompletions(
         trigger: 'character',
         label: hex,
         detail: isInvisible ? `Invisible character (${visible})` : `Unicode code point ${hex}`,
-        badge: hex,
+        badge: isInvisible ? 'Invisible' : hex,
         iconKind: 'character',
         glyph: isInvisible ? visible : ch,
         insertText: ch,
@@ -122,7 +108,9 @@ export async function resolveCharacterCompletions(
 
   // 1. Tier-1 WHATWG HTML5 named entities + curated keyboard/symbol aliases.
   const entityDataset = await loadEntityDataset()
-  const frecency = readFrecency()
+  if (signal?.aborted)
+    return { items: [] }
+  const frecency = readFrecency(KEY_COMPLETION_ENTITY_FRECENCY)
   const now = Date.now()
   const seenCodepoints = new Set<number>()
   if (directCp !== null)
@@ -140,7 +128,8 @@ export async function resolveCharacterCompletions(
       : unicodeRank!.score
     const totalScore = baseScore + frecencyBoost(frecency[rec.n], now)
     const hex = formatCodepoint(rec.cp)
-    const glyph = rec.inv ? showHiddenInCode(rec.c) : rec.c
+    const glyph = characterPreview(rec.c)
+    const isInvisible = glyph !== rec.c
 
     seenCodepoints.add(rec.cp)
     results.push({
@@ -150,11 +139,11 @@ export async function resolveCharacterCompletions(
         trigger: 'character',
         label: `&${rec.n};`,
         detail: rec.u || hex,
-        badge: rec.inv ? 'Invisible' : hex,
+        badge: isInvisible ? 'Invisible' : hex,
         iconKind: 'character',
         glyph,
         insertText: rec.c,
-        invisibleOrBidi: Boolean(rec.inv),
+        invisibleOrBidi: isInvisible,
         score: totalScore,
         matchIndices: nameRank?.indices,
       },
@@ -164,12 +153,22 @@ export async function resolveCharacterCompletions(
   // 2. Tier-2 lazy fallback: full Unicode 16.0.0 DerivedName search when query >= 3 chars and Tier-1 is sparse.
   if (query.length >= 3 && results.length < TIER2_FALLBACK_THRESHOLD && directCp === null) {
     const unicodeDataset = await loadUnicodeNamesDataset()
+    if (signal?.aborted)
+      return { items: [] }
     const tier2Matches: Array<{ cp: number, name: string, score: number }> = []
     const qUpper = query.toUpperCase()
-    for (const [cp, name] of unicodeDataset.entries) {
+    const suffix = /-([A-F0-9]{4,6})$/.exec(qUpper)
+    if (suffix) {
+      const cp = Number.parseInt(suffix[1]!, 16)
+      for (const [first, last, prefix] of unicodeDataset.ranges) {
+        const name = prefix + cp.toString(16).toUpperCase()
+        if (cp >= first && cp <= last && name.includes(qUpper))
+          tier2Matches.push({ cp, name, score: 10000 })
+      }
+    }
+    for (const [cp, name] of unicodeCandidates(unicodeDataset, qUpper.trim())) {
       if (seenCodepoints.has(cp))
         continue
-      // Fast substring pre-filter before full fuzzy scoring over 45k entries.
       if (name.includes(qUpper)) {
         const idx = name.indexOf(qUpper)
         tier2Matches.push({ cp, name, score: 1500 - idx * 3 - name.length })
@@ -184,7 +183,7 @@ export async function resolveCharacterCompletions(
     for (const entry of tier2Matches.slice(0, MAX_CHARACTER_RESULTS)) {
       const ch = String.fromCodePoint(entry.cp)
       const hex = formatCodepoint(entry.cp)
-      const visible = showHiddenInCode(ch)
+      const visible = characterPreview(ch)
       const isInvisible = visible !== ch
       results.push({
         score: entry.score,

@@ -178,6 +178,19 @@ function launchDirectoryWrites(
 }
 
 describe('launch eligibility', () => {
+  it('prepares a skill from the live draft and refuses a submitted draft', () => withLauncher(async ({ a, drafts, launcher }) => {
+    launcher.changeMode(a, 'agent')
+    drafts.edit(a.id, { prompt: 'billing' })
+    const write = vi.fn()
+    launcher.registerPromptWriter(a.id, { read: () => 'billing today', write, focus: vi.fn() })
+    expect(launcher.prependDraftPrompt(a.id, '/clear')).toBe(true)
+    expect(write).toHaveBeenCalledWith('/clear billing today')
+    expect(a.forms.agent.prompt).toBe('/clear billing today')
+    drafts.update(a.id, { phase: 'sending' })
+    expect(launcher.prependDraftPrompt(a.id, '/other ')).toBe(false)
+    expect(write).toHaveBeenCalledTimes(1)
+  }))
+
   it.each(['', 'retained'])('remembers only an ordinary confirmed primary with Scratch ID "%s"', scratchId => withLauncher(async ({ a, drafts, launcher, publisher }) => {
     const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
     vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {

@@ -1,7 +1,7 @@
 import type { AutomationRunStatus as RunStatus } from '~/generated/proto/leapmux/v1/automation_pb'
 import { create } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AUTOMATION } from '~/generated/contracts/automations'
 import {
@@ -22,6 +22,7 @@ import { automationsStore } from '~/stores/automations.store'
 import { deferred } from '~/test-support/async'
 import { automationSpec } from '~/test-support/automationForm'
 import { automation, forgetAutomations, known, sendAutomations } from '~/test-support/automations'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { reasonOf } from '~/test-support/tooltipReason'
 
 const rpc = vi.hoisted(() => ({ getAutomation: vi.fn(), listAutomationRuns: vi.fn(), runAutomation: vi.fn() }))
@@ -37,7 +38,7 @@ function runs(...working: { eventId: string, status?: RunStatus }[]) {
 async function open() {
   const onClose = vi.fn()
   sendAutomations(known())
-  render(() => <RunWithTextDialog automation={{ automationId: 'a-1', name: 'Watch payments-api', workerId: 'w-1', workspaceId: 'ws-1' }} onClose={onClose} />)
+  renderWithPreferences(() => <RunWithTextDialog automation={{ automationId: 'a-1', name: 'Watch payments-api', workerId: 'w-1', workspaceId: 'ws-1' }} onClose={onClose} />)
   await vi.waitFor(() => expect(rpc.listAutomationRuns).toHaveBeenCalled())
   await Promise.resolve()
   return onClose
@@ -246,7 +247,7 @@ describe('RunWithTextDialog', () => {
     forgetAutomations()
     listCommandsRpc.mockClear()
     resetSkillSourceCacheForTests(listCommandsRpc)
-    render(() => <RunWithTextDialog automation={{ automationId: 'a-missing', name: 'Missing', workerId: 'w-2', workspaceId: 'ws-2' }} onClose={vi.fn()} />)
+    renderWithPreferences(() => <RunWithTextDialog automation={{ automationId: 'a-missing', name: 'Missing', workerId: 'w-2', workspaceId: 'ws-2' }} onClose={vi.fn()} />)
     await vi.waitFor(() => expect(rpc.listAutomationRuns).toHaveBeenCalled())
     const fallbackTextarea = field() as HTMLTextAreaElement
     fallbackTextarea.value = '@skill:tri'

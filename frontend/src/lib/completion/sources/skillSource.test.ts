@@ -10,10 +10,13 @@ import {
   AgentProvider,
   ListAgentCommandsResponseSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { deferred } from '~/test-support/async'
 import {
+  getCachedTriggerPrefixes,
   invalidateAgentCommandsCache,
   isLeapMuxBtwCommand,
+  loadAgentCommands,
   peekCachedAgentCommands,
   resetSkillSourceCacheForTests,
   resolveSkillCompletions,
@@ -110,6 +113,34 @@ describe('skillSource', () => {
     expect(draftRes.statusNote).toBe('More skills may appear after launch')
     expect(draftRes.items.map(i => i.insertText)).toEqual(['$review '])
     expect(draftRes.items.some(i => isLeapMuxBtwCommand(i.command))).toBe(false)
+  })
+
+  it('preserves root order, expires old predictions and clears on account changes', async () => {
+    const rpc = vi.fn(async () => create(ListAgentCommandsResponseSchema, { origin: AgentCommandOrigin.PREDICTED }))
+    resetSkillSourceCacheForTests(rpc)
+    const target = { workerId: 'wk', provider: AgentProvider.CODEX, additionalDirs: ['/a', '/b'] }
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    try {
+      expect.soft(getCachedTriggerPrefixes(target)).toContain('$')
+      await loadAgentCommands(target)
+      await loadAgentCommands({ ...target, additionalDirs: ['/b', '/a'] })
+      expect.soft(rpc).toHaveBeenCalledTimes(2)
+      now.mockReturnValue(61_000)
+      expect.soft(peekCachedAgentCommands(target)).toBeUndefined()
+      await loadAgentCommands(target)
+      setStorageAccountForTests('another-user')
+      expect(peekCachedAgentCommands(target)).toBeUndefined()
+    }
+    finally {
+      now.mockRestore()
+    }
+  })
+
+  it('uses a Worker draft when no agent is selected', async () => {
+    const rpc = vi.fn(async () => create(ListAgentCommandsResponseSchema))
+    resetSkillSourceCacheForTests(rpc)
+    await loadAgentCommands({ workerId: 'w' })
+    expect(rpc).toHaveBeenCalledWith('w', expect.objectContaining({ target: expect.objectContaining({ case: 'draft' }) }))
   })
 
   it('invalidates cached catalogs by agentId and worker-wide when agentId is empty', async () => {
@@ -237,7 +268,7 @@ describe('skillSource', () => {
       triggerPrefixes: ['/'],
       revision: 1n,
     }))
-    await first
+    expect((await first).items).toEqual([])
 
     expect(peekCachedAgentCommands(target)?.commands.map(c => c.name)).toEqual(['fresh'])
 

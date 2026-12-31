@@ -549,7 +549,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   // Editor content ref for programmatic get/set of editor markdown.
   let editorContentRef: EditorContentRef | undefined
   let editorFocusFn: (() => void) | undefined
-  let editorInsertFn: ((text: string, mode?: 'inline' | 'prepend') => void) | undefined
+  let editorInsertFn: ((text: string, mode?: 'inline' | 'prepend') => boolean) | undefined
   // Whether the MarkdownEditor has fully initialized (draft loaded, cursor restored).
   const [editorReady, setEditorReady] = createSignal(false)
 
@@ -993,6 +993,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     workerId: props.agent?.workerId,
     agentId: props.agentId,
     workingDir: props.agent?.workingDir,
+    additionalDirs: props.agent?.additionalDirs,
+    provider: props.agent?.agentProvider,
     workspaceId: props.workspaceId,
     isDraft: false,
     allowClientBuiltins: !editingInput() && !ctrl.activeControlRequest(),
@@ -1169,6 +1171,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                       workerId: props.agent?.workerId,
                       agentId: props.agentId,
                       workingDir: props.agent?.workingDir,
+                      additionalDirs: props.agent?.additionalDirs,
+                      provider: props.agent?.agentProvider,
                       workspaceId: props.workspaceId,
                       isDraft: false,
                       allowClientBuiltins: false,
@@ -1375,6 +1379,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               <Show when={ctrl.activeControlRequest()} keyed>
                 {request => (
                   <ControlRequestContent
+                    completionTarget={chatCompletionTarget()}
                     request={request}
                     copyRequest={ctrl.activeQuestionPage()?.request ?? request}
                     answerState={answerState}
@@ -1470,6 +1475,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                   node: () => (
                     <div class={styles.controlActionCluster}>
                       <ControlRequestActions
+                        completionTarget={chatCompletionTarget()}
                         request={request}
                         answerState={answerState}
                         onDecide={ctrl.decideFor(request)}

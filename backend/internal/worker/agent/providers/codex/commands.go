@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/skills"
@@ -17,7 +18,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
-	"github.com/leapmux/leapmux/util/repopaths"
 )
 
 var (
@@ -32,7 +32,6 @@ const (
 )
 
 func (codexProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDiscoveryQuery) agent.CommandDiscoveryConfig {
-	cfg := agent.DefaultCommandDiscoveryConfig(q)
 	var roots []skills.ScanRoot
 
 	codexHome := ""
@@ -49,29 +48,9 @@ func (codexProvider) CommandDiscoveryConfig(_ context.Context, q agent.CommandDi
 			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
 		})
 	}
-	if q.WorkingDir != "" {
-		repoRoot, _ := repopaths.GitToplevel(q.WorkingDir)
-		if repoRoot == "" {
-			repoRoot = q.WorkingDir
-		}
-		roots = append(roots, skills.ScanRoot{
-			Dir:         filepath.Join(q.WorkingDir, ".codex", "skills"),
-			Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-			SourceLabel: "Project",
-			Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-			RepoRoot:    repoRoot,
-		})
-		if repoRoot != "" && repoRoot != q.WorkingDir {
-			roots = append(roots, skills.ScanRoot{
-				Dir:         filepath.Join(repoRoot, ".codex", "skills"),
-				Source:      leapmuxv1.AgentCommandSource_AGENT_COMMAND_SOURCE_PROJECT,
-				SourceLabel: "Project",
-				Kind:        leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL,
-				RepoRoot:    repoRoot,
-			})
-		}
-	}
-	cfg.Roots = append(roots, cfg.Roots...)
+	cfg := agent.DiscoverCommands(q, roots, []skills.ScanRoot{
+		{Dir: filepath.Join(".codex", "skills"), Kind: leapmuxv1.AgentCommandKind_AGENT_COMMAND_KIND_SKILL},
+	}, false)
 	cfg.TriggerPrefixes = []string{"/", "$"}
 	cfg.LeadingFormat = func(e skills.DiscoveredEntry) string {
 		return "$" + e.Name + " "
@@ -105,8 +84,14 @@ func (codexProvider) IsCommandText(text string, knownCommands []string) bool {
 			return true
 		}
 	}
-	first := rune(token[0])
-	return unicode.IsLetter(first) || first == '_'
+	first, _ := utf8.DecodeRuneInString(token)
+	if !unicode.IsLetter(first) && first != '_' {
+		return false
+	}
+	// An all-caps environment variable is prose unless the catalog lists it.
+	return strings.IndexFunc(token, func(r rune) bool {
+		return (r < 'A' || r > 'Z') && r != '_' && (r < '0' || r > '9')
+	}) >= 0
 }
 
 // CanSteerCommand refuses steering leading slash or `$skill` commands on Codex.
@@ -171,8 +156,9 @@ func (a *Agent) readSkillsCatalog() {
 	if !ok {
 		return
 	}
+	entries = slices.DeleteFunc(entries, func(e agent.CommandEntry) bool { return !e.UserInvocable })
 	a.Mu.Lock()
-	changed := !a.liveCommandsReady || !codexCommandsEqual(a.liveCommands, entries)
+	changed := !a.liveCommandsReady || !agent.CommandsEqual(a.liveCommands, entries)
 	a.liveCommands = agent.CloneCommands(entries)
 	a.liveCommandsReady = true
 	if changed {
@@ -243,8 +229,10 @@ func parseCodexSkillsList(raw json.RawMessage) ([]agent.CommandEntry, error) {
 	var entries []agent.CommandEntry
 	for _, bucket := range resp.Data {
 		for _, sk := range bucket.Skills {
+			availability := leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE
 			if sk.Enabled != nil && !*sk.Enabled {
-				continue
+				// A draft must suppress the corresponding disk entry too.
+				availability = leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_REFERENCE_ONLY
 			}
 			name := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(sk.Name), "$"), "/")
 			if name == "" {
@@ -280,8 +268,8 @@ func parseCodexSkillsList(raw json.RawMessage) ([]agent.CommandEntry, error) {
 				SourcePath:    sk.Path,
 				LeadingText:   "$" + name + " ",
 				InlineText:    "$" + name,
-				Availability:  leapmuxv1.AgentCommandAvailability_AGENT_COMMAND_AVAILABILITY_AVAILABLE,
-				UserInvocable: true,
+				Availability:  availability,
+				UserInvocable: sk.Enabled == nil || *sk.Enabled,
 			})
 		}
 	}
@@ -295,21 +283,4 @@ func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uin
 		return nil, false, a.liveCommandsRev
 	}
 	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
-}
-
-func codexCommandsEqual(a, b []agent.CommandEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].Name != b[i].Name ||
-			a[i].Description != b[i].Description ||
-			a[i].Source != b[i].Source ||
-			a[i].SourcePath != b[i].SourcePath ||
-			a[i].LeadingText != b[i].LeadingText ||
-			a[i].InlineText != b[i].InlineText {
-			return false
-		}
-	}
-	return true
 }

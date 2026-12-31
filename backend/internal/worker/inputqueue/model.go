@@ -32,9 +32,6 @@ const (
 	// memory; the service applies the derived byte cap below at the wire
 	// boundary. One limit, two layers, because the two costs differ.
 	snapshotTextPreviewCharacters = 1024
-	// leadingCommandPrefixCharacters caps the leading text prefix projected
-	// into OrderingMetadata for lock-free command-steering classification.
-	leadingCommandPrefixCharacters = 256
 	// SnapshotTextPreviewBytes is the same limit measured the way the wire
 	// measures it. A UTF-8 rune takes at most 4 bytes, so this is what the SQL
 	// character cap can produce at its widest.
@@ -230,25 +227,8 @@ type OrderingMetadata struct {
 	State          leapmuxv1.AgentInputState
 	EditOwner      string
 	PrepareContext bool
-	// LeadingTextPrefix holds up to leadingCommandPrefixCharacters leading
-	// characters of the item text so dispatchGate can classify steerable
-	// leading commands without loading the full text column.
-	LeadingTextPrefix string
-}
-
-// leadingTextPrefix returns at most leadingCommandPrefixCharacters leading runes of text.
-func leadingTextPrefix(text string) string {
-	if len(text) <= leadingCommandPrefixCharacters {
-		return text
-	}
-	count := 0
-	for i := range text {
-		if count == leadingCommandPrefixCharacters {
-			return text[:i]
-		}
-		count++
-	}
-	return text
+	// LeadingToken holds the complete first token for the steering decision.
+	LeadingToken string
 }
 
 func (item OrderingMetadata) priorityMetadata() OrderingMetadata { return item }

@@ -2,7 +2,7 @@ import type { ElicitationRequest } from '../model/controlPrompt'
 import type { ControlDecisionSender } from './types'
 import type { ElicitationDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { ControlRequest } from '~/stores/control.store'
-import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { fireEvent, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { base64ToUint8Array } from '~/lib/base64'
@@ -15,6 +15,7 @@ import { DEFAULT_THEME_ID } from '~/styles/themes'
 import { ControlRequestActions, ControlRequestContent } from '~/test-support/controlRequestBanner'
 import { testControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { renderWithPreferences } from '~/test-support/preferencesProvider'
 import { svgFigureColors } from './svgFigureTokens'
 import { createControlAnswerState } from './types'
 
@@ -67,7 +68,7 @@ function decided(onDecide: ReturnType<typeof vi.fn<ControlDecisionSender>>, call
 /** Both halves of the banner for one request, with a sender that records each decision. */
 function renderBanner(request: ControlRequest, onDecide = vi.fn<ControlDecisionSender>().mockResolvedValue('answered')) {
   const answerState = createControlAnswerState()
-  render(() => (
+  renderWithPreferences(() => (
     <>
       <ControlRequestContent request={request} answerState={answerState} />
       <ControlRequestActions request={request} answerState={answerState} onDecide={onDecide} hasEditorContent={false} onTriggerSend={() => {}} />
@@ -345,7 +346,7 @@ describe('shared elicitation control', () => {
 
   it('retains the form and permits retry after delivery fails', async () => {
     const onDecide = vi.fn<ControlDecisionSender>().mockRejectedValueOnce(new Error('offline')).mockResolvedValue('answered')
-    render(() => (
+    renderWithPreferences(() => (
       <ControlRequestActions
         request={elicitationRequest('form', {
           mode: 'form',

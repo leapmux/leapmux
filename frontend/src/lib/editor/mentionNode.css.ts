@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { floatingActionSurface } from '~/styles/tokens'
+import { frostedOverlayProperties, popoverBase } from '~/styles/popover.css'
 
 export const editorMentionChip = style({
   display: 'inline-flex',
@@ -59,18 +59,15 @@ export const editorMentionLabel = style({
   whiteSpace: 'nowrap',
 })
 
-export const editorMentionActionsPopover = style({
-  position: 'fixed',
-  margin: 0,
-  padding: 'var(--space-1)',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  ...floatingActionSurface('var(--card)'),
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  boxShadow: 'var(--shadow-medium)',
-})
+export const editorMentionActionsPopover = style([
+  popoverBase,
+  {
+    ...frostedOverlayProperties,
+    padding: 'var(--space-1)',
+    alignItems: 'center',
+    gap: 'var(--space-1)',
+  },
+])
 
 export const editorMentionActionButton = style({
   display: 'inline-flex',
@@ -85,6 +82,13 @@ export const editorMentionActionButton = style({
   fontWeight: 500,
   cursor: 'pointer',
   selectors: {
+    '&[data-action="open"]': {
+      backgroundColor: 'var(--primary)',
+      color: 'var(--primary-foreground)',
+    },
+    '&[data-action="remove"]': {
+      color: 'var(--danger-text)',
+    },
     '&:hover': {
       backgroundColor: 'var(--hover-veil)',
     },

@@ -446,7 +446,7 @@ func permissionAgent(t *testing.T, fake *fakeSessions) (*Agent, *agenttest.Contr
 	a, sink := assemblyAgent(t, rpc)
 	a.dispatch.Lock()
 	defer a.dispatch.Unlock()
-	_, _, err := a.refreshNativeCatalogLocked(t.Context())
+	err := a.refreshNativeCatalogLocked(t.Context())
 	require.NoError(t, err)
 	fake.takeCalls()
 	return a, sink
