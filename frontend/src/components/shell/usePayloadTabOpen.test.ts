@@ -813,6 +813,9 @@ describe('handleFileOpen', () => {
       callOrder.push('setActive')
       return origSetActive(...args)
     })
+    const onBeforeTabSwitch = vi.fn(() => {
+      callOrder.push('onBeforeTabSwitch')
+    })
     const onFileNavigationTarget = vi.fn(() => {
       callOrder.push('onFileNavigationTarget')
     })
@@ -823,6 +826,7 @@ describe('handleFileOpen', () => {
       getActiveWorkspaceId: () => workspaceId,
       getCurrentTabContext: () => ({ workerId: 'w-1', workingDir: '/repo', homeDir: '/home', gitToplevel: '/repo' }),
       diffView: () => 'unified',
+      onBeforeTabSwitch,
       onFileNavigationTarget,
     })
 
@@ -840,7 +844,7 @@ describe('handleFileOpen', () => {
     )
     expect(stores.metadata.get('file-diff-1')?.fileTarget).toBeUndefined()
     expect(onFileNavigationTarget).not.toHaveBeenCalled()
-    expect(callOrder).toEqual(['setActive'])
+    expect(callOrder).toEqual(['onBeforeTabSwitch', 'setActive'])
 
     // 2. Reopening with both forceModes and a target notifies onFileNavigationTarget BEFORE setActive
     // so global history attaches the target to the arrival entry instead of pushing a duplicate entry.
@@ -856,7 +860,7 @@ describe('handleFileOpen', () => {
       },
       { lineRange: { startLine: 18, endLine: 20 } },
     )
-    expect(callOrder).toEqual(['onFileNavigationTarget', 'setActive'])
+    expect(callOrder).toEqual(['onFileNavigationTarget', 'onBeforeTabSwitch', 'setActive'])
     expect(stores.metadata.get('file-diff-1')?.fileTarget).toEqual(
       expect.objectContaining({ lineRange: { startLine: 18, endLine: 20 } }),
     )

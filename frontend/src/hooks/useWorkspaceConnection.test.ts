@@ -3142,6 +3142,29 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
   })
 
+  it('seeds landmarks when an initial replay stream closes while a history viewport jump is pending', async () => {
+    const s = mountReplay({ cold: true })
+    await flushStream()
+    acknowledgeReplay(s)
+    let intent: 'jumping' | 'history' = 'jumping'
+    s.chatStore.registerViewportReader(s.agentId, () => intent)
+
+    // Stream closes before initialPage lands while a history viewport jump is in flight.
+    s.handles[0]!.end()
+    await flushStream()
+    expect(workerAgent.listLandmarks).not.toHaveBeenCalled()
+
+    intent = 'history'
+    s.chatStore.setMessages(s.agentId, [create(AgentChatMessageSchema, {
+      id: 'row-1',
+      seq: 1n,
+      source: MessageSource.USER,
+    })])
+    await flushStream()
+
+    expect(workerAgent.listLandmarks).toHaveBeenCalledOnce()
+  })
+
   function taskPart(event: AgentEvent, more: boolean) {
     if (event.event.case !== 'backgroundTasksChanged' || !event.replay)
       throw new Error('Expected a replayed task list')

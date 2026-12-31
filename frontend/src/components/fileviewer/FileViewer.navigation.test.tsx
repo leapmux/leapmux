@@ -1180,4 +1180,23 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
 
     view.unmount()
   })
+
+  it('returns undefined from capture() while FileViewer is unmeasured under a pending navigationTarget', () => {
+    const pendingRead = deferred<ReturnType<typeof textResp>>()
+    readFileImpl.mockImplementationOnce(() => pendingRead.promise)
+    let handle: import('~/stores/navigationHistory.types').FileHistoryHandle | undefined
+    const view = render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/unmeasured.ts"
+        visible={true}
+        navigationTarget={{ lineRange: { startLine: 10, endLine: 12 }, nonce: 1 }}
+        onRegisterHistoryHandle={(h) => { handle = h }}
+      />
+    ))
+
+    expect(handle).toBeDefined()
+    expect(handle?.capture()).toBeUndefined()
+    view.unmount()
+  })
 })

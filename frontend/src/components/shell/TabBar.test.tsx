@@ -1379,7 +1379,7 @@ describe('tabBar mobile variant', () => {
     archived?: boolean
     initialOverlay?: MobileOverlay
     closingTabKeys?: () => Set<string>
-    navigation?: import('./TabBar').TabBarNavigationProps
+    navigation?: import('./NavigationControls').NavigationControlsProps
   }
 
   /**
@@ -2279,8 +2279,8 @@ describe('tabBar mobile variant', () => {
   })
 
   it('offers Go Back, Go Forward, and Navigation History in the mobile app menu even with 0 tabs and opens the mobile history popover', () => {
-    const onGoBack = vi.fn()
-    const onGoForward = vi.fn()
+    const onBack = vi.fn()
+    const onForward = vi.fn()
     const onJumpToVisit = vi.fn()
     const [popoverReq, setPopoverReq] = createSignal(0)
     const tab = makeTab(TabType.FILE, 'f1', 'auth.go')
@@ -2291,8 +2291,8 @@ describe('tabBar mobile variant', () => {
         canGoForward: () => false,
         backLabel: () => 'auth.go',
         forwardLabel: () => undefined,
-        onGoBack,
-        onGoForward,
+        onBack,
+        onForward,
         entries: () => ({
           forward: [],
           current: undefined,
@@ -2327,7 +2327,7 @@ describe('tabBar mobile variant', () => {
     expect(historyItem.disabled).toBe(false)
 
     fireEvent.click(backItem)
-    expect(onGoBack).toHaveBeenCalledTimes(1)
+    expect(onBack).toHaveBeenCalledTimes(1)
 
     // Clicking Navigation History… opens the mobile NavigationHistoryPopover and jumps on row click.
     fireEvent.click(historyItem)

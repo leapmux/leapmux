@@ -1,9 +1,7 @@
 import type { Component, JSX } from 'solid-js'
 import type { PaletteContent, PaletteEntry } from './commandPalette'
 import type { SelectMenuOption } from '~/components/common/SelectMenu'
-import Clock from 'lucide-solid/icons/clock'
 import FileIcon from 'lucide-solid/icons/file'
-import FilePlus from 'lucide-solid/icons/file-plus'
 import GitBranch from 'lucide-solid/icons/git-branch'
 import MessageCircleQuestionMark from 'lucide-solid/icons/message-circle-question-mark'
 import Search from 'lucide-solid/icons/search'
@@ -19,6 +17,7 @@ import { ignoreRepeatsUntilRelease } from '~/lib/heldKey'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { shownFiles } from './commandPalette'
 import * as styles from './CommandPaletteDialog.css'
+import { historyFallbackIcon } from './NavigationHistoryPopover'
 
 const COMMANDS = 'Commands'
 
@@ -54,7 +53,7 @@ export const CommandPaletteDialog: Component<{
         ...history.map(entry => option('Navigation History', entry, {
           leading: entry.tab
             ? () => <TabRefIcons tab={entry.tab!} />
-            : icon(entry.kind === 'workspace' ? GitBranch : entry.kind === 'draft' ? FilePlus : Clock),
+            : icon(historyFallbackIcon(entry.kind)),
         })),
         ...workspaces.map(entry => option(places, entry, { leading: icon(entry.isAutomation ? Zap : GitBranch) })),
         ...tabs.map(entry => option(places, entry, { leading: () => <TabRefIcons tab={entry.tab} /> })),

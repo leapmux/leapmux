@@ -6,7 +6,7 @@ import type { MessageBubbleHost } from './MessageBubble'
 import type { MessageContextResolver } from './messageContextResolver'
 import type { MessageUiKey } from './messageUiKeys'
 import type { RenderReadiness } from './renderReadiness'
-import type { ChatNavigatorDeps, StepTarget } from './timeline/chatNavigator'
+import type { ChatHistoryBridge, StepTarget } from './timeline/chatNavigator'
 import type { ChatTimelineSource } from './timeline/createChatTimeline'
 import type { EpisodeHeaderNavigation } from './timeline/EpisodeHeader'
 import type { ReadPositionDeps, StoredReadPosition } from './timeline/readPosition'
@@ -150,8 +150,6 @@ function readSpacerInset(listEl: HTMLElement): number {
   const style = getComputedStyle(listEl)
   return (Number.parseFloat(style.paddingTop) || 0) + (Number.parseFloat(style.rowGap) || 0)
 }
-
-export { chatHistoryPositionToSavedScroll, savedScrollToChatHistoryPosition } from '~/stores/navigationHistory.types'
 
 /** Imperative scroll API published by ChatView via `onScrollApiReady`. */
 export interface ChatScrollApi {
@@ -331,7 +329,7 @@ interface ChatViewProps {
   focusedDraftCommentId?: string | undefined
   onFocusedDraftCommentHandled?: (() => void) | undefined
   /** Optional global history bridge for layered chat origin backing and jump reporting. */
-  globalHistory?: Pick<ChatNavigatorDeps, 'getExternalOrigin' | 'setExternalOrigin' | 'onJumpCommitted' | 'jumpToExternalOrigin'> | undefined
+  globalHistory?: ChatHistoryBridge | undefined
 }
 
 /**
@@ -1397,9 +1395,6 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // Timeline reactive state: landmarks, episodes, rail geometry, single-source scrollbar
   // ownership (using viewportHeight()'s content-box coordinate space), navigator, label
   // warming, outline toggle, day clock, and read-divider placement.
-  const hasExternalOrigin = untrack(() => Boolean(
-    props.globalHistory?.getExternalOrigin && props.globalHistory?.setExternalOrigin,
-  ))
   const timeline = createChatTimeline({
     timeline: () => props.timeline,
     agentWorking: () => Boolean(props.agentLifecycle?.agentWorking),
@@ -1415,16 +1410,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     returnPoint: () => readPosition.returnPoint(),
     virt,
     scroll,
-    globalHistory: {
-      ...(hasExternalOrigin
-        ? {
-            getExternalOrigin: () => props.globalHistory?.getExternalOrigin?.(),
-            setExternalOrigin: origin => props.globalHistory?.setExternalOrigin?.(origin),
-          }
-        : {}),
-      onJumpCommitted: (before, after, cause) => props.globalHistory?.onJumpCommitted?.(before, after, cause),
-      jumpToExternalOrigin: () => props.globalHistory?.jumpToExternalOrigin?.() ?? false,
-    },
+    globalHistory: untrack(() => props.globalHistory),
   })
   computeSeenSeq = timeline.computeSeenSeq
 

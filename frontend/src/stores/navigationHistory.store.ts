@@ -9,14 +9,14 @@ import type {
   ProvisionalState,
   TabSubLocation,
 } from './navigationHistory.types'
-import type { ViewerPosition } from '~/components/common/viewerPosition'
 import { batch, createSignal, untrack } from 'solid-js'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { mapWith, mapWithout } from '~/lib/immutableCollections'
+import { sanitizePersistedNavigationHistory } from './navigationHistory.persistence'
 import {
   CHAT_OFFSET_TOLERANCE_PX,
   FILE_LINE_TOLERANCE,
   MAX_HISTORY_ENTRIES,
-  MAX_PERSISTED_HISTORY_ENTRIES,
 } from './navigationHistory.types'
 
 export interface NavigationHistoryStoreOptions {
@@ -91,7 +91,7 @@ export function isSameHistoryTarget(a: HistoryTarget, b: HistoryTarget): boolean
   }
 }
 
-function isSameSubLocation(a: TabSubLocation | undefined, b: TabSubLocation | undefined): boolean {
+export function isSameSubLocation(a: TabSubLocation | undefined, b: TabSubLocation | undefined): boolean {
   if (a === undefined && b === undefined)
     return true
   if (a === undefined || b === undefined || a.kind !== b.kind)
@@ -102,14 +102,20 @@ function isSameSubLocation(a: TabSubLocation | undefined, b: TabSubLocation | un
         return false
       const pa = a.position
       const pb = b.position
-      if (pa.kind !== pb.kind)
+      if (pa.kind === pb.kind) {
+        if (pa.kind === 'tail')
+          return true
+        if (pa.kind === 'anchor' && pb.kind === 'anchor')
+          return pa.seq === pb.seq && Math.abs(pa.offsetWithinRow - pb.offsetWithinRow) <= CHAT_OFFSET_TOLERANCE_PX
+        if (pa.kind === 'message' && pb.kind === 'message')
+          return pa.seq === pb.seq && pa.messageId === pb.messageId
         return false
-      if (pa.kind === 'tail')
-        return true
-      if (pa.kind === 'anchor' && pb.kind === 'anchor')
-        return pa.seq === pb.seq && Math.abs(pa.offsetWithinRow - pb.offsetWithinRow) <= CHAT_OFFSET_TOLERANCE_PX
-      if (pa.kind === 'message' && pb.kind === 'message')
-        return pa.seq === pb.seq && pa.messageId === pb.messageId
+      }
+      // An anchor aligned at the top of `seq` represents the same message row as a `message` jump to `seq`.
+      if (pa.kind === 'anchor' && pb.kind === 'message')
+        return pa.seq === pb.seq && Math.abs(pa.offsetWithinRow) <= CHAT_OFFSET_TOLERANCE_PX
+      if (pa.kind === 'message' && pb.kind === 'anchor')
+        return pa.seq === pb.seq && Math.abs(pb.offsetWithinRow) <= CHAT_OFFSET_TOLERANCE_PX
       return false
     }
     case 'file': {
@@ -192,101 +198,26 @@ function collapseAroundIndex(
   return { entries: next, index: idx }
 }
 
-const INNER_VIEWER_PANES = ['rendered', 'source', 'hex', 'preview', 'table'] as const
-
-function compactViewerPosition(pos: ViewerPosition): ViewerPosition {
-  const result: ViewerPosition = {
-    outer: { top: pos.outer.top, left: pos.outer.left },
-  }
-  for (const role of INNER_VIEWER_PANES) {
-    const offset = pos[role]
-    if (offset !== undefined)
-      result[role] = { top: offset.top, left: offset.left }
-  }
-  return result
-}
-
-function compactEntryForPersistence(entry: HistoryEntry): HistoryEntry {
-  const target: HistoryTarget = entry.target.kind === 'tab'
-    ? {
-        kind: 'tab',
-        tabType: entry.target.tabType,
-        tabId: entry.target.tabId,
-        ...(entry.target.workerId !== undefined ? { workerId: entry.target.workerId } : {}),
-        workspaceHintId: entry.target.workspaceHintId,
-      }
-    : entry.target.kind === 'draft'
-      ? {
-          kind: 'draft',
-          draftId: entry.target.draftId,
-          workspaceHintId: entry.target.workspaceHintId,
-        }
-      : {
-          kind: 'workspace',
-          workspaceId: entry.target.workspaceId,
-        }
-
-  let subLocation: TabSubLocation | undefined
-  const sub = entry.subLocation
-  if (sub !== undefined) {
-    switch (sub.kind) {
-      case 'chat': {
-        const pos = sub.position
-        subLocation = {
-          kind: 'chat',
-          position: pos.kind === 'tail'
-            ? { kind: 'tail' }
-            : pos.kind === 'anchor'
-              ? { kind: 'anchor', seq: pos.seq, offsetWithinRow: pos.offsetWithinRow }
-              : {
-                  kind: 'message',
-                  seq: pos.seq,
-                  ...(pos.messageId !== undefined ? { messageId: pos.messageId } : {}),
-                },
-        }
-        break
-      }
-      case 'file':
-        subLocation = {
-          kind: 'file',
-          ...(sub.filePath !== undefined ? { filePath: sub.filePath } : {}),
-          ...(sub.lineRange !== undefined
-            ? { lineRange: { startLine: sub.lineRange.startLine, endLine: sub.lineRange.endLine } }
-            : {}),
-          ...(sub.fragment !== undefined ? { fragment: sub.fragment } : {}),
-          ...(sub.viewerPosition !== undefined ? { viewerPosition: compactViewerPosition(sub.viewerPosition) } : {}),
-        }
-        break
-      case 'artifact-group':
-        subLocation = {
-          kind: 'artifact-group',
-          selection: sub.selection.kind === 'folder'
-            ? { kind: 'folder', groupId: sub.selection.groupId, relativePath: sub.selection.relativePath }
-            : {
-                kind: 'leaf',
-                artifactId: sub.selection.artifactId,
-                revisionId: sub.selection.revisionId,
-                relativePath: sub.selection.relativePath,
-              },
-          ...(sub.headingId !== undefined ? { headingId: sub.headingId } : {}),
-          ...(sub.scrollTop !== undefined ? { scrollTop: sub.scrollTop } : {}),
-        }
-        break
-      case 'usage':
-        subLocation = { kind: 'usage', mode: sub.mode }
-        break
-    }
-  }
-
-  return {
-    visitId: entry.visitId,
-    recordedAt: entry.recordedAt,
-    target,
-    ...(subLocation !== undefined ? { subLocation } : {}),
-  }
-}
-
 const DEFAULT_VISIT_ID_RE = /^v-(\d+)$/
+
+function findReachableIndex(
+  list: readonly HistoryEntry[],
+  pivotIdx: number,
+  direction: -1 | 1,
+  isReachable: (entry: HistoryEntry) => boolean,
+): number {
+  const pivot = list[pivotIdx]!
+  const pivotReachable = isReachable(pivot)
+  for (let i = pivotIdx + direction; i >= 0 && i < list.length; i += direction) {
+    const candidate = list[i]!
+    if (!isReachable(candidate))
+      continue
+    if (pivotReachable && isSameHistoryLocation(candidate, pivot))
+      continue
+    return i
+  }
+  return -1
+}
 
 /**
  * Pure per-window chronological navigation history store.
@@ -319,17 +250,26 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
       : undefined
   }
 
+  const finalizeProvisional = (): void => {
+    if (provisional() === null)
+      return
+    setProvisional(null)
+    const list = entries()
+    const idx = committedIndex()
+    if (idx >= 0 && idx < list.length) {
+      const collapsed = collapseAroundIndex([...list], idx)
+      if (collapsed.entries.length !== list.length || collapsed.index !== idx) {
+        setEntries(collapsed.entries)
+        setCommittedIndex(collapsed.index)
+      }
+    }
+  }
+
   const settleProvisional = (): void => {
-    untrack(() => {
-      if (provisional() !== null)
-        setProvisional(null)
-    })
+    untrack(() => batch(finalizeProvisional))
   }
 
   const arrive = ({ target, subLocation, cause }: ArriveInput): void => {
-    if (cause === 'traversal')
-      return
-
     untrack(() => batch(() => {
       if (activeTraversal() !== null)
         setActiveTraversal(null)
@@ -418,13 +358,15 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
 
       // Direct settled arrival ('visit' | 'external').
       if (prov !== null)
-        setProvisional(null)
+        finalizeProvisional()
 
-      if (idx >= 0 && idx < list.length && isSameHistoryLocation(list[idx]!, { target, subLocation }))
+      const settledList = entries()
+      const settledIdx = committedIndex()
+      if (settledIdx >= 0 && settledIdx < settledList.length && isSameHistoryLocation(settledList[settledIdx]!, { target, subLocation }))
         return
 
-      const base = idx >= 0
-        ? list.slice(0, idx + 1)
+      const base = settledIdx >= 0
+        ? settledList.slice(0, settledIdx + 1)
         : []
       const next = [...base, makeEntry()]
       if (next.length > MAX_HISTORY_ENTRIES)
@@ -671,7 +613,7 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
     untrack(() => batch(() => {
       // Finalize any provisional entry first so pressing Back on provisional E keeps E in Forward.
       if (provisional() !== null)
-        setProvisional(null)
+        finalizeProvisional()
 
       const list = entries()
       const active = activeTraversal()
@@ -684,21 +626,12 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
       }
 
       const pivot = list[pivotIdx]!
-      const pivotReachable = isReachable(pivot)
       let rawTargetIdx = -1
       let direction: -1 | 1 = -1
 
       if ('direction' in spec) {
         direction = spec.direction
-        for (let i = pivotIdx + direction; i >= 0 && i < list.length; i += direction) {
-          const candidate = list[i]!
-          if (!isReachable(candidate))
-            continue
-          if (pivotReachable && isSameHistoryLocation(candidate, pivot))
-            continue
-          rawTargetIdx = i
-          break
-        }
+        rawTargetIdx = findReachableIndex(list, pivotIdx, direction, isReachable)
       }
       else {
         if (pivot.visitId === spec.visitId) {
@@ -809,17 +742,8 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
     const idx = committedIndex()
     if (list.length === 0 || idx < 0 || idx >= list.length)
       return undefined
-    const curr = list[idx]!
-    const currentReachable = isReachable(curr)
-    for (let i = idx + direction; i >= 0 && i < list.length; i += direction) {
-      const candidate = list[i]!
-      if (!isReachable(candidate))
-        continue
-      if (currentReachable && isSameHistoryLocation(candidate, curr))
-        continue
-      return candidate
-    }
-    return undefined
+    const targetIdx = findReachableIndex(list, idx, direction, isReachable)
+    return targetIdx >= 0 ? list[targetIdx] : undefined
   }
 
   const listReachable = (
@@ -861,23 +785,13 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
   }
 
   const recordChatOrigin = (tabId: string, origin: ChatOriginRecord): void => {
-    setChatOrigins((prev) => {
-      const next = new Map(prev)
-      next.set(tabId, origin)
-      return next
-    })
+    setChatOrigins(prev => mapWith(prev, tabId, origin))
   }
 
   const getChatOrigin = (tabId: string): ChatOriginRecord | undefined => chatOrigins().get(tabId)
 
   const clearChatOrigin = (tabId: string): void => {
-    setChatOrigins((prev) => {
-      if (!prev.has(tabId))
-        return prev
-      const next = new Map(prev)
-      next.delete(tabId)
-      return next
-    })
+    setChatOrigins(prev => mapWithout(prev, tabId))
   }
 
   const hasVisit = (visitId: string): boolean => entries().some(e => e.visitId === visitId)
@@ -894,39 +808,43 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
       }
     }
 
-    let start = 0
-    let end = list.length
-    if (list.length > MAX_PERSISTED_HISTORY_ENTRIES) {
-      const half = Math.floor(MAX_PERSISTED_HISTORY_ENTRIES / 2)
-      start = Math.max(0, idx - half)
-      end = start + MAX_PERSISTED_HISTORY_ENTRIES
-      if (end > list.length) {
-        end = list.length
-        start = Math.max(0, end - MAX_PERSISTED_HISTORY_ENTRIES)
-      }
-    }
-
-    const sliced = list.slice(start, end).map(compactEntryForPersistence)
-    const persistedIndex = Math.max(0, Math.min(idx - start, sliced.length - 1))
-
-    return {
+    return sanitizePersistedNavigationHistory({
       version: 1,
       browserTabId,
-      committedIndex: persistedIndex,
-      entries: sliced,
+      committedIndex: idx,
+      entries: list,
+    }, browserTabId) ?? {
+      version: 1,
+      browserTabId,
+      committedIndex: -1,
+      entries: [],
     }
   }
 
   const hydratePersisted = (payload: PersistedNavigationHistoryV1, browserTabId: string): boolean => {
-    if (payload.version !== 1 || payload.browserTabId !== browserTabId || !Array.isArray(payload.entries))
+    const sanitized = sanitizePersistedNavigationHistory(payload, browserTabId)
+    if (!sanitized)
       return false
-    const compact = payload.entries.slice(-MAX_PERSISTED_HISTORY_ENTRIES).map(compactEntryForPersistence)
-    const nextIdx = compact.length === 0
+
+    const collapsed: HistoryEntry[] = []
+    let nextIdx = sanitized.committedIndex
+    for (let i = 0; i < sanitized.entries.length; i++) {
+      const entry = sanitized.entries[i]!
+      if (collapsed.length > 0 && isSameHistoryLocation(collapsed.at(-1)!, entry)) {
+        if (i === sanitized.committedIndex)
+          collapsed[collapsed.length - 1] = entry
+        if (i <= sanitized.committedIndex)
+          nextIdx--
+        continue
+      }
+      collapsed.push(entry)
+    }
+    nextIdx = collapsed.length === 0
       ? -1
-      : Math.max(0, Math.min(payload.committedIndex, compact.length - 1))
+      : Math.max(0, Math.min(nextIdx, collapsed.length - 1))
 
     // Advance default visit ID counter past any hydrated `v-N` IDs so future IDs stay unique.
-    for (const entry of compact) {
+    for (const entry of collapsed) {
       const match = DEFAULT_VISIT_ID_RE.exec(entry.visitId)
       if (match) {
         const parsed = Number(match[1])
@@ -936,7 +854,7 @@ export function createNavigationHistoryStore(options?: NavigationHistoryStoreOpt
     }
 
     batch(() => {
-      setEntries(compact)
+      setEntries(collapsed)
       setCommittedIndex(nextIdx)
       setProvisional(null)
       setActiveTraversal(null)

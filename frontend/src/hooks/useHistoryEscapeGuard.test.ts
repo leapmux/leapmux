@@ -242,4 +242,22 @@ describe('useHistoryEscapeGuard', () => {
     expect(unblockedAltGr.defaultPrevented).toBe(true)
     expect(onForward).toHaveBeenCalledTimes(1)
   })
+
+  it('respects getContext(isFirefoxWeb) when deciding whether to intercept BrowserBack', () => {
+    setContext('platform', 'linux')
+    setContext('isFirefoxWeb', true)
+    const dispose = createRoot((d) => {
+      useHistoryEscapeGuard({
+        onBack: vi.fn(),
+        onForward: vi.fn(),
+        onClosePreferences: vi.fn(),
+        isPreferencesTopmost: () => false,
+      })
+      return d
+    })
+    onTestFinished(dispose)
+
+    const browserBack = keydown({ key: 'BrowserBack' })
+    expect(browserBack.defaultPrevented).toBe(false)
+  })
 })

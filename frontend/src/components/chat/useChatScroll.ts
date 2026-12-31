@@ -221,7 +221,7 @@ export interface ScrollContext {
    * While the jump is pending, the first-view rule of the hook asks for no place: the page
    * of the jump replaces the rows, and its landing asks for the place.
    */
-  beginHistoryJump: () => AbortSignal
+  beginHistoryJump: (externalSignal?: AbortSignal) => AbortSignal
   /**
    * The fetch of the history jump with `signal` ended: the jump is pending no more.
    * Returns whether its landing may run: `false` for a jump that a later command or an
@@ -857,6 +857,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   // isFollowingTracked run again when a jump begins and when it ends. The buffer filler
   // waits for its placement, and the viewport accessor reports the pending reader command.
   const [historyJump, setHistoryJump] = createSignal<AbortController | null>(null)
+  let detachHistoryJumpExternalAbort: (() => void) | undefined
   // The jump to the latest page that did not settle (see ChatTailFollower.pendingJump),
   // assigned where the tail follower is created. No jump is pending before that.
   let pendingLatestJump: () => AbortSignal | null = () => null
@@ -1439,7 +1440,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
           wait,
         })
       })
-      signal?.addEventListener('abort', onAbort, { once: true })
+      if (!settled) {
+        if (signal?.aborted)
+          onAbort()
+        else
+          signal?.addEventListener('abort', onAbort, { once: true })
+      }
     })
   }
 
@@ -1489,6 +1495,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   function abortHistoryJump(): void {
     // Read before the abort: an aborted jump no longer counts as pending.
     const latestJumpWasPending = pendingLatestJump() !== null
+    detachHistoryJumpExternalAbort?.()
+    detachHistoryJumpExternalAbort = undefined
     untrack(historyJump)?.abort()
     setHistoryJump(null)
     if (latestJumpWasPending)
@@ -1496,11 +1504,26 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
   }
 
   /** See ScrollContext.beginHistoryJump. */
-  function beginHistoryJump(): AbortSignal {
+  function beginHistoryJump(externalSignal?: AbortSignal): AbortSignal {
     readerTookControl()
     abortHistoryJump()
     rearmScrollBufferFiller()
     const controller = new AbortController()
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort()
+      }
+      else {
+        const onExternalAbort = () => {
+          if (untrack(historyJump) === controller && !controller.signal.aborted)
+            abandonHistoryJump()
+        }
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+        detachHistoryJumpExternalAbort = () => {
+          externalSignal.removeEventListener('abort', onExternalAbort)
+        }
+      }
+    }
     setHistoryJump(controller)
     return controller.signal
   }
@@ -1511,8 +1534,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     // aborted is the signal of the pending jump.
     if (signal.aborted)
       return false
-    if (untrack(historyJump)?.signal === signal)
+    if (untrack(historyJump)?.signal === signal) {
+      detachHistoryJumpExternalAbort?.()
+      detachHistoryJumpExternalAbort = undefined
       setHistoryJump(null)
+    }
     return true
   }
 
@@ -2377,6 +2403,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     // After the save: no page of a jump may arrive and replace the window of a hook that
     // is gone. Not abandonHistoryJump(), which can end the request for the tail that the
     // save just recorded, and which reads the position.
+    detachHistoryJumpExternalAbort?.()
+    detachHistoryJumpExternalAbort = undefined
     untrack(historyJump)?.abort()
     setHistoryJump(null)
     // A place that waits ends without its placement. Its promise settles here, and nothing

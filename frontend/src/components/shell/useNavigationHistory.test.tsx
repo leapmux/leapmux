@@ -64,6 +64,8 @@ interface HarnessOptions extends Partial<UseNavigationHistoryOpts> {
   initialWorkspaceId?: string | null
 }
 
+const activeDisposers = new Set<() => void>()
+
 function createHarness(options: HarnessOptions = {}) {
   const { initialBrowserTabId = 'bt-1', initialWorkspaceId = 'ws-1', ...overrides } = options
   const [browserTabId, setBrowserTabId] = createSignal(initialBrowserTabId)
@@ -84,6 +86,7 @@ function createHarness(options: HarnessOptions = {}) {
   const [archivedLayouts, setArchivedLayouts] = createSignal<Map<string, unknown>>(new Map())
 
   const visibleTabs = new Set<string>()
+  const visibleDraftIds = new Set<string>()
   const blockingPromptIds = new Set<string>()
   const floatingByTile = new Map<string, string>()
 
@@ -108,7 +111,6 @@ function createHarness(options: HarnessOptions = {}) {
   const syncMenuItemEnabled = vi.fn(async () => {})
   const loadWorkspaceOfTab = vi.fn(async (_tabId: string): Promise<string | undefined> => undefined)
   const loadWorkspace = vi.fn(async () => {})
-  const seekChatFromHistory = vi.fn(async () => 'moved' as const)
   const captureSurfaceSubLocation = vi.fn(() => undefined)
   const restoreSurfaceSubLocation = vi.fn()
   const selectDraft = vi.fn((id: string) => {
@@ -124,7 +126,7 @@ function createHarness(options: HarnessOptions = {}) {
   }
 
   let controller!: ReturnType<typeof useNavigationHistory>
-  const dispose = createRoot((d) => {
+  const rawDispose = createRoot((d) => {
     controller = useNavigationHistory({
       browserTabId,
       isBootstrapped,
@@ -171,15 +173,13 @@ function createHarness(options: HarnessOptions = {}) {
         loadWorkspaceOfTab,
       },
       isTabVisible: tab => visibleTabs.has(`${tab.type}:${tab.id}`),
-      visibleKeyForTile: () => 'visible',
+      isDraftVisible: draft => visibleDraftIds.has(draft.id),
       hasBlockingPrompt: tab => blockingPromptIds.has(tab.id),
       revealTab,
       showWorkspace,
       focusTile,
       focusEditor,
       setLocationStatus,
-      captureChatSubLocation: () => undefined,
-      seekChatFromHistory,
       captureSurfaceSubLocation,
       restoreSurfaceSubLocation,
       onAccountEnd: (cb) => {
@@ -196,6 +196,11 @@ function createHarness(options: HarnessOptions = {}) {
     })
     return d
   })
+  const dispose = () => {
+    activeDisposers.delete(dispose)
+    rawDispose()
+  }
+  activeDisposers.add(dispose)
 
   return {
     controller,
@@ -225,6 +230,7 @@ function createHarness(options: HarnessOptions = {}) {
     setArchivedIds,
     setArchivedLayouts,
     visibleTabs,
+    visibleDraftIds,
     blockingPromptIds,
     floatingByTile,
     revealTab,
@@ -238,7 +244,6 @@ function createHarness(options: HarnessOptions = {}) {
     syncMenuItemEnabled,
     loadWorkspaceOfTab,
     loadWorkspace,
-    seekChatFromHistory,
     restoreSurfaceSubLocation,
     selectDraft,
     triggerAccountEnd,
@@ -256,6 +261,9 @@ describe('useNavigationHistory', () => {
   })
 
   afterEach(() => {
+    for (const dispose of [...activeDisposers])
+      dispose()
+    activeDisposers.clear()
     endFocusRequest()
     resetCommands()
     document.body.innerHTML = ''
@@ -554,9 +562,12 @@ describe('useNavigationHistory', () => {
     let resolveChat!: () => void
     const chatSignals: AbortSignal[] = []
     const h = createHarness({
-      seekChatFromHistory: vi.fn((_id, _pos, signal) => {
-        chatSignals.push(signal)
-        return new Promise<'moved'>(r => (resolveChat = () => r('moved')))
+      restoreSurfaceSubLocation: vi.fn((_tab, sub, signal) => {
+        if (sub.kind === 'chat') {
+          chatSignals.push(signal)
+          return new Promise<void>(r => (resolveChat = r))
+        }
+        return undefined
       }),
     })
     const liveA = makeTab('live-a', TabType.AGENT, 'ws-1')
@@ -640,11 +651,11 @@ describe('useNavigationHistory', () => {
     const chatSignals: AbortSignal[] = []
     const surfaceSignals: AbortSignal[] = []
     const h = createHarness({
-      seekChatFromHistory: vi.fn((_id, _pos, signal) => {
-        chatSignals.push(signal)
-        return new Promise<'moved'>(r => (resolveChat = () => r('moved')))
-      }),
-      restoreSurfaceSubLocation: vi.fn((_tab, _sub, signal) => {
+      restoreSurfaceSubLocation: vi.fn((_tab, sub, signal) => {
+        if (sub.kind === 'chat') {
+          chatSignals.push(signal)
+          return new Promise<void>(r => (resolveChat = r))
+        }
         surfaceSignals.push(signal)
         return new Promise<void>(r => (resolveSurface = r))
       }),
@@ -726,7 +737,11 @@ describe('useNavigationHistory', () => {
     expect(surfaceSignals).toHaveLength(1)
     expect(surfaceSignals[0]!.aborted).toBe(false)
 
-    h.controller.recordFileNavigationTarget(fileTab, { lineRange: { startLine: 80, endLine: 80 } })
+    h.controller.recordSubLocationJump(fileTab, {
+      kind: 'file',
+      filePath: fileTab.filePath,
+      lineRange: { startLine: 80, endLine: 80 },
+    }, 'visit')
     expect(surfaceSignals[0]!.aborted).toBe(true)
 
     resolveSurface()
@@ -770,7 +785,7 @@ describe('useNavigationHistory', () => {
     h.addTab(b)
     h.setDisplayedItem({ kind: 'crdt', tab: b })
 
-    // While browserTabId is still '', hydration and recording stay gated.
+    // While browserTabId is still '', hydration and recording stay deferred.
     expect(h.controller.canGoBack()).toBe(false)
     expect(h.controller.resolvedHistoryEntries().current).toBeUndefined()
 
@@ -807,9 +822,12 @@ describe('useNavigationHistory', () => {
   function setupActiveTrailForTeardown() {
     const chatSignals: AbortSignal[] = []
     const h = createHarness({
-      seekChatFromHistory: vi.fn((_id, _pos, signal) => {
-        chatSignals.push(signal)
-        return new Promise<'moved'>(() => {})
+      restoreSurfaceSubLocation: vi.fn((_tab, sub, signal) => {
+        if (sub.kind === 'chat') {
+          chatSignals.push(signal)
+          return new Promise<void>(() => {})
+        }
+        return undefined
       }),
     })
     const a = makeTab('a', TabType.AGENT)
@@ -918,10 +936,12 @@ describe('useNavigationHistory', () => {
     h.addTab(otherTab)
 
     h.setDisplayedItem({ kind: 'crdt', tab: otherTab })
-    h.controller.recordFileNavigationTarget(fileTab, {
+    h.controller.recordSubLocationJump(fileTab, {
+      kind: 'file',
+      filePath: fileTab.filePath,
       lineRange: { startLine: 32, endLine: 35 },
       fragment: 'L32-L35',
-    })
+    }, 'visit')
     h.setDisplayedItem({ kind: 'crdt', tab: fileTab })
 
     // Departing the file tab records scroll position while retaining lineRange and fragment.
@@ -1069,7 +1089,7 @@ describe('useNavigationHistory', () => {
     h.dispose()
   })
 
-  it('gates Back/Forward, menu sync, and popover while OverviewOverlay blocks navigation and preserves departing sub-location on Overview jump', async () => {
+  it('disables Back/Forward, menu sync, and popover while OverviewOverlay blocks navigation and preserves departing sub-location on Overview jump', async () => {
     const [overviewOpen, setOverviewOpen] = createSignal(false)
     let scrollTop = 240
     const captureSurfaceSubLocation = vi.fn(() => ({
@@ -1092,14 +1112,12 @@ describe('useNavigationHistory', () => {
     h.setDisplayedItem({ kind: 'crdt', tab: agentTab })
     expect(h.controller.canGoBack()).toBe(true)
 
-    // Opening Overview disables navigation controls, macOS Go menu items, and blocks all step triggers.
+    // Opening Overview disables navigation controls, macOS Go menu items (skipping unchanged directions), and blocks all step triggers.
     h.syncMenuItemEnabled.mockClear()
     setOverviewOpen(true)
     expect(h.controller.canGoBack()).toBe(false)
     expect(h.controller.canGoForward()).toBe(false)
-    expect(h.controller.hasAnyHistory()).toBe(false)
-    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_BACK_MENU_ID, false)
-    expect(h.syncMenuItemEnabled).toHaveBeenCalledWith(GO_FORWARD_MENU_ID, false)
+    expect(h.syncMenuItemEnabled).toHaveBeenCalledExactlyOnceWith(GO_BACK_MENU_ID, false)
 
     h.revealTab.mockClear()
     expect(h.controller.goBack('keyboard')).toBe(false)
@@ -1146,19 +1164,20 @@ describe('useNavigationHistory', () => {
 
   it('captures departing chat scroll on same-tab draft comment jumps and dismisses the mobile drafts overlay on history traversal', async () => {
     const mobileOverlay = createMobileOverlayState()
-    const seekChatFromHistory = vi.fn(async () => 'moved' as const)
+    const restoreSurfaceSubLocation = vi.fn(async () => {})
     let chatPos: { kind: 'anchor', seq: string, offsetWithinRow: number } = {
       kind: 'anchor',
       seq: '10',
       offsetWithinRow: 12,
     }
-    const captureChatSubLocation = vi.fn(() => ({
-      kind: 'chat' as const,
-      position: chatPos,
-    }))
+    const captureSurfaceSubLocation = vi.fn((tab: Tab) => (
+      tab.type === TabType.AGENT
+        ? { kind: 'chat' as const, position: chatPos }
+        : undefined
+    ))
     const h = createHarness({
-      captureChatSubLocation,
-      seekChatFromHistory,
+      captureSurfaceSubLocation,
+      restoreSurfaceSubLocation,
       onBeforeReveal: () => mobileOverlay.closeAll(),
     })
 
@@ -1181,9 +1200,9 @@ describe('useNavigationHistory', () => {
     expect(mobileOverlay.overlay()).toBe('drafts')
     expect(h.controller.goBack('mobile')).toBe(true)
     expect(mobileOverlay.overlay()).toBe('none')
-    expect(seekChatFromHistory).toHaveBeenLastCalledWith(
-      'agent-1',
-      { kind: 'anchor', seq: '10', offsetWithinRow: 12 },
+    expect(restoreSurfaceSubLocation).toHaveBeenLastCalledWith(
+      agent,
+      { kind: 'chat', position: { kind: 'anchor', seq: '10', offsetWithinRow: 12 } },
       expect.any(AbortSignal),
     )
     await Promise.resolve()
@@ -1192,9 +1211,9 @@ describe('useNavigationHistory', () => {
 
     // Forward returns to jumped message seq 42.
     expect(h.controller.goForward('mobile')).toBe(true)
-    expect(seekChatFromHistory).toHaveBeenLastCalledWith(
-      'agent-1',
-      { kind: 'anchor', seq: '42', offsetWithinRow: 0 },
+    expect(restoreSurfaceSubLocation).toHaveBeenLastCalledWith(
+      agent,
+      { kind: 'chat', position: { kind: 'anchor', seq: '42', offsetWithinRow: 0 } },
       expect.any(AbortSignal),
     )
     await Promise.resolve()
@@ -1331,5 +1350,257 @@ describe('useNavigationHistory', () => {
     expect(h3.controller.resolvedHistoryEntries().current?.tab?.id).toBe('tab-x')
     expect(h3.controller.backDestination()?.tab?.id).toBe('tab-b')
     h3.dispose()
+  })
+
+  it('handles live failover fallback, post-account-switch persistence, mouse hover scoping, modifier release during await, unfocused chat jump capture, browserFocusRaf guard, chat cycling non-settling, draft tile highlight, restore echo, and cross-tab chat dedup', async () => {
+    // 1. SCAN-2: retired live-workspace Agent tab still reaches locateReplacement on Back.
+    const locateReplacement = vi.fn(async () => 'agent-live-succ')
+    const h2 = createHarness({ locateReplacement })
+    const liveRetired = makeTab('agent-live-old', TabType.AGENT, 'ws-1')
+    const liveSucc = makeTab('agent-live-succ', TabType.AGENT, 'ws-1')
+    const liveOther = makeTab('term-live', TabType.TERMINAL, 'ws-1')
+    h2.addTab(liveRetired)
+    h2.addTab(liveOther)
+    h2.setDisplayedItem({ kind: 'crdt', tab: liveRetired })
+    h2.setDisplayedItem({ kind: 'crdt', tab: liveOther })
+    h2.removeTab(liveRetired)
+    h2.addTab(liveSucc)
+    expect(h2.controller.goBack('keyboard')).toBe(true)
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(locateReplacement).toHaveBeenCalledWith('agent-live-old', expect.any(AbortSignal))
+    expect(h2.revealTab).toHaveBeenLastCalledWith(liveSucc, { focusPrompt: false })
+    h2.dispose()
+
+    // 2. SCAN-11: persistence resumes after onStorageAccountChange on same-tab sub-location jump without a tab switch.
+    const h11 = createHarness()
+    const tab11 = makeTab('agent-11', TabType.AGENT, 'ws-1')
+    h11.addTab(tab11)
+    h11.setDisplayedItem({ kind: 'crdt', tab: tab11 })
+    setStorageAccountForTests('user-b')
+    h11.controller.recordSubLocationJump(tab11, {
+      kind: 'chat',
+      position: { kind: 'anchor', seq: '5', offsetWithinRow: 0 },
+    }, 'visit')
+    vi.advanceTimersByTime(500)
+    expect(loadNavigationHistory('bt-1')?.entries).toHaveLength(1)
+    h11.dispose()
+
+    // 3. SCAN-12: mouse Back over non-Browser tile must not fall back to getFocusedBrowser.
+    const paneStep = vi.fn((): BrowserHistoryStepOutcome => 'stepped')
+    const fakePane = { tryStepHistory: paneStep } as unknown as FocusedBrowserPane
+    const h12 = createHarness({
+      getFocusedBrowser: () => fakePane,
+      getBrowserPaneForTarget: () => undefined,
+    })
+    const t12a = makeTab('a12', TabType.AGENT, 'ws-1')
+    const t12b = makeTab('b12', TabType.AGENT, 'ws-1')
+    h12.addTab(t12a)
+    h12.addTab(t12b)
+    h12.setDisplayedItem({ kind: 'crdt', tab: t12a })
+    h12.setDisplayedItem({ kind: 'crdt', tab: t12b })
+    const nonBrowserEl = document.createElement('div')
+    const mouseEv = new MouseEvent('mouseup', { button: 3 })
+    Object.defineProperty(mouseEv, 'target', { value: nonBrowserEl })
+    expect(h12.controller.goBack('mouse', mouseEv)).toBe(true)
+    expect(paneStep).not.toHaveBeenCalled()
+    expect(h12.revealTab).toHaveBeenLastCalledWith(t12a, { focusPrompt: false })
+    h12.dispose()
+
+    // 4. TRAPS-1: releasing Alt during async loadWorkspaceOfTab does not strand keepsFocusElsewhere.
+    const archTab = makeTab('arch-t1', TabType.AGENT, 'ws-arch')
+    const liveT1 = makeTab('live-t1', TabType.AGENT, 'ws-1')
+    let resolveArch!: () => void
+    const hT1 = createHarness({
+      archivedWorkspaces: {
+        archivedIds: () => new Set(['ws-arch']),
+        layout: () => undefined as never,
+        loadWorkspace: vi.fn(async () => {}),
+        loadWorkspaceOfTab: vi.fn(() => new Promise<string | undefined>((r) => {
+          resolveArch = () => {
+            hT1.addTab(archTab)
+            r('ws-arch')
+          }
+        })),
+      },
+    })
+    hT1.addTab(archTab)
+    hT1.addTab(liveT1)
+    hT1.setDisplayedItem({ kind: 'crdt', tab: archTab })
+    hT1.setDisplayedItem({ kind: 'crdt', tab: liveT1 })
+    hT1.removeTab(archTab)
+    const keyEv = new KeyboardEvent('keydown', { key: 'ArrowLeft', altKey: true })
+    expect(hT1.controller.goBack('keyboard', keyEv)).toBe(true)
+    // User releases Alt BEFORE loadWorkspaceOfTab resolves.
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', altKey: false }))
+    resolveArch()
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(keepsFocusElsewhere(archTab.id)).toBe(false)
+    hT1.dispose()
+
+    // 5. WRAPPERS-2: unfocused split chat jump captures departing file tab before arriving.
+    const fileW2 = makeTab('file-w2', TabType.FILE, 'ws-1', 'tile-1')
+    const agentW2 = makeTab('agent-w2', TabType.AGENT, 'ws-1', 'tile-2')
+    const captureW2 = vi.fn((tab: Tab) => (
+      tab.id === 'file-w2'
+        ? { kind: 'file' as const, filePath: '/repo/a.ts', viewerPosition: { outer: { top: 300, left: 0 } } }
+        : undefined
+    ))
+    const restoreW2 = vi.fn()
+    const hW2 = createHarness({
+      captureSurfaceSubLocation: captureW2,
+      restoreSurfaceSubLocation: restoreW2,
+    })
+    hW2.addTab(fileW2)
+    hW2.addTab(agentW2)
+    hW2.setDisplayedItem({ kind: 'crdt', tab: fileW2 })
+    hW2.controller.chatOriginBridge.onChatJumpCommitted(
+      'agent-w2',
+      { atBottom: true, hasMoreNewer: false },
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm5', seq: 5n, offsetWithinRow: 0 } },
+      'visit',
+    )
+    expect(hW2.controller.goBack('titlebar')).toBe(true)
+    expect(restoreW2).toHaveBeenLastCalledWith(
+      fileW2,
+      expect.objectContaining({ kind: 'file', viewerPosition: { outer: { top: 300, left: 0 } } }),
+      expect.any(AbortSignal),
+    )
+    hW2.dispose()
+
+    // 6. HANDOFF-11: chat.nextPrompt command does not prematurely settle provisional cycle entry.
+    registerCommand({ id: 'chat.nextPrompt', title: 'Next Prompt', handler: () => {} })
+    const h11cmd = createHarness()
+    const agentCmd = makeTab('agent-cmd', TabType.AGENT, 'ws-1')
+    h11cmd.addTab(agentCmd)
+    h11cmd.setDisplayedItem({ kind: 'crdt', tab: agentCmd })
+    h11cmd.controller.chatOriginBridge.onChatJumpCommitted(
+      'agent-cmd',
+      { atBottom: true, hasMoreNewer: false },
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm5', seq: 5n, offsetWithinRow: 0 } },
+      'cycle',
+    )
+    void executeCommand('chat.nextPrompt')
+    h11cmd.controller.chatOriginBridge.onChatJumpCommitted(
+      'agent-cmd',
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm5', seq: 5n, offsetWithinRow: 0 } },
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm10', seq: 10n, offsetWithinRow: 0 } },
+      'cycle',
+    )
+    // Coalesced: back destination stays at origin (tail), not intermediate m5.
+    expect(h11cmd.controller.backDestination()?.entry.subLocation).toEqual({
+      kind: 'chat',
+      position: { kind: 'tail' },
+    })
+    expect(
+      h11cmd.controller.resolvedHistoryEntries().back.filter(item => item.tab?.id === 'agent-cmd'),
+    ).toHaveLength(1)
+    h11cmd.dispose()
+
+    // 7. SCAN-1: highlights split tile only when the draft itself is visible on another tile.
+    const hDraft = createHarness()
+    const draft1 = makeDraft('draft-vis', 'ws-1', 'tile-2', false)
+    const tab1 = makeTab('tab-tile-1', TabType.AGENT, 'ws-1', 'tile-1')
+    hDraft.addDraft(draft1)
+    hDraft.addTab(tab1)
+    hDraft.setDisplayedItem({ kind: 'draft', draft: draft1 })
+    hDraft.setDisplayedItem({ kind: 'crdt', tab: tab1 })
+    hDraft.setFocusedTileId('tile-1')
+    // Draft is NOT visible -> no highlight.
+    expect(hDraft.controller.goBack('titlebar')).toBe(true)
+    expect(hDraft.controller.highlightedTileId()).toBeNull()
+    // Draft IS visible on tile-2 while tile-1 is focused -> highlight fires.
+    hDraft.setFocusedTileId('tile-1')
+    hDraft.setDisplayedItem({ kind: 'crdt', tab: tab1 })
+    hDraft.visibleDraftIds.add('draft-vis')
+    expect(hDraft.controller.goBack('titlebar')).toBe(true)
+    expect(hDraft.controller.highlightedTileId()).toBe('tile-2')
+    hDraft.dispose()
+
+    // 8. SCAN-5 + SCAN-13: sync abortActiveTraversal lets departing capture run, while matching restore echo is ignored.
+    let resolveEcho!: () => void
+    const echoSignals: AbortSignal[] = []
+    const hEcho = createHarness({
+      restoreSurfaceSubLocation: vi.fn((_tab, _sub, sig) => {
+        echoSignals.push(sig)
+        return new Promise<void>(r => (resolveEcho = r))
+      }),
+    })
+    const fEcho = makeFileTab('file-echo', '/repo/echo.ts', 'ws-1')
+    const aEcho = makeTab('agent-echo', TabType.AGENT, 'ws-1')
+    hEcho.addTab(fEcho)
+    hEcho.addTab(aEcho)
+    hEcho.setDisplayedItem({ kind: 'crdt', tab: fEcho })
+    const echoSub = { kind: 'file' as const, filePath: '/repo/echo.ts', lineRange: { startLine: 10, endLine: 10 } }
+    hEcho.controller.recordSubLocationJump(fEcho, echoSub, 'visit')
+    hEcho.setDisplayedItem({ kind: 'crdt', tab: aEcho })
+    expect(hEcho.controller.goBack('titlebar')).toBe(true)
+    expect(echoSignals).toHaveLength(1)
+    // Matching echo during in-flight restore does NOT abort the traversal.
+    hEcho.controller.recordSubLocationJump(fEcho, echoSub, 'visit')
+    expect(echoSignals[0]!.aborted).toBe(false)
+    resolveEcho()
+    await Promise.resolve()
+    await Promise.resolve()
+    hEcho.dispose()
+
+    // 9. SCAN-9: cross-tab chat message jump records a single entry and skips duplicate onChatJumpCommitted.
+    const h9 = createHarness()
+    const file9 = makeTab('file-9', TabType.FILE, 'ws-1')
+    const agent9 = makeTab('agent-9', TabType.AGENT, 'ws-1')
+    h9.addTab(file9)
+    h9.addTab(agent9)
+    h9.setDisplayedItem({ kind: 'crdt', tab: file9 })
+    h9.controller.captureDeparting()
+    h9.controller.recordSubLocationJump(agent9, {
+      kind: 'chat',
+      position: { kind: 'message', seq: '42', messageId: 'm-42' },
+    }, 'visit')
+    h9.setDisplayedItem({ kind: 'crdt', tab: agent9 })
+    // Subsequent chat landing callback at seq 42 must not overwrite with old scroll or push a second entry.
+    h9.controller.chatOriginBridge.onChatJumpCommitted(
+      'agent-9',
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm-1', seq: 1n, offsetWithinRow: 0 } },
+      { atBottom: false, hasMoreNewer: false, anchor: { id: 'm-42', seq: 42n, offsetWithinRow: 0 } },
+      'visit',
+    )
+    expect(h9.controller.resolvedHistoryEntries().back.filter(item => item.kind === 'tab')).toHaveLength(1)
+    expect(h9.controller.backDestination()?.tab?.id).toBe('file-9')
+    h9.dispose()
+
+    // 10. WRAPPERS-3: deferred browserFocusRaf skips focusing if another tab or overlay took over on the same frame.
+    const rafCallbacks: FrameRequestCallback[] = []
+    const origRaf = globalThis.requestAnimationFrame
+    const origCancelRaf = globalThis.cancelAnimationFrame
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      rafCallbacks.push(cb)
+      return rafCallbacks.length
+    })
+    globalThis.cancelAnimationFrame = vi.fn()
+    try {
+      const [blocked, setBlocked] = createSignal(false)
+      const hRaf = createHarness({ isNavigationBlocked: blocked })
+      const browserTab = makeTab('browser-1', TabType.BROWSER, 'ws-1')
+      const agentTab = makeTab('agent-raf', TabType.AGENT, 'ws-1')
+      hRaf.addTab(browserTab)
+      hRaf.addTab(agentTab)
+      hRaf.setDisplayedItem({ kind: 'crdt', tab: browserTab })
+      hRaf.setDisplayedItem({ kind: 'crdt', tab: agentTab })
+      expect(hRaf.controller.goBack('titlebar')).toBe(true)
+      expect(hRaf.focusBrowser).toHaveBeenCalledTimes(1)
+      // Opening Overview or switching away before rAF runs prevents the second focusBrowser call.
+      setBlocked(true)
+      for (const cb of rafCallbacks)
+        cb(0)
+      expect(hRaf.focusBrowser).toHaveBeenCalledTimes(1)
+      hRaf.dispose()
+    }
+    finally {
+      globalThis.requestAnimationFrame = origRaf
+      globalThis.cancelAnimationFrame = origCancelRaf
+    }
   })
 })

@@ -13,7 +13,7 @@ import { getAllCommands } from '~/lib/shortcuts/commands'
 import { canSatisfyWhen, sameWhen } from '~/lib/shortcuts/context'
 import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { formatShortcut } from '~/lib/shortcuts/display'
-import { keyPressMatches, mergeKeybindings, physicalKeyAliasFor, suspendBindings, withCommandKeys } from '~/lib/shortcuts/keybindings'
+import { getStaticShortcutContext, keyPressMatches, mergeKeybindings, physicalKeyAliasFor, suspendBindings, withCommandKeys } from '~/lib/shortcuts/keybindings'
 import { getPlatform, isFirefox } from '~/lib/shortcuts/platform'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './KeybindingsControl.css'
@@ -57,12 +57,13 @@ export interface CommandRowEnv {
 }
 
 function fixedContextFor(platform: Platform, env?: CommandRowEnv): Record<string, ContextValue> {
-  const ctx: Record<string, ContextValue> = { platform }
-  if (env?.isDesktop !== undefined)
-    ctx.isDesktop = env.isDesktop
-  if (env?.isFirefoxWeb !== undefined)
-    ctx.isFirefoxWeb = env.isFirefoxWeb
-  return ctx
+  if (!env)
+    return { platform }
+  return getStaticShortcutContext({
+    platform,
+    ...(env.isDesktop !== undefined ? { isDesktop: env.isDesktop } : {}),
+    ...(env.isFirefoxWeb !== undefined ? { isFirefoxWeb: env.isFirefoxWeb } : {}),
+  })
 }
 
 /**
@@ -214,10 +215,12 @@ export const KeybindingsControl: Component = () => {
   let tableBody: HTMLTableSectionElement | undefined
 
   const env = (): CommandRowEnv => {
-    const desktop = isTauriApp()
+    const ctx = getStaticShortcutContext()
+    const desktop = typeof ctx.isDesktop === 'boolean' ? ctx.isDesktop : isTauriApp()
+    const firefoxWeb = typeof ctx.isFirefoxWeb === 'boolean' ? ctx.isFirefoxWeb : (!desktop && isFirefox())
     return {
       isDesktop: desktop,
-      isFirefoxWeb: !desktop && isFirefox(),
+      isFirefoxWeb: firefoxWeb,
     }
   }
   const rows = createMemo(() => buildCommandRows(ALL_DEFAULTS, prefs.customKeybindings(), getAllCommands(), getPlatform(), env()))

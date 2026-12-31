@@ -1,8 +1,8 @@
 import type { Component, JSX } from 'solid-js'
 import type { MobileOverlay } from './MobileLayout'
+import type { NavigationControlsProps } from './NavigationControls'
 import type { TileActions } from './TileActionsMenu'
 import type { Launcher } from './useLauncher'
-import type { ResolvedNavigationHistoryList } from './useNavigationHistory'
 import type { TabPopAction } from '~/components/common/TabContextMenu'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { StartInlineRenameOptions } from '~/lib/inlineRenameSession'
@@ -114,18 +114,6 @@ interface TabBarMobileProps {
   onToggleDrafts?: () => void
 }
 
-export interface TabBarNavigationProps {
-  canGoBack: () => boolean
-  canGoForward: () => boolean
-  backLabel?: (() => string | undefined) | undefined
-  forwardLabel?: (() => string | undefined) | undefined
-  onGoBack: () => void
-  onGoForward: () => void
-  entries: () => ResolvedNavigationHistoryList
-  onJumpToVisit: (visitId: string) => void
-  popoverOpenRequest?: (() => number) | undefined
-}
-
 interface TabBarProps {
   launcher?: Launcher | undefined
   workspaceId: string
@@ -169,7 +157,7 @@ interface TabBarProps {
   tabPop?: (tab: Tab) => TabPopAction | undefined
   tabItemOps?: TabItemOps | undefined
   /** Mobile global navigation history controls (app menu items, popover host, and TabSheet arrows). */
-  navigation?: TabBarNavigationProps | undefined
+  navigation?: NavigationControlsProps | undefined
 }
 
 export const TabBar: Component<TabBarProps> = (props) => {
@@ -1012,7 +1000,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                           disabled={!nav().canGoBack()}
                           onClick={() => {
                             if (nav().canGoBack())
-                              nav().onGoBack()
+                              nav().onBack()
                           }}
                         >
                           <DropdownMenuItemContent
@@ -1027,7 +1015,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                           disabled={!nav().canGoForward()}
                           onClick={() => {
                             if (nav().canGoForward())
-                              nav().onGoForward()
+                              nav().onForward()
                           }}
                         >
                           <DropdownMenuItemContent
@@ -1198,8 +1186,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
               ? {
                   canGoBack: props.navigation.canGoBack,
                   canGoForward: props.navigation.canGoForward,
-                  onGoBack: props.navigation.onGoBack,
-                  onGoForward: props.navigation.onGoForward,
+                  onBack: props.navigation.onBack,
+                  onForward: props.navigation.onForward,
                 }
               : undefined}
             recovery={props.launcher && <PendingLaunches launcher={props.launcher} />}

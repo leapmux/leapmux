@@ -63,6 +63,7 @@ export const tileNavFocusCue = style({
       '@media': {
         '(prefers-reduced-motion: reduce)': {
           animation: 'none',
+          opacity: 0,
         },
       },
     },

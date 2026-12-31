@@ -124,6 +124,8 @@ export interface UseTabCreationOptions {
   settingsPendingAxes: (id: string) => ReadonlySet<string>
   selectWorkspace: (id: string) => void
   focusEditor: (isCurrent?: () => boolean) => void
+  /** Called right before activating a newly created tab so navigation history captures the departing view. */
+  onBeforeTabSwitch?: (() => void) | undefined
   /** Called after a newly created tab is observed and activated in the shell. */
   onTabActivated?: (tab: Tab, expectedWorktreeBranch: string | undefined) => void
 }
@@ -644,6 +646,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
         const activate = observer.select && (attempt.draftOrigin?.isCurrent() ?? true) && selectionIsCurrent(observer, attempt)
         batch(() => {
           if (activate) {
+            runLocalCallback(() => options.onBeforeTabSwitch?.())
             if (options.activeWorkspaceId() !== tab.workspaceId)
               options.selectWorkspace(tab.workspaceId)
             options.selection.setActive(tab)

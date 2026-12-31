@@ -16,14 +16,11 @@ export function useHistoryMouseButtons(opts: HistoryHostGuardCallbacks<MouseEven
   if (typeof window === 'undefined')
     return
 
-  let activeButton: 3 | 4 | null = null
-
   const onMouseDown = (e: MouseEvent) => {
     if (e.button !== 3 && e.button !== 4)
       return
     e.preventDefault()
     e.stopPropagation()
-    activeButton = e.button
     dispatchHostHistoryStep(e.button === 3 ? 'back' : 'forward', e, opts)
   }
 
@@ -32,8 +29,6 @@ export function useHistoryMouseButtons(opts: HistoryHostGuardCallbacks<MouseEven
       return
     e.preventDefault()
     e.stopPropagation()
-    if (activeButton === e.button)
-      activeButton = null
   }
 
   const onAuxClick = (e: MouseEvent) => {
@@ -43,19 +38,13 @@ export function useHistoryMouseButtons(opts: HistoryHostGuardCallbacks<MouseEven
     e.stopPropagation()
   }
 
-  const onBlur = () => {
-    activeButton = null
-  }
-
   window.addEventListener('mousedown', onMouseDown, true)
   window.addEventListener('mouseup', onMouseUp, true)
   window.addEventListener('auxclick', onAuxClick, true)
-  window.addEventListener('blur', onBlur)
 
   onCleanup(() => {
     window.removeEventListener('mousedown', onMouseDown, true)
     window.removeEventListener('mouseup', onMouseUp, true)
     window.removeEventListener('auxclick', onAuxClick, true)
-    window.removeEventListener('blur', onBlur)
   })
 }

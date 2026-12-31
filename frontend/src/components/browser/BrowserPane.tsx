@@ -642,8 +642,12 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     runAction(action).catch(() => {})
   }
 
-  /** A toolbar action. A fixed viewport size ends Fit to Pane. */
+  /** A toolbar action. History Back/Forward serialize through tryStepHistory; fixed viewport ends Fit to Pane. */
   const actFromToolbar = (action: BrowserAction) => {
+    if (action.case === 'history' && (action.value === BrowserHistoryStep.BACK || action.value === BrowserHistoryStep.FORWARD)) {
+      tryStepHistory(action.value === BrowserHistoryStep.BACK ? -1 : 1)
+      return
+    }
     if (action.case === 'viewport')
       setFitToPane(false)
     act(action)

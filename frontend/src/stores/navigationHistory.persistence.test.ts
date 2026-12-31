@@ -250,4 +250,30 @@ describe('navigationHistory.persistence', () => {
     expect(invalidAtCommitted!.entries.map(e => e.visitId)).toEqual(['v-0', 'v-2'])
     expect(invalidAtCommitted!.committedIndex).toBe(0)
   })
+
+  it('omits filePath when stripping its query string leaves an empty string', () => {
+    const sanitized = sanitizePersistedNavigationHistory({
+      version: 1,
+      browserTabId: 'bt-1',
+      committedIndex: 0,
+      entries: [
+        {
+          visitId: 'v-1',
+          recordedAt: 1000,
+          target: { kind: 'tab', tabType: TabType.FILE, tabId: 'f-1', workspaceHintId: 'ws-1' },
+          subLocation: {
+            kind: 'file',
+            filePath: '?token=secret',
+            lineRange: { startLine: 1, endLine: 2 },
+          },
+        },
+      ],
+    }, 'bt-1')
+
+    expect(sanitized).not.toBeNull()
+    expect(sanitized!.entries[0]?.subLocation).toEqual({
+      kind: 'file',
+      lineRange: { startLine: 1, endLine: 2 },
+    })
+  })
 })

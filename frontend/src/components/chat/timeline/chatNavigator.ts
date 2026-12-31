@@ -17,6 +17,20 @@ export interface JumpOptions {
   landing?: SeekLanding
 }
 
+export interface ChatExternalOrigin {
+  get: () => SavedViewportScroll | undefined
+  set: (origin: SavedViewportScroll | undefined) => void
+}
+
+export interface ChatHistoryBridge {
+  /** Optional external origin backing (from global history store) so the origin survives pane eviction. */
+  externalOrigin?: ChatExternalOrigin | undefined
+  /** Called after a deliberate chat jump commits so global history can record the landmark. */
+  onJumpCommitted?: ((before: SavedViewportScroll | undefined, after: SavedViewportScroll | undefined, cause: 'visit' | 'cycle') => void) | undefined
+  /** Delegate `back()` to global history when the origin visit is still live in the global stack. */
+  jumpToExternalOrigin?: (() => boolean) | undefined
+}
+
 export interface ChatNavigatorDeps {
   entries: Accessor<readonly TimelineEntry[]>
   /** The fractional sequence at the aligned top of the view, or null with no loaded row. */
@@ -29,13 +43,8 @@ export interface ChatNavigatorDeps {
   jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding) => Promise<SeekOutcome>
   jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<SeekOutcome>
   scrollToBottom: () => void
-  /** Optional external origin backing (from global history store) so the origin survives pane eviction. */
-  getExternalOrigin?: (() => SavedViewportScroll | undefined) | undefined
-  setExternalOrigin?: ((origin: SavedViewportScroll | undefined) => void) | undefined
-  /** Called after a deliberate chat jump commits so global history can record the landmark. */
-  onJumpCommitted?: ((before: SavedViewportScroll | undefined, after: SavedViewportScroll | undefined, cause: 'visit' | 'cycle') => void) | undefined
-  /** Delegate `back()` to global history when the origin visit is still live in the global stack. */
-  jumpToExternalOrigin?: (() => boolean) | undefined
+  /** Optional global history bridge for origin persistence and landmark jump reporting. */
+  globalHistory?: ChatHistoryBridge | undefined
 }
 
 export interface ChatNavigator {
@@ -115,12 +124,12 @@ interface PromptEndpoints {
  */
 export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
   const [localOrigin, setLocalOrigin] = createSignal<SavedViewportScroll | undefined>(undefined)
-  const origin = () => deps.getExternalOrigin
-    ? deps.getExternalOrigin()
+  const origin = () => deps.globalHistory?.externalOrigin
+    ? deps.globalHistory.externalOrigin.get()
     : localOrigin()
   const setOrigin = (next: SavedViewportScroll | undefined) => {
-    if (deps.setExternalOrigin)
-      deps.setExternalOrigin(next)
+    if (deps.globalHistory?.externalOrigin)
+      deps.globalHistory.externalOrigin.set(next)
     else
       setLocalOrigin(next)
   }
@@ -233,8 +242,9 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     cause: 'visit' | 'cycle' = 'visit',
   ): Promise<SeekOutcome> {
     const beforeState = deps.scrollState()
+    const originBefore = requestedOrigin ?? beforeState
     const candidate = origin() === undefined
-      ? (requestedOrigin ?? beforeState)
+      ? originBefore
       : undefined
     const epoch = ++jumpEpoch
     const outcome = await place()
@@ -242,8 +252,8 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
       const afterState = deps.scrollState()
       if (origin() === undefined && isRecordableOrigin(candidate) && !sameScrollSpot(candidate, afterState))
         setOrigin(candidate)
-      if (!sameScrollSpot(beforeState, afterState))
-        deps.onJumpCommitted?.(beforeState, afterState, cause)
+      if (!sameScrollSpot(originBefore, afterState))
+        deps.globalHistory?.onJumpCommitted?.(originBefore, afterState, cause)
       if (afterState !== undefined) {
         setLastLanding({
           seq,
@@ -271,7 +281,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     if (origin() === undefined && leaving)
       setOrigin(beforeState)
     if (leaving)
-      deps.onJumpCommitted?.(beforeState, { atBottom: true, hasMoreNewer: false }, 'visit')
+      deps.globalHistory?.onJumpCommitted?.(beforeState, { atBottom: true, hasMoreNewer: false }, 'visit')
     jumpEpoch++
     setLastLanding(undefined)
     deps.scrollToBottom()
@@ -296,7 +306,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     const saved = origin()
     if (!saved)
       return
-    if (deps.jumpToExternalOrigin?.()) {
+    if (deps.globalHistory?.jumpToExternalOrigin?.()) {
       setOrigin(undefined)
       jumpEpoch++
       setLastLanding(undefined)

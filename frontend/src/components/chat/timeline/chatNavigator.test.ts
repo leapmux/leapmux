@@ -1,3 +1,4 @@
+import type { ChatNavigator } from './chatNavigator'
 import type { Landmark } from '~/stores/chatLandmarks'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
@@ -686,10 +687,14 @@ describe('createChatNavigator', () => {
         }),
         jumpToAnchor: vi.fn().mockResolvedValue('moved'),
         scrollToBottom: vi.fn(),
-        getExternalOrigin: () => externalOrigin,
-        setExternalOrigin: (origin: SavedViewportScroll | undefined) => { externalOrigin = origin },
-        onJumpCommitted,
-        jumpToExternalOrigin,
+        globalHistory: {
+          externalOrigin: {
+            get: () => externalOrigin,
+            set: (origin: SavedViewportScroll | undefined) => { externalOrigin = origin },
+          },
+          onJumpCommitted,
+          jumpToExternalOrigin,
+        },
       })
       return { nav, dispose }
     })
@@ -708,5 +713,41 @@ describe('createChatNavigator', () => {
     second.nav.back()
     expect(jumpToExternalOrigin).toHaveBeenCalledTimes(1)
     second.dispose()
+  })
+
+  it('passes requestedOrigin rather than post-preview scrollState to onJumpCommitted during scroll-rail scrub', async () => {
+    const pressOrigin = makeState(20n, 0, false)
+    // Simulate ChatScrollRail preview-scrolling near target seq 2 before committing the jump.
+    let state: SavedViewportScroll = makeState(2n, 0, false)
+    const onJumpCommitted = vi.fn()
+    let nav!: ChatNavigator
+    const dispose = createRoot((d) => {
+      nav = createChatNavigator({
+        entries: () => timelineEntries([
+          lm(1, LandmarkKind.USER_MESSAGE),
+          lm(2, LandmarkKind.USER_MESSAGE),
+          lm(20, LandmarkKind.USER_MESSAGE),
+        ], false),
+        seqAtViewportTop: () => Number(state.anchor?.seq ?? 2n),
+        scrollState: () => state,
+        jumpToSeq: vi.fn(async (seq: bigint) => {
+          state = makeState(seq, 0, false)
+          return 'moved' as const
+        }),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
+        scrollToBottom: vi.fn(),
+        globalHistory: {
+          onJumpCommitted,
+        },
+      })
+      return d
+    })
+    try {
+      await nav.jumpTo(2n, { origin: pressOrigin })
+      expect(onJumpCommitted).toHaveBeenCalledExactlyOnceWith(pressOrigin, makeState(2n, 0, false), 'visit')
+    }
+    finally {
+      dispose()
+    }
   })
 })

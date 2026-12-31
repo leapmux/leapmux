@@ -1,7 +1,6 @@
 import type { ChatTailFollowerExtras } from './chatScrollTailFollower'
 import type { ChatSeek, ChatSeekExtras } from './chatSeek'
 import type { ChatScrollApi, ChatTimelineProps } from './ChatView'
-import type { ScrollContext } from './useChatScroll'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import { create } from '@bufbuild/protobuf'
@@ -11,8 +10,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { AgentChatMessageSchema, LandmarkKind, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { chatHistoryPositionToSavedScroll, savedScrollToChatHistoryPosition } from '~/stores/navigationHistory.types'
+import { deferred } from '~/test-support/async'
 import { createChatTailFollower } from './chatScrollTailFollower'
 import { createChatSeek } from './chatSeek'
+import { makeScrollContext } from './useChatScroll.testkit'
 
 const scrollSpies = vi.hoisted(() => ({
   jumpToTail: vi.fn(),
@@ -41,12 +42,6 @@ vi.mock('./useChatScroll', async () => {
 })
 
 const { ChatView } = await import('./ChatView')
-
-function createDeferred<T>() {
-  let resolve!: (value: T) => void
-  const promise = new Promise<T>(r => (resolve = r))
-  return { promise, resolve }
-}
 
 function makeMessage(id: string, seq: number): AgentChatMessage {
   return create(AgentChatMessageSchema, {
@@ -117,48 +112,26 @@ describe('ChatView navigation history helpers and seek cancellation', () => {
 
   it('aborts an in-flight history fetch via AbortSignal without saving viewport scroll on hidden tabs', async () => {
     let visible = true
-    let activeJumpController: AbortController | undefined
     const onSaveViewportScroll = vi.fn()
-    let pendingFetch = createDeferred<boolean>()
+    let pendingFetch = deferred<boolean>()
     const onJumpToSeq = vi.fn(() => pendingFetch.promise)
-    const abandonHistoryJump = vi.fn(() => {
-      activeJumpController?.abort()
-      activeJumpController = undefined
-    })
-    const settleHistoryJump = vi.fn()
     const requestPlace = vi.fn().mockResolvedValue(true)
 
     const listEl = document.createElement('div')
-    const ctx = {
+    const ctx = makeScrollContext({
       getEl: () => listEl,
       getVisibleEl: () => (visible ? listEl : undefined),
-      beginScrollCommand: vi.fn(),
-      cancelScrollAnimation: vi.fn(),
-      retakeScrollControl: vi.fn(),
-      leaveFollow: vi.fn(),
-      beginHistoryJump: () => {
-        activeJumpController?.abort()
-        activeJumpController = new AbortController()
-        return activeJumpController.signal
-      },
-      settleHistoryJump: (sig: AbortSignal) => {
-        settleHistoryJump(sig)
-        return !sig.aborted
-      },
-      abandonHistoryJump,
       requestPlace,
       hasNewerMessages: () => false,
-      checkPosition: vi.fn(),
       placeAt: vi.fn(() => true),
       loadedRows: {
+        has: vi.fn(() => false),
         exactId: () => undefined,
         nearestId: (seq: bigint) => (seq === 99n ? 'm-99' : undefined),
+        first: vi.fn(() => undefined),
       },
-      virt: {
-        scrollTopNearAnchor: () => null,
-        placementScrollTopOf: (top: number) => top,
-      },
-    } as unknown as ScrollContext
+    })
+    const abandonHistoryJump = vi.mocked(ctx.abandonHistoryJump)
 
     const extras: ChatSeekExtras = {
       messages: () => [],
@@ -191,7 +164,7 @@ describe('ChatView navigation history helpers and seek cancellation', () => {
     onSaveViewportScroll.mockClear()
     abandonHistoryJump.mockClear()
     visible = true
-    pendingFetch = createDeferred<boolean>()
+    pendingFetch = deferred<boolean>()
     const controller = new AbortController()
     const pending = seek.jumpToAnchor({ seq: 99n, offsetWithinRow: 12 }, controller.signal)
     visible = false
@@ -207,34 +180,18 @@ describe('ChatView navigation history helpers and seek cancellation', () => {
 
   it('cancels jumpToTail via AbortSignal before and during an out-of-window fetch', async () => {
     let hasNewer = true
-    let pendingFetch = createDeferred<boolean>()
-    let activeJumpController: AbortController | undefined
-    const abandonHistoryJump = vi.fn(() => {
-      activeJumpController?.abort()
-      activeJumpController = undefined
-    })
+    let pendingFetch = deferred<boolean>()
     const jumpToLatest = vi.fn(() => pendingFetch.promise)
     const requestPlace = vi.fn().mockResolvedValue(true)
     const listEl = document.createElement('div')
 
-    const ctx = {
+    const ctx = makeScrollContext({
       getVisibleEl: () => listEl,
-      abandonHistoryJump,
-      cancelScrollAnimation: vi.fn(),
-      retakeScrollControl: vi.fn(),
-      beginHistoryJump: () => {
-        activeJumpController?.abort()
-        activeJumpController = new AbortController()
-        return activeJumpController.signal
-      },
-      settleHistoryJump: (sig: AbortSignal) => !sig.aborted,
-      followTail: vi.fn(),
       followRequested: () => true,
-      leaveFollow: vi.fn(),
       hasNewerMessages: () => hasNewer,
-      checkPosition: vi.fn(),
       requestPlace,
-    } as unknown as ScrollContext
+    })
+    const abandonHistoryJump = vi.mocked(ctx.abandonHistoryJump)
 
     const extras: ChatTailFollowerExtras = {
       jumpToLatest,
@@ -267,8 +224,8 @@ describe('ChatView navigation history helpers and seek cancellation', () => {
     // Positive control & post-fetch placement abort: non-aborted fetch reaches requestPlace with signal,
     // and aborting during requestPlace resolves 'failed'.
     hasNewer = true
-    pendingFetch = createDeferred<boolean>()
-    const placeDeferred = createDeferred<boolean>()
+    pendingFetch = deferred<boolean>()
+    const placeDeferred = deferred<boolean>()
     requestPlace.mockImplementationOnce((_place: unknown, _show: unknown, sig?: AbortSignal) => {
       sig?.addEventListener('abort', () => placeDeferred.resolve(false), { once: true })
       return placeDeferred.promise
@@ -323,8 +280,10 @@ describe('ChatView navigation history helpers and seek cancellation', () => {
           timeline={makeTimeline()}
           onScrollApiReady={(ready) => { api = ready }}
           globalHistory={{
-            getExternalOrigin: externalOrigin,
-            setExternalOrigin,
+            externalOrigin: {
+              get: externalOrigin,
+              set: setExternalOrigin,
+            },
             onJumpCommitted,
           }}
         />

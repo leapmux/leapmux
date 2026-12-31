@@ -10,6 +10,7 @@ import type {
 } from './navigationHistory.types'
 import type { ScrollOffset, ViewerPosition } from '~/components/common/viewerPosition'
 import type { UsageViewMode } from '~/stores/tab.types'
+import { INNER_VIEWER_PANES } from '~/components/common/viewerPosition'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import {
   hasStorageAccount,
@@ -56,7 +57,7 @@ function sanitizeViewerPosition(raw: unknown): ViewerPosition | undefined {
   if (!outer)
     return undefined
   const pos: ViewerPosition = { outer }
-  for (const role of ['rendered', 'source', 'hex', 'preview', 'table'] as const) {
+  for (const role of INNER_VIEWER_PANES) {
     if (raw[role] !== undefined) {
       const offset = sanitizeScrollOffset(raw[role])
       if (offset)
@@ -151,8 +152,11 @@ function sanitizeSubLocation(raw: unknown): TabSubLocation | undefined {
     }
     case 'file': {
       const sub: FileSubLocation = { kind: 'file' }
-      if (isNonEmptyString(raw.filePath))
-        sub.filePath = stripQueryString(raw.filePath)
+      if (isNonEmptyString(raw.filePath)) {
+        const cleanFilePath = stripQueryString(raw.filePath)
+        if (cleanFilePath.length > 0)
+          sub.filePath = cleanFilePath
+      }
       if (isRecord(raw.lineRange)) {
         const { startLine, endLine } = raw.lineRange
         if (

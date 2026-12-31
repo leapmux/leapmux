@@ -623,7 +623,7 @@ test.describe('global history navigation', () => {
       await page.getByTestId('mobile-nav-back').click()
       await expect(page.getByTestId('tab-chip')).toContainText('Agent')
 
-      // Close both tabs in this workspace -> tab chip hides, open empty workspace in a second workspace and verify app menu Go Back still works.
+      // Switch to a new empty workspace -> tab chip hides, and app menu Go Back returns cleanly.
       await withTestWorkspace(leapmuxServer, 'mobile-empty-ws', async ({ workspaceId: emptyWs }) => {
         await openWorkspace(page, emptyWs)
         await expect(page.getByTestId('tab-chip')).toHaveCount(0)

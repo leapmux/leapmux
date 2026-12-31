@@ -23,7 +23,7 @@ export const CHAT_OFFSET_TOLERANCE_PX = 1
 /** Line tolerance when deduplicating adjacent file line-range jumps. */
 export const FILE_LINE_TOLERANCE = 5
 
-export type NavigationCause = 'visit' | 'cycle' | 'attention-cycle' | 'repair' | 'traversal' | 'external'
+export type NavigationCause = 'visit' | 'cycle' | 'attention-cycle' | 'repair' | 'external'
 
 export type NavigationTriggerSource
   = | 'keyboard'

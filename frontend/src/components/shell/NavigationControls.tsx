@@ -3,6 +3,7 @@ import type { ResolvedNavigationHistoryList } from './useNavigationHistory'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import ArrowRight from 'lucide-solid/icons/arrow-right'
 import { createEffect, createSignal, on, onCleanup } from 'solid-js'
+import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { optionalProp } from '~/lib/optionalProp'
 import { shortcutHint } from '~/lib/shortcuts/display'
@@ -10,13 +11,13 @@ import * as styles from './NavigationControls.css'
 import { NavigationHistoryPopover } from './NavigationHistoryPopover'
 
 export const PRIMARY_HOLD_MS = 375
-export const PRESS_SLOP_PX = 8
+export { PRESS_SLOP_PX }
 
 export interface NavigationControlsProps {
   canGoBack: () => boolean
   canGoForward: () => boolean
-  backLabel: () => string | undefined
-  forwardLabel: () => string | undefined
+  backLabel?: (() => string | undefined) | undefined
+  forwardLabel?: (() => string | undefined) | undefined
   onBack: () => void
   onForward: () => void
   entries: () => ResolvedNavigationHistoryList
@@ -67,21 +68,16 @@ export const NavigationControls: Component<NavigationControlsProps> = (props) =>
 
   const hasAnyHistory = () => props.canGoBack() || props.canGoForward()
 
-  const backAriaDisabled = () => hasAnyHistory() && !props.canGoBack()
-  const forwardAriaDisabled = () => hasAnyHistory() && !props.canGoForward()
+  const canStep = (dir: Direction) => (dir === 'back' ? props.canGoBack() : props.canGoForward())
+  const isAriaDisabled = (dir: Direction) => hasAnyHistory() && !canStep(dir)
 
-  const backTooltip = () => {
-    if (!props.canGoBack())
-      return shortcutHint('Go Back', 'app.goBack')
-    const label = props.backLabel()
-    return shortcutHint(label ? `Go Back to ${label}` : 'Go Back', 'app.goBack')
-  }
-
-  const forwardTooltip = () => {
-    if (!props.canGoForward())
-      return shortcutHint('Go Forward', 'app.goForward')
-    const label = props.forwardLabel()
-    return shortcutHint(label ? `Go Forward to ${label}` : 'Go Forward', 'app.goForward')
+  const tooltipFor = (dir: Direction) => {
+    const base = dir === 'back' ? 'Go Back' : 'Go Forward'
+    const commandId = dir === 'back' ? 'app.goBack' : 'app.goForward'
+    if (!canStep(dir))
+      return shortcutHint(base, commandId)
+    const label = dir === 'back' ? props.backLabel?.() : props.forwardLabel?.()
+    return shortcutHint(label ? `${base} to ${label}` : base, commandId)
   }
 
   const openPopover = (anchor: HTMLElement | undefined, holdOpen: boolean) => {
@@ -167,47 +163,40 @@ export const NavigationControls: Component<NavigationControlsProps> = (props) =>
       suppressClickFor = null
       return
     }
-    if (dir === 'back') {
-      if (props.canGoBack())
+    if (canStep(dir)) {
+      if (dir === 'back')
         props.onBack()
+      else
+        props.onForward()
     }
-    else if (props.canGoForward()) {
-      props.onForward()
-    }
+  }
+
+  const renderDirectionButton = (dir: Direction) => {
+    const isBack = dir === 'back'
+    const getEl = () => (isBack ? backButtonEl : forwardButtonEl)
+    return (
+      <IconButton
+        ref={el => (isBack ? (backButtonEl = el) : (forwardButtonEl = el))}
+        icon={isBack ? ArrowLeft : ArrowRight}
+        iconSize="lg"
+        size="md"
+        state={hasAnyHistory() ? IconButtonState.Enabled : IconButtonState.Disabled}
+        {...optionalProp('class', isAriaDisabled(dir) ? styles.ariaDisabledArrow : undefined)}
+        aria-disabled={isAriaDisabled(dir) ? 'true' : undefined}
+        title={tooltipFor(dir)}
+        aria-label={isBack ? 'Go Back' : 'Go Forward'}
+        data-testid={isBack ? 'nav-back-button' : 'nav-forward-button'}
+        onClick={() => handleClick(dir)}
+        onContextMenu={e => handleContextMenu(e, getEl())}
+        onPointerDown={e => handlePointerDown(e, dir, getEl())}
+      />
+    )
   }
 
   return (
     <div class={styles.navGroup}>
-      <IconButton
-        ref={el => (backButtonEl = el)}
-        icon={ArrowLeft}
-        iconSize="lg"
-        size="md"
-        state={hasAnyHistory() ? IconButtonState.Enabled : IconButtonState.Disabled}
-        {...optionalProp('class', backAriaDisabled() ? styles.ariaDisabledArrow : undefined)}
-        aria-disabled={backAriaDisabled() ? 'true' : undefined}
-        title={backTooltip()}
-        aria-label="Go Back"
-        data-testid="nav-back-button"
-        onClick={() => handleClick('back')}
-        onContextMenu={e => handleContextMenu(e, backButtonEl)}
-        onPointerDown={e => handlePointerDown(e, 'back', backButtonEl)}
-      />
-      <IconButton
-        ref={el => (forwardButtonEl = el)}
-        icon={ArrowRight}
-        iconSize="lg"
-        size="md"
-        state={hasAnyHistory() ? IconButtonState.Enabled : IconButtonState.Disabled}
-        {...optionalProp('class', forwardAriaDisabled() ? styles.ariaDisabledArrow : undefined)}
-        aria-disabled={forwardAriaDisabled() ? 'true' : undefined}
-        title={forwardTooltip()}
-        aria-label="Go Forward"
-        data-testid="nav-forward-button"
-        onClick={() => handleClick('forward')}
-        onContextMenu={e => handleContextMenu(e, forwardButtonEl)}
-        onPointerDown={e => handlePointerDown(e, 'forward', forwardButtonEl)}
-      />
+      {renderDirectionButton('back')}
+      {renderDirectionButton('forward')}
       <NavigationHistoryPopover
         open={popoverOpen()}
         onOpenChange={handleOpenChange}

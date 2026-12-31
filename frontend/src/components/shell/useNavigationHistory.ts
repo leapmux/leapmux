@@ -1,31 +1,28 @@
 import type { Accessor } from 'solid-js'
 import type { TabSelectOptions } from './useTabOperations'
-import type { SeekOutcome } from '~/components/chat/chatSeek'
-import type { FileNavigationRequest } from '~/lib/linkFragments'
 import type { ArchivedWorkspacesStore } from '~/stores/archivedWorkspaces.store'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { DraftTab, DraftTabStore } from '~/stores/draftTabs.store'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { FocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { BeginStepSpec, NavigationHistoryList, PromotedTabInfo } from '~/stores/navigationHistory.store'
+import type { BeginStepSpec, PromotedTabInfo } from '~/stores/navigationHistory.store'
 import type {
-  ChatHistoryPosition,
-  ChatSubLocation,
-  FileSubLocation,
   HistoryEntry,
   HistoryTarget,
   NavigationCause,
   NavigationTriggerSource,
   TabSubLocation,
 } from '~/stores/navigationHistory.types'
-import type { FileTab, Tab } from '~/stores/tab.types'
+import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { GO_BACK_MENU_ID, GO_FORWARD_MENU_ID, isTauriApp, setMenuItemEnabled } from '~/api/platformBridge'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onAccountDataDeleted, onStorageAccountChange } from '~/lib/browserStorage'
+import { setWithout } from '~/lib/immutableCollections'
 import { createLogger } from '~/lib/logger'
+import { createOwnedTimers } from '~/lib/ownedTimers'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { onCommandExecuted } from '~/lib/shortcuts/commands'
 import { isMac } from '~/lib/shortcuts/platform'
@@ -33,7 +30,7 @@ import { draftTabLabel } from '~/stores/draftTabs.store'
 import { focusBrowserPane, getBrowserPaneForElement, getFocusedBrowserPane } from '~/stores/focusedBrowserPane.store'
 import { endFocusRequest, keepFocusElsewhere, requestPromptFocus } from '~/stores/focusRequest.store'
 import { loadNavigationHistory, saveNavigationHistory } from '~/stores/navigationHistory.persistence'
-import { createNavigationHistoryStore, isSameHistoryTarget } from '~/stores/navigationHistory.store'
+import { createNavigationHistoryStore, isSameHistoryTarget, isSameSubLocation } from '~/stores/navigationHistory.store'
 import {
   chatHistoryPositionToSavedScroll,
   PROVISIONAL_AUTO_ACK_SETTLE_MS,
@@ -64,6 +61,11 @@ const NON_SETTLING_COMMANDS = new Set([
   'app.nextAttentionTab',
   'app.goBack',
   'app.goForward',
+  'chat.previousPrompt',
+  'chat.nextPrompt',
+  'chat.previousAttention',
+  'chat.nextAttention',
+  'chat.nextError',
 ])
 
 export type ShellDisplayedItem
@@ -114,15 +116,13 @@ export interface UseNavigationHistoryOpts {
   archivedWorkspaces: Pick<ArchivedWorkspacesStore, 'archivedIds' | 'layout' | 'loadWorkspace' | 'loadWorkspaceOfTab'>
   locateReplacement?: (retiredTabId: string, signal: AbortSignal) => Promise<string | undefined>
   isTabVisible: (tab: Tab) => boolean
-  visibleKeyForTile: (tileId: string) => string | null
+  isDraftVisible?: (draft: DraftTab) => boolean
   hasBlockingPrompt: (tab: Tab) => boolean
   revealTab: (tab: Tab, options?: TabSelectOptions) => void
   showWorkspace: (workspaceId: string) => void
   focusTile: (tileId: string, workspaceId?: string) => void
   focusEditor: () => void
   setLocationStatus: (text: string) => void
-  captureChatSubLocation: (agentId: string) => ChatSubLocation | undefined
-  seekChatFromHistory: (agentId: string, position: ChatHistoryPosition, signal: AbortSignal) => Promise<SeekOutcome>
   captureSurfaceSubLocation: (tab: Tab) => TabSubLocation | undefined
   restoreSurfaceSubLocation: (tab: Tab, subLocation: TabSubLocation, signal: AbortSignal) => void | Promise<void>
   onAccountEnd?: (cb: () => void) => () => void
@@ -152,19 +152,16 @@ export interface UseNavigationHistoryOpts {
 export interface NavigationHistoryController {
   canGoBack: Accessor<boolean>
   canGoForward: Accessor<boolean>
-  hasAnyHistory: Accessor<boolean>
   isNavigationBlocked: Accessor<boolean>
   backDestination: Accessor<ResolvedNavigationHistoryItem | undefined>
   forwardDestination: Accessor<ResolvedNavigationHistoryItem | undefined>
-  historyEntries: Accessor<NavigationHistoryList>
   resolvedHistoryEntries: Accessor<ResolvedNavigationHistoryList>
+  currentVisitId: () => string | undefined
   goBack: (source: NavigationTriggerSource, event?: KeyboardEvent | MouseEvent) => boolean
   goForward: (source: NavigationTriggerSource, event?: KeyboardEvent | MouseEvent) => boolean
   jumpToVisit: (visitId: string, source?: NavigationTriggerSource) => boolean
   withCause: <T>(cause: NavigationCause, fn: () => T) => T
-  settleProvisional: () => void
   recordSubLocationJump: (tab: Tab, subLocation: TabSubLocation, cause?: 'visit' | 'cycle') => void
-  recordFileNavigationTarget: (tab: FileTab, target: FileNavigationRequest) => void
   captureDeparting: () => void
   promoteDraftToTab: (draftId: string, tab: PromotedTabInfo) => void
   replaceTabId: (retiredTabId: string, replacementTabId: string, workspaceId: string, workerId?: string) => void
@@ -185,6 +182,15 @@ function tabTarget(tab: Pick<Tab, 'type' | 'id' | 'workerId' | 'workspaceId'>): 
       : {}),
     workspaceHintId: tab.workspaceId,
   }
+}
+
+export function formatHistoryItemDetail(
+  item: Pick<ResolvedNavigationHistoryItem, 'workspaceName' | 'detail'>,
+): string | undefined {
+  const parts = [item.workspaceName, item.detail].filter((part): part is string => Boolean(part))
+  return parts.length > 0
+    ? parts.join(' \u00B7 ')
+    : undefined
 }
 
 export function formatHistorySubLocationDetail(sub: TabSubLocation | undefined): string | undefined {
@@ -251,18 +257,21 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   const [provisionalAutoAckBlocked, setProvisionalAutoAckBlocked] = createSignal<ReadonlySet<string>>(new Set())
   const [highlightedTileId, setHighlightedTileId] = createSignal<string | null>(null)
   const [openHistoryPopoverSignal, setOpenHistoryPopoverSignal] = createSignal(0)
+  const [hydratedBrowserTabId, setHydratedBrowserTabId] = createSignal<string | null>(null)
 
-  let hydratedBrowserTabId: string | null = null
+  const timers = createOwnedTimers()
   let scopedCause: NavigationCause | undefined
   let restoringDepth = 0
   let pendingArrivalSubLocation: { target: HistoryTarget, subLocation: TabSubLocation } | null = null
   let activeAbortController: AbortController | null = null
-  let dwellTimer: ReturnType<typeof setTimeout> | null = null
-  let autoAckTimer: ReturnType<typeof setTimeout> | null = null
+  let cancelDwell: (() => void) | null = null
+  let cancelAutoAck: (() => void) | null = null
   let autoAckPausedByBlur = false
-  let tileHighlightTimer: ReturnType<typeof setTimeout> | null = null
-  let saveTimer: ReturnType<typeof setTimeout> | null = null
+  let cancelTileHighlight: (() => void) | null = null
+  let cancelSave: (() => void) | null = null
   let browserFocusRaf: number | null = null
+  let syncedBackEnabled: boolean | undefined
+  let syncedForwardEnabled: boolean | undefined
   let disposed = false
 
   // Safeguard #2: modifier-release focus hold state.
@@ -271,31 +280,23 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   let modifierListenersAttached = false
 
   const clearDwellTimer = () => {
-    if (dwellTimer !== null) {
-      clearTimeout(dwellTimer)
-      dwellTimer = null
-    }
+    cancelDwell?.()
+    cancelDwell = null
   }
 
   const clearAutoAckTimer = () => {
-    if (autoAckTimer !== null) {
-      clearTimeout(autoAckTimer)
-      autoAckTimer = null
-    }
+    cancelAutoAck?.()
+    cancelAutoAck = null
   }
 
   const clearTileHighlightTimer = () => {
-    if (tileHighlightTimer !== null) {
-      clearTimeout(tileHighlightTimer)
-      tileHighlightTimer = null
-    }
+    cancelTileHighlight?.()
+    cancelTileHighlight = null
   }
 
   const clearSaveTimer = () => {
-    if (saveTimer !== null) {
-      clearTimeout(saveTimer)
-      saveTimer = null
-    }
+    cancelSave?.()
+    cancelSave = null
   }
 
   const clearBrowserFocusRaf = () => {
@@ -307,10 +308,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
 
   const armDwellTimer = () => {
     clearDwellTimer()
-    dwellTimer = setTimeout(() => {
-      dwellTimer = null
+    cancelDwell = timers.after(provisionalDwellMs, () => {
+      cancelDwell = null
       store.settleProvisional()
-    }, provisionalDwellMs)
+    })
   }
 
   const settleProvisional = () => {
@@ -323,11 +324,11 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     autoAckPausedByBlur = false
     if (untrack(provisionalAutoAckBlocked).size === 0)
       return
-    autoAckTimer = setTimeout(() => {
-      autoAckTimer = null
+    cancelAutoAck = timers.after(provisionalAutoAckSettleMs, () => {
+      cancelAutoAck = null
       autoAckPausedByBlur = false
       setProvisionalAutoAckBlocked(new Set<string>())
-    }, provisionalAutoAckSettleMs)
+    })
   }
 
   const clearAutoAckForActiveTab = () => {
@@ -338,8 +339,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     const blocked = untrack(provisionalAutoAckBlocked)
     if (!blocked.has(key))
       return
-    const next = new Set(blocked)
-    next.delete(key)
+    const next = setWithout(blocked, key)
     setProvisionalAutoAckBlocked(next)
     if (next.size === 0) {
       clearAutoAckTimer()
@@ -353,10 +353,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     clearTileHighlightTimer()
     setHighlightedTileId(null)
     setHighlightedTileId(tileId)
-    tileHighlightTimer = setTimeout(() => {
-      tileHighlightTimer = null
+    cancelTileHighlight = timers.after(tileHighlightMs, () => {
+      cancelTileHighlight = null
       setHighlightedTileId(null)
-    }, tileHighlightMs)
+    })
   }
 
   const detachModifierListeners = () => {
@@ -470,6 +470,14 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     }
   }
 
+  const isStepCandidate = (entry: HistoryEntry): boolean =>
+    isEntryReachable(entry)
+    || (
+      Boolean(opts.locateReplacement)
+      && entry.target.kind === 'tab'
+      && entry.target.tabType === TabType.AGENT
+    )
+
   const resolveHistoryItem = (
     entry: HistoryEntry,
     section: 'forward' | 'current' | 'back',
@@ -522,7 +530,6 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   const forwardEntry = createMemo(() => store.peekReachable(1, isEntryReachable))
   const canGoBack = createMemo(() => !isNavigationBlocked() && backEntry() !== undefined)
   const canGoForward = createMemo(() => !isNavigationBlocked() && forwardEntry() !== undefined)
-  const hasAnyHistory = createMemo(() => canGoBack() || canGoForward())
 
   const backDestination = createMemo(() => {
     const entry = backEntry()
@@ -534,10 +541,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     return entry ? resolveHistoryItem(entry, 'forward') : undefined
   })
 
-  const historyEntries = createMemo(() => store.listReachable(isEntryReachable))
-
   const resolvedHistoryEntries = createMemo<ResolvedNavigationHistoryList>(() => {
-    const list = historyEntries()
+    const list = store.listReachable(isEntryReachable)
     return {
       forward: list.forward.map(entry => resolveHistoryItem(entry, 'forward')),
       current: list.current ? resolveHistoryItem(list.current, 'current') : undefined,
@@ -545,11 +550,12 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     }
   })
 
+  const currentVisitId = (): string | undefined =>
+    untrack(store.currentEntry)?.visitId
+
   const captureSubLocationForTarget = (target: HistoryTarget): TabSubLocation | undefined => {
     if (target.kind !== 'tab')
       return undefined
-    if (target.tabType === TabType.AGENT)
-      return opts.captureChatSubLocation(target.tabId)
     const live = untrack(() => opts.tabView.getById(target.tabType, target.tabId))
     if (!live)
       return undefined
@@ -557,6 +563,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   }
 
   const captureDeparting = () => {
+    clearBrowserFocusRaf()
     if (restoringDepth > 0 || untrack(store.activeTraversal) !== null)
       return
     const current = untrack(store.currentEntry)
@@ -566,8 +573,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     if (sub === undefined)
       return
     // Preserve explicit file link anchors (`lineRange` / `fragment`) when departure
-    // only captures scroll offsets (`viewerPosition`), so Back/Forward and reload
-    // restore both line selection and scroll position.
+    // captures scroll offsets (`viewerPosition`), so Back/Forward and reload keep
+    // the semantic anchor in working mode while retaining `viewerPosition` as fallback.
     const merged: TabSubLocation = sub.kind === 'file'
       && current.subLocation?.kind === 'file'
       && current.subLocation.filePath === sub.filePath
@@ -616,23 +623,29 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       activeAbortController.abort()
       activeAbortController = null
     }
+    const active = untrack(store.activeTraversal)
+    if (active !== null)
+      store.abortStep(active.epoch)
   }
 
   const resetAllState = (disableMacMenu: boolean) => {
-    clearDwellTimer()
-    clearAutoAckTimer()
-    clearTileHighlightTimer()
-    clearSaveTimer()
+    timers.clear()
+    cancelDwell = null
+    cancelAutoAck = null
+    cancelTileHighlight = null
+    cancelSave = null
     clearBrowserFocusRaf()
     clearModifierHold()
     abortActiveTraversal()
     pendingArrivalSubLocation = null
     autoAckPausedByBlur = false
-    hydratedBrowserTabId = null
+    setHydratedBrowserTabId(null)
     setHighlightedTileId(null)
     setProvisionalAutoAckBlocked(new Set<string>())
     store.reset()
     if (disableMacMenu && isDesktopApp() && isMacPlatform()) {
+      syncedBackEnabled = false
+      syncedForwardEnabled = false
       void syncMenuItemEnabled(GO_BACK_MENU_ID, false)
       void syncMenuItemEnabled(GO_FORWARD_MENU_ID, false)
     }
@@ -643,7 +656,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     if (disposed)
       return
     const tabId = untrack(opts.browserTabId)
-    if (!untrack(opts.isBootstrapped) || !tabId || hydratedBrowserTabId !== tabId)
+    if (!untrack(opts.isBootstrapped) || !tabId || untrack(hydratedBrowserTabId) !== tabId)
       return
     saveNavigationHistory(store.exportPersisted(tabId))
   }
@@ -651,12 +664,34 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   const scheduleSave = () => {
     clearSaveTimer()
     const tabId = untrack(opts.browserTabId)
-    if (disposed || !untrack(opts.isBootstrapped) || !tabId || hydratedBrowserTabId !== tabId)
+    if (disposed || !untrack(opts.isBootstrapped) || !tabId || untrack(hydratedBrowserTabId) !== tabId)
       return
-    saveTimer = setTimeout(() => {
-      saveTimer = null
+    cancelSave = timers.after(saveDebounceMs, () => {
+      cancelSave = null
       flushSaveNow()
-    }, saveDebounceMs)
+    })
+  }
+
+  const ensureHydrated = (tabId: string): boolean => {
+    if (disposed || !untrack(opts.isBootstrapped) || !tabId)
+      return false
+    const currentHydrated = untrack(hydratedBrowserTabId)
+    if (currentHydrated === tabId)
+      return true
+    const wasHydratedBefore = currentHydrated !== null
+    setHydratedBrowserTabId(tabId)
+    if (wasHydratedBefore) {
+      // Duplicated browser tab regenerated its identity after initial load:
+      // drop the inherited trail rather than overwriting the original tab's key.
+      clearDwellTimer()
+      clearSaveTimer()
+      abortActiveTraversal()
+      store.reset()
+    }
+    const loaded = loadNavigationHistory(tabId)
+    if (loaded)
+      store.hydratePersisted(loaded, tabId)
+    return true
   }
 
   // Canonical identity observer + one-time hydration + browserTabId change reset.
@@ -665,24 +700,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     const tabId = opts.browserTabId()
     const item = opts.displayedItem()
     const wsId = opts.activeWorkspaceId()
-    if (!bootstrapped || !tabId)
+    if (disposed || !bootstrapped || !tabId)
       return
 
-    if (hydratedBrowserTabId !== tabId) {
-      const wasHydratedBefore = hydratedBrowserTabId !== null
-      hydratedBrowserTabId = tabId
-      if (wasHydratedBefore) {
-        // Duplicated browser tab regenerated its identity after initial load:
-        // drop the inherited trail rather than overwriting the original tab's key.
-        clearDwellTimer()
-        clearSaveTimer()
-        abortActiveTraversal()
-        store.reset()
-      }
-      const loaded = loadNavigationHistory(tabId)
-      if (loaded)
-        store.hydratePersisted(loaded, tabId)
-    }
+    ensureHydrated(tabId)
 
     if (opts.isDeepLinkPending?.())
       return
@@ -724,9 +745,8 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     if (activeTraversal && isSameHistoryTarget(activeTraversal.entry.target, target) && pendingSub === undefined)
       return
 
+    clearBrowserFocusRaf()
     let cause: NavigationCause = scopedCause ?? 'visit'
-    if (cause === 'traversal')
-      return
     if (activeTraversal)
       abortActiveTraversal()
     if (
@@ -743,7 +763,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     const initialSub = pendingSub ?? (
       prev && isSameHistoryTarget(prev.target, target)
         ? prev.subLocation
-        : captureSubLocationForTarget(target)
+        : untrack(() => captureSubLocationForTarget(target))
     )
 
     store.arrive({
@@ -762,21 +782,34 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   createEffect(() => {
     const bootstrapped = opts.isBootstrapped()
     const tabId = opts.browserTabId()
+    const hydratedId = hydratedBrowserTabId()
     store.entries()
     store.committedIndex()
-    if (!bootstrapped || !tabId || hydratedBrowserTabId !== tabId)
+    if (!bootstrapped || !tabId || hydratedId !== tabId)
       return
     scheduleSave()
   })
 
-  // macOS native Go menu enabled-state sync.
+  // Clear pending deferred browser focus if an overlay blocks navigation before the animation frame fires.
+  createEffect(() => {
+    if (isNavigationBlocked())
+      clearBrowserFocusRaf()
+  })
+
+  // macOS native Go menu enabled-state sync (independent per direction to skip redundant IPC calls).
   createEffect(() => {
     const back = canGoBack()
+    if (!isDesktopApp() || !isMacPlatform() || syncedBackEnabled === back)
+      return
+    syncedBackEnabled = back
+    void syncMenuItemEnabled(GO_BACK_MENU_ID, back)
+  })
+  createEffect(() => {
     const forward = canGoForward()
-    if (isDesktopApp() && isMacPlatform()) {
-      void syncMenuItemEnabled(GO_BACK_MENU_ID, back)
-      void syncMenuItemEnabled(GO_FORWARD_MENU_ID, forward)
-    }
+    if (!isDesktopApp() || !isMacPlatform() || syncedForwardEnabled === forward)
+      return
+    syncedForwardEnabled = forward
+    void syncMenuItemEnabled(GO_FORWARD_MENU_ID, forward)
   })
 
   // Window & document listeners for provisional dwell settle, auto-ack blur/focus, and pagehide flush.
@@ -812,12 +845,12 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     }
 
     const handlePageHide = () => {
-      if (saveTimer !== null)
+      if (cancelSave !== null)
         flushSaveNow()
     }
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden' && saveTimer !== null)
+      if (document.visibilityState === 'hidden' && cancelSave !== null)
         flushSaveNow()
     }
 
@@ -873,14 +906,53 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   ): Promise<void> => {
     const { epoch, entry, direction } = stepResult
     const holdModifierFocus = source === 'keyboard' && Boolean(event && (event.altKey || event.metaKey || event.ctrlKey))
+    if (holdModifierFocus)
+      activateModifierHold(null)
+    else
+      clearModifierHold()
 
     const isStaleTraversal = () =>
       signal.aborted || disposed || untrack(store.activeTraversal)?.epoch !== epoch
 
+    const releaseUnclaimedHold = () => {
+      if (!signal.aborted && modifierHoldActive && deferredFocusTarget === null)
+        clearModifierHold()
+    }
+
     const pruneAndAdvance = () => {
       const aborted = store.abortStep(epoch, { prune: true })
-      if (aborted && advanceOnPrune && !signal.aborted && !disposed)
-        executeStep({ direction }, source, event, true)
+      if (aborted && advanceOnPrune && !signal.aborted && !disposed) {
+        if (!executeStep({ direction }, source, event, true))
+          releaseUnclaimedHold()
+        return
+      }
+      releaseUnclaimedHold()
+    }
+
+    const revealDestination = (
+      focusTarget: DeferredFocusTarget,
+      reveal: (shouldHoldFocus: boolean) => void,
+    ): boolean => {
+      const shouldHoldFocus = holdModifierFocus && modifierHoldActive
+      const prevVisibleKeys = getVisibleTabKeys()
+      clearBrowserFocusRaf()
+      restoringDepth += 1
+      try {
+        batch(() => {
+          opts.onBeforeReveal?.()
+          if (shouldHoldFocus)
+            activateModifierHold(focusTarget)
+          else
+            clearModifierHold()
+          reveal(shouldHoldFocus)
+          updateProvisionalAutoAckAfterReveal(prevVisibleKeys)
+        })
+      }
+      finally {
+        restoringDepth -= 1
+      }
+      armAutoAckTimer()
+      return shouldHoldFocus
     }
 
     try {
@@ -899,6 +971,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
               await opts.archivedWorkspaces.loadWorkspaceOfTab(target.tabId)
               if (isStaleTraversal()) {
                 store.abortStep(epoch)
+                releaseUnclaimedHold()
                 return
               }
               liveTab = untrack(() => opts.tabView.getById(target.tabType, target.tabId))
@@ -908,6 +981,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             const replacementId = await opts.locateReplacement(target.tabId, signal)
             if (isStaleTraversal()) {
               store.abortStep(epoch)
+              releaseUnclaimedHold()
               return
             }
             if (replacementId && replacementId !== target.tabId) {
@@ -916,6 +990,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
                 await opts.archivedWorkspaces.loadWorkspaceOfTab(replacementId)
                 if (isStaleTraversal()) {
                   store.abortStep(epoch)
+                  releaseUnclaimedHold()
                   return
                 }
                 liveTab = untrack(() => opts.tabView.getById(TabType.AGENT, replacementId))
@@ -924,6 +999,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
                 store.replaceTabId(target.tabId, liveTab.id, liveTab.workspaceId, liveTab.workerId)
                 if (isStaleTraversal()) {
                   store.abortStep(epoch)
+                  releaseUnclaimedHold()
                   return
                 }
               }
@@ -941,40 +1017,33 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             && liveTab.tileId !== prevFocusedTile
             && untrack(() => opts.isTabVisible(liveTab))
 
-          const prevVisibleKeys = getVisibleTabKeys()
-          restoringDepth += 1
-          try {
-            batch(() => {
-              opts.onBeforeReveal?.()
-              if (holdModifierFocus) {
-                activateModifierHold({ kind: 'tab', tabType: liveTab.type, tabId: liveTab.id })
+          const shouldHoldFocus = revealDestination(
+            { kind: 'tab', tabType: liveTab.type, tabId: liveTab.id },
+            (held) => {
+              if (held)
                 opts.revealTab(liveTab, { focusElsewhere: true })
-              }
-              else {
-                clearModifierHold()
+              else
                 opts.revealTab(liveTab, { focusPrompt: opts.hasBlockingPrompt(liveTab) })
-              }
               if (liveTab.tileId && opts.floatingWindowStore) {
                 const windowId = opts.floatingWindowStore.getWindowForTile(liveTab.tileId)
                 if (windowId !== null)
                   opts.floatingWindowStore.bringToFront(windowId)
               }
-              updateProvisionalAutoAckAfterReveal(prevVisibleKeys)
-            })
-          }
-          finally {
-            restoringDepth -= 1
-          }
-          armAutoAckTimer()
+            },
+          )
 
-          if (!holdModifierFocus && liveTab.type === TabType.BROWSER) {
-            clearBrowserFocusRaf()
+          if (!shouldHoldFocus && liveTab.type === TabType.BROWSER) {
             focusBrowser(liveTab.id)
             if (typeof requestAnimationFrame === 'function') {
+              const expectedTabId = liveTab.id
               browserFocusRaf = requestAnimationFrame(() => {
                 browserFocusRaf = null
-                if (!signal.aborted && !disposed)
-                  focusBrowser(liveTab.id)
+                if (signal.aborted || disposed || untrack(isNavigationBlocked))
+                  return
+                const current = untrack(opts.displayedItem)
+                if (current?.kind !== 'crdt' || current.tab.type !== TabType.BROWSER || current.tab.id !== expectedTabId)
+                  return
+                focusBrowser(expectedTabId)
               })
             }
           }
@@ -983,19 +1052,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             triggerTileHighlight(liveTab.tileId)
 
           if (entry.subLocation) {
-            if (entry.subLocation.kind === 'chat' && liveTab.type === TabType.AGENT) {
-              await opts.seekChatFromHistory(liveTab.id, entry.subLocation.position, signal)
-              if (isStaleTraversal()) {
-                store.abortStep(epoch)
-                return
-              }
-            }
-            else {
-              await opts.restoreSurfaceSubLocation(liveTab, entry.subLocation, signal)
-              if (isStaleTraversal()) {
-                store.abortStep(epoch)
-                return
-              }
+            await opts.restoreSurfaceSubLocation(liveTab, entry.subLocation, signal)
+            if (isStaleTraversal()) {
+              store.abortStep(epoch)
+              return
             }
           }
 
@@ -1017,35 +1077,21 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           const wasVisibleInOtherTile = sameWorkspace
             && Boolean(draftTileId)
             && draftTileId !== prevFocusedTile
-            && untrack(() => opts.visibleKeyForTile(draftTileId) !== null)
+            && untrack(() => Boolean(opts.isDraftVisible?.(draft)))
 
-          const prevVisibleKeys = getVisibleTabKeys()
-          restoringDepth += 1
-          try {
-            batch(() => {
-              opts.onBeforeReveal?.()
-              if (holdModifierFocus)
-                activateModifierHold(null)
-              else
-                clearModifierHold()
-              if (draft.workspaceId && draft.workspaceId !== untrack(opts.activeWorkspaceId))
-                opts.showWorkspace(draft.workspaceId)
-              if (draftTileId) {
-                opts.focusTile(draftTileId, draft.workspaceId)
-                if (opts.floatingWindowStore) {
-                  const windowId = opts.floatingWindowStore.getWindowForTile(draftTileId)
-                  if (windowId !== null)
-                    opts.floatingWindowStore.bringToFront(windowId)
-                }
+          revealDestination(null, () => {
+            if (draft.workspaceId && draft.workspaceId !== untrack(opts.activeWorkspaceId))
+              opts.showWorkspace(draft.workspaceId)
+            if (draftTileId) {
+              opts.focusTile(draftTileId, draft.workspaceId)
+              if (opts.floatingWindowStore) {
+                const windowId = opts.floatingWindowStore.getWindowForTile(draftTileId)
+                if (windowId !== null)
+                  opts.floatingWindowStore.bringToFront(windowId)
               }
-              opts.drafts.selectDraft(draft.id)
-              updateProvisionalAutoAckAfterReveal(prevVisibleKeys)
-            })
-          }
-          finally {
-            restoringDepth -= 1
-          }
-          armAutoAckTimer()
+            }
+            opts.drafts.selectDraft(draft.id)
+          })
 
           if (wasVisibleInOtherTile && draftTileId)
             triggerTileHighlight(draftTileId)
@@ -1066,6 +1112,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             await opts.archivedWorkspaces.loadWorkspace(target.workspaceId)
             if (isStaleTraversal()) {
               store.abortStep(epoch)
+              releaseUnclaimedHold()
               return
             }
           }
@@ -1078,23 +1125,9 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
             return
           }
 
-          const prevVisibleKeys = getVisibleTabKeys()
-          restoringDepth += 1
-          try {
-            batch(() => {
-              opts.onBeforeReveal?.()
-              if (holdModifierFocus)
-                activateModifierHold(null)
-              else
-                clearModifierHold()
-              opts.showWorkspace(target.workspaceId)
-              updateProvisionalAutoAckAfterReveal(prevVisibleKeys)
-            })
-          }
-          finally {
-            restoringDepth -= 1
-          }
-          armAutoAckTimer()
+          revealDestination(null, () => {
+            opts.showWorkspace(target.workspaceId)
+          })
 
           announceDestination(direction, workspaceLabel(target.workspaceId) ?? 'Workspace')
           store.commitStep(epoch)
@@ -1104,6 +1137,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     catch (err) {
       log.warn('Navigation history restore aborted due to error', err)
       store.abortStep(epoch)
+      releaseUnclaimedHold()
     }
     finally {
       if (activeAbortController?.signal === signal)
@@ -1118,7 +1152,7 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
     advanceOnPrune: boolean,
   ): boolean {
     clearDwellTimer()
-    const stepResult = store.beginStep(spec, isEntryReachable)
+    const stepResult = store.beginStep(spec, isStepCandidate)
     if (!stepResult)
       return false
     if (activeAbortController)
@@ -1140,7 +1174,9 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       const hoveredPane = event?.target instanceof Element
         ? getBrowserPaneForTarget(event.target)
         : undefined
-      const pane = hoveredPane ?? getFocusedBrowser()
+      const pane = source === 'mouse'
+        ? hoveredPane
+        : (hoveredPane ?? getFocusedBrowser())
       if (pane?.tryStepHistory) {
         const outcome = pane.tryStepHistory(direction)
         if (outcome === 'stepped' || outcome === 'in-flight')
@@ -1182,44 +1218,41 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   ) => {
     if (restoringDepth > 0)
       return
-    if (untrack(store.activeTraversal) !== null)
-      abortActiveTraversal()
+    const tabId = untrack(opts.browserTabId)
+    if (tabId)
+      ensureHydrated(tabId)
     const target = tabTarget(tab)
+    const activeTraversal = untrack(store.activeTraversal)
+    if (
+      activeTraversal
+      && isSameHistoryTarget(activeTraversal.entry.target, target)
+      && isSameSubLocation(activeTraversal.entry.subLocation, subLocation)
+    ) {
+      return
+    }
+    const current = untrack(store.currentEntry)
+    const isTargetCurrent = current !== undefined && isSameHistoryTarget(current.target, target)
+    const isTargetActiveTraversal = activeTraversal !== null && isSameHistoryTarget(activeTraversal.entry.target, target)
+    if (!isTargetCurrent && !isTargetActiveTraversal) {
+      // Queue for the upcoming tab arrival when the target tab is not displayed yet;
+      // if already displayed (for example right after account data deletion), record directly.
+      const displayed = untrack(opts.displayedItem)
+      const isDisplayedTarget = displayed?.kind === 'crdt'
+        && displayed.tab.type === tab.type
+        && displayed.tab.id === tab.id
+      if (!isDisplayedTarget) {
+        pendingArrivalSubLocation = { target, subLocation }
+        return
+      }
+    }
+    if (activeTraversal !== null)
+      abortActiveTraversal()
     captureDeparting()
     store.arrive({ target, subLocation, cause })
     if (cause === 'cycle')
       armDwellTimer()
     else
       clearDwellTimer()
-  }
-
-  const recordFileNavigationTarget = (tab: FileTab, targetReq: FileNavigationRequest) => {
-    if (restoringDepth > 0)
-      return
-    if (!targetReq.lineRange && !targetReq.fragment)
-      return
-    const sub: FileSubLocation = {
-      kind: 'file',
-      filePath: tab.filePath,
-      ...(targetReq.lineRange ? { lineRange: targetReq.lineRange } : {}),
-      ...(targetReq.fragment ? { fragment: targetReq.fragment } : {}),
-    }
-    const target = tabTarget(tab)
-    const current = untrack(store.currentEntry)
-    const activeTraversal = untrack(store.activeTraversal)
-    if (
-      (current && isSameHistoryTarget(current.target, target))
-      || (activeTraversal && isSameHistoryTarget(activeTraversal.entry.target, target))
-    ) {
-      if (activeTraversal)
-        abortActiveTraversal()
-      captureDeparting()
-      store.arrive({ target, subLocation: sub, cause: 'visit' })
-      clearDwellTimer()
-    }
-    else {
-      pendingArrivalSubLocation = { target, subLocation: sub }
-    }
   }
 
   const promoteDraftToTab = (draftId: string, tab: PromotedTabInfo) => {
@@ -1276,10 +1309,27 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
       const tab = untrack(() => opts.tabView.getById(TabType.AGENT, agentId))
       if (!tab)
         return
+      const tabId = untrack(opts.browserTabId)
+      if (tabId)
+        ensureHydrated(tabId)
       const target = tabTarget(tab)
       const afterPos = after !== undefined ? savedScrollToChatHistoryPosition(after) : undefined
-      if (afterPos !== undefined && untrack(store.activeTraversal) !== null)
+      const afterSub = afterPos !== undefined
+        ? { kind: 'chat' as const, position: afterPos }
+        : undefined
+      if (afterSub !== undefined && untrack(store.activeTraversal) !== null)
         abortActiveTraversal()
+      const current = untrack(store.currentEntry)
+      if (
+        afterSub !== undefined
+        && current
+        && isSameHistoryTarget(current.target, target)
+        && isSameSubLocation(current.subLocation, afterSub)
+      ) {
+        return
+      }
+      if (current && !isSameHistoryTarget(current.target, target))
+        captureDeparting()
       const beforePos = before !== undefined ? savedScrollToChatHistoryPosition(before) : undefined
       if (beforePos !== undefined && untrack(store.activeTraversal) === null) {
         store.updateCurrentSubLocation(target, {
@@ -1287,13 +1337,10 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
           position: beforePos,
         })
       }
-      if (afterPos !== undefined) {
+      if (afterSub !== undefined) {
         store.arrive({
           target,
-          subLocation: {
-            kind: 'chat',
-            position: afterPos,
-          },
+          subLocation: afterSub,
           cause,
         })
         if (cause === 'cycle')
@@ -1320,19 +1367,16 @@ export function useNavigationHistory(opts: UseNavigationHistoryOpts): Navigation
   return {
     canGoBack,
     canGoForward,
-    hasAnyHistory,
     isNavigationBlocked,
     backDestination,
     forwardDestination,
-    historyEntries,
     resolvedHistoryEntries,
+    currentVisitId,
     goBack,
     goForward,
     jumpToVisit,
     withCause,
-    settleProvisional,
     recordSubLocationJump,
-    recordFileNavigationTarget,
     captureDeparting,
     promoteDraftToTab,
     replaceTabId,

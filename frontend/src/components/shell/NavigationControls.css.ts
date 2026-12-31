@@ -1,4 +1,4 @@
-import { style } from '@vanilla-extract/css'
+import { globalStyle, style } from '@vanilla-extract/css'
 
 export const navGroup = style({
   display: 'inline-flex',
@@ -35,3 +35,8 @@ export const rowIcon = style({
   flexShrink: 0,
   color: 'var(--muted-foreground)',
 })
+
+globalStyle(
+  `[role^="menuitem"]:is(:hover, :focus, [data-highlighted="true"]):not(:disabled, [aria-disabled="true"]) ${rowIcon}`,
+  { color: 'var(--primary-foreground)' },
+)

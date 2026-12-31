@@ -3767,5 +3767,32 @@ describe('BrowserPane', () => {
       expect(archivedHandle.tryStepHistory?.(-1)).toBe('boundary')
       archived.unmount()
     })
+
+    it('serializes BrowserToolbar Back/Forward clicks through tryStepHistory so they do not overlap an in-flight step', async () => {
+      const pendingStep = deferred<Record<string, never>>()
+      rpc.actOnBrowser.mockReturnValueOnce(pendingStep.promise)
+
+      const { unmount } = await openedPane({
+        controller: BrowserController.USER,
+        pages: [{
+          pageId: 'p1',
+          url: 'http://localhost:5173/page2',
+          title: 'Page 2',
+          canGoBack: true,
+          canGoForward: true,
+          loading: false,
+        }],
+      })
+      const backBtn = document.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!
+      expect(backBtn).not.toBeNull()
+
+      fireEvent.click(backBtn)
+      fireEvent.click(backBtn)
+      expect(rpc.actOnBrowser).toHaveBeenCalledTimes(1)
+
+      pendingStep.resolve({})
+      await flush()
+      unmount()
+    })
   })
 })

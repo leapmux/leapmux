@@ -17,6 +17,7 @@ import { KEY_ARTIFACT_GROUP_TREE_WIDTH, localStorageGet, localStorageRemove, loc
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import { MARKDOWN_ANCHOR_TARGET_ATTRIBUTE } from '~/lib/linkFragments'
+import { getContext, setContext } from '~/lib/shortcuts/context'
 import * as systemInfo from '~/lib/systemInfo'
 import { fakeArtifactGroupWorker, fakeArtifactId, fakeGroupId } from '~/test-support/artifactGroupTree'
 import { deferred } from '~/test-support/async'
@@ -1169,6 +1170,135 @@ describe('ArtifactGroupTabView', () => {
     }
     finally {
       globalThis.ResizeObserver = originalResizeObserver
+    }
+  })
+
+  it('captures departing selection before mutating state on folder/leaf/heading/revision jumps and preserves nested folders before tree load without stealing focus', async () => {
+    const delayedTree = deferred<void>()
+    const { getTree } = fakeArtifactGroupWorker({ files: FILES })
+    const origGetTree = getTree.getMockImplementation()!
+    getTree.mockImplementationOnce(async (...args) => {
+      await delayedTree.promise
+      return origGetTree(...args)
+    })
+    const departingCaptures: Array<ReturnType<NonNullable<ArtifactGroupHistoryHandle>['capture']>> = []
+    let handle: ArtifactGroupHistoryHandle | undefined
+    const onSubLocationChange = vi.fn(() => {
+      departingCaptures.push(handle?.capture())
+    })
+
+    const externalFocusBtn = document.createElement('button')
+    document.body.append(externalFocusBtn)
+    externalFocusBtn.focus()
+    try {
+      renderTab({
+        onSubLocationChange,
+        onRegisterHistoryHandle: (h) => { handle = h },
+      })
+
+      // Restore nested folder before tree loads: must keep nested folder and not steal focus.
+      handle?.restore({
+        kind: 'artifact-group',
+        selection: { kind: 'folder', groupId: fakeGroupId('desktop'), relativePath: 'desktop' },
+      })
+      expect(document.activeElement).toBe(externalFocusBtn)
+      expect(handle?.capture()?.selection).toEqual({
+        kind: 'folder',
+        groupId: fakeGroupId('desktop'),
+        relativePath: 'desktop',
+      })
+
+      // Now deliver tree load and verify nested folder survives.
+      delayedTree.resolve()
+      await waitFor(() => expect(leafCardIds()).toEqual(['desktop-cart-png', 'desktop-payment-png']))
+
+      // Clicking a leaf emits onSubLocationChange while capture() still reads the departing folder.
+      departingCaptures.length = 0
+      fireEvent.click(leafCard('desktop/cart.png')!)
+      expect(departingCaptures[0]?.selection).toEqual({
+        kind: 'folder',
+        groupId: fakeGroupId('desktop'),
+        relativePath: 'desktop',
+      })
+      expect(handle?.capture()?.selection).toMatchObject({ kind: 'leaf', artifactId: 'desktop-cart-png' })
+
+      // Switching back to root folder emits while capture() still reads the departing leaf.
+      departingCaptures.length = 0
+      fireEvent.click(treeItem('Overview').firstElementChild!)
+      expect(departingCaptures[0]?.selection).toMatchObject({ kind: 'leaf', artifactId: 'desktop-cart-png' })
+    }
+    finally {
+      externalFocusBtn.remove()
+    }
+  })
+
+  it('clears queued history scroll/heading restore when switching away before target revision loads', async () => {
+    const v1Hold = deferred<void>()
+    const markdownFiles: FakeGroupFiles = {
+      ...FILES,
+      'summary.md': {
+        kind: ArtifactKind.MARKDOWN,
+        ordinal: 2,
+        text: '# Audit result\n\nAll captures **passed**.\n\n## Details\n\nDetailed numbers.\n',
+      },
+    }
+    const { getArtifact } = fakeArtifactGroupWorker({ files: markdownFiles })
+    const origGetArtifact = getArtifact.getMockImplementation()!
+    getArtifact.mockImplementation(async (...args) => {
+      if (args[1].address?.ref?.revisionId === 'summary-md-v1')
+        await v1Hold.promise
+      return origGetArtifact(...args)
+    })
+    let handle: ArtifactGroupHistoryHandle | undefined
+    renderTab({
+      onRegisterHistoryHandle: (h) => { handle = h },
+    })
+    await overview()
+
+    // Queue a history restore targeting summary-md-v1 heading 'details' while v1 is still loading.
+    handle?.restore({
+      kind: 'artifact-group',
+      selection: { kind: 'leaf', artifactId: 'summary-md', revisionId: 'summary-md-v1', relativePath: 'summary.md' },
+      headingId: 'details',
+    })
+    // Before v1 resolves, user manually opens summary-md-v2.
+    fireEvent.click(treeItem('summary.md').firstElementChild!)
+    await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('summary-md-v2'))
+
+    // Now v1 finishes loading and user manually switches to v1 via version menu: stale queued heading must NOT fire.
+    v1Hold.resolve()
+    fireEvent.click(await screen.findByRole('button', { name: 'Version 2' }))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /Version 1/u }))
+    await waitFor(() => expect(viewer()?.dataset.artifactRevision).toBe('summary-md-v1'))
+    expect(rootTab().querySelector(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}]`)).toBeNull()
+  })
+
+  it('keeps Option+Arrow artifact stepping enabled on macOS while keeping Alt+Arrow disabled on non-macOS', async () => {
+    const prevPlatform = getContext('platform')
+    try {
+      // macOS: Option+ArrowRight steps to the next artifact (notes.md -> plan.md).
+      setContext('platform', 'mac')
+      fakeArtifactGroupWorker({
+        files: {
+          'notes.md': { kind: ArtifactKind.MARKDOWN, text: '# Notes' },
+          'plan.md': { kind: ArtifactKind.MARKDOWN, text: '# Plan' },
+        },
+      })
+      renderTab()
+      await overview()
+      fireEvent.click(treeItem('notes.md').firstElementChild!)
+      await waitFor(() => expect(viewer()?.dataset.artifactId).toBe('notes-md'))
+
+      fireEvent.keyDown(rootTab(), { key: 'ArrowRight', altKey: true })
+      await waitFor(() => expect(viewer()?.dataset.artifactId).toBe('plan-md'))
+
+      // Linux: Alt+ArrowLeft does NOT step artifacts (reserved for global navigation history).
+      setContext('platform', 'linux')
+      fireEvent.keyDown(rootTab(), { key: 'ArrowLeft', altKey: true })
+      expect(viewer()?.dataset.artifactId).toBe('plan-md')
+    }
+    finally {
+      setContext('platform', prevPlatform)
     }
   })
 })

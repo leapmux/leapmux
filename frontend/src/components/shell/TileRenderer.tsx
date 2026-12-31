@@ -5,7 +5,7 @@ import type { NewTabTarget } from './AppShellDialogs'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
-import type { TabBarNavigationProps } from './TabBar'
+import type { NavigationControlsProps } from './NavigationControls'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { Launcher } from './useLauncher'
@@ -20,7 +20,6 @@ import type { AutomationRef } from '~/components/automation/automationShell'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import type { FileDropMode } from '~/components/chat/ChatDropZone'
-import type { SeekOutcome } from '~/components/chat/chatSeek'
 import type { AgentLifecycleProps, ChatScrollApi, ChatTimelineProps } from '~/components/chat/ChatView'
 import type { EditorFocusRequest } from '~/components/chat/markdownEditor/MarkdownEditor'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
@@ -51,8 +50,6 @@ import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stor
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type {
   ArtifactGroupHistoryHandle,
-  ChatHistoryPosition,
-  ChatSubLocation,
   FileHistoryHandle,
   TabSubLocation,
   UsageHistoryHandle,
@@ -81,7 +78,7 @@ import { queueAdvanceAction, requiresLoginRecovery } from '~/components/chat/age
 import { AgentRestartDialog } from '~/components/chat/AgentRestartDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
-import { ChatView, savedScrollToChatHistoryPosition } from '~/components/chat/ChatView'
+import { ChatView } from '~/components/chat/ChatView'
 import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
@@ -122,6 +119,7 @@ import { draftTabLabel } from '~/stores/draftTabs.store'
 import { getEditorRef } from '~/stores/editorRef.store'
 import { contentYieldsFocus } from '~/stores/focusRequest.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, hasMultipleLeaves } from '~/stores/layout.store'
+import { savedScrollToChatHistoryPosition } from '~/stores/navigationHistory.types'
 import { repoKeyFromTab } from '~/stores/repoGit'
 import { fileTabBaseOf, reviewBaseOf } from '~/stores/reviewBases'
 import { fileInCheckout } from '~/stores/reviewMarks.store'
@@ -353,27 +351,28 @@ interface TileRendererOpts {
     onSubLocationChange?: (tab: Tab, subLocation: TabSubLocation, cause: 'visit' | 'cycle') => void
     onBeforeFocusTile?: () => void
     highlightedTileId?: Accessor<string | null>
-    tabBarNavigation?: TabBarNavigationProps
+    tabBarNavigation?: NavigationControlsProps
   } | undefined
 }
 
-function createSurfaceHandleRegistry<H>() {
+export function createSurfaceHandleRegistry<H>() {
   const handles = new Map<string, H>()
   const waiters = new Map<string, Set<(handle: H | undefined) => void>>()
   let disposed = false
 
-  const register = (tabId: string, handle: H | undefined): void => {
-    if (handle) {
-      handles.set(tabId, handle)
-      const set = waiters.get(tabId)
-      if (set) {
-        waiters.delete(tabId)
-        for (const resolve of set)
-          resolve(handle)
-      }
+  const register = (tabId: string, handle: H): (() => boolean) => {
+    handles.set(tabId, handle)
+    const set = waiters.get(tabId)
+    if (set) {
+      waiters.delete(tabId)
+      for (const resolve of set)
+        resolve(handle)
     }
-    else {
+    return () => {
+      if (handles.get(tabId) !== handle)
+        return false
       handles.delete(tabId)
+      return true
     }
   }
 
@@ -421,6 +420,7 @@ function createSurfaceHandleRegistry<H>() {
 
   return {
     get: (tabId: string) => handles.get(tabId),
+    values: () => handles.values(),
     register,
     waitFor,
     dispose,
@@ -544,68 +544,17 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const onDetachTab = opts.floatingWindow?.onDetachTab
   const onAttachTab = opts.floatingWindow?.onAttachTab
 
-  const chatHandlers = new Map<string, { tileId: string, api: ChatScrollApi, isVisible: () => boolean }>()
-  const chatApiWaiters = new Map<string, Set<(api: ChatScrollApi | undefined) => void>>()
+  const chatHandlers = createSurfaceHandleRegistry<{ tileId: string, api: ChatScrollApi, isVisible: () => boolean }>()
   const fileHistoryHandles = createSurfaceHandleRegistry<FileHistoryHandle>()
   const artifactGroupHistoryHandles = createSurfaceHandleRegistry<ArtifactGroupHistoryHandle>()
   const usageHistoryHandles = createSurfaceHandleRegistry<UsageHistoryHandle>()
   onCleanup(() => {
+    chatHandlers.dispose()
     fileHistoryHandles.dispose()
     artifactGroupHistoryHandles.dispose()
     usageHistoryHandles.dispose()
   })
   const [scrollApiVersion, setScrollApiVersion] = createSignal(0)
-
-  function notifyChatApiWaiters(agentId: string, api: ChatScrollApi): void {
-    const waiters = chatApiWaiters.get(agentId)
-    if (!waiters)
-      return
-    chatApiWaiters.delete(agentId)
-    for (const resolve of waiters)
-      resolve(api)
-  }
-
-  onCleanup(() => {
-    for (const waiters of chatApiWaiters.values()) {
-      for (const resolve of waiters)
-        resolve(undefined)
-    }
-    chatApiWaiters.clear()
-  })
-
-  function waitForChatScrollApi(agentId: string, signal: AbortSignal): Promise<ChatScrollApi | undefined> {
-    if (signal.aborted)
-      return Promise.resolve(undefined)
-    const existing = chatHandlers.get(agentId)?.api
-    if (existing)
-      return Promise.resolve(existing)
-    return new Promise<ChatScrollApi | undefined>((resolve) => {
-      let settled = false
-      let onAbort: (() => void) | undefined
-      const finish = (api: ChatScrollApi | undefined) => {
-        if (settled)
-          return
-        settled = true
-        if (onAbort)
-          signal.removeEventListener('abort', onAbort)
-        const set = chatApiWaiters.get(agentId)
-        if (set) {
-          set.delete(finish)
-          if (set.size === 0)
-            chatApiWaiters.delete(agentId)
-        }
-        resolve(api)
-      }
-      onAbort = () => finish(undefined)
-      let set = chatApiWaiters.get(agentId)
-      if (!set) {
-        set = new Set()
-        chatApiWaiters.set(agentId, set)
-      }
-      set.add(finish)
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
-  }
   const displayedItemForTile = (tileId: string) => resolveDisplayedTileItem(tileId, { selection, drafts, view })
   const getActiveTabForTile = (tileId: string): Tab | null => {
     const item = displayedItemForTile(tileId)
@@ -711,11 +660,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
       return fail()
     const sourceNavigation = untrack(navigation)
     const seekController = new AbortController()
-    const onParentAbort = () => seekController.abort()
-    signal.addEventListener('abort', onParentAbort, { once: true })
     activeArtifactSeek = { navigation: sourceNavigation, controller: seekController }
     try {
-      const api = await waitForChatScrollApi(agentId, seekController.signal)
+      const api = (await chatHandlers.waitFor(agentId, seekController.signal))?.api
       if (!api?.jumpToMessage || seekController.signal.aborted || untrack(navigation) !== sourceNavigation)
         return false
       const outcome = await api.jumpToMessage(seq, messageId)
@@ -734,7 +681,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
       return false
     }
     finally {
-      signal.removeEventListener('abort', onParentAbort)
       if (activeArtifactSeek?.controller === seekController)
         activeArtifactSeek = undefined
     }
@@ -1874,13 +1820,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 activateSource: () => activateTabSource(agent()),
               })
               let releaseViewportReader: (() => void) | undefined
-              let registeredApi: ChatScrollApi | undefined
+              let unregisterChatHandler: (() => boolean) | undefined
               onCleanup(() => {
                 releaseViewportReader?.()
-                if (registeredApi && chatHandlers.get(agentId)?.api === registeredApi) {
-                  chatHandlers.delete(agentId)
+                if (unregisterChatHandler?.())
                   setScrollApiVersion(value => value + 1)
-                }
+                unregisterChatHandler = undefined
               })
               return (
                 <div role="tabpanel" id={`panel-${agentId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: agentTab()?.id !== agentId }}>
@@ -1965,17 +1910,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         onScrollApiReady={(api) => {
                           releaseViewportReader?.()
                           releaseViewportReader = chatStore.registerViewportReader(agentId, api.readHistoryIntent)
-                          registeredApi = api
-                          chatHandlers.set(agentId, { tileId, api, isVisible: () => isPaneOnScreen(TabType.AGENT, agentId) })
+                          unregisterChatHandler?.()
+                          unregisterChatHandler = chatHandlers.register(agentId, { tileId, api, isVisible: () => isPaneOnScreen(TabType.AGENT, agentId) })
                           setScrollApiVersion(value => value + 1)
-                          notifyChatApiWaiters(agentId, api)
                         }}
                         globalHistory={opts.navigationHistory
                           ? {
                               ...(opts.navigationHistory.getChatOrigin && opts.navigationHistory.setChatOrigin
                                 ? {
-                                    getExternalOrigin: () => opts.navigationHistory?.getChatOrigin?.(agentId),
-                                    setExternalOrigin: origin => opts.navigationHistory?.setChatOrigin?.(agentId, origin),
+                                    externalOrigin: {
+                                      get: () => opts.navigationHistory?.getChatOrigin?.(agentId),
+                                      set: origin => opts.navigationHistory?.setChatOrigin?.(agentId, origin),
+                                    },
                                   }
                                 : {}),
                               onJumpCommitted: (before, after, cause) => opts.navigationHistory?.onChatJumpCommitted?.(agentId, before, after, cause),
@@ -2187,9 +2133,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         if (current)
                           opts.navigationHistory?.onSubLocationChange?.(current, sub, 'visit')
                       }}
-                      onRegisterHistoryHandle={(handle) => {
-                        fileHistoryHandles.register(fileTabId, handle)
-                      }}
+                      onRegisterHistoryHandle={handle => fileHistoryHandles.register(fileTabId, handle)}
                       hasStagedAndUnstaged={hasStagedAndUnstaged()}
                       onFileViewModeChange={(mode) => {
                         if (workspaceArchived())
@@ -2403,9 +2347,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                             if (current)
                               opts.navigationHistory?.onSubLocationChange?.(current, sub, cause)
                           }}
-                          onRegisterHistoryHandle={(handle) => {
-                            artifactGroupHistoryHandles.register(groupTabId, handle)
-                          }}
+                          onRegisterHistoryHandle={handle => artifactGroupHistoryHandles.register(groupTabId, handle)}
                           {...host.viewer}
                         />
                       </MarkdownLocalLinkProvider>
@@ -2607,9 +2549,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       if (current)
                         opts.navigationHistory?.onSubLocationChange?.(current, { kind: 'usage', mode }, 'visit')
                     }}
-                    onRegisterHistoryHandle={(handle) => {
-                      usageHistoryHandles.register(usageTabId, handle)
-                    }}
+                    onRegisterHistoryHandle={handle => usageHistoryHandles.register(usageTabId, handle)}
                   />
                 </div>
               )
@@ -3073,29 +3013,15 @@ export function createTileRenderer(opts: TileRendererOpts) {
       : undefined
   }
 
-  const captureChatSubLocation = (agentId: string): ChatSubLocation | undefined => {
-    const entry = chatHandlers.get(agentId)
-    if (!entry || !entry.isVisible())
-      return undefined
-    const position = savedScrollToChatHistoryPosition(entry.api.getScrollState())
-    return position ? { kind: 'chat', position } : undefined
-  }
-
-  const seekChatFromHistory = async (
-    agentId: string,
-    position: ChatHistoryPosition,
-    signal: AbortSignal,
-  ): Promise<SeekOutcome> => {
-    const api = await waitForChatScrollApi(agentId, signal)
-    if (!api?.seekFromHistory || signal.aborted)
-      return 'failed'
-    return api.seekFromHistory(position, signal)
-  }
-
   const captureSurfaceSubLocation = (tab: Tab): TabSubLocation | undefined => {
     switch (tab.type) {
-      case TabType.AGENT:
-        return captureChatSubLocation(tab.id)
+      case TabType.AGENT: {
+        const entry = chatHandlers.get(tab.id)
+        if (!entry || !entry.isVisible())
+          return undefined
+        const position = savedScrollToChatHistoryPosition(entry.api.getScrollState())
+        return position ? { kind: 'chat', position } : undefined
+      }
       case TabType.FILE:
         return fileHistoryHandles.get(tab.id)?.capture()
       case TabType.ARTIFACT_GROUP:
@@ -3116,8 +3042,11 @@ export function createTileRenderer(opts: TileRendererOpts) {
       return
     switch (subLocation.kind) {
       case 'chat':
-        if (tab.type === TabType.AGENT)
-          await seekChatFromHistory(tab.id, subLocation.position, signal)
+        if (tab.type === TabType.AGENT) {
+          const api = (await chatHandlers.waitFor(tab.id, signal))?.api
+          if (api?.seekFromHistory && !signal.aborted)
+            await api.seekFromHistory(subLocation.position, signal)
+        }
         return
       case 'file':
         if (tab.type === TabType.FILE) {
@@ -3151,8 +3080,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
     renderTileContent,
     focusedAgentId,
     focusedQuakeTab,
-    captureChatSubLocation,
-    seekChatFromHistory,
     captureSurfaceSubLocation,
     restoreSurfaceSubLocation,
     startupBannerVisible(agentId: string) {

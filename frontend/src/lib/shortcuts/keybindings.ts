@@ -1,4 +1,4 @@
-import type { ContextValue, Keybinding, UserKeybindingOverride } from './types'
+import type { ContextValue, Keybinding, Platform, UserKeybindingOverride } from './types'
 import { createSignal } from 'solid-js'
 import { matchKeybindingPress, parseKeybinding, tinykeys } from 'tinykeys'
 import { createLogger } from '~/lib/logger'
@@ -457,14 +457,30 @@ export function isCommandAvailable(commandId: string): boolean {
   return own.length === 0 || own.some(binding => evaluateWhen(binding.when))
 }
 
-function defaultFixedContext(): Record<string, ContextValue> {
+export interface StaticShortcutContextOverrides {
+  platform?: Platform | undefined
+  isDesktop?: boolean | undefined
+  isFirefoxWeb?: boolean | undefined
+}
+
+/**
+ * Resolve the static environment context shared across keybinding hint lookup,
+ * Tauri menu accelerator sync, Keybindings Settings filtering, and the escape guard.
+ */
+export function getStaticShortcutContext(
+  overrides?: StaticShortcutContextOverrides,
+): Record<string, ContextValue> {
   const ctx: Record<string, ContextValue> = {
-    platform: getContext('platform') ?? getPlatform(),
+    platform: overrides?.platform ?? getContext('platform') ?? getPlatform(),
   }
-  const isDesktop = getContext('isDesktop')
+  const isDesktop = overrides?.isDesktop !== undefined
+    ? overrides.isDesktop
+    : getContext('isDesktop')
   if (isDesktop !== undefined)
     ctx.isDesktop = isDesktop
-  const isFirefoxWeb = getContext('isFirefoxWeb')
+  const isFirefoxWeb = overrides?.isFirefoxWeb !== undefined
+    ? overrides.isFirefoxWeb
+    : getContext('isFirefoxWeb')
   if (isFirefoxWeb !== undefined)
     ctx.isFirefoxWeb = isFirefoxWeb
   return ctx
@@ -479,7 +495,7 @@ function defaultFixedContext(): Record<string, ContextValue> {
  */
 export function getBindingsForCommand(
   commandId: string,
-  fixedContext: Readonly<Record<string, ContextValue>> = defaultFixedContext(),
+  fixedContext: Readonly<Record<string, ContextValue>> = getStaticShortcutContext(),
 ): string[] {
   const active: string[] = []
   const fallback: string[] = []

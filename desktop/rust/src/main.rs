@@ -256,27 +256,25 @@ const APP_SUBMENU_ID: &str = "leapmux-app-menu";
 #[cfg(target_os = "macos")]
 const GO_SUBMENU_ID: &str = "go";
 #[cfg(target_os = "macos")]
-const SHOW_ABOUT_MENU_ID: &str = "show-about";
-#[cfg(target_os = "macos")]
-const SHOW_PREFERENCES_MENU_ID: &str = "show-preferences";
-#[cfg(target_os = "macos")]
-const SHOW_DEVELOPER_TOOLS_MENU_ID: &str = "show-developer-tools";
-#[cfg(target_os = "macos")]
-const SHOW_TROUBLESHOOTING_MENU_ID: &str = "show-troubleshooting";
-#[cfg(target_os = "macos")]
 const QUIT_APP_MENU_ID: &str = "quit-app";
 #[cfg(target_os = "macos")]
 const OPEN_WEB_INSPECTOR_MENU_ID: &str = "open-web-inspector";
-#[cfg(any(target_os = "macos", test))]
-const GO_BACK_MENU_ID: &str = "go_back";
-#[cfg(any(target_os = "macos", test))]
-const GO_FORWARD_MENU_ID: &str = "go_forward";
 
 #[cfg(any(target_os = "macos", test))]
 fn menu_event_for_id(id: &str) -> Option<&'static str> {
     match id {
-        GO_BACK_MENU_ID => Some(contracts_generated::EVENT_MENU_GO_BACK),
-        GO_FORWARD_MENU_ID => Some(contracts_generated::EVENT_MENU_GO_FORWARD),
+        contracts_generated::MENU_ID_SHOW_ABOUT => Some(contracts_generated::EVENT_MENU_SHOW_ABOUT),
+        contracts_generated::MENU_ID_SHOW_PREFERENCES => {
+            Some(contracts_generated::EVENT_MENU_SHOW_PREFERENCES)
+        }
+        contracts_generated::MENU_ID_SHOW_DEVELOPER_TOOLS => {
+            Some(contracts_generated::EVENT_MENU_SHOW_DEVELOPER_TOOLS)
+        }
+        contracts_generated::MENU_ID_SHOW_TROUBLESHOOTING => {
+            Some(contracts_generated::EVENT_MENU_SHOW_TROUBLESHOOTING)
+        }
+        contracts_generated::MENU_ID_GO_BACK => Some(contracts_generated::EVENT_MENU_GO_BACK),
+        contracts_generated::MENU_ID_GO_FORWARD => Some(contracts_generated::EVENT_MENU_GO_FORWARD),
         _ => None,
     }
 }
@@ -3199,7 +3197,7 @@ pub(crate) fn handle_macos_terminate(
 fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let show_about = MenuItem::with_id(
         app,
-        SHOW_ABOUT_MENU_ID,
+        contracts_generated::MENU_ID_SHOW_ABOUT,
         "About LeapMux Desktop…",
         true,
         None::<&str>,
@@ -3207,7 +3205,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let show_preferences = MenuItem::with_id(
         app,
-        SHOW_PREFERENCES_MENU_ID,
+        contracts_generated::MENU_ID_SHOW_PREFERENCES,
         "Preferences…",
         true,
         None::<&str>,
@@ -3215,7 +3213,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let show_developer_tools = MenuItem::with_id(
         app,
-        SHOW_DEVELOPER_TOOLS_MENU_ID,
+        contracts_generated::MENU_ID_SHOW_DEVELOPER_TOOLS,
         "Developer Tools…",
         true,
         None::<&str>,
@@ -3223,7 +3221,7 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     let show_troubleshooting = MenuItem::with_id(
         app,
-        SHOW_TROUBLESHOOTING_MENU_ID,
+        contracts_generated::MENU_ID_SHOW_TROUBLESHOOTING,
         "Troubleshooting…",
         true,
         None::<&str>,
@@ -3289,8 +3287,20 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
     // Click-only items with synchronized enabled state: the webview remains the
     // single keyboard authority so AppKit never intercepts shortcut recording.
-    let go_back = MenuItem::with_id(app, GO_BACK_MENU_ID, "Back", false, None::<&str>)?;
-    let go_forward = MenuItem::with_id(app, GO_FORWARD_MENU_ID, "Forward", false, None::<&str>)?;
+    let go_back = MenuItem::with_id(
+        app,
+        contracts_generated::MENU_ID_GO_BACK,
+        "Back",
+        false,
+        None::<&str>,
+    )?;
+    let go_forward = MenuItem::with_id(
+        app,
+        contracts_generated::MENU_ID_GO_FORWARD,
+        "Forward",
+        false,
+        None::<&str>,
+    )?;
     let go_menu =
         Submenu::with_id_and_items(app, GO_SUBMENU_ID, "Go", true, &[&go_back, &go_forward])?;
 
@@ -3393,14 +3403,6 @@ fn main() {
             #[cfg(target_os = "macos")]
             if let Some(event_name) = menu_event_for_id(event.id().as_ref()) {
                 let _ = app.emit(event_name, ());
-            } else if event.id() == SHOW_ABOUT_MENU_ID {
-                let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_ABOUT, ());
-            } else if event.id() == SHOW_DEVELOPER_TOOLS_MENU_ID {
-                let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_DEVELOPER_TOOLS, ());
-            } else if event.id() == SHOW_PREFERENCES_MENU_ID {
-                let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_PREFERENCES, ());
-            } else if event.id() == SHOW_TROUBLESHOOTING_MENU_ID {
-                let _ = app.emit(contracts_generated::EVENT_MENU_SHOW_TROUBLESHOOTING, ());
             } else if event.id() == QUIT_APP_MENU_ID {
                 request_app_exit(app);
             } else if event.id() == OPEN_WEB_INSPECTOR_MENU_ID {
@@ -3800,13 +3802,29 @@ mod tests {
     use std::time::SystemTime;
 
     #[test]
-    fn menu_event_for_id_routes_navigation_menu_items() {
+    fn menu_event_for_id_routes_all_event_menu_items() {
         assert_eq!(
-            menu_event_for_id(GO_BACK_MENU_ID),
+            menu_event_for_id(contracts_generated::MENU_ID_SHOW_ABOUT),
+            Some(contracts_generated::EVENT_MENU_SHOW_ABOUT)
+        );
+        assert_eq!(
+            menu_event_for_id(contracts_generated::MENU_ID_SHOW_PREFERENCES),
+            Some(contracts_generated::EVENT_MENU_SHOW_PREFERENCES)
+        );
+        assert_eq!(
+            menu_event_for_id(contracts_generated::MENU_ID_SHOW_DEVELOPER_TOOLS),
+            Some(contracts_generated::EVENT_MENU_SHOW_DEVELOPER_TOOLS)
+        );
+        assert_eq!(
+            menu_event_for_id(contracts_generated::MENU_ID_SHOW_TROUBLESHOOTING),
+            Some(contracts_generated::EVENT_MENU_SHOW_TROUBLESHOOTING)
+        );
+        assert_eq!(
+            menu_event_for_id(contracts_generated::MENU_ID_GO_BACK),
             Some(contracts_generated::EVENT_MENU_GO_BACK)
         );
         assert_eq!(
-            menu_event_for_id(GO_FORWARD_MENU_ID),
+            menu_event_for_id(contracts_generated::MENU_ID_GO_FORWARD),
             Some(contracts_generated::EVENT_MENU_GO_FORWARD)
         );
         assert_eq!(menu_event_for_id("unknown-menu-item"), None);

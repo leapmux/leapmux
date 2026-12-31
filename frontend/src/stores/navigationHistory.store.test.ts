@@ -631,4 +631,85 @@ describe('createNavigationHistoryStore', () => {
     fwdStore.arrive({ target: tabTarget('x', TabType.AGENT), cause: 'cycle' })
     expect(readTabIds(fwdStore)).toEqual(['x', 'new-f'])
   })
+
+  it('adjusts committedIndex when hydratePersisted trims >50 entries and collapses adjacent duplicates', () => {
+    const store = createNavigationHistoryStore()
+    const oversizedEntries = Array.from({ length: 60 }, (_, i) => ({
+      visitId: `v-${i}`,
+      recordedAt: 1000 + i,
+      target: tabTarget(`tab-${i}`, TabType.AGENT),
+    }))
+    expect(store.hydratePersisted({
+      version: 1,
+      browserTabId: 'bt-1',
+      committedIndex: 55,
+      entries: oversizedEntries,
+    }, 'bt-1')).toBe(true)
+    expect(store.entries()).toHaveLength(50)
+    expect(store.currentEntry()?.visitId).toBe('v-55')
+
+    const dupStore = createNavigationHistoryStore()
+    expect(dupStore.hydratePersisted({
+      version: 1,
+      browserTabId: 'bt-1',
+      committedIndex: 1,
+      entries: [
+        { visitId: 'v-1', recordedAt: 1000, target: tabTarget('a', TabType.AGENT) },
+        { visitId: 'v-2', recordedAt: 1001, target: tabTarget('a', TabType.AGENT) },
+        { visitId: 'v-3', recordedAt: 1002, target: tabTarget('b', TabType.AGENT) },
+      ],
+    }, 'bt-1')).toBe(true)
+    expect(dupStore.entries().map(e => (e.target.kind === 'tab' ? e.target.tabId : ''))).toEqual(['a', 'b'])
+    expect(dupStore.currentEntry()?.visitId).toBe('v-2')
+  })
+
+  it('collapses adjacent duplicate locations when settleProvisional finalizes an updated provisional entry', () => {
+    const store = createNavigationHistoryStore()
+    const file = tabTarget('file-1', TabType.FILE)
+    store.arrive({
+      target: file,
+      subLocation: { kind: 'file', filePath: 'a.ts', lineRange: { startLine: 10, endLine: 10 } },
+      cause: 'visit',
+    })
+    store.arrive({
+      target: file,
+      subLocation: { kind: 'file', filePath: 'a.ts', lineRange: { startLine: 80, endLine: 80 } },
+      cause: 'cycle',
+    })
+    expect(store.provisional()).not.toBeNull()
+    expect(store.entries()).toHaveLength(2)
+
+    store.updateCurrentSubLocation(file, {
+      kind: 'file',
+      filePath: 'a.ts',
+      lineRange: { startLine: 10, endLine: 10 },
+    })
+    store.settleProvisional()
+    expect(store.provisional()).toBeNull()
+    expect(store.entries()).toHaveLength(1)
+    expect(store.committedIndex()).toBe(0)
+  })
+
+  it('deduplicates a chat message jump that lands on the same sequence as the current top-aligned anchor', () => {
+    const store = createNavigationHistoryStore()
+    const agent = tabTarget('agent-1', TabType.AGENT)
+    store.arrive({
+      target: agent,
+      subLocation: { kind: 'chat', position: { kind: 'anchor', seq: '42', offsetWithinRow: 0 } },
+      cause: 'visit',
+    })
+    store.arrive({
+      target: agent,
+      subLocation: { kind: 'chat', position: { kind: 'message', seq: '42', messageId: 'm-42' } },
+      cause: 'visit',
+    })
+    expect(store.entries()).toHaveLength(1)
+    // A message jump to a different seq still records a distinct entry.
+    store.arrive({
+      target: agent,
+      subLocation: { kind: 'chat', position: { kind: 'message', seq: '99', messageId: 'm-99' } },
+      cause: 'visit',
+    })
+    expect(store.entries()).toHaveLength(2)
+  })
 })

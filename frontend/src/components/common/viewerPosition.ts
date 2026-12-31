@@ -18,7 +18,9 @@ export interface ScrollOffset {
   left: number
 }
 
-export type ViewerPane = 'outer' | 'rendered' | 'source' | 'hex' | 'preview' | 'table'
+export const INNER_VIEWER_PANES = ['rendered', 'source', 'hex', 'preview', 'table'] as const
+export type InnerViewerPane = (typeof INNER_VIEWER_PANES)[number]
+export type ViewerPane = 'outer' | InnerViewerPane
 export type ViewerPosition = { outer: ScrollOffset } & Partial<Record<ViewerPane, ScrollOffset>>
 
 type PaneOffsets = Map<ViewerPane, { element: HTMLElement, offset: ScrollOffset }>
@@ -100,6 +102,17 @@ export function createViewerPosition<K>(options: {
     return offsets
   }
 
+  function collectPosition(root: HTMLElement): ViewerPosition {
+    const position: ViewerPosition = {
+      outer: offset(root),
+    }
+    for (const [role, pane] of panes(root)) {
+      if (root.contains(pane.element))
+        position[role] = offset(pane.element)
+    }
+    return position
+  }
+
   // Capture under the outgoing key before Solid replaces the old DOM.
   function capture() {
     const root = options.root()
@@ -137,14 +150,7 @@ export function createViewerPosition<K>(options: {
     }
     if (!measured)
       return
-    const position: ViewerPosition = {
-      outer: offset(root),
-    }
-    for (const [role, pane] of panes(root)) {
-      if (root.contains(pane.element))
-        position[role] = offset(pane.element)
-    }
-    options.writePosition(shown, position)
+    options.writePosition(shown, collectPosition(root))
   }
 
   function applyPosition(root: HTMLElement, pos: ViewerPosition): void {
@@ -161,16 +167,9 @@ export function createViewerPosition<K>(options: {
 
   function readCurrent(): ViewerPosition | undefined {
     const root = untrack(options.root)
-    if (!root || !root.isConnected || root.closest('[hidden]') || !untrack(options.visible) || shown === undefined || untrack(restoring))
+    if (!root || !root.isConnected || root.closest('[hidden]') || !untrack(options.visible) || shown === undefined || untrack(restoring) || !measured)
       return undefined
-    const position: ViewerPosition = {
-      outer: offset(root),
-    }
-    for (const [role, pane] of panes(root)) {
-      if (root.contains(pane.element))
-        position[role] = offset(pane.element)
-    }
-    return position
+    return collectPosition(root)
   }
 
   function restoreNow(position: ViewerPosition): void {

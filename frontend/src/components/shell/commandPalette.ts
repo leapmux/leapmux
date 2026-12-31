@@ -18,6 +18,7 @@ import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
 import { isCommandAvailable } from '~/lib/shortcuts/keybindings'
 import { workspaceTitleText } from '~/lib/workspaceTitle'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
+import { formatHistoryItemDetail } from './useNavigationHistory'
 
 /** How many changed files stand in the list before the user searches. */
 const FILES_WITHOUT_SEARCH = 10
@@ -148,11 +149,11 @@ export function paletteContent(sources: {
       run: () => actions.openPrompt(item),
     })),
     history: (sources.historyEntries ?? []).map((item) => {
-      const detailParts = [item.workspaceName, item.detail].filter((part): part is string => Boolean(part))
+      const detail = formatHistoryItemDetail(item)
       return {
         id: `history:${item.visitId}`,
         label: item.title,
-        ...(detailParts.length > 0 ? { detail: detailParts.join(' \u00B7 ') } : {}),
+        ...(detail !== undefined ? { detail } : {}),
         ...(item.tab ? { tab: item.tab } : {}),
         kind: item.kind,
         run: () => actions.openHistoryEntry?.(item.visitId),

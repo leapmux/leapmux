@@ -5,8 +5,14 @@ export interface HistoryHostGuardCallbacks<E = undefined> {
   onForward: (ev: E) => void
   onClosePreferences: () => void
   isPreferencesTopmost: () => boolean
-  /** Optional full-workspace overlay gate (for example `OverviewOverlay`) that blocks navigation underneath it. */
+  /** Optional full-workspace overlay guard (for example `OverviewOverlay`) that blocks navigation underneath it. */
   isNavigationBlocked?: () => boolean
+}
+
+export function createHistoryHostGuardCallbacks<E = undefined>(
+  opts: HistoryHostGuardCallbacks<E>,
+): HistoryHostGuardCallbacks<E> {
+  return opts
 }
 
 /**

@@ -4,7 +4,8 @@ import { isTauriApp } from '~/api/platformBridge'
 import { isImeKeyEvent } from '~/lib/imeKeyEvent'
 import { isAltGrPress } from '~/lib/shortcuts/altGraph'
 import { getContext } from '~/lib/shortcuts/context'
-import { getPlatform, isFirefox } from '~/lib/shortcuts/platform'
+import { getStaticShortcutContext } from '~/lib/shortcuts/keybindings'
+import { isFirefox } from '~/lib/shortcuts/platform'
 import { isTypingContext, isTypingElement } from '~/lib/textInputBehavior'
 import { dispatchHostHistoryStep } from './historyHostGuard'
 
@@ -22,23 +23,26 @@ function isTypingEventTarget(e: KeyboardEvent): boolean {
   return isTypingContext() || (e.target instanceof Element && isTypingElement(e.target))
 }
 
-function isMacPlatform(): boolean {
-  return (getContext('platform') ?? getPlatform()) === 'mac'
+function resolveEnv() {
+  const ctx = getStaticShortcutContext()
+  const isFirefoxWeb = typeof ctx.isFirefoxWeb === 'boolean'
+    ? ctx.isFirefoxWeb
+    : !isTauriApp() && isFirefox()
+  return {
+    mac: ctx.platform === 'mac',
+    isFirefoxWeb,
+  }
 }
 
 function matchUnhandledHostHistoryChord(e: KeyboardEvent): 'back' | 'forward' | null {
-  const mac = isMacPlatform()
+  const { mac, isFirefoxWeb } = resolveEnv()
 
-  if ((e.key === 'BrowserBack' || e.key === 'BrowserForward') && !(!isTauriApp() && isFirefox()))
+  if ((e.key === 'BrowserBack' || e.key === 'BrowserForward') && !isFirefoxWeb)
     return e.key === 'BrowserBack' ? 'back' : 'forward'
 
   if (!mac) {
-    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && !isTerminalFocused(e)) {
-      if (e.key === 'ArrowLeft')
-        return 'back'
-      if (e.key === 'ArrowRight')
-        return 'forward'
-    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !isTerminalFocused(e))
+      return e.key === 'ArrowLeft' ? 'back' : 'forward'
     return null
   }
 
@@ -48,12 +52,8 @@ function matchUnhandledHostHistoryChord(e: KeyboardEvent): 'back' | 'forward' | 
       return 'back'
     if (e.code === 'BracketRight' || e.key === ']')
       return 'forward'
-    if (!isTypingEventTarget(e) && !isTerminalFocused(e)) {
-      if (e.key === 'ArrowLeft')
-        return 'back'
-      if (e.key === 'ArrowRight')
-        return 'forward'
-    }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !isTypingEventTarget(e) && !isTerminalFocused(e))
+      return e.key === 'ArrowLeft' ? 'back' : 'forward'
   }
   return null
 }
@@ -74,7 +74,7 @@ export function useHistoryEscapeGuard(opts: HistoryHostGuardCallbacks<KeyboardEv
 
     // Narrow AltGr+ArrowLeft/Right handler on non-macOS keyboards where Chromium
     // maps EF_ALTGR_DOWN + Arrow to browser history navigation.
-    if (!isMacPlatform() && isAltGrPress(e) && !e.shiftKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    if (!resolveEnv().mac && isAltGrPress(e) && !e.shiftKey && !e.metaKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault()
       const dir = e.key === 'ArrowLeft' ? 'back' : 'forward'
       const canNavigate = !isTypingEventTarget(e) && !isTerminalFocused(e)

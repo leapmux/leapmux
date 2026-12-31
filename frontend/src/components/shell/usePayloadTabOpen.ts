@@ -50,6 +50,8 @@ interface UsePayloadTabOpenDeps {
   onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
+  /** Called right before switching to an existing tab so navigation history captures the departing view. */
+  onBeforeTabSwitch?: (() => void) | undefined
   /** Called when a file open or jump carries a semantic target (`lineRange` / `fragment`). */
   onFileNavigationTarget?: ((tab: FileTab, target: FileNavigationRequest) => void) | undefined
 }
@@ -119,6 +121,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     isWorkspaceArchived,
     onArchivedPreview,
     onFocusExistingTab,
+    onBeforeTabSwitch,
     onFileNavigationTarget,
   } = deps
 
@@ -482,6 +485,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   }
 
   const focusExistingTab = (tab: Tab, patch?: Partial<TabMetadata>) => {
+    onBeforeTabSwitch?.()
     batch(() => {
       if (patch && Object.keys(patch).length > 0)
         metadata.patch(tab.id, patch)

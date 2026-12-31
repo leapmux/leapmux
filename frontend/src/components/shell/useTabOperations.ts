@@ -837,6 +837,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     onlineWorkerIds: opts.onlineWorkerIds,
     onArchivedPreview: opts.onArchivedPreview,
     onFocusExistingTab: opts.onFocusExistingTab,
+    onBeforeTabSwitch: opts.onBeforeTabSwitch,
     onFileNavigationTarget: opts.onFileNavigationTarget,
   })
 

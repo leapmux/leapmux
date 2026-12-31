@@ -187,7 +187,6 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     // a reader at the loaded bottom enters follow mode again (see the hasNewerMessages effect
     // of the hook), and the landing then replaces that place. The centered fetch handles the
     // tail case too (BEFORE seq+1 returns the latest page when seq >= maxSeq).
-    let fetchSettled = false
     const { signal: jumpSignal, fetched } = batch(() => {
       ctx.cancelScrollAnimation()
       ctx.retakeScrollControl()
@@ -196,26 +195,18 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
       // landing. The signal reaches the page fetch itself (onJumpToSeq passes it to the
       // paginator), so a seek that nobody wants any more ends its request instead of
       // completing and swapping the window.
-      const nextSignal = ctx.beginHistoryJump()
+      const nextSignal = externalSignal !== undefined
+        ? ctx.beginHistoryJump(externalSignal)
+        : ctx.beginHistoryJump()
       return {
         signal: nextSignal,
         fetched: extras.onJumpToSeq?.(seq, nextSignal),
       }
     })
-    const onExternalAbort = () => {
-      if (!fetchSettled && !jumpSignal.aborted)
-        ctx.abandonHistoryJump()
-    }
-    externalSignal?.addEventListener('abort', onExternalAbort, { once: true })
-    const detachExternalAbort = () => {
-      fetchSettled = true
-      externalSignal?.removeEventListener('abort', onExternalAbort)
-    }
     // Each branch of the landing runs in one batch: it ends the pending jump of the hook
     // and asks for its place together (see ScrollContext.settleHistoryJump).
     return Promise.resolve(fetched)
       .then((applied): SeekOutcome | Promise<SeekOutcome> => batch(() => {
-        detachExternalAbort()
         // Superseded by a newer jump, or abandoned by an input of the reader.
         if (!ctx.settleHistoryJump(jumpSignal) || externalSignal?.aborted)
           return 'failed'
@@ -243,7 +234,6 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
         return 'failed'
       }))
       .catch((): SeekOutcome => batch(() => {
-        detachExternalAbort()
         // An aborted seek checks nothing: the reader, or a later command, has the view.
         if (ctx.settleHistoryJump(jumpSignal) && !externalSignal?.aborted)
           ctx.checkPosition()

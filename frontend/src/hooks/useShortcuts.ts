@@ -295,40 +295,27 @@ export function useShortcuts(props: UseShortcutsProps): void {
       isNavigationBlocked: () => Boolean(navHistory.isNavigationBlocked?.()),
     }
     const navAvailableInPalette = () => !navHistory.isNavigationBlocked?.()
-    cleanups.push(registerCommand({
-      id: 'app.goBack',
-      title: 'Go Back',
-      category: 'Navigation',
-      paletteAvailable: navAvailableInPalette,
-      handler: (invocation) => {
-        if (invocation?.source === 'keyboard') {
-          navHistory.goBack('keyboard', invocation.event)
-        }
-        else if (invocation?.source === 'menu') {
-          dispatchHostHistoryStep('back', undefined, menuGuardCallbacks)
-        }
-        else {
-          navHistory.goBack('palette')
-        }
-      },
-    }))
-    cleanups.push(registerCommand({
-      id: 'app.goForward',
-      title: 'Go Forward',
-      category: 'Navigation',
-      paletteAvailable: navAvailableInPalette,
-      handler: (invocation) => {
-        if (invocation?.source === 'keyboard') {
-          navHistory.goForward('keyboard', invocation.event)
-        }
-        else if (invocation?.source === 'menu') {
-          dispatchHostHistoryStep('forward', undefined, menuGuardCallbacks)
-        }
-        else {
-          navHistory.goForward('palette')
-        }
-      },
-    }))
+    const registerHistoryStepCommand = (dir: 'back' | 'forward', id: string, title: string) => {
+      cleanups.push(registerCommand({
+        id,
+        title,
+        category: 'Navigation',
+        paletteAvailable: navAvailableInPalette,
+        handler: (invocation) => {
+          if (invocation?.source === 'menu') {
+            dispatchHostHistoryStep(dir, undefined, menuGuardCallbacks)
+            return
+          }
+          const step = dir === 'back' ? navHistory.goBack : navHistory.goForward
+          if (invocation?.source === 'keyboard')
+            step('keyboard', invocation.event)
+          else
+            step('palette')
+        },
+      }))
+    }
+    registerHistoryStepCommand('back', 'app.goBack', 'Go Back')
+    registerHistoryStepCommand('forward', 'app.goForward', 'Go Forward')
     cleanups.push(registerCommand({
       id: 'app.showNavigationHistory',
       title: 'Show Navigation History\u2026',

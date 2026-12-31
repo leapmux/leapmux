@@ -1817,8 +1817,9 @@ describe('useShortcuts', () => {
       renderShortcuts(props)
 
       // Sidebar toggles moved to $mod+Alt+BracketLeft/Right.
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ctrlKey: true, altKey: true, cancelable: true }))
-      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', ctrlKey: true, altKey: true, cancelable: true }))
+      const mod = isMac() ? { metaKey: true } : { ctrlKey: true }
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: '[', code: 'BracketLeft', ...mod, altKey: true, cancelable: true }))
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ']', code: 'BracketRight', ...mod, altKey: true, cancelable: true }))
       expect(props.toggleLeftSidebar).toHaveBeenCalledTimes(1)
       expect(props.toggleRightSidebar).toHaveBeenCalledTimes(1)
 
@@ -1966,7 +1967,7 @@ describe('useShortcuts', () => {
       expect(goForward).toHaveBeenNthCalledWith(2, 'palette')
     })
 
-    it('gates menu, palette availability, and keyboard chords when OverviewOverlay blocks navigation while keeping preventDefault active', () => {
+    it('disables menu, palette availability, and keyboard chords when OverviewOverlay blocks navigation while keeping preventDefault active', () => {
       let blocked = true
       const goBack = vi.fn(() => !blocked)
       const goForward = vi.fn(() => !blocked)

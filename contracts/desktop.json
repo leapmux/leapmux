@@ -25,6 +25,14 @@
     "sshAuthPromptClosed": "ssh-auth:prompt-closed",
     "sshAuthStateChanged": "ssh-auth:state-changed"
   },
+  "menuIds": {
+    "showAbout": "show-about",
+    "showPreferences": "show-preferences",
+    "showDeveloperTools": "show-developer-tools",
+    "showTroubleshooting": "show-troubleshooting",
+    "goBack": "go-back",
+    "goForward": "go-forward"
+  },
   "ipcHeaders": {
     "method": "method",
     "path": "path",

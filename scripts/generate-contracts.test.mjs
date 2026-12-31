@@ -4407,6 +4407,15 @@ describe('checkWorkerVocab / checkDesktop', () => {
     sshAuthStateChanged: 's:s',
   })
 
+  const menuIds = () => ({
+    showAbout: 'show-about',
+    showPreferences: 'show-preferences',
+    showDeveloperTools: 'show-developer-tools',
+    showTroubleshooting: 'show-troubleshooting',
+    goBack: 'go-back',
+    goForward: 'go-forward',
+  })
+
   const ipcHeaders = () => ({
     method: 'x-method',
     path: 'x-path',
@@ -4428,6 +4437,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
       windowMode: windowMode(),
@@ -4439,6 +4449,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -4449,6 +4460,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: '',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -4531,6 +4543,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         sidecarLog: 'same:event',
         browserAuthResult: 'same:event',
       },
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -4548,6 +4561,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       },
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -4564,6 +4578,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       },
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -4577,6 +4592,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
         ...events(),
         extra: 'e:x',
       },
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -4587,6 +4603,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
         ...behavior(),
@@ -4625,6 +4642,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
         ...behavior(),
@@ -4644,6 +4662,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
         ...behavior(),
@@ -4672,6 +4691,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: {
@@ -4688,6 +4708,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: {
@@ -4707,6 +4728,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -4723,6 +4745,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
       tauriEvents: events(),
+      menuIds: menuIds(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
       launchVisibility: launch(),

@@ -1,4 +1,5 @@
 import type { Component, JSX } from 'solid-js'
+import type { NavigationControlsProps } from './NavigationControls'
 import ArrowLeft from 'lucide-solid/icons/arrow-left'
 import ArrowRight from 'lucide-solid/icons/arrow-right'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -9,12 +10,10 @@ import { createSlidePanel } from '~/hooks/createSlidePanel'
 import { pluralize } from '~/lib/plural'
 import * as styles from './TabBar.css'
 
-export interface TabSheetNavigationProps {
-  canGoBack: () => boolean
-  canGoForward: () => boolean
-  onGoBack: () => void
-  onGoForward: () => void
-}
+export type TabSheetNavigationProps = Pick<
+  NavigationControlsProps,
+  'canGoBack' | 'canGoForward' | 'onBack' | 'onForward'
+>
 
 interface TabSheetProps {
   /** Whether the sheet is open — the shell's overlay state owns this. */
@@ -136,7 +135,7 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
                     data-testid="tab-sheet-back"
                     onClick={() => {
                       props.onClose()
-                      nav().onGoBack()
+                      nav().onBack()
                     }}
                   />
                   <IconButton
@@ -148,7 +147,7 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
                     data-testid="tab-sheet-forward"
                     onClick={() => {
                       props.onClose()
-                      nav().onGoForward()
+                      nav().onForward()
                     }}
                   />
                 </div>

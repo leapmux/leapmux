@@ -105,7 +105,7 @@ export interface ArtifactScrollRestoreRequest {
 
 export interface ArtifactScrollHandle {
   captureScrollTop: () => number | undefined
-  restoreScroll: (opts: ArtifactScrollRestoreRequest) => void
+  restoreScroll: (opts: ArtifactScrollRestoreRequest | undefined) => void
 }
 
 interface ArtifactTabViewProps extends ArtifactViewerHandlers {
@@ -491,7 +491,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
 
   createEffect(() => {
     // Clear transient revision-scoped state and abort in-flight exports when switching revisions.
-    void props.address.ref?.revisionId
+    const nextRevisionId = props.address.ref?.revisionId
+    setPendingScrollRestore(prev => (prev && prev.revisionId === nextRevisionId ? prev : undefined))
     writing?.abort()
     writing = undefined
     setSaving(false)

@@ -217,7 +217,7 @@ interface FileViewerProps {
   onOpenDraftsDrawer?: (() => void) | undefined
   draftsDrawerOpen?: boolean | undefined
   onSubLocationJump?: ((sub: FileSubLocation) => void) | undefined
-  onRegisterHistoryHandle?: ((handle: FileHistoryHandle | undefined) => void) | undefined
+  onRegisterHistoryHandle?: ((handle: FileHistoryHandle) => (() => void) | void) | undefined
 }
 
 export const FileViewer: Component<FileViewerProps> = (props) => {
@@ -270,6 +270,13 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
       return external
     return historyNavigationTarget()
   })
+
+  const displayModeRequestHandler = () => {
+    const target = pendingNavigationTarget()
+    return target !== undefined && target.nonce < 0
+      ? undefined
+      : props.onDisplayModeChange
+  }
 
   const handleNavigationConsumed = (nonce: number): void => {
     if (nonce < 0) {
@@ -1319,8 +1326,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           position.restoreNow(sub.viewerPosition)
       },
     }
-    register(handle)
-    onCleanup(() => register(undefined))
+    const unregister = register(handle)
+    onCleanup(() => {
+      unregister?.()
+    })
   })
 
   // Binary and raster-image views cannot resolve anchors or lines: consume pending
@@ -1630,9 +1639,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                             visible={props.visible !== false}
                             isTruncated={isTruncated()}
                             navigationTarget={pendingNavigationTarget()}
-                            onRequestDisplayMode={pendingNavigationTarget() && pendingNavigationTarget()!.nonce < 0
-                              ? undefined
-                              : props.onDisplayModeChange}
+                            onRequestDisplayMode={displayModeRequestHandler()}
                             onNavigationConsumed={handleNavigationConsumed}
                             onAnchorJump={anchor => props.onSubLocationJump?.({
                               kind: 'file',
@@ -1657,9 +1664,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                                   visible={props.visible !== false}
                                   isTruncated={isTruncated()}
                                   navigationTarget={pendingNavigationTarget()}
-                                  onRequestDisplayMode={pendingNavigationTarget() && pendingNavigationTarget()!.nonce < 0
-                                    ? undefined
-                                    : props.onDisplayModeChange}
+                                  onRequestDisplayMode={displayModeRequestHandler()}
                                   onNavigationConsumed={handleNavigationConsumed}
                                   selectionDestination={props.selectionDestination}
                                 />

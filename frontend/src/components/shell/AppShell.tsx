@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { AppShellDialogStates, ChangeBranchState, CommandPaletteState, ConfirmPayload, DeleteAutomationPayload, DeleteBranchState, DeleteWorkspacePayload, EmptyArchiveConfirmPayload, KeyPinConfirmState, NewTabTarget, OpenChildArtifactState, OpenChildFileState, PromptReviewState, WorkspaceConfirmPayload } from './AppShellDialogs'
 import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { LaunchLocation } from './launchContext'
+import type { NavigationControlsProps } from './NavigationControls'
 import type { OverviewSelection } from './OverviewOverlay'
 import type { SidebarElementsOpts } from './SidebarElements'
 import type { TabContext } from './tabContext'
@@ -317,6 +318,17 @@ export const AppShell: Component = () => {
 
   const [tabLocationStatus, setLocationStatus] = createSignal<{ text: string }>()
   let navHistoryRef: NavigationHistoryController | undefined
+  const buildNavigationControlsProps = (source: 'titlebar' | 'mobile'): NavigationControlsProps => ({
+    canGoBack: () => navHistoryRef?.canGoBack() ?? false,
+    canGoForward: () => navHistoryRef?.canGoForward() ?? false,
+    backLabel: () => navHistoryRef?.backDestination()?.title,
+    forwardLabel: () => navHistoryRef?.forwardDestination()?.title,
+    onBack: () => { navHistoryRef?.goBack(source) },
+    onForward: () => { navHistoryRef?.goForward(source) },
+    entries: () => navHistoryRef?.resolvedHistoryEntries() ?? { forward: [], current: undefined, back: [] },
+    onJumpToVisit: (visitId) => { navHistoryRef?.jumpToVisit(visitId, 'popover') },
+    popoverOpenRequest: () => navHistoryRef?.openHistoryPopoverSignal() ?? 0,
+  })
   const setTabLocationStatus = (text: string) => setLocationStatus({ text })
 
   // Workspace & section loading. Keyed by `auth.storageAccount()` (Hub origin
@@ -805,6 +817,16 @@ export const AppShell: Component = () => {
       }
     })
   }
+  const replaceRetiredAgentInHistory = (retiredId: string, replacementId: string, fallbackWorkspaceId: string) => {
+    const live = tabView.getById(TabType.AGENT, replacementId)
+    navHistoryRef?.replaceTabId(
+      retiredId,
+      replacementId,
+      live?.workspaceId ?? fallbackWorkspaceId,
+      live?.workerId,
+    )
+  }
+
   function applyShellSyncDelta(msg: UserSyncDelta, next?: LayoutBaseline) {
     batch(() => {
       const focused = activeTab()
@@ -815,12 +837,10 @@ export const AppShell: Component = () => {
         const replacementId = change.replacementTab?.tabId
         if (!retiredId || !replacementId)
           continue
-        const live = tabView.getById(TabType.AGENT, replacementId)
-        navHistoryRef?.replaceTabId(
+        replaceRetiredAgentInHistory(
           retiredId,
           replacementId,
-          live?.workspaceId ?? change.after?.workspaceId ?? change.before?.workspaceId ?? '',
-          live?.workerId,
+          change.after?.workspaceId ?? change.before?.workspaceId ?? '',
         )
       }
       if (!focused || !isAgentTab(focused))
@@ -928,6 +948,7 @@ export const AppShell: Component = () => {
     settingsPendingAxes: id => settingsLoading.pendingAxes(id),
     selectWorkspace: id => handleSelectWorkspace(id),
     focusEditor,
+    onBeforeTabSwitch: () => navHistoryRef?.captureDeparting(),
     onTabActivated: (tab, expectedWorktreeBranch) => {
       setSidebarTabReveal({
         workspaceId: tab.workspaceId,
@@ -1863,7 +1884,16 @@ export const AppShell: Component = () => {
     onFocusExistingTab: () => archivedPreviewDialog.close(),
     onBeforeTabSwitch: () => navHistoryRef?.captureDeparting(),
     withNavigationCause: (cause, fn) => (navHistoryRef ? navHistoryRef.withCause(cause, fn) : fn()),
-    onFileNavigationTarget: (tab, target) => navHistoryRef?.recordFileNavigationTarget(tab, target),
+    onFileNavigationTarget: (tab, target) => {
+      if (!target.lineRange && !target.fragment)
+        return
+      navHistoryRef?.recordSubLocationJump(tab, {
+        kind: 'file',
+        filePath: tab.filePath,
+        ...(target.lineRange ? { lineRange: target.lineRange } : {}),
+        ...(target.fragment ? { fragment: target.fragment } : {}),
+      }, 'visit')
+    },
   })
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
   openMemoryFile = (workerId, path, workingDir) => void tabOps.handleFileOpen(path, undefined, { workerId, workingDir })
@@ -3578,8 +3608,7 @@ export const AppShell: Component = () => {
     onCleanup(() => abort.abort())
     void layoutRuntime.locateReplacement(retired, abort.signal).then((id) => {
       if (id && !abort.signal.aborted) {
-        const live = tabView.getById(TabType.AGENT, id)
-        navHistoryRef?.replaceTabId(retired, id, live?.workspaceId ?? activeWorkspace, live?.workerId)
+        replaceRetiredAgentInHistory(retired, id, activeWorkspace)
         revealAgentReplacement(id, activeWorkspace)
       }
     }).catch(() => {})
@@ -3944,17 +3973,7 @@ export const AppShell: Component = () => {
       onSubLocationChange: (tab, subLocation, cause) => navHistoryRef?.recordSubLocationJump(tab, subLocation, cause),
       onBeforeFocusTile: () => navHistoryRef?.captureDeparting(),
       highlightedTileId: () => navHistoryRef?.highlightedTileId() ?? null,
-      tabBarNavigation: {
-        canGoBack: () => navHistoryRef?.canGoBack() ?? false,
-        canGoForward: () => navHistoryRef?.canGoForward() ?? false,
-        backLabel: () => navHistoryRef?.backDestination()?.title,
-        forwardLabel: () => navHistoryRef?.forwardDestination()?.title,
-        onGoBack: () => { navHistoryRef?.goBack('mobile') },
-        onGoForward: () => { navHistoryRef?.goForward('mobile') },
-        entries: () => navHistoryRef?.resolvedHistoryEntries() ?? { forward: [], current: undefined, back: [] },
-        onJumpToVisit: (visitId) => { navHistoryRef?.jumpToVisit(visitId, 'popover') },
-        popoverOpenRequest: () => navHistoryRef?.openHistoryPopoverSignal() ?? 0,
-      },
+      tabBarNavigation: buildNavigationControlsProps('mobile'),
     },
   })
   startupBannerVisibleRef.set(tileRenderer.startupBannerVisible)
@@ -3977,7 +3996,16 @@ export const AppShell: Component = () => {
     archivedWorkspaces,
     locateReplacement: layoutRuntime.locateReplacement,
     isTabVisible,
-    visibleKeyForTile,
+    isDraftVisible: (draft) => {
+      const wsId = workspace.activeWorkspaceId()
+      if (!wsId || draft.workspaceId !== wsId)
+        return false
+      const tileId = drafts.effectiveTileId(draft)
+      if (!tileId)
+        return false
+      const item = drafts.displayedItem(tileId, selection.activeTabForTile(tileId), tabView.forTile(tileId))
+      return item?.kind === 'draft' && item.draft.id === draft.id
+    },
     hasBlockingPrompt,
     revealTab,
     showWorkspace,
@@ -3985,8 +4013,6 @@ export const AppShell: Component = () => {
     focusEditor,
     focusTerminal: focusTerminalInstance,
     setLocationStatus: text => setLocationStatus({ text }),
-    captureChatSubLocation: tileRenderer.captureChatSubLocation,
-    seekChatFromHistory: tileRenderer.seekChatFromHistory,
     captureSurfaceSubLocation: tileRenderer.captureSurfaceSubLocation,
     restoreSurfaceSubLocation: tileRenderer.restoreSurfaceSubLocation,
     onAccountEnd: auth.onAccountEnd,
@@ -3999,20 +4025,15 @@ export const AppShell: Component = () => {
   })
   navHistoryRef = navHistory
 
-  useHistoryMouseButtons({
-    onBack: (ev) => { navHistory.goBack('mouse', ev) },
-    onForward: (ev) => { navHistory.goForward('mouse', ev) },
+  const buildHistoryHostCallbacks = <E extends KeyboardEvent | MouseEvent>(source: 'mouse' | 'keyboard') => ({
+    onBack: (ev: E) => { navHistory.goBack(source, ev) },
+    onForward: (ev: E) => { navHistory.goForward(source, ev) },
     onClosePreferences: closePreferences,
     isPreferencesTopmost: isPreferencesTopmostDialog,
     isNavigationBlocked: overviewOpen,
   })
-  useHistoryEscapeGuard({
-    onBack: (ev) => { navHistory.goBack('keyboard', ev) },
-    onForward: (ev) => { navHistory.goForward('keyboard', ev) },
-    onClosePreferences: closePreferences,
-    isPreferencesTopmost: isPreferencesTopmostDialog,
-    isNavigationBlocked: overviewOpen,
-  })
+  useHistoryMouseButtons(buildHistoryHostCallbacks<MouseEvent>('mouse'))
+  useHistoryEscapeGuard(buildHistoryHostCallbacks<KeyboardEvent>('keyboard'))
 
   useChatAutoFocus(() => tileRenderer.focusedAgentId())
 
@@ -4623,22 +4644,24 @@ export const AppShell: Component = () => {
         return
       }
       const wasSameTab = activeTab()?.type === TabType.AGENT && activeTab()?.id === agentTab.id
-      const prevVisitId = navHistoryRef?.resolvedHistoryEntries().current?.visitId
+      const prevVisitId = navHistoryRef?.currentVisitId()
+      const messageSub = {
+        kind: 'chat' as const,
+        position: {
+          kind: 'message' as const,
+          seq: String(target.value.messageSeq),
+          ...(target.value.messageId ? { messageId: target.value.messageId } : {}),
+        },
+      }
       navHistoryRef?.captureDeparting()
+      if (!wasSameTab)
+        navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit')
       tabOps.handleTabSelect(agentTab)
       setActiveDraftCommentJump({ workerId, comment, nonce })
       void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId).then((outcome) => {
         if (outcome === 'found') {
-          if (wasSameTab && navHistoryRef?.resolvedHistoryEntries().current?.visitId === prevVisitId) {
-            navHistoryRef?.recordSubLocationJump(agentTab, {
-              kind: 'chat',
-              position: {
-                kind: 'message',
-                seq: String(target.value.messageSeq),
-                ...(target.value.messageId ? { messageId: target.value.messageId } : {}),
-              },
-            }, 'visit')
-          }
+          if (wasSameTab && navHistoryRef?.currentVisitId() === prevVisitId)
+            navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit')
         }
         else {
           consumeDraftCommentJump(nonce)
@@ -4717,17 +4740,7 @@ export const AppShell: Component = () => {
         draftCount={draftComments.draftCount()}
         draftsDrawerOpen={draftsDrawerOpen()}
         onToggleDraftsDrawer={toggleDraftsDrawer}
-        navigation={{
-          canGoBack: navHistory.canGoBack,
-          canGoForward: navHistory.canGoForward,
-          backLabel: () => navHistory.backDestination()?.title,
-          forwardLabel: () => navHistory.forwardDestination()?.title,
-          onBack: () => { navHistory.goBack('titlebar') },
-          onForward: () => { navHistory.goForward('titlebar') },
-          entries: navHistory.resolvedHistoryEntries,
-          onJumpToVisit: (visitId) => { navHistory.jumpToVisit(visitId, 'popover') },
-          popoverOpenRequest: navHistory.openHistoryPopoverSignal,
-        }}
+        navigation={buildNavigationControlsProps('titlebar')}
       />
       {invitation}
       <div class={titlebarStyles.titlebarContent}>

@@ -4474,8 +4474,8 @@ describe('setMenuItemEnabled', () => {
     await vi.waitFor(() => expect(calls).toHaveLength(2))
 
     expect(calls).toEqual([
-      { cmd: 'set_menu_item_enabled', args: { itemId: 'go_back', enabled: true } },
-      { cmd: 'set_menu_item_enabled', args: { itemId: 'go_forward', enabled: false } },
+      { cmd: 'set_menu_item_enabled', args: { itemId: GO_BACK_MENU_ID, enabled: true } },
+      { cmd: 'set_menu_item_enabled', args: { itemId: GO_FORWARD_MENU_ID, enabled: false } },
     ])
     expect(logs.messages('warn', 'platformBridge')).toEqual([])
   })

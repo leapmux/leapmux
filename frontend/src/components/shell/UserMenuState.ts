@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import { useNavigate, useSearchParams } from '@solidjs/router'
 import { createEffect, createSignal, onCleanup, untrack } from 'solid-js'
 import { showWarnToast } from '~/components/common/Toast'
+import { topmostModalDialog } from '~/components/common/toastLayer'
 import { DEFAULT_NAV_GROUP_ID } from '~/components/settings/navGroups'
 import { OPEN_DIALOG_SELECTOR } from '~/lib/textInputBehavior'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
@@ -182,10 +183,18 @@ export function showPreferencesDialog(): string | null {
   return address()?.category() ?? null
 }
 
-/** Whether the Preferences dialog is open and is the topmost open dialog in DOM order. */
+/** Whether the Preferences dialog is open and is the topmost open dialog. */
 export function isPreferencesTopmostDialog(): boolean {
   if (showPreferencesDialog() === null || typeof document === 'undefined')
     return false
+  // Any non-native ARIA dialog (such as mobile TabSheet) opened above Preferences blocks dismissal.
+  if (document.querySelector('[role="dialog"]:not(dialog), [role="alertdialog"]:not(dialog)') !== null)
+    return false
+  // Prefer toastLayer's open-order modal stack (mirrors browser top-layer order across arbitrary DOM positions).
+  const trackedTopmost = topmostModalDialog()
+  if (trackedTopmost !== undefined)
+    return trackedTopmost.matches('[data-testid="preferences-dialog"]')
+  // Fallback when dialogs were mounted without hostToasts (e.g. lightweight DOM tests).
   const openDialogs = document.querySelectorAll(OPEN_DIALOG_SELECTOR)
   const topmost = openDialogs.length > 0
     ? openDialogs[openDialogs.length - 1]

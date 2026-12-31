@@ -74,7 +74,7 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
 
   // Global navigation history
   // First entry for each command is a platform-neutral empty-key template so
-  // user overrides inherit `!dialogOpen`. Never gate on canGoBack/canGoForward:
+  // user overrides inherit `!dialogOpen`. Never restrict on canGoBack/canGoForward:
   // an unresolved chord would skip preventDefault() and let the host browser leave `/`.
   { key: '', command: 'app.goBack', when: '!dialogOpen' },
   { key: '$mod+BracketLeft', command: 'app.goBack', when: 'platform == "mac" && !dialogOpen' },

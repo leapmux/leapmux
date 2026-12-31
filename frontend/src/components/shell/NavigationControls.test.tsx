@@ -265,4 +265,32 @@ describe('NavigationControls', () => {
     setBackLabel(undefined)
     expectHoverTooltip(backBtn, shortcutHint('Go Back', 'app.goBack'))
   })
+
+  it('skips reading entries and building menu rows while the history popover is closed', () => {
+    const entries = vi.fn((): ResolvedNavigationHistoryList => ({
+      forward: [],
+      current: makeItem('c1', 'auth.go', 'current'),
+      back: [makeItem('b1', 'README.md', 'back')],
+    }))
+
+    render(() => (
+      <NavigationControls
+        canGoBack={() => true}
+        canGoForward={() => false}
+        backLabel={() => 'README.md'}
+        forwardLabel={() => undefined}
+        onBack={vi.fn()}
+        onForward={vi.fn()}
+        entries={entries}
+        onJumpToVisit={vi.fn()}
+      />
+    ))
+
+    expect(entries).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('nav-history-item')).toBeNull()
+
+    fireEvent.contextMenu(screen.getByTestId('nav-back-button'))
+    expect(entries).toHaveBeenCalled()
+    expect(screen.getByTestId('nav-history-item')).toBeTruthy()
+  })
 })

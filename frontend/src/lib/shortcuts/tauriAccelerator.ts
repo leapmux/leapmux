@@ -1,7 +1,7 @@
 import type { ContextValue, Keybinding } from './types'
 import { isTauriApp, setMenuItemAccelerator } from '~/api/platformBridge'
-import { canSatisfyWhen, getContext } from './context'
-import { FUNCTION_KEY_RE } from './keybindings'
+import { canSatisfyWhen } from './context'
+import { FUNCTION_KEY_RE, getStaticShortcutContext } from './keybindings'
 import { getPlatform } from './platform'
 
 const MODIFIER_MAP: Record<string, string> = {
@@ -101,10 +101,7 @@ export function tinykeysToTauriAccelerator(key: string): string | undefined {
 export function getPrimaryBindingForCommand(
   bindings: readonly Keybinding[],
   commandId: string,
-  fixedContext: Readonly<Record<string, ContextValue>> = {
-    platform: getContext('platform') ?? getPlatform(),
-    isDesktop: Boolean(getContext('isDesktop')),
-  },
+  fixedContext: Readonly<Record<string, ContextValue>> = getStaticShortcutContext(),
 ): string | undefined {
   return bindings.find(binding =>
     binding.command === commandId

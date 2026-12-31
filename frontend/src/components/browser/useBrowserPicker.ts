@@ -44,8 +44,8 @@ export interface BrowserPickerController {
 
 /**
  * Owns a Browser pane's element picker lifecycle (`SetBrowserPicker`),
- * capture-phase Escape cancellation, focused-pane shortcut registration, and
- * pick popover state + delivery (`sendAgentInput`).
+ * capture-phase Escape cancellation, and pick popover state + delivery
+ * (`sendAgentInput`).
  */
 export function useBrowserPicker(opts: UseBrowserPickerOptions): BrowserPickerController {
   const [pickerBusy, setPickerBusy] = createSignal(false)

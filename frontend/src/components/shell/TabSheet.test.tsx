@@ -103,8 +103,8 @@ describe('TabSheet', () => {
 
   it('renders header Back and Forward arrows when navigation is provided and closes sheet before navigating', () => {
     const onClose = vi.fn()
-    const onGoBack = vi.fn()
-    const onGoForward = vi.fn()
+    const onBack = vi.fn()
+    const onForward = vi.fn()
 
     render(() => (
       <TabSheet
@@ -114,8 +114,8 @@ describe('TabSheet', () => {
         navigation={{
           canGoBack: () => true,
           canGoForward: () => false,
-          onGoBack,
-          onGoForward,
+          onBack,
+          onForward,
         }}
       >
         <button type="button" role="tab" aria-selected="true">Alpha</button>
@@ -129,6 +129,6 @@ describe('TabSheet', () => {
 
     fireEvent.click(back)
     expect(onClose).toHaveBeenCalledTimes(1)
-    expect(onGoBack).toHaveBeenCalledTimes(1)
+    expect(onBack).toHaveBeenCalledTimes(1)
   })
 })

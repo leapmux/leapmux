@@ -24,6 +24,13 @@ export interface UseTabDeepLinkOptions {
  * tab, and clears `tab` from the query string with `replace: true`.
  */
 export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
+  const revealAndClear = (tab: Tab) => {
+    untrack(() => batch(() => {
+      opts.revealTab(tab)
+      opts.clearTabParam()
+    }))
+  }
+
   createEffect(() => {
     const raw = opts.tabId()
     if (raw === undefined || !opts.ready())
@@ -37,10 +44,7 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
 
     const existing = opts.findTab(id)
     if (existing) {
-      untrack(() => batch(() => {
-        opts.revealTab(existing)
-        opts.clearTabParam()
-      }))
+      revealAndClear(existing)
       return
     }
 
@@ -66,10 +70,7 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
           targetId = located
         const archivedTab = untrack(() => opts.findTab(targetId))
         if (archivedTab) {
-          untrack(() => batch(() => {
-            opts.revealTab(archivedTab)
-            opts.clearTabParam()
-          }))
+          revealAndClear(archivedTab)
           return
         }
       }
@@ -87,10 +88,7 @@ export function useTabDeepLink(opts: UseTabDeepLinkOptions): void {
             successor = untrack(() => opts.findTab(targetId))
           }
           if (successor) {
-            untrack(() => batch(() => {
-              opts.revealTab(successor)
-              opts.clearTabParam()
-            }))
+            revealAndClear(successor)
             return
           }
         }

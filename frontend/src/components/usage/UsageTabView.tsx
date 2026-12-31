@@ -69,7 +69,7 @@ export interface UsageTabViewProps {
   /** Called when the user switches Usage mode via pills or the Limits jump button. */
   onModeChange?: ((mode: UsageViewMode) => void) | undefined
   /** Register an imperative handle for local history capture and restore. */
-  onRegisterHistoryHandle?: ((handle: UsageHistoryHandle | undefined) => void) | undefined
+  onRegisterHistoryHandle?: ((handle: UsageHistoryHandle) => (() => void) | void) | undefined
 }
 
 const MODE_OPTIONS = [
@@ -164,13 +164,12 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   const initialCustomStart = new Date(initialToday.getFullYear(), initialToday.getMonth(), 1)
 
   const [mode, setMode] = createSignal<UsageViewMode>('overview')
-  let restoringFromHistory = false
   const selectUserMode = (next: UsageViewMode) => {
     if (next === mode())
       return
+    // Notify navigation history before mutating `mode` so departing capture sees the previous mode.
+    props.onModeChange?.(next)
     setMode(next)
-    if (!restoringFromHistory)
-      props.onModeChange?.(next)
   }
 
   createEffect(() => {
@@ -180,17 +179,13 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     const handle: UsageHistoryHandle = {
       capture: () => ({ kind: 'usage', mode: mode() }),
       restore: (sub) => {
-        restoringFromHistory = true
-        try {
-          setMode(sub.mode)
-        }
-        finally {
-          restoringFromHistory = false
-        }
+        setMode(sub.mode)
       },
     }
-    register(handle)
-    onCleanup(() => register(undefined))
+    const unregister = register(handle)
+    onCleanup(() => {
+      unregister?.()
+    })
   })
   const [range, setRange] = createSignal<UsageRangePreset>('30d')
   const [customStart, setCustomStart] = createSignal(formatLocalYmd(initialCustomStart))

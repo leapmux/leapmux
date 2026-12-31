@@ -16,6 +16,7 @@ import {
 import { TabRefIcons } from '~/components/common/EntityRef'
 import { Icon } from '~/components/common/Icon'
 import * as styles from './NavigationControls.css'
+import { formatHistoryItemDetail } from './useNavigationHistory'
 
 const SEARCH_THRESHOLD = 8
 
@@ -28,11 +29,12 @@ export interface NavigationHistoryPopoverProps {
   holdOpen?: boolean | undefined
 }
 
-function formatRowDetail(item: ResolvedNavigationHistoryItem): string | undefined {
-  const parts = [item.workspaceName, item.detail].filter((part): part is string => Boolean(part))
-  return parts.length > 0
-    ? parts.join(' \u00B7 ')
-    : undefined
+export function historyFallbackIcon(kind: ResolvedNavigationHistoryItem['kind']) {
+  if (kind === 'draft')
+    return FilePlus
+  if (kind === 'workspace')
+    return GitBranch
+  return Clock
 }
 
 function matchesQuery(item: ResolvedNavigationHistoryItem, needle: string): boolean {
@@ -45,11 +47,30 @@ function matchesQuery(item: ResolvedNavigationHistoryItem, needle: string): bool
 function renderRowIcon(item: ResolvedNavigationHistoryItem) {
   if (item.tab)
     return <TabRefIcons tab={item.tab} size="xs" />
-  if (item.kind === 'draft')
-    return <span class={styles.rowIcon}><Icon icon={FilePlus} size="xs" /></span>
-  if (item.kind === 'workspace')
-    return <span class={styles.rowIcon}><Icon icon={GitBranch} size="xs" /></span>
-  return <span class={styles.rowIcon}><Icon icon={Clock} size="xs" /></span>
+  return <span class={styles.rowIcon}><Icon icon={historyFallbackIcon(item.kind)} size="xs" /></span>
+}
+
+const HistoryRow: Component<{
+  row: ResolvedNavigationHistoryItem
+  checked: boolean
+  highlight: string | undefined
+  testId: string
+  onSelect: () => void
+}> = (rowProps) => {
+  const detailText = () => formatHistoryItemDetail(rowProps.row)
+  return (
+    <DropdownMenuCheckableItem
+      kind="radio"
+      checked={rowProps.checked}
+      label={rowProps.row.title}
+      leading={renderRowIcon(rowProps.row)}
+      detail={detailText() !== undefined ? () => detailText()! : undefined}
+      highlight={rowProps.highlight}
+      revealClippedLabel
+      data-testid={rowProps.testId}
+      onSelect={rowProps.onSelect}
+    />
+  )
 }
 
 /**
@@ -61,18 +82,27 @@ export const NavigationHistoryPopover: Component<NavigationHistoryPopoverProps> 
 
   const trimmedQuery = createMemo(() => query().trim().toLowerCase())
 
+  const openEntries = createMemo<ResolvedNavigationHistoryList | undefined>(() =>
+    props.open ? props.entries() : undefined,
+  )
+
   const totalItems = createMemo(() => {
-    const list = props.entries()
+    const list = openEntries()
+    if (!list)
+      return 0
     return list.forward.length + (list.current ? 1 : 0) + list.back.length
   })
 
   const filteredForward = createMemo(() => {
+    const list = openEntries()
+    if (!list)
+      return []
     const needle = trimmedQuery()
-    return props.entries().forward.filter(item => matchesQuery(item, needle))
+    return list.forward.filter(item => matchesQuery(item, needle))
   })
 
   const filteredCurrent = createMemo(() => {
-    const current = props.entries().current
+    const current = openEntries()?.current
     if (!current)
       return undefined
     return matchesQuery(current, trimmedQuery())
@@ -81,8 +111,11 @@ export const NavigationHistoryPopover: Component<NavigationHistoryPopoverProps> 
   })
 
   const filteredBack = createMemo(() => {
+    const list = openEntries()
+    if (!list)
+      return []
     const needle = trimmedQuery()
-    return props.entries().back.filter(item => matchesQuery(item, needle))
+    return list.back.filter(item => matchesQuery(item, needle))
   })
 
   const hasVisibleRows = createMemo(() =>
@@ -112,88 +145,69 @@ export const NavigationHistoryPopover: Component<NavigationHistoryPopoverProps> 
       data-testid="nav-history-popover"
       class={styles.popover}
     >
-      <DropdownMenuHeader
-        title="Navigation History"
-        search={totalItems() > SEARCH_THRESHOLD
-          ? {
-              'value': query,
-              'onInput': setQuery,
-              'ariaLabel': 'Filter navigation history',
-              'placeholder': 'Filter history\u2026',
-              'data-testid': 'nav-history-filter',
-            }
-          : undefined}
-      />
-      <DropdownMenuList role="menu" aria-label="Navigation History">
-        <Show
-          when={hasVisibleRows()}
-          fallback={(
-            <DropdownMenuEmpty data-testid="nav-history-empty">
-              {totalItems() === 0
-                ? 'No navigation history'
-                : 'No matching history entries'}
-            </DropdownMenuEmpty>
-          )}
-        >
-          <For each={filteredForward()}>
-            {(row) => {
-              const detailText = () => formatRowDetail(row)
-              return (
-                <DropdownMenuCheckableItem
-                  kind="radio"
+      <Show when={props.open}>
+        <DropdownMenuHeader
+          title="Navigation History"
+          search={totalItems() > SEARCH_THRESHOLD
+            ? {
+                'value': query,
+                'onInput': setQuery,
+                'ariaLabel': 'Filter navigation history',
+                'placeholder': 'Filter history\u2026',
+                'data-testid': 'nav-history-filter',
+              }
+            : undefined}
+        />
+        <DropdownMenuList role="menu" aria-label="Navigation History">
+          <Show
+            when={hasVisibleRows()}
+            fallback={(
+              <DropdownMenuEmpty data-testid="nav-history-empty">
+                {totalItems() === 0
+                  ? 'No navigation history'
+                  : 'No matching history entries'}
+              </DropdownMenuEmpty>
+            )}
+          >
+            <For each={filteredForward()}>
+              {row => (
+                <HistoryRow
+                  row={row}
                   checked={false}
-                  label={row.title}
-                  leading={renderRowIcon(row)}
-                  detail={detailText() !== undefined ? () => detailText()! : undefined}
                   highlight={trimmedQuery() || undefined}
-                  revealClippedLabel
-                  data-testid="nav-history-item"
+                  testId="nav-history-item"
                   onSelect={() => handleSelectVisit(row.visitId)}
                 />
-              )
-            }}
-          </For>
-          <Show when={filteredForward().length > 0 && (filteredCurrent() !== undefined || filteredBack().length > 0)}>
-            <DropdownMenuDivider />
-          </Show>
-          <Show when={filteredCurrent()}>
-            {(row) => {
-              const detailText = () => formatRowDetail(row())
-              return (
-                <DropdownMenuCheckableItem
-                  kind="radio"
+              )}
+            </For>
+            <Show when={filteredForward().length > 0 && (filteredCurrent() !== undefined || filteredBack().length > 0)}>
+              <DropdownMenuDivider />
+            </Show>
+            <Show when={filteredCurrent()}>
+              {row => (
+                <HistoryRow
+                  row={row()}
                   checked={true}
-                  label={row().title}
-                  leading={renderRowIcon(row())}
-                  detail={detailText() !== undefined ? () => detailText()! : undefined}
                   highlight={trimmedQuery() || undefined}
-                  revealClippedLabel
-                  data-testid="nav-history-item-current"
+                  testId="nav-history-item-current"
                   onSelect={() => props.onOpenChange(false)}
                 />
-              )
-            }}
-          </Show>
-          <For each={filteredBack()}>
-            {(row) => {
-              const detailText = () => formatRowDetail(row)
-              return (
-                <DropdownMenuCheckableItem
-                  kind="radio"
+              )}
+            </Show>
+            <For each={filteredBack()}>
+              {row => (
+                <HistoryRow
+                  row={row}
                   checked={false}
-                  label={row.title}
-                  leading={renderRowIcon(row)}
-                  detail={detailText() !== undefined ? () => detailText()! : undefined}
                   highlight={trimmedQuery() || undefined}
-                  revealClippedLabel
-                  data-testid="nav-history-item"
+                  testId="nav-history-item"
                   onSelect={() => handleSelectVisit(row.visitId)}
                 />
-              )
-            }}
-          </For>
-        </Show>
-      </DropdownMenuList>
+              )}
+            </For>
+          </Show>
+        </DropdownMenuList>
+      </Show>
     </DropdownMenu>
   )
 }
