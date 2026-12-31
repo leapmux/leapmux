@@ -284,7 +284,7 @@ func copilotBlobAttachments(attachments []*leapmuxv1.Attachment) []map[string]st
 	return blobs
 }
 
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	return a.sendNativeInput(nil, input)
 }
 
@@ -357,11 +357,11 @@ func (a *Agent) reportNativeCompactionError(err error) {
 	})
 }
 
-func (a *Agent) sendNativeInput(expected *string, input agent.Input) (receipt agent.NativeInputReceipt, sendErr error) {
+func (a *Agent) sendNativeInput(expected *string, input agent.Input) (delivery agent.InputDelivery, sendErr error) {
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
 	if a.IsStopped() {
-		return receipt, fmt.Errorf("the Copilot process is stopped")
+		return delivery, fmt.Errorf("the Copilot process is stopped")
 	}
 	if _, _, isSlash := agent.LeadingSlashCommand(input.Text); isSlash {
 		a.ensureCommandsLoaded()
@@ -369,15 +369,15 @@ func (a *Agent) sendNativeInput(expected *string, input agent.Input) (receipt ag
 	a.stateMu.Lock()
 	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
 		a.stateMu.Unlock()
-		return receipt, err
+		return delivery, err
 	}
 	if a.active || a.compactingRevision != 0 {
 		a.stateMu.Unlock()
-		return receipt, agent.ErrAgentBusy
+		return delivery, agent.ErrAgentBusy
 	}
 	if a.sessionID == "" {
 		a.stateMu.Unlock()
-		return receipt, fmt.Errorf("the Copilot session is unavailable")
+		return delivery, fmt.Errorf("the Copilot session is unavailable")
 	}
 	a.active = true
 	a.activityRevision++
@@ -387,14 +387,14 @@ func (a *Agent) sendNativeInput(expected *string, input agent.Input) (receipt ag
 	a.stateMu.Unlock()
 	a.PublishTurnActive()
 	if !fleet {
-		if handled, cmdReceipt, err := a.tryInvokeNativeCommand(sessionID, input, false, revision); handled {
-			return cmdReceipt, err
+		if handled, commandDelivery, err := a.tryInvokeNativeCommand(sessionID, input, false, revision); handled {
+			return commandDelivery, err
 		}
 	}
 	values := copilotSendValues(input)
 	if fleet {
 		delete(values, copilotDisplayPrompt) // The request of a fleet has no such member.
-		return receipt, a.startFleetTurn(values, revision)
+		return agent.InputStartedTurn.WithReceipt(agent.NativeInputReceipt{}, a.startFleetTurn(values, revision))
 	}
 	capture := a.beginNativeReplyCapture(sessionID)
 	defer func() {
@@ -407,15 +407,15 @@ func (a *Agent) sendNativeInput(expected *string, input agent.Input) (receipt ag
 		if _, ok := errors.AsType[*providerkit.JSONRPCResponseError](err); ok {
 			a.rejectNativeInput(revision)
 		}
-		return receipt, providerkit.ClassifyJSONRPCDeliveryError("session.send", err)
+		return delivery, providerkit.ClassifyJSONRPCDeliveryError("session.send", err)
 	}
 	var response struct {
 		MessageID string `json:"messageId"`
 	}
 	if json.Unmarshal(raw, &response) != nil || response.MessageID == "" {
-		return receipt, fmt.Errorf("%w: Copilot omitted the delivered message ID", agent.ErrDeliveryUncertain)
+		return delivery, fmt.Errorf("%w: Copilot omitted the delivered message ID", agent.ErrDeliveryUncertain)
 	}
-	return a.acceptNativeReplyCapture(capture, response.MessageID), nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn, Receipt: a.acceptNativeReplyCapture(capture, response.MessageID)}, nil
 }
 
 // copilotDisplayPrompt is the text of a message that the runtime shows.
@@ -468,8 +468,8 @@ func (a *Agent) SupportsSteering() bool {
 	return a.compactingRevision == 0
 }
 
-// SteerRowAtEcho writes the queue row when Copilot echoes the prompt.
-func (*Agent) SteerRowAtEcho() bool { return true }
+// SteerDisposition writes the queue row when Copilot echoes the prompt.
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd keeps a late steer in Copilot's native queue.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
@@ -481,32 +481,32 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // one already recorded active, and a rejected steer must not read as the turn
 // ending. Contrast sendNativeInput, which owns the idle->active transition
 // and therefore owns the revision it can roll back.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	var receipt agent.NativeInputReceipt
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	var delivery agent.InputDelivery
 	a.sessionMu.RLock()
 	defer a.sessionMu.RUnlock()
 	if a.IsStopped() {
-		return receipt, fmt.Errorf("agent is stopped")
+		return delivery, fmt.Errorf("agent is stopped")
 	}
 	a.stateMu.Lock()
 	sessionID := a.sessionID
 	if sessionID == "" {
 		a.stateMu.Unlock()
-		return receipt, fmt.Errorf("the Copilot session is unavailable")
+		return delivery, fmt.Errorf("the Copilot session is unavailable")
 	}
 	active := a.active
 	compacting := a.compactingRevision != 0
 	a.stateMu.Unlock()
 	if compacting {
-		return receipt, agent.ErrAgentBusy
+		return delivery, agent.ErrAgentBusy
 	}
 	if !active {
-		return receipt, agent.ErrNoActiveTurn
+		return delivery, agent.ErrNoActiveTurn
 	}
 	if _, _, isSlash := agent.LeadingSlashCommand(request.Content); isSlash {
 		a.ensureCommandsLoaded()
-		if handled, cmdReceipt, err := a.tryInvokeNativeCommand(sessionID, request.Input(), true, 0); handled {
-			return cmdReceipt, err
+		if handled, commandDelivery, err := a.tryInvokeNativeCommand(sessionID, request.Input(), true, 0); handled {
+			return commandDelivery, err
 		}
 	}
 	values := copilotSendValues(request.Input())
@@ -523,21 +523,21 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	}()
 	raw, err := a.requestNativeSession("send", values)
 	if err != nil {
-		return receipt, providerkit.ClassifyJSONRPCDeliveryError("session.send", err)
+		return delivery, providerkit.ClassifyJSONRPCDeliveryError("session.send", err)
 	}
 	var response struct {
 		MessageID string `json:"messageId"`
 	}
 	if json.Unmarshal(raw, &response) != nil || response.MessageID == "" {
-		return receipt, fmt.Errorf("%w: Copilot omitted the delivered message ID", agent.ErrDeliveryUncertain)
+		return delivery, fmt.Errorf("%w: Copilot omitted the delivered message ID", agent.ErrDeliveryUncertain)
 	}
 	accepted = true
 	if capture != nil {
 		a.acceptNativeReplyCapture(capture, response.MessageID)
 	}
-	// SteerRowAtEcho is true: return an empty receipt so the input queue holds
+	// Ordinary steers return no native IDs. The queue holds
 	// the row until the echo resolves it with its native receipt.
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 }
 
 // Interrupt aborts the running turn with Copilot's own `session.abort`.
@@ -626,7 +626,7 @@ func (a *Agent) Wait() error {
 	return err
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
 	return a.sendNativeInput(&sessionID, input)
 }
 

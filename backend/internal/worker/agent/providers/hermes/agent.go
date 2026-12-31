@@ -272,13 +272,13 @@ func (a *Agent) checkInputLocked(expected *string) error {
 }
 
 // SendInput starts a turn with one user message.
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, input)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(nil, input))
 }
 
 // SendInputForSession starts a turn when sessionID is still the current session.
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, input)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(&sessionID, input))
 }
 
 func (a *Agent) sendInput(expected *string, input agent.Input) (agent.NativeInputReceipt, error) {
@@ -451,10 +451,10 @@ func (a *Agent) SupportsSteering() bool { return !a.IsStopped() }
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 
 // SteerInput adds a message to the running turn.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	steer, err := a.prepareSteer(request)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	a.opMu.Lock()
 	defer a.opMu.Unlock()
@@ -463,13 +463,13 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if a.stopped {
 		a.mu.Unlock()
 		a.dispatchMu.Unlock()
-		return agent.NativeInputReceipt{}, errAgentStopped
+		return agent.InputDelivery{}, errAgentStopped
 	}
 	turn, sessionID := a.turn, a.sessionID
 	if turn == nil || !a.turnStateLocked().Steerable {
 		a.mu.Unlock()
 		a.dispatchMu.Unlock()
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	generation, admissionID := turn.generation, turn.admissionID
 	// Register the steer before it leaves: the turn can end before the response.
@@ -490,22 +490,22 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	resolve(accepted)
 	a.dispatchMu.Unlock()
 	if accepted {
-		return receipt, nil
+		return agent.InputAdmitted.WithReceipt(receipt, nil)
 	}
 	a.mu.Lock()
 	turn.steers = withoutSteer(turn.steers, request.InputID)
 	a.mu.Unlock()
 	if err == nil {
 		// The turn still ran, and its agent no longer took input.
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	if reason, refused := refusalReason(err); refused {
 		if reason == reasonStaleGeneration {
-			return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+			return agent.InputDelivery{}, agent.ErrNoActiveTurn
 		}
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	return agent.NativeInputReceipt{}, fmt.Errorf("%w: %w", agent.ErrDeliveryUncertain, err)
+	return agent.InputDelivery{}, fmt.Errorf("%w: %w", agent.ErrDeliveryUncertain, err)
 }
 
 func withoutSteer(steers []sentSteer, inputID string) []sentSteer {

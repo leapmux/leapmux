@@ -780,8 +780,8 @@ func (a *Agent) PublishTurnActive() agent.TurnState {
 // queue, which classifies only a plain user message: a control response whose
 // text is "/compact" keeps its kind, reaches this method, and a check here
 // starts a compaction in place of the answer that the agent waits for.
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputWithTracking(nil, input)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputWithTracking(nil, input))
 }
 
 func (a *Agent) sendInputWithTracking(expected *string, message agent.Input) (agent.NativeInputReceipt, error) {
@@ -889,16 +889,16 @@ var _ agent.SessionInputSteerer = (*Agent)(nil)
 // for any active turn, so the capability needs no handshake discovery.
 func (a *Agent) SupportsSteering() bool { return true }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, a.steerInput(nil, request)
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, a.steerInput(nil, request))
 }
 
 // SteerInputForSession delivers the answer to a LeapMux-owned question. The
 // queue owns that answer's row and accepts it at the steer, so this delivery
 // joins no steer ledger: the native echo that later repeats the answer is not
 // news the queue waits for.
-func (a *Agent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, a.steerInput(&sessionID, request)
+func (a *Agent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, a.steerInput(&sessionID, request))
 }
 
 func (a *Agent) steerInput(expected *string, request agent.SteerRequest) error {
@@ -984,8 +984,8 @@ func (a *Agent) steerInput(expected *string, request agent.SteerRequest) error {
 
 var _ agent.SteerEchoReporter = (*Agent)(nil)
 
-// SteerRowAtEcho requests queue rows at the native echo.
-func (a *Agent) SteerRowAtEcho() bool { return true }
+// SteerDisposition requests queue rows at the native echo.
+func (a *Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // turnInputRetainedLocked reports whether the agent retains input for turnID,
 // which a turn retry needs to send the turn again. Call it with a.Mu held.
@@ -1260,6 +1260,6 @@ func codexServiceTierValue(tier string) *string {
 	return nil
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputWithTracking(&sessionID, input)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputWithTracking(&sessionID, input))
 }

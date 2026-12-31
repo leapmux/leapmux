@@ -52,7 +52,7 @@ func TestStoreMarksTheTranscriptOfAnAutomationInput(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, want, steered)
 
-	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{Steering: true})
+	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{})
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, transcript.LandmarkKind)
 	steered, err = store.SteeredInput(t.Context(), "agent-1", "run")

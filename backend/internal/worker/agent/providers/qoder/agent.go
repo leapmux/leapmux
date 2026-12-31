@@ -136,14 +136,14 @@ func (a *Agent) setTurnActive(active bool) {
 
 // SendInput delivers one user message over stdin and returns the identity that
 // Qoder reports in its command lifecycle.
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(nil, input)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputForSession(nil, input))
 }
 
 // SendInputForSession validates the session while constructing the request and
 // returns the identity that Qoder reports in its command lifecycle.
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(&sessionID, input)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputForSession(&sessionID, input))
 }
 
 func (a *Agent) planQoderInput(input agent.Input) (providerkit.PDFInput, any, error) {
@@ -313,35 +313,35 @@ func qoderUserContent(input agent.Input, classified []agent.ClassifiedAttachment
 // The runtime accepts these user frames without capability discovery.
 func (a *Agent) SupportsSteering() bool { return true }
 
-// SteerRowAtEcho puts the input in the transcript when Qoder reads it.
-func (*Agent) SteerRowAtEcho() bool { return true }
+// SteerDisposition puts the input in the transcript when Qoder reads it.
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd keeps a steer pending while another command finishes.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 
 // SteerInput sends one user frame during the active turn, with its attachments.
 // Qoder keeps queued content unchanged and reads it when the queued prompt starts its own turn.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	if a.IsStopped() {
-		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder process is stopped")
+		return agent.InputDelivery{}, fmt.Errorf("the Qoder process is stopped")
 	}
 	plan, userContent, err := a.planQoderInput(request.Input())
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	sessionID, activityRev, err := a.readInputAdmission(nil, true)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	if request.AttemptID != "" && sessionID == "" {
-		return agent.NativeInputReceipt{}, fmt.Errorf("the Qoder session is not initialized")
+		return agent.InputDelivery{}, fmt.Errorf("the Qoder session is not initialized")
 	}
 	if err := plan.Write(); err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	commandID, steer, err := a.prepareQueuedSteer(request, sessionID, activityRev)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	raw, err := marshalUserFrame(userContent, commandID)
 	if err == nil {
@@ -353,9 +353,9 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		a.forgetQueuedSteer(commandID, steer)
 	}
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 }
 
 // Interrupt aborts the running turn with Qoder's own interrupt control request.

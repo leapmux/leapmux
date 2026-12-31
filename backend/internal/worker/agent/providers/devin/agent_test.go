@@ -214,6 +214,6 @@ func TestDevinClearContextDropsTheStateOfTheOutgoingSession(t *testing.T) {
 func TestDevinSteersEveryTurn(t *testing.T) {
 	t.Parallel()
 	a := &Agent{}
-	assert.True(t, a.SteerRowAtEcho())
+	assert.Equal(t, agent.InputPendingEcho, a.SteerDisposition())
 	assert.True(t, a.SteerSurvivesTurnEnd())
 }

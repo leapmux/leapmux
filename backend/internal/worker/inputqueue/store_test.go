@@ -71,7 +71,7 @@ func TestStoreAcceptKeepsTheProviderSteeringStateReportedDuringDispatch(t *testi
 			require.NoError(t, err)
 			assert.False(t, changed)
 			assert.Equal(t, reported.Revision, repeated.Revision)
-			_, accepted, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: !steerable})
+			_, accepted, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: !steerable})
 			require.NoError(t, err)
 			assert.True(t, accepted.ActiveTurn)
 			assert.Equal(t, steerable, accepted.ActiveTurnSteerable)
@@ -191,9 +191,7 @@ func TestStorePrepareSteerForEchoReservesNoSequence(t *testing.T) {
 	require.NoError(t, database.QueryRowContext(t.Context(), `SELECT message_seq_hwm FROM agents WHERE id = ?`, "agent-1").Scan(&sequence))
 	assert.Zero(t, sequence)
 	_, _, err := store.Accept(t.Context(), prepared, DispatchResult{
-		StartsTurn: true,
-		Steering:   true,
-		NativeReceipt: agent.NativeInputReceipt{
+		Receipt: agent.NativeInputReceipt{
 			SessionID: "s1",
 			InputID:   "i1",
 			TurnID:    "t1",
@@ -241,7 +239,7 @@ func TestStoreAcceptRejectsNonDispatchingItemAndNegativeReservedSeq(t *testing.T
 				before, err := store.Snapshot(t.Context(), "agent-1")
 				require.NoError(t, err)
 
-				_, _, err = store.Accept(t.Context(), *prepared, DispatchResult{StartsTurn: true})
+				_, _, err = store.Accept(t.Context(), *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 				assert.ErrorIs(t, err, ErrConflict)
 				after, err := store.Snapshot(t.Context(), "agent-1")
 				require.NoError(t, err)
@@ -267,7 +265,7 @@ func TestStoreAcceptRejectsNonDispatchingItemAndNegativeReservedSeq(t *testing.T
 
 		negative := *prepared
 		negative.ReservedSeq = -1
-		_, _, err = store.Accept(t.Context(), negative, DispatchResult{StartsTurn: true})
+		_, _, err = store.Accept(t.Context(), negative, DispatchResult{Disposition: agent.InputStartedTurn})
 		assert.ErrorIs(t, err, ErrConflict)
 
 		var msgCount int
@@ -830,7 +828,7 @@ func TestStoreAcceptPreservesTheAnswerAndQuestionSource(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
 	transcript, _, err := store.Accept(ctx, *prepared, DispatchResult{
-		StartsTurn: true, TurnSteerable: true, SupplementalContent: []byte(`{"provider":{"title":"Which color should I use?"}}`),
+		Disposition: agent.InputStartedTurn, TurnSteerable: true, SupplementalContent: []byte(`{"provider":{"title":"Which color should I use?"}}`),
 	})
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, transcript.LandmarkKind,
@@ -871,7 +869,7 @@ func TestStorePrepareSteerTakesAQuestionAnswerHead(t *testing.T) {
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	_, err = store.Enqueue(ctx, NewItem{ID: "answer", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER, Text: "Red"})
 	require.NoError(t, err)
@@ -920,7 +918,7 @@ func TestStoreEnqueueRetryRemainsIdempotentAfterAcceptance(t *testing.T) {
 	require.NoError(t, err)
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	var idempotencyKey string
 	require.NoError(t, database.QueryRowContext(ctx,
@@ -985,7 +983,7 @@ func TestStoreTextOnlyRetryTreatsEmptyAndNilAttachmentsAsEqual(t *testing.T) {
 	require.NoError(t, err)
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 
 	snapshot, err := store.Enqueue(ctx, input)
@@ -1011,7 +1009,7 @@ func TestStoreClassifiesCommandsAndRejectsAttachments(t *testing.T) {
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT, snapshot.Items[0].Kind)
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
-	accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, accepted.LandmarkKind)
 	for _, command := range []string{"/clear", "/compact"} {
@@ -1208,7 +1206,7 @@ func TestStoreSteerRejectsOperationHeadAndCompactionTurn(t *testing.T) {
 		require.NoError(t, err)
 		prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 		require.NoError(t, err)
-		_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+		_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 		require.NoError(t, err)
 		_, err = store.Enqueue(ctx, NewItem{ID: "compact", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT, Text: "/compact"})
 		require.NoError(t, err)
@@ -1224,7 +1222,7 @@ func TestStoreSteerRejectsOperationHeadAndCompactionTurn(t *testing.T) {
 		require.NoError(t, err)
 		prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 		require.NoError(t, err)
-		_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+		_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 		require.NoError(t, err)
 		_, err = store.Enqueue(ctx, NewItem{ID: "next", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "next"})
 		require.NoError(t, err)
@@ -1247,7 +1245,7 @@ func TestStoreRequeuedSteerReservesASequenceAfterTheEndedTurn(t *testing.T) {
 	active, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
 	require.NotNil(t, active)
-	_, _, err = store.Accept(ctx, *active, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, _, err = store.Accept(ctx, *active, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	_, err = store.Enqueue(ctx, NewItem{
 		ID: "steer", AgentID: "agent-1", Text: "guide",
@@ -1299,7 +1297,7 @@ func TestStoreReservesPositiveSequenceAndCommitsAfterAcceptance(t *testing.T) {
 	require.NoError(t, database.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE agent_id = 'agent-1'`).Scan(&transcriptCount))
 	assert.Zero(t, transcriptCount)
 
-	transcript, snapshot, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	transcript, snapshot, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	assert.Equal(t, prepared.ReservedSeq, transcript.Seq)
 	assert.Empty(t, snapshot.Items)
@@ -1328,11 +1326,11 @@ func TestStoreAcceptKeepsTheQueueWhenTheNativeTurnConflicts(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, bound)
 	receipt := agent.NativeInputReceipt{SessionID: "session", InputID: "native-input", TurnID: "unrelated-turn"}
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, NativeReceipt: receipt})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, Receipt: receipt})
 	require.ErrorContains(t, err, "another native turn")
 
 	receipt.TurnID = "owned-turn"
-	row, snapshot, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, NativeReceipt: receipt})
+	row, snapshot, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, Receipt: receipt})
 	require.NoError(t, err)
 	assert.Equal(t, prepared.ReservedSeq, row.Seq)
 	assert.Empty(t, snapshot.Items)
@@ -1358,7 +1356,7 @@ func TestStoreAcceptTakesWriteIntentBeforeItsReads(t *testing.T) {
 		_, writeErr := competingConn.ExecContext(ctx, `UPDATE agents SET message_seq_hwm = message_seq_hwm + 1 WHERE id = ?`, "agent-1")
 		competingErrors = append(competingErrors, writeErr)
 	}
-	transcript, snapshot, acceptErr := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+	transcript, snapshot, acceptErr := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 	require.NotEmpty(t, competingErrors, "a second writer must try to enter before Accept writes")
 	for _, competingErr := range competingErrors {
 		var sqliteErr *sqlite.Error
@@ -1389,7 +1387,7 @@ func TestStoreAcceptRollsBackWhenItsContextIsCanceled(t *testing.T) {
 	require.True(t, found)
 	store.beforeAcceptWrite = cancel
 
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 	require.ErrorIs(t, err, context.Canceled)
 	// The cancellation rollback can own the transaction after Accept returns.
 	// The sole connection becomes available only after that rollback finishes.
@@ -1425,7 +1423,7 @@ func TestStoreAcceptRollsBackAfterADeferredCommitFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
 
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 	require.ErrorContains(t, err, "FOREIGN KEY constraint failed")
 	assert.Zero(t, database.Stats().InUse, "Accept must release its transaction connection")
 	var transcriptCount, queuedCount int
@@ -1582,7 +1580,7 @@ func TestStoreAcceptRejectsAChangedReservedSequence(t *testing.T) {
 	require.NotNil(t, prepared)
 	prepared.ReservedSeq++
 
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 	require.ErrorIs(t, err, ErrConflict)
 	assert.Zero(t, database.Stats().InUse)
 	var transcriptCount int
@@ -1602,7 +1600,7 @@ func TestStoreAcceptRejectsAMissingPreparedItem(t *testing.T) {
 	_, err = database.ExecContext(ctx, `DELETE FROM agent_input_queue_items WHERE agent_id = ? AND id = ?`, "agent-1", "one")
 	require.NoError(t, err)
 
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 	require.ErrorIs(t, err, ErrConflict)
 	assert.Zero(t, database.Stats().InUse)
 	var transcriptCount int
@@ -1637,7 +1635,7 @@ func TestStoreRecoveryDistinguishesUncertainAndInterrupted(t *testing.T) {
 	require.NoError(t, err)
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	_, err = store.SetPaused(ctx, "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL)
 	require.NoError(t, err)
@@ -1928,7 +1926,7 @@ func TestStoreAcceptReportsTheSpanColumn(t *testing.T) {
 	require.NoError(t, err)
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
-	transcript, _, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	transcript, _, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	assert.Equal(t, `[{"color":2}]`, transcript.SpanLines)
 }
@@ -2010,7 +2008,7 @@ func TestStoreSnapshotAnswersTheSteerPrecondition(t *testing.T) {
 
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
-	_, active, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, active, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	require.Len(t, active.Items, 1)
 	assert.True(t, active.Items[0].CanSteer)
@@ -2025,7 +2023,7 @@ func TestStoreSnapshotAnswersTheSteerPrecondition(t *testing.T) {
 	clearPrepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
 	require.NotNil(t, clearPrepared)
-	_, clearing, err := store.Accept(ctx, *clearPrepared, DispatchResult{StartsTurn: true})
+	_, clearing, err := store.Accept(ctx, *clearPrepared, DispatchResult{Disposition: agent.InputStartedTurn})
 	require.NoError(t, err)
 	require.NotEmpty(t, clearing.Items)
 	assert.False(t, clearing.Items[0].CanSteer, "a clear is not a regular turn")
@@ -2054,7 +2052,7 @@ func TestStoreAcceptKeepsTheRevisionMovingWhenTheTurnEndedMidDispatch(t *testing
 	require.NoError(t, err)
 	require.True(t, changed, "the dispatch opened a turn, so the clear moves the state")
 
-	_, snapshot, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, snapshot, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	assert.False(t, snapshot.ActiveTurn, "a turn that ended inside the dispatch is not restored")
 	assert.Empty(t, snapshot.Items, "the item still left the queue")
@@ -2267,7 +2265,7 @@ func TestStoreAbandonUnownedTurnKeepsTheTurnADispatchOwns(t *testing.T) {
 	assert.False(t, changed, "the dispatch owns this turn")
 	assert.True(t, snapshot.ActiveTurn)
 
-	_, accepted, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
+	_, accepted, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn, TurnSteerable: true})
 	require.NoError(t, err)
 	assert.True(t, accepted.ActiveTurn, "the dispatched turn survives the boundary")
 	assert.True(t, accepted.ActiveTurnSteerable)
@@ -3310,7 +3308,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 			// Simulate provider ending turn before Accept so active_input_id no longer matches.
 			_, _, err = store.TurnEnded(ctx, "agent-1", false)
 			require.NoError(t, err)
-			_, snap, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+			_, snap, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 			require.NoError(t, err)
 			assert.Empty(t, snap.BypassBackgroundWorkInputID)
 		})
@@ -4532,7 +4530,7 @@ func TestStoreSpanLinesSnapshotHooks(t *testing.T) {
 		prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 		require.NoError(t, err)
 		require.NotNil(t, prepared)
-		accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+		accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 		require.NoError(t, err)
 		assert.Equal(t, "[]", accepted.SpanLines)
 		assert.Equal(t, "[]", readMessageSpanLines(t, database, "in-nil"))
@@ -4558,7 +4556,7 @@ func TestStoreSpanLinesSnapshotHooks(t *testing.T) {
 
 		// Change live spans before Accept; Accept preserves reservation-time s0.
 		current = `[{"span_id":"s1","color":2,"type":"active"}]`
-		accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+		accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 		require.NoError(t, err)
 		assert.Equal(t, `[{"span_id":"s0","color":1,"type":"active"}]`, accepted.SpanLines)
 		assert.Equal(t, `[{"span_id":"s0","color":1,"type":"active"}]`, readMessageSpanLines(t, database, "in-keep"))
@@ -4589,7 +4587,7 @@ func TestStoreSpanLinesSnapshotHooks(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, reserved2.NeedsContextPreparation)
 		assert.Positive(t, reserved2.ReservedSeq)
-		accepted2, _, err := store.Accept(ctx, reserved2, DispatchResult{StartsTurn: true})
+		accepted2, _, err := store.Accept(ctx, reserved2, DispatchResult{Disposition: agent.InputStartedTurn})
 		require.NoError(t, err)
 		assert.Equal(t, "[]", accepted2.SpanLines)
 		assert.Equal(t, "[]", readMessageSpanLines(t, database, "in-plan"))
@@ -4889,7 +4887,7 @@ func TestStoreRecordsSynchronousCommandOutcome(t *testing.T) {
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
-	_, snap, err := store.Accept(ctx, *prepared, DispatchResult{NativeReceipt: agent.NativeInputReceipt{SessionID: "s", InputID: "i", CompletedWithoutTurn: true}})
+	_, snap, err := store.Accept(ctx, *prepared, DispatchResult{Disposition: agent.InputCompleted, Receipt: agent.NativeInputReceipt{SessionID: "s", InputID: "i"}})
 	require.NoError(t, err)
 	assert.False(t, snap.ActiveTurn)
 	state, err := gendb.New(database).GetInputReplyState(ctx, gendb.GetInputReplyStateParams{AgentID: "agent-1", InputID: "one", UserSource: leapmuxv1.MessageSource_MESSAGE_SOURCE_USER})

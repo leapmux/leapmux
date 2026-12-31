@@ -73,14 +73,14 @@ var _ agent.ContextCompactor = (*Agent)(nil)
 //
 // A steer that reaches an idle session is not lost: Grok runs it as a turn of
 // its own, which the queue notification then reports as an agent turn.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	content, attachments := providerkit.JoinInertMemory(request.Input(), memory.AnyReference), request.Attachments
 	if !a.PromptActive() {
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	text, images, err := grokSteerContent(content, agent.ClassifyAttachments(attachments))
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	var receipt agent.NativeInputReceipt
 	err = a.WithSessionID(func(sessionID string) error {
@@ -112,9 +112,9 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		return nil
 	})
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	return receipt, nil
+	return agent.InputAdmitted.WithReceipt(receipt, nil)
 }
 
 // retireUnprovedGrokSteer states that LeapMux cannot prove which reply answers

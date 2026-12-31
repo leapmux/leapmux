@@ -2143,9 +2143,9 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 			rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
 				return nil, false, "detached prompt refused"
 			})
-			receipt, err := rig.agent.SendInput(agent.Input{Text: "hello"})
+			delivery, err := rig.agent.SendInput(agent.Input{Text: "hello"})
 			require.NoError(t, err)
-			assert.Empty(t, receipt)
+			assert.Empty(t, delivery.Receipt)
 			require.Eventually(t, func() bool {
 				active, published := sink.LastTurnActive()
 				return published && !active && len(sink.LeapMuxNotifications()) == 1
@@ -2162,9 +2162,9 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 			rig.setResponder(func(piRecordedRequest) (json.RawMessage, bool, string) {
 				return json.RawMessage(`{"disposition":"handled"}`), true, ""
 			})
-			receipt, err := rig.agent.SendInput(agent.Input{Text: "handled"})
+			delivery, err := rig.agent.SendInput(agent.Input{Text: "handled"})
 			require.NoError(t, err)
-			assert.Empty(t, receipt)
+			assert.Empty(t, delivery.Receipt)
 			require.Eventually(t, func() bool {
 				active, published := sink.LastTurnActive()
 				return published && !active
@@ -2185,9 +2185,9 @@ func TestPiPrepareInputEdgeCases(t *testing.T) {
 					}
 					return json.RawMessage(`{}`), true, ""
 				})
-				receipt, err := rig.agent.SendInput(agent.Input{Text: "detached " + disposition})
+				delivery, err := rig.agent.SendInput(agent.Input{Text: "detached " + disposition})
 				require.NoError(t, err)
-				assert.Empty(t, receipt)
+				assert.Empty(t, delivery.Receipt)
 				// A synchronous sentinel over the same pipe guarantees the prompt response was delivered.
 				_, err = rig.agent.sendPiCommand(CommandGetState, nil, time.Second)
 				require.NoError(t, err)
@@ -2432,7 +2432,7 @@ func TestPDFPathDelivery(t *testing.T) {
 					return json.RawMessage(`{"disposition":"started"}`), true, ""
 				})
 				send := func(text string, files []*leapmuxv1.Attachment) error {
-					var receipt agent.NativeInputReceipt
+					var receipt agent.InputDelivery
 					var err error
 					if entry == "send" {
 						receipt, err = a.SendInputForSession("session", agent.Input{Text: text, Attachments: files})
@@ -2539,9 +2539,9 @@ func TestPDFSteerRequiresOriginalTurn(t *testing.T) {
 						a.HandleOutput([]byte(`{"type":"agent_start"}`))
 					}
 				}))
-				receipt, err := a.SteerInput(request)
+				delivery, err := a.SteerInput(request)
 				assert.ErrorIs(t, err, agent.ErrNoActiveTurn)
-				assert.Empty(t, receipt)
+				assert.Empty(t, delivery.Receipt)
 				assert.NotContains(t, piRequestTypes(rig.requests()), CommandPrompt)
 				a.Mu.Lock()
 				assert.Empty(t, a.identifiedSteers)
@@ -2564,9 +2564,9 @@ func TestPDFSendRequiresUnchangedTurn(t *testing.T) {
 		a.HandleOutput([]byte(`{"type":"agent_start"}`))
 		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 	}))
-	receipt, err := a.SendInput(agent.Input{Text: "", Attachments: pdf})
+	delivery, err := a.SendInput(agent.Input{Text: "", Attachments: pdf})
 	assert.ErrorIs(t, err, agent.ErrAgentBusy)
-	assert.Empty(t, receipt)
+	assert.Empty(t, delivery.Receipt)
 	assert.NotContains(t, piRequestTypes(rig.requests()), CommandPrompt)
 }
 

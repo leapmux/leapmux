@@ -40,22 +40,22 @@ func (a *Agent) ActiveChildTurnState(childKey string) agent.TurnState {
 }
 
 // SendChildInput starts a child round, or requires an explicit steer during a running round.
-func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	receipt, err := a.sendChildInput(childKey, agent.SteerRequest{
 		InputID: input.InputID, Content: input.Content, Attachments: input.Attachments,
 	}, false)
-	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
+	return agent.InputStartedTurn.WithReceipt(receipt, err)
 }
 
 // SteerChildInput delivers input to the child's current native round.
-func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	_, err := a.sendChildInput(childKey, request, true)
-	return agent.NativeInputReceipt{}, err
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
 // ChildSteerPolicy holds a submitted steer until its echo, including across a yield.
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 
 func (a *Agent) inputChildLocked(key string, steer bool) (*subagentState, error) {

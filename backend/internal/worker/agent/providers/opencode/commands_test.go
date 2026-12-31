@@ -79,12 +79,12 @@ func TestOpenCodeCommandRouteSyncCompletionSteerAndAttachmentGuards(t *testing.T
 	require.NoError(t, err)
 
 	// Synchronous command (activeSessions returns idle) completes without turn and checks /command before JoinMemory.
-	receipt, err := runtime.SendInput(agent.Input{
+	delivery, err := runtime.SendInput(agent.Input{
 		Text:   "/review main",
 		Memory: "<leapmux-memory>fact</leapmux-memory>",
 	})
 	require.NoError(t, err)
-	assert.True(t, receipt.CompletedWithoutTurn)
+	assert.Equal(t, agent.InputCompleted, delivery.Disposition)
 	assert.Equal(t, int32(1), commandCalled.Load())
 	assert.Equal(t, "review", lastCmd.Name)
 	assert.Contains(t, lastCmd.Text, "main")
@@ -112,7 +112,7 @@ func TestOpenCodeCommandRouteSyncCompletionSteerAndAttachmentGuards(t *testing.T
 	assert.ErrorIs(t, err, agent.ErrSteeringUnsupported)
 }
 
-func TestOpenCodeCommandActivityVersionAdvanceSkipsCompletedWithoutTurn(t *testing.T) {
+func TestOpenCodeCommandActivityVersionAdvanceKeepsTurn(t *testing.T) {
 	t.Parallel()
 
 	var runtime *openCodeSessionRuntime
@@ -153,10 +153,10 @@ func TestOpenCodeCommandActivityVersionAdvanceSkipsCompletedWithoutTurn(t *testi
 	)
 	require.NoError(t, err)
 
-	receipt, err := runtime.SendInput(agent.Input{Text: "/review main"})
+	delivery, err := runtime.SendInput(agent.Input{Text: "/review main"})
 	require.NoError(t, err)
-	assert.False(t, receipt.CompletedWithoutTurn, "must not report CompletedWithoutTurn after activityVersion advanced")
-	assert.Empty(t, receipt.InputID, "a command with no native receipt must use transcript tracking")
+	assert.Equal(t, agent.InputStartedTurn, delivery.Disposition, "a concurrent activity update must keep the turn active")
+	assert.Empty(t, delivery.Receipt.InputID, "a command with no native receipt must use transcript tracking")
 	assert.Equal(t, []bool{true}, sink.TurnActiveCalls, "must not publish an extra idle transition when cleared is false")
 }
 
@@ -380,7 +380,7 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 				_, _ = w.Write([]byte(`{"data":[{"name":"lint","description":"Run linter","source":"project"}]}`))
 			case r.Method == http.MethodGet && r.URL.Path == "/api/skill":
 				w.WriteHeader(http.StatusNotFound)
-			case r.Method == http.MethodPost && r.URL.Path == "/api/session/ses_1/command":
+			case r.Method == http.MethodPost && (r.URL.Path == "/api/session/ses_1/command" || r.URL.Path == "/api/session/child/command"):
 				w.WriteHeader(http.StatusNoContent)
 			case r.Method == http.MethodGet && r.URL.Path == "/api/session/active":
 				_, _ = w.Write([]byte(`{"data":{}}`))
@@ -403,9 +403,20 @@ func TestOpenCodeAgentLiveCommandsRefreshNotifyUnlockAnd404Tolerance(t *testing.
 		a.runs["ses_1"] = run
 		a.Mu.Unlock()
 
-		receipt, err := a.SendInput(agent.Input{Text: "/lint"})
+		delivery, err := a.SendInput(agent.Input{Text: "/lint"})
 		require.NoError(t, err)
-		assert.True(t, receipt.CompletedWithoutTurn)
+		assert.Equal(t, agent.InputCompleted, delivery.Disposition)
+
+		child, err := a.newRun(openCodeSessionInfo{ID: "child", ParentID: "ses_1"}, a.sink)
+		require.NoError(t, err)
+		a.Mu.Lock()
+		a.runs["child"] = child
+		a.Mu.Unlock()
+		childResult, err := a.SendChildInput("child", agent.ChildInput{InputID: "cmd", Content: "/lint"})
+		require.NoError(t, err)
+		assert.Equal(t, agent.InputCompleted, childResult.Disposition)
+		assert.Equal(t, "child", childResult.Receipt.SessionID)
+		assert.NotEmpty(t, childResult.Receipt.InputID)
 
 		live, ready, rev := a.LiveCommands(context.Background())
 		require.True(t, ready)

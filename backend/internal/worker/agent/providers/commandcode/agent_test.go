@@ -119,14 +119,16 @@ func TestSteerInputConfirmsNativeDelivery(t *testing.T) {
 		return agenttest.RPCReply{Result: json.RawMessage(`{"turnId":"turn_1","queued":1}`)}
 	})
 	a.turnID = "turn_1"
-	require.NoError(t, agenttest.SteerInput(a, agent.SteerRequest{Content: "native steer"}))
+	delivery, err := a.SteerInput(testCommandCodeSteer(1, "native steer"))
+	require.NoError(t, err)
+	assert.Equal(t, agent.InputDelivery{Disposition: agent.InputPendingEcho}, delivery)
 }
 
 func TestSteerDeclaresRowAtEchoWithoutSurvival(t *testing.T) {
 	a, _ := testAgent(t)
 	reporter, ok := any(a).(agent.SteerEchoReporter)
 	require.True(t, ok)
-	assert.True(t, reporter.SteerRowAtEcho())
+	assert.Equal(t, agent.InputPendingEcho, reporter.SteerDisposition())
 	survivor, ok := any(a).(agent.SteerSurvivor)
 	require.True(t, ok)
 	assert.False(t, survivor.SteerSurvivesTurnEnd())
@@ -324,7 +326,7 @@ func TestCommandCodeUntrackedSteerSkipsResolutionAndBoundaryWhileTrackingQueueCo
 		feedMethod(t, a, contracts.CommandCodeMethodTurnCompleted, map[string]any{"turnId": "turn_1", "stopReason": "end_turn"})
 		queued = 0
 		a.finishedTurns = nil
-		receipt, err := a.SendInput(agent.Input{Text: "Initial prompt."})
+		delivery, err := a.SendInput(agent.Input{Text: "Initial prompt."})
 		require.NoError(t, err)
 		feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 
@@ -339,7 +341,7 @@ func TestCommandCodeUntrackedSteerSkipsResolutionAndBoundaryWhileTrackingQueueCo
 		turns := sink.NativeReplyTurns()
 		require.Len(t, turns, 1)
 		assert.Equal(t, []agent.NativeReplyBoundary{
-			{InputID: receipt.InputID, AfterOrdinal: 1},
+			{InputID: delivery.Receipt.InputID, AfterOrdinal: 1},
 			{InputID: "steer:attempt-2", AfterOrdinal: 1},
 		}, turns[0].Inputs)
 	})

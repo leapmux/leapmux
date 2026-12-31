@@ -163,10 +163,10 @@ func TestMuseInputReceiptRetainsATurnThatCompletedBeforeTheAcknowledgment(t *tes
 		require.NoError(t, err)
 		return agenttest.RPCReply{Result: result}
 	}})
-	receipt, err := a.SendInput(agent.Input{Text: "guide"})
+	delivery, err := a.SendInput(agent.Input{Text: "guide"})
 	require.NoError(t, err)
 	require.NotEmpty(t, commandID)
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: "session", InputID: commandID, TurnID: turnID}, receipt)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: "session", InputID: commandID, TurnID: turnID}, delivery.Receipt)
 	assert.False(t, a.PublishTurnActive().Active, "a late acknowledgment leaves the completed turn idle")
 	rows := sink.Messages()
 	require.Len(t, rows, 2)
@@ -359,9 +359,9 @@ func TestMuseSteerReturnsNilWhenEchoPrecedesRPCFailure(t *testing.T) {
 				}
 				return tc.reply
 			}})
-			receipt, err := a.SteerInput(agent.SteerRequest{Content: "Update.", InputID: "input", AttemptID: "attempt"})
+			delivery, err := a.SteerInput(agent.SteerRequest{Content: "Update.", InputID: "input", AttemptID: "attempt"})
 			require.NoError(t, err)
-			assert.Empty(t, receipt)
+			assert.Empty(t, delivery.Receipt)
 			assert.Empty(t, a.inFlightSteers)
 			require.Equal(t, []agent.SteerResolution{{
 				InputID: "input", AttemptID: "attempt", Outcome: agent.SteerOutcomeEchoed,
@@ -445,11 +445,11 @@ func TestPDFPathDelivery(t *testing.T) {
 					require.Empty(t, sink.NativeReplyRetirements())
 					require.Empty(t, sink.SteerResolutions())
 				}
-				receipt, err := a.SendInputForSession("old", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
+				delivery, err := a.SendInputForSession("old", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{agenttest.PDFAttachment()}})
 				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
-				checkRefusal(receipt)
+				checkRefusal(delivery.Receipt)
 				agenttest.PDFDispatch(t, a.opts.WorkingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
-					var receipt agent.NativeInputReceipt
+					var receipt agent.InputDelivery
 					var err error
 					if steer {
 						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
@@ -457,7 +457,7 @@ func TestPDFPathDelivery(t *testing.T) {
 						receipt, err = a.SendInputForSession("session", agent.Input{Text: text, Attachments: files})
 					}
 					if err != nil {
-						checkRefusal(receipt)
+						checkRefusal(receipt.Receipt)
 					}
 					return err
 				})

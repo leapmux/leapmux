@@ -265,8 +265,8 @@ func (a *Agent) applyPiSessionIdentityLocked(sessionID, sessionFile string) piSe
 
 // SendInput starts a regular Pi prompt. SteerInput sends explicit guidance
 // with streamingBehavior:"steer" during an active turn.
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(nil, input, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputForSession(nil, input, nil))
 }
 
 // Agent steers. Manager.SupportsSteering answers false, with no build error, for a
@@ -276,7 +276,7 @@ var _ agent.InputSteerer = (*Agent)(nil)
 var _ agent.SteerEchoReporter = (*Agent)(nil)
 var _ agent.SteerSurvivor = (*Agent)(nil)
 
-func (*Agent) SteerRowAtEcho() bool { return true }
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 
@@ -285,9 +285,9 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // handshake discovery.
 func (a *Agent) SupportsSteering() bool { return true }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	_, err := a.sendInputForSession(nil, request.Input(), &request)
-	return agent.NativeInputReceipt{}, err
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
 type piInputDispatch struct {
@@ -689,6 +689,6 @@ func (a *Agent) restateSelection(selected piSettingsValues) {
 	}
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInputForSession(&sessionID, input, nil)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInputForSession(&sessionID, input, nil))
 }

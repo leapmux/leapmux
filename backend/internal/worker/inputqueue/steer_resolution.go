@@ -62,7 +62,7 @@ func (s *Store) resolveSteer(ctx context.Context, agentID string, report agent.S
 	if report.Outcome == agent.SteerOutcomeEchoed {
 		spanLines := s.snapshotSpanLines(agentID)
 		result.accepted, err = acceptEchoedSteer(ctx, q.tx, agentID, report.InputID, spanLines, DispatchResult{
-			NativeReceipt: report.Receipt,
+			Receipt: report.Receipt,
 		}, &q.staged)
 		if err != nil {
 			return resolvedSteer{}, err

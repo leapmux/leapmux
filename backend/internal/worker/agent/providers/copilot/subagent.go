@@ -531,29 +531,29 @@ func (a *Agent) InterruptChild(childKey string, _ agent.StopContext) error {
 // it in its next turn. A running background subagent answers busy, and the
 // queue steers the message (SteerChildInput). A foreground subagent and an
 // ended one take no message.
-func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	state, known := a.childState(childKey)
 	switch {
 	case !known:
-		return agent.ChildInputResult{StartsTurn: true}, errCopilotSubagentEnded
+		return agent.InputDelivery{}, errCopilotSubagentEnded
 	case !state.background:
-		return agent.ChildInputResult{StartsTurn: true}, errCopilotForegroundSubagent
+		return agent.InputDelivery{}, errCopilotForegroundSubagent
 	case !state.idle:
-		return agent.ChildInputResult{StartsTurn: true}, agent.ErrAgentBusy
+		return agent.InputDelivery{}, agent.ErrAgentBusy
 	}
 	receipt, err := a.sendChildMessage(childKey, state, input.Content, input.Attachments, false, nil)
-	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
+	return agent.InputStartedTurn.WithReceipt(receipt, err)
 }
 
 // SteerChildInput sends a keyed steer to a running background subagent
 // and resolves the queue row once Copilot echoes that client message.
-func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	state, known := a.childState(childKey)
 	switch {
 	case !known || state.idle:
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	case !state.background:
-		return agent.NativeInputReceipt{}, errCopilotForegroundSubagent
+		return agent.InputDelivery{}, errCopilotForegroundSubagent
 	}
 	var steer *copilotQueuedSteer
 	if request.InputID != "" && request.AttemptID != "" {
@@ -565,14 +565,14 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 		}
 	}
 	_, err := a.sendChildMessage(childKey, state, request.Content, request.Attachments, true, steer)
-	return agent.NativeInputReceipt{}, err
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
 // ChildSteerPolicy holds the steer row until echo and keeps a steered
 // background-child message pending when the child finishes its running turn
 // while delivery is in flight: Copilot wakes the idle child to read it.
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 
 // ActiveChildTurnState reports the running turn of a subagent. Only a

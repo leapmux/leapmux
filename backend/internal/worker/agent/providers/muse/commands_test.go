@@ -123,9 +123,9 @@ func TestMuseSendInputSkillWireRoutingLazyLoadErrorAndPassThrough(t *testing.T) 
 		assert.False(t, readyBefore)
 
 		// First SendInput with /review triggers ensureSkillsLoaded() and routes as native skill item.
-		receipt, err := a.SendInput(agent.Input{Text: "/review pr-42", Memory: "<leapmux-memory>fact</leapmux-memory>"})
+		delivery, err := a.SendInput(agent.Input{Text: "/review pr-42", Memory: "<leapmux-memory>fact</leapmux-memory>"})
 		require.NoError(t, err)
-		assert.Equal(t, "turn-1", receipt.TurnID)
+		assert.Equal(t, "turn-1", delivery.Receipt.TurnID)
 		assert.Equal(t, []string{museMethodSkillList, methodTurnStart}, methods)
 		require.Len(t, turnInputs, 1)
 		require.Len(t, turnInputs[0], 2)
@@ -144,9 +144,9 @@ func TestMuseSendInputSkillWireRoutingLazyLoadErrorAndPassThrough(t *testing.T) 
 		a.stateMu.Unlock()
 
 		// Unrecognized /etc/hosts passes through as plain text without re-calling skill/list.
-		receipt, err = a.SendInput(agent.Input{Text: "/etc/hosts"})
+		delivery, err = a.SendInput(agent.Input{Text: "/etc/hosts"})
 		require.NoError(t, err)
-		assert.Equal(t, "turn-2", receipt.TurnID)
+		assert.Equal(t, "turn-2", delivery.Receipt.TurnID)
 		assert.Equal(t, []string{museMethodSkillList, methodTurnStart, methodTurnStart}, methods)
 		require.Len(t, turnInputs, 2)
 		require.Len(t, turnInputs[1], 1)

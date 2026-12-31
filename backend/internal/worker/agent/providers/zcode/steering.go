@@ -85,10 +85,10 @@ type zcodeSteer struct {
 // SupportsSteering reports the current app-server's command-inbox capability.
 func (a *Agent) SupportsSteering() bool { return true }
 
-// SteerRowAtEcho keeps the queue's row until ZCode proves the delivery: the
+// SteerDisposition keeps the queue's row until ZCode proves the delivery: the
 // app-server never repeats a steered input into its own stream, so the row
 // lands when the model reads the steer.
-func (*Agent) SteerRowAtEcho() bool { return true }
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd keeps a steer pending across a turn end. ZCode keeps it
 // queued there, and the agent resolves it: an echo when a turn of its own runs
@@ -102,26 +102,26 @@ func (*Agent) SteerSurvivesTurnEnd() bool { return true }
 // the text, as a send inlines them. Each image goes to a file under
 // .leapmux/uploads, and the text states its path (providerkit.PlanSteerImages).
 // Anything else goes in the next turn.
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	images, others, err := providerkit.PlanSteerImages(a.workingDir, agent.ClassifyAttachments(request.Attachments))
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	var blocks []string
 	for _, attachment := range others {
 		if attachment.Kind != contracts.AttachmentMediaKindText {
-			return agent.NativeInputReceipt{}, fmt.Errorf("%w: a ZCode steer carries text and images only, so %q goes in the next turn",
+			return agent.InputDelivery{}, fmt.Errorf("%w: a ZCode steer carries text and images only, so %q goes in the next turn",
 				agent.ErrSteeringUnsupported, attachment.Filename)
 		}
 		blocks = append(blocks, providerkit.BuildInlineTextAttachmentBlock(attachment))
 	}
 	text := zcodeJoinPrompt(images.Text(providerkit.AppendMemory(request.Input())), blocks)
 	if len(text) > zcodeSteerInputMaxBytes {
-		return agent.NativeInputReceipt{}, fmt.Errorf("%w: the input is %d bytes, and ZCode steers at most %d, so it goes in the next turn",
+		return agent.InputDelivery{}, fmt.Errorf("%w: the input is %d bytes, and ZCode steers at most %d, so it goes in the next turn",
 			agent.ErrSteeringUnsupported, len(text), zcodeSteerInputMaxBytes)
 	}
 	if err := images.Write(); err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 
 	a.steerMu.Lock()
@@ -131,12 +131,12 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	switch {
 	case a.StoppedLocked():
 		a.Mu.Unlock()
-		return agent.NativeInputReceipt{}, fmt.Errorf("agent is stopped")
+		return agent.InputDelivery{}, fmt.Errorf("agent is stopped")
 	case !a.turnActive:
 		// A compaction alone is not a turn to steer: its summary query is not
 		// the user's conversation, and the queued input takes the next turn.
 		a.Mu.Unlock()
-		return agent.NativeInputReceipt{}, agent.ErrNoActiveTurn
+		return agent.InputDelivery{}, agent.ErrNoActiveTurn
 	}
 	sessionID := a.sessionID
 	commandID := zcodeSteerCommandPrefix + id.Short()
@@ -164,16 +164,16 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 		if steer != nil {
 			a.forgetZCodeSteer(commandID)
 		}
-		return agent.NativeInputReceipt{}, classifyZCodeDeliveryError(MethodCommand, err)
+		return agent.InputDelivery{}, classifyZCodeDeliveryError(MethodCommand, err)
 	}
 	if ack.Status != zcodeCommandAccepted || ack.Result == nil || ack.Result.Type != zcodeCommandResultInputAccepted {
 		if steer != nil {
 			a.forgetZCodeSteer(commandID)
 		}
-		return agent.NativeInputReceipt{}, fmt.Errorf("ZCode did not accept the steer: %s", zcodeCommandRefusal(ack))
+		return agent.InputDelivery{}, fmt.Errorf("ZCode did not accept the steer: %s", zcodeCommandRefusal(ack))
 	}
 	if steer == nil {
-		return agent.NativeInputReceipt{}, nil
+		return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 	}
 	var echoedReceipt agent.NativeInputReceipt
 	a.Mu.Lock()
@@ -193,7 +193,7 @@ func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt
 	if echoedReceipt.TurnID != "" {
 		a.reportZCodeSteer(steer, agent.SteerOutcomeEchoed, echoedReceipt)
 	}
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 }
 
 func (a *Agent) forgetZCodeSteer(commandID string) {

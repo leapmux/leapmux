@@ -206,7 +206,7 @@ func TestRowAtEchoSteerWithNativeReceiptFailsUncertainInsteadOfBypassingHoldForE
 			database, store := newStoreFixture(t)
 			dispatcher := &recordingDispatcher{
 				steering:     true,
-				policy:       agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: false},
+				policy:       agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: false},
 				steerReceipt: receipt,
 			}
 			observer := &recordingObserver{}
@@ -251,7 +251,7 @@ func TestRowAtEchoSteerControlRepliesAcceptNativeReceiptDirectly(t *testing.T) {
 			receipt := agent.NativeInputReceipt{SessionID: "session", InputID: "native-reply", TurnID: "turn-1"}
 			dispatcher := &recordingDispatcher{
 				steering:     true,
-				policy:       agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: false},
+				policy:       agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: false},
 				steerReceipt: receipt,
 			}
 			observer := &recordingObserver{}
@@ -293,7 +293,7 @@ func TestRowAtEchoSteerWithNativeReceiptAndTurnEndTiming(t *testing.T) {
 		database, store := newStoreFixture(t)
 		dispatcher := &recordingDispatcher{
 			steering:     true,
-			policy:       agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: false},
+			policy:       agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: false},
 			steerReceipt: agent.NativeInputReceipt{SessionID: "session", InputID: "native-1", TurnID: "turn-1"},
 			steerFail:    ErrTurnEnded,
 		}
@@ -328,7 +328,7 @@ func TestRowAtEchoSteerWithNativeReceiptAndTurnEndTiming(t *testing.T) {
 		database, store := newStoreFixture(t)
 		dispatcher := &recordingDispatcher{
 			steering:     true,
-			policy:       agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: false},
+			policy:       agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: false},
 			steerReceipt: agent.NativeInputReceipt{SessionID: "session", InputID: "native-1", TurnID: "turn-1"},
 		}
 		observer := &recordingObserver{}
@@ -370,7 +370,7 @@ func TestConfirmedNativeReceiptAcceptsNonRowAtEchoSteerAfterTurnEnd(t *testing.T
 	receipt := agent.NativeInputReceipt{SessionID: "session", InputID: "native-1", TurnID: "turn-1"}
 	dispatcher := &recordingDispatcher{
 		steering:     true,
-		policy:       agent.SteerPolicy{RowAtEcho: false, SurvivesTurnEnd: false},
+		policy:       agent.SteerPolicy{Disposition: agent.InputAdmitted, SurvivesTurnEnd: false},
 		steerReceipt: receipt,
 	}
 	observer := &recordingObserver{}
@@ -390,7 +390,7 @@ func TestConfirmedNativeReceiptAcceptsNonRowAtEchoSteerAfterTurnEnd(t *testing.T
 
 	snapshot, err := manager.Steer(t.Context(), "agent-1", "s1")
 	require.NoError(t, err)
-	assert.Empty(t, snapshot.Items, "a non-RowAtEcho steer confirmed by a NativeReceipt must be accepted instead of requeued")
+	assert.Empty(t, snapshot.Items, "a confirmed steer stays accepted when the turn ends")
 	assert.False(t, snapshot.ActiveTurn)
 
 	observer.mu.Lock()
@@ -418,7 +418,7 @@ func TestPartialNativeReceiptRequeuesNonRowAtEchoSteerAfterTurnEnd(t *testing.T)
 			database, store := newStoreFixture(t)
 			dispatcher := &recordingDispatcher{
 				steering:     true,
-				policy:       agent.SteerPolicy{RowAtEcho: false, SurvivesTurnEnd: false},
+				policy:       agent.SteerPolicy{Disposition: agent.InputAdmitted, SurvivesTurnEnd: false},
 				steerReceipt: receipt,
 			}
 			observer := &recordingObserver{}

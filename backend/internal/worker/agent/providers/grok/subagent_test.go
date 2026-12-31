@@ -277,12 +277,12 @@ func TestGrokChildMessageIsUnprovedOnceGrokAcceptsIt(t *testing.T) {
 	require.True(t, ok)
 	a.HandleOutput(spawned(t, "native-child", "Owned child", map[string]any{"agentAddress": "aa1.owned"}))
 
-	receipt, err := steerer.SteerChildInput("spawn-1", agent.SteerRequest{Content: "Exact user text"})
+	delivery, err := steerer.SteerChildInput("spawn-1", agent.SteerRequest{Content: "Exact user text"})
 	require.NoError(t, err)
 
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-child", InputID: "message-1"}, receipt)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: "native-child", InputID: "message-1"}, delivery.Receipt)
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 	}, sink.Child(task.ChildAgentID).NativeReplyRetirements())
 	assert.Empty(t, sink.NativeReplyRetirements(), "the parent's transcript holds no reply of the child")
 }
@@ -1425,9 +1425,9 @@ func TestGrokSteerChildRetriesTransientBindFailure(t *testing.T) {
 	// Initial BindAttachedChildSession fails transiently once inside handleSubagentSpawned.
 	a.HandleOutput(spawned(t, "child-retry", "Retry child", map[string]any{"agentAddress": "aa1.retry"}))
 
-	receipt, err := a.SteerChildInput("spawn-retry", agent.SteerRequest{InputID: "in-1", Content: "continue"})
+	delivery, err := a.SteerChildInput("spawn-retry", agent.SteerRequest{InputID: "in-1", Content: "continue"})
 	require.NoError(t, err)
-	assert.Equal(t, "msg-retry", receipt.InputID)
+	assert.Equal(t, "msg-retry", delivery.Receipt.InputID)
 }
 
 func TestRestartChildRoute(t *testing.T) {

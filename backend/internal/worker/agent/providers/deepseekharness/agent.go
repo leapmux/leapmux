@@ -139,24 +139,24 @@ func newAgent(sink agent.ProviderServices, workingDir string) *Agent {
 	}
 }
 
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput("", input, nil, true)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput("", input, nil, true))
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
 	if sessionID == "" {
-		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		return agent.InputDelivery{}, agent.ErrInputSessionChanged
 	}
-	return a.sendInput(sessionID, input, nil, true)
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(sessionID, input, nil, true))
 }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	_, err := a.sendInput("", request.Input(), &request, request.AttemptID != "")
-	return agent.NativeInputReceipt{}, err
+	return agent.InputPendingEcho.WithReceipt(agent.NativeInputReceipt{}, err)
 }
 
-// SteerRowAtEcho waits for the native event that identifies the consuming turn.
-func (*Agent) SteerRowAtEcho() bool { return true }
+// SteerDisposition waits for the native event that identifies the consuming turn.
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd prevents the queue from resending an input that the native inbox retains.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }

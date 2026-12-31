@@ -300,12 +300,12 @@ func TestSendInputPutsThePromptTextLast(t *testing.T) {
 			stdin := &agenttest.Stdin{}
 			a.SetStdinForTest(stdin)
 
-			receipt, err := a.SendInput(agent.Input{Text: tc.text, Attachments: tc.attachments})
+			delivery, err := a.SendInput(agent.Input{Text: tc.text, Attachments: tc.attachments})
 			require.NoError(t, err)
-			require.NotEmpty(t, receipt.InputID)
+			require.NotEmpty(t, delivery.Receipt.InputID)
 			var want map[string]any
 			require.NoError(t, json.Unmarshal([]byte(tc.want), &want))
-			want["uuid"] = receipt.InputID
+			want["uuid"] = delivery.Receipt.InputID
 			wantRaw, err := json.Marshal(want)
 			require.NoError(t, err)
 			assert.JSONEq(t, string(wantRaw), sentUserFrame(t, stdin))
@@ -349,9 +349,9 @@ func TestSendInputRejectsAnUnsupportedAttachmentBeforeTheTurnStarts(t *testing.T
 	a.mu.Unlock()
 	assert.False(t, active, "a rejected prompt must not start a turn")
 
-	receipt, err := a.SendInput(agent.Input{Text: "Describe this."})
+	delivery, err := a.SendInput(agent.Input{Text: "Describe this."})
 	require.NoError(t, err, "the next prompt must not see a busy agent")
-	assert.JSONEq(t, fmt.Sprintf(`{"type":"user","uuid":%q,"session_id":"session-1","message":{"role":"user","content":"Describe this."}}`, receipt.InputID), sentUserFrame(t, stdin))
+	assert.JSONEq(t, fmt.Sprintf(`{"type":"user","uuid":%q,"session_id":"session-1","message":{"role":"user","content":"Describe this."}}`, delivery.Receipt.InputID), sentUserFrame(t, stdin))
 }
 
 func TestSteerInputRejectsAnUnsupportedAttachment(t *testing.T) {
@@ -449,14 +449,14 @@ func TestPDFPathDelivery(t *testing.T) {
 					require.Empty(t, sink.NativeReplyRetirements())
 					require.Empty(t, sink.SteerResolutions())
 				}
-				receipt, err := a.SendInputForSession("old", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{testPDFAttachment()}})
+				delivery, err := a.SendInputForSession("old", agent.Input{Text: "", Attachments: []*leapmuxv1.Attachment{testPDFAttachment()}})
 				require.ErrorIs(t, err, agent.ErrInputSessionChanged)
-				checkRefusal(receipt)
+				checkRefusal(delivery.Receipt)
 				agenttest.PDFDispatch(t, a.opts.WorkingDir, mixed, func(text string, files []*leapmuxv1.Attachment) error {
 					if text != "" {
 						files = append(files, testPNGAttachment())
 					}
-					var receipt agent.NativeInputReceipt
+					var receipt agent.InputDelivery
 					var err error
 					if steer {
 						receipt, err = a.SteerInput(agent.SteerRequest{Content: text, Attachments: files, InputID: "input", AttemptID: "attempt"})
@@ -464,7 +464,7 @@ func TestPDFPathDelivery(t *testing.T) {
 						receipt, err = a.SendInputForSession(a.nativeSessionID(), agent.Input{Text: text, Attachments: files})
 					}
 					if err != nil {
-						checkRefusal(receipt)
+						checkRefusal(receipt.Receipt)
 					}
 					return err
 				})

@@ -39,14 +39,14 @@ func startTrackedClaudeInput(t *testing.T) (*Agent, *claudeReplyProofSink, *byte
 	cleanupClaudeReplyProcess(t, a)
 	a.sessionID = "native-session"
 	sink.UpdateSessionID(a.sessionID)
-	receipt, err := a.SendInput(agent.Input{Text: "The release checklist"})
+	delivery, err := a.SendInput(agent.Input{Text: "The release checklist"})
 	require.NoError(t, err)
 	var request UserInputMessage
 	require.NoError(t, json.Unmarshal(stdin.Bytes(), &request))
 	stdin.Reset()
 	require.NotEmpty(t, request.UUID)
-	require.Equal(t, agent.NativeInputReceipt{SessionID: "native-session", InputID: request.UUID}, receipt)
-	return a, sink, stdin, receipt
+	require.Equal(t, agent.NativeInputReceipt{SessionID: "native-session", InputID: request.UUID}, delivery.Receipt)
+	return a, sink, stdin, delivery.Receipt
 }
 
 func lastClaudeStdinInputID(t *testing.T, stdin *bytes.Buffer) string {
@@ -103,9 +103,9 @@ func TestClaudeSteerEchoKeepsItsPositionWhileOutputIsDeferred(t *testing.T) {
 	queue.Append(agent.OutputWrite{Owner: blocker, Run: func() error { return errors.New("storage unavailable") }})
 	a.HandleOutput([]byte(`{"type":"assistant","session_id":"native-session","uuid":"before","message":{"role":"assistant","content":[{"type":"text","text":"Before the steer."}]}}`))
 	request := claudeTestSteerRequest("The release checklist", nil)
-	steerReceipt, err := a.SteerInput(request)
+	steerDelivery, err := a.SteerInput(request)
 	require.NoError(t, err)
-	assert.Zero(t, steerReceipt)
+	assert.Zero(t, steerDelivery.Receipt)
 	steer := agent.NativeInputReceipt{SessionID: lead.SessionID, InputID: lastClaudeStdinInputID(t, stdin)}
 	a.HandleOutput(claudeInputAcknowledgement("previous-session", steer.InputID))
 	a.HandleOutput(claudeInputAcknowledgement(steer.SessionID, "a different input with identical text"))
@@ -139,9 +139,9 @@ func TestClaudeSteerNeedsAnEchoBeforeTheSessionSettles(t *testing.T) {
 			a, sink, stdin, lead := startTrackedClaudeInput(t)
 			a.HandleOutput(claudeInputAcknowledgement(lead.SessionID, lead.InputID))
 			request := claudeTestSteerRequest("The release checklist", nil)
-			steerReceipt, err := a.SteerInput(request)
+			steerDelivery, err := a.SteerInput(request)
 			require.NoError(t, err)
-			assert.Zero(t, steerReceipt)
+			assert.Zero(t, steerDelivery.Receipt)
 			steerInputID := lastClaudeStdinInputID(t, stdin)
 			a.HandleOutput([]byte(`{"type":"system","subtype":"session_state_changed","state":"idle"}`))
 			assert.Empty(t, sink.SteerResolutions(), "the result for the preceding run is still in flight")
@@ -230,14 +230,14 @@ func TestClaudeInputReplyKeepsAResultThatArrivesDuringTheStdinWrite(t *testing.T
 		})),
 	})
 	cleanupClaudeReplyProcess(t, a)
-	receipt, err := a.SendInput(agent.Input{Text: "The release checklist"})
+	delivery, err := a.SendInput(agent.Input{Text: "The release checklist"})
 	require.NoError(t, err)
-	require.NotEmpty(t, receipt.InputID)
-	assert.Equal(t, receipt.InputID, sink.NativeInputTurnBindings()[receipt])
+	require.NotEmpty(t, delivery.Receipt.InputID)
+	assert.Equal(t, delivery.Receipt.InputID, sink.NativeInputTurnBindings()[delivery.Receipt])
 	messages := sink.Messages()
 	require.Len(t, messages, 2)
-	assert.Equal(t, receipt.InputID, messages[0].NativeTurnID)
-	assert.Equal(t, receipt.InputID, messages[1].NativeTurnID)
+	assert.Equal(t, delivery.Receipt.InputID, messages[0].NativeTurnID)
+	assert.Equal(t, delivery.Receipt.InputID, messages[1].NativeTurnID)
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, messages[1].InputTurnOutcome)
 	active, published := sink.LastTurnActive()
 	require.True(t, published)
@@ -263,14 +263,14 @@ func TestClaudeSteerReturnsEmptyReceiptAndAllowsControlReplyWithoutAttemptID(t *
 	sink.UpdateSessionID(a.sessionID)
 
 	// Normal RowAtEcho steer must return an empty receipt so inputqueue holds it for echo.
-	keyedReceipt, err := a.SteerInput(claudeTestSteerRequest("follow-up", nil))
+	keyedDelivery, err := a.SteerInput(claudeTestSteerRequest("follow-up", nil))
 	require.NoError(t, err)
-	assert.Zero(t, keyedReceipt, "RowAtEcho steer must not return a confirmed receipt before echo")
+	assert.Zero(t, keyedDelivery.Receipt, "RowAtEcho steer must not return a confirmed receipt before echo")
 
 	// Control-reply steers carry an empty AttemptID and must still succeed without tracking a steer resolution.
-	controlReceipt, err := a.SteerInput(agent.SteerRequest{InputID: "control-feedback", Content: "denied reason"})
+	controlDelivery, err := a.SteerInput(agent.SteerRequest{InputID: "control-feedback", Content: "denied reason"})
 	require.NoError(t, err)
-	assert.Zero(t, controlReceipt)
+	assert.Zero(t, controlDelivery.Receipt)
 	assert.Contains(t, stdin.String(), "denied reason")
 }
 
@@ -281,7 +281,7 @@ func TestClaudeInputReplyRoutesBindAndRetireThroughOutputQueueAndDetachesOnBindF
 	cleanupClaudeReplyProcess(t, a)
 	a.sessionID = "native-session"
 	sink.UpdateSessionID(a.sessionID)
-	receipt, err := a.SendInput(agent.Input{Text: "The release checklist"})
+	delivery, err := a.SendInput(agent.Input{Text: "The release checklist"})
 	require.NoError(t, err)
 	stdin.Reset()
 	queue := agent.OutputQueueFor(a.sink)
@@ -290,13 +290,13 @@ func TestClaudeInputReplyRoutesBindAndRetireThroughOutputQueueAndDetachesOnBindF
 	queue.Append(agent.OutputWrite{Owner: blocker, Run: func() error { return errors.New("storage unavailable") }})
 
 	// While OutputQueue is blocked, BindNativeInputTurn must be retained on the queue rather than bypassing it.
-	a.HandleOutput(claudeInputAcknowledgement(receipt.SessionID, receipt.InputID))
+	a.HandleOutput(claudeInputAcknowledgement(delivery.Receipt.SessionID, delivery.Receipt.InputID))
 	assert.Empty(t, sink.NativeInputTurnBindings(), "BindNativeInputTurn must wait in OutputQueue behind earlier writes")
 	assert.Empty(t, sink.NativeReplyRetirements(), "a retained bind must not retire the input reply as unproved")
 
 	queue.ClearOwner(blocker)
 	require.NoError(t, agent.FlushPendingOutput(a.sink))
-	assert.Equal(t, receipt.InputID, sink.NativeInputTurnBindings()[receipt])
+	assert.Equal(t, delivery.Receipt.InputID, sink.NativeInputTurnBindings()[delivery.Receipt])
 }
 
 func TestClaudeUnacknowledgedPeerResultStillEndsTurnAndFlushesHeldAPIErrorOnAck(t *testing.T) {

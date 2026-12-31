@@ -20,8 +20,8 @@ import (
 type steeringStopAgent struct{ *heldStopAgent }
 
 func (steeringStopAgent) SupportsSteering() bool { return true }
-func (steeringStopAgent) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (steeringStopAgent) SteerInput(agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 
 // preemptionFixture runs a turn of an agent that can steer, with the message

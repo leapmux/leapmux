@@ -405,13 +405,13 @@ type childInputRecorder struct {
 	inputs chan agent.ChildInput
 }
 
-func (a childInputRecorder) SendChildInput(_ string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a childInputRecorder) SendChildInput(_ string, input agent.ChildInput) (agent.InputDelivery, error) {
 	a.inputs <- input
-	return agent.ChildInputResult{StartsTurn: true}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
-func (childInputRecorder) SteerChildInput(string, agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (childInputRecorder) SteerChildInput(string, agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 
 func (childInputRecorder) ChildSteerPolicy() agent.SteerPolicy { return agent.SteerPolicy{} }

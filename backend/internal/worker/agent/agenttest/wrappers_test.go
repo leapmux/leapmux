@@ -20,8 +20,8 @@ type capableAgent struct{ IdleAgent }
 
 func (capableAgent) AgentID() string                        { return "inner" }
 func (capableAgent) Interrupt(stop agent.StopContext) error { return errInnerInterrupt }
-func (capableAgent) SteerInput(agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (capableAgent) SteerInput(agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 func (capableAgent) SupportsSteering() bool         { return true }
 func (capableAgent) InterruptEscalationReady() bool { return false }

@@ -203,10 +203,60 @@ type NativeInputReceipt struct {
 	// WithoutMemory says that the program did not get Input.Memory: the retry of an uncertain
 	// delivery had to repeat the bytes of the first one. The Worker then records no block.
 	WithoutMemory bool
-	// CompletedWithoutTurn reports that a synchronous command (such as an immediate
-	// slash-command RPC) finished without starting a new model turn, so the input
-	// queue must not leave active_turn=1 or hold a steered command for an echo.
-	CompletedWithoutTurn bool
+}
+
+// InputDelivery separates the provider's decision about the input from the
+// native IDs used to associate transcript messages with it.
+type InputDelivery struct {
+	Receipt     NativeInputReceipt
+	Disposition InputDisposition
+}
+
+type InputDisposition uint8
+
+const (
+	// InputAdmitted records the input without opening a new turn.
+	InputAdmitted InputDisposition = iota
+	// InputStartedTurn keeps the turn claim unless the turn already ended.
+	InputStartedTurn
+	// InputCompleted records a synchronous result that expects no turn or echo.
+	InputCompleted
+	// InputPendingEcho leaves the transcript row to the provider's echo.
+	InputPendingEcho
+)
+
+// WithReceipt attaches the provider's native identifiers on successful delivery.
+func (d InputDisposition) WithReceipt(receipt NativeInputReceipt, err error) (InputDelivery, error) {
+	if err != nil {
+		return InputDelivery{}, err
+	}
+	return InputDelivery{Disposition: d, Receipt: receipt}, nil
+}
+
+// ValidateSteer checks the commitment the queue made before delivery.
+// A completed command never waits for an echo or belongs to a native turn.
+func (result InputDelivery) ValidateSteer(expected InputDisposition) error {
+	r := result.Receipt
+	switch result.Disposition {
+	case InputStartedTurn:
+		return errors.New("a steer cannot start another turn")
+	case InputCompleted:
+		if r.TurnID == "" && (r.SessionID == "") == (r.InputID == "") {
+			return nil
+		}
+	case InputPendingEcho:
+		if r != (NativeInputReceipt{}) {
+			return errors.New("the provider returned a synchronous native input receipt for a steer awaiting an echo")
+		}
+		if expected == InputPendingEcho {
+			return nil
+		}
+	case InputAdmitted:
+		if expected == InputAdmitted {
+			return nil
+		}
+	}
+	return errors.New("the provider returned an inconsistent steer outcome")
 }
 
 // NativeReplyTurn describes a completed native turn in its canonical order.
@@ -1315,11 +1365,11 @@ type Agent interface {
 	// provider's own error notification -- not by holding this call open.
 	// The returned receipt carries the provider identity needed to follow the
 	// input through its own turn, or a zero value when the provider assigns none.
-	SendInput(input Input) (NativeInputReceipt, error)
+	SendInput(input Input) (InputDelivery, error)
 	// SendInputForSession validates the supplied session while constructing its native request.
 	// It rejects empty and replaced session IDs without sending input, and returns
 	// the native receipt when the provider supplies one.
-	SendInputForSession(sessionID string, input Input) (NativeInputReceipt, error)
+	SendInputForSession(sessionID string, input Input) (InputDelivery, error)
 	// PublishTurnActive republishes this provider's turn flag through its sink.
 	// It re-reads the flag, so a caller states nothing. The return value is the
 	// turn kind that it published, or UNSPECIFIED when it cannot classify it.
@@ -1475,11 +1525,11 @@ func (r SteerRequest) validate() error {
 }
 
 // InputSteerer adds input to an active turn. The queue calls it only for an
-// explicit Steer operation. Normal dispatch always starts a later turn.
+// explicit Steer operation or a queued answer to an active request.
 type InputSteerer interface {
 	// SteerInput delivers a steer to the active turn and returns the provider's
 	// durable admission receipt when the provider assigns one.
-	SteerInput(request SteerRequest) (NativeInputReceipt, error)
+	SteerInput(request SteerRequest) (InputDelivery, error)
 	// SupportsSteering reports whether this provider can steer the running
 	// process right now. The Manager publishes the answer to the client, which
 	// shows or hides the Steer control, so a provider that cannot steer must
@@ -1496,25 +1546,26 @@ type SteerPreparer interface {
 	PrepareSteer()
 }
 
-// SteerEchoReporter declares whether the provider writes steer rows at its echo.
-// When SteerRowAtEcho returns true, SteerInput, SteerInputForSession, and
-// SteerChildInput must return an empty NativeInputReceipt and report any native
-// receipt through SteerResolution when the echo arrives.
-// The answer is constant and takes no lock.
-type SteerEchoReporter interface{ SteerRowAtEcho() bool }
+// SteerEchoReporter declares the expected disposition before the provider
+// receives a steer. The queue must prepare for an echo that can arrive before
+// the call returns. A synchronous command can still finish during the call.
+type SteerEchoReporter interface{ SteerDisposition() InputDisposition }
 
 // SteerSurvivor declares whether an accepted steer survives a turn end.
 // The answer is constant and takes no lock.
 type SteerSurvivor interface{ SteerSurvivesTurnEnd() bool }
 
 // SteerPolicy states when a steer gets its row and whether it survives a turn end.
-type SteerPolicy struct{ RowAtEcho, SurvivesTurnEnd bool }
+type SteerPolicy struct {
+	Disposition     InputDisposition
+	SurvivesTurnEnd bool
+}
 
 // SessionInputSteerer validates a recorded question's session while it selects the native target.
 // A provider without this capability cannot steer an answer to a recorded question.
 type SessionInputSteerer interface {
 	InputSteerer
-	SteerInputForSession(sessionID string, request SteerRequest) (NativeInputReceipt, error)
+	SteerInputForSession(sessionID string, request SteerRequest) (InputDelivery, error)
 }
 
 var (
@@ -1582,12 +1633,6 @@ type ChildInput struct {
 	Ready func(CapturedTranscript) error
 }
 
-// ChildInputResult distinguishes native prompt admission from a started turn.
-type ChildInputResult struct {
-	StartsTurn    bool
-	NativeReceipt NativeInputReceipt
-}
-
 // InputReadinessAdmission retains the source of a native readiness observation.
 // Acquire returns nil after that source retires.
 type InputReadinessAdmission interface{ Acquire() InputReadinessLease }
@@ -1609,10 +1654,10 @@ type ChildSteerer interface {
 	// SendChildInput sends a user message to a child conversation identified by
 	// childKey (the provider linkage key stored in the registry row_key). Returns
 	// ErrChildOperationUnsupported only via the Manager's capability check.
-	SendChildInput(childKey string, input ChildInput) (ChildInputResult, error)
+	SendChildInput(childKey string, input ChildInput) (InputDelivery, error)
 	// SteerChildInput adds input to the child's active turn and returns any
 	// durable native receipt confirmed on admission.
-	SteerChildInput(childKey string, request SteerRequest) (NativeInputReceipt, error)
+	SteerChildInput(childKey string, request SteerRequest) (InputDelivery, error)
 	// ChildSteerPolicy declares when a child steer gets its row and whether it
 	// survives a turn end. The answer is constant and takes no lock.
 	ChildSteerPolicy() SteerPolicy

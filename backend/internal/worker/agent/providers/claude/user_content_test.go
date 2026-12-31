@@ -166,11 +166,11 @@ func TestClaudeSendInputPutsThePromptTextLast(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, stdin := newClaudeContentAgent(t, false)
-			receipt, err := a.SendInput(agent.Input{Text: tc.content, Attachments: tc.attachments})
+			delivery, err := a.SendInput(agent.Input{Text: tc.content, Attachments: tc.attachments})
 			require.NoError(t, err)
-			require.NotEmpty(t, receipt.InputID)
+			require.NotEmpty(t, delivery.Receipt.InputID)
 			assertOneClaudeFrame(t, stdin.String(),
-				`{"type":"user","uuid":"`+receipt.InputID+`","message":{"role":"user","content":`+tc.wantContent+`}}`)
+				`{"type":"user","uuid":"`+delivery.Receipt.InputID+`","message":{"role":"user","content":`+tc.wantContent+`}}`)
 		})
 	}
 }
@@ -181,7 +181,7 @@ func TestClaudeSteerInputPutsThePromptTextLast(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a, stdin := newClaudeContentAgent(t, true)
-			receipt, err := a.SteerInput(claudeTestSteerRequest(tc.content, tc.attachments))
+			delivery, err := a.SteerInput(claudeTestSteerRequest(tc.content, tc.attachments))
 			if tc.steerRefused {
 				require.ErrorIs(t, err, agent.ErrSteeringUnsupported,
 					"the worker keeps the input, document and all, for the next turn")
@@ -189,7 +189,7 @@ func TestClaudeSteerInputPutsThePromptTextLast(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.Zero(t, receipt, "RowAtEcho steer must return an empty receipt so inputqueue holds it for echo")
+			assert.Zero(t, delivery.Receipt, "RowAtEcho steer must return an empty receipt so inputqueue holds it for echo")
 			var sent UserInputMessage
 			require.NoError(t, json.Unmarshal([]byte(stdin.String()), &sent))
 			require.NotEmpty(t, sent.UUID)

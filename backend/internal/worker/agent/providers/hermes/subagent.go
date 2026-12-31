@@ -433,31 +433,31 @@ func (a *Agent) runningChild(childKey string) (*childRun, error) {
 
 // SendChildInput keeps a message in the queue while the child runs. A child
 // takes messages only during its run, so the queue offers Steer.
-func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	if _, err := a.runningChild(childKey); err != nil {
-		return agent.ChildInputResult{StartsTurn: true}, err
+		return agent.InputDelivery{}, err
 	}
 	if err := checkSteerAttachments(agent.ClassifyAttachments(input.Attachments)); err != nil {
-		return agent.ChildInputResult{StartsTurn: true}, err
+		return agent.InputDelivery{}, err
 	}
-	return agent.ChildInputResult{StartsTurn: true}, agent.ErrAgentBusy
+	return agent.InputDelivery{}, agent.ErrAgentBusy
 }
 
 // ChildSteerPolicy states that the row appears when the child reads the message:
 // Hermes stores the message in the child's session at that moment.
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy {
-	return agent.SteerPolicy{RowAtEcho: true, SurvivesTurnEnd: true}
+	return agent.SteerPolicy{Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}
 }
 
 // SteerChildInput sends one message to a running child.
-func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	child, err := a.runningChild(childKey)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	steer, err := a.prepareSteer(request)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	a.mu.Lock()
 	child.steers = append(child.steers, steer)
@@ -471,18 +471,18 @@ func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (ag
 	}, &answer)
 	if err == nil && answer.Status == steerStatusQueued {
 		a.readChild(child)
-		return agent.NativeInputReceipt{}, nil
+		return agent.InputDelivery{Disposition: agent.InputPendingEcho}, nil
 	}
 	a.mu.Lock()
 	child.steers = withoutSteer(child.steers, request.InputID)
 	a.mu.Unlock()
 	if err == nil {
-		return agent.NativeInputReceipt{}, errChildEnded
+		return agent.InputDelivery{}, errChildEnded
 	}
 	if _, refused := refusalReason(err); refused {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
-	return agent.NativeInputReceipt{}, fmt.Errorf("%w: %w", agent.ErrDeliveryUncertain, err)
+	return agent.InputDelivery{}, fmt.Errorf("%w: %w", agent.ErrDeliveryUncertain, err)
 }
 
 // takeChildSteers removes and returns the waiting messages that text holds.

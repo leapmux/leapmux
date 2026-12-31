@@ -507,9 +507,9 @@ type failoverQueueFixtureProcess struct {
 	inputs chan string
 }
 
-func (p *failoverQueueFixtureProcess) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (p *failoverQueueFixtureProcess) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	p.inputs <- input.Text
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
 func followFailoverQueueDispatch(t *testing.T, svc *Service, id string, release func(context.Context) error) {

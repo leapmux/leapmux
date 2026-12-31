@@ -43,7 +43,7 @@ func TestSendInputSubmitsThePromptAndReturnsItsIdentity(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.acceptPrompts()
-	receipt, err := r.agent.SendInputForSession(testSession, agent.Input{Text: "Read the file."})
+	delivery, err := r.agent.SendInputForSession(testSession, agent.Input{Text: "Read the file."})
 	require.NoError(t, err)
 
 	calls := r.gateway.called(methodPromptSubmit)
@@ -52,9 +52,9 @@ func TestSendInputSubmitsThePromptAndReturnsItsIdentity(t *testing.T) {
 	assert.Equal(t, "Read the file.", calls[0]["text"])
 	assert.Equal(t, true, calls[0]["clarify_batch"])
 	assert.NotContains(t, calls[0], "attachments")
-	assert.Equal(t, calls[0]["submission_id"], receipt.InputID)
-	assert.Equal(t, testSession, receipt.SessionID)
-	assert.Equal(t, "admission-1", receipt.TurnID)
+	assert.Equal(t, calls[0]["submission_id"], delivery.Receipt.InputID)
+	assert.Equal(t, testSession, delivery.Receipt.SessionID)
+	assert.Equal(t, "admission-1", delivery.Receipt.TurnID)
 
 	state, published := r.sink.LatestTurnState()
 	require.True(t, published)
@@ -83,9 +83,9 @@ func TestATurnThatRunsBeforeItsSubmissionIsAnswered(t *testing.T) {
 				}
 				return object{"admission_id": "early", "status": "queued"}
 			})
-			receipt, err := r.agent.SendInput(agent.Input{Text: "Hi"})
+			delivery, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 			require.NoError(t, err)
-			assert.Equal(t, "early", receipt.TurnID)
+			assert.Equal(t, "early", delivery.Receipt.TurnID)
 			assert.Equal(t, !ended, r.agent.PublishTurnActive().Active)
 			for _, row := range r.sink.Messages() {
 				assert.NotEqual(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, row.Source, "the queue writes the row of the user's own prompt")
@@ -128,14 +128,14 @@ func TestALostSubmissionIsUncertainUntilTheGatewayListsIt(t *testing.T) {
 				r.gateway.drop()
 				return noReply{}
 			})
-			receipt, err := r.agent.SendInput(agent.Input{Text: "Hi"})
+			delivery, err := r.agent.SendInput(agent.Input{Text: "Hi"})
 			if !listed {
 				require.ErrorIs(t, err, agent.ErrDeliveryUncertain)
-				assert.Empty(t, receipt)
+				assert.Empty(t, delivery.Receipt)
 				return
 			}
 			require.NoError(t, err)
-			assert.Equal(t, "adm", receipt.TurnID)
+			assert.Equal(t, "adm", delivery.Receipt.TurnID)
 		})
 	}
 }
@@ -145,10 +145,10 @@ func TestSteerInputReachesTheRunningTurn(t *testing.T) {
 	r := newRig(t)
 	admission := r.prompt("Work.")
 	r.gateway.reply(methodSessionSteer, object{"status": "queued"})
-	receipt, err := r.agent.SteerInput(agent.SteerRequest{InputID: "input-1", Content: "Also test it."})
+	delivery, err := r.agent.SteerInput(agent.SteerRequest{InputID: "input-1", Content: "Also test it."})
 	require.NoError(t, err)
-	assert.Equal(t, admission, receipt.TurnID)
-	assert.NotEmpty(t, receipt.InputID)
+	assert.Equal(t, admission, delivery.Receipt.TurnID)
+	assert.NotEmpty(t, delivery.Receipt.InputID)
 	calls := r.gateway.called(methodSessionSteer)
 	require.Len(t, calls, 1)
 	assert.Equal(t, "Also test it.", calls[0]["text"])
@@ -167,12 +167,12 @@ func TestSteerCompletesBeforeAcknowledgement(t *testing.T) {
 		r.finish(id, "completed", object{"text": "Done."})
 		return object{"status": "queued"}
 	})
-	receipt, err := r.agent.SteerInput(agent.SteerRequest{InputID: "s", Content: "Check."})
+	delivery, err := r.agent.SteerInput(agent.SteerRequest{InputID: "s", Content: "Check."})
 	require.NoError(t, err)
 	turns := r.sink.NativeReplyTurns()
 	require.Len(t, turns, 1)
 	require.Len(t, turns[0].Inputs, 2)
-	assert.Equal(t, receipt.InputID, turns[0].Inputs[1].InputID)
+	assert.Equal(t, delivery.Receipt.InputID, turns[0].Inputs[1].InputID)
 	assert.Len(t, turns[0].Items, 1)
 }
 

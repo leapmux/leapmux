@@ -101,9 +101,9 @@ func TestCopilotSendAndSteerCommandWireRouting(t *testing.T) {
 		_, readyBefore, _ := h.agent.LiveCommands(context.Background())
 		assert.False(t, readyBefore)
 
-		receipt, err := h.agent.SendInput(agent.Input{Text: "/status verbose"})
+		delivery, err := h.agent.SendInput(agent.Input{Text: "/status verbose"})
 		require.NoError(t, err)
-		assert.True(t, receipt.CompletedWithoutTurn)
+		assert.Equal(t, agent.InputCompleted, delivery.Disposition)
 		assert.False(t, h.agent.nativeTurnActive(), "synchronous idle-to-active command must clear active state")
 		assert.Equal(t, []string{
 			"session.commands.list",
@@ -117,18 +117,18 @@ func TestCopilotSendAndSteerCommandWireRouting(t *testing.T) {
 		require.Len(t, h.sink.CommandUpdates(), 1)
 
 		// Unrecognized path passes through to session.send as plain text.
-		plainReceipt, err := h.agent.SendInput(agent.Input{Text: "/etc/hosts"})
+		plainDelivery, err := h.agent.SendInput(agent.Input{Text: "/etc/hosts"})
 		require.NoError(t, err)
-		assert.False(t, plainReceipt.CompletedWithoutTurn)
-		assert.Equal(t, "msg-plain", plainReceipt.InputID)
+		assert.Equal(t, agent.InputStartedTurn, plainDelivery.Disposition)
+		assert.Equal(t, "msg-plain", plainDelivery.Receipt.InputID)
 		assert.True(t, h.agent.nativeTurnActive(), "plain send starts an active turn")
 
 		// During the active turn, allowDuringAgentExecution command routes via session.commands.invoke,
-		// preserves active turn state, and returns CompletedWithoutTurn: true.
+		// preserves active turn state, and returns InputCompleted.
 		turnCallsBefore := len(h.sink.TurnActiveCalls)
-		steerReceipt, err := h.agent.SteerInput(agent.SteerRequest{Content: "/status now", InputID: "in-1", AttemptID: "att-1"})
+		steerDelivery, err := h.agent.SteerInput(agent.SteerRequest{Content: "/status now", InputID: "in-1", AttemptID: "att-1"})
 		require.NoError(t, err)
-		assert.True(t, steerReceipt.CompletedWithoutTurn)
+		assert.Equal(t, agent.InputCompleted, steerDelivery.Disposition)
 		assert.True(t, h.agent.nativeTurnActive(), "steered command must leave active turn untouched")
 		assert.Len(t, h.sink.TurnActiveCalls, turnCallsBefore, "steered command must not publish idle")
 		assert.Equal(t, "session.commands.invoke", h.methods()[len(h.methods())-1])
@@ -155,7 +155,7 @@ func TestCopilotSendAndSteerCommandWireRouting(t *testing.T) {
 		assert.False(t, h.agent.nativeTurnActive(), "JSON-RPC error must clear optimistic active state")
 	})
 
-	t.Run("command starting a turn keeps active state and returns CompletedWithoutTurn false", func(t *testing.T) {
+	t.Run("a command that starts a turn keeps the turn active", func(t *testing.T) {
 		t.Parallel()
 		h := newCopilotRuntimeHarness(t, map[string]string{
 			"session.commands.list":   `{"commands":[{"name":"deploy","description":"Deploy","allowDuringAgentExecution":false}]}`,
@@ -164,10 +164,10 @@ func TestCopilotSendAndSteerCommandWireRouting(t *testing.T) {
 			"session.commands.invoke": `{"startsTurn":true,"messageId":"msg-deploy"}`,
 		}, nil)
 
-		receipt, err := h.agent.SendInput(agent.Input{Text: "/deploy prod"})
+		delivery, err := h.agent.SendInput(agent.Input{Text: "/deploy prod"})
 		require.NoError(t, err)
-		assert.False(t, receipt.CompletedWithoutTurn)
-		assert.Equal(t, "msg-deploy", receipt.InputID)
+		assert.Equal(t, agent.InputStartedTurn, delivery.Disposition)
+		assert.Equal(t, "msg-deploy", delivery.Receipt.InputID)
 		assert.True(t, h.agent.nativeTurnActive())
 	})
 }
@@ -228,10 +228,10 @@ func TestCopilotCommandAcknowledgement(t *testing.T) {
 				"skills.discover":         `{"skills":[]}`,
 				"session.commands.invoke": reply,
 			}, nil)
-			receipt, err := h.agent.SendInput(agent.Input{Text: "/deploy"})
+			delivery, err := h.agent.SendInput(agent.Input{Text: "/deploy"})
 			if reply == `{"startsTurn":true,"messageId":"msg"}` {
 				require.NoError(t, err)
-				assert.Equal(t, "msg", receipt.TurnID)
+				assert.Equal(t, "msg", delivery.Receipt.TurnID)
 				assert.Len(t, h.agent.replyCaptures, 1)
 			} else {
 				assert.ErrorIs(t, err, agent.ErrDeliveryUncertain)

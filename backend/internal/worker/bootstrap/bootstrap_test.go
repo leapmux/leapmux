@@ -1928,7 +1928,7 @@ type bootRecoveryAgent struct {
 	input chan<- string
 }
 
-func (a bootRecoveryAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a bootRecoveryAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	content, attachments := input.Text, input.Attachments
 	receipt, err := a.Agent.SendInput(agent.Input{Text: content, Attachments: attachments})
 	if err == nil {

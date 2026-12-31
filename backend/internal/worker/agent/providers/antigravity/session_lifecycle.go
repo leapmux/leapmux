@@ -29,16 +29,16 @@ const (
 	deliverSteer
 )
 
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, input, deliverPrompt)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(nil, input, deliverPrompt))
 }
 
-func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&sessionID, input, deliverPrompt)
+func (a *Agent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(&sessionID, input, deliverPrompt))
 }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, request.Input(), deliverSteer)
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputAdmitted.WithReceipt(a.sendInput(nil, request.Input(), deliverSteer))
 }
 
 func (a *Agent) sendInput(expected *string, input agent.Input, delivery cascadeInputDelivery) (agent.NativeInputReceipt, error) {
@@ -55,13 +55,13 @@ func (a *Agent) sendInput(expected *string, input agent.Input, delivery cascadeI
 	return a.sendToState(root, input, delivery, true)
 }
 
-func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.ChildInputResult, error) {
+func (a *Agent) SendChildInput(childKey string, input agent.ChildInput) (agent.InputDelivery, error) {
 	receipt, err := a.sendChild(childKey, input.Content, input.Attachments, deliverPrompt)
-	return agent.ChildInputResult{StartsTurn: true, NativeReceipt: receipt}, err
+	return agent.InputStartedTurn.WithReceipt(receipt, err)
 }
 
-func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.sendChild(childKey, request.Content, request.Attachments, deliverSteer)
+func (a *Agent) SteerChildInput(childKey string, request agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputAdmitted.WithReceipt(a.sendChild(childKey, request.Content, request.Attachments, deliverSteer))
 }
 
 func (*Agent) ChildSteerPolicy() agent.SteerPolicy { return agent.SteerPolicy{} }

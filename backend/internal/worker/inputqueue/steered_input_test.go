@@ -67,7 +67,7 @@ func TestStoreSteeredInputReadsTheTranscriptRowOfAnAcceptedSteer(t *testing.T) {
 			t.Parallel()
 			_, store := newStoreFixture(t)
 			prepared := steerAgentMessage(t, store, test.text, test.attachments)
-			_, _, err := store.Accept(t.Context(), prepared, DispatchResult{StartsTurn: true, Steering: true})
+			_, _, err := store.Accept(t.Context(), prepared, DispatchResult{})
 			require.NoError(t, err)
 
 			steered, err := store.SteeredInput(t.Context(), "agent-1", "from-agent")
@@ -95,7 +95,7 @@ func TestStoreSteeredInputStatesNoSenderForAUserMessage(t *testing.T) {
 
 	inFlight, err := store.SteeredInput(ctx, "agent-1", "typed")
 	require.NoError(t, err)
-	_, _, err = store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, Steering: true})
+	_, _, err = store.Accept(ctx, *prepared, DispatchResult{})
 	require.NoError(t, err)
 	accepted, err := store.SteeredInput(ctx, "agent-1", "typed")
 	require.NoError(t, err)
@@ -149,7 +149,7 @@ func TestStoreSteeredInputFindsNoInputThatNoPlaceHolds(t *testing.T) {
 		seq, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE)
 	require.NoError(t, err)
 	prepared := steerAgentMessage(t, store, "Run the tests", nil)
-	_, _, err = store.Accept(ctx, prepared, DispatchResult{StartsTurn: true, Steering: true})
+	_, _, err = store.Accept(ctx, prepared, DispatchResult{})
 	require.NoError(t, err)
 
 	for _, test := range []struct{ name, agentID, inputID string }{

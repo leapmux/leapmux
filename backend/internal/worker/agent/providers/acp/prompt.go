@@ -17,8 +17,8 @@ import (
 )
 
 // SendInput starts one prompt. The worker queue holds later input until this prompt ends.
-func (b *Base) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return b.sendPreparedPromptForSession(nil, input, nil, id.Generate())
+func (b *Base) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(b.sendPreparedPromptForSession(nil, input, nil, id.Generate()))
 }
 
 // SendPreparedPrompt keeps preparation and the prompt write in one session.
@@ -511,8 +511,8 @@ func (b *Base) SendChildPromptDetachedUsing(target ChildSessionTarget, content s
 	return send(PreparedPrompt{SessionID: target.SessionID, Blocks: blocks})
 }
 
-func (a *Base) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendPreparedPromptForSession(&sessionID, input, nil, id.Generate())
+func (a *Base) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendPreparedPromptForSession(&sessionID, input, nil, id.Generate()))
 }
 
 // BuildPromptBlocks converts text + classified attachments into ACP prompt

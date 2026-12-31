@@ -2379,19 +2379,19 @@ type recordingQuestionAgent struct {
 	sent    []string
 }
 
-func (a *recordingQuestionAgent) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *recordingQuestionAgent) SendInputForSession(_ string, input agent.Input) (agent.InputDelivery, error) {
 	content := input.Text
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sent = append(a.sent, content)
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
 
-func (a *recordingQuestionAgent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *recordingQuestionAgent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.steered = append(a.steered, request.Content)
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: agent.InputAdmitted}, nil
 }
 
 func (a *recordingQuestionAgent) SupportsSteering() bool { return true }
@@ -2491,7 +2491,7 @@ func TestQuestionAnswerDispatchesWhenNoTurnIsActive(t *testing.T) {
 	assert.Empty(t, steered, "no turn runs, so there is nothing to steer into")
 }
 
-func (a *recordingQuestionAgent) SteerInputForSession(_ string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *recordingQuestionAgent) SteerInputForSession(_ string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	return a.SteerInput(request)
 }
 
@@ -2584,12 +2584,12 @@ type heldQuestionSteerer struct {
 	release chan struct{}
 }
 
-func (a *heldQuestionSteerer) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *heldQuestionSteerer) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	a.first.Do(func() { close(a.entered); <-a.release })
 	return a.recordingQuestionAgent.SteerInput(request)
 }
 
-func (a *heldQuestionSteerer) SteerInputForSession(_ string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *heldQuestionSteerer) SteerInputForSession(_ string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	return a.SteerInput(request)
 }
 
@@ -3322,18 +3322,18 @@ type strictSessionInputAgent struct {
 	steeredSessions []string
 }
 
-func (a *strictSessionInputAgent) SendInputForSession(sessionID string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *strictSessionInputAgent) SendInputForSession(sessionID string, input agent.Input) (agent.InputDelivery, error) {
 	content, attachments := input.Text, input.Attachments
 	if sessionID != a.liveHandle {
-		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		return agent.InputDelivery{}, agent.ErrInputSessionChanged
 	}
 	a.sentSessions = append(a.sentSessions, sessionID)
 	return a.recordingQuestionAgent.SendInputForSession(sessionID, agent.Input{Text: content, Attachments: attachments})
 }
 
-func (a *strictSessionInputAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *strictSessionInputAgent) SteerInputForSession(sessionID string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	if sessionID != a.liveHandle {
-		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+		return agent.InputDelivery{}, agent.ErrInputSessionChanged
 	}
 	a.steeredSessions = append(a.steeredSessions, sessionID)
 	return a.recordingQuestionAgent.SteerInputForSession(sessionID, request)

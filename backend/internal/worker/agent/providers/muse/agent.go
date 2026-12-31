@@ -266,20 +266,20 @@ func (a *Agent) PublishTurnActive() agent.TurnState {
 	return providerkit.PublishTurnStateTo(a.sink, agent.TurnState{Active: active, Steerable: active}, seq)
 }
 
-func (a *Agent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, input, nil)
+func (a *Agent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(nil, input, nil))
 }
 
-func (a *Agent) SendInputForSession(id string, input agent.Input) (agent.NativeInputReceipt, error) {
-	return a.sendInput(&id, input, nil)
+func (a *Agent) SendInputForSession(id string, input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(a.sendInput(&id, input, nil))
 }
 
-func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
-	return a.sendInput(nil, request.Input(), &request)
+func (a *Agent) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
+	return agent.InputPendingEcho.WithReceipt(a.sendInput(nil, request.Input(), &request))
 }
 func (a *Agent) SupportsSteering() bool { return true }
 
-func (*Agent) SteerRowAtEcho() bool { return true }
+func (*Agent) SteerDisposition() agent.InputDisposition { return agent.InputPendingEcho }
 
 // SteerSurvivesTurnEnd keeps an admitted input pending until Muse reports the turn that reads it.
 func (*Agent) SteerSurvivesTurnEnd() bool { return true }

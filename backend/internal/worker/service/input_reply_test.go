@@ -261,7 +261,7 @@ func TestInputAcceptanceExposesAnAlreadyPublishedControlForTheBoundTurn(t *testi
 		return decodeQueueResponse(t, writer, &leapmuxv1.ListAgentInputQueueResponse{}).GetInputReply()
 	}
 	assert.Nil(t, readReply())
-	row, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{StartsTurn: true, NativeReceipt: receipt})
+	row, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{Disposition: agent.InputStartedTurn, Receipt: receipt})
 	require.NoError(t, err)
 	reply := readReply()
 	require.NotNil(t, reply)

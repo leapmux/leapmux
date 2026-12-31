@@ -145,10 +145,10 @@ func (a *Agent) LiveCommands(_ context.Context) ([]agent.CommandEntry, bool, uin
 	return agent.CloneCommands(a.liveCommands), true, a.liveCommandsRev
 }
 
-func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, steering bool, revision uint64) (bool, agent.NativeInputReceipt, error) {
+func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, steering bool, revision uint64) (bool, agent.InputDelivery, error) {
 	token, args, ok := agent.LeadingSlashCommand(input.Text)
 	if !ok {
-		return false, agent.NativeInputReceipt{}, nil
+		return false, agent.InputDelivery{}, nil
 	}
 
 	a.commandsMu.Lock()
@@ -161,19 +161,19 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 			if !steering {
 				a.rejectNativeInput(revision)
 			}
-			return true, agent.NativeInputReceipt{}, fmt.Errorf("copilot command /%s is no longer available", token)
+			return true, agent.InputDelivery{}, fmt.Errorf("copilot command /%s is no longer available", token)
 		}
-		return false, agent.NativeInputReceipt{}, nil
+		return false, agent.InputDelivery{}, nil
 	}
 
 	if steering && !entry.Steerable {
-		return true, agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
+		return true, agent.InputDelivery{}, agent.ErrSteeringUnsupported
 	}
 	if len(input.Attachments) > 0 {
 		if !steering {
 			a.rejectNativeInput(revision)
 		}
-		return true, agent.NativeInputReceipt{}, fmt.Errorf("copilot command /%s does not accept attachments", entry.Name)
+		return true, agent.InputDelivery{}, fmt.Errorf("copilot command /%s does not accept attachments", entry.Name)
 	}
 
 	payload := map[string]any{
@@ -197,7 +197,7 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 		if !steering && !errors.Is(err, agent.ErrDeliveryUncertain) {
 			a.rejectNativeInput(revision)
 		}
-		return true, agent.NativeInputReceipt{}, err
+		return true, agent.InputDelivery{}, err
 	}
 
 	var resp struct {
@@ -205,30 +205,21 @@ func (a *Agent) tryInvokeNativeCommand(sessionID string, input agent.Input, stee
 		MessageID  string `json:"messageId"`
 	}
 	if json.Unmarshal(raw, &resp) != nil || resp.StartsTurn == nil || (*resp.StartsTurn && (resp.MessageID == "" || steering)) {
-		return true, agent.NativeInputReceipt{}, fmt.Errorf("%w: Copilot did not confirm the command outcome", agent.ErrDeliveryUncertain)
+		return true, agent.InputDelivery{}, fmt.Errorf("%w: Copilot did not confirm the command outcome", agent.ErrDeliveryUncertain)
 	}
-	if steering {
-		// During an active turn, leave a.active and turn state untouched and signal
-		// synchronous completion so inputqueue accepts without stranding in AWAITING_ECHO.
-		return true, agent.NativeInputReceipt{
-			SessionID:            sessionID,
-			InputID:              id.Generate(),
-			CompletedWithoutTurn: true,
-		}, nil
-	}
-
 	if !*resp.StartsTurn {
-		a.rejectNativeInput(revision)
-		return true, agent.NativeInputReceipt{
-			SessionID:            sessionID,
-			InputID:              id.Generate(),
-			CompletedWithoutTurn: true,
+		if !steering {
+			a.rejectNativeInput(revision)
+		}
+		return true, agent.InputDelivery{
+			Disposition: agent.InputCompleted,
+			Receipt:     agent.NativeInputReceipt{SessionID: sessionID, InputID: id.Generate()},
 		}, nil
 	}
 
 	receipt := a.acceptNativeReplyCapture(capture, resp.MessageID)
 	capture = nil
-	return true, receipt, nil
+	return true, agent.InputDelivery{Disposition: agent.InputStartedTurn, Receipt: receipt}, nil
 }
 
 func parseCopilotCommandsList(raw json.RawMessage) []agent.CommandEntry {

@@ -175,7 +175,7 @@ func openCodeDescriptorToEntry(desc openCodeCommandDescriptor, kind leapmuxv1.Ag
 // A nil result leaves the input for ordinary prompt delivery. A refusal
 // or an uncertain delivery must never fall through to the prompt route.
 type commandResult struct {
-	receipt      agent.NativeInputReceipt
+	delivery     agent.InputDelivery
 	err          error
 	recoverAfter bool
 }
@@ -273,7 +273,7 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 	}
 
 	// check activeSessions; if idle, re-check s.activityVersion == version
-	// under s.mu.Lock() before clearing s.active, publishing idle, and returning CompletedWithoutTurn.
+	// under s.mu.Lock() before clearing s.active, publishing idle, and returning InputCompleted.
 	active, activityErr := s.rpc.activeSessions(s.ctx)
 	if activityErr == nil && !active[sessionID] {
 		s.mu.Lock()
@@ -292,15 +292,14 @@ func (s *openCodeSessionRuntime) trySubmitCommand(input agent.Input, options ope
 		s.mu.Unlock()
 		if cleared {
 			s.publishState(idleState, idleSeq)
-			return &commandResult{receipt: agent.NativeInputReceipt{
-				SessionID:            sessionID,
-				InputID:              id.Generate(),
-				CompletedWithoutTurn: true,
+			return &commandResult{delivery: agent.InputDelivery{
+				Disposition: agent.InputCompleted,
+				Receipt:     agent.NativeInputReceipt{SessionID: sessionID, InputID: id.Generate()},
 			}}
 		}
 	}
 
 	// The command route returns HTTP 204 without an inbox ID. Let
 	// send --wait observe the transcript and the end of the turn.
-	return &commandResult{receipt: agent.NativeInputReceipt{SessionID: sessionID}, recoverAfter: activityErr != nil}
+	return &commandResult{delivery: agent.InputDelivery{Disposition: agent.InputStartedTurn, Receipt: agent.NativeInputReceipt{SessionID: sessionID}}, recoverAfter: activityErr != nil}
 }

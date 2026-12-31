@@ -16,11 +16,11 @@ import (
 
 func TestOMPReplyStopsCollectingAtItsNativeYield(t *testing.T) {
 	r := newRig(t)
-	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.NoError(t, err)
 	commands := r.commandsOfType(CommandPrompt)
 	require.Len(t, commands, 1)
-	assert.Equal(t, receipt.InputID, commands[0].ID)
+	assert.Equal(t, delivery.Receipt.InputID, commands[0].ID)
 	assert.NotContains(t, commands[0].Payload, "streamingBehavior")
 	r.emit(
 		`{"type":"agent_start"}`,
@@ -34,14 +34,14 @@ func TestOMPReplyStopsCollectingAtItsNativeYield(t *testing.T) {
 		ompResultFrame("another-command", "completed"),
 	)
 	assert.Empty(t, r.sink.NativeReplyTurns())
-	r.emit(ompResultFrame(receipt.InputID, "completed"))
+	r.emit(ompResultFrame(delivery.Receipt.InputID, "completed"))
 	assert.Equal(t, []agent.NativeReplyTurn{{
-		SessionID: receipt.SessionID, TurnID: receipt.TurnID,
+		SessionID: delivery.Receipt.SessionID, TurnID: delivery.Receipt.TurnID,
 		Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs:  []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}},
+		Inputs:  []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}},
 		Items: []agent.NativeReplyItem{
-			{Ordinal: 2, MessageKey: "omp-reply:" + receipt.TurnID + ":2"},
-			{Ordinal: 3, MessageKey: "omp-reply:" + receipt.TurnID + ":3"},
+			{Ordinal: 2, MessageKey: "omp-reply:" + delivery.Receipt.TurnID + ":2"},
+			{Ordinal: 3, MessageKey: "omp-reply:" + delivery.Receipt.TurnID + ":3"},
 		},
 	}}, r.sink.NativeReplyTurns())
 	assert.True(t, r.agent.PublishTurnActive().Active, "the native background run remains active")
@@ -58,9 +58,9 @@ func TestOMPExactInputStaysInWorkerQueueAfterNativeBusyRefusal(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.ErrorIs(t, err, agent.ErrAgentBusy)
-	assert.Empty(t, receipt)
+	assert.Empty(t, delivery.Receipt)
 	assert.True(t, r.agent.PublishTurnActive().Active)
 	commands := r.commandsOfType(CommandPrompt)
 	require.Len(t, commands, 1)
@@ -81,29 +81,29 @@ func TestOMPReplyRequiresEvidenceOfSuccess(t *testing.T) {
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			r := newRig(t)
-			receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
+			delivery, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 			require.NoError(t, err)
-			r.emit(ompResultFrame(receipt.InputID, tc.status))
+			r.emit(ompResultFrame(delivery.Receipt.InputID, tc.status))
 			assert.Empty(t, r.sink.NativeReplyTurns())
-			assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{receipt: tc.outcome}, r.sink.NativeReplyRetirements())
+			assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{delivery.Receipt: tc.outcome}, r.sink.NativeReplyRetirements())
 		})
 	}
 }
 
 func TestOMPReplyFinishesAtNativePauseWhileSessionIsActive(t *testing.T) {
 	r := newRig(t)
-	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Ready for background work."}]}}`,
 		`{"type":"agent_pause","yielded":true}`,
-		ompResultFrame(receipt.InputID, "completed"),
+		ompResultFrame(delivery.Receipt.InputID, "completed"),
 	)
 	turns := r.sink.NativeReplyTurns()
 	require.Len(t, turns, 1)
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, turns[0].Outcome)
-	assert.Equal(t, []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "omp-reply:" + receipt.TurnID + ":2"}}, turns[0].Items)
+	assert.Equal(t, []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "omp-reply:" + delivery.Receipt.TurnID + ":2"}}, turns[0].Items)
 	assert.True(t, r.agent.PublishTurnActive().Active)
 }
 
@@ -115,12 +115,12 @@ func TestOMPLocalReplyCanCompleteAtItsAcknowledgement(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput(agent.Input{Text: "Text handled by an input hook."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "Text handled by an input hook."})
 	require.NoError(t, err)
 	assert.Equal(t, []agent.NativeReplyTurn{{
-		SessionID: receipt.SessionID, TurnID: receipt.TurnID,
+		SessionID: delivery.Receipt.SessionID, TurnID: delivery.Receipt.TurnID,
 		Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs:  []agent.NativeReplyBoundary{{InputID: receipt.InputID, AfterOrdinal: 1}},
+		Inputs:  []agent.NativeReplyBoundary{{InputID: delivery.Receipt.InputID, AfterOrdinal: 1}},
 	}}, r.sink.NativeReplyTurns())
 	assert.False(t, r.agent.PublishTurnActive().Active)
 }
@@ -133,18 +133,18 @@ func TestOMPLateAcknowledgementCannotClaimAnotherRun(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "A reader prompt."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_end","isTerminal":true}`,
 		`{"type":"agent_start"}`,
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Unrelated reply."}]}}`,
 		`{"type":"agent_end","isTerminal":true}`,
-		ompResultFrame(receipt.InputID, "completed"),
+		ompResultFrame(delivery.Receipt.InputID, "completed"),
 	)
 	assert.Empty(t, r.sink.NativeReplyTurns())
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 	}, r.sink.NativeReplyRetirements())
 }
 
@@ -173,9 +173,9 @@ func TestOMPQueuedSteersShareReplyAcrossToolUse(t *testing.T) {
 	assert.Empty(t, r.sink.NativeReplyTurns())
 	assert.Equal(t, []agent.SteerResolution{
 		{InputID: "first", AttemptID: "first-attempt", Outcome: agent.SteerOutcomeEchoed,
-			Receipt: agent.NativeInputReceipt{SessionID: lead.SessionID, InputID: commands[1].ID, TurnID: lead.TurnID}},
+			Receipt: agent.NativeInputReceipt{SessionID: lead.Receipt.SessionID, InputID: commands[1].ID, TurnID: lead.Receipt.TurnID}},
 		{InputID: "second", AttemptID: "second-attempt", Outcome: agent.SteerOutcomeEchoed,
-			Receipt: agent.NativeInputReceipt{SessionID: lead.SessionID, InputID: commands[2].ID, TurnID: lead.TurnID}},
+			Receipt: agent.NativeInputReceipt{SessionID: lead.Receipt.SessionID, InputID: commands[2].ID, TurnID: lead.Receipt.TurnID}},
 	}, r.sink.SteerResolutions())
 	r.emit(
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"The shipment is ready."}]}}`,
@@ -183,19 +183,19 @@ func TestOMPQueuedSteersShareReplyAcrossToolUse(t *testing.T) {
 		`{"type":"agent_end","yielded":true}`,
 		ompResultFrame(commands[1].ID, "completed"),
 		ompResultFrame(commands[2].ID, "completed"),
-		ompResultFrame(lead.InputID, "completed"),
+		ompResultFrame(lead.Receipt.InputID, "completed"),
 	)
 	assert.Equal(t, []agent.NativeReplyTurn{{
-		SessionID: lead.SessionID, TurnID: lead.TurnID,
+		SessionID: lead.Receipt.SessionID, TurnID: lead.Receipt.TurnID,
 		Outcome: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
 		Inputs: []agent.NativeReplyBoundary{
-			{InputID: lead.InputID, AfterOrdinal: 1},
+			{InputID: lead.Receipt.InputID, AfterOrdinal: 1},
 			{InputID: commands[1].ID, AfterOrdinal: 3},
 			{InputID: commands[2].ID, AfterOrdinal: 4},
 		},
 		Items: []agent.NativeReplyItem{
-			{Ordinal: 2, MessageKey: "omp-reply:" + lead.TurnID + ":2"},
-			{Ordinal: 5, MessageKey: "omp-reply:" + lead.TurnID + ":5"},
+			{Ordinal: 2, MessageKey: "omp-reply:" + lead.Receipt.TurnID + ":2"},
+			{Ordinal: 5, MessageKey: "omp-reply:" + lead.Receipt.TurnID + ":5"},
 		},
 	}}, r.sink.NativeReplyTurns())
 }
@@ -234,7 +234,7 @@ func ompResultFrame(id, status string) string {
 func TestOMPReplyTextUsesJavaScriptWhitespace(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	receipt, err := r.agent.SendInput(agent.Input{Text: "Check whitespace."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "Check whitespace."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
@@ -243,11 +243,11 @@ func TestOMPReplyTextUsesJavaScriptWhitespace(t *testing.T) {
 		// U+0085 is visible in JS .trim() and MUST be recorded as a reply item.
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"\u0085"}]}}`,
 		`{"type":"agent_end","yielded":true}`,
-		ompResultFrame(receipt.InputID, "completed"),
+		ompResultFrame(delivery.Receipt.InputID, "completed"),
 	)
 	turns := r.sink.NativeReplyTurns()
 	require.Len(t, turns, 1)
-	require.Equal(t, []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "omp-reply:" + receipt.TurnID + ":2"}}, turns[0].Items)
+	require.Equal(t, []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "omp-reply:" + delivery.Receipt.TurnID + ":2"}}, turns[0].Items)
 	var matched []byte
 	for _, msg := range r.sink.Messages() {
 		if msg.IdempotencyKey == turns[0].Items[0].MessageKey {
@@ -268,9 +268,9 @@ func TestOMPBusyRefusalBeforeAgentStartKeepsTurnActive(t *testing.T) {
 		}
 		return nil
 	})
-	receipt, err := r.agent.SendInput(agent.Input{Text: "Prompt racing background start."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "Prompt racing background start."})
 	require.ErrorIs(t, err, agent.ErrAgentBusy)
-	assert.Empty(t, receipt)
+	assert.Empty(t, delivery.Receipt)
 	assert.True(t, r.agent.PublishTurnActive().Active, "busy refusal must not publish TurnState{Active: false} before agent_start arrives")
 
 	r.agent.Mu.Lock()
@@ -380,18 +380,18 @@ func TestOMPNoteUncommittedReplyUsesJavaScriptWhitespaceAndIgnoresThinking(t *te
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := newRig(t)
-			receipt, err := r.agent.SendInput(agent.Input{Text: "Check uncommitted."})
+			delivery, err := r.agent.SendInput(agent.Input{Text: "Check uncommitted."})
 			require.NoError(t, err)
 			r.emit(
 				`{"type":"agent_start"}`,
 				tc.event,
 				`{"type":"agent_pause","yielded":true}`,
-				ompResultFrame(receipt.InputID, "completed"),
+				ompResultFrame(delivery.Receipt.InputID, "completed"),
 			)
 			if tc.unproved {
 				assert.Empty(t, r.sink.NativeReplyTurns())
 				assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-					receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+					delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 				}, r.sink.NativeReplyRetirements())
 			} else {
 				turns := r.sink.NativeReplyTurns()
@@ -427,17 +427,17 @@ func TestOMPPersistReplyTextNonRetainedErrorMarksUnproved(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
 	r.agent.sink = &ompFailingReplySink{ProviderServices: r.agent.sink, persistErr: errors.New("disk full")}
-	receipt, err := r.agent.SendInput(agent.Input{Text: "Persist error check."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "Persist error check."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Visible reply."}]}}`,
 		`{"type":"agent_end","yielded":true}`,
-		ompResultFrame(receipt.InputID, "completed"),
+		ompResultFrame(delivery.Receipt.InputID, "completed"),
 	)
 	assert.Empty(t, r.sink.NativeReplyTurns())
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 	}, r.sink.NativeReplyRetirements())
 }
 
@@ -445,17 +445,17 @@ func TestOMPPublishReplyToNonRetainedErrorRetiresInputsAsUnproved(t *testing.T) 
 	t.Parallel()
 	r := newRig(t)
 	r.agent.sink = &ompFailingReplySink{ProviderServices: r.agent.sink, publishErr: errors.New("publish failed")}
-	receipt, err := r.agent.SendInput(agent.Input{Text: "Publish error check."})
+	delivery, err := r.agent.SendInput(agent.Input{Text: "Publish error check."})
 	require.NoError(t, err)
 	r.emit(
 		`{"type":"agent_start"}`,
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Visible reply."}]}}`,
 		`{"type":"agent_end","yielded":true}`,
-		ompResultFrame(receipt.InputID, "completed"),
+		ompResultFrame(delivery.Receipt.InputID, "completed"),
 	)
 	assert.Empty(t, r.sink.NativeReplyTurns())
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 	}, r.sink.NativeReplyRetirements())
 }
 

@@ -341,15 +341,15 @@ func TestGrokSteerIsUnprovedOnceGrokQueuesIt(t *testing.T) {
 	a, sink, requests := newGrokAgent(t, agent.Options{}, nil)
 	a.SetPromptActiveForTest(true)
 
-	receipt, err := a.SteerInput(agent.SteerRequest{Content: "also mention bananas", InputID: "queued-input"})
+	delivery, err := a.SteerInput(agent.SteerRequest{Content: "also mention bananas", InputID: "queued-input"})
 	require.NoError(t, err)
 	syncPeer(t, a)
 
 	sent := requestsFor(requests(), grokInterjectMethod)
 	require.Len(t, sent, 1)
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: grokTestSession, InputID: sent[0].Params["interjectionId"].(string)}, receipt)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: grokTestSession, InputID: sent[0].Params["interjectionId"].(string)}, delivery.Receipt)
 	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
-		receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		delivery.Receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 	}, sink.NativeReplyRetirements())
 }
 
@@ -374,9 +374,9 @@ func TestGrokSteerWithoutAQueueInputHasNoReceipt(t *testing.T) {
 	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
 	a.SetPromptActiveForTest(true)
 
-	receipt, err := a.SteerInput(agent.SteerRequest{Content: "also mention bananas"})
+	delivery, err := a.SteerInput(agent.SteerRequest{Content: "also mention bananas"})
 	require.NoError(t, err)
-	assert.Equal(t, agent.NativeInputReceipt{}, receipt)
+	assert.Equal(t, agent.NativeInputReceipt{}, delivery.Receipt)
 	assert.Empty(t, sink.NativeReplyRetirements())
 }
 

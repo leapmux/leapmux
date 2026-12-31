@@ -7,7 +7,7 @@ import { bypassToolRequests } from './scenarios'
 // running turn after the next tool result, or continues the turn with it after
 // the model's answer. See steering.go in the provider package. The queue holds
 // each steer's row until turn.steerDrained proves the model read it
-// (SteerRowAtEcho). An interrupt takes a queued steer back first
+// (InputPendingEcho). An interrupt takes a queued steer back first
 // (`deleteQueueItem`), so the steer returns to the queue and runs once.
 
 zcodeTest('delivers steering to the actual native tool turn before its single turn end', async ({ native }) => {

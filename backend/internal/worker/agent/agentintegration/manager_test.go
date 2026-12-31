@@ -40,13 +40,13 @@ type steerPolicyProvider struct {
 	policy agent.SteerPolicy
 }
 
-func (p *steerPolicyProvider) SteerRowAtEcho() bool       { return p.policy.RowAtEcho }
-func (p *steerPolicyProvider) SteerSurvivesTurnEnd() bool { return p.policy.SurvivesTurnEnd }
+func (p *steerPolicyProvider) SteerDisposition() agent.InputDisposition { return p.policy.Disposition }
+func (p *steerPolicyProvider) SteerSurvivesTurnEnd() bool               { return p.policy.SurvivesTurnEnd }
 
 func TestManagerSteerPolicyReadsTheProviderDeclarations(t *testing.T) {
 	t.Parallel()
 	manager := agent.NewManager(testRegistry, nil)
-	for _, policy := range []agent.SteerPolicy{{}, {RowAtEcho: true}, {SurvivesTurnEnd: true}, {RowAtEcho: true, SurvivesTurnEnd: true}} {
+	for _, policy := range []agent.SteerPolicy{{}, {Disposition: agent.InputPendingEcho}, {SurvivesTurnEnd: true}, {Disposition: agent.InputPendingEcho, SurvivesTurnEnd: true}} {
 		manager.PutAgentForTest("provider", &steerPolicyProvider{policy: policy})
 		assert.Equal(t, policy, manager.SteerPolicy("provider"))
 	}
@@ -153,11 +153,11 @@ func TestManagerAcceptsANonComparableProvider(t *testing.T) {
 }
 
 func (s *stubProvider) AgentID() string { return "stub" }
-func (s *stubProvider) SendInput(agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, nil
+func (s *stubProvider) SendInput(agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{Disposition: agent.InputStartedTurn}, nil
 }
-func (s *stubProvider) SendInputForSession(string, agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
+func (s *stubProvider) SendInputForSession(string, agent.Input) (agent.InputDelivery, error) {
+	return agent.InputDelivery{}, agent.ErrInputSessionChanged
 }
 
 // PublishTurnActive is inert here: a stub holds no turn flag and no sink, and

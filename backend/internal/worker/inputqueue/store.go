@@ -1609,6 +1609,7 @@ type dispatchGate struct {
 	// provider cannot steer into an active turn.
 	AgentID      string
 	CanSteerText func(agentID, text string) bool
+	leadingToken string
 }
 
 // dispatchRefusal states why the gate refuses. The zero value admits.
@@ -1670,7 +1671,7 @@ func (g dispatchGate) admits(allowPaused, requireActive bool) dispatchRefusal {
 		if !steerableInputKind(g.Head.Kind) || !g.TurnSteerable {
 			return dispatchRefusedSteeringState
 		}
-		if g.CanSteerText != nil && !controlReplyKind(g.Head.Kind) && !g.CanSteerText(g.AgentID, g.Head.LeadingToken) {
+		if g.CanSteerText != nil && !controlReplyKind(g.Head.Kind) && !g.CanSteerText(g.AgentID, g.leadingToken) {
 			return dispatchRefusedSteeringState
 		}
 	}
@@ -1789,7 +1790,7 @@ func readDispatchGate(ctx context.Context, tx db.DBTX, agentID string, now time.
 	if err != nil {
 		return dispatchGate{}, StoredItem{}, queueOrdering{}, err
 	}
-	gate, err := readDispatchGateFor(ctx, tx, agentID, now, head.OrderingMetadata, found, ephem, scope, canSteerText)
+	gate, err := readDispatchGateFor(ctx, tx, agentID, now, dispatchCandidate{head.OrderingMetadata, head.Text}, found, ephem, scope, canSteerText)
 	return gate, head, ordering, err
 }
 
@@ -1834,9 +1835,16 @@ func readActiveBackgroundWork(ctx context.Context, tx db.DBTX, agentID string) (
 	return hasActiveBackgroundWork(ctx, tx, agentID, isChild)
 }
 
+// Only dispatch needs the text. Keep it separate from the ordering metadata
+// that snapshots share with the stored item.
+type dispatchCandidate struct {
+	OrderingMetadata
+	text string
+}
+
 // readDispatchGateFor reads the queue state and the approval rows of a head
 // that the caller already selected.
-func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now time.Time, head OrderingMetadata, headFound bool, ephem *agentEphemeralState, scope creationOwnerScope, canSteerText func(agentID, text string) bool) (dispatchGate, error) {
+func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now time.Time, head dispatchCandidate, headFound bool, ephem *agentEphemeralState, scope creationOwnerScope, canSteerText func(agentID, text string) bool) (dispatchGate, error) {
 	gate := dispatchGate{Now: now, ApprovalsComplete: true, AgentID: agentID, CanSteerText: canSteerText}
 	var isChild bool
 	var err error
@@ -1896,11 +1904,25 @@ func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now ti
 // judging returns a gate that judges candidate as the head: the queue state of
 // g, and the approval rows that claim candidate. The snapshot asks it for each
 // row that a steer or a preemption can move to the head, so the queue state is
-// read once and only the approval rows are read for each row.
-func (g dispatchGate) judging(ctx context.Context, tx db.DBTX, agentID string, candidate OrderingMetadata) (dispatchGate, error) {
+// read once. Each candidate supplies its own text and approval rows.
+func (g dispatchGate) judging(ctx context.Context, tx db.DBTX, agentID string, candidate dispatchCandidate) (dispatchGate, error) {
 	gate := g
 	gate.AgentID = agentID
-	gate.Head, gate.HeadFound = candidate, true
+	gate.Head, gate.HeadFound = candidate.OrderingMetadata, true
+	if g.CanSteerText != nil && g.TurnSteerable && !controlReplyKind(candidate.Kind) {
+		text := candidate.text
+		// The preview appends an ellipsis after the last visible character.
+		// Read the full text only if the preview can hide part of the token.
+		if strings.HasSuffix(text, "…") && utf8.RuneCountInString(text) == snapshotTextPreviewCharacters+1 {
+			prefix := strings.TrimLeftFunc(strings.TrimSuffix(text, "…"), unicode.IsSpace)
+			if strings.IndexFunc(prefix, unicode.IsSpace) < 0 {
+				if err := tx.QueryRowContext(ctx, "SELECT text FROM agent_input_queue_items WHERE agent_id = ? AND id = ?", agentID, candidate.ID).Scan(&text); err != nil {
+					return dispatchGate{}, err
+				}
+			}
+		}
+		gate.leadingToken = leadingToken(text)
+	}
 	gate.ApprovalSources, gate.ApprovalsComplete = 0, true
 	sources, err := db.New(tx).GetControlResponseSourcesForInput(ctx, db.GetControlResponseSourcesForInputParams{
 		AgentID: agentID, InputID: candidate.ID,
@@ -2362,7 +2384,7 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 	if !found || item.State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING || seq != prepared.ReservedSeq {
 		return AcceptedTranscript{}, Snapshot{}, ErrConflict
 	}
-	if seq <= 0 && (!result.Steering || !result.NativeReceipt.CompletedWithoutTurn) {
+	if seq <= 0 && (!prepared.Steering || result.Disposition != agent.InputCompleted) {
 		return AcceptedTranscript{}, Snapshot{}, ErrConflict
 	}
 	if s.beforeAcceptWrite != nil {
@@ -2387,7 +2409,7 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 		return AcceptedTranscript{}, Snapshot{}, err
 	}
 	q.staged.clearItem(item.ID)
-	if result.StartsTurn && !result.Steering {
+	if result.Disposition == agent.InputStartedTurn && !prepared.Steering {
 		// The turn is asserted only while the state still holds THIS dispatch.
 		// PrepareDispatch opened the turn and recorded the input id before the
 		// provider call, and the manager releases the coordinator lock across
@@ -2403,7 +2425,7 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 		} else if err := q.bumpRevision(ctx); err != nil {
 			return AcceptedTranscript{}, Snapshot{}, err
 		}
-	} else if result.Steering {
+	} else if prepared.Steering {
 		if err := q.bumpRevision(ctx); err != nil {
 			return AcceptedTranscript{}, Snapshot{}, err
 		}
@@ -2434,7 +2456,7 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 		// no queue row supplied lacks it.
 		return AcceptedTranscript{}, fmt.Errorf("the input %s holds no idempotency key", item.ID)
 	}
-	if !result.NativeReceipt.WithoutMemory {
+	if !result.Receipt.WithoutMemory {
 		if err := recordMemoryBlock(ctx, tx, item.AgentID, item.ID); err != nil {
 			return AcceptedTranscript{}, err
 		}
@@ -2475,8 +2497,8 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 	if spanLines == "" {
 		spanLines = "[]"
 	}
-	receipt := result.NativeReceipt
-	if receipt.CompletedWithoutTurn && receipt.InputID != "" {
+	receipt := result.Receipt
+	if result.Disposition == agent.InputCompleted && receipt.InputID != "" {
 		// No turn will publish a reply. Record the acknowledgement in
 		// the same transaction as the accepted input for send --wait.
 		if err := db.New(tx).RetireNativeInputTurn(ctx, db.RetireNativeInputTurnParams{
@@ -3770,7 +3792,6 @@ func getItemWithEphemeral(ctx context.Context, tx db.DBTX, agentID, inputID stri
 	item.ScheduledAt = scheduled.Ptr()
 	item.EditOwner = ephem.editOwnerOf(item.ID)
 	item.ReservedSeq = ephem.reservedSeqOf(item.ID)
-	item.LeadingToken = leadingToken(item.Text)
 	if len(item.SourcePayload) == 0 {
 		// nil states "no source"; the driver scans an empty BLOB as an empty
 		// slice, which would make two equal rows compare unequal.
@@ -3962,25 +3983,6 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return Snapshot{}, err
 	}
-	if canSteerText != nil && snapshot.ActiveTurnSteerable {
-		for i := range items {
-			item := &items[i]
-			text := item.TextPreview
-			// Only an unfinished first token needs a second read. Ordinary
-			// snapshots keep their preview limit even for large messages.
-			if strings.HasSuffix(text, "…") && utf8.RuneCountInString(text) > snapshotTextPreviewCharacters {
-				prefix := strings.TrimLeftFunc(strings.TrimSuffix(text, "…"), unicode.IsSpace)
-				if strings.IndexFunc(prefix, unicode.IsSpace) < 0 {
-					if err := tx.QueryRowContext(ctx, "SELECT text FROM agent_input_queue_items WHERE agent_id = ? AND id = ?", agentID, item.ID).Scan(&text); err != nil {
-						return Snapshot{}, err
-					}
-					item.LeadingToken = strings.Clone(leadingToken(text))
-					continue
-				}
-			}
-			item.LeadingToken = leadingToken(text)
-		}
-	}
 	// ONE priority rule: the snapshot sorts with the same comparator every
 	// read uses, so what the client sees is what the dispatch guard admits.
 	// The public position is the effective one, not the raw order_index
@@ -4019,8 +4021,8 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 	if head < 0 {
 		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot, ephem)
 	}
-	// The snapshot already sorted the head, so the gate reads no rows again.
-	gate, err := readDispatchGateFor(ctx, tx, agentID, now, snapshot.Items[head].OrderingMetadata, true, ephem, scope, canSteerText)
+	// The snapshot already sorted the head, so reuse its ordering and preview.
+	gate, err := readDispatchGateFor(ctx, tx, agentID, now, dispatchCandidate{snapshot.Items[head].OrderingMetadata, snapshot.Items[head].TextPreview}, true, ephem, scope, canSteerText)
 	if err != nil {
 		return Snapshot{}, err
 	}
@@ -4045,7 +4047,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		return snapshot, nil
 	}
 	for i := head + 1; i < len(snapshot.Items) && sameReorderSegment(snapshot.Items[head].ReorderSegment, snapshot.Items[i].ReorderSegment); i++ {
-		rowGate, err := gate.judging(ctx, tx, agentID, snapshot.Items[i].OrderingMetadata)
+		rowGate, err := gate.judging(ctx, tx, agentID, dispatchCandidate{snapshot.Items[i].OrderingMetadata, snapshot.Items[i].TextPreview})
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -4055,7 +4057,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 	// nothing can steer.
 	if slot := preemptionSlot(snapshot.Items); slot > head {
 		for i := slot; i < len(snapshot.Items) && sameReorderSegment(snapshot.Items[slot].ReorderSegment, snapshot.Items[i].ReorderSegment); i++ {
-			rowGate, err := gate.judging(ctx, tx, agentID, snapshot.Items[i].OrderingMetadata)
+			rowGate, err := gate.judging(ctx, tx, agentID, dispatchCandidate{snapshot.Items[i].OrderingMetadata, snapshot.Items[i].TextPreview})
 			if err != nil {
 				return Snapshot{}, err
 			}

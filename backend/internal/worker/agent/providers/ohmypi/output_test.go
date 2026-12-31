@@ -1056,14 +1056,14 @@ func TestHandleAgentEndYieldedWhilePendingSteersKeepsTurnActiveAndClosesReply(t 
 
 	r.emit(
 		`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"After yield."}]}}`,
-		ompResultFrame(lead.InputID, "completed"),
+		ompResultFrame(lead.Receipt.InputID, "completed"),
 	)
 	assert.Equal(t, []agent.NativeReplyTurn{{
-		SessionID: lead.SessionID,
-		TurnID:    lead.TurnID,
+		SessionID: lead.Receipt.SessionID,
+		TurnID:    lead.Receipt.TurnID,
 		Outcome:   leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED,
-		Inputs:    []agent.NativeReplyBoundary{{InputID: lead.InputID, AfterOrdinal: 1}},
-		Items:     []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "omp-reply:" + lead.TurnID + ":2"}},
+		Inputs:    []agent.NativeReplyBoundary{{InputID: lead.Receipt.InputID, AfterOrdinal: 1}},
+		Items:     []agent.NativeReplyItem{{Ordinal: 2, MessageKey: "omp-reply:" + lead.Receipt.TurnID + ":2"}},
 	}}, r.sink.NativeReplyTurns(), "yielded reply boundary must exclude assistant messages emitted after yield")
 }
 

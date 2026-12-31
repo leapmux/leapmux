@@ -227,8 +227,6 @@ type OrderingMetadata struct {
 	State          leapmuxv1.AgentInputState
 	EditOwner      string
 	PrepareContext bool
-	// LeadingToken holds the complete first token for the steering decision.
-	LeadingToken string
 }
 
 func (item OrderingMetadata) priorityMetadata() OrderingMetadata { return item }
@@ -468,10 +466,8 @@ type AcceptedTranscript struct {
 }
 
 type DispatchResult struct {
-	StartsTurn    bool
+	agent.InputDelivery
 	TurnSteerable bool
-	Steering      bool
-	NativeReceipt agent.NativeInputReceipt
 	// SupplementalContent stores the original provider source for frontend extraction.
 	SupplementalContent []byte
 	AfterAccept         func()

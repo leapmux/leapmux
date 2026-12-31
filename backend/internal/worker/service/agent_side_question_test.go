@@ -28,8 +28,8 @@ type sideQuestionTestAgent struct {
 	send func(agent.Input) error
 }
 
-func (a *sideQuestionTestAgent) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
-	return agent.NativeInputReceipt{}, a.send(input)
+func (a *sideQuestionTestAgent) SendInput(input agent.Input) (agent.InputDelivery, error) {
+	return agent.InputStartedTurn.WithReceipt(agent.NativeInputReceipt{}, a.send(input))
 }
 
 func sideQuestionTestRegistry(t *testing.T, start agent.StartFunc) *agent.Registry {

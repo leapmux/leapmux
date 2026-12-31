@@ -641,7 +641,7 @@ func TestNotificationThreadEndsAtAQueuedUserMessage(t *testing.T) {
 	prepared, _, err := store.PrepareDispatch(ctx, "notif-thread-user-boundary", false)
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
-	userRow, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{StartsTurn: true})
+	userRow, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{Disposition: agent.InputStartedTurn})
 	require.NoError(t, err)
 
 	sink.PersistLeapMuxNotification(map[string]any{
@@ -705,7 +705,7 @@ func TestNotificationThreadColdCacheEndsAtQueuedUserMessageBeforeLateTranscriptO
 	prepared, _, err := store.PrepareDispatch(ctx, "notif-thread-cold-cache-boundary", false)
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
-	userRow, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{StartsTurn: true})
+	userRow, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{Disposition: agent.InputStartedTurn})
 	require.NoError(t, err)
 
 	// A late transcript-only row from a retired session arrives after the queued user message.

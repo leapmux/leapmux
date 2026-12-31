@@ -224,7 +224,7 @@ func TestStoreAcceptRecordsTheSenderOfAnAgentMessage(t *testing.T) {
 	assert.Equal(t, claudeSender(), prepared.Item.Sender, "the dispatch reads the sender from its full row")
 
 	native := agent.NativeInputReceipt{SessionID: "native-session", InputID: "native-input"}
-	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{StartsTurn: true, NativeReceipt: native})
+	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{Disposition: agent.InputStartedTurn, Receipt: native})
 	require.NoError(t, err)
 	assert.Equal(t, native.SessionID, transcript.AgentSessionID)
 	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, transcript.LandmarkKind, "the rail marks an agent message as it marks a user message")
@@ -267,7 +267,7 @@ func TestStoreAcceptKeepsTheDispatcherSupplementBesideTheSender(t *testing.T) {
 	prepared, _, err := store.PrepareDispatch(t.Context(), "agent-1", false)
 	require.NoError(t, err)
 	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{
-		StartsTurn: true, SupplementalContent: []byte(`{"provider":{"title":"source"}}`),
+		Disposition: agent.InputStartedTurn, SupplementalContent: []byte(`{"provider":{"title":"source"}}`),
 	})
 	require.NoError(t, err)
 	raw, err := msgcodec.Decompress(transcript.SupplementalContent, transcript.SupplementalContentCompression)
@@ -285,7 +285,7 @@ func TestStoreAcceptOfAUserMessageRecordsNoSender(t *testing.T) {
 	require.NoError(t, err)
 	prepared, _, err := store.PrepareDispatch(t.Context(), "agent-1", false)
 	require.NoError(t, err)
-	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{StartsTurn: true})
+	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{Disposition: agent.InputStartedTurn})
 	require.NoError(t, err)
 	assert.Empty(t, transcript.SupplementalContent, "a user message carries no supplement at all")
 }

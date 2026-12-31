@@ -66,9 +66,9 @@ func TestCopilotReplyUsesTheAcknowledgedInputAndItsFinalIdle(t *testing.T) {
 					deliverCopilotReplyEvents(t, a, events)
 				}
 			})
-			receipt, err := h.agent.SendInput(agent.Input{Text: "Verify."})
+			delivery, err := h.agent.SendInput(agent.Input{Text: "Verify."})
 			require.NoError(t, err)
-			assert.Equal(t, agent.NativeInputReceipt{SessionID: "session-1", InputID: "input", TurnID: "input"}, receipt)
+			assert.Equal(t, agent.NativeInputReceipt{SessionID: "session-1", InputID: "input", TurnID: "input"}, delivery.Receipt)
 			if !test.before {
 				deliverCopilotReplyEvents(t, h.agent, events[:5])
 				assert.Empty(t, h.sink.NativeReplyTurns(), "an iteration ending and another run's idle carry no completion")
@@ -89,7 +89,7 @@ func TestCopilotReplyUsesTheAcknowledgedInputAndItsFinalIdle(t *testing.T) {
 func TestCopilotReplyRetiresWhenAnotherInputOverlaps(t *testing.T) {
 	t.Parallel()
 	h := newCopilotRuntimeHarness(t, map[string]string{"session.send": `{"messageId":"input"}`}, nil)
-	receipt, err := h.agent.SendInput(agent.Input{Text: "Verify."})
+	delivery, err := h.agent.SendInput(agent.Input{Text: "Verify."})
 	require.NoError(t, err)
 	deliverCopilotReplyEvents(t, h.agent, []copilotReplyTestEvent{
 		{kind: contracts.CopilotEventUserMessage, id: "input-echo", data: map[string]any{"messageId": "input", "interactionId": "interaction"}},
@@ -100,7 +100,7 @@ func TestCopilotReplyRetiresWhenAnotherInputOverlaps(t *testing.T) {
 		{kind: contracts.CopilotEventSessionIdle, id: "idle", parent: "end", ephemeral: true},
 	})
 	assert.Empty(t, h.sink.NativeReplyTurns())
-	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, h.sink.NativeReplyRetirements()[receipt])
+	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, h.sink.NativeReplyRetirements()[delivery.Receipt])
 }
 
 func TestCopilotReplyAcknowledgedAfterProcessExit(t *testing.T) {
@@ -197,9 +197,9 @@ func TestCopilotSteerSharesItsReceivingRunWithoutBorrowingEarlierText(t *testing
 func TestCopilotSendInputForSessionAndSteerInputReturnReceipts(t *testing.T) {
 	t.Parallel()
 	h := newCopilotRuntimeHarness(t, map[string]string{"session.send": `{"messageId":"lead-input"}`}, nil)
-	leadReceipt, err := h.agent.SendInputForSession("session-1", agent.Input{Text: "Verify."})
+	leadDelivery, err := h.agent.SendInputForSession("session-1", agent.Input{Text: "Verify."})
 	require.NoError(t, err)
-	assert.Equal(t, agent.NativeInputReceipt{SessionID: "session-1", InputID: "lead-input", TurnID: "lead-input"}, leadReceipt)
+	assert.Equal(t, agent.NativeInputReceipt{SessionID: "session-1", InputID: "lead-input", TurnID: "lead-input"}, leadDelivery.Receipt)
 	deliverCopilotReplyEvents(t, h.agent, []copilotReplyTestEvent{
 		{kind: contracts.CopilotEventUserMessage, id: "lead-echo", data: map[string]any{"messageId": "lead-input", "interactionId": "initial"}},
 		{kind: contracts.CopilotEventAssistantTurnStart, id: "lead-start", parent: "lead-echo", data: map[string]any{"turnId": "0", "interactionId": "initial"}},
@@ -214,12 +214,12 @@ func TestCopilotSendInputForSessionAndSteerInputReturnReceipts(t *testing.T) {
 	}}, h.sink.NativeReplyTurns())
 
 	a, _, _ := newCopilotSteeringAgent(t, copilotSteerScript{})
-	steerReceipt, err := a.SteerInput(testCopilotSteerRequest("Focus on the diff."))
+	steerDelivery, err := a.SteerInput(testCopilotSteerRequest("Focus on the diff."))
 	require.NoError(t, err)
-	assert.Zero(t, steerReceipt, "RowAtEcho steer must return an empty receipt so inputqueue holds it for echo")
+	assert.Zero(t, steerDelivery.Receipt, "RowAtEcho steer must return an empty receipt so inputqueue holds it for echo")
 
 	// Control-reply steers carry an empty AttemptID and must succeed without steer tracking.
-	controlReceipt, err := a.SteerInput(agent.SteerRequest{InputID: "control-feedback", Content: "denied reason"})
+	controlDelivery, err := a.SteerInput(agent.SteerRequest{InputID: "control-feedback", Content: "denied reason"})
 	require.NoError(t, err)
-	assert.Zero(t, controlReceipt)
+	assert.Zero(t, controlDelivery.Receipt)
 }

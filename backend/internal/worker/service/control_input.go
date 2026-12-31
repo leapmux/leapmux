@@ -155,7 +155,7 @@ func (input controlInput) sessionID() string {
 
 // sendResolvedInput delivers an input to a process that is ready, with the block of the shared
 // memory before it.
-func (svc *Service) sendResolvedInput(item inputqueue.DispatchItem, input controlInput, attachments []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+func (svc *Service) sendResolvedInput(item inputqueue.DispatchItem, input controlInput, attachments []*leapmuxv1.Attachment) (agent.InputDelivery, error) {
 	agentID := item.AgentID
 	message := agent.Input{Text: input.text, Memory: svc.memoryBlockFor(item, input.text), Attachments: attachments}
 	if input.source == nil {
@@ -163,20 +163,20 @@ func (svc *Service) sendResolvedInput(item inputqueue.DispatchItem, input contro
 	}
 	provider, sessionID, err := svc.controlInputProvider(agentID, input)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	return agent.SendInputToSession(provider, sessionID, message)
 }
 
 // steerResolvedInput retains the validated provider and the live session handle.
 // input supplies the source session to validate, and request is the steer that the provider reads.
-func (svc *Service) steerResolvedInput(agentID string, input controlInput, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (svc *Service) steerResolvedInput(agentID string, input controlInput, request agent.SteerRequest) (agent.InputDelivery, error) {
 	if input.source == nil {
 		return svc.Agents.SteerInput(agentID, request)
 	}
 	provider, sessionID, err := svc.controlInputProvider(agentID, input)
 	if err != nil {
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	return agent.SteerInputToSession(provider, sessionID, request)
 }

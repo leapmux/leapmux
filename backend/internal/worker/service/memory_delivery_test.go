@@ -119,43 +119,48 @@ type memoryProgram struct {
 
 var _ agent.SessionInputSteerer = (*memoryProgram)(nil)
 
-func (a *memoryProgram) SendInput(input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *memoryProgram) SendInput(input agent.Input) (agent.InputDelivery, error) {
 	a.programs.mu.Lock()
 	defer a.programs.mu.Unlock()
 	if err := a.programs.sendErr; err != nil {
 		a.programs.sendErr = nil
-		return agent.NativeInputReceipt{}, err
+		return agent.InputDelivery{}, err
 	}
 	a.programs.inputs = append(a.programs.inputs, input)
-	return a.programs.receipt, nil
+	return agent.InputStartedTurn.WithReceipt(a.programs.receipt, nil)
 }
 
-func (a *memoryProgram) SendInputForSession(_ string, input agent.Input) (agent.NativeInputReceipt, error) {
+func (a *memoryProgram) SendInputForSession(_ string, input agent.Input) (agent.InputDelivery, error) {
 	return a.SendInput(input)
 }
 
-func (a *memoryProgram) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *memoryProgram) SteerInput(request agent.SteerRequest) (agent.InputDelivery, error) {
 	a.programs.mu.Lock()
 	a.programs.steers = append(a.programs.steers, request)
 	drop := a.programs.dropDuringSteer
 	a.programs.mu.Unlock()
 	if drop {
-		return agent.NativeInputReceipt{}, a.sink.RequeueDroppedInput(request)
+		if err := a.sink.RequeueDroppedInput(request); err != nil {
+			return agent.InputDelivery{}, err
+		}
 	}
-	return agent.NativeInputReceipt{}, nil
+	return agent.InputDelivery{Disposition: a.SteerDisposition()}, nil
 }
 
-func (a *memoryProgram) SteerInputForSession(_ string, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+func (a *memoryProgram) SteerInputForSession(_ string, request agent.SteerRequest) (agent.InputDelivery, error) {
 	return a.SteerInput(request)
 }
 
 func (*memoryProgram) SupportsSteering() bool     { return true }
 func (*memoryProgram) SteerSurvivesTurnEnd() bool { return true }
 
-func (a *memoryProgram) SteerRowAtEcho() bool {
+func (a *memoryProgram) SteerDisposition() agent.InputDisposition {
 	a.programs.mu.Lock()
 	defer a.programs.mu.Unlock()
-	return a.programs.atEcho
+	if a.programs.atEcho {
+		return agent.InputPendingEcho
+	}
+	return agent.InputAdmitted
 }
 
 func (a *memoryProgram) ClearContext(startText string) (string, error) {
@@ -466,6 +471,9 @@ func TestMemoryDelivery_ACommandGetsNoBlock(t *testing.T) {
 		f.enable()
 		f.sendFirst("one")
 		f.add("e1", "The port is 4327.")
+		skill := f.send("/review pr-42")
+		assert.Equal(t, "/review pr-42", skill.Text)
+		assert.Empty(t, skill.Memory)
 		assert.Empty(t, f.send("/model opus").Memory, "a text before a command would hide it from the program")
 		assert.Empty(t, f.send("/apps/web:deploy prod").Memory, "a colon-qualified multi-segment command gets no memory block")
 		assert.Contains(t, f.send("/etc/hosts is wrong").Memory, "4327", "a path is no command, and the change waited for this input")

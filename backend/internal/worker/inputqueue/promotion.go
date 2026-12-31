@@ -35,7 +35,7 @@ func readAddressedDispatchGate(ctx context.Context, tx db.DBTX, agentID, inputID
 		// The ordering read and this read share one transaction.
 		return dispatchGate{}, StoredItem{}, queueOrdering{}, ErrConflict
 	}
-	gate, err := readDispatchGateFor(ctx, tx, agentID, now, item.OrderingMetadata, true, ephem, scope, canSteerText)
+	gate, err := readDispatchGateFor(ctx, tx, agentID, now, dispatchCandidate{item.OrderingMetadata, item.Text}, true, ephem, scope, canSteerText)
 	return gate, item, ordering, err
 }
 
