@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentCommandSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createCompletionController } from '~/lib/completion/controller'
 import { deferred } from '~/test-support/async'
-import { hoverForTooltip } from '~/test-support/clipStub'
+import { hoverForTooltip, stubRect } from '~/test-support/clipStub'
 import { CompletionPopover } from './CompletionPopover'
 
 describe('CompletionPopover', () => {
@@ -55,6 +55,10 @@ describe('CompletionPopover', () => {
     expect(screen.getByTestId('completion-category-files')).toBeInTheDocument()
     expect(screen.getByTestId('completion-footer').textContent).toContain('More skills may appear after launch')
 
+    const footer = screen.getByTestId('completion-footer')
+    expect(Array.from(footer.querySelectorAll('kbd'), key => key.textContent)).toEqual(['↑↓', 'Tab', 'Esc'])
+    expect(footer).toHaveTextContent(/Navigate.*Insert.*Dismiss/)
+
     // mousedown prevents default so editor focus is preserved.
     const options = screen.getAllByTestId('completion-option')
     const mdEvent = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
@@ -75,6 +79,8 @@ describe('CompletionPopover', () => {
     // Emoji trigger shows skin-tone footer pill.
     ctrl.updateMatch({ trigger: 'emoji', prefix: ':', query: 'la', from: 0, to: 3 })
     expect(screen.getByTestId('completion-skin-tone-3')).toBeInTheDocument()
+    expect(screen.getByTestId('completion-footer')).toHaveTextContent('Navigate')
+    expect(screen.getByTestId('completion-footer')).not.toHaveTextContent('Enter')
     fireEvent.click(screen.getByTestId('completion-skin-tone-3'))
     expect(ctrl.skinTone()).toBe(3)
   })
@@ -116,6 +122,31 @@ describe('CompletionPopover', () => {
       Object.defineProperty(window, 'innerWidth', { value: origWidth, configurable: true, writable: true })
       Object.defineProperty(window, 'visualViewport', { value: origVv, configurable: true })
     }
+  })
+
+  it('flips above a draft when the results no longer fit below it', () => {
+    const ctrl = createCompletionController({
+      getTarget: () => ({}),
+      resolve: () => ({ items: [{ id: 'review', label: '/review', trigger: 'skill', insertText: '/review ' }] }),
+    })
+    const bottom = window.innerHeight - 120
+    render(() => (
+      <CompletionPopover
+        controller={ctrl}
+        listboxId="draft-skills"
+        placement="below"
+        anchorRect={() => ({ top: bottom - 90, bottom, left: 20, right: 80 })}
+        onAccept={vi.fn()}
+      />
+    ))
+    const popover = screen.getByTestId('completion-popover')
+    stubRect(popover, { height: 64 })
+    ctrl.updateMatch({ trigger: 'skill', prefix: '/', query: 're', from: 0, to: 3 })
+    expect(popover.style.top).toBe(`${bottom + 6}px`)
+    expect(screen.getByTestId('completion-footer')).toHaveTextContent('Dismiss')
+    stubRect(popover, { height: 180 })
+    ctrl.updateMatch({ trigger: 'skill', prefix: '/', query: 'r', from: 0, to: 2 })
+    expect(popover.style.top).toBe(`${bottom - 90 - 180 - 6}px`)
   })
 
   it('shows the resolved skill path on hover', () => {
@@ -162,6 +193,7 @@ describe('CompletionPopover', () => {
     // Loading state for mention trigger shows "Indexing files…".
     ctrl.updateMatch({ trigger: 'mention', prefix: '@', query: 'src', from: 0, to: 4 })
     expect(screen.getByTestId('completion-footer').textContent).toContain('Indexing files…')
+    expect(screen.queryByText('Insert')).not.toBeInTheDocument()
 
     // Resolve pending request, then trigger offline status note.
     pendingMention.resolve({ items: [] })

@@ -89,7 +89,6 @@ export interface CompletionPopoverProps {
  */
 export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
   let popoverEl: HTMLDivElement | undefined
-  let listEl: HTMLDivElement | undefined
   let lastPointerX: number | undefined
   let lastPointerY: number | undefined
 
@@ -145,11 +144,10 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
   // Keep the highlighted option scrolled into view when navigating via keyboard.
   createEffect(() => {
     const idx = props.controller.activeIndex()
-    const el = listEl
-    if (!isOpen() || !el)
+    if (!isOpen())
       return
-    const option = el.children[idx] as HTMLElement | undefined
-    option?.scrollIntoView?.({ block: 'nearest' })
+    // Tooltip wrappers use display: contents. Only the option has a box to scroll.
+    document.getElementById(`${props.listboxId}-opt-${idx}`)?.scrollIntoView?.({ block: 'nearest' })
   })
 
   onCleanup(() => {
@@ -178,7 +176,8 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
     return props.controller.statusNote()
   }
 
-  const showFooter = () => Boolean(footerStatusText()) || showSkinTonePicker()
+  const hasResults = () => props.controller.items().length > 0
+  const hasTouchFooter = () => Boolean(footerStatusText()) || showSkinTonePicker()
 
   return (
     <div
@@ -217,9 +216,9 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
           </div>
         </Show>
 
-        <div ref={listEl} class={styles.list}>
+        <div class={styles.list}>
           <Show
-            when={props.controller.items().length > 0}
+            when={hasResults()}
             fallback={(
               <div class={styles.emptyState}>
                 {props.controller.loading() ? 'Loading…' : 'No matching items'}
@@ -286,10 +285,30 @@ export const CompletionPopover: Component<CompletionPopoverProps> = (props) => {
           </Show>
         </div>
 
-        <Show when={showFooter()}>
-          <div class={styles.footer} data-testid="completion-footer">
+        <Show when={hasResults() || hasTouchFooter()}>
+          <div
+            class={styles.footer}
+            classList={{ [styles.desktopOnly]: !hasTouchFooter() }}
+            data-testid="completion-footer"
+          >
             <Show when={footerStatusText()}>
               <span class={styles.statusText}>{footerStatusText()}</span>
+            </Show>
+            <Show when={hasResults()}>
+              <div class={styles.keyboardHints}>
+                <span class={styles.keyHint}>
+                  <kbd>↑↓</kbd>
+                  Navigate
+                </span>
+                <span class={styles.keyHint}>
+                  <kbd>Tab</kbd>
+                  Insert
+                </span>
+                <span class={styles.keyHint}>
+                  <kbd>Esc</kbd>
+                  Dismiss
+                </span>
+              </div>
             </Show>
             <Show when={showSkinTonePicker()}>
               <div class={styles.skinToneGroup} role="group" aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight" aria-label="Emoji skin tone">

@@ -1060,7 +1060,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     return {
       triggers,
       getTarget: launcherCompletionTarget,
-      placement: 'above',
+      placement: isAutomationSurface() ? 'above' : 'below',
     }
   })
 

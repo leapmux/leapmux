@@ -22,6 +22,8 @@ import {
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { commitFile, createGitRepo } from './helpers/worktree'
 
+const longArgumentHint = '[environment] [region] [revision] [service] [deployment-group] [owner] [change-id] [rollout-policy] [approval-reference]'
+
 const test = base.extend<{ completionSession: { secondAgentId: string } }>({
   completionSession: async ({ page, authenticatedEmptyWorkspace, leapmuxServer }, use) => {
     const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
@@ -33,7 +35,7 @@ const test = base.extend<{ completionSession: { secondAgentId: string } }>({
       '---',
       'name: deploy-check',
       'description: Check deploy readiness before releasing',
-      'argument-hint: "[env]"',
+      `argument-hint: "${longArgumentHint}"`,
       '---',
       'Inspect deploy readiness for the requested environment.',
       '',
@@ -135,6 +137,50 @@ test.describe('Autocompletion and Command Palette skills', () => {
     // Restore default cmd-enter-sends mode.
     await page.getByTestId('composer-plus-trigger').click()
     await page.getByTestId('composer-plus-popover').getByRole('menuitemcheckbox', { name: /^Send with / }).click()
+  })
+
+  test('scrolls two-line completion rows without compressing the text or hiding the keyboard hints', async ({ page, completionSession: _session }) => {
+    const editor = await focusComposer(page)
+    await page.keyboard.type(':sm')
+    const popover = page.getByTestId('completion-popover')
+    const options = popover.getByRole('option')
+    await expect(options.first()).toBeVisible()
+    const geometry = await options.evaluateAll((rows) => {
+      const list = rows[0]!.closest('[role="listbox"]')!
+      const scroller = Array.from(list.children).find(child => child.contains(rows[0]!))!
+      return {
+        scrollable: scroller.scrollHeight > scroller.clientHeight,
+        crowded: rows.filter(row => row.scrollHeight > row.clientHeight).map(row => row.textContent),
+      }
+    })
+    expect.soft(geometry.scrollable).toBe(true)
+    expect.soft(geometry.crowded).toEqual([])
+    await page.keyboard.press('ArrowUp')
+    await expect(options.last()).toHaveAttribute('aria-selected', 'true')
+    await expect(options.last()).toBeInViewport({ ratio: 0.98 })
+    await expect(popover.getByText('Navigate')).toBeVisible()
+    await expect(popover.getByRole('group', { name: 'Emoji skin tone' })).toBeVisible()
+    await expect(editor).toBeFocused()
+  })
+
+  test('keeps the skill name and source visible when a 120-character hint overflows the palette row', async ({ page, completionSession: _session }) => {
+    await focusComposer(page)
+    await page.keyboard.press(`${platformModifier(process.platform)}+Shift+P`)
+    const palette = page.getByTestId('command-palette')
+    await palette.getByTestId('command-palette-search').fill('/deploy-check')
+    const row = palette.getByRole('menuitemradio').filter({ hasText: '/deploy-check' })
+    const label = row.getByTestId(/-label$/)
+    const hint = row.getByText(longArgumentHint, { exact: true })
+    const source = row.getByText('Project', { exact: true })
+    await expect(hint).toBeAttached()
+    await expect(label).toHaveText('/deploy-check')
+    expect(await label.evaluate(el => el.clientWidth > 0 && el.scrollWidth <= el.clientWidth)).toBe(true)
+    await expect(hint).toHaveCSS('text-overflow', 'ellipsis')
+    expect(await hint.evaluate(el => el.clientWidth > 0 && el.scrollWidth > el.clientWidth)).toBe(true)
+    await expect(source).toBeInViewport()
+    const hintBox = (await hint.boundingBox())!
+    expect(hintBox.x + hintBox.width).toBeLessThanOrEqual((await source.boundingBox())!.x)
+    expect(await row.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
   })
 
   test('filters mentions from the keyboard without leaving the composer', async ({ page, completionSession: _session }) => {
@@ -327,6 +373,8 @@ test.describe('Autocompletion and Command Palette skills', () => {
     const launcherPopover = launcher.getByTestId('launcher-box').getByTestId('completion-popover')
     await expect(launcherPopover).toBeVisible()
     await expect(launcherPopover.getByRole('option', { name: /\/compact/ })).toBeVisible()
+    const draftBox = (await launcher.getByTestId('launcher-box').boundingBox())!
+    await expect.poll(async () => (await launcherPopover.boundingBox())?.y).toBeGreaterThanOrEqual(draftBox.y + draftBox.height)
     await page.keyboard.press('Escape')
 
     // Switch draft provider to Codex and verify `/` skill completion inserts Codex's `$deploy-check`.
@@ -364,6 +412,8 @@ test.describe('Autocompletion and Command Palette skills', () => {
     const popover = page.getByTestId('completion-popover')
     await expect(popover).toBeVisible()
 
+    await expect(popover.getByRole('group', { name: 'Emoji skin tone' })).toBeVisible()
+    await expect(popover.getByText('Navigate')).toBeHidden()
     const box = await popover.boundingBox()
     expect(box).not.toBeNull()
     expect(box!.x).toBeGreaterThanOrEqual(0)

@@ -94,6 +94,7 @@ export const row = style({
   'gap': 'var(--space-2)',
   'padding': '6px 8px',
   'minHeight': '30px',
+  'flexShrink': 0,
   'borderRadius': 'var(--radius-small)',
   'color': 'var(--foreground)',
   'fontSize': 'var(--text-7)',
@@ -146,11 +147,13 @@ export const leadingIcon = style({
 export const rowBody = style({
   display: 'flex',
   flexDirection: 'column',
+  gap: '1px',
   minWidth: 0,
   flex: '1 1 auto',
 })
 
 export const rowLabel = style({
+  lineHeight: 1.3,
   fontWeight: 500,
   overflow: 'hidden',
   textOverflow: 'ellipsis',
@@ -158,6 +161,7 @@ export const rowLabel = style({
 })
 
 export const rowDetail = style({
+  lineHeight: 1.3,
   fontSize: 'var(--text-8)',
   opacity: 0.78,
   overflow: 'hidden',
@@ -183,15 +187,37 @@ export const rowBadgeActive = style({
 export const footer = style({
   display: 'flex',
   alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  padding: '5px 8px 6px',
+  flexWrap: 'wrap',
+  gap: 'var(--space-1) var(--space-2)',
+  padding: 'var(--space-1) var(--space-2)',
   fontSize: 'var(--text-8)',
   color: 'var(--muted-foreground)',
   flexShrink: 0,
 })
 
+export const desktopOnly = style({
+  '@media': {
+    '(pointer: coarse), (max-width: 640px)': {
+      display: 'none',
+    },
+  },
+})
+
+export const keyboardHints = style([desktopOnly, {
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+}])
+
+export const keyHint = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+})
+
 export const statusText = style({
+  flexBasis: '100%',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
   whiteSpace: 'nowrap',

@@ -444,6 +444,7 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
   }
 
   const isRadio = () => props.kind === 'radio'
+  const labelClass = () => props.tag ? menuStyles.taggedLabel : undefined
   const showRightCluster = () => props.detail !== undefined || (isRadio() && props.checked)
   const renderedLabel = () => (props.highlight
     ? highlightMatchText(props.label, props.highlight)
@@ -517,17 +518,21 @@ export function DropdownMenuCheckableItem(props: DropdownMenuCheckableItemProps)
         <Show
           when={props.revealClippedLabel}
           fallback={(
-            <span class={clippedText} data-testid={labelTestId()}>
+            <span class={clippedText} classList={{ [menuStyles.taggedLabel]: !!props.tag }} data-testid={labelTestId()}>
               {renderedLabel()}
             </span>
           )}
         >
-          <ClippedText text={props.label} testId={labelTestId()}>
+          <ClippedText text={props.label} class={labelClass()} testId={labelTestId()}>
             {renderedLabel()}
           </ClippedText>
         </Show>
         <Show when={props.tag}>
-          {tag => <span class="badge compact" data-variant="secondary">{tag()}</span>}
+          {tag => (
+            <span class={`badge compact ${menuStyles.itemTag}`} data-variant="secondary">
+              <ClippedText text={tag()} />
+            </span>
+          )}
         </Show>
         <Show when={showRightCluster()}>
           <span class={menuStyles.itemRight}>
