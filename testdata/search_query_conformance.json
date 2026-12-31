@@ -1,0 +1,187 @@
+{
+  "_readme": "Cross-language conformance vectors pinning Go query.Parse and TypeScript parseSearchQuery to identical filter extraction, boolean AST structure, stray-colon literal fallback, and regex error reporting.",
+  "cases": [
+    {
+      "name": "empty query",
+      "input": "   ",
+      "filters": [],
+      "expr": null,
+      "positive_terms": [],
+      "has_positive": false
+    },
+    {
+      "name": "implicit AND with phrase and negation",
+      "input": "\"connection refused\" retry -timeout",
+      "filters": [],
+      "expr": {
+        "kind": "and",
+        "children": [
+          { "kind": "phrase", "value": "connection refused" },
+          { "kind": "term", "value": "retry" },
+          { "kind": "not", "children": [{ "kind": "term", "value": "timeout" }] }
+        ]
+      },
+      "positive_terms": ["connection refused", "retry"],
+      "has_positive": true
+    },
+    {
+      "name": "uppercase OR vs lowercase or",
+      "input": "alpha OR beta or gamma",
+      "filters": [],
+      "expr": {
+        "kind": "or",
+        "children": [
+          { "kind": "term", "value": "alpha" },
+          {
+            "kind": "and",
+            "children": [
+              { "kind": "term", "value": "beta" },
+              { "kind": "term", "value": "or" },
+              { "kind": "term", "value": "gamma" }
+            ]
+          }
+        ]
+      },
+      "positive_terms": ["alpha", "beta", "or", "gamma"],
+      "has_positive": true
+    },
+    {
+      "name": "grouped boolean with structured filters",
+      "input": "type:chat in:tool_output is:closed -provider:codex (sqlite OR postgres)",
+      "filters": [
+        { "key": "type", "value": "chat" },
+        { "key": "in", "value": "tool_output" },
+        { "key": "is", "value": "closed" },
+        { "key": "provider", "value": "codex", "negated": true }
+      ],
+      "expr": {
+        "kind": "or",
+        "children": [
+          { "kind": "term", "value": "sqlite" },
+          { "kind": "term", "value": "postgres" }
+        ]
+      },
+      "positive_terms": ["sqlite", "postgres"],
+      "has_positive": true
+    },
+    {
+      "name": "quoted filter value with spaces",
+      "input": "workspace:\"My App\" path:\"src/auth/*.ts\" token",
+      "filters": [
+        { "key": "workspace", "value": "My App" },
+        { "key": "path", "value": "src/auth/*.ts" }
+      ],
+      "expr": { "kind": "term", "value": "token" },
+      "positive_terms": ["token"],
+      "has_positive": true
+    },
+    {
+      "name": "stray colons fall back gracefully to literals",
+      "input": "http://localhost:4327 std::vector err: nil unknownKey:val",
+      "filters": [],
+      "expr": {
+        "kind": "and",
+        "children": [
+          { "kind": "term", "value": "http://localhost:4327" },
+          { "kind": "term", "value": "std::vector" },
+          { "kind": "term", "value": "err:" },
+          { "kind": "term", "value": "nil" },
+          { "kind": "term", "value": "unknownKey:val" }
+        ]
+      },
+      "positive_terms": ["http://localhost:4327", "std::vector", "err:", "nil", "unknownKey:val"],
+      "has_positive": true
+    },
+    {
+      "name": "unclosed quote degrades gracefully",
+      "input": "\"unclosed phrase",
+      "filters": [],
+      "expr": { "kind": "phrase", "value": "unclosed phrase" },
+      "positive_terms": ["unclosed phrase"],
+      "has_positive": true
+    },
+    {
+      "name": "valid regex literal",
+      "input": "/retry_[0-9]+/ lang:go",
+      "filters": [{ "key": "lang", "value": "go" }],
+      "expr": { "kind": "regex", "value": "retry_[0-9]+" },
+      "positive_terms": ["retry_[0-9]+"],
+      "has_positive": true
+    },
+    {
+      "name": "invalid regex returns diagnostic error",
+      "input": "/[unclosed/",
+      "filters": [],
+      "expr": null,
+      "positive_terms": [],
+      "has_positive": false,
+      "expect_error": true
+    },
+    {
+      "name": "purely negative query has no positive terms",
+      "input": "-secret -draft",
+      "filters": [],
+      "expr": {
+        "kind": "and",
+        "children": [
+          { "kind": "not", "children": [{ "kind": "term", "value": "secret" }] },
+          { "kind": "not", "children": [{ "kind": "term", "value": "draft" }] }
+        ]
+      },
+      "positive_terms": [],
+      "has_positive": false
+    },
+    {
+      "name": "multilingual CJK and Korean query",
+      "input": "연결 오류 数据库",
+      "filters": [],
+      "expr": {
+        "kind": "and",
+        "children": [
+          { "kind": "term", "value": "연결" },
+          { "kind": "term", "value": "오류" },
+          { "kind": "term", "value": "数据库" }
+        ]
+      },
+      "positive_terms": ["연결", "오류", "数据库"],
+      "has_positive": true
+    },
+    {
+      "name": "contradictory positive and negated filters",
+      "input": "is:closed -is:closed type:chat -type:chat token",
+      "filters": [
+        { "key": "is", "value": "closed" },
+        { "key": "is", "value": "closed", "negated": true },
+        { "key": "type", "value": "chat" },
+        { "key": "type", "value": "chat", "negated": true }
+      ],
+      "expr": { "kind": "term", "value": "token" },
+      "positive_terms": ["token"],
+      "has_positive": true
+    },
+    {
+      "name": "unclosed empty quoted filter at end of query",
+      "input": "workspace:\"",
+      "filters": [],
+      "expr": null,
+      "positive_terms": [],
+      "has_positive": false
+    },
+    {
+      "name": "empty quoted filter at end of query",
+      "input": "path:\"\"",
+      "filters": [],
+      "expr": null,
+      "positive_terms": [],
+      "has_positive": false
+    },
+    {
+      "name": "empty quoted filter followed by term",
+      "input": "workspace:\"\" token",
+      "filters": [],
+      "expr": { "kind": "term", "value": "token" },
+      "positive_terms": ["token"],
+      "has_positive": true
+    }
+  ]
+}

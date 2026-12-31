@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
 type: docs
 weight: 1
-source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
+source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
 ---
 
 本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
@@ -49,6 +49,7 @@ flowchart LR
 | 客户端何时请求 Hub 关闭您其他设备上的设置提醒 | Worker 上的哪些文件需要修复 |
 | Webhook 接入元数据（目标 Worker、事件 ID、时间戳和密文大小），以及哪个 Worker 持有消息监听租约 | Sealed Mailbox webhook 载荷、Web Push 通知文本，以及消息渠道的令牌、目标和允许列表 |
 | 每条加密消息的时间和大小 | 任何加密消息的内容 |
+| 完全看不到您的搜索查询或本地索引文件 | 您的搜索查询、搜索结果，以及 Worker 上的本地搜索索引 |
 
 ### LeapMux 如何保护工作空间标题 {#how-leapmux-protects-workspace-titles}
 
@@ -60,6 +61,13 @@ flowchart LR
 - **它可以向您的机器提供伪造的密钥，**\ 并声称该密钥属于一台它们从未见过的机器，然后读取它们发送给那台机器的内容。它还能以您的名义注册自己的机器，这台机器随后会收到所有内容。应用无法提示您某个密钥是伪造的。如需检查新机器，请将该机器上 `leapmux daemon worker status` 输出的 `Key SHA-256` 行，与另一台机器上 `leapmux daemon worker cross-worker-pins list` 的输出进行比较。
 - **您移除的机器**会保留已有的副本，但不会再收到后续更改。
 - **每台机器都保存所有内容。**\ LeapMux 只将聊天存储在其智能体所在的机器上，但会将标题和共享记忆存储在您的所有机器上。即使某台机器[拒绝您的其他 Worker 发来的命令](/docs/self-hosting/managing-workers/#refuse-your-other-workers)，这一点也不会改变。
+
+### Worker 上的本地搜索索引 {#local-search-indexes-on-a-worker}
+
+每个 Worker 都会在自己的数据目录中维护两个本地、可随时丢弃的 SQLite 索引文件，文件权限为 `0600`：`search.db`（聊天和 artifact）和 `search-code.db`（工作空间代码）。共享记忆、审查评论草稿和自动化直接在各个 Worker 上搜索，不会将其内容写入 `search.db`。Hub 绝不会收到明文搜索查询、搜索结果或索引内容；每次搜索 RPC 都通过应用或 CLI 与各个 Worker 之间的端到端加密通道传输。
+
+- **物理擦除：**\ 当您删除或彻底清除聊天或 artifact，或者运行 **Clear Search Data…** 时，Worker 会删除对应的索引行、清空词表、优化 FTS5 索引，并对 WAL 执行检查点操作，从而避免已删除的字节残留在 `search.db` 或 `search.db-wal` 中。
+- **所有者重置：**\ 如果某个 Worker 被重新注册到另一个账户，Worker 会检测到所有者变更，删除这两个本地索引文件，并为新的所有者重新构建索引。
 
 ## 加密无法防范的风险 {#what-the-encryption-does-not-protect-you-from}
 

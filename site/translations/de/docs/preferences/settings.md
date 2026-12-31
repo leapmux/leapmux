@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -144,6 +144,21 @@ Diese Einstellungen steuern das [gemeinsame Gedächtnis](/docs/workspace/shared-
 | **Agent memories** | | Importiert die Notizen, die die Agent-Programme auf Ihren Rechnern speichern, oder eine exportierte Datei. |
 | **Where LeapMux keeps it** | | Zeigt jeden Rechner und ob dessen Kopie auf dem neuesten Stand ist. |
 | **Entries** | | Öffnet das Gedächtnis. |
+
+## Suche (Search) {#search}
+
+Diese Bedienelemente verwalten die lokalen [Suchindizes](/docs/workspace/search/) auf jedem Ihrer Worker. Jeder Worker speichert seine eigenen verwerfbaren Indexdateien und setzt seine eigenen Speicherkontingente durch.
+
+| Bedienelement | Standardwert | Wirkung |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 MiB | Legt das maximale Speicherbudget für indizierte Chats und Artefakte auf diesem Worker fest. |
+| **Code (MiB)** | 1024 MiB | Legt das maximale Speicherbudget für indizierte Code-Wurzelverzeichnisse von Workspaces auf diesem Worker fest. |
+| **Save Quotas** | | Wendet die aktualisierten Speicherbudgets auf diesem Worker an. |
+| **Pause Indexing** / **Resume Indexing** | Aktiv | Hält die Hintergrundindizierung auf diesem Worker an oder setzt sie fort. Löschvorgänge bereinigen den Index auch im angehaltenen Zustand weiter. |
+| **Rebuild Index** | | Baut den Dokument- und den Code-Index des Workers aus den Quelldaten neu auf. |
+| **Forget** | | Entfernt ein indiziertes Code-Wurzelverzeichnis und löscht dessen zwischengespeicherte Code-Einträge auf diesem Worker. |
+| **Clear Search Data…** | | Fragt nach einer Bestätigung und löscht anschließend alle indizierten Suchdaten auf diesem Worker. |
+
 ## Entwicklertools (Developer Tools) {#developer-tools}
 
 Über diese Kategorie installieren Sie zwei Dinge auf jedem Ihrer Rechner:

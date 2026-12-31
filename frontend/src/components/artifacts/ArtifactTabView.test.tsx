@@ -3837,4 +3837,513 @@ describe('ArtifactTabView floating table of contents', () => {
       globalThis.ResizeObserver = originalObserver
     }
   })
+
+  it('opens an exact historical revision v1 without redirecting to latest v3', async () => {
+    const v1Address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'runbook', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'runbook-tab' } },
+    })
+    const v1Bytes = new TextEncoder().encode('# Reconnect Runbook v1\n\nretryDelay = 200ms\n')
+    const getSpy = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: v1Address.ref,
+          title: 'Reconnect Runbook',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(v1Bytes.length),
+        },
+        source: v1Address.source,
+      },
+      totalSize: BigInt(v1Bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: v1Bytes,
+    }))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        {
+          revision: create(ArtifactRevisionSchema, {
+            ref: { artifactId: 'runbook', revisionId: 'rev-3' },
+            title: 'Reconnect Runbook',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 3n,
+          }),
+        },
+        {
+          revision: create(ArtifactRevisionSchema, {
+            ref: { artifactId: 'runbook', revisionId: 'rev-2' },
+            title: 'Reconnect Runbook',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 2n,
+          }),
+        },
+        {
+          revision: create(ArtifactRevisionSchema, {
+            ref: { artifactId: 'runbook', revisionId: 'rev-1' },
+            title: 'Reconnect Runbook',
+            kind: ArtifactKind.MARKDOWN,
+            ordinal: 1n,
+          }),
+        },
+      ],
+    }))
+    const onRevision = vi.fn()
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={v1Address}
+        visible
+        onRevision={onRevision}
+      />
+    ))
+
+    await screen.findByRole('heading', { name: 'Reconnect Runbook v1' })
+    await settle()
+    expect(getSpy).toHaveBeenCalledWith('worker', expect.objectContaining({
+      address: expect.objectContaining({
+        ref: expect.objectContaining({ artifactId: 'runbook', revisionId: 'rev-1' }),
+      }),
+    }), expect.anything())
+    expect(onRevision).not.toHaveBeenCalled()
+    expect(document.querySelector('[data-artifact-revision="rev-1"]')).not.toBeNull()
+  })
+
+  it('renders UTF-8 text ARTIFACT_KIND_BINARY artifacts in Preview and Source and highlights matches via Find', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'utf8-bin', revisionId: 'bin-1' },
+      source: { reference: { case: 'tabId', value: 'bin-tab' } },
+    })
+    const bytes = new TextEncoder().encode('retryDelay = 200ms\nretryDelayMax = 5000ms\nRETRY_MODE = active\n')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: address.ref,
+          title: 'config.env',
+          kind: ArtifactKind.BINARY,
+          mediaType: 'application/octet-stream',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: address.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+
+    const origCss = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+    const origHighlight = Object.getOwnPropertyDescriptor(globalThis, 'Highlight')
+    const registry = new Map<string, { ranges: AbstractRange[] }>()
+    class FakeHighlight {
+      readonly ranges: AbstractRange[]
+      constructor(...ranges: AbstractRange[]) {
+        this.ranges = ranges
+      }
+    }
+    Object.defineProperty(globalThis, 'CSS', { configurable: true, writable: true, value: { highlights: registry } })
+    Object.defineProperty(globalThis, 'Highlight', { configurable: true, writable: true, value: FakeHighlight })
+
+    try {
+      const { getByTestId } = render(() => (
+        <ArtifactTabView
+          workerId="worker"
+          workspaceId="workspace"
+          address={address}
+          visible
+          onRevision={vi.fn()}
+        />
+      ))
+
+      expect(await screen.findByText(/retryDelay = 200ms/)).toBeVisible()
+      // UTF-8 BINARY exposes Source view pill.
+      expect(screen.getByRole('radio', { name: 'Source' })).toBeInTheDocument()
+
+      // Open Find via header Find button and confirm it mounts at the top of the stage (before content).
+      fireEvent.click(getByTestId('artifact-find-trigger'))
+      const findBar = getByTestId('artifact-find-bar')
+      const contentEl = getByTestId('artifact-tab-content')
+      expect(Boolean(findBar.compareDocumentPosition(contentEl) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true)
+
+      fireEvent.input(getByTestId('artifact-find-input'), { target: { value: 'retryDelay' } })
+      await waitFor(() => {
+        expect(getByTestId('artifact-find-count').textContent).toBe('1 / 2')
+      })
+
+      // Whole-word toggle narrows to exact 'retryDelay' (excluding 'retryDelayMax').
+      fireEvent.click(getByTestId('artifact-find-word'))
+      await waitFor(() => {
+        expect(getByTestId('artifact-find-count').textContent).toBe('1 / 1')
+      })
+
+      // Regex toggle matches uppercase RETRY_MODE.
+      fireEvent.click(getByTestId('artifact-find-word'))
+      fireEvent.click(getByTestId('artifact-find-regex'))
+      fireEvent.input(getByTestId('artifact-find-input'), { target: { value: 'RETRY_[A-Z]+' } })
+      await waitFor(() => {
+        expect(getByTestId('artifact-find-count').textContent).toBe('1 / 1')
+      })
+
+      // Switching to Source view keeps Find working cleanly.
+      fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+      await waitFor(() => {
+        expect(getByTestId('artifact-find-count').textContent).toBe('1 / 1')
+      })
+    }
+    finally {
+      if (origCss)
+        Object.defineProperty(globalThis, 'CSS', origCss)
+      else
+        delete (globalThis as Record<string, unknown>).CSS
+      if (origHighlight)
+        Object.defineProperty(globalThis, 'Highlight', origHighlight)
+      else
+        delete (globalThis as Record<string, unknown>).Highlight
+    }
+  })
+
+  it('uses a stable per-pane ownerId so split panes do not collide and revision switches do not leak highlights', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'shared-art', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'split-a' } },
+    })
+    const rev2 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'shared-art', revisionId: 'rev-2' },
+      source: { reference: { case: 'tabId', value: 'split-a' } },
+    })
+    const bytesV1 = new TextEncoder().encode('# Doc\n\nneedle alpha\n')
+    const bytesV2 = new TextEncoder().encode('# Doc\n\nother content\n')
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_w, req) => {
+      const isV2 = req.address?.ref?.revisionId === 'rev-2'
+      const bytes = isV2 ? bytesV2 : bytesV1
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ref: req.address?.ref,
+            title: 'Shared Doc',
+            kind: ArtifactKind.MARKDOWN,
+            mediaType: 'text/markdown',
+            ordinal: isV2 ? 2n : 1n,
+            sourceSize: BigInt(bytes.length),
+          },
+          source: req.address?.source,
+        },
+        totalSize: BigInt(bytes.length),
+        representation: ArtifactRepresentation.SOURCE,
+        chunk: bytes,
+      })
+    })
+
+    const origCss = Object.getOwnPropertyDescriptor(globalThis, 'CSS')
+    const origHighlight = Object.getOwnPropertyDescriptor(globalThis, 'Highlight')
+    const registry = new Map<string, { ranges: AbstractRange[] }>()
+    class FakeHighlight {
+      readonly ranges: AbstractRange[]
+      constructor(...ranges: AbstractRange[]) {
+        this.ranges = ranges
+      }
+    }
+    Object.defineProperty(globalThis, 'CSS', { configurable: true, writable: true, value: { highlights: registry } })
+    Object.defineProperty(globalThis, 'Highlight', { configurable: true, writable: true, value: FakeHighlight })
+
+    try {
+      const [paneAAddr, setPaneAAddr] = createSignal(rev1)
+      const viewA = render(() => (
+        <ArtifactTabView
+          workerId="worker"
+          workspaceId="workspace"
+          address={paneAAddr()}
+          visible
+          searchQuery="needle"
+          onRevision={vi.fn()}
+        />
+      ))
+      const viewB = render(() => (
+        <ArtifactTabView
+          workerId="worker"
+          workspaceId="workspace"
+          address={rev1}
+          visible
+          searchQuery="needle"
+          onRevision={vi.fn()}
+        />
+      ))
+
+      // Both split panes highlight 'needle' independently (2 total ranges in registry).
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(registry.get('leapmux-search')?.ranges).toHaveLength(2)
+      })
+
+      // Unmounting pane B must preserve pane A's highlight (would be 0 if ownerIds collided!).
+      viewB.unmount()
+      expect(registry.get('leapmux-search')?.ranges).toHaveLength(1)
+
+      // Switching pane A from rev-1 to rev-2 (which does not contain 'needle') must clear rev-1's highlight without leaking it.
+      setPaneAAddr(rev2)
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(registry.has('leapmux-search')).toBe(false)
+      })
+
+      viewA.unmount()
+    }
+    finally {
+      if (origCss)
+        Object.defineProperty(globalThis, 'CSS', origCss)
+      else
+        delete (globalThis as Record<string, unknown>).CSS
+      if (origHighlight)
+        Object.defineProperty(globalThis, 'Highlight', origHighlight)
+      else
+        delete (globalThis as Record<string, unknown>).Highlight
+    }
+  })
+
+  it('consumes searchQueryNonce once so reopening the artifact does not re-open Find', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'consume-art', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'tab-consume' } },
+    })
+    const bytes = new TextEncoder().encode('# Doc\n\nneedle alpha\n')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: rev1.ref,
+          title: 'Consume Doc',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: rev1.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+
+    let currentPending: { query: string, nonce: number } | undefined = {
+      query: 'needle',
+      nonce: 3,
+    }
+    const [pending, setPending] = createSignal<{ query: string, nonce: number } | undefined>(currentPending)
+    const onConsumed = vi.fn((nonce: number) => {
+      if (currentPending?.nonce === nonce) {
+        currentPending = undefined
+        setPending(undefined)
+      }
+    })
+
+    const firstView = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={rev1}
+        visible
+        searchQuery={pending()?.query}
+        searchQueryNonce={pending()?.nonce}
+        onSearchQueryConsumed={onConsumed}
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await settleWorkerReplies()
+    expect(firstView.getByTestId('artifact-find-bar')).toBeInTheDocument()
+    expect((firstView.getByTestId('artifact-find-input') as HTMLInputElement).value).toBe('needle')
+    expect(onConsumed).toHaveBeenCalledExactlyOnceWith(3)
+    expect(currentPending).toBeUndefined()
+
+    // Reopening the artifact after consumption must not re-open Find with the stale query.
+    firstView.unmount()
+    const reopenedView = render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={rev1}
+        visible
+        searchQuery={pending()?.query}
+        searchQueryNonce={pending()?.nonce}
+        onSearchQueryConsumed={onConsumed}
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await settleWorkerReplies()
+    expect(reopenedView.queryByTestId('artifact-find-bar')).toBeNull()
+    reopenedView.unmount()
+  })
+
+  it('closes the Find bar on Escape after focus moves to the Source view toggle', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'esc-art', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'tab-esc' } },
+    })
+    const bytes = new TextEncoder().encode('# Doc\n\nneedle alpha\n')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: rev1.ref,
+          title: 'Escape Doc',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: rev1.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={rev1}
+        visible
+        searchQuery="needle"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await settleWorkerReplies()
+    expect(screen.getByTestId('artifact-find-bar')).toBeInTheDocument()
+
+    const sourceRadio = screen.getByRole('radio', { name: 'Source' })
+    fireEvent.click(sourceRadio)
+    fireEvent.keyDown(sourceRadio, { key: 'Escape' })
+    expect(screen.queryByTestId('artifact-find-bar')).toBeNull()
+  })
+
+  it('keeps history scroll restore and PaneFindBar jumps from racing or overwriting each other', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'race-art', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'tab-race' } },
+    })
+    const bytes = new TextEncoder().encode('# Top\n\nneedle one\n\nneedle two\n')
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: rev1.ref,
+          title: 'Race Doc',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: rev1.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+
+    let scrollHandle: import('./ArtifactTabView').ArtifactScrollHandle | undefined
+    const [visible, setVisible] = createSignal(true)
+    const [searchQuery, setSearchQuery] = createSignal<string | undefined>('needle')
+    const [searchNonce, setSearchNonce] = createSignal<number | undefined>(1)
+    const scrollIntoViewMock = vi.fn()
+    const origScrollIntoView = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = scrollIntoViewMock
+
+    try {
+      render(() => (
+        <ArtifactTabView
+          workerId="worker"
+          workspaceId="workspace"
+          address={rev1}
+          visible={visible()}
+          searchQuery={searchQuery()}
+          searchQueryNonce={searchNonce()}
+          onRegisterScrollHandle={(h) => { scrollHandle = h }}
+          onRevision={vi.fn()}
+        />
+      ))
+
+      await settleWorkerReplies()
+      const content = screen.getByTestId('artifact-tab-content')
+      await waitFor(() => expect(screen.getByTestId('artifact-find-count')).toHaveTextContent('1 / 2'))
+      expect(scrollHandle).toBeDefined()
+
+      // 1. History restoreScroll sets scrollTop and suppresses passive Find scrollIntoView.
+      scrollIntoViewMock.mockClear()
+      scrollHandle!.restoreScroll({ revisionId: 'rev-1', scrollTop: 180 })
+      await waitFor(() => expect(content.scrollTop).toBe(180))
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      expect(scrollIntoViewMock).not.toHaveBeenCalled()
+
+      // 2. Explicit Find Next jump cancels any queued pendingScrollRestore (tested while hidden -> revealed).
+      setVisible(false)
+      scrollHandle!.restoreScroll({ revisionId: 'rev-1', scrollTop: 320 })
+      setSearchQuery('two')
+      setSearchNonce(2)
+      setVisible(true)
+      await waitFor(() => expect(screen.getByTestId('artifact-find-count')).toHaveTextContent('1 / 1'))
+      // Queued pendingScrollRestore(320) was cancelled by the incoming searchQuery, so scrollTop must not jump to 320.
+      expect(content.scrollTop).not.toBe(320)
+    }
+    finally {
+      Element.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
+
+  it('renders PaneFindBar outside the reader stage above MarkdownToc so TOC cannot overlap it', async () => {
+    const rev1 = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'toc-art', revisionId: 'rev-1' },
+      source: { reference: { case: 'tabId', value: 'tab-toc' } },
+    })
+    const markdown = [
+      '# Overview',
+      '',
+      'needle first',
+      '',
+      '## Architecture',
+      '',
+      'Details about architecture.',
+      '',
+      '## Tuning Checklist',
+      '',
+      'needle second',
+    ].join('\n')
+    const bytes = new TextEncoder().encode(markdown)
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: {
+        revision: {
+          ref: rev1.ref,
+          title: 'TOC Overlap Doc',
+          kind: ArtifactKind.MARKDOWN,
+          mediaType: 'text/markdown',
+          ordinal: 1n,
+          sourceSize: BigInt(bytes.length),
+        },
+        source: rev1.source,
+      },
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+      chunk: bytes,
+    }))
+
+    render(() => (
+      <ArtifactTabView
+        workerId="worker"
+        workspaceId="workspace"
+        address={rev1}
+        visible
+        searchQuery="needle"
+        onRevision={vi.fn()}
+      />
+    ))
+
+    await settleWorkerReplies()
+    const findBar = screen.getByTestId('artifact-find-bar')
+    const readerBody = screen.getByTestId('artifact-tab-content')
+    const readerStage = readerBody.parentElement
+    expect(readerStage).not.toBeNull()
+    // Find bar must be a preceding sibling of the reader stage, never inside it where MarkdownToc floats.
+    expect(readerStage!.contains(findBar)).toBe(false)
+    expect(findBar.nextElementSibling).toBe(readerStage)
+  })
 })

@@ -49,6 +49,7 @@ export const CUSTOM_EDITOR_IDS = [
   'memoryEntries',
   'webPush',
   'messagingChannels',
+  'searchIndexes',
 ] as const
 
 export type CustomEditorId = typeof CUSTOM_EDITOR_IDS[number]
@@ -219,7 +220,7 @@ export interface SettingRowModel {
   binding: SettingBinding
 }
 
-export type CategoryId = 'agents' | 'devtools' | 'appearance' | 'notifications' | 'chat' | 'memory' | 'terminal' | 'desktop' | 'files' | 'usage' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
+export type CategoryId = 'agents' | 'devtools' | 'appearance' | 'notifications' | 'chat' | 'memory' | 'search' | 'terminal' | 'desktop' | 'files' | 'usage' | 'shortcuts' | 'advanced' | 'account' | 'general' | 'signup' | 'email' | 'captcha' | 'rate-limits' | 'limits' | 'apps' | 'network'
 
 /**
  * A component rendering the whole-setting editor for a CustomEditorId.

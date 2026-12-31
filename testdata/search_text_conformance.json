@@ -1,0 +1,1369 @@
+{
+  "_readme": [
+    "Cross-language conformance corpus for Provider.SearchText and agent.SearchText.",
+    "Both backend/internal/worker/agent/providers/*/search_text_test.go (via agenttest.RunSearchTextConformance) and frontend/src/components/chat/searchTextConformance.test.ts (via prepareChatRow) replay every case and assert identical extracted fields, text, tool_kind, and truncation.",
+    "Every registered provider has at least one positive case and one negative (empty parts) case."
+  ],
+  "cases": [
+    {
+      "name": "claude: assembled text reply",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "assembled_message", "kind": "text", "text": "The build passed.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "The build passed." }]
+    },
+    {
+      "name": "claude: assembled reasoning block",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "assembled_message", "kind": "reasoning", "text": "Check the retry delay.", "completion": "complete" },
+      "assembled_kind": "reasoning",
+      "parts": [{ "field": "thinking", "text": "Check the retry delay." }]
+    },
+    {
+      "name": "claude: assembled plan block",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "assembled_message", "kind": "plan", "text": "Step 1: Add search index.", "completion": "complete" },
+      "assembled_kind": "plan",
+      "parts": [{ "field": "plan", "text": "Step 1: Add search index." }]
+    },
+    {
+      "name": "claude: neutral user prompt with attachment filename",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "source": "user",
+      "content": { "content": "Inspect the log", "attachments": [{ "filename": "crash.log", "mime_type": "text/plain" }] },
+      "parts": [{ "field": "prompt", "text": "Inspect the log\ncrash.log" }]
+    },
+    {
+      "name": "claude: native assistant thinking block",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "thinking", "thinking": "Comparing database locks." }]
+        }
+      },
+      "parts": [{ "field": "thinking", "text": "Comparing database locks." }]
+    },
+    {
+      "name": "claude: native assistant reply text",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Fixed the race condition." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Fixed the race condition." }]
+    },
+    {
+      "name": "claude: unknown raw JSON frame yields no parts",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "internal_debug", "secret": "never index raw unknown frames" },
+      "parts": []
+    },
+    {
+      "name": "claude: result divider yields no parts",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": { "type": "result", "subtype": "success", "result": "Done.", "num_turns": 1 },
+      "parts": []
+    },
+    {
+      "name": "claude: native tool_use call",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "toolu_1",
+              "name": "Bash",
+              "input": { "command": "go test ./..." }
+            }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "Bash\ngo test ./...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "claude: ExitPlanMode tool_use with plan extracts plan field",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "toolu_plan_1",
+              "name": "ExitPlanMode",
+              "input": { "plan": "1. Add index.\n2. Run tests." }
+            }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "plan", "text": "1. Add index.\n2. Run tests." }
+      ]
+    },
+    {
+      "name": "claude: native tool_result error",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "user",
+        "message": {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "toolu_1",
+              "content": "exit status 1",
+              "is_error": true
+            }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "exit status 1" }
+      ]
+    },
+    {
+      "name": "claude: notification_thread agent_status",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          { "type": "agent_status", "text": "Indexing workspace files" }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "Indexing workspace files" }
+      ]
+    },
+    {
+      "name": "claude: artifact publication notification",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "source": "leapmux",
+      "content": {
+        "artifactPublication": {
+          "artifactId": "art-1",
+          "revisionId": "rev-1",
+          "ordinal": 1,
+          "kind": "markdown",
+          "title": "Search Plan",
+          "summary": "Multilingual index design",
+          "inline": true,
+          "mediaType": "text/markdown",
+          "fileName": "search-plan.md",
+          "sourceSize": 128
+        }
+      },
+      "parts": [
+        { "field": "notification", "text": "Search Plan\nMultilingual index design\nsearch-plan.md" }
+      ]
+    },
+    {
+      "name": "codex: native agentMessage reply",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "type": "agentMessage", "text": "Updated the SQLite query." },
+      "parts": [{ "field": "reply", "text": "Updated the SQLite query." }]
+    },
+    {
+      "name": "codex: native reasoning item",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "type": "reasoning", "summary": ["Tracing WAL contention."] },
+      "parts": [{ "field": "thinking", "text": "- Tracing WAL contention." }]
+    },
+    {
+      "name": "codex: native plan item",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "type": "plan", "text": "Implement trigram index." },
+      "parts": [{ "field": "plan", "text": "Implement trigram index." }]
+    },
+    {
+      "name": "codex: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": { "method": "rawResponseItem/completed", "params": { "raw": "hidden internal payload" } },
+      "parts": []
+    },
+    {
+      "name": "copilot: native assistant.message reply",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "assistant.message",
+            "data": { "content": "Copilot reply text." }
+          }
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Copilot reply text." }]
+    },
+    {
+      "name": "copilot: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": { "type": "unknown_copilot_blob", "payload": "do not expose" },
+      "parts": []
+    },
+    {
+      "name": "copilot: tool.execution_start bash call",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_start",
+            "data": {
+              "toolCallId": "cp-1",
+              "toolName": "bash",
+              "arguments": { "command": "go test ./..." }
+            }
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\ngo test ./...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "copilot: tool.execution_complete success prefers detailedContent without toolName",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_complete",
+            "data": {
+              "toolCallId": "cp-1",
+              "success": true,
+              "result": {
+                "content": "summary output",
+                "detailedContent": "full detailed output"
+              }
+            }
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "full detailed output" }
+      ]
+    },
+    {
+      "name": "copilot: tool.execution_complete error prefers error.message over result",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_complete",
+            "data": {
+              "toolCallId": "cp-2",
+              "success": false,
+              "result": {
+                "content": "partial stdout"
+              },
+              "error": {
+                "message": "command exited with status 1"
+              }
+            }
+          }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "command exited with status 1" }
+      ]
+    },
+    {
+      "name": "opencode: assembled reply",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "content": { "type": "assembled_message", "kind": "text", "text": "OpenCode answer.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "OpenCode answer." }]
+    },
+    {
+      "name": "opencode: assembled reasoning",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "content": { "type": "assembled_message", "kind": "reasoning", "text": "Inspecting OpenCode state.", "completion": "complete" },
+      "assembled_kind": "reasoning",
+      "parts": [{ "field": "thinking", "text": "Inspecting OpenCode state." }]
+    },
+    {
+      "name": "opencode: hidden permission_asked yields no parts",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "content": { "type": "permission.asked", "secret": "hidden" },
+      "parts": []
+    },
+    {
+      "name": "opencode: native user prompt with file attachment",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "source": "user",
+      "content": {
+        "type": "user",
+        "text": "Review the failing build",
+        "files": [{ "name": "build.log" }]
+      },
+      "parts": [
+        { "field": "prompt", "text": "Review the failing build\nbuild.log" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.called",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-1",
+      "content": {
+        "type": "session.tool.called",
+        "data": {
+          "id": "oc-call-1",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "go test ./internal/worker/agent/..." }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\ngo test ./internal/worker/agent/...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.success with text content",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-1",
+      "content": {
+        "type": "session.tool.success",
+        "data": {
+          "id": "oc-call-1",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "go test ./internal/worker/agent/..." },
+          "content": [{ "type": "text", "text": "PASS\nok package" }],
+          "metadata": {}
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\ngo test ./internal/worker/agent/...", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "PASS\nok package", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.success with metadata output fallback",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-2",
+      "content": {
+        "type": "session.tool.success",
+        "data": {
+          "id": "oc-call-2",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "echo hi" },
+          "content": [],
+          "metadata": { "output": "hi from metadata" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\necho hi", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "hi from metadata", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: live session.tool.failed with error message",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-3",
+      "content": {
+        "type": "session.tool.failed",
+        "data": {
+          "id": "oc-call-3",
+          "name": "shell",
+          "assistantMessageID": "msg-1",
+          "sessionID": "sess-1",
+          "input": { "command": "false" },
+          "content": [],
+          "error": { "message": "command exited with status 1" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell\nfalse", "tool_kind": "execute" },
+        { "field": "error", "text": "command exited with status 1", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "opencode: recovered tool projection request",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-4",
+      "content": {
+        "type": "tool",
+        "id": "oc-call-4",
+        "name": "read",
+        "state": {
+          "status": "completed",
+          "input": { "filePath": "/repo/go.mod" },
+          "content": [{ "type": "text", "text": "module leapmux" }],
+          "metadata": {}
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read\n/repo/go.mod", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "opencode: recovered tool projection completed result",
+      "provider": "AGENT_PROVIDER_OPENCODE",
+      "span_id": "oc-call-4",
+      "completion": "complete",
+      "content": {
+        "type": "tool",
+        "id": "oc-call-4",
+        "name": "read",
+        "state": {
+          "status": "completed",
+          "input": { "filePath": "/repo/go.mod" },
+          "content": [{ "type": "text", "text": "module leapmux" }],
+          "metadata": {}
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read\n/repo/go.mod", "tool_kind": "read" },
+        { "field": "tool_output", "text": "module leapmux", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "pi: assistant message_end reply",
+      "provider": "AGENT_PROVIDER_PI",
+      "content": {
+        "type": "message_end",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Pi finished the check." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Pi finished the check." }]
+    },
+    {
+      "name": "pi: hidden custom message yields no parts",
+      "provider": "AGENT_PROVIDER_PI",
+      "content": {
+        "type": "message_end",
+        "message": {
+          "role": "custom",
+          "display": false,
+          "content": "Hidden extension note"
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "zcode: model response reply",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "session.updated",
+        "payload": { "content": "ZCode analysis complete.", "stopReason": "stop" }
+      },
+      "parts": [{ "field": "reply", "text": "ZCode analysis complete." }]
+    },
+    {
+      "name": "zcode: unknown event yields no parts",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": { "type": "unknown.zcode.event", "payload": { "text": "ignore me" } },
+      "parts": []
+    },
+    {
+      "name": "zcode: tool.updated scheduled call",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "scheduled",
+          "toolCallId": "zc-1",
+          "toolName": "Bash",
+          "input": { "command": "git status" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "Bash\ngit status", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "zcode: tool.updated result output",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "result",
+          "toolCallId": "zc-1",
+          "result": { "success": true, "content": "On branch main" }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "On branch main" }
+      ]
+    },
+    {
+      "name": "zcode: tool.updated truncated result",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "result",
+          "toolCallId": "zc-2",
+          "result": { "success": true, "content": "truncated log head", "truncated": true }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "truncated log head", "truncated": true }
+      ]
+    },
+    {
+      "name": "zcode: tool.updated error object",
+      "provider": "AGENT_PROVIDER_ZCODE",
+      "content": {
+        "type": "tool.updated",
+        "payload": {
+          "kind": "error",
+          "toolCallId": "zc-3",
+          "error": { "message": "permission denied" }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "permission denied" }
+      ]
+    },
+    {
+      "name": "devin: assembled reply",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": { "type": "assembled_message", "kind": "text", "text": "Devin completed the refactor.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "Devin completed the refactor." }]
+    },
+    {
+      "name": "devin: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": { "sessionUpdate": "current_mode_update", "currentModeId": "code" },
+      "parts": []
+    },
+    {
+      "name": "devin: agentNotification joins title and body",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "jsonrpc": "2.0",
+        "method": "_cognition.ai/agentNotification",
+        "params": {
+          "sessionId": "devin-s1",
+          "severity": "warning",
+          "title": "Low balance",
+          "body": "Add credits."
+        }
+      },
+      "parts": [{ "field": "notification", "text": "Low balance: Add credits." }]
+    },
+    {
+      "name": "devin: notification_thread wraps agentNotification",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          {
+            "jsonrpc": "2.0",
+            "method": "_cognition.ai/agentNotification",
+            "params": {
+              "sessionId": "devin-s1",
+              "title": " ",
+              "body": "Add credits."
+            }
+          }
+        ]
+      },
+      "parts": [{ "field": "notification", "text": "Add credits." }]
+    },
+    {
+      "name": "hermes: assembled reply",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": { "type": "assembled_message", "kind": "text", "text": "Hermes gateway is ready.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "Hermes gateway is ready." }]
+    },
+    {
+      "name": "hermes: message.complete divider yields no parts",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": { "type": "message.complete" },
+      "parts": []
+    },
+    {
+      "name": "hermes: gateway tool.start",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.start",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-1",
+          "name": "terminal",
+          "args": { "command": "pytest -q" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "terminal\npytest -q", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "hermes: gateway tool.complete output",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.complete",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-1",
+          "name": "terminal",
+          "args": { "command": "pytest -q" },
+          "result": "{\"output\":\"4 passed\",\"exit_code\":0}",
+          "is_error": false
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "terminal\npytest -q", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "4 passed", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "hermes: gateway tool.complete truncated output",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.complete",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-2",
+          "name": "terminal",
+          "args": { "command": "cat huge.log" },
+          "result": "{\"output\":\"partial output\",\"truncated\":true}",
+          "is_error": false
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "terminal\ncat huge.log", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "partial output", "tool_kind": "execute", "truncated": true }
+      ]
+    },
+    {
+      "name": "hermes: gateway tool.complete error",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "tool.complete",
+        "session_id": "hermes-1",
+        "payload": {
+          "tool_id": "hm-3",
+          "name": "read_file",
+          "args": { "path": "/repo/missing.go" },
+          "result": "{\"error\":\"file not found\"}",
+          "is_error": true
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read_file\n/repo/missing.go", "tool_kind": "read" },
+        { "field": "error", "text": "file not found", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "hermes: gateway notification.show",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "type": "notification.show",
+        "session_id": "hermes-1",
+        "payload": {
+          "text": "Rate limit warning",
+          "detail": "Slowing down requests"
+        }
+      },
+      "parts": [
+        { "field": "notification", "text": "Rate limit warning\nSlowing down requests" }
+      ]
+    },
+    {
+      "name": "hermes: stored subagent assistant tool call",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "row_id": 3,
+        "role": "assistant",
+        "content": "",
+        "toolCallIndex": 0,
+        "tool_calls": [
+          {
+            "id": "hm-sub-1",
+            "function": {
+              "name": "read_file",
+              "arguments": "{\"path\":\"/repo/README.md\"}"
+            }
+          }
+        ]
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read_file\n/repo/README.md", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "hermes: stored subagent tool result",
+      "provider": "AGENT_PROVIDER_HERMES",
+      "content": {
+        "row_id": 4,
+        "role": "tool",
+        "tool_call_id": "hm-sub-1",
+        "tool_name": "read_file",
+        "content": "{\"content\":\"Hello Hermes\"}"
+      },
+      "parts": [
+        { "field": "tool_output", "text": "Hello Hermes", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "ohmypi: assistant message_end reply",
+      "provider": "AGENT_PROVIDER_OH_MY_PI",
+      "content": {
+        "type": "message_end",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Oh My Pi summary." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Oh My Pi summary." }]
+    },
+    {
+      "name": "ohmypi: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_OH_MY_PI",
+      "content": { "type": "debug_frame", "text": "skip raw frame" },
+      "parts": []
+    },
+    {
+      "name": "grok: assembled reply",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": { "type": "assembled_message", "kind": "text", "text": "Grok Build patch applied.", "completion": "complete" },
+      "assembled_kind": "text",
+      "parts": [{ "field": "reply", "text": "Grok Build patch applied." }]
+    },
+    {
+      "name": "grok: hidden session update yields no parts",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": { "sessionUpdate": "available_commands_update", "availableCommands": [] },
+      "parts": []
+    },
+    {
+      "name": "grok: session_notification retry_state retrying",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "jsonrpc": "2.0",
+        "method": "_x.ai/session_notification",
+        "params": {
+          "sessionId": "grok-s1",
+          "update": {
+            "sessionUpdate": "retry_state",
+            "type": "retrying",
+            "attempt": 2,
+            "max_retries": 15,
+            "reason": "reqwest error stream"
+          }
+        }
+      },
+      "parts": [{ "field": "notification", "text": "API retry 2/15 (reqwest error stream)" }]
+    },
+    {
+      "name": "grok: session_notification retry_state exhausted yields no parts",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "jsonrpc": "2.0",
+        "method": "_x.ai/session_notification",
+        "params": {
+          "sessionId": "grok-s1",
+          "update": {
+            "sessionUpdate": "retry_state",
+            "type": "exhausted",
+            "reason": "reqwest error stream"
+          }
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "grok: notification_thread wraps retry_state and auto_compact_failed",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "sessionId": "grok-s1",
+              "update": {
+                "sessionUpdate": "retry_state",
+                "type": "retrying",
+                "attempt": 1,
+                "max_retries": 3,
+                "reason": "upstream reset"
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "sessionId": "grok-s1",
+              "update": {
+                "sessionUpdate": "auto_compact_failed",
+                "error": "the provider refused the summary"
+              }
+            }
+          }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "API retry 1/3 (upstream reset)" },
+        { "field": "notification", "text": "Compaction failed (the provider refused the summary)" }
+      ]
+    },
+    {
+      "name": "qoder: assistant text reply",
+      "provider": "AGENT_PROVIDER_QODER",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "role": "assistant",
+          "content": [{ "type": "text", "text": "Qoder patch verified." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Qoder patch verified." }]
+    },
+    {
+      "name": "qoder: result frame yields no parts",
+      "provider": "AGENT_PROVIDER_QODER",
+      "content": { "type": "result", "subtype": "success", "result": "Done." },
+      "parts": []
+    },
+    {
+      "name": "commandcode: message_end reply",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "message_end",
+          "content": [{ "type": "text", "text": "Command Code result." }]
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Command Code result." }]
+    },
+    {
+      "name": "commandcode: unknown frame yields no parts",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": { "type": "unrecognized", "data": "ignore" },
+      "parts": []
+    },
+    {
+      "name": "commandcode: thinking_end reads event.text",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "thinking_end",
+          "text": "Evaluating lock ordering."
+        }
+      },
+      "parts": [
+        { "field": "thinking", "text": "Evaluating lock ordering." }
+      ]
+    },
+    {
+      "name": "commandcode: tool_queued shell_command",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "tool_queued",
+          "toolCallId": "cc-1",
+          "toolName": "shell_command",
+          "input": { "command": "ls -la" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "shell_command\nls -la", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "commandcode: tool_completed read_file",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "tool_completed",
+          "toolCallId": "cc-2",
+          "toolName": "read_file",
+          "result": [{ "type": "text", "text": "package main" }]
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "package main", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "commandcode: tool_errored with error object",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "tool_errored",
+          "toolCallId": "cc-3",
+          "toolName": "shell_command",
+          "error": { "message": "command timed out" }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "command timed out", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "commandcode: notice notification",
+      "provider": "AGENT_PROVIDER_COMMAND_CODE",
+      "content": {
+        "type": "event",
+        "event": {
+          "type": "notice",
+          "level": "info",
+          "message": "Loaded project profile"
+        }
+      },
+      "parts": [
+        { "field": "notification", "text": "Loaded project profile" }
+      ]
+    },
+    {
+      "name": "deepseekharness: assistant text block",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "assistant/message",
+        "blockIndex": 0,
+        "data": {
+          "message": {
+            "content": [{ "type": "text", "text": "DeepSeek Harness reply." }]
+          }
+        }
+      },
+      "parts": [{ "field": "reply", "text": "DeepSeek Harness reply." }]
+    },
+    {
+      "name": "deepseekharness: out-of-range blockIndex yields no parts",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "assistant/message",
+        "blockIndex": 99,
+        "data": {
+          "message": {
+            "content": [{ "type": "text", "text": "Out of bounds." }]
+          }
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "deepseekharness: tool/call with JSON arguments",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "tool/call",
+        "data": {
+          "callId": "ds-1",
+          "name": "bash",
+          "arguments": "{\"command\":\"go test ./internal/worker/search/...\"}"
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\ngo test ./internal/worker/search/...", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "deepseekharness: tool/result output",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "tool/result",
+        "data": {
+          "message": {
+            "toolCallId": "ds-1",
+            "content": [{ "type": "text", "text": "ok search" }],
+            "isError": false
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_output", "text": "ok search" }
+      ]
+    },
+    {
+      "name": "deepseekharness: tool/result error",
+      "provider": "AGENT_PROVIDER_DEEPSEEK_HARNESS",
+      "content": {
+        "type": "tool/result",
+        "data": {
+          "message": {
+            "toolCallId": "ds-2",
+            "content": [{ "type": "text", "text": "build failed" }],
+            "isError": true
+          }
+        }
+      },
+      "parts": [
+        { "field": "error", "text": "build failed" }
+      ]
+    },
+    {
+      "name": "muse: agentMessage item reply",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": { "itemId": "item-1", "kind": "agentMessage", "text": "Muse response text." }
+        }
+      },
+      "parts": [{ "field": "reply", "text": "Muse response text." }]
+    },
+    {
+      "name": "muse: view projection unavailable hides frame",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": { "itemId": "item-2", "kind": "agentMessage", "text": "Hidden unprojected text." }
+        }
+      },
+      "supplemental": {
+        "provider": {
+          "nativeViewProjectionUnavailable": {
+            "sessionId": "muse-sess-1",
+            "reason": "projection unavailable"
+          }
+        }
+      },
+      "parts": []
+    },
+    {
+      "name": "muse: item/started toolCall inProgress",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/started",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": {
+            "itemId": "item-3",
+            "kind": "toolCall",
+            "tool": "bash",
+            "args": "{\"command\":\"make check\"}",
+            "status": "inProgress"
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\nmake check", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "muse: item/completed toolCall visibleOutput",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": {
+            "itemId": "item-3",
+            "kind": "toolCall",
+            "tool": "bash",
+            "args": "{\"command\":\"make check\"}",
+            "status": "completed",
+            "visibleOutput": "all checks passed"
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "bash\nmake check", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "all checks passed", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "muse: item/completed toolCall failureReason",
+      "provider": "AGENT_PROVIDER_MUSE_CODE",
+      "content": {
+        "method": "item/completed",
+        "params": {
+          "sessionId": "muse-sess-1",
+          "item": {
+            "itemId": "item-4",
+            "kind": "toolCall",
+            "tool": "read_file",
+            "args": "{\"path\":\"/repo/secret.txt\"}",
+            "status": "failed",
+            "failureReason": "access denied"
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "read_file\n/repo/secret.txt", "tool_kind": "read" },
+        { "field": "error", "text": "access denied", "tool_kind": "read" }
+      ]
+    },
+    {
+      "name": "antigravity: planner response reply",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "plannerResponse": { "response": "Antigravity answer." }
+      },
+      "parts": [{ "field": "reply", "text": "Antigravity answer." }]
+    },
+    {
+      "name": "antigravity: turn end frame yields no parts",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "name": "antigravity_turn_end",
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "plannerResponse": { "response": "Ignored on turn_end." }
+      },
+      "parts": []
+    },
+    {
+      "name": "antigravity: planner thinking preprocesses custom markdown",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+        "plannerResponse": {
+          "thinking": "Need <plugin-card catalog-id=\"gdrive\"></plugin-card> <!-- GOAL_COMPLETE -->"
+        }
+      },
+      "parts": [
+        { "field": "thinking", "text": "Need **Plugin:** `gdrive` — sign in via Antigravity `/plugin`." }
+      ]
+    },
+    {
+      "name": "antigravity: run_command step done with combinedOutput.full",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_RUN_COMMAND",
+        "status": "CORTEX_STEP_STATUS_DONE",
+        "metadata": {
+          "toolCall": {
+            "id": "ag-cmd-1",
+            "name": "run_command",
+            "argumentsJson": "{\"CommandLine\":\"echo probe\"}"
+          }
+        },
+        "runCommand": {
+          "commandLine": "echo probe",
+          "exitCode": 0,
+          "combinedOutput": { "full": "Command output:\nprobe ok\n" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "run_command\necho probe", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "probe ok", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "antigravity: run_command step error with nonzero exitCode",
+      "provider": "AGENT_PROVIDER_ANTIGRAVITY_CLI",
+      "content": {
+        "type": "CORTEX_STEP_TYPE_RUN_COMMAND",
+        "status": "CORTEX_STEP_STATUS_ERROR",
+        "metadata": {
+          "toolCall": {
+            "id": "ag-cmd-2",
+            "name": "run_command",
+            "argumentsJson": "{\"CommandLine\":\"false\"}"
+          }
+        },
+        "runCommand": {
+          "commandLine": "false",
+          "exitCode": 1,
+          "combinedOutput": { "full": "boom\n" }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "run_command\nfalse", "tool_kind": "execute" },
+        { "field": "error", "text": "boom", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "claude: Grep tool_use emits canonical grep tool kind",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "content": [
+            { "type": "tool_use", "id": "tu-grep", "name": "Grep", "input": { "pattern": "SearchIndex", "path": "backend" } }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "Grep\nSearchIndex\nbackend", "tool_kind": "grep" }
+      ]
+    },
+    {
+      "name": "claude: WebFetch tool_use emits canonical fetch tool kind",
+      "provider": "AGENT_PROVIDER_CLAUDE_CODE",
+      "content": {
+        "type": "assistant",
+        "message": {
+          "content": [
+            { "type": "tool_use", "id": "tu-fetch", "name": "WebFetch", "input": { "url": "https://leapmux.dev/docs" } }
+          ]
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "WebFetch\nhttps://leapmux.dev/docs", "tool_kind": "fetch" }
+      ]
+    },
+    {
+      "name": "copilot: web_fetch emits canonical fetch tool kind",
+      "provider": "AGENT_PROVIDER_GITHUB_COPILOT",
+      "content": {
+        "method": "session.event",
+        "params": {
+          "event": {
+            "type": "tool.execution_start",
+            "data": { "toolCallId": "tc-wf", "toolName": "web_fetch", "arguments": { "url": "https://example.com" } }
+          }
+        }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "web_fetch\nhttps://example.com", "tool_kind": "fetch" }
+      ]
+    },
+    {
+      "name": "codex: commandExecution prefixes commandExecution and separates failed output",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "commandExecution",
+        "id": "cmd-1",
+        "command": "go test ./...",
+        "status": "completed",
+        "aggregatedOutput": "ok all"
+      },
+      "parts": [
+        { "field": "tool_call", "text": "commandExecution\ngo test ./...", "tool_kind": "execute" },
+        { "field": "tool_output", "text": "ok all", "tool_kind": "execute" }
+      ]
+    },
+    {
+      "name": "codex: failed fileChange emits aggregatedOutput error without unapplied diff",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "fileChange",
+        "id": "fc-fail",
+        "status": "failed",
+        "aggregatedOutput": "patch does not apply",
+        "changes": [
+          { "path": "src/old.go", "kind": { "type": "update", "move_path": "src/new.go" }, "diff": "+line" }
+        ]
+      },
+      "parts": [
+        { "field": "tool_call", "text": "fileChange\nsrc/new.go", "tool_kind": "move" },
+        { "field": "error", "text": "patch does not apply", "tool_kind": "move" }
+      ]
+    },
+    {
+      "name": "codex: webSearch openPage uses fetch kind and action url",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "webSearch",
+        "id": "ws-open",
+        "action": { "type": "openPage", "url": "https://leapmux.dev/search" }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "webSearch\nhttps://leapmux.dev/search", "tool_kind": "fetch" }
+      ]
+    },
+    {
+      "name": "codex: webSearch search extracts action queries",
+      "provider": "AGENT_PROVIDER_CODEX",
+      "content": {
+        "type": "webSearch",
+        "id": "ws-q",
+        "action": { "type": "search", "query": "fts5 trigram", "queries": ["fts5 trigram", "sqlite wal"] }
+      },
+      "parts": [
+        { "field": "tool_call", "text": "webSearch\nfts5 trigram\nsqlite wal", "tool_kind": "web_search" }
+      ]
+    },
+    {
+      "name": "devin: ACP plan frame extracts todo tool_call and tool_output",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "sessionUpdate": "plan",
+        "entries": [
+          { "content": "Inspect schema", "status": "completed" },
+          { "content": "Write tests", "status": "in_progress" }
+        ]
+      },
+      "parts": [
+        { "field": "tool_call", "text": "plan\nInspect schema\nWrite tests", "tool_kind": "todo" },
+        { "field": "tool_output", "text": "Inspect schema\nWrite tests", "tool_kind": "todo" }
+      ]
+    },
+    {
+      "name": "devin: native connection retry notification",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          { "jsonrpc": "2.0", "method": "_cognition.ai/connection_retry", "params": { "attempt": 2, "maxAttempts": 5 } }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "API retry 2/5" }
+      ]
+    },
+    {
+      "name": "devin: native compaction completed notification",
+      "provider": "AGENT_PROVIDER_DEVIN",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          { "jsonrpc": "2.0", "method": "_cognition.ai/compaction", "params": { "status": "completed" } }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "Context compacted" }
+      ]
+    },
+    {
+      "name": "grok: native auto_compact_completed and auto_compact_cancelled notifications",
+      "provider": "AGENT_PROVIDER_GROK_BUILD",
+      "content": {
+        "type": "notification_thread",
+        "messages": [
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "update": {
+                "sessionUpdate": "auto_compact_completed",
+                "tokens_before": 12000,
+                "tokens_after": 3500
+              }
+            }
+          },
+          {
+            "jsonrpc": "2.0",
+            "method": "_x.ai/session_notification",
+            "params": {
+              "update": {
+                "sessionUpdate": "auto_compact_cancelled"
+              }
+            }
+          }
+        ]
+      },
+      "parts": [
+        { "field": "notification", "text": "Context compacted (12.0k → 3.5k)" },
+        { "field": "notification", "text": "Context compaction aborted" }
+      ]
+    }
+  ]
+}

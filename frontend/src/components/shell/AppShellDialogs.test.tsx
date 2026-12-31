@@ -130,6 +130,7 @@ function makeDialogs(): AppShellDialogStates {
     setGoal: createDialogState(),
     reparentTab: createDialogState(),
     openChildFile: createDialogState(),
+    commandPalette: createDialogState(),
   }
 }
 
@@ -820,5 +821,38 @@ describe('AppShellDialogs close tree and child dialogs', () => {
     })
 
     expect(await screen.findByRole('dialog', { name: 'Close Tabs' })).toBeInTheDocument()
+  })
+
+  it('forwards onSearchEverything to CommandPaletteDialog so mobile handoff uses the shell dispatcher', async () => {
+    const dialogs = makeDialogs()
+    const onSearchEverything = vi.fn()
+    const props = {
+      dialogs,
+      activeWorkspace: () => ({ id: 'ws1' }),
+      isWorkspaceMutatable: () => true,
+      tabOps: {} as unknown as ReturnType<typeof useTabOperations>,
+      onSearchEverything,
+    }
+    render(() => <AppShellDialogs {...(props as unknown as ComponentProps<typeof AppShellDialogs>)} />)
+
+    dialogs.commandPalette?.open({
+      content: {
+        approvals: [],
+        history: [],
+        workspaces: [],
+        tabs: [],
+        memory: [],
+        files: [],
+        commands: [],
+      },
+      doubleTapShift: false,
+    })
+
+    const searchInput = await screen.findByTestId('command-palette-search')
+    fireEvent.input(searchInput, { target: { value: 'retryDelay' } })
+    fireEvent.click(await screen.findByTestId('command-palette-search-everything'))
+
+    expect(onSearchEverything).toHaveBeenCalledExactlyOnceWith('retryDelay')
+    expect(dialogs.commandPalette?.value()).toBeNull()
   })
 })

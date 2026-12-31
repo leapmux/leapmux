@@ -498,6 +498,8 @@ CREATE UNIQUE INDEX idx_native_reply_items_message_by_turn
 CREATE INDEX idx_messages_notification_entries
     ON messages (agent_id, agent_session_id, seq)
     WHERE notification_entry_count <> 0;
+CREATE INDEX idx_messages_search_backfill
+    ON messages (created_at DESC, seq DESC, id DESC);
 
 -- Record processed native message retractions separately from stored messages.
 -- A provider evicting a native message (Claude Code's retracted_message_uuids
@@ -1038,6 +1040,8 @@ CREATE INDEX idx_artifact_groups_owner_root_hidden
 CREATE INDEX idx_artifact_groups_owner_root_updated
     ON artifact_groups(owner_user_id, updated_at DESC, id DESC)
     WHERE parent_group_id IS NULL;
+CREATE INDEX idx_artifact_groups_owner_updated_id
+    ON artifact_groups(owner_user_id, updated_at DESC, id DESC);
 CREATE INDEX idx_artifact_groups_parent
     ON artifact_groups(parent_group_id, sort_order, title, id);
 CREATE INDEX idx_artifact_groups_root
@@ -1141,6 +1145,8 @@ CREATE TABLE artifact_revisions (
     UNIQUE (artifact_id, ordinal)
 );
 CREATE INDEX idx_artifact_revision_snapshot ON artifact_revisions(snapshot_id);
+CREATE INDEX idx_artifact_revisions_search_backfill
+    ON artifact_revisions(created_at DESC, id DESC);
 
 -- Keep artifact_families' denormalized head summary synchronized with revisions
 -- so ListArtifactFamilies uses index-backed keyset pagination with no temp sort.
@@ -2194,7 +2200,183 @@ CREATE TABLE messaging_sent_cards (
 );
 CREATE INDEX idx_messaging_sent_cards_created ON messaging_sent_cards(created_at);
 
+-- Transactional dirty queue for the disposable search index (<dataDir>/search/search.db).
+-- Guarded by enum_column_numbering_test.go against leapmux.v1.SearchDirtyKind (1..6).
+CREATE TABLE search_dirty (
+    ticket INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind INTEGER NOT NULL
+        CHECK (typeof(kind) = 'integer' AND kind BETWEEN 1 AND 6),
+    source_id TEXT NOT NULL CHECK (source_id <> ''),
+    UNIQUE (kind, source_id)
+);
+CREATE INDEX idx_search_dirty_kind_ticket
+    ON search_dirty(kind, ticket DESC);
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_messages_insert
+AFTER INSERT ON messages
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (1, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_messages_update
+AFTER UPDATE OF seq, content, content_compression, supplemental_content,
+    supplemental_content_compression, supplemental_revision, assembled_kind,
+    completion, landmark_kind, transcript_only ON messages
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (1, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_messages_delete
+AFTER DELETE ON messages
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (1, OLD.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_revisions_insert
+AFTER INSERT ON artifact_revisions
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (2, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_revisions_update
+AFTER UPDATE OF title, summary, source_path, working_dir, snapshot_id ON artifact_revisions
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (2, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_revisions_delete
+AFTER DELETE ON artifact_revisions
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (2, OLD.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_families_insert
+AFTER INSERT ON artifact_families
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (3, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_families_update
+AFTER UPDATE OF hidden_from_library_at, latest_revision_id, parent_group_id,
+    group_relative_path, source_path, working_dir ON artifact_families
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (3, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_families_delete
+AFTER DELETE ON artifact_families
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (3, OLD.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_groups_insert
+AFTER INSERT ON artifact_groups
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (4, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_groups_update
+AFTER UPDATE OF title, summary, relative_path, parent_group_id, hidden_from_library_at ON artifact_groups
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (4, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_artifact_groups_delete
+AFTER DELETE ON artifact_groups
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (4, OLD.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_agents_update
+AFTER UPDATE OF closed_at, workspace_archived, workspace_id, title, plan_title, replaces_agent_id, replaced_by_agent_id ON agents
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (5, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_agents_delete
+AFTER DELETE ON agents
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (5, OLD.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_terminals_update
+AFTER UPDATE OF workspace_archived ON terminals
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (6, NEW.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE TRIGGER trg_search_dirty_terminals_delete
+AFTER DELETE ON terminals
+BEGIN
+    INSERT INTO search_dirty (kind, source_id) VALUES (6, OLD.id)
+    ON CONFLICT (kind, source_id) DO UPDATE SET ticket = excluded.ticket;
+END;
+-- +goose StatementEnd
+
 -- +goose Down
+DROP TRIGGER IF EXISTS trg_search_dirty_terminals_delete;
+DROP TRIGGER IF EXISTS trg_search_dirty_terminals_update;
+DROP TRIGGER IF EXISTS trg_search_dirty_agents_delete;
+DROP TRIGGER IF EXISTS trg_search_dirty_agents_update;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_groups_delete;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_groups_update;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_groups_insert;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_families_delete;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_families_update;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_families_insert;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_revisions_delete;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_revisions_update;
+DROP TRIGGER IF EXISTS trg_search_dirty_artifact_revisions_insert;
+DROP TRIGGER IF EXISTS trg_search_dirty_messages_delete;
+DROP TRIGGER IF EXISTS trg_search_dirty_messages_update;
+DROP TRIGGER IF EXISTS trg_search_dirty_messages_insert;
+DROP TABLE IF EXISTS search_dirty;
 DROP TABLE IF EXISTS messaging_sent_cards;
 DROP TABLE IF EXISTS messaging_action_tokens;
 DROP TABLE IF EXISTS web_push_subscriptions;

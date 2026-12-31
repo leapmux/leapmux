@@ -707,6 +707,49 @@ export function checkPagination(v) {
 }
 
 // ---------------------------------------------------------------------------
+// search: full-text search limits, query filter keys, and domain wire tokens
+// ---------------------------------------------------------------------------
+
+export function checkSearch(v) {
+  const file = 'search.json'
+  for (const key of [
+    'defaultLimit',
+    'defaultJsonLimit',
+    'maxLimit',
+    'defaultSnippetChars',
+    'maxToolOutputIndexBytes',
+    'toolOutputHeadBytes',
+    'toolOutputTailBytes',
+    'maxIndexedCodeFileBytes',
+    'codePromoteFileCount',
+    'codePromoteBytes',
+    'codePromoteScanMs',
+    'defaultDocQuotaBytes',
+    'defaultCodeQuotaBytes',
+    'streamFrameMaxHits',
+    'streamFrameMaxBytes',
+    'pendingMergeMaxRows',
+  ]) {
+    mustBe(Number.isSafeInteger(v[key]) && v[key] > 0, file, `${key} must be a positive safe integer`)
+  }
+  mustBe(Number.isSafeInteger(v.debounceMs) && v.debounceMs >= 0, file, 'debounceMs must be a non-negative safe integer')
+  mustBe(v.defaultLimit <= v.maxLimit, file, 'defaultLimit must be <= maxLimit')
+  mustBe(v.defaultJsonLimit <= v.maxLimit, file, 'defaultJsonLimit must be <= maxLimit')
+  mustBe(v.toolOutputHeadBytes + v.toolOutputTailBytes <= v.maxToolOutputIndexBytes, file, 'toolOutputHeadBytes + toolOutputTailBytes must be <= maxToolOutputIndexBytes')
+  for (const listName of ['filterKeys', 'domainTokens']) {
+    const list = v[listName]
+    mustBe(Array.isArray(list) && list.length > 0, file, `${listName} must be a non-empty array`)
+    const seen = new Set()
+    for (const token of list) {
+      mustBe(typeof token === 'string' && /^[a-z][a-z0-9_-]*$/.test(token), file, `${listName} entry ${jsonString(token)} must be a lowercase ASCII identifier`)
+      mustBe(!seen.has(token), file, `${listName} contains duplicate ${jsonString(token)}`)
+      seen.add(token)
+    }
+  }
+  return {}
+}
+
+// ---------------------------------------------------------------------------
 // browser-activity: retained capacity of a Browser tab's activity log
 // ---------------------------------------------------------------------------
 
@@ -7406,6 +7449,163 @@ export const MAX_PAGE_LIMIT = ${v.maxPageLimit} as const
 `
 }
 
+export function emitGoSearch(v) {
+  const filterKeys = v.filterKeys.map(k => `\t${jsonString(k)},`).join('\n')
+  const domainTokens = v.domainTokens.map(k => `\t${jsonString(k)},`).join('\n')
+  return `${GO_HEADER('search.json')}package contracts
+
+// Shared full-text search limits, thresholds, and quotas.
+const (
+${goConstBlock([
+  { name: 'SearchDefaultLimit', value: String(v.defaultLimit) },
+  { name: 'SearchDefaultJSONLimit', value: String(v.defaultJsonLimit) },
+  { name: 'SearchMaxLimit', value: String(v.maxLimit) },
+  { name: 'SearchDefaultSnippetChars', value: String(v.defaultSnippetChars) },
+  { name: 'SearchMaxToolOutputIndexBytes', value: String(v.maxToolOutputIndexBytes) },
+  { name: 'SearchToolOutputHeadBytes', value: String(v.toolOutputHeadBytes) },
+  { name: 'SearchToolOutputTailBytes', value: String(v.toolOutputTailBytes) },
+  { name: 'SearchMaxIndexedCodeFileBytes', value: String(v.maxIndexedCodeFileBytes) },
+  { name: 'SearchCodePromoteFileCount', value: String(v.codePromoteFileCount) },
+  { name: 'SearchCodePromoteBytes', value: String(v.codePromoteBytes) },
+  { name: 'SearchCodePromoteScanMs', value: String(v.codePromoteScanMs) },
+  { name: 'SearchDefaultDocQuotaBytes', value: String(v.defaultDocQuotaBytes) },
+  { name: 'SearchDefaultCodeQuotaBytes', value: String(v.defaultCodeQuotaBytes) },
+  { name: 'SearchDebounceMs', value: String(v.debounceMs) },
+  { name: 'SearchStreamFrameMaxHits', value: String(v.streamFrameMaxHits) },
+  { name: 'SearchStreamFrameMaxBytes', value: String(v.streamFrameMaxBytes) },
+  { name: 'SearchPendingMergeMaxRows', value: String(v.pendingMergeMaxRows) },
+])}
+)
+
+// SearchFilterKeys lists every structured query filter key recognized by the Go and TypeScript parsers.
+var SearchFilterKeys = []string{
+${filterKeys}
+}
+
+// SearchDomainTokens lists every domain wire token accepted by search filters and CLI flags.
+var SearchDomainTokens = []string{
+${domainTokens}
+}
+`
+}
+
+export function emitTsSearch(v) {
+  const filterKeys = v.filterKeys.map(k => `  ${jsonString(k)},`).join('\n')
+  const domainTokens = v.domainTokens.map(k => `  ${jsonString(k)},`).join('\n')
+  return `${TS_HEADER('search.json')}
+export const SEARCH_DEFAULT_LIMIT = ${v.defaultLimit} as const
+export const SEARCH_DEFAULT_JSON_LIMIT = ${v.defaultJsonLimit} as const
+export const SEARCH_MAX_LIMIT = ${v.maxLimit} as const
+export const SEARCH_DEFAULT_SNIPPET_CHARS = ${v.defaultSnippetChars} as const
+export const SEARCH_MAX_TOOL_OUTPUT_INDEX_BYTES = ${v.maxToolOutputIndexBytes} as const
+export const SEARCH_TOOL_OUTPUT_HEAD_BYTES = ${v.toolOutputHeadBytes} as const
+export const SEARCH_TOOL_OUTPUT_TAIL_BYTES = ${v.toolOutputTailBytes} as const
+export const SEARCH_MAX_INDEXED_CODE_FILE_BYTES = ${v.maxIndexedCodeFileBytes} as const
+export const SEARCH_CODE_PROMOTE_FILE_COUNT = ${v.codePromoteFileCount} as const
+export const SEARCH_CODE_PROMOTE_BYTES = ${v.codePromoteBytes} as const
+export const SEARCH_CODE_PROMOTE_SCAN_MS = ${v.codePromoteScanMs} as const
+export const SEARCH_DEFAULT_DOC_QUOTA_BYTES = ${v.defaultDocQuotaBytes} as const
+export const SEARCH_DEFAULT_CODE_QUOTA_BYTES = ${v.defaultCodeQuotaBytes} as const
+export const SEARCH_DEBOUNCE_MS = ${v.debounceMs} as const
+export const SEARCH_STREAM_FRAME_MAX_HITS = ${v.streamFrameMaxHits} as const
+export const SEARCH_STREAM_FRAME_MAX_BYTES = ${v.streamFrameMaxBytes} as const
+export const SEARCH_PENDING_MERGE_MAX_ROWS = ${v.pendingMergeMaxRows} as const
+
+export const SEARCH_FILTER_KEYS = [
+${filterKeys}
+] as const
+
+export type SearchFilterKey = typeof SEARCH_FILTER_KEYS[number]
+
+export const SEARCH_DOMAIN_TOKENS = [
+${domainTokens}
+] as const
+
+export type SearchDomainToken = typeof SEARCH_DOMAIN_TOKENS[number]
+`
+}
+
+const TOOL_KIND_GO_NAMES = {
+  unspecified: 'ToolKindUnspecified',
+  agent: 'ToolKindAgent',
+  agents: 'ToolKindAgents',
+  chart: 'ToolKindChart',
+  delete: 'ToolKindDelete',
+  edit: 'ToolKindEdit',
+  execute: 'ToolKindExecute',
+  fetch: 'ToolKindFetch',
+  glob: 'ToolKindGlob',
+  grep: 'ToolKindGrep',
+  image: 'ToolKindImage',
+  list: 'ToolKindList',
+  mcp: 'ToolKindMCP',
+  memory: 'ToolKindMemory',
+  message: 'ToolKindMessage',
+  move: 'ToolKindMove',
+  other: 'ToolKindOther',
+  question: 'ToolKindQuestion',
+  read: 'ToolKindRead',
+  report: 'ToolKindReport',
+  search: 'ToolKindSearch',
+  skill: 'ToolKindSkill',
+  switch_mode: 'ToolKindSwitchMode',
+  task: 'ToolKindTask',
+  think: 'ToolKindThink',
+  todo: 'ToolKindTodo',
+  trigger: 'ToolKindTrigger',
+  wait: 'ToolKindWait',
+  web_search: 'ToolKindWebSearch',
+  write: 'ToolKindWrite',
+}
+
+export function checkToolKinds(v) {
+  const file = 'tool-kinds.json'
+  mustBe(Array.isArray(v.kinds) && v.kinds.length > 0, file, 'kinds must be a non-empty array')
+  const seen = new Set()
+  for (const kind of v.kinds) {
+    mustBe(!seen.has(kind), file, `duplicate tool kind ${jsonString(kind)}`)
+    seen.add(kind)
+    mustBe(TOOL_KIND_GO_NAMES[kind] != null, file, `kinds entry ${jsonString(kind)} has no TOOL_KIND_GO_NAMES entry`)
+  }
+  for (const key of Object.keys(TOOL_KIND_GO_NAMES)) {
+    mustBe(seen.has(key), file, `TOOL_KIND_GO_NAMES entry ${jsonString(key)} is missing from kinds`)
+  }
+}
+
+export function emitGoToolKinds(v) {
+  const consts = goConstBlock(v.kinds.map(k => ({
+    name: TOOL_KIND_GO_NAMES[k],
+    value: `ToolKind(${jsonString(k)})`,
+  })))
+  const list = v.kinds.map(k => `\t${TOOL_KIND_GO_NAMES[k]},`).join('\n')
+  return `${GO_HEADER('tool-kinds.json')}package contracts
+
+// ToolKind is the closed vocabulary of canonical tool kinds shared across Go
+// provider search extractors and the TypeScript chat renderer.
+type ToolKind string
+
+const (
+${consts}
+)
+
+// ToolKinds lists every canonical ToolKind in contract order.
+var ToolKinds = []ToolKind{
+${list}
+}
+`
+}
+
+export function emitTsToolKinds(v) {
+  const items = v.kinds.map(k => `  ${jsonString(k)},`).join('\n')
+  return `${TS_HEADER('tool-kinds.json')}
+export const TOOL_KINDS = [
+${items}
+] as const
+
+export type ToolKind = (typeof TOOL_KINDS)[number]
+`
+}
+
 export function emitGoBrowserActivity(v) {
   return `${GO_HEADER('browser-activity.json')}package contracts
 
@@ -7925,6 +8125,24 @@ const DOMAINS = [
       checkPagination(v)
       out['backend/generated/contracts/pagination.go'] = emitGoPagination(v)
       out['frontend/src/generated/contracts/pagination.ts'] = emitTsPagination(v)
+    },
+  },
+  {
+    name: 'search',
+    emit(out, read) {
+      const v = read('search')
+      checkSearch(v)
+      out['backend/generated/contracts/search.go'] = emitGoSearch(v)
+      out['frontend/src/generated/contracts/search.ts'] = emitTsSearch(v)
+    },
+  },
+  {
+    name: 'tool-kinds',
+    emit(out, read) {
+      const v = read('tool-kinds')
+      checkToolKinds(v)
+      out['backend/generated/contracts/tool-kinds.go'] = emitGoToolKinds(v)
+      out['frontend/src/generated/contracts/tool-kinds.ts'] = emitTsToolKinds(v)
     },
   },
   {

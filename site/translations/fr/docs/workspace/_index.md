@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: ae2c957b20929bc2ce33cfbe7c9fc47f28b254a3
+source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
 ---
 
 Un espace de travail contient les onglets d’un même travail : vos agents, vos terminaux, vos fichiers et vos pages web. Les pages de cette section décrivent la fenêtre dans laquelle vous travaillez au quotidien.
@@ -25,6 +25,7 @@ Un espace de travail contient les onglets d’un même travail : vos agents, vo
   {{< card link="/docs/workspace/browser/" title="Onglets de navigateur" icon="globe-alt" subtitle="Partagez une page web en direct avec vos agents." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artefacts" icon="chart-bar" subtitle="Consultez, citez et conservez les rapports et les diagrammes de vos agents." >}}
   {{< card link="/docs/workspace/artifact-groups/" title="Groupes d’artefacts" icon="photograph" subtitle="Parcourez des captures d’écran et des rapports liés, et publiez un dossier." >}}
+  {{< card link="/docs/workspace/search/" title="Recherche" icon="search" subtitle="Recherchez dans vos discussions, code, artefacts, mémoire, relectures et automatisations, ou trouvez du texte dans tout onglet." >}}
 {{< /cards >}}
 
 Pour démarrer et diriger un agent, consultez la page [Agents](/docs/agents/).

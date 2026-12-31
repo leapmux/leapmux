@@ -1260,6 +1260,8 @@ message ListAgentMessagesRequest {
   // canonical, the Worker ignores the seq cursor and returns canonical page 1.
   optional bool reply_cursor_canonical = 8;
   bool historical_attempt = 9;
+  // When true, allow reading messages of closed agents within the 7-day retention window.
+  bool include_closed = 10;
 }
 
 message ListAgentMessagesResponse {
@@ -1346,6 +1348,8 @@ message GetAgentMessagesRequest {
   // neutral user prompt text. The browser extracts text itself and leaves this
   // unset.
   bool include_reply_text = 3;
+  // When true, allow reading messages of closed agents within the 7-day retention window.
+  bool include_closed = 4;
 }
 
 message GetAgentMessagesResponse {

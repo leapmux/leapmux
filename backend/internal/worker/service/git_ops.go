@@ -612,6 +612,9 @@ func (svc *Service) removeLinkedWorktree(ctx context.Context, r worktreeRemoval)
 		return nil, err
 	}
 
+	if svc.Search != nil {
+		svc.Search.ForgetCodeRoot(context.WithoutCancel(ctx), canonicalPath)
+	}
 	if svc.GitRepos != nil {
 		// Probe both the deleted worktree dir (evicting its cached entry) and
 		// the surviving repository root (refreshing its worktree status).

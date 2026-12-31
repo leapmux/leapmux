@@ -169,7 +169,7 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(23)
+    expect(customRows).toHaveLength(24)
     expect(customRows.filter(d => d.scope === 'action').map(d => d.id)).toEqual([
       'notifications.webPush',
       'notifications.messagingChannels',
@@ -177,7 +177,7 @@ describe('browserSettings registry', () => {
       'memory.machines',
       'memory.entries',
     ])
-    expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['agents.diagnostics', 'devtools.setup'])
+    expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['agents.diagnostics', 'devtools.setup', 'search.indexes'])
     expect(descriptorsOf(prefs).filter(d => d.category === 'agents').map(d => d.id)).toEqual(['agents.launchDefaults', 'agents.diagnostics'])
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)

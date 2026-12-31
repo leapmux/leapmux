@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "search_query_conformance.schema.json",
+  "title": "search query parser conformance corpus",
+  "description": "Shared by Go query.Parse (backend/internal/worker/search/query/parser_test.go) and TypeScript parseSearchQuery (frontend/src/lib/search/queryParser.test.ts).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "cases"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "input", "filters", "expr", "positive_terms", "has_positive"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "input": { "type": "string" },
+          "filters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "value"],
+              "properties": {
+                "key": { "type": "string", "minLength": 1 },
+                "value": { "type": "string", "minLength": 1 },
+                "negated": { "type": "boolean" }
+              }
+            }
+          },
+          "expr": {
+            "oneOf": [
+              { "type": "null" },
+              { "$ref": "#/$defs/node" }
+            ]
+          },
+          "positive_terms": {
+            "type": "array",
+            "items": { "type": "string" }
+          },
+          "has_positive": { "type": "boolean" },
+          "expect_error": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["and", "or", "not", "term", "phrase", "regex"] },
+        "value": { "type": "string" },
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/node" }
+        }
+      }
+    }
+  }
+}

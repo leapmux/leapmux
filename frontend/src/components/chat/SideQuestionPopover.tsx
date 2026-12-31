@@ -128,7 +128,7 @@ export function SideQuestionPopover(props: SideQuestionPopoverProps) {
     <section class={css.panel} aria-label="Side question" data-testid="side-question-popover" onKeyDown={onKeyDown}>
       <header class={css.bar}>
         <strong ref={heading} class={css.heading} tabIndex={-1}>Side question</strong>
-        <span class={css.badge}>Read-only · Ephemeral</span>
+        <span class="badge compact" data-variant="secondary">Read-only · Ephemeral</span>
         <span class={css.detail}>Not saved to chat history</span>
       </header>
       <Show

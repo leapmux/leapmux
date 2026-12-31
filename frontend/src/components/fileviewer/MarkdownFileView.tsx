@@ -48,6 +48,8 @@ export function MarkdownFileView(props: {
   position?: ViewerPositionController | undefined
   viewerReadiness?: RenderReadinessScope | undefined
   content: Uint8Array
+  /** Optional pre-split windowed lines (for >1 MiB Global Search / File Find jumps). */
+  lines?: readonly NumberedFileLine[] | undefined
   filePath: string
   totalSize: number
   /** Controlled view mode (render / source / split). */
@@ -58,6 +60,9 @@ export function MarkdownFileView(props: {
   onRequestDisplayMode?: ((mode: FileDisplayMode) => void) | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
   onAnchorJump?: ((anchor: string) => void) | undefined
+  scrollToLine?: { line: number, nonce: number } | undefined
+  containerRef?: ((el: HTMLDivElement) => void) | undefined
+  onPostRender?: (() => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const [renderedSelectionActive, setRenderedSelectionActive] = createSignal(false)
@@ -74,7 +79,9 @@ export function MarkdownFileView(props: {
   let appliedLineHighlight: { range: LineRange, revision: number } | null = null
 
   const text = createMemo(() => new TextDecoder().decode(props.content))
-  const lines = createMemo((): NumberedFileLine[] => splitNumberedLines(text()))
+  const lines = createMemo((): NumberedFileLine[] => (
+    props.lines !== undefined ? [...props.lines] : splitNumberedLines(text())
+  ))
   const modeValue = createMemo(() => props.mode)
 
   const activeTarget = (): ActiveNavigationTarget | undefined => {
@@ -491,21 +498,22 @@ export function MarkdownFileView(props: {
       selectedLines={selectedLines()}
       selectionOrigin={textSelectionOrigin()}
       onSelectedLinesChange={handleTextSelectedLinesChange}
-      scrollToLine={scrollToLine()}
+      scrollToLine={props.scrollToLine ?? scrollToLine()}
       onProgrammaticScroll={split
         ? pauseScrollSync
         : undefined}
       containerClass={split
         ? `${styles.splitPane} ${styles.splitPaneSource}`
         : undefined}
-      containerRef={split
-        ? (el) => {
-            rightRef = el
-          }
-        : undefined}
+      containerRef={(el) => {
+        if (split)
+          rightRef = el
+        props.containerRef?.(el)
+      }}
       onScroll={split
         ? () => syncScroll(rightRef, untrack(renderedScrollEl))
         : undefined}
+      onPostRender={props.onPostRender}
       selectionDestination={props.selectionDestination}
     />
   )

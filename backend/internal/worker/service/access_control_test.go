@@ -807,6 +807,30 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure, leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure, func() proto.Message {
 			return &leapmuxv1.SearchAgentMessagesRequest{Query: "hello"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure, func() proto.Message {
+			return &leapmuxv1.SearchTranscriptsRequest{Common: &leapmuxv1.SearchCommonQuery{RawQuery: "hello"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure, leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure, func() proto.Message {
+			return &leapmuxv1.SearchCodeRequest{Common: &leapmuxv1.SearchCommonQuery{RawQuery: "hello"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceSearchArtifactsProcedure, leapmuxv1connect.WorkerSearchServiceSearchArtifactsProcedure, func() proto.Message {
+			return &leapmuxv1.SearchArtifactsRequest{Common: &leapmuxv1.SearchCommonQuery{RawQuery: "hello"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure, leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure, func() proto.Message {
+			return &leapmuxv1.SearchMemoryRequest{Common: &leapmuxv1.SearchCommonQuery{RawQuery: "hello"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceSearchReviewsProcedure, leapmuxv1connect.WorkerSearchServiceSearchReviewsProcedure, func() proto.Message {
+			return &leapmuxv1.SearchReviewsRequest{Common: &leapmuxv1.SearchCommonQuery{RawQuery: "hello"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceSearchAutomationsProcedure, leapmuxv1connect.WorkerSearchServiceSearchAutomationsProcedure, func() proto.Message {
+			return &leapmuxv1.SearchAutomationsRequest{Common: &leapmuxv1.SearchCommonQuery{RawQuery: "hello"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceGetSearchIndexStatusProcedure, leapmuxv1connect.WorkerSearchServiceGetSearchIndexStatusProcedure, func() proto.Message {
+			return &leapmuxv1.GetSearchIndexStatusRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSearchServiceManageSearchIndexProcedure, leapmuxv1connect.WorkerSearchServiceManageSearchIndexProcedure, func() proto.Message {
+			return &leapmuxv1.ManageSearchIndexRequest{Action: leapmuxv1.SearchIndexAction_SEARCH_INDEX_ACTION_REBUILD}
+		}},
 
 		// The machine-scoped families. Their reach is the whole filesystem
 		// rather than one tab, so the populated request is where the denial

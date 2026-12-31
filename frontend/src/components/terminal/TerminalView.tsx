@@ -1,12 +1,15 @@
 import type { ITheme } from '@xterm/xterm'
 import type { Component } from 'solid-js'
+import type { TerminalBufferMatch } from './terminalSearch'
 import type { TerminalInstance } from '~/lib/terminal'
 import type { SentSize } from '~/lib/terminalResizer'
 import type { TerminalTab } from '~/stores/tab.types'
-import { createEffect, createMemo, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
+import { PaneFindBar } from '~/components/common/PaneFindBar'
 import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { usePreferences } from '~/context/PreferencesContext'
+import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { scheduleDeferredFrame } from '~/lib/animationFrame'
 import { createKeyedRows } from '~/lib/keyedRows'
@@ -23,6 +26,7 @@ import { webglPool } from '~/lib/webglTerminalPool'
 import { contentYieldsFocus } from '~/stores/focusRequest.store'
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
+import { highlightTerminalMatch, searchTerminalBuffer } from './terminalSearch'
 import { forgetTerminalInput, installTerminalTestHooks, recordTerminalInput } from './terminalTestHooks'
 import * as styles from './TerminalView.css'
 import '@xterm/xterm/css/xterm.css'
@@ -210,6 +214,17 @@ export function focusTerminalInstance(id: string): void {
   const inst = instances.get(id)
   if (inst?.terminal.textarea && document.activeElement !== inst.terminal.textarea)
     inst.terminal.focus()
+}
+
+const terminalFindOpeners = new Map<string, (initialQuery?: string) => void>()
+
+/** Open the contextual in-terminal Find bar for a mounted terminal. */
+export function openTerminalFind(id: string, initialQuery?: string): boolean {
+  const opener = terminalFindOpeners.get(id)
+  if (!opener)
+    return false
+  opener(initialQuery)
+  return true
 }
 
 /** Blur a mounted terminal's helper textarea when it currently holds DOM focus. */
@@ -668,8 +683,108 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     notifyTerminalDeactivated(props.terminalId)
   }))
 
-  /** Somebody else has the focus on purpose: an open rename, or the place that selected this terminal. */
-  const leavesFocus = () => props.tabEditing?.() === true || contentYieldsFocus(props.terminalId)
+  const [findOpen, setFindOpen] = createSignal(false)
+  const [findQuery, setFindQuery] = createSignal('')
+  const [findCase, setFindCase] = createSignal(false)
+  const [findWord, setFindWord] = createSignal(false)
+  const [findRegex, setFindRegex] = createSignal(false)
+  const [findMatches, setFindMatches] = createSignal<readonly TerminalBufferMatch[]>([])
+  const [findActiveIndex, setFindActiveIndex] = createSignal(-1)
+  let disposeTerminalHighlight: (() => void) | undefined
+
+  const [findFocusNonce, setFindFocusNonce] = createSignal(0)
+  const [findComposing, setFindComposing] = createSignal(false)
+  let findDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
+  const clearTerminalHighlight = (): void => {
+    disposeTerminalHighlight?.()
+    disposeTerminalHighlight = undefined
+  }
+
+  const selectTerminalMatch = (selectIdx: number): void => {
+    clearTerminalHighlight()
+    const inst = instances.get(props.terminalId)
+    const found = untrack(findMatches)
+    if (!inst || found.length === 0) {
+      setFindActiveIndex(-1)
+      return
+    }
+    const nextIdx = ((selectIdx % found.length) + found.length) % found.length
+    setFindActiveIndex(nextIdx)
+    disposeTerminalHighlight = highlightTerminalMatch(inst.terminal, found[nextIdx], found)
+  }
+
+  const runTerminalFind = (): void => {
+    clearTerminalHighlight()
+    const inst = instances.get(props.terminalId)
+    const q = findQuery().trim()
+    if (!findOpen() || !inst || !q) {
+      setFindMatches([])
+      setFindActiveIndex(-1)
+      return
+    }
+    const found = searchTerminalBuffer(inst.terminal, q, {
+      caseSensitive: findCase(),
+      wholeWord: findWord(),
+      regex: findRegex(),
+    })
+    setFindMatches(found)
+    if (found.length === 0) {
+      setFindActiveIndex(-1)
+      return
+    }
+    const prevIdx = untrack(findActiveIndex)
+    const nextIdx = Math.max(0, Math.min(prevIdx < 0 ? found.length - 1 : prevIdx, found.length - 1))
+    setFindActiveIndex(nextIdx)
+    disposeTerminalHighlight = highlightTerminalMatch(inst.terminal, found[nextIdx], found)
+  }
+
+  onMount(() => {
+    const opener = (initialQuery?: string): void => {
+      if (initialQuery !== undefined)
+        setFindQuery(initialQuery)
+      setFindOpen(true)
+      setFindFocusNonce(n => n + 1)
+    }
+    terminalFindOpeners.set(props.terminalId, opener)
+    onCleanup(() => {
+      if (findDebounceTimer !== null) {
+        clearTimeout(findDebounceTimer)
+        findDebounceTimer = null
+      }
+      clearTerminalHighlight()
+      if (terminalFindOpeners.get(props.terminalId) === opener)
+        terminalFindOpeners.delete(props.terminalId)
+    })
+  })
+
+  createEffect(() => {
+    if (findDebounceTimer !== null) {
+      clearTimeout(findDebounceTimer)
+      findDebounceTimer = null
+    }
+    if (!findOpen()) {
+      clearTerminalHighlight()
+      return
+    }
+    const q = findQuery()
+    const _c = findCase()
+    const _w = findWord()
+    const _r = findRegex()
+    if (findComposing())
+      return
+    if (!q.trim()) {
+      runTerminalFind()
+      return
+    }
+    findDebounceTimer = setTimeout(() => {
+      findDebounceTimer = null
+      runTerminalFind()
+    }, SEARCH_DEBOUNCE_MS)
+  })
+
+  /** Somebody else has the focus on purpose: an open rename, in-terminal Find, or the place that selected this terminal. */
+  const leavesFocus = () => findOpen() || props.tabEditing?.() === true || contentYieldsFocus(props.terminalId)
   createEffect(on([onScreen, tileFocused], ([visible]) => {
     if (!visible)
       return
@@ -778,6 +893,35 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       data-active={onScreen() ? 'true' : 'false'}
     >
       <div ref={ref} class={styles.xtermHost} />
+      <Show when={findOpen()}>
+        <PaneFindBar
+          testIdPrefix="terminal-find"
+          ariaLabel="Find in Terminal"
+          placeholder="Find in Terminal…"
+          style={{ 'position': 'absolute', 'top': '8px', 'right': '12px', 'z-index': '20', 'margin': '0' }}
+          focusNonce={findFocusNonce()}
+          query={findQuery()}
+          onQueryChange={setFindQuery}
+          onComposingChange={setFindComposing}
+          countLabel={findQuery().trim()
+            ? (findMatches().length === 0 ? '0 / 0' : `${findActiveIndex() + 1} / ${findMatches().length}`)
+            : ''}
+          caseSensitive={findCase()}
+          onToggleCaseSensitive={() => setFindCase(v => !v)}
+          wholeWord={findWord()}
+          onToggleWholeWord={() => setFindWord(v => !v)}
+          regexMode={findRegex()}
+          onToggleRegexMode={() => setFindRegex(v => !v)}
+          hasMatches={findMatches().length > 0}
+          onPrevious={() => selectTerminalMatch(findActiveIndex() - 1)}
+          onNext={() => selectTerminalMatch(findActiveIndex() + 1)}
+          onClose={() => {
+            setFindOpen(false)
+            clearTerminalHighlight()
+            instances.get(props.terminalId)?.terminal.focus()
+          }}
+        />
+      </Show>
       <Show when={!props.contentReady}>
         <div class={styles.startupOverlay} data-testid="terminal-startup-overlay">
           <StartupSpinner label={props.startupMessage || 'Starting terminal…'} />

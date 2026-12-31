@@ -83,6 +83,8 @@ export interface SelectMenuOption {
   dividerBefore?: boolean
   /** Extra searchable text. The filter finds an option when each word of the query is in `label`, `detail`, or this text. */
   searchText?: string
+  /** Optional explicit `data-testid` overriding `${optionTestIdPrefix}-${value}`. */
+  testId?: string
 }
 
 /**
@@ -534,7 +536,7 @@ export const SelectMenuPanel: Component<SelectMenuPanelProps> = (props) => {
                 highlighted={filtering() && !rowDisabled() && isHighlighted(index())}
                 disabled={rowDisabled()}
                 revealClippedLabel={shouldRevealClipped()}
-                data-testid={`${optionPrefix()}-${option.value}`}
+                data-testid={option.testId ?? `${optionPrefix()}-${option.value}`}
                 // Not `mouseenter`, which comes also when the list appears or changes below a pointer that rests.
                 onMouseMove={() => {
                   if (filtering() && !rowDisabled())

@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -56,7 +57,7 @@ func parseArtifactKindToken(kindText string) (leapmuxv1.ArtifactKind, error) {
 func newArtifactCommand() *cobra.Command {
 	group := cli.Group("artifact", "Publish, download, and manage saved artifacts",
 		newArtifactPublishCommand(), newArtifactReviseCommand(), newArtifactGetCommand(),
-		newArtifactListCommand(), newArtifactHideCommand(), newArtifactCloseViewCommand(), newArtifactGroupCommand())
+		newArtifactListCommand(), newArtifactSearchCommand(), newArtifactHideCommand(), newArtifactCloseViewCommand(), newArtifactGroupCommand())
 	group.Long = "Publish artifacts from an agent tab or a terminal tab, list, download, and hide them. Related artifacts can share an artifact group."
 	return group
 }
@@ -1170,4 +1171,115 @@ func newArtifactCloseViewCommand() *cobra.Command {
 			return nil, withHubVersion(ctx, peer, err)
 		},
 	})
+}
+
+func newArtifactSearchCommand() *cobra.Command {
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
+		Use:   "search <query>",
+		Short: "Search saved artifacts and artifact groups across Workers over E2EE",
+		Long:  "Full-text search across artifact titles, summaries, rendered content, and optional raw source or historical revisions.",
+		Examples: []cli.Example{
+			{Command: `leapmux artifact search "architecture"`},
+			{Command: `leapmux artifact search "latency" --versions all --kind chart,markdown`},
+		},
+		Flags: func(fs *pflag.FlagSet) {
+			fs.StringSlice("kind", nil, "filter by artifact kind (repeatable or comma-separated)")
+			cli.SetEnum(fs, "kind", artifactKindTokens()...)
+			fs.String("versions", "latest", "which revisions to search")
+			cli.SetEnum(fs, "versions", "latest", "all")
+			fs.Bool("include-hidden", false, "include artifacts hidden from the library")
+			fs.Bool("include-archived", false, "include artifacts from archived workspaces")
+			fs.Bool("search-source", false, "also search raw HTML/SVG/JSON source text")
+			fs.IntP("limit", "n", 50, "maximum number of hits to return")
+			addWorkerFilterFlag(fs)
+		},
+		Run: runArtifactSearch,
+	}), commandSshPolicy{temporary: temporarySshAllow})
+}
+
+func runArtifactSearch(inv *cli.Invocation) (any, error) {
+	q := strings.TrimSpace(inv.Arg("query"))
+	if q == "" {
+		return nil, cli.Usagef("query is required")
+	}
+	limit, err := inv.Command.Flags().GetInt("limit")
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 500 {
+		return nil, cli.Usagef("--limit must be between 1 and 500")
+	}
+	s, err := openStreamSession(inv)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	workers, offlineWorkers, err := resolveSearchWorkersWithOffline(s)
+	if err != nil {
+		return nil, err
+	}
+	var offlineWarnings []string
+	for _, wid := range offlineWorkers {
+		offlineWarnings = append(offlineWarnings, fmt.Sprintf("worker %s: offline", wid))
+	}
+	kindsFlag, _ := inv.Command.Flags().GetStringSlice("kind")
+	allVersions := strings.EqualFold(stringFlag(inv, "versions"), "all")
+
+	fanRes := executeDomainFanout(s.ctx, s.c, searchFanoutSpec{
+		domain:    leapmuxv1.SearchDomain_SEARCH_DOMAIN_ARTIFACT,
+		procedure: leapmuxv1connect.WorkerSearchServiceSearchArtifactsProcedure,
+		workerIDs: workers,
+		sortMode:  leapmuxv1.SearchSort_SEARCH_SORT_BEST,
+		limit:     limit,
+		baseCommon: &leapmuxv1.SearchCommonQuery{
+			RawQuery: q,
+			Sort:     leapmuxv1.SearchSort_SEARCH_SORT_BEST,
+			Limit:    uint32(limit),
+		},
+		buildRequest: func(_ string, common *leapmuxv1.SearchCommonQuery) proto.Message {
+			return &leapmuxv1.SearchArtifactsRequest{
+				Common:          common,
+				Kinds:           parseArtifactKindsFlag(kindsFlag),
+				AllVersions:     allVersions,
+				IncludeHidden:   boolFlag(inv, "include-hidden"),
+				IncludeArchived: boolFlag(inv, "include-archived"),
+				SearchSource:    boolFlag(inv, "search-source"),
+			}
+		},
+	})
+	if len(fanRes.failures) > 0 && fanRes.succeeded == 0 {
+		return nil, selectSearchFailure(fanRes.failures)
+	}
+	hits := make([]searchHitJSON, 0, len(fanRes.hits))
+	for _, h := range fanRes.hits {
+		hits = append(hits, toSearchHitJSON(h))
+	}
+	var colorMode cli.ColorMode
+	if inv.Printer != nil {
+		colorMode = inv.Printer.Color
+	}
+	allWarnings := append(append([]string(nil), offlineWarnings...), fanRes.warnings...)
+	failedWorkers := make([]string, 0, len(fanRes.failures))
+	for _, f := range fanRes.failures {
+		failedWorkers = append(failedWorkers, f.workerID)
+	}
+	slices.Sort(failedWorkers)
+	covComplete := fanRes.complete && len(fanRes.failures) == 0 && len(offlineWorkers) == 0
+	return unifiedSearchResult{
+		Query: q,
+		Hits:  hits,
+		Coverage: searchCoverageJSON{
+			Complete:         covComplete,
+			WorkersQueried:   fanRes.queried,
+			WorkersSucceeded: fanRes.succeeded,
+			WorkersFailed:    len(fanRes.failures),
+			OfflineWorkers:   offlineWorkers,
+			FailedWorkers:    failedWorkers,
+			Warnings:         allWarnings,
+		},
+		Complete:   covComplete,
+		More:       fanRes.hasMore,
+		NextCursor: fanRes.nextCursor,
+		colorMode:  colorMode,
+	}, nil
 }

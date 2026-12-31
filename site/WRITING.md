@@ -84,6 +84,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
 | Artifact groups, the gallery, and how to publish a folder | `workspace/artifact-groups.md` |
+| Global Search, docked search, in-pane Find, query syntax, and multilingual search | `workspace/search.md` |
 | Creating Automations, checks and conditions, runs, cleanup, and agent edits | `automations/create-an-automation.md`, `automations/checks.md`, `automations/runs.md` |
 | Default shortcuts and send keys | `preferences/keyboard-shortcuts.md` |
 | Tunnels | `machines/tunnels.md` |

@@ -54,6 +54,7 @@ const NOT_AN_ACTION = new Set([
   'Account default',
   'Parent tab, ${}',
   'This device',
+  'ab',
   'p1',
   'vs Staged',
   'vs Working',

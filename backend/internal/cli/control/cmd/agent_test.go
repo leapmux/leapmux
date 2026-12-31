@@ -1236,19 +1236,20 @@ func TestAgentCommand_HelpGroupsAndConsistentShortFlags(t *testing.T) {
 	})
 
 	t.Run("runtime parsing of -n and -f shorthands across commands", func(t *testing.T) {
-		var searchLimit int32
-		disp := &codedWorkerDispatcher{fn: func(method string, body []byte) (proto.Message, error) {
-			if method == leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure {
-				var req leapmuxv1.SearchAgentMessagesRequest
+		var searchLimit uint32
+		disp := &unifiedSearchMockDispatcher{onCall: func(method string, body []byte, w channel.ResponseWriter) {
+			if method == leapmuxv1connect.WorkerSearchServiceSearchTranscriptsProcedure {
+				var req leapmuxv1.SearchTranscriptsRequest
 				require.NoError(t, proto.Unmarshal(body, &req))
-				searchLimit = req.GetLimit()
-				return &leapmuxv1.SearchAgentMessagesResponse{}, nil
+				searchLimit = req.GetCommon().GetLimit()
+				sendMockSearchStream(w, nil, &leapmuxv1.SearchStreamEnd{Complete: true})
+				return
 			}
-			return nil, connect.NewError(connect.CodeUnimplemented, method)
+			_ = w.SendError(int32(codes.Unimplemented), method)
 		}}
 		startSpawnIPC(t, &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}, disp)
 		_ = runControl(t, "agent", "search", "needle", "-n", "5").Data(t)
-		assert.Equal(t, int32(5), searchLimit)
+		assert.Equal(t, uint32(5), searchLimit)
 
 		evOpts, err := eventsOptionsFor(t, "-n", "5")
 		require.NoError(t, err)

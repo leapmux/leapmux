@@ -180,6 +180,8 @@ interface DesktopLayoutProps {
    * a child, because it belongs to an agent TAB and not to a tile.
    */
   quakePanel?: JSX.Element
+  /** Window-local docked Global Search panel mounted beside the desktop tile tree. */
+  dockedSearchPanel?: JSX.Element
   floatingWindowLayer?: JSX.Element
   onFileDrop?: (dataTransfer: DataTransfer, shiftKey: boolean) => void
   /** What a file drop on the chat area does. */
@@ -622,6 +624,8 @@ export const DesktopLayout: Component<DesktopLayoutProps> = (props) => {
           </div>
           {props.overviewOverlay}
         </div>
+
+        {props.dockedSearchPanel}
 
         {/* Right resize handle */}
         <div

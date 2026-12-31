@@ -20,6 +20,7 @@ import { KeyPinsControl } from './KeyPinsControl'
 import { MemoryEntriesEditor, MemoryImportEditor, MemoryMachinesEditor, MemorySwitchEditor } from './MemoryEditors'
 import { MessagingChannelsControl } from './MessagingChannelsControl'
 import { NetworkAccessControl } from './NetworkAccessControl'
+import { SearchSettingsPanel } from './SearchSettingsPanel'
 import { SyntaxThemeControl } from './SyntaxThemeControl'
 import { TerminalThemeControl } from './TerminalThemeControl'
 import { ThemeControl } from './ThemeControl'
@@ -145,4 +146,5 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   memoryEntries: MemoryEntriesEditor,
   webPush: WebPushControl,
   messagingChannels: MessagingChannelsControl,
+  searchIndexes: SearchSettingsPanel,
 }

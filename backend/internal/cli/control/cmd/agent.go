@@ -599,9 +599,10 @@ A message that another agent sent prints its sender after its source, and
 				fs.String("anchor", "latest", "page to print")
 				cli.SetEnum(fs, "anchor", "latest", "oldest", "before", "after")
 				fs.Int64("cursor-seq", 0, "the seq that --anchor before or after starts from; the page excludes it")
+				fs.Int64("around", 0, "center the page around this sequence number")
 				fs.IntP("limit", "n", contracts.MessagePageLimit, "messages per page")
 				fs.BoolP("follow", "f", false, "print new messages as they arrive, until interrupted")
-				for _, name := range []string{"anchor", "cursor-seq", "limit", "follow"} {
+				for _, name := range []string{"anchor", "cursor-seq", "around", "limit", "follow"} {
 					cli.SetFlagGroup(fs, name, "Pagination")
 				}
 				fs.Bool("raw", false, "print raw provider JSON payloads in text mode")
@@ -612,7 +613,11 @@ A message that another agent sent prints its sender after its source, and
 					cli.SetFlagGroup(fs, name, "Display")
 				}
 				addTargetWorkspaceFlag(fs)
-				cli.SetFlagGroup(fs, "workspace", "Scope")
+				fs.Bool("include-closed", false, "allow reading retained messages of a closed agent")
+				fs.String("worker", "", "Worker hosting the agent (id, prefix, or name); helpful with --include-closed")
+				for _, name := range []string{"workspace", "include-closed", "worker"} {
+					cli.SetFlagGroup(fs, name, "Scope")
+				}
 			},
 			Complete: completeTargets,
 			Run:      runAgentMessages,

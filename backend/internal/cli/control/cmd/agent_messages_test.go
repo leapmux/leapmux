@@ -448,6 +448,7 @@ func TestAgentMessages_FailsFastOnLocalValidationErrors(t *testing.T) {
 
 type summaryMessagesWorker struct {
 	mu            sync.Mutex
+	workerName    string
 	messages      []*leapmuxv1.AgentChatMessage
 	goal          *leapmuxv1.AgentGoalSnapshot
 	todos         *leapmuxv1.AgentTodoSnapshot
@@ -458,6 +459,8 @@ type summaryMessagesWorker struct {
 
 func (w *summaryMessagesWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
 	switch req.GetMethod() {
+	case leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure:
+		writeProtoResponse(rw, &leapmuxv1.GetWorkerSystemInfoResponse{Name: w.workerName})
 	case leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure:
 		var in leapmuxv1.ListAgentMessagesRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -629,4 +632,75 @@ func TestNewWorkerWatchTransport_WrapsChannelOpenFailure(t *testing.T) {
 	require.ErrorAs(t, err, &coded)
 	assert.Equal(t, stageChannelOpenFailed, coded.Code)
 	assert.Equal(t, cli.CodeWorkerOffline, cli.FromError(err).Code)
+}
+
+func TestAgentMessages_AroundAndIncludeClosed(t *testing.T) {
+	id := fullTestID("ag-closed")
+	reply := "Closed reply"
+	w := &summaryMessagesWorker{
+		messages: []*leapmuxv1.AgentChatMessage{
+			{Id: "m-42", Seq: 42, Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, ReplyText: &reply, Content: []byte(`{"text":"Closed reply"}`), ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE},
+		},
+	}
+
+	t.Run("around fetches centered window and rejects invalid values and follow conflicts", func(t *testing.T) {
+		startAgentWorker(t, id, w)
+		out := runControl(t, "agent", "messages", id, "--around", "42", "--limit", "10").Data(t)
+		msgs, ok := out["messages"].([]any)
+		require.True(t, ok)
+		require.Len(t, msgs, 1)
+		w.mu.Lock()
+		require.NotNil(t, w.lastListReq)
+		assert.Equal(t, leapmuxv1.MessagePageAnchor_MESSAGE_PAGE_ANCHOR_BEFORE, w.lastListReq.GetAnchor())
+		assert.Equal(t, int64(48), w.lastListReq.GetCursorSeq())
+		w.mu.Unlock()
+
+		runControl(t, "agent", "messages", id, "--around", "0").requireFailure(t, cli.CodeUsage)
+		runControl(t, "agent", "messages", id, "--around", "42", "--follow").requireFailure(t, cli.CodeUsage)
+		runControl(t, "agent", "messages", id, "--include-closed", "--follow").requireFailure(t, cli.CodeUsage)
+		runControl(t, "agent", "messages", id, "--around", "42", "--anchor", "oldest").requireFailure(t, cli.CodeUsage)
+		runControl(t, "agent", "messages", id, "--around", "42", "--cursor-seq", "10").requireFailure(t, cli.CodeUsage)
+	})
+
+	t.Run("include-closed resolves --worker by display name and short ID prefix via resolve.KindWorker", func(t *testing.T) {
+		workerID := fullTestID("wk-closed-target")
+		w.workerName = "build-box"
+		defer func() { w.workerName = "" }()
+		hub := &recordingHub{
+			locateTabErr: connect.NewError(connect.CodeNotFound, "tab closed"),
+			workers: []*leapmuxv1.Worker{{
+				Id:     workerID,
+				Online: true,
+			}},
+		}
+		h := startHubChannelHarness(t, hub, w)
+		d := harnessDispatcher(w)
+		d.Handle(leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, channel.Registration{}, w.DispatchWith)
+		h.managerForWorker(workerID).SetDispatcher(d)
+
+		// Resolve by display name.
+		byName := runControl(t, "agent", "messages", id, "--include-closed", "--worker", "build-box", "--hub", h.url).Data(t)
+		require.Len(t, byName["messages"].([]any), 1)
+		w.mu.Lock()
+		require.NotNil(t, w.lastListReq)
+		assert.True(t, w.lastListReq.GetIncludeClosed())
+		w.mu.Unlock()
+
+		// Resolve by 8-char short ID prefix.
+		byPrefix := runControl(t, "agent", "messages", id, "--include-closed", "--worker", workerID[:8], "--hub", h.url).Data(t)
+		require.Len(t, byPrefix["messages"].([]any), 1)
+	})
+
+	t.Run("include-closed probes online workers when LocateTab fails and no worker flag is set", func(t *testing.T) {
+		hub := &recordingHub{
+			locateTabErr: connect.NewError(connect.CodeNotFound, "tab closed"),
+			workers:      []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+		}
+		startSpawnIPC(t, hub, w)
+
+		out := runControl(t, "agent", "messages", id, "--include-closed").Data(t)
+		msgs, ok := out["messages"].([]any)
+		require.True(t, ok)
+		require.Len(t, msgs, 1)
+	})
 }

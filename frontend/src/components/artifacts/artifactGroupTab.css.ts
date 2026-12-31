@@ -516,12 +516,7 @@ export const previewCode = style({
 })
 
 export const previewBadge = style({
-  display: 'inline-block',
   marginBottom: 'var(--space-1)',
-  padding: '0 var(--space-1)',
-  borderRadius: 'var(--radius-small)',
-  backgroundColor: 'var(--secondary)',
-  fontWeight: 500,
 })
 
 export const previewTable = style({

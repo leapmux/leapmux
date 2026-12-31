@@ -410,4 +410,22 @@ describe('EpisodeHeader', () => {
       vi.restoreAllMocks()
     }
   })
+
+  it('renders a compact Find icon button when onOpenFind is supplied without altering the outline toggle', () => {
+    const onOpenFind = vi.fn()
+    const onToggleOutline = vi.fn()
+    const { getByTestId } = renderEpisodeHeader({
+      onOpenFind,
+      onToggleOutline,
+      navigation: sampleNavigation(),
+    })
+
+    const findBtn = getByTestId('chat-episode-header-find')
+    fireEvent.click(findBtn)
+    expect(onOpenFind).toHaveBeenCalledTimes(1)
+    expect(onToggleOutline).not.toHaveBeenCalled()
+
+    fireEvent.click(getByTestId('chat-episode-header-toggle'))
+    expect(onToggleOutline).toHaveBeenCalledTimes(1)
+  })
 })

@@ -516,23 +516,6 @@ export const heroSub = style([
   },
 ])
 
-export const deltaPill = style([
-  tabular,
-  {
-    fontSize: 'var(--text-section-header)',
-    fontWeight: 'var(--font-semibold)',
-    padding: '1px var(--space-2)',
-    borderRadius: 'var(--radius-medium)',
-    backgroundColor: 'var(--lm-success-subtle)',
-    color: 'var(--success-text)',
-  },
-])
-
-export const deltaPillUp = style({
-  backgroundColor: 'var(--lm-warning-subtle)',
-  color: 'var(--warning-text)',
-})
-
 export const honestNote = style({
   fontSize: 'var(--text-section-header)',
   color: 'var(--muted-foreground)',
@@ -878,41 +861,18 @@ export const shareBarFill = style({
   borderRadius: 'var(--radius-full)',
 })
 
-// Semantic badges / tags
-export const tag = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: '3px',
-  fontSize: '10px',
-  fontWeight: 'var(--font-semibold)',
-  padding: '1px 6px',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--secondary)',
-  color: 'var(--muted-foreground)',
-  whiteSpace: 'nowrap',
-  lineHeight: 1.5,
-})
-
-export const tagOk = style({
-  backgroundColor: 'var(--lm-success-subtle)',
-  color: 'var(--success-text)',
-})
-
-export const tagWarn = style({
-  backgroundColor: 'var(--lm-warning-subtle)',
-  color: 'var(--warning-text)',
-})
-
-export const tagPrimary = style({
-  backgroundColor: 'var(--faint)',
-  color: 'var(--primary)',
-  border: '1px solid var(--border)',
-})
-
 export const inlineLinkBtn = style([
   controlReset,
-  tag,
   {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: '3px',
+    fontSize: '10px',
+    fontWeight: 'var(--font-semibold)',
+    padding: '1px 6px',
+    borderRadius: 'var(--radius-medium)',
+    whiteSpace: 'nowrap',
+    lineHeight: 1.5,
     cursor: 'pointer',
     border: '1px solid var(--border)',
     backgroundColor: 'var(--background)',

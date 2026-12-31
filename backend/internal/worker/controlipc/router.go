@@ -197,7 +197,8 @@ func (r *Router) relayRequest(ctx context.Context, info TokenInfo, method string
 	if r.CrossWorker == nil {
 		return nil, nil, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
 	}
-	if strings.HasPrefix(method, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") {
+	if strings.HasPrefix(method, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
+		method == leapmuxv1connect.WorkerSearchServiceSearchArtifactsProcedure {
 		const domain = leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_ARTIFACT
 		switch method {
 		case leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,

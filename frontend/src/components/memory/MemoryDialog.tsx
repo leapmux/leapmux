@@ -11,6 +11,7 @@ import type { MemoryStore } from '~/stores/memory.store'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import Search from 'lucide-solid/icons/search'
 import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { collectSearchStream, streamSearchMemory } from '~/api/workerSearch'
 import { newAutomation, openAutomationDialog, refOf } from '~/components/automation/automationShell'
 import { isPaused } from '~/components/automation/automationState'
 import { Dialog } from '~/components/common/Dialog'
@@ -25,7 +26,9 @@ import { Spinner } from '~/components/common/Spinner'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { MEMORY_LIMITS } from '~/generated/contracts/memory'
+import { SEARCH_DEBOUNCE_MS } from '~/generated/contracts/search'
 import { AutomationNews } from '~/generated/proto/leapmux/v1/automation_pb'
+import { SearchResultMode, SearchSort } from '~/generated/proto/leapmux/v1/search_pb'
 import { saveBytesFile } from '~/lib/fileDownload'
 import { pluralize } from '~/lib/plural'
 import { generateId } from '~/lib/sync/id'
@@ -139,6 +142,8 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   const { store, names } = view
   const [page, setPage] = createSignal<MemoryPage>(USER_LEVEL)
   const [query, setQuery] = createSignal('')
+  const [isComposing, setIsComposing] = createSignal(false)
+  const [remoteSearch, setRemoteSearch] = createSignal<{ query: string, ranks: ReadonlyMap<string, number> } | undefined>(undefined)
   /** The search goes over every level, after Enter in the search field. */
   const [everywhere, setEverywhere] = createSignal(false)
   const [focusOn, setFocusOn] = createSignal<string>()
@@ -284,17 +289,93 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
   }
 
   const words = createMemo(() => searchWords(query()))
+  // Stream WorkerSearchService/SearchMemory for multilingual stemming/SC<->TC/CJK/Korean matching
+  // while keeping instant local `matchesWords` fallback while streaming or when the RPC is unavailable.
+  createEffect(() => {
+    const trimmed = query().trim()
+    const workerId = store.workerId()
+    const composing = isComposing()
+    if (!trimmed || !workerId || composing) {
+      if (!trimmed)
+        setRemoteSearch(undefined)
+      return
+    }
+    const abort = new AbortController()
+    const timer = setTimeout(() => {
+      void collectSearchStream(
+        streamSearchMemory(workerId, {
+          common: {
+            rawQuery: trimmed,
+            sort: SearchSort.BEST,
+            resultMode: SearchResultMode.RANKED,
+            limit: 200,
+          },
+          includeDeleted: true,
+          includeRoles: false,
+          includeInstructions: false,
+        }, abort.signal),
+        undefined,
+        abort.signal,
+      ).then((res) => {
+        if (abort.signal.aborted)
+          return
+        const ranks = new Map<string, number>()
+        let idx = 0
+        for (const hit of res.hits) {
+          if (hit.target.case === 'memory' && hit.target.value.entryId && !ranks.has(hit.target.value.entryId)) {
+            ranks.set(hit.target.value.entryId, idx++)
+          }
+        }
+        setRemoteSearch({ query: trimmed, ranks })
+      }).catch(() => {
+        // Keep instant local fallback when SearchMemory is unavailable or mocked in unit tests.
+      })
+    }, SEARCH_DEBOUNCE_MS)
+    onCleanup(() => {
+      clearTimeout(timer)
+      abort.abort()
+    })
+  })
+
+  const activeRemoteRanks = createMemo(() => {
+    const trimmed = query().trim()
+    const remote = remoteSearch()
+    return trimmed && remote && remote.query === trimmed ? remote.ranks : undefined
+  })
   // oxlint-disable-next-line solid/reactivity -- It runs once, after a save also. The user can clear the search before that.
   const searchEverywhere = () => view.guard.leave(() => setEverywhere(words().length > 0))
-  const matches = (entry: MemoryEntryView) => matchesWords(words(), entry.entry?.title, entry.entry?.text)
+  const localMatches = (entry: MemoryEntryView) => matchesWords(words(), entry.entry?.title, entry.entry?.text)
+  const matches = (entry: MemoryEntryView) => {
+    const ranks = activeRemoteRanks()
+    if (ranks !== undefined)
+      return ranks.has(entry.entryId)
+    return localMatches(entry)
+  }
+  const rankMatchedEntries = (items: readonly MemoryEntryView[]): readonly MemoryEntryView[] => {
+    const filtered = items.filter(matches)
+    const ranks = activeRemoteRanks()
+    if (!ranks || ranks.size === 0 || filtered.length <= 1)
+      return filtered
+    return [...filtered].sort((a, b) => {
+      const ra = ranks.get(a.entryId)
+      const rb = ranks.get(b.entryId)
+      if (ra !== undefined && rb !== undefined)
+        return ra - rb
+      if (ra !== undefined)
+        return -1
+      if (rb !== undefined)
+        return 1
+      return 0
+    })
+  }
   const entriesOfPage = createMemo(() => {
     const now = level()
     return everywhere()
       ? store.entries()
       : store.entries().filter(entry => keyOfLevel(entry.entry?.level) === now)
   })
-  const shown = createMemo(() => entriesOfPage().filter(matches))
-  const deleted = createMemo(() => store.deleted().filter(matches))
+  const shown = createMemo(() => rankMatchedEntries(entriesOfPage()))
+  const deleted = createMemo(() => rankMatchedEntries(store.deleted()))
   const isFull = () => level() !== undefined && entriesOfPage().length >= MEMORY_LIMITS.entriesPerLevel
   const addBlock = () => view.addBlock() ?? (isFull()
     ? 'This level is full.'
@@ -612,6 +693,11 @@ export const MemoryDialog: Component<MemoryDialogProps> = (props) => {
                     aria-label="Search the memory"
                     value={query()}
                     data-testid="memory-search"
+                    onCompositionStart={() => setIsComposing(true)}
+                    onCompositionEnd={(e) => {
+                      setIsComposing(false)
+                      setQuery(e.currentTarget.value)
+                    }}
                     onInput={(e) => {
                       const text = e.currentTarget.value
                       setQuery(text)

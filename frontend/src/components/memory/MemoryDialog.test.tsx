@@ -8,6 +8,7 @@ import { AccountStoreStatus } from '~/generated/proto/leapmux/v1/account_store_p
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AutomationNews, AutomationPauseReason, AutomationSchema, AutomationSpecSchema } from '~/generated/proto/leapmux/v1/automation_pb'
 import { MemoryBranchState } from '~/generated/proto/leapmux/v1/memory_pb'
+import { MemoryHitTargetSchema, SearchDomain, SearchHitsBatchSchema, SearchHitSchema, SearchStreamEndSchema, SearchStreamEventSchema } from '~/generated/proto/leapmux/v1/search_pb'
 import { KEY_BROWSER_PREFS, localStorageRemove, localStorageSet, setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { automationsStore } from '~/stores/automations.store'
@@ -16,19 +17,27 @@ import { levels, memoryMachine, memoryMachines, memoryWorkerRpc, refused } from 
 import { card, cards, idle, openLevel, pick, press, renderMemoryView, type } from '~/test-support/memoryView'
 
 interface Action { label: string, run: () => void }
-const { showInfoToast, showWarnToast, showWarnToastWithLoggedCause, showWarningNotificationToast, saveBytesFile, copyTextToClipboard } = vi.hoisted(() => ({
+const { showInfoToast, showWarnToast, showWarnToastWithLoggedCause, showWarningNotificationToast, saveBytesFile, copyTextToClipboard, mockSearchMemory } = vi.hoisted(() => ({
   showInfoToast: vi.fn<(message: string, action?: Action) => void>(),
   showWarnToast: vi.fn<(message: string, err?: unknown) => void>(),
   showWarnToastWithLoggedCause: vi.fn<(message: string, err: unknown) => void>(),
   showWarningNotificationToast: vi.fn<(content: { title: string, body: string, destination?: Action }, err?: unknown) => void>(),
   saveBytesFile: vi.fn(async (_bytes: Uint8Array, _name: string) => null),
   copyTextToClipboard: vi.fn(async (_text: string) => true),
+  mockSearchMemory: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }))
 vi.mock('~/components/common/Toast', async importOriginal => ({ ...await importOriginal<object>(), showInfoToast, showWarnToast, showWarnToastWithLoggedCause, showWarningNotificationToast }))
 vi.mock('~/lib/fileDownload', () => ({ saveBytesFile }))
 vi.mock('~/lib/clipboard', () => ({ copyTextToClipboard }))
 vi.mock('~/stores/workerInfo.store', () => ({ workerInfoStore: { getName: (id: string) => id } }))
 vi.mock('~/api/workerRpc', () => memoryWorkerRpc())
+vi.mock('~/api/workerSearch', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/workerSearch')>()
+  return {
+    ...actual,
+    streamSearchMemory: (...args: unknown[]) => mockSearchMemory(...args),
+  }
+})
 const { exportFileName, MemoryDialog } = await import('./MemoryDialog')
 const { createMemoryStore } = await import('~/stores/memory.store')
 const parts = { MemoryDialog, createMemoryStore }
@@ -51,6 +60,7 @@ afterEach(() => {
   cleanup()
   memoryMachines.clear()
   localStorageRemove(KEY_BROWSER_PREFS)
+  mockSearchMemory.mockReset()
   vi.clearAllMocks()
 })
 
@@ -1980,5 +1990,152 @@ describe('tidy up regularly', () => {
     }))
     await idle()
     expect(screen.getByTestId('memory-tidy-button')).toHaveTextContent('Paused')
+  })
+})
+
+describe('multilingual SearchMemory integration', () => {
+  it('streams SearchMemory for non-empty queries to match and rank multilingual entries while keeping instant local fallback', async () => {
+    mockSearchMemory.mockImplementation(async () => ({
+      onEvent: (cb: (ev: unknown) => void) => {
+        queueMicrotask(() => {
+          cb(create(SearchStreamEventSchema, {
+            event: {
+              case: 'hits',
+              value: create(SearchHitsBatchSchema, {
+                hits: [
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.MEMORY,
+                    hitId: 'memory:zh-entry',
+                    workerId: 'mac-mini',
+                    title: '网络配置',
+                    target: {
+                      case: 'memory',
+                      value: create(MemoryHitTargetSchema, { entryId: 'zh-entry', level: 'user' }),
+                    },
+                  }),
+                ],
+              }),
+            },
+          }))
+          cb(create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }))
+        })
+      },
+      onEnd: (cb: () => void) => {
+        queueMicrotask(() => setTimeout(cb, 0))
+      },
+      onError: () => {},
+      cancel: () => {},
+    }))
+
+    const machine = memoryMachine('mac-mini')
+    machine.give('zh-entry', { title: '网络配置', text: '使用国内镜像源。' })
+    machine.give('other', { title: 'Unrelated', text: 'Something else entirely.' })
+    await renderMemoryView(parts)
+
+    // Traditional Chinese query does not match Simplified Chinese via local substring `matchesWords`,
+    // so SearchMemory streaming provides the multilingual match cleanly.
+    await search('網路')
+    await waitFor(() => {
+      expect(mockSearchMemory).toHaveBeenCalled()
+      expect(cards()).toEqual(['网络配置'])
+    }, { timeout: 2000 })
+  })
+
+  it('orders matched entries by remote SearchMemory rank and falls back to local matchesWords on RPC failure', async () => {
+    mockSearchMemory.mockImplementation(async () => ({
+      onEvent: (cb: (ev: unknown) => void) => {
+        queueMicrotask(() => {
+          cb(create(SearchStreamEventSchema, {
+            event: {
+              case: 'hits',
+              value: create(SearchHitsBatchSchema, {
+                hits: [
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.MEMORY,
+                    hitId: 'memory:second',
+                    workerId: 'mac-mini',
+                    title: 'Second Entry',
+                    target: { case: 'memory', value: create(MemoryHitTargetSchema, { entryId: 'second', level: 'user' }) },
+                  }),
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.MEMORY,
+                    hitId: 'memory:first',
+                    workerId: 'mac-mini',
+                    title: 'First Entry',
+                    target: { case: 'memory', value: create(MemoryHitTargetSchema, { entryId: 'first', level: 'user' }) },
+                  }),
+                ],
+              }),
+            },
+          }))
+          cb(create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }))
+        })
+      },
+      onEnd: (cb: () => void) => {
+        queueMicrotask(() => setTimeout(cb, 0))
+      },
+      onError: () => {},
+      cancel: () => {},
+    }))
+
+    const machine = memoryMachine('mac-mini')
+    machine.give('first', { title: 'First Entry', text: 'shared token alpha' })
+    machine.give('second', { title: 'Second Entry', text: 'shared token beta' })
+    await renderMemoryView(parts)
+
+    await search('shared')
+    await waitFor(() => {
+      expect(cards()).toEqual(['Second Entry', 'First Entry'])
+    }, { timeout: 2000 })
+
+    // Error path: SearchMemory rejection keeps instant local matchesWords results intact.
+    mockSearchMemory.mockClear()
+    mockSearchMemory.mockRejectedValueOnce(new Error('worker offline'))
+    await search('alpha')
+    await waitFor(() => {
+      expect(mockSearchMemory).toHaveBeenCalledTimes(1)
+      expect(cards()).toEqual(['First Entry'])
+    }, { timeout: 2000 })
+  })
+
+  it('excludes entries absent from resolved remote SearchMemory ranks instead of appending local matches (ALTITUDE-15)', async () => {
+    mockSearchMemory.mockImplementation(async () => ({
+      onEvent: (cb: (ev: unknown) => void) => {
+        queueMicrotask(() => {
+          cb(create(SearchStreamEventSchema, {
+            event: {
+              case: 'hits',
+              value: create(SearchHitsBatchSchema, {
+                hits: [
+                  create(SearchHitSchema, {
+                    domain: SearchDomain.MEMORY,
+                    hitId: 'memory:keep',
+                    workerId: 'mac-mini',
+                    title: 'Keep Entry',
+                    target: { case: 'memory', value: create(MemoryHitTargetSchema, { entryId: 'keep', level: 'user' }) },
+                  }),
+                ],
+              }),
+            },
+          }))
+          cb(create(SearchStreamEventSchema, { event: { case: 'end', value: create(SearchStreamEndSchema, { complete: true }) } }))
+        })
+      },
+      onEnd: (cb: () => void) => {
+        queueMicrotask(() => setTimeout(cb, 0))
+      },
+      onError: () => {},
+      cancel: () => {},
+    }))
+
+    const machine = memoryMachine('mac-mini')
+    machine.give('keep', { title: 'Keep Entry', text: 'shared token allowed' })
+    machine.give('drop', { title: 'Drop Entry', text: 'shared token excluded' })
+    await renderMemoryView(parts)
+
+    await search('shared')
+    await waitFor(() => {
+      expect(cards()).toEqual(['Keep Entry'])
+    }, { timeout: 2000 })
   })
 })

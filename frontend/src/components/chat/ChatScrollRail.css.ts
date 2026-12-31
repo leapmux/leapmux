@@ -186,3 +186,21 @@ export const caret = style({
   zIndex: 4,
   pointerEvents: 'none',
 })
+
+export const searchTick = style({
+  position: 'absolute',
+  left: '2px',
+  right: '2px',
+  height: '2px',
+  borderRadius: 'var(--radius-full)',
+  backgroundColor: 'var(--warning)',
+  transform: 'translateY(-50%)',
+  zIndex: 3,
+  pointerEvents: 'none',
+})
+
+export const searchTickActive = style({
+  height: '3px',
+  backgroundColor: 'var(--primary)',
+  zIndex: 4,
+})

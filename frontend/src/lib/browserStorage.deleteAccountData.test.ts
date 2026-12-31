@@ -28,6 +28,7 @@ const SURVIVORS = [
   'location-sort',
   'pending-pin-commands',
   'preferred-external-app',
+  'search-ui-prefs',
   'tab-sort',
   'workspace-sort',
 ]

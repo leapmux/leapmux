@@ -184,25 +184,14 @@ export const MessagingChannelsControl: Component<MessagingChannelsControlProps> 
           <For each={channels()}>
             {(channel) => {
               const badge = () => statusBadge(channel, workers())
-              const badgeClass = () => {
-                switch (badge().tone) {
-                  case 'success':
-                    return `${styles.badge} ${styles.badgeSuccess}`
-                  case 'warning':
-                    return `${styles.badge} ${styles.badgeWarning}`
-                  case 'danger':
-                    return `${styles.badge} ${styles.badgeDanger}`
-                  default:
-                    return styles.badge
-                }
-              }
+              const badgeVariant = () => (badge().tone === 'neutral' ? 'secondary' : badge().tone)
               return (
                 <div class={styles.row} data-testid={`messaging-channel-row-${channel.id}`}>
                   <div class={styles.rowInfo}>
                     <div class={styles.rowHeader}>
-                      <span class={styles.badge}>{platformLabel(channel.kind)}</span>
+                      <span class="badge compact" data-variant="secondary">{platformLabel(channel.kind)}</span>
                       <span class={styles.rowTitle}>{channel.displayName}</span>
-                      <span class={badgeClass()}>{badge().label}</span>
+                      <span class="badge compact" data-variant={badgeVariant()}>{badge().label}</span>
                     </div>
                     <span class={styles.rowMeta}>{channelSubtitle(channel, workers())}</span>
                     <Show when={channel.lastError}>

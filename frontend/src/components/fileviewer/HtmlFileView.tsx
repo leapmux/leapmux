@@ -1,5 +1,6 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
 import type { FilePreviewState, HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
+import type { NumberedFileLine } from '~/components/chat/model/readFileResult'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
@@ -67,6 +68,7 @@ export function HtmlFileView(props: {
   position?: ViewerPositionController | undefined
   onStaticMount?: ((region: HTMLElement | undefined) => void) | undefined
   bytes: Uint8Array
+  lines?: readonly NumberedFileLine[] | undefined
   filePreview?: FilePreviewState | undefined
   totalSize: number
   filePath: string
@@ -78,6 +80,9 @@ export function HtmlFileView(props: {
   isTruncated?: boolean | undefined
   navigationTarget?: FileNavigationTarget | undefined
   onNavigationConsumed?: ((nonce: number) => void) | undefined
+  scrollToLine?: { line: number, nonce: number } | undefined
+  containerRef?: ((el: HTMLDivElement) => void) | undefined
+  onPostRender?: (() => void) | undefined
   selectionDestination?: SelectionDestination | undefined
 }) {
   const viewerComments = useContext(FileViewerCommentsContext)
@@ -229,6 +234,7 @@ export function HtmlFileView(props: {
             position={props.position}
             viewerReadiness={props.readiness}
             content={props.bytes}
+            lines={props.lines ? [...props.lines] : undefined}
             totalSize={props.totalSize}
             filePath={props.filePath}
             visible={props.visible}
@@ -238,6 +244,9 @@ export function HtmlFileView(props: {
               lastHandledNonce = nonce
               props.onNavigationConsumed?.(nonce)
             }}
+            scrollToLine={props.scrollToLine}
+            containerRef={props.containerRef}
+            onPostRender={props.onPostRender}
             selectionDestination={props.selectionDestination}
           />
         )}

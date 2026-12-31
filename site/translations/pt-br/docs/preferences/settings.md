@@ -4,7 +4,7 @@ description: "Todas as configurações da caixa de diálogo Preferences do LeapM
 type: docs
 weight: 1
 llms_full: false
-source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 A caixa de diálogo **Preferences** contém todas as configurações pessoais do LeapMux. Esta página explica como mudar uma configuração e depois lista cada uma com o valor padrão.
@@ -144,6 +144,21 @@ Estas configurações controlam a [memória compartilhada](/docs/workspace/share
 | **Agent memories** | | Importa as anotações que os programas de agentes mantêm nas suas máquinas ou um arquivo exportado. |
 | **Where LeapMux keeps it** | | Mostra cada máquina e se a cópia dela está atualizada. |
 | **Entries** | | Abre a memória. |
+
+## Pesquisa (Search) {#search}
+
+Estes controles gerenciam os [índices de pesquisa](/docs/workspace/search/) locais em cada um dos seus Workers. Cada Worker armazena os próprios arquivos de índice descartáveis e aplica as próprias cotas.
+
+| Controle | Padrão | O que faz |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 MiB | Define o limite máximo de disco para chats e artefatos indexados nesse Worker. |
+| **Code (MiB)** | 1.024 MiB | Define o limite máximo de disco para raízes de código de workspaces indexadas nesse Worker. |
+| **Save Quotas** | | Aplica os limites de disco atualizados nesse Worker. |
+| **Pause Indexing** / **Resume Indexing** | Em execução | Pausa ou retoma a indexação em segundo plano nesse Worker. As exclusões continuam removendo dados do índice enquanto a indexação está pausada. |
+| **Rebuild Index** | | Reconstrói os índices de documentos e de código do Worker a partir dos dados de origem. |
+| **Forget** | | Remove uma raiz de código indexada e exclui as entradas de código em cache dela nesse Worker. |
+| **Clear Search Data…** | | Pede confirmação e, em seguida, exclui todos os dados de pesquisa indexados nesse Worker. |
+
 ## Ferramentas de desenvolvedor (Developer Tools) {#developer-tools}
 
 Esta categoria instala duas coisas em cada uma das suas máquinas:

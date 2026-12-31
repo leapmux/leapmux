@@ -54,6 +54,7 @@ func (f *branchFixture) secondMachine() *branchFixture {
 	svc, d, _ := setupTestService(f.t)
 	svc.WorkerID = "worker-2"
 	svc.memoryOriginTimeout = inputQueueWait
+	svc.memoryCloneReadTimeout = inputQueueWait
 	keys := workerkeystest.Keys(workerkeystest.SeededWorkerFill)
 	f.hub.Register(svc.WorkerID, keys)
 	other := &accountStoreFixture{svc: svc, d: d, hub: f.hub, calls: &accountstoretest.Calls{Hub: f.hub, WorkerID: svc.WorkerID}}
@@ -1390,6 +1391,23 @@ func TestMemoryBranch_AnOriginWithoutACommitID(t *testing.T) {
 	complete, err := f.look.branches.run(t.Context(), f.svc.memoryOf(t.Context(), view), owner, clones, []*leapmuxv1.MemoryOrigin{{RepositoryKey: testRepositoryKey, Branch: "old", Commit: "c1"}}, nil)
 	require.NoError(t, err)
 	assert.True(t, complete)
+}
+
+// A clone that needs too long says nothing, so the entry stays as it is. The next look asks again.
+func TestMemoryBranch_ACloneThatDoesNotAnswerInTime(t *testing.T) {
+	t.Parallel()
+	f := newBranchFixture(t)
+	f.saveOnBranch("feat")
+	f.run()
+	f.git("switch", "-q", "main")
+	f.git("merge", "-q", "--no-ff", "-m", "Merge feat", "feat")
+	enough := f.svc.memoryCloneReadTimeout
+	f.svc.memoryCloneReadTimeout = time.Nanosecond
+	assert.False(t, f.run())
+	assert.Equal(t, branchOpen, f.state("e"))
+	f.svc.memoryCloneReadTimeout = enough
+	assert.True(t, f.run())
+	assert.Equal(t, branchMerged, f.state("e"))
 }
 
 // Many branches of one slow clone must not hold up the others. The next look goes on.

@@ -119,7 +119,7 @@ func scanArtifactFamilies(ctx context.Context, q *db.Queries, owner userid.UserI
 			return nil, err
 		}
 		for _, candidate := range batch {
-			if matchesArtifactQuery(candidate, filter.queryLower, !direct) {
+			if matchesArtifactQuery(candidate, filter.queryLower, !direct) || filter.isSearchMatchedArtifact(candidate.ArtifactFamily.ID) {
 				rows = append(rows, candidate)
 				if len(rows) >= need {
 					return rows, nil
@@ -214,7 +214,7 @@ func (f parsedArtifactFilter) matchGroup(node *artifactGroupNode, ancestorMatche
 	if !f.filtersContent() {
 		return nil, true
 	}
-	textMatches := f.queryLower != "" && f.containsQuery(node.group.Title, node.group.Summary, baseName(node.group.RelativePath))
+	textMatches := f.queryLower != "" && (f.containsQuery(node.group.Title, node.group.Summary, baseName(node.group.RelativePath)) || f.isSearchMatchedGroup(node.group.ID))
 	matched := &artifactGroupNode{group: node.group, authorArchived: node.authorArchived, whole: node}
 	inherited := (ancestorMatches || textMatches) && f.filtersArtifacts()
 	for _, row := range node.artifacts {
@@ -245,7 +245,18 @@ func (f parsedArtifactFilter) matchArtifact(row db.ListArtifactFamiliesRow, inhe
 		}
 	}
 	return f.queryLower == "" || inheritsText || matchesArtifactQuery(row, f.queryLower, projected) ||
-		f.containsQuery(baseName(row.ArtifactFamily.GroupRelativePath))
+		f.containsQuery(baseName(row.ArtifactFamily.GroupRelativePath)) ||
+		f.isSearchMatchedArtifact(row.ArtifactFamily.ID)
+}
+
+func (f parsedArtifactFilter) isSearchMatchedArtifact(artifactID string) bool {
+	_, ok := f.searchMatchedArtifacts[artifactID]
+	return ok
+}
+
+func (f parsedArtifactFilter) isSearchMatchedGroup(groupID string) bool {
+	_, ok := f.searchMatchedGroups[groupID]
+	return ok
 }
 
 func (f parsedArtifactFilter) containsQuery(texts ...string) bool {

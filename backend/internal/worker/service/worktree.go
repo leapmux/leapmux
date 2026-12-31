@@ -1568,6 +1568,9 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 		common = nil
 	}
 	branchCleanup, err := svc.finishRecordedWorktreeRemoval(ctx, wt, *checkpoint, common, cleanup, journal.AcceptsCommitLoss)
+	if svc.Search != nil {
+		svc.Search.ForgetCodeRoot(context.WithoutCancel(ctx), wt.WorktreePath)
+	}
 	if err != nil {
 		return branchCleanup, journal.TrackingCleanupFailed(err)
 	}

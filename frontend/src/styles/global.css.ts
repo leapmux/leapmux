@@ -1190,3 +1190,19 @@ globalStyle(
 globalStyle('[popover][tabindex="-1"]:focus, [popover][tabindex="-1"]:focus-visible', {
   outline: 'none',
 })
+
+globalStyle('::highlight(leapmux-search)', {
+  backgroundColor: 'color-mix(in oklab, var(--warning) 28%, transparent)',
+  color: 'inherit',
+})
+
+globalStyle('::highlight(leapmux-search-active)', {
+  backgroundColor: 'var(--primary)',
+  color: 'var(--primary-foreground)',
+})
+
+globalStyle('[data-search-match-fallback="true"]', {
+  boxShadow: 'inset 0 0 0 1px color-mix(in oklab, var(--primary) 55%, transparent)',
+  backgroundColor: 'color-mix(in oklab, var(--primary) 12%, transparent)',
+  borderRadius: 'var(--radius-small)',
+})

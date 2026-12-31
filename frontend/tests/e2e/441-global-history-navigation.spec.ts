@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -29,8 +30,14 @@ import {
 } from './helpers/ui'
 import { openProviderAgent, withTestWorkspace } from './helpers/workspace'
 
-const BACK_KEY = process.platform === 'darwin' ? 'Meta+BracketLeft' : 'Alt+ArrowLeft'
-const FORWARD_KEY = process.platform === 'darwin' ? 'Meta+BracketRight' : 'Alt+ArrowRight'
+async function navigationChordsForPage(page: Page): Promise<{ backKey: string, forwardKey: string }> {
+  // Playwright's Desktop Chrome device uses a Windows user agent even on macOS hosts,
+  // so shortcut `when` clauses evaluate `platform` from `navigator.userAgent` rather than `process.platform`.
+  const browserIsMac = await page.evaluate(() => /Mac|iPod|iPhone|iPad/.test(navigator.userAgent))
+  return browserIsMac
+    ? { backKey: `${PLATFORM_MOD}+BracketLeft`, forwardKey: `${PLATFORM_MOD}+BracketRight` }
+    : { backKey: 'Alt+ArrowLeft', forwardKey: 'Alt+ArrowRight' }
+}
 
 const test = base.extend({
   agentWorkingDir: async ({}, use) => {
@@ -146,10 +153,11 @@ test.describe('global history navigation', () => {
       await expect(attentionEntry(page, unreadAgentA)).toHaveAttribute('data-tier', 'ready')
 
       // Step back rapidly through unreadAgentA to sample.ts#L32-L35: both unread and approval badges survive provisional traversal.
-      await page.keyboard.press(BACK_KEY)
+      const { backKey, forwardKey } = await navigationChordsForPage(page)
+      await page.keyboard.press(backKey)
       await expect(activeWorkspaceRow(page)).toHaveAttribute('data-testid', `workspace-item-${wsA}`)
       await expect(tabById(page, unreadAgentA)).toHaveAttribute('aria-selected', 'true')
-      await page.keyboard.press(BACK_KEY)
+      await page.keyboard.press(backKey)
       await expect(tabById(page, fileTabId)).toHaveAttribute('aria-selected', 'true')
       await expect(selectedLines).toHaveCount(4)
       await expect(selectedLines.nth(0)).toHaveAttribute('data-line-num', '32')
@@ -159,20 +167,20 @@ test.describe('global history navigation', () => {
       await expect(attentionEntry(page, agentB)).toBeVisible()
 
       // Step back once more to Agent A; skipped unread badge remains intact.
-      await page.keyboard.press(BACK_KEY)
+      await page.keyboard.press(backKey)
       await expect(tabById(page, agentA)).toHaveAttribute('aria-selected', 'true')
       await expect(attentionEntry(page, unreadAgentA)).toBeVisible()
 
       // Step forward cleanly: Agent A -> sample.ts#L32-L35 -> unreadAgentA -> Workspace B approval.
-      await page.keyboard.press(FORWARD_KEY)
+      await page.keyboard.press(forwardKey)
       await expect(tabById(page, fileTabId)).toHaveAttribute('aria-selected', 'true')
       await expect(selectedLines).toHaveCount(4)
       await expect(selectedLines.nth(0)).toHaveAttribute('data-line-num', '32')
 
-      await page.keyboard.press(FORWARD_KEY)
+      await page.keyboard.press(forwardKey)
       await expect(tabById(page, unreadAgentA)).toHaveAttribute('aria-selected', 'true')
 
-      await page.keyboard.press(FORWARD_KEY)
+      await page.keyboard.press(forwardKey)
       await expect(activeWorkspaceRow(page)).toHaveAttribute('data-testid', `workspace-item-${wsB}`)
       await waitForControlBanner(page)
 
@@ -283,7 +291,8 @@ test.describe('global history navigation', () => {
     await runCLI(cli, ['tab', 'move', thirdId, '--tile', secondTileId])
     const movedThirdTab = secondTile.locator(`[data-testid="tab"][data-tab-id="${cssAttributeValue(thirdId)}"]`)
     await expect(movedThirdTab).toBeVisible()
-    await page.keyboard.press(BACK_KEY)
+    const { backKey } = await navigationChordsForPage(page)
+    await page.keyboard.press(backKey)
     await expect(movedThirdTab).toHaveAttribute('aria-selected', 'true')
     await expect(secondTile.and(page.locator('[class*="tileFocused"]'))).toHaveCount(1)
     await expect(firstTile.and(page.locator('[class*="tileFocused"]'))).toHaveCount(0)
@@ -493,35 +502,36 @@ test.describe('global history navigation', () => {
     await expect(pane.getByTestId('browser-back')).toBeEnabled()
 
     // Focus the Browser pane root (without focusing the URL input) and step Back through page history to its boundary.
+    const { backKey, forwardKey } = await navigationChordsForPage(page)
     await pane.focus()
-    await page.keyboard.press(BACK_KEY)
+    await page.keyboard.press(backKey)
     await expect(urlInput).toHaveValue(testPages.url('form.html'))
     await expect(tabById(page, browserTabId)).toHaveAttribute('aria-selected', 'true')
 
     await pane.focus()
-    await page.keyboard.press(BACK_KEY)
+    await page.keyboard.press(backKey)
     await expect(urlInput).toHaveValue('')
     await expect(pane.getByTestId('browser-back')).toBeDisabled()
     await expect(tabById(page, browserTabId)).toHaveAttribute('aria-selected', 'true')
 
     // Press Back again at page boundary (canGoBack === false) -> chains out to the Agent tab.
     await pane.focus()
-    await page.keyboard.press(BACK_KEY)
+    await page.keyboard.press(backKey)
     await expect(tabById(page, agentId)).toHaveAttribute('aria-selected', 'true')
 
     // Extra Back at stack boundary must never navigate the SPA away from '/'.
-    await page.keyboard.press(BACK_KEY)
+    await page.keyboard.press(backKey)
     expect(new URL(page.url()).pathname).toBe('/')
 
     // Press Forward -> returns to Browser tab at about:blank, focusing [data-browser-pane].
-    await page.keyboard.press(FORWARD_KEY)
+    await page.keyboard.press(forwardKey)
     await expect(tabById(page, browserTabId)).toHaveAttribute('aria-selected', 'true')
     await expect(urlInput).toHaveValue('')
 
     // Press Forward twice -> chains into remote Chromium through form.html and back to color-latency.html.
-    await page.keyboard.press(FORWARD_KEY)
+    await page.keyboard.press(forwardKey)
     await expect(urlInput).toHaveValue(testPages.url('form.html'))
-    await page.keyboard.press(FORWARD_KEY)
+    await page.keyboard.press(forwardKey)
     await expect(urlInput).toHaveValue(testPages.url('color-latency.html'))
   })
 

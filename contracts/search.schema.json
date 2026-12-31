@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "search.schema.json",
+  "title": "cross-language full-text search contract",
+  "description": "Shared limits, filter keys, and domain wire tokens for Go and TypeScript search implementations.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_readme",
+    "defaultLimit",
+    "defaultJsonLimit",
+    "maxLimit",
+    "defaultSnippetChars",
+    "maxToolOutputIndexBytes",
+    "toolOutputHeadBytes",
+    "toolOutputTailBytes",
+    "maxIndexedCodeFileBytes",
+    "codePromoteFileCount",
+    "codePromoteBytes",
+    "codePromoteScanMs",
+    "defaultDocQuotaBytes",
+    "defaultCodeQuotaBytes",
+    "debounceMs",
+    "streamFrameMaxHits",
+    "streamFrameMaxBytes",
+    "pendingMergeMaxRows",
+    "filterKeys",
+    "domainTokens"
+  ],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "defaultLimit": { "type": "integer", "minimum": 1 },
+    "defaultJsonLimit": { "type": "integer", "minimum": 1 },
+    "maxLimit": { "type": "integer", "minimum": 1 },
+    "defaultSnippetChars": { "type": "integer", "minimum": 32 },
+    "maxToolOutputIndexBytes": { "type": "integer", "minimum": 1024 },
+    "toolOutputHeadBytes": { "type": "integer", "minimum": 512 },
+    "toolOutputTailBytes": { "type": "integer", "minimum": 512 },
+    "maxIndexedCodeFileBytes": { "type": "integer", "minimum": 1024 },
+    "codePromoteFileCount": { "type": "integer", "minimum": 1 },
+    "codePromoteBytes": { "type": "integer", "minimum": 1024 },
+    "codePromoteScanMs": { "type": "integer", "minimum": 1 },
+    "defaultDocQuotaBytes": { "type": "integer", "minimum": 1048576 },
+    "defaultCodeQuotaBytes": { "type": "integer", "minimum": 1048576 },
+    "debounceMs": { "type": "integer", "minimum": 0 },
+    "streamFrameMaxHits": { "type": "integer", "minimum": 1 },
+    "streamFrameMaxBytes": { "type": "integer", "minimum": 1024 },
+    "pendingMergeMaxRows": { "type": "integer", "minimum": 1 },
+    "filterKeys": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "domainTokens": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

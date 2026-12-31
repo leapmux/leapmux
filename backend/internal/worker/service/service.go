@@ -74,8 +74,10 @@ type Service struct {
 	nativeForkReaders map[nativeSessionKey]int
 	development       *development.Manager
 	tabSnooze         tabSnoozeTimer
-	// memoryOriginTimeout is a field, because a loaded test machine needs longer for Git than a user should wait.
-	memoryOriginTimeout time.Duration
+	// memoryOriginTimeout and memoryCloneReadTimeout are fields, because a loaded test machine needs longer for Git than
+	// a user should wait.
+	memoryOriginTimeout    time.Duration
+	memoryCloneReadTimeout time.Duration
 	// tidyGitTimeout limits each Git command during memory tidying; tests can override it to exercise timeouts.
 	tidyGitTimeout     time.Duration
 	setupLifecycle     sync.Mutex
@@ -132,7 +134,7 @@ type Service struct {
 	ModelCatalog *modelcatalog.Service
 	Usage        *usage.Engine
 
-	// RemoteIPC supplies per-agent local-IPC servers for the
+	// ControlIPC supplies per-agent local-IPC servers for the
 	// `leapmux control` CLI. Nil disables remote control (env vars are
 	// not injected and no socket is created).
 	//
@@ -141,6 +143,11 @@ type Service struct {
 	// assigns it before RegisterAll, which keeps it inside this block's
 	// contract.
 	ControlIPC ControlIPCFactory
+
+	// Search owns the disposable document (search.db) and adaptive code
+	// (search-code.db) indexes. Assigned by bootstrap before RegisterAll; nil
+	// in minimal unit tests without a search engine.
+	Search *SearchEngine
 
 	startAgentFn func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error)
 	// startBackgroundAgentFn is startAgentFn's sibling for a spawn nobody waits
@@ -980,19 +987,20 @@ func New(cfg Config) *Service {
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
 	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}), passageLooks: make(chan struct{}, 1), automationWorkspaces: make(chan struct{}, 1),
-		Config:              cfg,
-		checkoutRoots:       newCheckoutRootPool(),
-		memoryOriginTimeout: defaultMemoryOriginTimeout,
-		displayName:         cfg.Name,
-		icon:                cfg.Icon,
-		color:               cfg.Color,
-		Queries:             queries,
-		Watchers:            watchers,
-		Output:              output,
-		AgentStartup:        newAgentStartupRegistry(cfg.Clock),
-		TerminalStartup:     newTerminalStartupRegistry(cfg.Clock),
-		QuakeTerminals:      NewQuakeTerminalStore(),
-		PrivateEvents:       NewPrivateEventsBus(),
+		Config:                 cfg,
+		checkoutRoots:          newCheckoutRootPool(),
+		memoryOriginTimeout:    defaultMemoryOriginTimeout,
+		memoryCloneReadTimeout: defaultMemoryCloneReadTimeout,
+		displayName:            cfg.Name,
+		icon:                   cfg.Icon,
+		color:                  cfg.Color,
+		Queries:                queries,
+		Watchers:               watchers,
+		Output:                 output,
+		AgentStartup:           newAgentStartupRegistry(cfg.Clock),
+		TerminalStartup:        newTerminalStartupRegistry(cfg.Clock),
+		QuakeTerminals:         NewQuakeTerminalStore(),
+		PrivateEvents:          NewPrivateEventsBus(),
 		ModelCatalog: modelcatalog.NewService(modelcatalog.Config{
 			Settings: cfg.ModelCatalogSettings,
 			Dir:      filepath.Join(cfg.DataDir, "model-catalog"),
@@ -1743,6 +1751,9 @@ func (svc *Service) shutdown() {
 	svc.AgentStartup.cancelPendingPromptsForShutdown()
 	svc.creations.stop()
 	svc.GitRepos.Stop()
+	if svc.Search != nil {
+		svc.Search.Stop()
+	}
 	svc.sshAutoConnectGate.Close(svc.sshAutoConnectCancel)
 	if svc.sshSupervisor != nil {
 		svc.sshSupervisor.BeginDrain()
@@ -2360,6 +2371,9 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 	svc.ownerChangeMu.Unlock()
 	if outcome == IdentityNewOwner {
 		svc.inspectScratchInventory(bgCtx())
+		if svc.Search != nil {
+			_ = svc.Search.ApplyOwner(bgCtx(), uid)
+		}
 	}
 	svc.bindSemanticEvents()
 	svc.startSshAutoConnect(uid)
@@ -2481,6 +2495,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerAgentHandlers(ownerOnly, svc)
 	registerAgentSessionHandlers(ownerOnly, svc)
 	registerArtifactHandlers(ownerOnly, svc)
+	registerSearchHandlers(ownerOnly, svc)
 	registerSemanticEventsHandler(ownerOnly, svc)
 	registerCloseTabHandler(ownerOnly, svc)
 	registerWorkerPrivateCommandHandlers(ownerOnly, svc)

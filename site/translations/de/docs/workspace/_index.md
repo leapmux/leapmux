@@ -5,7 +5,7 @@ type: docs
 weight: 4
 sidebar:
   open: false
-source_blob: ae2c957b20929bc2ce33cfbe7c9fc47f28b254a3
+source_blob: 7b860b0935abef01dfdcb373b625870e8ab96eb3
 ---
 
 Ein Workspace enthält die Tabs einer Aufgabe: Ihre Agents, Terminals, Dateien und Webseiten. Die Seiten dieses Abschnitts beschreiben das Fenster, in dem Sie jeden Tag arbeiten.
@@ -25,6 +25,7 @@ Ein Workspace enthält die Tabs einer Aufgabe: Ihre Agents, Terminals, Dateien u
   {{< card link="/docs/workspace/browser/" title="Browser-Tabs" icon="globe-alt" subtitle="Verwenden Sie eine echte Webseite gemeinsam mit Ihren Agents." >}}
   {{< card link="/docs/workspace/artifacts/" title="Artefakte" icon="chart-bar" subtitle="Betrachten, zitieren und behalten Sie die Berichte und Diagramme Ihrer Agents." >}}
   {{< card link="/docs/workspace/artifact-groups/" title="Artefakt-Gruppen" icon="photograph" subtitle="Blättern Sie durch zusammengehörige Screenshots und Berichte und veröffentlichen Sie einen Ordner." >}}
+  {{< card link="/docs/workspace/search/" title="Suche" icon="search" subtitle="Durchsuchen Sie Chats, Code, Artefakte, Gedächtnis, Reviews und Automatisierungen oder suchen Sie Text in einem beliebigen Tab." >}}
 {{< /cards >}}
 
 Wie Sie einen Agent starten und steuern, beschreibt der Abschnitt [Agents](/docs/agents/).

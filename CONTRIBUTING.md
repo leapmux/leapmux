@@ -640,6 +640,7 @@ Use consistent filenames across concrete provider packages, creating a file only
 | `launch_env.go` | Launch environment detection |
 | `sign_in.go` | `CheckSignIn`: reads the sign-in state without a session |
 | `reply_text.go` | `ReplyText`: reply text of a stored row matching browser transcript extraction |
+| `search_text.go` | `SearchText`: typed searchable parts of a stored row matching browser transcript extraction |
 
 Additional package conventions:
 
@@ -689,7 +690,7 @@ Control requests follow the same split: the Worker translates each provider requ
 - `no-provider-markup` bans JSX under `providers/` outside tests and the two `testUtils.tsx` helpers.
 - `src/test-support/chatLayerStructure.test.ts` and `src/test-support/lintRulesCoverTheirTrees.test.ts` guard the directory structure and the lint configuration.
 
-**Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. The sole exception is `Provider.ReplyText` in Go (needed by `leapmux agent send --wait`, where no browser runs). `testdata/reply_text_conformance.json` pins Go `ReplyText` implementations to layer 1's extraction (`replyTextConformance.test.ts`).
+**Frontend owns message extraction:** Extracting previews, summaries, or plaintext is layer 1's responsibility in the browser, never the Go backend's. Two stated exceptions exist in Go, both pinned to layer 1 by cross-language conformance fixtures: `Provider.ReplyText` (needed by `leapmux agent send --wait`, where no browser runs; pinned by `testdata/reply_text_conformance.json` and `replyTextConformance.test.ts`) and `Provider.SearchText` (needed by Worker-local full-text indexing across transcripts; pinned by `testdata/search_text_conformance.json` and `searchTextConformance.test.ts`).
 
 ### Design Language (Warm Precision)
 
@@ -707,6 +708,10 @@ Design rules:
   - an in-flow flat card (`1px solid var(--border)`, `var(--card)` surface, `var(--radius-large)` or `var(--radius-medium)` radius, shadow-free) with an internal header row (`cardHeader` pattern, as in `WorkerSetupPanel.css.ts`) and `role="group"` + `aria-labelledby` when a group accessible name is needed; or
   - a plain `<section>` headed by an `overlineProperties` (`~/styles/shared.css`) label above the content.
   Reserve `<fieldset>` for borderless form-control grouping where native `disabled` inheritance is wanted, with no notched legend border.
+- **Badges (`badge` / `badge compact`):** Render passive status, metadata, count, language, and category badges with Oat UI's `<span class="badge" data-variant="...">` or `<span class="badge compact" data-variant="...">` (for dense rows, headers, cards, and popovers). Never hand-roll badge geometry (`backgroundColor`, `borderRadius`, `padding`, `fontSize`) in `.css.ts`; add a local class only for layout or typography modifiers such as `maxWidth`, `marginBottom`, or `fontVariantNumeric: 'tabular-nums'`.
+  - Always set `data-variant="secondary"` for neutral metadata. Never leave bare `class="badge"` or `class="badge compact"` without `data-variant` (or `.outline`), because bare `.badge` applies Oat's solid `--primary` fill and breaks teal restraint. Use `data-variant="success" | "warning" | "danger"` for semantic states.
+  - Write badge copy in sentence case (`Window-local`, `Closed chat`, `Earlier attempt`) and preserve proper casing for languages, acronyms, and proper names (`Go`, `TypeScript`, `JSON`, `SSH`) — never raw lowercase identifiers (`go`, `user`).
+  - Use `<IconButton icon={Maximize2} size="sm" ... />` for panel or sidebar pop-out and expand actions (matching `Artifacts`, `Usage`, and `DockedSearchPanel`) instead of text `outline` buttons.
 - **Right-align all sidebar badges.** Keep pins, check marks, and other label icons beside the label with the same gap whether or not the row has actions. Group badges at the right edge with `var(--space-1)` between them. Use `rowBadges` from `~/components/tree/sharedTree.css` for a group in a tree row. Reserve space for persistent controls and notification dots. Float hover and focus controls over the badges. Keep both positions fixed and the badges at full opacity. Let long labels truncate before they displace a badge.
 - **Color, contrast, and teal restraint:**
   - Use `IconButton` for neutral icon controls. Custom controls can reuse `iconButtonHover` from `~/styles/tokens`. It tints the background with `--hover-veil` and keeps the glyph and focus ring at full opacity. When actions float over text, use `floatingActionSurface` with the underlying row color so the text stays distinct from the icons.
@@ -721,6 +726,7 @@ Design rules:
 - **Typography, font smoothing, copy, and icons:** Keep Oat's `-webkit-font-smoothing: antialiased` on the app's `body`. The Hugo site and `NOTICE.html` use the design token for font smoothing (`auto`). Use `--text-chrome` (`13px`) with `--tracking-chrome` (`-0.006em`) for menus (`23px` compact rows, `1.25` line-height; `36px` / `--text-6` on coarse pointers), pickers, and sidebar/tree rows, and keep trailing menu shortcuts at `--text-chrome` (inverting with the row on hover). Use `overlineProperties` (`~/styles/shared.css`) for non-uppercase semibold section labels (`--text-section-header` = `11px`, `0em` tracking, `--muted-foreground`). See [Capitalization and ellipses](#capitalization-and-ellipses) for UI text examples. Keep settings row headings (`SettingRow`) at `--text-6` (`16px`), and use `lucide-solid` icons instead of raw emoji in UI controls.
 - **Website (`site/`) conventions:** Use `--lm-theme-*`, `--lm-radius-*`, `--lm-shadow-*`, and `--lm-duration-*` in page stylesheets, `mermaid-card.css`, and `panzoom-dialog.css` instead of hardcoded hexes or cool Tailwind slate grays. Keep Hextra's `.dark` gray ramp mapped to warm stone tokens (`50–950`, including `500`), keep `site/layouts/_shortcodes/callout.html` free of Tailwind `hx:bg-*-100` classes, and match or exceed Hextra's unlayered selector specificity when overriding `.hextra-code-block`, `.hextra-alert[data-alert]`, or `.hextra-scrollbar` in `site/assets/css/custom.css`. After visible UI changes, regenerate affected docs media serially with `task generate-site-media` (or `task generate-site-media -- <targets>`), then run `task site`.
 - **Guards:**
+  - `frontend/src/test-support/badgesUseOatClass.test.ts` (hand-rolled passive badge/tag CSS classes and bare `.badge` elements missing `data-variant` or `.outline`)
   - `frontend/src/test-support/noOneSidedBorders.test.ts` (a border, an inset shadow, or a drawn bar of 2px or more on one side, and Oat's bars on alerts and toasts)
   - `frontend/src/test-support/noUndefinedCssVars.test.ts` (undefined `var(--*)` reads and surface-as-text `color`)
   - `frontend/src/styles/themes/themes.test.ts` (OKLab derived contrast across all 31 variants, Default card-surface AA, scrollbar alpha parity)

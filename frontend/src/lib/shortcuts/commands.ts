@@ -35,28 +35,34 @@ export function unregisterCommand(id: string): void {
   commands.delete(id)
 }
 
-export function executeCommand(id: string, invocation?: CommandInvocation): void {
+export function executeCommand(id: string, invocation?: CommandInvocation): boolean {
   const cmd = commands.get(id)
   if (!cmd) {
     log.warn(`Unknown command: ${id}`)
-    return
+    return false
   }
+  let handled = true
   try {
     const result = cmd.handler(invocation)
     if (result instanceof Promise)
       result.catch((err: unknown) => log.warn(`Command ${id} failed`, err))
+    else if (result === false)
+      handled = false
   }
   catch (err) {
     log.warn(`Command ${id} threw`, err)
   }
-  for (const listener of [...executedListeners]) {
-    try {
-      listener(id, invocation)
-    }
-    catch (err) {
-      log.warn(`Command execution listener failed for ${id}`, err)
+  if (handled) {
+    for (const listener of [...executedListeners]) {
+      try {
+        listener(id, invocation)
+      }
+      catch (err) {
+        log.warn(`Command execution listener failed for ${id}`, err)
+      }
     }
   }
+  return handled
 }
 
 export function getCommand(id: string): Command | undefined {

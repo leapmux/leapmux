@@ -34,8 +34,16 @@ const (
 // that deleted the content of an artifact, and can be nil. The returned channel
 // closes after the loop stops.
 func StartCleanupLoop(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted func()) <-chan struct{} {
+	return StartCleanupLoopWithSearch(ctx, database, inputs, clock, onSnapshotsDeleted, nil, nil)
+}
+
+// StartCleanupLoopWithSearch runs the periodic retention cleanup, invokes
+// onSearchDeleted after any pass that deletes closed agents, expired artifact
+// families, or expired artifact groups so search.db physically scrubs removed tokens,
+// and invokes onCodeRootsPruned to drop indexed code roots removed from disk.
+func StartCleanupLoopWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, clock quartz.Clock, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context)) <-chan struct{} {
 	return periodic.Start(ctx, periodic.Schedule{Interval: cleanupInterval, Jitter: cleanupJitter}, func(ctx context.Context) {
-		runCleanup(ctx, database, inputs, clock.Now(), onSnapshotsDeleted)
+		runCleanupWithSearch(ctx, database, inputs, clock.Now(), onSnapshotsDeleted, onSearchDeleted, onCodeRootsPruned)
 	})
 }
 
@@ -88,6 +96,10 @@ func (svc *Service) SweepOrphanedAgentState() {
 }
 
 func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted func()) {
+	runCleanupWithSearch(ctx, database, inputs, now, onSnapshotsDeleted, nil, nil)
+}
+
+func runCleanupWithSearch(ctx context.Context, database *sql.DB, inputs *inputqueue.Manager, now time.Time, onSnapshotsDeleted, onSearchDeleted func(), onCodeRootsPruned func(context.Context)) {
 	// Bound as a SQLiteNullTime: the sweeps compare closed_at/deleted_at as raw
 	// strings, so the cutoff must be byte-exact against the stored bytes.
 	// SQLiteNullTime.Value() emits the canonical strftime layout; a raw time.Time
@@ -96,17 +108,24 @@ func runCleanup(ctx context.Context, database *sql.DB, inputs *inputqueue.Manage
 	cutoff := sqltime.SQLiteNullTimeOf(now.Add(-cleanupRetention))
 	queries := db.New(database)
 
-	cleanupStep(ctx, "agents", func() (sql.Result, error) { return deleteClosedAgentsBefore(ctx, queries, cutoff) })
-	cleanupStep(ctx, "artifact families", func() (sql.Result, error) {
+	var searchDeleted int64
+	searchDeleted += cleanupStepCount(ctx, "agents", func() (sql.Result, error) { return deleteClosedAgentsBefore(ctx, queries, cutoff) })
+	searchDeleted += cleanupStepCount(ctx, "artifact families", func() (sql.Result, error) {
 		return removeExpiredArtifacts(ctx, database, queries, sqltime.NewSQLiteTime(cutoff.Time), onSnapshotsDeleted)
 	})
 	// A step of its own, so that a pass without an expired standalone artifact
 	// still collects the groups.
-	cleanupStep(ctx, "artifact groups", func() (sql.Result, error) {
+	searchDeleted += cleanupStepCount(ctx, "artifact groups", func() (sql.Result, error) {
 		return removeExpiredArtifactGroups(ctx, database, queries, cutoff, onSnapshotsDeleted)
 	})
+	if searchDeleted > 0 && onSearchDeleted != nil {
+		onSearchDeleted()
+	}
 	cleanupStep(ctx, "terminals", func() (sql.Result, error) { return deleteClosedTerminalsBefore(ctx, queries, cutoff) })
 	cleanupStep(ctx, "worktrees", func() (sql.Result, error) { return queries.HardDeleteWorktreesBefore(ctx, cutoff) })
+	if onCodeRootsPruned != nil {
+		onCodeRootsPruned(ctx)
+	}
 	// No retention: a closed tab never needs attention again. The close clears the
 	// row itself, unless the Worker stops between the two.
 	cleanupStep(ctx, "attention of closed tabs", func() (sql.Result, error) {
@@ -174,6 +193,10 @@ func deleteClosedTerminalsBefore(ctx context.Context, queries *db.Queries, cutof
 }
 
 func cleanupStep(ctx context.Context, name string, fn func() (sql.Result, error)) {
+	cleanupStepCount(ctx, name, fn)
+}
+
+func cleanupStepCount(ctx context.Context, name string, fn func() (sql.Result, error)) int64 {
 	var total int64
 
 loop:
@@ -185,7 +208,7 @@ loop:
 			if ctx.Err() == nil {
 				slog.Error("cleanup step failed", "step", name, "error", err)
 			}
-			return
+			return total
 		}
 		n, _ := res.RowsAffected()
 		if n == 0 {
@@ -205,4 +228,5 @@ loop:
 	if total > 0 {
 		slog.Info("cleanup step complete", "step", name, "count", total)
 	}
+	return total
 }

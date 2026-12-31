@@ -261,3 +261,24 @@ enum AutomationWebhookDeliveryStatus {
   AUTOMATION_WEBHOOK_DELIVERY_STATUS_PAUSED = 6;
   AUTOMATION_WEBHOOK_DELIVERY_STATUS_SKIPPED = 7;
 }
+
+// SearchDirtyKind identifies which Worker table triggered a search_dirty queue
+// entry. Numbers search_dirty.kind.
+enum SearchDirtyKind {
+  SEARCH_DIRTY_KIND_UNSPECIFIED = 0;
+  SEARCH_DIRTY_KIND_MESSAGE = 1;
+  SEARCH_DIRTY_KIND_ARTIFACT_REVISION = 2;
+  SEARCH_DIRTY_KIND_ARTIFACT_FAMILY = 3;
+  SEARCH_DIRTY_KIND_ARTIFACT_GROUP = 4;
+  SEARCH_DIRTY_KIND_AGENT = 5;
+  SEARCH_DIRTY_KIND_TERMINAL = 6;
+}
+
+// SearchDocDomain identifies the indexed document domain in search.db.
+// Numbers search_docs.domain.
+enum SearchDocDomain {
+  SEARCH_DOC_DOMAIN_UNSPECIFIED = 0;
+  SEARCH_DOC_DOMAIN_CHAT = 1;
+  SEARCH_DOC_DOMAIN_ARTIFACT = 2;
+  SEARCH_DOC_DOMAIN_ARTIFACT_GROUP = 3;
+}

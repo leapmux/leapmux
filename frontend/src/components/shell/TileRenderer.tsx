@@ -6,6 +6,7 @@ import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { createMobileOverlayState } from './MobileLayout'
 import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { NavigationControlsProps } from './NavigationControls'
+import type { ArtifactSearchQueryRequest, FileSearchWindowRequest } from './searchHitTargets'
 import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { Launcher } from './useLauncher'
@@ -95,7 +96,7 @@ import { createViewerActions } from '~/components/common/viewerActions'
 import { ViewerHeader } from '~/components/common/ViewerHeader'
 import { createFileReview } from '~/components/fileviewer/fileReview'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
-import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
+import { focusedTerminalId, openTerminalFind, pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
 import { UsageTabView } from '~/components/usage/UsageTabView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
@@ -261,6 +262,16 @@ interface TileRendererOpts {
     active: () => { workerId: string, resolvedFilePath?: string | undefined, comment: ReviewDraftComment, nonce: number } | undefined
     onConsumed: (nonce: number) => void
   } | undefined
+  /** Pending file byte-window / line jump routed from Global Search. */
+  fileSearchWindow?: {
+    active: () => FileSearchWindowRequest | undefined
+    onConsumed: (nonce: number) => void
+  } | undefined
+  /** Pending artifact search query routed from Global Search. */
+  artifactSearchQuery?: {
+    active: () => ArtifactSearchQueryRequest | undefined
+    onConsumed: (nonce: number) => void
+  } | undefined
   /** Cross-component refs the renderer threads to its tab content. */
   refs: {
     focusEditorRef: ImperativeRef<EditorFocusRequest>
@@ -336,6 +347,8 @@ interface TileRendererOpts {
   openInSystemBrowser?: ((target: SystemBrowserTarget) => void) | undefined
   /** Known Workers (online and offline) rendered by `UsageTabView`. */
   usageWorkers?: Accessor<readonly UsageWorkerTarget[]> | undefined
+  /** Open the mobile Global Search sheet from the mobile header trigger. */
+  onOpenMobileSearch?: (() => void) | undefined
   /**
    * Shared landmark-label cache instantiated by the shell alongside `chatStore`
    * so store invalidations and rail/outline reads observe the same cache.
@@ -350,6 +363,8 @@ interface TileRendererOpts {
     jumpToChatOrigin?: (agentId: string) => boolean
     onSubLocationChange?: (tab: Tab, subLocation: TabSubLocation, cause: 'visit' | 'cycle') => void
     withArrivalSubLocation?: <T>(tab: Tab, subLocation: TabSubLocation, fn: () => T) => T
+    withCause?: <T>(cause: 'visit' | 'cycle', fn: () => T) => T
+    captureDeparting?: () => void
     highlightedTileId?: Accessor<string | null>
     tabBarNavigation?: NavigationControlsProps
   } | undefined
@@ -548,6 +563,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const fileHistoryHandles = createSurfaceHandleRegistry<FileHistoryHandle>()
   const artifactGroupHistoryHandles = createSurfaceHandleRegistry<ArtifactGroupHistoryHandle>()
   const usageHistoryHandles = createSurfaceHandleRegistry<UsageHistoryHandle>()
+  const paneFindHandlers = new Map<string, (initialQuery?: string) => void>()
+  const registerPaneFindHandler = (tabId: string, openFind: (initialQuery?: string) => void): (() => void) => {
+    paneFindHandlers.set(tabId, openFind)
+    return () => {
+      if (paneFindHandlers.get(tabId) === openFind)
+        paneFindHandlers.delete(tabId)
+    }
+  }
   onCleanup(() => {
     chatHandlers.dispose()
     fileHistoryHandles.dispose()
@@ -623,18 +646,36 @@ export function createTileRenderer(opts: TileRendererOpts) {
     }
   })
 
-  const backToArtifactMessage = async (
-    viewerId: string,
-    workerId: string,
-    agentId: string,
-    seq: bigint,
-    messageId: string,
-    signal: AbortSignal,
-    notifyOnUnavailable = false,
-    recordHistory = true,
-  ) => {
+  const revealChatTarget = async (target: {
+    viewerId?: string | undefined
+    workerId: string
+    agentId: string
+    seq: bigint
+    messageId: string
+    partId?: string | undefined
+    partField?: string | undefined
+    query?: string | undefined
+    signal?: AbortSignal | undefined
+    notifyOnUnavailable?: boolean | undefined
+    recordHistory?: boolean | undefined
+    navigationCause?: 'visit' | 'cycle' | undefined
+  }): Promise<boolean> => {
+    const {
+      viewerId = '',
+      workerId,
+      agentId,
+      seq,
+      messageId,
+      partId,
+      partField,
+      query,
+      signal,
+      notifyOnUnavailable = false,
+      recordHistory = true,
+      navigationCause = 'visit',
+    } = target
     const fail = () => {
-      if (notifyOnUnavailable && !signal.aborted)
+      if (notifyOnUnavailable && !signal?.aborted)
         showWarnToast('The source message is unavailable.')
       return false
     }
@@ -651,7 +692,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       return fail()
     }
     const agent = view.getAgentTab(agentId)
-    if (!agent || agent.workerId !== workerId || signal.aborted || navigationVersion !== startedAt)
+    if (!agent || agent.workerId !== workerId || signal?.aborted || navigationVersion !== startedAt)
       return fail()
     if (!chatStore.getMessages(agentId).some(message => message.id === messageId && message.seq === seq))
       return fail()
@@ -662,10 +703,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
       position: { kind: 'message', seq: String(seq), messageId },
     }
     const ownsArrivalHistory = !wasSameTab && opts.navigationHistory?.withArrivalSubLocation !== undefined
-    if (ownsArrivalHistory)
-      opts.navigationHistory!.withArrivalSubLocation!(agent, messageSub, () => reveal(agent))
+    if (!wasSameTab)
+      opts.navigationHistory?.captureDeparting?.()
+    const runReveal = () => {
+      if (ownsArrivalHistory)
+        opts.navigationHistory!.withArrivalSubLocation!(agent, messageSub, () => reveal(agent))
+      else
+        reveal(agent)
+    }
+    if (navigationCause === 'cycle' && opts.navigationHistory?.withCause)
+      opts.navigationHistory.withCause('cycle', runReveal)
     else
-      reveal(agent)
+      runReveal()
     if (focusedTab()?.id !== agentId || activeWorkspace()?.id !== agent.workspaceId)
       return fail()
     const sourceNavigation = untrack(navigation)
@@ -673,14 +722,19 @@ export function createTileRenderer(opts: TileRendererOpts) {
     activeArtifactSeek = { navigation: sourceNavigation, controller: seekController }
     try {
       const api = (await chatHandlers.waitFor(agentId, seekController.signal))?.api
-      if (!api?.jumpToMessage || seekController.signal.aborted || untrack(navigation) !== sourceNavigation)
+      const useReveal = (query !== undefined || partId !== undefined || partField !== undefined) && api?.revealSearchMatch !== undefined
+      if ((!useReveal && !api?.jumpToMessage) || seekController.signal.aborted || untrack(navigation) !== sourceNavigation)
         return false
-      const jumpOpts = (ownsArrivalHistory || !recordHistory)
+      const jumpOpts: { recordHistory?: boolean, cause?: 'visit' | 'cycle' } | undefined = (ownsArrivalHistory || !recordHistory)
         ? { recordHistory: false }
-        : undefined
-      const outcome = jumpOpts
-        ? await api.jumpToMessage(seq, messageId, jumpOpts)
-        : await api.jumpToMessage(seq, messageId)
+        : (navigationCause === 'cycle' ? { cause: 'cycle' } : undefined)
+      const outcome = useReveal
+        ? (jumpOpts
+            ? await api!.revealSearchMatch!(seq, messageId, partId, query, partField, jumpOpts)
+            : await api!.revealSearchMatch!(seq, messageId, partId, query, partField))
+        : (jumpOpts
+            ? await api!.jumpToMessage!(seq, messageId, jumpOpts)
+            : await api!.jumpToMessage!(seq, messageId))
       const stillCurrent = !seekController.signal.aborted && untrack(navigation) === sourceNavigation
       if (stillCurrent && outcome === 'missing') {
         const viewer = viewerId
@@ -700,6 +754,26 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activeArtifactSeek = undefined
     }
   }
+
+  const backToArtifactMessage = async (
+    viewerId: string,
+    workerId: string,
+    agentId: string,
+    seq: bigint,
+    messageId: string,
+    signal: AbortSignal,
+    notifyOnUnavailable = false,
+    recordHistory = true,
+  ) => revealChatTarget({
+    viewerId,
+    workerId,
+    agentId,
+    seq,
+    messageId,
+    signal,
+    notifyOnUnavailable,
+    recordHistory,
+  })
 
   // Track the single in-flight reveal from the sidebar or Artifacts Library so
   // repeated clicks or renderer disposal cancel stale history lookups.
@@ -1159,6 +1233,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 onCloseSheet: mobileOverlay.closeSheet,
                 draftCount: () => draftComments?.draftCount() ?? 0,
                 onToggleDrafts: mobileOverlay.toggleDrafts,
+                onOpenSearch: () => {
+                  mobileOverlay.closeAll()
+                  opts.onOpenMobileSearch?.()
+                },
               },
             }
           : {})}
@@ -2087,6 +2165,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 >
                   <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
                     <FileViewer
+                      onRegisterFind={fn => registerPaneFindHandler(fileTabId, fn)}
                       workerOnline={fileWorkerOnline()}
                       workerId={ft()?.workerId ?? ''}
                       filePath={filePath()}
@@ -2172,6 +2251,21 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           return undefined
                         return { comment: jump.comment, nonce: jump.nonce }
                       })()}
+                      searchWindowRequest={(() => {
+                        const req = opts.fileSearchWindow?.active()
+                        if (!req || req.workerId !== (ft()?.workerId ?? ''))
+                          return undefined
+                        if (!sameResolvedFilePath(req.filePath, filePath()))
+                          return undefined
+                        return {
+                          aroundByteOffset: req.aroundByteOffset,
+                          ...(req.matchEndByteOffset !== undefined ? { matchEndByteOffset: req.matchEndByteOffset } : {}),
+                          targetLine: req.targetLine,
+                          ...(req.query !== undefined ? { query: req.query } : {}),
+                          nonce: req.nonce,
+                        }
+                      })()}
+                      onSearchWindowConsumed={nonce => opts.fileSearchWindow?.onConsumed(nonce)}
                       onDraftCommentJumpConsumed={nonce => opts.draftCommentJump?.onConsumed(nonce)}
                       onOpenDraftsDrawer={opts.chrome.onOpenDraftsDrawer}
                       draftsDrawerOpen={opts.chrome.draftsDrawerOpen?.()}
@@ -2248,61 +2342,78 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       </div>
                     )}
                   >
-                    {address => (
-                      <MarkdownLocalLinkProvider value={host.localLinkContext}>
-                        <ArtifactTabView
-                          workerId={artifact()?.workerId ?? ''}
-                          workspaceId={artifact()?.workspaceId ?? ''}
-                          workspaceArchived={workspaceArchived()}
-                          address={address()}
-                          visible={visible()}
-                          focused={layoutStore.focusedTileId() === tileId}
-                          viewMode={artifact()?.artifactViewMode}
-                          onViewModeChange={(artifactViewMode) => {
-                            if (workspaceArchived())
-                              metadata.patch(artifactTabId, { artifactViewMode })
-                            else
-                              emitSetTabPresentation(TabType.ARTIFACT, artifactTabId, { artifactViewMode })
-                          }}
-                          onRevisionMeta={(meta) => {
-                            host.onRevisionMeta(meta)
-                            metadata.patchPayload(artifactTabId, {
-                              title: meta.title,
-                              artifactOriginAgentId: meta.originAgentId,
-                              ...(meta.ordinal > 0n
-                                ? { artifactRevisionOrdinal: meta.ordinal }
-                                : {}),
-                            })
-                          }}
-                          onRevision={(next) => {
-                            const origin = artifact()
-                            if (!origin?.workerId)
-                              return
-                            openTileArtifact(origin.workerId, origin.workspaceId, next, {
-                              parentTabId: origin.parentTabId || undefined,
-                              targetTabId: origin.id,
-                            })
-                          }}
-                          {...host.viewer}
-                          closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
-                          focusedDraftCommentId={(() => {
-                            const jump = opts.draftCommentJump?.active()
-                            const target = jump?.comment.anchor?.target
-                            return target?.case === 'artifact'
-                              && jump?.workerId === (artifact()?.workerId ?? '')
-                              && target.value.artifactId === address().ref?.artifactId
-                              && target.value.artifactRevisionId === address().ref?.revisionId
-                              ? jump.comment.id
-                              : undefined
-                          })()}
-                          onFocusedDraftCommentHandled={() => {
-                            const jump = opts.draftCommentJump?.active()
-                            if (jump)
-                              opts.draftCommentJump?.onConsumed(jump.nonce)
-                          }}
-                        />
-                      </MarkdownLocalLinkProvider>
-                    )}
+                    {(address) => {
+                      const matchedArtifactSearch = () => {
+                        const req = opts.artifactSearchQuery?.active()
+                        if (!req || req.workerId !== (artifact()?.workerId ?? ''))
+                          return undefined
+                        if (req.artifactId !== address().ref?.artifactId)
+                          return undefined
+                        if (req.revisionId && address().ref?.revisionId && req.revisionId !== address().ref?.revisionId)
+                          return undefined
+                        return req
+                      }
+                      return (
+                        <MarkdownLocalLinkProvider value={host.localLinkContext}>
+                          <ArtifactTabView
+                            onRegisterFind={fn => registerPaneFindHandler(artifactTabId, fn)}
+                            workerId={artifact()?.workerId ?? ''}
+                            workspaceId={artifact()?.workspaceId ?? ''}
+                            workspaceArchived={workspaceArchived()}
+                            address={address()}
+                            visible={visible()}
+                            focused={layoutStore.focusedTileId() === tileId}
+                            viewMode={artifact()?.artifactViewMode}
+                            onViewModeChange={(artifactViewMode) => {
+                              if (workspaceArchived())
+                                metadata.patch(artifactTabId, { artifactViewMode })
+                              else
+                                emitSetTabPresentation(TabType.ARTIFACT, artifactTabId, { artifactViewMode })
+                            }}
+                            onRevisionMeta={(meta) => {
+                              host.onRevisionMeta(meta)
+                              metadata.patchPayload(artifactTabId, {
+                                title: meta.title,
+                                artifactOriginAgentId: meta.originAgentId,
+                                ...(meta.ordinal > 0n
+                                  ? { artifactRevisionOrdinal: meta.ordinal }
+                                  : {}),
+                              })
+                            }}
+                            onRevision={(next) => {
+                              const origin = artifact()
+                              if (!origin?.workerId)
+                                return
+                              openTileArtifact(origin.workerId, origin.workspaceId, next, {
+                                parentTabId: origin.parentTabId || undefined,
+                                targetTabId: origin.id,
+                              })
+                            }}
+                            {...host.viewer}
+                            closeOriginalViewer={opts.originalViewerCloseFor?.(artifact())}
+                            focusedDraftCommentId={(() => {
+                              const jump = opts.draftCommentJump?.active()
+                              const target = jump?.comment.anchor?.target
+                              return target?.case === 'artifact'
+                                && jump?.workerId === (artifact()?.workerId ?? '')
+                                && target.value.artifactId === address().ref?.artifactId
+                                && target.value.artifactRevisionId === address().ref?.revisionId
+                                ? jump.comment.id
+                                : undefined
+                            })()}
+                            onFocusedDraftCommentHandled={() => {
+                              const jump = opts.draftCommentJump?.active()
+                              if (jump)
+                                opts.draftCommentJump?.onConsumed(jump.nonce)
+                            }}
+                            searchQuery={matchedArtifactSearch()?.query}
+                            searchMatchedInSource={matchedArtifactSearch()?.matchedInSource}
+                            searchQueryNonce={matchedArtifactSearch()?.nonce}
+                            onSearchQueryConsumed={nonce => opts.artifactSearchQuery?.onConsumed(nonce)}
+                          />
+                        </MarkdownLocalLinkProvider>
+                      )
+                    }}
                   </Show>
                 </div>
               )
@@ -3135,6 +3246,31 @@ export function createTileRenderer(opts: TileRendererOpts) {
     backFocusedChat() {
       focusedChatHandler()?.navigateBack()
     },
+    openFocusedPaneFind(initialQuery?: string): boolean {
+      const termId = focusedTerminalId()
+      if (termId && openTerminalFind(termId, initialQuery)) {
+        return true
+      }
+      const tab = focusedTab()
+      if (!tab)
+        return false
+      if (tab.type === TabType.TERMINAL) {
+        return openTerminalFind(tab.id, initialQuery)
+      }
+      const chatApi = chatHandlers.get(tab.id)?.api
+      if (chatApi?.openFind) {
+        chatApi.openFind(initialQuery)
+        return true
+      }
+      const paneOpen = paneFindHandlers.get(tab.id)
+      if (paneOpen) {
+        paneOpen(initialQuery)
+        return true
+      }
+      return false
+    },
+    registerPaneFindHandler,
+    revealChatTarget,
     FocusedAgentEditorPanel,
     // Reinserting a native modal removes it from the browser's top layer.
     // Keep its DOM outside responsive shell updates while retaining shell state.

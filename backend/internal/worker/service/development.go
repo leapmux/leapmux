@@ -15,6 +15,7 @@ import (
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/development"
+	"github.com/leapmux/leapmux/internal/worker/search/codeindex"
 )
 
 func registerDevelopmentHandlers(d ownerOnlyRegistrar, svc *Service) {
@@ -108,7 +109,7 @@ func (svc *Service) handleCompareWorktrees(ctx context.Context, c channel.Caller
 		if strings.HasSuffix(p, "/") {
 			p += "**"
 		}
-		match, err := compilePathGlobPattern(p)
+		match, err := codeindex.CompilePathGlobPattern(p)
 		if err != nil || !filepath.IsLocal(p) {
 			sendInvalidArgument(w, "provide a repository-relative path or glob")
 			return

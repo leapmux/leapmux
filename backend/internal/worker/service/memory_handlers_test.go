@@ -51,6 +51,7 @@ func newMemoryFixture(t *testing.T, opts ...setupOption) *memoryFixture {
 	t.Helper()
 	f := &memoryFixture{accountStoreFixture: setupAccountStoreService(t, opts...), t: t, repo: initRepo(t)}
 	f.svc.memoryOriginTimeout = inputQueueWait
+	f.svc.memoryCloneReadTimeout = inputQueueWait
 	run(t, f.repo, "git", "remote", "add", "origin", "https://git.example.com/acme/payments.git")
 	f.agent("agent-1", db.CreateAgentParams{WorkingDir: f.repo, WorkspaceID: "ws1", Title: "Codex"})
 	f.svc.AccountStore.Refresh(t.Context())

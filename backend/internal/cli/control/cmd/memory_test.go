@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/memory"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
 
@@ -1671,5 +1673,143 @@ func TestMemoryNotices_CLIRegressions(t *testing.T) {
 
 		errOut := runControl(t, "memory", "instructions", "edit", "user", "New rule.").requireFailure(t, cli.CodeConflict)
 		assert.Contains(t, strings.ToLower(errOut.Message), "shared memory is off")
+	})
+}
+
+func TestMemorySearchCommand(t *testing.T) {
+	machine := newFakeMemory(portEntry())
+	disp := &unifiedSearchMockDispatcher{
+		onCall: func(method string, payload []byte, w channel.ResponseWriter) {
+			if method == leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure {
+				sendMockSearchStream(w, []*leapmuxv1.SearchHit{{
+					Domain:   leapmuxv1.SearchDomain_SEARCH_DOMAIN_MEMORY,
+					HitId:    "memory:8f2k",
+					WorkerId: "worker-A",
+					Title:    "Port of the test database",
+					Snippet:  []*leapmuxv1.SearchTextSegment{{Text: "needs port 5432", Matched: true}},
+					Target: &leapmuxv1.SearchHit_Memory{
+						Memory: &leapmuxv1.MemoryHitTarget{EntryId: "8f2k", Level: "user"},
+					},
+				}}, &leapmuxv1.SearchStreamEnd{Complete: true})
+				return
+			}
+			machine.DispatchWith(t.Context(), channel.Caller{}, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload}, w)
+		},
+	}
+	hub := &recordingHub{
+		workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+	}
+	startSpawnIPC(t, hub, disp)
+
+	data := runControl(t, "memory", "search", "5432", "--level", "user").Data(t)
+	hits, ok := data["hits"].([]any)
+	require.True(t, ok)
+	require.Len(t, hits, 1)
+	first := hits[0].(map[string]any)
+	assert.Equal(t, "memory:8f2k", first["locator"])
+	assert.Equal(t, "leapmux memory get 8f2k", first["follow_up"])
+}
+
+func TestMemorySearch_SD4_ResolvesAndValidatesLevels(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		capturedLevels [][]string
+	)
+	const reviewerRoleID = "role12345678"
+	machine := newFakeMemory(portEntry())
+	machine.roles = []*leapmuxv1.MemoryRoleView{{
+		RoleId: reviewerRoleID,
+		Role:   &leapmuxv1.MemoryRole{Name: "Reviewer"},
+	}}
+	disp := &unifiedSearchMockDispatcher{
+		onCall: func(method string, payload []byte, w channel.ResponseWriter) {
+			if method == leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure {
+				var req leapmuxv1.SearchMemoryRequest
+				require.NoError(t, proto.Unmarshal(payload, &req))
+				mu.Lock()
+				capturedLevels = append(capturedLevels, slices.Clone(req.GetLevels()))
+				mu.Unlock()
+				sendMockSearchStream(w, nil, &leapmuxv1.SearchStreamEnd{Complete: true})
+				return
+			}
+			machine.DispatchWith(t.Context(), channel.Caller{}, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload}, w)
+		},
+	}
+	hub := &recordingHub{
+		workers:    []*leapmuxv1.Worker{{Id: "worker-A", Online: true}},
+		workspaces: []*leapmuxv1.Workspace{{Id: ciWorkspace, CreatedBy: hubChannelUser}},
+		titles:     map[string]string{ciWorkspace: "CI"},
+	}
+	h := startHubChannelHarness(t, hub, disp)
+	h.dispatcher.Handle(leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure, channel.Registration{Streaming: true}, disp.DispatchWith)
+	t.Setenv("LEAPMUX_HUB", h.url)
+
+	// Invalid --level values must fail with CodeUsage before dialing any Worker RPC.
+	for _, bad := range []string{"", "team", "user:me", "repository:", "workspace: ", "Repository"} {
+		f := runControl(t, "memory", "search", "5432", "--level", bad).requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, "is no level", "%q", bad)
+	}
+	assert.Empty(t, capturedLevels, "invalid --level must fail before dialing")
+	assert.Zero(t, machine.countCalls(), "invalid --level must fail before dialing")
+
+	// Named workspace, repository key, named role, and user resolve to canonical SearchMemoryRequest.Levels.
+	_ = runControl(t, "memory", "search", "5432",
+		"--level", "user",
+		"--level", "workspace:title:CI",
+		"--level", "repository:github.com/acme/app",
+		"--level", "role:Reviewer",
+	).Data(t)
+	require.Len(t, capturedLevels, 1)
+	assert.Equal(t, []string{
+		"user",
+		"workspace:" + ciWorkspace,
+		"repository:github.com/acme/app",
+		"role:" + reviewerRoleID,
+	}, capturedLevels[0])
+
+	// Local repository path shorthand resolves to repository:<key>.
+	repoDir := testutil.NewGitRepo(t)
+	require.NoError(t, exec.Command("git", "-C", repoDir, "remote", "add", "origin", "git@github.com:Acme/App.git").Run())
+	t.Chdir(repoDir)
+	_ = runControl(t, "memory", "search", "5432", "--level", "repository").Data(t)
+	require.Len(t, capturedLevels, 2)
+	assert.Equal(t, []string{"repository:github.com/acme/app"}, capturedLevels[1])
+
+	// Inside an agent tab targeting its own Worker, calling-tab shorthand "--level workspace"
+	// serializes to "workspace:" so the Worker fills in the agent's own workspace ID.
+	t.Run("calling-tab workspace shorthand", func(t *testing.T) {
+		var tabLevels []string
+		tabMachine := newFakeMemory(portEntry())
+		tabDisp := &unifiedSearchMockDispatcher{
+			onCall: func(method string, payload []byte, w channel.ResponseWriter) {
+				if method == leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure {
+					var req leapmuxv1.SearchMemoryRequest
+					require.NoError(t, proto.Unmarshal(payload, &req))
+					tabLevels = slices.Clone(req.GetLevels())
+					sendMockSearchStream(w, nil, &leapmuxv1.SearchStreamEnd{Complete: true})
+					return
+				}
+				tabMachine.DispatchWith(t.Context(), channel.Caller{}, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload}, w)
+			},
+		}
+		startSpawnIPC(t, &recordingHub{workers: []*leapmuxv1.Worker{{Id: "worker-A", Online: true}}}, tabDisp)
+		t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+		t.Setenv("LEAPMUX_CONTROL_TAB_TYPE", "agent")
+		t.Setenv("LEAPMUX_CONTROL_TAB_ID", "agent-1")
+
+		_ = runControl(t, "memory", "search", "5432", "--level", "workspace").Data(t)
+		assert.Equal(t, []string{"workspace:"}, tabLevels)
+
+		// Inside a tab (or with --worker), repository path levels resolve to MemoryLevel_RepositoryPath
+		// and must serialize with the distinct "repository_path:" prefix so the Worker resolves the path.
+		_ = runControl(t, "memory", "search", "5432", "--level", "repository").Data(t)
+		assert.Equal(t, []string{"repository_path:" + repoDir}, tabLevels)
+	})
+
+	t.Run("remote worker repository path", func(t *testing.T) {
+		prevLen := len(capturedLevels)
+		_ = runControl(t, "memory", "search", "5432", "--worker", "worker-A", "--level", "repository:/srv/repos/payments").Data(t)
+		require.Len(t, capturedLevels, prevLen+1)
+		assert.Equal(t, []string{"repository_path:/srv/repos/payments"}, capturedLevels[prevLen])
 	})
 }

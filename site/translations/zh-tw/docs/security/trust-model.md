@@ -3,7 +3,7 @@ title: "信任模型"
 description: "LeapMux Hub 看得到與看不到哪些資料、Hub 遭入侵時加密為何無法保護您，以及代理程式、分頁與 SSH 機器可存取的範圍。"
 type: docs
 weight: 1
-source_blob: 62b050cd5feccfac801c934515456cce13ec5bba
+source_blob: 74192e72329af57db3f9f3e01ebbd58e3ab45cc5
 ---
 
 本頁說明 Hub 看得到哪些資料、加密無法防範哪些風險，以及代理程式可存取的範圍。Hub 是位於應用程式與您的機器之間的伺服器。LeapMux 首頁將其稱為中繼伺服器。
@@ -49,6 +49,7 @@ flowchart LR
 | 用戶端何時要求 Hub 隱藏您其他裝置上的設定提醒 | Worker 上有哪些檔案需要修復 |
 | Webhook 接收中繼資料（目標 Worker、事件 ID、時間戳記與密文大小），以及由哪個 Worker 持有訊息接聽器租約 | Sealed Mailbox webhook 酬載、Web Push 通知文字，以及 Messaging channel 的權杖（token）、目標與允許清單 |
 | 每則加密訊息的時間與大小 | 任何加密訊息的內容 |
+| 完全看不到您的搜尋查詢或本機索引檔案 | 您的搜尋查詢、搜尋結果，以及 Worker 上的本機搜尋索引 |
 
 ### LeapMux 如何保護工作空間標題 {#how-leapmux-protects-workspace-titles}
 
@@ -60,6 +61,13 @@ flowchart LR
 - **這類 Hub 也可以向您的機器提供假的金鑰，**\ 冒充這些機器從未見過的機器，進而讀取傳送給該機器的內容。這類 Hub 還可以用您的名義註冊自己的機器，該機器隨即會取得所有內容。應用程式無法告訴您某個金鑰是假的。若要檢查新的機器，請將該機器上 `leapmux daemon worker status` 的 `Key SHA-256` 行，與另一台機器上 `leapmux daemon worker cross-worker-pins list` 的輸出進行比對。
 - **您移除的機器**會保留已有的副本，但不會取得之後的變更。
 - **每台機器都會保存所有內容。**\ 聊天只存放在其代理程式所在的機器上，但標題與共享記憶會存放在您的所有機器上。[拒絕來自您其他 Worker 的存取](/docs/self-hosting/managing-workers/#refuse-your-other-workers)的選項不會改變這一點。
+
+### Worker 上的本機搜尋索引 {#local-search-indexes-on-a-worker}
+
+每個 Worker 都會在自己的資料目錄中維護兩個本機、可隨時捨棄的 SQLite 索引檔案，檔案權限為 `0600`：`search.db`（聊天與 artifact）與 `search-code.db`（工作空間程式碼）。共享記憶、審查評論草稿與自動化會直接在各個 Worker 上搜尋，不會將其內容寫入 `search.db`。Hub 絕不會收到明文搜尋查詢、搜尋結果或索引內容；每次搜尋 RPC 都會透過應用程式或 CLI 與各個 Worker 之間的端對端加密連線傳輸。
+
+- **實體清除：**\ 當您刪除或徹底清除聊天或 artifact，或執行 **Clear Search Data…** 時，Worker 會刪除對應的索引列、清空詞彙表、最佳化 FTS5 索引，並對 WAL 執行檢查點作業，避免已刪除的位元組殘留在 `search.db` 或 `search.db-wal` 中。
+- **擁有者重設：**\ 如果某個 Worker 重新註冊至不同的帳號，Worker 會偵測到擁有者變更、移除這兩個本機索引檔案，並為新的擁有者重新建立索引。
 
 ## 加密無法防範的風險 {#what-the-encryption-does-not-protect-you-from}
 

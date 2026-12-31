@@ -17,7 +17,7 @@ import { ArtifactHtmlPreview } from './ArtifactHtmlPreview'
 import { ArtifactPdf } from './ArtifactPdf'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
-import { artifactPanZoomInline, artifactPanZoomTab } from './artifacts.css'
+import { artifactPanZoomInline, artifactPanZoomTab, artifactSource } from './artifacts.css'
 import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
@@ -71,6 +71,9 @@ function documentValue(body: ArtifactBody) {
     case ArtifactKind.HTML:
       return { kind: 'html' } as const
     case ArtifactKind.BINARY:
+      if (isValidUtf8TextArtifact(body.bytes)) {
+        return { kind: 'binary-text', text: artifactSourceText(body.bytes) } as const
+      }
       return { kind: 'binary' } as const
     case ArtifactKind.IMAGE:
       return { kind: 'image' } as const
@@ -84,6 +87,57 @@ function documentValue(body: ArtifactBody) {
 }
 
 type ArtifactDocumentValue = ReturnType<typeof documentValue>
+
+const MAX_UTF8_BINARY_TEXT_BYTES = 2 * 1024 * 1024
+const PRINTABLE_SAMPLE_BYTES = 8192
+const MIN_PRINTABLE_TEXT_RATIO = 0.85
+const PRINTABLE_CHAR_RE = /^[\p{L}\p{M}\p{N}\p{P}\p{S}]$/u
+
+/**
+ * Validate whether an `ArtifactKind.BINARY` payload is NUL-free, valid,
+ * mostly printable (>= 85%) UTF-8 text within the 2 MiB text-artifact cap
+ * (matching Go docindex/artifact_extract.go).
+ */
+export function isValidUtf8TextArtifact(bytes: Uint8Array): boolean {
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_UTF8_BINARY_TEXT_BYTES)
+    return false
+  for (let i = 0; i < bytes.byteLength; i++) {
+    if (bytes[i] === 0)
+      return false
+  }
+  let fullText: string
+  try {
+    fullText = decoder.decode(bytes)
+  }
+  catch {
+    return false
+  }
+  let sampleText = fullText
+  if (bytes.byteLength > PRINTABLE_SAMPLE_BYTES) {
+    let sampleEnd = PRINTABLE_SAMPLE_BYTES
+    while (sampleEnd > 0 && ((bytes[sampleEnd] ?? 0) & 0xC0) === 0x80) {
+      sampleEnd--
+    }
+    try {
+      sampleText = decoder.decode(bytes.subarray(0, sampleEnd))
+    }
+    catch {
+      return false
+    }
+  }
+  let total = 0
+  let printable = 0
+  for (const ch of sampleText) {
+    total++
+    const cp = ch.codePointAt(0)!
+    if (cp === 0x20 || cp === 0x09 || cp === 0x0A || cp === 0x0D || PRINTABLE_CHAR_RE.test(ch)) {
+      printable++
+    }
+  }
+  if (total === 0)
+    return false
+  return printable / total >= MIN_PRINTABLE_TEXT_RATIO
+}
 
 export function readArtifactDocument(body: ArtifactBody): ArtifactDocumentValue | undefined {
   try {
@@ -277,6 +331,11 @@ export function ArtifactDocument(props: {
                 ? undefined
                 : (familyView() ?? view())}
             />
+          </Match>
+          <Match when={props.document?.kind === 'binary-text'}>
+            <pre class={artifactSource} data-testid="artifact-binary-text">
+              {props.document?.kind === 'binary-text' ? props.document.text : ''}
+            </pre>
           </Match>
           <Match when={props.document?.kind === 'binary'}>
             <p>

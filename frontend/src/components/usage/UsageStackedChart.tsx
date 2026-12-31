@@ -287,7 +287,7 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
           </span>
         </div>
         <Show when={computed().peakVal > 0}>
-          <span class={`${styles.tag} ${styles.tagPrimary} ${styles.tabular}`} data-testid="usage-chart-peak">
+          <span class={`badge compact ${styles.tabular}`} data-variant="secondary" data-testid="usage-chart-peak">
             Peak:
             {' '}
             {formatUsageAxisValue(computed().peakVal, props.metric)}

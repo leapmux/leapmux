@@ -3,7 +3,7 @@ title: "CLI 참조"
 description: "모든 leapmux 명령에 공통으로 적용되는 내용을 찾아봅니다. 짧은 이름, 전역 플래그, 종료 코드, Hub를 찾는 방법, 환경 변수, 사용하는 파일을 정리했습니다."
 type: docs
 weight: 1
-source_blob: da85fa8c823ae2fba721346fff98d5fb2344aa19
+source_blob: 2869dfe549d313b41cf825a0e311533473d85033
 ---
 
 이 페이지에는 모든 `leapmux` 명령에 공통으로 적용되는 내용이 나와 있습니다. 명령 하나의 인수와 플래그는 [명령 참조](/docs/reference/commands/)에서 확인하세요. 명령을 처음 배운다면 [명령줄 사용하기](/docs/cli/cli-guide/)부터 읽으세요.
@@ -14,7 +14,7 @@ source_blob: da85fa8c823ae2fba721346fff98d5fb2344aa19
 
 | 그룹 | 명령 | 참조 |
 |---|---|---|
-| Daily Work | `tree`, `digest`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [워크스페이스와 탭](/docs/reference/commands/workspaces-and-tabs/), [에이전트](/docs/reference/commands/agents/), [아티팩트](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/), [공유 메모리와 역할](/docs/reference/commands/memory/), [자동화](/docs/reference/commands/automations/) |
+| Daily Work | `tree`, `digest`, `search`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage`, `memory`, `role`, `automation` | [워크스페이스와 탭](/docs/reference/commands/workspaces-and-tabs/), [검색](/docs/reference/commands/search/), [에이전트](/docs/reference/commands/agents/), [아티팩트](/docs/reference/commands/artifacts/), [터미널](/docs/reference/commands/terminals/), [브라우저](/docs/reference/commands/browser/), [이벤트](/docs/reference/commands/workers-and-events/), [사용량](/docs/reference/commands/usage/), [공유 메모리와 역할](/docs/reference/commands/memory/), [자동화](/docs/reference/commands/automations/) |
 | Files & Git | `file`, `git`, `worktree` | [Git과 파일](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [레이아웃과 창](/docs/reference/commands/layout-and-windows/) |
 | Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [인증과 세션](/docs/reference/commands/auth-and-session/), [Worker](/docs/reference/commands/workers-and-events/), [개발자 도구](/docs/reference/commands/devtools/) |

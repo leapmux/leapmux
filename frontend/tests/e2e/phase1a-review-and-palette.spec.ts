@@ -1030,6 +1030,9 @@ test('draws the same border on each side of an alert, a toast, and the active ta
 /** Select `text` inside `container` and save a draft comment through the floating comment popover. */
 async function selectTextAndComment(page: Page, container: Locator, text: string, body: string): Promise<void> {
   await expect(container).toBeVisible()
+  await settleFrames(page)
+  const box = (await container.boundingBox())!
+  await page.mouse.up()
   await container.evaluate((el, target) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     let node = walker.nextNode()
@@ -1047,8 +1050,6 @@ async function selectTextAndComment(page: Page, container: Locator, text: string
       node = walker.nextNode()
     }
   }, text)
-  const box = (await container.boundingBox())!
-  await page.mouse.up()
   await container.dispatchEvent('mouseup', { clientX: box.x + Math.min(20, box.width / 2), clientY: box.y + box.height / 2 })
   await page.getByTestId('comment-selection-button').click()
   const form = page.locator('[data-testid="floating-comment-popover"] [data-testid="draft-comment-editor-form"]')

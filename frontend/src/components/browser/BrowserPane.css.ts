@@ -863,16 +863,6 @@ export const promptInput = style({
 })
 
 export const profileBadge = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  flexShrink: 0,
-  height: '24px',
-  padding: '0 var(--space-2)',
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-pill)',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  lineHeight: 1.2,
   maxWidth: '14ch',
   overflow: 'hidden',
 })

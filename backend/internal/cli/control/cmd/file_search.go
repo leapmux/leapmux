@@ -3,6 +3,8 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -19,18 +21,34 @@ func newFileSearchCommand() *cobra.Command {
 		Aliases: []string{"grep"},
 		Short:   "Search text files in a directory on a Worker over E2EE",
 		Long: `Search text files under [path] (default: the working directory of this tab)
-directly on the Worker over E2EE. Binary files, .git, and node_modules are
-skipped automatically.`,
+directly on the Worker over E2EE. Respects .gitignore by default and skips
+binary files automatically.`,
 		Examples: []cli.Example{
 			{Command: `leapmux file search "NewLeaf" /path/to/repo/backend/internal/cli`},
 			{Command: `leapmux file search "TODO|FIXME" --regex --glob "**/*.go" -i`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("glob", "", `restrict matches to paths matching this glob (such as "**/*.go")`)
+			fs.Bool("no-ignore", false, "do not skip files excluded by .gitignore")
+			fs.Bool("hidden", false, "search hidden dotfiles and dot-directories")
+			addWorkerFlag(fs)
+			for _, name := range []string{"glob", "no-ignore", "hidden", "worker"} {
+				cli.SetFlagGroup(fs, name, "Scope")
+			}
+
 			fs.Bool("regex", false, "treat <pattern> as an RE2 regular expression")
 			fs.BoolP("ignore-case", "i", false, "match case-insensitively")
+			fs.Bool("exhaustive", false, "bypass scan limits for thorough search")
 			fs.IntP("limit", "n", 100, "maximum number of matching lines to return (max 1000)")
-			addWorkerFlag(fs)
+			for _, name := range []string{"regex", "ignore-case", "exhaustive", "limit"} {
+				cli.SetFlagGroup(fs, name, "Match")
+			}
+
+			fs.IntP("context", "C", 0, "number of surrounding context lines to include")
+			fs.BoolP("files-with-matches", "l", false, "print only matching file paths")
+			for _, name := range []string{"context", "files-with-matches"} {
+				cli.SetFlagGroup(fs, name, "Output")
+			}
 		},
 		Run: runFileSearch,
 	}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
@@ -56,21 +74,43 @@ tab) matching <pattern> (supports *, ?, [...], and ** multi-directory globs).`,
 }
 
 type fileSearchMatch struct {
-	Path string `json:"path" table:"PATH"`
-	Line int32  `json:"line" table:"LINE"`
-	Text string `json:"text" table:"MATCH"`
+	Path          string   `json:"path" table:"PATH"`
+	Line          int32    `json:"line" table:"LINE"`
+	Text          string   `json:"text" table:"MATCH"`
+	ContextBefore []string `json:"context_before,omitempty"`
+	ContextAfter  []string `json:"context_after,omitempty"`
 }
 
 type fileSearchResult struct {
-	Path      string            `json:"path"`
-	Hits      []fileSearchMatch `json:"matches"`
-	Truncated bool              `json:"truncated"`
+	Path             string            `json:"path"`
+	Hits             []fileSearchMatch `json:"matches"`
+	Files            []string          `json:"files,omitempty"`
+	Truncated        bool              `json:"truncated"`
+	filesWithMatches bool
 }
 
 func (r fileSearchResult) RenderText(w io.Writer) error {
+	if r.filesWithMatches {
+		for _, f := range r.Files {
+			if _, err := fmt.Fprintln(w, termsanitize.SingleLine(f)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	for _, m := range r.Hits {
+		for _, b := range m.ContextBefore {
+			if _, err := fmt.Fprintf(w, "%s- %s\n", termsanitize.SingleLine(m.Path), termsanitize.SingleLine(b)); err != nil {
+				return err
+			}
+		}
 		if _, err := fmt.Fprintf(w, "%s:%d:%s\n", termsanitize.SingleLine(m.Path), m.Line, termsanitize.SingleLine(m.Text)); err != nil {
 			return err
+		}
+		for _, a := range m.ContextAfter {
+			if _, err := fmt.Fprintf(w, "%s- %s\n", termsanitize.SingleLine(m.Path), termsanitize.SingleLine(a)); err != nil {
+				return err
+			}
 		}
 	}
 	if r.Truncated {
@@ -82,6 +122,9 @@ func (r fileSearchResult) RenderText(w io.Writer) error {
 }
 
 func (r fileSearchResult) QuietLines() []string {
+	if r.filesWithMatches {
+		return r.Files
+	}
 	out := make([]string, 0, len(r.Hits))
 	for _, m := range r.Hits {
 		out = append(out, fmt.Sprintf("%s:%d", m.Path, m.Line))
@@ -104,6 +147,13 @@ func runFileSearch(inv *cli.Invocation) (any, error) {
 	if limit <= 0 || limit > 1000 {
 		return nil, cli.Usagef("--limit must be between 1 and 1000")
 	}
+	ctxLines, err := inv.Command.Flags().GetInt("context")
+	if err != nil {
+		return nil, err
+	}
+	if ctxLines < 0 {
+		return nil, cli.Usagef("--context must not be negative")
+	}
 	s, workerID, err := openWorkerSession(inv)
 	if err != nil {
 		return nil, err
@@ -113,29 +163,73 @@ func runFileSearch(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var resp leapmuxv1.SearchFilesResponse
-	if err := callInnerRPC(s.ctx, s.c, workerID, leapmuxv1connect.WorkerFileServiceSearchFilesProcedure, &leapmuxv1.SearchFilesRequest{
-		Path:       path,
-		Pattern:    pattern,
-		Glob:       stringFlag(inv, "glob"),
-		Regex:      boolFlag(inv, "regex"),
-		IgnoreCase: boolFlag(inv, "ignore-case"),
-		Limit:      clampInt32(limit),
-	}, &resp); err != nil {
-		return nil, err
+
+	var globs []string
+	if g := strings.TrimSpace(stringFlag(inv, "glob")); g != "" {
+		globs = []string{g}
 	}
-	matches := make([]fileSearchMatch, 0, len(resp.GetMatches()))
-	for _, m := range resp.GetMatches() {
+	caseMode := leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_SENSITIVE
+	if boolFlag(inv, "ignore-case") {
+		caseMode = leapmuxv1.SearchCaseMode_SEARCH_CASE_MODE_INSENSITIVE
+	}
+
+	regexMode := boolFlag(inv, "regex")
+	queryMode := leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_LITERAL
+	if regexMode {
+		queryMode = leapmuxv1.SearchQueryMode_SEARCH_QUERY_MODE_REGEX
+	}
+	req := &leapmuxv1.SearchCodeRequest{
+		Common: &leapmuxv1.SearchCommonQuery{
+			RawQuery:     pattern,
+			QueryMode:    queryMode,
+			CaseMode:     caseMode,
+			Sort:         leapmuxv1.SearchSort_SEARCH_SORT_SOURCE,
+			Limit:        uint32(limit),
+			ContextLines: uint32(ctxLines),
+			Exhaustive:   boolFlag(inv, "exhaustive"),
+		},
+		Roots:         []string{path},
+		Glob:          globs,
+		IncludeHidden: boolFlag(inv, "hidden"),
+		NoIgnore:      boolFlag(inv, "no-ignore"),
+	}
+
+	out := collectWorkerSearch(s.ctx, s.c, workerID, leapmuxv1connect.WorkerSearchServiceSearchCodeProcedure, req, nil)
+	if out.err != nil {
+		return nil, out.err
+	}
+
+	filesOnly := boolFlag(inv, "files-with-matches")
+	matches := make([]fileSearchMatch, 0, len(out.hits))
+	var files []string
+	for _, h := range out.hits {
+		code := h.GetCode()
+		var lineText strings.Builder
+		for _, seg := range h.GetSnippet() {
+			lineText.WriteString(seg.GetText())
+		}
+		relPath := code.GetRelPath()
+		if relPath == "" {
+			relPath = h.GetTitle()
+		}
+		if filesOnly && !slices.Contains(files, relPath) {
+			files = append(files, relPath)
+		}
 		matches = append(matches, fileSearchMatch{
-			Path: m.GetPath(),
-			Line: m.GetLine(),
-			Text: m.GetText(),
+			Path:          relPath,
+			Line:          int32(h.GetLocator().GetLine()),
+			Text:          lineText.String(),
+			ContextBefore: code.GetContextBefore(),
+			ContextAfter:  code.GetContextAfter(),
 		})
 	}
+	truncated := out.end != nil && out.end.GetHasMore()
 	return fileSearchResult{
-		Path:      path,
-		Hits:      matches,
-		Truncated: resp.GetTruncated(),
+		Path:             path,
+		Hits:             matches,
+		Files:            files,
+		Truncated:        truncated,
+		filesWithMatches: filesOnly,
 	}, nil
 }
 

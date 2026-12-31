@@ -1,10 +1,12 @@
 import type { Component, ParentComponent } from 'solid-js'
 import type { ClassifiedEntry } from './chatEntryCache'
+import type { ChatFindLiveMessage } from './ChatFindBar'
 import type { ChatRowItem } from './chatRowItem'
 import type { SeekOutcome } from './chatSeek'
 import type { MessageBubbleHost } from './MessageBubble'
 import type { MessageContextResolver } from './messageContextResolver'
 import type { MessageUiKey } from './messageUiKeys'
+import type { ChatRow } from './model/row'
 import type { RenderReadiness } from './renderReadiness'
 import type { ChatHistoryBridge, StepTarget } from './timeline/chatNavigator'
 import type { ChatTimelineSource } from './timeline/createChatTimeline'
@@ -18,6 +20,7 @@ import type { SelectionComment, SelectionCommentTargetOf } from '~/components/co
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactGroupAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { FindMatcherOptions } from '~/lib/search/documentHighlights'
 import type { TodoItem } from '~/models/todo'
 import type { LiveGenerationProgress, LiveModelAPIRetry } from '~/stores/agentSession.store'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
@@ -41,14 +44,18 @@ import { Tooltip } from '~/components/common/Tooltip'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { messageSpanIdentity } from '~/lib/messageSpan'
+import { SEARCH_PART_FIELD } from '~/lib/search/chatPartFields'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { DraftCommentsContext } from '~/stores/draftComments.store'
+import { searchStore } from '~/stores/search.store'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
 import { createChatCommentTargetResolver } from './chatCommentTarget'
 import { createClassifiedEntryCache, createRequestRowPresence, heightKeyForEntry, renderKeyForEntry } from './chatEntryCache'
 import { ChatExpansion } from './ChatExpansion'
+import { ChatFindBar } from './ChatFindBar'
 import { createChatFonts } from './chatFonts'
 import { ChatHiddenPremeasure } from './chatHiddenPremeasure'
 import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
@@ -67,6 +74,7 @@ import { createScrollActivity } from './chatScrollActivity'
 import { firstServerRowIndexAtOrAfterSeq, nearestServerRowIndexBySeq } from './chatScrollAnchor'
 import { isListScrollKey } from './chatScrollInput'
 import { ChatScrollRail } from './ChatScrollRail'
+import { applyChatSearchHighlights, clearChatSearchHighlights, updateActiveChatSearchHighlight } from './chatSearchHighlight'
 import { createDelayedSet, createFlingSkeletonRegistry, createLingerSet } from './chatSkeletonCrossfade'
 import * as styles from './ChatView.css'
 import { computeOverscanPx, createViewportSizeObserver, measureSpaceToken } from './chatViewportGeometry'
@@ -75,9 +83,10 @@ import { MessageBubble } from './MessageBubble'
 import { MessageContextMenuHostProvider } from './MessageContextMenuHost'
 import { createMessageRenderCacheStore } from './messageRenderCache'
 import { messageRowChrome } from './messageRowLayout'
-import { expandedUiKeyFor, messageUiDefault } from './messageUiKeys'
+import { expandedUiKeyFor, MESSAGE_UI_KEY, messageUiDefault } from './messageUiKeys'
 import { rowDrawsResult, rowHasRequestRow } from './model/derivations'
 import { createRowReadinessRegistry, useReplacingReadiness } from './renderReadiness'
+import { searchableTextForRow } from './results/rowText'
 import { REQUEST_ROW_EXPAND_KEYS, rowExpandKey } from './results/toolRowState'
 import { agentRegistryTitle } from './results/tools/agent'
 import { dispatchParts } from './results/tools/index'
@@ -163,8 +172,10 @@ export interface ChatScrollApi {
   toggleOutline: () => void
   isOutlineOpen: () => boolean
   navigateBack: () => void
-  jumpToMessage?: (seq: bigint, messageId: string, options?: { recordHistory?: boolean }) => Promise<'found' | 'missing' | 'interrupted'>
+  jumpToMessage?: (seq: bigint, messageId: string, options?: { recordHistory?: boolean, cause?: 'visit' | 'cycle' }) => Promise<'found' | 'missing' | 'interrupted'>
   seekFromHistory?: (position: ChatHistoryPosition, signal: AbortSignal) => Promise<SeekOutcome>
+  revealSearchMatch?: (seq: bigint, messageId: string, partId?: string, query?: string, partField?: string, options?: { recordHistory?: boolean, cause?: 'visit' | 'cycle' }) => Promise<'found' | 'missing' | 'interrupted'>
+  openFind?: (initialQuery?: string) => void
   noteReaderInput: () => void
 }
 
@@ -541,6 +552,131 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // Reactive handle on the same element for the scroll rail (which attaches its own
   // passive listener + ResizeObserver in a createEffect keyed on it).
   const [scrollEl, setScrollEl] = createSignal<HTMLDivElement | undefined>()
+
+  // In-chat Find state + temporary auto-expansion tracking for collapsed thinking/tool/plan blocks.
+  const isMobileLayout = useIsMobileLayout()
+  const [findOpen, setFindOpen] = createSignal(false)
+  const [findFocusNonce, setFindFocusNonce] = createSignal(0)
+  const [findInitialQuery, setFindInitialQuery] = createSignal<string | undefined>(undefined)
+  const [searchMatchSeqs, setSearchMatchSeqs] = createSignal<readonly bigint[]>([])
+  const [activeSearchMatchSeq, setActiveSearchMatchSeq] = createSignal<bigint | undefined>(undefined)
+  const [activeFindQuery, setActiveFindQuery] = createSignal('')
+  const [activeFindOpts, setActiveFindOpts] = createSignal<FindMatcherOptions>({})
+  const [findHighlightTick, setFindHighlightTick] = createSignal(0)
+  const autoExpandedByFind = new Map<string, Set<MessageUiKey>>()
+
+  const restoreAutoExpandedByFind = (): void => {
+    for (const [msgId, keys] of autoExpandedByFind) {
+      for (const key of keys) {
+        setMessageUiBool(msgId, key, false)
+      }
+    }
+    autoExpandedByFind.clear()
+  }
+
+  const expandKeysForSearchPartField = (partField?: string): readonly MessageUiKey[] => {
+    switch (partField) {
+      case SEARCH_PART_FIELD.THINKING:
+        return [MESSAGE_UI_KEY.THINKING]
+      case SEARCH_PART_FIELD.PLAN:
+        return [MESSAGE_UI_KEY.PLAN_EXECUTION]
+      case SEARCH_PART_FIELD.TOOL_CALL:
+        return REQUEST_ROW_EXPAND_KEYS
+      case SEARCH_PART_FIELD.TOOL_OUTPUT:
+      case SEARCH_PART_FIELD.ERROR:
+      case SEARCH_PART_FIELD.NOTIFICATION:
+        return [MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED]
+      case SEARCH_PART_FIELD.REPLY:
+      case SEARCH_PART_FIELD.PROMPT:
+        return []
+      default:
+        return [
+          MESSAGE_UI_KEY.THINKING,
+          MESSAGE_UI_KEY.TOOL_RESULT_EXPANDED,
+          MESSAGE_UI_KEY.PLAN_EXECUTION,
+          MESSAGE_UI_KEY.AGENT_PROMPT,
+        ]
+    }
+  }
+
+  const liveSearchPartFieldForRow = (row: ChatRow | null | undefined): string => {
+    if (!row)
+      return ''
+    switch (row.kind) {
+      case 'assistant-thinking':
+        return SEARCH_PART_FIELD.THINKING
+      case 'plan-execution':
+      case 'assistant-plan':
+        return SEARCH_PART_FIELD.PLAN
+      case 'tool':
+        return rowDrawsResult(row) ? SEARCH_PART_FIELD.TOOL_OUTPUT : SEARCH_PART_FIELD.TOOL_CALL
+      case 'notification':
+      case 'artifactPublication':
+      case 'artifactGroupPublication':
+        return SEARCH_PART_FIELD.NOTIFICATION
+      case 'user':
+      case 'control-response':
+        return SEARCH_PART_FIELD.PROMPT
+      case 'assistant-text':
+        return SEARCH_PART_FIELD.REPLY
+      default:
+        return ''
+    }
+  }
+
+  const autoExpandMessageForFind = (messageId: string, partField?: string): void => {
+    const keysToExpand = expandKeysForSearchPartField(partField)
+    if (keysToExpand.length === 0)
+      return
+    const defaultCtx = { expandAgentThoughts: prefs.expandAgentThoughts() }
+    let expandedAny = false
+    for (const key of keysToExpand) {
+      const effective = getMessageUiBool(messageId, key) ?? messageUiDefault(key, defaultCtx)
+      if (!effective) {
+        setMessageUiBool(messageId, key, true)
+        expandedAny = true
+        let set = autoExpandedByFind.get(messageId)
+        if (!set) {
+          set = new Set<MessageUiKey>()
+          autoExpandedByFind.set(messageId, set)
+        }
+        set.add(key)
+      }
+    }
+    if (expandedAny) {
+      setFindHighlightTick(t => t + 1)
+    }
+  }
+
+  const openFind = (initialQuery?: string): void => {
+    if (initialQuery !== undefined) {
+      setFindInitialQuery(initialQuery)
+      setActiveFindQuery(initialQuery)
+    }
+    setFindOpen(true)
+    setFindFocusNonce(n => n + 1)
+  }
+
+  const closeFind = (): void => {
+    setFindOpen(false)
+    setFindInitialQuery(undefined)
+    setSearchMatchSeqs([])
+    setActiveSearchMatchSeq(undefined)
+    setActiveFindQuery('')
+    restoreAutoExpandedByFind()
+    clearChatSearchHighlights(chatInstanceID, listEl)
+  }
+
+  const clearRevealHighlights = (): void => {
+    setActiveSearchMatchSeq(undefined)
+    setActiveFindQuery('')
+    restoreAutoExpandedByFind()
+    clearChatSearchHighlights(chatInstanceID, listEl)
+  }
+
+  onCleanup(() => {
+    clearChatSearchHighlights(chatInstanceID, listEl)
+  })
 
   // Inter-row gaps from the design tokens the non-virtual layout used, resolved
   // to pixels once mounted so the offset map keeps span-line bridges aligned (D6).
@@ -1051,7 +1187,15 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       return (key: MessageUiKey) => getMessageUiBool(entry.message.id, key)
     },
     get setMessageUiState() {
-      return (key: MessageUiKey, value: boolean) => setMessageUiBool(entry.message.id, key, value)
+      return (key: MessageUiKey, value: boolean) => {
+        const tracked = autoExpandedByFind.get(entry.message.id)
+        if (tracked) {
+          tracked.delete(key)
+          if (tracked.size === 0)
+            autoExpandedByFind.delete(entry.message.id)
+        }
+        setMessageUiBool(entry.message.id, key, value)
+      }
     },
     get getBlockUiState() {
       return (blockKey: string) => getBlockUiState(entry.message.id, blockKey)
@@ -1102,6 +1246,77 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     const all = admittedEntries()
     const r = virt.range()
     return all.slice(r.start, r.end)
+  })
+
+  // Re-collect CSS highlight ranges only when query, options, messages, virtualized
+  // window, or expansion tick change; active-match stepping reuses cached ranges below.
+  createEffect(() => {
+    const q = activeFindQuery()
+    const opts = activeFindOpts()
+    const _msgs = props.messages
+    const _range = virt.range()
+    const _tick = findHighlightTick()
+    const container = scrollEl()
+    if (!q || !container) {
+      clearChatSearchHighlights(chatInstanceID, container)
+      return
+    }
+    const rafId = requestAnimationFrame(() => {
+      applyChatSearchHighlights(chatInstanceID, container, {
+        query: q,
+        options: opts,
+        activeSeq: untrack(activeSearchMatchSeq),
+      })
+    })
+    onCleanup(() => cancelAnimationFrame(rafId))
+  })
+
+  createEffect(on(activeSearchMatchSeq, (seq) => {
+    const q = untrack(activeFindQuery)
+    const container = untrack(scrollEl)
+    if (!q || !container)
+      return
+    if (updateActiveChatSearchHighlight(chatInstanceID, container, seq) === null) {
+      applyChatSearchHighlights(chatInstanceID, container, {
+        query: q,
+        options: untrack(activeFindOpts),
+        activeSeq: seq,
+      })
+    }
+  }, { defer: true }))
+
+  const liveFindMessages = createMemo<readonly ChatFindLiveMessage[]>(() => {
+    if (!findOpen())
+      return []
+    const resolver = props.messageContext
+    const out: ChatFindLiveMessage[] = []
+    for (const entry of visibleEntries()) {
+      const identity = messageSpanIdentity(entry.message)
+      const request = resolver?.request(identity)
+      const row = extractedRow(cachedChatRow({
+        renderCache: renderCacheStore.forRow(renderKeyForEntry(entry)),
+        spanId: entry.message.spanId,
+        spanType: entry.message.spanType,
+        sources: {
+          request: () => request?.resolved,
+          role: () => entry.freshness.role,
+          visibleRows: () => ({
+            request: requestRowDrawn(identity),
+          }),
+        },
+      }, entry.message.agentProvider, entry.resolved, entry.category, entry.message.completion))
+      const text = searchableTextForRow(row)
+        || (typeof entry.message.replyText === 'string' ? entry.message.replyText : '')
+      if (text) {
+        out.push({
+          seq: entry.message.seq,
+          id: entry.message.id,
+          text,
+          partField: liveSearchPartFieldForRow(row),
+        })
+      }
+    }
+    return out
   })
 
   // The rows at the two ends of the live text selection, as ids, or null when an end lies outside
@@ -1695,6 +1910,23 @@ export const ChatView: Component<ChatViewProps> = (props) => {
             return scroll.jumpToSeq(BigInt(position.seq), undefined, undefined, signal)
         }
       },
+      revealSearchMatch: async (seq, messageId, _partId, query, partField, options) => {
+        autoExpandMessageForFind(messageId, partField)
+        const outcome = await timeline.navigator.jumpToLoadedMessage(seq, () => scroll.jumpToLoadedMessage(seq, messageId), options)
+        setActiveSearchMatchSeq(seq)
+        if (query !== undefined) {
+          setActiveFindQuery(query)
+        }
+        setFindHighlightTick(t => t + 1)
+        if (outcome !== 'failed')
+          return 'found'
+        return loadedRows.exactId?.(seq) === messageId
+          ? 'interrupted'
+          : 'missing'
+      },
+      openFind: (initialQuery) => {
+        openFind(initialQuery)
+      },
       noteReaderInput: () => {
         readPosition.noteInput()
       },
@@ -1746,6 +1978,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       class={styles.container}
       data-testid="chat-container"
       data-chat-instance-id={chatInstanceID}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && !findOpen() && (activeFindQuery() || autoExpandedByFind.size > 0)) {
+          e.preventDefault()
+          clearRevealHighlights()
+        }
+      }}
     >
       {/* One shared menu for every row below. The host renders a trigger-less
           popover and is `display: contents`, so it adds no box to this column --
@@ -1781,9 +2019,44 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               navigation={timeline.railOwner() === 'rail' || timeline.navigator.canGoBack()
                 ? episodeHeaderNavigation
                 : undefined}
+              onOpenFind={props.artifactWorkerId && props.agentId
+                ? () => openFind()
+                : undefined}
               toggleRef={timeline.setEpisodeHeaderToggleEl}
             />
           )}
+        </Show>
+        <Show when={findOpen() && props.artifactWorkerId && props.agentId}>
+          <ChatFindBar
+            workerId={props.artifactWorkerId!}
+            agentId={props.agentId!}
+            initialQuery={findInitialQuery()}
+            focusNonce={findFocusNonce()}
+            liveMessages={liveFindMessages}
+            onMatchesChange={(seqs, activeSeq, q, opts) => {
+              if (seqs !== untrack(searchMatchSeqs))
+                setSearchMatchSeqs(seqs)
+              setActiveSearchMatchSeq(activeSeq)
+              setActiveFindQuery(q)
+              setActiveFindOpts(opts)
+            }}
+            onNavigateMatch={(match, q, opts) => {
+              setActiveSearchMatchSeq(match.seq)
+              setActiveFindQuery(q)
+              setActiveFindOpts(opts)
+              autoExpandMessageForFind(match.messageId, match.partField)
+              void Promise.resolve(timeline.navigator.jumpTo(match.seq)).finally(() => {
+                setFindHighlightTick(t => t + 1)
+              })
+            }}
+            onSearchEverywhere={(q) => {
+              if (isMobileLayout())
+                searchStore.openMobile(q)
+              else
+                searchStore.openDialog(q)
+            }}
+            onClose={closeFind}
+          />
         </Show>
         <div class={styles.messageListWrapper}>
           <div
@@ -2280,6 +2553,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               onSeekInterrupt={() => scroll.takeReaderInput()}
               labelFor={seq => props.timeline!.labelFor(seq)}
               warmLabels={timeline.warmLabels}
+              searchMatchSeqs={searchMatchSeqs()}
+              activeSearchMatchSeq={activeSearchMatchSeq()}
             />
           </Show>
         </div>

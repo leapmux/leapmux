@@ -54,13 +54,14 @@ import { artifactGroupLinkAddress, artifactLinkAddress, clearArtifactContinuatio
 import { createOriginalArtifactViewers } from '~/components/artifacts/originalArtifactViewers'
 import { snoozeEntry } from '~/components/automation/automationActions'
 import { isDirPinned } from '~/components/automation/AutomationRunRow'
-import { closeAutomationDialog, closeAutomationForm, newAutomation, openAutomationDialog, provideAutomationShell } from '~/components/automation/automationShell'
+import { closeAutomationDialog, closeAutomationForm, editAutomation, newAutomation, openAutomationDialog, provideAutomationShell } from '~/components/automation/automationShell'
 import { automationState } from '~/components/automation/automationState'
 import { openInSystemBrowser } from '~/components/browser/openInSystemBrowser'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { permissionDecision } from '~/components/chat/controls/controlDecision'
 import { controlAcceptsComposerText, savedControlCurrentPage } from '~/components/chat/controls/controlResponseState'
 import { countFailoverPendingInputs, FailoverAgentDialog } from '~/components/chat/FailoverAgentDialog'
+import { PreviousAttemptDialog } from '~/components/chat/PreviousAttemptDialog'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { permissionPresetController } from '~/components/chat/providerSettings'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
@@ -81,6 +82,8 @@ import { createWorkspaceMemory } from '~/components/memory/workspaceMemory'
 import { DraftCommentsDrawer } from '~/components/review/DraftCommentsDrawer'
 import { FloatingCommentOverlay } from '~/components/review/FloatingCommentOverlay'
 import { FloatingCommentOverlayContext } from '~/components/review/floatingCommentOverlayContext'
+import { DockedSearchPanel } from '~/components/search/DockedSearchPanel'
+import { GlobalSearchDialog } from '~/components/search/GlobalSearchDialog'
 import { DevtoolsInvitation } from '~/components/shell/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { TerminalKeyBar } from '~/components/terminal/TerminalKeyBar'
@@ -189,6 +192,7 @@ import { focusedRepoKeyFromTab, gitStatusProbePath, repoGitView, repoKey, repoKe
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { reviewBaseOf } from '~/stores/reviewBases'
 import { createReviewMarksStore, fileOfCheckout, ReviewMarksContext } from '~/stores/reviewMarks.store'
+import { searchStore } from '~/stores/search.store'
 import { createSectionStore } from '~/stores/section.store'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isTabReadyForGitStatus, isTabWorking, rootAgentIdFor, tabDisplayLabel, tabKey } from '~/stores/tab.helpers'
@@ -215,6 +219,7 @@ import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
 import { paletteContent } from './commandPalette'
+import { createSearchController } from './createSearchController'
 import { createWorkerReconnect } from './createWorkerReconnect'
 import { CustomTitlebar } from './CustomTitlebar'
 import * as titlebarStyles from './CustomTitlebar.css'
@@ -238,6 +243,7 @@ import { renameTab } from './renameTab'
 import { resolveActiveWorkspace } from './resolveActiveWorkspace'
 import { createTabSelectionRestorer } from './restoreTabSelection'
 import { forgetRetiredAgents } from './retiredTabCleanup'
+import { createPendingSearchJumps } from './searchHitTargets'
 import { SectionDragProvider } from './SectionDragContext'
 import { bootstrapWatchdogKey, isShellReady } from './shellReady'
 import { createLeftSidebarElement, createRightSidebarElement } from './SidebarElements'
@@ -1905,7 +1911,7 @@ export const AppShell: Component = () => {
         return
       }
       if (sub)
-        navHistoryRef?.recordSubLocationJump(tab, sub, 'visit')
+        navHistoryRef?.recordSubLocationJump(tab, sub)
     },
   })
   closeExitedTerminalTab = tab => tabOps.handleTabClose(tab)
@@ -3842,16 +3848,25 @@ export const AppShell: Component = () => {
   const [desktopDraftsOpen, setDesktopDraftsOpen] = createSignal(false)
   const draftsDrawerOpen = () => (isMobileLayout() ? mobileOverlay() === 'drafts' : desktopDraftsOpen())
   const openDraftsDrawer = () => {
-    if (isMobileLayout())
+    if (isMobileLayout()) {
       mobileOverlayState.openDrafts()
-    else
+    }
+    else {
+      searchStore.closeDocked()
       setDesktopDraftsOpen(true)
+    }
   }
   const toggleDraftsDrawer = () => {
-    if (isMobileLayout())
+    if (isMobileLayout()) {
       mobileOverlayState.toggleDrafts()
-    else
-      setDesktopDraftsOpen(open => !open)
+    }
+    else {
+      setDesktopDraftsOpen((open) => {
+        if (!open)
+          searchStore.closeDocked()
+        return !open
+      })
+    }
   }
   const closeDraftsDrawer = () => {
     if (isMobileLayout())
@@ -3859,6 +3874,10 @@ export const AppShell: Component = () => {
     else
       setDesktopDraftsOpen(false)
   }
+  createEffect(() => {
+    if (searchStore.dockedOpen())
+      setDesktopDraftsOpen(false)
+  })
 
   let draftJumpNonce = 0
   const [activeDraftCommentJump, setActiveDraftCommentJump] = createSignal<{
@@ -3867,6 +3886,8 @@ export const AppShell: Component = () => {
     comment: ReviewDraftComment
     nonce: number
   } | undefined>(undefined)
+
+  const pendingSearchJumps = createPendingSearchJumps({ onAccountEnd: auth.onAccountEnd })
 
   const tileRenderer = createTileRenderer({
     visibleAgentIds,
@@ -3938,6 +3959,8 @@ export const AppShell: Component = () => {
           setActiveDraftCommentJump(undefined)
       },
     },
+    fileSearchWindow: pendingSearchJumps.fileSearchWindow,
+    artifactSearchQuery: pendingSearchJumps.artifactSearchQuery,
     refs: { focusEditorRef, getScrollStateRef, forceScrollToBottomRef },
     floatingWindow: {
       store: floatingWindowStore,
@@ -3956,6 +3979,7 @@ export const AppShell: Component = () => {
     originalViewerCloseFor: originalViewers.closeFor,
     onRevealArtifactOrigin: revealTab,
     onActivateLocalLink: handleActivateLocalLink,
+    onOpenMobileSearch: () => searchStore.openMobile(),
     artifacts: {
       workers: activeWorkspaceArtifactWorkers,
       openArtifacts: activeWorkspaceOpenArtifacts,
@@ -3979,6 +4003,8 @@ export const AppShell: Component = () => {
       jumpToChatOrigin: agentId => navHistoryRef?.chatOriginBridge.jumpToChatOrigin(agentId) ?? false,
       onSubLocationChange: (tab, subLocation, cause) => navHistoryRef?.recordSubLocationJump(tab, subLocation, cause),
       withArrivalSubLocation: (tab, subLocation, fn) => (navHistoryRef ? navHistoryRef.withArrivalSubLocation(tab, subLocation, fn) : fn()),
+      withCause: (cause, fn) => (navHistoryRef ? navHistoryRef.withCause(cause, fn) : fn()),
+      captureDeparting: () => navHistoryRef?.captureDeparting(),
       highlightedTileId: () => navHistoryRef?.highlightedTileId() ?? null,
       tabBarNavigation: buildNavigationControlsProps('mobile'),
     },
@@ -3988,6 +4014,7 @@ export const AppShell: Component = () => {
 
   const [overviewOpen, setOverviewOpen] = createSignal(false)
   const [overviewOpener, setOverviewOpener] = createSignal<HTMLElement>()
+  const isNavigationBlocked = () => overviewOpen() || searchStore.mobileOpen()
 
   const navHistory = useNavigationHistory({
     stores: {
@@ -4017,7 +4044,7 @@ export const AppShell: Component = () => {
       },
       hasBlockingPrompt,
       isDeepLinkPending: () => Boolean(stringParam(searchParams.tab)?.trim()),
-      isNavigationBlocked: overviewOpen,
+      isNavigationBlocked,
     },
     actions: {
       revealTab,
@@ -4028,6 +4055,7 @@ export const AppShell: Component = () => {
       setLocationStatus: text => setLocationStatus({ text }),
       locateReplacement: layoutRuntime.locateReplacement,
       onBeforeReveal: () => {
+        searchStore.closeMobile()
         if (isMobileLayout())
           closeMobileOverlay()
       },
@@ -4047,7 +4075,7 @@ export const AppShell: Component = () => {
     onForward: (ev: E) => { navHistory.goForward(source, ev) },
     onClosePreferences: closePreferences,
     isPreferencesTopmost: isPreferencesTopmostDialog,
-    isNavigationBlocked: overviewOpen,
+    isNavigationBlocked,
   })
   useHistoryMouseButtons(buildHistoryHostCallbacks<MouseEvent>('mouse'))
   useHistoryEscapeGuard(buildHistoryHostCallbacks<KeyboardEvent>('keyboard'))
@@ -4101,6 +4129,8 @@ export const AppShell: Component = () => {
       setOverviewOpen(false)
       return
     }
+    searchStore.closeDialog()
+    searchStore.closeMobile()
     const expanded = launcher.expandedDraft()
     if (expanded)
       launcher.collapse(expanded.id)
@@ -4111,11 +4141,194 @@ export const AppShell: Component = () => {
     setOverviewOpen(true)
   }
   createEffect(() => {
-    if (launcher.expandedDraft())
+    if (launcher.expandedDraft() || searchStore.dialogOpen() || searchStore.mobileOpen())
       setOverviewOpen(false)
   })
-  onCleanup(auth.onAccountEnd(() => setOverviewOpen(false)))
+  onCleanup(auth.onAccountEnd(() => {
+    setOverviewOpen(false)
+  }))
 
+  const resolveArtifactTargetTileId = (wsId: string): string =>
+    layoutStore.focusedTileId() ?? layoutStore.tileOrderFor(wsId)[0] ?? ''
+
+  const consumeDraftCommentJump = (nonce: number) => {
+    if (activeDraftCommentJump()?.nonce === nonce)
+      setActiveDraftCommentJump(undefined)
+  }
+
+  const jumpToDraftComment = (entry: WorkspaceDraftComment) => {
+    const workspaceId = workspace.activeWorkspaceId() ?? ''
+    if (!workspaceId)
+      return
+    const { workerId, comment } = entry
+    const target = comment.anchor?.target
+    if (!target)
+      return
+    const nonce = ++draftJumpNonce
+
+    if (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') {
+      const openCheckouts = tabView.forWorkspace(workspaceId)
+        .filter(tab => tab.workerId === workerId)
+        .map((tab) => {
+          const dir = tabGitToplevelForKey(tab, repoGitStore) || tab.workingDir || ''
+          if (!dir)
+            return undefined
+          const key = repoKey(workerId, dir)
+          const git = repoGitStore.get(key)
+          const branch = git?.branch || undefined
+          return { dir, repoRoot: git?.repoRoot || undefined, branch }
+        })
+        .filter((c): c is NonNullable<typeof c> => c !== undefined)
+
+      const resolved = resolveFileAnchorJump(comment, openCheckouts)
+      if (!resolved.ok) {
+        showWarnToast('Cannot open comment', { message: resolved.reason })
+        return
+      }
+      const { workingDir, absoluteFilePath: absPath } = resolved
+      navHistoryRef?.captureDeparting()
+      setActiveDraftCommentJump({ workerId, resolvedFilePath: absPath, comment, nonce })
+
+      if (target.case === 'fileDiff') {
+        const rawBase = target.value.diffBase
+        const persistedBase: FileDiffBase = rawBase === 'head-vs-working'
+          || rawBase === 'head-vs-staged'
+          || rawBase === 'merge-base-vs-working'
+          || rawBase === 'merge-base-vs-head'
+          ? rawBase
+          : 'merge-base-vs-working'
+        void tabOps.handleFileOpen(absPath, undefined, {
+          workerId,
+          workingDir: workingDir || absPath,
+          workspaceId,
+          forceModes: {
+            fileViewMode: preferences.diffView() === 'split' ? 'split-diff' : 'unified-diff',
+            fileDiffBase: persistedBase,
+          },
+        })
+      }
+      else {
+        const refMode: 'merge-base' | 'head' | 'staged' | 'working' = target.case === 'fileLines'
+          ? target.value.diffBase === 'merge-base' || target.value.diffBase === 'base'
+            ? 'merge-base'
+            : target.value.diffBase === 'head'
+              ? 'head'
+              : target.value.diffBase === 'staged'
+                ? 'staged'
+                : 'working'
+          : 'working'
+        void tabOps.handleFileOpen(absPath, undefined, {
+          workerId,
+          workingDir: workingDir || absPath,
+          workspaceId,
+          forceModes: {
+            fileViewMode: refMode,
+          },
+        })
+      }
+      return
+    }
+
+    if (target.case === 'artifact') {
+      navHistoryRef?.captureDeparting()
+      setActiveDraftCommentJump({ workerId, comment, nonce })
+      const tileId = layoutStore.focusedTileId() ?? ''
+      const address = libraryArtifactAddress(target.value.artifactId, target.value.artifactRevisionId)
+      void tabOps.handleArtifactOpen(address, {
+        workerId,
+        workspaceId,
+        tileId,
+        title: target.value.artifactTitle,
+      })
+      return
+    }
+
+    if (target.case === 'chatMessage') {
+      const agentId = target.value.agentId
+      const agentTab = tabView.forWorkspace(workspaceId).find(t => t.type === TabType.AGENT && t.id === agentId)
+      if (!agentTab) {
+        showWarnToast('The agent tab for this comment is no longer open.')
+        return
+      }
+      const wasSameTab = activeTab()?.type === TabType.AGENT && activeTab()?.id === agentTab.id
+      const messageSub = {
+        kind: 'chat' as const,
+        position: {
+          kind: 'message' as const,
+          seq: String(target.value.messageSeq),
+          ...(target.value.messageId ? { messageId: target.value.messageId } : {}),
+        },
+      }
+      let arrivalVisitId: string | undefined
+      if (wasSameTab) {
+        navHistoryRef?.captureDeparting()
+        tabOps.handleTabSelect(agentTab)
+      }
+      else {
+        if (navHistoryRef)
+          navHistoryRef.withArrivalSubLocation(agentTab, messageSub, () => tabOps.handleTabSelect(agentTab))
+        else
+          tabOps.handleTabSelect(agentTab)
+        arrivalVisitId = navHistoryRef?.currentVisitId()
+      }
+      setActiveDraftCommentJump({ workerId, comment, nonce })
+      void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId, { recordHistory: false }).then((outcome) => {
+        if (outcome === 'found') {
+          if (wasSameTab)
+            navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit', { skipDepartingCapture: true })
+        }
+        else {
+          consumeDraftCommentJump(nonce)
+          if (!wasSameTab && arrivalVisitId && navHistoryRef?.currentVisitId() === arrivalVisitId)
+            navHistoryRef.captureDeparting()
+        }
+      })
+    }
+  }
+
+  const searchController = createSearchController({
+    searchStore,
+    pendingSearchJumps,
+    isMobileLayout,
+    activeWorkspaceId: () => workspace.activeWorkspaceId(),
+    getLocalActiveWorkingDir,
+    workers: () => workerSection.workers(),
+    getWorkerName: id => workerInfoStore.getName(id),
+    allTabs: () => tabView.all(),
+    tabsForWorkspace: wsId => tabView.forWorkspace(wsId),
+    loadArchivedWorkspaceOfTab: tabId => archivedWorkspaces.loadWorkspaceOfTab(tabId),
+    locateTabOnHub: async (tabId) => {
+      const { tab } = await workspaceClient.locateTab({ tabId })
+      return tab?.tab?.tabId
+    },
+    revealTab,
+    revealChatTarget: opts => tileRenderer.revealChatTarget(opts),
+    openFile: (path, title, at, target) => {
+      void tabOps.handleFileOpen(path, title, at, target)
+    },
+    resolveArtifactTargetTileId,
+    openArtifactGroup: (address, opts) => {
+      void tabOps.handleArtifactGroupOpen(address, opts)
+    },
+    openArtifact: (address, opts) => {
+      void tabOps.handleArtifactOpen(address, opts)
+    },
+    openMemory,
+    showWorkspace,
+    allDraftComments: () => draftComments.allDrafts(),
+    jumpToDraftComment,
+    openDraftsDrawer,
+    findAutomation: id => automationsStore.find(id),
+    openAutomationRuns: ref => openAutomationDialog({ kind: 'runs', automation: ref }),
+    editAutomation,
+    closeOverview: () => setOverviewOpen(false),
+    onAccountEnd: auth.onAccountEnd,
+    navigationHistory: {
+      captureDeparting: () => navHistory.captureDeparting(),
+      withCause: (cause, fn) => navHistory.withCause(cause, fn),
+      withArrivalSubLocation: (tab, subLocation, fn) => navHistory.withArrivalSubLocation(tab, subLocation, fn),
+    },
+  })
   useShortcuts({
     onToggleOverview: toggleOverview,
     view: tabView,
@@ -4144,6 +4357,10 @@ export const AppShell: Component = () => {
     onNextAttentionTab: handleNextAttentionTab,
     onOpenCommandPalette: openCommandPalette,
     navigationHistory: navHistory,
+    onOpenGlobalSearch: () => searchController.openGlobalSearch(),
+    onFindInPane: () => tileRenderer.openFocusedPaneFind(),
+    onSearchNextResult: () => searchController.stepNextResult(),
+    onSearchPreviousResult: () => searchController.stepPreviousResult(),
     doubleTapShift: preferences.doubleTapShiftCommandPalette,
     onLocateActiveTab: () => locateWorkspaceTab(),
     activeTabType,
@@ -4193,9 +4410,6 @@ export const AppShell: Component = () => {
     }
     return undefined
   })
-
-  const resolveArtifactTargetTileId = (wsId: string): string =>
-    layoutStore.focusedTileId() ?? layoutStore.tileOrderFor(wsId)[0] ?? ''
 
   const resolveSidebarArtifactTarget = (workerId: string, requireTile: boolean) => {
     const wsId = workspace.activeWorkspaceId()
@@ -4560,141 +4774,6 @@ export const AppShell: Component = () => {
     />
   )
 
-  const consumeDraftCommentJump = (nonce: number) => {
-    if (activeDraftCommentJump()?.nonce === nonce)
-      setActiveDraftCommentJump(undefined)
-  }
-
-  const jumpToDraftComment = (entry: WorkspaceDraftComment) => {
-    const workspaceId = workspace.activeWorkspaceId() ?? ''
-    if (!workspaceId)
-      return
-    const { workerId, comment } = entry
-    const target = comment.anchor?.target
-    if (!target)
-      return
-    const nonce = ++draftJumpNonce
-
-    if (target.case === 'fileDiff' || target.case === 'fileLines' || target.case === 'fileQuote') {
-      const openCheckouts = tabView.forWorkspace(workspaceId)
-        .filter(tab => tab.workerId === workerId)
-        .map((tab) => {
-          const dir = tabGitToplevelForKey(tab, repoGitStore) || tab.workingDir || ''
-          if (!dir)
-            return undefined
-          const key = repoKey(workerId, dir)
-          const git = repoGitStore.get(key)
-          const branch = git?.branch || undefined
-          return { dir, repoRoot: git?.repoRoot || undefined, branch }
-        })
-        .filter((c): c is NonNullable<typeof c> => c !== undefined)
-
-      const resolved = resolveFileAnchorJump(comment, openCheckouts)
-      if (!resolved.ok) {
-        showWarnToast('Cannot open comment', { message: resolved.reason })
-        return
-      }
-      const { workingDir, absoluteFilePath: absPath } = resolved
-      navHistoryRef?.captureDeparting()
-      setActiveDraftCommentJump({ workerId, resolvedFilePath: absPath, comment, nonce })
-
-      if (target.case === 'fileDiff') {
-        const rawBase = target.value.diffBase
-        const persistedBase: FileDiffBase = rawBase === 'head-vs-working'
-          || rawBase === 'head-vs-staged'
-          || rawBase === 'merge-base-vs-working'
-          || rawBase === 'merge-base-vs-head'
-          ? rawBase
-          : 'merge-base-vs-working'
-        void tabOps.handleFileOpen(absPath, undefined, {
-          workerId,
-          workingDir: workingDir || absPath,
-          workspaceId,
-          forceModes: {
-            fileViewMode: preferences.diffView() === 'split' ? 'split-diff' : 'unified-diff',
-            fileDiffBase: persistedBase,
-          },
-        })
-      }
-      else {
-        const refMode: 'merge-base' | 'head' | 'staged' | 'working' = target.case === 'fileLines'
-          ? target.value.diffBase === 'merge-base' || target.value.diffBase === 'base'
-            ? 'merge-base'
-            : target.value.diffBase === 'head'
-              ? 'head'
-              : target.value.diffBase === 'staged'
-                ? 'staged'
-                : 'working'
-          : 'working'
-        void tabOps.handleFileOpen(absPath, undefined, {
-          workerId,
-          workingDir: workingDir || absPath,
-          workspaceId,
-          forceModes: {
-            fileViewMode: refMode,
-          },
-        })
-      }
-      return
-    }
-
-    if (target.case === 'artifact') {
-      navHistoryRef?.captureDeparting()
-      setActiveDraftCommentJump({ workerId, comment, nonce })
-      const tileId = layoutStore.focusedTileId() ?? ''
-      const address = libraryArtifactAddress(target.value.artifactId, target.value.artifactRevisionId)
-      void tabOps.handleArtifactOpen(address, {
-        workerId,
-        workspaceId,
-        tileId,
-        title: target.value.artifactTitle,
-      })
-      return
-    }
-
-    if (target.case === 'chatMessage') {
-      const agentId = target.value.agentId
-      const agentTab = tabView.forWorkspace(workspaceId).find(t => t.type === TabType.AGENT && t.id === agentId)
-      if (!agentTab) {
-        showWarnToast('The agent tab for this comment is no longer open.')
-        return
-      }
-      const wasSameTab = activeTab()?.type === TabType.AGENT && activeTab()?.id === agentTab.id
-      const messageSub = {
-        kind: 'chat' as const,
-        position: {
-          kind: 'message' as const,
-          seq: String(target.value.messageSeq),
-          ...(target.value.messageId ? { messageId: target.value.messageId } : {}),
-        },
-      }
-      let arrivalVisitId: string | undefined
-      if (wasSameTab) {
-        navHistoryRef?.captureDeparting()
-        tabOps.handleTabSelect(agentTab)
-      }
-      else {
-        if (navHistoryRef)
-          navHistoryRef.withArrivalSubLocation(agentTab, messageSub, () => tabOps.handleTabSelect(agentTab))
-        else
-          tabOps.handleTabSelect(agentTab)
-        arrivalVisitId = navHistoryRef?.currentVisitId()
-      }
-      setActiveDraftCommentJump({ workerId, comment, nonce })
-      void tileRenderer.jumpToAgentMessage(agentId, target.value.messageSeq, target.value.messageId, workerId, { recordHistory: false }).then((outcome) => {
-        if (outcome === 'found') {
-          if (wasSameTab)
-            navHistoryRef?.recordSubLocationJump(agentTab, messageSub, 'visit', { skipDepartingCapture: true })
-        }
-        else {
-          consumeDraftCommentJump(nonce)
-          if (!wasSameTab && arrivalVisitId && navHistoryRef?.currentVisitId() === arrivalVisitId)
-            navHistoryRef.captureDeparting()
-        }
-      })
-    }
-  }
-
   const DraftCommentsDrawerSlot = (slotProps: { open: boolean, mobile?: boolean }) => (
     <DraftCommentsDrawer
       open={slotProps.open}
@@ -4712,6 +4791,7 @@ export const AppShell: Component = () => {
       overlay={mobileOverlay()}
       onCloseSheet={closeMobileSheet}
       onSwipe={applyMobileSwipe}
+      swipeDisabled={searchStore.mobileOpen()}
       leftSidebarElement={createLeftSidebarElement(sidebarOpts())}
       rightSidebarElement={createRightSidebarElement(sidebarOpts())}
       draftsDrawerElement={<DraftCommentsDrawerSlot open={mobileOverlay() === 'drafts'} mobile />}
@@ -4801,6 +4881,13 @@ export const AppShell: Component = () => {
           overviewOpen={overviewOpen()}
           overviewOverlay={<OverviewOverlaySlot />}
           quakePanel={<QuakeTerminalPanelSlot />}
+          dockedSearchPanel={(
+            <DockedSearchPanel
+              store={searchStore}
+              workers={searchController.workerOptions()}
+              onOpenHit={searchController.handleOpenHit}
+            />
+          )}
           floatingWindowLayer={(
             <FloatingWindowLayer
               floatingWindowStore={floatingWindowStore}
@@ -5016,6 +5103,37 @@ export const AppShell: Component = () => {
                         </Show>
                         <tileRenderer.RecoveryDialog />
                         <tileRenderer.StartupPromptDialog />
+                        <GlobalSearchDialog
+                          open={searchStore.dialogOpen()}
+                          mode="dialog"
+                          store={searchStore}
+                          workers={searchController.workerOptions()}
+                          onOpenHit={searchController.handleOpenHit}
+                          onClose={() => searchStore.closeDialog()}
+                        />
+                        <GlobalSearchDialog
+                          open={searchStore.mobileOpen()}
+                          mode="mobile"
+                          store={searchStore}
+                          workers={searchController.workerOptions()}
+                          onOpenHit={searchController.handleOpenHit}
+                          onClose={() => searchStore.closeMobile()}
+                        />
+                        <Show when={searchController.previousAttempt()} keyed>
+                          {target => (
+                            <PreviousAttemptDialog
+                              agentId={target.agentId}
+                              workerId={target.workerId}
+                              workingDir={target.workingDir}
+                              targetSeq={target.targetSeq}
+                              targetMessageId={target.targetMessageId}
+                              targetPartId={target.targetPartId}
+                              targetPartField={target.targetPartField}
+                              highlightQuery={target.highlightQuery}
+                              onClose={() => searchController.clearPreviousAttempt()}
+                            />
+                          )}
+                        </Show>
 
                         <AppShellDialogs
                           isViewerWorkerOnline={id => workerOnline.isOnline(id) && isWorkerKnownOnline(workerSection.workers(), id)}
@@ -5046,6 +5164,7 @@ export const AppShell: Component = () => {
                           onActivateLocalLink={handleActivateLocalLink}
                           draftCommentJump={activeDraftCommentJump()}
                           onDraftCommentJumpConsumed={consumeDraftCommentJump}
+                          onSearchEverything={q => searchController.openGlobalSearch(q)}
                         />
 
                         <workerSection.Dialogs />

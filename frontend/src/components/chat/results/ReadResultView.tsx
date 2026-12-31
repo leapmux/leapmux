@@ -89,6 +89,7 @@ function reconcilePierreFileDom(
         const contentEl = numCol.querySelector<HTMLElement>('[data-line-number-content]')
         if (contentEl !== null && contentEl.textContent !== '')
           contentEl.textContent = ''
+        numCol.removeAttribute('data-gutter-line-num')
         setBooleanAttribute(numCol, 'data-elision-row', false)
       }
       if (codeLine !== undefined) {
@@ -105,6 +106,8 @@ function reconcilePierreFileDom(
         const contentEl = numCol.querySelector<HTMLElement>('[data-line-number-content]')
         if (contentEl !== null && contentEl.textContent !== label)
           contentEl.textContent = label
+        if (numCol.getAttribute('data-gutter-line-num') !== label)
+          numCol.setAttribute('data-gutter-line-num', label)
         setBooleanAttribute(numCol, 'data-elision-row', false)
       }
       if (codeLine !== undefined) {
@@ -118,6 +121,7 @@ function reconcilePierreFileDom(
         const contentEl = numCol.querySelector<HTMLElement>('[data-line-number-content]')
         if (contentEl !== null && contentEl.textContent !== '')
           contentEl.textContent = ''
+        numCol.removeAttribute('data-gutter-line-num')
         setBooleanAttribute(numCol, 'data-elision-row', true)
       }
       if (codeLine !== undefined) {
@@ -221,6 +225,7 @@ function PierreReadBody(props: {
   onUserSelectLines: (range: LineRange | null, endLine: number | undefined) => void
   onHostRef: (el: HTMLElement | undefined) => void
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
+  onPostRender?: (() => void) | undefined
   onFailed: () => void
   onInitialRenderSettled: () => void
 }): JSX.Element {
@@ -256,11 +261,17 @@ function PierreReadBody(props: {
       : lines[range.end - 1]?.num ?? undefined)
   }
 
-  const syncSelectedLines = (inst: { setSelectedLines: (range: SelectedLineRange | null) => void }, range: LineRange | null | undefined) => {
+  const syncSelectedLines = (
+    inst: { setSelectedLines: (range: SelectedLineRange | null) => void },
+    range: LineRange | null | undefined,
+    reapply = false,
+  ) => {
     const mapped = range
       ? mapLineRangeToPierreRows(untrack(() => props.lines), range)
       : null
     if (mapped) {
+      if (reapply && appliedSelectedLines)
+        inst.setSelectedLines(null)
       appliedSelectedLines = true
       inst.setSelectedLines(mapped)
     }
@@ -303,13 +314,14 @@ function PierreReadBody(props: {
         lastReconciled = { key: renderedKey, ...meta }
         rememberMetadata(renderedKey, meta)
       }
-      syncSelectedLines(inst, untrack(props.selectedLines))
+      syncSelectedLines(inst, untrack(props.selectedLines), true)
       props.onPainted(
         inst.hasPre() && meta !== undefined
           ? renderedKey
           : undefined,
         fileContainer.getAttribute('data-pierre-highlighted') === 'true',
       )
+      props.onPostRender?.()
     },
   })
 
@@ -553,6 +565,7 @@ export function ReadResultView(props: {
   scrollToLine?: { line: number, nonce: number } | undefined
   scrollClearancePx?: number | undefined
   onProgrammaticScroll?: (() => void) | undefined
+  onPostRender?: (() => void) | undefined
 }): JSX.Element {
   const display = createMemo(() => limitTextLinesForDisplay<NumberedFileLine>(props.lines, props.displayLimits))
   const lines = () => display().lines
@@ -610,7 +623,7 @@ export function ReadResultView(props: {
   /** The line-number cell of a line, which a gutter selection starts and ends on. */
   const resolveGutterElement = (lineNum: number): HTMLElement | null => {
     if (pierre.revealed() && pierreHostEl?.shadowRoot) {
-      const pierreGutter = pierreHostEl.shadowRoot.querySelector<HTMLElement>(`[data-column-number="${lineNum}"]`)
+      const pierreGutter = pierreHostEl.shadowRoot.querySelector<HTMLElement>(`[data-column-number][data-gutter-line-num="${lineNum}"]`)
       if (pierreGutter?.isConnected)
         return pierreGutter
     }
@@ -747,6 +760,7 @@ export function ReadResultView(props: {
                 pierreHostEl = el
               }}
               onPainted={pierre.markPainted}
+              onPostRender={props.onPostRender}
               onFailed={pierre.markFailed}
               onInitialRenderSettled={pierre.markInitialRenderSettled}
             />

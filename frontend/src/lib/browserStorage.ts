@@ -181,6 +181,8 @@ export const KEY_CLOSED_TABS = 'closed-tabs'
 export const KEY_SIDEBAR = 'sidebar'
 /** Floating Markdown table of contents expanded preference on wide viewer panes per account. */
 export const KEY_MARKDOWN_TOC_EXPANDED = 'markdown-toc-expanded'
+/** Non-sensitive Search UI preferences (docked panel width, default scope, default sort). Never stores queries or snippets. */
+export const KEY_SEARCH_UI_PREFS = 'search-ui-prefs'
 /** Expanded workspace IDs in the sidebar workspace sections per account. */
 export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
 /** Collapsed worker IDs in the Workers sidebar section per account. */
@@ -432,6 +434,15 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: YEAR_MS,
     access: 'sync',
+  },
+  // `sync`: read while mounting Global Search / Docked Search so dock width and
+  // non-sensitive UI defaults render on the first paint. Never stores query text or snippets.
+  [KEY_SEARCH_UI_PREFS]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+    survivesDataDeletion: true,
   },
   // `sync`: read while an artifact group tab mounts, so that the tree pane opens at
   // its width and does not move the gallery after the first paint.

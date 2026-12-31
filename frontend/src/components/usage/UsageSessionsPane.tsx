@@ -285,13 +285,14 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                         <strong>{item.session.title || item.session.agentSessionId}</strong>
                         <Show
                           when={item.session.isLiveTab}
-                          fallback={<span class={styles.tag}>External</span>}
+                          fallback={<span class="badge compact" data-variant="secondary">External</span>}
                         >
-                          <span class={`${styles.tag} ${styles.tagOk}`}>Live tab</span>
+                          <span class="badge compact" data-variant="success">Live tab</span>
                         </Show>
                         <Show when={item.session.overageTokens > 0n}>
                           <span
-                            class={`${styles.tag} ${styles.tagWarn}`}
+                            class="badge compact"
+                            data-variant="warning"
                             data-testid={`usage-session-overage-${item.session.agentSessionId}`}
                           >
                             {formatCompactTokens(item.session.overageTokens)}
@@ -412,7 +413,8 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                                           <Show when={t.isOverage}>
                                             {' '}
                                             <span
-                                              class={`${styles.tag} ${styles.tagWarn}`}
+                                              class="badge compact"
+                                              data-variant="warning"
                                               data-testid={`usage-turn-overage-${t.id}`}
                                             >
                                               Overage
@@ -425,7 +427,7 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                                             {effort => (
                                               <>
                                                 {' '}
-                                                <span class={styles.tag}>{`Effort: ${effort()}`}</span>
+                                                <span class="badge compact" data-variant="secondary">{`Effort: ${effort()}`}</span>
                                               </>
                                             )}
                                           </Show>

@@ -4,7 +4,7 @@ description: "LeapMux 的 Preferences 对话框中的每项设置：它的作用
 type: docs
 weight: 1
 llms_full: false
-source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 **Preferences** 对话框包含 LeapMux 的所有个人设置。本页先说明如何更改设置，然后列出每项设置及其默认值。
@@ -144,6 +144,21 @@ composer 是聊天下方的消息输入框。
 | **Agent memories** | | 导入智能体程序保存在您的机器上的笔记，或导入先前导出的文件。 |
 | **Where LeapMux keeps it** | | 显示每台机器，以及其副本是否为最新。 |
 | **Entries** | | 打开共享记忆。 |
+
+## 搜索（Search） {#search}
+
+这些控件用于管理您每个 Worker 上的本地[搜索索引](/docs/workspace/search/)。每个 Worker 各自存储可随时丢弃的索引文件，并执行各自的配额。
+
+| 控件 | 默认值 | 作用 |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 MiB | 设置该 Worker 上已索引的聊天和 artifact 的磁盘空间上限。 |
+| **Code (MiB)** | 1024 MiB | 设置该 Worker 上已索引的工作空间代码根目录的磁盘空间上限。 |
+| **Save Quotas** | | 在该 Worker 上应用更新后的磁盘空间上限。 |
+| **Pause Indexing** / **Resume Indexing** | 运行中 | 暂停或恢复该 Worker 上的后台索引。暂停期间，删除操作仍会继续清除已删数据。 |
+| **Rebuild Index** | | 从源数据重建该 Worker 的文档索引和代码索引。 |
+| **Forget** | | 移除一个已索引的代码根目录，并删除该 Worker 上对应的缓存代码条目。 |
+| **Clear Search Data…** | | 要求确认后，删除该 Worker 上所有已索引的搜索数据。 |
+
 ## 开发者工具（Developer Tools） {#developer-tools}
 
 此类别会在您的每台机器上安装两项内容：

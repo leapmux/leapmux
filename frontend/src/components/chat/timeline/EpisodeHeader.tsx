@@ -6,6 +6,7 @@ import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
+import Search from 'lucide-solid/icons/search'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
 import { onCleanup, Show } from 'solid-js'
@@ -51,6 +52,8 @@ export interface EpisodeHeaderProps {
   onDismissReturnPoint: () => void
   /** Navigation controls for the `[ ↩ | ↑ | ↓ ]` pill; omit or pass undefined to hide the pill. */
   navigation?: EpisodeHeaderNavigation | undefined
+  /** Optional handler to open the in-chat Find bar from the header. */
+  onOpenFind?: (() => void) | undefined
   toggleRef?: (el: HTMLButtonElement | undefined) => void
 }
 
@@ -195,6 +198,21 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
             </button>
           </Tooltip>
         </div>
+      </Show>
+
+      <Show when={props.onOpenFind}>
+        {openFind => (
+          <div class={styles.stepGroup} data-testid="chat-episode-header-find-group">
+            <NavPillButton
+              label="Find in Chat"
+              commandId="app.findInPane"
+              testId="chat-episode-header-find"
+              icon={Search}
+              disabled={false}
+              onClick={() => openFind()()}
+            />
+          </div>
+        )}
       </Show>
 
       <Show when={props.navigation}>

@@ -370,6 +370,16 @@ type Provider interface {
 	// browser's plugins. testdata/reply_text_conformance.json pins each
 	// implementation to the browser's extraction.
 	ReplyText(message MessageContent) (text string, ok bool)
+	// SearchText extracts typed searchable text parts (reply, thinking, plan,
+	// tool_call, tool_output, error, notification) from one provider-native
+	// transcript frame. Shared LeapMux envelopes (assembled_message, neutral
+	// user prompts, notification_thread, artifact publications) are handled by
+	// agent.SearchText before delegating here.
+	//
+	// This is the second stated exception to frontend-owns-message-extraction
+	// (CONTRIBUTING.md), pinned to browser Layer 1 extraction by
+	// testdata/search_text_conformance.json.
+	SearchText(message MessageContent) []SearchPart
 	// ReadControlRequest reads one control request of this provider into
 	// the neutral prompt that a client draws: a permission with its options,
 	// a plan, questions, an MCP elicitation form, or an extension dialog. It
@@ -514,6 +524,10 @@ func (ProviderDefaults) IsInterrupt(string) bool { return false }
 // the transcript only as assembled rows says nothing, and agent.ReplyText
 // reads those rows itself.
 func (ProviderDefaults) ReplyText(MessageContent) (string, bool) { return "", false }
+
+// SearchText defaults to no native searchable parts. Concrete providers
+// override this for their wire formats.
+func (ProviderDefaults) SearchText(MessageContent) []SearchPart { return nil }
 
 // ExtractTodoEvent defaults to NO to-do list. A provider whose CLI states one
 // overrides this with the shape that carries it.

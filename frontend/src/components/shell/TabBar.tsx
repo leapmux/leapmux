@@ -17,6 +17,7 @@ import Menu from 'lucide-solid/icons/menu'
 import PanelLeft from 'lucide-solid/icons/panel-left'
 import PanelRight from 'lucide-solid/icons/panel-right'
 import Plus from 'lucide-solid/icons/plus'
+import Search from 'lucide-solid/icons/search'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
 import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
@@ -112,6 +113,7 @@ interface TabBarMobileProps {
   onCloseSheet: () => void
   draftCount?: () => number
   onToggleDrafts?: () => void
+  onOpenSearch: () => void
 }
 
 interface TabBarProps {
@@ -1146,6 +1148,15 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   testId="mobile-drafts-trigger-pill"
                 />
               </Show>
+
+              <IconButton
+                icon={Search}
+                iconSize="lg"
+                size="xl"
+                aria-label="Search"
+                data-testid="mobile-search-trigger"
+                onClick={() => mobile().onOpenSearch()}
+              />
 
               <IconButton
                 icon={isRightOpen()

@@ -75,6 +75,41 @@ export const truncationWarning = style({
   whiteSpace: 'nowrap',
 })
 
+export const largeFileWindowBanner = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-1) var(--space-3)',
+  backgroundColor: 'var(--lm-warning-subtle)',
+  borderBottom: '1px solid var(--border)',
+  color: 'var(--foreground)',
+  fontSize: 'var(--text-8)',
+  flexShrink: 0,
+})
+
+export const largeFileWindowBackButton = style([
+  controlReset,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    padding: '2px var(--space-2)',
+    borderRadius: 'var(--radius-medium)',
+    border: '1px solid var(--border)',
+    backgroundColor: 'var(--background)',
+    color: 'var(--foreground)',
+    fontSize: 'var(--text-8)',
+    fontWeight: 500,
+    whiteSpace: 'nowrap',
+    cursor: 'pointer',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--accent)',
+      },
+    },
+  },
+])
+
 export const loadingState = style({
   display: 'flex',
   alignItems: 'center',

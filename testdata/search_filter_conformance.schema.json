@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "search_filter_conformance.schema.json",
+  "title": "search filter translator conformance corpus",
+  "description": "Shared by Go TranslateSearchFilters (backend/internal/cli/control/cmd/search_filters.go) and TypeScript translateSearchFilters (frontend/src/lib/search/filterTranslator.ts). Covers every filter key in contracts/search.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["_readme", "now_rfc3339", "cases"],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "now_rfc3339": { "type": "string", "minLength": 1 },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "input", "expect"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "input": { "type": "string" },
+          "expect": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "domains": { "type": "array", "items": { "type": "string" } },
+              "unknown_domains": { "type": "array", "items": { "type": "string" } },
+              "parts": { "type": "array", "items": { "type": "string" } },
+              "roles": { "type": "array", "items": { "type": "string" } },
+              "exclude_roles": { "type": "array", "items": { "type": "string" } },
+              "invalid_role": { "type": "boolean" },
+              "workers": { "type": "array", "items": { "type": "string" } },
+              "workspace": { "type": "string" },
+              "agents": { "type": "array", "items": { "type": "string" } },
+              "providers": { "type": "array", "items": { "type": "string" } },
+              "unknown_providers": { "type": "array", "items": { "type": "string" } },
+              "repos": { "type": "array", "items": { "type": "string" } },
+              "repo_roots": { "type": "array", "items": { "type": "string" } },
+              "branch": { "type": "string" },
+              "paths": { "type": "array", "items": { "type": "string" } },
+              "include_globs": { "type": "array", "items": { "type": "string" } },
+              "exclude_globs": { "type": "array", "items": { "type": "string" } },
+              "languages": { "type": "array", "items": { "type": "string" } },
+              "artifact_kinds": { "type": "array", "items": { "type": "string" } },
+              "all_versions": { "type": "boolean" },
+              "levels": { "type": "array", "items": { "type": "string" } },
+              "since_rfc3339": { "type": "string" },
+              "invalid_since": { "type": "string" },
+              "before_rfc3339": { "type": "string" },
+              "invalid_before": { "type": "string" },
+              "include_archived": { "type": "boolean" },
+              "include_closed": { "type": "boolean" },
+              "include_hidden": { "type": "boolean" },
+              "include_deleted": { "type": "boolean" },
+              "include_superseded": { "type": "boolean" },
+              "no_ignore": { "type": "boolean" },
+              "is_definition": { "type": "boolean" },
+              "case_mode": { "type": "string", "enum": ["", "sensitive", "insensitive", "smart"] },
+              "whole_word": { "type": "boolean" },
+              "sort": { "type": "string", "enum": ["", "best", "newest", "oldest", "source"] },
+              "invalid_sort": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -424,7 +424,17 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	// cancels the remaining page query instead of wasting DB load.
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure,
 		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ListAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
-			if r.GetHistoricalAttempt() {
+			if r.GetIncludeClosed() {
+				if err := svc.allowClosedAgentRead(ctx, caller.UserID, agentRow); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						sendNotFoundError(sender, "the closed agent is unavailable")
+					} else {
+						slog.Error("failed to verify closed agent ownership", "agent_id", agentRow.ID, "error", err)
+						sendInternalError(sender, "failed to verify closed agent ownership")
+					}
+					return
+				}
+			} else if r.GetHistoricalAttempt() {
 				if err := svc.allowExactAttemptRead(ctx, caller.UserID, agentRow); err != nil {
 					if errors.Is(err, sql.ErrNoRows) {
 						sendNotFoundError(sender, "the historical agent attempt is unavailable")
@@ -441,7 +451,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 					return
 				}
 			}
-			if agentRow.ClosedAt.Valid && !r.GetHistoricalAttempt() {
+			if agentRow.ClosedAt.Valid && !r.GetHistoricalAttempt() && !r.GetIncludeClosed() {
 				sendProtoResponse(sender, &leapmuxv1.ListAgentMessagesResponse{})
 				return
 			}
@@ -485,8 +495,25 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	// GetAgentMessages fetches rows for a batch of sequence lookups, stopping
 	// before the first lookup whose rows would exceed the channel payload budget.
-	registerLiveAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, dispatchPlain,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure,
+		func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			if r.GetIncludeClosed() {
+				if err := svc.allowClosedAgentRead(ctx, caller.UserID, agentRow); err != nil {
+					if errors.Is(err, sql.ErrNoRows) {
+						sendNotFoundError(sender, "the closed agent is unavailable")
+					} else {
+						slog.Error("failed to verify closed agent ownership", "agent_id", agentRow.ID, "error", err)
+						sendInternalError(sender, "failed to verify closed agent ownership")
+					}
+					return
+				}
+			} else {
+				var ok bool
+				agentRow, ok = svc.requireLiveAgentAttempt(ctx, caller.UserID, agentRow, sender)
+				if !ok {
+					return
+				}
+			}
 			agentID := agentRow.ID
 			lookups := r.GetLookups()
 
@@ -512,9 +539,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 
-			// Return no messages for closed agents (mirrors ListAgentMessages), with
-			// every lookup counted as served.
-			if agentRow.ClosedAt.Valid {
+			// Return no messages for closed agents unless include_closed is requested
+			// (mirrors ListAgentMessages), with every lookup counted as served.
+			if agentRow.ClosedAt.Valid && !r.GetIncludeClosed() {
 				sendProtoResponse(sender, &leapmuxv1.GetAgentMessagesResponse{
 					ServedLookups: int32(len(lookups)),
 				})
@@ -1494,6 +1521,40 @@ func (svc *Service) agentAttemptCreation(ctx context.Context, userID userid.User
 	return svc.exactAgentCreation(ctx, userID, rootID)
 }
 
+func (svc *Service) isLiveUnreplacedAgentTree(ctx context.Context, agentRow db.Agent) (bool, error) {
+	if agentRow.ClosedAt.Valid || agentRow.ReplacedByAgentID != "" {
+		return false, nil
+	}
+	if !agentRow.ParentAgentID.Valid {
+		return true, nil
+	}
+	rootID, err := svc.Queries.GetRootAgentID(ctx, agentRow.ID)
+	if err != nil {
+		return false, err
+	}
+	rootRow, err := svc.getAgentByID(ctx, rootID)
+	if err != nil {
+		return false, err
+	}
+	return !rootRow.ClosedAt.Valid && rootRow.ReplacedByAgentID == "", nil
+}
+
+// allowClosedAgentRead authorizes reading a closed or historical failover attempt
+// (IncludeClosed: true). Live attempts in an unreplaced tree are already authorized
+// by registerAgentGuarded; once the attempt or its root is closed or replaced, the
+// caller must own the root tab creation record so foreign closed agents stay hidden.
+func (svc *Service) allowClosedAgentRead(ctx context.Context, userID userid.UserID, agentRow db.Agent) error {
+	live, err := svc.isLiveUnreplacedAgentTree(ctx, agentRow)
+	if err != nil {
+		return err
+	}
+	if live {
+		return nil
+	}
+	_, err = svc.agentAttemptCreation(ctx, userID, agentRow.ID)
+	return err
+}
+
 // allowExactAttemptRead authorizes an exact-attempt transcript read
 // (HistoricalAttempt: true). Live attempts in an unreplaced tree are already
 // authorized by registerAgentGuarded and stay pinned to agentRow without
@@ -1501,21 +1562,12 @@ func (svc *Service) agentAttemptCreation(ctx context.Context, userID userid.User
 // satisfy requireHistoricalFailoverAttempt so ordinary closed and foreign
 // attempts cannot expose transcripts.
 func (svc *Service) allowExactAttemptRead(ctx context.Context, userID userid.UserID, agentRow db.Agent) error {
-	if !agentRow.ClosedAt.Valid && agentRow.ReplacedByAgentID == "" {
-		if !agentRow.ParentAgentID.Valid {
-			return nil
-		}
-		rootID, err := svc.Queries.GetRootAgentID(ctx, agentRow.ID)
-		if err != nil {
-			return err
-		}
-		rootRow, err := svc.getAgentByID(ctx, rootID)
-		if err != nil {
-			return err
-		}
-		if !rootRow.ClosedAt.Valid && rootRow.ReplacedByAgentID == "" {
-			return nil
-		}
+	live, err := svc.isLiveUnreplacedAgentTree(ctx, agentRow)
+	if err != nil {
+		return err
+	}
+	if live {
+		return nil
 	}
 	return svc.requireHistoricalFailoverAttempt(ctx, userID, agentRow)
 }

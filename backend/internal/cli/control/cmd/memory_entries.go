@@ -315,6 +315,100 @@ func runMemoryList(inv *cli.Invocation) (any, error) {
 	return result, nil
 }
 
+func runMemorySearch(inv *cli.Invocation) (any, error) {
+	q := strings.TrimSpace(inv.Arg("query"))
+	if q == "" {
+		return nil, cli.Usagef("query is required")
+	}
+	limit, err := inv.Command.Flags().GetInt("limit")
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 500 {
+		return nil, cli.Usagef("--limit must be between 1 and 500")
+	}
+	stated, err := readMemoryLevels(inv.StringArray("level"))
+	if err != nil {
+		return nil, err
+	}
+	agent := strings.TrimSpace(stringFlag(inv, "agent"))
+	if inv.Changed("agent") && agent == "" {
+		return nil, cli.Usagef("--agent is empty")
+	}
+	if agent != "" && inv.Changed("worker") {
+		return nil, cli.Usagef("--worker does not apply with --agent, because only the Worker of the agent can answer")
+	}
+
+	var hits []searchHitJSON
+	run := func(m *memoryCall, agentID string) error {
+		levels, err := m.levels(stated)
+		if err != nil {
+			return err
+		}
+		searchLevels := make([]string, 0, len(levels))
+		for _, lvl := range levels {
+			searchLevels = append(searchLevels, serializeMemorySearchLevel(lvl))
+		}
+		req := &leapmuxv1.SearchMemoryRequest{
+			Common: &leapmuxv1.SearchCommonQuery{
+				RawQuery: q,
+				Sort:     leapmuxv1.SearchSort_SEARCH_SORT_BEST,
+				Limit:    uint32(limit),
+			},
+			Levels:              searchLevels,
+			AgentId:             agentID,
+			IncludeDeleted:      boolFlag(inv, "deleted"),
+			IncludeRoles:        boolFlag(inv, "include-roles"),
+			IncludeInstructions: boolFlag(inv, "include-instructions"),
+		}
+		out := collectWorkerSearch(m.s.ctx, m.s.c, m.machine.channel.workerID, leapmuxv1connect.WorkerSearchServiceSearchMemoryProcedure, req, nil)
+		if out.err != nil {
+			return out.err
+		}
+		for _, h := range out.hits {
+			hits = append(hits, toSearchHitJSON(h))
+		}
+		return nil
+	}
+	if agent != "" {
+		err = withMemoryOfAgent(inv, agent, run)
+	} else {
+		err = withMemory(inv, func(m *memoryCall) error { return run(m, "") })
+	}
+	if err != nil {
+		return nil, err
+	}
+	if hits == nil {
+		hits = []searchHitJSON{}
+	}
+	var colorMode cli.ColorMode
+	if inv.Printer != nil {
+		colorMode = inv.Printer.Color
+	}
+	return unifiedSearchResult{
+		Query:     q,
+		Hits:      hits,
+		Complete:  true,
+		Coverage:  searchCoverageJSON{Complete: true, WorkersQueried: 1, WorkersSucceeded: 1},
+		colorMode: colorMode,
+	}, nil
+}
+
+func serializeMemorySearchLevel(level *leapmuxv1.MemoryLevel) string {
+	switch l := level.GetLevel().(type) {
+	case *leapmuxv1.MemoryLevel_WorkspaceId:
+		return levelWorkspace + ":" + l.WorkspaceId
+	case *leapmuxv1.MemoryLevel_RepositoryKey:
+		return levelRepository + ":" + l.RepositoryKey
+	case *leapmuxv1.MemoryLevel_RepositoryPath:
+		return "repository_path:" + l.RepositoryPath
+	case *leapmuxv1.MemoryLevel_RoleId:
+		return levelRole + ":" + l.RoleId
+	default:
+		return levelUser
+	}
+}
+
 // knownEnabled returns the shared memory switch, or nil when the machine does not know it yet.
 func (m *memoryCall) knownEnabled(state *leapmuxv1.MemoryState) *bool {
 	if m.machine.status() == storeWaitsForFirst {

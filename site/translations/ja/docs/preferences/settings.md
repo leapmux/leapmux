@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: 475bae19a27f29e693f1acac3ccce34e9e5708e8
+source_blob: bc1d94ad10fef2e29a964c638e0defe738e1ca4d
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -144,6 +144,21 @@ Workerで**Web Push**をオンにすると、そのデバイスでLeapMuxを閉�
 | **Agent memories** | | エージェントのプログラムがマシンに保存しているメモ、またはエクスポートしたファイルをインポートします。 |
 | **Where LeapMux keeps it** | | 各マシンと、そのコピーが最新の状態かどうかを表示します。 |
 | **Entries** | | 共有メモリを開きます。 |
+
+## 検索（Search） {#search}
+
+これらのコントロールでは、自分の各Workerにあるローカルの[検索インデックス](/docs/workspace/search/)を管理します。各Workerは、再構築可能な独自のインデックスファイルを保存し、独自のクォータを適用します。
+
+| コントロール | デフォルト | 機能 |
+| --- | --- | --- |
+| **Docs (MiB)** | 512 MiB | そのWorkerでインデックス化されたチャットとアーティファクトの最大ディスク容量を設定します。 |
+| **Code (MiB)** | 1024 MiB | そのWorkerでインデックス化されたワークスペースのコードルートの最大ディスク容量を設定します。 |
+| **Save Quotas** | | そのWorkerに変更後のディスク容量の上限を適用します。 |
+| **Pause Indexing** / **Resume Indexing** | 動作中 | そのWorkerでのバックグラウンドのインデックス作成を一時停止または再開します。一時停止中も、削除されたデータの消去は引き続き行われます。 |
+| **Rebuild Index** | | 元のデータから、Workerのドキュメントインデックスとコードインデックスを再構築します。 |
+| **Forget** | | インデックス化されたコードルートを1つ取り除き、そのWorker上のキャッシュ済みコードエントリーを削除します。 |
+| **Clear Search Data…** | | 確認を求めたうえで、そのWorker上のインデックス化された検索データをすべて削除します。 |
+
 ## 開発者ツール（Developer Tools） {#developer-tools}
 
 このカテゴリーでは、自分の各マシンに次の2つをインストールします。

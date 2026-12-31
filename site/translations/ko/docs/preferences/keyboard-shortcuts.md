@@ -4,7 +4,7 @@ description: "macOS, Windows, Linux의 LeapMux 단축키, 웹 브라우저가 �
 type: docs
 weight: 2
 llms_full: false
-source_blob: e56fd201f749ec4e2dd39c76931eb9522eb11a0d
+source_blob: 4c8daa4f90881714a82a8a396385ae0873165554
 ---
 
 이 페이지에서는 LeapMux의 키보드 단축키와 이를 바꾸는 방법을 설명합니다. LeapMux의 버튼과 메뉴 항목에도 현재 단축키가 표시됩니다.
@@ -101,6 +101,10 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | Open Preferences | `⌘,` | `Ctrl+,` | |
 | Open Usage | `⌘U` | `Ctrl+U` | Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 이 키를 대신 받습니다. |
 | Command Palette | `⇧⌘P` | `Ctrl+Shift+P` | [탭, 파일, 명령을 검색합니다](#find-anything-with-the-command-palette). `Shift`를 두 번 눌러도 됩니다. |
+| Search Everywhere… | `⇧⌘F` | `Ctrl+Shift+F` | [전체 검색](/docs/workspace/search/)을 엽니다. Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 `Ctrl+Shift+F`를 터미널 찾기에 대신 사용합니다. 더 큰 보기를 열 수 있는 런처에서는 이 키로 전체 보기를 전환합니다. |
+| Find in Active Pane | `⌘F` | `Ctrl+F` | 활성 채팅, 파일, 아티팩트, 또는 터미널에서 [찾기 표시줄](/docs/workspace/search/#find-inside-one-tab)을 엽니다. Windows와 Linux에서 터미널에 포커스가 있으면 터미널이 `Ctrl+F`를 대신 받습니다. |
+| Next Search Result | `F4` | `F4` | 전체 검색의 다음 결과로 이동합니다. |
+| Previous Search Result | `⇧F4` | `Shift+F4` | 전체 검색의 이전 결과로 이동합니다. |
 | New Workspace | `⌥⌘N` | `Ctrl+Alt+N` | 런처를 엽니다. 첫 탭을 열면 워크스페이스가 만들어집니다. |
 | New Scratch Agent | Unbound | Unbound | [스크래치 폴더](/docs/agents/start-an-agent/#work-without-a-project)가 선택된 상태로 런처를 엽니다. |
 | New Scratch Terminal | Unbound | Unbound | 같은 방식으로 터미널용 런처를 엽니다. |
@@ -199,6 +203,7 @@ Firefox는 `⇧⌘P` / `Ctrl+Shift+P`도 가로채 사생활 보호 창을 엽�
 | 동작 | macOS | Windows / Linux | 참고 |
 | --- | --- | --- | --- |
 | Toggle Quake Terminal | ``⌃` `` | ``Ctrl+` `` | macOS가 ``⌘` ``을 창 전환에 사용하므로, macOS에서도 Control을 사용합니다. |
+| Find in Terminal | `⌘F` | `Ctrl+Shift+F` | 터미널의 찾기 표시줄을 엽니다. Windows와 Linux에서 `Ctrl+F`는 셸에 그대로 전달됩니다. |
 | Open Quake Terminal | Unbound | Unbound | |
 | Close Quake Terminal | Unbound | Unbound | |
 | Go to Line Start | `⌘←` | | |
@@ -309,14 +314,14 @@ leapmux settings set keybindings '[
 
 | 그룹 | ID |
 | --- | --- |
-| 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
+| 앱과 워크스페이스 | `app.openPreferences`, `app.openUsage`, `app.commandPalette`, `app.openGlobalSearch`, `app.findInPane`, `app.searchNextResult`, `app.searchPreviousResult`, `app.newWorkspace`, `app.newScratchAgent`, `app.newScratchTerminal`, `app.newAutomation` |
 | 탭 | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1`부터 `app.switchToTab9`까지, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab`, `app.togglePinTab` |
 | 탐색 | `app.goBack`, `app.goForward`, `app.showNavigationHistory` |
 | 런처 | `app.refreshNewTab`, `app.toggleLauncherFullView` |
 | 레이아웃과 보기 | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
 | 파일 | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
 | 채팅 | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
-| 터미널 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| 터미널 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.find`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
 | 브라우저 탭 | `browser.selectElement` |
 | LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
 

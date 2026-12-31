@@ -149,6 +149,8 @@ func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
 		leapmuxv1connect.WorkerPrivateServiceSetWorkspaceTitleProcedure,
 		leapmuxv1connect.WorkerGitServiceGetReviewDraftAttachmentProcedure,
 		leapmuxv1connect.WorkerPrivateServiceGetWorkerDigestProcedure,
+		leapmuxv1connect.WorkerAgentServiceSearchAgentMessagesProcedure,
+		leapmuxv1connect.WorkerFileServiceSearchFilesProcedure,
 	}
 	for _, procedure := range private {
 		_, ok := Lookup(procedure)
@@ -158,6 +160,7 @@ func TestMetadataOnlyLogging_TheMemoryTheTitlesAndTheAutomations(t *testing.T) {
 		leapmuxv1connect.WorkerMemoryServiceName,
 		leapmuxv1connect.WorkerAutomationServiceName,
 		leapmuxv1connect.WorkerNotificationChannelServiceName,
+		leapmuxv1connect.WorkerSearchServiceName,
 	} {
 		known := len(private)
 		for _, m := range All() {

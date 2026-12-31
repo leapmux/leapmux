@@ -1,0 +1,396 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/access.proto";
+import "leapmux/v1/agent.proto";
+import "leapmux/v1/artifact.proto";
+import "leapmux/v1/git.proto";
+
+service WorkerSearchService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+
+  rpc SearchTranscripts(SearchTranscriptsRequest) returns (stream SearchStreamEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc SearchCode(SearchCodeRequest) returns (stream SearchStreamEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_FILE_READ };
+  }
+  rpc SearchArtifacts(SearchArtifactsRequest) returns (stream SearchStreamEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_ARTIFACT_READ };
+  }
+  rpc SearchMemory(SearchMemoryRequest) returns (stream SearchStreamEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_MEMORY_READ };
+  }
+  rpc SearchReviews(SearchReviewsRequest) returns (stream SearchStreamEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
+  rpc SearchAutomations(SearchAutomationsRequest) returns (stream SearchStreamEvent) {
+    option (leapmux.v1.access) = { scope: SCOPE_AUTOMATION_READ };
+  }
+  rpc GetSearchIndexStatus(GetSearchIndexStatusRequest) returns (GetSearchIndexStatusResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+  rpc ManageSearchIndex(ManageSearchIndexRequest) returns (ManageSearchIndexResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+}
+
+enum SearchDomain {
+  SEARCH_DOMAIN_UNSPECIFIED = 0;
+  SEARCH_DOMAIN_CHAT = 1;
+  SEARCH_DOMAIN_CODE = 2;
+  SEARCH_DOMAIN_ARTIFACT = 3;
+  SEARCH_DOMAIN_MEMORY = 4;
+  SEARCH_DOMAIN_REVIEW = 5;
+  SEARCH_DOMAIN_AUTOMATION = 6;
+}
+
+enum SearchSort {
+  SEARCH_SORT_UNSPECIFIED = 0;
+  SEARCH_SORT_BEST = 1;
+  SEARCH_SORT_NEWEST = 2;
+  SEARCH_SORT_OLDEST = 3;
+  SEARCH_SORT_SOURCE = 4;
+}
+
+enum SearchResultMode {
+  SEARCH_RESULT_MODE_UNSPECIFIED = 0;
+  SEARCH_RESULT_MODE_RANKED = 1;
+  SEARCH_RESULT_MODE_MATCH_LOCATIONS = 2;
+}
+
+enum SearchQueryMode {
+  SEARCH_QUERY_MODE_UNSPECIFIED = 0;
+  SEARCH_QUERY_MODE_QUERY = 1;
+  SEARCH_QUERY_MODE_LITERAL = 2;
+  SEARCH_QUERY_MODE_REGEX = 3;
+}
+
+enum SearchCaseMode {
+  SEARCH_CASE_MODE_UNSPECIFIED = 0;
+  SEARCH_CASE_MODE_INSENSITIVE = 1;
+  SEARCH_CASE_MODE_SENSITIVE = 2;
+  SEARCH_CASE_MODE_SMART = 3;
+}
+
+enum SearchIndexState {
+  SEARCH_INDEX_STATE_UNSPECIFIED = 0;
+  SEARCH_INDEX_STATE_READY = 1;
+  SEARCH_INDEX_STATE_INDEXING = 2;
+  SEARCH_INDEX_STATE_PAUSED = 3;
+  SEARCH_INDEX_STATE_REBUILDING = 4;
+  SEARCH_INDEX_STATE_ERROR = 5;
+}
+
+enum SearchIndexAction {
+  SEARCH_INDEX_ACTION_UNSPECIFIED = 0;
+  SEARCH_INDEX_ACTION_PAUSE = 1;
+  SEARCH_INDEX_ACTION_RESUME = 2;
+  SEARCH_INDEX_ACTION_REBUILD = 3;
+  SEARCH_INDEX_ACTION_CLEAR = 4;
+  SEARCH_INDEX_ACTION_FORGET_ROOT = 5;
+  SEARCH_INDEX_ACTION_SET_QUOTAS = 6;
+}
+
+message SearchCommonQuery {
+  string raw_query = 1;
+  SearchQueryMode query_mode = 2;
+  SearchCaseMode case_mode = 3;
+  bool whole_word = 4;
+  SearchSort sort = 5;
+  SearchResultMode result_mode = 6;
+  uint32 limit = 7;
+  string cursor = 8;
+  // Per-Worker consumed hit offset used by multi-Worker composite pagination.
+  uint32 offset = 9;
+  string active_workspace_id = 10;
+  string active_working_dir = 11;
+  string since_rfc3339 = 12;
+  string before_rfc3339 = 13;
+  string ui_locale = 14;
+  uint32 max_snippet_chars = 15;
+  uint32 context_lines = 16;
+  bool exhaustive = 17;
+  uint64 query_generation = 18;
+  // Merged global corpus statistics computed across all queried Workers for
+  // multi-Worker SEARCH_SORT_BEST on inverted-index domains (fetched via a fast
+  // stats_only pre-pass before page 1 and carried in the composite cursor for
+  // page 2+), ensuring every Worker ranks under identical global IDF/avgdl so
+  // per-Worker offset resumption neither drops nor duplicates hits.
+  SearchCorpusStats global_corpus_stats = 19;
+  // When true, return only a single SearchStreamEnd frame with SearchCorpusStats
+  // from search_vocab/index_meta (skipping FTS5 scan and hit verification) for
+  // the multi-Worker SEARCH_SORT_BEST pre-pass.
+  bool stats_only = 20;
+}
+
+message SearchTranscriptsRequest {
+  SearchCommonQuery common = 1;
+  repeated string agent_ids = 2;
+  string workspace_id = 3;
+  repeated AgentProvider providers = 4;
+  repeated string parts = 5;
+  bool include_archived = 6;
+  bool include_closed = 7;
+  bool include_superseded = 8;
+  repeated MessageSource roles = 9;
+  repeated MessageSource exclude_roles = 10;
+}
+
+message SearchCodeRequest {
+  SearchCommonQuery common = 1;
+  repeated string roots = 2;
+  repeated string glob = 3;
+  repeated string exclude_glob = 4;
+  repeated string languages = 5;
+  bool include_hidden = 6;
+  bool no_ignore = 7;
+  uint64 max_file_bytes = 8;
+  bool include_all_worktrees = 9;
+}
+
+message SearchArtifactsRequest {
+  SearchCommonQuery common = 1;
+  repeated ArtifactKind kinds = 2;
+  repeated string agent_ids = 3;
+  repeated string working_dirs = 4;
+  repeated string artifact_ids = 5;
+  repeated string group_ids = 6;
+  string source_path = 7;
+  bool all_versions = 8;
+  bool include_hidden = 9;
+  bool include_archived = 10;
+  bool metadata_only = 11;
+  bool search_source = 12;
+}
+
+message SearchMemoryRequest {
+  SearchCommonQuery common = 1;
+  repeated string levels = 2;
+  string agent_id = 3;
+  bool include_deleted = 4;
+  bool include_roles = 5;
+  bool include_instructions = 6;
+}
+
+message SearchReviewsRequest {
+  SearchCommonQuery common = 1;
+  repeated string repo_roots = 2;
+  string branch = 3;
+  string path_glob = 4;
+  string workspace_id = 5;
+}
+
+message SearchAutomationsRequest {
+  SearchCommonQuery common = 1;
+  string workspace_id = 2;
+  bool include_runs = 3;
+}
+
+message SearchTextSegment {
+  string text = 1;
+  bool matched = 2;
+}
+
+message SearchSourceLocator {
+  string part_id = 1;
+  uint64 start_byte = 2;
+  uint64 end_byte = 3;
+  uint32 line = 4;
+  uint32 column = 5;
+  uint32 occurrence = 6;
+  string source_version = 7;
+}
+
+message SearchTermCount {
+  string term = 1;
+  uint32 count = 2;
+}
+
+message SearchCorpusStats {
+  uint64 doc_count = 1;
+  uint64 total_token_len = 2;
+  repeated SearchTermCount doc_freqs = 3;
+}
+
+message SearchHitStats {
+  uint32 match_tier = 1;
+  uint32 doc_token_len = 2;
+  repeated SearchTermCount term_freqs = 3;
+  uint32 field_mask = 4;
+  bool exact_phrase = 5;
+  bool workspace_match = 6;
+  // Non-IDF deterministic score for CODE hits (exact path, identifier boundary, density, recency).
+  double domain_score = 7;
+}
+
+message ChatHitTarget {
+  string agent_id = 1;
+  string workspace_id = 2;
+  string message_id = 3;
+  int64 seq = 4;
+  AgentProvider provider = 5;
+  string part_field = 6;
+  string tool_kind = 7;
+  string span_id = 8;
+  bool is_historical_attempt = 9;
+  string live_agent_id = 10;
+}
+
+message CodeHitTarget {
+  string root_path = 1;
+  string rel_path = 2;
+  string abs_path = 3;
+  string language = 4;
+  uint64 file_size_bytes = 5;
+  repeated string context_before = 6;
+  repeated string context_after = 7;
+}
+
+message ArtifactHitTarget {
+  string artifact_id = 1;
+  string revision_id = 2;
+  uint32 revision_number = 3;
+  string group_id = 4;
+  ArtifactKind kind = 5;
+  bool is_group = 6;
+  bool matched_in_source = 7;
+  bool utf8_binary_text = 8;
+}
+
+message MemoryHitTarget {
+  string entry_id = 1;
+  string level = 2;
+  string change_id = 3;
+  string role_name = 4;
+  bool is_role = 5;
+  bool is_instruction = 6;
+}
+
+message ReviewHitTarget {
+  string repo_root = 1;
+  string branch = 2;
+  string file_path = 3;
+  string comment_id = 4;
+  ReviewCommentAnchor anchor = 5;
+  string workspace_id = 6;
+  repeated string attachment_names = 7;
+}
+
+message AutomationHitTarget {
+  string automation_id = 1;
+  string run_id = 2;
+  string workspace_id = 3;
+  bool is_run = 4;
+}
+
+message SearchHit {
+  SearchDomain domain = 1;
+  string hit_id = 2;
+  string worker_id = 3;
+  string title = 4;
+  string subtitle = 5;
+  repeated SearchTextSegment snippet = 6;
+  SearchSourceLocator locator = 7;
+  SearchHitStats stats = 8;
+  int64 timestamp_ms = 9;
+  uint32 total_matches_in_item = 10;
+  bool is_archived = 11;
+  bool is_hidden = 12;
+  bool is_closed = 13;
+  bool content_truncated = 14;
+  string duplicate_summary = 15;
+  oneof target {
+    ChatHitTarget chat = 16;
+    CodeHitTarget code = 17;
+    ArtifactHitTarget artifact = 18;
+    MemoryHitTarget memory = 19;
+    ReviewHitTarget review = 20;
+    AutomationHitTarget automation = 21;
+  }
+}
+
+message SearchHitsBatch {
+  repeated SearchHit hits = 1;
+}
+
+message SearchMatchLocation {
+  string agent_id = 1;
+  int64 seq = 2;
+  string message_id = 3;
+  string part_id = 4;
+  string part_field = 5;
+  uint32 match_count = 6;
+  repeated SearchTextSegment preview = 7;
+}
+
+message SearchMatchLocationsBatch {
+  repeated SearchMatchLocation locations = 1;
+}
+
+message SearchProgress {
+  uint32 scanned_items = 1;
+  uint32 matched_items = 2;
+  bool index_warming = 3;
+}
+
+message SearchStreamEnd {
+  bool complete = 1;
+  bool has_more = 2;
+  bool approximate = 3;
+  string next_cursor = 4;
+  uint64 total_estimated = 5;
+  SearchCorpusStats corpus_stats = 6;
+  uint32 skipped_binary_files = 7;
+  uint32 skipped_large_files = 8;
+  bool index_warming = 9;
+  string warning = 10;
+}
+
+message SearchStreamEvent {
+  uint64 query_generation = 1;
+  oneof event {
+    SearchHitsBatch hits = 10;
+    SearchMatchLocationsBatch locations = 11;
+    SearchProgress progress = 12;
+    SearchStreamEnd end = 13;
+  }
+}
+
+message GetSearchIndexStatusRequest {}
+
+message SearchIndexStoreStatus {
+  SearchIndexState state = 1;
+  uint64 disk_bytes = 2;
+  uint64 quota_bytes = 3;
+  uint32 progress_percent = 4;
+  bool paused = 5;
+  repeated string indexed_roots = 6;
+  int64 last_reconciled_ms = 7;
+  string last_error = 8;
+}
+
+message SearchIndexDomainStatus {
+  SearchDomain domain = 1;
+  uint64 doc_count = 2;
+}
+
+message GetSearchIndexStatusResponse {
+  SearchIndexStoreStatus doc_store = 1;
+  SearchIndexStoreStatus code_store = 2;
+  repeated SearchIndexDomainStatus domains = 3;
+}
+
+message ManageSearchIndexRequest {
+  SearchIndexAction action = 1;
+  SearchDomain domain = 2;
+  string root_path = 3;
+  uint64 doc_quota_bytes = 4;
+  uint64 code_quota_bytes = 5;
+}
+
+message ManageSearchIndexResponse {
+  SearchIndexStoreStatus doc_store = 1;
+  SearchIndexStoreStatus code_store = 2;
+  repeated SearchIndexDomainStatus domains = 3;
+}

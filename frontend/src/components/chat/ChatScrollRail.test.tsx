@@ -11,6 +11,7 @@ import { pointerEvent } from '~/test-support/pointer'
 import { ChatScrollRail } from './ChatScrollRail'
 import * as styles from './ChatScrollRail.css'
 import { makeTimelineEntry, prepOf } from './chatScrollRail.testkit'
+import * as railLayout from './timeline/railLayout'
 import { railYOfSeq } from './timeline/railLayout'
 import * as lensStyles from './timeline/RailLens.css'
 import { LENS_HOVER_CLOSE_DELAY_MS } from './timeline/railScrub'
@@ -102,6 +103,8 @@ function renderRail(opts: {
   scrollActive?: boolean
   windowSeqs?: bigint[]
   metrics?: RailScrollMetrics
+  searchMatchSeqs?: readonly bigint[]
+  activeSearchMatchSeq?: bigint
   jumpToImpl?: (seq: bigint, options?: { origin?: SavedViewportScroll }) => Promise<boolean>
 } = {}) {
   const scrollEl = document.createElement('div')
@@ -116,6 +119,8 @@ function renderRail(opts: {
   ])
   const [range, setRange] = createSignal<RailRange>(opts.range ?? { minSeq: 1n, maxSeq: 100n })
   const [returnPointSeq, setReturnPointSeq] = createSignal<bigint | undefined>(opts.returnPointSeq)
+  const [searchMatchSeqs, setSearchMatchSeqs] = createSignal<readonly bigint[] | undefined>(opts.searchMatchSeqs)
+  const [activeSearchMatchSeq, setActiveSearchMatchSeq] = createSignal<bigint | undefined>(opts.activeSearchMatchSeq)
   const [hidden, setHidden] = createSignal(opts.hidden ?? false)
   const [scrollActive, setScrollActive] = createSignal(opts.scrollActive ?? true)
   const [prepared, setPrepared] = createSignal<PreparedGeometry>(
@@ -180,6 +185,8 @@ function renderRail(opts: {
       onSeekInterrupt={onSeekInterrupt}
       labelFor={() => undefined}
       warmLabels={warmLabels}
+      searchMatchSeqs={searchMatchSeqs()}
+      activeSearchMatchSeq={activeSearchMatchSeq()}
     />
   ))
 
@@ -196,6 +203,8 @@ function renderRail(opts: {
     setEntries,
     setRange,
     setReturnPointSeq,
+    setSearchMatchSeqs,
+    setActiveSearchMatchSeq,
     setHidden,
     setScrollActive,
     setPrepared,
@@ -912,5 +921,53 @@ describe('ChatScrollRail', () => {
       rail.dispatchEvent(makePointerEvent('pointerup', { pointerType: 'mouse', clientY: 200 }))
       expect(shell.classList.contains(styles.railShellActive)).toBe(false)
     })
+  })
+
+  it('renders search match ticks inside .railTrack via railYOfSeq without recomputing landmark layout memo', () => {
+    const layoutSpy = vi.spyOn(railLayout, 'layoutRail')
+    try {
+      withRailHeight(() => {
+        const range: RailRange = { minSeq: 1n, maxSeq: 100n }
+        const ctx = renderRail({ range })
+        const track = ctx.getByTestId('chat-scroll-rail-track')
+        const marksBefore = ctx.getAllByTestId('chat-scroll-rail-mark')
+        const layoutCallsAfterMount = layoutSpy.mock.calls.length
+
+        // Updating searchMatchSeqs and activeSearchMatchSeq renders ticks inside .railTrack
+        // at exact railYOfSeq coordinates without re-running layoutRail or recreating mark nodes.
+        ctx.setSearchMatchSeqs([20n, 60n, 85n])
+        ctx.setActiveSearchMatchSeq(60n)
+
+        expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsAfterMount)
+        const marksAfter = ctx.getAllByTestId('chat-scroll-rail-mark')
+        expect(marksAfter).toHaveLength(marksBefore.length)
+        for (let i = 0; i < marksBefore.length; i++) {
+          expect(marksAfter[i]).toBe(marksBefore[i])
+        }
+
+        const ticks = ctx.getAllByTestId('chat-scroll-rail-search-tick')
+        expect(ticks).toHaveLength(3)
+        for (const tick of ticks) {
+          expect(track.contains(tick)).toBe(true)
+        }
+        const expectedSeqs = [20n, 60n, 85n]
+        for (let i = 0; i < expectedSeqs.length; i++) {
+          const seq = expectedSeqs[i]!
+          const expectedTop = railYOfSeq(seq, range, RAIL_H, 24)!
+          expect(ticks[i]!.dataset.seq).toBe(seq.toString())
+          expect(Number.parseFloat(ticks[i]!.style.top)).toBeCloseTo(expectedTop, 2)
+          expect(ticks[i]!.dataset.active).toBe(seq === 60n ? 'true' : undefined)
+        }
+
+        // Moving activeSearchMatchSeq updates data-active without recomputing landmark layout.
+        ctx.setActiveSearchMatchSeq(85n)
+        expect(layoutSpy).toHaveBeenCalledTimes(layoutCallsAfterMount)
+        const updatedTicks = ctx.getAllByTestId('chat-scroll-rail-search-tick')
+        expect(updatedTicks.map(t => t.dataset.active)).toEqual([undefined, undefined, 'true'])
+      })
+    }
+    finally {
+      layoutSpy.mockRestore()
+    }
   })
 })
